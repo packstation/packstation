@@ -1,0 +1,12 @@
+.local/**
+.venv/
+
+# build output
+/dist/
+/coverage.out
+/coverage.html
+
+# secrets never belong in Git
+*.env
+*.key
+*.pem

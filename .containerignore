@@ -1,0 +1,5 @@
+.git
+.local
+dist
+coverage.out
+*.md
