@@ -154,6 +154,7 @@ CREATE TABLE audit_events (
     old_state      text,
     new_state      text,
     evaluation_id  text,
+    details        jsonb, -- what else the action was about, such as the role and group of a grant
     reason         text,
     correlation_id text NOT NULL CHECK (correlation_id <> '')
 );

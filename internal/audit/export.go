@@ -21,6 +21,8 @@ const (
 
 // Export writes every event to w as a line of JSON until ctx ends. It continues where the last run stopped. After
 // a crash it can write an event again, with the same ID.
+//
+// If nobody reads the other end of w, a write waits, and so does the end of ctx. The events stay in the database.
 func Export(ctx context.Context, db *pgxpool.Pool, w io.Writer, log *slog.Logger) {
 	for ctx.Err() == nil {
 		wait := pause
@@ -50,7 +52,7 @@ func exportBatch(ctx context.Context, db *pgxpool.Pool, w io.Writer) (n int, err
 			)
 			SELECT id, time, actor_type, coalesce(actor_id, ''), coalesce(actor_name, ''), action, result,
 				coalesce(submission_id, ''), coalesce(release_id, ''), coalesce(digest, ''), coalesce(old_state, ''),
-				coalesce(new_state, ''), coalesce(evaluation_id, ''), coalesce(reason, ''), correlation_id
+				coalesce(new_state, ''), coalesce(evaluation_id, ''), details, coalesce(reason, ''), correlation_id
 			FROM audit_events JOIN due USING (seq) ORDER BY seq`, batch)
 		if err != nil {
 			return err
@@ -60,7 +62,7 @@ func exportBatch(ctx context.Context, db *pgxpool.Pool, w io.Writer) (n int, err
 		var e Event
 		_, err = pgx.ForEachRow(rows, []any{
 			&e.ID, &e.Time, &e.Actor.Type, &e.Actor.ID, &e.Actor.Name, &e.Action, &e.Result, &e.SubmissionID, &e.ReleaseID,
-			&e.Digest, &e.OldState, &e.NewState, &e.EvaluationID, &e.Reason, &e.CorrelationID,
+			&e.Digest, &e.OldState, &e.NewState, &e.EvaluationID, &e.Details, &e.Reason, &e.CorrelationID,
 		}, func() error {
 			n++
 			return enc.Encode(e)

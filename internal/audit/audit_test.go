@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -192,6 +193,55 @@ func (s signal) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// The event of a deleted grant is the only place that still says who was given what.
+func TestDetailsReachTheTableAndTheExport(t *testing.T) {
+	db := dbtest.New(t)
+	want := []string{
+		`{"expires_at": null, "grant_id": "grt_1", "group": "R&D <Zürich>", "role": "releaser"}`,
+		`{"policy_version": "policy-2"}`, // must not show anything of the event before it
+		"NULL",                           // an event without details, after one with them
+	}
+	with := event("")
+	with.Details = map[string]any{"grant_id": "grt_1", "role": "releaser", "group": "R&D <Zürich>", "expires_at": nil}
+	other := event("")
+	other.Details = map[string]any{"policy_version": "policy-2"}
+	for _, e := range []audit.Event{with, other, event("")} {
+		if err := audit.Record(t.Context(), db, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rows, _ := db.Query(t.Context(), "SELECT coalesce(details::text, 'NULL') FROM audit_events ORDER BY seq")
+	stored, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(stored) != len(want) {
+		t.Fatal(stored, err)
+	}
+	o := &output{}
+	export(t, db, o, func() bool { return len(o.reasons(t)) == len(want) })
+	dec := json.NewDecoder(&o.b)
+	for i := range want {
+		var line struct{ Details map[string]any }
+		if err := dec.Decode(&line); err != nil {
+			t.Fatal(err)
+		}
+		var details map[string]any
+		if want[i] != "NULL" {
+			if err := json.Unmarshal([]byte(want[i]), &details); err != nil {
+				t.Fatal(err)
+			}
+			var inTable map[string]any
+			if err := json.Unmarshal([]byte(stored[i]), &inTable); err != nil || !reflect.DeepEqual(inTable, details) {
+				t.Errorf("event %d: the table has %s, %v, want %s", i, stored[i], err, want[i])
+			}
+		} else if stored[i] != "NULL" {
+			t.Errorf("event %d: the table has %s, want NULL", i, stored[i])
+		}
+		if !reflect.DeepEqual(line.Details, details) {
+			t.Errorf("event %d: exported %v, want %v", i, line.Details, details)
+		}
+	}
+}
+
 func TestEventAsJSON(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("", 3600))
 	for _, tt := range []struct {
@@ -200,14 +250,14 @@ func TestEventAsJSON(t *testing.T) {
 	}{
 		{
 			audit.Event{ID: "evt_1", Time: at, Actor: audit.Actor{Type: audit.System}, Action: "release.expire", Result: audit.OK, CorrelationID: "c"},
-			`{"id":"evt_1","time":"2026-01-02T02:04:05Z","actor":{"type":"system","id":null,"name":null},"action":"release.expire","result":"ok","submission_id":null,"release_id":null,"digest":null,"old_state":null,"new_state":null,"evaluation_id":null,"reason":null,"correlation_id":"c"}`,
+			`{"id":"evt_1","time":"2026-01-02T02:04:05Z","actor":{"type":"system","id":null,"name":null},"action":"release.expire","result":"ok","submission_id":null,"release_id":null,"digest":null,"old_state":null,"new_state":null,"evaluation_id":null,"details":null,"reason":null,"correlation_id":"c"}`,
 		},
 		{
 			audit.Event{
 				ID: "evt_2", Time: at, Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Kim"}, Action: "submission.reject", Result: audit.Refused,
-				SubmissionID: "sub_1", ReleaseID: "rel_1", Digest: "ab", OldState: "A", NewState: "B", EvaluationID: "evl_1", Reason: "why", CorrelationID: "c",
+				SubmissionID: "sub_1", ReleaseID: "rel_1", Digest: "ab", OldState: "A", NewState: "B", EvaluationID: "evl_1", Details: map[string]any{"form_version": "form-1"}, Reason: "why", CorrelationID: "c",
 			},
-			`{"id":"evt_2","time":"2026-01-02T02:04:05Z","actor":{"type":"user","id":"usr_1","name":"Kim"},"action":"submission.reject","result":"refused","submission_id":"sub_1","release_id":"rel_1","digest":{"algorithm":"sha256","value":"ab"},"old_state":"A","new_state":"B","evaluation_id":"evl_1","reason":"why","correlation_id":"c"}`,
+			`{"id":"evt_2","time":"2026-01-02T02:04:05Z","actor":{"type":"user","id":"usr_1","name":"Kim"},"action":"submission.reject","result":"refused","submission_id":"sub_1","release_id":"rel_1","digest":{"algorithm":"sha256","value":"ab"},"old_state":"A","new_state":"B","evaluation_id":"evl_1","details":{"form_version":"form-1"},"reason":"why","correlation_id":"c"}`,
 		},
 	} {
 		if got, err := json.Marshal(tt.event); err != nil || string(got) != tt.want {

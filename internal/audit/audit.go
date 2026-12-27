@@ -51,6 +51,7 @@ type Event struct {
 	OldState      string
 	NewState      string
 	EvaluationID  string
+	Details       map[string]any // what else the action was about, such as the role and group of a grant
 	Reason        string
 	CorrelationID string // required
 }
@@ -71,23 +72,24 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		d = &digest{"sha256", e.Digest}
 	}
 	return json.Marshal(struct {
-		ID            string    `json:"id"`
-		Time          time.Time `json:"time"`
-		Actor         actor     `json:"actor"`
-		Action        string    `json:"action"`
-		Result        string    `json:"result"`
-		SubmissionID  *string   `json:"submission_id"`
-		ReleaseID     *string   `json:"release_id"`
-		Digest        *digest   `json:"digest"`
-		OldState      *string   `json:"old_state"`
-		NewState      *string   `json:"new_state"`
-		EvaluationID  *string   `json:"evaluation_id"`
-		Reason        *string   `json:"reason"`
-		CorrelationID string    `json:"correlation_id"`
+		ID            string         `json:"id"`
+		Time          time.Time      `json:"time"`
+		Actor         actor          `json:"actor"`
+		Action        string         `json:"action"`
+		Result        string         `json:"result"`
+		SubmissionID  *string        `json:"submission_id"`
+		ReleaseID     *string        `json:"release_id"`
+		Digest        *digest        `json:"digest"`
+		OldState      *string        `json:"old_state"`
+		NewState      *string        `json:"new_state"`
+		EvaluationID  *string        `json:"evaluation_id"`
+		Details       map[string]any `json:"details"`
+		Reason        *string        `json:"reason"`
+		CorrelationID string         `json:"correlation_id"`
 	}{
 		e.ID, e.Time.UTC(), actor{e.Actor.Type, null(e.Actor.ID), null(e.Actor.Name)}, e.Action, e.Result,
 		null(e.SubmissionID), null(e.ReleaseID), d, null(e.OldState), null(e.NewState), null(e.EvaluationID),
-		null(e.Reason), e.CorrelationID,
+		e.Details, null(e.Reason), e.CorrelationID,
 	})
 }
 
@@ -121,16 +123,20 @@ func Record(ctx context.Context, db interface {
 	if !e.Time.IsZero() {
 		at = &e.Time
 	}
+	var details any // stays NULL without details
+	if e.Details != nil {
+		details = e.Details
+	}
 	_, err := db.Exec(ctx, `
 		WITH event AS (
 			INSERT INTO audit_events (id, time, actor_type, actor_id, actor_name, action, result, submission_id,
-				release_id, digest, old_state, new_state, evaluation_id, reason, correlation_id)
-			VALUES ($1, coalesce($2, clock_timestamp()), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+				release_id, digest, old_state, new_state, evaluation_id, details, reason, correlation_id)
+			VALUES ($1, coalesce($2, clock_timestamp()), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 			RETURNING seq
 		)
 		INSERT INTO audit_export SELECT seq FROM event`,
 		id.New("evt"), at, e.Actor.Type, null(e.Actor.ID), null(e.Actor.Name), e.Action, e.Result, null(e.SubmissionID),
-		null(e.ReleaseID), null(e.Digest), null(e.OldState), null(e.NewState), null(e.EvaluationID), null(e.Reason), e.CorrelationID)
+		null(e.ReleaseID), null(e.Digest), null(e.OldState), null(e.NewState), null(e.EvaluationID), details, null(e.Reason), e.CorrelationID)
 	if err != nil {
 		return fmt.Errorf("record audit event: %w", err)
 	}
