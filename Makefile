@@ -11,7 +11,7 @@ GOLANGCILINT_VERSION ?= v2.13.2
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all build image test cover vet fmt lint
+.PHONY: all build image test cover vet fmt lint api-docs
 
 all: build
 
@@ -43,3 +43,7 @@ fmt:
 ## lint: run golangci-lint (config: .golangci.yml)
 lint:
 	$(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCILINT_VERSION) run --timeout 10m
+
+## api-docs: browse the API in Swagger UI, with a mock server to try requests (needs podman)
+api-docs:
+	@scripts/api-docs.sh
