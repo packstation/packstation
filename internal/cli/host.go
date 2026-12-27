@@ -17,6 +17,7 @@ import (
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/policy"
 )
 
 // The commands in this file work on the database directly, so they also work while nobody can sign in.
@@ -61,13 +62,20 @@ func newInitCommand() *cobra.Command {
 	cmd := hostCommand(&cobra.Command{
 		Use:   "init --admin-group NAME",
 		Short: "prepare a new installation",
-		Long:  "Prepare a new installation: give the admin role to a group of the identity provider. Run it once, after packstation migrate.",
+		Long:  "Prepare a new installation: save the first policy, and give the admin role to a group of the identity provider. Run it once, after packstation migrate.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if group == "" {
 			return errors.New("--admin-group cannot be empty")
 		}
-		g, err := access.Init(ctx, db, group, by)
+		var g access.Grant
+		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
+			if g, err = access.Init(ctx, tx, group, by); err != nil {
+				return err
+			}
+			_, err = policy.Save(ctx, tx, policy.First, 0, by)
+			return err
+		})
 		if err != nil {
 			return err
 		}

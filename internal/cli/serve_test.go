@@ -211,7 +211,7 @@ func TestHostCommands(t *testing.T) {
 	}
 	var events string
 	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
-	if want := "operator kim grant.create, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
+	if want := "operator kim grant.create, operator kim policy.save, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
 		t.Errorf("recorded %q, %v, want %q", events, err, want)
 	}
 }

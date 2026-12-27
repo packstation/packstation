@@ -165,7 +165,10 @@ func ListGrants(ctx context.Context, db *pgxpool.Pool, after *Grant, limit int) 
 }
 
 // Init gives the admin role to a group. It fails if somebody can already be an admin.
-func Init(ctx context.Context, db *pgxpool.Pool, adminGroup string, by audit.Source) (Grant, error) {
+func Init(ctx context.Context, db interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}, adminGroup string, by audit.Source,
+) (Grant, error) {
 	var g Grant
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {

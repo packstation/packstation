@@ -1,0 +1,154 @@
+package policy
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/database/dbtest"
+)
+
+var operator = audit.Source{Actor: audit.Actor{Type: audit.Operator, Name: "root"}, CorrelationID: "c"}
+
+func save(t *testing.T, db *pgxpool.Pool, document string, replaces int, by audit.Source) (v Version, err error) {
+	t.Helper()
+	err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		v, err = Save(t.Context(), tx, document, replaces, by)
+		return err
+	})
+	return v, err
+}
+
+func TestSave(t *testing.T) {
+	db := dbtest.New(t)
+	if _, err := Current(t.Context(), db); err == nil {
+		t.Error("a policy in an empty database")
+	}
+	if _, err := save(t, db, First, 1, operator); !errors.Is(err, ErrOutdated) {
+		t.Errorf("replacing a version that does not exist: %v", err)
+	}
+	if v, err := save(t, db, First, 0, operator); err != nil || v.Name() != "policy-1" || v.SavedBy != nil {
+		t.Fatalf("first policy: %+v, %v", v, err)
+	}
+	if _, err := db.Exec(t.Context(), "INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 'ada', 'Ada')"); err != nil {
+		t.Fatal(err)
+	}
+	ada := audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada"}, CorrelationID: "c"}
+	document := head + "# why: see the ticket\n"
+	if v, err := save(t, db, document, 1, ada); err != nil || v.Number != 2 || v.Document != document || v.SavedBy == nil || v.SavedBy.Name != "Ada" {
+		t.Fatalf("second policy: %+v, %v", v, err)
+	}
+	for replaces, want := range map[int]error{0: ErrOutdated, 1: ErrOutdated, 3: ErrOutdated, -1: ErrOutdated} {
+		if _, err := save(t, db, head, replaces, ada); !errors.Is(err, want) {
+			t.Errorf("replacing %d: %v", replaces, err)
+		}
+	}
+	var invalid *InvalidError
+	if _, err := save(t, db, "default: allow\n", 2, ada); !errors.As(err, &invalid) {
+		t.Errorf("an invalid document: %v", err)
+	}
+
+	for number := 2; number < 12; number++ { // of two saves at once, one is refused
+		errs := make(chan error, 2)
+		for i := range 2 {
+			go func() { _, err := save(t, db, fmt.Sprintf("%s# %d\n", head, i), number, ada); errs <- err }()
+		}
+		if a, b := <-errs, <-errs; (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), ErrOutdated) {
+			t.Fatalf("two at once: %v and %v", a, b)
+		}
+	}
+	v, err := Current(t.Context(), db)
+	if err != nil || v.Number != 12 {
+		t.Errorf("in force: %+v, %v", v, err)
+	}
+	events, err := audit.List(t.Context(), db, audit.Filter{Action: "policy.save"}, nil, 100)
+	if err != nil || len(events) != 12 || events[0].Details["policy_version"] != "policy-12" {
+		t.Errorf("%d events, %v", len(events), err)
+	}
+	if _, err := db.Exec(t.Context(), "UPDATE policy_versions SET document = ''"); err == nil {
+		t.Error("the server can change a saved version")
+	}
+}
+
+func TestPreview(t *testing.T) {
+	db := dbtest.New(t)
+	run := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Now()
+	run("INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 'ada', 'Ada')")
+	if _, err := save(t, db, First, 0, operator); err != nil {
+		t.Fatal(err)
+	}
+	evaluate := func(id, sub string, forRelease bool, when time.Time, evidence ...string) {
+		t.Helper()
+		run(`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, destinations, outcome, reason_code, evaluated_at)
+			VALUES ($1, $2, $3, 1, $4, '{}', '{main}', 'REQUIRE_APPROVAL', 'default', $5)`, id, sub, forRelease, strings.Repeat("a", 64), when)
+		for _, e := range evidence {
+			run("INSERT INTO evaluation_evidence (evaluation_id, evidence_id) VALUES ($1, $2)", id, e)
+		}
+	}
+	// add makes a file with one result per verdict. The scanners are clamav, then second.
+	add := func(id, state, audience string, age time.Duration, verdicts ...string) {
+		t.Helper()
+		run(`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_changed_at)
+			VALUES ($1, 'usr_1', '{staff}', 'f', nullif($2, '')::jsonb, '{main}', now(), $3, now())`, id, audience, state)
+		var evidence []string
+		for i, v := range verdicts {
+			scanner := []string{"clamav", "second"}[i]
+			e := fmt.Sprintf("evd_%s_%d", id, i)
+			run("INSERT INTO jobs (id, submission_id, kind, scanner) VALUES ($1, $2, 'scan', $3)", "job_"+e, id, scanner)
+			run(`INSERT INTO evidence (id, job_id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, signature_time, started_at, finished_at)
+				VALUES ($1, $2, $3, '[]', '{}', $4, 1, '1', $5, $5, $5)`, e, "job_"+e, v, strings.Repeat("a", 64), at.Add(-age))
+			evidence = append(evidence, e)
+		}
+		evaluate("evl_"+id, id, false, at.Add(-age), evidence...)
+	}
+	research := `{"uploader": false, "users": [], "groups": ["research"]}`
+	add("automatic", "PENDING_RELEASE", research, time.Hour, "CLEAN", "CLEAN")
+	add("failed", "RELEASE_FAILED", research, time.Hour, "CLEAN")
+	add("nobody", "PENDING_RELEASE", "", time.Hour, "CLEAN")
+	add("external", "PENDING_RELEASE", `{"uploader": true, "users": [], "groups": ["external"]}`, time.Hour, "CLEAN")
+	add("second", "PENDING_RELEASE", research, time.Hour, "CLEAN", "SUSPICIOUS")
+	add("old", "PENDING_RELEASE", research, 100*time.Hour, "CLEAN")
+	add("released", "RELEASED", research, time.Hour, "CLEAN")
+	add("rejected", "REJECTED", research, time.Hour, "CLEAN")
+	add("inspecting", "INSPECTING", research, time.Hour)
+	// Neither an older evaluation nor one of a release attempt counts.
+	evaluate("evl_before", "automatic", false, at.Add(-9*time.Hour))
+	evaluate("evl_attempt", "automatic", true, at)
+
+	p := parse(t, head+`rules:
+  - {name: a, uploaderGroups: [staff], audienceGroups: [research], destinations: [main], release: automatic}
+  - {name: b, audienceGroups: [external], release: deny}
+`)
+	got, err := p.Preview(t.Context(), db, at)
+	want := map[Outcome]int{AllowAutomatic: 2, RequireApproval: 1, Deny: 2, Indeterminate: 1}
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("got %v, %v, want %v", got, err, want)
+	}
+	got, err = parse(t, strings.Replace(head, "default: approval", "default: deny", 1)).Preview(t.Context(), db, at)
+	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 5, Indeterminate: 1}); err != nil || !maps.Equal(got, want) {
+		t.Errorf("deny everything: got %v, %v, want %v", got, err, want)
+	}
+	if v, err := Current(t.Context(), db); err != nil || v.Number != 1 {
+		t.Errorf("a preview saved something: %+v, %v", v, err)
+	}
+}
+
+func TestPreviewOfNothing(t *testing.T) {
+	db := dbtest.New(t)
+	if got, err := parse(t, First).Preview(t.Context(), db, now); err != nil || len(got) != 4 || got[Deny] != 0 {
+		t.Errorf("got %v, %v", got, err)
+	}
+}

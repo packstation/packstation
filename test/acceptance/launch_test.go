@@ -9,11 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/server"
 )
 
@@ -48,7 +51,14 @@ func launch(o options) (url string, stop func(), err error) {
 		return "", nil, errors.Join(err, drop())
 	}
 	by := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "acceptance"}
-	if _, err := access.Init(ctx, db, o.adminGroup, by); err != nil {
+	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if _, err := access.Init(ctx, tx, o.adminGroup, by); err != nil {
+			return err
+		}
+		_, err := policy.Save(ctx, tx, policy.First, 0, by)
+		return err
+	})
+	if err != nil {
 		db.Close()
 		return "", nil, errors.Join(err, drop())
 	}
