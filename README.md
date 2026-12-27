@@ -40,6 +40,7 @@ To send a request, choose **Authorize** first and enter any text as the token. T
 
 ```bash
 make test    # unit tests with the race detector and coverage
+make test-s3 # storage tests against an S3 server in a container, needs podman
 make lint    # golangci-lint
 make image   # container image, built with podman
 ```
