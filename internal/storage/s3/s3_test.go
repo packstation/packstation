@@ -89,6 +89,9 @@ func TestMissingBucketIsNotAMissingObject(t *testing.T) {
 	if err := s.Create(t.Context(), storage.NewKey(), strings.NewReader("x")); err == nil {
 		t.Error("create succeeded")
 	}
+	if err := s.Check(t.Context()); err == nil {
+		t.Error("the check passed")
+	}
 }
 
 // fake returns a store on a server that has no object and leaves the request that would create it to finish.
@@ -165,5 +168,32 @@ func TestNewRefusesABadEndpoint(t *testing.T) {
 		} else if strings.Contains(err.Error(), "secret") {
 			t.Errorf("the error shows the password: %v", err)
 		}
+	}
+}
+
+func TestVersioned(t *testing.T) {
+	for _, tt := range []struct {
+		status int
+		answer string
+		want   bool
+		fails  bool
+	}{
+		{200, `<VersioningConfiguration/>`, false, false},
+		{200, `<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`, true, false},
+		{200, `<VersioningConfiguration><Status>Suspended</Status></VersioningConfiguration>`, false, false},
+		{400, `<Error><Code>NotImplemented</Code></Error>`, false, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tt.status)
+			_, _ = io.WriteString(w, tt.answer)
+		}))
+		s, err := New(Config{Endpoint: srv.URL, Bucket: "bucket", AccessKey: "a", SecretKey: "b"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Versioned(t.Context()); got != tt.want || (err != nil) != tt.fails {
+			t.Errorf("%s: got %v, %v", tt.answer, got, err)
+		}
+		srv.Close()
 	}
 }

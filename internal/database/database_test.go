@@ -1,0 +1,178 @@
+package database_test
+
+import (
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/database/dbtest"
+)
+
+func connect(t *testing.T, url string) *pgx.Conn {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(t.Context()) })
+	return conn
+}
+
+func wantError(t *testing.T, err error, text string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), text) {
+		t.Errorf("got error %v, want one that mentions %q", err, text)
+	}
+}
+
+func TestMigrate(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	_, err := database.Open(t.Context(), server)
+	wantError(t, err, "run packstation migrate")
+
+	// Two at the same time, as with two containers that start together.
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { _, _, err := database.Migrate(t.Context(), owner, server); errs <- err }()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	from, to, err := database.Migrate(t.Context(), owner, server)
+	if err != nil || from != to || to == 0 {
+		t.Errorf("again: from %d to %d, %v", from, to, err)
+	}
+	db, err := database.Open(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	conn := connect(t, owner)
+	if _, err := conn.Exec(t.Context(), "INSERT INTO schema_migrations (version) VALUES (9999)"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = database.Open(t.Context(), server)
+	wantError(t, err, "newer")
+	_, _, err = database.Migrate(t.Context(), owner, server)
+	wantError(t, err, "newer")
+
+	if _, err := conn.Exec(t.Context(), "DELETE FROM schema_migrations WHERE version >= $1", to); err != nil {
+		t.Fatal(err)
+	}
+	_, err = database.Open(t.Context(), server)
+	wantError(t, err, "too old")
+}
+
+func TestTheServerCannotRunAsTheOwner(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	_, _, err := database.Migrate(t.Context(), owner, owner)
+	wantError(t, err, "different users")
+
+	if _, _, err := database.Migrate(t.Context(), owner, server); err != nil {
+		t.Fatal(err)
+	}
+	_, err = database.Open(t.Context(), owner)
+	wantError(t, err, "can change audit events")
+
+	conn := connect(t, owner)
+	for _, right := range []string{"UPDATE", "UPDATE (reason)", "DELETE", "TRUNCATE"} {
+		user := pgx.Identifier{conn.Config().Database}.Sanitize() // the server's user is named like the database
+		if _, err := conn.Exec(t.Context(), "GRANT "+right+" ON audit_events TO "+user); err != nil {
+			t.Fatal(err)
+		}
+		_, err := database.Open(t.Context(), server)
+		wantError(t, err, "can change audit events")
+
+		// The next migration takes back what somebody added by hand.
+		if _, _, err := database.Migrate(t.Context(), owner, server); err != nil {
+			t.Fatal(err)
+		}
+		db, err := database.Open(t.Context(), server)
+		if err != nil {
+			t.Fatalf("after %s was taken back: %v", right, err)
+		}
+		db.Close()
+	}
+}
+
+// What the server can do to each table. A record that never changes has no UPDATE and no DELETE. A new table must be
+// added here, so nobody forgets to think about it.
+func TestRightsOfTheServer(t *testing.T) {
+	want := map[string]string{
+		"schema_migrations":   "SELECT",
+		"users":               "SELECT INSERT UPDATE(email,name)",
+		"groups":              "SELECT INSERT",
+		"grants":              "SELECT INSERT DELETE",
+		"policy_versions":     "SELECT INSERT",
+		"submissions":         "SELECT INSERT UPDATE(state,state_changed_at,state_reason)",
+		"objects":             "SELECT INSERT",
+		"jobs":                "SELECT INSERT UPDATE(attempts,error,status)",
+		"evidence":            "SELECT INSERT",
+		"evaluations":         "SELECT INSERT",
+		"evaluation_evidence": "SELECT INSERT",
+		"authorizations":      "SELECT INSERT",
+		"releases":            "SELECT INSERT UPDATE(status,status_changed_at)",
+		"audit_events":        "SELECT INSERT",
+		"audit_export":        "SELECT INSERT DELETE",
+	}
+	rows, err := dbtest.New(t).Query(t.Context(), `
+		SELECT relname::text, concat_ws(' ',
+			CASE WHEN has_table_privilege(c.oid, 'SELECT') THEN 'SELECT' END,
+			CASE WHEN has_table_privilege(c.oid, 'INSERT') THEN 'INSERT' END,
+			CASE WHEN has_table_privilege(c.oid, 'UPDATE') THEN 'UPDATE' END,
+			(SELECT 'UPDATE(' || string_agg(attname, ',' ORDER BY attname) || ')' FROM pg_attribute
+				WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped
+				AND has_column_privilege(c.oid, attnum, 'UPDATE') AND NOT has_table_privilege(c.oid, 'UPDATE')),
+			CASE WHEN has_table_privilege(c.oid, 'DELETE') THEN 'DELETE' END,
+			CASE WHEN has_table_privilege(c.oid, 'TRUNCATE') THEN 'TRUNCATE' END)
+		FROM pg_class c WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	var table, rights string
+	if _, err := pgx.ForEachRow(rows, []any{&table, &rights}, func() error { got[table] = rights; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range slices.Sorted(maps.Keys(got)) {
+		if got[table] != want[table] {
+			t.Errorf("%s: got %q, want %q", table, got[table], want[table])
+		}
+		delete(want, table)
+	}
+	for table := range want {
+		t.Errorf("there is no table %s", table)
+	}
+}
+
+func TestAuditEventsCannotBeChanged(t *testing.T) {
+	db := dbtest.New(t)
+	for _, sql := range []string{"UPDATE audit_events SET reason = 'x'", "DELETE FROM audit_events", "TRUNCATE audit_events", "DROP TABLE audit_events"} {
+		_, err := db.Exec(t.Context(), sql)
+		if pg := (*pgconn.PgError)(nil); !errors.As(err, &pg) || pg.Code != "42501" {
+			t.Errorf("%s: got %v, want a refusal", sql, err)
+		}
+	}
+}
+
+func TestErrorsDoNotShowThePassword(t *testing.T) {
+	for _, url := range []string{"postgres://u:geheim@127.0.0.1:1/db", "postgres://u:geheim@127.0.0.1:port/db", "host=127.0.0.1 port=x password=geheim"} {
+		_, open := database.Open(t.Context(), url)
+		_, _, migrate := database.Migrate(t.Context(), url, "postgres://other@127.0.0.1/db")
+		_, _, server := database.Migrate(t.Context(), "postgres://other@127.0.0.1:1/db", url)
+		for _, err := range []error{open, migrate, server} {
+			if err == nil || strings.Contains(err.Error(), "geheim") {
+				t.Errorf("%s: got %v", url, err)
+			}
+		}
+	}
+}

@@ -96,3 +96,14 @@ func TestListLeavesOutOtherFiles(t *testing.T) {
 		t.Errorf("listed %q, %v", o.Key, err)
 	}
 }
+
+func TestCheckFindsAMissingDirectory(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir)
+	if err := os.RemoveAll(filepath.Join(dir, "objects")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Check(t.Context()); err == nil {
+		t.Error("the check passed without the directory")
+	}
+}

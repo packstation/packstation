@@ -3,10 +3,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/signal"
 	"runtime"
@@ -15,7 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/podcd/packstation/internal/config"
-	"github.com/podcd/packstation/internal/server"
+	"github.com/podcd/packstation/internal/database"
 )
 
 // Version is set at build time with -ldflags "-X .../internal/cli.Version=...".
@@ -45,7 +45,7 @@ func newRootCommand() *cobra.Command {
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
-	root.AddCommand(newServeCommand(), newVersionCommand())
+	root.AddCommand(newServeCommand(), newMigrateCommand(), newVersionCommand())
 	return root
 }
 
@@ -54,24 +54,49 @@ func newServeCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "run the main instance",
+		Long:  "Run the main instance. Logs go to stderr and audit events, as lines of JSON, to stdout.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := config.Load(path, os.LookupEnv)
 			if err != nil {
 				return err
 			}
-			log := newLogger(cmd.ErrOrStderr(), cfg.Log)
-			var lc net.ListenConfig
-			ln, err := lc.Listen(cmd.Context(), "tcp", cfg.Listen)
+			return serve(cmd.Context(), cfg, cmd.OutOrStdout(), newLogger(cmd.ErrOrStderr(), cfg.Log))
+		},
+	}
+	configFlag(cmd, &path)
+	return cmd
+}
+
+func newMigrateCommand() *cobra.Command {
+	var path string
+	cmd := &cobra.Command{
+		Use:   "migrate",
+		Short: "create or update the database schema",
+		Long:  "Create or update the database schema, and give the user of database.url its rights. Run it before the first start and after every update.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := config.Load(path, os.LookupEnv)
 			if err != nil {
 				return err
 			}
-			log.Info("listening", "address", ln.Addr().String(), "version", Version)
-			return server.Run(cmd.Context(), ln, log)
+			if cfg.Database.URL == "" || cfg.Database.MigrationURL == "" {
+				return errors.New("database.url and database.migrationUrl must be set")
+			}
+			from, to, err := database.Migrate(cmd.Context(), cfg.Database.MigrationURL, cfg.Database.URL)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "schema version %d, was %d\n", to, from)
+			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&path, "config", "c", os.Getenv("PACKSTATION_CONFIG"), "configuration file (default: $PACKSTATION_CONFIG)")
+	configFlag(cmd, &path)
 	return cmd
+}
+
+func configFlag(cmd *cobra.Command, path *string) {
+	cmd.Flags().StringVarP(path, "config", "c", os.Getenv("PACKSTATION_CONFIG"), "configuration file (default: $PACKSTATION_CONFIG)")
 }
 
 func newVersionCommand() *cobra.Command {

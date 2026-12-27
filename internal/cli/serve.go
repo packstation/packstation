@@ -1,0 +1,91 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/config"
+	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/server"
+	"github.com/podcd/packstation/internal/storage"
+	"github.com/podcd/packstation/internal/storage/filesystem"
+	"github.com/podcd/packstation/internal/storage/s3"
+)
+
+const startTimeout = 30 * time.Second
+
+func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.Logger) error {
+	if err := cfg.CheckServe(); err != nil {
+		return err
+	}
+	starting, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+	db, err := database.Open(starting, cfg.Database.URL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	quarantine, err := openStore(starting, "quarantine", cfg.Storage.Quarantine, log)
+	if err != nil {
+		return err
+	}
+	release, err := openStore(starting, "release", cfg.Storage.Release, log)
+	if err != nil {
+		return err
+	}
+	ready := func(ctx context.Context) error {
+		return errors.Join(named("database", db.Ping(ctx)), named("quarantine", quarantine.Check(ctx)), named("release", release.Check(ctx)))
+	}
+
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	var exporting sync.WaitGroup
+	defer exporting.Wait()
+	exportCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	exporting.Go(func() { audit.Export(exportCtx, db, events, log) })
+
+	log.Info("listening", "address", ln.Addr().String(), "version", Version)
+	return server.Run(ctx, ln, server.Handler(ready, log), log)
+}
+
+func openStore(ctx context.Context, name string, cfg config.Store, log *slog.Logger) (storage.Store, error) {
+	if cfg.Path != "" {
+		s, err := filesystem.New(cfg.Path)
+		return s, named(name, err)
+	}
+	s, err := s3.New(s3.Config{
+		Endpoint: cfg.S3.Endpoint, Region: cfg.S3.Region, Bucket: cfg.S3.Bucket,
+		AccessKey: cfg.S3.AccessKey, SecretKey: cfg.S3.SecretKey,
+	})
+	if err != nil {
+		return nil, named(name, err)
+	}
+	if err := s.Check(ctx); err != nil {
+		return nil, named(name, err)
+	}
+	switch versioned, err := s.Versioned(ctx); {
+	case err != nil:
+		log.Warn("cannot tell whether the bucket keeps old versions; if it does, deleted files stay in it", "store", name, "error", err)
+	case versioned:
+		return nil, named(name, errors.New("versioning is on in the bucket, so deleted files would stay in it: turn it off"))
+	}
+	return s, nil
+}
+
+func named(name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", name, err)
+}

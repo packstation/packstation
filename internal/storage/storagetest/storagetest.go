@@ -101,6 +101,12 @@ func Run(t *testing.T, open func(t *testing.T) storage.Store) {
 		}
 	})
 
+	t.Run("can be reached", func(t *testing.T) {
+		if err := open(t).Check(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+
 	t.Run("deletes", func(t *testing.T) {
 		s, key, other := open(t), storage.NewKey(), storage.NewKey()
 		create(t, s, key, []byte("a"))

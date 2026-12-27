@@ -198,3 +198,9 @@ func (s *Store) sync(dir string) error {
 	}
 	return errors.Join(d.Sync(), d.Close())
 }
+
+// Check looks for the directory of the objects. It is gone when a disk is no longer mounted.
+func (s *Store) Check(_ context.Context) error {
+	_, err := s.root.Stat(objects)
+	return err
+}

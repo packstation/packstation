@@ -42,6 +42,8 @@ type Store interface {
 	// RemoveUnfinished removes what is left of writes that started before the given time and never finished,
 	// for example because the process was killed. List does not show them. It returns how many it removed.
 	RemoveUnfinished(ctx context.Context, before time.Time) (int, error)
+	// Check reports whether the store can be reached.
+	Check(ctx context.Context) error
 }
 
 var keyPattern = regexp.MustCompile(`^[A-Z2-7]{26}$`)
