@@ -22,6 +22,7 @@ var notBuilt = []string{
 	"releaseSubmission", "rejectSubmission", "retrySubmission", "cancelSubmission",
 	"listReleases", "getRelease", "downloadRelease", "checkDownload", "revokeRelease",
 	"getPolicy", "replacePolicy", "previewPolicy",
+	"getComplianceForm", "replaceComplianceForm",
 	"listGrants", "createGrant", "deleteGrant",
 	"listEvents",
 }

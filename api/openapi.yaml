@@ -32,6 +32,8 @@ tags:
     description: Files that an audience can download
   - name: Policy
     description: The rules that decide what can be released
+  - name: Compliance
+    description: What uploaders declare about a file
   - name: Grants
     description: Roles given to groups
   - name: Events
@@ -726,6 +728,47 @@ paths:
         "422": {$ref: "#/components/responses/Invalid"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/compliance-form:
+    get:
+      tags: [Compliance]
+      operationId: getComplianceForm
+      summary: Read the compliance form
+      description: The questions an uploader answers when creating a submission. A new installation asks none.
+      x-permission: submissions:create or submissions:read or compliance:manage
+      responses:
+        "200": {$ref: "#/components/responses/ComplianceForm"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+    put:
+      tags: [Compliance]
+      operationId: replaceComplianceForm
+      summary: Replace the compliance form
+      description: |
+        Saves the form as a new version. It applies to new submissions; existing ones keep their version and answers.
+
+        A new required field stops automated uploads until they send an answer for it.
+      x-permission: compliance:manage
+      parameters:
+        - name: replaces
+          in: query
+          required: true
+          description: The version you started from. If another version is in force, nothing is saved and you get `form_outdated`.
+          schema: {$ref: "#/components/schemas/FormVersion"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ComplianceFormRequest"}
+      responses:
+        "200": {$ref: "#/components/responses/ComplianceForm"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/grants:
     get:
       tags: [Grants]
@@ -951,6 +994,15 @@ components:
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Policy"}
+    ComplianceForm:
+      description: The form in force
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ComplianceForm"}
+          examples:
+            form: {$ref: "#/components/examples/ComplianceForm"}
     BadRequest:
       description: "`bad_request`: the request cannot be read, for example broken JSON or an upload that ended early"
       headers:
@@ -983,7 +1035,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Conflict:
-      description: "`state_conflict`, `evaluation_outdated`, `upload_in_progress`, `already_exists`, `policy_outdated` or `idempotency_key_reused`"
+      description: "`state_conflict`, `evaluation_outdated`, `upload_in_progress`, `already_exists`, `policy_outdated`, `form_outdated` or `idempotency_key_reused`"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -1000,6 +1052,7 @@ components:
           schema: {$ref: "#/components/schemas/Error"}
           examples:
             reasonMissing: {$ref: "#/components/examples/ErrorReasonMissing"}
+            answerMissing: {$ref: "#/components/examples/ErrorAnswerMissing"}
             policyDenied: {$ref: "#/components/examples/ErrorPolicyDenied"}
     LimitReached:
       description: "`limit_reached`: you have too many open submissions or too many bytes in quarantine"
@@ -1119,6 +1172,7 @@ components:
         - audit:read
         - rbac:manage
         - policy:manage
+        - compliance:manage
         - components:manage
 
     StateChange:
@@ -1198,12 +1252,9 @@ components:
           uniqueItems: true
           default: [main]
           items: {$ref: "#/components/schemas/DestinationName"}
-        metadata:
-          type: object
-          description: Your own keys and values, for example a ticket number. Packstation stores and returns them.
-          maxProperties: 32
-          additionalProperties: {type: string, maxLength: 1024}
-          examples: [{ticket: CHG-12345}]
+        compliance:
+          $ref: "#/components/schemas/ComplianceRequest"
+          description: Required if the form has a required field
 
     Submission:
       type: object
@@ -1217,7 +1268,7 @@ components:
         - object
         - requested_audience
         - requested_destinations
-        - metadata
+        - compliance
         - upload
         - evaluation
         - release_id
@@ -1248,9 +1299,7 @@ components:
         requested_destinations:
           type: array
           items: {$ref: "#/components/schemas/DestinationName"}
-        metadata:
-          type: object
-          additionalProperties: {type: string}
+        compliance: {$ref: "#/components/schemas/Compliance"}
         upload:
           description: Where to send the bytes; `null` once the upload is complete or cancelled
           oneOf:
@@ -1273,6 +1322,113 @@ components:
             - type: "null"
         created_at: {type: string, format: date-time}
         state_changed_at: {type: string, format: date-time}
+
+    FormVersion: {type: string, pattern: "^form-[0-9]+$", examples: [form-4]}
+
+    FormFieldId:
+      type: string
+      description: Names the field in requests. Keep it when you change the label.
+      pattern: "^[a-z][a-z0-9_]{0,62}$"
+      examples: [classification]
+
+    FormFieldType:
+      type: string
+      description: |
+        How the field is answered:
+        - `choice`: one of `choices`
+        - `yes_no`: `true` or `false`
+        - `text`: up to 2000 characters
+        - `date`: a day, for example `2026-01-31`
+      enum: [choice, yes_no, text, date]
+
+    ComplianceFormRequest:
+      type: object
+      required: [fields]
+      additionalProperties: false
+      properties:
+        fields:
+          type: array
+          description: In the order they are shown. An empty list asks nothing.
+          maxItems: 50
+          items:
+            type: object
+            required: [id, label, type, required]
+            additionalProperties: false
+            properties:
+              id: {$ref: "#/components/schemas/FormFieldId"}
+              label: {type: string, minLength: 1, maxLength: 200}
+              help: {type: [string, "null"], maxLength: 1000}
+              type: {$ref: "#/components/schemas/FormFieldType"}
+              choices:
+                description: Required with `choice`, not allowed with other types
+                type: [array, "null"]
+                minItems: 1
+                maxItems: 100
+                uniqueItems: true
+                items: {type: string, minLength: 1, maxLength: 200}
+              required: {type: boolean, description: Whether an upload needs an answer}
+
+    ComplianceForm:
+      type: object
+      required: [version, fields, saved_at, saved_by]
+      properties:
+        version: {$ref: "#/components/schemas/FormVersion"}
+        fields:
+          type: array
+          description: In the order they are shown
+          items:
+            type: object
+            required: [id, label, help, type, choices, required]
+            properties:
+              id: {$ref: "#/components/schemas/FormFieldId"}
+              label: {type: string}
+              help: {type: [string, "null"]}
+              type: {$ref: "#/components/schemas/FormFieldType"}
+              choices:
+                description: "`null` unless `type` is `choice`"
+                type: [array, "null"]
+                items: {type: string}
+              required: {type: boolean, description: Whether an upload needs an answer}
+        saved_at: {type: string, format: date-time}
+        saved_by:
+          description: "`null` for the empty form a new installation starts with"
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+
+    ComplianceRequest:
+      type: object
+      required: [answers]
+      additionalProperties: false
+      properties:
+        form_version:
+          $ref: "#/components/schemas/FormVersion"
+          description: The form you filled in. If another version is in force, nothing is created and you get `form_outdated`. Without it, the answers are checked against the form in force.
+        answers:
+          type: object
+          description: The answers by field ID
+          additionalProperties:
+            type: [string, boolean]
+            maxLength: 2000
+          examples: [{classification: Internal, personal_data: false, ticket: CHG-12345}]
+
+    Compliance:
+      type: object
+      description: What the uploader declared. Packstation does not check whether it is true.
+      required: [form_version, answers]
+      properties:
+        form_version: {$ref: "#/components/schemas/FormVersion"}
+        answers:
+          type: array
+          description: Every field of that form version, in its order
+          items:
+            type: object
+            required: [field_id, label, type, value]
+            properties:
+              field_id: {$ref: "#/components/schemas/FormFieldId"}
+              label: {type: string, description: The question as the uploader saw it}
+              type: {$ref: "#/components/schemas/FormFieldType"}
+              value: {type: [string, boolean, "null"], description: "`null` if an optional field was not answered"}
 
     Authorization:
       type: object
@@ -1531,9 +1687,10 @@ components:
         - `submitter`: uploads files and follows their own
         - `releaser`: reads all submissions, releases, rejects and revokes
         - `auditor`: reads the audit trail
+        - `security_officer`: changes the compliance form
         - `admin`: everything except releasing own uploads
         - `self_release`: may release own uploads, together with a role that can release
-      enum: [submitter, releaser, auditor, admin, self_release]
+      enum: [submitter, releaser, auditor, security_officer, admin, self_release]
 
     GrantRequest:
       type: object
@@ -1566,7 +1723,7 @@ components:
 
     Event:
       type: object
-      required: [id, time, actor, action, result, submission_id, release_id, digest, old_state, new_state, evaluation_id, reason, correlation_id]
+      required: [id, time, actor, action, result, submission_id, release_id, digest, old_state, new_state, evaluation_id, compliance, reason, correlation_id]
       properties:
         id: {$ref: "#/components/schemas/EventId"}
         time: {type: string, format: date-time}
@@ -1606,6 +1763,11 @@ components:
           oneOf:
             - $ref: "#/components/schemas/EvaluationId"
             - type: "null"
+        compliance:
+          description: The answers, on the event of a new submission; `null` on every other event
+          oneOf:
+            - $ref: "#/components/schemas/Compliance"
+            - type: "null"
         reason: {type: [string, "null"]}
         correlation_id: {type: string}
 
@@ -1626,6 +1788,7 @@ components:
             - upload_in_progress
             - already_exists
             - policy_outdated
+            - form_outdated
             - idempotency_key_reused
             - release_inactive
             - too_large
@@ -1662,7 +1825,12 @@ components:
         object: null
         requested_audience: {uploader: true, users: [], groups: [research]}
         requested_destinations: [main]
-        metadata: {ticket: CHG-12345}
+        compliance:
+          form_version: form-4
+          answers:
+            - {field_id: classification, label: Classification, type: choice, value: Internal}
+            - {field_id: personal_data, label: Does the file contain personal data?, type: yes_no, value: false}
+            - {field_id: ticket, label: Change ticket, type: text, value: null}
         upload:
           path: /api/v1/submissions/sub_7Qk2mX9aLr4T/content
           max_bytes: 2000000000
@@ -1686,7 +1854,12 @@ components:
           bytes: 48210932
         requested_audience: {uploader: true, users: [], groups: [research]}
         requested_destinations: [main]
-        metadata: {ticket: CHG-12345}
+        compliance:
+          form_version: form-4
+          answers:
+            - {field_id: classification, label: Classification, type: choice, value: Internal}
+            - {field_id: personal_data, label: Does the file contain personal data?, type: yes_no, value: false}
+            - {field_id: ticket, label: Change ticket, type: text, value: null}
         upload: null
         evaluation:
           id: evl_2Hx6vP3wDk9S
@@ -1723,3 +1896,20 @@ components:
         rule: never-external
         fields: [{field: "audience.groups[1]", message: external is not allowed.}]
         correlation_id: 5f0c2c1e8a7b4d39
+    ErrorAnswerMissing:
+      summary: A required compliance answer is missing
+      value:
+        code: invalid
+        message: The request is not valid.
+        fields: [{field: compliance.answers.classification, message: An answer is required.}]
+        correlation_id: 5f0c2c1e8a7b4d39
+    ComplianceForm:
+      summary: Three questions
+      value:
+        version: form-4
+        fields:
+          - {id: classification, label: Classification, help: See the handbook for information security, type: choice, choices: [Public, Internal, Confidential], required: true}
+          - {id: personal_data, label: Does the file contain personal data?, help: null, type: yes_no, choices: null, required: true}
+          - {id: ticket, label: Change ticket, help: null, type: text, choices: null, required: false}
+        saved_at: "2026-01-01T09:00:00Z"
+        saved_by: {id: usr_6Mv3nT8hYs5K, name: Alex Example}
