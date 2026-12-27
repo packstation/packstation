@@ -1,0 +1,201 @@
+package workflow_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/database/dbtest"
+	. "github.com/podcd/packstation/internal/workflow"
+)
+
+// allowed lists every change of state by a person (u), a worker (w) or the system (s). It is written out a second
+// time, so that a slip in the table of the package shows.
+const allowed = `
+RECEIVING         QUARANTINED s, CANCELLED us
+QUARANTINED       INSPECTING w, CANCELLED u
+INSPECTING        EVALUATING s, INSPECTION_FAILED s, REJECTED s, CANCELLED u
+INSPECTION_FAILED QUARANTINED u, REJECTED u, CANCELLED u
+EVALUATING        PENDING_RELEASE s, RELEASING s, REJECTED s, QUARANTINED s, INSPECTION_FAILED s
+PENDING_RELEASE   RELEASING u, REJECTED u, EVALUATING s, QUARANTINED s, CANCELLED u
+RELEASING         RELEASED s, RELEASE_FAILED s, REJECTED s
+RELEASE_FAILED    RELEASING u, REJECTED u, EVALUATING s, QUARANTINED s
+RELEASED          REVOKED us, EXPIRED s
+REJECTED
+CANCELLED
+REVOKED
+EXPIRED`
+
+var actors = map[string]audit.Actor{
+	"u": {Type: audit.User, ID: "usr_1", Name: "Kim"},
+	"w": {Type: audit.Worker, ID: "cmp_1"},
+	"s": {Type: audit.System},
+	"m": {Type: audit.Mirror, ID: "cmp_2"},
+	"o": {Type: audit.Operator},
+}
+
+func create(t *testing.T, db *pgxpool.Pool) string {
+	t.Helper()
+	if _, err := db.Exec(t.Context(), "INSERT INTO users (id, issuer, subject) VALUES ('usr_1', 'i', 's') ON CONFLICT DO NOTHING"); err != nil {
+		t.Fatal(err)
+	}
+	var sub string
+	err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
+		sub, err = Create(t.Context(), tx, Submission{Uploader: actors["u"], Filename: "a.txt", Destinations: []string{"main"}}, "c0")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sub
+}
+
+func move(ctx context.Context, db *pgxpool.Pool, s Step) error {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error { return Move(ctx, tx, s) })
+}
+
+func value[T any](t *testing.T, db *pgxpool.Pool, sql string, args ...any) (v T) {
+	t.Helper()
+	if err := db.QueryRow(t.Context(), sql, args...).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestOnlyTheListedChanges(t *testing.T) {
+	db := dbtest.New(t)
+	sub := create(t, db)
+	want := map[[3]string]bool{}
+	var states []string
+	for line := range strings.Lines(strings.TrimSpace(allowed)) {
+		from, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		states = append(states, from)
+		for change := range strings.SplitSeq(rest, ",") {
+			if to, by, ok := strings.Cut(strings.TrimSpace(change), " "); ok {
+				for _, a := range by {
+					want[[3]string{from, to, string(a)}] = true
+				}
+			}
+		}
+	}
+
+	for _, from := range states {
+		for _, to := range states {
+			for by, actor := range actors {
+				if _, err := db.Exec(t.Context(), "UPDATE submissions SET state = $1", from); err != nil {
+					t.Fatal(err)
+				}
+				before := value[int](t, db, "SELECT count(*) FROM audit_events")
+				err := move(t.Context(), db, Step{Submission: sub, To: State(to), Actor: actor, CorrelationID: "c"})
+				state, events := value[string](t, db, "SELECT state FROM submissions"), value[int](t, db, "SELECT count(*) FROM audit_events")-before
+				if want[[3]string{from, to, by}] {
+					if err != nil || state != to || events != 1 {
+						t.Errorf("%s to %s by %s: got %v, state %s, %d events", from, to, actor.Type, err, state, events)
+					}
+				} else if !errors.Is(err, ErrNotAllowed) || state != from || events != 0 {
+					t.Errorf("%s to %s by %s must be refused: got %v, state %s, %d events", from, to, actor.Type, err, state, events)
+				}
+			}
+		}
+	}
+}
+
+func TestEventsDescribeTheChange(t *testing.T) {
+	db := dbtest.New(t)
+	sub := create(t, db)
+	digest := strings.Repeat("ab", 32)
+	err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), "INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ('obj_1', $1, $2, 3, 'K')", sub, digest); err != nil {
+			return err
+		}
+		return Move(t.Context(), tx, Step{Submission: sub, To: Quarantined, Actor: actors["s"], CorrelationID: "c1"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := move(t.Context(), db, Step{Submission: sub, To: Cancelled, Actor: actors["u"], Reason: "wrong file", CorrelationID: "c2"}); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, _ := db.Query(t.Context(), `
+		SELECT concat_ws(' ', action, actor_type, actor_id, actor_name, coalesce(old_state, '-'), new_state, result, left(digest, 4), reason, correlation_id)
+		FROM audit_events WHERE submission_id = $1 ORDER BY seq`, sub)
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	want := []string{
+		"submission.create user usr_1 Kim - RECEIVING ok c0",
+		"submission.store system RECEIVING QUARANTINED ok abab c1",
+		"submission.cancel user usr_1 Kim QUARANTINED CANCELLED ok abab wrong file c2",
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("got  %q, %v\nwant %q", got, err, want)
+	}
+	if !value[bool](t, db, `SELECT s.state_reason = 'wrong file' AND s.state_changed_at = e.time AND s.created_at < e.time
+		FROM submissions s JOIN audit_events e ON e.submission_id = s.id AND e.new_state = s.state`) {
+		t.Error("the submission and its last event do not agree on the time or the reason")
+	}
+}
+
+func TestMoveIsUndoneWithoutItsEvent(t *testing.T) {
+	db := dbtest.New(t)
+	sub := create(t, db)
+	if err := move(t.Context(), db, Step{Submission: sub, To: Cancelled, Actor: actors["u"]}); err == nil {
+		t.Error("an event without a correlation ID was accepted")
+	}
+	if state := value[string](t, db, "SELECT state FROM submissions"); state != string(Receiving) {
+		t.Errorf("the state is %s, although there is no event for it", state)
+	}
+}
+
+func TestMoveOfAnUnknownSubmission(t *testing.T) {
+	if err := move(t.Context(), dbtest.New(t), Step{Submission: "sub_x", To: Cancelled, Actor: actors["u"], CorrelationID: "c"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("got %v, want ErrNotFound", err)
+	}
+}
+
+// Two people act on the same file at the same moment: one wins, the other is refused.
+func TestOnlyOneOfTwoChangesWins(t *testing.T) {
+	db := dbtest.New(t)
+	for range 10 {
+		sub := create(t, db)
+		errs := make(chan error, 2)
+		for range 2 {
+			go func() {
+				errs <- move(t.Context(), db, Step{Submission: sub, To: Cancelled, Actor: actors["u"], CorrelationID: "c"})
+			}()
+		}
+		a, b := <-errs, <-errs
+		if (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), ErrNotAllowed) {
+			t.Errorf("got %v and %v, want one success and one refusal", a, b)
+		}
+		if n := value[int](t, db, "SELECT count(*) FROM audit_events WHERE submission_id = $1", sub); n != 2 {
+			t.Errorf("%d events, want 2", n)
+		}
+	}
+}
+
+// A transaction that began first can make its change last. The times must still be in the order of the changes.
+func TestTimesFollowTheOrderOfTheChanges(t *testing.T) {
+	db := dbtest.New(t)
+	sub := create(t, db)
+	err := pgx.BeginFunc(t.Context(), db, func(early pgx.Tx) error {
+		if _, err := early.Exec(t.Context(), "SELECT now()"); err != nil {
+			return err
+		}
+		if err := move(t.Context(), db, Step{Submission: sub, To: Quarantined, Actor: actors["s"], CorrelationID: "c"}); err != nil {
+			return err
+		}
+		return Move(t.Context(), early, Step{Submission: sub, To: Cancelled, Actor: actors["u"], CorrelationID: "c"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !value[bool](t, db, "SELECT max(time) FILTER (WHERE new_state = 'CANCELLED') > max(time) FILTER (WHERE new_state = 'QUARANTINED') FROM audit_events") {
+		t.Error("the last change has an earlier time than the one before it")
+	}
+}

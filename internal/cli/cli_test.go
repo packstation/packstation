@@ -24,6 +24,13 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+func TestMigrateNeedsBothURLs(t *testing.T) {
+	t.Setenv("PACKSTATION_DATABASE_URL", "postgres://packstation@127.0.0.1:1/p")
+	if _, err := run(t, "migrate"); err == nil || !strings.Contains(err.Error(), "migrationUrl") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestServeRefusesMissingConfig(t *testing.T) {
 	if _, err := run(t, "serve", "--config", t.TempDir()+"/missing.yaml"); err == nil {
 		t.Fatal("serve started without the configuration file it was given")

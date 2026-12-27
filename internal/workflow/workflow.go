@@ -1,0 +1,175 @@
+// Package workflow moves a submission from one state to the next. No other code changes the state.
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/id"
+)
+
+// State is where a submission is on its way.
+type State string
+
+// The states. The last four are final.
+const (
+	Receiving        State = "RECEIVING"
+	Quarantined      State = "QUARANTINED"
+	Inspecting       State = "INSPECTING"
+	InspectionFailed State = "INSPECTION_FAILED"
+	Evaluating       State = "EVALUATING"
+	PendingRelease   State = "PENDING_RELEASE"
+	Releasing        State = "RELEASING"
+	ReleaseFailed    State = "RELEASE_FAILED"
+	Released         State = "RELEASED"
+	Rejected         State = "REJECTED"
+	Cancelled        State = "CANCELLED"
+	Revoked          State = "REVOKED"
+	Expired          State = "EXPIRED"
+)
+
+var (
+	// ErrNotFound means there is no such submission.
+	ErrNotFound = errors.New("submission not found")
+	// ErrNotAllowed means the submission cannot go from its state to the wanted one, or not by this actor.
+	ErrNotAllowed = errors.New("change of state not allowed")
+)
+
+// transitions lists every change of state: from, to, who makes it, and its name in the audit trail. Anything else
+// is refused. Permissions and conditions, such as the outcome of an evaluation, are checked by the caller.
+var transitions = []struct {
+	from, to State
+	by       string // type of actor; policy acts as the system
+	action   string
+}{
+	{Receiving, Quarantined, audit.System, "submission.store"},
+	{Receiving, Cancelled, audit.System, "submission.cancel"}, // not uploaded in time
+	{Quarantined, Inspecting, audit.Worker, "submission.inspect"},
+	{Inspecting, Evaluating, audit.System, "submission.evaluate"},
+	{Inspecting, InspectionFailed, audit.System, "submission.fail_inspection"},
+	{Inspecting, Rejected, audit.System, "submission.reject"}, // object missing or damaged
+	{Releasing, Rejected, audit.System, "submission.reject"},  // object missing or damaged
+	{InspectionFailed, Quarantined, audit.User, "submission.retry"},
+	{InspectionFailed, Rejected, audit.User, "submission.reject"},
+
+	{Evaluating, PendingRelease, audit.System, "submission.hold"},
+	{Evaluating, Releasing, audit.System, "submission.release"},
+	{Evaluating, Rejected, audit.System, "submission.reject"},
+	{Evaluating, Quarantined, audit.System, "submission.inspect_again"},
+	{Evaluating, InspectionFailed, audit.System, "submission.fail_inspection"},
+
+	{PendingRelease, Releasing, audit.User, "submission.release"},
+	{PendingRelease, Rejected, audit.User, "submission.reject"},
+	{PendingRelease, Evaluating, audit.System, "submission.evaluate"},       // policy changed
+	{PendingRelease, Quarantined, audit.System, "submission.inspect_again"}, // evidence too old
+
+	{Releasing, Released, audit.System, "release.create"},
+	{Releasing, ReleaseFailed, audit.System, "submission.fail_release"},
+	{ReleaseFailed, Releasing, audit.User, "submission.retry"},
+	{ReleaseFailed, Rejected, audit.User, "submission.reject"},
+	{ReleaseFailed, Evaluating, audit.System, "submission.evaluate"},       // policy changed
+	{ReleaseFailed, Quarantined, audit.System, "submission.inspect_again"}, // evidence too old
+
+	{Released, Revoked, audit.User, "release.revoke"},
+	{Released, Revoked, audit.System, "release.revoke"}, // stored bytes changed
+	{Released, Expired, audit.System, "release.expire"},
+
+	{Receiving, Cancelled, audit.User, "submission.cancel"},
+	{Quarantined, Cancelled, audit.User, "submission.cancel"},
+	{Inspecting, Cancelled, audit.User, "submission.cancel"},
+	{InspectionFailed, Cancelled, audit.User, "submission.cancel"},
+	{PendingRelease, Cancelled, audit.User, "submission.cancel"},
+}
+
+func action(from, to State, by string) (string, bool) {
+	for _, t := range transitions {
+		if t.from == from && t.to == to && t.by == by {
+			return t.action, true
+		}
+	}
+	return "", false
+}
+
+// Audience is who can download a file.
+type Audience struct {
+	Uploader bool     `json:"uploader"`
+	Users    []string `json:"users"`
+	Groups   []string `json:"groups"`
+}
+
+// Submission is what an uploader asks for.
+type Submission struct {
+	Uploader       audit.Actor
+	UploaderGroups []string // from the token of this request
+	Filename       string
+	Audience       *Audience // nil if none was requested
+	Destinations   []string
+}
+
+// Create adds a submission in the state Receiving and records it. It returns the ID.
+func Create(ctx context.Context, tx pgx.Tx, s Submission, correlationID string) (string, error) {
+	sub := id.New("sub")
+	var at time.Time
+	err := tx.QueryRow(ctx, `
+		INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations,
+			state, created_at, state_changed_at)
+		SELECT $1, $2, coalesce($3::text[], '{}'), $4, $5, $6, $7, t, t FROM clock_timestamp() t
+		RETURNING created_at`,
+		sub, s.Uploader.ID, s.UploaderGroups, s.Filename, s.Audience, s.Destinations, Receiving).Scan(&at)
+	if err != nil {
+		return "", fmt.Errorf("create submission: %w", err)
+	}
+	return sub, audit.Record(ctx, tx, audit.Event{
+		Time: at, Actor: s.Uploader, Action: "submission.create", Result: audit.OK, SubmissionID: sub,
+		NewState: string(Receiving), CorrelationID: correlationID,
+	})
+}
+
+// Step is one change of state.
+type Step struct {
+	Submission    string
+	To            State
+	Actor         audit.Actor
+	Reason        string // shown to everyone who can read the submission, so it must not name a policy rule
+	EvaluationID  string // the evaluation that decided, if one did
+	CorrelationID string
+}
+
+// Move changes the state of a submission and records it. Everything that belongs to the change, such as new jobs or
+// the release, goes into the same transaction and comes first.
+func Move(ctx context.Context, tx pgx.Tx, s Step) error {
+	// The lock makes a second change wait until this transaction ends. It then sees the new state.
+	var from State
+	err := tx.QueryRow(ctx, "SELECT state FROM submissions WHERE id = $1 FOR UPDATE", s.Submission).Scan(&from)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("move submission: %w", err)
+	}
+	name, ok := action(from, s.To, s.Actor.Type)
+	if !ok {
+		return fmt.Errorf("%w: from %s to %s by %s", ErrNotAllowed, from, s.To, s.Actor.Type)
+	}
+
+	e := audit.Event{
+		Actor: s.Actor, Action: name, Result: audit.OK, SubmissionID: s.Submission, OldState: string(from),
+		NewState: string(s.To), EvaluationID: s.EvaluationID, Reason: s.Reason, CorrelationID: s.CorrelationID,
+	}
+	err = tx.QueryRow(ctx, `
+		UPDATE submissions SET state = $2, state_reason = nullif($3, ''), state_changed_at = clock_timestamp()
+		WHERE id = $1
+		RETURNING state_changed_at,
+			coalesce((SELECT digest FROM objects WHERE submission_id = $1), ''),
+			coalesce((SELECT id FROM releases WHERE submission_id = $1), '')`,
+		s.Submission, s.To, s.Reason).Scan(&e.Time, &e.Digest, &e.ReleaseID)
+	if err != nil {
+		return fmt.Errorf("move submission: %w", err)
+	}
+	return audit.Record(ctx, tx, e)
+}

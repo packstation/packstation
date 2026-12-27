@@ -217,3 +217,24 @@ func (s *Store) RemoveUnfinished(ctx context.Context, before time.Time) (int, er
 	}
 	return n, nil
 }
+
+// Check asks the server for the bucket.
+func (s *Store) Check(ctx context.Context) error {
+	ok, err := s.client.BucketExists(ctx, s.bucket)
+	if err != nil {
+		return fmt.Errorf("s3: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("s3: there is no bucket %q", s.bucket)
+	}
+	return nil
+}
+
+// Versioned reports whether the bucket keeps a copy of every object that is deleted.
+func (s *Store) Versioned(ctx context.Context) (bool, error) {
+	v, err := s.client.GetBucketVersioning(ctx, s.bucket)
+	if err != nil {
+		return false, fmt.Errorf("s3: %w", err)
+	}
+	return v.Enabled(), nil // a bucket where it was suspended deletes new objects for good
+}

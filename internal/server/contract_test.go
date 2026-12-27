@@ -2,6 +2,9 @@ package server
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,7 +20,7 @@ import (
 // notBuilt lists the operations of the contract that the server does not have yet. Remove an operation
 // when you add its route.
 var notBuilt = []string{
-	"getReadiness", "getMe", "searchUsers", "searchGroups",
+	"getMe", "searchUsers", "searchGroups",
 	"createSubmission", "listSubmissions", "countSubmissions", "getSubmission", "uploadContent", "listInspections", "listHistory",
 	"releaseSubmission", "rejectSubmission", "retrySubmission", "cancelSubmission",
 	"listReleases", "getRelease", "downloadRelease", "checkDownload", "revokeRelease",
@@ -41,7 +44,7 @@ func loadContract(t *testing.T) *openapi3.T {
 
 func TestServerHasTheRoutesOfTheContract(t *testing.T) {
 	served := map[string]bool{}
-	for _, r := range routes() {
+	for _, r := range routes(nil, nil) {
 		served[r.pattern] = true
 	}
 	doc := loadContract(t)
@@ -92,8 +95,22 @@ func TestServerHasTheRoutesOfTheContract(t *testing.T) {
 }
 
 func TestResponsesMatchTheContract(t *testing.T) {
-	h := checkContract(t, Handler())
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil))
+	for _, tt := range []struct {
+		path   string
+		ready  error
+		status int
+	}{
+		{"/healthz", errors.New("down"), http.StatusNoContent},
+		{"/readyz", nil, http.StatusNoContent},
+		{"/readyz", errors.New("down"), http.StatusServiceUnavailable},
+	} {
+		h := checkContract(t, Handler(func(context.Context) error { return tt.ready }, slog.New(slog.DiscardHandler)))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.path, nil))
+		if rec.Code != tt.status || rec.Body.Len() != 0 {
+			t.Errorf("%s with error %v: got %d %q, want %d and no text", tt.path, tt.ready, rec.Code, rec.Body, tt.status)
+		}
+	}
 }
 
 // checkContract wraps h and fails the test when a response is not what the contract describes. It does not
