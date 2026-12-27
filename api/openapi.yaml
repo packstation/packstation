@@ -12,7 +12,7 @@ info:
 
     **Errors** share one format. `code` is stable, so programs can rely on it. `message` is for people and can change.
 
-    **Repeating a request.** Send an `Idempotency-Key` with a `POST` to repeat it safely after a lost response. The same key and body return the first response again. A key belongs to you and is kept for 24 hours.
+    **Repeating a request.** Send an `Idempotency-Key` with a `POST` to repeat it safely after a lost response. The same key and body return the first successful response again, even if the policy or the compliance form has changed since. After an error, you can use the key again, also with a corrected body. A key belongs to you and is kept for 24 hours.
 
     **Growth.** New fields and new values can appear at any time. Ignore fields you do not know, and treat an unknown error `code` by its status code.
 
@@ -747,7 +747,7 @@ paths:
       description: |
         Saves the form as a new version. It applies to new submissions; existing ones keep their version and answers.
 
-        A new required field stops automated uploads until they send an answer for it.
+        Automated uploads that still send the old answers are refused after you add a required field, remove or rename a field, remove a choice, or change a type.
       x-permission: compliance:manage
       parameters:
         - name: replaces
@@ -1092,7 +1092,7 @@ components:
       examples: [Wrong version of the dataset]
     GroupName:
       type: string
-      description: Group name as the identity provider sends it
+      description: Group name as the identity provider sends it. Names are compared exactly, upper and lower case included.
       minLength: 1
       maxLength: 255
       examples: [research]
@@ -1327,7 +1327,7 @@ components:
 
     FormFieldId:
       type: string
-      description: Names the field in requests. Keep it when you change the label.
+      description: Names the field in requests. It is unique within a form. Keep it when you change the label.
       pattern: "^[a-z][a-z0-9_]{0,62}$"
       examples: [classification]
 
@@ -1336,7 +1336,7 @@ components:
       description: |
         How the field is answered:
         - `choice`: one of `choices`
-        - `yes_no`: `true` or `false`
+        - `yes_no`: the JSON value `true` or `false`, not text
         - `text`: up to 2000 characters
         - `date`: a day, for example `2026-01-31`
       enum: [choice, yes_no, text, date]
@@ -1348,7 +1348,7 @@ components:
       properties:
         fields:
           type: array
-          description: In the order they are shown. An empty list asks nothing.
+          description: In the order they are shown. An empty list asks nothing. Two fields with the same `id` are `invalid`.
           maxItems: 50
           items:
             type: object
@@ -1370,7 +1370,7 @@ components:
 
     ComplianceForm:
       type: object
-      required: [version, fields, saved_at, saved_by]
+      required: [version, fields, saved_at]
       properties:
         version: {$ref: "#/components/schemas/FormVersion"}
         fields:
@@ -1391,7 +1391,7 @@ components:
               required: {type: boolean, description: Whether an upload needs an answer}
         saved_at: {type: string, format: date-time}
         saved_by:
-          description: "`null` for the empty form a new installation starts with"
+          description: Only with `compliance:manage`. `null` for the empty form a new installation starts with.
           oneOf:
             - $ref: "#/components/schemas/User"
             - type: "null"
@@ -1406,7 +1406,10 @@ components:
           description: The form you filled in. If another version is in force, nothing is created and you get `form_outdated`. Without it, the answers are checked against the form in force.
         answers:
           type: object
-          description: The answers by field ID
+          description: |
+            The answers by field ID. Leave out a field that has no answer. Empty text, or text with only spaces, counts as no answer.
+
+            An answer to a field that is not in the form is `invalid`.
           additionalProperties:
             type: [string, boolean]
             maxLength: 2000
@@ -1576,7 +1579,7 @@ components:
           uniqueItems: true
           default: [main]
           items: {$ref: "#/components/schemas/DestinationName"}
-        expires_at: {type: [string, "null"], format: date-time, description: Downloads end at this time. `null` means never.}
+        expires_at: {type: [string, "null"], format: date-time, description: Downloads end at this time. `null` means never. A time in the past is `invalid`.}
         reason:
           description: Required when you release your own upload
           oneOf:
@@ -1699,7 +1702,7 @@ components:
       properties:
         role: {$ref: "#/components/schemas/Role"}
         group: {$ref: "#/components/schemas/GroupName"}
-        expires_at: {type: [string, "null"], format: date-time, description: The grant ends at this time. `null` means never.}
+        expires_at: {type: [string, "null"], format: date-time, description: The grant ends at this time. `null` means never. A time in the past is `invalid`.}
 
     Grant:
       type: object
@@ -1723,7 +1726,7 @@ components:
 
     Event:
       type: object
-      required: [id, time, actor, action, result, submission_id, release_id, digest, old_state, new_state, evaluation_id, compliance, reason, correlation_id]
+      required: [id, time, actor, action, result, submission_id, release_id, digest, old_state, new_state, evaluation_id, compliance, details, reason, correlation_id]
       properties:
         id: {$ref: "#/components/schemas/EventId"}
         time: {type: string, format: date-time}
@@ -1768,6 +1771,15 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Compliance"
             - type: "null"
+        details:
+          type: [object, "null"]
+          description: |
+            What else the action was about; `null` if there is nothing more to say. More actions and keys can be added.
+
+            - A grant was created or deleted: `grant_id`, `role`, `group`, `expires_at`
+            - A policy was saved: `policy_version`
+            - A compliance form was saved: `form_version`
+          examples: [{grant_id: grt_1Xa7dJ4pQe8Z, role: releaser, group: research, expires_at: null}]
         reason: {type: [string, "null"]}
         correlation_id: {type: string}
 
