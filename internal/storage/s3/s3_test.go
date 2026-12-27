@@ -1,0 +1,169 @@
+package s3
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/minio/minio-go/v7"
+
+	"github.com/podcd/packstation/internal/storage"
+	"github.com/podcd/packstation/internal/storage/storagetest"
+)
+
+// newBucket returns a store in a new bucket of the server that `make test-s3` starts, or of any other server
+// named by the same variables.
+func newBucket(t *testing.T) *Store {
+	t.Helper()
+	endpoint := os.Getenv("PACKSTATION_TEST_S3_ENDPOINT")
+	if endpoint == "" {
+		t.Skip("PACKSTATION_TEST_S3_ENDPOINT is not set; run make test-s3")
+	}
+	s, err := New(Config{
+		Endpoint:  endpoint,
+		Region:    os.Getenv("PACKSTATION_TEST_S3_REGION"),
+		Bucket:    "packstation-test-" + strings.ToLower(storage.NewKey()),
+		AccessKey: os.Getenv("PACKSTATION_TEST_S3_ACCESS_KEY"),
+		SecretKey: os.Getenv("PACKSTATION_TEST_S3_SECRET_KEY"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.client.MakeBucket(t.Context(), s.bucket, minio.MakeBucketOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	bucket := s.bucket // a test may change s.bucket
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) // t.Context() has ended here
+		defer cancel()
+		for o := range s.client.ListObjectsIter(ctx, bucket, minio.ListObjectsOptions{Recursive: true}) {
+			_ = s.client.RemoveObject(ctx, bucket, o.Key, minio.RemoveObjectOptions{})
+		}
+		if err := s.client.RemoveBucket(ctx, bucket); err != nil {
+			t.Errorf("the test bucket stays on the server: %v", err)
+		}
+	})
+	return s
+}
+
+func TestStore(t *testing.T) {
+	storagetest.Run(t, func(t *testing.T) storage.Store { return newBucket(t) })
+}
+
+func TestCreateLosesARace(t *testing.T) { storagetest.RunRace(t, newBucket(t)) }
+
+func TestRemoveUnfinished(t *testing.T) {
+	s, key := newBucket(t), storage.NewKey()
+	id, err := s.client.NewMultipartUpload(t.Context(), s.bucket, key, minio.PutObjectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.client.PutObjectPart(t.Context(), s.bucket, key, id, 1, strings.NewReader("half"), 4, minio.PutObjectPartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		before time.Time
+		want   int
+	}{{time.Now().Add(-time.Hour), 0}, {time.Now().Add(time.Hour), 1}, {time.Now().Add(time.Hour), 0}} {
+		if n, err := s.RemoveUnfinished(t.Context(), tt.before); n != tt.want || err != nil {
+			t.Errorf("before %v: removed %d, %v; want %d", tt.before, n, err, tt.want)
+		}
+	}
+}
+
+// A missing bucket is a wrong configuration. Taken for a missing object, it would make every file look lost.
+func TestMissingBucketIsNotAMissingObject(t *testing.T) {
+	s := newBucket(t)
+	s.bucket += "-gone"
+	if _, err := s.Open(t.Context(), storage.NewKey()); err == nil || errors.Is(err, storage.ErrNotFound) {
+		t.Errorf("open: got %v", err)
+	}
+	if err := s.Create(t.Context(), storage.NewKey(), strings.NewReader("x")); err == nil {
+		t.Error("create succeeded")
+	}
+}
+
+// fake returns a store on a server that has no object and leaves the request that would create it to finish.
+func fake(t *testing.T, finish http.HandlerFunc) *Store {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		q := r.URL.Query()
+		switch {
+		case r.Method == http.MethodHead:
+			w.WriteHeader(http.StatusNotFound)
+		case r.Method == http.MethodPost && q.Has("uploads"):
+			_, _ = io.WriteString(w, `<InitiateMultipartUploadResult><UploadId>1</UploadId></InitiateMultipartUploadResult>`)
+		case r.Method == http.MethodPut && q.Has("partNumber"):
+			w.Header().Set("ETag", `"part"`)
+		case r.Method == http.MethodPut, r.Method == http.MethodPost:
+			finish(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	s, err := New(Config{Endpoint: srv.URL, Bucket: "bucket", AccessKey: "a", SecretKey: "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func taken(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusPreconditionFailed)
+	_, _ = io.WriteString(w, `<Error><Code>PreconditionFailed</Code></Error>`)
+}
+
+// The same as the race above, but without a server, so that it always runs.
+func TestCreateAsksTheServerNotToReplace(t *testing.T) {
+	for _, size := range []int{1, partSize + 1} {
+		var condition string
+		s := fake(t, func(w http.ResponseWriter, r *http.Request) {
+			condition = r.Header.Get("If-None-Match")
+			taken(w)
+		})
+		if err := s.Create(t.Context(), storage.NewKey(), bytes.NewReader(make([]byte, size))); !errors.Is(err, storage.ErrExists) {
+			t.Errorf("%d bytes: got %v, want ErrExists", size, err)
+		}
+		if condition != "*" {
+			t.Errorf("%d bytes: If-None-Match is %q, want *", size, condition)
+		}
+	}
+}
+
+// The server creates the object, but its answer is lost. The client asks again and hears that the key is taken.
+// Create cannot know whose object that is, so it must not report success.
+func TestCreateFailsWhenTheAnswerIsLost(t *testing.T) {
+	for _, size := range []int{1, partSize + 1} {
+		var requests atomic.Int32
+		s := fake(t, func(w http.ResponseWriter, _ *http.Request) {
+			if requests.Add(1) == 1 {
+				panic(http.ErrAbortHandler) // closes the connection without an answer
+			}
+			taken(w)
+		})
+		if err := s.Create(t.Context(), storage.NewKey(), bytes.NewReader(make([]byte, size))); !errors.Is(err, storage.ErrExists) {
+			t.Errorf("%d bytes: got %v, want ErrExists", size, err)
+		}
+		if n := requests.Load(); n != 2 {
+			t.Errorf("%d bytes: %d requests to create the object, want 2", size, n)
+		}
+	}
+}
+
+func TestNewRefusesABadEndpoint(t *testing.T) {
+	for _, endpoint := range []string{"", "s3.example.org", "ftp://s3.example.org", "https://", "https://s3.example.org/bucket", "https://key:secret@s3.example.org"} {
+		if _, err := New(Config{Endpoint: endpoint, Bucket: "bucket"}); err == nil {
+			t.Errorf("accepted %q", endpoint)
+		} else if strings.Contains(err.Error(), "secret") {
+			t.Errorf("the error shows the password: %v", err)
+		}
+	}
+}

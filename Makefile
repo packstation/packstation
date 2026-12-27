@@ -11,7 +11,7 @@ GOLANGCILINT_VERSION ?= v2.13.2
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all build image test cover vet fmt lint api-docs
+.PHONY: all build image test test-s3 cover vet fmt lint api-docs
 
 all: build
 
@@ -28,6 +28,10 @@ image:
 ## test: unit tests with the race detector and coverage
 test:
 	$(GO) test $(RACE) -covermode=atomic -coverprofile=coverage.out -coverpkg=./... ./...
+
+## test-s3: storage tests against an S3 server in a container (needs podman)
+test-s3:
+	@GO="$(GO)" scripts/test-s3.sh $(RACE)
 
 ## cover: coverage per package, then the HTML report in the browser
 cover: test
