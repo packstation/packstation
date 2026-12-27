@@ -1,0 +1,79 @@
+package acceptance
+
+import (
+	"net/http"
+	"testing"
+)
+
+func TestTheAuditTrailCannotBeChanged(t *testing.T) {
+	newPerson(t, "auditor") // leaves an event
+	events := call(t, admin, "GET", "/api/v1/events", nil).want(t, http.StatusOK).items()
+	if len(events) == 0 {
+		t.Fatal("a new grant leaves no event")
+	}
+	id, _ := events[0].(map[string]any)["id"].(string)
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		for _, path := range []string{"/api/v1/events", "/api/v1/events/" + id} {
+			if r := send(t, admin.token(), method, path, map[string]any{}); r.status != http.StatusNotFound && r.status != http.StatusMethodNotAllowed {
+				t.Errorf("%s %s answers %d", method, path, r.status)
+			}
+		}
+	}
+}
+
+func TestEveryActionIsRecordedWithThePersonWhoDidIt(t *testing.T) {
+	uploader, releaser, group := newPerson(t, "submitter"), newPerson(t, "releaser"), unique("group")
+	recipient := member(group)
+	events := func(who person, query string) int {
+		t.Helper()
+		return len(call(t, admin, "GET", "/api/v1/events?limit=200&actor_id="+who.id(t)+"&"+query, nil).want(t, http.StatusOK).items())
+	}
+	recorded := func(what string, who person, query string, act func()) {
+		t.Helper()
+		before := events(who, query)
+		act()
+		if events(who, query) == before {
+			t.Errorf("%s leaves no event with this person", what)
+		}
+	}
+	ready := func() string {
+		id := upload(t, uploader, content(verdictClean))
+		reach(t, releaser, id, "PENDING_RELEASE")
+		return id
+	}
+
+	recorded("a new submission", uploader, "result=ok", func() { create(t, uploader, "a.pdf") })
+	first, second, third := ready(), ready(), ready()
+	recorded("a release", releaser, "result=ok&submission_id="+first, func() {
+		release(t, releaser, first, audience(group)).want(t, http.StatusAccepted)
+	})
+	recorded("a rejection", releaser, "result=ok&submission_id="+second, func() {
+		call(t, releaser, "POST", "/api/v1/submissions/"+second+"/reject", map[string]any{"reason": "No"}).want(t, http.StatusOK)
+	})
+	recorded("a cancellation", uploader, "result=ok&submission_id="+third, func() {
+		call(t, uploader, "POST", "/api/v1/submissions/"+third+"/cancel", nil).want(t, http.StatusOK)
+	})
+	rel := reach(t, releaser, first, "RELEASED").str("release_id")
+	recorded("a download", recipient, "release_id="+rel, func() { download(t, recipient, rel).want(t, http.StatusOK) })
+	recorded("a refused download", releaser, "result=refused&release_id="+rel, func() { download(t, releaser, rel).want(t, http.StatusForbidden) })
+	recorded("a revocation", releaser, "result=ok&release_id="+rel, func() {
+		call(t, releaser, "POST", "/api/v1/releases/"+rel+"/revoke", map[string]any{"reason": "No"}).want(t, http.StatusOK)
+	})
+}
+
+// A grant can be deleted. Afterwards only the audit trail says who had which role.
+func TestTheAuditTrailSaysWhoGotWhichRole(t *testing.T) {
+	boss, group := newPerson(t, "admin"), unique("group")
+	id := call(t, boss, "POST", "/api/v1/grants", map[string]any{"role": "releaser", "group": group}).want(t, http.StatusCreated).str("id")
+	call(t, boss, "DELETE", "/api/v1/grants/"+id, nil).want(t, http.StatusNoContent)
+	events := call(t, admin, "GET", "/api/v1/events?actor_id="+boss.id(t), nil).want(t, http.StatusOK).items()
+	if len(events) != 2 {
+		t.Fatalf("%d events for a new and a deleted grant, want 2", len(events))
+	}
+	for _, e := range events {
+		details, _ := e.(map[string]any)["details"].(map[string]any)
+		if details["role"] != "releaser" || details["group"] != group {
+			t.Errorf("the event does not name role and group: %v", e)
+		}
+	}
+}
