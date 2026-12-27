@@ -1,0 +1,23 @@
+# Audit events
+
+Packstation records every change as an audit event, with the user, time, IP address and file. Requests that are denied because of a missing permission are recorded too.
+
+Events are stored in the database and are read-only in the API and UI. A database admin can still modify them, so export them to a separate system.
+
+## Search events
+
+Requires the `auditor` or `admin` role. Filter by user, action, filename or time:
+
+```bash
+curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/events?filename=report' | jq
+```
+
+Requests with an invalid token are written to the server log only.
+
+## Export events
+
+`packstation serve` writes each event to stdout as one line of JSON. The server log goes to stderr. Collect stdout with your log collector, and store it where Packstation admins do not have write access.
+
+- After a restart, the export continues where it stopped.
+- After a crash, an event can be exported twice with the same `id`. Deduplicate by `id`.
+- If stdout is blocked, the export pauses and shutdown waits for it. Events stay in the database.
