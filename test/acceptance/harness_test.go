@@ -29,6 +29,7 @@ import (
 const (
 	apiAudience = "packstation"
 	adminGroup  = "acceptance-admins"
+	clientID    = "acceptance-client" // the application that asked for the tokens
 	maxUpload   = 1 << 20
 	patience    = 15 * time.Second // for work that runs in the background
 )
@@ -251,6 +252,7 @@ func (p person) token() string { return idp.token(p.claims()) }
 func (p person) claims() map[string]any {
 	return map[string]any{
 		"iss": idp.server.URL, "aud": apiAudience, "sub": p.sub, "name": p.name, "email": p.email, "groups": p.groups,
+		"azp": clientID, "client_id": clientID, // providers differ in which one they use
 		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(),
 	}
 }

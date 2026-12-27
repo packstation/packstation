@@ -1,7 +1,9 @@
 package acceptance
 
 import (
+	"net"
 	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -75,5 +77,28 @@ func TestTheAuditTrailSaysWhoGotWhichRole(t *testing.T) {
 		if details["role"] != "releaser" || details["group"] != group {
 			t.Errorf("the event does not name role and group: %v", e)
 		}
+	}
+}
+
+func TestAnAuditorFindsOutWhoDidWhatFromWhere(t *testing.T) {
+	uploader, auditor := newPerson(t, "submitter"), newPerson(t, "auditor")
+	name := unique("contract") + ".pdf"
+	// Anyone can send this header. It counts only when it comes from a proxy that the configuration names.
+	id := call(t, uploader, "POST", "/api/v1/submissions", map[string]any{"filename": name}, "X-Forwarded-For", "203.0.113.9").want(t, http.StatusCreated).str("id")
+
+	found := call(t, auditor, "GET", "/api/v1/users?q="+url.QueryEscape(uploader.name), nil).want(t, http.StatusOK).items()
+	if len(found) != 1 || found[0].(map[string]any)["id"] != uploader.id(t) {
+		t.Fatalf("the auditor searched for %s and found %v", uploader.name, found)
+	}
+	events := call(t, auditor, "GET", "/api/v1/events?actor_id="+uploader.id(t)+"&submission_id="+id, nil).want(t, http.StatusOK).items()
+	if len(events) != 1 {
+		t.Fatalf("%d events for a new submission, want 1", len(events))
+	}
+	e := events[0].(map[string]any)
+	if e["filename"] != name || e["client_id"] != clientID {
+		t.Errorf("the event does not say which file and which application: %v", e)
+	}
+	if ip, _ := e["source_ip"].(string); !net.ParseIP(ip).IsLoopback() {
+		t.Errorf("source_ip is %q, want the address of this computer", ip)
 	}
 }

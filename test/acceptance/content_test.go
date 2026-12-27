@@ -189,6 +189,9 @@ func TestLookingAtADownloadIsNotADownload(t *testing.T) {
 	before = events() // the refused look may be recorded
 	download(t, member, id).want(t, http.StatusOK)
 	eventually(t, "the download is in the audit trail", func() bool { return events() > before })
+	eventually(t, "one download is counted", func() bool {
+		return call(t, admin, "GET", "/api/v1/releases/"+id, nil).want(t, http.StatusOK).at("download_count") == 1.0
+	})
 }
 
 func TestAnUploadIsWhatTheUploaderSent(t *testing.T) {
