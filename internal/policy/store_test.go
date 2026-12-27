@@ -42,7 +42,7 @@ func TestSave(t *testing.T) {
 	}
 	ada := audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada"}, CorrelationID: "c"}
 	document := head + "# why: see the ticket\n"
-	if v, err := save(t, db, document, 1, ada); err != nil || v.Number != 2 || v.Document != document || v.SavedBy == nil || v.SavedBy.Name != "Ada" {
+	if v, err := save(t, db, document, 1, ada); err != nil || v.Number != 2 || v.Document != document || v.SavedBy == nil || v.SavedBy.Name != "Ada" || v.SavedBy.Source == "" || v.SavedBy.Source == "Ada" {
 		t.Fatalf("second policy: %+v, %v", v, err)
 	}
 	for replaces, want := range map[int]error{0: ErrOutdated, 1: ErrOutdated, 3: ErrOutdated, -1: ErrOutdated} {

@@ -98,7 +98,7 @@ paths:
       operationId: searchUsers
       summary: Search users
       description: Finds people who have signed in at least once, to choose an audience or to look up their events. Others cannot be named in an audience yet; release to one of their groups instead.
-      x-permission: submissions:release or audit:read
+      x-permission: submissions:release or audit:read or rbac:manage
       parameters:
         - $ref: "#/components/parameters/Search"
         - $ref: "#/components/parameters/Limit"
@@ -128,8 +128,8 @@ paths:
       tags: [You]
       operationId: searchGroups
       summary: Search groups for an audience
-      description: Finds groups Packstation has seen in a token or that an admin has registered.
-      x-permission: submissions:create or submissions:release
+      description: Searches the names and display names of all groups that were part of a token, were granted a role, or were registered.
+      x-permission: submissions:create or submissions:release or rbac:manage
       parameters:
         - $ref: "#/components/parameters/Search"
         - $ref: "#/components/parameters/Limit"
@@ -147,11 +147,68 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: {$ref: "#/components/schemas/GroupName"}
+                    items: {$ref: "#/components/schemas/KnownGroup"}
                   next_cursor: {$ref: "#/components/schemas/NextCursor"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+    post:
+      tags: [Grants]
+      operationId: createGroup
+      summary: Register a group
+      description: Adds a group before one of its members has signed in, so that an audience can contain it. Groups in a token or a grant are added automatically. Groups cannot be deleted.
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: {$ref: "#/components/schemas/GroupName"}
+                display_name: {$ref: "#/components/schemas/GroupDisplayName"}
+      responses:
+        "201": {$ref: "#/components/responses/Group"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/groups/{id}:
+    patch:
+      tags: [Grants]
+      operationId: updateGroup
+      summary: Set the display name of a group
+      x-permission: rbac:manage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/GroupId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name]
+              additionalProperties: false
+              properties:
+                display_name: {$ref: "#/components/schemas/GroupDisplayName"}
+      responses:
+        "200": {$ref: "#/components/responses/Group"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
         default: {$ref: "#/components/responses/Failed"}
 
   /api/v1/submissions:
@@ -998,6 +1055,13 @@ components:
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Release"}
+    Group:
+      description: The group
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/KnownGroup"}
     Policy:
       description: The policy in force
       headers:
@@ -1109,6 +1173,37 @@ components:
       minLength: 1
       maxLength: 255
       examples: [research]
+    GroupId: {type: string, pattern: "^grp_[A-Za-z0-9]+$", examples: [grp_3Pd8kV5wQx1B]}
+    GroupDisplayName:
+      type: [string, "null"]
+      description: |
+        Name to show instead of a technical one, for example if the identity provider sends IDs. `null` means none.
+
+        It must differ from the name and display name of every other group, ignoring upper and lower case. If a token contains a new group with this name later, Packstation removes the display name.
+      minLength: 1
+      maxLength: 255
+      examples: [Research]
+    Group:
+      type: object
+      description: Show `display_name` if there is one, together with `name`.
+      required: [id, name, display_name, kind]
+      properties:
+        id: {$ref: "#/components/schemas/GroupId"}
+        name: {$ref: "#/components/schemas/GroupName"}
+        display_name: {$ref: "#/components/schemas/GroupDisplayName"}
+        kind:
+          type: string
+          enum: [directory]
+          description: "`directory`: the identity provider decides who is a member"
+    KnownGroup:
+      allOf:
+        - $ref: "#/components/schemas/Group"
+        - type: object
+          required: [seen]
+          properties:
+            seen:
+              type: boolean
+              description: Whether the group was ever part of a token. If not, check the name for a typing error.
     DestinationName:
       type: string
       description: A named place that serves releases. `main` is this instance.
@@ -1146,24 +1241,33 @@ components:
 
     User:
       type: object
-      required: [id, name]
+      required: [id, name, source]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name:
           type: string
           description: Display name. It can change and is not unique; compare users by `id`.
           examples: [Alex Example]
+        source: {$ref: "#/components/schemas/UserSource"}
+    UserSource:
+      type: string
+      description: |
+        Where the user signs in: the issuer URL of the identity provider.
+
+        Show it next to the name if there can be more than one source. The name comes from the token and can be any text.
+      examples: ["https://sso.example.org"]
 
     Me:
       type: object
-      required: [id, name, groups, permissions]
+      required: [id, name, source, groups, permissions]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name: {type: string}
+        source: {$ref: "#/components/schemas/UserSource"}
         groups:
           type: array
-          description: Your groups, as this token names them
-          items: {$ref: "#/components/schemas/GroupName"}
+          description: The groups in this token
+          items: {$ref: "#/components/schemas/Group"}
         permissions:
           type: array
           description: What your roles allow. Without any you can still find and download releases for you.
@@ -1209,10 +1313,11 @@ components:
 
     FoundUser:
       type: object
-      required: [id, name, email]
+      required: [id, name, source, email]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name: {type: string}
+        source: {$ref: "#/components/schemas/UserSource"}
         email: {type: [string, "null"], description: Tells people with the same name apart. It can change; use `id` in requests.}
 
     Digest:
@@ -1248,7 +1353,7 @@ components:
           items: {$ref: "#/components/schemas/User"}
         groups:
           type: array
-          items: {$ref: "#/components/schemas/GroupName"}
+          items: {$ref: "#/components/schemas/Group"}
 
     SubmissionRequest:
       type: object
@@ -1296,15 +1401,16 @@ components:
         filename: {type: string}
         uploader:
           type: object
-          required: [id, name]
+          required: [id, name, source]
           properties:
             id: {$ref: "#/components/schemas/UserId"}
             name: {type: string}
+            source: {$ref: "#/components/schemas/UserSource"}
             email: {type: [string, "null"], description: To ask the uploader about the file. `null` if their token had none. Only with `submissions:read`.}
         uploader_groups:
           type: array
           description: The uploader's groups at the time of the upload. Policy decides by them.
-          items: {$ref: "#/components/schemas/GroupName"}
+          items: {$ref: "#/components/schemas/Group"}
         object:
           description: The uploaded bytes; `null` until the upload is complete
           oneOf:
@@ -1738,7 +1844,7 @@ components:
         group:
           description: "`null` if the grant is for a user"
           oneOf:
-            - $ref: "#/components/schemas/GroupName"
+            - $ref: "#/components/schemas/Group"
             - type: "null"
         user:
           description: "`null` if the grant is for a group"
@@ -1812,6 +1918,7 @@ components:
             What else the action was about; `null` if there is nothing more to say. More actions and keys can be added.
 
             - A grant was created or deleted: `grant_id`, `role`, `group` or `user_id`, `expires_at`
+            - A group was registered or got another display name: `group`, `display_name`, and `previous_display_name` after a change
             - A policy was saved: `policy_version`
             - A compliance form was saved: `form_version`
           examples: [{grant_id: grt_1Xa7dJ4pQe8Z, role: releaser, group: research, expires_at: null}]
@@ -1883,10 +1990,10 @@ components:
         state: RECEIVING
         state_reason: null
         filename: dataset.zip
-        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example}
-        uploader_groups: [staff]
+        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example, source: "https://sso.example.org"}
+        uploader_groups: [{id: grp_7Fh2rT9cLm4J, name: staff, display_name: null, kind: directory}]
         object: null
-        requested_audience: {uploader: true, users: [], groups: [research]}
+        requested_audience: {uploader: true, users: [], groups: [{id: grp_3Pd8kV5wQx1B, name: research, display_name: Research, kind: directory}]}
         requested_destinations: [main]
         compliance:
           form_version: form-4
@@ -1909,13 +2016,13 @@ components:
         state: PENDING_RELEASE
         state_reason: null
         filename: dataset.zip
-        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example, email: alex@example.org}
-        uploader_groups: [staff]
+        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example, source: "https://sso.example.org", email: alex@example.org}
+        uploader_groups: [{id: grp_7Fh2rT9cLm4J, name: staff, display_name: null, kind: directory}]
         object:
           id: obj_3Wd8cN5eVb1H
           digest: {algorithm: sha256, value: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
           bytes: 48210932
-        requested_audience: {uploader: true, users: [], groups: [research]}
+        requested_audience: {uploader: true, users: [], groups: [{id: grp_3Pd8kV5wQx1B, name: research, display_name: Research, kind: directory}]}
         requested_destinations: [main]
         compliance:
           form_version: form-4
@@ -1930,7 +2037,7 @@ components:
           reason: {code: default, scanner: null, rule: null, message: No rule matched. The policy requires a person to release the file.}
           policy_version: policy-17
           evidence_ids: [evd_5Rn1jF8uMq6B]
-          audience: {uploader: true, users: [], groups: [research]}
+          audience: {uploader: true, users: [], groups: [{id: grp_3Pd8kV5wQx1B, name: research, display_name: Research, kind: directory}]}
           destinations: [main]
           evaluated_at: "2026-01-01T12:03:10Z"
           valid_until: "2026-01-04T12:03:08Z"
@@ -1982,4 +2089,4 @@ components:
           - {id: personal_data, label: "Does the file contain personal data?", help: null, type: yes_no, choices: null, required: true}
           - {id: ticket, label: Change ticket, help: null, type: text, choices: null, required: false}
         saved_at: "2026-01-01T09:00:00Z"
-        saved_by: {id: usr_6Mv3nT8hYs5K, name: Alex Example}
+        saved_by: {id: usr_6Mv3nT8hYs5K, name: Alex Example, source: "https://sso.example.org"}

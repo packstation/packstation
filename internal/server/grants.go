@@ -75,7 +75,7 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 		case errors.Is(err, access.ErrGrantExists):
 			return nil, &problem{status: http.StatusConflict, code: "already_exists", message: "This role is already granted. To change when it ends, delete that grant first."}
 		}
-		return g, err
+		return g, groupProblem(err, "group")
 	})
 }
 

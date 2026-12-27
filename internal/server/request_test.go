@@ -106,7 +106,7 @@ func TestSignIn(t *testing.T) {
 	if got := me.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control: %q", got)
 	}
-	if me.body["name"] != "ada" || fmt.Sprint(me.body["groups"], me.body["permissions"]) != "[staff] []" {
+	if groups, _ := me.body["groups"].([]any); me.body["name"] != "ada" || me.body["source"] != "i" || len(groups) != 1 || groups[0].(map[string]any)["name"] != "staff" || fmt.Sprint(me.body["permissions"]) != "[]" {
 		t.Errorf("me: %s", me.Body)
 	}
 	if _, err := access.Block(t.Context(), db, "ada", true, audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}); err != nil {
@@ -174,19 +174,29 @@ func TestRightsLostDuringTheRequest(t *testing.T) {
 	h, db := newAPI(t)
 	by := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
 	grantsNow := func() int { return len(call(t, h, admin, "GET", "/api/v1/grants", "").items()) }
-	send := func(token, body string, meanwhile func()) answer {
+	group, _ := call(t, h, admin, "POST", "/api/v1/groups", `{"name":"lab"}`).body["id"].(string)
+	request := func(method, path, token, body string, meanwhile func()) answer {
 		t.Helper()
-		r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/grants", &slowly{strings.NewReader(body), meanwhile})
+		r := httptest.NewRequestWithContext(t.Context(), method, path, &slowly{strings.NewReader(body), meanwhile})
 		r.Header.Set("Authorization", "Bearer "+token)
 		a := answer{ResponseRecorder: httptest.NewRecorder()}
 		h.ServeHTTP(a.ResponseRecorder, r)
 		_ = json.Unmarshal(a.Body.Bytes(), &a.body)
 		return a
 	}
+	send := func(token, body string, meanwhile func()) answer {
+		t.Helper()
+		return request("POST", "/api/v1/grants", token, body, meanwhile)
+	}
 	block := func() {
 		if found, err := access.Block(t.Context(), db, "boss", true, by); err != nil || len(found) != 1 {
 			t.Errorf("block: %v, %v", found, err)
 		}
+	}
+	expect(t, "group", request("PATCH", "/api/v1/groups/"+group, "boss:admins", `{"display_name":"Lab"}`, nil), 200, "")
+	expect(t, "blocked while sending a name", request("PATCH", "/api/v1/groups/"+group, "boss:admins", `{"display_name":"Other"}`, block), 401, "unauthenticated")
+	if _, err := access.Block(t.Context(), db, "boss", false, by); err != nil {
+		t.Fatal(err)
 	}
 	expect(t, "blocked while sending", send("boss:admins", `{"role":"auditor","group":"g1"}`, block), 401, "unauthenticated")
 
@@ -331,7 +341,7 @@ func TestCreateGrant(t *testing.T) {
 		t.Errorf("not in UTC: %s", a.Body)
 	}
 	me := call(t, h, admin, "GET", "/api/v1/me", "").body["id"]
-	if by, _ := a.body["created_by"].(map[string]any); by["id"] != me {
+	if by, _ := a.body["created_by"].(map[string]any); by["id"] != me || by["source"] != "i" {
 		t.Errorf("created by %v, want %v", by, me)
 	}
 	expect(t, "large body", call(t, h, admin, "POST", "/api/v1/grants", strings.Repeat(" ", maxBody+1)), 413, "too_large")
@@ -403,6 +413,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 	want := map[string]string{
 		"GET /api/v1/users": "user.list", "GET /api/v1/groups": "group.list", "GET /api/v1/events": "event.list",
 		"GET /api/v1/grants": "grant.list", "POST /api/v1/grants": "grant.create", "DELETE /api/v1/grants/{id}": "grant.delete",
+		"POST /api/v1/groups": "group.create", "PATCH /api/v1/groups/{id}": "group.update",
 	}
 	for _, rt := range (&api{}).routes() {
 		if len(rt.needs) == 0 {
@@ -413,6 +424,31 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		last, err := audit.List(t.Context(), db, audit.Filter{Result: audit.Refused}, nil, 1)
 		if err != nil || len(last) != 1 || last[0].Action != want[rt.pattern] {
 			t.Errorf("%s: recorded %+v, %v, want %q", rt.pattern, last, err, want[rt.pattern])
+		}
+	}
+}
+
+// Whoever grants a role can look for its user or group.
+func TestWhoCanSearch(t *testing.T) {
+	want := map[string]string{"/api/v1/users": "admin auditor releaser", "/api/v1/groups": "admin releaser submitter"}
+	h, _ := newAPI(t)
+	got := map[string][]string{}
+	for _, role := range []string{"admin", "auditor", "releaser", "security_officer", "self_release", "submitter"} {
+		expect(t, role, call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":%q,"group":%q}`, role, role)), 201, "")
+		for path := range want {
+			if call(t, h, "x:"+role, "GET", path+"?q=ab", "").Code == http.StatusOK {
+				got[path] = append(got[path], role)
+			}
+		}
+	}
+	for path, roles := range want {
+		if strings.Join(got[path], " ") != roles {
+			t.Errorf("%s: %q, want %q", path, got[path], roles)
+		}
+	}
+	for _, rt := range (&api{}).routes() {
+		if _, search := want[strings.TrimPrefix(rt.pattern, "GET ")]; search && !slices.Contains(rt.needs, access.RBACManage) {
+			t.Errorf("%s: missing rbac:manage, which another role than admin may get", rt.pattern)
 		}
 	}
 }
@@ -457,6 +493,66 @@ func TestEventFilters(t *testing.T) {
 			t.Errorf("%s: got %v, want %s", query, got, want)
 		}
 	}
+}
+
+func TestGroups(t *testing.T) {
+	h, _ := newAPI(t)
+	id, _ := call(t, h, admin, "POST", "/api/v1/groups", `{"name":"id/1"}`).body["id"].(string)
+	for _, tt := range []struct {
+		method, path, body string
+		status             int
+		code, field        string
+	}{
+		{"POST", "", `{"name":"id/2","display_name":"Lab"}`, 201, "", ""},
+		{"POST", "", `{"name":"id/3","display_name":null}`, 201, "", ""},
+		{"POST", "", `{"name":"id/1"}`, 409, "already_exists", ""},
+		{"POST", "", `{"name":"lab"}`, 422, "invalid", "name"},
+		{"POST", "", `{"name":""}`, 422, "invalid", "name"},
+		{"POST", "", `{"name":"local:staff"}`, 422, "invalid", "name"},
+		{"POST", "", `{"name":" Service:x"}`, 422, "invalid", "name"},
+		{"POST", "", `{"name":"id/4","display_name":"Local:staff"}`, 422, "invalid", "display_name"},
+		{"POST", "", `{"display_name":"X"}`, 422, "invalid", "name"},
+		{"POST", "", `{"name":"id/4","display_name":"LAB"}`, 422, "invalid", "display_name"},
+		{"POST", "", `{"name":"id/4","display_name":""}`, 422, "invalid", "display_name"},
+		{"PATCH", "/" + id, `{"display_name":"Research"}`, 200, "", ""},
+		{"PATCH", "/" + id, `{"display_name":" x"}`, 422, "invalid", "display_name"},
+		{"PATCH", "/" + id, `{"display_name":"Lab"}`, 422, "invalid", "display_name"},
+		{"PATCH", "/" + id, `{"display_name":7}`, 422, "invalid", "display_name"},
+		{"PATCH", "/" + id, `{}`, 422, "invalid", "display_name"},
+		{"PATCH", "/" + id, `{"name":"x","display_name":"y"}`, 422, "invalid", "name"},
+		{"PATCH", "/grp_X", `{"display_name":"y"}`, 404, "not_found", ""},
+		{"POST", "/../grants", `{"role":"auditor","group":"Lab"}`, 422, "invalid", "group"},
+		{"POST", "/../grants", `{"role":"auditor","group":"local:staff"}`, 422, "invalid", "group"},
+	} {
+		path := "/api/v1/groups" + tt.path
+		if tt.path == "/../grants" {
+			path = "/api/v1/grants"
+		}
+		a := call(t, h, admin, tt.method, path, tt.body)
+		expect(t, tt.method+" "+tt.path+" "+tt.body, a, tt.status, tt.code)
+		if fields, _ := a.body["fields"].([]any); tt.field != "" && (len(fields) != 1 || fields[0].(map[string]any)["field"] != tt.field) {
+			t.Errorf("%s: names %v, want %s", tt.body, fields, tt.field)
+		}
+	}
+	if a := call(t, h, "ada:id/1", "GET", "/api/v1/me", ""); fmt.Sprint(a.body["groups"]) != "[map[display_name:Research id:"+id+" kind:directory name:id/1]]" {
+		t.Errorf("me: %v", a.body["groups"])
+	}
+	if a := call(t, h, admin, "PATCH", "/api/v1/groups/"+id, `{"display_name":null}`); a.Code != 200 || a.body["display_name"] != nil {
+		t.Errorf("remove the display name: %d %s", a.Code, a.Body)
+	}
+	seen := func() string {
+		var all []string
+		for _, g := range call(t, h, admin, "GET", "/api/v1/groups?q=id/", "").items() {
+			g := g.(map[string]any)
+			all = append(all, fmt.Sprint(g["name"], " ", g["seen"]))
+		}
+		slices.Sort(all)
+		return strings.Join(all, ", ")
+	}
+	if got := seen(); got != "id/1 true, id/2 false, id/3 false" {
+		t.Errorf("seen: %s", got)
+	}
+	expect(t, "without the role", call(t, h, "ada", "POST", "/api/v1/groups", `{"name":"x"}`), 403, "forbidden")
 }
 
 func TestIdempotencyKey(t *testing.T) {

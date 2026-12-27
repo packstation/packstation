@@ -64,6 +64,7 @@ func IsRole(name string) bool { return roles[name] != nil }
 type User struct {
 	ID          string
 	Name        string
+	Source      string   // where they signed in: the issuer of the token
 	Groups      []string // from the token of this request
 	Permissions []Permission
 }
@@ -79,7 +80,7 @@ var ErrBlocked = errors.New("the user is blocked")
 // Identify returns the user a token belongs to, with the permissions they have right now. It remembers new users
 // and groups, so that a release can name them. Two tokens belong to the same user if issuer and subject are equal.
 func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token) (User, error) {
-	u := User{Groups: t.Groups}
+	u := User{Source: t.Issuer, Groups: t.Groups}
 	var email string
 	var blocked bool
 	read := func() error {
@@ -109,13 +110,8 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token) (User, error)
 		}
 		u.Name = name
 	}
-	if len(t.Groups) > 0 {
-		_, err := db.Exec(ctx, `
-			INSERT INTO groups (name) SELECT unnest($1::text[]) EXCEPT SELECT name FROM groups WHERE name = ANY ($1)
-			ORDER BY 1 ON CONFLICT DO NOTHING`, t.Groups)
-		if err != nil {
-			return User{}, fmt.Errorf("remember groups: %w", err)
-		}
+	if err := rememberGroups(ctx, db, t.Groups); err != nil {
+		return User{}, fmt.Errorf("remember groups: %w", err)
 	}
 	if u.Permissions, err = permissions(ctx, db, u.ID, t.Groups); err != nil {
 		return User{}, err
@@ -171,9 +167,10 @@ func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error 
 
 // Found is a user in the result of a search.
 type Found struct {
-	ID    string  `json:"id"`
-	Name  string  `json:"name"`
-	Email *string `json:"email"`
+	ID     string  `json:"id"`
+	Name   string  `json:"name"`
+	Source string  `json:"source"`
+	Email  *string `json:"email"`
 }
 
 // SearchUsers returns users whose name contains text, sorted by name. after is the last one of the page before.
@@ -182,22 +179,12 @@ func SearchUsers(ctx context.Context, db *pgxpool.Pool, text string, after *Foun
 		after = &Found{}
 	}
 	rows, err := db.Query(ctx, `
-		SELECT id, name, email FROM users
+		SELECT id, name, issuer, email FROM users
 		WHERE name ILIKE $1 AND (name, id) > ($2, $3) ORDER BY name, id LIMIT $4`, database.Contains(text), after.Name, after.ID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search users: %w", err)
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Found])
-}
-
-// SearchGroups returns groups whose name contains text, sorted by name.
-func SearchGroups(ctx context.Context, db *pgxpool.Pool, text, after string, limit int) ([]string, error) {
-	rows, err := db.Query(ctx, `
-		SELECT name FROM groups WHERE name ILIKE $1 AND name > $2 ORDER BY name LIMIT $3`, database.Contains(text), after, limit)
-	if err != nil {
-		return nil, fmt.Errorf("search groups: %w", err)
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // Match is a user that an operator may have meant.
