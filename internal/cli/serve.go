@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/server"
@@ -23,6 +24,10 @@ const startTimeout = 30 * time.Second
 
 func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.Logger) error {
 	if err := cfg.CheckServe(); err != nil {
+		return err
+	}
+	proxies, err := cfg.Proxies()
+	if err != nil {
 		return err
 	}
 	starting, cancel := context.WithTimeout(ctx, startTimeout)
@@ -55,8 +60,18 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	defer stop()
 	exporting.Go(func() { audit.Export(exportCtx, db, events, log) })
 
+	tokens := auth.New(auth.Config{
+		Issuer: cfg.Auth.OIDC.Issuer, Audiences: cfg.Auth.OIDC.APIAudiences,
+		UserIDClaim: cfg.Auth.OIDC.UserIDClaim, GroupsClaim: cfg.Auth.OIDC.GroupsClaim, AllowHTTP: cfg.Auth.OIDC.AllowHTTP, Log: log,
+	})
+	go func() { // not needed to start, but a mistake in the configuration shows at once
+		if err := tokens.Connect(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("nobody can sign in yet", "error", err)
+		}
+	}()
+
 	log.Info("listening", "address", ln.Addr().String(), "version", Version)
-	return server.Run(ctx, ln, server.Handler(ready, log), log)
+	return server.Run(ctx, ln, server.Handler(server.Options{DB: db, Tokens: tokens, Ready: ready, Proxies: proxies, Log: log}), log)
 }
 
 func openStore(ctx context.Context, name string, cfg config.Store, log *slog.Logger) (storage.Store, error) {

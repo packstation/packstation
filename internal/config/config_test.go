@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -16,17 +17,17 @@ func TestLoad(t *testing.T) {
 		want    Config
 		wantErr string
 	}{
-		{name: "defaults", want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}}},
+		{name: "defaults", want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}}},
 		{
 			name: "file",
 			file: "listen: :9000\nlog:\n  level: debug\n  format: json\n",
-			want: Config{Listen: ":9000", Log: Log{Level: slog.LevelDebug, Format: "json"}},
+			want: Config{Listen: ":9000", Log: Log{Level: slog.LevelDebug, Format: "json"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}},
 		},
 		{
 			name: "environment wins over the file",
 			file: "listen: :9000\nlog:\n  level: debug\n",
 			env:  map[string]string{"PACKSTATION_LISTEN": ":9001", "PACKSTATION_LOG_LEVEL": "warn", "PACKSTATION_LOG_FORMAT": "json"},
-			want: Config{Listen: ":9001", Log: Log{Level: slog.LevelWarn, Format: "json"}},
+			want: Config{Listen: ":9001", Log: Log{Level: slog.LevelWarn, Format: "json"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}},
 		},
 		{
 			name: "database and storage",
@@ -36,12 +37,21 @@ func TestLoad(t *testing.T) {
 				"PACKSTATION_RELEASE_S3_ALLOW_HTTP": "false", "PACKSTATION_QUARANTINE_PATH": "/q2",
 			},
 			want: Config{
-				Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
+				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}},
 				Database: Database{URL: "postgres://c@db/p", MigrationURL: "postgres://b@db/p"},
 				Storage: Storage{
 					Quarantine: Store{Path: "/q2"},
 					Release:    Store{S3: S3{Endpoint: "http://s3", Bucket: "r", AccessKey: "k", SecretKey: "s"}},
 				},
+			},
+		},
+		{
+			name: "sign-in and proxies",
+			file: "auth:\n  oidc:\n    issuer: https://sso\n    apiAudiences: [a]\n    groupsClaim: roles\ntrustedProxies: [10.0.0.1]\n",
+			env:  map[string]string{"PACKSTATION_OIDC_API_AUDIENCES": "b, c,", "PACKSTATION_TRUSTED_PROXIES": "", "PACKSTATION_OIDC_ALLOW_HTTP": "true"},
+			want: Config{
+				Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
+				Auth: Auth{OIDC{Issuer: "https://sso", APIAudiences: []string{"b", "c"}, UserIDClaim: "sub", GroupsClaim: "roles", AllowHTTP: true}},
 			},
 		},
 		{name: "bad switch in the environment", env: map[string]string{"PACKSTATION_RELEASE_S3_ALLOW_HTTP": "maybe"}, wantErr: "PACKSTATION_RELEASE_S3_ALLOW_HTTP"},
@@ -70,7 +80,7 @@ func TestLoad(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != tt.want {
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("got %+v, want %+v", got, tt.want)
 			}
 		})
@@ -78,6 +88,7 @@ func TestLoad(t *testing.T) {
 }
 
 func TestCheckServe(t *testing.T) {
+	oidc := OIDC{Issuer: "https://sso", APIAudiences: []string{"packstation"}, UserIDClaim: "sub", GroupsClaim: "groups"}
 	dir := t.TempDir()
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(dir, link); err != nil {
@@ -118,7 +129,7 @@ func TestCheckServe(t *testing.T) {
 		{"quarantine inside release", Store{Path: dir + "/q"}, Store{Path: dir}, "separate directories"},
 		{"the same bucket", bucket("https://s3", "q"), bucket("https://S3:443/", "q"), "separate buckets"},
 	} {
-		c := Config{Database: Database{URL: "postgres://a@db/p"}, Storage: Storage{Quarantine: tt.quarantine, Release: tt.release}}
+		c := Config{Auth: Auth{oidc}, Database: Database{URL: "postgres://a@db/p"}, Storage: Storage{Quarantine: tt.quarantine, Release: tt.release}}
 		err := c.CheckServe()
 		if (err == nil) != (tt.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tt.wantErr)) {
 			t.Errorf("%s: got %v, want %q", tt.name, err, tt.wantErr)
@@ -127,7 +138,28 @@ func TestCheckServe(t *testing.T) {
 			t.Errorf("%s: the error shows the key: %v", tt.name, err)
 		}
 	}
-	if err := (Config{Storage: Storage{Quarantine: Store{Path: dir + "/q"}, Release: Store{Path: dir + "/r"}}}).CheckServe(); err == nil {
-		t.Error("started without a database")
+	good := Config{
+		Auth: Auth{oidc}, Database: Database{URL: "postgres://a@db/p"},
+		Storage: Storage{Quarantine: Store{Path: dir + "/q"}, Release: Store{Path: dir + "/r"}},
+	}
+	for name, change := range map[string]func(*Config){
+		"no database":          func(c *Config) { c.Database.URL = "" },
+		"no issuer":            func(c *Config) { c.Auth.OIDC.Issuer = "" },
+		"issuer without https": func(c *Config) { c.Auth.OIDC.Issuer = "http://sso" },
+		"issuer is no URL":     func(c *Config) { c.Auth.OIDC.Issuer = "sso.example.org" },
+		"no audience":          func(c *Config) { c.Auth.OIDC.APIAudiences = nil },
+		"an empty audience":    func(c *Config) { c.Auth.OIDC.APIAudiences = []string{"a", ""} },
+		"no user ID claim":     func(c *Config) { c.Auth.OIDC.UserIDClaim = "" },
+		"proxy by name":        func(c *Config) { c.TrustedProxies = []string{"proxy.example.org"} },
+	} {
+		c := good
+		change(&c)
+		if err := c.CheckServe(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	good.TrustedProxies = []string{"10.0.0.0/8", "192.168.1.5", "2001:db8::/32"}
+	if err := good.CheckServe(); err != nil {
+		t.Error(err)
 	}
 }

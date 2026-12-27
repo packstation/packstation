@@ -2,9 +2,18 @@ package acceptance
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
+	"os"
 
+	"github.com/podcd/packstation/internal/access"
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/database/dbtest"
 	"github.com/podcd/packstation/internal/server"
 )
 
@@ -21,7 +30,37 @@ type options struct {
 //
 // The scanner is a stand-in named clamav. The first word of a file tells it what to report, see the verdict
 // constants. It never finishes a file that starts with verdictNone, and goes on with other files meanwhile.
-func launch(options) (url string, stop func(), err error) {
-	srv := httptest.NewServer(server.Handler(func(context.Context) error { return nil }, slog.New(slog.DiscardHandler)))
-	return srv.URL, srv.Close, nil
+func launch(o options) (url string, stop func(), err error) {
+	ctx := context.Background()
+	runtime, owner, drop, err := dbtest.Create(ctx)
+	if errors.Is(err, dbtest.ErrNoServer) {
+		srv := httptest.NewServer(http.NotFoundHandler()) // nothing is built without a database, so every test skips
+		return srv.URL, srv.Close, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	if _, _, err := database.Migrate(ctx, owner, runtime); err != nil {
+		return "", nil, errors.Join(err, drop())
+	}
+	db, err := database.Open(ctx, runtime)
+	if err != nil {
+		return "", nil, errors.Join(err, drop())
+	}
+	by := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "acceptance"}
+	if _, err := access.Init(ctx, db, o.adminGroup, by); err != nil {
+		db.Close()
+		return "", nil, errors.Join(err, drop())
+	}
+	srv := httptest.NewServer(server.Handler(server.Options{
+		DB: db, Log: slog.New(slog.DiscardHandler), Ready: db.Ping,
+		Tokens: auth.New(auth.Config{Issuer: o.issuer, Audiences: []string{o.apiAudience}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: true, Log: slog.New(slog.DiscardHandler)}),
+	}))
+	return srv.URL, func() {
+		srv.Close()
+		db.Close()
+		if err := drop(); err != nil {
+			fmt.Fprintln(os.Stderr, "acceptance:", err)
+		}
+	}, nil
 }

@@ -1,0 +1,150 @@
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"os/user"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/spf13/cobra"
+
+	"github.com/podcd/packstation/internal/access"
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/config"
+	"github.com/podcd/packstation/internal/database"
+)
+
+// The commands in this file work on the database directly, so they also work while nobody can sign in.
+
+func hostCommand(cmd *cobra.Command, run func(context.Context, *cobra.Command, *pgxpool.Pool, audit.Source, []string) error) *cobra.Command {
+	var path string
+	configFlag(cmd, &path)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		cfg, err := config.Load(path, os.LookupEnv)
+		if err != nil {
+			return err
+		}
+		if cfg.Database.URL == "" {
+			return errors.New("database.url is not set")
+		}
+		ctx, cancel := context.WithTimeout(cmd.Context(), startTimeout)
+		defer cancel()
+		db, err := database.Open(ctx, cfg.Database.URL)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		by := audit.Source{Actor: audit.Actor{Type: audit.Operator, Name: hostUser()}, CorrelationID: rand.Text()}
+		return run(ctx, cmd, db, by, args)
+	}
+	return cmd
+}
+
+// hostUser names who runs the command, also behind sudo. It is a hint for the audit trail and not proven.
+func hostUser() string {
+	if name := os.Getenv("SUDO_USER"); name != "" {
+		return name
+	}
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return ""
+}
+
+func newInitCommand() *cobra.Command {
+	var group string
+	cmd := hostCommand(&cobra.Command{
+		Use:   "init --admin-group NAME",
+		Short: "prepare a new installation",
+		Long:  "Prepare a new installation: give the admin role to a group of the identity provider. Run it once, after packstation migrate.",
+		Args:  cobra.NoArgs,
+	}, func(ctx context.Context, cmd *cobra.Command, db *pgxpool.Pool, by audit.Source, _ []string) error {
+		if group == "" {
+			return errors.New("--admin-group cannot be empty")
+		}
+		g, err := access.Init(ctx, db, group, by)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "members of the group %q are admins now (%s)\n", group, g.ID)
+		return nil
+	})
+	cmd.Flags().StringVar(&group, "admin-group", "", "group of the first admins, exactly as the identity provider names it")
+	_ = cmd.MarkFlagRequired("admin-group")
+	return cmd
+}
+
+func newGrantCommand() *cobra.Command {
+	var n access.NewGrant
+	var lasts time.Duration
+	cmd := hostCommand(&cobra.Command{
+		Use:   "grant --role ROLE (--group NAME | --user ID)",
+		Short: "give a role to a group or a user",
+		Long:  "Give a role to a group or a user, for example after a mistake left nobody with the admin role.",
+		Args:  cobra.NoArgs,
+	}, func(ctx context.Context, cmd *cobra.Command, db *pgxpool.Pool, by audit.Source, _ []string) error {
+		if !access.IsRole(n.Role) {
+			return fmt.Errorf("there is no role %q", n.Role)
+		}
+		if n.Group == "" && n.UserID == "" {
+			return errors.New("--group or --user cannot be empty")
+		}
+		if cmd.Flags().Changed("for") && lasts <= 0 {
+			return errors.New("--for must be longer than 0, such as 2h; leave it out for a grant that does not end")
+		}
+		if lasts > 0 {
+			end := time.Now().Add(lasts)
+			n.ExpiresAt = &end
+		}
+		var g access.Grant
+		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
+			g, err = access.AddGrant(ctx, tx, n, by)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "granted %s to %s (%s)\n", n.Role, n.Group+n.UserID, g.ID)
+		return nil
+	})
+	cmd.Flags().StringVar(&n.Role, "role", "", "submitter, releaser, auditor, security_officer, admin or self_release")
+	cmd.Flags().StringVar(&n.Group, "group", "", "group, exactly as the identity provider names it")
+	cmd.Flags().StringVar(&n.UserID, "user", "", "user ID, such as usr_7Qk2mX9aLr4T")
+	cmd.Flags().DurationVar(&lasts, "for", 0, "end the grant after this time, such as 2h (default: never)")
+	_ = cmd.MarkFlagRequired("role")
+	cmd.MarkFlagsOneRequired("group", "user")
+	cmd.MarkFlagsMutuallyExclusive("group", "user")
+	return cmd
+}
+
+func newBlockCommand(block bool) *cobra.Command {
+	c := &cobra.Command{Use: "block-user USER", Short: "refuse every request of a user", Args: cobra.ExactArgs(1)}
+	c.Long = "Refuse every request of a user from now on, also with a token that is still valid.\nUSER is a user ID, or the exact email address or subject of the user."
+	done := "blocked"
+	if !block {
+		c.Use, c.Short, done = "unblock-user USER", "allow a blocked user again", "unblocked"
+		c.Long = "Allow a blocked user again.\nUSER is a user ID, or the exact email address or subject of the user."
+	}
+	return hostCommand(c, func(ctx context.Context, cmd *cobra.Command, db *pgxpool.Pool, by audit.Source, args []string) error {
+		found, err := access.Block(ctx, db, args[0], block, by)
+		if err != nil {
+			return err
+		}
+		if len(found) == 0 {
+			return fmt.Errorf("there is no user %q", args[0])
+		}
+		if len(found) > 1 {
+			for _, u := range found {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s name=%q subject=%q email=%q\n", u.ID, u.Name, u.Subject, u.Email)
+			}
+			return fmt.Errorf("%q fits %d users, nothing was changed: use one of these IDs", args[0], len(found))
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "%s %s name=%q subject=%q email=%q\n", done, found[0].ID, found[0].Name, found[0].Subject, found[0].Email)
+		return nil
+	})
+}

@@ -1,0 +1,199 @@
+// Package auth checks access tokens from the identity provider.
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
+)
+
+const (
+	providerTimeout = 10 * time.Second
+
+	maxGroupName = 255
+)
+
+// ErrUnavailable means that a token cannot be checked, because the provider does not answer.
+var ErrUnavailable = errors.New("the identity provider does not answer")
+
+// algorithms are the signatures to accept. All of them use a key pair: with a shared secret, the public key of the
+// provider could be used to sign.
+var algorithms = []jose.SignatureAlgorithm{
+	jose.RS256, jose.RS384, jose.RS512, jose.PS256, jose.PS384, jose.PS512, jose.ES256, jose.ES384, jose.ES512, jose.EdDSA,
+}
+
+// Config says which tokens to accept.
+type Config struct {
+	Issuer      string
+	Audiences   []string // a token has to name one of them
+	UserIDClaim string
+	GroupsClaim string
+	AllowHTTP   bool // also for the keys and for redirects
+	Log         *slog.Logger
+}
+
+// Token is what a valid token says about its owner.
+type Token struct {
+	Issuer   string
+	Subject  string // value of the user ID claim
+	Name     string // empty if there is none
+	Email    string // empty if there is none
+	Groups   []string
+	ClientID string // the application it was issued to, empty if the provider does not say
+}
+
+// Verifier checks tokens of one provider. It reads the keys of the provider when the first token arrives and keeps
+// them, so tokens can be checked while the provider is down.
+type Verifier struct {
+	cfg  Config
+	http *http.Client
+
+	interval time.Duration // between two fetches of the keys
+	pause    time.Duration // after a failed attempt to reach the provider
+
+	mu     sync.Mutex
+	keys   *keys // nil until the provider has answered
+	failed time.Time
+}
+
+// New returns a Verifier. It does not connect.
+func New(cfg Config) *Verifier {
+	client := &http.Client{Timeout: providerTimeout}
+	if !cfg.AllowHTTP {
+		client.Transport = onlyHTTPS{http.DefaultTransport}
+	}
+	return &Verifier{cfg: cfg, http: client, interval: 10 * time.Second, pause: 5 * time.Second}
+}
+
+// onlyHTTPS refuses everything else, also where a redirect or the answer of the provider leads to.
+type onlyHTTPS struct{ http.RoundTripper }
+
+func (o onlyHTTPS) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Scheme != "https" {
+		return nil, errors.New("not an https address, and allowHttp is not set")
+	}
+	return o.RoundTripper.RoundTrip(r)
+}
+
+// Connect asks the provider for its configuration unless that has worked before.
+func (v *Verifier) Connect(ctx context.Context) error {
+	_, err := v.connect(ctx)
+	return err
+}
+
+func (v *Verifier) connect(ctx context.Context) (*keys, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.keys != nil {
+		return v.keys, nil
+	}
+	if time.Since(v.failed) < v.pause { // requests must not queue up behind a provider that does not answer
+		return nil, ErrUnavailable
+	}
+	// Not the context of the request: others wait for this answer too.
+	p, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), v.http), v.cfg.Issuer)
+	var claims struct {
+		URL string `json:"jwks_uri"`
+	}
+	if err == nil {
+		err = p.Claims(&claims)
+	}
+	if err != nil {
+		v.failed = time.Now()
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	v.keys = &keys{url: claims.URL, http: v.http, log: v.cfg.Log, interval: v.interval, pause: v.pause}
+	return v.keys, nil
+}
+
+// signature is how the OIDC library checks one. It keeps the error, because the library passes on only its text.
+type signature struct {
+	keys *keys
+	err  error
+}
+
+func (s *signature) VerifySignature(ctx context.Context, raw string) (payload []byte, err error) {
+	payload, s.err = s.keys.verify(ctx, raw)
+	return payload, s.err
+}
+
+// Verify checks a token. The error says why a token is refused, for the log. It is ErrUnavailable if the token may be
+// fine, but cannot be checked.
+func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
+	k, err := v.connect(ctx)
+	if err != nil {
+		return Token{}, err
+	}
+	s := &signature{keys: k}
+	var algs []string
+	for _, a := range algorithms {
+		algs = append(algs, string(a))
+	}
+	// It checks signature, issuer and expiry. The audience is checked below, because there can be several.
+	t, err := oidc.NewVerifier(v.cfg.Issuer, s, &oidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: algs}).Verify(ctx, raw)
+	if errors.Is(s.err, ErrUnavailable) {
+		return Token{}, s.err
+	}
+	if err != nil {
+		return Token{}, err
+	}
+	if !slices.ContainsFunc(t.Audience, func(a string) bool { return slices.Contains(v.cfg.Audiences, a) }) {
+		return Token{}, fmt.Errorf("issued for %q", t.Audience)
+	}
+	var claims map[string]json.RawMessage
+	if err := t.Claims(&claims); err != nil {
+		return Token{}, err
+	}
+	text := func(name string) string {
+		var s string
+		if json.Unmarshal(claims[name], &s) != nil || strings.ContainsRune(s, 0) { // the database cannot store a zero
+			return ""
+		}
+		return s
+	}
+	first := func(names ...string) string {
+		for _, name := range names {
+			if s := text(name); s != "" {
+				return s
+			}
+		}
+		return ""
+	}
+	// An ID token is for the application a person signs in to, not for this API. Not every provider marks them.
+	if strings.EqualFold(text("typ"), "ID") || text("token_use") == "id" {
+		return Token{}, errors.New("an ID token, not an access token")
+	}
+	token := Token{
+		Issuer: t.Issuer, Subject: text(v.cfg.UserIDClaim), Name: first("name", "preferred_username"), Email: text("email"),
+		ClientID: first("client_id", "azp", "cid", "appid"),
+	}
+	if token.Subject == "" {
+		return Token{}, fmt.Errorf("no user ID in the claim %q", v.cfg.UserIDClaim)
+	}
+	token.Groups = groups(claims[v.cfg.GroupsClaim])
+	return token, nil
+}
+
+// groups reads a list of names or a single name. Anything else counts as no groups.
+func groups(claim json.RawMessage) []string {
+	var one string
+	var all []string
+	if json.Unmarshal(claim, &one) == nil && one != "" {
+		all = []string{one}
+	} else if json.Unmarshal(claim, &all) != nil {
+		return nil
+	}
+	all = slices.DeleteFunc(all, func(g string) bool { return g == "" || len(g) > maxGroupName || strings.ContainsRune(g, 0) })
+	slices.Sort(all)
+	return slices.Compact(all)
+}

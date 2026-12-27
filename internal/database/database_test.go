@@ -109,7 +109,7 @@ func TestTheServerCannotRunAsTheOwner(t *testing.T) {
 func TestRightsOfTheServer(t *testing.T) {
 	want := map[string]string{
 		"schema_migrations":   "SELECT",
-		"users":               "SELECT INSERT UPDATE(email,name)",
+		"users":               "SELECT INSERT UPDATE(blocked_at,email,name)",
 		"groups":              "SELECT INSERT",
 		"grants":              "SELECT INSERT DELETE",
 		"policy_versions":     "SELECT INSERT",
@@ -123,6 +123,7 @@ func TestRightsOfTheServer(t *testing.T) {
 		"releases":            "SELECT INSERT UPDATE(status,status_changed_at)",
 		"audit_events":        "SELECT INSERT",
 		"audit_export":        "SELECT INSERT DELETE",
+		"idempotency_keys":    "SELECT INSERT DELETE",
 	}
 	rows, err := dbtest.New(t).Query(t.Context(), `
 		SELECT relname::text, concat_ws(' ',
@@ -161,6 +162,13 @@ func TestAuditEventsCannotBeChanged(t *testing.T) {
 		if pg := (*pgconn.PgError)(nil); !errors.As(err, &pg) || pg.Code != "42501" {
 			t.Errorf("%s: got %v, want a refusal", sql, err)
 		}
+	}
+}
+
+func TestStatementsHaveALimit(t *testing.T) {
+	var limit string
+	if err := dbtest.New(t).QueryRow(t.Context(), "SHOW statement_timeout").Scan(&limit); err != nil || limit != "10s" {
+		t.Errorf("got %q, %v", limit, err)
 	}
 }
 

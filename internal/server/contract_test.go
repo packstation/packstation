@@ -20,14 +20,11 @@ import (
 // notBuilt lists the operations of the contract that the server does not have yet. Remove an operation
 // when you add its route.
 var notBuilt = []string{
-	"getMe", "searchUsers", "searchGroups",
 	"createSubmission", "listSubmissions", "countSubmissions", "getSubmission", "uploadContent", "listInspections", "listHistory",
 	"releaseSubmission", "rejectSubmission", "retrySubmission", "cancelSubmission",
 	"listReleases", "getRelease", "downloadRelease", "checkDownload", "revokeRelease",
 	"getPolicy", "replacePolicy", "previewPolicy",
 	"getComplianceForm", "replaceComplianceForm",
-	"listGrants", "createGrant", "deleteGrant",
-	"listEvents",
 }
 
 func loadContract(t *testing.T) *openapi3.T {
@@ -44,8 +41,21 @@ func loadContract(t *testing.T) *openapi3.T {
 
 func TestServerHasTheRoutesOfTheContract(t *testing.T) {
 	served := map[string]bool{}
-	for _, r := range routes(nil, nil) {
+	needs := map[string]string{}
+	query := map[string][]string{}
+	for _, r := range (&api{}).routes() {
 		served[r.pattern] = true
+		query[r.pattern] = r.query
+		var names []string
+		for _, p := range r.needs {
+			names = append(names, string(p))
+		}
+		if needs[r.pattern] = strings.Join(names, " or "); names == nil {
+			needs[r.pattern] = "none"
+		}
+		if r.public == nil && r.action == "" {
+			t.Errorf("%s has no name for the audit trail", r.pattern)
+		}
 	}
 	doc := loadContract(t)
 	permissions := []any{"none"} // the operation needs no permission; it may still need a token
@@ -58,8 +68,14 @@ func TestServerHasTheRoutesOfTheContract(t *testing.T) {
 				t.Errorf("%s: operationId %q is empty or used twice", pattern, op.OperationID)
 			}
 			ids[op.OperationID] = true
-			needs, _ := op.Extensions["x-permission"].(string)
-			for p := range strings.SplitSeq(needs, " or ") {
+			permission, _ := op.Extensions["x-permission"].(string)
+			if served[pattern] && needs[pattern] != permission {
+				t.Errorf("%s asks for %q, the contract says %q", pattern, needs[pattern], permission)
+			}
+			if served[pattern] && strings.HasPrefix(path, "/api/") {
+				checkParameters(t, pattern, op, query[pattern])
+			}
+			for p := range strings.SplitSeq(permission, " or ") {
 				if !slices.Contains(permissions, any(p)) {
 					t.Errorf("%s: x-permission %q is not a known permission", pattern, p)
 				}
@@ -94,6 +110,33 @@ func TestServerHasTheRoutesOfTheContract(t *testing.T) {
 	}
 }
 
+// checkParameters compares the query parameters of an operation with those the server takes, and their lengths with
+// what checkQuery enforces.
+func checkParameters(t *testing.T, pattern string, op *openapi3.Operation, takes []string) {
+	t.Helper()
+	var promised []string
+	for _, ref := range op.Parameters {
+		p := ref.Value
+		if p.In != "query" {
+			continue
+		}
+		promised = append(promised, p.Name)
+		s := p.Schema.Value
+		longest := uint64(maxParameter)
+		if p.Name == "cursor" {
+			longest = maxCursor
+		}
+		if s.Type.Is("string") && s.Format == "" && s.Pattern == "" && len(s.Enum) == 0 && (s.MinLength < 1 || s.MaxLength == nil || *s.MaxLength != longest) {
+			t.Errorf("%s: %s has no minLength or not the maxLength %d", pattern, p.Name, longest)
+		}
+	}
+	slices.Sort(promised)
+	takes = slices.Sorted(slices.Values(takes))
+	if !slices.Equal(promised, takes) {
+		t.Errorf("%s takes %q, the contract says %q", pattern, takes, promised)
+	}
+}
+
 func TestResponsesMatchTheContract(t *testing.T) {
 	for _, tt := range []struct {
 		path   string
@@ -104,7 +147,7 @@ func TestResponsesMatchTheContract(t *testing.T) {
 		{"/readyz", nil, http.StatusNoContent},
 		{"/readyz", errors.New("down"), http.StatusServiceUnavailable},
 	} {
-		h := checkContract(t, Handler(func(context.Context) error { return tt.ready }, slog.New(slog.DiscardHandler)))
+		h := checkContract(t, Handler(Options{Ready: func(context.Context) error { return tt.ready }, Log: slog.New(slog.DiscardHandler)}))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.path, nil))
 		if rec.Code != tt.status || rec.Body.Len() != 0 {

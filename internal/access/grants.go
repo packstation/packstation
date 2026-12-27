@@ -1,0 +1,186 @@
+package access
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/id"
+)
+
+var (
+	// ErrUnknownUser means that a grant names a user who has never signed in.
+	ErrUnknownUser = errors.New("there is no such user")
+	// ErrGrantExists means that the same role is already granted and has not expired.
+	ErrGrantExists = errors.New("this role is already granted")
+	// ErrNoGrant means there is no grant with this ID.
+	ErrNoGrant = errors.New("there is no such grant")
+)
+
+// Person is how a user appears in a record.
+type Person struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Grant gives a role to a group or to a user.
+type Grant struct {
+	ID        string     `json:"id"`
+	Role      string     `json:"role"`
+	Group     *string    `json:"group"`
+	User      *Person    `json:"user"`
+	ExpiresAt *time.Time `json:"expires_at"`
+	CreatedAt time.Time  `json:"created_at"`
+	CreatedBy *Person    `json:"created_by"` // nil: a command on the host
+}
+
+// NewGrant is a grant to add. It has a Group or a UserID, not both.
+type NewGrant struct {
+	Role      string
+	Group     string
+	UserID    string
+	ExpiresAt *time.Time
+}
+
+// grantsLock is the advisory lock that lets one transaction at a time add grants. The number has no meaning.
+const grantsLock = 7225_8473
+
+const selectGrants = `
+	SELECT g.id, g.role, g.group_name, u.id, u.name, g.expires_at, g.created_at, c.id, c.name
+	FROM grants g LEFT JOIN users u ON u.id = g.user_id LEFT JOIN users c ON c.id = g.created_by`
+
+func scanGrant(row pgx.CollectableRow) (Grant, error) {
+	var g Grant
+	var user, name, by, byName *string
+	err := row.Scan(&g.ID, &g.Role, &g.Group, &user, &name, &g.ExpiresAt, &g.CreatedAt, &by, &byName)
+	if user != nil {
+		g.User = &Person{*user, *name}
+	}
+	if by != nil {
+		g.CreatedBy = &Person{*by, *byName}
+	}
+	return g, err
+}
+
+func readGrant(ctx context.Context, tx pgx.Tx, id string) (Grant, error) {
+	rows, err := tx.Query(ctx, selectGrants+" WHERE g.id = $1", id)
+	if err != nil {
+		return Grant{}, err
+	}
+	return pgx.CollectExactlyOneRow(rows, scanGrant)
+}
+
+func (g Grant) event(action string, by audit.Source) audit.Event {
+	details := map[string]any{"grant_id": g.ID, "role": g.Role, "expires_at": g.ExpiresAt}
+	if g.User != nil {
+		details["user_id"] = g.User.ID
+	} else {
+		details["group"] = g.Group
+	}
+	return audit.Event{Source: by, Action: action, Result: audit.OK, Details: details}
+}
+
+// AddGrant saves a grant and records it.
+func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Grant, error) {
+	if !IsRole(n.Role) || (n.Group == "") == (n.UserID == "") {
+		return Grant{}, errors.New("a grant needs a known role and either a group or a user")
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
+		return Grant{}, fmt.Errorf("add grant: %w", err)
+	}
+	var known, exists bool
+	err := tx.QueryRow(ctx, `
+		SELECT $2 = '' OR EXISTS (SELECT FROM users WHERE id = $2),
+			EXISTS (SELECT FROM grants WHERE role = $1 AND coalesce(user_id, '') = $2 AND coalesce(group_name, '') = $3
+				AND (expires_at IS NULL OR expires_at > clock_timestamp()))`, n.Role, n.UserID, n.Group).Scan(&known, &exists)
+	if err != nil {
+		return Grant{}, fmt.Errorf("add grant: %w", err)
+	}
+	if !known {
+		return Grant{}, ErrUnknownUser
+	}
+	if exists {
+		return Grant{}, ErrGrantExists
+	}
+	createdBy := ""
+	if by.Actor.Type == audit.User {
+		createdBy = by.Actor.ID
+	}
+	grant := id.New("grt")
+	_, err = tx.Exec(ctx, `
+		INSERT INTO grants (id, role, group_name, user_id, expires_at, created_by)
+		VALUES ($1, $2, nullif($3, ''), nullif($4, ''), $5, nullif($6, ''))`, grant, n.Role, n.Group, n.UserID, n.ExpiresAt, createdBy)
+	if err != nil {
+		return Grant{}, fmt.Errorf("add grant: %w", err)
+	}
+	g, err := readGrant(ctx, tx, grant)
+	if err != nil {
+		return Grant{}, fmt.Errorf("add grant: %w", err)
+	}
+	return g, audit.Record(ctx, tx, g.event("grant.create", by))
+}
+
+// RemoveGrant deletes a grant and records it.
+func RemoveGrant(ctx context.Context, db interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}, id string, by audit.Source,
+) error {
+	return audit.Change(ctx, db, func(tx pgx.Tx) (audit.Event, error) {
+		g, err := readGrant(ctx, tx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return audit.Event{}, ErrNoGrant
+		}
+		if err != nil {
+			return audit.Event{}, fmt.Errorf("remove grant: %w", err)
+		}
+		tag, err := tx.Exec(ctx, "DELETE FROM grants WHERE id = $1", id)
+		if err != nil {
+			return audit.Event{}, fmt.Errorf("remove grant: %w", err)
+		}
+		if tag.RowsAffected() == 0 { // somebody else was faster
+			return audit.Event{}, ErrNoGrant
+		}
+		return g.event("grant.delete", by), nil
+	})
+}
+
+// ListGrants returns grants, newest first. after is the last one of the page before.
+func ListGrants(ctx context.Context, db *pgxpool.Pool, after *Grant, limit int) ([]Grant, error) {
+	var at *time.Time
+	last := ""
+	if after != nil {
+		at, last = &after.CreatedAt, after.ID
+	}
+	rows, err := db.Query(ctx, selectGrants+`
+		WHERE $1::timestamptz IS NULL OR (g.created_at, g.id) < ($1, $2) ORDER BY g.created_at DESC, g.id DESC LIMIT $3`, at, last, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list grants: %w", err)
+	}
+	return pgx.CollectRows(rows, scanGrant)
+}
+
+// Init gives the admin role to a group. It fails if somebody can already be an admin.
+func Init(ctx context.Context, db *pgxpool.Pool, adminGroup string, by audit.Source) (Grant, error) {
+	var g Grant
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
+			return err
+		}
+		var done bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM grants WHERE role = $1 AND (expires_at IS NULL OR expires_at > clock_timestamp()))", Admin).Scan(&done); err != nil {
+			return err
+		}
+		if done {
+			return errors.New("there already is an admin, use packstation grant to add another one")
+		}
+		var err error
+		g, err = AddGrant(ctx, tx, NewGrant{Role: Admin, Group: adminGroup}, by)
+		return err
+	})
+	return g, err
+}

@@ -10,6 +10,8 @@ info:
 
     **Lists** return `items` and `next_cursor`. To get the next page, repeat the request with `cursor` set to that value. The last page has `next_cursor: null`.
 
+    **Query parameters** that are unknown, empty or repeated get `400`, so a misspelled filter is not ignored.
+
     **Errors** share one format. `code` is stable, so programs can rely on it. `message` is for people and can change.
 
     **Repeating a request.** Send an `Idempotency-Key` with a `POST` to repeat it safely after a lost response. The same key and body return the first successful response again, even if the policy or the compliance form has changed since. After an error, you can use the key again, also with a corrected body. A key belongs to you and is kept for 24 hours.
@@ -866,14 +868,22 @@ paths:
           schema: {type: string, format: date-time}
         - name: actor_id
           in: query
-          schema: {type: string}
+          schema: {type: string, minLength: 1, maxLength: 255}
         - name: action
           in: query
           description: Only this action, for example `submission.release`
-          schema: {type: string}
+          schema: {type: string, minLength: 1, maxLength: 255}
         - name: result
           in: query
           schema: {$ref: "#/components/schemas/EventResult"}
+        - name: filename
+          in: query
+          description: Only events of files with this in their name, upper and lower case alike
+          schema: {type: string, minLength: 1, maxLength: 255}
+        - name: digest
+          in: query
+          description: Only events of files with this SHA-256
+          schema: {$ref: "#/components/schemas/Sha256"}
         - name: submission_id
           in: query
           schema: {$ref: "#/components/schemas/SubmissionId"}
@@ -929,7 +939,7 @@ components:
       name: cursor
       in: query
       description: "`next_cursor` of the previous page. Keep the other parameters the same."
-      schema: {type: string}
+      schema: {type: string, minLength: 1, maxLength: 8192}
     Search:
       name: q
       in: query
