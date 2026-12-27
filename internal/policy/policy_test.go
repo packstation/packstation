@@ -31,7 +31,7 @@ func TestParse(t *testing.T) {
     users: false
     destinations: [main, research-zone]
     release: automatic
-  - {name: no audience yet, destinations: [main], release: approval}
+  - {name: ask, users: true, destinations: [main], release: approval}
 `)
 	with := func(old, new string) string {
 		if !strings.Contains(head, old) {
@@ -73,6 +73,7 @@ func TestParse(t *testing.T) {
 		rule("release: deny, destinations: []"):                                "rules[0].destinations",
 		rule("release: approval"):                                              "rules[0].destinations",
 		rule("release: automatic, uploader: true"):                             "rules[0].destinations",
+		rule("release: approval, destinations: [main]"):                        "rules[0].audienceGroups",
 		rule("release: automatic, destinations: [main]"):                       "rules[0].audienceGroups",
 		rule("release: deny, users: maybe"):                                    "wrong kind of value: `maybe`",
 		head + "rules: [{release: deny}]\n":                                    "rules[0].name",

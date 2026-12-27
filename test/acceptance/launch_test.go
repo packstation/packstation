@@ -55,8 +55,7 @@ func launch(o options) (url string, stop func(), err error) {
 		if _, err := access.Init(ctx, tx, o.adminGroup, by); err != nil {
 			return err
 		}
-		_, err := policy.Save(ctx, tx, policy.First, 0, by)
-		return err
+		return policy.Init(ctx, tx, by)
 	})
 	if err != nil {
 		db.Close()

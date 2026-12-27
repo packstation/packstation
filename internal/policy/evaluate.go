@@ -171,11 +171,12 @@ func (in Input) audience() (a workflow.Audience, empty bool) {
 	return a, !a.Uploader && len(a.Users) == 0 && len(a.Groups) == 0
 }
 
-// denies reports whether any part of the request is in the rule. Asking for more never avoids it.
+// denies reports whether any part of the request is in the rule. Asking for more never avoids it. A request always has
+// a destination. If one is missing by mistake, every deny rule about destinations applies and no other rule does.
 func (r rule) denies(in Input) bool {
 	a, _ := in.audience()
 	return r.appliesTo(in.UploaderGroups) &&
-		(r.Destinations == nil || overlap(r.Destinations, in.Destinations)) &&
+		(r.Destinations == nil || len(in.Destinations) == 0 || overlap(r.Destinations, in.Destinations)) &&
 		(!r.namesAudience() || r.Uploader && a.Uploader || r.Users && len(a.Users) > 0 || overlap(r.AudienceGroups, a.Groups))
 }
 
@@ -183,7 +184,7 @@ func (r rule) denies(in Input) bool {
 func (r rule) covers(in Input) bool {
 	a, empty := in.audience()
 	return r.appliesTo(in.UploaderGroups) &&
-		within(in.Destinations, r.Destinations) &&
+		len(in.Destinations) > 0 && within(in.Destinations, r.Destinations) &&
 		(!a.Uploader || r.Uploader) && (len(a.Users) == 0 || r.Users) && within(a.Groups, r.AudienceGroups) &&
 		(!empty || r.Release != automatic)
 }

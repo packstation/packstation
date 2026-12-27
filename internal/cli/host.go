@@ -62,7 +62,7 @@ func newInitCommand() *cobra.Command {
 	cmd := hostCommand(&cobra.Command{
 		Use:   "init --admin-group NAME",
 		Short: "prepare a new installation",
-		Long:  "Prepare a new installation: save the first policy, and give the admin role to a group of the identity provider. Run it once, after packstation migrate.",
+		Long:  "Create the default policy and grant the admin role to a group of the identity provider. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if group == "" {
@@ -73,8 +73,7 @@ func newInitCommand() *cobra.Command {
 			if g, err = access.Init(ctx, tx, group, by); err != nil {
 				return err
 			}
-			_, err = policy.Save(ctx, tx, policy.First, 0, by)
-			return err
+			return policy.Init(ctx, tx, by)
 		})
 		if err != nil {
 			return err

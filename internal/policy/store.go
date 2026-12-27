@@ -80,6 +80,14 @@ func Save(ctx context.Context, tx pgx.Tx, document string, replaces int, by audi
 	})
 }
 
+// Init saves the first policy, unless there is one already.
+func Init(ctx context.Context, tx pgx.Tx, by audit.Source) error {
+	if _, err := Save(ctx, tx, First, 0, by); !errors.Is(err, ErrOutdated) {
+		return err
+	}
+	return nil
+}
+
 // Preview says how many of the files that wait for a release would get each outcome at the given time. It changes
 // nothing.
 func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (map[Outcome]int, error) {

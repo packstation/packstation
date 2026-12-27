@@ -149,6 +149,10 @@ func TestRules(t *testing.T) {
 		{"automatic: an empty audience", "audienceGroups: [a], destinations: [main], release: automatic", &workflow.Audience{}, main, false},
 		{"automatic: another uploader", "uploaderGroups: [guests], audienceGroups: [a], destinations: [main], release: automatic", groups("a"), main, false},
 
+		{"deny: no destination by mistake", "audienceGroups: [a], destinations: [main], release: deny", groups("a"), nil, true},
+		{"automatic: no destination by mistake", "audienceGroups: [a], destinations: [main], release: automatic", groups("a"), nil, false},
+		{"approval: no destination by mistake", "audienceGroups: [a], destinations: [main], release: approval", groups("a"), []string{}, false},
+
 		{"approval: no audience", "audienceGroups: [a], destinations: [main], release: approval", nil, main, true},
 		{"approval: one group more", "audienceGroups: [a], destinations: [main], release: approval", groups("a", "b"), main, false},
 	} {

@@ -181,6 +181,8 @@ func TestHostCommands(t *testing.T) {
 		{"init", "admin-group", false},
 		{"init --admin-group admins", "admins now", true},
 		{"init --admin-group others", "already is an admin", false},
+		{"!DELETE FROM grants", "", true},
+		{"init --admin-group admins", "admins now", true}, // nobody was an admin any more; the policy stays
 		{"grant --role releaser --group staff --for 2h", "granted releaser to staff", true},
 		{"grant --role releaser --group staff", "already granted", false},
 		{"grant --role boss --group staff", "no role", false},
@@ -211,7 +213,7 @@ func TestHostCommands(t *testing.T) {
 	}
 	var events string
 	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
-	if want := "operator kim grant.create, operator kim policy.save, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
+	if want := "operator kim grant.create, operator kim policy.save, operator kim grant.create, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
 		t.Errorf("recorded %q, %v, want %q", events, err, want)
 	}
 }

@@ -186,12 +186,12 @@ func (p *Policy) check(e *InvalidError) {
 		list(at+"uploaderGroups", r.UploaderGroups)
 		list(at+"audienceGroups", r.AudienceGroups)
 		list(at+"destinations", r.Destinations)
-		// Such a rule would never apply, because it covers only what it lists.
+		// A rule covers only what it lists. Without these, it would never apply to a request that names an audience.
 		if r.Release != deny && r.Destinations == nil {
 			e.add(at+"destinations", "Name the destinations this rule permits, such as main.")
 		}
-		if r.Release == automatic && !r.namesAudience() {
-			e.add(at+"audienceGroups", "Name the audience that gets files without a person: audienceGroups, uploader or users.")
+		if r.Release != deny && !r.namesAudience() {
+			e.add(at+"audienceGroups", "Name the audience this rule permits: audienceGroups, uploader or users.")
 		}
 	}
 }
