@@ -310,6 +310,28 @@ func TestNoAttemptsLeft(t *testing.T) {
 	}
 }
 
+func TestLongestPause(t *testing.T) {
+	_, db := setup(t)
+	c := cfg
+	c.Attempts = 10
+	q := New(db, c)
+	stored(t, db, clamav...)
+	for want := cfg.Pause; ; want = min(4*want, time.Hour) {
+		j := take(t, q, "w1", clamav...)
+		final, err := q.Fail(t.Context(), j.Hold, "x", worker("w1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if final {
+			break
+		}
+		if got := time.Until(value[time.Time](t, db, "SELECT run_after FROM jobs")); (want - got).Abs() > 5*time.Second {
+			t.Errorf("after attempt %d: a pause of %v, want %v", j.Attempt, got, want)
+		}
+		exec(t, db, "UPDATE jobs SET run_after = now()")
+	}
+}
+
 func TestCancelledWhileScanning(t *testing.T) {
 	q, db := setup(t)
 	sub := stored(t, db, both...)

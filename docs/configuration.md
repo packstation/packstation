@@ -84,7 +84,7 @@ Packstation scans files and copies released files in jobs. A failed job is retri
 | `jobs.hold` | `PACKSTATION_JOBS_HOLD` | `5m` | How long a job waits for a worker that stopped responding, before another worker gets it |
 | `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `30m` | Longest time for one scan. Increase it if scans of large files time out. |
 | `jobs.attempts` | `PACKSTATION_JOBS_ATTEMPTS` | `3` | Attempts before a job fails, from 1 to 10 |
-| `jobs.pause` | `PACKSTATION_JOBS_PAUSE` | `30s` | Pause after the first failed attempt. Each further pause is four times as long. |
+| `jobs.pause` | `PACKSTATION_JOBS_PAUSE` | `30s` | Pause after the first failed attempt. Each further pause is four times as long, up to one hour. |
 
 ## Health checks
 

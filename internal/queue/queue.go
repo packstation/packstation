@@ -38,7 +38,7 @@ type Config struct {
 	Hold        time.Duration // how long a job belongs to its holder without an extension
 	MaxScanTime time.Duration // for one attempt, however often it is extended
 	Attempts    int
-	Pause       time.Duration // after the first failed attempt; four times as long after each further one
+	Pause       time.Duration // after the first failed attempt; four times as long after each further one, up to an hour
 }
 
 // Queue is the queue in the database.
@@ -222,7 +222,7 @@ func (q *Queue) fail(ctx context.Context, tx pgx.Tx, condition string, args []an
 	n := len(args)
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
 		UPDATE jobs SET error = $%d, status = CASE WHEN attempts >= $%d THEN 'failed' ELSE 'waiting' END,
-			run_after = clock_timestamp() + $%d::interval * 4 ^ (attempts - 1)
+			run_after = clock_timestamp() + least($%d::interval * 4 ^ (attempts - 1), '1 hour')
 		WHERE %s RETURNING submission_id, kind, coalesce(scanner, ''), status = 'failed'`, n+1, n+2, n+3, condition),
 		append(args, message, q.cfg.Attempts, q.cfg.Pause)...).Scan(&submission, &kind, &scanner, &final)
 	if errors.Is(err, pgx.ErrNoRows) {

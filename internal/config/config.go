@@ -39,7 +39,7 @@ type Jobs struct {
 	Hold        time.Duration `yaml:"hold"`        // without a sign of life, a job is given to somebody else (PACKSTATION_JOBS_HOLD)
 	MaxScanTime time.Duration `yaml:"maxScanTime"` // for one attempt (PACKSTATION_JOBS_MAX_SCAN_TIME)
 	Attempts    int           `yaml:"attempts"`    // (PACKSTATION_JOBS_ATTEMPTS)
-	Pause       time.Duration `yaml:"pause"`       // after the first failed attempt, then four times as long each time (PACKSTATION_JOBS_PAUSE)
+	Pause       time.Duration `yaml:"pause"`       // after the first failed attempt, then four times as long each time, up to an hour (PACKSTATION_JOBS_PAUSE)
 }
 
 // Auth says who can sign in.
