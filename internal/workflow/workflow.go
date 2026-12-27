@@ -138,7 +138,7 @@ type Step struct {
 	EvaluationID string // the evaluation that decided, if one did
 }
 
-// Move changes the state of a submission and records it. Everything that belongs to the change, such as new jobs or
+// Move changes the state of a submission and records it. Jobs that are open and no longer needed are cancelled. Everything that belongs to the change, such as new jobs or
 // the release, goes into the same transaction and comes first.
 func Move(ctx context.Context, tx pgx.Tx, s Step) error {
 	// The lock makes a second change wait until this transaction ends. It then sees the new state.
@@ -168,6 +168,13 @@ func Move(ctx context.Context, tx pgx.Tx, s Step) error {
 		s.Submission, s.To, s.Reason).Scan(&e.Time, &e.Digest, &e.ReleaseID)
 	if err != nil {
 		return fmt.Errorf("move submission: %w", err)
+	}
+	// Jobs belong to these states. In any other one, whoever still works on one must not be able to finish it.
+	if s.To != Quarantined && s.To != Inspecting && s.To != Releasing {
+		_, err := tx.Exec(ctx, "UPDATE jobs SET status = 'cancelled' WHERE submission_id = $1 AND status IN ('waiting', 'running')", s.Submission)
+		if err != nil {
+			return fmt.Errorf("cancel jobs: %w", err)
+		}
 	}
 	return audit.Record(ctx, tx, e)
 }

@@ -1,0 +1,290 @@
+// Package queue hands out the work on submissions: scans and release copies. A job is saved together with the change
+// that needs it, and survives the end of any process.
+package queue
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/id"
+	"github.com/podcd/packstation/internal/workflow"
+)
+
+// Kinds of job.
+const (
+	Scan    = "scan"
+	Release = "release"
+)
+
+const expireInterval = 15 * time.Second
+
+var (
+	// ErrEmpty means that there is no job to take now.
+	ErrEmpty = errors.New("no job is waiting")
+	// ErrNotHeld means that the job was given to somebody else, is over, or was cancelled. The work is void.
+	ErrNotHeld = errors.New("the job is not held any more")
+)
+
+// Config says how long and how often a job is tried.
+type Config struct {
+	Hold        time.Duration // how long a job belongs to its holder without an extension
+	MaxScanTime time.Duration // for one attempt, however often it is extended
+	Attempts    int
+	Pause       time.Duration // after the first failed attempt; four times as long after each further one, up to an hour
+}
+
+// Queue is the queue in the database.
+type Queue struct {
+	db  *pgxpool.Pool
+	cfg Config
+}
+
+// New returns the queue.
+func New(db *pgxpool.Pool, cfg Config) *Queue { return &Queue{db, cfg} }
+
+// Hold is the right to work on a job. A later attempt is another hold, even by the same holder.
+type Hold struct {
+	Job     string
+	Holder  string
+	Attempt int
+}
+
+// Job is a job that was taken.
+type Job struct {
+	Hold
+	Submission string
+	Scanner    string // empty for a release
+	Until      time.Time
+}
+
+// AddScans adds one job per scanner. It goes into the transaction that moves the submission to Quarantined.
+func AddScans(ctx context.Context, tx pgx.Tx, submission string, scanners []string) error {
+	for _, s := range scanners {
+		if err := add(ctx, tx, submission, Scan, s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AddRelease adds the job that copies a file. It goes into the transaction that moves the submission to Releasing.
+func AddRelease(ctx context.Context, tx pgx.Tx, submission string) error {
+	return add(ctx, tx, submission, Release, "")
+}
+
+func add(ctx context.Context, tx pgx.Tx, submission, kind, scanner string) error {
+	_, err := tx.Exec(ctx, "INSERT INTO jobs (id, submission_id, kind, scanner) VALUES ($1, $2, $3, nullif($4, ''))", id.New("job"), submission, kind, scanner)
+	if err != nil {
+		return fmt.Errorf("add %s job: %w", kind, err)
+	}
+	return nil
+}
+
+// TakeScan gives the oldest waiting scan for one of the scanners to a worker. The first scan of a submission moves it
+// to Inspecting. The error is ErrEmpty if there is nothing to do.
+func (q *Queue) TakeScan(ctx context.Context, scanners []string, worker audit.Source) (Job, error) {
+	return q.take(ctx, Scan, scanners, worker.Actor.ID, worker)
+}
+
+// TakeRelease gives the oldest waiting release to holder, a name of this process that no other process has.
+func (q *Queue) TakeRelease(ctx context.Context, holder string) (Job, error) {
+	return q.take(ctx, Release, nil, holder, audit.Source{})
+}
+
+func (q *Queue) take(ctx context.Context, kind string, scanners []string, holder string, by audit.Source) (Job, error) {
+	if holder == "" {
+		return Job{}, errors.New("take job: no holder")
+	}
+	j := Job{Hold: Hold{Holder: holder}}
+	err := pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
+		// Both rows are locked without waiting. Everybody else locks the submission first and then its jobs, so
+		// waiting here for the submission could end in a deadlock.
+		var state workflow.State
+		err := tx.QueryRow(ctx, `
+			SELECT j.id, s.id, s.state FROM jobs j JOIN submissions s ON s.id = j.submission_id
+			WHERE j.status = 'waiting' AND j.kind = $1 AND (j.scanner IS NULL OR j.scanner = ANY ($2)) AND j.run_after <= clock_timestamp()
+			ORDER BY j.created_at, j.id LIMIT 1 FOR UPDATE SKIP LOCKED`, kind, scanners).Scan(&j.Job, &j.Submission, &state)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrEmpty
+		}
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `
+			UPDATE jobs SET status = 'running', attempts = attempts + 1, holder = $2, taken_at = t,
+				held_until = t + CASE kind WHEN 'scan' THEN least($3::interval, $4) ELSE $3 END
+			FROM clock_timestamp() t WHERE id = $1
+			RETURNING attempts, coalesce(scanner, ''), held_until`, j.Job, holder, q.cfg.Hold, q.cfg.MaxScanTime).
+			Scan(&j.Attempt, &j.Scanner, &j.Until)
+		if err != nil {
+			return err
+		}
+		if state == workflow.Quarantined {
+			return workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: j.Submission, To: workflow.Inspecting})
+		}
+		return nil
+	})
+	if errors.Is(err, ErrEmpty) {
+		return Job{}, err
+	}
+	if err != nil {
+		return Job{}, fmt.Errorf("take %s job: %w", kind, err)
+	}
+	return j, nil
+}
+
+// held is the condition for everything a holder does. $1 to $3 are the hold.
+const held = "id = $1 AND holder = $2 AND attempts = $3 AND status = 'running' AND held_until > clock_timestamp()"
+
+// Extend keeps a job for another while and returns until when. A scan cannot be extended beyond its longest time.
+func (q *Queue) Extend(ctx context.Context, h Hold) (until time.Time, err error) {
+	err = q.db.QueryRow(ctx, `
+		UPDATE jobs SET held_until = CASE kind WHEN 'scan' THEN least(clock_timestamp() + $4::interval, taken_at + $5::interval)
+			ELSE clock_timestamp() + $4 END
+		WHERE `+held+" RETURNING held_until", h.Job, h.Holder, h.Attempt, q.cfg.Hold, q.cfg.MaxScanTime).Scan(&until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, ErrNotHeld
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("extend job: %w", err)
+	}
+	return until, nil
+}
+
+// lock waits for the submission of a job, so that its jobs end one after the other. Without it, two that end at the
+// same time would both see the other one still running.
+func lock(ctx context.Context, tx pgx.Tx, job string) (submission string, err error) {
+	err = tx.QueryRow(ctx, "SELECT id FROM submissions WHERE id = (SELECT submission_id FROM jobs WHERE id = $1) FOR UPDATE", job).Scan(&submission)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotHeld
+	}
+	return submission, err
+}
+
+// Finish ends a job that has worked. Its result goes into the same transaction. The last scan of a submission moves it
+// to Evaluating, and last is true. After a release, the caller moves it.
+func Finish(ctx context.Context, tx pgx.Tx, h Hold, by audit.Source) (last bool, err error) {
+	submission, err := lock(ctx, tx, h.Job)
+	if err != nil {
+		return false, fmt.Errorf("finish job: %w", err)
+	}
+	var kind string
+	err = tx.QueryRow(ctx, "UPDATE jobs SET status = 'finished', error = NULL WHERE "+held+" RETURNING kind", h.Job, h.Holder, h.Attempt).Scan(&kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotHeld
+	}
+	if err != nil {
+		return false, fmt.Errorf("finish job: %w", err)
+	}
+	if kind == Release {
+		return true, nil
+	}
+	err = tx.QueryRow(ctx, "SELECT NOT EXISTS (SELECT FROM jobs WHERE submission_id = $1 AND status IN ('waiting', 'running'))", submission).Scan(&last)
+	if err != nil {
+		return false, fmt.Errorf("finish job: %w", err)
+	}
+	if last {
+		err = workflow.Move(ctx, tx, workflow.Step{Source: system(by.CorrelationID), Submission: submission, To: workflow.Evaluating})
+	}
+	return last, err
+}
+
+// Fail ends an attempt that has not worked. The job is tried again after a pause. After the last attempt, the
+// submission moves to InspectionFailed or ReleaseFailed, and final is true. message says what went wrong.
+func (q *Queue) Fail(ctx context.Context, h Hold, message string, by audit.Source) (final bool, err error) {
+	err = pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
+		if _, err := lock(ctx, tx, h.Job); err != nil {
+			return err
+		}
+		final, err = q.fail(ctx, tx, held, []any{h.Job, h.Holder, h.Attempt}, message, by.CorrelationID)
+		return err
+	})
+	if errors.Is(err, ErrNotHeld) {
+		return false, ErrNotHeld
+	}
+	if err != nil {
+		return false, fmt.Errorf("fail job: %w", err)
+	}
+	return final, nil
+}
+
+// fail needs locks on the job and its submission. The condition says which job, with up to three args.
+func (q *Queue) fail(ctx context.Context, tx pgx.Tx, condition string, args []any, message, correlationID string) (final bool, err error) {
+	var submission, kind, scanner string
+	n := len(args)
+	err = tx.QueryRow(ctx, fmt.Sprintf(`
+		UPDATE jobs SET error = $%d, status = CASE WHEN attempts >= $%d THEN 'failed' ELSE 'waiting' END,
+			run_after = clock_timestamp() + least($%d::interval * 4 ^ (attempts - 1), '1 hour')
+		WHERE %s RETURNING submission_id, kind, coalesce(scanner, ''), status = 'failed'`, n+1, n+2, n+3, condition),
+		append(args, message, q.cfg.Attempts, q.cfg.Pause)...).Scan(&submission, &kind, &scanner, &final)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotHeld
+	}
+	if err != nil || !final {
+		return false, err
+	}
+	step := workflow.Step{Source: system(correlationID), Submission: submission, To: workflow.InspectionFailed, Reason: scanner + " could not scan the file."}
+	if kind == Release {
+		step.To, step.Reason = workflow.ReleaseFailed, "The file could not be copied for the release."
+	}
+	return true, workflow.Move(ctx, tx, step)
+}
+
+// Expire ends the attempts whose holder has not extended them in time, and returns how many there were.
+func (q *Queue) Expire(ctx context.Context) (n int, err error) {
+	for {
+		err := pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
+			var job string // one that is locked is just being extended or ended, or it is there next time
+			err := tx.QueryRow(ctx, `
+				SELECT j.id FROM jobs j JOIN submissions s ON s.id = j.submission_id
+				WHERE j.status = 'running' AND j.held_until <= clock_timestamp()
+				ORDER BY j.held_until LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&job)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrEmpty
+			}
+			if err != nil {
+				return err
+			}
+			_, err = q.fail(ctx, tx, "id = $1", []any{job}, "There was no answer in time.", rand.Text())
+			return err
+		})
+		if errors.Is(err, ErrEmpty) {
+			return n, nil
+		}
+		if err != nil {
+			return n, fmt.Errorf("expire jobs: %w", err)
+		}
+		n++
+	}
+}
+
+// Run calls Expire until ctx ends.
+func (q *Queue) Run(ctx context.Context, log *slog.Logger) {
+	for tick := time.NewTicker(expireInterval); ; {
+		n, err := q.Expire(ctx)
+		if n > 0 {
+			log.Warn("jobs were not finished in time and are tried again or have failed", "jobs", n)
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Error("cannot look for lost jobs", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			tick.Stop()
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func system(correlationID string) audit.Source {
+	return audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: correlationID}
+}

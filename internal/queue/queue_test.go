@@ -1,0 +1,562 @@
+package queue
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/podcd/packstation/internal/workflow"
+)
+
+var (
+	cfg        = Config{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second}
+	user       = audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada"}, CorrelationID: "c"}
+	clamav     = []string{"clamav"}
+	both       = []string{"clamav", "second"}
+	errNothing = errors.New("nothing was saved")
+)
+
+func worker(name string) audit.Source {
+	return audit.Source{Actor: audit.Actor{Type: audit.Worker, ID: name}, CorrelationID: "c"}
+}
+
+func setup(t *testing.T) (*Queue, *pgxpool.Pool) {
+	t.Helper()
+	db := dbtest.New(t)
+	exec(t, db, "INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 's', 'Ada')")
+	return New(db, cfg), db
+}
+
+func exec(t *testing.T, db *pgxpool.Pool, sql string, args ...any) {
+	t.Helper()
+	if tag, err := db.Exec(t.Context(), sql, args...); err != nil || tag.RowsAffected() == 0 {
+		t.Fatalf("%s: %v, %v", sql, tag, err)
+	}
+}
+
+func value[T any](t *testing.T, db *pgxpool.Pool, sql string, args ...any) (v T) {
+	t.Helper()
+	if err := db.QueryRow(t.Context(), sql, args...).Scan(&v); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return v
+}
+
+func in(t *testing.T, db *pgxpool.Pool, f func(tx pgx.Tx) error) {
+	t.Helper()
+	if err := pgx.BeginFunc(t.Context(), db, f); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func move(t *testing.T, tx pgx.Tx, sub string, to workflow.State, by audit.Source) error {
+	return workflow.Move(t.Context(), tx, workflow.Step{Source: by, Submission: sub, To: to})
+}
+
+// stored makes a submission that waits for its scans.
+func stored(t *testing.T, db *pgxpool.Pool, scanners ...string) (sub string) {
+	t.Helper()
+	in(t, db, func(tx pgx.Tx) (err error) {
+		if sub, err = workflow.Create(t.Context(), tx, workflow.Submission{Source: user, Filename: "f", Destinations: []string{"main"}}); err != nil {
+			return err
+		}
+		if err := AddScans(t.Context(), tx, sub, scanners); err != nil {
+			return err
+		}
+		return move(t, tx, sub, workflow.Quarantined, system("c"))
+	})
+	return sub
+}
+
+func state(t *testing.T, db *pgxpool.Pool, sub string, want workflow.State) {
+	t.Helper()
+	if got := value[workflow.State](t, db, "SELECT state FROM submissions WHERE id = $1", sub); got != want {
+		t.Errorf("the submission is %s, want %s", got, want)
+	}
+}
+
+func status(t *testing.T, db *pgxpool.Pool, job, want string) {
+	t.Helper()
+	if got := value[string](t, db, "SELECT status FROM jobs WHERE id = $1", job); got != want {
+		t.Errorf("the job is %s, want %s", got, want)
+	}
+}
+
+// later moves the times of all jobs into the past, as if d had gone by.
+func later(t *testing.T, db *pgxpool.Pool, d time.Duration) {
+	t.Helper()
+	exec(t, db, "UPDATE jobs SET held_until = held_until - $1::interval, taken_at = taken_at - $1::interval, run_after = run_after - $1::interval", d)
+}
+
+func take(t *testing.T, q *Queue, name string, scanners ...string) Job {
+	t.Helper()
+	j, err := q.TakeScan(t.Context(), scanners, worker(name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func empty(t *testing.T, q *Queue, scanners ...string) {
+	t.Helper()
+	if j, err := q.TakeScan(t.Context(), scanners, worker("w9")); !errors.Is(err, ErrEmpty) {
+		t.Errorf("took %+v, %v, want nothing", j, err)
+	}
+}
+
+func finish(ctx context.Context, db *pgxpool.Pool, h Hold) (last bool, err error) {
+	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error { last, err = Finish(ctx, tx, h, worker(h.Holder)); return err })
+	return last, err
+}
+
+func expire(t *testing.T, q *Queue, want int) {
+	t.Helper()
+	if n, err := q.Expire(t.Context()); err != nil || n != want {
+		t.Errorf("%d attempts expired, %v, want %d", n, err, want)
+	}
+}
+
+func TestScans(t *testing.T) {
+	q, db := setup(t)
+	empty(t, q, both...)
+	first := stored(t, db, both...)
+	second := stored(t, db, clamav...)
+	empty(t, q, "other")
+	empty(t, q)
+	if _, err := q.TakeScan(t.Context(), clamav, audit.Source{CorrelationID: "c"}); err == nil || errors.Is(err, ErrEmpty) {
+		t.Errorf("a worker without a name: %v", err)
+	}
+
+	a := take(t, q, "w1", clamav...)
+	if a.Submission != first || a.Scanner != "clamav" || a.Attempt != 1 || time.Until(a.Until).Round(time.Minute) != cfg.Hold {
+		t.Errorf("got %+v", a)
+	}
+	state(t, db, first, workflow.Inspecting)
+	if b := take(t, q, "w2", clamav...); b.Submission != second {
+		t.Errorf("got %+v, want the scan of the second file", b)
+	}
+	empty(t, q, clamav...)
+	b := take(t, q, "w2", both...)
+	if b.Submission != first || b.Scanner != "second" {
+		t.Errorf("got %+v", b)
+	}
+	if last, err := finish(t.Context(), db, a.Hold); err != nil || last {
+		t.Errorf("the first of two: %v, %v", last, err)
+	}
+	state(t, db, first, workflow.Inspecting)
+	if last, err := finish(t.Context(), db, b.Hold); err != nil || !last {
+		t.Errorf("the second of two: %v, %v", last, err)
+	}
+	state(t, db, first, workflow.Evaluating)
+	if _, err := finish(t.Context(), db, b.Hold); !errors.Is(err, ErrNotHeld) {
+		t.Errorf("finished twice: %v", err)
+	}
+	if got := value[string](t, db, "SELECT string_agg(actor_type || ' ' || action, ', ' ORDER BY seq) FROM audit_events WHERE submission_id = $1", first); got != "user submission.create, system submission.store, worker submission.inspect, system submission.evaluate" {
+		t.Errorf("recorded %s", got)
+	}
+}
+
+// Two scans that end at the same time: one of them has to be the last one.
+func TestTwoEndTogether(t *testing.T) {
+	q, db := setup(t)
+	sub := stored(t, db, both...)
+	a, b := take(t, q, "w1", clamav...), take(t, q, "w2", "second")
+	done := make(chan error, 1)
+	in(t, db, func(tx pgx.Tx) error {
+		if last, err := Finish(t.Context(), tx, a.Hold, worker("w1")); err != nil || last {
+			t.Errorf("the first: %v, %v", last, err)
+		}
+		go func() {
+			last, err := finish(t.Context(), db, b.Hold)
+			if err == nil && !last {
+				err = errors.New("not the last one")
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Errorf("the second did not wait for the first: %v", err)
+			done <- nil
+		case <-time.After(300 * time.Millisecond):
+		}
+		return nil
+	})
+	if err := <-done; err != nil {
+		t.Errorf("the second: %v", err)
+	}
+	state(t, db, sub, workflow.Evaluating)
+}
+
+func TestTheSameScanOnlyOnce(t *testing.T) {
+	_, db := setup(t)
+	sub := stored(t, db, clamav...)
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return AddScans(t.Context(), tx, sub, clamav) }); err == nil {
+		t.Error("two open jobs for the same scan")
+	}
+}
+
+func TestOnlyTheHolder(t *testing.T) {
+	q, db := setup(t)
+	sub := stored(t, db, clamav...)
+	old := take(t, q, "w1", clamav...).Hold
+	refused := func(what string, h Hold) {
+		t.Helper()
+		if _, err := q.Extend(t.Context(), h); !errors.Is(err, ErrNotHeld) {
+			t.Errorf("%s: extend: %v", what, err)
+		}
+		if _, err := q.Fail(t.Context(), h, "x", worker(h.Holder)); !errors.Is(err, ErrNotHeld) {
+			t.Errorf("%s: fail: %v", what, err)
+		}
+		if _, err := finish(t.Context(), db, h); !errors.Is(err, ErrNotHeld) {
+			t.Errorf("%s: finish: %v", what, err)
+		}
+	}
+	refused("another worker", Hold{old.Job, "w2", old.Attempt})
+	refused("an attempt that was not", Hold{old.Job, "w1", 2})
+	refused("no such job", Hold{"job_x", "w1", 1})
+	later(t, db, cfg.Hold)
+	refused("too late", old)
+	expire(t, q, 1)
+	expire(t, q, 0)
+	refused("back in the queue", old)
+	later(t, db, cfg.Pause)
+	again := take(t, q, "w1", clamav...).Hold // the same worker, which may still work on its first attempt
+	refused("the attempt before", old)
+	if last, err := finish(t.Context(), db, again); err != nil || !last {
+		t.Errorf("%v, %v", last, err)
+	}
+	state(t, db, sub, workflow.Evaluating)
+}
+
+func TestExtend(t *testing.T) {
+	q, db := setup(t)
+	stored(t, db, clamav...)
+	j := take(t, q, "w1", clamav...)
+	for gone := 4 * time.Minute; gone < cfg.MaxScanTime; gone += 4 * time.Minute {
+		later(t, db, 4*time.Minute)
+		until, err := q.Extend(t.Context(), j.Hold)
+		if want := min(cfg.Hold, cfg.MaxScanTime-gone); err != nil || time.Until(until).Round(time.Minute) != want {
+			t.Fatalf("after %v: held for %v, %v, want %v", gone, time.Until(until), err, want)
+		}
+	}
+	later(t, db, 2*time.Minute)
+	if _, err := q.Extend(t.Context(), j.Hold); !errors.Is(err, ErrNotHeld) {
+		t.Errorf("after the longest time: %v", err)
+	}
+	expire(t, q, 1)
+}
+
+func TestNoAttemptsLeft(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		t.Run(fmt.Sprintf("crash %v", crash), func(t *testing.T) {
+			q, db := setup(t)
+			sub := stored(t, db, both...)
+			other := take(t, q, "w2", "second")
+			for n := 1; n <= cfg.Attempts; n++ {
+				j := take(t, q, "w1", clamav...)
+				if j.Attempt != n {
+					t.Errorf("attempt %d, want %d", j.Attempt, n)
+				}
+				if crash {
+					exec(t, db, "UPDATE jobs SET held_until = now() WHERE id = $1", j.Job)
+					expire(t, q, 1)
+				} else if final, err := q.Fail(t.Context(), j.Hold, "engine error", worker("w1")); err != nil || final != (n == cfg.Attempts) {
+					t.Errorf("attempt %d: final %v, %v", n, final, err)
+				}
+				if n == cfg.Attempts {
+					status(t, db, j.Job, "failed")
+					break
+				}
+				state(t, db, sub, workflow.Inspecting)
+				pause := cfg.Pause * time.Duration(math.Pow(4, float64(n-1)))
+				empty(t, q, clamav...)
+				exec(t, db, "UPDATE jobs SET run_after = run_after - $2::interval WHERE id = $1", j.Job, pause-10*time.Second)
+				empty(t, q, clamav...)
+				exec(t, db, "UPDATE jobs SET run_after = run_after - '10 seconds'::interval WHERE id = $1", j.Job)
+			}
+			state(t, db, sub, workflow.InspectionFailed)
+			status(t, db, other.Job, "cancelled")
+			if _, err := finish(t.Context(), db, other.Hold); !errors.Is(err, ErrNotHeld) {
+				t.Errorf("the other scan: %v", err)
+			}
+			if got := value[string](t, db, "SELECT state_reason FROM submissions WHERE id = $1", sub); got != "clamav could not scan the file." {
+				t.Errorf("reason %q", got)
+			}
+
+			in(t, db, func(tx pgx.Tx) error { // somebody asks for another try
+				if err := AddScans(t.Context(), tx, sub, both); err != nil {
+					return err
+				}
+				return move(t, tx, sub, workflow.Quarantined, user)
+			})
+			for _, s := range both {
+				if j := take(t, q, "w1", s); j.Attempt != 1 {
+					t.Errorf("a new job starts with attempt %d", j.Attempt)
+				} else if last, err := finish(t.Context(), db, j.Hold); err != nil || last != (s == "second") {
+					t.Errorf("%s: %v, %v", s, last, err)
+				}
+			}
+			state(t, db, sub, workflow.Evaluating)
+		})
+	}
+}
+
+func TestLongestPause(t *testing.T) {
+	_, db := setup(t)
+	c := cfg
+	c.Attempts = 10
+	q := New(db, c)
+	stored(t, db, clamav...)
+	for want := cfg.Pause; ; want = min(4*want, time.Hour) {
+		j := take(t, q, "w1", clamav...)
+		final, err := q.Fail(t.Context(), j.Hold, "x", worker("w1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if final {
+			break
+		}
+		if got := time.Until(value[time.Time](t, db, "SELECT run_after FROM jobs")); (want - got).Abs() > 5*time.Second {
+			t.Errorf("after attempt %d: a pause of %v, want %v", j.Attempt, got, want)
+		}
+		exec(t, db, "UPDATE jobs SET run_after = now()")
+	}
+}
+
+func TestCancelledWhileScanning(t *testing.T) {
+	q, db := setup(t)
+	sub := stored(t, db, both...)
+	j := take(t, q, "w1", clamav...)
+	in(t, db, func(tx pgx.Tx) error { return move(t, tx, sub, workflow.Cancelled, user) })
+	if _, err := q.Extend(t.Context(), j.Hold); !errors.Is(err, ErrNotHeld) {
+		t.Errorf("extend: %v", err)
+	}
+	empty(t, q, both...)
+	later(t, db, time.Hour)
+	expire(t, q, 0)
+	state(t, db, sub, workflow.Cancelled)
+}
+
+// releasing makes a submission that waits for its copy. How it got there is not the point here.
+func releasing(t *testing.T, db *pgxpool.Pool) (sub string) {
+	t.Helper()
+	sub = stored(t, db)
+	exec(t, db, "UPDATE submissions SET state = 'PENDING_RELEASE' WHERE id = $1", sub)
+	in(t, db, func(tx pgx.Tx) error {
+		if err := AddRelease(t.Context(), tx, sub); err != nil {
+			return err
+		}
+		return move(t, tx, sub, workflow.Releasing, user)
+	})
+	return sub
+}
+
+func TestRelease(t *testing.T) {
+	q, db := setup(t)
+	sub := releasing(t, db)
+	empty(t, q, both...) // no worker ever gets this
+	j, err := q.TakeRelease(t.Context(), "main-1")
+	if err != nil || j.Submission != sub {
+		t.Fatalf("got %+v, %v", j, err)
+	}
+	for range 20 { // a large file takes as long as it takes
+		later(t, db, 4*time.Minute)
+		if until, err := q.Extend(t.Context(), j.Hold); err != nil || time.Until(until).Round(time.Minute) != cfg.Hold {
+			t.Fatalf("held until %v, %v", until, err)
+		}
+	}
+	in(t, db, func(tx pgx.Tx) error {
+		if last, err := Finish(t.Context(), tx, j.Hold, system("c")); err != nil || !last {
+			t.Errorf("%v, %v", last, err)
+		}
+		return move(t, tx, sub, workflow.Released, system("c"))
+	})
+	status(t, db, j.Job, "finished")
+
+	sub = releasing(t, db)
+	for n := 1; n <= cfg.Attempts; n++ {
+		j, err := q.TakeRelease(t.Context(), "main-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if final, err := q.Fail(t.Context(), j.Hold, "no space", system("c")); err != nil || final != (n == cfg.Attempts) {
+			t.Errorf("attempt %d: %v, %v", n, final, err)
+		}
+		exec(t, db, "UPDATE jobs SET run_after = now()")
+	}
+	state(t, db, sub, workflow.ReleaseFailed)
+}
+
+// A process can end at any point. The connection is cut at each step, and the file must still get through with every
+// result counted once.
+func TestKilledAtEachStep(t *testing.T) {
+	kill := func(t *testing.T, db *pgxpool.Pool, step func(tx pgx.Tx) error) {
+		t.Helper()
+		err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+			if err := step(tx); err != nil {
+				t.Errorf("before the kill: %v", err)
+			}
+			exec(t, db, "SELECT pg_terminate_backend($1)", tx.Conn().PgConn().PID())
+			return nil
+		})
+		if err == nil {
+			t.Error("the connection was not cut")
+		}
+	}
+	for name, step := range map[string]func(t *testing.T, q *Queue, db *pgxpool.Pool) (attempts int){
+		"after it took the job": func(t *testing.T, q *Queue, _ *pgxpool.Pool) int {
+			take(t, q, "w1", clamav...)
+			return 1
+		},
+		"after it extended the job": func(t *testing.T, q *Queue, _ *pgxpool.Pool) int {
+			if _, err := q.Extend(t.Context(), take(t, q, "w1", clamav...).Hold); err != nil {
+				t.Error(err)
+			}
+			return 1
+		},
+		"while the result is saved": func(t *testing.T, q *Queue, db *pgxpool.Pool) int {
+			j := take(t, q, "w1", clamav...)
+			kill(t, db, func(tx pgx.Tx) error { _, err := Finish(t.Context(), tx, j.Hold, worker("w1")); return err })
+			return 1
+		},
+		"while a failure is saved": func(t *testing.T, q *Queue, db *pgxpool.Pool) int {
+			j := take(t, q, "w1", clamav...)
+			kill(t, db, func(tx pgx.Tx) error {
+				if _, err := lock(t.Context(), tx, j.Job); err != nil {
+					return err
+				}
+				_, err := q.fail(t.Context(), tx, held, []any{j.Job, j.Holder, j.Attempt}, "x", "c")
+				return err
+			})
+			return 1
+		},
+		"while it takes the job": func(t *testing.T, _ *Queue, db *pgxpool.Pool) int {
+			kill(t, db, func(tx pgx.Tx) error {
+				_, err := tx.Exec(t.Context(), "UPDATE jobs SET status = 'running', attempts = 1, holder = 'w1', taken_at = now(), held_until = now()")
+				return err
+			})
+			return 0
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q, db := setup(t)
+			sub := stored(t, db, clamav...)
+			attempts := step(t, q, db)
+			if attempts > 0 {
+				empty(t, q, clamav...) // nobody else gets it while it is held
+				later(t, db, cfg.Hold)
+				expire(t, q, 1)
+				later(t, db, cfg.Pause)
+			}
+			j := take(t, q, "w2", clamav...)
+			if j.Attempt != attempts+1 {
+				t.Errorf("attempt %d, want %d", j.Attempt, attempts+1)
+			}
+			if last, err := finish(t.Context(), db, j.Hold); err != nil || !last {
+				t.Errorf("%v, %v", last, err)
+			}
+			state(t, db, sub, workflow.Evaluating)
+			if n := value[int](t, db, "SELECT count(*) FROM audit_events WHERE action = 'submission.evaluate'"); n != 1 {
+				t.Errorf("evaluated %d times", n)
+			}
+		})
+	}
+}
+
+// Many workers at once, some of which give up, fail or vanish. No job is lost, held twice or finished twice.
+func TestManyWorkers(t *testing.T) {
+	_, db := setup(t)
+	c := cfg
+	c.Attempts, c.Pause = 1000, 0
+	q := New(db, c)
+	const files = 40
+	for range files {
+		stored(t, db, both...)
+	}
+	var mu sync.Mutex
+	holding, finished := map[string]string{}, map[string]int{}
+	var wg sync.WaitGroup
+	for n := range 8 {
+		wg.Go(func() {
+			name := fmt.Sprint("w", n)
+			for round := 0; ; round++ {
+				j, err := q.TakeScan(t.Context(), both, worker(name))
+				if errors.Is(err, ErrEmpty) {
+					// Another worker may be holding the last ones, or have locked them for a moment.
+					if value[int](t, db, "SELECT count(*) FROM jobs WHERE status IN ('waiting', 'running')") == 0 {
+						return
+					}
+					time.Sleep(time.Millisecond)
+					continue
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				mu.Lock()
+				if other := holding[j.Job]; other != "" {
+					t.Errorf("%s and %s hold the same job", other, name)
+				}
+				holding[j.Job] = name
+				mu.Unlock()
+				time.Sleep(time.Millisecond)
+				mu.Lock()
+				delete(holding, j.Job)
+				mu.Unlock()
+				switch (n + round) % 5 {
+				case 0:
+					_, err = q.Fail(t.Context(), j.Hold, "x", worker(name))
+				case 1: // vanishes
+					_, err = db.Exec(t.Context(), "UPDATE jobs SET held_until = now() WHERE id = $1 AND attempts = $2", j.Job, j.Attempt)
+					if err == nil {
+						_, err = q.Expire(t.Context())
+					}
+				case 2: // the transaction with the result does not get through
+					err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+						if _, err := Finish(t.Context(), tx, j.Hold, worker(name)); err != nil {
+							return err
+						}
+						return errNothing
+					})
+					if errors.Is(err, errNothing) {
+						_, err = q.Fail(t.Context(), j.Hold, "x", worker(name))
+					}
+				default:
+					if _, err = finish(t.Context(), db, j.Hold); err == nil {
+						mu.Lock()
+						finished[j.Job]++
+						mu.Unlock()
+					}
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if len(finished) != 2*files {
+		t.Errorf("%d jobs finished, want %d", len(finished), 2*files)
+	}
+	for job, n := range finished {
+		if n != 1 {
+			t.Errorf("%s finished %d times", job, n)
+		}
+	}
+	if n := value[int](t, db, "SELECT count(*) FROM submissions WHERE state = 'EVALUATING'"); n != files {
+		t.Errorf("%d files are evaluated, want %d", n, files)
+	}
+	if n := value[int](t, db, "SELECT count(*) FROM audit_events WHERE action = 'submission.evaluate'"); n != files {
+		t.Errorf("%d evaluations, want %d", n, files)
+	}
+}
