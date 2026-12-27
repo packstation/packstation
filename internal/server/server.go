@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"net"
@@ -12,13 +13,37 @@ import (
 
 const shutdownTimeout = 30 * time.Second
 
-// Handler returns the routes of the public API.
+type route struct {
+	pattern string // as http.ServeMux takes it: method and path
+	handler http.HandlerFunc
+}
+
+// routes lists the endpoints of the public API. Each one is described in api/openapi.yaml.
+func routes() []route {
+	return []route{
+		{"GET /healthz", health},
+	}
+}
+
+// Handler returns the public API.
 func Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
+	for _, r := range routes() {
+		mux.HandleFunc(r.pattern, r.handler)
+	}
+	return withCorrelationID(mux)
+}
+
+// withCorrelationID gives every response, errors included, an ID to look the request up by.
+func withCorrelationID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Correlation-Id", rand.Text())
+		next.ServeHTTP(w, r)
 	})
-	return mux
+}
+
+func health(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // Run serves on ln until ctx ends, then lets open requests finish.

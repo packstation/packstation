@@ -1,0 +1,174 @@
+package server
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
+)
+
+// notBuilt lists the operations of the contract that the server does not have yet. Remove an operation
+// when you add its route.
+var notBuilt = []string{
+	"getReadiness", "getMe", "searchUsers", "searchGroups",
+	"createSubmission", "listSubmissions", "countSubmissions", "getSubmission", "uploadContent", "listInspections", "listHistory",
+	"releaseSubmission", "rejectSubmission", "retrySubmission", "cancelSubmission",
+	"listReleases", "getRelease", "downloadRelease", "checkDownload", "revokeRelease",
+	"getPolicy", "replacePolicy", "previewPolicy",
+	"listGrants", "createGrant", "deleteGrant",
+	"listEvents",
+}
+
+func loadContract(t *testing.T) *openapi3.T {
+	t.Helper()
+	doc, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := doc.Validate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func TestServerHasTheRoutesOfTheContract(t *testing.T) {
+	served := map[string]bool{}
+	for _, r := range routes() {
+		served[r.pattern] = true
+	}
+	doc := loadContract(t)
+	permissions := []any{"none"} // the operation needs no permission; it may still need a token
+	permissions = append(permissions, doc.Components.Schemas["Permission"].Value.Enum...)
+	ids := map[string]bool{}
+	for path, item := range doc.Paths.Map() {
+		for method, op := range item.Operations() {
+			pattern := method + " " + path
+			if op.OperationID == "" || ids[op.OperationID] {
+				t.Errorf("%s: operationId %q is empty or used twice", pattern, op.OperationID)
+			}
+			ids[op.OperationID] = true
+			needs, _ := op.Extensions["x-permission"].(string)
+			for p := range strings.SplitSeq(needs, " or ") {
+				if !slices.Contains(permissions, any(p)) {
+					t.Errorf("%s: x-permission %q is not a known permission", pattern, p)
+				}
+			}
+			for status, res := range op.Responses.Map() {
+				want := []string{"X-Correlation-Id"}
+				if status == "401" {
+					want = append(want, "WWW-Authenticate")
+				}
+				for _, name := range want {
+					if h := res.Value.Headers[name]; h == nil || !h.Value.Required {
+						t.Errorf("%s: response %s does not promise the header %s", pattern, status, name)
+					}
+				}
+			}
+			switch waiting := slices.Contains(notBuilt, op.OperationID); {
+			case served[pattern] && waiting:
+				t.Errorf("%s is served: remove %s from notBuilt", pattern, op.OperationID)
+			case !served[pattern] && !waiting:
+				t.Errorf("%s is in the contract, but the server does not have it", pattern)
+			}
+			delete(served, pattern)
+		}
+	}
+	for pattern := range served {
+		t.Errorf("%s is served, but not in the contract", pattern)
+	}
+	for _, id := range notBuilt {
+		if !ids[id] {
+			t.Errorf("notBuilt lists %s, which is not in the contract", id)
+		}
+	}
+}
+
+func TestResponsesMatchTheContract(t *testing.T) {
+	h := checkContract(t, Handler())
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil))
+}
+
+// checkContract wraps h and fails the test when a response is not what the contract describes. It does not
+// judge requests, so a test can send a wrong one and check the answer.
+func checkContract(t *testing.T, h http.Handler) http.Handler {
+	t.Helper()
+	router, err := gorillamux.NewRouter(loadContract(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if err := checkResponse(router, r, rec); err != nil {
+			t.Errorf("%s %s answered %d: %v", r.Method, r.URL.Path, rec.Code, err)
+		}
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
+	})
+}
+
+func checkResponse(router routers.Router, r *http.Request, rec *httptest.ResponseRecorder) error {
+	route, params, err := router.FindRoute(r)
+	if err != nil {
+		return err
+	}
+	in := &openapi3filter.ResponseValidationInput{
+		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: r, PathParams: params, Route: route},
+		Status:                 rec.Code,
+		Header:                 rec.Header(),
+		Options:                &openapi3filter.Options{IncludeResponseStatus: true},
+	}
+	in.SetBodyBytes(bytes.Clone(rec.Body.Bytes()))
+	return openapi3filter.ValidateResponse(r.Context(), in)
+}
+
+// The check itself must notice a wrong response, or it proves nothing.
+func TestCheckResponseFindsMistakes(t *testing.T) {
+	router, err := gorillamux.NewRouter(loadContract(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const good = `{"code":"not_found","message":"No such release.","correlation_id":"1"}`
+	tests := []struct {
+		name   string
+		path   string
+		status int
+		body   string
+		noID   bool
+		ok     bool
+	}{
+		{name: "error as described", path: "/api/v1/releases/rel_1", status: http.StatusNotFound, body: good, ok: true},
+		{name: "no correlation ID", path: "/api/v1/releases/rel_1", status: http.StatusNotFound, body: good, noID: true},
+		{name: "unknown error code", path: "/api/v1/releases/rel_1", status: http.StatusNotFound, body: `{"code":"oops","message":"","correlation_id":"1"}`},
+		{name: "field missing", path: "/api/v1/releases/rel_1", status: http.StatusNotFound, body: `{"code":"not_found"}`},
+		{name: "release without its fields", path: "/api/v1/releases/rel_1", status: http.StatusOK, body: `{"id":"rel_1"}`},
+		{name: "counts is not read as an ID", path: "/api/v1/submissions/counts", status: http.StatusOK, body: `{"counts":{"RELEASED":1}}`, ok: true},
+		{name: "path not in the contract", path: "/api/v1/nothing", status: http.StatusNotFound, body: good},
+		{name: "status not in the contract", path: "/healthz", status: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "application/json")
+			if !tt.noID {
+				rec.Header().Set("X-Correlation-Id", "1")
+			}
+			rec.WriteHeader(tt.status)
+			_, _ = rec.WriteString(tt.body)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.path, nil)
+			if err := checkResponse(router, r, rec); (err == nil) != tt.ok {
+				t.Fatalf("got error %v, want ok = %v", err, tt.ok)
+			}
+		})
+	}
+}

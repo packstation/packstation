@@ -24,6 +24,17 @@ curl -i http://127.0.0.1:8080/healthz   # 204 No Content
 | `log.level` | `PACKSTATION_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `log.format` | `PACKSTATION_LOG_FORMAT` | `text` | `text` or `json` |
 
+## API
+
+[api/openapi.yaml](api/openapi.yaml) describes the API. Only `/healthz` is built so far.
+
+To try a client before the rest is built, start a mock server that answers with sample data (needs Node 22):
+
+```bash
+npx @stoplight/prism-cli@5.8.1 mock api/openapi.yaml
+curl -H 'Authorization: Bearer any' http://127.0.0.1:4010/api/v1/submissions
+```
+
 ## Develop
 
 ```bash

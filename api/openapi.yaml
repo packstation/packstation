@@ -1,0 +1,1725 @@
+openapi: 3.1.0
+info:
+  title: Packstation API
+  version: v1
+  description: |
+    Upload files into quarantine, follow their inspection, release them to an audience, and download released files.
+
+    **Sign-in.** Send an access token from your identity provider: `Authorization: Bearer <token>`.
+    `x-permission` on each operation names the permission it needs.
+
+    **Lists** return `items` and `next_cursor`. To get the next page, repeat the request with `cursor` set to that value. The last page has `next_cursor: null`.
+
+    **Errors** share one format. `code` is stable, so programs can rely on it. `message` is for people and can change.
+
+    **Repeating a request.** Send an `Idempotency-Key` with a `POST` to repeat it safely after a lost response. The same key and body return the first response again. A key belongs to you and is kept for 24 hours.
+
+    **Growth.** New fields and new values can appear at any time. Ignore fields you do not know, and treat an unknown error `code` by its status code.
+
+    **Missing or `null`.** A field is missing when you may not see it. `null` means there is no value.
+
+    **404 or 403.** You get `404` for anything you may not know about, and `403` if you can see it but may not do this.
+servers:
+  - url: /
+security:
+  - token: []
+tags:
+  - name: You
+    description: Who you are, and whom you can release to
+  - name: Submissions
+    description: Files on their way through quarantine, inspection and approval
+  - name: Releases
+    description: Files that an audience can download
+  - name: Policy
+    description: The rules that decide what can be released
+  - name: Grants
+    description: Roles given to groups
+  - name: Events
+    description: The audit trail
+  - name: Health
+    description: For monitoring
+
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Check that the process is running
+      x-permission: none
+      security: []
+      responses:
+        "204":
+          description: The process is running
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+
+  /readyz:
+    get:
+      tags: [Health]
+      operationId: getReadiness
+      summary: Check that the API can reach its database and stores
+      description: A scanner or identity provider that is down does not change the answer, because files wait safely until it is back.
+      x-permission: none
+      security: []
+      responses:
+        "204":
+          description: Ready
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "503":
+          description: Not ready. Logs and metrics name the part that failed.
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+
+  /api/v1/me:
+    get:
+      tags: [You]
+      operationId: getMe
+      summary: Read who you are and what you may do
+      x-permission: none
+      responses:
+        "200":
+          description: The user of the token
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Me"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/users:
+    get:
+      tags: [You]
+      operationId: searchUsers
+      summary: Search users for an audience
+      description: Finds people who have signed in at least once. Others cannot be named in an audience yet; release to one of their groups instead.
+      x-permission: submissions:release
+      parameters:
+        - $ref: "#/components/parameters/Search"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of users
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/FoundUser"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/groups:
+    get:
+      tags: [You]
+      operationId: searchGroups
+      summary: Search groups for an audience
+      description: Finds groups Packstation has seen in a token or that an admin has registered.
+      x-permission: submissions:create or submissions:release
+      parameters:
+        - $ref: "#/components/parameters/Search"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of groups
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/GroupName"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/submissions:
+    post:
+      tags: [Submissions]
+      operationId: createSubmission
+      summary: Create a submission
+      description: Registers a file. Upload its bytes next, to `upload.path` in the response and before `upload.expires_at`.
+      x-permission: submissions:create
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SubmissionRequest"}
+      responses:
+        "201":
+          description: The submission waits for its bytes
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Submission"}
+              examples:
+                receiving: {$ref: "#/components/examples/SubmissionReceiving"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        "429": {$ref: "#/components/responses/LimitReached"}
+        default: {$ref: "#/components/responses/Failed"}
+    get:
+      tags: [Submissions]
+      operationId: listSubmissions
+      summary: List submissions
+      description: Lists your own submissions, or everyone's if you have `submissions:read`.
+      x-permission: submissions:read-own or submissions:read
+      parameters:
+        - name: state
+          in: query
+          description: Only these states. Repeat the parameter for several.
+          schema:
+            type: array
+            items: {$ref: "#/components/schemas/State"}
+        - name: uploader
+          in: query
+          description: Only submissions of this user. `me` is the caller.
+          schema: {type: string, examples: [me]}
+        - name: filename
+          in: query
+          description: Only filenames that contain this text, in upper or lower case
+          schema: {type: string, minLength: 1, maxLength: 255}
+        - name: digest
+          in: query
+          description: Only files with this SHA-256
+          schema: {$ref: "#/components/schemas/Sha256"}
+        - name: uploader_group
+          in: query
+          description: Only submissions whose uploader was in this group at the time of the upload
+          schema: {$ref: "#/components/schemas/GroupName"}
+        - name: requested_destination
+          in: query
+          schema: {$ref: "#/components/schemas/DestinationName"}
+        - name: order
+          in: query
+          description: Sort by creation time
+          schema: {type: string, enum: [newest, oldest], default: newest}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of submissions
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/Submission"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/submissions/counts:
+    get:
+      tags: [Submissions]
+      operationId: countSubmissions
+      summary: Count submissions by state
+      description: Counts your own submissions, or everyone's if you have `submissions:read`.
+      x-permission: submissions:read-own or submissions:read
+      responses:
+        "200":
+          description: The number of submissions in each state
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [counts]
+                properties:
+                  counts:
+                    type: object
+                    description: Every state, also those with no submissions
+                    additionalProperties: {type: integer, minimum: 0}
+                    examples: [{PENDING_RELEASE: 6, RELEASED: 214, REJECTED: 0}]
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/submissions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/SubmissionId"
+    get:
+      tags: [Submissions]
+      operationId: getSubmission
+      summary: Read a submission
+      x-permission: submissions:read-own or submissions:read
+      responses:
+        "200":
+          description: The submission, its state and its current evaluation
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Submission"}
+              examples:
+                pendingRelease: {$ref: "#/components/examples/SubmissionPendingRelease"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/submissions/{id}/content:
+    parameters:
+      - $ref: "#/components/parameters/SubmissionId"
+    put:
+      tags: [Submissions]
+      operationId: uploadContent
+      summary: Upload the bytes
+      description: |
+        Streams the file into quarantine. Only the uploader can do this, while the submission is `RECEIVING`.
+        If the upload fails, send the whole file again. Only one upload per submission runs at a time.
+      x-permission: submissions:create
+      parameters:
+        - name: X-Checksum-Sha256
+          in: header
+          description: The SHA-256 you expect, in hex. If the received bytes differ, the upload fails with `digest_mismatch`.
+          schema: {$ref: "#/components/schemas/Sha256"}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        "200":
+          description: The file is in quarantine and waits for inspection
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Submission"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "413":
+          description: "`too_large`: the file is larger than `upload.max_bytes`"
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        "429": {$ref: "#/components/responses/LimitReached"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/submissions/{id}/inspections:
+    parameters:
+      - $ref: "#/components/parameters/SubmissionId"
+    get:
+      tags: [Submissions]
+      operationId: listInspections
+      summary: Read the scan results
+      description: One entry per scan, newest first. A repeated inspection adds entries; the old ones stay.
+      x-permission: submissions:read-own or submissions:read
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of scans
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/Inspection"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/submissions/{id}/history:
+    parameters:
+      - $ref: "#/components/parameters/SubmissionId"
+    get:
+      tags: [Submissions]
+      operationId: listHistory
+      summary: Read what happened to a submission
+      description: Its state changes, newest first.
+      x-permission: submissions:read-own or submissions:read
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of state changes
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/StateChange"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/submissions/{id}/release:
+    parameters:
+      - $ref: "#/components/parameters/SubmissionId"
+    post:
+      tags: [Submissions]
+      operationId: releaseSubmission
+      summary: Release to an audience
+      description: |
+        Authorizes the release and starts copying the file. The submission is `RELEASING` until the copy is verified, then `RELEASED` with a `release_id`.
+
+        `evaluation_id` is the submission's current evaluation, the one you looked at. If a newer one has replaced it, nothing is released and you get `evaluation_outdated`: read the submission again and decide again.
+
+        Policy checks the audience and destinations you send. If it denies them, you get `policy_denied` and the submission stays `PENDING_RELEASE`.
+
+        Releasing your own upload also needs `submissions:release-own` and a `reason`.
+      x-permission: submissions:release
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ReleaseRequest"}
+      responses:
+        "202":
+          description: The release is authorized and the copy has started
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReleaseStarted"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/submissions/{id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/SubmissionId"
+    post:
+      tags: [Submissions]
+      operationId: rejectSubmission
+      summary: Reject
+      description: Final. Works in `PENDING_RELEASE`, `INSPECTION_FAILED` and `RELEASE_FAILED`.
+      x-permission: submissions:reject
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody: {$ref: "#/components/requestBodies/Reason"}
+      responses:
+        "200": {$ref: "#/components/responses/Submission"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/submissions/{id}/retry:
+    parameters:
+      - $ref: "#/components/parameters/SubmissionId"
+    post:
+      tags: [Submissions]
+      operationId: retrySubmission
+      summary: Retry a failed inspection or release
+      description: Works in `INSPECTION_FAILED` and `RELEASE_FAILED`.
+      x-permission: submissions:retry
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": {$ref: "#/components/responses/Submission"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/submissions/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/SubmissionId"
+    post:
+      tags: [Submissions]
+      operationId: cancelSubmission
+      summary: Cancel your own submission
+      description: Final. Works in `RECEIVING`, `QUARANTINED`, `INSPECTING`, `INSPECTION_FAILED` and `PENDING_RELEASE`.
+      x-permission: submissions:cancel-own
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": {$ref: "#/components/responses/Submission"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/releases:
+    get:
+      tags: [Releases]
+      operationId: listReleases
+      summary: List releases
+      description: Lists the active releases you can download, newest first. With `releases:read` it lists all releases, also revoked and expired ones.
+      x-permission: none
+      parameters:
+        - name: status
+          in: query
+          description: Only these statuses. Repeat the parameter for several.
+          schema:
+            type: array
+            items: {$ref: "#/components/schemas/ReleaseStatus"}
+        - name: downloadable
+          in: query
+          description: "`true` lists only releases you can download"
+          schema: {type: boolean, default: false}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of releases
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/Release"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/releases/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ReleaseId"
+    get:
+      tags: [Releases]
+      operationId: getRelease
+      summary: Read a release
+      description: For the audience, also after the release was revoked or has expired, and for everyone with `releases:read`. Others get `not_found`.
+      x-permission: none
+      responses:
+        "200": {$ref: "#/components/responses/Release"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/releases/{id}/content:
+    parameters:
+      - $ref: "#/components/parameters/ReleaseId"
+    get:
+      tags: [Releases]
+      operationId: downloadRelease
+      summary: Download
+      description: |
+        Only for the audience of the release. No role grants downloads.
+
+        Packstation checks the bytes while it sends them. If they are damaged, the connection closes before the last block, so fewer than `Content-Length` bytes arrive. Treat such a download as failed. Range requests are not supported.
+      x-permission: none
+      responses:
+        "200":
+          description: The file, always sent as an attachment
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Content-Disposition:
+              required: true
+              schema: {type: string, examples: ['attachment; filename="dataset.zip"']}
+            Content-Length:
+              required: true
+              schema: {type: integer}
+            X-Content-Type-Options:
+              required: true
+              schema: {type: string, const: nosniff}
+            X-Checksum-Sha256:
+              required: true
+              description: SHA-256 of the file, in hex
+              schema: {$ref: "#/components/schemas/Sha256"}
+          content:
+            application/octet-stream: {}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403":
+          description: "`forbidden`: you have `releases:read`, but are not in the audience"
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "410":
+          description: "`release_inactive`: the release was revoked or has expired. Only the audience and callers with `releases:read` get this answer."
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        default: {$ref: "#/components/responses/Failed"}
+    head:
+      tags: [Releases]
+      operationId: checkDownload
+      summary: Check a download without starting it
+      description: Same checks and headers as the download, no body. It is not recorded as a download.
+      x-permission: none
+      responses:
+        "200":
+          description: You can download the file
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Content-Disposition:
+              required: true
+              schema: {type: string, examples: ['attachment; filename="dataset.zip"']}
+            Content-Length:
+              required: true
+              schema: {type: integer}
+            X-Content-Type-Options:
+              required: true
+              schema: {type: string, const: nosniff}
+            X-Checksum-Sha256:
+              required: true
+              description: SHA-256 of the file, in hex
+              schema: {$ref: "#/components/schemas/Sha256"}
+        "401":
+          description: The token is missing, expired or not accepted
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            WWW-Authenticate:
+              required: true
+              schema: {type: string, examples: [Bearer]}
+        "403":
+          description: "`forbidden`: you have `releases:read`, but are not in the audience"
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "404":
+          description: It does not exist, or you may not know that it does
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "410":
+          description: "`release_inactive`: the release was revoked or has expired. Only the audience and callers with `releases:read` get this answer."
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        default:
+          description: Something failed, try again later
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+
+  /api/v1/releases/{id}/revoke:
+    parameters:
+      - $ref: "#/components/parameters/ReleaseId"
+    post:
+      tags: [Releases]
+      operationId: revokeRelease
+      summary: Revoke
+      description: Final. New downloads are refused at once.
+      x-permission: releases:revoke
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody: {$ref: "#/components/requestBodies/Reason"}
+      responses:
+        "200": {$ref: "#/components/responses/Release"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/policy:
+    get:
+      tags: [Policy]
+      operationId: getPolicy
+      summary: Read the policy
+      x-permission: policy:manage
+      responses:
+        "200": {$ref: "#/components/responses/Policy"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+    put:
+      tags: [Policy]
+      operationId: replacePolicy
+      summary: Replace the policy
+      description: |
+        Checks the document and saves it as a new version. If it is not valid, the current policy stays in force.
+
+        Files that wait for a release are evaluated again, and the new policy can reject them for good. Preview it first to see how many.
+      x-permission: policy:manage
+      parameters:
+        - name: replaces
+          in: query
+          required: true
+          description: The version you started from. If another version is in force, nothing is saved and you get `policy_outdated`.
+          schema: {$ref: "#/components/schemas/PolicyVersion"}
+      requestBody: {$ref: "#/components/requestBodies/Policy"}
+      responses:
+        "200": {$ref: "#/components/responses/Policy"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/policy/preview:
+    post:
+      tags: [Policy]
+      operationId: previewPolicy
+      summary: See what a policy would do
+      description: Checks the document and evaluates the files that wait for a release with it. Saves nothing and changes no file.
+      x-permission: policy:manage
+      requestBody: {$ref: "#/components/requestBodies/Policy"}
+      responses:
+        "200":
+          description: What would happen to the waiting files
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PolicyPreview"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/grants:
+    get:
+      tags: [Grants]
+      operationId: listGrants
+      summary: List grants
+      description: Expired grants have no effect and stay listed until you delete them.
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of grants
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/Grant"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+    post:
+      tags: [Grants]
+      operationId: createGrant
+      summary: Give a role to a group
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/GrantRequest"}
+      responses:
+        "201":
+          description: The grant is in force
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Grant"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/grants/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {$ref: "#/components/schemas/GrantId"}
+    delete:
+      tags: [Grants]
+      operationId: deleteGrant
+      summary: Take a role away from a group
+      description: Takes effect with the next request of each member.
+      x-permission: rbac:manage
+      responses:
+        "204":
+          description: The grant is gone
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/events:
+    get:
+      tags: [Events]
+      operationId: listEvents
+      summary: Search the audit trail
+      description: Newest first. Events cannot be changed or deleted.
+      x-permission: audit:read
+      parameters:
+        - name: since
+          in: query
+          description: Only events at or after this time
+          schema: {type: string, format: date-time}
+        - name: until
+          in: query
+          description: Only events before this time
+          schema: {type: string, format: date-time}
+        - name: actor_id
+          in: query
+          schema: {type: string}
+        - name: action
+          in: query
+          description: Only this action, for example `submission.release`
+          schema: {type: string}
+        - name: result
+          in: query
+          schema: {$ref: "#/components/schemas/EventResult"}
+        - name: submission_id
+          in: query
+          schema: {$ref: "#/components/schemas/SubmissionId"}
+        - name: release_id
+          in: query
+          schema: {$ref: "#/components/schemas/ReleaseId"}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of events
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/Event"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    SubmissionId:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: "#/components/schemas/SubmissionId"}
+    ReleaseId:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: "#/components/schemas/ReleaseId"}
+    Limit:
+      name: limit
+      in: query
+      description: Most entries to return
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    Cursor:
+      name: cursor
+      in: query
+      description: "`next_cursor` of the previous page. Keep the other parameters the same."
+      schema: {type: string}
+    Search:
+      name: q
+      in: query
+      required: true
+      description: Part of the name, at least two characters
+      schema: {type: string, minLength: 2, maxLength: 255}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: A value you choose, unique per request, for example a UUID
+      schema: {type: string, minLength: 1, maxLength: 255}
+
+  headers:
+    CorrelationId:
+      required: true
+      description: Identifies this request in logs and audit events
+      schema: {type: string}
+
+  requestBodies:
+    Policy:
+      required: true
+      content:
+        application/yaml:
+          schema: {type: string}
+          example: |
+            scanners:
+              required: [clamav]
+              maxEvidenceAge: 72h
+              maxSignatureAge: 48h
+            suspicious: deny
+            unknown: deny
+            default: approval
+    Reason:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason]
+            additionalProperties: false
+            properties:
+              reason: {$ref: "#/components/schemas/Reason"}
+
+  responses:
+    Submission:
+      description: The submission in its new state
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Submission"}
+    Release:
+      description: The release
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Release"}
+    Policy:
+      description: The policy in force
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Policy"}
+    BadRequest:
+      description: "`bad_request`: the request cannot be read, for example broken JSON or an upload that ended early"
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Unauthenticated:
+      description: "`unauthenticated`: the token is missing, expired or not accepted"
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        WWW-Authenticate:
+          required: true
+          schema: {type: string, examples: [Bearer]}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Forbidden:
+      description: "`forbidden`: you can see it, but may not do this. `own_upload`: you cannot release your own upload."
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    NotFound:
+      description: "`not_found`: it does not exist, or you may not know that it does"
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Conflict:
+      description: "`state_conflict`, `evaluation_outdated`, `upload_in_progress`, `already_exists`, `policy_outdated` or `idempotency_key_reused`"
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          examples:
+            outdated: {$ref: "#/components/examples/ErrorEvaluationOutdated"}
+    Invalid:
+      description: "`invalid`: `fields` names each problem. `digest_mismatch`: the bytes differ from the expected SHA-256. `policy_denied`: `fields` names each blocked group or destination, and `rule` the policy rule."
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          examples:
+            reasonMissing: {$ref: "#/components/examples/ErrorReasonMissing"}
+            policyDenied: {$ref: "#/components/examples/ErrorPolicyDenied"}
+    LimitReached:
+      description: "`limit_reached`: you have too many open submissions or too many bytes in quarantine"
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Failed:
+      description: "`unavailable` (503): something Packstation needs is down, try again later. `storage_full` (503): no space for new uploads. `internal` (500): a fault in Packstation."
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+
+  schemas:
+    SubmissionId: {type: string, pattern: "^sub_[A-Za-z0-9]+$", examples: [sub_7Qk2mX9aLr4T]}
+    ObjectId: {type: string, pattern: "^obj_[A-Za-z0-9]+$", examples: [obj_3Wd8cN5eVb1H]}
+    InspectionId: {type: string, pattern: "^job_[A-Za-z0-9]+$", examples: [job_9Zp4sK7tGy2C]}
+    EvidenceId: {type: string, pattern: "^evd_[A-Za-z0-9]+$", examples: [evd_5Rn1jF8uMq6B]}
+    EvaluationId: {type: string, pattern: "^evl_[A-Za-z0-9]+$", examples: [evl_2Hx6vP3wDk9S]}
+    AuthorizationId: {type: string, pattern: "^aut_[A-Za-z0-9]+$", examples: [aut_8Jt5yL1zEf7N]}
+    ReleaseId: {type: string, pattern: "^rel_[A-Za-z0-9]+$", examples: [rel_4Gc9bR2oUi6W]}
+    UserId: {type: string, pattern: "^usr_[A-Za-z0-9]+$", examples: [usr_6Mv3nT8hYs5K]}
+    GrantId: {type: string, pattern: "^grt_[A-Za-z0-9]+$", examples: [grt_1Xa7dJ4pQe8Z]}
+    EventId: {type: string, pattern: "^evt_[A-Za-z0-9]+$", examples: [evt_0Lb5fW6rCg3V]}
+    Sha256: {type: string, pattern: "^[0-9a-f]{64}$", examples: [9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08]}
+    NextCursor:
+      type: [string, "null"]
+      description: Send as `cursor` to get the next page; `null` on the last page
+    Reason:
+      type: string
+      description: Why, for the audit trail
+      minLength: 1
+      maxLength: 2000
+      examples: [Wrong version of the dataset]
+    GroupName:
+      type: string
+      description: Group name as the identity provider sends it
+      minLength: 1
+      maxLength: 255
+      examples: [research]
+    DestinationName:
+      type: string
+      description: A named place that serves releases. `main` is this instance.
+      minLength: 1
+      maxLength: 63
+      examples: [main]
+
+    State:
+      type: string
+      description: |
+        - `RECEIVING`: waits for its bytes
+        - `QUARANTINED`: stored, waits for a scanner
+        - `INSPECTING`: being scanned
+        - `INSPECTION_FAILED`: a scan failed or its result cannot be used
+        - `EVALUATING`: policy is being applied
+        - `PENDING_RELEASE`: waits for a person to release or reject it
+        - `RELEASING`: being copied to the release store
+        - `RELEASE_FAILED`: the copy failed
+        - `RELEASED`: its audience can download it
+        - `REJECTED`, `CANCELLED`, `REVOKED`, `EXPIRED`: final
+      enum:
+        - RECEIVING
+        - QUARANTINED
+        - INSPECTING
+        - INSPECTION_FAILED
+        - EVALUATING
+        - PENDING_RELEASE
+        - RELEASING
+        - RELEASE_FAILED
+        - RELEASED
+        - REJECTED
+        - CANCELLED
+        - REVOKED
+        - EXPIRED
+
+    User:
+      type: object
+      required: [id, name]
+      properties:
+        id: {$ref: "#/components/schemas/UserId"}
+        name:
+          type: string
+          description: Display name. It can change and is not unique; compare users by `id`.
+          examples: [Alex Example]
+
+    Me:
+      type: object
+      required: [id, name, groups, permissions]
+      properties:
+        id: {$ref: "#/components/schemas/UserId"}
+        name: {type: string}
+        groups:
+          type: array
+          description: Your groups, as this token names them
+          items: {$ref: "#/components/schemas/GroupName"}
+        permissions:
+          type: array
+          description: What your roles allow. Without any you can still find and download releases for you.
+          items: {$ref: "#/components/schemas/Permission"}
+
+    Permission:
+      type: string
+      enum:
+        - submissions:create
+        - submissions:read-own
+        - submissions:cancel-own
+        - submissions:read
+        - submissions:release
+        - submissions:release-own
+        - submissions:reject
+        - submissions:retry
+        - releases:read
+        - releases:revoke
+        - audit:read
+        - rbac:manage
+        - policy:manage
+        - components:manage
+
+    StateChange:
+      type: object
+      required: [from, to, at, by, reason]
+      properties:
+        from:
+          description: "`null` for the creation of the submission"
+          oneOf:
+            - $ref: "#/components/schemas/State"
+            - type: "null"
+        to: {$ref: "#/components/schemas/State"}
+        at: {type: string, format: date-time}
+        by: {type: string, enum: [person, policy, system]}
+        user:
+          description: The person who made the change; `null` if it was no person. Only with `submissions:read`.
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+        reason: {type: [string, "null"], description: "Why, for people. It never names the policy rule."}
+
+    FoundUser:
+      type: object
+      required: [id, name, email]
+      properties:
+        id: {$ref: "#/components/schemas/UserId"}
+        name: {type: string}
+        email: {type: [string, "null"], description: Tells people with the same name apart. It can change; use `id` in requests.}
+
+    Digest:
+      type: object
+      required: [algorithm, value]
+      properties:
+        algorithm: {type: string, enum: [sha256]}
+        value: {$ref: "#/components/schemas/Sha256"}
+
+    AudienceRequest:
+      type: object
+      description: Who can download the file. Name at least one.
+      additionalProperties: false
+      properties:
+        uploader: {type: boolean, default: false, description: The person who uploaded the file}
+        users:
+          type: array
+          default: []
+          items: {$ref: "#/components/schemas/UserId"}
+        groups:
+          type: array
+          default: []
+          items: {$ref: "#/components/schemas/GroupName"}
+
+    Audience:
+      type: object
+      description: Who can download the file
+      required: [uploader, users, groups]
+      properties:
+        uploader: {type: boolean, description: The person who uploaded the file}
+        users:
+          type: array
+          items: {$ref: "#/components/schemas/User"}
+        groups:
+          type: array
+          items: {$ref: "#/components/schemas/GroupName"}
+
+    SubmissionRequest:
+      type: object
+      required: [filename]
+      additionalProperties: false
+      properties:
+        filename: {type: string, minLength: 1, maxLength: 255, examples: [dataset.zip]}
+        requested_audience:
+          $ref: "#/components/schemas/AudienceRequest"
+          description: Who should be able to download the file. The releaser can change it. Without it, a person always has to release the file.
+        requested_destinations:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          default: [main]
+          items: {$ref: "#/components/schemas/DestinationName"}
+        metadata:
+          type: object
+          description: Your own keys and values, for example a ticket number. Packstation stores and returns them.
+          maxProperties: 32
+          additionalProperties: {type: string, maxLength: 1024}
+          examples: [{ticket: CHG-12345}]
+
+    Submission:
+      type: object
+      required:
+        - id
+        - state
+        - state_reason
+        - filename
+        - uploader
+        - uploader_groups
+        - object
+        - requested_audience
+        - requested_destinations
+        - metadata
+        - upload
+        - evaluation
+        - release_id
+        - created_at
+        - state_changed_at
+      properties:
+        id: {$ref: "#/components/schemas/SubmissionId"}
+        state: {$ref: "#/components/schemas/State"}
+        state_reason:
+          type: [string, "null"]
+          description: Why the submission is in this state, for people. For example the reason of a rejection, or what failed. It never names the policy rule.
+        filename: {type: string}
+        uploader: {$ref: "#/components/schemas/User"}
+        uploader_groups:
+          type: array
+          description: The uploader's groups at the time of the upload. Policy decides by them.
+          items: {$ref: "#/components/schemas/GroupName"}
+        object:
+          description: The uploaded bytes; `null` until the upload is complete
+          oneOf:
+            - $ref: "#/components/schemas/Object"
+            - type: "null"
+        requested_audience:
+          description: "`null` if the uploader did not request one"
+          oneOf:
+            - $ref: "#/components/schemas/Audience"
+            - type: "null"
+        requested_destinations:
+          type: array
+          items: {$ref: "#/components/schemas/DestinationName"}
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+        upload:
+          description: Where to send the bytes; `null` once the upload is complete or cancelled
+          oneOf:
+            - $ref: "#/components/schemas/Upload"
+            - type: "null"
+        evaluation:
+          description: The current evaluation. Name its ID when you release. `null` before the first one. Checking the audience of a release request does not replace it.
+          oneOf:
+            - $ref: "#/components/schemas/Evaluation"
+            - type: "null"
+        authorization:
+          description: What a release in progress or a failed one uses; `null` in every other state. Only with `submissions:read`.
+          oneOf:
+            - $ref: "#/components/schemas/Authorization"
+            - type: "null"
+        release_id:
+          description: "`null` until the file is released"
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseId"
+            - type: "null"
+        created_at: {type: string, format: date-time}
+        state_changed_at: {type: string, format: date-time}
+
+    Authorization:
+      type: object
+      required: [id, audience, destinations, expires_at]
+      properties:
+        id: {$ref: "#/components/schemas/AuthorizationId"}
+        audience: {$ref: "#/components/schemas/Audience"}
+        destinations:
+          type: array
+          items: {$ref: "#/components/schemas/DestinationName"}
+        expires_at: {type: [string, "null"], format: date-time, description: When the release will end; `null` means never}
+
+    Object:
+      type: object
+      required: [id, digest, bytes]
+      properties:
+        id: {$ref: "#/components/schemas/ObjectId"}
+        digest: {$ref: "#/components/schemas/Digest"}
+        bytes: {type: integer, format: int64, minimum: 0, description: Length of the file}
+
+    Upload:
+      type: object
+      required: [path, max_bytes, expires_at]
+      properties:
+        path: {type: string, description: Send the bytes here with `PUT`, examples: [/api/v1/submissions/sub_7Qk2mX9aLr4T/content]}
+        max_bytes: {type: integer, format: int64, examples: [2000000000]}
+        expires_at: {type: string, format: date-time, description: "If the upload is not complete by then, the submission is cancelled"}
+
+    Inspection:
+      type: object
+      description: One scan by one scanner
+      required: [id, scanner, status, attempts, error, evidence, created_at]
+      properties:
+        id: {$ref: "#/components/schemas/InspectionId"}
+        scanner: {type: string, examples: [clamav]}
+        status:
+          type: string
+          description: "`failed` means no attempts are left"
+          enum: [waiting, running, finished, failed, cancelled]
+        attempts: {type: integer, minimum: 0}
+        error: {type: [string, "null"], description: What went wrong in the last attempt}
+        evidence:
+          description: The result; `null` until the scan has finished
+          oneOf:
+            - $ref: "#/components/schemas/Evidence"
+            - type: "null"
+        created_at: {type: string, format: date-time}
+
+    Evidence:
+      type: object
+      required: [id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, engine_version, signature_version, signature_time, started_at, finished_at]
+      properties:
+        id: {$ref: "#/components/schemas/EvidenceId"}
+        verdict:
+          type: string
+          description: |
+            - `CLEAN`: scanned completely, nothing found
+            - `MALICIOUS`: malware found
+            - `SUSPICIOUS`: only a heuristic matched
+            - `UNKNOWN`: the scanner could not judge the file, for example an encrypted archive
+          enum: [CLEAN, MALICIOUS, SUSPICIOUS, UNKNOWN]
+        findings:
+          type: array
+          items:
+            type: object
+            required: [code, summary]
+            properties:
+              code: {type: string, examples: [Eicar-Test-Signature]}
+              summary: {type: string}
+        coverage_gaps:
+          type: array
+          description: What the scanner skipped, and why
+          items: {type: string}
+        digest:
+          $ref: "#/components/schemas/Digest"
+          description: Digest of the bytes the scanner read
+        bytes: {type: integer, format: int64, minimum: 0}
+        adapter_version: {type: string}
+        engine_version: {type: [string, "null"]}
+        signature_version: {type: [string, "null"]}
+        signature_time: {type: [string, "null"], format: date-time, description: When the signatures were made}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+
+    Evaluation:
+      type: object
+      description: One application of the policy. It never changes.
+      required: [id, outcome, reason, evidence_ids, audience, destinations, evaluated_at, valid_until]
+      properties:
+        id: {$ref: "#/components/schemas/EvaluationId"}
+        outcome:
+          type: string
+          description: |
+            - `ALLOW_AUTOMATIC`: released without a person
+            - `REQUIRE_APPROVAL`: a person has to release it
+            - `DENY`: rejected
+            - `INDETERMINATE`: a scan result is missing or too old
+          enum: [ALLOW_AUTOMATIC, REQUIRE_APPROVAL, DENY, INDETERMINATE]
+        reason: {$ref: "#/components/schemas/EvaluationReason"}
+        policy_version:
+          $ref: "#/components/schemas/PolicyVersion"
+          description: Only with `submissions:read`
+        evidence_ids:
+          type: array
+          items: {$ref: "#/components/schemas/EvidenceId"}
+        audience:
+          description: "`null` if none was requested"
+          oneOf:
+            - $ref: "#/components/schemas/Audience"
+            - type: "null"
+        destinations:
+          type: array
+          items: {$ref: "#/components/schemas/DestinationName"}
+        evaluated_at: {type: string, format: date-time}
+        valid_until: {type: [string, "null"], format: date-time, description: When the first scan result becomes too old for a release; `null` if there is no result}
+
+    EvaluationReason:
+      type: object
+      description: What decided the outcome
+      required: [code, scanner, message]
+      properties:
+        code:
+          type: string
+          description: |
+            - `malicious`, `unknown`, `suspicious`: the verdict of `scanner`
+            - `evidence_missing`, `evidence_too_old`, `signatures_too_old`: the result of `scanner` cannot be used
+            - `rule`: a policy rule
+            - `default`: no rule matched
+          enum: [malicious, evidence_missing, evidence_too_old, signatures_too_old, unknown, suspicious, rule, default]
+        scanner: {type: [string, "null"]}
+        rule: {type: [string, "null"], description: Name of the policy rule; `null` if none decided. Only with `submissions:read`.}
+        message: {type: string, description: The same for people. It never names the rule.}
+
+    ReleaseRequest:
+      type: object
+      required: [evaluation_id, audience]
+      additionalProperties: false
+      properties:
+        evaluation_id: {$ref: "#/components/schemas/EvaluationId"}
+        audience:
+          $ref: "#/components/schemas/AudienceRequest"
+        destinations:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          default: [main]
+          items: {$ref: "#/components/schemas/DestinationName"}
+        expires_at: {type: [string, "null"], format: date-time, description: Downloads end at this time. `null` means never.}
+        reason:
+          description: Required when you release your own upload
+          oneOf:
+            - $ref: "#/components/schemas/Reason"
+            - type: "null"
+
+    ReleaseStarted:
+      type: object
+      required: [submission_id, authorization_id, state]
+      properties:
+        submission_id: {$ref: "#/components/schemas/SubmissionId"}
+        authorization_id: {$ref: "#/components/schemas/AuthorizationId"}
+        state: {$ref: "#/components/schemas/State"}
+
+    ReleaseStatus:
+      type: string
+      enum: [active, revoked, expired]
+
+    ReleaseDestination:
+      type: object
+      required: [name, delivered_at, removed_at]
+      properties:
+        name: {$ref: "#/components/schemas/DestinationName"}
+        delivered_at: {type: [string, "null"], format: date-time, description: When the file became available there}
+        removed_at:
+          type: [string, "null"]
+          format: date-time
+          description: When a revoked or expired release stopped being available there. While `delivered_at` is set and this is `null`, the file can still be downloaded there.
+
+    Release:
+      type: object
+      required:
+        - id
+        - submission_id
+        - status
+        - downloadable
+        - filename
+        - digest
+        - bytes
+        - uploader
+        - destinations
+        - released_at
+        - expires_at
+      properties:
+        id: {$ref: "#/components/schemas/ReleaseId"}
+        submission_id: {$ref: "#/components/schemas/SubmissionId"}
+        status: {$ref: "#/components/schemas/ReleaseStatus"}
+        downloadable: {type: boolean, description: "Whether you can download it from this instance now: it is active, names this instance as a destination, and you are in its audience"}
+        filename: {type: string}
+        digest: {$ref: "#/components/schemas/Digest"}
+        bytes: {type: integer, format: int64, minimum: 0}
+        uploader: {$ref: "#/components/schemas/User"}
+        audience:
+          $ref: "#/components/schemas/Audience"
+          description: Who can download the file. Only with `releases:read`.
+        destinations:
+          type: array
+          items: {$ref: "#/components/schemas/ReleaseDestination"}
+        evaluation_id:
+          $ref: "#/components/schemas/EvaluationId"
+          description: Only with `releases:read`
+        policy_version:
+          $ref: "#/components/schemas/PolicyVersion"
+          description: Only with `releases:read`
+        released_by:
+          description: Who released it; `null` if policy did. Only with `releases:read`.
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+        policy_rule: {type: [string, "null"], description: The rule that released it; `null` if a person did. Only with `releases:read`.}
+        self_release: {type: boolean, description: Whether the uploader released it. Only with `releases:read`.}
+        reason: {type: [string, "null"], description: Only with `releases:read`}
+        released_at: {type: string, format: date-time}
+        expires_at: {type: [string, "null"], format: date-time}
+
+    PolicyVersion: {type: string, pattern: "^policy-[0-9]+$", examples: [policy-17]}
+
+    Policy:
+      type: object
+      required: [version, document, saved_at, saved_by]
+      properties:
+        version: {$ref: "#/components/schemas/PolicyVersion"}
+        document: {type: string, description: "The YAML document as it was saved, comments included"}
+        saved_at: {type: string, format: date-time}
+        saved_by:
+          description: "`null` for the policy a new installation starts with"
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+
+    PolicyPreview:
+      type: object
+      required: [outcomes]
+      properties:
+        outcomes:
+          type: object
+          description: How many of the files that wait now would get each outcome
+          required: [ALLOW_AUTOMATIC, REQUIRE_APPROVAL, DENY, INDETERMINATE]
+          properties:
+            ALLOW_AUTOMATIC: {type: integer, minimum: 0, description: Released at once}
+            REQUIRE_APPROVAL: {type: integer, minimum: 0, description: Still wait for a person}
+            DENY: {type: integer, minimum: 0, description: Rejected for good}
+            INDETERMINATE: {type: integer, minimum: 0, description: Inspected again or marked as failed}
+
+    Role:
+      type: string
+      description: |
+        - `submitter`: uploads files and follows their own
+        - `releaser`: reads all submissions, releases, rejects and revokes
+        - `auditor`: reads the audit trail
+        - `admin`: everything except releasing own uploads
+        - `self_release`: may release own uploads, together with a role that can release
+      enum: [submitter, releaser, auditor, admin, self_release]
+
+    GrantRequest:
+      type: object
+      required: [role, group]
+      additionalProperties: false
+      properties:
+        role: {$ref: "#/components/schemas/Role"}
+        group: {$ref: "#/components/schemas/GroupName"}
+        expires_at: {type: [string, "null"], format: date-time, description: The grant ends at this time. `null` means never.}
+
+    Grant:
+      type: object
+      required: [id, role, group, expires_at, created_at, created_by]
+      properties:
+        id: {$ref: "#/components/schemas/GrantId"}
+        role: {$ref: "#/components/schemas/Role"}
+        group: {$ref: "#/components/schemas/GroupName"}
+        expires_at: {type: [string, "null"], format: date-time}
+        created_at: {type: string, format: date-time}
+        created_by:
+          description: "`null` if an operator created it with a command on the host"
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+
+    EventResult:
+      type: string
+      description: "`refused`: not allowed. `failed`: allowed, but it did not work."
+      enum: [ok, refused, failed]
+
+    Event:
+      type: object
+      required: [id, time, actor, action, result, submission_id, release_id, digest, old_state, new_state, evaluation_id, reason, correlation_id]
+      properties:
+        id: {$ref: "#/components/schemas/EventId"}
+        time: {type: string, format: date-time}
+        actor:
+          type: object
+          required: [type, id, name]
+          properties:
+            type:
+              type: string
+              description: "`operator` is a command on the host"
+              enum: [user, worker, mirror, system, operator]
+            id: {type: [string, "null"]}
+            name: {type: [string, "null"]}
+        action: {type: string, examples: [submission.release]}
+        result: {$ref: "#/components/schemas/EventResult"}
+        submission_id:
+          oneOf:
+            - $ref: "#/components/schemas/SubmissionId"
+            - type: "null"
+        release_id:
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseId"
+            - type: "null"
+        digest:
+          oneOf:
+            - $ref: "#/components/schemas/Digest"
+            - type: "null"
+        old_state:
+          oneOf:
+            - $ref: "#/components/schemas/State"
+            - type: "null"
+        new_state:
+          oneOf:
+            - $ref: "#/components/schemas/State"
+            - type: "null"
+        evaluation_id:
+          oneOf:
+            - $ref: "#/components/schemas/EvaluationId"
+            - type: "null"
+        reason: {type: [string, "null"]}
+        correlation_id: {type: string}
+
+    Error:
+      type: object
+      required: [code, message, correlation_id]
+      properties:
+        code:
+          type: string
+          enum:
+            - bad_request
+            - unauthenticated
+            - forbidden
+            - own_upload
+            - not_found
+            - state_conflict
+            - evaluation_outdated
+            - upload_in_progress
+            - already_exists
+            - policy_outdated
+            - idempotency_key_reused
+            - release_inactive
+            - too_large
+            - invalid
+            - digest_mismatch
+            - policy_denied
+            - limit_reached
+            - unavailable
+            - storage_full
+            - internal
+        message: {type: string}
+        fields:
+          type: array
+          description: The problems in the request, with `invalid` and `policy_denied`
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: {type: string, description: "Path of the field, for example `audience.groups[0]`"}
+              message: {type: string}
+        rule: {type: [string, "null"], description: "Only with `policy_denied`: the policy rule that does not allow the release; `null` if no rule matched and the policy denies by default"}
+        correlation_id: {type: string, description: Quote this when you report a problem}
+
+  examples:
+    SubmissionReceiving:
+      summary: Waits for its bytes
+      value:
+        id: sub_7Qk2mX9aLr4T
+        state: RECEIVING
+        state_reason: null
+        filename: dataset.zip
+        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example}
+        uploader_groups: [staff]
+        object: null
+        requested_audience: {uploader: true, users: [], groups: [research]}
+        requested_destinations: [main]
+        metadata: {ticket: CHG-12345}
+        upload:
+          path: /api/v1/submissions/sub_7Qk2mX9aLr4T/content
+          max_bytes: 2000000000
+          expires_at: "2026-01-01T13:00:00Z"
+        evaluation: null
+        release_id: null
+        created_at: "2026-01-01T12:00:00Z"
+        state_changed_at: "2026-01-01T12:00:00Z"
+    SubmissionPendingRelease:
+      summary: Waits for a person
+      value:
+        id: sub_7Qk2mX9aLr4T
+        state: PENDING_RELEASE
+        state_reason: null
+        filename: dataset.zip
+        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example}
+        uploader_groups: [staff]
+        object:
+          id: obj_3Wd8cN5eVb1H
+          digest: {algorithm: sha256, value: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+          bytes: 48210932
+        requested_audience: {uploader: true, users: [], groups: [research]}
+        requested_destinations: [main]
+        metadata: {ticket: CHG-12345}
+        upload: null
+        evaluation:
+          id: evl_2Hx6vP3wDk9S
+          outcome: REQUIRE_APPROVAL
+          reason: {code: default, scanner: null, rule: null, message: No rule matched. The policy requires a person to release the file.}
+          policy_version: policy-17
+          evidence_ids: [evd_5Rn1jF8uMq6B]
+          audience: {uploader: true, users: [], groups: [research]}
+          destinations: [main]
+          evaluated_at: "2026-01-01T12:03:10Z"
+          valid_until: "2026-01-04T12:03:08Z"
+        authorization: null
+        release_id: null
+        created_at: "2026-01-01T12:00:00Z"
+        state_changed_at: "2026-01-01T12:03:10Z"
+    ErrorEvaluationOutdated:
+      summary: The submission was evaluated again
+      value:
+        code: evaluation_outdated
+        message: The submission was evaluated again. Read it again before you release it.
+        correlation_id: 5f0c2c1e8a7b4d39
+    ErrorReasonMissing:
+      summary: An own upload released without a reason
+      value:
+        code: invalid
+        message: The request is not valid.
+        fields: [{field: reason, message: Required when you release your own upload.}]
+        correlation_id: 5f0c2c1e8a7b4d39
+    ErrorPolicyDenied:
+      summary: Policy does not allow a group
+      value:
+        code: policy_denied
+        message: Policy does not allow this release.
+        rule: never-external
+        fields: [{field: "audience.groups[1]", message: external is not allowed.}]
+        correlation_id: 5f0c2c1e8a7b4d39
