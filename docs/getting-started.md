@@ -75,6 +75,8 @@ Run the commands in the root of the repository.
     dist/packstation init --admin-group research/admins
     ```
 
+    `init` also creates the default policy: every file needs a clean ClamAV result and a manual release.
+
 7. **Start the server.**
 
     ```bash

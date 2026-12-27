@@ -1,0 +1,139 @@
+package policy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/access"
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/workflow"
+)
+
+// ErrOutdated means that another version is in force than the one to replace.
+var ErrOutdated = errors.New("another version of the policy is in force")
+
+// Version is a saved policy. It never changes.
+type Version struct {
+	Number   int
+	Document string // as it was saved, comments included
+	SavedAt  time.Time
+	SavedBy  *access.Person // nil: the first policy of the installation
+}
+
+// Name is how the API and the audit trail call the version.
+func (v Version) Name() string { return fmt.Sprintf("policy-%d", v.Number) }
+
+// Current returns the policy in force.
+func Current(ctx context.Context, db interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}) (Version, error) {
+	var v Version
+	var by, name *string
+	err := db.QueryRow(ctx, `
+		SELECT p.version, p.document, p.created_at, u.id, u.name
+		FROM policy_versions p LEFT JOIN users u ON u.id = p.created_by ORDER BY p.version DESC LIMIT 1`).
+		Scan(&v.Number, &v.Document, &v.SavedAt, &by, &name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Version{}, errors.New("there is no policy: run packstation init")
+	}
+	if err != nil {
+		return Version{}, fmt.Errorf("read policy: %w", err)
+	}
+	if by != nil {
+		v.SavedBy = &access.Person{ID: *by, Name: *name}
+	}
+	return v, nil
+}
+
+// Save puts a document in force in place of the version replaces, and records it. The error is an *InvalidError if
+// the document is not a policy, and ErrOutdated if another version is in force. For the first policy, replaces is 0.
+func Save(ctx context.Context, tx pgx.Tx, document string, replaces int, by audit.Source) (Version, error) {
+	if _, err := Parse(document); err != nil {
+		return Version{}, err
+	}
+	createdBy := ""
+	if by.Actor.Type == audit.User {
+		createdBy = by.Actor.ID
+	}
+	// Versions have no gaps, so of two saves that replace the same one, the second finds its number taken.
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO policy_versions (version, document, created_by)
+		SELECT $1::integer + 1, $2, nullif($3, '') WHERE $1 = (SELECT coalesce(max(version), 0) FROM policy_versions)
+		ON CONFLICT (version) DO NOTHING`, replaces, document, createdBy)
+	if err != nil {
+		return Version{}, fmt.Errorf("save policy: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return Version{}, ErrOutdated
+	}
+	v, err := Current(ctx, tx)
+	if err != nil {
+		return Version{}, err
+	}
+	return v, audit.Record(ctx, tx, audit.Event{
+		Source: by, Action: "policy.save", Result: audit.OK, Details: map[string]any{"policy_version": v.Name()},
+	})
+}
+
+// Init saves the first policy, unless there is one already.
+func Init(ctx context.Context, tx pgx.Tx, by audit.Source) error {
+	if _, err := Save(ctx, tx, First, 0, by); !errors.Is(err, ErrOutdated) {
+		return err
+	}
+	return nil
+}
+
+// Preview says how many of the files that wait for a release would get each outcome at the given time. It changes
+// nothing.
+func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (map[Outcome]int, error) {
+	// The results are those of the current evaluation, which is the latest one of the requested audience.
+	rows, err := db.Query(ctx, `
+		SELECT s.id, s.uploader, s.uploader_groups, s.requested_audience, s.requested_destinations,
+			v.id, j.scanner, v.verdict, v.finished_at, v.signature_time
+		FROM submissions s
+		LEFT JOIN LATERAL (
+			SELECT id FROM evaluations WHERE submission_id = s.id AND NOT for_release ORDER BY evaluated_at DESC, id DESC LIMIT 1
+		) e ON true
+		LEFT JOIN evaluation_evidence ee ON ee.evaluation_id = e.id
+		LEFT JOIN evidence v ON v.id = ee.evidence_id
+		LEFT JOIN jobs j ON j.id = v.job_id
+		WHERE s.state = ANY ($1) ORDER BY s.id`, []workflow.State{workflow.PendingRelease, workflow.ReleaseFailed})
+	if err != nil {
+		return nil, fmt.Errorf("preview policy: %w", err)
+	}
+	defer rows.Close()
+	outcomes := map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 0, Indeterminate: 0}
+	last, in := "", Input{}
+	done := func() {
+		if last != "" {
+			outcomes[p.Evaluate(in).Outcome]++
+		}
+	}
+	for rows.Next() {
+		next := Input{At: at}
+		var submission string
+		var evidence, scanner, verdict *string
+		var finished, signatures *time.Time
+		if err := rows.Scan(&submission, &next.Uploader, &next.UploaderGroups, &next.Audience, &next.Destinations,
+			&evidence, &scanner, &verdict, &finished, &signatures); err != nil {
+			return nil, fmt.Errorf("preview policy: %w", err)
+		}
+		if submission != last {
+			done()
+			last, in = submission, next
+		}
+		if evidence != nil {
+			in.Evidence = append(in.Evidence, Evidence{*evidence, *scanner, *verdict, *finished, signatures})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("preview policy: %w", err)
+	}
+	done()
+	return outcomes, nil
+}

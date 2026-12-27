@@ -1,0 +1,208 @@
+package policy
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/podcd/packstation/internal/workflow"
+)
+
+// Outcome is what a policy says about a file.
+type Outcome string
+
+// The outcomes.
+const (
+	AllowAutomatic  Outcome = "ALLOW_AUTOMATIC"
+	RequireApproval Outcome = "REQUIRE_APPROVAL"
+	Deny            Outcome = "DENY"
+	Indeterminate   Outcome = "INDETERMINATE"
+)
+
+// Evidence is the result of one scan.
+type Evidence struct {
+	ID            string
+	Scanner       string
+	Verdict       string // CLEAN, MALICIOUS, SUSPICIOUS or UNKNOWN
+	FinishedAt    time.Time
+	SignatureTime *time.Time // nil: the scanner did not say how old its signatures are
+}
+
+// Input is everything an outcome depends on, apart from the policy.
+type Input struct {
+	Evidence       []Evidence
+	Uploader       string   // user ID
+	UploaderGroups []string // at the time of the upload
+	Audience       *workflow.Audience
+	Destinations   []string
+	At             time.Time
+}
+
+// Reasons for an outcome.
+const (
+	malicious        = "malicious"
+	evidenceMissing  = "evidence_missing"
+	evidenceTooOld   = "evidence_too_old"
+	signaturesTooOld = "signatures_too_old"
+	unknown          = "unknown"
+	suspicious       = "suspicious"
+	byRule           = "rule"
+	byDefault        = "default"
+)
+
+// Decision is an outcome and what decided it.
+type Decision struct {
+	Outcome    Outcome
+	Code       string
+	Scanner    string     // empty unless a scan result decided
+	Rule       string     // empty unless a rule decided
+	ValidUntil *time.Time // when the first required result becomes too old; nil if there is none
+}
+
+// Evaluate applies the policy. The same input always gives the same decision. The first step that applies decides.
+func (p *Policy) Evaluate(in Input) Decision {
+	evidence := slices.Clone(in.Evidence) // in one order, so that the reason does not depend on the caller
+	slices.SortStableFunc(evidence, func(a, b Evidence) int {
+		return cmp.Or(cmp.Compare(a.Scanner, b.Scanner), b.FinishedAt.Compare(a.FinishedAt), cmp.Compare(a.ID, b.ID))
+	})
+	d := Decision{}
+	decide := func(o Outcome, code, scanner, rule string) Decision {
+		d.Outcome, d.Code, d.Scanner, d.Rule = o, code, scanner, rule
+		return d
+	}
+	newest := func(scanner string) *Evidence {
+		if i := slices.IndexFunc(evidence, func(e Evidence) bool { return e.Scanner == scanner }); i >= 0 {
+			return &evidence[i]
+		}
+		return nil
+	}
+	for _, s := range p.Scanners.Required {
+		if e := newest(s); e != nil {
+			if until := e.FinishedAt.Add(p.Scanners.MaxEvidenceAge); d.ValidUntil == nil || until.Before(*d.ValidUntil) {
+				d.ValidUntil = &until
+			}
+		}
+	}
+
+	for _, e := range evidence {
+		if e.Verdict == "MALICIOUS" {
+			return decide(Deny, malicious, e.Scanner, "")
+		}
+	}
+	for _, s := range p.Scanners.Required {
+		switch e := newest(s); {
+		case e == nil:
+			return decide(Indeterminate, evidenceMissing, s, "")
+		case !in.At.Before(e.FinishedAt.Add(p.Scanners.MaxEvidenceAge)):
+			return decide(Indeterminate, evidenceTooOld, s, "")
+		case e.SignatureTime == nil || e.FinishedAt.Sub(*e.SignatureTime) > p.Scanners.MaxSignatureAge:
+			return decide(Indeterminate, signaturesTooOld, s, "")
+		}
+	}
+	// A result that needs a person. The rules below can still deny, but not release automatically.
+	person := func(code string, setting string, is func(verdict string) bool) (denied bool) {
+		i := slices.IndexFunc(evidence, func(e Evidence) bool { return is(e.Verdict) })
+		if i < 0 {
+			return false
+		}
+		if setting != review {
+			decide(Deny, code, evidence[i].Scanner, "")
+			return true
+		}
+		if d.Code == "" {
+			decide(RequireApproval, code, evidence[i].Scanner, "")
+		}
+		return false
+	}
+	// Only CLEAN counts as clean: a verdict that this version does not know is an unknown one.
+	if person(unknown, p.Unknown, func(v string) bool { return v != "CLEAN" && v != "SUSPICIOUS" }) ||
+		person(suspicious, p.Suspicious, func(v string) bool { return v == "SUSPICIOUS" }) {
+		return d
+	}
+
+	for _, r := range p.Rules {
+		if r.Release == deny && r.denies(in) {
+			return decide(Deny, byRule, "", r.Name)
+		}
+	}
+	for _, r := range p.Rules {
+		if r.Release == deny || !r.covers(in) {
+			continue
+		}
+		switch {
+		case d.Code != "":
+			return d
+		case r.Release == automatic:
+			return decide(AllowAutomatic, byRule, "", r.Name)
+		default:
+			return decide(RequireApproval, byRule, "", r.Name)
+		}
+	}
+	switch {
+	case p.Default == deny:
+		return decide(Deny, byDefault, "", "")
+	case d.Code != "":
+		return d
+	default:
+		return decide(RequireApproval, byDefault, "", "")
+	}
+}
+
+func overlap(a, b []string) bool {
+	return slices.ContainsFunc(a, func(s string) bool { return slices.Contains(b, s) })
+}
+
+func within(part, all []string) bool {
+	return !slices.ContainsFunc(part, func(s string) bool { return !slices.Contains(all, s) })
+}
+
+func (r rule) appliesTo(uploaderGroups []string) bool {
+	return r.UploaderGroups == nil || overlap(r.UploaderGroups, uploaderGroups)
+}
+
+// audience returns what was asked for. An uploader who is named as a user is the uploader too: otherwise a rule about
+// the uploader could be avoided.
+func (in Input) audience() (a workflow.Audience, empty bool) {
+	if in.Audience != nil {
+		a = *in.Audience
+	}
+	a.Uploader = a.Uploader || slices.Contains(a.Users, in.Uploader)
+	return a, !a.Uploader && len(a.Users) == 0 && len(a.Groups) == 0
+}
+
+// denies reports whether any part of the request is in the rule. Asking for more never avoids it. A request always has
+// a destination. If one is missing by mistake, every deny rule about destinations applies and no other rule does.
+func (r rule) denies(in Input) bool {
+	a, _ := in.audience()
+	return r.appliesTo(in.UploaderGroups) &&
+		(r.Destinations == nil || len(in.Destinations) == 0 || overlap(r.Destinations, in.Destinations)) &&
+		(!r.namesAudience() || r.Uploader && a.Uploader || r.Users && len(a.Users) > 0 || overlap(r.AudienceGroups, a.Groups))
+}
+
+// covers reports whether everything in the request is in the rule.
+func (r rule) covers(in Input) bool {
+	a, empty := in.audience()
+	return r.appliesTo(in.UploaderGroups) &&
+		len(in.Destinations) > 0 && within(in.Destinations, r.Destinations) &&
+		(!a.Uploader || r.Uploader) && (len(a.Users) == 0 || r.Users) && within(a.Groups, r.AudienceGroups) &&
+		(!empty || r.Release != automatic)
+}
+
+// Message says what decided, for people. It does not name the rule, because uploaders read it too.
+func (d Decision) Message() string {
+	then := map[Outcome]string{
+		AllowAutomatic: "The policy releases the file.", RequireApproval: "The policy requires a person to release the file.",
+		Deny: "The policy does not allow the release.", Indeterminate: "The file cannot be released.",
+	}[d.Outcome]
+	return map[string]string{
+		malicious:        fmt.Sprintf("%s found malware.", d.Scanner),
+		evidenceMissing:  fmt.Sprintf("The result of %s is missing.", d.Scanner),
+		evidenceTooOld:   fmt.Sprintf("The result of %s is too old.", d.Scanner),
+		signaturesTooOld: fmt.Sprintf("%s scanned the file with signatures that are too old.", d.Scanner),
+		unknown:          fmt.Sprintf("%s could not judge the file.", d.Scanner),
+		suspicious:       fmt.Sprintf("%s found something suspicious.", d.Scanner),
+		byRule:           "A rule matched.",
+		byDefault:        "No rule matched.",
+	}[d.Code] + " " + then
+}
