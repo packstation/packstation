@@ -42,7 +42,7 @@ To revoke access before the token expires, run on the host:
 packstation block-user ada@example.org
 ```
 
-The user can be an email address, a Packstation user ID, or the user ID of the provider. If it matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to restore access.
+The user can be an email address, a Packstation user ID, or the user ID of the provider. A Packstation user ID always takes precedence. If an email address or provider ID matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to restore access.
 
 ## Provider outage
 

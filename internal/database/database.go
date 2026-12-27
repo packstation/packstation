@@ -25,10 +25,21 @@ var grants string
 // migrateLock is the advisory lock that lets only one migration run at a time. The number has no meaning.
 const migrateLock = 7225_8472
 
+// statementTimeout ends a statement of the server that runs for too long, so that a few requests cannot keep the
+// database busy.
+const statementTimeout = "10s"
+
 // Open connects as the user the server runs with. It fails if the schema is not the one this version needs, or if
 // the user could change audit events.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, url)
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	if _, set := cfg.ConnConfig.RuntimeParams["statement_timeout"]; !set {
+		cfg.ConnConfig.RuntimeParams["statement_timeout"] = statementTimeout
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
 	}

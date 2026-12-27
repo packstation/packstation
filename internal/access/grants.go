@@ -126,7 +126,10 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 }
 
 // RemoveGrant deletes a grant and records it.
-func RemoveGrant(ctx context.Context, db *pgxpool.Pool, id string, by audit.Source) error {
+func RemoveGrant(ctx context.Context, db interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}, id string, by audit.Source,
+) error {
 	return audit.Change(ctx, db, func(tx pgx.Tx) (audit.Event, error) {
 		g, err := readGrant(ctx, tx, id)
 		if errors.Is(err, pgx.ErrNoRows) {

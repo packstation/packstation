@@ -42,8 +42,10 @@ func loadContract(t *testing.T) *openapi3.T {
 func TestServerHasTheRoutesOfTheContract(t *testing.T) {
 	served := map[string]bool{}
 	needs := map[string]string{}
+	query := map[string][]string{}
 	for _, r := range (&api{}).routes() {
 		served[r.pattern] = true
+		query[r.pattern] = r.query
 		var names []string
 		for _, p := range r.needs {
 			names = append(names, string(p))
@@ -69,6 +71,9 @@ func TestServerHasTheRoutesOfTheContract(t *testing.T) {
 			permission, _ := op.Extensions["x-permission"].(string)
 			if served[pattern] && needs[pattern] != permission {
 				t.Errorf("%s asks for %q, the contract says %q", pattern, needs[pattern], permission)
+			}
+			if served[pattern] && strings.HasPrefix(path, "/api/") {
+				checkParameters(t, pattern, op, query[pattern])
 			}
 			for p := range strings.SplitSeq(permission, " or ") {
 				if !slices.Contains(permissions, any(p)) {
@@ -102,6 +107,33 @@ func TestServerHasTheRoutesOfTheContract(t *testing.T) {
 		if !ids[id] {
 			t.Errorf("notBuilt lists %s, which is not in the contract", id)
 		}
+	}
+}
+
+// checkParameters compares the query parameters of an operation with those the server takes, and their lengths with
+// what checkQuery enforces.
+func checkParameters(t *testing.T, pattern string, op *openapi3.Operation, takes []string) {
+	t.Helper()
+	var promised []string
+	for _, ref := range op.Parameters {
+		p := ref.Value
+		if p.In != "query" {
+			continue
+		}
+		promised = append(promised, p.Name)
+		s := p.Schema.Value
+		longest := uint64(maxParameter)
+		if p.Name == "cursor" {
+			longest = maxCursor
+		}
+		if s.Type.Is("string") && s.Format == "" && s.Pattern == "" && len(s.Enum) == 0 && (s.MinLength < 1 || s.MaxLength == nil || *s.MaxLength != longest) {
+			t.Errorf("%s: %s has no minLength or not the maxLength %d", pattern, p.Name, longest)
+		}
+	}
+	slices.Sort(promised)
+	takes = slices.Sorted(slices.Values(takes))
+	if !slices.Equal(promised, takes) {
+		t.Errorf("%s takes %q, the contract says %q", pattern, takes, promised)
 	}
 }
 

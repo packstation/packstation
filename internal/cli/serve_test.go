@@ -187,12 +187,13 @@ func TestHostCommands(t *testing.T) {
 		{"grant --role auditor", "group user", false},
 		{"grant --role auditor --group g --user u", "group user", false},
 		{"grant --role auditor --user usr_X", "no such user", false},
-		{"grant --role auditor --group x --for -1h", "negative", false},
+		{"grant --role auditor --group x --for -1h", "longer than 0", false},
+		{"grant --role auditor --group x --for 0s", "longer than 0", false},
 		{"block-user ada", "no user", false},
-		{"!INSERT INTO users (id, issuer, subject, name, email) VALUES ('usr_1', 'i', 'ada', 'Ada', 'a@x'), ('usr_2', 'i', 'eve', 'Eve', 'a@x')", "", true},
-		{"block-user a@x", "2 users", false},
-		{"block-user ada", "blocked Ada (usr_1)", true},
-		{"unblock-user usr_1", "unblocked Ada (usr_1)", true},
+		{"!INSERT INTO users (id, issuer, subject, name, email) VALUES ('usr_1', 'i', 'ada', E'Ada\\x1b[2J', 'a@x'), ('usr_2', 'i', 'eve', 'Eve', 'a@x')", "", true},
+		{"block-user a@x", `usr_2 name="Eve" subject="eve" email="a@x"`, false},
+		{"block-user ada", `blocked usr_1 name="Ada\x1b[2J" subject="ada" email="a@x"`, true},
+		{"unblock-user usr_1", "unblocked usr_1", true},
 	} {
 		if sql, ok := strings.CutPrefix(tt.args, "!"); ok {
 			if _, err := conn.Exec(t.Context(), sql); err != nil {

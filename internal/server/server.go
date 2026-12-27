@@ -43,6 +43,7 @@ type route struct {
 	needs []access.Permission
 	// action names a refused attempt in the audit trail.
 	action  string
+	query   []string // the parameters it takes; any other one is refused
 	handler handler
 	public  http.HandlerFunc // instead of handler, for an endpoint without sign-in
 }
@@ -54,14 +55,17 @@ func (a *api) routes() []route {
 		{pattern: "GET /readyz", public: a.readiness},
 
 		{pattern: "GET /api/v1/me", action: "user.read", handler: a.me},
-		{pattern: "GET /api/v1/users", action: "user.list", handler: a.searchUsers, needs: []access.Permission{access.SubmissionsRelease, access.AuditRead}},
-		{pattern: "GET /api/v1/groups", action: "group.list", handler: a.searchGroups, needs: []access.Permission{access.SubmissionsCreate, access.SubmissionsRelease}},
+		{pattern: "GET /api/v1/users", action: "user.list", query: []string{"q", "limit", "cursor"}, handler: a.searchUsers, needs: []access.Permission{access.SubmissionsRelease, access.AuditRead}},
+		{pattern: "GET /api/v1/groups", action: "group.list", query: []string{"q", "limit", "cursor"}, handler: a.searchGroups, needs: []access.Permission{access.SubmissionsCreate, access.SubmissionsRelease}},
 
-		{pattern: "GET /api/v1/grants", action: "grant.list", handler: a.listGrants, needs: []access.Permission{access.RBACManage}},
+		{pattern: "GET /api/v1/grants", action: "grant.list", query: []string{"limit", "cursor"}, handler: a.listGrants, needs: []access.Permission{access.RBACManage}},
 		{pattern: "POST /api/v1/grants", action: "grant.create", handler: a.createGrant, needs: []access.Permission{access.RBACManage}},
 		{pattern: "DELETE /api/v1/grants/{id}", action: "grant.delete", handler: a.deleteGrant, needs: []access.Permission{access.RBACManage}},
 
-		{pattern: "GET /api/v1/events", action: "event.list", handler: a.listEvents, needs: []access.Permission{access.AuditRead}},
+		{
+			pattern: "GET /api/v1/events", action: "event.list", handler: a.listEvents, needs: []access.Permission{access.AuditRead},
+			query: []string{"since", "until", "actor_id", "action", "result", "filename", "digest", "submission_id", "release_id", "limit", "cursor"},
+		},
 	}
 }
 

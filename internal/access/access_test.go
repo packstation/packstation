@@ -195,6 +195,41 @@ func TestInit(t *testing.T) {
 	}
 }
 
+// Somebody whose provider lets them choose their email or subject must not be able to protect a user from a block.
+func TestBlockByIDIsNeverUnclear(t *testing.T) {
+	db := dbtest.New(t)
+	eve := identify(t, db, auth.Token{Subject: "eve"})
+	identify(t, db, auth.Token{Subject: "x", Email: eve.ID})
+	identify(t, db, auth.Token{Subject: eve.ID})
+	if found, err := Block(t.Context(), db, eve.ID, true, operator); err != nil || len(found) != 1 || found[0].ID != eve.ID {
+		t.Fatalf("got %+v, %v", found, err)
+	}
+	if _, err := Identify(t.Context(), db, auth.Token{Issuer: "https://sso", Subject: "eve"}); !errors.Is(err, ErrBlocked) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestSameNewGroupsAtOnce(t *testing.T) {
+	db := dbtest.New(t)
+	for round := range 25 {
+		a := []string{fmt.Sprint(round, "a"), fmt.Sprint(round, "b"), fmt.Sprint(round, "c"), fmt.Sprint(round, "d")}
+		b := slices.Clone(a)
+		slices.Reverse(b)
+		errs := make(chan error, 6)
+		for i := range cap(errs) {
+			go func() {
+				_, err := Identify(t.Context(), db, auth.Token{Issuer: "https://sso", Subject: fmt.Sprint(i), Groups: [][]string{a, b}[i%2]})
+				errs <- err
+			}()
+		}
+		for range cap(errs) {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestBlock(t *testing.T) {
 	db := dbtest.New(t)
 	ada, twin := auth.Token{Issuer: "https://sso", Subject: "ada", Email: "Shared@x"}, auth.Token{Issuer: "https://sso", Subject: "twin", Email: "shared@x"}

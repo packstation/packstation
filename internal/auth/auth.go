@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
 )
 
 const (
@@ -21,13 +23,13 @@ const (
 	maxGroupName = 255
 )
 
-// ErrUnavailable means that no token can be checked, because the provider has not answered since the start.
-var ErrUnavailable = errors.New("the identity provider has not answered yet")
+// ErrUnavailable means that a token cannot be checked, because the provider does not answer.
+var ErrUnavailable = errors.New("the identity provider does not answer")
 
 // algorithms are the signatures to accept. All of them use a key pair: with a shared secret, the public key of the
 // provider could be used to sign.
-var algorithms = []string{
-	oidc.RS256, oidc.RS384, oidc.RS512, oidc.PS256, oidc.PS384, oidc.PS512, oidc.ES256, oidc.ES384, oidc.ES512, oidc.EdDSA,
+var algorithms = []jose.SignatureAlgorithm{
+	jose.RS256, jose.RS384, jose.RS512, jose.PS256, jose.PS384, jose.PS512, jose.ES256, jose.ES384, jose.ES512, jose.EdDSA,
 }
 
 // Config says which tokens to accept.
@@ -36,6 +38,8 @@ type Config struct {
 	Audiences   []string // a token has to name one of them
 	UserIDClaim string
 	GroupsClaim string
+	AllowHTTP   bool // also for the keys and for redirects
+	Log         *slog.Logger
 }
 
 // Token is what a valid token says about its owner.
@@ -54,15 +58,31 @@ type Verifier struct {
 	cfg  Config
 	http *http.Client
 
-	mu       sync.Mutex
-	verifier *oidc.IDTokenVerifier // nil until the provider has answered
-	failed   time.Time
-	pause    time.Duration // after a failed attempt
+	interval time.Duration // between two fetches of the keys
+	pause    time.Duration // after a failed attempt to reach the provider
+
+	mu     sync.Mutex
+	keys   *keys // nil until the provider has answered
+	failed time.Time
 }
 
 // New returns a Verifier. It does not connect.
 func New(cfg Config) *Verifier {
-	return &Verifier{cfg: cfg, pause: 5 * time.Second, http: &http.Client{Timeout: providerTimeout}}
+	client := &http.Client{Timeout: providerTimeout}
+	if !cfg.AllowHTTP {
+		client.Transport = onlyHTTPS{http.DefaultTransport}
+	}
+	return &Verifier{cfg: cfg, http: client, interval: 10 * time.Second, pause: 5 * time.Second}
+}
+
+// onlyHTTPS refuses everything else, also where a redirect or the answer of the provider leads to.
+type onlyHTTPS struct{ http.RoundTripper }
+
+func (o onlyHTTPS) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Scheme != "https" {
+		return nil, errors.New("not an https address, and allowHttp is not set")
+	}
+	return o.RoundTripper.RoundTrip(r)
 }
 
 // Connect asks the provider for its configuration unless that has worked before.
@@ -71,36 +91,58 @@ func (v *Verifier) Connect(ctx context.Context) error {
 	return err
 }
 
-func (v *Verifier) connect(ctx context.Context) (*oidc.IDTokenVerifier, error) {
+func (v *Verifier) connect(ctx context.Context) (*keys, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.verifier != nil {
-		return v.verifier, nil
+	if v.keys != nil {
+		return v.keys, nil
 	}
 	if time.Since(v.failed) < v.pause { // requests must not queue up behind a provider that does not answer
 		return nil, ErrUnavailable
 	}
 	// Not the context of the request: others wait for this answer too.
 	p, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), v.http), v.cfg.Issuer)
+	var claims struct {
+		URL string `json:"jwks_uri"`
+	}
+	if err == nil {
+		err = p.Claims(&claims)
+	}
 	if err != nil {
 		v.failed = time.Now()
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	// The audience is checked in Verify, because there can be several.
-	v.verifier = p.VerifierContext(oidc.ClientContext(context.WithoutCancel(ctx), v.http), &oidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: algorithms})
-	return v.verifier, nil
+	v.keys = &keys{url: claims.URL, http: v.http, log: v.cfg.Log, interval: v.interval, pause: v.pause}
+	return v.keys, nil
 }
 
-// Verify checks a token. The error says why a token is refused, for the log.
+// signature is how the OIDC library checks one. It keeps the error, because the library passes on only its text.
+type signature struct {
+	keys *keys
+	err  error
+}
+
+func (s *signature) VerifySignature(ctx context.Context, raw string) (payload []byte, err error) {
+	payload, s.err = s.keys.verify(ctx, raw)
+	return payload, s.err
+}
+
+// Verify checks a token. The error says why a token is refused, for the log. It is ErrUnavailable if the token may be
+// fine, but cannot be checked.
 func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
-	verifier, err := v.connect(ctx)
+	k, err := v.connect(ctx)
 	if err != nil {
 		return Token{}, err
 	}
-	t, err := verifier.Verify(ctx, raw) // signature, issuer and expiry
-	// The library has no error value for this. The token may be fine, so the caller must not be told to sign in again.
-	if err != nil && strings.Contains(err.Error(), "failed to verify signature: fetching keys") {
-		return Token{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	s := &signature{keys: k}
+	var algs []string
+	for _, a := range algorithms {
+		algs = append(algs, string(a))
+	}
+	// It checks signature, issuer and expiry. The audience is checked below, because there can be several.
+	t, err := oidc.NewVerifier(v.cfg.Issuer, s, &oidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: algs}).Verify(ctx, raw)
+	if errors.Is(s.err, ErrUnavailable) {
+		return Token{}, s.err
 	}
 	if err != nil {
 		return Token{}, err

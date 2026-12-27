@@ -112,27 +112,61 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token) (User, error)
 	if len(t.Groups) > 0 {
 		_, err := db.Exec(ctx, `
 			INSERT INTO groups (name) SELECT unnest($1::text[]) EXCEPT SELECT name FROM groups WHERE name = ANY ($1)
-			ON CONFLICT DO NOTHING`, t.Groups)
+			ORDER BY 1 ON CONFLICT DO NOTHING`, t.Groups)
 		if err != nil {
 			return User{}, fmt.Errorf("remember groups: %w", err)
 		}
 	}
+	if u.Permissions, err = permissions(ctx, db, u.ID, t.Groups); err != nil {
+		return User{}, err
+	}
+	return u, nil
+}
+
+func permissions(ctx context.Context, db interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, user string, groups []string,
+) ([]Permission, error) {
 	rows, err := db.Query(ctx, `
 		SELECT DISTINCT role FROM grants
-		WHERE (group_name = ANY ($1) OR user_id = $2) AND (expires_at IS NULL OR expires_at > clock_timestamp())`, t.Groups, u.ID)
+		WHERE (group_name = ANY ($1) OR user_id = $2) AND (expires_at IS NULL OR expires_at > clock_timestamp())`, groups, user)
 	if err != nil {
-		return User{}, fmt.Errorf("read grants: %w", err)
+		return nil, fmt.Errorf("read grants: %w", err)
 	}
 	granted, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return User{}, fmt.Errorf("read grants: %w", err)
+		return nil, fmt.Errorf("read grants: %w", err)
 	}
+	var all []Permission
 	for _, role := range granted {
-		u.Permissions = append(u.Permissions, roles[role]...)
+		all = append(all, roles[role]...)
 	}
-	slices.Sort(u.Permissions)
-	u.Permissions = slices.Compact(u.Permissions)
-	return u, nil
+	slices.Sort(all)
+	return slices.Compact(all), nil
+}
+
+// ErrNotPermitted means that the user does not have the permission any more.
+var ErrNotPermitted = errors.New("the user does not have the permission")
+
+// Recheck reports in the transaction of a change whether the user may still make it: between Identify and the change,
+// the user can take as long as they like to send the request. needs lists permissions, one of which is enough. Until
+// the transaction ends, the user cannot be blocked.
+func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error {
+	var blocked bool
+	if err := tx.QueryRow(ctx, "SELECT blocked_at IS NOT NULL FROM users WHERE id = $1 FOR SHARE", u.ID).Scan(&blocked); err != nil {
+		return fmt.Errorf("check user: %w", err)
+	}
+	if blocked {
+		return ErrBlocked
+	}
+	now, err := permissions(ctx, tx, u.ID, u.Groups)
+	if err != nil {
+		return err
+	}
+	if u.Permissions = now; len(needs) > 0 && !u.Can(needs...) {
+		return ErrNotPermitted
+	}
+	return nil
 }
 
 // Found is a user in the result of a search.
@@ -166,19 +200,26 @@ func SearchGroups(ctx context.Context, db *pgxpool.Pool, text, after string, lim
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// Match is a user that an operator may have meant.
+type Match struct{ ID, Name, Subject, Email string }
+
 // Block refuses every request of a user, or allows them again. who is an ID, or the exact subject or email address,
 // because an operator may not be able to look up the ID. It returns the users it fits; if there is not exactly one,
 // nothing is changed.
-func Block(ctx context.Context, db *pgxpool.Pool, who string, block bool, by audit.Source) ([]Found, error) {
-	var found []Found
+func Block(ctx context.Context, db *pgxpool.Pool, who string, block bool, by audit.Source) ([]Match, error) {
+	var found []Match
 	errNotOne := errors.New("not exactly one user")
 	action := map[bool]string{true: "user.block", false: "user.unblock"}[block]
 	err := audit.Change(ctx, db, func(tx pgx.Tx) (audit.Event, error) {
-		rows, err := tx.Query(ctx, "SELECT id, name, email FROM users WHERE id = $1 OR subject = $1 OR lower(email) = lower($1) ORDER BY id", who)
+		// An ID belongs to one user. Subject and email come from the provider, where somebody may be able to choose
+		// theirs, so they count only if there is no such ID.
+		rows, err := tx.Query(ctx, `
+			SELECT id, coalesce(name, ''), subject, coalesce(email, '') FROM users
+			WHERE id = $1 OR (subject = $1 OR lower(email) = lower($1)) AND NOT EXISTS (SELECT FROM users WHERE id = $1) ORDER BY id`, who)
 		if err != nil {
 			return audit.Event{}, err
 		}
-		if found, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Found]); err != nil {
+		if found, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Match]); err != nil {
 			return audit.Event{}, err
 		}
 		if len(found) != 1 {

@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,6 +27,8 @@ type provider struct {
 	kid  string
 	down atomic.Bool
 	hits atomic.Int32
+	more []any                          // other keys that the provider has
+	urls func(url string) (keys string) // where the keys are, if not here
 }
 
 func newProvider(t *testing.T) *provider {
@@ -33,9 +37,13 @@ func newProvider(t *testing.T) *provider {
 	p.newKey(t, "1")
 	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p.hits.Add(1)
-		var body any = map[string]string{"issuer": p.URL, "jwks_uri": p.URL + "/keys"}
+		jwks := p.URL + "/keys"
+		if p.urls != nil {
+			jwks = p.urls(p.URL)
+		}
+		var body any = map[string]string{"issuer": p.URL, "jwks_uri": jwks}
 		if r.URL.Path == "/keys" {
-			body = jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &p.key.PublicKey, KeyID: p.kid, Algorithm: "ES256", Use: "sig"}}}
+			body = map[string]any{"keys": append(slices.Clone(p.more), jose.JSONWebKey{Key: &p.key.PublicKey, KeyID: p.kid, Algorithm: "ES256", Use: "sig"})}
 		}
 		if p.down.Load() {
 			w.WriteHeader(http.StatusBadGateway)
@@ -81,7 +89,7 @@ func (p *provider) token(t *testing.T, change map[string]any) string {
 }
 
 func (p *provider) config() Config {
-	return Config{Issuer: p.URL, Audiences: []string{"packstation", "ci"}, UserIDClaim: "sub", GroupsClaim: "groups"}
+	return Config{Issuer: p.URL, Audiences: []string{"packstation", "ci"}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: true, Log: slog.New(slog.DiscardHandler)}
 }
 
 // What every endpoint refuses is tested in test/acceptance. These are the details of reading a token.
@@ -143,7 +151,7 @@ func TestOtherClaims(t *testing.T) {
 func TestProviderOutage(t *testing.T) {
 	p := newProvider(t)
 	v := New(p.config())
-	v.pause = 500 * time.Millisecond
+	v.pause, v.interval = 500*time.Millisecond, 0
 	raw := p.token(t, nil)
 
 	p.down.Store(true)
@@ -165,6 +173,7 @@ func TestProviderOutage(t *testing.T) {
 		t.Errorf("the keys cannot be fetched: got %v", err)
 	}
 	p.down.Store(false)
+	time.Sleep(2 * v.pause)
 	if _, err := v.Verify(t.Context(), raw); err != nil {
 		t.Fatalf("after the provider came back: %v", err)
 	}
@@ -181,5 +190,97 @@ func TestProviderOutage(t *testing.T) {
 	}
 	if _, err := v.Verify(t.Context(), old); err == nil {
 		t.Error("a token signed with a key the provider has withdrawn is accepted")
+	}
+}
+
+// Everybody can send tokens with invented keys. They must not keep the provider busy or hold up others.
+func TestJunkTokens(t *testing.T) {
+	p := newProvider(t)
+	v := New(p.config())
+	good := p.token(t, nil)
+	if _, err := v.Verify(t.Context(), good); err != nil {
+		t.Fatal(err)
+	}
+	before := p.hits.Load()
+	kid := p.kid
+	p.kid = "invented"
+	junk := p.token(t, nil)
+	p.kid = kid
+	for range 200 {
+		if _, err := v.Verify(t.Context(), junk); err == nil || errors.Is(err, ErrUnavailable) {
+			t.Fatalf("junk: %v", err)
+		}
+	}
+	if n := p.hits.Load() - before; n > 1 {
+		t.Errorf("the provider was asked %d times", n)
+	}
+	if _, err := v.Verify(t.Context(), good); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestOddKeys(t *testing.T) {
+	p := newProvider(t)
+	p.more = []any{
+		map[string]string{"kty": "AKP", "alg": "ML-DSA-65", "kid": "new", "pub": "AAAA"},
+		map[string]string{"kty": "EC", "crv": "P-256", "kid": "broken", "x": "AA", "y": "AA"},
+		map[string]string{"kty": "oct", "kid": "shared", "k": "c2VjcmV0"},
+		"text", nil,
+	}
+	var log strings.Builder
+	cfg := p.config()
+	cfg.Log = slog.New(slog.NewTextHandler(&log, nil))
+	if _, err := New(cfg).Verify(t.Context(), p.token(t, nil)); err != nil {
+		t.Errorf("the good key is not used: %v", err)
+	}
+	if n := strings.Count(log.String(), "skipped a key"); n != len(p.more) {
+		t.Errorf("%d skipped keys in the log, want %d:\n%s", n, len(p.more), log.String())
+	}
+}
+
+func TestOnlyHTTPS(t *testing.T) {
+	plain := newProvider(t)
+	overHTTP := plain.URL
+	secure := &provider{key: plain.key, kid: plain.kid}
+	handler := plain.Config.Handler
+	redirect := false
+	secure.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if redirect && r.URL.Path == "/keys" {
+			http.Redirect(w, r, overHTTP+"/keys", http.StatusFound)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer secure.Close()
+	address := plain.URL
+	plain.urls = func(string) string { return address + "/keys" }
+	for name, tt := range map[string]struct {
+		keys                string
+		redirect, allow, ok bool
+	}{
+		"https":                   {secure.URL, false, false, true},
+		"keys over http":          {plain.URL, false, false, false},
+		"keys over http, allowed": {plain.URL, false, true, true},
+		"a redirect to http":      {secure.URL, true, false, false},
+		"a redirect, allowed":     {secure.URL, true, true, true},
+	} {
+		address, redirect = tt.keys, tt.redirect
+		plain.URL = secure.URL // what the provider calls itself
+		cfg := plain.config()
+		cfg.AllowHTTP = tt.allow
+		v := New(cfg)
+		if tt.allow {
+			v.http.Transport = secure.Client().Transport
+		} else {
+			v.http.Transport = onlyHTTPS{secure.Client().Transport}
+			if _, ok := New(cfg).http.Transport.(onlyHTTPS); !ok {
+				t.Error("http is not refused by default")
+			}
+		}
+		_, err := v.Verify(t.Context(), plain.token(t, nil))
+		if (err == nil) != tt.ok || err != nil && !errors.Is(err, ErrUnavailable) {
+			t.Errorf("%s: got %v, want success %v", name, err, tt.ok)
+		}
+		plain.URL = overHTTP
 	}
 }

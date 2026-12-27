@@ -165,6 +165,13 @@ func TestAuditEventsCannotBeChanged(t *testing.T) {
 	}
 }
 
+func TestStatementsHaveALimit(t *testing.T) {
+	var limit string
+	if err := dbtest.New(t).QueryRow(t.Context(), "SHOW statement_timeout").Scan(&limit); err != nil || limit != "10s" {
+		t.Errorf("got %q, %v", limit, err)
+	}
+}
+
 func TestErrorsDoNotShowThePassword(t *testing.T) {
 	for _, url := range []string{"postgres://u:geheim@127.0.0.1:1/db", "postgres://u:geheim@127.0.0.1:port/db", "host=127.0.0.1 port=x password=geheim"} {
 		_, open := database.Open(t.Context(), url)

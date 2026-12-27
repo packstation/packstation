@@ -77,7 +77,7 @@ func (a *api) deleteGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 	id := r.PathValue("id")
 	err := access.ErrNoGrant
 	if validID(id) {
-		err = access.RemoveGrant(r.Context(), a.DB, id, c.source)
+		err = a.change(r, c, func(tx pgx.Tx) error { return access.RemoveGrant(r.Context(), tx, id, c.source) })
 	}
 	if errors.Is(err, access.ErrNoGrant) {
 		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such grant."}

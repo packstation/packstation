@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -39,7 +40,7 @@ func TestDex(t *testing.T) {
 		return answer.AccessToken
 	}
 	const forPackstation = " audience:server:client_id:packstation"
-	v := New(Config{Issuer: issuer, Audiences: []string{"packstation"}, UserIDClaim: "sub", GroupsClaim: "groups"})
+	v := New(Config{Issuer: issuer, Audiences: []string{"packstation"}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: true, Log: slog.New(slog.DiscardHandler)})
 
 	person := url.Values{"grant_type": {"password"}, "username": {"ada@example.org"}, "password": {"password"}, "scope": {"openid profile email groups" + forPackstation}}
 	got, err := v.Verify(t.Context(), token("cli", person))

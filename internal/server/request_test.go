@@ -1,11 +1,14 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -14,7 +17,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/podcd/packstation/internal/access"
@@ -43,12 +48,18 @@ func (tokens) Verify(_ context.Context, raw string) (auth.Token, error) {
 
 func newAPI(t *testing.T) (http.Handler, *pgxpool.Pool) {
 	t.Helper()
+	h, db := newAPIWithoutContract(t)
+	return checkContract(t, h), db
+}
+
+func newAPIWithoutContract(t *testing.T) (http.Handler, *pgxpool.Pool) {
+	t.Helper()
 	db := dbtest.New(t)
 	if _, err := access.Init(t.Context(), db, "admins", audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}); err != nil {
 		t.Fatal(err)
 	}
 	h := Handler(Options{DB: db, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}})
-	return checkContract(t, h), db
+	return h, db
 }
 
 type answer struct {
@@ -111,6 +122,131 @@ func TestRefusedAttemptIsRecorded(t *testing.T) {
 	// The test connects from 192.0.2.1, which is not a trusted proxy, so the header does not count.
 	if want := "grant.deleteevemap[id:grt_1]cli192.0.2.1"; got != want {
 		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// A caller who hangs up is refused and recorded like everybody else.
+func TestRefusedAfterHangingUp(t *testing.T) {
+	h, _ := newAPI(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, path := range []string{"/api/v1/grants", "/api/v1/users?q=ab"} {
+		r := httptest.NewRequestWithContext(ctx, "GET", path, nil)
+		r.Header.Set("Authorization", "Bearer eve")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s: got %d %s", path, w.Code, w.Body)
+		}
+	}
+	if n := len(call(t, h, admin, "GET", "/api/v1/events?result=refused", "").items()); n != 2 {
+		t.Errorf("%d attempts are recorded, want 2", n)
+	}
+	r := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/grants", nil)
+	r.Header.Set("Authorization", "Bearer "+admin)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || w.Body.Len() == 0 {
+		t.Errorf("permitted: got %d %q, want an error", w.Code, w.Body)
+	}
+}
+
+// slowly runs a function when the body is read, which is after the first check of the rights.
+type slowly struct {
+	io.Reader
+	meanwhile func()
+}
+
+func (s *slowly) Read(p []byte) (int, error) {
+	if s.meanwhile != nil {
+		s.meanwhile()
+		s.meanwhile = nil
+	}
+	return s.Reader.Read(p)
+}
+
+func TestRightsLostDuringTheRequest(t *testing.T) {
+	h, db := newAPI(t)
+	by := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
+	grantsNow := func() int { return len(call(t, h, admin, "GET", "/api/v1/grants", "").items()) }
+	send := func(token, body string, meanwhile func()) answer {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/grants", &slowly{strings.NewReader(body), meanwhile})
+		r.Header.Set("Authorization", "Bearer "+token)
+		a := answer{ResponseRecorder: httptest.NewRecorder()}
+		h.ServeHTTP(a.ResponseRecorder, r)
+		_ = json.Unmarshal(a.Body.Bytes(), &a.body)
+		return a
+	}
+	block := func() {
+		if found, err := access.Block(t.Context(), db, "boss", true, by); err != nil || len(found) != 1 {
+			t.Errorf("block: %v, %v", found, err)
+		}
+	}
+	expect(t, "blocked while sending", send("boss:admins", `{"role":"auditor","group":"g1"}`, block), 401, "unauthenticated")
+
+	var grant string
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		g, err := access.AddGrant(t.Context(), tx, access.NewGrant{Role: "admin", Group: "helpers"}, by)
+		grant = g.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := grantsNow()
+	remove := func() {
+		if err := access.RemoveGrant(t.Context(), db, grant, by); err != nil {
+			t.Error(err)
+		}
+	}
+	expect(t, "no permission any more", send("kim:helpers", `{"role":"auditor","group":"g2"}`, remove), 403, "forbidden")
+	if n := grantsNow(); n != before-1 {
+		t.Errorf("%d grants, want %d", n, before-1)
+	}
+	if n := len(call(t, h, admin, "GET", "/api/v1/events?result=refused&action=grant.create", "").items()); n != 1 {
+		t.Errorf("%d refused attempts are recorded, want 1", n)
+	}
+
+	// The same for a change without a body. The caller is one from before the block.
+	a := &api{Options{DB: db, Log: slog.New(slog.DiscardHandler)}}
+	user, err := access.Identify(t.Context(), db, auth.Token{Issuer: "i", Subject: "root", Groups: []string{"admins"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := access.Block(t.Context(), db, "root", true, by); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(t.Context(), "DELETE", "/", nil)
+	r.SetPathValue("id", "grt_1")
+	err = a.deleteGrant(httptest.NewRecorder(), r, caller{User: user, source: by, route: route{needs: []access.Permission{access.RBACManage}}})
+	if p := new(problem); !errors.As(err, &p) || p.status != http.StatusUnauthorized {
+		t.Errorf("delete: %v", err)
+	}
+}
+
+func TestSlowBody(t *testing.T) {
+	old := bodyTimeout
+	bodyTimeout = 200 * time.Millisecond
+	defer func() { bodyTimeout = old }()
+	h, _ := newAPIWithoutContract(t)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	for token, want := range map[string]int{admin: http.StatusBadRequest, "eve": http.StatusForbidden, "bad": http.StatusUnauthorized} {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(conn, "POST /api/v1/grants HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Length: 50\r\n\r\n{", token)
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatalf("%s: no answer to a request that does not end: %v", token, err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("%s: got %s, want %d", token, res.Status, want)
+		}
+		_ = conn.Close()
 	}
 }
 
@@ -229,7 +365,7 @@ func TestLists(t *testing.T) {
 	} {
 		seen := map[string]bool{}
 		for cursor, pages := "", 1; ; pages++ {
-			a := call(t, h, admin, "GET", path+"&limit=2&cursor="+url.QueryEscape(cursor), "")
+			a := call(t, h, admin, "GET", path+"&limit=2"+cursor, "")
 			expect(t, path, a, 200, "")
 			for _, item := range a.items() {
 				seen[fmt.Sprint(item)] = true
@@ -241,7 +377,7 @@ func TestLists(t *testing.T) {
 				}
 				break
 			}
-			cursor = next
+			cursor = "&cursor=" + url.QueryEscape(next)
 		}
 		if len(seen) != want {
 			t.Errorf("%s: %d different entries, want %d", path, len(seen), want)
@@ -253,6 +389,9 @@ func TestLists(t *testing.T) {
 	for _, path := range []string{
 		"/api/v1/grants?limit=0", "/api/v1/grants?limit=201", "/api/v1/grants?limit=x", "/api/v1/grants?cursor=x", "/api/v1/grants?cursor=bnVsbA",
 		"/api/v1/users", "/api/v1/users?q=a", "/api/v1/users?q=a%00b", "/api/v1/users?q=%ff%ff", "/api/v1/events?since=yesterday",
+		"/api/v1/events?actor=usr_1", "/api/v1/events?Result=ok", "/api/v1/events?result=ok;x=1", "/api/v1/events?result=%zz", "/api/v1/events?result=",
+		"/api/v1/events?result", "/api/v1/events?result=ok&result=failed", "/api/v1/me?x=1", "/api/v1/grants?=", "/api/v1/users?q=ab&id=x",
+		"/api/v1/events?filename=" + strings.Repeat("%25", 256), "/api/v1/events?action=" + strings.Repeat("a", 256), "/api/v1/grants?cursor=" + strings.Repeat("a", maxCursor+1),
 		"/api/v1/events?result=maybe", "/api/v1/events?digest=xyz", "/api/v1/events?until=2020",
 	} {
 		expect(t, path, call(t, h, admin, "GET", path, ""), 400, "bad_request")

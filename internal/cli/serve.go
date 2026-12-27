@@ -62,7 +62,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 
 	tokens := auth.New(auth.Config{
 		Issuer: cfg.Auth.OIDC.Issuer, Audiences: cfg.Auth.OIDC.APIAudiences,
-		UserIDClaim: cfg.Auth.OIDC.UserIDClaim, GroupsClaim: cfg.Auth.OIDC.GroupsClaim,
+		UserIDClaim: cfg.Auth.OIDC.UserIDClaim, GroupsClaim: cfg.Auth.OIDC.GroupsClaim, AllowHTTP: cfg.Auth.OIDC.AllowHTTP, Log: log,
 	})
 	go func() { // not needed to start, but a mistake in the configuration shows at once
 		if err := tokens.Connect(ctx); err != nil && ctx.Err() == nil {

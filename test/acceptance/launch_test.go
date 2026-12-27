@@ -54,7 +54,7 @@ func launch(o options) (url string, stop func(), err error) {
 	}
 	srv := httptest.NewServer(server.Handler(server.Options{
 		DB: db, Log: slog.New(slog.DiscardHandler), Ready: db.Ping,
-		Tokens: auth.New(auth.Config{Issuer: o.issuer, Audiences: []string{o.apiAudience}, UserIDClaim: "sub", GroupsClaim: "groups"}),
+		Tokens: auth.New(auth.Config{Issuer: o.issuer, Audiences: []string{o.apiAudience}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: true, Log: slog.New(slog.DiscardHandler)}),
 	}))
 	return srv.URL, func() {
 		srv.Close()

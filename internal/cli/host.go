@@ -94,8 +94,8 @@ func newGrantCommand() *cobra.Command {
 		if n.Group == "" && n.UserID == "" {
 			return errors.New("--group or --user cannot be empty")
 		}
-		if lasts < 0 {
-			return errors.New("--for cannot be negative")
+		if cmd.Flags().Changed("for") && lasts <= 0 {
+			return errors.New("--for must be longer than 0, such as 2h; leave it out for a grant that does not end")
 		}
 		if lasts > 0 {
 			end := time.Now().Add(lasts)
@@ -140,11 +140,11 @@ func newBlockCommand(block bool) *cobra.Command {
 		}
 		if len(found) > 1 {
 			for _, u := range found {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", u.ID, u.Name)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s name=%q subject=%q email=%q\n", u.ID, u.Name, u.Subject, u.Email)
 			}
 			return fmt.Errorf("%q fits %d users, nothing was changed: use one of these IDs", args[0], len(found))
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s %s (%s)\n", done, found[0].Name, found[0].ID)
+		fmt.Fprintf(cmd.OutOrStdout(), "%s %s name=%q subject=%q email=%q\n", done, found[0].ID, found[0].Name, found[0].Subject, found[0].Email)
 		return nil
 	})
 }
