@@ -10,3 +10,7 @@
 *.env
 *.key
 *.pem
+
+# files from docs/getting-started.md
+/packstation.yaml
+/data/
