@@ -35,7 +35,7 @@ type keys struct {
 
 // verify checks the signature and returns the payload.
 func (k *keys) verify(ctx context.Context, raw string) ([]byte, error) {
-	token, err := jose.ParseSigned(raw, algorithms)
+	token, err := jose.ParseSignedCompact(raw, algorithms)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func (k *keys) try(token *jose.JSONWebSignature) ([]byte, bool) {
 		if id := token.Signatures[0].Header.KeyID; id != "" && id != key.KeyID {
 			continue
 		}
-		if payload, err := token.Verify(&key); err == nil { // fails for a token with several signatures
+		if payload, err := token.Verify(&key); err == nil {
 			return payload, true
 		}
 	}

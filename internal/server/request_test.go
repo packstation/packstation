@@ -232,7 +232,7 @@ func TestSlowBody(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	for token, want := range map[string]int{admin: http.StatusBadRequest, "eve": http.StatusForbidden, "bad": http.StatusUnauthorized} {
-		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		conn, err := new(net.Dialer).DialContext(t.Context(), "tcp", srv.Listener.Addr().String())
 		if err != nil {
 			t.Fatal(err)
 		}
