@@ -1829,7 +1829,7 @@ components:
           form_version: form-4
           answers:
             - {field_id: classification, label: Classification, type: choice, value: Internal}
-            - {field_id: personal_data, label: Does the file contain personal data?, type: yes_no, value: false}
+            - {field_id: personal_data, label: "Does the file contain personal data?", type: yes_no, value: false}
             - {field_id: ticket, label: Change ticket, type: text, value: null}
         upload:
           path: /api/v1/submissions/sub_7Qk2mX9aLr4T/content
@@ -1858,7 +1858,7 @@ components:
           form_version: form-4
           answers:
             - {field_id: classification, label: Classification, type: choice, value: Internal}
-            - {field_id: personal_data, label: Does the file contain personal data?, type: yes_no, value: false}
+            - {field_id: personal_data, label: "Does the file contain personal data?", type: yes_no, value: false}
             - {field_id: ticket, label: Change ticket, type: text, value: null}
         upload: null
         evaluation:
@@ -1909,7 +1909,7 @@ components:
         version: form-4
         fields:
           - {id: classification, label: Classification, help: See the handbook for information security, type: choice, choices: [Public, Internal, Confidential], required: true}
-          - {id: personal_data, label: Does the file contain personal data?, help: null, type: yes_no, choices: null, required: true}
+          - {id: personal_data, label: "Does the file contain personal data?", help: null, type: yes_no, choices: null, required: true}
           - {id: ticket, label: Change ticket, help: null, type: text, choices: null, required: false}
         saved_at: "2026-01-01T09:00:00Z"
         saved_by: {id: usr_6Mv3nT8hYs5K, name: Alex Example}
