@@ -94,9 +94,9 @@ paths:
     get:
       tags: [You]
       operationId: searchUsers
-      summary: Search users for an audience
-      description: Finds people who have signed in at least once. Others cannot be named in an audience yet; release to one of their groups instead.
-      x-permission: submissions:release
+      summary: Search users
+      description: Finds people who have signed in at least once, to choose an audience or to look up their events. Others cannot be named in an audience yet; release to one of their groups instead.
+      x-permission: submissions:release or audit:read
       parameters:
         - $ref: "#/components/parameters/Search"
         - $ref: "#/components/parameters/Limit"
@@ -412,7 +412,7 @@ paths:
 
         Policy checks the audience and destinations you send. If it denies them, you get `policy_denied` and the submission stays `PENDING_RELEASE`.
 
-        Releasing your own upload also needs `submissions:release-own` and a `reason`.
+        Releasing your own upload also needs `submissions:release-own` and a `reason`. A file that a scanner found suspicious or could not judge also needs a `reason`. Without one you get `invalid`.
       x-permission: submissions:release
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -801,7 +801,8 @@ paths:
     post:
       tags: [Grants]
       operationId: createGrant
-      summary: Give a role to a group
+      summary: Give a role to a group or a user
+      description: Prefer groups. A grant to a user is meant for automation whose tokens carry no groups. The user must have used Packstation once, for example with `GET /api/v1/me`.
       x-permission: rbac:manage
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -834,8 +835,8 @@ paths:
     delete:
       tags: [Grants]
       operationId: deleteGrant
-      summary: Take a role away from a group
-      description: Takes effect with the next request of each member.
+      summary: Take a role away
+      description: Takes effect with the next request.
       x-permission: rbac:manage
       responses:
         "204":
@@ -1061,6 +1062,8 @@ components:
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
+          examples:
+            limitReached: {$ref: "#/components/examples/ErrorLimitReached"}
     Failed:
       description: "`unavailable` (503): something Packstation needs is down, try again later. `storage_full` (503): no space for new uploads. `internal` (500): a fault in Packstation."
       headers:
@@ -1281,7 +1284,13 @@ components:
           type: [string, "null"]
           description: Why the submission is in this state, for people. For example the reason of a rejection, or what failed. It never names the policy rule.
         filename: {type: string}
-        uploader: {$ref: "#/components/schemas/User"}
+        uploader:
+          type: object
+          required: [id, name]
+          properties:
+            id: {$ref: "#/components/schemas/UserId"}
+            name: {type: string}
+            email: {type: [string, "null"], description: To ask the uploader about the file. `null` if their token had none. Only with `submissions:read`.}
         uploader_groups:
           type: array
           description: The uploader's groups at the time of the upload. Policy decides by them.
@@ -1581,7 +1590,7 @@ components:
           items: {$ref: "#/components/schemas/DestinationName"}
         expires_at: {type: [string, "null"], format: date-time, description: Downloads end at this time. `null` means never. A time in the past is `invalid`.}
         reason:
-          description: Required when you release your own upload
+          description: Required when you release your own upload, and when the `reason.code` of the evaluation is `suspicious` or `unknown`
           oneOf:
             - $ref: "#/components/schemas/Reason"
             - type: "null"
@@ -1652,6 +1661,7 @@ components:
         policy_rule: {type: [string, "null"], description: The rule that released it; `null` if a person did. Only with `releases:read`.}
         self_release: {type: boolean, description: Whether the uploader released it. Only with `releases:read`.}
         reason: {type: [string, "null"], description: Only with `releases:read`}
+        download_count: {type: integer, minimum: 0, description: Completed downloads from this instance. Only with `releases:read`.}
         released_at: {type: string, format: date-time}
         expires_at: {type: [string, "null"], format: date-time}
 
@@ -1697,20 +1707,34 @@ components:
 
     GrantRequest:
       type: object
-      required: [role, group]
+      description: Name a group or a user, not both
+      required: [role]
+      oneOf:
+        - required: [group]
+        - required: [user_id]
       additionalProperties: false
       properties:
         role: {$ref: "#/components/schemas/Role"}
         group: {$ref: "#/components/schemas/GroupName"}
+        user_id: {$ref: "#/components/schemas/UserId"}
         expires_at: {type: [string, "null"], format: date-time, description: The grant ends at this time. `null` means never. A time in the past is `invalid`.}
 
     Grant:
       type: object
-      required: [id, role, group, expires_at, created_at, created_by]
+      required: [id, role, group, user, expires_at, created_at, created_by]
       properties:
         id: {$ref: "#/components/schemas/GrantId"}
         role: {$ref: "#/components/schemas/Role"}
-        group: {$ref: "#/components/schemas/GroupName"}
+        group:
+          description: "`null` if the grant is for a user"
+          oneOf:
+            - $ref: "#/components/schemas/GroupName"
+            - type: "null"
+        user:
+          description: "`null` if the grant is for a group"
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
         expires_at: {type: [string, "null"], format: date-time}
         created_at: {type: string, format: date-time}
         created_by:
@@ -1726,7 +1750,7 @@ components:
 
     Event:
       type: object
-      required: [id, time, actor, action, result, submission_id, release_id, digest, old_state, new_state, evaluation_id, compliance, details, reason, correlation_id]
+      required: [id, time, actor, action, result, submission_id, release_id, digest, filename, old_state, new_state, evaluation_id, compliance, details, reason, correlation_id, source_ip, client_id]
       properties:
         id: {$ref: "#/components/schemas/EventId"}
         time: {type: string, format: date-time}
@@ -1754,6 +1778,7 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Digest"
             - type: "null"
+        filename: {type: [string, "null"], description: Name of the file if the event is about a submission or a release}
         old_state:
           oneOf:
             - $ref: "#/components/schemas/State"
@@ -1776,12 +1801,14 @@ components:
           description: |
             What else the action was about; `null` if there is nothing more to say. More actions and keys can be added.
 
-            - A grant was created or deleted: `grant_id`, `role`, `group`, `expires_at`
+            - A grant was created or deleted: `grant_id`, `role`, `group` or `user_id`, `expires_at`
             - A policy was saved: `policy_version`
             - A compliance form was saved: `form_version`
           examples: [{grant_id: grt_1Xa7dJ4pQe8Z, role: releaser, group: research, expires_at: null}]
         reason: {type: [string, "null"]}
         correlation_id: {type: string}
+        source_ip: {type: [string, "null"], description: Address the request came from, examples: [192.0.2.10]}
+        client_id: {type: [string, "null"], description: The application the token was issued to, examples: [packstation-cli]}
 
     Error:
       type: object
@@ -1822,6 +1849,19 @@ components:
               field: {type: string, description: "Path of the field, for example `audience.groups[0]`"}
               message: {type: string}
         rule: {type: [string, "null"], description: "Only with `policy_denied`: the policy rule that does not allow the release; `null` if no rule matched and the policy denies by default"}
+        limit:
+          type: object
+          description: "Only with `limit_reached`: which limit it was"
+          required: [name, max, used]
+          properties:
+            name:
+              type: string
+              description: |
+                - `open_submissions`: number of your submissions that are not finished
+                - `quarantine_bytes`: bytes of your files in quarantine
+              enum: [open_submissions, quarantine_bytes]
+            max: {type: integer, format: int64, minimum: 0}
+            used: {type: integer, format: int64, minimum: 0}
         correlation_id: {type: string, description: Quote this when you report a problem}
 
   examples:
@@ -1858,7 +1898,7 @@ components:
         state: PENDING_RELEASE
         state_reason: null
         filename: dataset.zip
-        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example}
+        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example, email: alex@example.org}
         uploader_groups: [staff]
         object:
           id: obj_3Wd8cN5eVb1H
@@ -1907,6 +1947,13 @@ components:
         message: Policy does not allow this release.
         rule: never-external
         fields: [{field: "audience.groups[1]", message: external is not allowed.}]
+        correlation_id: 5f0c2c1e8a7b4d39
+    ErrorLimitReached:
+      summary: Too many open submissions
+      value:
+        code: limit_reached
+        message: You have too many open submissions.
+        limit: {name: open_submissions, max: 20, used: 20}
         correlation_id: 5f0c2c1e8a7b4d39
     ErrorAnswerMissing:
       summary: A required compliance answer is missing
