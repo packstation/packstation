@@ -104,15 +104,15 @@ type Audience struct {
 
 // Submission is what an uploader asks for.
 type Submission struct {
-	Uploader       audit.Actor
-	UploaderGroups []string // from the token of this request
+	Source         audit.Source // the uploader
+	UploaderGroups []string     // from the token of this request
 	Filename       string
 	Audience       *Audience // nil if none was requested
 	Destinations   []string
 }
 
 // Create adds a submission in the state Receiving and records it. It returns the ID.
-func Create(ctx context.Context, tx pgx.Tx, s Submission, correlationID string) (string, error) {
+func Create(ctx context.Context, tx pgx.Tx, s Submission) (string, error) {
 	sub := id.New("sub")
 	var at time.Time
 	err := tx.QueryRow(ctx, `
@@ -120,24 +120,22 @@ func Create(ctx context.Context, tx pgx.Tx, s Submission, correlationID string) 
 			state, created_at, state_changed_at)
 		SELECT $1, $2, coalesce($3::text[], '{}'), $4, $5, $6, $7, t, t FROM clock_timestamp() t
 		RETURNING created_at`,
-		sub, s.Uploader.ID, s.UploaderGroups, s.Filename, s.Audience, s.Destinations, Receiving).Scan(&at)
+		sub, s.Source.Actor.ID, s.UploaderGroups, s.Filename, s.Audience, s.Destinations, Receiving).Scan(&at)
 	if err != nil {
 		return "", fmt.Errorf("create submission: %w", err)
 	}
 	return sub, audit.Record(ctx, tx, audit.Event{
-		Time: at, Actor: s.Uploader, Action: "submission.create", Result: audit.OK, SubmissionID: sub,
-		NewState: string(Receiving), CorrelationID: correlationID,
+		Source: s.Source, Time: at, Action: "submission.create", Result: audit.OK, SubmissionID: sub, NewState: string(Receiving),
 	})
 }
 
 // Step is one change of state.
 type Step struct {
-	Submission    string
-	To            State
-	Actor         audit.Actor
-	Reason        string // shown to everyone who can read the submission, so it must not name a policy rule
-	EvaluationID  string // the evaluation that decided, if one did
-	CorrelationID string
+	Source       audit.Source
+	Submission   string
+	To           State
+	Reason       string // shown to everyone who can read the submission, so it must not name a policy rule
+	EvaluationID string // the evaluation that decided, if one did
 }
 
 // Move changes the state of a submission and records it. Everything that belongs to the change, such as new jobs or
@@ -152,14 +150,14 @@ func Move(ctx context.Context, tx pgx.Tx, s Step) error {
 	if err != nil {
 		return fmt.Errorf("move submission: %w", err)
 	}
-	name, ok := action(from, s.To, s.Actor.Type)
+	name, ok := action(from, s.To, s.Source.Actor.Type)
 	if !ok {
-		return fmt.Errorf("%w: from %s to %s by %s", ErrNotAllowed, from, s.To, s.Actor.Type)
+		return fmt.Errorf("%w: from %s to %s by %s", ErrNotAllowed, from, s.To, s.Source.Actor.Type)
 	}
 
 	e := audit.Event{
-		Actor: s.Actor, Action: name, Result: audit.OK, SubmissionID: s.Submission, OldState: string(from),
-		NewState: string(s.To), EvaluationID: s.EvaluationID, Reason: s.Reason, CorrelationID: s.CorrelationID,
+		Source: s.Source, Action: name, Result: audit.OK, SubmissionID: s.Submission, OldState: string(from),
+		NewState: string(s.To), EvaluationID: s.EvaluationID, Reason: s.Reason,
 	}
 	err = tx.QueryRow(ctx, `
 		UPDATE submissions SET state = $2, state_reason = nullif($3, ''), state_changed_at = clock_timestamp()

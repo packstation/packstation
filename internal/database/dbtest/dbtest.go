@@ -3,6 +3,8 @@ package dbtest
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"strings"
@@ -35,39 +37,59 @@ func New(t *testing.T) *pgxpool.Pool {
 // server that `make test-db` starts, or any other one whose superuser is in PACKSTATION_TEST_DATABASE_URL.
 func Empty(t *testing.T) (server, owner string) {
 	t.Helper()
+	server, owner, drop, err := Create(t.Context())
+	if errors.Is(err, ErrNoServer) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := drop(); err != nil {
+			t.Error(err)
+		}
+	})
+	return server, owner
+}
+
+// ErrNoServer means that no server is set for the tests.
+var ErrNoServer = errors.New("PACKSTATION_TEST_DATABASE_URL is not set; run make test-db")
+
+// Create is Empty for code without a *testing.T. drop removes the database and its users.
+func Create(ctx context.Context) (server, owner string, drop func() error, err error) {
 	admin := os.Getenv("PACKSTATION_TEST_DATABASE_URL")
 	if admin == "" {
-		t.Skip("PACKSTATION_TEST_DATABASE_URL is not set; run make test-db")
+		return "", "", nil, ErrNoServer
 	}
 	name := strings.ToLower(id.New("packstation_test"))
-	exec(t, admin, "CREATE ROLE "+name+"_owner LOGIN PASSWORD 'test'", "CREATE ROLE "+name+" LOGIN PASSWORD 'test'",
-		"CREATE DATABASE "+name+" OWNER "+name+"_owner")
-	t.Cleanup(func() {
-		exec(t, admin, "DROP DATABASE "+name+" WITH (FORCE)", "DROP ROLE "+name, "DROP ROLE "+name+"_owner")
-	})
 	as := func(user string) string {
-		u, err := url.Parse(admin)
-		if err != nil {
-			t.Fatal(err)
-		}
+		u, _ := url.Parse(admin) // it has worked for exec
 		u.User, u.Path = url.UserPassword(user, "test"), name
 		return u.String()
 	}
-	return as(name), as(name + "_owner")
+	err = exec(ctx, admin, "CREATE ROLE "+name+"_owner LOGIN PASSWORD 'test'", "CREATE ROLE "+name+" LOGIN PASSWORD 'test'",
+		"CREATE DATABASE "+name+" OWNER "+name+"_owner")
+	if err != nil {
+		return "", "", nil, err
+	}
+	drop = func() error { // also after the test has ended
+		return exec(context.Background(), admin, "DROP DATABASE "+name+" WITH (FORCE)", "DROP ROLE "+name, "DROP ROLE "+name+"_owner")
+	}
+	return as(name), as(name + "_owner"), drop, nil
 }
 
-func exec(t *testing.T, url string, statements ...string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) // also runs after the test has ended
+func exec(ctx context.Context, url string, statements ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	conn, err := pgx.Connect(ctx, url)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer func() { _ = conn.Close(ctx) }()
 	for _, s := range statements {
 		if _, err := conn.Exec(ctx, s); err != nil {
-			t.Fatalf("%s: %v", s, err)
+			return fmt.Errorf("%s: %w", s, err)
 		}
 	}
+	return nil
 }

@@ -6,6 +6,7 @@ CREATE TABLE users (
     subject    text NOT NULL, -- the user ID claim
     name       text,          -- name and email are for display only: they can change or be reused
     email      text,
+    blocked_at timestamptz,   -- set: every request is refused
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (issuer, subject)
 );
@@ -19,11 +20,27 @@ CREATE TABLE groups (
 CREATE TABLE grants (
     id         text PRIMARY KEY,
     role       text NOT NULL,
-    group_name text NOT NULL,
+    group_name text,
+    user_id    text REFERENCES users,
     expires_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
-    created_by text REFERENCES users -- null: a command on the host
+    created_by text REFERENCES users, -- null: a command on the host
+    CHECK ((group_name IS NULL) <> (user_id IS NULL))
 );
+CREATE INDEX ON grants (group_name);
+CREATE INDEX ON grants (user_id);
+
+-- Successful answers to requests with an Idempotency-Key, to answer a repeat the same way. Kept for 24 hours.
+CREATE TABLE idempotency_keys (
+    user_id    text NOT NULL REFERENCES users,
+    key        text NOT NULL,
+    request    bytea NOT NULL, -- SHA-256 of method, path and body
+    status     integer NOT NULL,
+    response   bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, key)
+);
+CREATE INDEX ON idempotency_keys (created_at);
 
 -- A save adds the version after the one it replaces. Of two saves that replace the same one, the key lets one through.
 CREATE TABLE policy_versions (
@@ -48,6 +65,8 @@ CREATE TABLE submissions (
 CREATE INDEX ON submissions (created_at, id);
 CREATE INDEX ON submissions (uploader, created_at, id);
 CREATE INDEX ON submissions (state);
+CREATE EXTENSION IF NOT EXISTS pg_trgm; -- finds part of a filename with an index
+CREATE INDEX ON submissions USING gin (filename gin_trgm_ops);
 
 -- The bytes of a submission. Identical bytes in two submissions are two objects.
 CREATE TABLE objects (
@@ -138,7 +157,8 @@ CREATE TABLE releases (
     status_changed_at timestamptz NOT NULL DEFAULT now()
 );
 
--- No foreign keys: a refused attempt can name something that does not exist.
+-- No foreign keys: a refused attempt can name something that does not exist. An event about a release also names its
+-- submission, which has the filename.
 CREATE TABLE audit_events (
     seq            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     id             text NOT NULL UNIQUE,
@@ -156,10 +176,14 @@ CREATE TABLE audit_events (
     evaluation_id  text,
     details        jsonb, -- what else the action was about, such as the role and group of a grant
     reason         text,
-    correlation_id text NOT NULL CHECK (correlation_id <> '')
+    correlation_id text NOT NULL CHECK (correlation_id <> ''),
+    source_ip      text,
+    client_id      text -- the application the token was issued to
 );
 CREATE INDEX ON audit_events (time, seq);
+CREATE INDEX ON audit_events (actor_id, time, seq);
 CREATE INDEX ON audit_events (submission_id, seq);
+CREATE INDEX ON audit_events (release_id) WHERE release_id IS NOT NULL;
 
 -- Events that still have to be exported. A row is added together with its event and removed after the export, so
 -- an event whose transaction ends late is not skipped, and the export continues after a restore.

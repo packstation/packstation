@@ -1,0 +1,44 @@
+package server
+
+import (
+	"net/http"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/podcd/packstation/internal/audit"
+)
+
+var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func (a *api) listEvents(w http.ResponseWriter, r *http.Request, _ caller) error {
+	q := r.URL.Query()
+	f := audit.Filter{
+		ActorID: q.Get("actor_id"), Action: q.Get("action"), Result: q.Get("result"), SubmissionID: q.Get("submission_id"),
+		ReleaseID: q.Get("release_id"), Filename: q.Get("filename"), Digest: q.Get("digest"),
+	}
+	for name, at := range map[string]*time.Time{"since": &f.Since, "until": &f.Until} {
+		if s := q.Get(name); s != "" {
+			var err error
+			if *at, err = time.Parse(time.RFC3339, s); err != nil {
+				return badRequest(name + " must be a time such as 2026-01-31T12:00:00Z.")
+			}
+		}
+	}
+	if f.Result != "" && !slices.Contains([]string{audit.OK, audit.Refused, audit.Failed}, f.Result) {
+		return badRequest("result must be ok, refused or failed.")
+	}
+	if f.Digest != "" && !sha256Pattern.MatchString(f.Digest) {
+		return badRequest("digest must be a SHA-256 with 64 hexadecimal digits in lower case.")
+	}
+	limit, after, err := paging[audit.Position](r)
+	if err != nil {
+		return err
+	}
+	events, err := audit.List(r.Context(), a.DB, f, after, limit+1)
+	if err != nil {
+		return err
+	}
+	writePage(w, events, limit, audit.Event.Position)
+	return nil
+}

@@ -67,6 +67,8 @@ func TestMigrateAndServe(t *testing.T) {
 	quarantine, release := t.TempDir(), t.TempDir()
 	t.Setenv("PACKSTATION_QUARANTINE_PATH", quarantine)
 	t.Setenv("PACKSTATION_RELEASE_PATH", release)
+	t.Setenv("PACKSTATION_OIDC_ISSUER", "https://127.0.0.1:1") // down, which does not stop the server
+	t.Setenv("PACKSTATION_OIDC_API_AUDIENCES", "packstation")
 	addr := freeAddress(t)
 	t.Setenv("PACKSTATION_LISTEN", addr)
 
@@ -94,7 +96,7 @@ func TestMigrateAndServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
-	if err := audit.Record(t.Context(), conn, audit.Event{Actor: audit.Actor{Type: audit.Operator}, Action: "test.run", Result: audit.OK, CorrelationID: "c"}); err != nil {
+	if err := audit.Record(t.Context(), conn, audit.Event{Source: audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}, Action: "test.run", Result: audit.OK}); err != nil {
 		t.Fatal(err)
 	}
 	for left := 1; left > 0; time.Sleep(20 * time.Millisecond) {
@@ -156,5 +158,59 @@ func TestOpenStoreChecksVersioning(t *testing.T) {
 			t.Errorf("%s: logged %q, want %q", tt.name, logs.String(), tt.wantLog)
 		}
 		srv.Close()
+	}
+}
+
+func TestHostCommands(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	t.Setenv("SUDO_USER", "kim")
+	conn, err := pgx.Connect(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	for _, tt := range []struct {
+		args string
+		want string // in the output or in the error
+		ok   bool
+	}{
+		{"init --admin-group admins", "run packstation migrate", false},
+		{"migrate", "schema version", true},
+		{"init", "admin-group", false},
+		{"init --admin-group admins", "admins now", true},
+		{"init --admin-group others", "already is an admin", false},
+		{"grant --role releaser --group staff --for 2h", "granted releaser to staff", true},
+		{"grant --role releaser --group staff", "already granted", false},
+		{"grant --role boss --group staff", "no role", false},
+		{"grant --role auditor", "group user", false},
+		{"grant --role auditor --group g --user u", "group user", false},
+		{"grant --role auditor --user usr_X", "no such user", false},
+		{"grant --role auditor --group x --for -1h", "negative", false},
+		{"block-user ada", "no user", false},
+		{"!INSERT INTO users (id, issuer, subject, name, email) VALUES ('usr_1', 'i', 'ada', 'Ada', 'a@x'), ('usr_2', 'i', 'eve', 'Eve', 'a@x')", "", true},
+		{"block-user a@x", "2 users", false},
+		{"block-user ada", "blocked Ada (usr_1)", true},
+		{"unblock-user usr_1", "unblocked Ada (usr_1)", true},
+	} {
+		if sql, ok := strings.CutPrefix(tt.args, "!"); ok {
+			if _, err := conn.Exec(t.Context(), sql); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		out, err := run(t, strings.Fields(tt.args)...)
+		if err != nil {
+			out += err.Error()
+		}
+		if (err == nil) != tt.ok || !strings.Contains(out, tt.want) {
+			t.Errorf("%s: got %q, want %q and success %v", tt.args, out, tt.want, tt.ok)
+		}
+	}
+	var events string
+	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
+	if want := "operator kim grant.create, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
+		t.Errorf("recorded %q, %v, want %q", events, err, want)
 	}
 }

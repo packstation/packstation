@@ -148,3 +148,8 @@ func migrations() ([]string, error) {
 	}
 	return all, nil
 }
+
+// Contains returns the pattern that finds text anywhere with LIKE or ILIKE.
+func Contains(text string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(text) + "%"
+}

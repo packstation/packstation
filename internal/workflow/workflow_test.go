@@ -40,6 +40,10 @@ var actors = map[string]audit.Actor{
 	"o": {Type: audit.Operator},
 }
 
+func by(actor, correlationID string) audit.Source {
+	return audit.Source{Actor: actors[actor], CorrelationID: correlationID}
+}
+
 func create(t *testing.T, db *pgxpool.Pool) string {
 	t.Helper()
 	if _, err := db.Exec(t.Context(), "INSERT INTO users (id, issuer, subject) VALUES ('usr_1', 'i', 's') ON CONFLICT DO NOTHING"); err != nil {
@@ -47,7 +51,7 @@ func create(t *testing.T, db *pgxpool.Pool) string {
 	}
 	var sub string
 	err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
-		sub, err = Create(t.Context(), tx, Submission{Uploader: actors["u"], Filename: "a.txt", Destinations: []string{"main"}}, "c0")
+		sub, err = Create(t.Context(), tx, Submission{Source: by("u", "c0"), Filename: "a.txt", Destinations: []string{"main"}})
 		return err
 	})
 	if err != nil {
@@ -92,7 +96,7 @@ func TestOnlyTheListedChanges(t *testing.T) {
 					t.Fatal(err)
 				}
 				before := value[int](t, db, "SELECT count(*) FROM audit_events")
-				err := move(t.Context(), db, Step{Submission: sub, To: State(to), Actor: actor, CorrelationID: "c"})
+				err := move(t.Context(), db, Step{Submission: sub, To: State(to), Source: audit.Source{Actor: actor, CorrelationID: "c"}})
 				state, events := value[string](t, db, "SELECT state FROM submissions"), value[int](t, db, "SELECT count(*) FROM audit_events")-before
 				if want[[3]string{from, to, by}] {
 					if err != nil || state != to || events != 1 {
@@ -114,12 +118,12 @@ func TestEventsDescribeTheChange(t *testing.T) {
 		if _, err := tx.Exec(t.Context(), "INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ('obj_1', $1, $2, 3, 'K')", sub, digest); err != nil {
 			return err
 		}
-		return Move(t.Context(), tx, Step{Submission: sub, To: Quarantined, Actor: actors["s"], CorrelationID: "c1"})
+		return Move(t.Context(), tx, Step{Submission: sub, To: Quarantined, Source: by("s", "c1")})
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := move(t.Context(), db, Step{Submission: sub, To: Cancelled, Actor: actors["u"], Reason: "wrong file", CorrelationID: "c2"}); err != nil {
+	if err := move(t.Context(), db, Step{Submission: sub, To: Cancelled, Source: by("u", "c2"), Reason: "wrong file"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -144,7 +148,7 @@ func TestEventsDescribeTheChange(t *testing.T) {
 func TestMoveIsUndoneWithoutItsEvent(t *testing.T) {
 	db := dbtest.New(t)
 	sub := create(t, db)
-	if err := move(t.Context(), db, Step{Submission: sub, To: Cancelled, Actor: actors["u"]}); err == nil {
+	if err := move(t.Context(), db, Step{Submission: sub, To: Cancelled, Source: by("u", "")}); err == nil {
 		t.Error("an event without a correlation ID was accepted")
 	}
 	if state := value[string](t, db, "SELECT state FROM submissions"); state != string(Receiving) {
@@ -153,7 +157,7 @@ func TestMoveIsUndoneWithoutItsEvent(t *testing.T) {
 }
 
 func TestMoveOfAnUnknownSubmission(t *testing.T) {
-	if err := move(t.Context(), dbtest.New(t), Step{Submission: "sub_x", To: Cancelled, Actor: actors["u"], CorrelationID: "c"}); !errors.Is(err, ErrNotFound) {
+	if err := move(t.Context(), dbtest.New(t), Step{Submission: "sub_x", To: Cancelled, Source: by("u", "c")}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("got %v, want ErrNotFound", err)
 	}
 }
@@ -166,7 +170,7 @@ func TestOnlyOneOfTwoChangesWins(t *testing.T) {
 		errs := make(chan error, 2)
 		for range 2 {
 			go func() {
-				errs <- move(t.Context(), db, Step{Submission: sub, To: Cancelled, Actor: actors["u"], CorrelationID: "c"})
+				errs <- move(t.Context(), db, Step{Submission: sub, To: Cancelled, Source: by("u", "c")})
 			}()
 		}
 		a, b := <-errs, <-errs
@@ -187,10 +191,10 @@ func TestTimesFollowTheOrderOfTheChanges(t *testing.T) {
 		if _, err := early.Exec(t.Context(), "SELECT now()"); err != nil {
 			return err
 		}
-		if err := move(t.Context(), db, Step{Submission: sub, To: Quarantined, Actor: actors["s"], CorrelationID: "c"}); err != nil {
+		if err := move(t.Context(), db, Step{Submission: sub, To: Quarantined, Source: by("s", "c")}); err != nil {
 			return err
 		}
-		return Move(t.Context(), early, Step{Submission: sub, To: Cancelled, Actor: actors["u"], CorrelationID: "c"})
+		return Move(t.Context(), early, Step{Submission: sub, To: Cancelled, Source: by("u", "c")})
 	})
 	if err != nil {
 		t.Fatal(err)

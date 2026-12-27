@@ -109,7 +109,7 @@ func TestTheServerCannotRunAsTheOwner(t *testing.T) {
 func TestRightsOfTheServer(t *testing.T) {
 	want := map[string]string{
 		"schema_migrations":   "SELECT",
-		"users":               "SELECT INSERT UPDATE(email,name)",
+		"users":               "SELECT INSERT UPDATE(blocked_at,email,name)",
 		"groups":              "SELECT INSERT",
 		"grants":              "SELECT INSERT DELETE",
 		"policy_versions":     "SELECT INSERT",
@@ -123,6 +123,7 @@ func TestRightsOfTheServer(t *testing.T) {
 		"releases":            "SELECT INSERT UPDATE(status,status_changed_at)",
 		"audit_events":        "SELECT INSERT",
 		"audit_export":        "SELECT INSERT DELETE",
+		"idempotency_keys":    "SELECT INSERT DELETE",
 	}
 	rows, err := dbtest.New(t).Query(t.Context(), `
 		SELECT relname::text, concat_ws(' ',

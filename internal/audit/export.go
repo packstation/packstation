@@ -50,20 +50,15 @@ func exportBatch(ctx context.Context, db *pgxpool.Pool, w io.Writer) (n int, err
 			WITH due AS (
 				DELETE FROM audit_export WHERE seq IN (SELECT seq FROM audit_export ORDER BY seq LIMIT $1) RETURNING seq
 			)
-			SELECT id, time, actor_type, coalesce(actor_id, ''), coalesce(actor_name, ''), action, result,
-				coalesce(submission_id, ''), coalesce(release_id, ''), coalesce(digest, ''), coalesce(old_state, ''),
-				coalesce(new_state, ''), coalesce(evaluation_id, ''), details, coalesce(reason, ''), correlation_id
-			FROM audit_events JOIN due USING (seq) ORDER BY seq`, batch)
+			SELECT `+columns+`
+			FROM audit_events e JOIN due USING (seq) ORDER BY seq`, batch)
 		if err != nil {
 			return err
 		}
 		var lines bytes.Buffer
 		enc := json.NewEncoder(&lines)
 		var e Event
-		_, err = pgx.ForEachRow(rows, []any{
-			&e.ID, &e.Time, &e.Actor.Type, &e.Actor.ID, &e.Actor.Name, &e.Action, &e.Result, &e.SubmissionID, &e.ReleaseID,
-			&e.Digest, &e.OldState, &e.NewState, &e.EvaluationID, &e.Details, &e.Reason, &e.CorrelationID,
-		}, func() error {
+		_, err = pgx.ForEachRow(rows, e.targets(), func() error {
 			n++
 			return enc.Encode(e)
 		})

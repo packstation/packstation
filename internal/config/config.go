@@ -8,9 +8,11 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,6 +26,27 @@ type Config struct {
 	Log      Log      `yaml:"log"`
 	Database Database `yaml:"database"`
 	Storage  Storage  `yaml:"storage"`
+	Auth     Auth     `yaml:"auth"`
+	// TrustedProxies are addresses or networks of reverse proxies. Their X-Forwarded-For says where a request came
+	// from (PACKSTATION_TRUSTED_PROXIES).
+	TrustedProxies []string `yaml:"trustedProxies"`
+}
+
+// Auth says who can sign in.
+type Auth struct {
+	OIDC OIDC `yaml:"oidc"`
+}
+
+// OIDC is the identity provider.
+type OIDC struct {
+	Issuer string `yaml:"issuer"` // URL of the provider, exactly as its tokens name it (PACKSTATION_OIDC_ISSUER)
+	// APIAudiences are the audiences to accept in access tokens (PACKSTATION_OIDC_API_AUDIENCES).
+	APIAudiences []string `yaml:"apiAudiences"`
+	UserIDClaim  string   `yaml:"userIdClaim"` // (PACKSTATION_OIDC_USER_ID_CLAIM)
+	GroupsClaim  string   `yaml:"groupsClaim"` // (PACKSTATION_OIDC_GROUPS_CLAIM)
+	// AllowHTTP permits an http:// issuer. Whoever can change the traffic can then sign in as anybody
+	// (PACKSTATION_OIDC_ALLOW_HTTP).
+	AllowHTTP bool `yaml:"allowHttp"`
 }
 
 // Log configures the log output.
@@ -71,7 +94,10 @@ type S3 struct {
 // Load reads the file at path, applies the environment and checks the result. An empty path means defaults only.
 func Load(path string, env func(string) (string, bool)) (Config, error) {
 	// Loopback by default: the API has no TLS of its own yet.
-	cfg := Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}}
+	cfg := Config{
+		Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
+		Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}},
+	}
 	if path != "" {
 		data, err := os.ReadFile(path) // #nosec G304 -- the operator names the file
 		if err != nil {
@@ -88,6 +114,9 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"LOG_FORMAT":               &cfg.Log.Format,
 		"DATABASE_URL":             &cfg.Database.URL,
 		"DATABASE_MIGRATION_URL":   &cfg.Database.MigrationURL,
+		"OIDC_ISSUER":              &cfg.Auth.OIDC.Issuer,
+		"OIDC_USER_ID_CLAIM":       &cfg.Auth.OIDC.UserIDClaim,
+		"OIDC_GROUPS_CLAIM":        &cfg.Auth.OIDC.GroupsClaim,
 		"QUARANTINE_PATH":          &cfg.Storage.Quarantine.Path,
 		"QUARANTINE_S3_ENDPOINT":   &cfg.Storage.Quarantine.S3.Endpoint,
 		"QUARANTINE_S3_REGION":     &cfg.Storage.Quarantine.S3.Region,
@@ -105,7 +134,21 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			*field = v
 		}
 	}
+	for name, field := range map[string]*[]string{
+		"PACKSTATION_OIDC_API_AUDIENCES": &cfg.Auth.OIDC.APIAudiences,
+		"PACKSTATION_TRUSTED_PROXIES":    &cfg.TrustedProxies,
+	} {
+		if v, ok := env(name); ok {
+			*field = nil
+			for part := range strings.SplitSeq(v, ",") {
+				if part = strings.TrimSpace(part); part != "" {
+					*field = append(*field, part)
+				}
+			}
+		}
+	}
 	for name, field := range map[string]*bool{
+		"PACKSTATION_OIDC_ALLOW_HTTP":          &cfg.Auth.OIDC.AllowHTTP,
 		"PACKSTATION_QUARANTINE_S3_ALLOW_HTTP": &cfg.Storage.Quarantine.S3.AllowHTTP,
 		"PACKSTATION_RELEASE_S3_ALLOW_HTTP":    &cfg.Storage.Release.S3.AllowHTTP,
 	} {
@@ -140,6 +183,12 @@ func (c Config) CheckServe() error {
 	if c.Database.URL == "" {
 		return errors.New("database.url is not set")
 	}
+	if err := c.Auth.OIDC.check(); err != nil {
+		return fmt.Errorf("auth.oidc: %w", err)
+	}
+	if _, err := c.Proxies(); err != nil {
+		return err
+	}
 	q, r := c.Storage.Quarantine, c.Storage.Release
 	if err := q.check(); err != nil {
 		return fmt.Errorf("storage.quarantine: %w", err)
@@ -163,6 +212,38 @@ func (c Config) CheckServe() error {
 		return errors.New("storage: quarantine and release need separate buckets")
 	}
 	return nil
+}
+
+func (o OIDC) check() error {
+	if o.Issuer == "" || len(o.APIAudiences) == 0 || slices.Contains(o.APIAudiences, "") {
+		return errors.New("set issuer and apiAudiences")
+	}
+	if o.UserIDClaim == "" || o.GroupsClaim == "" {
+		return errors.New("userIdClaim and groupsClaim cannot be empty")
+	}
+	if u, err := url.Parse(o.Issuer); err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+		return fmt.Errorf("issuer: %q is not a URL such as https://sso.example.org", o.Issuer)
+	} else if u.Scheme == "http" && !o.AllowHTTP {
+		return errors.New("issuer: the keys of the provider would arrive unprotected, use https:// or set allowHttp")
+	}
+	return nil
+}
+
+// Proxies returns the trusted proxies as networks.
+func (c Config) Proxies() ([]netip.Prefix, error) {
+	var all []netip.Prefix
+	for _, s := range c.TrustedProxies {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			addr, err := netip.ParseAddr(s)
+			if err != nil {
+				return nil, fmt.Errorf("trustedProxies: %q is not an address or a network such as 10.0.0.0/8", s)
+			}
+			p = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		all = append(all, p.Masked())
+	}
+	return all, nil
 }
 
 func (s Store) check() error {

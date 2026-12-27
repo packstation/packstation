@@ -874,6 +874,14 @@ paths:
         - name: result
           in: query
           schema: {$ref: "#/components/schemas/EventResult"}
+        - name: filename
+          in: query
+          description: Only events of files with this in their name, upper and lower case alike
+          schema: {type: string, minLength: 1, maxLength: 255}
+        - name: digest
+          in: query
+          description: Only events of files with this SHA-256
+          schema: {$ref: "#/components/schemas/Sha256"}
         - name: submission_id
           in: query
           schema: {$ref: "#/components/schemas/SubmissionId"}
