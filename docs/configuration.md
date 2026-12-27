@@ -2,7 +2,7 @@
 
 Packstation reads its settings from a YAML file. Name the file with `--config`, or set `PACKSTATION_CONFIG`.
 
-Every setting also has an environment variable, which overrides the file. Use environment variables for passwords and keys, so they do not end up in the file. A misspelled setting in the file is an error, and Packstation does not start.
+Every setting also has an environment variable, which overrides the file. Use them for passwords and keys. Packstation does not start if the file contains an unknown setting.
 
 ## Server
 
@@ -16,11 +16,11 @@ Every setting also has an environment variable, which overrides the file. Use en
 In a variable that takes a list, separate the entries with commas.
 
 > [!WARNING]
-> Packstation serves plain HTTP. If others need to reach it, put a reverse proxy with TLS in front. Add its address to `trustedProxies`. Otherwise every audit event shows the address of the proxy instead of the address of the person.
+> Packstation serves plain HTTP. In production, run it behind a reverse proxy with TLS and add the proxy to `trustedProxies`. Otherwise audit events contain the IP address of the proxy instead of the client.
 
 ## Database
 
-Packstation needs PostgreSQL and two database users. The owner creates and updates the tables. The server uses the other one, which cannot change audit events. If you give the server a user that can, it does not start.
+Packstation uses PostgreSQL with two database users: an owner for migrations, and a runtime user without permission to change audit events. The server does not start if its user has that permission.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
@@ -35,7 +35,7 @@ See [Getting started](getting-started.md#start-packstation) for the commands tha
 |---|---|---|---|
 | `auth.oidc.issuer` | `PACKSTATION_OIDC_ISSUER` | | URL of the identity provider, exactly as in its tokens |
 | `auth.oidc.apiAudiences` | `PACKSTATION_OIDC_API_AUDIENCES` | | A token must be issued for one of these audiences (`aud`) |
-| `auth.oidc.userIdClaim` | `PACKSTATION_OIDC_USER_ID_CLAIM` | `sub` | Claim that identifies a user and never changes. For Entra ID, use `oid`. |
+| `auth.oidc.userIdClaim` | `PACKSTATION_OIDC_USER_ID_CLAIM` | `sub` | Claim with the permanent ID of the user. For Entra ID, use `oid`. |
 | `auth.oidc.groupsClaim` | `PACKSTATION_OIDC_GROUPS_CLAIM` | `groups` | Claim with the groups of the user |
 | `auth.oidc.allowHttp` | `PACKSTATION_OIDC_ALLOW_HTTP` | `false` | Allows an `http://` issuer. Use it only for tests. |
 
@@ -43,12 +43,12 @@ See [Sign-in](sign-in.md) for how to set up the provider.
 
 ## Storage
 
-Packstation keeps files in two stores. `storage.quarantine` holds files that are not released, and `storage.release` holds the released copies. Each store is a directory or an S3 bucket.
+`storage.quarantine` holds uploaded files, and `storage.release` holds released copies. Each store is a directory or an S3 bucket.
 
 | | Directory | S3 bucket |
 |---|---|---|
 | Use it for | One server with a local disk | Files on another server, or more space than one disk |
-| You need | An existing directory | An existing bucket that holds nothing else |
+| You need | An existing directory | An existing bucket, used only for this store |
 
 If you are not sure, start with directories. The two stores must be separate: two directories that are not inside each other, or two buckets.
 

@@ -1,13 +1,13 @@
 # API
 
-You can do everything in Packstation through its API. [api/openapi.yaml](../api/openapi.yaml) describes it in the OpenAPI format.
+The API is described in [api/openapi.yaml](../api/openapi.yaml) (OpenAPI).
 
 > [!NOTE]
-> The description is ahead of the server. Sign-in, users, groups, grants and audit events work so far. Everything else answers `404`.
+> Only sign-in, users, groups, grants and audit events are implemented so far. Other endpoints return `404`.
 
 ## Browse the API
 
-Start Swagger UI together with a mock server that answers with sample data. You need Podman.
+Run Swagger UI with a mock server that returns sample data. Requires Podman.
 
 1. **Start both.**
 
@@ -17,13 +17,13 @@ Start Swagger UI together with a mock server that answers with sample data. You 
 
 2. **Open `http://127.0.0.1:8081`** in your browser.
 
-3. **Choose Authorize** and enter any text as the token. The mock server accepts everything.
+3. **Choose Authorize** and enter any text as the token.
 
 4. **Try a request.** Open an operation, choose **Try it out** and then **Execute**.
 
-To develop a client, send its requests to the mock server at `http://127.0.0.1:4010`.
+To develop a client, use the mock server at `http://127.0.0.1:4010`.
 
-If a port is already in use, choose another one with `DOCS_PORT` or `MOCK_PORT`:
+Use `DOCS_PORT` and `MOCK_PORT` to change the ports:
 
 ```bash
 DOCS_PORT=9081 make api-docs

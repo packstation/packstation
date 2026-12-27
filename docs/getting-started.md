@@ -1,6 +1,6 @@
 # Getting started
 
-This guide shows how to start Packstation on your own machine and sign in for the first time. The database and the identity provider run in containers.
+Run Packstation locally, with PostgreSQL and an identity provider in containers.
 
 ## What you need
 
@@ -12,7 +12,7 @@ This guide shows how to start Packstation on your own machine and sign in for th
 
 Run the commands in the root of the repository.
 
-1. **Start PostgreSQL and an identity provider.** Packstation has no passwords of its own, so it needs a provider to sign people in. [Dex](https://dexidp.io) is a small one. `scripts/dex.yaml` gives it one test user.
+1. **Start PostgreSQL and an identity provider.** Packstation signs users in through an OpenID Connect provider. This guide uses [Dex](https://dexidp.io) with one test user from `scripts/dex.yaml`.
 
     ```bash
     podman run -d --name packstation-db -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=postgres docker.io/library/postgres:17-alpine
@@ -20,7 +20,7 @@ Run the commands in the root of the repository.
     ```
 
     > [!WARNING]
-    > The passwords in `scripts/dex.yaml` are public. Never use this file for a real installation.
+    > The passwords in `scripts/dex.yaml` are public. Do not use it in production.
 
 2. **Create the database and its two users.** `packstation_owner` creates and updates the tables. The server runs as `packstation`, which cannot change or delete audit events.
 
@@ -34,13 +34,13 @@ Run the commands in the root of the repository.
 
     If `psql` cannot connect, PostgreSQL is still starting. Wait a few seconds and run the command again.
 
-3. **Create the directories for the files.** Packstation does not create them itself.
+3. **Create the storage directories.**
 
     ```bash
     mkdir -p data/quarantine data/release
     ```
 
-4. **Write the configuration.** This creates `packstation.yaml` with the full paths of the two directories:
+4. **Write the configuration.** Create `packstation.yaml`:
 
     ```bash
     cat > packstation.yaml <<EOF
@@ -69,7 +69,7 @@ Run the commands in the root of the repository.
 
     The last command prints the version of the schema.
 
-6. **Choose the first admins.** This gives the admin role to a group of the identity provider. The test user is in the group `research/admins`.
+6. **Grant the admin role** to a group of the identity provider. The test user is in `research/admins`.
 
     ```bash
     dist/packstation init --admin-group research/admins
@@ -91,7 +91,7 @@ Run the commands in the root of the repository.
 
     You should see `204 No Content`. If you see `503`, the database or one of the directories cannot be reached. The log says which one.
 
-9. **Sign in** as the test user and ask Packstation who you are.
+9. **Sign in** as the test user and request your profile.
 
     ```bash
     token=$(curl -s -u cli:cli-secret http://127.0.0.1:5556/dex/token \

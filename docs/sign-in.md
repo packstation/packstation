@@ -1,14 +1,14 @@
 # Sign-in
 
-Packstation has no passwords of its own. People sign in at your identity provider, for example Keycloak, Entra ID or Authentik. Every request to the API then carries an access token from that provider, and Packstation reads the user and their groups from it.
+Packstation uses an OpenID Connect provider such as Keycloak, Entra ID or Authentik. API requests carry an access token from the provider, and Packstation reads the user and groups from it.
 
 ## Set up the provider
 
-1. **Register Packstation** as an application or API. Its name becomes the audience of the tokens (`aud`). Do not use an audience that other applications share, because their tokens would then open Packstation too.
-2. **Issue access tokens as signed JWTs.** Packstation refuses tokens in any other format.
-3. **Add the groups of the user** to the access token, in the claim `groups`. If your provider uses another name, set `auth.oidc.groupsClaim`.
-4. **Keep the lifetime short,** for example 10 minutes. A token stays valid until it expires, even after you remove the user at the provider.
-5. **Enter the provider** in `packstation.yaml`:
+1. **Register Packstation** as an application or API with its own audience (`aud`). If other applications share the audience, their tokens are valid for Packstation too.
+2. **Issue access tokens as signed JWTs.** Opaque tokens are not supported.
+3. **Add the groups of the user** to the access token, in the claim `groups`. For another claim, set `auth.oidc.groupsClaim`.
+4. **Use a short token lifetime,** for example 10 minutes. Tokens stay valid until they expire, even if the user is removed at the provider.
+5. **Configure the provider** in `packstation.yaml`:
 
     ```yaml
     auth:
@@ -17,33 +17,33 @@ Packstation has no passwords of its own. People sign in at your identity provide
         apiAudiences: [packstation]
     ```
 
-6. **Check the result.** Request `/api/v1/me` with a token. The answer shows your groups. If `groups` is empty, the claim is missing in the token.
+6. **Check the result.** Request `/api/v1/me` with a token. If `groups` is empty, the token does not contain the claim.
 
 See [Configuration](configuration.md#sign-in) for all settings.
 
 > [!NOTE]
-> Entra ID gives a user a different `sub` in every application. Set `auth.oidc.userIdClaim` to `oid` there, otherwise Packstation can take one person for two.
+> For Entra ID, set `auth.oidc.userIdClaim` to `oid`. Its `sub` claim is different in every application.
 
-## Connect an LDAP directory
+## LDAP
 
-Packstation does not read LDAP itself. Put a provider in between that signs people in with their LDAP account and adds their LDAP groups to the token. Keycloak and [Dex](https://dexidp.io/docs/connectors/ldap/) can do this. If you have no provider yet and only need LDAP, Dex is the smaller one.
+Packstation does not connect to LDAP directly. Use a provider that supports it, such as Keycloak or [Dex](https://dexidp.io/docs/connectors/ldap/). If you only need LDAP, Dex is the smaller option.
 
-With Dex, register a client `packstation`, and list the applications that call the API in its `trustedPeers`. They request the scope `audience:server:client_id:packstation`. See [scripts/dex.yaml](../scripts/dex.yaml) for an example.
+With Dex, register a client `packstation` and add the clients that call the API to its `trustedPeers`. They request the scope `audience:server:client_id:packstation`. See [scripts/dex.yaml](../scripts/dex.yaml) for an example.
 
-## Programs
+## Service accounts
 
-A program, such as a build job that uploads files, gets its token from the same provider with its own client ID and secret. Its token usually has no groups. Give the role to its user ID instead, see [Roles](roles.md#give-a-role-to-a-program).
+Service accounts, such as a CI job that uploads files, use a client ID and secret of the same provider. Their tokens usually have no groups, so grant the role to the user ID. See [Roles](roles.md#grant-a-role-to-a-service-account).
 
-## Block a user at once
+## Block a user
 
-If an account was stolen, do not wait for its token to expire. Run this on the host:
+To revoke access before the token expires, run on the host:
 
 ```bash
 packstation block-user ada@example.org
 ```
 
-Packstation then refuses every request of that user. You can name the user by email, by user ID, or by the user ID of the provider. If several users match, nothing is changed and the command lists them. To let the user in again, run `packstation unblock-user`.
+The user can be an email address, a Packstation user ID, or the user ID of the provider. If it matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to restore access.
 
-## When the provider is down
+## Provider outage
 
-Tokens that are still valid keep working, but nobody can get a new one. If you restart Packstation during that time, requests get `503` until the provider has answered once.
+Valid tokens keep working during an outage. If Packstation is restarted while the provider is down, API requests return `503` until the provider is back.

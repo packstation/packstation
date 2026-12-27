@@ -1,6 +1,6 @@
 # Development
 
-You need the Go version in [go.mod](../go.mod) and `make`. Some targets also need Podman.
+Requires `make` and the Go version in [go.mod](../go.mod). Some targets also need Podman.
 
 | Command | What it does | Needs Podman |
 |---|---|---|
@@ -14,12 +14,12 @@ You need the Go version in [go.mod](../go.mod) and `make`. Some targets also nee
 
 ## Acceptance tests
 
-The tests in `test/acceptance` hold the rules that Packstation must never break, such as "nobody downloads a file that was not released". They use only the API.
+The tests in `test/acceptance` check the security rules of Packstation through the API, for example that a file cannot be downloaded before it is released.
 
-A test is skipped while the part of the API it needs is not built. To see everything that is still missing, make them fail instead:
+Tests for endpoints that are not implemented yet are skipped. To make them fail instead:
 
 ```bash
 PACKSTATION_ACCEPTANCE=all go test ./test/acceptance
 ```
 
-Change one of these tests only when the rule itself has changed.
+Change a test only if the rule has changed.
