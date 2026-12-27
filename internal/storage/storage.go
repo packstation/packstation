@@ -27,8 +27,11 @@ type Object struct {
 
 // Store keeps objects that never change. Quarantine and released files are in separate stores.
 type Store interface {
-	// Create writes r under a new key. The object becomes visible when it is complete; after an error there is
-	// none. It never replaces an object: if the key is taken, it returns ErrExists.
+	// Create writes r under a new key. The object becomes visible when it is complete. It never replaces an
+	// object: if the key is taken, it returns ErrExists.
+	//
+	// After an error there is usually no object. There can be a complete one if only the answer of the server
+	// was lost, and then the error can also be ErrExists. List shows it. So take a new key for every attempt.
 	Create(ctx context.Context, key string, r io.Reader) error
 	// Open reads an object. It returns ErrNotFound if there is none.
 	Open(ctx context.Context, key string) (io.ReadCloser, error)
