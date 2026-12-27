@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -30,6 +31,15 @@ type Config struct {
 	// TrustedProxies are addresses or networks of reverse proxies. Their X-Forwarded-For says where a request came
 	// from (PACKSTATION_TRUSTED_PROXIES).
 	TrustedProxies []string `yaml:"trustedProxies"`
+	Jobs           Jobs     `yaml:"jobs"`
+}
+
+// Jobs says how long and how often scans and release copies are tried.
+type Jobs struct {
+	Hold        time.Duration `yaml:"hold"`        // without a sign of life, a job is given to somebody else (PACKSTATION_JOBS_HOLD)
+	MaxScanTime time.Duration `yaml:"maxScanTime"` // for one attempt (PACKSTATION_JOBS_MAX_SCAN_TIME)
+	Attempts    int           `yaml:"attempts"`    // (PACKSTATION_JOBS_ATTEMPTS)
+	Pause       time.Duration `yaml:"pause"`       // after the first failed attempt, then four times as long each time (PACKSTATION_JOBS_PAUSE)
 }
 
 // Auth says who can sign in.
@@ -97,6 +107,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 	cfg := Config{
 		Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
 		Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}},
+		Jobs: Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second},
 	}
 	if path != "" {
 		data, err := os.ReadFile(path) // #nosec G304 -- the operator names the file
@@ -160,6 +171,26 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			*field = b
 		}
 	}
+	for name, field := range map[string]*time.Duration{
+		"PACKSTATION_JOBS_HOLD":          &cfg.Jobs.Hold,
+		"PACKSTATION_JOBS_MAX_SCAN_TIME": &cfg.Jobs.MaxScanTime,
+		"PACKSTATION_JOBS_PAUSE":         &cfg.Jobs.Pause,
+	} {
+		if v, ok := env(name); ok {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return Config{}, fmt.Errorf("%s: %q is not a time such as 5m", name, v)
+			}
+			*field = d
+		}
+	}
+	if v, ok := env("PACKSTATION_JOBS_ATTEMPTS"); ok {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("PACKSTATION_JOBS_ATTEMPTS: %q is not a number", v)
+		}
+		cfg.Jobs.Attempts = n
+	}
 	if v, ok := env("PACKSTATION_LOG_LEVEL"); ok {
 		if err := cfg.Log.Level.UnmarshalText([]byte(v)); err != nil {
 			return Config{}, fmt.Errorf("PACKSTATION_LOG_LEVEL: %w", err)
@@ -188,6 +219,9 @@ func (c Config) CheckServe() error {
 	}
 	if _, err := c.Proxies(); err != nil {
 		return err
+	}
+	if j := c.Jobs; j.Hold < time.Second || j.MaxScanTime < j.Hold || j.Attempts < 1 || j.Attempts > 10 || j.Pause < 0 {
+		return errors.New("jobs: hold must be at least 1s, maxScanTime at least as long as hold, attempts from 1 to 10, and pause not negative")
 	}
 	q, r := c.Storage.Quarantine, c.Storage.Release
 	if err := q.check(); err != nil {

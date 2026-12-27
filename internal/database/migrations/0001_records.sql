@@ -85,11 +85,20 @@ CREATE TABLE jobs (
     kind          text NOT NULL CHECK (kind IN ('scan', 'release')),
     scanner       text CHECK ((kind = 'scan') = (scanner IS NOT NULL)),
     status        text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'running', 'finished', 'failed', 'cancelled')),
-    attempts      integer NOT NULL DEFAULT 0,
-    error         text,
-    created_at    timestamptz NOT NULL DEFAULT now()
+    attempts      integer NOT NULL DEFAULT 0, -- started ones; together with the holder it says who may finish the job
+    error         text,                       -- of the last failed attempt
+    holder        text,                       -- who works on it, or did so last
+    taken_at      timestamptz,
+    held_until    timestamptz,                -- after this, somebody else can take it
+    run_after     timestamptz NOT NULL DEFAULT now(),
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    CHECK (status <> 'running' OR (holder IS NOT NULL AND taken_at IS NOT NULL AND held_until IS NOT NULL))
 );
 CREATE INDEX ON jobs (submission_id);
+CREATE INDEX ON jobs (created_at, id) WHERE status = 'waiting';
+CREATE INDEX ON jobs (held_until) WHERE status = 'running';
+-- The same work is never waiting twice.
+CREATE UNIQUE INDEX ON jobs (submission_id, kind, coalesce(scanner, '')) WHERE status IN ('waiting', 'running');
 
 -- The result of one scan.
 CREATE TABLE evidence (

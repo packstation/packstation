@@ -14,6 +14,7 @@ import (
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/queue"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/storage/filesystem"
@@ -54,11 +55,13 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	if err != nil {
 		return err
 	}
-	var exporting sync.WaitGroup
-	defer exporting.Wait()
-	exportCtx, stop := context.WithCancel(ctx)
+	var background sync.WaitGroup
+	defer background.Wait()
+	backgroundCtx, stop := context.WithCancel(ctx)
 	defer stop()
-	exporting.Go(func() { audit.Export(exportCtx, db, events, log) })
+	background.Go(func() { audit.Export(backgroundCtx, db, events, log) })
+	jobs := queue.New(db, queue.Config{Hold: cfg.Jobs.Hold, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: cfg.Jobs.Pause})
+	background.Go(func() { jobs.Run(backgroundCtx, log) })
 
 	tokens := auth.New(auth.Config{
 		Issuer: cfg.Auth.OIDC.Issuer, Audiences: cfg.Auth.OIDC.APIAudiences,

@@ -7,7 +7,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
+
+var jobs = Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second}
 
 func TestLoad(t *testing.T) {
 	tests := []struct {
@@ -17,17 +20,17 @@ func TestLoad(t *testing.T) {
 		want    Config
 		wantErr string
 	}{
-		{name: "defaults", want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}}},
+		{name: "defaults", want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}, Jobs: jobs}},
 		{
 			name: "file",
 			file: "listen: :9000\nlog:\n  level: debug\n  format: json\n",
-			want: Config{Listen: ":9000", Log: Log{Level: slog.LevelDebug, Format: "json"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}},
+			want: Config{Listen: ":9000", Log: Log{Level: slog.LevelDebug, Format: "json"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}, Jobs: jobs},
 		},
 		{
 			name: "environment wins over the file",
 			file: "listen: :9000\nlog:\n  level: debug\n",
 			env:  map[string]string{"PACKSTATION_LISTEN": ":9001", "PACKSTATION_LOG_LEVEL": "warn", "PACKSTATION_LOG_FORMAT": "json"},
-			want: Config{Listen: ":9001", Log: Log{Level: slog.LevelWarn, Format: "json"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}},
+			want: Config{Listen: ":9001", Log: Log{Level: slog.LevelWarn, Format: "json"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}, Jobs: jobs},
 		},
 		{
 			name: "database and storage",
@@ -37,7 +40,7 @@ func TestLoad(t *testing.T) {
 				"PACKSTATION_RELEASE_S3_ALLOW_HTTP": "false", "PACKSTATION_QUARANTINE_PATH": "/q2",
 			},
 			want: Config{
-				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}},
+				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}, Jobs: jobs,
 				Database: Database{URL: "postgres://c@db/p", MigrationURL: "postgres://b@db/p"},
 				Storage: Storage{
 					Quarantine: Store{Path: "/q2"},
@@ -46,14 +49,17 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
-			name: "sign-in and proxies",
-			file: "auth:\n  oidc:\n    issuer: https://sso\n    apiAudiences: [a]\n    groupsClaim: roles\ntrustedProxies: [10.0.0.1]\n",
-			env:  map[string]string{"PACKSTATION_OIDC_API_AUDIENCES": "b, c,", "PACKSTATION_TRUSTED_PROXIES": "", "PACKSTATION_OIDC_ALLOW_HTTP": "true"},
+			name: "sign-in, proxies and jobs",
+			file: "auth:\n  oidc:\n    issuer: https://sso\n    apiAudiences: [a]\n    groupsClaim: roles\ntrustedProxies: [10.0.0.1]\njobs: {hold: 2m, maxScanTime: 2h}\n",
+			env:  map[string]string{"PACKSTATION_OIDC_API_AUDIENCES": "b, c,", "PACKSTATION_TRUSTED_PROXIES": "", "PACKSTATION_OIDC_ALLOW_HTTP": "true", "PACKSTATION_JOBS_HOLD": "1m", "PACKSTATION_JOBS_ATTEMPTS": "5"},
 			want: Config{
 				Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
 				Auth: Auth{OIDC{Issuer: "https://sso", APIAudiences: []string{"b", "c"}, UserIDClaim: "sub", GroupsClaim: "roles", AllowHTTP: true}},
+				Jobs: Jobs{Hold: time.Minute, MaxScanTime: 2 * time.Hour, Attempts: 5, Pause: 30 * time.Second},
 			},
 		},
+		{name: "a time without a unit", env: map[string]string{"PACKSTATION_JOBS_HOLD": "60"}, wantErr: "PACKSTATION_JOBS_HOLD"},
+		{name: "no number", env: map[string]string{"PACKSTATION_JOBS_ATTEMPTS": "x"}, wantErr: "PACKSTATION_JOBS_ATTEMPTS"},
 		{name: "bad switch in the environment", env: map[string]string{"PACKSTATION_RELEASE_S3_ALLOW_HTTP": "maybe"}, wantErr: "PACKSTATION_RELEASE_S3_ALLOW_HTTP"},
 		{name: "misspelled field", file: "lissten: :9000\n", wantErr: "lissten"},
 		{name: "bad address", file: "listen: nonsense\n", wantErr: "listen"},
@@ -129,7 +135,7 @@ func TestCheckServe(t *testing.T) {
 		{"quarantine inside release", Store{Path: dir + "/q"}, Store{Path: dir}, "separate directories"},
 		{"the same bucket", bucket("https://s3", "q"), bucket("https://S3:443/", "q"), "separate buckets"},
 	} {
-		c := Config{Auth: Auth{oidc}, Database: Database{URL: "postgres://a@db/p"}, Storage: Storage{Quarantine: tt.quarantine, Release: tt.release}}
+		c := Config{Jobs: jobs, Auth: Auth{oidc}, Database: Database{URL: "postgres://a@db/p"}, Storage: Storage{Quarantine: tt.quarantine, Release: tt.release}}
 		err := c.CheckServe()
 		if (err == nil) != (tt.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tt.wantErr)) {
 			t.Errorf("%s: got %v, want %q", tt.name, err, tt.wantErr)
@@ -139,6 +145,7 @@ func TestCheckServe(t *testing.T) {
 		}
 	}
 	good := Config{
+		Jobs: jobs,
 		Auth: Auth{oidc}, Database: Database{URL: "postgres://a@db/p"},
 		Storage: Storage{Quarantine: Store{Path: dir + "/q"}, Release: Store{Path: dir + "/r"}},
 	}
@@ -150,6 +157,10 @@ func TestCheckServe(t *testing.T) {
 		"no audience":          func(c *Config) { c.Auth.OIDC.APIAudiences = nil },
 		"an empty audience":    func(c *Config) { c.Auth.OIDC.APIAudiences = []string{"a", ""} },
 		"no user ID claim":     func(c *Config) { c.Auth.OIDC.UserIDClaim = "" },
+		"no hold":              func(c *Config) { c.Jobs.Hold = 0 },
+		"hold beyond the scan": func(c *Config) { c.Jobs.Hold = c.Jobs.MaxScanTime + 1 },
+		"no attempts":          func(c *Config) { c.Jobs.Attempts = 0 },
+		"negative pause":       func(c *Config) { c.Jobs.Pause = -1 },
 		"proxy by name":        func(c *Config) { c.TrustedProxies = []string{"proxy.example.org"} },
 	} {
 		c := good
