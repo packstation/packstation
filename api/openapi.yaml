@@ -1089,7 +1089,7 @@ components:
       description: Send as `cursor` to get the next page; `null` on the last page
     Reason:
       type: string
-      description: Why, for the audit trail
+      description: Why, for the audit trail. Text with only spaces is `invalid`.
       minLength: 1
       maxLength: 2000
       examples: [Wrong version of the dataset]

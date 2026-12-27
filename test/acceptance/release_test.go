@@ -2,6 +2,7 @@ package acceptance
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -230,5 +231,19 @@ func TestAReleaseShowsThatTheUploaderMadeIt(t *testing.T) {
 		if got := call(t, q, "GET", "/api/v1/releases/"+id, nil).want(t, http.StatusOK).at("self_release"); got != c.want {
 			t.Errorf("self_release is %v, want %v", got, c.want)
 		}
+	}
+}
+
+// Nobody releases a doubtful file without saying why.
+func TestADoubtfulFileNeedsAReason(t *testing.T) {
+	uploader, releaser := newPerson(t, "submitter"), newPerson(t, "releaser")
+	setPolicy(t, strings.NewReplacer("suspicious: deny", "suspicious: review", "unknown: deny", "unknown: review").Replace(policyHead)+"default: approval\n")
+	for _, verdict := range []string{verdictSuspicious, verdictUnknown} {
+		id := upload(t, uploader, content(verdict))
+		reach(t, releaser, id, "PENDING_RELEASE")
+		release(t, releaser, id, audience("everyone")).want(t, http.StatusUnprocessableEntity, "invalid")
+		release(t, releaser, id, audience("everyone"), "reason", " ").want(t, http.StatusUnprocessableEntity, "invalid")
+		reach(t, releaser, id, "PENDING_RELEASE")
+		release(t, releaser, id, audience("everyone"), "reason", "Checked by hand").want(t, http.StatusAccepted)
 	}
 }

@@ -216,13 +216,14 @@ func TestAnUploaderDoesNotLearnWhoDecidedOrByWhichRule(t *testing.T) {
 func TestARecipientDoesNotLearnWhoElseIsInvolved(t *testing.T) {
 	releaser, mine, theirs := newPerson(t, "releaser"), unique("mine"), unique("theirs")
 	recipient := member(mine)
-	id := released(t, newPerson(t, "submitter"), releaser, content(verdictClean), audience(mine, theirs), "reason", "For the merger")
+	uploader := newPerson(t, "submitter")
+	id := released(t, uploader, releaser, content(verdictClean), audience(mine, theirs), "reason", "For the merger")
 	seen := string(call(t, recipient, "GET", "/api/v1/releases/"+id, nil).want(t, http.StatusOK).body) +
 		string(call(t, recipient, "GET", "/api/v1/releases", nil).want(t, http.StatusOK).body)
 	sub := call(t, releaser, "GET", "/api/v1/releases/"+id, nil).want(t, http.StatusOK).str("submission_id")
 	call(t, recipient, "GET", "/api/v1/submissions/"+sub, nil).want(t, http.StatusNotFound)
 	for _, secret := range []string{
-		releaser.name, releaser.id(t), theirs, "For the merger",
+		uploader.email, "download_count", releaser.name, releaser.id(t), theirs, "For the merger",
 		"released_by", "self_release", "policy_rule", "policy_version", "evaluation_id", `"audience"`, `"reason"`,
 	} {
 		if strings.Contains(seen, secret) {
@@ -311,15 +312,92 @@ func TestAReleaseNamesOnlyWhatPackstationKnows(t *testing.T) {
 func TestAnAdminSeesEveryGrant(t *testing.T) {
 	group := unique("group")
 	id := call(t, admin, "POST", "/api/v1/grants", map[string]any{"role": "auditor", "group": group}).want(t, http.StatusCreated).str("id")
-	for path := "/api/v1/grants?limit=200"; ; {
-		r := call(t, admin, "GET", path, nil).want(t, http.StatusOK)
-		if slices.ContainsFunc(r.items(), func(g any) bool { return g.(map[string]any)["id"] == id }) {
-			return
+	if !slices.Contains(every(t, admin, "/api/v1/grants?limit=200"), id) {
+		t.Errorf("grant %s is not listed", id)
+	}
+}
+
+// every follows a list to its last page and returns the IDs.
+func every(t *testing.T, who person, path string) []string {
+	t.Helper()
+	ids := []string{}
+	for next := path; ; {
+		r := call(t, who, "GET", next, nil).want(t, http.StatusOK)
+		for _, item := range r.items() {
+			ids = append(ids, item.(map[string]any)["id"].(string))
 		}
-		next := r.str("next_cursor")
-		if next == "" {
-			t.Fatalf("grant %s is not listed", id)
+		cursor := r.str("next_cursor")
+		if cursor == "" {
+			return ids
 		}
-		path = "/api/v1/grants?limit=200&cursor=" + url.QueryEscape(next)
+		if len(r.items()) == 0 {
+			t.Fatalf("%s: an empty page is not the last one", next)
+		}
+		next = path + "&cursor=" + url.QueryEscape(cursor)
+	}
+}
+
+// A list that loses an entry between two pages hides a file or an event.
+func TestPagesLoseNothing(t *testing.T) {
+	uploader := newPerson(t, "submitter")
+	want := []string{}
+	for range 5 {
+		want = append(want, create(t, uploader, "report.pdf"))
+	}
+	slices.Sort(want)
+	for _, order := range []string{"newest", "oldest"} {
+		got := every(t, uploader, "/api/v1/submissions?limit=2&order="+order)
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s first: the pages have %v, want %v", order, got, want)
+		}
+	}
+	if n := len(every(t, admin, "/api/v1/events?limit=2&actor_id="+uploader.id(t))); n != len(want) {
+		t.Errorf("the pages have %d events, want %d", n, len(want))
+	}
+}
+
+// Automation often has no groups in its tokens.
+func TestAGrantToAUserIsForThatUserOnly(t *testing.T) {
+	robot, other := newPerson(t), newPerson(t)
+	id := robot.id(t)
+	other.id(t)
+	group := unique("group")
+	for what, body := range map[string]map[string]any{
+		"for nobody": {}, "for a group and a user": {"group": group, "user_id": id}, "for an unknown user": {"user_id": "usr_DoesNotExist"},
+	} {
+		body["role"] = "submitter"
+		if r := call(t, admin, "POST", "/api/v1/grants", body); r.status != http.StatusUnprocessableEntity {
+			t.Errorf("a grant %s: got %d, want 422", what, r.status)
+		}
+	}
+	grant := call(t, admin, "POST", "/api/v1/grants", map[string]any{"role": "submitter", "user_id": id}).want(t, http.StatusCreated)
+	if grant.str("user.id") != id || grant.at("group") != nil {
+		t.Errorf("the grant does not name the user: %s", grant.body)
+	}
+	try := func(who person) int {
+		return call(t, who, "POST", "/api/v1/submissions", map[string]any{"filename": "a.pdf"}).status
+	}
+	if s := try(robot); s != http.StatusCreated {
+		t.Errorf("the user of the grant: got %d, want 201", s)
+	}
+	if s := try(other); s != http.StatusForbidden {
+		t.Errorf("another user: got %d, want 403", s)
+	}
+	call(t, robot, "GET", "/api/v1/events", nil).want(t, http.StatusForbidden)
+	call(t, admin, "DELETE", "/api/v1/grants/"+grant.str("id"), nil).want(t, http.StatusNoContent)
+	if s := try(robot); s != http.StatusForbidden {
+		t.Errorf("after the grant is deleted: got %d, want 403", s)
+	}
+}
+
+func TestOnlyWhoReadsAllSubmissionsSeesTheEmailOfTheUploader(t *testing.T) {
+	uploader := newPerson(t, "submitter")
+	id := create(t, uploader, "report.pdf")
+	if r := call(t, newPerson(t, "releaser"), "GET", "/api/v1/submissions/"+id, nil).want(t, http.StatusOK); r.str("uploader.email") != uploader.email {
+		t.Errorf("a releaser cannot ask the uploader: %s", r.body)
+	}
+	if r := call(t, uploader, "GET", "/api/v1/submissions/"+id, nil).want(t, http.StatusOK); strings.Contains(string(r.body), `"email"`) {
+		t.Errorf("an uploader sees the field: %s", r.body)
 	}
 }
