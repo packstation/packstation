@@ -506,7 +506,15 @@ func archives(t *testing.T, e *clamav.Engine) {
 			t.Errorf("%s: %+v, %v", name, r, err)
 		}
 	}
-	// A gap must not hide what was found.
+	// A gap must not hide what was found, also if both are in the same bytes. The marker is in scripts/test.ndb: ClamAV
+	// finds the EICAR test file only at the start of a file.
+	for name, start := range map[string]string{
+		"deb": "!<arch>\ndebian-binary   0           0     0     100644  68        `\n", "lz4": "\x04\x22\x4d\x18\x64\x40\xa7\x44\x00\x00\x80",
+	} {
+		if r, err := e.Scan(t.Context(), strings.NewReader(start+"PACKSTATION-HARMLESS-TEST-MARKER"), 0); err != nil || r.Verdict != clamav.Malicious {
+			t.Errorf("a virus in %s: %+v, %v", name, r, err)
+		}
+	}
 	var both bytes.Buffer
 	z := zip.NewWriter(&both)
 	w, err := z.CreateRaw(&zip.FileHeader{Name: "a", Method: 14, CompressedSize64: 50, UncompressedSize64: 50})
