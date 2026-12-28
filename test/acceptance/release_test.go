@@ -60,7 +60,10 @@ func TestNobodyReleasesTheirOwnUpload(t *testing.T) {
 			if n := len(events.items()); n != 2 {
 				t.Errorf("the audit trail has %d refused attempts, want 2", n)
 			}
-			release(t, newPerson(t, "releaser"), id, audience("everyone")).want(t, http.StatusAccepted)
+			// Another person can have the same name and email.
+			namesake := newPerson(t, "releaser")
+			namesake.name, namesake.email = p.name, p.email
+			release(t, namesake, id, audience("everyone")).want(t, http.StatusAccepted)
 		})
 	}
 }
