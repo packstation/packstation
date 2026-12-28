@@ -210,16 +210,6 @@ func call(t *testing.T, p person, method, path string, body any, headers ...stri
 	return r
 }
 
-// needs skips the test while one of these operations is not built. call does this itself.
-func needs(t *testing.T, ids ...string) {
-	t.Helper()
-	for _, op := range operations() {
-		if slices.Contains(ids, op.id) && !isBuilt(t, op) {
-			notBuilt(t, op.id)
-		}
-	}
-}
-
 func (r reply) checkContract(t *testing.T, method, path string) {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), method, path, nil)

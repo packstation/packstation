@@ -24,6 +24,10 @@ func put(ctx context.Context, token, id string, body io.Reader) (reply, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/octet-stream")
+	return politely(req)
+}
+
+func politely(req *http.Request) (reply, error) {
 	req.Header.Set("Expect", "100-continue")
 	res, err := polite.Do(req)
 	if err != nil {
@@ -55,20 +59,26 @@ func store(t *testing.T, token, id string, data []byte, unsized bool) reply {
 // begin starts an upload and returns when the server reads it. finish sends the rest and returns the answer.
 func begin(t *testing.T, token, id, first string) (finish func(rest string) reply) {
 	t.Helper()
+	return slowly(t, first, func(ctx context.Context, body io.Reader) (reply, error) { return put(ctx, token, id, body) })
+}
+
+// slowly makes a request that sends its body in two parts. It returns when the server has taken the first one.
+func slowly(t *testing.T, first string, request func(ctx context.Context, body io.Reader) (reply, error)) (finish func(rest string) reply) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	in, out := io.Pipe()
 	answer := make(chan reply, 1)
 	go func() {
-		r, err := put(ctx, token, id, in)
+		r, err := request(ctx, in)
 		if err != nil {
-			t.Errorf("slow upload: %v", err)
+			t.Errorf("slow request: %v", err)
 		}
 		_ = in.Close() // so that a write after an early answer does not block
 		answer <- r
 	}()
 	if _, err := io.WriteString(out, first); err != nil {
-		t.Fatalf("the upload did not begin: %d %s", (<-answer).status, err)
+		t.Fatalf("the server did not take the request: %d %s", (<-answer).status, err)
 	}
 	return func(rest string) reply {
 		_, _ = io.WriteString(out, rest)
@@ -110,7 +120,7 @@ func reached(t *testing.T, r reply, limit string, highest int) {
 }
 
 func TestOneUserCannotOpenTooManySubmissions(t *testing.T) {
-	needs(t, "uploadContent", "cancelSubmission")
+	need(t, "uploadContent", "cancelSubmission")
 	uploader := newPerson(t, "submitter")
 	file := map[string]any{"filename": "report.pdf"}
 	open := func() reply { return call(t, uploader, "POST", "/api/v1/submissions", file) }
@@ -138,7 +148,7 @@ func TestOneUserCannotOpenTooManySubmissions(t *testing.T) {
 }
 
 func TestOneUserCannotFillTheQuarantine(t *testing.T) {
-	needs(t, "uploadContent", "cancelSubmission")
+	need(t, "uploadContent", "cancelSubmission")
 	full := append([]byte(verdictClean+" "), make([]byte, maxUpload-len(verdictClean)-1)...)
 	const fit = maxQuarantine / maxUpload
 	for name, unsized := range map[string]bool{"with a length": false, "without a length": true} {
@@ -180,7 +190,7 @@ func TestOneUserCannotFillTheQuarantine(t *testing.T) {
 }
 
 func TestOnlyOneUploadOfAFileRuns(t *testing.T) {
-	needs(t, "uploadContent")
+	need(t, "uploadContent")
 	uploader := newPerson(t, "submitter")
 	id := create(t, uploader, "report.pdf")
 	data := string(content(verdictClean))
@@ -194,7 +204,7 @@ func TestOnlyOneUploadOfAFileRuns(t *testing.T) {
 
 // What was allowed when an upload began can be forbidden when it ends.
 func TestRightsAreCheckedAgainAfterTheUpload(t *testing.T) {
-	needs(t, "uploadContent", "cancelSubmission")
+	need(t, "uploadContent", "cancelSubmission")
 	automation := func(t *testing.T) (r robot, id string) {
 		t.Helper()
 		r = newRobot(t, responsible(nil, unique("team")))
