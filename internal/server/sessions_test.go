@@ -17,12 +17,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/auth"
-	"github.com/podcd/packstation/internal/auth/authtest"
-	"github.com/podcd/packstation/internal/database/dbtest"
-	"github.com/podcd/packstation/internal/session"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/auth/authtest"
+	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/session"
 )
 
 const (

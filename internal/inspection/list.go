@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/submission"
+	"github.com/packstation/packstation/internal/submission"
 )
 
 // Inspection is one scan by one scanner, with its result if it has finished.

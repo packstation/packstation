@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 // Check reports whether something can be reached.

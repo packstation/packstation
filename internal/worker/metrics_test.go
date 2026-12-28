@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/podcd/packstation/internal/metrics"
-	"github.com/podcd/packstation/internal/scanner"
+	"github.com/packstation/packstation/internal/metrics"
+	"github.com/packstation/packstation/internal/scanner"
 )
 
 func TestMetrics(t *testing.T) {

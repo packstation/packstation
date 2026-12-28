@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/restore"
+	"github.com/packstation/packstation/internal/restore"
 )
 
 // restored turns restore mode on and returns its time as the API shows it.

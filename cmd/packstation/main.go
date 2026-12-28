@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/podcd/packstation/internal/cli"
+	"github.com/packstation/packstation/internal/cli"
 )
 
 func main() {

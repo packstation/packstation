@@ -12,11 +12,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/inspection"
-	"github.com/podcd/packstation/internal/submission"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/inspection"
+	"github.com/packstation/packstation/internal/submission"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 // seeSubmissions are the permissions to see own ones or those of others.

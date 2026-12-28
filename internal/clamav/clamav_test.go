@@ -21,8 +21,8 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/podcd/packstation/internal/clamav"
-	"github.com/podcd/packstation/internal/scanner"
+	"github.com/packstation/packstation/internal/clamav"
+	"github.com/packstation/packstation/internal/scanner"
 )
 
 // daemon answers one command after the other the way that reply says, and returns its address.

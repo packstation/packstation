@@ -10,9 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/database/dbtest"
-	. "github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database/dbtest"
+	. "github.com/packstation/packstation/internal/workflow"
 )
 
 // allowed lists every change of state by a person (u), a worker (w) or the system (s). It is written out a second

@@ -10,7 +10,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
-      -ldflags "-s -w -X github.com/podcd/packstation/internal/cli.Version=${VERSION}" \
+      -ldflags "-s -w -X github.com/packstation/packstation/internal/cli.Version=${VERSION}" \
       -o /out/packstation ./cmd/packstation
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH scripts/licenses.sh /out/licenses && cp LICENSE /out/licenses/
 RUN mkdir -p /out/data/keys /out/data/quarantine /out/data/release /out/data/worker /out/data/run

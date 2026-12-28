@@ -18,10 +18,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/release"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/release"
 )
 
 const (

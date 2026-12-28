@@ -17,8 +17,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
 func event(reason string) audit.Event {

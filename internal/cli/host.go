@@ -17,14 +17,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/cobra"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/component"
-	"github.com/podcd/packstation/internal/config"
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/pki"
-	"github.com/podcd/packstation/internal/policy"
-	"github.com/podcd/packstation/internal/release"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/component"
+	"github.com/packstation/packstation/internal/config"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/release"
 )
 
 // The commands in this file work on the database directly, so they also work while nobody can sign in.

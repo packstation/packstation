@@ -14,8 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/podcd/packstation/internal/config"
-	"github.com/podcd/packstation/internal/database"
+	"github.com/packstation/packstation/internal/config"
+	"github.com/packstation/packstation/internal/database"
 )
 
 // Version is set at build time with -ldflags "-X .../internal/cli.Version=...".

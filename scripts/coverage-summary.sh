@@ -13,7 +13,7 @@ NR == 1 { next }                       # mode: line
 END {
   for (key in stmts) {
     split(key, loc, ":"); pkg = loc[1]
-    sub(/\/[^\/]*$/, "", pkg); sub(/^github\.com\/podcd\/packstation\//, "", pkg)
+    sub(/\/[^\/]*$/, "", pkg); sub(/^github\.com\/packstation\/packstation\//, "", pkg)
     total[pkg] += stmts[key]; if (key in hit) covered[pkg] += stmts[key]
   }
   n = asorti(total, pkgs)

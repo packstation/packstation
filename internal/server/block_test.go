@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
 )
 
 const block, unblock = `{"blocked":true}`, `{"blocked":false}`

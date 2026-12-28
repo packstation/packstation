@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/podcd/packstation/internal/clamav"
-	"github.com/podcd/packstation/internal/scanner"
-	scan "github.com/podcd/packstation/internal/worker"
+	"github.com/packstation/packstation/internal/clamav"
+	"github.com/packstation/packstation/internal/scanner"
+	scan "github.com/packstation/packstation/internal/worker"
 )
 
 // engine finds a virus in files that say so.

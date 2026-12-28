@@ -13,9 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/id"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/id"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 // Kinds of job.

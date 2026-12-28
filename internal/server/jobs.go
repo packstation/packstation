@@ -16,10 +16,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/inspection"
-	"github.com/podcd/packstation/internal/queue"
-	"github.com/podcd/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/inspection"
+	"github.com/packstation/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/storage"
 )
 
 const (

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/podcd/packstation/internal/database"
+	"github.com/packstation/packstation/internal/database"
 )
 
 func TestSecure(t *testing.T) {

@@ -23,15 +23,15 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/database/dbtest"
-	"github.com/podcd/packstation/internal/inspection"
-	"github.com/podcd/packstation/internal/queue"
-	"github.com/podcd/packstation/internal/restore"
-	"github.com/podcd/packstation/internal/storage"
-	"github.com/podcd/packstation/internal/storage/filesystem"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/inspection"
+	"github.com/packstation/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/restore"
+	"github.com/packstation/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/storage/filesystem"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 const automatic = `

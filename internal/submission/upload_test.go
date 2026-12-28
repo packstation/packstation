@@ -16,13 +16,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/database/dbtest"
-	"github.com/podcd/packstation/internal/policy"
-	"github.com/podcd/packstation/internal/storage"
-	"github.com/podcd/packstation/internal/storage/filesystem"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/storage/filesystem"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 var by = audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}

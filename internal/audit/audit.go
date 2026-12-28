@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/podcd/packstation/internal/id"
+	"github.com/packstation/packstation/internal/id"
 )
 
 // Types of actor.

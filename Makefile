@@ -1,7 +1,7 @@
 # packstation - build and test.
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -X github.com/podcd/packstation/internal/cli.Version=$(VERSION)
+LDFLAGS := -X github.com/packstation/packstation/internal/cli.Version=$(VERSION)
 DIST    := dist
 GO      ?= go
 IMAGE   ?= packstation:$(VERSION)

@@ -14,12 +14,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/compliance"
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/policy"
-	"github.com/podcd/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/compliance"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/queue"
 )
 
 // skipped is how many version numbers are left out. The audit events outside of the database can name versions that it

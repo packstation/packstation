@@ -14,8 +14,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/id"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/id"
 )
 
 // New returns a connection as the user the server runs with, to a new database with the current schema.

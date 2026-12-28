@@ -11,12 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/id"
-	"github.com/podcd/packstation/internal/policy"
-	"github.com/podcd/packstation/internal/queue"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/id"
+	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 // ErrOtherFile means that a result is not about the bytes that are stored.

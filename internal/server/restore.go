@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/restore"
+	"github.com/packstation/packstation/internal/restore"
 )
 
 func (a *api) readRestore(w http.ResponseWriter, r *http.Request, _ caller) error {

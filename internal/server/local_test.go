@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/local"
-	"github.com/podcd/packstation/internal/session"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/local"
+	"github.com/packstation/packstation/internal/session"
 )
 
 const (

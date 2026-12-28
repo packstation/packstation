@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/podcd/packstation/internal/auth"
-	"github.com/podcd/packstation/internal/auth/authtest"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/auth/authtest"
 )
 
 func browser(p *authtest.Provider, allowHTTP bool) *auth.Browser {

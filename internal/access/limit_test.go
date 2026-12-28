@@ -10,9 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	. "github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/auth"
-	"github.com/podcd/packstation/internal/database/dbtest"
+	. "github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
 // The check for one file and the condition for lists are written separately. Both must say the same for every user,

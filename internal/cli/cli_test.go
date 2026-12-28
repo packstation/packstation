@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/podcd/packstation/internal/config"
+	"github.com/packstation/packstation/internal/config"
 )
 
 func run(t *testing.T, args ...string) (string, error) {

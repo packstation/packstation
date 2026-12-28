@@ -11,10 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/cobra"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/config"
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/restore"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/config"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/restore"
 )
 
 func newRestoredCommand() *cobra.Command {

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
 func TestRestoredDatabase(t *testing.T) {

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 var now = time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)

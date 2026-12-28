@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/podcd/packstation/internal/scanner"
+	"github.com/packstation/packstation/internal/scanner"
 )
 
 const (

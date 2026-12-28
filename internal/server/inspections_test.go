@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/inspection"
-	"github.com/podcd/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/inspection"
+	"github.com/packstation/packstation/internal/queue"
 )
 
 // scanning is a stand-in for a worker.

@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/compliance"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/compliance"
 )
 
 var formVersion = regexp.MustCompile(`\Aform-[0-9]+\z`)
