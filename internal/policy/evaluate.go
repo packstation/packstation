@@ -29,6 +29,7 @@ type Evidence struct {
 	Verdict       string // CLEAN, MALICIOUS, SUSPICIOUS or UNKNOWN
 	FinishedAt    time.Time
 	SignatureTime *time.Time // nil: the scanner did not say how old its signatures are
+	Gaps          bool       // the scanner did not look at all of the file
 }
 
 // Input is everything an outcome depends on, apart from the policy.
@@ -109,8 +110,8 @@ func (p *Policy) Evaluate(in Input) Decision {
 		}
 	}
 	// A result that needs a person. The rules below can still deny, but not release automatically.
-	person := func(code string, setting string, is func(verdict string) bool) (denied bool) {
-		i := slices.IndexFunc(evidence, func(e Evidence) bool { return is(e.Verdict) })
+	person := func(code string, setting string, is func(e Evidence) bool) (denied bool) {
+		i := slices.IndexFunc(evidence, is)
 		if i < 0 {
 			return false
 		}
@@ -123,10 +124,11 @@ func (p *Policy) Evaluate(in Input) Decision {
 		}
 		return false
 	}
-	// Only CLEAN counts as clean: a verdict that this version does not know is an unknown one.
+	// Only CLEAN counts as clean: a verdict that this version does not know is an unknown one. So is a part that was not
+	// scanned, whatever was found in the rest.
 	// With the same setting for both, the reason is the suspicious one: it is the more serious.
-	if person(suspicious, p.Suspicious, func(v string) bool { return v == "SUSPICIOUS" }) ||
-		person(unknown, p.Unknown, func(v string) bool { return v != "CLEAN" && v != "SUSPICIOUS" }) {
+	if person(suspicious, p.Suspicious, func(e Evidence) bool { return e.Verdict == "SUSPICIOUS" }) ||
+		person(unknown, p.Unknown, func(e Evidence) bool { return e.Gaps || e.Verdict != "CLEAN" && e.Verdict != "SUSPICIOUS" }) {
 		return d
 	}
 
@@ -289,7 +291,7 @@ func (d Decision) Message() string {
 		evidenceMissing:  fmt.Sprintf("The result of %s is missing.", d.Scanner),
 		evidenceTooOld:   fmt.Sprintf("The result of %s is too old.", d.Scanner),
 		signaturesTooOld: fmt.Sprintf("%s scanned the file with signatures that are too old.", d.Scanner),
-		unknown:          fmt.Sprintf("%s could not judge the file.", d.Scanner),
+		unknown:          fmt.Sprintf("%s did not scan all of the file.", d.Scanner),
 		suspicious:       fmt.Sprintf("%s found something suspicious.", d.Scanner),
 		byRule:           "A rule matched.",
 		byDefault:        "No rule matched.",

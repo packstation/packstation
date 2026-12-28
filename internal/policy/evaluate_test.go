@@ -19,6 +19,13 @@ func scan(scanner, verdict string) Evidence {
 	return Evidence{ID: "evd_" + scanner, Scanner: scanner, Verdict: verdict, FinishedAt: at, SignatureTime: &signatures}
 }
 
+// gap is a result of a scan that did not look at all of the file.
+func gap(scanner, verdict string) Evidence {
+	e := scan(scanner, verdict)
+	e.Gaps = true
+	return e
+}
+
 // aged is a clean result: how long ago it finished, and how old the signatures were then.
 func aged(scanner string, age, signatures time.Duration) Evidence {
 	e := scan(scanner, "CLEAN")
@@ -37,6 +44,8 @@ const (
 
 func TestTheOrder(t *testing.T) {
 	review := strings.NewReplacer("suspicious: deny", "suspicious: review", "unknown: deny", "unknown: review").Replace(head)
+	onlySuspiciousDenies := strings.Replace(review, "suspicious: review", "suspicious: deny", 1)
+	onlyUnknownDenies := strings.Replace(review, "unknown: review", "unknown: deny", 1)
 	two := strings.Replace(head, "[clamav]", "[clamav, second]", 1)
 	defaultDeny := func(s string) string { return strings.Replace(s, "default: approval", "default: deny", 1) }
 	unsigned := scan("clamav", "CLEAN")
@@ -82,8 +91,21 @@ func TestTheOrder(t *testing.T) {
 		{"4 reviewed, not automatic", review + autoStaff, []Evidence{scan("clamav", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious clamav"},
 		{"3 and 4, both deny", head, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY suspicious extra"},
 		{"3 and 4, both review", review, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious extra"},
-		{"3 and 4, only suspicious denies", strings.Replace(review, "suspicious: review", "suspicious: deny", 1), []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY suspicious extra"},
-		{"3 and 4, only unknown denies", strings.Replace(review, "unknown: review", "unknown: deny", 1), []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY unknown clamav"},
+		{"3 and 4, only suspicious denies", onlySuspiciousDenies, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY suspicious extra"},
+		{"3 and 4, only unknown denies", onlyUnknownDenies, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY unknown clamav"},
+
+		{"1 malware next to a gap", review, []Evidence{gap("clamav", "MALICIOUS")}, "DENY malicious clamav"},
+		{"3 a gap in a clean result", head, []Evidence{gap("clamav", "CLEAN")}, "DENY unknown clamav"},
+		{"3 a gap in a suspicious result", onlyUnknownDenies, []Evidence{gap("clamav", "SUSPICIOUS")}, "DENY unknown clamav"},
+		{"3 no gap in a suspicious result", onlyUnknownDenies, []Evidence{scan("clamav", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious clamav"},
+		{"3 a gap of the second scanner", onlyUnknownDenies, []Evidence{scan("clamav", "CLEAN"), gap("extra", "SUSPICIOUS")}, "DENY unknown extra"},
+		{"3 a new clean result does not hide a gap", onlyUnknownDenies, []Evidence{func() Evidence {
+			e := gap("clamav", "SUSPICIOUS")
+			e.ID, e.FinishedAt = "evd_0", now.Add(-9*time.Hour)
+			return e
+		}(), scan("clamav", "CLEAN")}, "DENY unknown clamav"},
+		{"3 and 4, a gap, both review", review + autoStaff, []Evidence{gap("clamav", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious clamav"},
+		{"3 and 4, a gap, only suspicious denies", onlySuspiciousDenies, []Evidence{gap("clamav", "SUSPICIOUS")}, "DENY suspicious clamav"},
 
 		{"5 a deny rule after an automatic one", head + autoStaff + "  # the same document\n", []Evidence{scan("clamav", "CLEAN")}, "ALLOW_AUTOMATIC rule staff"},
 		{"5 deny comes first", head + strings.Replace(autoStaff, "}]", "}, {name: no, release: deny}]", 1), []Evidence{scan("clamav", "CLEAN")}, "DENY rule no"},
@@ -320,6 +342,7 @@ func TestMessage(t *testing.T) {
 	for want, d := range map[string]Decision{
 		"clamav scanned the file with signatures that are too old.":                                   {Outcome: Indeterminate, Code: signaturesTooOld, Scanner: "clamav"},
 		"clamav found malware. The policy does not allow the release.":                                {Outcome: Deny, Code: malicious, Scanner: "clamav"},
+		"clamav did not scan all of the file. The policy does not allow the release.":                 {Outcome: Deny, Code: unknown, Scanner: "clamav"},
 		"The groups of the uploader are not known. The policy requires a person to release the file.": {Outcome: RequireApproval, Code: uploaderGroupsUnknown},
 	} {
 		if got := d.Message(); got != want {
