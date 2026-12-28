@@ -307,6 +307,7 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .part-picker .picker { grid-template-columns: 9rem minmax(0, 1fr); column-gap: var(--space-lg); }
 .part-picker .picker > label { font-weight: 500; font-size: var(--text-md); line-height: 1.25rem; }
 .part-picker .picker > :not(label) { grid-column: 2; }
+.line { display: block; }
 .gap-over { margin-top: var(--space-lg); }
 .adding { display: grid; gap: var(--space-2xs); }
 .adding > .btn { justify-self: start; margin-top: var(--space-sm); }
@@ -347,13 +348,13 @@ legend { padding: 0; font-weight: 500; }
 /* The gaps are no characters, so a copy of the key has none. */
 .token { padding: var(--space-md); border: 1px solid var(--color-rule); background: var(--color-sunken); user-select: all; }
 .token span { margin-inline-end: 1ch; }
-#secret { word-break: break-all; }
+.token.whole { word-break: break-all; }
 
 /* What belongs to a choice shows only with it. */
-.for-user, .for-releaser, .for-admin, .for-some { display: none; }
+.for-user, .for-releaser, .for-admin, .for-some, .for-same { display: none; }
 .form:has([name='kind'][value='user']:checked) .for-group { display: none; }
 .kinds:has([value='directory']:checked) .if-local, .kinds:not(:has([value='directory']:checked)) .if-directory { display: none; }
-.form:has([name='kind'][value='user']:checked) .for-user, .form:has([name='limit'][value='some']:checked) .for-some { display: block; }
+.form:has([name='kind'][value='user']:checked) .for-user, .form:has([name='limit'][value='some']:checked) .for-some, .form:has([name='same'][value='yes']:checked) .for-same { display: block; }
 .form:has([name='role'][value='releaser']:checked) .for-releaser, .form:has([name='role'][value='admin']:checked) .for-admin { display: grid; }
 .form:has([name='kind'][value='user']:checked):has(.for-user [data-service]) .under { display: none; }
 

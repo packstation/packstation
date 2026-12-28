@@ -43,7 +43,7 @@ func (e entry) Name() string {
 type picker struct {
 	Name   string // of the text field. What was chosen is sent as <Name>_chosen.
 	Label  string
-	Finds  string // groups, users, all, people: all without service accounts, or members: whoever can be in a group of Packstation
+	Finds  string // groups, users, provider: users of single sign-on, all, people: all without service accounts, or members: whoever can be in a group of Packstation
 	One    bool
 	Help   string
 	Text   string
@@ -51,7 +51,9 @@ type picker struct {
 	Error  string
 }
 
-func (p *picker) mixed() bool { return !slices.Contains([]string{"groups", "users"}, p.Finds) }
+func (p *picker) mixed() bool {
+	return !slices.Contains([]string{"groups", "users", "provider"}, p.Finds)
+}
 
 // readPicker reads what was chosen. Text that was typed but not chosen counts if it names exactly one entry.
 func (v *visit) readPicker(p *picker) error {
@@ -97,7 +99,7 @@ func (v *visit) find(what, text string) ([]entry, error) {
 	var found []entry
 	if len([]rune(text)) >= 2 { // the API needs two characters
 		q := "?" + url.Values{"q": {text}, "limit": {"200"}}.Encode()
-		if what != "users" {
+		if what != "users" && what != "provider" {
 			var groups struct {
 				Items []struct {
 					group
@@ -125,6 +127,9 @@ func (v *visit) find(what, text string) ([]entry, error) {
 		if what != "groups" {
 			var users struct {
 				Items []user `json:"items"`
+			}
+			if what == "provider" {
+				q += "&source=provider"
 			}
 			if err := v.call(http.MethodGet, "/api/v1/users"+q, nil, &users); err != nil {
 				return nil, err
@@ -156,7 +161,7 @@ func (v *visit) find(what, text string) ([]entry, error) {
 func (u *ui) showFound(v *visit) error {
 	q := v.r.URL.Query()
 	what := q.Get("in")
-	if !slices.Contains([]string{"groups", "users", "all", "people", "members"}, what) {
+	if !slices.Contains([]string{"groups", "users", "provider", "all", "people", "members"}, what) {
 		what = "all"
 	}
 	found, err := v.find(what, strings.TrimSpace(q.Get("q")))

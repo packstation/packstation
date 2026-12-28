@@ -116,7 +116,11 @@ If you have an identity provider, use it for everyone in it. When a person leave
 
 ### Create a local user
 
-Requires the `admin` role:
+Requires the `admin` role.
+
+**In the browser,** open **Administration > Access > Users** and select **Create a local user**.
+
+**With the API:**
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
@@ -124,7 +128,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   -d '{"username": "jane", "name": "Jane Doe"}' | jq
 ```
 
-The response contains a `setup_code`. Give it to the user in person or by phone. It is valid for 3 days and works once. With it, the user sets up the account:
+Both show a setup code once. Give it to the user in person or by phone. It is valid for 3 days and works once. With it, the user sets up the account:
 
 1. Open `https://packstation.example.org/setup` and enter the setup code.
 2. Choose a password.
@@ -149,7 +153,7 @@ It prints the user ID and the setup code. [Set up the account](#create-a-local-u
 
 ### Lost phone or forgotten password
 
-Create a new setup code with `POST /api/v1/local-users/{id}/setup-code`. If no admin can sign in, run on the host:
+Open the user in **Administration > Access > Users** and select **New setup code**, or use `POST /api/v1/local-users/{id}/setup-code`. If no admin can sign in, run on the host:
 
 ```bash
 packstation setup-code jane
@@ -159,11 +163,11 @@ The old password and app stop working at once. All sessions of the user end, and
 
 ### Connect the accounts of one person
 
-If a local user also has an account at your identity provider, set `same_person` to the user ID of that account. Files that one of the accounts uploads then count as their own uploads for all of them, so they cannot release them without the role `self_release`. The accounts do not share roles or groups.
+If a local user also has an account at your identity provider, select it under **Other account** when you create or edit the user. In the API, set `same_person` to the user ID of that account. Files that one of the accounts uploads then count as their own uploads for all of them, so they cannot release them without the role `self_release`. The accounts do not share roles or groups.
 
 ### Block a local user
 
-Send `{"blocked": true}` with `PATCH /api/v1/local-users/{id}`, or run [`packstation block-user`](#block-a-user) on the host. Admins cannot undo a block that was set on the host.
+Open the user in **Administration > Access > Users** and select **Block**, or send `{"blocked": true}` with `PATCH /api/v1/local-users/{id}`, or run [`packstation block-user`](#block-a-user) on the host. Admins cannot undo a block that was set on the host.
 
 ### Failed sign-ins
 
