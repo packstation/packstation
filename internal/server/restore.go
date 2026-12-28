@@ -8,8 +8,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/packstation/packstation/internal/release"
 	"github.com/packstation/packstation/internal/restore"
 )
+
+// listTimeout is for looking which released files are there. After it, restore mode ends without that number.
+const listTimeout = 30 * time.Second
 
 func (a *api) readRestore(w http.ResponseWriter, r *http.Request, _ caller) error {
 	m, err := restore.Read(r.Context(), a.DB)
@@ -37,9 +41,20 @@ func (a *api) finishRestore(w http.ResponseWriter, r *http.Request, c caller) er
 		a.Log.Warn("restore mode stays on, because Packstation is not ready", "error", err)
 		return unavailable()
 	}
+	// Before the transaction, because it can take long. In restore mode, nothing is released or cleaned.
+	listing, stop := context.WithTimeout(r.Context(), listTimeout)
+	defer stop()
+	stored, err := a.Releases.Stored(listing)
+	if err != nil {
+		a.Log.Warn("it is not known which released files are missing", "error", err)
+	}
 	var m restore.Mode
-	err := a.change(r, c, func(tx pgx.Tx) (err error) {
-		m, err = restore.Finish(r.Context(), tx, in.RestoredAt, c.source)
+	err = a.change(r, c, func(tx pgx.Tx) (err error) {
+		var files restore.Files
+		if files.Paused, files.Missing, err = release.RecordMissing(r.Context(), tx, stored, c.source); err != nil {
+			return err
+		}
+		m, err = restore.Finish(r.Context(), tx, in.RestoredAt, files, c.source)
 		return err
 	})
 	if errors.Is(err, restore.ErrNotRestoring) {

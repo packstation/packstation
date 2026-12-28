@@ -1217,6 +1217,40 @@ func TestExpireEndsAll(t *testing.T) {
 	}
 }
 
+// A paused release is not over: its bytes stay, however long it waits. It can be revoked, and it ends at its time.
+func TestTheEndOfAPausedRelease(t *testing.T) {
+	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})
+	e.KeepEnded = time.Hour
+	waits, _ := e.file()
+	e.attempt(true)
+	revoked, _ := e.file()
+	e.attempt(true)
+	expired, _ := e.file()
+	e.attempt(true)
+	e.exec("UPDATE releases SET status = 'paused', status_changed_at = now() - interval '30 days'")
+	e.age()
+	e.clean()
+	if n := len(e.files()); n != 3 {
+		t.Fatalf("%d files, want 3", n)
+	}
+	if err := e.revoke(revoked); err != nil {
+		t.Error(err)
+	}
+	e.ends(expired, 0)
+	if n, err := e.Expire(t.Context()); n != 1 || err != nil {
+		t.Errorf("%d expired, %v", n, err)
+	}
+	const all = "SELECT string_agg(r.status || ' ' || s.state, ', ' ORDER BY s.created_at) FROM releases r JOIN submissions s ON s.id = r.submission_id"
+	if got := e.value(all); got != "paused RELEASED, revoked REVOKED, expired EXPIRED" {
+		t.Errorf("after it: %s", got)
+	}
+	e.exec("UPDATE releases SET status_changed_at = now() - interval '30 days'")
+	e.clean()
+	if n := len(e.files()); n != 1 || e.value("SELECT submission_id FROM releases WHERE removed_at IS NULL") != waits {
+		t.Errorf("%d files, want only the paused one", n)
+	}
+}
+
 // A revoke and the end of the time at the same moment: one of them is recorded.
 func TestRevokeWhileItExpires(t *testing.T) {
 	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})

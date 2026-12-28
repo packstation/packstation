@@ -144,10 +144,11 @@ func (a *api) routes() []route {
 		{pattern: "PUT /api/v1/submissions/{id}/content", action: "submission.store", handler: a.uploadContent, needs: []access.Permission{access.SubmissionsCreate}, paused: true},
 		{pattern: "POST /api/v1/submissions/{id}/cancel", action: "submission.cancel", handler: a.cancelSubmission, needs: []access.Permission{access.SubmissionsCancelOwn}},
 
-		{pattern: "GET /api/v1/releases", action: "release.list", query: []string{"submission_id", "status", "downloadable", "limit", "cursor"}, handler: a.listReleases},
+		{pattern: "GET /api/v1/releases", action: "release.list", query: []string{"submission_id", "status", "downloadable", "releasable", "limit", "cursor"}, handler: a.listReleases},
 		{pattern: "GET /api/v1/releases/{id}", action: "release.read", handler: a.readRelease},
 		{pattern: "GET /api/v1/releases/{id}/content", action: "release.download", handler: a.download, paused: true},
 		{pattern: "HEAD /api/v1/releases/{id}/content", action: "release.download", handler: a.checkDownload, paused: true},
+		{pattern: "POST /api/v1/releases/{id}/confirm", action: "release.confirm", handler: a.confirmRelease, needs: []access.Permission{access.SubmissionsRelease}, paused: true},
 		{pattern: "POST /api/v1/releases/{id}/revoke", action: "release.revoke", handler: a.revokeRelease, needs: []access.Permission{access.ReleasesRevoke}},
 
 		{pattern: "GET /api/v1/restore", action: "instance.read", handler: a.readRestore, needs: []access.Permission{access.RBACManage}},

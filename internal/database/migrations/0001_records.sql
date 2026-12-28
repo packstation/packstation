@@ -218,7 +218,8 @@ CREATE TABLE submissions (
     created_at             timestamptz NOT NULL,
     state                  text NOT NULL,
     state_reason           text,
-    state_changed_at       timestamptz NOT NULL
+    state_changed_at       timestamptz NOT NULL,
+    before_restore         boolean NOT NULL DEFAULT false -- true: it was open in a restored database, so no rule releases it
 );
 CREATE INDEX ON submissions (created_at, id);
 CREATE INDEX ON submissions (uploader, created_at, id);
@@ -337,7 +338,7 @@ CREATE TABLE releases (
     authorization_id  text NOT NULL UNIQUE REFERENCES authorizations,
     storage_key       text NOT NULL UNIQUE,
     released_at       timestamptz NOT NULL DEFAULT now(),
-    status            text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked', 'expired')),
+    status            text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'revoked', 'expired')), -- paused: waits for a confirmation after a restore
     status_changed_at timestamptz NOT NULL DEFAULT now(),
     downloads         bigint NOT NULL DEFAULT 0, -- complete ones
     removed_at        timestamptz                -- when the bytes were deleted, some time after the end of the release

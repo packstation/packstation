@@ -20,6 +20,7 @@ import (
 	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 // skipped is how many version numbers are left out. The audit events outside of the database can name versions that it
@@ -52,11 +53,19 @@ func Read(ctx context.Context, db interface {
 	return m, nil
 }
 
+// Files says how many releases wait for a confirmation, and how many of them have lost their file. Missing is nil if the
+// store did not answer.
+type Files struct {
+	Paused  int
+	Missing *int
+}
+
 // Report says what Begin did, and what the operator has to look at.
 type Report struct {
 	NewestEvent                      *time.Time // before the restore. Everything after it is lost. Nil: there is none.
 	Sessions, JoinTokens, SetupCodes int64      // that were ended
 	Releases                         int        // that were stopped, because their files were not copied yet
+	Paused, PausedExpired            int        // releases that somebody has to confirm, and how many of them have expired already
 	Admins                           []string   // users and groups with the role in this database
 	PolicyBefore, PolicyAfter        string     // versions, empty if there is no policy
 	FormBefore, FormAfter            string     // versions of the compliance form
@@ -64,7 +73,7 @@ type Report struct {
 
 // Begin turns restore mode on. It ends what costs no more than a new sign-in or a new code, because each of them could
 // have been used or replaced since the backup. It also stops releases that were not complete: the file could have been
-// revoked since then, or the releaser blocked, so somebody has to decide again.
+// revoked since then, or the releaser blocked, so somebody has to decide again. For the same reason it pauses all others.
 func Begin(ctx context.Context, tx pgx.Tx, by audit.Source) (r Report, err error) {
 	if err := tx.QueryRow(ctx, "SELECT max(time) FROM audit_events").Scan(&r.NewestEvent); err != nil {
 		return r, fmt.Errorf("restore: %w", err)
@@ -86,6 +95,13 @@ func Begin(ctx context.Context, tx pgx.Tx, by audit.Source) (r Report, err error
 	if r.Releases, err = queue.StopReleases(ctx, tx, "The database was restored.", by.CorrelationID); err != nil {
 		return r, err
 	}
+	if r.Paused, r.PausedExpired, err = pause(ctx, tx, by); err != nil {
+		return r, err
+	}
+	// A mark, because a time does not show for sure what is older: the clock can have been wrong.
+	if _, err := tx.Exec(ctx, "UPDATE submissions SET before_restore = true WHERE NOT before_restore AND "+workflow.WhereOpen); err != nil {
+		return r, fmt.Errorf("restore: %w", err)
+	}
 	if r.PolicyBefore, r.PolicyAfter, err = policy.Skip(ctx, tx, skipped); err != nil {
 		return r, err
 	}
@@ -104,12 +120,40 @@ func Begin(ctx context.Context, tx pgx.Tx, by audit.Source) (r Report, err error
 	}
 	details := map[string]any{
 		"newest_event_at": r.NewestEvent, "sessions": r.Sessions, "join_tokens": r.JoinTokens, "setup_codes": r.SetupCodes,
-		"unfinished_releases": r.Releases, "previous_form_version": r.FormBefore, "form_version": r.FormAfter,
+		"unfinished_releases": r.Releases, "paused_releases": r.Paused, "paused_releases_expired": r.PausedExpired, "previous_form_version": r.FormBefore, "form_version": r.FormAfter,
 	}
 	if r.PolicyAfter != "" {
 		details["previous_policy_version"], details["policy_version"] = r.PolicyBefore, r.PolicyAfter
 	}
 	return r, audit.Record(ctx, tx, audit.Event{Source: by, Time: at, Action: "instance.restore", Result: audit.OK, Details: details})
+}
+
+// pause stops the downloads of all active releases until somebody confirms them. It also pauses those that have expired
+// without a record of it, because the clock can be wrong, and then they could be downloaded again later.
+func pause(ctx context.Context, tx pgx.Tx, by audit.Source) (n, expired int, err error) {
+	rows, err := tx.Query(ctx, `
+		UPDATE releases r SET status = 'paused', status_changed_at = clock_timestamp() FROM authorizations z, objects o
+		WHERE r.status = 'active' AND z.id = r.authorization_id AND o.submission_id = r.submission_id
+		RETURNING r.id, r.submission_id, o.digest, coalesce(z.expires_at <= clock_timestamp(), false)`)
+	if err != nil {
+		return 0, 0, fmt.Errorf("pause releases: %w", err)
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+		ID, Submission, Digest string
+		Expired                bool
+	}])
+	if err != nil {
+		return 0, 0, fmt.Errorf("pause releases: %w", err)
+	}
+	for _, p := range all {
+		if p.Expired {
+			expired++
+		}
+		if err := audit.Record(ctx, tx, audit.Event{Source: by, Action: "release.pause", Result: audit.OK, SubmissionID: p.Submission, ReleaseID: p.ID, Digest: p.Digest, Reason: "The database was restored."}); err != nil {
+			return 0, 0, err
+		}
+	}
+	return len(all), expired, nil
 }
 
 // Moved accepts a database that came from a dump although nothing is lost, because Packstation was stopped before it. A
@@ -127,9 +171,9 @@ func Moved(ctx context.Context, tx pgx.Tx, by audit.Source) error {
 	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "instance.move", Result: audit.OK})
 }
 
-// Finish turns restore mode off. restoredAt names the restore that the admin has worked on. Whether they may do this is
-// checked by the caller.
-func Finish(ctx context.Context, tx pgx.Tx, restoredAt time.Time, by audit.Source) (m Mode, err error) {
+// Finish turns restore mode off. restoredAt names the restore that the admin has worked on, and files is what is known
+// about the released files, for the audit trail. Whether they may do this is checked by the caller.
+func Finish(ctx context.Context, tx pgx.Tx, restoredAt time.Time, files Files, by audit.Source) (m Mode, err error) {
 	err = tx.QueryRow(ctx, `
 		UPDATE instance SET finished_at = clock_timestamp() WHERE restoring AND restored_at = $1
 		RETURNING restored_at, finished_at`, restoredAt).Scan(&m.RestoredAt, &m.FinishedAt)
@@ -140,7 +184,7 @@ func Finish(ctx context.Context, tx pgx.Tx, restoredAt time.Time, by audit.Sourc
 		return Mode{}, fmt.Errorf("finish restore: %w", err)
 	}
 	return m, audit.Record(ctx, tx, audit.Event{
-		Source: by, Time: *m.FinishedAt, Action: "instance.finish_restore", Result: audit.OK, Details: map[string]any{"restored_at": m.RestoredAt},
+		Source: by, Time: *m.FinishedAt, Action: "instance.finish_restore", Result: audit.OK, Details: map[string]any{"restored_at": m.RestoredAt, "paused_releases": files.Paused, "missing_files": files.Missing},
 	})
 }
 

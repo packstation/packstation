@@ -173,6 +173,25 @@ func TestOutcomes(t *testing.T) {
 	}
 }
 
+// A file from before a restore can have been released and revoked since the backup, so no rule releases it.
+func TestNoRuleReleasesAFileFromBeforeARestore(t *testing.T) {
+	e := setup(t, "clamav", automatic)
+	research := &workflow.Audience{Groups: []string{"research"}}
+	before := e.file(research, "clamav")
+	e.exec("UPDATE submissions SET before_restore = true")
+	after := e.file(research, "clamav")
+	e.scan("clamav", "CLEAN")
+	e.scan("clamav", "CLEAN")
+	e.state(before, "PENDING_RELEASE")
+	e.state(after, "RELEASING")
+	if got := text(t, e.DB, "SELECT state_reason FROM submissions WHERE id = $1", before); got != "The file is older than the last restore, so a person has to release it." {
+		t.Errorf("reason: %s", got)
+	}
+	if got := text(t, e.DB, "SELECT string_agg(v.submission_id, ' ') FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id"); got != after {
+		t.Errorf("released by a rule: %s, want %s", got, after)
+	}
+}
+
 // The mark of the submission reaches the policy and is stored with the evaluation. The members of a group of
 // Packstation count as they are at that moment.
 func TestUnknownGroupsOfTheUploader(t *testing.T) {

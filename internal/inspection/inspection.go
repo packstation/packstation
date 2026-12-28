@@ -195,8 +195,10 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 	fail := func(err error) error { return fmt.Errorf("evaluate submission: %w", err) }
 	var repeated bool // the last evaluation already asked for another scan
 	var again bool    // there was a release before, so a person decides
-	err := tx.QueryRow(ctx, "SELECT coalesce((SELECT outcome = 'INDETERMINATE' FROM "+policy.CurrentEvaluation("$1")+" e), false), EXISTS (SELECT FROM releases WHERE submission_id = $1)", submission).
-		Scan(&repeated, &again)
+	var restored bool // the file is from before a restore. It can have been revoked since the backup.
+	err := tx.QueryRow(ctx, `
+		SELECT coalesce((SELECT outcome = 'INDETERMINATE' FROM `+policy.CurrentEvaluation("$1")+` e), false), EXISTS (SELECT FROM releases WHERE submission_id = $1),
+			(SELECT before_restore FROM submissions WHERE id = $1)`, submission).Scan(&repeated, &again, &restored)
 	if err != nil {
 		return fail(err)
 	}
@@ -206,6 +208,8 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 	}
 	step := e.step(submission, correlationID)
 	switch {
+	case e.Outcome == policy.AllowAutomatic && restored:
+		step.To, step.Reason = workflow.PendingRelease, "The file is older than the last restore, so a person has to release it."
 	case e.Outcome == policy.AllowAutomatic && !again:
 		if _, err := Authorize(ctx, tx, submission, Authorization{Evaluation: e.ID, Rule: e.Rule}); err != nil {
 			return fail(err)

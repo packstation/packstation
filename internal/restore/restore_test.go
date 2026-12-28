@@ -40,7 +40,7 @@ func moved(t *testing.T, db *pgxpool.Pool) error {
 func finish(t *testing.T, db *pgxpool.Pool, at time.Time) error {
 	t.Helper()
 	return pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
-		_, err := Finish(t.Context(), tx, at, operator)
+		_, err := Finish(t.Context(), tx, at, Files{}, operator)
 		return err
 	})
 }

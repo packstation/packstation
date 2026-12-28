@@ -42,6 +42,9 @@ var actions = []actionGroup{
 		{"release.create", "Available"},
 		{"release.revoke", "Revoke"},
 		{"release.expire", "Expired"},
+		{"release.pause", "Paused after a restore"},
+		{"release.confirm", "Confirmed after a restore"},
+		{"release.file_missing", "File missing"},
 	}},
 	{"Access", []action{
 		{"grant.create", "Role granted"},

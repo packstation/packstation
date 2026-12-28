@@ -31,7 +31,7 @@ const finished = `
 	WHERE o.removed_at IS NULL AND NOT (` + workflow.WhereOpen + `) AND s.state_changed_at < clock_timestamp() - make_interval(secs => $1)
 		AND NOT EXISTS (
 			SELECT FROM releases r JOIN authorizations z ON z.id = r.authorization_id
-			WHERE r.submission_id = s.id AND r.status = 'active' AND z.expires_at < s.state_changed_at + make_interval(secs => $1))`
+			WHERE r.submission_id = s.id AND r.status IN ('active', 'paused') AND z.expires_at < s.state_changed_at + make_interval(secs => $1))`
 
 // markFinished records that one of them is removed. An expired file can be released again at the same moment, so this
 // waits for the lock of the submission. PostgreSQL then checks the conditions with the new state.

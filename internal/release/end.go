@@ -32,7 +32,7 @@ func Revoke(ctx context.Context, tx pgx.Tx, id, reason string, by audit.Source) 
 
 // end needs the ID of the release, and not of the submission: that could have another release by now.
 func end(ctx context.Context, tx pgx.Tx, id string, s workflow.Step) error {
-	err := tx.QueryRow(ctx, "SELECT s.id FROM submissions s JOIN releases r ON r.submission_id = s.id WHERE r.id = $1 AND r.status = 'active' FOR UPDATE OF s", id).Scan(&s.Submission)
+	err := tx.QueryRow(ctx, "SELECT s.id FROM submissions s JOIN releases r ON r.submission_id = s.id WHERE r.id = $1 AND r.status IN ('active', 'paused') FOR UPDATE OF s", id).Scan(&s.Submission)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrInactive
 	}
@@ -57,7 +57,7 @@ func end(ctx context.Context, tx pgx.Tx, id string, s workflow.Step) error {
 	// Nothing revokes what has expired, also if that is not recorded yet.
 	done, err := tx.Exec(ctx, `
 		UPDATE releases r SET status = $2, status_changed_at = clock_timestamp() FROM authorizations z
-		WHERE r.id = $1 AND z.id = r.authorization_id AND r.status = 'active' AND ($2 = 'expired') = coalesce(z.expires_at <= clock_timestamp(), false)`, id, status)
+		WHERE r.id = $1 AND z.id = r.authorization_id AND r.status IN ('active', 'paused') AND ($2 = 'expired') = coalesce(z.expires_at <= clock_timestamp(), false)`, id, status)
 	if err != nil {
 		return fmt.Errorf("end release: %w", err)
 	}
@@ -88,7 +88,7 @@ func (m *Releases) Expire(ctx context.Context) (n int, err error) {
 			var id string // one that is locked is just being revoked, or it is there next time
 			err := tx.QueryRow(ctx, `
 				SELECT r.id FROM submissions s JOIN releases r ON r.submission_id = s.id JOIN authorizations z ON z.id = r.authorization_id
-				WHERE s.state = 'RELEASED' AND r.status = 'active' AND z.expires_at <= clock_timestamp() LIMIT 1 FOR UPDATE OF s SKIP LOCKED`).Scan(&id)
+				WHERE s.state = 'RELEASED' AND r.status IN ('active', 'paused') AND z.expires_at <= clock_timestamp() LIMIT 1 FOR UPDATE OF s SKIP LOCKED`).Scan(&id)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errNone
 			}

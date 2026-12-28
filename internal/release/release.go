@@ -164,7 +164,7 @@ func (m *Releases) Current(ctx context.Context, tx pgx.Tx, id, correlationID str
 	var over string
 	err = tx.QueryRow(ctx, `
 		SELECT r.id FROM releases r JOIN authorizations z ON z.id = r.authorization_id
-		WHERE r.submission_id = $1 AND r.status = 'active' AND z.expires_at <= clock_timestamp()`, id).Scan(&over)
+		WHERE r.submission_id = $1 AND r.status IN ('active', 'paused') AND z.expires_at <= clock_timestamp()`, id).Scan(&over)
 	if err == nil {
 		err = m.expire(ctx, tx, over, correlationID)
 	}
