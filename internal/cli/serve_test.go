@@ -197,7 +197,12 @@ func TestServeUsesTheSettings(t *testing.T) {
 	root.SetArgs([]string{"serve"})
 	done := make(chan error, 1)
 	go func() { done <- root.ExecuteContext(ctx) }()
-	defer func() { stop(); <-done }()
+	defer func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
 	waitFor(t, "http://"+addr+"/readyz", http.StatusNoContent)
 
 	get := func(path string, claims map[string]any) (body string) {

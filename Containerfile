@@ -1,7 +1,7 @@
 # Build: podman build -t packstation:dev -f Containerfile .
 # Run:   podman run --rm packstation:dev version
 
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-alpine AS build
 WORKDIR /src
 ARG VERSION=dev
 ARG TARGETOS

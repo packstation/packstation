@@ -309,10 +309,10 @@ func TestCreateGrant(t *testing.T) {
 		{`{"role":"auditor","group":"h","expires_at":"2020-01-01T00:00:00Z"}`, 422, "invalid", "expires_at"},
 		{`{"role":"auditor","group":"h","expires_at":"9999-12-31T23:00:00-05:00"}`, 422, "invalid", "expires_at"},
 		{`{"role":"auditor","group":"h","role":"auditor"}`, 400, "bad_request", ""},
-		{`{"role":"auditor","group":"h","Role":"admin"}`, 400, "bad_request", ""},
+		{`{"role":"auditor","group":"h","Role":"admin"}`, 422, "invalid", "Role"},
 		{`{"role":"auditor","group":7}`, 422, "invalid", "group"},
 		{`{"role":"auditor","group":"h","extra":1}`, 422, "invalid", "extra"},
-		{`{"role":"auditor","group":"h","expires_at":"soon"}`, 400, "bad_request", ""},
+		{`{"role":"auditor","group":"h","expires_at":"soon"}`, 422, "invalid", "expires_at"},
 		{`{"role":"auditor","group":"a\u0000b"}`, 400, "bad_request", ""},
 		{`{"role":"auditor"`, 400, "bad_request", ""},
 		{`{"role":"auditor","group":"h"} {}`, 400, "bad_request", ""},
@@ -339,18 +339,36 @@ func TestCreateGrant(t *testing.T) {
 
 func init() { time.Local = time.FixedZone("test", 3*60*60) }
 
-func TestRepeatedKey(t *testing.T) {
+func TestDecode(t *testing.T) {
 	for body, want := range map[string]string{
-		`{"a":1,"b":{"a":1},"c":[{"a":1},{"a":"a"}],"d":"a"}`: "",
-		`{"a":{"b":[1,2]},"a":1}`:                             "a",
-		`{"a":[[{"b":1e999,"c":{},"b":null}]]}`:               "b",
-		`{"":1,"x":[],"":2}`:                                  "",
-		`{"\u0061":1,"a":2}`:                                  "a",
-		`[["a","a"],"a","a"]`:                                 "",
-		`{"group":1,"GROUP":2}`:                               "GROUP",
+		`{"audience":{"groups":["a","b"]},"more":{"a":1,"b":[{"a":1},{"a":1}]}}`: "",
+		`{"audience":{"groups":["a",1]}}`:                                        "audience.groups[1]",
+		`{"audience":{"group":["a"]}}`:                                           "audience.group",
+		`{"Audience":{}}`:                                                        "Audience",
+		`{"audience":[]}`:                                                        "audience",
+		`{"audience":{},"audience":{}}`:                                          `"audience" is there more than once.`,
+		`{"audience":{"groups":[],"groups":3}}`:                                  `"audience.groups" is there more than once.`,
+		`{"more":{"a":[{"b":1e999,"b":null}]}}`:                                  `"more.a[0].b" is there more than once.`,
+		`{"more":{"\u0061":1,"a":2}}`:                                            `"more.a" is there more than once.`,
+		"{\"more\":\"\xff\"}":                                                    "The request is not a valid JSON object.",
+		`"text"`:                                                                 "The request is not a valid JSON object.",
+		`{} {}`:                                                                  "The request is not a valid JSON object.",
 	} {
-		if key, found := repeatedKey([]byte(body)); key != want || found != (want != "" || strings.HasPrefix(body, `{"":`)) {
-			t.Errorf("%s: got %q, %v", body, key, found)
+		var in struct {
+			Audience struct {
+				Groups []string `json:"groups"`
+			} `json:"audience"`
+			More json.RawMessage `json:"more"`
+		}
+		_, err := decode(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), "POST", "/", strings.NewReader(body)), &in)
+		got := ""
+		if p := new(problem); errors.As(err, &p) {
+			if got = p.message; p.status == http.StatusUnprocessableEntity {
+				got = p.fields[0].Field
+			}
+		}
+		if got != want {
+			t.Errorf("%s: got %q, want %q", body, got, want)
 		}
 	}
 }
