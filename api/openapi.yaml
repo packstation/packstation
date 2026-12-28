@@ -1403,6 +1403,9 @@ paths:
       description: |
         Streams the file into quarantine. Only the uploader can do this, while the submission is `RECEIVING`.
         If the upload fails, send the whole file again. Only one upload per submission runs at a time.
+
+        The body is the file itself. Forms, a `Content-Encoding` and a `Content-Range` get `400`. With curl, use `-T file`.
+        An upload without data for one minute ends with `400`. It must be complete one hour after the submission was created.
       x-permission: submissions:create
       parameters:
         - name: X-Checksum-Sha256

@@ -24,6 +24,7 @@ import (
 	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/session"
+	"github.com/podcd/packstation/internal/storage/filesystem"
 	"github.com/podcd/packstation/internal/submission"
 )
 
@@ -83,25 +84,31 @@ func launch(o options) (url string, stop func(), err error) {
 		db.Close()
 		return "", nil, errors.Join(err, drop())
 	}
-	keys, err := os.MkdirTemp("", "packstation-keys-")
+	dir, err := os.MkdirTemp("", "packstation-acceptance-") // for the files in quarantine and the CA
 	if err != nil {
 		db.Close()
 		return "", nil, errors.Join(err, drop())
 	}
-	ca, err := pki.Create(filepath.Join(keys, pki.File), time.Now())
+	quarantine, err := filesystem.New(filepath.Join(dir, "quarantine"))
 	if err != nil {
 		db.Close()
-		return "", nil, errors.Join(err, drop(), os.RemoveAll(keys))
+		return "", nil, errors.Join(err, os.RemoveAll(dir), drop())
 	}
+	ca, err := pki.Create(filepath.Join(dir, "keys", pki.File), time.Now())
+	if err != nil {
+		db.Close()
+		return "", nil, errors.Join(err, quarantine.Close(), os.RemoveAll(dir), drop())
+	}
+	files := &submission.Submissions{DB: db, Store: quarantine, Log: log, MaxBytes: o.maxUpload, MaxOpen: int64(o.maxOpen), MaxUserBytes: o.maxQuarantine}
 	srv := httptest.NewServer(server.Handler(server.Options{
 		CA: ca, DB: db, Log: log, Ready: db.Ping, Tokens: tokens, Local: users,
-		Submissions: &submission.Submissions{DB: db, MaxBytes: o.maxUpload, MaxOpen: int64(o.maxOpen)},
+		Submissions: files,
 		Browsers:    &server.Browsers{PublicURL: o.publicURL, Provider: provider, Sessions: sessions},
 	}))
 	return srv.URL, func() {
 		srv.Close()
 		db.Close()
-		if err := errors.Join(drop(), os.RemoveAll(keys)); err != nil {
+		if err := errors.Join(quarantine.Close(), os.RemoveAll(dir), drop()); err != nil {
 			fmt.Fprintln(os.Stderr, "acceptance:", err)
 		}
 	}, nil

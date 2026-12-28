@@ -3,7 +3,7 @@
 Packstation is a secure file gateway. Uploaded files are quarantined, scanned, and released by policy or approval before they can be downloaded.
 
 > [!WARNING]
-> Packstation is in early development. File uploads are not implemented yet. Sign-in, roles and audit events work. The web interface shows roles and audit events.
+> Packstation is in early development. Sign-in, roles, audit events and uploads to quarantine work. Scans and downloads are not implemented yet. The web interface shows roles and audit events.
 
 ## How it works
 
@@ -21,6 +21,7 @@ Every step is recorded as an audit event.
 - [Sign-in](docs/sign-in.md): connect your identity provider, or create local users.
 - [Roles](docs/roles.md): roles and how to grant them.
 - [Your files](docs/files.md): follow and withdraw uploads.
+- [Uploads](docs/uploads.md): upload a file with the API.
 - [Workers](docs/workers.md): register the hosts that scan files.
 - [Audit events](docs/audit-events.md): search and export events.
 - [API](docs/api.md): Swagger UI and a mock server.

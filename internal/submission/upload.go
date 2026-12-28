@@ -1,0 +1,209 @@
+package submission
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"os"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/podcd/packstation/internal/access"
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/id"
+	"github.com/podcd/packstation/internal/policy"
+	"github.com/podcd/packstation/internal/queue"
+	"github.com/podcd/packstation/internal/storage"
+	"github.com/podcd/packstation/internal/workflow"
+)
+
+// How long an upload can be silent, and how long the store and the database can take after the last byte.
+var (
+	silence   = time.Minute
+	afterwork = 30 * time.Second
+)
+
+// Why an upload was not stored. The submission stays as it was, so the uploader can send the file again.
+var (
+	ErrRunning  = errors.New("another upload of this submission is running")
+	ErrTooLarge = errors.New("the file is too large")
+	ErrDigest   = errors.New("the bytes do not have the expected digest")
+	ErrFull     = errors.New("no space for new uploads")
+	ErrLate     = errors.New("the time for the upload is over")
+	ErrSilent   = errors.New("the client stopped sending")
+	ErrBroken   = errors.New("the upload broke off")
+	ErrStore    = errors.New("the file cannot be stored")
+)
+
+// Content is a file that a client sends.
+type Content struct {
+	Body   io.Reader
+	Length int64  // -1 if the client did not say
+	Digest string // the SHA-256 that the client expects, or empty
+	// Deadline ends a Read of Body that has not returned by then. The zero time removes it.
+	Deadline func(time.Time)
+}
+
+// Receive stores the bytes of a submission. change runs its argument in a transaction, after it has checked again what
+// user may do: an upload can take an hour. The error is one of those above, a *LimitError, workflow.ErrNotAllowed if
+// the submission has gone on, or what change returns.
+func (m *Submissions) Receive(ctx context.Context, user access.User, id string, c Content, by audit.Source, change func(func(tx pgx.Tx) error) error) (s Submission, err error) {
+	var state workflow.State
+	var created time.Time
+	if err := m.DB.QueryRow(ctx, "SELECT state, created_at FROM submissions WHERE id = $1", id).Scan(&state, &created); err != nil {
+		return Submission{}, fmt.Errorf("receive file: %w", err)
+	}
+	ends := created.Add(UploadTime)
+	switch {
+	case state != workflow.Receiving:
+		return Submission{}, workflow.ErrNotAllowed
+	case !time.Now().Before(ends):
+		return Submission{}, ErrLate
+	case c.Length > m.MaxBytes:
+		return Submission{}, ErrTooLarge
+	}
+	run, err := m.begin(ctx, user.ID, id, c.Length)
+	if err != nil {
+		return Submission{}, err
+	}
+	stored := false
+	defer func() { m.end(run, stored) }()
+
+	// A client that hangs up ends the reading. After the last byte, it does not matter any more.
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), ends.Add(afterwork))
+	defer cancel()
+	key := storage.NewKey()
+	in := &incoming{m: m, run: run, c: c, ends: ends, sum: sha256.New()}
+	in.timer = time.AfterFunc(silence, func() { c.Deadline(time.Now()) })
+	c.Deadline(ends)
+	err = m.Store.Create(ctx, key, in)
+	in.timer.Stop()
+	if in.err != nil { // what it was, and not how the store reports it
+		err = in.err
+	} else if errors.Is(err, syscall.ENOSPC) {
+		err = fmt.Errorf("%w: %w", ErrFull, err)
+	} else if err != nil {
+		err = fmt.Errorf("%w: %w", ErrStore, err)
+	}
+	if err == nil {
+		err = change(func(tx pgx.Tx) (err error) {
+			s, err = m.stored(ctx, tx, user, id, key, in, by)
+			return err
+		})
+		if err != nil && m.wasStored(ctx, id, key) {
+			// The database made the change, and only its answer was lost.
+			s, err = m.Read(ctx, m.DB, user, id)
+			stored = true
+			return s, err
+		}
+	}
+	if err != nil {
+		if lost := m.Store.Delete(ctx, key); lost != nil {
+			m.Log.Warn("the bytes of a failed upload stay in quarantine until the next cleanup", "submission_id", id, "error", lost)
+		}
+		return Submission{}, err
+	}
+	stored = true
+	return s, nil
+}
+
+// stored records the object and lets the scans begin.
+func (m *Submissions) stored(ctx context.Context, tx pgx.Tx, user access.User, submission, key string, in *incoming, by audit.Source) (Submission, error) {
+	// First the lock, so that everybody takes the locks in the same order.
+	if _, err := tx.Exec(ctx, "SELECT FROM submissions WHERE id = $1 FOR UPDATE", submission); err != nil {
+		return Submission{}, fmt.Errorf("store file: %w", err)
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ($1, $2, $3, $4, $5)",
+		id.New("obj"), submission, hex.EncodeToString(in.sum.Sum(nil)), in.n, key)
+	if pg := (*pgconn.PgError)(nil); errors.As(err, &pg) && pg.Code == "23505" { // unique_violation: it has one
+		return Submission{}, workflow.ErrNotAllowed
+	}
+	if err != nil {
+		return Submission{}, fmt.Errorf("store file: %w", err)
+	}
+	inForce, err := policy.Current(ctx, tx)
+	if err != nil {
+		return Submission{}, err
+	}
+	p, err := policy.Parse(inForce.Document)
+	if err != nil {
+		return Submission{}, err
+	}
+	if err := queue.AddScans(ctx, tx, submission, p.Scanners.Required); err != nil {
+		return Submission{}, err
+	}
+	by.Actor = audit.Actor{Type: audit.System}
+	if err := workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: submission, To: workflow.Quarantined}); err != nil {
+		return Submission{}, err
+	}
+	return m.Read(ctx, tx, user, submission)
+}
+
+// wasStored reports whether the database has the object. If that is not clear, the answer is true: a file without a
+// record is removed later, but a record without its file cannot be repaired.
+func (m *Submissions) wasStored(ctx context.Context, submission, key string) (stored bool) {
+	err := pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
+		// The lock waits for the transaction that failed, if it is still there.
+		if _, err := tx.Exec(ctx, "SELECT FROM submissions WHERE id = $1 FOR UPDATE", submission); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM objects WHERE storage_key = $1)", key).Scan(&stored)
+	})
+	return stored || err != nil
+}
+
+// incoming is the file on its way into the store. It ends with an error unless everything is right, so that the store
+// never shows a file that is not complete.
+type incoming struct {
+	m     *Submissions
+	run   *run
+	c     Content
+	ends  time.Time
+	timer *time.Timer
+
+	sum hash.Hash
+	n   int64
+	err error
+}
+
+func (in *incoming) Read(p []byte) (int, error) {
+	if in.err != nil {
+		return 0, in.err
+	}
+	in.timer.Reset(silence)
+	n, err := in.c.Body.Read(p)
+	in.timer.Stop() // the store can take longer than the client
+	if n > 0 {
+		in.n += int64(n)
+		_, _ = in.sum.Write(p[:n]) // it never fails
+		if in.n > in.m.MaxBytes {
+			in.err = ErrTooLarge
+		} else {
+			in.err = in.m.arrived(in.run, in.n)
+		}
+	}
+	switch {
+	case in.err != nil:
+	case errors.Is(err, os.ErrDeadlineExceeded) && !time.Now().Before(in.ends):
+		in.err = ErrLate
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		in.err = ErrSilent
+	case errors.Is(err, io.EOF):
+		in.c.Deadline(time.Time{}) // the answer may take longer
+		if in.c.Digest != "" && in.c.Digest != hex.EncodeToString(in.sum.Sum(nil)) {
+			in.err = ErrDigest
+			break
+		}
+		return n, io.EOF
+	case err != nil:
+		in.err = fmt.Errorf("%w: %w", ErrBroken, err)
+	}
+	return n, in.err
+}

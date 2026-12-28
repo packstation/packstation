@@ -87,6 +87,7 @@ type User struct {
 	Permissions []Permission
 	Uploads     *Limit // whose uploads the permissions of a releaser are for; nil: all
 
+	token    string    // ID of the token of a service account
 	setups   int       // of a local user: how many setup codes there were when the request began
 	accounts []account // other accounts of this person, only for a user who can release files of others
 }
@@ -96,7 +97,8 @@ func (u User) Can(any ...Permission) bool {
 	return slices.ContainsFunc(any, func(p Permission) bool { return slices.Contains(u.Permissions, p) })
 }
 
-// ErrBlocked means that this user was blocked, or got a new setup code since the request began.
+// ErrBlocked means that this user was blocked. For a change it can also mean that the user got a new setup code, or that
+// the token was revoked, since the request began.
 var ErrBlocked = errors.New("the user is blocked")
 
 // Identify returns the user a token belongs to, with the permissions they have right now. It remembers new users
@@ -238,6 +240,11 @@ func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error 
 	if !blocked && u.Source == Local {
 		// Only now, with the lock, this sees a new setup code that somebody made at the same time.
 		if err := tx.QueryRow(ctx, "SELECT password IS NULL OR setups <> $2 FROM local_users WHERE user_id = $1", u.ID, u.setups).Scan(&blocked); err != nil {
+			return fmt.Errorf("check user: %w", err)
+		}
+	}
+	if !blocked && u.token != "" {
+		if err := tx.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM service_tokens WHERE id = $1", u.token).Scan(&blocked); err != nil {
 			return fmt.Errorf("check user: %w", err)
 		}
 	}

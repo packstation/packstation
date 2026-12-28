@@ -67,7 +67,7 @@ func newAPIWithoutContract(t *testing.T) (http.Handler, *pgxpool.Pool) {
 }
 
 func files(db *pgxpool.Pool) *submission.Submissions {
-	return &submission.Submissions{DB: db, MaxBytes: 1 << 20, MaxOpen: 100}
+	return &submission.Submissions{DB: db, Store: &memory{}, Log: slog.New(slog.DiscardHandler), MaxBytes: 1 << 20, MaxOpen: 100, MaxUserBytes: 4 << 20, KeepFinished: time.Hour}
 }
 
 type answer struct {
@@ -421,7 +421,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 	h, db := newAPI(t)
 	want := map[string]string{
 		"GET /api/v1/users": "user.list", "GET /api/v1/users/{id}/access": "user.read_access", "GET /api/v1/groups": "group.list", "POST /api/v1/submissions": "submission.create", "GET /api/v1/submissions": "submission.list", "GET /api/v1/submissions/counts": "submission.count",
-		"GET /api/v1/submissions/{id}": "submission.read", "GET /api/v1/submissions/{id}/history": "submission.read_history", "POST /api/v1/submissions/{id}/cancel": "submission.cancel",
+		"GET /api/v1/submissions/{id}": "submission.read", "GET /api/v1/submissions/{id}/history": "submission.read_history", "POST /api/v1/submissions/{id}/cancel": "submission.cancel", "PUT /api/v1/submissions/{id}/content": "submission.store",
 		"GET /api/v1/events": "event.list", "GET /api/v1/events/{id}": "event.read",
 		"GET /api/v1/grants": "grant.list", "POST /api/v1/grants": "grant.create", "DELETE /api/v1/grants/{id}": "grant.delete",
 		"POST /api/v1/groups": "group.create", "GET /api/v1/groups/{id}": "group.read", "PATCH /api/v1/groups/{id}": "group.update",

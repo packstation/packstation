@@ -206,9 +206,11 @@ CREATE TABLE objects (
     digest        text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'), -- SHA-256
     bytes         bigint NOT NULL CHECK (bytes >= 0),
     storage_key   text NOT NULL UNIQUE,
-    created_at    timestamptz NOT NULL DEFAULT now()
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    removed_at    timestamptz -- set: the bytes are gone, some time after the submission ended
 );
 CREATE INDEX ON objects (digest);
+CREATE INDEX ON objects (submission_id) INCLUDE (bytes) WHERE removed_at IS NULL; -- to count the bytes in quarantine
 
 CREATE TABLE jobs (
     id            text PRIMARY KEY,

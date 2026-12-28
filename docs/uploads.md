@@ -1,0 +1,44 @@
+# Uploads
+
+An upload has two steps: create a submission, then send the file. Requires the `submitter` role. See [Roles](roles.md) to grant it.
+
+## Upload a file
+
+Set `$token` to an access token of your identity provider or to the token of a service account.
+
+1. **Create a submission.**
+
+    ```bash
+    id=$(curl -sf https://packstation.example.org/api/v1/submissions \
+      -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+      -d '{"filename":"report.pdf"}' | jq -r .id)
+    ```
+
+    Use `requested_audience` to name the users and groups who should be able to download the file. See the [API](api.md) for all fields.
+
+2. **Send the file.**
+
+    ```bash
+    curl -f -T report.pdf https://packstation.example.org/api/v1/submissions/$id/content \
+      -H "Authorization: Bearer $token" -H "X-Checksum-Sha256: $(sha256sum report.pdf | cut -d ' ' -f 1)"
+    ```
+
+    The response shows `"state": "QUARANTINED"`, the size and the SHA-256. `X-Checksum-Sha256` is optional. With it, Packstation rejects a file that was damaged on the way.
+
+Send the file itself as the body. Packstation rejects forms, so do not use `-F` or `-d`.
+
+## If an upload fails
+
+Send the whole file again to the same submission. You have one hour after you created it. After that, Packstation cancels the submission and you create a new one.
+
+| Response | Cause |
+|---|---|
+| `400 bad_request` | The connection broke off, no data arrived for one minute, or the body is a form |
+| `409 upload_in_progress` | Another upload to this submission is running |
+| `409 state_conflict` | The submission already has a file, was cancelled or is older than one hour |
+| `413 too_large` | The file is larger than `uploads.maxBytes` |
+| `422 digest_mismatch` | The file differs from `X-Checksum-Sha256` |
+| `429 limit_reached` | You have too many open submissions, or too many bytes in quarantine. The field `limit` shows which. |
+| `503 storage_full` | The quarantine has no space for new files. Retry later. |
+
+See [Configuration](configuration.md#uploads) for the limits.

@@ -3,7 +3,7 @@
 The API is described in [api/openapi.yaml](../api/openapi.yaml) (OpenAPI).
 
 > [!NOTE]
-> Only sign-in, users, groups, grants and audit events are implemented so far. Other endpoints return `404`.
+> Only sign-in, users, groups, grants, audit events and uploads are implemented so far. Other endpoints return `404`.
 
 ## Browse the API
 
