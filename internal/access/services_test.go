@@ -105,6 +105,7 @@ func TestWhoCanRelease(t *testing.T) {
 		"admins":                 "before-lab before-ops by-eve by-local by-ops eve lab",
 		"all ops":                "by-eve eve lab",
 		"all others":             "before-lab before-ops by-local by-ops eve lab",
+		"all self":               all,
 		"all self ops":           all,
 		"admins self":            all,
 		"finance-leads":          "before-lab before-ops by-eve by-local by-ops eve",
@@ -119,6 +120,9 @@ func TestWhoCanRelease(t *testing.T) {
 			}
 			if u.CanRelease(f) {
 				one = append(one, name)
+			}
+			if own := !strings.Contains(" before-lab before-ops by-eve by-local by-ops eve lab ", " "+name+" "); groups == "all self" && u.OwnUpload(f) != own {
+				t.Errorf("%s counts as an own upload: %v, want %v", name, !own, own)
 			}
 		}
 		if a, b := strings.Join(one, " "), releasable(t, db, u); a != want || b != want {

@@ -89,7 +89,7 @@ type User struct {
 
 	token    string    // ID of the token of a service account
 	setups   int       // of a local user: how many setup codes there were when the request began
-	accounts []account // other accounts of this person, only for a user who can release files of others
+	accounts []account // other accounts of this person, only for a user who can release files
 }
 
 // Can reports whether the user has at least one of the permissions.
@@ -180,7 +180,7 @@ func (u *User) readRights(ctx context.Context, db querier) (err error) {
 		return err
 	}
 	u.accounts = nil
-	if u.Can(SubmissionsRelease) && !u.Can(SubmissionsReleaseOwn) {
+	if u.Can(SubmissionsRelease) {
 		u.accounts, err = otherAccounts(ctx, db, u.ID)
 	}
 	return err

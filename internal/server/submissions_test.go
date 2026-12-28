@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/submission"
 	"github.com/podcd/packstation/internal/workflow"
 )
@@ -283,6 +284,83 @@ func TestHistory(t *testing.T) {
 	if got := show(call(t, h, "ada:staff", "GET", submissions+"/"+id+"/history?limit=3&cursor="+next, "")); len(first.items()) != 3 || got != "<nil>>RECEIVING person <nil> <nil> false" {
 		t.Errorf("second page: %s", got)
 	}
+}
+
+// own_upload is only for those who can release the file, and says whether they need the permission for own uploads.
+func TestOwnUpload(t *testing.T) {
+	h, db := newUploads(t)
+	id := func(who string) string { return text(call(t, h, who, "GET", "/api/v1/me", ""), "id") }
+	ada := id("ada:staff")
+	for _, grant := range []string{
+		`{"role":"self_release","group":"self"}`, `{"role":"releaser","group":"some","uploads_from":{"users":["` + ada + `"]}}`,
+	} {
+		expect(t, grant, call(t, h, admin, "POST", "/api/v1/grants", grant), 201, "")
+	}
+	byAda := create(t, h, "ada:staff", "a.pdf")
+	service := call(t, h, admin, "POST", services, `{"name":"robot","responsible":{"groups":["ops"]}}`)
+	expect(t, "service account", service, 201, "")
+	insertOld(t, db, "sub_robot", text(service, "id"), "1 hour", "PENDING_RELEASE")
+	short := strings.NewReplacer(byAda, "ada", "sub_robot", "robot")
+	for who, want := range map[string]string{ // in the list, newest first
+		"ada:staff": "ada <nil>", "bob:leads": "ada false, robot false", "bob:leads,ops": "ada false, robot true", "bob:leads,ops,self": "ada false, robot true",
+		"ada:leads": "ada true, robot false", "ada:leads,self": "ada true, robot false", "ada:staff,self": "ada <nil>",
+		"kim:some": "ada false", "ada:some": "ada true", "ada:admins": "ada true, robot false",
+	} {
+		var got []string
+		for _, item := range call(t, h, who, "GET", submissions, "").items() {
+			s := item.(map[string]any)
+			own, there := s["own_upload"]
+			if there == (own == nil) {
+				t.Errorf("%s: own_upload is null", who)
+			}
+			got = append(got, short.Replace(fmt.Sprint(s["id"], " ", own)))
+			if one := call(t, h, who, "GET", submissions+"/"+fmt.Sprint(s["id"]), ""); one.body["own_upload"] != own {
+				t.Errorf("%s: %v in the list, alone %s", who, own, one.Body)
+			}
+		}
+		if strings.Join(got, ", ") != want {
+			t.Errorf("%s: %q, want %q", who, got, want)
+		}
+	}
+}
+
+// The reason of a release can name people or a finding, so the uploader must not see it.
+func TestReasonOfAReleaseIsHidden(t *testing.T) {
+	h, db := newUploads(t)
+	const secret = "the finding is known"
+	step := func(id string, to workflow.State, actor, reason string) {
+		t.Helper()
+		by := audit.Source{Actor: audit.Actor{Type: actor}, CorrelationID: "c"}
+		if actor == "user" {
+			by.Actor.ID, by.Actor.Source = "usr_bob", "i"
+		}
+		if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+			return workflow.Move(t.Context(), tx, workflow.Step{Source: by, Submission: id, To: to, Reason: reason})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := create(t, h, "ada:staff", "a.pdf")
+	move(t, db, id, workflow.Quarantined, workflow.Inspecting, workflow.Evaluating, workflow.PendingRelease)
+	look := func(when string, hidden bool) {
+		t.Helper()
+		for who, sees := range map[string]bool{"ada:staff": !hidden, "bob:leads": true, "ada:leads": true} {
+			for _, path := range []string{"", "/history"} {
+				if a := call(t, h, who, "GET", submissions+"/"+id+path, ""); a.Code != 200 || strings.Contains(a.Body.String(), secret) != sees {
+					t.Errorf("%s, %s%s: %d %s", when, who, path, a.Code, a.Body)
+				}
+			}
+			if a := call(t, h, who, "GET", submissions, ""); strings.Contains(a.Body.String(), secret) != sees {
+				t.Errorf("%s, list of %s: %s", when, who, a.Body)
+			}
+		}
+	}
+	step(id, workflow.Releasing, "user", secret)
+	look("releasing", true)
+	step(id, workflow.Released, "system", secret)
+	look("released", true)
+	step(id, workflow.Revoked, "user", secret) // the uploader has to know why
+	look("revoked", false)
 }
 
 func TestLateUploadsAreCancelled(t *testing.T) {

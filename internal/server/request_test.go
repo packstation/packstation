@@ -36,7 +36,7 @@ import (
 type tokens struct{}
 
 func (tokens) Verify(_ context.Context, raw string) (auth.Token, error) {
-	name, group, _ := strings.Cut(raw, ":")
+	name, groups, _ := strings.Cut(raw, ":")
 	switch name {
 	case "bad":
 		return auth.Token{}, errors.New("bad token")
@@ -44,8 +44,8 @@ func (tokens) Verify(_ context.Context, raw string) (auth.Token, error) {
 		return auth.Token{}, auth.ErrUnavailable
 	}
 	t := auth.Token{Issuer: "i", Subject: name, Name: name, ClientID: "cli"}
-	if group != "" {
-		t.Groups = []string{group}
+	if groups != "" {
+		t.Groups = strings.Split(groups, ",")
 	}
 	return t, nil
 }
