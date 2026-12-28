@@ -81,7 +81,7 @@ With Dex, register a client `packstation` and add the clients that call the API 
 
 ## Local users
 
-Local users sign in with a username, a password and a code from an authenticator app. Use them for external partners, or to run Packstation without an identity provider. They are turned off by default.
+Local users sign in with a username and a password, then with a code from an authenticator app. Use them for external partners, or to run Packstation without an identity provider. They are turned off by default.
 
 If an identity provider is configured too, the sign-in page has both: a button for single sign-on and a form for local users.
 

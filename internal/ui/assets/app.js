@@ -49,6 +49,27 @@ for (const button of document.querySelectorAll('[data-copies]')) {
   });
 }
 
+// The code is asked for after the password, but everything is sent at once: the answer never says which part was wrong.
+const steps = document.querySelector('[data-at]');
+if (steps) {
+  const form = steps.querySelector('form'), { username, password, code } = form.elements;
+  const back = form.querySelector('[type=button]'), button = form.querySelector('[type=submit]'), quiet = !button.matches('.btn-primary');
+  const go = (step, field) => {
+    steps.dataset.at = step;
+    if (quiet) button.classList.toggle('btn-primary', step === '2');
+    field.focus();
+  };
+  back.hidden = false;
+  back.addEventListener('click', () => go('1', password));
+  form.addEventListener('submit', (e) => {
+    const first = steps.dataset.at === '1', complete = (first ? [username, password] : [code]).every((field) => field.reportValidity());
+    if (complete && !first) return;
+    e.preventDefault();
+    e.stopPropagation(); // nothing is sent yet
+    if (complete) go('2', code);
+  });
+}
+
 // One click, one request.
 document.addEventListener('submit', (e) => {
   if (e.target.dataset.sent) e.preventDefault();

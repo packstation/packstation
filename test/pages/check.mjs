@@ -172,7 +172,17 @@ await walk('uma', '/', '/queue/retry', '/queue/all', '/files', '/files/new', '/f
 
 await cmd('Network.clearBrowserCookies');
 await walk('signed out', '/sign-in/local', '/setup', '/setup/done');
-await send('signed out', '/sign-in/local', { username: 'lena', password: 'wrong' });
+await open('/sign-in/local');
+const signInLocal = (fields) => run(`{
+  const form = document.querySelector('main form');
+  for (const [name, value] of Object.entries(${JSON.stringify(fields)})) form.elements[name].value = value;
+  form.requestSubmit();
+}`);
+await signInLocal({ username: 'lena', password: 'wrong' });
+if (!await run(`document.activeElement.id === 'code'`)) problem('does not ask for the code', here);
+await look('signed out: code after the password');
+await loads(() => signInLocal({ code: '123456' }));
+await look('signed out: answer to /sign-in/local');
 await send('signed out', '/setup', { setup_code: 'wrong' });
 await send('signed out', '/setup', { setup_code: code }); // asks for the password and the app
 
