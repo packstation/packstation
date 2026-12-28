@@ -8,9 +8,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/submission"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/submission"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 // ErrNotFound means that there is no such release for this user. ErrNotInAudience means that the user can read the release,

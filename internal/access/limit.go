@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/auth"
 )
 
 var (

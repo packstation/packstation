@@ -26,14 +26,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/database/dbtest"
-	"github.com/podcd/packstation/internal/policy"
-	"github.com/podcd/packstation/internal/queue"
-	"github.com/podcd/packstation/internal/release"
-	"github.com/podcd/packstation/internal/storage"
-	"github.com/podcd/packstation/internal/submission"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/release"
+	"github.com/packstation/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/submission"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 // memory is a store that keeps the files in memory and can fail.

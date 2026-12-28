@@ -10,11 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/database/dbtest"
-	"github.com/podcd/packstation/internal/inspection"
-	"github.com/podcd/packstation/internal/queue"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/inspection"
+	"github.com/packstation/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 const head = "scanners: {required: [%s], maxEvidenceAge: 72h, maxSignatureAge: 48h}\nsuspicious: review\nunknown: deny\ndefault: approval\n"

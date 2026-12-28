@@ -23,14 +23,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/component"
-	"github.com/podcd/packstation/internal/inspection"
-	"github.com/podcd/packstation/internal/pki"
-	"github.com/podcd/packstation/internal/queue"
-	"github.com/podcd/packstation/internal/storage"
-	"github.com/podcd/packstation/internal/storage/filesystem"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/component"
+	"github.com/packstation/packstation/internal/inspection"
+	"github.com/packstation/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/storage/filesystem"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 // file adds a submission that waits for its scans.

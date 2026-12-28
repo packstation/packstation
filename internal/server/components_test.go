@@ -14,11 +14,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/database/dbtest"
-	"github.com/podcd/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/pki"
 )
 
 const components = "/api/v1/components"

@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
 type lockedBuffer struct {

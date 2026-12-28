@@ -24,13 +24,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/auth"
-	"github.com/podcd/packstation/internal/database/dbtest"
-	"github.com/podcd/packstation/internal/policy"
-	"github.com/podcd/packstation/internal/release"
-	"github.com/podcd/packstation/internal/submission"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/release"
+	"github.com/packstation/packstation/internal/submission"
 )
 
 // tokens accepts "NAME" or "NAME:GROUP" as a token.

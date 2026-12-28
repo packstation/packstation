@@ -7,9 +7,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	. "github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/auth"
-	"github.com/podcd/packstation/internal/database/dbtest"
+	. "github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
 // Without the groups claim, a file counts as an own upload if one of the groups that are not known is responsible for

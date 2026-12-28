@@ -27,11 +27,11 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/component"
-	"github.com/podcd/packstation/internal/config"
-	"github.com/podcd/packstation/internal/database/dbtest"
-	"github.com/podcd/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/component"
+	"github.com/packstation/packstation/internal/config"
+	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/pki"
 )
 
 func freeAddress(t *testing.T) string {

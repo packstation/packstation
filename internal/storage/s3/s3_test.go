@@ -15,8 +15,8 @@ import (
 
 	"github.com/minio/minio-go/v7"
 
-	"github.com/podcd/packstation/internal/storage"
-	"github.com/podcd/packstation/internal/storage/storagetest"
+	"github.com/packstation/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/storage/storagetest"
 )
 
 // newBucket returns a store in a new bucket of the server that `make test-s3` starts, or of any other server

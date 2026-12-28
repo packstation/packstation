@@ -24,10 +24,10 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/auth"
-	"github.com/podcd/packstation/internal/database/dbtest"
-	"github.com/podcd/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/storage"
 )
 
 const releases = "/api/v1/releases"

@@ -13,9 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/submission"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/submission"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 const submissions = "/api/v1/submissions"

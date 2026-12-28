@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/podcd/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/pki"
 )
 
 // File is the name of the file with the certificate and its key.

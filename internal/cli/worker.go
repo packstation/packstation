@@ -12,12 +12,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/podcd/packstation/internal/clamav"
-	"github.com/podcd/packstation/internal/config"
-	"github.com/podcd/packstation/internal/link"
-	"github.com/podcd/packstation/internal/metrics"
-	"github.com/podcd/packstation/internal/server"
-	"github.com/podcd/packstation/internal/worker"
+	"github.com/packstation/packstation/internal/clamav"
+	"github.com/packstation/packstation/internal/config"
+	"github.com/packstation/packstation/internal/link"
+	"github.com/packstation/packstation/internal/metrics"
+	"github.com/packstation/packstation/internal/server"
+	"github.com/packstation/packstation/internal/worker"
 )
 
 func newWorkerCommand() *cobra.Command {

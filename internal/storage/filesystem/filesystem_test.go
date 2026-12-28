@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/podcd/packstation/internal/storage"
-	"github.com/podcd/packstation/internal/storage/storagetest"
+	"github.com/packstation/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/storage/storagetest"
 )
 
 func open(t *testing.T, dir string) *Store {

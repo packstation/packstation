@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/podcd/packstation/internal/component"
-	"github.com/podcd/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/component"
+	"github.com/packstation/packstation/internal/pki"
 )
 
 // mainInstance issues certificates for every request, or gives another answer.

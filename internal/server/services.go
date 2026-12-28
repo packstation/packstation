@@ -12,10 +12,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/auth"
-	"github.com/podcd/packstation/internal/legible"
-	"github.com/podcd/packstation/internal/network"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/legible"
+	"github.com/packstation/packstation/internal/network"
 )
 
 const (

@@ -15,13 +15,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/id"
-	"github.com/podcd/packstation/internal/queue"
-	"github.com/podcd/packstation/internal/storage"
-	"github.com/podcd/packstation/internal/submission"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/id"
+	"github.com/packstation/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/submission"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 const (

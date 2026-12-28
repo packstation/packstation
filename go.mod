@@ -1,4 +1,4 @@
-module github.com/podcd/packstation
+module github.com/packstation/packstation
 
 go 1.27.5
 

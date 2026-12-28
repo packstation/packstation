@@ -21,9 +21,9 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/podcd/packstation/internal/clamav"
-	"github.com/podcd/packstation/internal/link"
-	"github.com/podcd/packstation/internal/scanner"
+	"github.com/packstation/packstation/internal/clamav"
+	"github.com/packstation/packstation/internal/link"
+	"github.com/packstation/packstation/internal/scanner"
 )
 
 // fake is the main instance and the scanner in one. Each function can be replaced.

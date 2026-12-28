@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/access"
+	"github.com/packstation/packstation/internal/access"
 )
 
 func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {

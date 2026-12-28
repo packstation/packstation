@@ -14,12 +14,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/auth"
-	"github.com/podcd/packstation/internal/local"
-	"github.com/podcd/packstation/internal/pki"
-	"github.com/podcd/packstation/internal/release"
-	"github.com/podcd/packstation/internal/submission"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/local"
+	"github.com/packstation/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/release"
+	"github.com/packstation/packstation/internal/submission"
 )
 
 const (

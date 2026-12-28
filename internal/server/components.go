@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/component"
-	"github.com/podcd/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/component"
+	"github.com/packstation/packstation/internal/pki"
 )
 
 func (a *api) listComponents(w http.ResponseWriter, r *http.Request, _ caller) error {

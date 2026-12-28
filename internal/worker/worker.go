@@ -16,9 +16,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/podcd/packstation/internal/link"
-	"github.com/podcd/packstation/internal/metrics"
-	"github.com/podcd/packstation/internal/scanner"
+	"github.com/packstation/packstation/internal/link"
+	"github.com/packstation/packstation/internal/metrics"
+	"github.com/packstation/packstation/internal/scanner"
 )
 
 var (

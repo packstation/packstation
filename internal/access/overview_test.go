@@ -10,9 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	. "github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/auth"
-	"github.com/podcd/packstation/internal/database/dbtest"
+	. "github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
 func overview(t *testing.T, db *pgxpool.Pool, user string) Overview {

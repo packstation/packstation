@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/podcd/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/audit"
 )
 
 var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)

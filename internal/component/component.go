@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/id"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/id"
 )
 
 // Worker scans files. It is the only kind that can be registered today.

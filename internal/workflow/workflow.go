@@ -9,9 +9,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/compliance"
-	"github.com/podcd/packstation/internal/id"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/compliance"
+	"github.com/packstation/packstation/internal/id"
 )
 
 // State is where a submission is on its way.

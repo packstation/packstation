@@ -12,7 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
 func exec(t *testing.T, db *pgxpool.Pool, sql string) {

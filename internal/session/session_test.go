@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/auth"
 )
 
 // late answers the first question with what was true before another request stored a new token.

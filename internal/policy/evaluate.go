@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 // Outcome is what a policy says about a file.

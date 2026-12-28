@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
 func connect(t *testing.T, url string) *pgx.Conn {

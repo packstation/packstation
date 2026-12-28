@@ -13,9 +13,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/component"
-	"github.com/podcd/packstation/internal/link"
-	"github.com/podcd/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/component"
+	"github.com/packstation/packstation/internal/link"
+	"github.com/packstation/packstation/internal/pki"
 )
 
 func (p *port) open(dir, token string) (*link.Link, error) {

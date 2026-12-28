@@ -22,7 +22,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/podcd/packstation/internal/network"
+	"github.com/packstation/packstation/internal/network"
 )
 
 // Config is the configuration file. Environment variables override single fields.

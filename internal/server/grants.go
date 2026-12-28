@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/podcd/packstation/internal/access"
-	"github.com/podcd/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/auth"
 )
 
 func (a *api) listGrants(w http.ResponseWriter, r *http.Request, _ caller) error {

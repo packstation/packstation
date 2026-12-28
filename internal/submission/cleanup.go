@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/podcd/packstation/internal/storage"
-	"github.com/podcd/packstation/internal/workflow"
+	"github.com/packstation/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 // CleanInterval is how often the stores are cleaned.

@@ -27,13 +27,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/component"
-	"github.com/podcd/packstation/internal/database"
-	"github.com/podcd/packstation/internal/pki"
-	"github.com/podcd/packstation/internal/queue"
-	"github.com/podcd/packstation/internal/storage"
-	"github.com/podcd/packstation/internal/storage/filesystem"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/component"
+	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/storage/filesystem"
 )
 
 // port is an internal port with TLS, and the public API with the same database.
