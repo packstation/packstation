@@ -26,6 +26,9 @@ type options struct {
 	apiAudience string // audience of access tokens
 	adminGroup  string // holds the admin role from the start, as after `packstation init`
 	maxUpload   int64  // upload limit in bytes
+
+	publicURL              string // where browsers reach the instance; the tests talk to the address that launch returns
+	clientID, clientSecret string // for the sign-in with a browser
 }
 
 // launch starts a main instance with the first policy of a new installation. This is the only file here to
