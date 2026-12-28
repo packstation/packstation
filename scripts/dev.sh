@@ -16,9 +16,12 @@ free() { python3 -c 'import socket, sys; s = socket.socket(); s.bind(("127.0.0.1
 
 mkdir -p "$dir/quarantine" "$dir/release"
 for name in packstation-dev-db packstation-dev-dex; do
-  [ -n "$(podman ps -q --filter "name=^$name\$")" ] || { podman rm -f -v "$name" >/dev/null 2>&1 || true; continue; } # left over, for example after a reboot
-  echo "make dev is already running. If not, run: podman stop packstation-dev-db packstation-dev-dex" >&2
-  exit 1
+  pid=$(podman inspect --format '{{index .Config.Labels "dev.pid"}}' "$name" 2>/dev/null || true)
+  if [[ "$pid" =~ ^[0-9]+$ && "$(ps -o args= -p "$pid" 2>/dev/null)" == *dev.sh* ]]; then
+    echo "make dev is already running, as process $pid" >&2
+    exit 1
+  fi
+  podman rm -f -v -t 1 "$name" >/dev/null 2>&1 || true # left over, for example after a reboot
 done
 free "$port" >/dev/null || { echo "port $port is in use, choose another one: make dev PORT=8090" >&2; exit 1; }
 dex_port=$(free 0) # the address is part of every token, so it has to be known before Dex starts
@@ -26,9 +29,13 @@ dex_port=$(free 0) # the address is part of every token, so it has to be known b
 ids=()
 server=
 cleanup() {
+  trap '' INT TERM # a second Ctrl+C would leave containers behind
   [ -z "$server" ] || { kill "$server" 2>/dev/null && wait "$server"; } || true
   : >"$info"
-  [ ${#ids[@]} -eq 0 ] || podman stop -t 1 "${ids[@]}" >/dev/null # --rm removes them
+  [ ${#ids[@]} -gt 0 ] || return 0
+  set -m # Podman ends at a Ctrl+C even if this script ignores it, so it gets a process group of its own
+  podman rm -f -v -t 1 "${ids[@]}" >/dev/null &
+  wait $!
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM
@@ -55,8 +62,8 @@ if ! openssl x509 -in "$dir/tls.crt" -noout -checkend 86400 >/dev/null 2>&1; the
   }
 fi
 
-ids+=("$(podman run -d --rm --name packstation-dev-db -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=dev "$POSTGRES" -c fsync=off)")
-ids+=("$(podman run -d --rm --name packstation-dev-dex -p "127.0.0.1:$dex_port:5556" -v "$dir/dex.yaml:/etc/dex/config.yaml:ro,z" "$DEX" dex serve /etc/dex/config.yaml)")
+ids+=("$(podman run -d --rm --name packstation-dev-db --label dev.pid=$$ -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=dev "$POSTGRES" -c fsync=off)")
+ids+=("$(podman run -d --rm --name packstation-dev-dex --label dev.pid=$$ -p "127.0.0.1:$dex_port:5556" -v "$dir/dex.yaml:/etc/dex/config.yaml:ro,z" "$DEX" dex serve /etc/dex/config.yaml)")
 # Over TCP: while the image sets itself up, the server listens on its socket only.
 wait_for PostgreSQL packstation-dev-db podman exec packstation-dev-db pg_isready -q -h 127.0.0.1 -U postgres
 wait_for Dex packstation-dev-dex curl -fs "$PACKSTATION_OIDC_ISSUER/.well-known/openid-configuration"
