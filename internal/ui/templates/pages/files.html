@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Page}}<div class="page-head"><h1>Your files</h1>{{if .Create}}<a class="btn btn-primary" href="/files/new">Upload a file</a>{{end}}</div>
-{{if .Files}}<table class="table rows"><caption class="vh">Your files, newest first</caption>
+{{if .Files}}<table class="table rows" data-live><caption class="vh">Your files, newest first</caption>
 <thead><tr><th scope="col" class="w-file">File</th><th scope="col" class="w-sides" colspan="2">State</th><th scope="col">Note</th><th scope="col" class="w-mid end">Uploaded</th></tr></thead><tbody>
 {{range .Files}}<tr><td><a class="row-link" href="{{.Address}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a>{{with .Size}}<small class="value">{{.}}</small>{{end}}</td>
 {{if .Out}}<td></td><td class="out" data-label="State">{{template "state" .Condition}}</td>{{else}}<td data-label="State">{{template "state" .Condition}}</td><td class="out"></td>{{end}}

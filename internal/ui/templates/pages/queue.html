@@ -9,7 +9,7 @@
 </form>
 {{if .Groups}}<h2>Several groups match</h2>
 <ul class="choose">{{range .Groups}}<li><a href="{{.Link}}">{{.Name}}</a>{{with .Value}}<small class="value">{{visible .}}</small>{{end}}</li>{{end}}</ul>
-{{else if .Files}}<table class="table rows"><caption class="vh">{{.Tab.Name}}, {{if .Tab.Waiting}}oldest{{else}}newest{{end}} upload first</caption>
+{{else if .Files}}<table class="table rows" data-live><caption class="vh">{{.Tab.Name}}, {{if .Tab.Waiting}}oldest{{else}}newest{{end}} upload first</caption>
 <thead><tr><th scope="col" class="w-file">File</th>{{if .Tab.Waiting}}<th scope="col">Scan</th><th scope="col">Uploaded by</th><th scope="col">Requested for</th><th scope="col" class="w-wait end">Waiting</th>
 {{- else if .Tab.All}}<th scope="col" class="w-sides" colspan="2">State</th><th scope="col">Uploaded by</th><th scope="col" class="w-mid end">Uploaded</th>
 {{- else}}<th scope="col">State</th><th scope="col">What went wrong</th><th scope="col">Uploaded by</th><th scope="col" class="w-act"><span class="vh">Scan again</span></th>{{end}}</tr></thead><tbody>

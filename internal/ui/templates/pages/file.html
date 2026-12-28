@@ -1,11 +1,11 @@
 {{define "content"}}{{with .Page}}<a class="back" href="{{if .Mine}}/files{{else}}/queue{{end}}">{{template "icon" "back"}}{{if .Mine}}Your files{{else}}Release queue{{end}}</a>
-<header class="title"><h1><bdi>{{visible .Name}}</bdi></h1><dl class="meta"><div><dt class="vh">State</dt><dd>{{template "state" .Condition}}</dd></div>
+<header class="title" data-live="{{.Address}}"><h1><bdi>{{visible .Name}}</bdi></h1><dl class="meta"><div><dt class="vh">State</dt><dd>{{template "state" .Condition}}</dd></div>
 {{if not .Mine}}<div><dt>By</dt><dd>{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}, {{.}}{{end}}</dd></div>
 {{with .Uploader.Email}}<div><dt class="vh">Email of the uploader</dt><dd><a href="mailto:{{.}}">{{visible .}}</a></dd></div>{{end}}{{end}}{{with .Size}}<div><dt>Size</dt><dd class="value">{{.}}</dd></div>{{end}}</dl></header>
 {{with .Problem}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong></div></div>{{end}}
 {{if .Withdraw}}<dialog open id="question" aria-labelledby="question-h" data-from="withdraw"><form class="stack" method="post" action="{{.Address}}/withdraw"><h2 id="question-h">Withdraw this file?</h2><p class="fn"><bdi>{{visible .Name}}</bdi></p><p>This cannot be undone</p>
 <div class="row"><button class="btn btn-stop" type="submit">Withdraw file</button><a class="btn" href="{{.Address}}" data-close autofocus>Keep file</a></div></form></dialog>{{end}}
-<div class="note"><section aria-labelledby="way"><h2 class="vh" id="way">What happened to this file</h2><ol class="path">
+<div class="note" data-live><section aria-labelledby="way"><h2 class="vh" id="way">What happened to this file</h2><ol class="path">
 {{range .Stops}}<li><span class="mark{{with .Head.Tone}} t-{{.}}{{end}}">{{template "icon" .Head.Icon}}</span><div class="stop-head"><h3{{with .Head.Tone}}{{if ne . "ok"}} class="t-{{.}}"{{end}}{{end}}>{{.Head.Text}}</h3><span class="value">{{.Time}}{{with .Policy}}, {{visible .}}{{end}}</span></div>
 <div class="stop-body">{{with .Answers}}<dl class="facts">{{range .}}<div><dt>{{visible .Label}}</dt><dd>{{with .Value}}{{.}}{{else}}<span class="muted">No answer</span>{{end}}</dd></div>{{end}}</dl>{{end}}
 {{- with .Said}}<p>"{{visible .}}"</p>{{end}}{{with .Text}}<p>{{visible .}}</p>{{end}}

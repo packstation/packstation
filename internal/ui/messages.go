@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -43,6 +44,9 @@ func (v *visit) fail(err error) {
 }
 
 func (v *visit) explain(no *refusal) error {
+	if no.Wait > 0 {
+		v.w.Header().Set("Retry-After", strconv.Itoa(no.Wait))
+	}
 	reading := v.r.Method == http.MethodGet
 	m := message{Request: no.Request, Action: "Try again", To: v.back(), Alert: true}
 	switch {

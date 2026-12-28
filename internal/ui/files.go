@@ -85,15 +85,16 @@ func (f file) open() bool {
 
 func (f file) Condition() condition { return stateOf(f.State) }
 
+// stateOf names a state. The icon busy is for those in which Packstation itself has to do the next step.
 func stateOf(state string) condition {
 	c, ok := map[string]condition{
 		"RECEIVING":         {"upload", "", "Uploading"},
-		"QUARANTINED":       {"box", "", "Waiting for scan"},
-		"INSPECTING":        {"search", "", "Scanning"},
+		"QUARANTINED":       {"busy", "", "Waiting for scan"},
+		"INSPECTING":        {"busy", "", "Scanning"},
 		"INSPECTION_FAILED": {"warn", "stop", "Scan incomplete"},
-		"EVALUATING":        {"rules", "", "Checking policy"},
+		"EVALUATING":        {"busy", "", "Checking policy"},
 		"PENDING_RELEASE":   {"person", "wait", "Waiting for release"},
-		"RELEASING":         {"copy", "", "Releasing"},
+		"RELEASING":         {"busy", "", "Releasing"},
 		"RELEASE_FAILED":    {"alert", "stop", "Release failed"},
 		"RELEASED":          {"out", "ok", "Released"},
 		"REJECTED":          {"cross", "stop", "Rejected"},
@@ -282,7 +283,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, full bool) []stop {
 			}
 		case "QUARANTINED":
 			if c.From != nil && *c.From == "RECEIVING" {
-				s.Head.Text = "Received"
+				s.Head = condition{"box", "", "Received"}
 				if f.Object != nil {
 					s.Digest = f.Object.Digest.Value
 				}
