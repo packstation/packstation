@@ -75,7 +75,7 @@ TEXT
 cat >test.yaml <<TEXT
 services:
   signatures:
-    entrypoint: [sh, -c, "cp /etc/clamav/packstation.ldb /var/lib/clamav/ && exec sleep infinity"]
+    entrypoint: [sh, -c, "cp /etc/clamav/packstation.* /var/lib/clamav/ && exec sleep infinity"]
     stop_signal: SIGKILL
   dex:
     image: $DEX
