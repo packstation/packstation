@@ -18,7 +18,7 @@ import (
 const (
 	User     = "user"
 	Worker   = "worker"
-	Mirror   = "mirror"
+	Proxy    = "proxy"
 	System   = "system"
 	Operator = "operator" // a command on the host
 )

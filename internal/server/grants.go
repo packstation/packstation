@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 	"unicode/utf8"
@@ -33,6 +34,10 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 		Group     *string    `json:"group"`
 		UserID    *string    `json:"user_id"`
 		ExpiresAt *time.Time `json:"expires_at"`
+		Uploads   *struct {
+			Groups []string `json:"groups"`
+			Users  []string `json:"users"`
+		} `json:"uploads_from"`
 	}
 	body, err := decode(w, r, &in)
 	if err != nil {
@@ -57,6 +62,14 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 	default:
 		wrong = append(wrong, field{"group", "Name a group or a user."})
 	}
+	if in.Uploads != nil {
+		grant.Limit = &access.Limit{Groups: in.Uploads.Groups, Users: in.Uploads.Users}
+		for i, g := range in.Uploads.Groups {
+			if g == "" || utf8.RuneCountInString(g) > auth.MaxLength {
+				wrong = append(wrong, field{fmt.Sprintf("uploads_from.groups[%d]", i), "A group name has 1 to 255 characters."})
+			}
+		}
+	}
 	switch end := in.ExpiresAt; {
 	case end == nil:
 	case !end.After(time.Now()):
@@ -69,13 +82,21 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 	}
 	return a.once(w, r, c, body, http.StatusCreated, func(tx pgx.Tx) (any, error) {
 		g, err := access.AddGrant(r.Context(), tx, grant, c.source)
+		group, user := "group", "user_id"
+		if limit := (*access.LimitError)(nil); errors.As(err, &limit) {
+			group, user = "uploads_from."+limit.Field, "uploads_from."+limit.Field
+		}
 		switch {
+		case errors.Is(err, access.ErrLimitRole):
+			return nil, invalid(field{"uploads_from", "Only the releaser role can be limited."})
+		case errors.Is(err, access.ErrLimitEmpty):
+			return nil, invalid(field{"uploads_from", "Name at least one group or user."})
 		case errors.Is(err, access.ErrUnknownUser):
-			return nil, invalid(field{"user_id", "There is no such user. A user must have used Packstation once."})
+			return nil, invalid(field{user, "There is no such user. A user must have used Packstation once."})
 		case errors.Is(err, access.ErrGrantExists):
 			return nil, &problem{status: http.StatusConflict, code: "already_exists", message: "This role is already granted. To change when it ends, delete that grant first."}
 		}
-		return g, groupProblem(err, "group")
+		return g, groupProblem(err, group)
 	})
 }
 

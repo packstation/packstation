@@ -272,6 +272,11 @@ func TestHostCommands(t *testing.T) {
 		{"grant --role auditor --user usr_X", "no such user", false},
 		{"grant --role auditor --group x --for -1h", "longer than 0", false},
 		{"grant --role auditor --group x --for 0s", "longer than 0", false},
+		{"grant --role releaser --group staff --uploads-from-group finance --uploads-from-group a,b", "only for uploads of: finance, a,b", true},
+		{"grant --role releaser --group staff --uploads-from-group a,b --uploads-from-group finance", "already granted", true},
+		{"grant --role auditor --group staff --uploads-from-group finance", "only the releaser role", false},
+		{"grant --role releaser --group staff --uploads-from-user usr_X", "users[0]: there is no such user", false},
+		{"grant --role releaser --group staff --uploads-from-group=", "1 to 255 characters", false},
 		{"block-user ada", "no user", false},
 		{"!INSERT INTO users (id, issuer, subject, name, email) VALUES ('usr_1', 'i', 'ada', E'Ada\\x1b[2J', 'a@x'), ('usr_2', 'i', 'eve', 'Eve', 'a@x')", "", true},
 		{"block-user a@x", `usr_2 name="Eve" subject="eve" email="a@x"`, false},
@@ -293,12 +298,12 @@ func TestHostCommands(t *testing.T) {
 		}
 	}
 	var lasts time.Duration
-	if err := conn.QueryRow(t.Context(), "SELECT expires_at - now() FROM grants WHERE role = 'releaser'").Scan(&lasts); err != nil || lasts < 55*time.Minute || lasts > time.Hour {
+	if err := conn.QueryRow(t.Context(), "SELECT expires_at - now() FROM grants WHERE role = 'releaser' AND from_groups IS NULL").Scan(&lasts); err != nil || lasts < 55*time.Minute || lasts > time.Hour {
 		t.Errorf("the grant ends in %v, %v, want 1h", lasts, err)
 	}
 	var events string
 	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
-	if want := "operator kim grant.create, operator kim policy.save, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
+	if want := "operator kim grant.create, operator kim policy.save, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
 		t.Errorf("recorded %q, %v, want %q", events, err, want)
 	}
 }

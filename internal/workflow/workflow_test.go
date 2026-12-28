@@ -36,7 +36,7 @@ var actors = map[string]audit.Actor{
 	"u": {Type: audit.User, ID: "usr_1", Name: "Kim", Source: "https://login.example.com"},
 	"w": {Type: audit.Worker, ID: "cmp_1"},
 	"s": {Type: audit.System},
-	"m": {Type: audit.Mirror, ID: "cmp_2"},
+	"m": {Type: audit.Proxy, ID: "cmp_2"},
 	"o": {Type: audit.Operator},
 }
 

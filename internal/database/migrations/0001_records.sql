@@ -48,7 +48,12 @@ CREATE TABLE grants (
     expires_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     created_by text REFERENCES users, -- null: a command on the host
-    CHECK ((group_name IS NULL) <> (user_id IS NULL))
+    -- Whose uploads a releaser can work on. Sorted and without duplicates. Null: all.
+    from_groups text[],
+    from_users  text[],
+    CHECK ((group_name IS NULL) <> (user_id IS NULL)),
+    CHECK ((from_groups IS NULL) = (from_users IS NULL)),
+    CHECK (from_groups IS NULL OR role = 'releaser' AND cardinality(from_groups) + cardinality(from_users) > 0)
 );
 CREATE INDEX ON grants (group_name);
 CREATE INDEX ON grants (user_id);
@@ -196,7 +201,7 @@ CREATE TABLE audit_events (
     seq            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     id             text NOT NULL UNIQUE,
     time           timestamptz NOT NULL,
-    actor_type     text NOT NULL CHECK (actor_type IN ('user', 'worker', 'mirror', 'system', 'operator')),
+    actor_type     text NOT NULL CHECK (actor_type IN ('user', 'worker', 'proxy', 'system', 'operator')),
     actor_id       text,
     actor_name     text,
     actor_source   text, -- where a user signed in

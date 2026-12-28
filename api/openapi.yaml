@@ -276,7 +276,7 @@ paths:
       tags: [Grants]
       operationId: addGroupMember
       summary: Add a member to a Packstation group
-      description: A member is a user or a group of the identity provider. It has the roles of the group from its next request.
+      description: A member is a user or a group of the identity provider. It has the roles of the group from its next request. A group can have 1000 members, then you get `limit_reached`. For more, add a group of the identity provider.
       x-permission: rbac:manage
       parameters:
         - name: id
@@ -373,7 +373,7 @@ paths:
       tags: [Submissions]
       operationId: listSubmissions
       summary: List submissions
-      description: Lists your own submissions, or everyone's if you have `submissions:read`.
+      description: Lists your own submissions. With `submissions:read`, lists everyone's, unless your grant is limited to certain uploads.
       x-permission: submissions:read-own or submissions:read
       parameters:
         - name: state
@@ -401,6 +401,10 @@ paths:
         - name: requested_destination
           in: query
           schema: {$ref: "#/components/schemas/DestinationName"}
+        - name: releasable
+          in: query
+          description: With `true`, only submissions that your roles let you release, in any state. Your own are included only with `submissions:release-own`.
+          schema: {type: boolean, default: false}
         - name: order
           in: query
           description: Sort by creation time
@@ -432,8 +436,13 @@ paths:
       tags: [Submissions]
       operationId: countSubmissions
       summary: Count submissions by state
-      description: Counts your own submissions, or everyone's if you have `submissions:read`.
+      description: Counts the submissions that you can list.
       x-permission: submissions:read-own or submissions:read
+      parameters:
+        - name: releasable
+          in: query
+          description: With `true`, only submissions that your roles let you release, in any state. Your own are included only with `submissions:release-own`.
+          schema: {type: boolean, default: false}
       responses:
         "200":
           description: The number of submissions in each state
@@ -1022,7 +1031,7 @@ paths:
       tags: [Grants]
       operationId: deleteGrant
       summary: Take a role away
-      description: Takes effect with the next request.
+      description: Takes effect with the next request. With the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too.
       x-permission: rbac:manage
       responses:
         "204":
@@ -1237,7 +1246,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Conflict:
-      description: "`state_conflict`, `evaluation_outdated`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `policy_outdated`, `form_outdated` or `idempotency_key_reused`"
+      description: "`state_conflict`, `evaluation_outdated`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `limit_reached`, `policy_outdated`, `form_outdated` or `idempotency_key_reused`"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -1417,6 +1426,37 @@ components:
           type: array
           description: What your roles allow. Without any you can still find and download releases for you.
           items: {$ref: "#/components/schemas/Permission"}
+        uploads_from:
+          description: Whose files you can work on as a releaser. `null` means all. Missing without the role `releaser` or `admin`.
+          oneOf:
+            - $ref: "#/components/schemas/UploadsFrom"
+            - type: "null"
+
+    UploadsFrom:
+      type: object
+      description: Files of these users, and of users who were in one of these groups at the time of the upload
+      required: [groups, users]
+      properties:
+        groups:
+          type: array
+          items: {$ref: "#/components/schemas/Group"}
+        users:
+          type: array
+          items: {$ref: "#/components/schemas/User"}
+
+    UploadsFromRequest:
+      type: object
+      description: Only for the role `releaser`. Name at least one group or user.
+      additionalProperties: false
+      properties:
+        groups:
+          type: array
+          default: []
+          items: {$ref: "#/components/schemas/GroupName"}
+        users:
+          type: array
+          default: []
+          items: {$ref: "#/components/schemas/UserId"}
 
     Permission:
       type: string
@@ -1870,14 +1910,14 @@ components:
 
     ReleaseDestination:
       type: object
-      required: [name, delivered_at, removed_at]
+      required: [name, available_at, removed_at]
       properties:
         name: {$ref: "#/components/schemas/DestinationName"}
-        delivered_at: {type: [string, "null"], format: date-time, description: When the file became available there}
+        available_at: {type: [string, "null"], format: date-time, description: When the file became available there}
         removed_at:
           type: [string, "null"]
           format: date-time
-          description: When a revoked or expired release stopped being available there. While `delivered_at` is set and this is `null`, the file can still be downloaded there.
+          description: When a revoked or expired release stopped being available there. While `available_at` is set and this is `null`, the file can still be downloaded there.
 
     Release:
       type: object
@@ -1959,7 +1999,7 @@ components:
       type: string
       description: |
         - `submitter`: uploads files and follows their own
-        - `releaser`: reads all submissions, releases, rejects and revokes
+        - `releaser`: reads all submissions, releases, rejects and revokes. A grant can limit it to the uploads of certain users.
         - `auditor`: reads the audit trail
         - `security_officer`: changes the compliance form
         - `admin`: everything except releasing own uploads
@@ -1978,11 +2018,16 @@ components:
         role: {$ref: "#/components/schemas/Role"}
         group: {$ref: "#/components/schemas/GroupName"}
         user_id: {$ref: "#/components/schemas/UserId"}
+        uploads_from:
+          description: Limits a releaser to the files of certain users. All other files do not exist for them. Without it, or with `null`, the grant is for all files.
+          oneOf:
+            - $ref: "#/components/schemas/UploadsFromRequest"
+            - type: "null"
         expires_at: {type: [string, "null"], format: date-time, description: The grant ends at this time. `null` means never. A time in the past is `invalid`.}
 
     Grant:
       type: object
-      required: [id, role, group, user, expires_at, created_at, created_by]
+      required: [id, role, group, user, uploads_from, expires_at, created_at, created_by]
       properties:
         id: {$ref: "#/components/schemas/GrantId"}
         role: {$ref: "#/components/schemas/Role"}
@@ -1995,6 +2040,11 @@ components:
           description: "`null` if the grant is for a group"
           oneOf:
             - $ref: "#/components/schemas/User"
+            - type: "null"
+        uploads_from:
+          description: Whose files the grant is for. `null` means all.
+          oneOf:
+            - $ref: "#/components/schemas/UploadsFrom"
             - type: "null"
         expires_at: {type: [string, "null"], format: date-time}
         created_at: {type: string, format: date-time}
@@ -2022,7 +2072,7 @@ components:
             type:
               type: string
               description: "`operator` is a command on the host"
-              enum: [user, worker, mirror, system, operator]
+              enum: [user, worker, proxy, system, operator]
             id: {type: [string, "null"]}
             name: {type: [string, "null"]}
             source:
@@ -2067,7 +2117,7 @@ components:
           description: |
             What else the action was about; `null` if there is nothing more to say. More actions and keys can be added.
 
-            - A grant was created, changed or deleted: `grant_id`, `role`, `group` or `user_id`, `expires_at`
+            - A grant was created, changed or deleted: `grant_id`, `role`, `group` or `user_id`, `expires_at`, and `uploads_from` if the grant is limited
             - A group was registered or got another display name: `group`, `display_name`, and `previous_display_name` after a change
             - A member was added or removed: `group`, and `member_user_id` or `member_group`
             - A Packstation group was deleted: `group`, and its last members in `member_user_ids` and `member_groups`
@@ -2131,7 +2181,8 @@ components:
               description: |
                 - `open_submissions`: number of your submissions that are not finished
                 - `quarantine_bytes`: bytes of your files in quarantine
-              enum: [open_submissions, quarantine_bytes]
+                - `group_members`: members of the Packstation group
+              enum: [open_submissions, quarantine_bytes, group_members]
             max: {type: integer, format: int64, minimum: 0}
             used: {type: integer, format: int64, minimum: 0}
         correlation_id: {type: string, description: Quote this when you report a problem}

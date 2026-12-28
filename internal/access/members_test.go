@@ -197,6 +197,39 @@ func TestMembersThatAreRefused(t *testing.T) {
 	}
 }
 
+func TestMostMembers(t *testing.T) {
+	db := dbtest.New(t)
+	team, other := create(t, db, "local:team"), create(t, db, "local:other")
+	ada, eve := identify(t, db, auth.Token{Subject: "ada"}).ID, identify(t, db, auth.Token{Subject: "eve"}).ID
+	for _, sql := range []string{
+		"INSERT INTO groups (id, name, seen) SELECT 'grp_' || n, 'g' || n, true FROM generate_series(1, $1::int) n",
+		"INSERT INTO group_members (id, group_name, member_group) SELECT 'mbr_' || n, 'local:team', 'g' || n FROM generate_series(1, $1::int) n",
+	} {
+		if _, err := db.Exec(t.Context(), sql, MaxMembers-1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last, err := addMember(t, db, team.ID, ada, "")
+	if err != nil {
+		t.Fatalf("the last one: %v", err)
+	}
+	if _, err := addMember(t, db, team.ID, eve, ""); !errors.Is(err, ErrTooManyMembers) {
+		t.Errorf("one more: %v", err)
+	}
+	if _, err := addMember(t, db, team.ID, ada, ""); !errors.Is(err, ErrMemberExists) {
+		t.Errorf("one that is there: %v", err)
+	}
+	if _, err := addMember(t, db, other.ID, eve, ""); err != nil {
+		t.Errorf("another group: %v", err)
+	}
+	if err := removeMember(t, db, team.ID, last.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := addMember(t, db, team.ID, eve, ""); err != nil {
+		t.Errorf("after one was removed: %v", err)
+	}
+}
+
 func TestEveryone(t *testing.T) {
 	db := dbtest.New(t)
 	for _, role := range []string{"releaser", "auditor", "security_officer", "self_release", Admin} {

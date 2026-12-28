@@ -23,6 +23,10 @@ type Member struct {
 	Seq   int64   `json:"-"` // the order in which they were added
 }
 
+// MaxMembers is how many members a group can have. Every evaluation reads and stores those of all groups in the policy.
+// A large group belongs in the identity provider, and can be one member here.
+const MaxMembers = 1000
+
 const selectMembers = `
 	SELECT m.id, m.seq, u.id, u.name, u.issuer, g.id, g.name, g.display_name
 	FROM group_members m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN groups g ON g.name = m.member_group`
@@ -108,6 +112,13 @@ func AddMember(ctx context.Context, tx pgx.Tx, group, user, memberGroup string, 
 	if tag.RowsAffected() == 0 {
 		return Member{}, ErrMemberExists
 	}
+	var members int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM group_members WHERE group_name = $1", g.Name).Scan(&members); err != nil {
+		return Member{}, fmt.Errorf("add member: %w", err)
+	}
+	if members > MaxMembers {
+		return Member{}, ErrTooManyMembers
+	}
 	m, err := readMember(ctx, tx, g, member)
 	if err != nil {
 		return Member{}, fmt.Errorf("add member: %w", err)
@@ -169,7 +180,7 @@ func DeleteGroup(ctx context.Context, tx pgx.Tx, group string, inPolicy []string
 	}
 	var granted, released bool
 	err = tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT FROM grants WHERE group_name = $1 AND (expires_at IS NULL OR expires_at > clock_timestamp())),
+		SELECT EXISTS (SELECT FROM grants WHERE (group_name = $1 OR $1 = ANY (from_groups)) AND (expires_at IS NULL OR expires_at > clock_timestamp())),
 			EXISTS (
 				SELECT FROM authorizations a JOIN evaluations e ON e.id = a.evaluation_id JOIN submissions s ON s.id = e.submission_id
 				LEFT JOIN releases r ON r.authorization_id = a.id
