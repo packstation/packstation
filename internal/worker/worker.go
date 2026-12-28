@@ -50,7 +50,7 @@ type Worker struct {
 	Log      *slog.Logger
 
 	mu       sync.Mutex
-	tested   clamav.Version // the test was successful with this one
+	tested   string // the versions of the scanner and its signatures in the last successful test
 	nextTest time.Time
 	testErr  error
 	pause    time.Duration // after failures that are not about one file. It is for all jobs.
@@ -122,10 +122,11 @@ func (w *Worker) ready(ctx context.Context) (clamav.Version, error) {
 	defer w.mu.Unlock()
 	version, err := w.Engine.Version(ctx)
 	if err != nil {
-		w.tested, w.testErr = clamav.Version{}, nil
+		w.tested, w.testErr = "", nil
 		return version, err
 	}
-	if w.tested == version {
+	versions := version.Engine + "/" + version.Signatures
+	if w.tested == versions {
 		return version, nil
 	}
 	if time.Now().Before(w.nextTest) {
@@ -139,7 +140,7 @@ func (w *Worker) ready(ctx context.Context) (clamav.Version, error) {
 	if w.testErr != nil {
 		return version, w.testErr
 	}
-	w.tested = version
+	w.tested = versions
 	w.Log.Info("the scanner works", "version", version.Engine, "signatures", version.Signatures, "signature_time", version.SignatureTime)
 	return version, nil
 }
@@ -147,7 +148,7 @@ func (w *Worker) ready(ctx context.Context) (clamav.Version, error) {
 func (w *Worker) testAgain() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.tested = clamav.Version{}
+	w.tested = ""
 }
 
 // slower makes all jobs wait, longer each time until one is successful.
@@ -189,7 +190,7 @@ func (w *Worker) do(ctx context.Context, j job, version clamav.Version) {
 	if err == nil {
 		err = w.send(ctx, path, j, version, result, log)
 	}
-	if ctx.Err() != nil {
+	if err != nil && ctx.Err() != nil {
 		err = context.Cause(ctx)
 	}
 	var broken *clamav.ConnectionError

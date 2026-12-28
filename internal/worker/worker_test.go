@@ -445,22 +445,25 @@ func TestAllJobsWait(t *testing.T) {
 
 func TestOtherSignatures(t *testing.T) {
 	fast(t)
-	testPause = 300 * time.Millisecond
+	testPause = 200 * time.Millisecond
 	f := &fake{content: []byte("a file")}
-	_, stop := start(t, f, nil)
-	until(t, "the first test", func() bool { asked, tests, _ := f.count(); return tests == 1 && asked > 0 })
-	begin := time.Now()
-	f.number.Add(1)
-	time.Sleep(20 * time.Millisecond)
-	f.addJob("job_1", time.Hour)
-	time.Sleep(50 * time.Millisecond)
-	if _, tests, calls := f.count(); tests != 1 || calls != 0 {
-		t.Errorf("before the pause has ended: %d tests, %d scans", tests, calls)
+	var tests []time.Time // read after the worker has ended
+	f.test = func() error { tests = append(tests, time.Now()); return nil }
+	var scanned time.Time
+	f.scan = func(_ context.Context, file io.Reader) (clamav.Result, error) {
+		scanned = time.Now()
+		_, _ = io.Copy(io.Discard, file)
+		return clamav.Result{Verdict: "CLEAN"}, nil
 	}
+	log, stop := start(t, f, nil)
+	until(t, "the first test", func() bool { _, tests, _ := f.count(); return tests == 1 })
+	f.number.Add(1)
+	until(t, "the pause", func() bool { return strings.Contains(log.String(), errWait.Error()) })
+	f.addJob("job_1", time.Hour)
 	until(t, "a scan", func() bool { _, _, n := f.count(); return n == 1 })
 	stop()
-	if d := time.Since(begin); f.tests != 2 || d < 200*time.Millisecond {
-		t.Errorf("%d tests after %v", f.tests, d)
+	if len(tests) != 2 || tests[1].Sub(tests[0]) < testPause || scanned.Before(tests[1]) {
+		t.Errorf("the tests were at %v, the scan at %v", tests, scanned)
 	}
 	if !strings.Contains(f.calls[0], `"signature_version":"28211"`) {
 		t.Errorf("it reports %q", f.calls)
@@ -529,6 +532,20 @@ func TestSendsTheResultAgain(t *testing.T) {
 				t.Errorf("it sends %q and logs %s", got, log)
 			}
 		})
+	}
+}
+
+// The main instance has the result, so there is nothing to give back.
+func TestStopAfterTheResult(t *testing.T) {
+	fast(t)
+	f := &fake{content: []byte("a file")}
+	ctx, cancel := context.WithCancel(t.Context())
+	f.answer = func(string) error { cancel(); return nil }
+	f.addJob("job_1", time.Hour)
+	w := &Worker{Main: f, Engine: f, Parallel: 1, ScanTime: time.Minute, Log: slog.New(slog.DiscardHandler)}
+	w.Run(ctx)
+	if len(f.calls) != 1 || !strings.Contains(f.calls[0], "/result ") {
+		t.Errorf("it reports %q", f.calls)
 	}
 }
 

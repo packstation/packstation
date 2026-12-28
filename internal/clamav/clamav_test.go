@@ -444,8 +444,8 @@ func archives(t *testing.T, e *clamav.Engine) {
 		return string(b)
 	}
 	at := func(offset int, magic string) string { return strings.Repeat("\x00", offset) + magic }
-	part := func(method uint16) string {
-		return "PK\x03\x04\x14\x00\x00\x00" + string([]byte{byte(method), byte(method >> 8)}) + random(16) + "\x01\x00\x00\x00b"
+	part := func(method byte) string {
+		return "PK\x03\x04\x14\x00\x00\x00" + string([]byte{method, 0}) + random(16) + "\x01\x00\x00\x00b"
 	}
 	streamed := func(entries ...string) string { // the sizes follow after the content
 		var b bytes.Buffer
