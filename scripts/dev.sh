@@ -15,10 +15,11 @@ info=$dir/running.env # for scripts/token.sh, empty while nothing runs
 free() { python3 -c 'import socket, sys; s = socket.socket(); s.bind(("127.0.0.1", int(sys.argv[1]))); print(s.getsockname()[1])' "$1" 2>/dev/null; }
 
 mkdir -p "$dir/quarantine" "$dir/release"
-! podman container exists packstation-dev-db || {
+for name in packstation-dev-db packstation-dev-dex; do
+  [ -n "$(podman ps -q --filter "name=^$name\$")" ] || { podman rm -f -v "$name" >/dev/null 2>&1 || true; continue; } # left over, for example after a reboot
   echo "make dev is already running. If not, run: podman stop packstation-dev-db packstation-dev-dex" >&2
   exit 1
-}
+done
 free "$port" >/dev/null || { echo "port $port is in use, choose another one: make dev PORT=8090" >&2; exit 1; }
 dex_port=$(free 0) # the address is part of every token, so it has to be known before Dex starts
 
