@@ -38,6 +38,8 @@ type Config struct {
 	TrustedProxies []string `yaml:"trustedProxies"`
 	Jobs           Jobs     `yaml:"jobs"`
 	Uploads        Uploads  `yaml:"uploads"`
+	// Internal is the port for workers. It needs KeysDir.
+	Internal Internal `yaml:"internal"`
 	// KeysDir is the directory for the private CA, which packstation init creates (PACKSTATION_KEYS_DIR).
 	KeysDir string `yaml:"keysDir"`
 	UI      UI     `yaml:"ui"`
@@ -48,6 +50,11 @@ type UI struct {
 	// PublicURL is the address that people open, such as https://packstation.example.org (PACKSTATION_UI_PUBLIC_URL).
 	PublicURL string `yaml:"publicUrl"`
 	TimeZone  string `yaml:"timeZone"` // of times and dates on pages (PACKSTATION_UI_TIME_ZONE)
+}
+
+// Internal is the port for workers.
+type Internal struct {
+	Listen string `yaml:"listen"` // (PACKSTATION_INTERNAL_LISTEN)
 }
 
 // TLS is the certificate of the public API. Without it, the API is plain HTTP.
@@ -191,6 +198,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"TLS_KEY_FILE":             &cfg.TLS.KeyFile,
 		"LOG_FORMAT":               &cfg.Log.Format,
 		"KEYS_DIR":                 &cfg.KeysDir,
+		"INTERNAL_LISTEN":          &cfg.Internal.Listen,
 		"DATABASE_URL":             &cfg.Database.URL,
 		"DATABASE_MIGRATION_URL":   &cfg.Database.MigrationURL,
 		"OIDC_ISSUER":              &cfg.Auth.OIDC.Issuer,
@@ -308,6 +316,16 @@ func (c Config) validate() error {
 func (c Config) CheckServe() error {
 	if c.Database.URL == "" {
 		return errors.New("database.url is not set")
+	}
+	switch {
+	case c.KeysDir == "" && c.Internal.Listen != "":
+		return errors.New("internal.listen needs keysDir")
+	case c.KeysDir != "" && c.Internal.Listen == "":
+		return errors.New("keysDir needs internal.listen")
+	case c.Internal.Listen != "":
+		if _, _, err := net.SplitHostPort(c.Internal.Listen); err != nil {
+			return fmt.Errorf("internal.listen: %w", err)
+		}
 	}
 	if (c.TLS.CertFile == "") != (c.TLS.KeyFile == "") {
 		return errors.New("tls: set certFile and keyFile, or neither")

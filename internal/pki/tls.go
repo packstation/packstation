@@ -48,29 +48,36 @@ func (ca *CA) ServerTLS(now func() time.Time, log *slog.Logger) *tls.Config {
 	return c
 }
 
+// logEvery is how often a failed renewal is logged. It would otherwise be in the log for every connection.
+const logEvery = time.Hour
+
 type mainCertificate struct {
 	ca    *CA
 	now   func() time.Time
 	log   *slog.Logger
 	issue func(now time.Time) (*tls.Certificate, error) // for tests
 
-	mu    sync.Mutex
-	cert  *tls.Certificate
-	retry time.Time // not before, after a failed renewal
+	mu     sync.Mutex
+	cert   *tls.Certificate
+	retry  time.Time // not before, after a failed renewal
+	logged time.Time
 }
 
 func (m *mainCertificate) get() (*tls.Certificate, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
-	valid := m.cert != nil && now.Before(m.cert.Leaf.NotAfter)
+	valid := m.cert != nil && now.Before(m.cert.Leaf.NotAfter) && !now.Before(m.cert.Leaf.NotBefore) // a clock can be set back
 	if valid && (now.Before(m.cert.Leaf.NotAfter.Add(-RenewBefore)) || now.Before(m.retry) ||
 		m.cert.Leaf.NotAfter.Equal(m.ca.Certificate.NotAfter)) { // a new one would not last longer
 		return m.cert, nil
 	}
 	cert, err := m.issue(now)
 	if err != nil {
-		m.log.Error("cannot renew the certificate of the internal port", "error", err)
+		if now.Sub(m.logged) >= logEvery {
+			m.log.Error("cannot renew the certificate of the internal port", "error", err)
+			m.logged = now
+		}
 		if !valid {
 			return nil, err
 		}

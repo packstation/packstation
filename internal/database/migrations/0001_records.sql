@@ -150,7 +150,9 @@ CREATE TABLE components (
     created_at             timestamptz NOT NULL,
     removed_at             timestamptz,
     joined_at              timestamptz, -- the last time
+    certificates           jsonb NOT NULL DEFAULT '{}', -- which ones the component can use: the package component has the rules
     certificate_expires_at timestamptz,
+    refused_at             timestamptz, -- when a replaced certificate was recorded the last time
     used_at                timestamptz, -- last request, exact to a minute
     used_from              text,
     CHECK ((kind = 'worker') = (cardinality(scanners) > 0)),

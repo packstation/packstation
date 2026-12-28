@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -28,6 +29,7 @@ import (
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/podcd/packstation/internal/pki"
 )
 
 func freeAddress(t *testing.T) string {
@@ -181,11 +183,11 @@ func TestServeUsesTheSettings(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": provider.URL, "jwks_uri": provider.URL, "authorization_endpoint": provider.URL + "/authorize", "token_endpoint": provider.URL, "keys": []any{jose.JSONWebKey{Key: &key.PublicKey, Algorithm: "ES256"}}})
 	}))
 	defer provider.Close()
-	addr := freeAddress(t)
+	addr, workers := freeAddress(t), freeAddress(t)
 	for name, value := range map[string]string{
 		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "QUARANTINE_PATH": t.TempDir(), "RELEASE_PATH": t.TempDir(), "LISTEN": addr,
 		"OIDC_ISSUER": provider.URL, "OIDC_ALLOW_HTTP": "true", "OIDC_API_AUDIENCES": "packstation", "OIDC_USER_ID_CLAIM": "oid", "OIDC_GROUPS_CLAIM": "roles",
-		"KEYS_DIR": t.TempDir(), "TRUSTED_PROXIES": "127.0.0.1", "UI_PUBLIC_URL": "https://p.example", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "OIDC_SCOPES": "openid,roles",
+		"KEYS_DIR": t.TempDir(), "INTERNAL_LISTEN": workers, "TRUSTED_PROXIES": "127.0.0.1", "UI_PUBLIC_URL": "https://p.example", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "OIDC_SCOPES": "openid,roles",
 	} {
 		t.Setenv("PACKSTATION_"+name, value)
 	}
@@ -200,6 +202,14 @@ func TestServeUsesTheSettings(t *testing.T) {
 		t.Errorf("serve without the CA: %v", err)
 	}
 	t.Setenv("PACKSTATION_KEYS_DIR", keys)
+	taken, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", workers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "serve"); err == nil || !strings.Contains(err.Error(), "internal.listen: ") {
+		t.Errorf("serve with a port that is taken: %v", err)
+	}
+	_ = taken.Close()
 	ctx, stop := context.WithCancel(t.Context())
 	root := newRootCommand()
 	root.SetOut(io.Discard)
@@ -242,6 +252,24 @@ func TestServeUsesTheSettings(t *testing.T) {
 		all, _ := io.ReadAll(res.Body)
 		return string(all)
 	}
+	ca, err := pki.Load(filepath.Join(keys, pki.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &http.Transport{TLSClientConfig: pki.ClientTLS(ca.Certificate, func() (*tls.Certificate, error) { return &tls.Certificate{}, nil }, time.Now), ForceAttemptHTTP2: true}
+	defer tr.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+workers+"/internal/v1/renew", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := tr.RoundTrip(req); err != nil {
+		t.Errorf("the internal port: %v", err)
+	} else {
+		body, _ := io.ReadAll(res.Body)
+		if _ = res.Body.Close(); !strings.Contains(string(body), "certificate_required") {
+			t.Errorf("the internal port answers %s", body)
+		}
+	}
 	get := func(path string, claims map[string]any) string { t.Helper(); return ask(http.MethodGet, path, claims) }
 	if body := ask(http.MethodPost, "/api/v1/components/cmp_1/join-token", map[string]any{"oid": "ada", "roles": []string{"admins"}}); !strings.Contains(body, "not_found") {
 		t.Errorf("the server does not use the CA: %s", body)
@@ -252,7 +280,7 @@ func TestServeUsesTheSettings(t *testing.T) {
 	if body := get("/api/v1/events?result=refused", map[string]any{"oid": "ada", "roles": []string{"admins"}}); !strings.Contains(body, `"source_ip":"203.0.113.9"`) {
 		t.Errorf("the client behind the proxy is not recorded: %s", body)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/sign-in", nil)
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/sign-in", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,5 +498,43 @@ func TestInitKeys(t *testing.T) {
 	}
 	if _, err := initKeys(path, false); err == nil || !strings.Contains(err.Error(), "keysDir") {
 		t.Errorf("a file as the directory: %v", err)
+	}
+}
+
+func TestOnePortEndsTheOther(t *testing.T) {
+	lost := errors.New("the port is lost")
+	fails := func(context.Context) error { return lost }
+	runs := func(ctx context.Context) error {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(10 * time.Second):
+			return errors.New("it still runs")
+		}
+	}
+	for _, both := range [][2]func(context.Context) error{{fails, runs}, {runs, fails}} {
+		if err := together(t.Context(), both[0], both[1]); err == nil || err.Error() != lost.Error() {
+			t.Errorf("got %v", err)
+		}
+	}
+}
+
+func TestExpiredCA(t *testing.T) {
+	old, err := pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now().AddDate(-11, 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	for ca, want := range map[*pki.CA]int{old: 1, good: 0} {
+		var log bytes.Buffer
+		watchCA(stopped, ca, slog.New(slog.NewTextHandler(&log, nil)))
+		if n := strings.Count(log.String(), "level=ERROR"); n != want {
+			t.Errorf("%d errors, want %d: %s", n, want, log.String())
+		}
 	}
 }

@@ -1,6 +1,6 @@
 # Workers
 
-A worker scans the files in quarantine. Register each worker before it joins. Requires the `admin` role and [`keysDir`](configuration.md#internal-ca).
+A worker scans the files in quarantine. Register each worker before it joins. Requires the `admin` role and the [internal port](configuration.md#internal-port).
 
 > [!NOTE]
 > The worker is not available yet. You can register workers and create join tokens, but nothing can use them.

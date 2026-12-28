@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -25,27 +26,40 @@ const components = "/api/v1/components"
 // newComponentAPI also returns the database as its owner, who can change the times in it.
 func newComponentAPI(t *testing.T) (http.Handler, *pgxpool.Pool, *pki.CA) {
 	t.Helper()
-	server, owner := dbtest.Empty(t)
-	if _, _, err := database.Migrate(t.Context(), owner, server); err != nil {
+	h, _, owner, ca := newPublicPort(t)
+	return h, owner, ca
+}
+
+// newPublicPort also returns the pool of the public port. It has few connections, as on a small host.
+func newPublicPort(t *testing.T) (h http.Handler, users, owner *pgxpool.Pool, ca *pki.CA) {
+	t.Helper()
+	serverURL, ownerURL := dbtest.Empty(t)
+	if _, _, err := database.Migrate(t.Context(), ownerURL, serverURL); err != nil {
 		t.Fatal(err)
 	}
-	var pools []*pgxpool.Pool
-	for _, url := range []string{server, owner} {
-		db, err := pgxpool.New(t.Context(), url)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(db.Close)
-		pools = append(pools, db)
-	}
-	if _, err := access.Init(t.Context(), pools[0], "admins", operator); err != nil {
-		t.Fatal(err)
-	}
-	ca, err := pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now())
+	u, err := url.Parse(serverURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return checkContract(t, Handler(Options{DB: pools[0], CA: ca, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)})), pools[1], ca
+	q := u.Query()
+	q.Set("pool_max_conns", "4")
+	u.RawQuery = q.Encode()
+	if users, err = database.Open(t.Context(), u.String()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(users.Close)
+	if owner, err = pgxpool.New(t.Context(), ownerURL); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.Close)
+	if _, err := access.Init(t.Context(), users, "admins", operator); err != nil {
+		t.Fatal(err)
+	}
+	ca, err = pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return checkContract(t, Handler(Options{DB: users, CA: ca, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)})), users, owner, ca
 }
 
 func count(t *testing.T, db *pgxpool.Pool, sql string, args ...any) (n int) {

@@ -83,6 +83,13 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		return err
 	}
 	defer func() { _ = ln.Close() }() // if the start fails below
+	var internal net.Listener
+	if ca != nil {
+		if internal, err = lc.Listen(ctx, "tcp", cfg.Internal.Listen); err != nil {
+			return fmt.Errorf("internal.listen: %w", err)
+		}
+		defer func() { _ = internal.Close() }()
+	}
 	var background sync.WaitGroup
 	defer background.Wait()
 	backgroundCtx, stop := context.WithCancel(ctx)
@@ -144,7 +151,49 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 			return ui.Handler(api, ui.Options{Zone: zone, MaxBytes: u.MaxBytes, Workers: ca != nil, Log: log})
 		}
 	}
-	return server.Run(ctx, ln, secure, server.Handler(options), log)
+	if ca == nil {
+		return server.Run(ctx, ln, secure, server.Handler(options), log)
+	}
+	reserved, err := database.Reserve(ctx, db, server.InternalConns)
+	if err != nil {
+		return err
+	}
+	defer reserved.Close()
+	background.Go(func() { watchCA(backgroundCtx, ca, log) })
+	log.Info("listening for workers", "address", internal.Addr().String())
+	return together(ctx,
+		func(ctx context.Context) error { return server.Run(ctx, ln, secure, server.Handler(options), log) },
+		func(ctx context.Context) error {
+			return server.Run(ctx, internal, ca.ServerTLS(time.Now, log), server.InternalHandler(server.InternalOptions{DB: reserved, CA: ca, Log: log}), log)
+		})
+}
+
+// together runs both until ctx ends, or one of them does: one port does not stay open without the other.
+func together(ctx context.Context, a, b func(context.Context) error) error {
+	ctx, end := context.WithCancel(ctx)
+	defer end()
+	ended := make(chan error, 1)
+	go func() {
+		defer end()
+		ended <- b(ctx)
+	}()
+	err := a(ctx)
+	end()
+	return errors.Join(err, <-ended)
+}
+
+// watchCA says once an hour why no worker can connect any more. The server only logs a TLS error for each connection.
+func watchCA(ctx context.Context, ca *pki.CA, log *slog.Logger) {
+	for tick := time.NewTicker(time.Hour); ; {
+		if end := ca.Certificate.NotAfter; !time.Now().Before(end) {
+			log.Error("the internal CA has expired, so no worker can connect", "expired", end)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // noProvider refuses all access tokens: there is nobody who could have issued them.

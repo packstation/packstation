@@ -31,12 +31,19 @@ const migrateLock = 7225_8472
 // database busy.
 const statementTimeout = "10s"
 
+// maxConns is how many connections a pool has, unless the URL sets pool_max_conns. pgx would take the number of CPUs,
+// and on a small host a few slow requests could then keep everybody waiting.
+const maxConns = 16
+
 // Open connects as the user the server runs with. It fails if the schema is not the one this version needs, or if
 // the user could change audit events.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
+	}
+	if conn, err := pgx.ParseConfig(url); err == nil && conn.RuntimeParams["pool_max_conns"] == "" {
+		cfg.MaxConns = maxConns
 	}
 	if _, set := cfg.ConnConfig.RuntimeParams["statement_timeout"]; !set {
 		cfg.ConnConfig.RuntimeParams["statement_timeout"] = statementTimeout
@@ -55,6 +62,18 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("database: %w", err)
 	}
 	return pool, nil
+}
+
+// Reserve returns another pool for the same database with at most conns connections. Whoever uses it cannot take one
+// from the users of the first pool.
+func Reserve(ctx context.Context, pool *pgxpool.Pool, conns int32) (*pgxpool.Pool, error) {
+	cfg := pool.Config()
+	cfg.MaxConns, cfg.MinConns, cfg.MinIdleConns = conns, 0, 0
+	reserved, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	return reserved, nil
 }
 
 func check(ctx context.Context, pool *pgxpool.Pool) error {

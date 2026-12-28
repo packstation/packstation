@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Page}}<div class="page-head"><h1>Workers</h1>{{if not (or .Off .Alone)}}<a class="btn btn-primary" href="/workers/new">Add a worker</a>{{end}}</div>
-{{if .Alone}}{{else if .Off}}<div class="notice t-stop gap-under">{{template "icon" "alert"}}<div><strong>Workers cannot join</strong><p>Set <span class="value">keysDir</span> in the configuration</p></div></div>
+{{if .Alone}}{{else if .Off}}<div class="notice t-stop gap-under">{{template "icon" "alert"}}<div><strong>Workers cannot join</strong><p>Set <span class="value">internal.listen</span> and <span class="value">keysDir</span> in the configuration</p></div></div>
 {{else if not .Rows}}<div class="notice t-stop gap-under">{{template "icon" "alert"}}<div><strong>No file is scanned without a worker</strong></div></div>{{end}}
 {{with .Shown}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}" data-secret><div class="stack"><h2 id="question-h">Join token for {{visible .Name}}</h2>
 <div class="field"><p class="value token whole" id="secret">{{.Value}}</p><span class="help">Works once, until {{until .End}}. Not shown again.</span></div>

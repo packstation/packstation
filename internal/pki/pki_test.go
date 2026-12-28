@@ -417,6 +417,12 @@ func TestMainCertificateRenewsItself(t *testing.T) {
 		return c
 	}
 	first := get()
+	now = first.Leaf.NotBefore.Add(-time.Hour) // the clock was ahead when it was issued, and is right again
+	if early := get(); early == first || early.Leaf.NotBefore.After(now) {
+		t.Errorf("a certificate that is not valid yet is used: from %v, now %v", early.Leaf.NotBefore, now)
+	}
+	now, m.cert = start, nil
+	first = get()
 	now = start.Add(Lifetime - RenewBefore - time.Second)
 	if get() != first {
 		t.Error("renewed too early")
