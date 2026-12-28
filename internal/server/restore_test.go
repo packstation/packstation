@@ -127,6 +127,37 @@ func TestFinishRestore(t *testing.T) {
 	}
 }
 
+// Releases that were not complete before a restore. An admin can reject them in restore mode. After it, a retry needs a new
+// decision, and the authorization from before is never used.
+func TestUnfinishedReleaseAfterARestore(t *testing.T) {
+	s := newScanning(t)
+	s.policy(byHand)
+	id, bad := s.waiting("CLEAN"), s.waiting("CLEAN")
+	for _, file := range []string{id, bad} {
+		expect(t, "release", s.release("bob:leads", file, toStaff, ""), 202, "")
+	}
+	old := s.value("SELECT string_agg(id, ' ') FROM authorizations")
+	restored(t, s.db)
+
+	path := func(file, action string) string { return submissions + "/" + file + "/" + action }
+	if a := call(t, s, admin, "GET", submissions+"/"+id, ""); a.body["state"] != "RELEASE_FAILED" || a.body["state_reason"] != "The database was restored." {
+		t.Errorf("in restore mode: %s", a.Body)
+	}
+	expect(t, "retry in restore mode", call(t, s, admin, "POST", path(id, "retry"), ""), 503, "restore_mode")
+	expect(t, "reject in restore mode", call(t, s, admin, "POST", path(bad, "reject"), `{"reason":"It was revoked"}`), 200, "")
+	s.exec("UPDATE instance SET finished_at = clock_timestamp()")
+
+	expect(t, "retry", call(t, s, "bob:leads", "POST", path(id, "retry"), ""), 409, "evaluation_outdated")
+	if s.state(id) != "PENDING_RELEASE" || s.state(bad) != "REJECTED" || s.value("SELECT count(*) FROM jobs WHERE kind = 'release' AND status IN ('waiting', 'running')") != "0" {
+		t.Errorf("states %s and %s", s.state(id), s.state(bad))
+	}
+	expect(t, "a new decision", s.release("bob:leads", id, toStaff, ""), 202, "")
+	s.copied(id, "RELEASED")
+	if used := s.value("SELECT string_agg(authorization_id, ' ') FROM releases"); used == "" || strings.Contains(old, used) {
+		t.Errorf("released with %q, the ones from before are %q", used, old)
+	}
+}
+
 // The identity is not the one in the table, and nobody has told Packstation.
 func TestRestoreNotAnnounced(t *testing.T) {
 	p := newPort(t)

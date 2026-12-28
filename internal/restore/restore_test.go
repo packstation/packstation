@@ -157,6 +157,55 @@ func TestFinish(t *testing.T) {
 	}
 }
 
+// A release that was not complete in the backup needs a new decision. Nothing happens to one that was, or to a file that
+// waits for something else, and --moved does nothing at all.
+func TestUnfinishedReleases(t *testing.T) {
+	db := dbtest.New(t)
+	for _, sql := range []string{
+		"INSERT INTO users (id, issuer, subject) VALUES ('usr_1', 'i', 'ada')",
+		"INSERT INTO policy_versions (version, document) VALUES (1, '')",
+		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+			SELECT id, 'usr_1', '{}', 'f', '{main}', now(), state, now()
+			FROM (VALUES ('waits', 'RELEASING'), ('runs', 'RELEASING'), ('done', 'RELEASED'), ('failed', 'RELEASE_FAILED'), ('scans', 'INSPECTING')) s (id, state)`,
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
+			SELECT 'evl_' || id, id, false, 1, repeat('a', 64), '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', now() FROM submissions`,
+		"INSERT INTO authorizations (id, evaluation_id, releaser) SELECT 'aut_' || id, 'evl_' || id, 'usr_1' FROM submissions WHERE id <> 'scans'",
+		`INSERT INTO jobs (id, submission_id, uploader, kind, authorization_id, status, attempts, holder, taken_at, held_until)
+			SELECT 'job_' || s.id, s.id, 'usr_1', 'release', 'aut_' || s.id, status, 1, 'main-1', now(), now() + interval '1 hour'
+			FROM (VALUES ('waits', 'waiting'), ('runs', 'running'), ('done', 'finished'), ('failed', 'failed')) s (id, status)`,
+		"INSERT INTO jobs (id, submission_id, uploader, kind, scanner) VALUES ('job_scans', 'scans', 'usr_1', 'scan', 'clamav')",
+		"UPDATE instance SET table_id = 1",
+	} {
+		if _, err := db.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const all = "SELECT string_agg(concat_ws(' ', s.id, s.state, j.status, s.state_reason), ', ' ORDER BY s.id) FROM submissions s JOIN jobs j ON j.submission_id = s.id"
+	before := value(t, db, all)
+	if err := moved(t, db); err != nil {
+		t.Fatal(err)
+	}
+	if got := value(t, db, all); got != before {
+		t.Errorf("after a move: %s", got)
+	}
+
+	for _, want := range []int{2, 0} {
+		if r := begin(t, db); r.Releases != want {
+			t.Errorf("%d releases were stopped, want %d", r.Releases, want)
+		}
+	}
+	if got, want := value(t, db, all), "done RELEASED finished, failed RELEASE_FAILED failed, runs RELEASE_FAILED failed The database was restored., "+
+		"scans INSPECTING waiting, waits RELEASE_FAILED failed The database was restored."; got != want {
+		t.Errorf("after a restore: %s", got)
+	}
+	if got := value(t, db, "SELECT string_agg(concat_ws(' ', actor_type, submission_id, reason), ', ' ORDER BY seq) FROM audit_events WHERE action = 'submission.fail_release'"); got != "system runs The database was restored., system waits The database was restored." {
+		t.Errorf("events: %s", got)
+	}
+	if got := value(t, db, "SELECT string_agg(details->>'unfinished_releases', ' ' ORDER BY seq) FROM audit_events WHERE action = 'instance.restore'"); got != "2 0" {
+		t.Errorf("in the events of the restore: %s", got)
+	}
+}
+
 func TestMoved(t *testing.T) {
 	db := dbtest.New(t)
 	if err := moved(t, db); !errors.Is(err, ErrNotMoved) {

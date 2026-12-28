@@ -104,6 +104,13 @@ func Skip(ctx context.Context, tx pgx.Tx, n int) (before, after string, err erro
 	return from.Name(), to.Name(), nil
 }
 
+// CurrentEvaluation is the SQL for the current evaluation of a submission: the last one of the requested audience.
+// Everything that needs it uses this. The time of an evaluation does not say which one is last, because a clock can step
+// back.
+func CurrentEvaluation(submission string) string {
+	return "(SELECT * FROM evaluations WHERE submission_id = " + submission + " AND NOT for_release ORDER BY seq DESC LIMIT 1)"
+}
+
 // Preview says how many of the files that wait for a release would get each outcome at the given time. It changes
 // nothing.
 func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (map[Outcome]int, error) {
@@ -119,14 +126,12 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (m
 	if err != nil {
 		return nil, fmt.Errorf("preview policy: %w", err)
 	}
-	// The results are those of the current evaluation, which is the latest one of the requested audience.
+	// The results are those of the current evaluation.
 	rows, err = db.Query(ctx, `
 		SELECT s.id, s.uploader, s.uploader_groups, s.uploader_groups_unknown, s.requested_audience, s.requested_destinations,
 			v.id, j.scanner, v.verdict, v.finished_at, v.signature_time
 		FROM submissions s
-		LEFT JOIN LATERAL (
-			SELECT id FROM evaluations WHERE submission_id = s.id AND NOT for_release ORDER BY evaluated_at DESC, id DESC LIMIT 1
-		) e ON true
+		LEFT JOIN LATERAL `+CurrentEvaluation("s.id")+` e ON true
 		LEFT JOIN evaluation_evidence ee ON ee.evaluation_id = e.id
 		LEFT JOIN evidence v ON v.id = ee.evidence_id
 		LEFT JOIN jobs j ON j.id = v.job_id

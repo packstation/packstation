@@ -10,12 +10,60 @@ Open **Release queue** to see the files you may release. Requires the `releaser`
 
 - **Scan** is the [result of the scan](files.md#scan-results).
 - **Waiting** is the time since the upload.
-- **Scan again** starts a [new scan](files.md#scan-a-file-again). For a failed release, this is not implemented yet.
+- **Scan again** starts a [new scan](files.md#scan-a-file-again), or [copies the file again](#retry-a-failed-release) after a failed release.
 - Your own uploads are only in the queue if you have the `self_release` role. They are always in [Your files](files.md).
 - With a [limited role](roles.md#limit-a-releaser), the queue has only the files of the groups and users next to its title. The numbers on the tabs count only these files.
 - **Misleading name** marks a filename with characters that change how other programs show it. Packstation shows them by their code, for example `invoice[U+202E]fdp.exe`.
 
-Select a file to see its uploader, SHA-256, scan results, history and the requested audience. Releasing and rejecting files is not implemented yet.
+Select a file to see its uploader, SHA-256, scan results, history and the requested audience. To release or reject it, use the API. The buttons are not implemented yet.
+
+## Release a file
+
+1. **Read the file** and check its scan results and `evaluation`:
+
+   ```bash
+   curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/submissions/$id | jq
+   ```
+
+2. **Release it** to users and groups. `evaluation_id` is the `id` of the evaluation you read:
+
+   ```bash
+   curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+     http://127.0.0.1:8080/api/v1/submissions/$id/release \
+     -d '{"evaluation_id": "evl_...", "audience": {"groups": ["research"]}, "expires_at": "2027-01-31T00:00:00Z"}' | jq
+   ```
+
+Packstation evaluates the policy again with this audience, then copies the file to the release store. It compares the SHA-256 of the copy with the upload. The state changes from `RELEASING` to `RELEASED` when the copy is complete.
+
+- `audience` can contain `groups`, `users` and `"uploader": true`. It replaces the audience the uploader requested.
+- `expires_at` is optional, and at most 10 years ahead. If it passes before the copy is complete, the file is not released and the state changes to `RELEASE_FAILED`.
+- `reason` is required for a file that a scanner did not find clean, and for your own uploads. Your own uploads also require the `self_release` role. Only users with the permission `submissions:read` can read the reason.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| `403` | `own_upload` | You uploaded the file, or you are responsible for the service account that did |
+| `409` | `evaluation_outdated` | The evaluation, the policy or the age of the scan results changed. Read the file again before you decide. |
+| `409` | `state_conflict` | The file does not wait for a release, for example because another releaser was faster |
+| `422` | `policy_denied` | The policy denies this audience. `rule` is the name of the rule, and `fields` lists the denied users and groups. |
+
+## Reject a file
+
+Requires a reason, which the uploader can read:
+
+```bash
+curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/api/v1/submissions/$id/reject -d '{"reason": "Wrong version"}' | jq
+```
+
+You can reject files in the states `PENDING_RELEASE`, `INSPECTION_FAILED` and `RELEASE_FAILED`. This cannot be undone.
+
+## Retry a failed release
+
+If the copy fails, Packstation tries it again, by default three times. Then the state is `RELEASE_FAILED`. Check the server log and the [storage](configuration.md#storage), then call `POST /api/v1/submissions/{id}/retry`. The file is released to the same audience.
+
+If the policy has changed, the scan results are too old or `expires_at` has passed, the request returns `409` with the code `evaluation_outdated`. The file then needs a new decision, or a new scan first.
+
+If the server log says `these are not the bytes that were uploaded`, the bytes in quarantine have changed. Do not retry. Reject the file and find out what changed them.
 
 ## Search
 

@@ -221,6 +221,7 @@ func wrongIn(r inspection.Report) (wrong []field) {
 	no(!readable(r.EngineVersion, maxVersion), "engine_version", fmt.Sprintf("Can have %d characters.", maxVersion))
 	no(!readable(r.SignatureVersion, maxVersion), "signature_version", fmt.Sprintf("Can have %d characters.", maxVersion))
 	no(r.SignatureTime != nil && r.SignatureTime.After(time.Now().Add(clockSkew)), "signature_time", "Is in the future.")
+	no(r.SignatureTime != nil && r.SignatureTime.UTC().Year() < 2000, "signature_time", "Is before the year 2000.") // no answer can contain a year below 0
 	return wrong
 }
 

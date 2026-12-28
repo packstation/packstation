@@ -1,0 +1,191 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/podcd/packstation/internal/access"
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/release"
+	"github.com/podcd/packstation/internal/submission"
+	"github.com/podcd/packstation/internal/workflow"
+)
+
+const maxReason = 2000
+
+const maxYears = 10 // until something ends
+
+// checkEnd checks when something ends, and changes it to UTC. A time without a limit can be in a year that no answer can
+// contain, and its time zone can move it there.
+func checkEnd(end *time.Time) (wrong []field) {
+	if end == nil {
+		return nil
+	}
+	*end = end.UTC()
+	now := time.Now()
+	if !end.After(now) {
+		return []field{{"expires_at", "This is in the past."}}
+	}
+	if end.After(now.AddDate(maxYears, 0, 0)) {
+		return []field{{"expires_at", fmt.Sprintf("Use a time in the next %d years.", maxYears)}}
+	}
+	return nil
+}
+
+// noLines removes what a longer text can contain although it is not visible: line breaks, and what checkFilename accepts.
+var noLines = strings.NewReplacer("\r\n", "", "\n", "", "\u200c", "", "\u200d", "")
+
+func outdated() *problem {
+	return &problem{status: http.StatusConflict, code: "evaluation_outdated", message: "The submission is evaluated or scanned again. Read it again before you release it."}
+}
+
+// checkReason removes spaces around the text.
+func checkReason(reason *string) (wrong []field) {
+	if *reason = strings.TrimSpace(*reason); *reason == "" {
+		return []field{{"reason", "Enter a reason."}}
+	}
+	if utf8.RuneCountInString(*reason) > maxReason {
+		return []field{{"reason", fmt.Sprintf("Use at most %d characters.", maxReason)}}
+	}
+	if !legible(noLines.Replace(*reason)) {
+		return []field{{"reason", "Use only visible characters and line breaks."}}
+	}
+	return nil
+}
+
+func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller) error {
+	var f access.File
+	if err := a.mayChange(r, c, func(file access.File) bool { f = file; return c.CanOn(f, access.SubmissionsRelease) }); err != nil {
+		return err
+	}
+	c.upload = r.PathValue("id")
+	if !c.CanRelease(f) {
+		return a.refuseOwnUpload(r, c)
+	}
+	var in struct {
+		Evaluation   string     `json:"evaluation_id"`
+		Audience     audience   `json:"audience"`
+		Destinations []string   `json:"destinations"`
+		ExpiresAt    *time.Time `json:"expires_at"`
+		Reason       *string    `json:"reason"`
+	}
+	body, err := decode(w, r, &in)
+	if err != nil {
+		return err
+	}
+	var wrong []field
+	if in.Evaluation == "" {
+		wrong = append(wrong, field{"evaluation_id", "Name the evaluation that you have seen."})
+	}
+	sent := in.Audience // check removes what is there twice
+	wrong = append(wrong, in.Audience.check("audience")...)
+	wrong = append(wrong, checkDestinations("destinations", in.Destinations)...)
+	wrong = append(wrong, checkEnd(in.ExpiresAt)...)
+	request := release.Request{Evaluation: in.Evaluation, Destinations: []string{access.Main}, ExpiresAt: in.ExpiresAt}
+	if in.Reason != nil {
+		wrong = append(wrong, checkReason(in.Reason)...)
+		request.Reason = *in.Reason
+	}
+	if len(wrong) > 0 {
+		return invalid(wrong...)
+	}
+	request.Audience = workflow.Audience{Uploader: in.Audience.Uploader, Users: in.Audience.Users, Groups: in.Audience.Groups}
+
+	err = a.once(w, r, c, body, http.StatusAccepted, func(tx pgx.Tx) (any, error) {
+		s, refused, err := a.Releases.Release(r.Context(), tx, c.User, c.upload, request, c.source)
+		denied, unknown := (*release.DeniedError)(nil), (*submission.AudienceError)(nil)
+		switch {
+		case errors.As(err, &unknown):
+			return nil, invalid(sent.unknown("audience", unknown)...)
+		case errors.Is(err, workflow.ErrNotAllowed):
+			return nil, stateConflict("The submission does not wait for a release.")
+		case errors.Is(err, release.ErrOwnReason):
+			return nil, invalid(field{"reason", "Required when you release your own upload."})
+		case errors.Is(err, release.ErrScanReason):
+			return nil, invalid(field{"reason", "Required because a scanner did not find the file clean."})
+		case err != nil:
+			return nil, err
+		case errors.As(refused, &denied):
+			return policyDenied(denied, sent), nil
+		case refused != nil:
+			return outdated(), nil //nolint:nilerr // what the transaction did for the refusal is kept
+		}
+		return s, nil
+	})
+	if errors.Is(err, release.ErrOwnUpload) { // the permission for own uploads ended while the request was sent
+		return a.refuseOwnUpload(r, c)
+	}
+	return err
+}
+
+func (a *api) refuseOwnUpload(r *http.Request, c caller) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout) // who hangs up must not get around the record
+	defer cancel()
+	err := audit.Record(ctx, a.DB, audit.Event{Source: c.source, Action: c.route.action, Result: audit.Refused, SubmissionID: c.upload, Details: map[string]any{"own_upload": true}})
+	if err != nil {
+		return err
+	}
+	return &problem{status: http.StatusForbidden, code: "own_upload", message: "This is your own upload, so somebody else has to release it."}
+}
+
+// policyDenied names what the policy denies by its place in the request.
+func policyDenied(no *release.DeniedError, sent audience) *problem {
+	p := &problem{status: http.StatusUnprocessableEntity, code: "policy_denied", message: "Policy does not allow this release."}
+	rule := &no.Rule
+	if no.Rule == "" {
+		rule = nil
+	}
+	p.rule = &rule
+	for i, g := range sent.Groups {
+		if slices.Contains(no.Blocked.Groups, g) {
+			p.fields = append(p.fields, field{fmt.Sprintf("audience.groups[%d]", i), g + " is not allowed."})
+		}
+	}
+	for i, u := range sent.Users {
+		if slices.Contains(no.Blocked.Users, u) {
+			p.fields = append(p.fields, field{fmt.Sprintf("audience.users[%d]", i), "This user is not allowed."})
+		}
+	}
+	if no.Blocked.Uploader {
+		p.fields = append(p.fields, field{"audience.uploader", "The uploader is not allowed."})
+	}
+	if p.fields == nil {
+		p.fields = []field{{"audience", "This combination is not allowed."}}
+	}
+	return p
+}
+
+func (a *api) rejectSubmission(w http.ResponseWriter, r *http.Request, c caller) error {
+	if err := a.mayChange(r, c, func(f access.File) bool { return c.CanOn(f, access.SubmissionsReject) }); err != nil {
+		return err
+	}
+	c.upload = r.PathValue("id")
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	body, err := decode(w, r, &in)
+	if err != nil {
+		return err
+	}
+	if wrong := checkReason(&in.Reason); wrong != nil {
+		return invalid(wrong...)
+	}
+	return a.once(w, r, c, body, http.StatusOK, func(tx pgx.Tx) (any, error) {
+		if err := c.lock(r.Context(), tx, access.SubmissionsReject); err != nil {
+			return nil, err
+		}
+		s, err := a.Submissions.Reject(r.Context(), tx, c.User, c.upload, in.Reason, c.source)
+		if errors.Is(err, workflow.ErrNotAllowed) {
+			return nil, stateConflict("The submission can no longer be rejected.")
+		}
+		return s, err
+	})
+}

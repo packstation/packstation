@@ -111,20 +111,40 @@ func codes(findings []Finding) (all []string) {
 	return all
 }
 
-// Evaluate applies the policy in force to a submission in the state Evaluating, and moves it to where the outcome
-// says. Every result of the submission counts, also those of earlier inspections: a new scan never hides an old finding.
-func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) error {
-	fail := func(err error) error { return fmt.Errorf("evaluate submission: %w", err) }
+// Request is whom somebody wants to release a file to.
+type Request struct {
+	Audience     *workflow.Audience
+	Destinations []string
+}
+
+// Evaluation is a decision of the policy that was stored, with what it was made from.
+type Evaluation struct {
+	policy.Decision
+	ID            string
+	PolicyVersion int
+	Policy        *policy.Policy
+	Input         policy.Input
+}
+
+// Judge applies the policy in force to a submission and stores the evaluation. Every result of the submission counts,
+// also those of earlier inspections: a new scan never hides an old finding.
+//
+// Without a request, it is about what the uploader has asked for, and becomes the current evaluation.
+func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evaluation, error) {
+	fail := func(err error) (Evaluation, error) {
+		return Evaluation{}, fmt.Errorf("evaluate submission: %w", err)
+	}
 	in := policy.Input{}
 	var digest string
-	var repeated bool // the last evaluation already asked for another scan
 	err := tx.QueryRow(ctx, `
-		SELECT s.uploader, s.uploader_groups, s.uploader_groups_unknown, s.requested_audience, s.requested_destinations, o.digest, clock_timestamp(),
-			coalesce((SELECT outcome = 'INDETERMINATE' FROM evaluations WHERE submission_id = s.id AND NOT for_release ORDER BY evaluated_at DESC, id DESC LIMIT 1), false)
+		SELECT s.uploader, s.uploader_groups, s.uploader_groups_unknown, s.requested_audience, s.requested_destinations, o.digest, clock_timestamp()
 		FROM submissions s JOIN objects o ON o.submission_id = s.id WHERE s.id = $1 FOR UPDATE OF s`, submission).
-		Scan(&in.Uploader, &in.UploaderGroups, &in.UploaderGroupsUnknown, &in.Audience, &in.Destinations, &digest, &in.At, &repeated)
+		Scan(&in.Uploader, &in.UploaderGroups, &in.UploaderGroupsUnknown, &in.Audience, &in.Destinations, &digest, &in.At)
 	if err != nil {
 		return fail(err)
+	}
+	if r != nil {
+		in.Audience, in.Destinations = r.Audience, r.Destinations
 	}
 	inForce, err := policy.Current(ctx, tx)
 	if err != nil {
@@ -151,47 +171,92 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 		return fail(err)
 	}
 
-	d := p.Evaluate(in)
-	evaluation := id.New("evl")
+	e := Evaluation{Decision: p.Evaluate(in), ID: id.New("evl"), PolicyVersion: inForce.Number, Policy: p, Input: in}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, uploader_groups_unknown, group_members, audience,
 			destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at)
-		VALUES ($1, $2, false, $3, $4, $5, $6, $7, $8, $9, $10, $11, nullif($12, ''), nullif($13, ''), $14, $15)`,
-		evaluation, submission, inForce.Number, digest, in.UploaderGroups, in.UploaderGroupsUnknown, in.Members, in.Audience,
-		in.Destinations, d.Outcome, d.Code, d.Scanner, d.Rule, d.ValidUntil, in.At)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, nullif($13, ''), nullif($14, ''), $15, $16)`,
+		e.ID, submission, r != nil, inForce.Number, digest, in.UploaderGroups, in.UploaderGroupsUnknown, in.Members, in.Audience,
+		in.Destinations, e.Outcome, e.Code, e.Scanner, e.Rule, e.ValidUntil, in.At)
 	if err != nil {
 		return fail(err)
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO evaluation_evidence (evaluation_id, evidence_id)
-		SELECT $1, v.id FROM evidence v JOIN jobs j ON j.id = v.job_id WHERE j.submission_id = $2 AND v.digest = $3`, evaluation, submission, digest)
+		SELECT $1, v.id FROM evidence v JOIN jobs j ON j.id = v.job_id WHERE j.submission_id = $2 AND v.digest = $3`, e.ID, submission, digest)
 	if err != nil {
 		return fail(err)
 	}
+	return e, nil
+}
 
-	step := workflow.Step{
-		Source:     audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: correlationID},
-		Submission: submission, EvaluationID: evaluation, Reason: d.Message(),
+// Evaluate judges a submission in the state Evaluating, and moves it to where the outcome says.
+func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) error {
+	fail := func(err error) error { return fmt.Errorf("evaluate submission: %w", err) }
+	var repeated bool // the last evaluation already asked for another scan
+	err := tx.QueryRow(ctx, "SELECT coalesce((SELECT outcome = 'INDETERMINATE' FROM "+policy.CurrentEvaluation("$1")+" e), false)", submission).Scan(&repeated)
+	if err != nil {
+		return fail(err)
 	}
+	e, err := Judge(ctx, tx, submission, nil)
+	if err != nil {
+		return err
+	}
+	step := e.step(submission, correlationID)
 	switch {
-	case d.Outcome == policy.AllowAutomatic:
-		_, err = tx.Exec(ctx, "INSERT INTO authorizations (id, evaluation_id, policy_rule) VALUES ($1, $2, $3)", id.New("aut"), evaluation, d.Rule)
-		if err == nil {
-			err = queue.AddRelease(ctx, tx, submission)
+	case e.Outcome == policy.AllowAutomatic:
+		if _, err := Authorize(ctx, tx, submission, Authorization{Evaluation: e.ID, Rule: e.Rule}); err != nil {
+			return fail(err)
 		}
 		step.To = workflow.Releasing
-	case d.Outcome == policy.RequireApproval:
+	case e.Outcome == policy.RequireApproval:
 		step.To = workflow.PendingRelease
-	case d.Outcome == policy.Deny:
+	case e.Outcome == policy.Deny:
 		step.To = workflow.Rejected
-	case d.TooOld() && !repeated:
-		err = queue.AddScans(ctx, tx, submission, p.Scanners.Required)
-		step.To = workflow.Quarantined
+	case e.TooOld() && !repeated:
+		return e.Rescan(ctx, tx, submission, correlationID)
 	default:
 		step.To = workflow.InspectionFailed
 	}
-	if err != nil {
-		return fail(err)
-	}
 	return workflow.Move(ctx, tx, step)
+}
+
+func (e Evaluation) step(submission, correlationID string) workflow.Step {
+	return workflow.Step{
+		Source:     audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: correlationID},
+		Submission: submission, EvaluationID: e.ID, Reason: e.Message(),
+	}
+}
+
+// Rescan sends a submission back to quarantine, because this evaluation found a result too old.
+func (e Evaluation) Rescan(ctx context.Context, tx pgx.Tx, submission, correlationID string) error {
+	if err := queue.AddScans(ctx, tx, submission, e.Policy.Scanners.Required); err != nil {
+		return err
+	}
+	step := e.step(submission, correlationID)
+	step.To = workflow.Quarantined
+	return workflow.Move(ctx, tx, step)
+}
+
+// Authorization is the permission to release a file, given by a person or by a rule of the policy.
+type Authorization struct {
+	Evaluation string // of the audience and destinations
+	Releaser   string // user ID; empty: a rule
+	Rule       string
+	Reason     string
+	ExpiresAt  *time.Time
+}
+
+// Authorize stores the permission and adds the job that copies the file. It goes into the transaction that moves the
+// submission to Releasing.
+func Authorize(ctx context.Context, tx pgx.Tx, submission string, a Authorization) (authorization string, err error) {
+	authorization = id.New("aut")
+	_, err = tx.Exec(ctx, `
+		INSERT INTO authorizations (id, evaluation_id, releaser, policy_rule, reason, expires_at, created_at)
+		VALUES ($1, $2, nullif($3, ''), nullif($4, ''), nullif($5, ''), $6, clock_timestamp())`,
+		authorization, a.Evaluation, a.Releaser, a.Rule, a.Reason, a.ExpiresAt)
+	if err != nil {
+		return "", fmt.Errorf("authorize release: %w", err)
+	}
+	return authorization, queue.AddRelease(ctx, tx, submission, authorization)
 }

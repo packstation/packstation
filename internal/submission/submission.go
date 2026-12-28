@@ -46,11 +46,11 @@ func (e *LimitError) Error() string { return fmt.Sprintf("%s: %d of %d", e.Name,
 // AudienceError names a user or group in a request that does not exist.
 type AudienceError struct {
 	Kind  string // users or groups
-	Index int
+	Value string
 }
 
 func (e *AudienceError) Error() string {
-	return fmt.Sprintf("audience.%s[%d] does not exist", e.Kind, e.Index)
+	return fmt.Sprintf("%q in audience.%s does not exist", e.Value, e.Kind)
 }
 
 // Submissions are all submissions of an instance.
@@ -93,10 +93,12 @@ type Submission struct {
 	Compliance     Compliance     `json:"compliance"`
 	Upload         *Upload        `json:"upload"`
 	Evaluation     *Evaluation    `json:"evaluation"`
-	OwnUpload      *bool          `json:"own_upload,omitempty"` // left out if the caller cannot release the file
-	ReleaseID      *string        `json:"release_id"`
-	CreatedAt      time.Time      `json:"created_at"`
-	StateChangedAt time.Time      `json:"state_changed_at"`
+	// Authorization is left out if the caller must not see it, and null unless a release is in progress or has failed.
+	Authorization  **Authorization `json:"authorization,omitempty"`
+	OwnUpload      *bool           `json:"own_upload,omitempty"` // left out if the caller cannot release the file
+	ReleaseID      *string         `json:"release_id"`
+	CreatedAt      time.Time       `json:"created_at"`
+	StateChangedAt time.Time       `json:"state_changed_at"`
 
 	groups   []string
 	audience *workflow.Audience
@@ -143,6 +145,16 @@ type Evaluation struct {
 	audience *workflow.Audience
 }
 
+// Authorization is what a release in progress, or a failed one, uses.
+type Authorization struct {
+	ID           string     `json:"id"`
+	Audience     *Audience  `json:"audience"`
+	Destinations []string   `json:"destinations"`
+	ExpiresAt    *time.Time `json:"expires_at"`
+
+	audience *workflow.Audience
+}
+
 // Reason is what decided an evaluation.
 type Reason struct {
 	Code    string   `json:"code"`
@@ -185,7 +197,7 @@ func (m *Submissions) Create(ctx context.Context, tx pgx.Tx, user access.User, n
 		return Submission{}, &LimitError{"open_submissions", m.MaxOpen, open}
 	}
 	if n.Audience != nil {
-		if err := known(ctx, tx, n.Audience); err != nil {
+		if err := Known(ctx, tx, n.Audience); err != nil {
 			return Submission{}, err
 		}
 	}
@@ -198,13 +210,15 @@ func (m *Submissions) Create(ctx context.Context, tx pgx.Tx, user access.User, n
 	return m.Read(ctx, tx, user, id)
 }
 
-func known(ctx context.Context, tx pgx.Tx, a *workflow.Audience) error {
+// Known returns an *AudienceError if a user or a group in the audience does not exist. Until the end of the transaction,
+// none of the groups can be deleted.
+func Known(ctx context.Context, tx pgx.Tx, a *workflow.Audience) error {
 	for _, named := range []struct {
 		kind, sql string
 		values    []string
 	}{
 		{"users", "SELECT id FROM users WHERE id = ANY ($1)", a.Users},
-		{"groups", "SELECT name FROM groups WHERE name = ANY ($1) AND deleted_at IS NULL", a.Groups},
+		{"groups", "SELECT name FROM groups WHERE name = ANY ($1) AND deleted_at IS NULL FOR KEY SHARE", a.Groups},
 	} {
 		rows, err := tx.Query(ctx, named.sql, named.values)
 		if err != nil {
@@ -214,9 +228,9 @@ func known(ctx context.Context, tx pgx.Tx, a *workflow.Audience) error {
 		if err != nil {
 			return fmt.Errorf("check audience: %w", err)
 		}
-		for i, value := range named.values {
+		for _, value := range named.values {
 			if !slices.Contains(found, value) {
-				return &AudienceError{named.kind, i}
+				return &AudienceError{named.kind, value}
 			}
 		}
 	}
@@ -324,9 +338,15 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, ar
 		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.created_at, s.state_changed_at,
 			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), r.id,
 			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until,
-			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id), `+access.ResponsibleColumns+`
+			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id), `+access.ResponsibleColumns+`,
+			z.id, z.audience, z.destinations, z.expires_at
 		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN service_accounts a ON a.user_id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN releases r ON r.submission_id = s.id
-			LEFT JOIN LATERAL (SELECT * FROM evaluations WHERE submission_id = s.id AND NOT for_release ORDER BY evaluated_at DESC, id DESC LIMIT 1) v ON true
+			LEFT JOIN LATERAL `+policy.CurrentEvaluation("s.id")+` v ON true
+			LEFT JOIN LATERAL (
+				SELECT a.id, e.audience, e.destinations, a.expires_at
+				FROM jobs j JOIN authorizations a ON a.id = j.authorization_id JOIN evaluations e ON e.id = a.evaluation_id
+				WHERE s.state IN ('RELEASING', 'RELEASE_FAILED') AND j.submission_id = s.id ORDER BY j.seq DESC LIMIT 1
+			) z ON true
 		WHERE `+user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)+" AND "+condition, args)
 	if err != nil {
 		return nil, fmt.Errorf("read submissions: %w", err)
@@ -350,15 +370,23 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	var version *int
 	var at *time.Time
 	var file access.File
+	var authorization *string
+	var z Authorization
 	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt,
 		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID,
-		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers)
+		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers,
+		&authorization, &z.audience, &z.Destinations, &z.ExpiresAt)
 	if err != nil {
 		return s, err
 	}
 	s.Uploader.Person = *access.NewPerson(person[0], person[1], person[2], person[3])
 	if full {
 		s.Uploader.Email = &email
+		used := (*Authorization)(nil)
+		if authorization != nil {
+			z.ID, used = *authorization, &z
+		}
+		s.Authorization = &used
 	} else if s.State.ReasonHidden() {
 		s.StateReason = nil
 	}
@@ -436,6 +464,9 @@ func addNames(ctx context.Context, db querier, all []Submission) error {
 		if s.Evaluation != nil {
 			s.Evaluation.Audience = named(s.Evaluation.audience)
 		}
+		if s.Authorization != nil && *s.Authorization != nil {
+			(*s.Authorization).Audience = named((*s.Authorization).audience)
+		}
 	}
 	return nil
 }
@@ -446,6 +477,9 @@ func (s Submission) audiences() (all []workflow.Audience) {
 	}
 	if s.Evaluation != nil && s.Evaluation.audience != nil {
 		all = append(all, *s.Evaluation.audience)
+	}
+	if s.Authorization != nil && *s.Authorization != nil {
+		all = append(all, *(*s.Authorization).audience)
 	}
 	return all
 }
@@ -463,6 +497,15 @@ func pick[T any](keys []string, from map[string]T) []T {
 // Cancel ends a submission. Whether user may do this is checked by the caller. The error can be workflow.ErrNotAllowed.
 func (m *Submissions) Cancel(ctx context.Context, tx pgx.Tx, user access.User, id string, by audit.Source) (Submission, error) {
 	if err := workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Cancelled}); err != nil {
+		return Submission{}, err
+	}
+	return m.Read(ctx, tx, user, id)
+}
+
+// Reject ends a submission that waits for a person. Whether user may do this is checked by the caller. The error can be
+// workflow.ErrNotAllowed.
+func (m *Submissions) Reject(ctx context.Context, tx pgx.Tx, user access.User, id, reason string, by audit.Source) (Submission, error) {
+	if err := workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Rejected, Reason: reason}); err != nil {
 		return Submission{}, err
 	}
 	return m.Read(ctx, tx, user, id)
@@ -567,7 +610,7 @@ func (m *Submissions) CancelLate(ctx context.Context) (n int, err error) {
 func (m *Submissions) Run(ctx context.Context) {
 	var both sync.WaitGroup
 	both.Go(func() {
-		every(ctx, sweepInterval, m.Log, "cannot cancel late uploads", func(ctx context.Context) error {
+		Every(ctx, sweepInterval, m.Log, "cannot cancel late uploads", func(ctx context.Context) error {
 			n, err := m.CancelLate(ctx)
 			if n > 0 {
 				m.Log.Info("submissions cancelled, their uploads were not complete in time", "submissions", n)
@@ -575,6 +618,6 @@ func (m *Submissions) Run(ctx context.Context) {
 			return err
 		})
 	})
-	both.Go(func() { every(ctx, cleanInterval, m.Log, "cannot clean the quarantine", m.Clean) })
+	both.Go(func() { Every(ctx, CleanInterval, m.Log, "cannot clean the quarantine", m.Clean) })
 	both.Wait()
 }

@@ -73,7 +73,19 @@ func (s *responsible) check() (access.Limit, []field) {
 // visible reports whether a text for people has 1 to longest characters, all of them visible.
 func visible(s string, longest int) bool {
 	n := utf8.RuneCountInString(s)
-	return n >= 1 && n <= longest && strings.TrimSpace(s) == s && !strings.ContainsFunc(s, func(r rune) bool { return unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) })
+	return n >= 1 && n <= longest && strings.TrimSpace(s) == s && legible(s)
+}
+
+// legible reports whether a text has something to see and nothing hidden. A mark, such as an accent, only changes the
+// character before it.
+func legible(s string) bool {
+	return !strings.ContainsFunc(s, hidden) && strings.ContainsFunc(s, func(r rune) bool { return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S) })
+}
+
+// hidden reports whether nobody can see a character. The ones in the string have no picture either, although Unicode calls
+// them letters or symbols.
+func hidden(r rune) bool {
+	return unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) || strings.ContainsRune("\u115f\u1160\u2800\u3164\uffa0", r)
 }
 
 func checkDescription(s *string) (string, []field) {
@@ -195,12 +207,12 @@ func (a *api) createToken(w http.ResponseWriter, r *http.Request, c caller) erro
 		wrong = append(wrong, field{"name", "Use 1 to 64 visible characters, without spaces at the start or end."})
 	}
 	if in.ExpiresAt != nil {
-		n.ExpiresAt = *in.ExpiresAt
-		if !n.ExpiresAt.After(now) {
-			wrong = append(wrong, field{"expires_at", "This is in the past."})
-		} else if n.ExpiresAt.After(now.AddDate(0, 0, maxTokenDays)) {
+		if no := checkEnd(in.ExpiresAt); no != nil {
+			wrong = append(wrong, no...)
+		} else if in.ExpiresAt.After(now.AddDate(0, 0, maxTokenDays)) {
 			wrong = append(wrong, field{"expires_at", fmt.Sprintf("A token is valid for at most %d days.", maxTokenDays)})
 		}
+		n.ExpiresAt = *in.ExpiresAt
 	}
 	if in.Destination != nil && *in.Destination != access.Main {
 		wrong = append(wrong, field{"destination", "There is no such destination."})

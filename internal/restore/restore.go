@@ -18,6 +18,7 @@ import (
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/policy"
+	"github.com/podcd/packstation/internal/queue"
 )
 
 // skipped is how many version numbers are left out. The audit events outside of the database can name versions that it
@@ -54,12 +55,14 @@ func Read(ctx context.Context, db interface {
 type Report struct {
 	NewestEvent                      *time.Time // before the restore. Everything after it is lost. Nil: there is none.
 	Sessions, JoinTokens, SetupCodes int64      // that were ended
+	Releases                         int        // that were stopped, because their files were not copied yet
 	Admins                           []string   // users and groups with the role in this database
 	PolicyBefore, PolicyAfter        string     // versions, empty if there is no policy
 }
 
 // Begin turns restore mode on. It ends what costs no more than a new sign-in or a new code, because each of them could
-// have been used or replaced since the backup.
+// have been used or replaced since the backup. It also stops releases that were not complete: the file could have been
+// revoked since then, or the releaser blocked, so somebody has to decide again.
 func Begin(ctx context.Context, tx pgx.Tx, by audit.Source) (r Report, err error) {
 	if err := tx.QueryRow(ctx, "SELECT max(time) FROM audit_events").Scan(&r.NewestEvent); err != nil {
 		return r, fmt.Errorf("restore: %w", err)
@@ -78,6 +81,9 @@ func Begin(ctx context.Context, tx pgx.Tx, by audit.Source) (r Report, err error
 		}
 		*end.n = done.RowsAffected()
 	}
+	if r.Releases, err = queue.StopReleases(ctx, tx, "The database was restored.", by.CorrelationID); err != nil {
+		return r, err
+	}
 	if r.PolicyBefore, r.PolicyAfter, err = policy.Skip(ctx, tx, skipped); err != nil {
 		return r, err
 	}
@@ -93,6 +99,7 @@ func Begin(ctx context.Context, tx pgx.Tx, by audit.Source) (r Report, err error
 	}
 	details := map[string]any{
 		"newest_event_at": r.NewestEvent, "sessions": r.Sessions, "join_tokens": r.JoinTokens, "setup_codes": r.SetupCodes,
+		"unfinished_releases": r.Releases,
 	}
 	if r.PolicyAfter != "" {
 		details["previous_policy_version"], details["policy_version"] = r.PolicyBefore, r.PolicyAfter

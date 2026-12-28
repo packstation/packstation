@@ -1,0 +1,212 @@
+// Package release lets files out of quarantine: it authorizes a release, and copies the file to the release store.
+package release
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/access"
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/inspection"
+	"github.com/podcd/packstation/internal/policy"
+	"github.com/podcd/packstation/internal/queue"
+	"github.com/podcd/packstation/internal/storage"
+	"github.com/podcd/packstation/internal/submission"
+	"github.com/podcd/packstation/internal/workflow"
+)
+
+// Releases are all releases of an instance.
+type Releases struct {
+	DB         *pgxpool.Pool
+	Queue      *queue.Queue
+	Quarantine storage.Store // only to read
+	Store      storage.Store // the released files; no other code writes to it
+	Log        *slog.Logger
+}
+
+// Why a file is not released. After one of these, nothing has changed.
+var (
+	// ErrOwnUpload means that the releaser has uploaded the file and lacks submissions:release-own.
+	ErrOwnUpload = errors.New("the file is an own upload of the releaser")
+	// ErrOwnReason and ErrScanReason mean that the releaser has to say why.
+	ErrOwnReason  = errors.New("the release of an own upload needs a reason")
+	ErrScanReason = errors.New("the release of a file that is not clean needs a reason")
+)
+
+// ErrOutdated means that the releaser has to look again: there is a newer evaluation, or the file is evaluated or scanned
+// again because of this attempt.
+var ErrOutdated = errors.New("the evaluation is outdated")
+
+// DeniedError means that the policy does not allow the audience or the destinations.
+type DeniedError struct {
+	Rule    string            // empty: no rule matched, and the policy denies by default
+	Blocked workflow.Audience // the parts that are denied on their own; empty: only the combination is
+}
+
+func (e *DeniedError) Error() string { return "the policy denies the release" }
+
+// Request is what a releaser decides.
+type Request struct {
+	Evaluation   string // the one they have looked at
+	Audience     workflow.Audience
+	Destinations []string
+	ExpiresAt    *time.Time
+	Reason       string
+}
+
+// Started is a release whose copy has begun.
+type Started struct {
+	Submission    string         `json:"submission_id"`
+	Authorization string         `json:"authorization_id"`
+	State         workflow.State `json:"state"`
+}
+
+// Release authorizes the release of a submission and starts the copy.
+//
+// refused is ErrOutdated or a *DeniedError. What the transaction has done by then belongs to the refusal, so it has to be
+// committed. After err, it has to be rolled back. err can be access.ErrNotPermitted, workflow.ErrNotAllowed, a
+// *submission.AudienceError or one of the errors above.
+func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id string, r Request, by audit.Source) (s Started, refused, err error) {
+	user, file, err := access.LockFile(ctx, tx, user, id)
+	switch {
+	case err != nil:
+		return s, nil, err
+	case !user.CanOn(file, access.SubmissionsRelease):
+		return s, nil, access.ErrNotPermitted
+	case !user.CanRelease(file):
+		return s, nil, ErrOwnUpload
+	}
+	own := user.OwnUpload(file)
+	if own && r.Reason == "" {
+		return s, nil, ErrOwnReason
+	}
+	if err := submission.Known(ctx, tx, &r.Audience); err != nil {
+		return s, nil, err
+	}
+	var state workflow.State
+	if err := tx.QueryRow(ctx, "SELECT state FROM submissions WHERE id = $1", id).Scan(&state); err != nil {
+		return s, nil, fmt.Errorf("release: %w", err)
+	}
+	if state != workflow.PendingRelease {
+		return s, nil, workflow.ErrNotAllowed
+	}
+	var seen string
+	var version int
+	err = tx.QueryRow(ctx, "SELECT id, policy_version FROM "+policy.CurrentEvaluation("$1")+" e", id).Scan(&seen, &version)
+	if err != nil {
+		return s, nil, fmt.Errorf("release: %w", err)
+	}
+	if seen != r.Evaluation {
+		return s, ErrOutdated, nil
+	}
+
+	e, err := inspection.Judge(ctx, tx, id, &inspection.Request{Audience: &r.Audience, Destinations: r.Destinations})
+	if err != nil {
+		return s, nil, err
+	}
+	details := map[string]any{"audience": r.Audience, "destinations": r.Destinations, "own_upload": own}
+	switch {
+	case e.PolicyVersion != version:
+		return s, ErrOutdated, again(ctx, tx, id, by.CorrelationID)
+	case e.TooOld():
+		return s, ErrOutdated, e.Rescan(ctx, tx, id, by.CorrelationID)
+	case e.Outcome == policy.Deny && e.AboutRequest():
+		if e.Rule != "" {
+			details["rule"] = e.Rule
+		}
+		err := audit.Record(ctx, tx, audit.Event{Source: by, Action: "submission.release", Result: audit.Refused, SubmissionID: id, EvaluationID: e.ID, Details: details})
+		return s, &DeniedError{e.Rule, e.Policy.Blocked(e.Input)}, err
+	case e.Outcome == policy.Deny || e.Outcome == policy.Indeterminate:
+		// Not because of the request, so the current evaluation cannot be right any more.
+		return s, ErrOutdated, again(ctx, tx, id, by.CorrelationID)
+	case e.NeedsReason() && r.Reason == "":
+		return s, nil, ErrScanReason
+	}
+
+	s = Started{Submission: id, State: workflow.Releasing}
+	s.Authorization, err = inspection.Authorize(ctx, tx, id, inspection.Authorization{Evaluation: e.ID, Releaser: user.ID, Reason: r.Reason, ExpiresAt: r.ExpiresAt})
+	if err != nil {
+		return s, nil, err
+	}
+	if r.ExpiresAt != nil {
+		details["expires_at"] = r.ExpiresAt
+	}
+	return s, nil, workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Releasing, EvaluationID: e.ID, Reason: r.Reason, Details: details})
+}
+
+// again evaluates a submission that waits, or whose release has failed, once more.
+func again(ctx context.Context, tx pgx.Tx, id, correlationID string) error {
+	system := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: correlationID}
+	if err := workflow.Move(ctx, tx, workflow.Step{Source: system, Submission: id, To: workflow.Evaluating}); err != nil {
+		return err
+	}
+	return inspection.Evaluate(ctx, tx, id, correlationID)
+}
+
+// copying is true while files are copied. The clock of a store can be wrong, so that a new copy looks like an old one.
+const copying = "EXISTS (SELECT FROM jobs WHERE kind = 'release' AND status = 'running')"
+
+// orphans selects what storage.RemoveOrphans needs to know about released files. It is read after the files were listed,
+// so each of them that is still being copied has a running job.
+const orphans = "SELECT key, false FROM unnest($1::text[]) key LEFT JOIN releases r ON r.storage_key = key WHERE r.id IS NULL AND NOT " + copying
+
+// Clean removes what failed copies have left behind. While other files are copied, it leaves that for the next time.
+func (m *Releases) Clean(ctx context.Context) error {
+	lost, err1 := storage.RemoveOrphans(ctx, m.DB, m.Store, "the release store", orphans)
+	var busy bool
+	var unfinished int
+	err2 := m.DB.QueryRow(ctx, "SELECT "+copying).Scan(&busy)
+	if err2 == nil && !busy {
+		unfinished, err2 = m.Store.RemoveUnfinished(ctx, time.Now().Add(-storage.OrphanAge))
+	}
+	if lost+unfinished > 0 {
+		m.Log.Info("release store cleaned", "without_a_record", lost, "incomplete_copies", unfinished)
+	}
+	return errors.Join(err1, err2)
+}
+
+// Retry copies a file again after the copy has failed, with the same authorization. If that does not hold any more,
+// refused is ErrOutdated, as for Release. The caller has locked the submission and checked the rights.
+func (m *Releases) Retry(ctx context.Context, tx pgx.Tx, id string, by audit.Source) (refused, err error) {
+	var state workflow.State
+	if err := tx.QueryRow(ctx, "SELECT state FROM submissions WHERE id = $1", id).Scan(&state); err != nil {
+		return nil, fmt.Errorf("retry release: %w", err)
+	}
+	if state != workflow.ReleaseFailed {
+		return nil, workflow.ErrNotAllowed
+	}
+	var r inspection.Request
+	var authorization, evaluation string
+	var version int
+	var byRule, over bool
+	err = tx.QueryRow(ctx, `
+		SELECT a.id, v.id, v.policy_version, v.audience, v.destinations, a.policy_rule IS NOT NULL, coalesce(a.expires_at <= clock_timestamp(), false)
+		FROM jobs j JOIN authorizations a ON a.id = j.authorization_id JOIN evaluations v ON v.id = a.evaluation_id
+		WHERE j.submission_id = $1 ORDER BY j.seq DESC LIMIT 1`, id).
+		Scan(&authorization, &evaluation, &version, &r.Audience, &r.Destinations, &byRule, &over)
+	if err != nil {
+		return nil, fmt.Errorf("retry release: %w", err)
+	}
+	if over {
+		return ErrOutdated, again(ctx, tx, id, by.CorrelationID)
+	}
+	e, err := inspection.Judge(ctx, tx, id, &r)
+	switch {
+	case err != nil:
+		return nil, err
+	case e.PolicyVersion == version && e.TooOld():
+		return ErrOutdated, e.Rescan(ctx, tx, id, by.CorrelationID)
+	case e.PolicyVersion != version || e.Outcome != policy.AllowAutomatic && (byRule || e.Outcome != policy.RequireApproval):
+		return ErrOutdated, again(ctx, tx, id, by.CorrelationID)
+	}
+	if err := queue.AddRelease(ctx, tx, id, authorization); err != nil {
+		return nil, err
+	}
+	return nil, workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Releasing, EvaluationID: evaluation})
+}

@@ -70,13 +70,7 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 			}
 		}
 	}
-	switch end := in.ExpiresAt; {
-	case end == nil:
-	case !end.After(time.Now()):
-		wrong = append(wrong, field{"expires_at", "This is in the past."})
-	case end.UTC().Year() > 9999: // no answer could contain it
-		wrong = append(wrong, field{"expires_at", "This is after the year 9999."})
-	}
+	wrong = append(wrong, checkEnd(in.ExpiresAt)...)
 	if len(wrong) > 0 {
 		return invalid(wrong...)
 	}

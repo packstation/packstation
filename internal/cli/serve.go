@@ -25,6 +25,7 @@ import (
 	"github.com/podcd/packstation/internal/local"
 	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/queue"
+	"github.com/podcd/packstation/internal/release"
 	"github.com/podcd/packstation/internal/restore"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/session"
@@ -82,12 +83,12 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	if err != nil {
 		return err
 	}
-	release, err := openStore(starting, "release", cfg.Storage.Release, log)
+	released, err := openStore(starting, "release", cfg.Storage.Release, log)
 	if err != nil {
 		return err
 	}
 	ready := func(ctx context.Context) error {
-		return errors.Join(named("database", db.Ping(ctx)), named("quarantine", quarantine.Check(ctx)), named("release", release.Check(ctx)))
+		return errors.Join(named("database", db.Ping(ctx)), named("quarantine", quarantine.Check(ctx)), named("release", released.Check(ctx)))
 	}
 
 	var lc net.ListenConfig
@@ -125,11 +126,13 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	} else if u.MaxTotalBytes == 0 {
 		log.Warn("uploads can fill the bucket: set uploads.maxTotalBytes, because its free space is not known", "store", "quarantine")
 	}
+	releases := &release.Releases{DB: db, Queue: jobs, Quarantine: quarantine, Store: released, Log: log}
 	background.Go(func() {
 		restore.Outside(backgroundCtx, db, log, func(ctx context.Context) {
 			var all sync.WaitGroup
 			all.Go(func() { jobs.Run(ctx, log) })
 			all.Go(func() { submissions.Run(ctx) })
+			all.Go(func() { releases.Run(ctx) })
 			all.Wait()
 		})
 	})
@@ -144,7 +147,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		Issuer: cfg.Auth.OIDC.Issuer, Audiences: cfg.Auth.OIDC.APIAudiences,
 		UserIDClaim: cfg.Auth.OIDC.UserIDClaim, GroupsClaim: cfg.Auth.OIDC.GroupsClaim, AllowHTTP: cfg.Auth.OIDC.AllowHTTP, Log: log,
 	})
-	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Ready: ready, Proxies: proxies, Log: log}
+	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Releases: releases, Ready: ready, Proxies: proxies, Log: log}
 	if !cfg.HasProvider() {
 		options.Tokens = noProvider{}
 	}

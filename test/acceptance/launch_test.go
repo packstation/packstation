@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,7 @@ import (
 	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/queue"
+	releasing "github.com/podcd/packstation/internal/release"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/session"
 	"github.com/podcd/packstation/internal/storage"
@@ -88,40 +90,49 @@ func launch(o options) (url string, stop func(), err error) {
 		db.Close()
 		return "", nil, errors.Join(err, drop())
 	}
-	dir, err := os.MkdirTemp("", "packstation-acceptance-") // for the files in quarantine and the CA
+	dir, err := os.MkdirTemp("", "packstation-acceptance-") // for the files and the CA
 	if err != nil {
 		db.Close()
 		return "", nil, errors.Join(err, drop())
 	}
-	quarantine, err := filesystem.New(dir)
+	quarantineDir, releaseDir := filepath.Join(dir, "quarantine"), filepath.Join(dir, "release")
+	if err := errors.Join(os.Mkdir(quarantineDir, 0o700), os.Mkdir(releaseDir, 0o700)); err != nil {
+		db.Close()
+		return "", nil, errors.Join(err, os.RemoveAll(dir), drop())
+	}
+	quarantine, err := filesystem.New(quarantineDir)
 	if err != nil {
 		db.Close()
 		return "", nil, errors.Join(err, os.RemoveAll(dir), drop())
 	}
-	ca, err := pki.Create(filepath.Join(dir, "keys", pki.File), time.Now())
+	released, err := filesystem.New(releaseDir)
 	if err != nil {
 		db.Close()
 		return "", nil, errors.Join(err, quarantine.Close(), os.RemoveAll(dir), drop())
 	}
+	ca, err := pki.Create(filepath.Join(dir, "keys", pki.File), time.Now())
+	if err != nil {
+		db.Close()
+		return "", nil, errors.Join(err, quarantine.Close(), released.Close(), os.RemoveAll(dir), drop())
+	}
 	files := &submission.Submissions{DB: db, Store: quarantine, Log: log, MaxBytes: o.maxUpload, MaxOpen: int64(o.maxOpen), MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: o.maxQuarantine}
+	jobs := queue.New(db, queue.Config{Hold: time.Minute, MaxScanTime: time.Hour, Attempts: 3})
+	releases := &releasing.Releases{DB: db, Queue: jobs, Quarantine: quarantine, Store: released, Log: log}
 	srv := httptest.NewServer(server.Handler(server.Options{
 		CA: ca, DB: db, Log: log, Ready: db.Ping, Tokens: tokens, Local: users,
-		Submissions: files,
-		Browsers:    &server.Browsers{PublicURL: o.publicURL, Provider: provider, Sessions: sessions},
+		Submissions: files, Releases: releases,
+		Browsers: &server.Browsers{PublicURL: o.publicURL, Provider: provider, Sessions: sessions},
 	}))
-	jobs := queue.New(db, queue.Config{Hold: time.Minute, MaxScanTime: time.Hour, Attempts: 3})
-	scans, stopScans := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		scan(scans, &inspection.Inspections{DB: db, Queue: jobs}, quarantine, log)
-	}()
+	work, stopWork := context.WithCancel(ctx)
+	var working sync.WaitGroup
+	working.Go(func() { scan(work, &inspection.Inspections{DB: db, Queue: jobs}, quarantine, log) })
+	working.Go(func() { releases.Run(work) })
 	return srv.URL, func() {
 		srv.Close()
-		stopScans()
-		<-done
+		stopWork()
+		working.Wait()
 		db.Close()
-		if err := errors.Join(quarantine.Close(), os.RemoveAll(dir), drop()); err != nil {
+		if err := errors.Join(quarantine.Close(), released.Close(), os.RemoveAll(dir), drop()); err != nil {
 			fmt.Fprintln(os.Stderr, "acceptance:", err)
 		}
 	}, nil

@@ -53,6 +53,9 @@ type Queue struct {
 // New returns the queue.
 func New(db *pgxpool.Pool, cfg Config) *Queue { return &Queue{db, cfg} }
 
+// HoldTime is how long a job belongs to its holder without an extension.
+func (q *Queue) HoldTime() time.Duration { return q.cfg.Hold }
+
 // Hold is the right to work on a job. A later attempt is another hold, even by the same holder.
 type Hold struct {
 	Job     string
@@ -71,21 +74,22 @@ type Job struct {
 // AddScans adds one job per scanner. It goes into the transaction that moves the submission to Quarantined.
 func AddScans(ctx context.Context, tx pgx.Tx, submission string, scanners []string) error {
 	for _, s := range scanners {
-		if err := add(ctx, tx, submission, Scan, s); err != nil {
+		if err := add(ctx, tx, submission, Scan, s, ""); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// AddRelease adds the job that copies a file. It goes into the transaction that moves the submission to Releasing.
-func AddRelease(ctx context.Context, tx pgx.Tx, submission string) error {
-	return add(ctx, tx, submission, Release, "")
+// AddRelease adds the job that copies a file for an authorization. It goes into the transaction that moves the submission
+// to Releasing.
+func AddRelease(ctx context.Context, tx pgx.Tx, submission, authorization string) error {
+	return add(ctx, tx, submission, Release, "", authorization)
 }
 
-func add(ctx context.Context, tx pgx.Tx, submission, kind, scanner string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO jobs (id, submission_id, uploader, kind, scanner)
-		VALUES ($1, $2, (SELECT uploader FROM submissions WHERE id = $2), $3, nullif($4, ''))`, id.New("job"), submission, kind, scanner)
+func add(ctx context.Context, tx pgx.Tx, submission, kind, scanner, authorization string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO jobs (id, submission_id, uploader, kind, scanner, authorization_id)
+		VALUES ($1, $2, (SELECT uploader FROM submissions WHERE id = $2), $3, nullif($4, ''), nullif($5, ''))`, id.New("job"), submission, kind, scanner, authorization)
 	if err != nil {
 		return fmt.Errorf("add %s job: %w", kind, err)
 	}
@@ -290,7 +294,7 @@ func (q *Queue) Fail(ctx context.Context, h Hold, message string, by audit.Sourc
 		if _, err := lock(ctx, tx, h.Job); err != nil {
 			return err
 		}
-		final, err = q.fail(ctx, tx, held, []any{h.Job, h.Holder, h.Attempt}, message, by.CorrelationID)
+		final, err = q.fail(ctx, tx, held, []any{h.Job, h.Holder, h.Attempt}, q.cfg.Attempts, message, "", by.CorrelationID)
 		return err
 	})
 	if errors.Is(err, ErrNotHeld) {
@@ -300,6 +304,45 @@ func (q *Queue) Fail(ctx context.Context, h Hold, message string, by audit.Sourc
 		return false, fmt.Errorf("fail job: %w", err)
 	}
 	return final, nil
+}
+
+// GiveUp ends a job that no further attempt can finish. The submission moves as after the last attempt, and message is
+// the reason that people see.
+func (q *Queue) GiveUp(ctx context.Context, h Hold, message string, by audit.Source) error {
+	err := pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
+		if _, err := lock(ctx, tx, h.Job); err != nil {
+			return err
+		}
+		_, err := q.fail(ctx, tx, held, []any{h.Job, h.Holder, h.Attempt}, 1, message, message, by.CorrelationID)
+		return err
+	})
+	if err != nil && !errors.Is(err, ErrNotHeld) {
+		return fmt.Errorf("give up job: %w", err)
+	}
+	return err
+}
+
+// StopReleases ends all releases whose file is not copied yet, also those that a server works on now. Their submissions
+// move to ReleaseFailed for this reason. It returns how many there were.
+func StopReleases(ctx context.Context, tx pgx.Tx, reason, correlationID string) (int, error) {
+	fail := func(err error) (int, error) { return 0, fmt.Errorf("stop releases: %w", err) }
+	rows, err := tx.Query(ctx, "SELECT id FROM submissions WHERE state = $1 ORDER BY id FOR UPDATE", workflow.Releasing)
+	if err != nil {
+		return fail(err)
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE jobs SET status = 'failed', error = $2 WHERE submission_id = ANY ($1) AND kind = 'release' AND status IN ('waiting', 'running')", all, reason); err != nil {
+		return fail(err)
+	}
+	for _, submission := range all {
+		if err := workflow.Move(ctx, tx, workflow.Step{Source: system(correlationID), Submission: submission, To: workflow.ReleaseFailed, Reason: reason}); err != nil {
+			return fail(err)
+		}
+	}
+	return len(all), nil
 }
 
 // Return gives a job back that was interrupted, for example because the holder is stopped. The attempt does not count.
@@ -317,7 +360,7 @@ func (q *Queue) Return(ctx context.Context, h Hold, by audit.Source) error {
 		if err != nil || done.RowsAffected() > 0 {
 			return err
 		}
-		_, err = q.fail(ctx, tx, held, args, "It was interrupted too often.", by.CorrelationID)
+		_, err = q.fail(ctx, tx, held, args, q.cfg.Attempts, "It was interrupted too often.", "", by.CorrelationID)
 		return err
 	})
 	if err != nil && !errors.Is(err, ErrNotHeld) {
@@ -326,15 +369,16 @@ func (q *Queue) Return(ctx context.Context, h Hold, by audit.Source) error {
 	return err
 }
 
-// fail needs locks on the job and its submission. The condition says which job, with up to three args.
-func (q *Queue) fail(ctx context.Context, tx pgx.Tx, condition string, args []any, message, correlationID string) (final bool, err error) {
+// fail needs locks on the job and its submission. The condition says which job, with up to three args. The job ends after
+// this many attempts. reason is why the submission failed then; empty: the usual one.
+func (q *Queue) fail(ctx context.Context, tx pgx.Tx, condition string, args []any, attempts int, message, reason, correlationID string) (final bool, err error) {
 	var submission, kind, scanner string
 	n := len(args)
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
 		UPDATE jobs SET error = $%d, status = CASE WHEN attempts - returned >= $%d THEN 'failed' ELSE 'waiting' END,
 			run_after = clock_timestamp() + least($%d::interval * 4 ^ (attempts - returned - 1), '1 hour')
 		WHERE %s RETURNING submission_id, kind, coalesce(scanner, ''), status = 'failed'`, n+1, n+2, n+3, condition),
-		append(args, message, q.cfg.Attempts, q.cfg.Pause)...).Scan(&submission, &kind, &scanner, &final)
+		append(args, message, attempts, q.cfg.Pause)...).Scan(&submission, &kind, &scanner, &final)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrNotHeld
 	}
@@ -344,6 +388,9 @@ func (q *Queue) fail(ctx context.Context, tx pgx.Tx, condition string, args []an
 	step := workflow.Step{Source: system(correlationID), Submission: submission, To: workflow.InspectionFailed, Reason: scanner + " could not scan the file."}
 	if kind == Release {
 		step.To, step.Reason = workflow.ReleaseFailed, "The file could not be copied for the release."
+	}
+	if reason != "" {
+		step.Reason = reason
 	}
 	return true, workflow.Move(ctx, tx, step)
 }
@@ -363,7 +410,7 @@ func (q *Queue) Expire(ctx context.Context) (n int, err error) {
 			if err != nil {
 				return err
 			}
-			_, err = q.fail(ctx, tx, "id = $1", []any{job}, "There was no answer in time.", rand.Text())
+			_, err = q.fail(ctx, tx, "id = $1", []any{job}, q.cfg.Attempts, "There was no answer in time.", "", rand.Text())
 			return err
 		})
 		if errors.Is(err, ErrEmpty) {

@@ -247,6 +247,37 @@ func (r rule) covers(in Input) bool {
 // TooOld reports whether a new scan can lead to another outcome, because only the age of a result decided.
 func (d Decision) TooOld() bool { return d.Code == evidenceTooOld }
 
+// AboutRequest reports whether the audience and destinations decided, and not the results of the scans.
+func (d Decision) AboutRequest() bool { return d.Code == byRule || d.Code == byDefault }
+
+// NeedsReason reports whether a person has to say why they release the file: a scanner did not find it clean.
+func (d Decision) NeedsReason() bool { return d.Code == suspicious || d.Code == unknown }
+
+// Blocked returns the parts of a denied audience that the policy denies also on their own. It is empty if only the
+// combination is denied.
+func (p *Policy) Blocked(in Input) (blocked workflow.Audience) {
+	if in.Audience == nil {
+		return blocked
+	}
+	all := *in.Audience
+	denied := func(part workflow.Audience) bool {
+		in.Audience = &part
+		return p.Evaluate(in).Outcome == Deny
+	}
+	blocked.Uploader = all.Uploader && denied(workflow.Audience{Uploader: true})
+	for _, u := range all.Users {
+		if denied(workflow.Audience{Users: []string{u}}) {
+			blocked.Users = append(blocked.Users, u)
+		}
+	}
+	for _, g := range all.Groups {
+		if denied(workflow.Audience{Groups: []string{g}}) {
+			blocked.Groups = append(blocked.Groups, g)
+		}
+	}
+	return blocked
+}
+
 // Message says what decided, for people. It does not name the rule, because uploaders read it too.
 func (d Decision) Message() string {
 	then := map[Outcome]string{

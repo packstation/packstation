@@ -24,7 +24,7 @@ func newRestoredCommand() *cobra.Command {
 		Short: "turn on restore mode after the database was restored from a backup",
 		Long: `Turn on restore mode. Run it after you restored the database from a backup, before packstation serve starts.
 
-A restored database is out of date: blocked users, revoked tokens and removed roles are active again. The command ends all sessions, join tokens and setup codes. Then only admins can work, until one of them ends restore mode.
+A restored database is out of date: blocked users, revoked tokens and removed roles are active again. The command ends all sessions, join tokens and setup codes, and stops releases that were not complete. Then only admins can work, until one of them ends restore mode.
 
 Use --moved after a dump and restore, or pg_upgrade, for a new server or a new version of PostgreSQL. Nothing is ended then. It is only safe if packstation serve was stopped before the dump, and has not run since.`,
 		Args: cobra.NoArgs,
@@ -60,7 +60,7 @@ func showRestored(w io.Writer, r restore.Report) {
 		// A change that was not complete during the dump can have an earlier time than one that was.
 		since = r.NewestEvent.Add(-time.Minute).UTC().Format(time.RFC3339)
 	}
-	fmt.Fprintf(w, "restore mode is on\nended: %d sessions, %d join tokens, %d setup codes\nlook at exported audit events since: %s\n", r.Sessions, r.JoinTokens, r.SetupCodes, since)
+	fmt.Fprintf(w, "restore mode is on\nended: %d sessions, %d join tokens, %d setup codes, %d unfinished releases\nlook at exported audit events since: %s\n", r.Sessions, r.JoinTokens, r.SetupCodes, r.Releases, since)
 	if r.PolicyAfter != "" {
 		fmt.Fprintf(w, "policy: %s is now %s\n", r.PolicyBefore, r.PolicyAfter)
 	}
