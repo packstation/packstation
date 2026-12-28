@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -48,11 +49,14 @@ func (a *internal) takeJob(w http.ResponseWriter, r *http.Request, p peer) error
 	}
 	for _, s := range in.Scanners {
 		if !slices.Contains(p.Scanners, s) {
-			if err := audit.Record(r.Context(), a.DB, audit.Event{Source: p.source, Action: "job.take", Result: audit.Refused, Reason: "not registered for a scanner"}); err != nil {
+			if err := a.refuseComponent(r.Context(), p, audit.Event{Action: "job.take", Reason: "not registered for a scanner"}); err != nil {
 				return err
 			}
 			return &problem{status: http.StatusForbidden, code: "forbidden", message: "This worker is not registered for one of the scanners."}
 		}
+	}
+	if err := r.Context().Err(); err != nil {
+		return err // the worker has gone, and a job for it would lose an attempt
 	}
 	ctx, cancel := a.working(r)
 	defer cancel()
@@ -237,30 +241,18 @@ func (a *internal) readFile(w http.ResponseWriter, r *http.Request, p peer) erro
 	end := time.Now().Add(a.maxScanTime)
 	reading, stop := context.WithDeadline(r.Context(), end)
 	defer stop()
-	damaged := func() {
-		ctx, cancel := a.working(r)
-		defer cancel()
-		err := a.inspections.Damaged(ctx, h, p.source.CorrelationID)
-		switch {
-		case errors.Is(err, queue.ErrNotHeld): // cancelled in the meantime, and then the file can be gone
-		case err != nil:
-			a.Log.Error("cannot reject a submission with a damaged file", "job_id", h.Job, "error", err)
-		default:
-			a.Log.Error("a file in quarantine is damaged, so its submission is rejected", "job_id", h.Job, "correlation_id", p.source.CorrelationID)
-		}
-	}
+	about := []any{"storage_key", o.Key, "job_id", h.Job, "attempt", h.Attempt, "correlation_id", p.source.CorrelationID}
+
 	file, err := a.store.Open(reading, o.Key)
 	if errors.Is(err, storage.ErrNotFound) {
-		// The reason can be a volume that is not mounted, and then the file comes back. So this does not reject it.
-		if _, err := a.jobs.Fail(ctx, h, "The stored file is missing.", p.source); err != nil {
-			return a.lost(r, p, err)
+		if err := a.failFor(r, p, h, "The stored file is missing."); err != nil {
+			return a.lost(r, p, err) // for example cancelled, and then the file can be gone
 		}
-		a.Log.Error("a file in quarantine is missing: check that its volume is mounted and that the storage settings are right",
-			"storage_key", o.Key, "job_id", h.Job, "attempt", h.Attempt, "correlation_id", p.source.CorrelationID)
+		a.storage.write(slog.LevelError, "a file in quarantine is missing: check that its volume is mounted and that the storage settings are right", about...)
 		return &problem{status: http.StatusConflict, code: "not_held", message: "The stored file is missing. The attempt has failed."}
 	}
 	if err != nil {
-		a.Log.Error("cannot read a file in quarantine", "job_id", h.Job, "error", err)
+		a.storage.write(slog.LevelError, "cannot read a file in quarantine", append(about, "error", err)...)
 		return unavailable()
 	}
 	defer file.Close() //nolint:errcheck // it was only read
@@ -269,20 +261,30 @@ func (a *internal) readFile(w http.ResponseWriter, r *http.Request, p peer) erro
 	w.Header().Set("Content-Length", strconv.FormatInt(o.Bytes, 10))
 	sum := sha256.New()
 	buf := make([]byte, filePart)
+	checked := time.Now()
 	for left := o.Bytes; ; {
 		part := buf[:min(left, filePart)]
 		_, err := io.ReadFull(stored{reading, file}, part)
 		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 			if reading.Err() == nil {
-				a.Log.Error("cannot read a file in quarantine", "job_id", h.Job, "error", err)
+				a.storage.write(slog.LevelError, "cannot read a file in quarantine", append(about, "error", err)...)
 			}
 			panic(http.ErrAbortHandler) // the worker must not take what it has for the whole file
 		}
 		left -= int64(len(part))
 		sum.Write(part)
 		if err != nil || left == 0 && (hex.EncodeToString(sum.Sum(nil)) != o.Digest || more(file)) {
-			damaged() // before the last part goes out, so the worker never has all of it
+			// Before the last part goes out, so the worker never has all of it. A faulty storage or a proxy in front of
+			// it can be the reason, so this does not reject the file.
+			a.storage.write(slog.LevelError, "a file in quarantine is not the one that was uploaded: check the storage", about...)
+			if err := a.failFor(r, p, h, "The stored file has changed."); err != nil && !errors.Is(err, queue.ErrNotHeld) {
+				a.Log.Error("cannot end a scan", "job_id", h.Job, "error", err)
+			}
 			panic(http.ErrAbortHandler)
+		}
+		if left == 0 || time.Since(checked) >= a.checkEvery {
+			a.mustHold(r, p, h)
+			checked = time.Now()
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(earlier(time.Now().Add(partTimeout), end)) // fails only in tests without a connection
 		if _, err := w.Write(part); err != nil || left == 0 {
@@ -291,8 +293,32 @@ func (a *internal) readFile(w http.ResponseWriter, r *http.Request, p peer) erro
 	}
 }
 
+// failFor ends an attempt because of the storage. Its time starts now: the storage can have needed long.
+func (a *internal) failFor(r *http.Request, p peer, h queue.Hold, message string) error {
+	ctx, cancel := a.working(r)
+	defer cancel()
+	_, err := a.jobs.Fail(ctx, h, message, p.source)
+	return err
+}
+
+// mustHold ends a download if the job was cancelled, has expired or is done, or if the worker was removed.
+func (a *internal) mustHold(r *http.Request, p peer, h queue.Hold) {
+	ctx, cancel := a.working(r)
+	defer cancel()
+	is, err := a.jobs.Held(ctx, h)
+	if err == nil && is {
+		return
+	}
+	if err != nil {
+		a.components.warn("cannot check who holds a job, so its download ends", "component_id", p.ID, "job_id", h.Job, "error", err)
+	} else {
+		a.components.warn("a download ends, because the worker does not hold the job any more", "component_id", p.ID, "job_id", h.Job, "attempt", h.Attempt)
+	}
+	panic(http.ErrAbortHandler)
+}
+
 // stored reads a stored file. A lost connection to the storage also gives io.ErrUnexpectedEOF, and io.ReadFull gives
-// that for a file that is too short. Only the second one means that the file is damaged.
+// that for a file that is too short. Only the second one is a changed file and fails the attempt.
 type stored struct {
 	ctx context.Context
 	io.Reader

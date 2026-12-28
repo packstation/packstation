@@ -169,20 +169,14 @@ func lock(ctx context.Context, tx pgx.Tx, job string) (submission string, err er
 	return submission, err
 }
 
-// Held locks the submission of a job and returns it. The error is ErrNotHeld if the holder has lost the job.
-func Held(ctx context.Context, tx pgx.Tx, h Hold) (submission string, err error) {
-	submission, err = lock(ctx, tx, h.Job)
-	var is bool
-	if err == nil {
-		err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM jobs WHERE "+held+")", h.Job, h.Holder, h.Attempt).Scan(&is)
+// Held says whether the worker still holds the job and is still registered.
+func (q *Queue) Held(ctx context.Context, h Hold) (is bool, err error) {
+	err = q.db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM jobs WHERE "+held+") AND EXISTS (SELECT FROM components WHERE id = $2 AND removed_at IS NULL)",
+		h.Job, h.Holder, h.Attempt).Scan(&is)
+	if err != nil {
+		return false, fmt.Errorf("check job: %w", err)
 	}
-	switch {
-	case errors.Is(err, ErrNotHeld) || err == nil && !is:
-		return "", ErrNotHeld
-	case err != nil:
-		return "", fmt.Errorf("check job: %w", err)
-	}
-	return submission, nil
+	return is, nil
 }
 
 // Object is the stored file that a job is about.

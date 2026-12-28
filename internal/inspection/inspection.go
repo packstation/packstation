@@ -101,22 +101,11 @@ func (i *Inspections) Submit(ctx context.Context, h queue.Hold, r Report, by aud
 	return err
 }
 
-// Damaged rejects a submission because the content of its stored file has changed. Nothing can be released from it.
-func (i *Inspections) Damaged(ctx context.Context, h queue.Hold, correlationID string) error {
-	return pgx.BeginFunc(ctx, i.DB, func(tx pgx.Tx) error {
-		submission, err := queue.Held(ctx, tx, h)
-		if err != nil {
-			return err
-		}
-		return workflow.Move(ctx, tx, workflow.Step{
-			Source:     audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: correlationID},
-			Submission: submission, To: workflow.Rejected, Reason: "The stored file is damaged.",
-		})
-	})
-}
+// maxCodes is how many findings the audit event of a scan names. All of them are in the evidence.
+const maxCodes = 5
 
 func codes(findings []Finding) (all []string) {
-	for _, f := range findings {
+	for _, f := range findings[:min(len(findings), maxCodes)] {
 		all = append(all, f.Code)
 	}
 	return all

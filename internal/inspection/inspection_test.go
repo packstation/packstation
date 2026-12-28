@@ -293,3 +293,18 @@ func TestAllOrNothing(t *testing.T) {
 		t.Errorf("the job and its results: %s", got)
 	}
 }
+
+// A file can have many findings. The audit trail names a few, and the evidence has all of them.
+func TestManyFindings(t *testing.T) {
+	e := setup(t, "clamav", "")
+	e.file(nil, "clamav")
+	if err := e.Submit(t.Context(), e.take("clamav"), result("MALICIOUS", "a", "b", "c", "d", "e", "f"), worker); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(t, e.DB, "SELECT details->>'findings' FROM audit_events WHERE action = 'submission.scan'"); got != `["a", "b", "c", "d", "e"]` {
+		t.Errorf("audit trail: %s", got)
+	}
+	if got := text(t, e.DB, "SELECT jsonb_array_length(findings) FROM evidence"); got != "6" {
+		t.Errorf("evidence: %s", got)
+	}
+}

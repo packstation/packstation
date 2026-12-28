@@ -39,17 +39,18 @@ import (
 // port is an internal port with TLS, and the public API with the same database.
 type port struct {
 	*testing.T
-	public   http.Handler
-	db       *pgxpool.Pool // as its owner, for the tests
-	users    *pgxpool.Pool // of the public port
-	own      *pgxpool.Pool // of the internal port
-	store    storage.Store
-	dir      string        // of the store
-	scanTime time.Duration // the longest time for a scan
-	ca       *pki.CA
-	url      string
-	log      *lockedBuffer
-	ahead    atomic.Int64 // how far the clock for certificates is ahead
+	public     http.Handler
+	db         *pgxpool.Pool // as its owner, for the tests
+	users      *pgxpool.Pool // of the public port
+	own        *pgxpool.Pool // of the internal port
+	store      storage.Store
+	dir        string        // of the store
+	scanTime   time.Duration // the longest time for a scan
+	checkEvery time.Duration // how often a download checks its job; not at all if a test does not set it
+	ca         *pki.CA
+	url        string
+	log        *lockedBuffer
+	ahead      atomic.Int64 // how far the clock for certificates is ahead
 }
 
 type lockedBuffer struct {
@@ -74,7 +75,7 @@ func (p *port) later(d time.Duration) { p.ahead.Add(int64(d)) }
 
 func newPort(t *testing.T) *port {
 	t.Helper()
-	p := &port{T: t, log: &lockedBuffer{}, scanTime: 30 * time.Minute}
+	p := &port{T: t, log: &lockedBuffer{}, scanTime: 30 * time.Minute, checkEvery: time.Hour}
 	p.public, p.users, p.db, p.ca = newPublicPort(t)
 	var err error
 	if p.own, err = database.Reserve(t.Context(), p.users, InternalConns); err != nil {
@@ -99,7 +100,8 @@ func (p *port) start() {
 	t.Helper()
 	h := InternalHandler(InternalOptions{
 		DB: p.own, CA: p.ca, Log: slog.New(slog.NewTextHandler(p.log, nil)), Now: p.now, Store: p.store,
-		Jobs: queue.Config{Hold: 5 * time.Minute, MaxScanTime: p.scanTime, Attempts: 3},
+		Jobs:       queue.Config{Hold: 5 * time.Minute, MaxScanTime: p.scanTime, Attempts: 3},
+		checkEvery: p.checkEvery,
 	})
 	checked := checkAgainst(t, loadFile(t, "../../api/internal.yaml"), h)
 	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -576,7 +578,7 @@ func TestFewLines(t *testing.T) {
 		}
 		lines(60, "refused")
 		time.Sleep(time.Minute + time.Second)
-		lines(61, "components=known left_out=40")
+		lines(61, "about=known left_out=40")
 		for range 60 {
 			f.warn("refused")
 		}

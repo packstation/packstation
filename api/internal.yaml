@@ -131,7 +131,7 @@ paths:
       operationId: readFile
       summary: Read the file of a job
       description: |
-        If the connection ends early, the file is not complete. Do not send a result for it.
+        If the connection ends early, the file is not complete. Do not send a result for it. It also ends early if you lose the job in the meantime.
 
         A worker can read 16 files at the same time. A download ends when the longest time for a scan is over.
       x-components: [worker]
@@ -276,7 +276,7 @@ components:
             - `not_registered` (403): the component was removed
             - `forbidden` (403): this kind of component cannot do this
             - `join_refused` (403): the join token is unknown, used, replaced or expired
-            - `not_held` (409): the worker does not hold the job, or not any more
+            - `not_held` (409): the worker does not hold the job, or not any more. It can also mean that an earlier, identical result was stored and only its answer was lost. Go on with the next job.
             - `too_many_attempts` (429): another renewal with this certificate is running, or the file of this job is already being sent, or the worker reads too many files at the same time
           enum: [bad_request, certificate_required, certificate_replaced, not_registered, forbidden, join_refused, not_held, not_found, method_not_allowed, too_large, invalid, too_many_attempts, unavailable, internal]
         message: {type: string}

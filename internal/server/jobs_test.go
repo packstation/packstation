@@ -8,10 +8,12 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/component"
 	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/queue"
 	"github.com/podcd/packstation/internal/storage"
@@ -88,18 +91,22 @@ func (w *worker) take(want int) (path string, a answer) {
 
 // whole says whether the worker got a file that looks complete.
 func (w *worker) whole(path string) bool {
-	w.Helper()
+	_, whole := w.read(path)
+	return whole
+}
+
+func (w *worker) read(path string) (n int64, whole bool) {
 	tr := &http.Transport{TLSClientConfig: pki.ClientTLS(w.ca.Certificate, func() (*tls.Certificate, error) { return w.cert, nil }, w.now), ForceAttemptHTTP2: true}
 	defer tr.CloseIdleConnections()
 	r, _ := http.NewRequestWithContext(w.Context(), "GET", w.url+path, nil)
 	r.Header.Set(direct, "1")
 	a, err := tr.RoundTrip(r)
 	if err != nil {
-		return false
+		return 0, false
 	}
 	defer func() { _ = a.Body.Close() }()
-	n, err := io.Copy(io.Discard, a.Body)
-	return a.StatusCode == http.StatusOK && err == nil && n == a.ContentLength
+	n, err = io.Copy(io.Discard, a.Body)
+	return n, a.StatusCode == http.StatusOK && err == nil && n == a.ContentLength
 }
 
 func report(content []byte, change map[string]any) string {
@@ -231,7 +238,8 @@ func (s gone) Open(context.Context, string) (io.ReadCloser, error) {
 	return nil, storage.ErrNotFound
 }
 
-// A cancelled file can be deleted while a worker asks for it. That is no reason for an error in the log.
+// A cancelled file can be deleted while a worker asks for it. That is no reason for an error in the log. A changed file
+// always is one.
 func TestCancelledBeforeTheFileIsOpen(t *testing.T) {
 	for _, empty := range []bool{false, true} {
 		p := newPort(t)
@@ -247,7 +255,7 @@ func TestCancelledBeforeTheFileIsOpen(t *testing.T) {
 			t.Error("the worker got a complete file")
 		}
 		p.state(sub, "CANCELLED")
-		if log := p.log.String(); strings.Contains(log, "level=ERROR") {
+		if log := p.log.String(); strings.Contains(log, "level=ERROR") != empty {
 			t.Errorf("log: %s", log)
 		}
 	}
@@ -316,8 +324,14 @@ func TestScannerOfAnotherWorker(t *testing.T) {
 	w.take(204)
 	expect(t, "another scanner", w.send(w.cert, "POST", jobs, `{"scanners":["clamav","second"]}`), 403, "forbidden")
 	expect(t, "no scanner", w.send(w.cert, "POST", jobs, `{"scanners":[]}`), 422, "invalid")
+	expect(t, "the same again", w.send(w.cert, "POST", jobs, `{"scanners":["second"]}`), 403, "forbidden")
 	if e := p.events("job.take"); len(e) != 1 || e[0].Result != audit.Refused || e[0].Actor.ID != w.id {
 		t.Errorf("recorded: %+v", e)
+	}
+	other := p.joined("scan-2")
+	expect(t, "another worker", other.send(other.cert, "POST", jobs, `{"scanners":["second"]}`), 403, "forbidden")
+	if e := p.events("job.take"); len(e) != 2 {
+		t.Errorf("recorded for two workers: %+v", e)
 	}
 }
 
@@ -427,7 +441,8 @@ func TestLostConnectionToTheStorage(t *testing.T) {
 	}
 }
 
-// The stored file changes after the upload. The worker never gets a complete file, and the submission is rejected.
+// The stored file changes after the upload. The worker never gets a complete file, and the attempt fails. Nothing is rejected:
+// the reason can be a storage that answers wrongly for a while.
 func TestDamagedFiles(t *testing.T) {
 	p := newPort(t)
 	w := p.joined("scan-1")
@@ -461,8 +476,14 @@ func TestDamagedFiles(t *testing.T) {
 		if got := w.whole(path + "/file"); got {
 			t.Errorf("%s: the worker got a complete file", name)
 		}
-		p.state(sub, "REJECTED The stored file is damaged.")
 		expect(t, name+", then a result", w.send(w.cert, "POST", path+"/result", report(big, nil)), 409, "not_held")
+		p.state(sub, "INSPECTING")
+		if log := p.log.String(); !strings.Contains(log, "level=ERROR") || !strings.Contains(log, "is not the one that was uploaded") || !strings.Contains(log, "storage_key="+key) {
+			t.Errorf("%s: log: %s", name, log)
+		}
+		if _, err := p.db.Exec(t.Context(), "UPDATE jobs SET run_after = 'infinity' WHERE status = 'waiting'"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -548,10 +569,14 @@ func TestManyDownloads(t *testing.T) {
 	theirs, _ := other.take(200)
 	read(other, theirs)
 	close(s.goOn)
+	whole := 0
 	for range maxDownloads + 1 {
-		if !<-done {
-			t.Error("a download is not complete")
+		if <-done {
+			whole++
 		}
+	}
+	if whole != 1 { // the one whose job has not ended
+		t.Errorf("%d complete downloads", whole)
 	}
 	p.eventually("a place is free again", func() bool { return w.whole(path + "/file") })
 }
@@ -617,5 +642,112 @@ func TestEndOfADownload(t *testing.T) {
 				t.Error("the file is still open")
 			}
 		})
+	}
+}
+
+// A worker that loses the job never gets the rest of the file. The checks are after some time and before the last part.
+func TestLosesTheJobDuringADownload(t *testing.T) {
+	for _, how := range []string{"cancelled", "expired", "removed", "finished"} {
+		for when, every := range map[string]time.Duration{"after some time": time.Nanosecond, "before the last part": time.Hour} {
+			t.Run(how+", "+when, func(t *testing.T) {
+				p := newPort(t)
+				s := &heldStore{p.store, make(chan struct{}, 9), make(chan struct{})}
+				p.store, p.checkEvery = s, every
+				p.start()
+				w := p.joined("scan-1")
+				content := bytes.Repeat([]byte("a"), 3*filePart)
+				sub := p.file(content, "clamav")
+				path, _ := w.take(200)
+				got := make(chan int64, 1)
+				go func() {
+					n, _ := w.read(path + "/file")
+					got <- n
+				}()
+				<-s.opened
+				var err error
+				switch how {
+				case "cancelled":
+					p.cancel(sub)
+				case "expired":
+					_, err = p.db.Exec(t.Context(), "UPDATE jobs SET held_until = clock_timestamp() - interval '1 s'")
+				case "removed":
+					expect(t, "remove", call(t, p.public, admin, "DELETE", components+"/"+w.id, ""), 204, "")
+				case "finished":
+					expect(t, "result", w.send(w.cert, "POST", path+"/result", report(content, nil)), 204, "")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				close(s.goOn)
+				want := map[bool]int64{true: 0, false: 2 * filePart}[every < time.Second]
+				if n := <-got; n > want {
+					t.Errorf("the worker got %d bytes, not %d", n, want)
+				}
+				if !strings.Contains(p.log.String(), "does not hold the job any more") {
+					t.Errorf("log: %s", p.log)
+				}
+			})
+		}
+	}
+}
+
+// A worker that hangs up before it has a job does not cost an attempt. Without the check, this needs the queue.
+func TestHangsUpBeforeItHasAJob(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	r := httptest.NewRequestWithContext(ctx, "POST", jobs, strings.NewReader(`{"scanners":["clamav"]}`))
+	r.Header.Set("Content-Type", "application/json")
+	cancel()
+	err := (&internal{}).takeJob(httptest.NewRecorder(), r, peer{Component: component.Component{Scanners: []string{"clamav"}}})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestRecordedOncePerHour(t *testing.T) {
+	r, now := &recorded{}, time.Now()
+	for _, tt := range []struct {
+		key   string
+		after time.Duration
+		want  bool
+	}{{"a", 0, true}, {"a", time.Minute, false}, {"b", time.Minute, true}, {"a", 59 * time.Minute, false}, {"a", time.Hour, true}, {"a", 61 * time.Minute, false}} {
+		if got := r.due(tt.key, now.Add(tt.after)); got != tt.want {
+			t.Errorf("%s after %s: %v", tt.key, tt.after, got)
+		}
+	}
+	if r.forget("b"); !r.due("b", now) {
+		t.Error("a refusal that was not recorded counts")
+	}
+}
+
+// unreachable is a store that does not answer.
+type unreachable struct{ storage.Store }
+
+func (unreachable) Open(context.Context, string) (io.ReadCloser, error) {
+	return nil, errors.New("no route to host")
+}
+
+// A worker can ask for a file again and again while the storage is away, or loses the connection.
+func TestUnreachableStorage(t *testing.T) {
+	for line, broken := range map[string]func(storage.Store) storage.Store{
+		"no route to host":                   func(s storage.Store) storage.Store { return unreachable{s} },
+		"connection to the storage was lost": func(s storage.Store) storage.Store { return losing{s} },
+	} {
+		p := newPort(t)
+		good := p.store
+		p.store = broken(good)
+		p.start()
+		p.store = good
+		w := p.joined("scan-1")
+		sub := p.file(make([]byte, 1000), "clamav")
+		path, _ := w.take(200)
+		for range maxLines + 5 {
+			if w.whole(path + "/file") {
+				t.Fatal("the worker got a complete file")
+			}
+		}
+		p.state(sub, "INSPECTING")
+		if n := strings.Count(p.log.String(), line); n != maxLines {
+			t.Errorf("%s: %d lines in the log", line, n)
+		}
 	}
 }
