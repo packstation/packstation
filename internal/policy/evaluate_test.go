@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/workflow"
 )
 
@@ -161,6 +162,52 @@ func TestRules(t *testing.T) {
 		if d := p.Evaluate(in); (d.Rule == "r") != tt.match {
 			t.Errorf("%s: got %+v", tt.name, d)
 		}
+	}
+}
+
+// A rule against a group cannot be avoided by asking for another group with the same members.
+func TestMembers(t *testing.T) {
+	members := map[string]access.MemberList{
+		"local:a": {Users: []string{"usr_1", "usr_2"}, Groups: []string{"finance"}}, "local:b": {Users: []string{"usr_2"}},
+		"local:c": {Users: []string{"usr_3"}, Groups: []string{"finance"}}, "local:d": {Users: []string{"usr_4"}, Groups: []string{"research"}},
+		"local:empty": {},
+	}
+	for _, tt := range []struct {
+		of, asked string
+		denied    bool
+	}{
+		{"local:a", "local:a", true},
+		{"local:a", "local:b", true}, // a user
+		{"local:a", "local:c", true}, // a group of the identity provider
+		{"local:a", "local:d", false},
+		{"local:b", "local:c", false},
+		{"local:a", "finance", true},
+		{"finance", "local:a", true},
+		{"finance", "research", false},
+		{"finance", "local:b", false},
+		{"local:empty", "local:empty", true},
+		{"local:empty", "local:a", false},
+		{"local:everyone", "research", true},
+		{"local:d", "local:everyone", true},
+		{"local:a", "local:left-out", true}, // by mistake
+		{"local:left-out", "research", true},
+	} {
+		in := Input{Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", Audience: groups("other", tt.asked), Members: members, Destinations: []string{"main"}, At: now}
+		if d := parse(t, head+"rules: [{name: r, audienceGroups: ["+tt.of+"], release: deny}]\n").Evaluate(in); (d.Outcome == Deny) != tt.denied {
+			t.Errorf("deny %s, asked for %s: %+v", tt.of, tt.asked, d)
+		}
+		// What is allowed is only the group itself.
+		in.Audience = groups(tt.asked)
+		if d := parse(t, head+"rules: [{name: r, audienceGroups: ["+tt.of+"], destinations: [main], release: automatic}]\n").Evaluate(in); (d.Outcome == AllowAutomatic) != (tt.of == tt.asked) {
+			t.Errorf("allow %s, asked for %s: %+v", tt.of, tt.asked, d)
+		}
+	}
+}
+
+func TestGroupsOfThePolicy(t *testing.T) {
+	p := parse(t, head+"rules: [{name: r, uploaderGroups: [c, local:a], audienceGroups: [b, c], release: deny}]\n")
+	if got := p.Groups(); !slices.Equal(got, []string{"b", "c", "local:a"}) {
+		t.Errorf("got %q", got)
 	}
 }
 

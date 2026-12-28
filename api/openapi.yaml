@@ -156,8 +156,11 @@ paths:
     post:
       tags: [Grants]
       operationId: createGroup
-      summary: Register a group
-      description: Adds a group before one of its members has signed in, so that an audience can contain it. Groups in a token or a grant are added automatically. Groups cannot be deleted.
+      summary: Create or register a group
+      description: |
+        A `name` that starts with `local:` creates a Packstation group, whose members you manage here. After `local:`, use 1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`, and start with a letter or digit. The name cannot be changed or used again.
+
+        Any other name registers a group of the identity provider before one of its members has signed in, so that an audience can contain it. Groups in a token or a grant are registered automatically and cannot be deleted.
       x-permission: rbac:manage
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -208,7 +211,131 @@ paths:
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
         "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+    delete:
+      tags: [Grants]
+      operationId: deleteGroup
+      summary: Delete a Packstation group
+      description: "`in_use` if a grant, the policy in force or an active release names the group. The name cannot be used again."
+      x-permission: rbac:manage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/GroupId"}
+      responses:
+        "204":
+          description: The group is deleted
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/groups/{id}/members:
+    get:
+      tags: [Grants]
+      operationId: listGroupMembers
+      summary: List the members of a Packstation group
+      description: Sorted by the time they were added. `not_managed` for `local:everyone` and for groups of the identity provider.
+      x-permission: submissions:release or rbac:manage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/GroupId"}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of members
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/GroupMember"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/Failed"}
+    post:
+      tags: [Grants]
+      operationId: addGroupMember
+      summary: Add a member to a Packstation group
+      description: A member is a user or a group of the identity provider. It has the roles of the group from its next request.
+      x-permission: rbac:manage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/GroupId"}
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Exactly one of `user_id` and `group`
+              additionalProperties: false
+              properties:
+                user_id: {$ref: "#/components/schemas/UserId"}
+                group: {$ref: "#/components/schemas/GroupName"}
+      responses:
+        "201":
+          description: The member
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GroupMember"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/groups/{id}/members/{member}:
+    delete:
+      tags: [Grants]
+      operationId: removeGroupMember
+      summary: Remove a member from a Packstation group
+      x-permission: rbac:manage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/GroupId"}
+        - name: member
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/GroupMemberId"}
+      responses:
+        "204":
+          description: The member is removed
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
         default: {$ref: "#/components/responses/Failed"}
 
   /api/v1/submissions:
@@ -1110,7 +1237,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Conflict:
-      description: "`state_conflict`, `evaluation_outdated`, `upload_in_progress`, `already_exists`, `policy_outdated`, `form_outdated` or `idempotency_key_reused`"
+      description: "`state_conflict`, `evaluation_outdated`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `policy_outdated`, `form_outdated` or `idempotency_key_reused`"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -1193,8 +1320,26 @@ components:
         display_name: {$ref: "#/components/schemas/GroupDisplayName"}
         kind:
           type: string
-          enum: [directory]
-          description: "`directory`: the identity provider decides who is a member"
+          enum: [directory, packstation]
+          description: |
+            - `directory`: the identity provider decides who is a member
+            - `packstation`: the members are managed in Packstation. The name starts with `local:`. Every user is a member of `local:everyone`.
+    GroupMemberId: {type: string, pattern: "^mbr_[A-Za-z0-9]+$", examples: [mbr_4Hs9bN2kRt7Y]}
+    GroupMember:
+      type: object
+      required: [id, user, group]
+      properties:
+        id: {$ref: "#/components/schemas/GroupMemberId"}
+        user:
+          description: "`null` if the member is a group"
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+        group:
+          description: "`null` if the member is a user"
+          oneOf:
+            - $ref: "#/components/schemas/Group"
+            - type: "null"
     KnownGroup:
       allOf:
         - $ref: "#/components/schemas/Group"
@@ -1203,7 +1348,7 @@ components:
           properties:
             seen:
               type: boolean
-              description: Whether the group was ever part of a token. If not, check the name for a typing error.
+              description: Whether the group was ever part of a token. If not, check the name for a typing error. Always `true` for a Packstation group.
     DestinationName:
       type: string
       description: A named place that serves releases. `main` is this instance.
@@ -1266,7 +1411,7 @@ components:
         source: {$ref: "#/components/schemas/UserSource"}
         groups:
           type: array
-          description: The groups in this token
+          description: Your groups, from the token and from Packstation
           items: {$ref: "#/components/schemas/Group"}
         permissions:
           type: array
@@ -1872,7 +2017,7 @@ components:
         time: {type: string, format: date-time}
         actor:
           type: object
-          required: [type, id, name]
+          required: [type, id, name, source]
           properties:
             type:
               type: string
@@ -1880,6 +2025,11 @@ components:
               enum: [user, worker, mirror, system, operator]
             id: {type: [string, "null"]}
             name: {type: [string, "null"]}
+            source:
+              description: "`null` if the actor is not a user"
+              oneOf:
+                - $ref: "#/components/schemas/UserSource"
+                - type: "null"
         action: {type: string, examples: [submission.release]}
         result: {$ref: "#/components/schemas/EventResult"}
         submission_id:
@@ -1917,8 +2067,10 @@ components:
           description: |
             What else the action was about; `null` if there is nothing more to say. More actions and keys can be added.
 
-            - A grant was created or deleted: `grant_id`, `role`, `group` or `user_id`, `expires_at`
+            - A grant was created, changed or deleted: `grant_id`, `role`, `group` or `user_id`, `expires_at`
             - A group was registered or got another display name: `group`, `display_name`, and `previous_display_name` after a change
+            - A member was added or removed: `group`, and `member_user_id` or `member_group`
+            - A Packstation group was deleted: `group`, and its last members in `member_user_ids` and `member_groups`
             - A policy was saved: `policy_version`
             - A compliance form was saved: `form_version`
           examples: [{grant_id: grt_1Xa7dJ4pQe8Z, role: releaser, group: research, expires_at: null}]
@@ -1944,6 +2096,8 @@ components:
             - evaluation_outdated
             - upload_in_progress
             - already_exists
+            - in_use
+            - not_managed
             - policy_outdated
             - form_outdated
             - idempotency_key_reused

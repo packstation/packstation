@@ -100,7 +100,7 @@ func TestIdentify(t *testing.T) {
 		}
 	}
 	groups, err := SearchGroups(t.Context(), db, "", nil, 10)
-	if got := names(groups); err != nil || !slices.Equal(got, []string{"a", "b", "new"}) {
+	if got := names(groups); err != nil || !slices.Equal(got, []string{"a", "b", Everyone, "new"}) {
 		t.Errorf("groups: %q, %v", got, err)
 	}
 

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -29,9 +30,26 @@ var (
 	ErrIsDisplayName = errors.New("this is the display name of a group, not its name in the token")
 	// ErrReserved means that only Packstation itself uses such a name.
 	ErrReserved = errors.New("a name that starts with local: or service: cannot come from the identity provider")
+	// ErrLocalName means that a group of Packstation cannot have this name.
+	ErrLocalName = errors.New("after local: use 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and start with a letter or digit")
+	// ErrNoLocalGroup means that there is no group of Packstation with this name.
+	ErrNoLocalGroup = errors.New("there is no such group of Packstation")
+	// ErrNameUsed means that a deleted group had this name.
+	ErrNameUsed = errors.New("a deleted group had this name, and it cannot be used again")
+	// ErrEveryone means that a role was meant for the group with every user.
+	ErrEveryone = errors.New("the group local:everyone can only get the submitter role")
+	// ErrNotManaged means that Packstation does not decide who is in the group, or that it cannot be changed.
+	ErrNotManaged = errors.New("this group cannot be changed here")
+	// ErrNested means that a group of Packstation should become a member of another one.
+	ErrNested = errors.New("a group of Packstation cannot be a member")
+	// ErrMemberExists means that the user or group is a member already.
+	ErrMemberExists = errors.New("this is already a member")
+	// ErrNoMember means that the group has no such member.
+	ErrNoMember = errors.New("there is no such member")
 )
 
-// Group is a group of the identity provider. Only Name decides anything: it is the exact value in the token.
+// Group is a group of the identity provider or of Packstation. Only Name decides anything: for the first kind, it is the
+// exact value in the token.
 type Group struct {
 	ID          string  `json:"id"`
 	Name        string  `json:"name"`
@@ -40,7 +58,58 @@ type Group struct {
 	Seen        *bool   `json:"seen,omitempty"` // only where a group is looked for or managed: it was in a token
 }
 
-const directory = "directory"
+// Everyone is the group that every user is in.
+const Everyone = "local:everyone"
+
+const local = "local:"
+
+var localName = regexp.MustCompile(`^local:[a-z0-9][a-z0-9._-]{0,63}$`)
+
+func kind(name string) string {
+	if strings.HasPrefix(name, local) {
+		return "packstation"
+	}
+	return "directory"
+}
+
+// columns of a group g for scanGroup.
+const columns = "g.id, g.name, g.display_name, g.seen"
+
+func scanGroup(row pgx.CollectableRow) (Group, error) {
+	var g Group
+	err := row.Scan(&g.ID, &g.Name, &g.DisplayName, &g.Seen)
+	g.Kind = kind(g.Name)
+	return g, err
+}
+
+// readGroup needs the lock if the group is to be changed.
+func readGroup(ctx context.Context, tx querier, group string) (Group, error) {
+	rows, err := tx.Query(ctx, "SELECT "+columns+" FROM groups g WHERE g.id = $1 AND g.deleted_at IS NULL", group)
+	if err != nil {
+		return Group{}, err
+	}
+	g, err := pgx.CollectExactlyOneRow(rows, scanGroup)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Group{}, ErrNoGroup
+	}
+	return g, err
+}
+
+// knownIfLocal fails if name can only be a group of Packstation, but there is none. Other groups can be named before
+// they are known.
+func knownIfLocal(ctx context.Context, tx pgx.Tx, name string) error {
+	if !auth.Reserved(name) {
+		return nil
+	}
+	var known bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE name = $1 AND deleted_at IS NULL)", name).Scan(&known); err != nil {
+		return err
+	}
+	if !known {
+		return ErrNoLocalGroup
+	}
+	return nil
+}
 
 func (g Group) label() string {
 	if g.DisplayName != nil {
@@ -70,21 +139,26 @@ func ValidDisplayName(s string) bool {
 
 // insertGroup needs the lock. displayName is empty for none. seen says that the group comes from a token.
 func insertGroup(ctx context.Context, tx pgx.Tx, name, displayName string, seen bool) (Group, error) {
-	if auth.Reserved(name) {
+	if strings.HasPrefix(name, local) && !localName.MatchString(name) {
+		return Group{}, ErrLocalName
+	}
+	if auth.Reserved(name) && !strings.HasPrefix(name, local) {
 		return Group{}, ErrReserved
 	}
-	var exists, isDisplayName bool
-	err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE name = $1), EXISTS (SELECT FROM groups WHERE "+fmt.Sprintf(same, "display_name")+")", name).
-		Scan(&exists, &isDisplayName)
+	var exists, deleted, isDisplayName bool
+	err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE name = $1), EXISTS (SELECT FROM groups WHERE name = $1 AND deleted_at IS NOT NULL), EXISTS (SELECT FROM groups WHERE "+fmt.Sprintf(same, "display_name")+")", name).
+		Scan(&exists, &deleted, &isDisplayName)
 	switch {
 	case err != nil:
 		return Group{}, err
+	case deleted:
+		return Group{}, ErrNameUsed
 	case exists:
 		return Group{}, ErrGroupExists
 	case isDisplayName:
 		return Group{}, ErrIsDisplayName
 	}
-	g := Group{ID: id.New("grp"), Name: name, Kind: directory, Seen: &seen}
+	g := Group{ID: id.New("grp"), Name: name, Kind: kind(name), Seen: &seen}
 	if displayName != "" {
 		if err := freeDisplayName(ctx, tx, displayName, g.ID); err != nil {
 			return Group{}, err
@@ -105,12 +179,13 @@ func freeDisplayName(ctx context.Context, tx pgx.Tx, displayName, group string) 
 	return err
 }
 
-// RegisterGroup adds a group before one of its members has signed in, and records it. displayName is empty for none.
+// RegisterGroup adds a group of the identity provider before one of its members has signed in, or creates a group of
+// Packstation, and records it. displayName is empty for none.
 func RegisterGroup(ctx context.Context, tx pgx.Tx, name, displayName string, by audit.Source) (Group, error) {
 	if err := lockGroups(ctx, tx); err != nil {
 		return Group{}, fmt.Errorf("register group: %w", err)
 	}
-	g, err := insertGroup(ctx, tx, name, displayName, false)
+	g, err := insertGroup(ctx, tx, name, displayName, strings.HasPrefix(name, local))
 	if err != nil {
 		return Group{}, fmt.Errorf("register group: %w", err)
 	}
@@ -121,13 +196,13 @@ func RegisterGroup(ctx context.Context, tx pgx.Tx, name, displayName string, by 
 
 // SetDisplayName changes how a group is shown, and records it. displayName is empty to remove it.
 func SetDisplayName(ctx context.Context, tx pgx.Tx, group, displayName string, by audit.Source) (Group, error) {
-	g := Group{Kind: directory}
+	var g Group
 	err := lockGroups(ctx, tx)
 	if err == nil {
-		err = tx.QueryRow(ctx, "SELECT id, name, display_name, seen FROM groups WHERE id = $1", group).Scan(&g.ID, &g.Name, &g.DisplayName, &g.Seen)
+		g, err = readGroup(ctx, tx, group)
 	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Group{}, ErrNoGroup
+	if err == nil && g.Name == Everyone {
+		err = ErrNotManaged
 	}
 	if err == nil && displayName != "" {
 		err = freeDisplayName(ctx, tx, displayName, g.ID)
@@ -158,8 +233,9 @@ func (g *Group) rename(ctx context.Context, tx pgx.Tx, displayName string, by au
 	})
 }
 
-// rememberGroups adds the groups of a token that are new, and marks those that were registered as seen. If a new one has the name that another group is displayed with,
-// the other one loses its display name: the token cannot be refused, and the two must not be confused.
+// rememberGroups adds the groups of a token that are new, and marks those that were registered as seen. If a new one
+// has the name that another group is displayed with, the other one loses its display name: the token cannot be refused,
+// and the two must not be confused.
 func rememberGroups(ctx context.Context, db *pgxpool.Pool, names []string) error {
 	missing := func(q interface {
 		Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -207,12 +283,15 @@ func rememberGroups(ctx context.Context, db *pgxpool.Pool, names []string) error
 
 // Groups returns the groups with these names, in the same order. Names that Packstation does not know are left out.
 func Groups(ctx context.Context, db *pgxpool.Pool, names []string) ([]Group, error) {
-	rows, err := db.Query(ctx, `
-		SELECT g.id, g.name, g.display_name, 'directory', NULL::boolean FROM unnest($1::text[]) WITH ORDINALITY n (name, i) JOIN groups g USING (name) ORDER BY n.i`, names)
+	rows, err := db.Query(ctx, "SELECT "+columns+" FROM unnest($1::text[]) WITH ORDINALITY n (name, i) JOIN groups g USING (name) ORDER BY n.i", names)
 	if err != nil {
 		return nil, fmt.Errorf("read groups: %w", err)
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Group])
+	groups, err := pgx.CollectRows(rows, scanGroup)
+	for i := range groups {
+		groups[i].Seen = nil
+	}
+	return groups, err
 }
 
 // SearchGroups returns groups whose name or display name contains text, sorted by what is displayed. after is the last
@@ -222,11 +301,11 @@ func SearchGroups(ctx context.Context, db *pgxpool.Pool, text string, after *Gro
 		after = &Group{}
 	}
 	rows, err := db.Query(ctx, `
-		SELECT id, name, display_name, 'directory', seen FROM groups
-		WHERE (name ILIKE $1 OR display_name ILIKE $1) AND (coalesce(display_name, name), name) > ($2, $3)
+		SELECT `+columns+` FROM groups g
+		WHERE deleted_at IS NULL AND (name ILIKE $1 OR display_name ILIKE $1) AND (coalesce(display_name, name), name) > ($2, $3)
 		ORDER BY coalesce(display_name, name), name LIMIT $4`, database.Contains(text), after.label(), after.Name, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search groups: %w", err)
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Group])
+	return pgx.CollectRows(rows, scanGroup)
 }

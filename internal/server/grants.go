@@ -80,11 +80,7 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 }
 
 func (a *api) deleteGrant(w http.ResponseWriter, r *http.Request, c caller) error {
-	id := r.PathValue("id")
-	err := access.ErrNoGrant
-	if validID(id) {
-		err = a.change(r, c, func(tx pgx.Tx) error { return access.RemoveGrant(r.Context(), tx, id, c.source) })
-	}
+	err := a.change(r, c, func(tx pgx.Tx) error { return access.RemoveGrant(r.Context(), tx, r.PathValue("id"), c.source) })
 	if errors.Is(err, access.ErrNoGrant) {
 		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such grant."}
 	}

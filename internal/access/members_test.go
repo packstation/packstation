@@ -1,0 +1,384 @@
+package access_test
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	. "github.com/podcd/packstation/internal/access"
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/database/dbtest"
+)
+
+// create makes a group of Packstation.
+func create(t *testing.T, db *pgxpool.Pool, name string) Group {
+	t.Helper()
+	g, err := register(t, db, name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func addMember(t *testing.T, db *pgxpool.Pool, group, user, memberGroup string) (m Member, err error) {
+	t.Helper()
+	err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		m, err = AddMember(t.Context(), tx, group, user, memberGroup, operator)
+		return err
+	})
+	return m, err
+}
+
+func removeMember(t *testing.T, db *pgxpool.Pool, group, member string) error {
+	t.Helper()
+	return pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return RemoveMember(t.Context(), tx, group, member, operator) })
+}
+
+func deleteGroup(t *testing.T, db *pgxpool.Pool, group string, inPolicy ...string) error {
+	t.Helper()
+	return pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return DeleteGroup(t.Context(), tx, group, inPolicy, operator) })
+}
+
+func TestMembersHaveTheRolesOfTheGroup(t *testing.T) {
+	db := dbtest.New(t)
+	team := create(t, db, "local:team")
+	if team.Kind != "packstation" || !*team.Seen {
+		t.Errorf("created %+v", team)
+	}
+	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: "local:team"}); err != nil {
+		t.Fatal(err)
+	}
+	ada, eve := auth.Token{Subject: "ada", Groups: []string{"staff"}}, auth.Token{Subject: "eve", Groups: []string{"finance"}}
+	id := identify(t, db, ada).ID
+	identify(t, db, eve)
+	may := func(want ...bool) {
+		t.Helper()
+		for i, token := range []auth.Token{ada, eve} {
+			u := identify(t, db, token)
+			if u.Can(AuditRead) != want[i] || slices.Contains(u.Groups, "local:team") != want[i] || !slices.Contains(u.Groups, Everyone) || !slices.Equal(u.Directory, token.Groups) {
+				t.Errorf("%s: %+v, want a member: %v", token.Subject, u, want[i])
+			}
+			err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return Recheck(t.Context(), tx, u, AuditRead) })
+			if (err == nil) != want[i] {
+				t.Errorf("%s: recheck: %v", token.Subject, err)
+			}
+		}
+	}
+	may(false, false)
+	user, err := addMember(t, db, team.ID, id, "")
+	if err != nil || user.User == nil || user.User.Name != "ada" || user.Group != nil {
+		t.Fatalf("%+v, %v", user, err)
+	}
+	may(true, false)
+	group, err := addMember(t, db, team.ID, "", "finance")
+	if err != nil || group.Group == nil || group.Group.Name != "finance" || group.User != nil {
+		t.Fatalf("%+v, %v", group, err)
+	}
+	may(true, true)
+
+	first, err := ListMembers(t.Context(), db, team.ID, 0, 1)
+	if err != nil || len(first) != 1 || first[0].ID != user.ID {
+		t.Fatalf("first page: %+v, %v", first, err)
+	}
+	if rest, err := ListMembers(t.Context(), db, team.ID, first[0].Seq, 5); err != nil || len(rest) != 1 || rest[0].ID != group.ID {
+		t.Errorf("second page: %+v, %v", rest, err)
+	}
+	all, err := Members(t.Context(), db, []string{"local:team", "local:unknown", Everyone, "finance"})
+	if got, want := fmt.Sprint(all), "map[local:team:{["+id+"] [finance]} local:unknown:{[] []}]"; err != nil || got != want {
+		t.Errorf("members %s, %v, want %s", got, err, want)
+	}
+
+	// Rights that were read before do not outlive the membership.
+	before := identify(t, db, ada)
+	if err := removeMember(t, db, team.ID, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return Recheck(t.Context(), tx, before, AuditRead) })
+	if !errors.Is(err, ErrNotPermitted) {
+		t.Errorf("after the member was removed: %v", err)
+	}
+	may(false, true)
+	if err := removeMember(t, db, team.ID, group.ID); err != nil {
+		t.Fatal(err)
+	}
+	may(false, false)
+
+	list, err := audit.List(t.Context(), db, audit.Filter{}, nil, 4)
+	var got []string
+	for _, e := range list {
+		got = append(got, fmt.Sprint(e.Action, e.Details))
+	}
+	if want := []string{
+		"group.remove_membermap[group:local:team member_group:finance]", "group.remove_membermap[group:local:team member_user_id:" + id + "]",
+		"group.add_membermap[group:local:team member_group:finance]", "group.add_membermap[group:local:team member_user_id:" + id + "]",
+	}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("events %q, %v", got, err)
+	}
+}
+
+func TestMembersThatAreRefused(t *testing.T) {
+	db := dbtest.New(t)
+	team, other := create(t, db, "local:team"), create(t, db, "local:other")
+	id := identify(t, db, auth.Token{Subject: "ada", Groups: []string{"staff"}}).ID
+	staff, err := Groups(t.Context(), db, []string{"staff"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := register(t, db, "id/1", "Shown"); err != nil {
+		t.Fatal(err)
+	}
+	member, err := addMember(t, db, team.ID, id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := addMember(t, db, team.ID, "", "staff"); err != nil {
+		t.Fatal(err)
+	}
+	before := len(events(t, db))
+	for _, tt := range []struct {
+		group, user, member string
+		want                error
+	}{
+		{team.ID, id, "", ErrMemberExists},
+		{team.ID, "", "staff", ErrMemberExists},
+		{team.ID, "usr_X", "", ErrUnknownUser},
+		{team.ID, "", "local:other", ErrNested},
+		{team.ID, "", "local:team", ErrNested},
+		{team.ID, "", Everyone, ErrNested},
+		{team.ID, "", "LOCAL:other", ErrNested},
+		{team.ID, "", "service:x", ErrNested},
+		{team.ID, "", "shown", ErrIsDisplayName},
+		{"grp_X", id, "", ErrNoGroup},
+		{"grp_everyone", id, "", ErrNotManaged},
+		{staff[0].ID, id, "", ErrNotManaged},
+	} {
+		if _, err := addMember(t, db, tt.group, tt.user, tt.member); !errors.Is(err, tt.want) {
+			t.Errorf("%+v: %v", tt, err)
+		}
+	}
+	for _, both := range [][2]string{{"", ""}, {id, "staff"}} {
+		if _, err := addMember(t, db, other.ID, both[0], both[1]); err == nil {
+			t.Errorf("%q: no error", both)
+		}
+	}
+	for _, tt := range []struct {
+		group, member string
+		want          error
+	}{
+		{other.ID, member.ID, ErrNoMember}, // of another group
+		{team.ID, "mbr_X", ErrNoMember},
+		{"grp_X", member.ID, ErrNoGroup},
+		{"grp_everyone", member.ID, ErrNotManaged},
+	} {
+		if err := removeMember(t, db, tt.group, tt.member); !errors.Is(err, tt.want) {
+			t.Errorf("remove %+v: %v", tt, err)
+		}
+	}
+	for group, want := range map[string]error{"grp_X": ErrNoGroup, "grp_everyone": ErrNotManaged, staff[0].ID: ErrNotManaged} {
+		if err := deleteGroup(t, db, group); !errors.Is(err, want) {
+			t.Errorf("delete %s: %v", group, err)
+		}
+		if _, err := ListMembers(t.Context(), db, group, 0, 1); !errors.Is(err, want) {
+			t.Errorf("list %s: %v", group, err)
+		}
+	}
+	if _, err := display(t, db, "grp_everyone", "All"); !errors.Is(err, ErrNotManaged) {
+		t.Errorf("display name of everyone: %v", err)
+	}
+	if after := len(events(t, db)); after != before {
+		t.Errorf("%d events for changes that did not happen", after-before)
+	}
+}
+
+func TestEveryone(t *testing.T) {
+	db := dbtest.New(t)
+	for _, role := range []string{"releaser", "auditor", "security_officer", "self_release", Admin} {
+		if _, err := grant(t, db, NewGrant{Role: role, Group: Everyone}); !errors.Is(err, ErrEveryone) {
+			t.Errorf("%s: %v", role, err)
+		}
+	}
+	if _, err := Init(t.Context(), db, Everyone, operator); !errors.Is(err, ErrEveryone) {
+		t.Errorf("init: %v", err)
+	}
+	if u := identify(t, db, auth.Token{Subject: "ada"}); len(u.Permissions) != 0 {
+		t.Errorf("before the grant: %+v", u)
+	}
+	if _, err := grant(t, db, NewGrant{Role: "submitter", Group: Everyone}); err != nil {
+		t.Fatal(err)
+	}
+	if u := identify(t, db, auth.Token{Subject: "new"}); !u.Can(SubmissionsCreate) || u.Can(SubmissionsRead) {
+		t.Errorf("after the grant: %+v", u)
+	}
+}
+
+func TestDeleteGroup(t *testing.T) {
+	db := dbtest.New(t)
+	run := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	team := create(t, db, "local:team")
+	create(t, db, "local:other")
+	if _, err := display(t, db, team.ID, "Team"); err != nil {
+		t.Fatal(err)
+	}
+	id := identify(t, db, auth.Token{Subject: "ada"}).ID
+	if _, err := addMember(t, db, team.ID, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := addMember(t, db, team.ID, "", "staff"); err != nil {
+		t.Fatal(err)
+	}
+	inUse := func(what, want string, inPolicy ...string) {
+		t.Helper()
+		var used *InUseError
+		if err := deleteGroup(t, db, team.ID, inPolicy...); !errors.As(err, &used) || strings.Join(used.By, ", ") != want {
+			t.Errorf("%s: %v, want %q", what, err, want)
+		}
+	}
+	inUse("policy", "the policy", "a", "local:team")
+	g, err := grant(t, db, NewGrant{Role: "auditor", Group: "local:team"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: "local:other"}); err != nil {
+		t.Fatal(err)
+	}
+	inUse("grant", "a grant", "a")
+	inUse("grant and policy", "a grant, the policy", "local:team")
+	run("UPDATE grants SET expires_at = now() + interval '1 hour' WHERE id = $1", g.ID)
+	inUse("grant with an end", "a grant")
+	run("UPDATE grants SET expires_at = now() - interval '1 hour' WHERE id = $1", g.ID)
+
+	// A release, from the approval to its end.
+	run("INSERT INTO policy_versions (version, document) VALUES (1, '')")
+	run(`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+		VALUES ('sub_1', $1, '{}', 'f', '{main}', now(), 'RELEASING', now())`, id)
+	run(`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, evaluated_at)
+		VALUES ('evl_1', 'sub_1', true, 1, repeat('a', 64), '{}', '{}', '{"uploader": false, "users": [], "groups": ["x", "local:team"]}', '{main}', 'REQUIRE_APPROVAL', 'default', now())`)
+	run("INSERT INTO authorizations (id, evaluation_id, releaser) VALUES ('aut_1', 'evl_1', $1)", id)
+	inUse("releasing", "a release")
+	run("UPDATE submissions SET state = 'RELEASE_FAILED'")
+	inUse("a release that can be tried again", "a release")
+	run("INSERT INTO releases (id, submission_id, authorization_id, storage_key) VALUES ('rel_1', 'sub_1', 'aut_1', 'k')")
+	run("UPDATE submissions SET state = 'RELEASED'")
+	inUse("released", "a release")
+	run("UPDATE releases SET status = 'revoked'")
+
+	if err := deleteGroup(t, db, team.ID, "a"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := audit.List(t.Context(), db, audit.Filter{}, nil, 1)
+	if want := "map[group:local:team member_groups:[staff] member_user_ids:[" + id + "]]"; err != nil || list[0].Action != "group.delete" || fmt.Sprint(list[0].Details) != want {
+		t.Errorf("event %+v, %v, want %s", list, err, want)
+	}
+	if u := identify(t, db, auth.Token{Subject: "ada", Groups: []string{"staff"}}); slices.Contains(u.Groups, "local:team") || len(u.Permissions) != 0 {
+		t.Errorf("a member after the group was deleted: %+v", u)
+	}
+	if err := deleteGroup(t, db, team.ID); !errors.Is(err, ErrNoGroup) {
+		t.Errorf("deleted twice: %v", err)
+	}
+	if _, err := register(t, db, "local:team", ""); !errors.Is(err, ErrNameUsed) {
+		t.Errorf("the name again: %v", err)
+	}
+	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: "local:team"}); !errors.Is(err, ErrNoLocalGroup) {
+		t.Errorf("a grant: %v", err)
+	}
+	if _, err := addMember(t, db, team.ID, id, ""); !errors.Is(err, ErrNoGroup) {
+		t.Errorf("a new member: %v", err)
+	}
+	if found, err := SearchGroups(t.Context(), db, "team", nil, 5); err != nil || len(found) != 0 {
+		t.Errorf("found %+v, %v", found, err)
+	}
+	if got := shown(t, db, "local:team"); got != "local:team" { // old records still show it
+		t.Errorf("shown as %q", got)
+	}
+	if _, err := register(t, db, "id/9", "Team"); err != nil {
+		t.Errorf("its display name is free again: %v", err)
+	}
+}
+
+// A grant that is extended at the last moment still counts.
+func TestDeleteWhileAGrantIsExtended(t *testing.T) {
+	db := dbtest.New(t)
+	team := create(t, db, "local:team")
+	end := time.Now().Add(300 * time.Millisecond)
+	n := NewGrant{Role: "auditor", Group: "local:team", ExpiresAt: &end}
+	if _, err := grant(t, db, n); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		n.ExpiresAt = nil
+		if _, err := AddGrant(t.Context(), tx, n, operator); !errors.Is(err, ErrGrantExists) {
+			return fmt.Errorf("grant again: %w", err)
+		}
+		if _, _, err := ChangeEnd(t.Context(), tx, n, operator); err != nil {
+			return err
+		}
+		time.Sleep(time.Until(end) + 50*time.Millisecond)
+		go func() { deleted <- deleteGroup(t, db, team.ID) }()
+		time.Sleep(200 * time.Millisecond)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err, used := <-deleted, new(InUseError); !errors.As(err, &used) {
+		t.Errorf("got %v, want the grant to be in the way", err)
+	}
+}
+
+// Of two changes at the same time, each one sees what the other one did.
+func TestChangesAtOnce(t *testing.T) {
+	db := dbtest.New(t)
+	id := identify(t, db, auth.Token{Subject: "ada"}).ID
+	both := func(a, b func() error) (error, error) {
+		first := make(chan error, 1)
+		go func() { first <- a() }()
+		second := b()
+		return <-first, second
+	}
+	for round := range 15 {
+		name := fmt.Sprint("local:g", round)
+		g := create(t, db, name)
+
+		add := func() error { _, err := addMember(t, db, g.ID, id, ""); return err }
+		if a, b := both(add, add); (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), ErrMemberExists) {
+			t.Fatalf("the same member twice: %v and %v", a, b)
+		}
+		members, err := ListMembers(t.Context(), db, g.ID, 0, 5)
+		if err != nil || len(members) != 1 {
+			t.Fatalf("%+v, %v", members, err)
+		}
+		remove := func() error { return removeMember(t, db, g.ID, members[0].ID) }
+		if a, b := both(remove, remove); (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), ErrNoMember) {
+			t.Fatalf("removed twice: %v and %v", a, b)
+		}
+
+		remove = func() error { return deleteGroup(t, db, g.ID) }
+		var used *InUseError
+		if a, b := both(remove, func() error { _, err := grant(t, db, NewGrant{Role: "auditor", Group: name}); return err }); (a == nil) == (b == nil) || !errors.Is(b, ErrNoLocalGroup) && !errors.As(a, &used) {
+			t.Fatalf("delete: %v, grant: %v", a, b)
+		}
+
+		other := create(t, db, name+"-b")
+		a, b := both(func() error { return deleteGroup(t, db, other.ID) }, func() error { _, err := addMember(t, db, other.ID, id, ""); return err })
+		if a != nil || b != nil && !errors.Is(b, ErrNoGroup) {
+			t.Fatalf("delete: %v, add a member: %v", a, b)
+		}
+	}
+	var left int
+	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM group_members").Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d members of deleted groups, %v", left, err)
+	}
+}

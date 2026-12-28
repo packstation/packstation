@@ -48,9 +48,35 @@ Some identity providers send IDs instead of group names, for example Entra ID. G
 
 Search results contain `seen`. It is `false` if the group was never part of a token. In this case, check the name for a typing error.
 
-Names that start with `local:` or `service:` are reserved. Packstation ignores such groups in a token and writes a warning to the server log.
+Names that start with `local:` or `service:` are reserved. If a token contains such a group, Packstation ignores it and writes a warning to the server log.
 
 Requires the `admin` role. Grants, audiences and the policy always use the name from the token, not the display name.
+
+## Packstation groups
+
+If you cannot change the groups of your identity provider, create a group in Packstation. Its name starts with `local:`.
+
+1. **Create the group.** The response contains its `id`.
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+      http://127.0.0.1:8080/api/v1/groups -d '{"name": "local:finance-releasers", "display_name": "Finance releasers"}' | jq
+    ```
+
+2. **Add members.** A member is a `user_id` or a `group` of your identity provider.
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+      http://127.0.0.1:8080/api/v1/groups/grp_3Pd8kV5wQx1B/members -d '{"group": "finance"}' | jq
+    ```
+
+3. **Grant a role** to `local:finance-releasers`, as for any other group.
+
+A Packstation group cannot contain another one. You can delete it if no grant, active release or policy names it.
+
+### Default role
+
+Every user is in the group `local:everyone`. Grant it the `submitter` role to let every user upload files. It cannot get another role.
 
 ## Grant a role to a service account
 

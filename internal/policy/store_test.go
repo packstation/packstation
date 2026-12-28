@@ -40,7 +40,7 @@ func TestSave(t *testing.T) {
 	if _, err := db.Exec(t.Context(), "INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 'ada', 'Ada')"); err != nil {
 		t.Fatal(err)
 	}
-	ada := audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada"}, CorrelationID: "c"}
+	ada := audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada", Source: "https://login.example.com"}, CorrelationID: "c"}
 	document := head + "# why: see the ticket\n"
 	if v, err := save(t, db, document, 1, ada); err != nil || v.Number != 2 || v.Document != document || v.SavedBy == nil || v.SavedBy.Name != "Ada" || v.SavedBy.Source == "" || v.SavedBy.Source == "Ada" {
 		t.Fatalf("second policy: %+v, %v", v, err)
@@ -92,8 +92,8 @@ func TestPreview(t *testing.T) {
 	}
 	evaluate := func(id, sub string, forRelease bool, when time.Time, evidence ...string) {
 		t.Helper()
-		run(`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, destinations, outcome, reason_code, evaluated_at)
-			VALUES ($1, $2, $3, 1, $4, '{}', '{main}', 'REQUIRE_APPROVAL', 'default', $5)`, id, sub, forRelease, strings.Repeat("a", 64), when)
+		run(`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
+			VALUES ($1, $2, $3, 1, $4, '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', $5)`, id, sub, forRelease, strings.Repeat("a", 64), when)
 		for _, e := range evidence {
 			run("INSERT INTO evaluation_evidence (evaluation_id, evidence_id) VALUES ($1, $2)", id, e)
 		}
@@ -143,6 +143,34 @@ func TestPreview(t *testing.T) {
 	}
 	if v, err := Current(t.Context(), db); err != nil || v.Number != 1 {
 		t.Errorf("a preview saved something: %+v, %v", v, err)
+	}
+}
+
+// A deny rule for one group also counts files for a group with a member in common, and no others.
+func TestPreviewKnowsTheMembers(t *testing.T) {
+	db := dbtest.New(t)
+	for _, sql := range []string{
+		"INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 'ada', 'Ada')",
+		"INSERT INTO groups (id, name, seen) VALUES ('grp_1', 'local:a', true), ('grp_2', 'local:b', true), ('grp_3', 'local:c', true)",
+		"INSERT INTO group_members (id, group_name, user_id) VALUES ('mbr_1', 'local:a', 'usr_1'), ('mbr_2', 'local:b', 'usr_1')",
+		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_changed_at)
+			SELECT 'sub_' || g, 'usr_1', '{}', 'f', jsonb_build_object('uploader', false, 'users', '[]'::jsonb, 'groups', jsonb_build_array(g)), '{main}', now(), 'PENDING_RELEASE', now()
+			FROM unnest(ARRAY['local:b', 'local:c', 'research']) g`,
+		"INSERT INTO policy_versions (version, document) VALUES (1, '')",
+		"INSERT INTO jobs (id, submission_id, kind, scanner) SELECT 'job_' || id, id, 'scan', 'clamav' FROM submissions",
+		`INSERT INTO evidence (id, job_id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, signature_time, started_at, finished_at)
+			SELECT 'evd_' || id, 'job_' || id, 'CLEAN', '[]', '{}', repeat('a', 64), 1, '1', now(), now(), now() FROM submissions`,
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
+			SELECT 'evl_' || id, id, false, 1, repeat('a', 64), '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', now() FROM submissions`,
+		"INSERT INTO evaluation_evidence (evaluation_id, evidence_id) SELECT 'evl_' || id, 'evd_' || id FROM submissions",
+	} {
+		if _, err := db.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := parse(t, head+"rules: [{name: r, audienceGroups: [local:a, local:unknown], release: deny}]\n")
+	if got, err := p.Preview(t.Context(), db, time.Now()); err != nil || got[Deny] != 1 || got[RequireApproval] != 2 {
+		t.Errorf("got %v, %v, want one of three files denied", got, err)
 	}
 }
 

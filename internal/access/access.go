@@ -65,7 +65,8 @@ type User struct {
 	ID          string
 	Name        string
 	Source      string   // where they signed in: the issuer of the token
-	Groups      []string // from the token of this request
+	Directory   []string // groups in the token of this request
+	Groups      []string // all groups: those and the ones of Packstation
 	Permissions []Permission
 }
 
@@ -80,7 +81,7 @@ var ErrBlocked = errors.New("the user is blocked")
 // Identify returns the user a token belongs to, with the permissions they have right now. It remembers new users
 // and groups, so that a release can name them. Two tokens belong to the same user if issuer and subject are equal.
 func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token) (User, error) {
-	u := User{Source: t.Issuer, Groups: t.Groups}
+	u := User{Source: t.Issuer, Directory: t.Groups}
 	var email string
 	var blocked bool
 	read := func() error {
@@ -113,16 +114,31 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token) (User, error)
 	if err := rememberGroups(ctx, db, t.Groups); err != nil {
 		return User{}, fmt.Errorf("remember groups: %w", err)
 	}
-	if u.Permissions, err = permissions(ctx, db, u.ID, t.Groups); err != nil {
-		return User{}, err
-	}
-	return u, nil
+	return u, u.readRights(ctx, db)
 }
 
-func permissions(ctx context.Context, db interface {
+// readRights works out the groups and the permissions as they are now. Nothing else decides who is in a group.
+func (u *User) readRights(ctx context.Context, db querier) (err error) {
+	rows, err := db.Query(ctx, "SELECT group_name FROM group_members WHERE user_id = $1 OR member_group = ANY ($2)", u.ID, u.Directory)
+	if err != nil {
+		return fmt.Errorf("read groups: %w", err)
+	}
+	local, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("read groups: %w", err)
+	}
+	u.Groups = slices.Concat(u.Directory, local, []string{Everyone})
+	slices.Sort(u.Groups)
+	u.Groups = slices.Compact(u.Groups)
+	u.Permissions, err = permissions(ctx, db, u.ID, u.Groups)
+	return err
+}
+
+type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-}, user string, groups []string,
-) ([]Permission, error) {
+}
+
+func permissions(ctx context.Context, db querier, user string, groups []string) ([]Permission, error) {
 	rows, err := db.Query(ctx, `
 		SELECT DISTINCT role FROM grants
 		WHERE (group_name = ANY ($1) OR user_id = $2) AND (expires_at IS NULL OR expires_at > clock_timestamp())`, groups, user)
@@ -155,11 +171,10 @@ func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error 
 	if blocked {
 		return ErrBlocked
 	}
-	now, err := permissions(ctx, tx, u.ID, u.Groups)
-	if err != nil {
+	if err := u.readRights(ctx, tx); err != nil {
 		return err
 	}
-	if u.Permissions = now; len(needs) > 0 && !u.Can(needs...) {
+	if len(needs) > 0 && !u.Can(needs...) {
 		return ErrNotPermitted
 	}
 	return nil

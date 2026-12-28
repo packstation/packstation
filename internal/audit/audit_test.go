@@ -63,8 +63,12 @@ func TestChangeAndEventAreSavedTogether(t *testing.T) {
 			t.Errorf("%s: got error %v", tt.name, err)
 		}
 		for _, table := range []string{"groups", "audit_events", "audit_export"} {
-			if n := count(t, db, table); n != tt.want {
-				t.Errorf("%s: %d rows in %s, want %d", tt.name, n, table, tt.want)
+			want := tt.want
+			if table == "groups" {
+				want++ // local:everyone
+			}
+			if n := count(t, db, table); n != want {
+				t.Errorf("%s: %d rows in %s, want %d", tt.name, n, table, want)
 			}
 		}
 	}
@@ -250,15 +254,15 @@ func TestEventAsJSON(t *testing.T) {
 	}{
 		{
 			audit.Event{Source: audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"}, ID: "evt_1", Time: at, Action: "release.expire", Result: audit.OK},
-			`{"id":"evt_1","time":"2026-01-02T02:04:05Z","actor":{"type":"system","id":null,"name":null},"action":"release.expire","result":"ok","submission_id":null,"release_id":null,"filename":null,"digest":null,"old_state":null,"new_state":null,"evaluation_id":null,"compliance":null,"details":null,"reason":null,"correlation_id":"c","source_ip":null,"client_id":null}`,
+			`{"id":"evt_1","time":"2026-01-02T02:04:05Z","actor":{"type":"system","id":null,"name":null,"source":null},"action":"release.expire","result":"ok","submission_id":null,"release_id":null,"filename":null,"digest":null,"old_state":null,"new_state":null,"evaluation_id":null,"compliance":null,"details":null,"reason":null,"correlation_id":"c","source_ip":null,"client_id":null}`,
 		},
 		{
 			audit.Event{
-				Source: audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Kim"}, CorrelationID: "c", IP: "192.0.2.10", ClientID: "cli"},
+				Source: audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Kim", Source: "https://login.example.com"}, CorrelationID: "c", IP: "192.0.2.10", ClientID: "cli"},
 				ID:     "evt_2", Time: at, Filename: "a.pdf", Action: "submission.reject", Result: audit.Refused,
 				SubmissionID: "sub_1", ReleaseID: "rel_1", Digest: "ab", OldState: "A", NewState: "B", EvaluationID: "evl_1", Details: map[string]any{"form_version": "form-1"}, Reason: "why",
 			},
-			`{"id":"evt_2","time":"2026-01-02T02:04:05Z","actor":{"type":"user","id":"usr_1","name":"Kim"},"action":"submission.reject","result":"refused","submission_id":"sub_1","release_id":"rel_1","filename":"a.pdf","digest":{"algorithm":"sha256","value":"ab"},"old_state":"A","new_state":"B","evaluation_id":"evl_1","compliance":null,"details":{"form_version":"form-1"},"reason":"why","correlation_id":"c","source_ip":"192.0.2.10","client_id":"cli"}`,
+			`{"id":"evt_2","time":"2026-01-02T02:04:05Z","actor":{"type":"user","id":"usr_1","name":"Kim","source":"https://login.example.com"},"action":"submission.reject","result":"refused","submission_id":"sub_1","release_id":"rel_1","filename":"a.pdf","digest":{"algorithm":"sha256","value":"ab"},"old_state":"A","new_state":"B","evaluation_id":"evl_1","compliance":null,"details":{"form_version":"form-1"},"reason":"why","correlation_id":"c","source_ip":"192.0.2.10","client_id":"cli"}`,
 		},
 	} {
 		if got, err := json.Marshal(tt.event); err != nil || string(got) != tt.want {

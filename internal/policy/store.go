@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -91,8 +92,20 @@ func Init(ctx context.Context, tx pgx.Tx, by audit.Source) error {
 // Preview says how many of the files that wait for a release would get each outcome at the given time. It changes
 // nothing.
 func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (map[Outcome]int, error) {
+	rows, err := db.Query(ctx, "SELECT name FROM groups WHERE starts_with(name, 'local:')")
+	if err != nil {
+		return nil, fmt.Errorf("preview policy: %w", err)
+	}
+	local, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("preview policy: %w", err)
+	}
+	members, err := access.Members(ctx, db, slices.Concat(local, p.Groups()))
+	if err != nil {
+		return nil, fmt.Errorf("preview policy: %w", err)
+	}
 	// The results are those of the current evaluation, which is the latest one of the requested audience.
-	rows, err := db.Query(ctx, `
+	rows, err = db.Query(ctx, `
 		SELECT s.id, s.uploader, s.uploader_groups, s.requested_audience, s.requested_destinations,
 			v.id, j.scanner, v.verdict, v.finished_at, v.signature_time
 		FROM submissions s
@@ -115,7 +128,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (m
 		}
 	}
 	for rows.Next() {
-		next := Input{At: at}
+		next := Input{At: at, Members: members}
 		var submission string
 		var evidence, scanner, verdict *string
 		var finished, signatures *time.Time

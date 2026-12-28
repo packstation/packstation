@@ -19,7 +19,7 @@ import (
 
 var (
 	cfg        = Config{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second}
-	user       = audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada"}, CorrelationID: "c"}
+	user       = audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada", Source: "https://login.example.com"}, CorrelationID: "c"}
 	clamav     = []string{"clamav"}
 	both       = []string{"clamav", "second"}
 	errNothing = errors.New("nothing was saved")

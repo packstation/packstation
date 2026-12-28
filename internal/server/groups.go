@@ -1,0 +1,211 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/podcd/packstation/internal/access"
+	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/policy"
+)
+
+func (a *api) searchGroups(w http.ResponseWriter, r *http.Request, _ caller) error {
+	text, err := searchText(r)
+	if err != nil {
+		return err
+	}
+	limit, after, err := paging[access.Group](r)
+	if err != nil {
+		return err
+	}
+	groups, err := access.SearchGroups(r.Context(), a.DB, text, after, limit+1)
+	if err != nil {
+		return err
+	}
+	writePage(w, groups, limit, func(last access.Group) access.Group {
+		return access.Group{Name: last.Name, DisplayName: last.DisplayName}
+	})
+	return nil
+}
+
+func (a *api) createGroup(w http.ResponseWriter, r *http.Request, c caller) error {
+	var in struct {
+		Name        string  `json:"name"`
+		DisplayName *string `json:"display_name"`
+	}
+	body, err := decode(w, r, &in)
+	if err != nil {
+		return err
+	}
+	var wrong []field
+	if n := utf8.RuneCountInString(in.Name); n < 1 || n > auth.MaxLength {
+		wrong = append(wrong, field{"name", "A group name has 1 to 255 characters."})
+	}
+	displayName, problem := readDisplayName(in.DisplayName)
+	if wrong = append(wrong, problem...); len(wrong) > 0 {
+		return invalid(wrong...)
+	}
+	return a.once(w, r, c, body, http.StatusCreated, func(tx pgx.Tx) (any, error) {
+		g, err := access.RegisterGroup(r.Context(), tx, in.Name, displayName, c.source)
+		return g, groupProblem(err, "name")
+	})
+}
+
+func (a *api) updateGroup(w http.ResponseWriter, r *http.Request, c caller) error {
+	var in struct {
+		DisplayName json.RawMessage `json:"display_name"`
+	}
+	if _, err := decode(w, r, &in); err != nil {
+		return err
+	}
+	if in.DisplayName == nil {
+		return invalid(field{"display_name", "Set a display name, or null to remove it."})
+	}
+	var value *string
+	if err := json.Unmarshal(in.DisplayName, &value); err != nil {
+		return invalid(field{"display_name", "This has the wrong type."})
+	}
+	displayName, problem := readDisplayName(value)
+	if len(problem) > 0 {
+		return invalid(problem...)
+	}
+	var g access.Group
+	err := a.change(r, c, func(tx pgx.Tx) (err error) {
+		g, err = access.SetDisplayName(r.Context(), tx, r.PathValue("id"), displayName, c.source)
+		return err
+	})
+	if err != nil {
+		return groupProblem(err, "name")
+	}
+	write(w, http.StatusOK, g)
+	return nil
+}
+
+func (a *api) deleteGroup(w http.ResponseWriter, r *http.Request, c caller) error {
+	err := a.change(r, c, func(tx pgx.Tx) error {
+		inForce, err := policy.Current(r.Context(), tx)
+		if err != nil {
+			return err
+		}
+		p, err := policy.Parse(inForce.Document)
+		if err != nil {
+			return err
+		}
+		return access.DeleteGroup(r.Context(), tx, r.PathValue("id"), p.Groups(), c.source)
+	})
+	if err != nil {
+		return groupProblem(err, "name")
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *api) listMembers(w http.ResponseWriter, r *http.Request, _ caller) error {
+	limit, after, err := paging[int64](r)
+	if err != nil {
+		return err
+	}
+	if after == nil {
+		after = new(int64)
+	}
+	members, err := access.ListMembers(r.Context(), a.DB, r.PathValue("id"), *after, limit+1)
+	if err != nil {
+		return groupProblem(err, "name")
+	}
+	writePage(w, members, limit, func(last access.Member) int64 { return last.Seq })
+	return nil
+}
+
+func (a *api) addMember(w http.ResponseWriter, r *http.Request, c caller) error {
+	var in struct {
+		UserID *string `json:"user_id"`
+		Group  *string `json:"group"`
+	}
+	body, err := decode(w, r, &in)
+	if err != nil {
+		return err
+	}
+	var user, group string
+	switch {
+	case in.UserID != nil && in.Group != nil:
+		return invalid(field{"group", "Name a user or a group, not both."})
+	case in.UserID != nil:
+		if user = *in.UserID; user == "" {
+			return invalid(field{"user_id", "There is no such user."})
+		}
+	case in.Group != nil:
+		if group = *in.Group; group == "" || utf8.RuneCountInString(group) > auth.MaxLength {
+			return invalid(field{"group", "A group name has 1 to 255 characters."})
+		}
+	default:
+		return invalid(field{"user_id", "Name a user or a group."})
+	}
+	return a.once(w, r, c, body, http.StatusCreated, func(tx pgx.Tx) (any, error) {
+		m, err := access.AddMember(r.Context(), tx, r.PathValue("id"), user, group, c.source)
+		return m, groupProblem(err, "group")
+	})
+}
+
+func (a *api) removeMember(w http.ResponseWriter, r *http.Request, c caller) error {
+	err := a.change(r, c, func(tx pgx.Tx) error {
+		return access.RemoveMember(r.Context(), tx, r.PathValue("id"), r.PathValue("member"), c.source)
+	})
+	if err != nil {
+		return groupProblem(err, "group")
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func readDisplayName(s *string) (string, []field) {
+	if s == nil {
+		return "", nil
+	}
+	if !access.ValidDisplayName(*s) {
+		return "", []field{{"display_name", "Use 1 to 255 visible characters, without spaces at the start or end, and not local: or service: at the start."}}
+	}
+	return *s, nil
+}
+
+// groupProblem explains what is wrong with a group. nameField is the field of the request that has the name.
+func groupProblem(err error, nameField string) error {
+	if used := (*access.InUseError)(nil); errors.As(err, &used) {
+		return &problem{status: http.StatusConflict, code: "in_use", message: "This group is still used by " + strings.Join(used.By, " and ") + "."}
+	}
+	switch {
+	case errors.Is(err, access.ErrNoGroup):
+		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such group."}
+	case errors.Is(err, access.ErrGroupExists):
+		return &problem{status: http.StatusConflict, code: "already_exists", message: "This group already exists. Search for it to change its display name."}
+	case errors.Is(err, access.ErrDisplayNameTaken):
+		return invalid(field{"display_name", "Another group has this name or display name."})
+	case errors.Is(err, access.ErrIsDisplayName):
+		return invalid(field{nameField, "This is the display name of another group. Use the name from the token."})
+	case errors.Is(err, access.ErrReserved):
+		return invalid(field{nameField, "Names that start with service: are reserved for Packstation. For a group of Packstation, use local: in lower case."})
+	case errors.Is(err, access.ErrLocalName):
+		return invalid(field{nameField, "After local: use 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and start with a letter or digit."})
+	case errors.Is(err, access.ErrNoLocalGroup):
+		return invalid(field{nameField, "There is no such group. Create it first."})
+	case errors.Is(err, access.ErrNameUsed):
+		return invalid(field{nameField, "A deleted group had this name, and it cannot be used again."})
+	case errors.Is(err, access.ErrEveryone):
+		return invalid(field{"role", "The group local:everyone can only get the submitter role."})
+	case errors.Is(err, access.ErrNested):
+		return invalid(field{nameField, "Only a user or a group of the identity provider can be a member."})
+	case errors.Is(err, access.ErrUnknownUser):
+		return invalid(field{"user_id", "There is no such user. A user must have used Packstation once."})
+	case errors.Is(err, access.ErrMemberExists):
+		return &problem{status: http.StatusConflict, code: "already_exists", message: "This is already a member of the group."}
+	case errors.Is(err, access.ErrNoMember):
+		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such member."}
+	case errors.Is(err, access.ErrNotManaged):
+		return &problem{status: http.StatusConflict, code: "not_managed", message: "This group cannot be changed in Packstation."}
+	}
+	return err
+}
