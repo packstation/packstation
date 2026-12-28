@@ -85,6 +85,7 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /files/{id}/retry", u.page(u.retryFile))
 	mux.HandleFunc("POST /files/{id}/release", u.page(u.releaseFile))
 	mux.HandleFunc("POST /files/{id}/reject", u.page(u.rejectFile))
+	mux.HandleFunc("POST /files/{id}/revoke", u.page(u.revokeRelease))
 	mux.HandleFunc("GET "+parcelsPath, u.page(u.showParcels))
 	mux.HandleFunc("GET /downloads", u.page(u.showDownloads))
 	mux.HandleFunc("GET /downloads/{id}", u.page(u.download))

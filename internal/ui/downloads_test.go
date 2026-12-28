@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"runtime"
 	"slices"
@@ -20,6 +21,7 @@ const (
 	myDownloads = "GET /api/v1/releases?downloadable=true&limit=50"
 	oneRelease  = "GET /api/v1/releases/rel_1"
 	itsContent  = "GET /api/v1/releases/rel_1/content"
+	revokeIt    = "POST /api/v1/releases/rel_1/revoke"
 	forOps      = `,"audience":{"uploader":true,"users":[],"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}]},"reason":"Checked by hand","download_count":`
 	onMain      = `,"destinations":[{"name":"main","available_at":"2026-12-28T11:00:00Z","removed_at":null}]`
 )
@@ -302,15 +304,15 @@ func TestReleasedFile(t *testing.T) {
 		want, not                []string
 	}{
 		"released": {aRevoker, "RELEASED", "200 " + rel("active", forOps+"6"), "",
-			[]string{`Released by Sam 12:00 "Checked by hand" For Ada (uploader) and Operations Until No end Downloads 6 Main Since 28 Dec 2026, 12:00 Download`}, []string{"Requested", "Copying"}},
+			[]string{`Released by Sam 12:00 "Checked by hand" For Ada (uploader) and Operations Until No end Downloads 6 Main Since 28 Dec 2026, 12:00 Download Revoke`}, []string{"Requested", "Copying"}},
 		"restoring": {strings.Replace(aRevoker, `"permissions"`, `"restoring":true,"permissions"`, 1), "RELEASED", "200 " + rel("active", forOps+"6"), "",
 			[]string{"Downloads 6 Main Since 28 Dec 2026, 12:00"}, []string{"12:00 Download"}},
 		"to others": {aRevoker, "RELEASED", "200 " + rel("active", forOps+`0,"downloadable":false`), "",
-			[]string{"Downloads 0 Main Since 28 Dec 2026, 12:00"}, []string{"12:00 Download"}},
+			[]string{"Downloads 0 Main Since 28 Dec 2026, 12:00 Revoke"}, []string{"Download Revoke"}},
 		"on its way": {aRevoker, "RELEASED", "200 " + rel("active", `,"downloadable":false,"destinations":[{"name":"lab","available_at":null,"removed_at":null}]`), "",
 			[]string{"lab On its way"}, nil},
 		"revoked": {aRevoker, "REVOKED", "200 " + rel("revoked", forOps+`1,"downloadable":false`+removed), revoked,
-			[]string{`Revoked by you 12:30 "Wrong version" For`, "Main Removed, 28 Dec 2026, 12:30 lab Still available far Never available"}, []string{"12:30 Download"}},
+			[]string{`Revoked by you 12:30 "Wrong version" For`, "Main Removed, 28 Dec 2026, 12:30 lab Still available far Never available"}, []string{"Revoke ", "Download Revoke"}},
 		"expired": {aRevoker, "EXPIRED", "200 " + rel("expired", forOps+`1,"downloadable":false,"expires_at":"2026-12-28T11:30:00Z"`+removed), step("RELEASED", "EXPIRED", "2026-12-28T11:30:00Z", "system", ""),
 			[]string{"Expired 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET"}, nil},
 		"the uploader": {aSubmitter, "RELEASED", "200 " + rel("active", ""), "",
@@ -337,4 +339,44 @@ func TestReleasedFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRevokeRelease(t *testing.T) {
+	for count, want := range map[string]string{"0": "", "1": " Downloaded once, and that copy stays.", "6": " Downloaded 6 times, and those copies stay.", "null": " Copies already downloaded stay."} {
+		h, _, _ := newUI(t, revokeAnswers(count))
+		has(t, "question", text(ask(h, "GET", "/files/sub_1?revoke")), "Revoke this release? a.bin This cannot be undone."+want+" Reason The uploader reads this Revoke release Keep release")
+	}
+
+	answers := revokeAnswers("1")
+	h, f, _ := newUI(t, answers)
+	w := send(h, "/files/sub_1/revoke", url.Values{"reason": {" "}})
+	if w.Code != http.StatusUnprocessableEntity || sent(t, f, revokeIt) != nil {
+		t.Errorf("without a reason: %d", w.Code)
+	}
+	has(t, "without a reason", text(w), "Revoke this release?", "Enter a reason")
+
+	w = send(h, "/files/sub_1/revoke", url.Values{"reason": {" Wrong version "}})
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/files/sub_1" || sent(t, f, revokeIt)["reason"] != "Wrong version" {
+		t.Errorf("revoke: %d, sent %v", w.Code, sent(t, f, revokeIt))
+	}
+
+	answers[revokeIt] = `409 {"code":"state_conflict","message":"x"}`
+	w = send(h, "/files/sub_1/revoke", url.Values{"reason": {"x"}})
+	if w.Code != http.StatusConflict {
+		t.Errorf("too late: %d", w.Code)
+	}
+	has(t, "too late", text(w), "Not revoked, the release has already ended")
+
+	answers[oneFile] = "200 " + sub("sub_1", "REVOKED", "a.bin", itsRelease)
+	has(t, "revoked meanwhile", text(send(h, "/files/sub_1/revoke", url.Values{"reason": {"x"}})), "Not revoked, the release has already ended")
+
+	answers = revokeAnswers("1")
+	answers["GET /api/v1/me"] = aReleaser
+	h, _, _ = newUI(t, answers)
+	hasNot(t, "without the permission", ask(h, "GET", "/files/sub_1?revoke").Body.String(), "Revoke")
+}
+
+func revokeAnswers(count string) map[string]string {
+	return map[string]string{"GET /api/v1/me": aRevoker, oneFile: "200 " + sub("sub_1", "RELEASED", "a.bin", itsRelease), itsHistory: grants(isReleased, hasStarted, needsApproval, scanned, received, started), itsScans: grants(isClean), sameContent: noGrants,
+		oneRelease: "200 " + rel("active", forOps+count), revokeIt: "200 " + rel("revoked", forOps+count)}
 }
