@@ -15,7 +15,7 @@ const CleanInterval = time.Hour
 
 // Clean removes the bytes of finished submissions, and what failed uploads have left behind.
 func (m *Submissions) Clean(ctx context.Context) error {
-	old, err1 := storage.RemoveOld(ctx, m.DB, m.Store, "quarantine", m.KeepFinished, finished, "UPDATE objects SET removed_at = clock_timestamp() WHERE id = $1")
+	old, err1 := storage.RemoveOld(ctx, m.DB, m.Store, "quarantine", m.KeepFinished, finished, markFinished)
 	lost, err2 := storage.RemoveOrphans(ctx, m.DB, m.Store, m.Log, "quarantine", orphans)
 	unfinished, err3 := m.Store.RemoveUnfinished(ctx, time.Now().Add(-storage.OrphanAge))
 	if old+lost+unfinished > 0 {
@@ -24,10 +24,20 @@ func (m *Submissions) Clean(ctx context.Context) error {
 	return errors.Join(err1, err2, err3)
 }
 
-// finished selects the files in quarantine whose submission has ended long enough ago.
+// finished selects the files in quarantine whose submission has ended long enough ago. A release that has expired within
+// this time is about to be recorded, and then the time begins again.
 const finished = `
 	SELECT o.id, o.storage_key FROM objects o JOIN submissions s ON s.id = o.submission_id
-	WHERE o.removed_at IS NULL AND NOT (` + workflow.WhereOpen + `) AND s.state_changed_at < clock_timestamp() - make_interval(secs => $1)`
+	WHERE o.removed_at IS NULL AND NOT (` + workflow.WhereOpen + `) AND s.state_changed_at < clock_timestamp() - make_interval(secs => $1)
+		AND NOT EXISTS (
+			SELECT FROM releases r JOIN authorizations z ON z.id = r.authorization_id
+			WHERE r.submission_id = s.id AND r.status = 'active' AND z.expires_at < s.state_changed_at + make_interval(secs => $1))`
+
+// markFinished records that one of them is removed. An expired file can be released again at the same moment, so this
+// waits for the lock of the submission. PostgreSQL then checks the conditions with the new state.
+const markFinished = `
+	WITH f AS (` + finished + ` AND o.id = $2 FOR UPDATE OF s)
+	UPDATE objects SET removed_at = clock_timestamp() WHERE id = (SELECT id FROM f)`
 
 // orphans selects what storage.RemoveOrphans needs to know about files in quarantine.
 const orphans = `

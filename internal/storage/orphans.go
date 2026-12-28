@@ -98,8 +98,13 @@ func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, s Store, log *slog.Log
 }
 
 // RemoveOld deletes the bytes of records that need them no longer. old is a query for the IDs and keys of these records,
-// with the seconds to keep them as $1, and mark a statement that records the end of the bytes for the ID $1.
+// with the seconds to keep them as $1, and mark a statement that records the end of the bytes for the ID $2. It changes
+// nothing if the record needs the bytes again.
 func RemoveOld(ctx context.Context, db *pgxpool.Pool, s Store, name string, keep time.Duration, old, mark string) (n int, err error) {
+	// After a restore, a revoke or a new release can be missing.
+	if err := database.Available(ctx, db); err != nil {
+		return 0, fmt.Errorf("remove old files in %s: %w", name, err)
+	}
 	rows, err := db.Query(ctx, old, keep.Seconds())
 	if err != nil {
 		return 0, fmt.Errorf("find old files in %s: %w", name, err)
@@ -110,10 +115,14 @@ func RemoveOld(ctx context.Context, db *pgxpool.Pool, s Store, name string, keep
 	}
 	var failed error
 	for _, f := range files {
-		// The mark comes last. After a crash in between, the bytes are removed again, which does no harm.
-		err := s.Delete(ctx, f.Key)
+		// The mark comes first, so that nothing begins to use a file that is being deleted. After a crash or an error in
+		// between, RemoveOrphans deletes it.
+		marked, err := db.Exec(ctx, mark, keep.Seconds(), f.ID)
+		if err == nil && marked.RowsAffected() == 0 {
+			continue
+		}
 		if err == nil {
-			_, err = db.Exec(ctx, mark, f.ID)
+			err = s.Delete(ctx, f.Key)
 		}
 		if err != nil {
 			failed = fmt.Errorf("remove old files in %s: %w", name, err) // the others can still work

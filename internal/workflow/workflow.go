@@ -17,7 +17,7 @@ import (
 // State is where a submission is on its way.
 type State string
 
-// The states. The last four are final.
+// The states. Rejected, Cancelled and Revoked are final. Expired is final once the bytes have left quarantine.
 const (
 	Receiving        State = "RECEIVING"
 	Quarantined      State = "QUARANTINED"
@@ -43,6 +43,12 @@ var States = []State{
 // ReasonHidden reports whether the reason for this state is only for users who can read all submissions of the uploader. The
 // reason of a release can say something about a scan result or about other people.
 func (s State) ReasonHidden() bool { return s == Releasing || s == Released }
+
+// The events of a release by a person, also of a refused one. The second is for a file that was released before.
+const (
+	releaseFirst = "submission.release"
+	releaseAgain = "submission.release_again"
+)
 
 // WhereOpen is a condition for submissions that somebody or something still has to work on. An index has the same one.
 const WhereOpen = "state NOT IN ('RELEASED', 'REJECTED', 'CANCELLED', 'REVOKED', 'EXPIRED')"
@@ -75,7 +81,7 @@ var transitions = []struct {
 	{Evaluating, Quarantined, audit.System, "submission.inspect_again"},
 	{Evaluating, InspectionFailed, audit.System, "submission.fail_inspection"},
 
-	{PendingRelease, Releasing, audit.User, "submission.release"},
+	{PendingRelease, Releasing, audit.User, releaseFirst},
 	{PendingRelease, Rejected, audit.User, "submission.reject"},
 	{PendingRelease, Evaluating, audit.System, "submission.evaluate"},       // policy changed
 	{PendingRelease, Quarantined, audit.System, "submission.inspect_again"}, // evidence too old
@@ -90,6 +96,12 @@ var transitions = []struct {
 	{Released, Revoked, audit.User, "release.revoke"},
 	{Released, Revoked, audit.Operator, "release.revoke"},
 	{Released, Expired, audit.System, "release.expire"},
+
+	{Expired, Releasing, audit.User, releaseAgain},
+	{Expired, Quarantined, audit.User, "submission.retry"},
+	{Expired, Rejected, audit.User, "submission.reject"},             // so that nobody releases it again
+	{Expired, Evaluating, audit.System, "submission.evaluate"},       // policy changed
+	{Expired, Quarantined, audit.System, "submission.inspect_again"}, // evidence too old
 
 	{Receiving, Cancelled, audit.User, "submission.cancel"},
 	{Quarantined, Cancelled, audit.User, "submission.cancel"},
@@ -155,6 +167,21 @@ func Create(ctx context.Context, tx pgx.Tx, s Submission) (string, error) {
 	})
 }
 
+// ReleaseEvent returns how the audit trail calls a release of this submission by a person now, and the ID of the release
+// before it, if there was one.
+func ReleaseEvent(ctx context.Context, db interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, submission string) (action, before string, err error) {
+	err = db.QueryRow(ctx, "SELECT id FROM releases WHERE submission_id = $1 ORDER BY seq DESC LIMIT 1", submission).Scan(&before)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return releaseFirst, "", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("find earlier release: %w", err)
+	}
+	return releaseAgain, before, nil
+}
+
 // Step is one change of state.
 type Step struct {
 	Source       audit.Source
@@ -191,10 +218,19 @@ func Move(ctx context.Context, tx pgx.Tx, s Step) error {
 		WHERE id = $1
 		RETURNING state_changed_at,
 			coalesce((SELECT digest FROM objects WHERE submission_id = $1), ''),
-			coalesce((SELECT id FROM releases WHERE submission_id = $1), '')`,
+			coalesce((SELECT id FROM releases WHERE submission_id = $1 ORDER BY seq DESC LIMIT 1), '')`,
 		s.Submission, s.To, s.Reason).Scan(&e.Time, &e.Digest, &e.ReleaseID)
 	if err != nil {
 		return fmt.Errorf("move submission: %w", err)
+	}
+	switch {
+	case s.To == Released || s.To == Revoked || s.To == Expired: // about this release
+	case s.To == Releasing && s.Source.Actor.Type == audit.User && from != ReleaseFailed:
+		if e.Action, e.ReleaseID, err = ReleaseEvent(ctx, tx, s.Submission); err != nil {
+			return err
+		}
+	default:
+		e.ReleaseID = ""
 	}
 	// Jobs belong to these states. In any other one, whoever still works on one must not be able to finish it.
 	if s.To != Quarantined && s.To != Inspecting && s.To != Releasing {

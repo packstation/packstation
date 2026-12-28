@@ -332,7 +332,8 @@ ALTER TABLE jobs ADD FOREIGN KEY (authorization_id) REFERENCES authorizations;
 
 CREATE TABLE releases (
     id                text PRIMARY KEY,
-    submission_id     text NOT NULL UNIQUE REFERENCES submissions, -- at most one release
+    seq               bigint GENERATED ALWAYS AS IDENTITY, -- order of the releases of a submission, as in jobs
+    submission_id     text NOT NULL REFERENCES submissions,
     authorization_id  text NOT NULL UNIQUE REFERENCES authorizations,
     storage_key       text NOT NULL UNIQUE,
     released_at       timestamptz NOT NULL DEFAULT now(),
@@ -342,6 +343,8 @@ CREATE TABLE releases (
     removed_at        timestamptz                -- when the bytes were deleted, some time after the end of the release
 );
 CREATE INDEX ON releases (released_at, id);
+CREATE INDEX ON releases (submission_id, seq);
+CREATE UNIQUE INDEX ON releases (submission_id) WHERE status NOT IN ('revoked', 'expired'); -- one that has expired can be followed by another
 
 -- No foreign keys: a refused attempt can name something that does not exist. An event about a release also names its
 -- submission, which has the filename.

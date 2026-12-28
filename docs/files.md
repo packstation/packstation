@@ -27,7 +27,7 @@ Select a file to see what happened to it: the answers given at the upload, its S
 | Rejected | `REJECTED` | The file is not released |
 | Cancelled | `CANCELLED` | The file was withdrawn, the upload was not complete in time, or the file [waited for too long](#files-that-wait-for-too-long) |
 | Revoked | `REVOKED` | The file can no longer be downloaded |
-| Expired | `EXPIRED` | The time for downloads is over |
+| Expired | `EXPIRED` | The time for downloads is over. A releaser can [release the file again](release-queue.md#release-an-expired-file-again) for some time. |
 
 ## Upload a new version
 
@@ -58,7 +58,7 @@ The verdict does not release a file. The policy decides what happens next. Its d
 
 ## Scan a file again
 
-A file in the state Scan incomplete stays there until you scan it again or withdraw it, for [30 days at most](#files-that-wait-for-too-long). Requires the `releaser` role.
+A file in the state Scan incomplete stays there until you scan it again or withdraw it, for [30 days at most](#files-that-wait-for-too-long). An expired file can be scanned again [with the API](release-queue.md#release-an-expired-file-again). Requires the `releaser` role.
 
 Select **Scan again** on the page of the file, or in [Shipments](release-queue.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file in which malware was found.
 

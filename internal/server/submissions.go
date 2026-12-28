@@ -15,6 +15,7 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/inspection"
+	"github.com/packstation/packstation/internal/release"
 	"github.com/packstation/packstation/internal/submission"
 	"github.com/packstation/packstation/internal/workflow"
 )
@@ -274,7 +275,7 @@ func (a *api) mayChange(r *http.Request, c caller, may func(access.File) bool) e
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout) // who hangs up must not get around the record
 	defer cancel()
-	if err := audit.Record(ctx, a.DB, audit.Event{Source: c.source, Action: c.route.action, Result: audit.Refused, SubmissionID: id}); err != nil {
+	if err := a.recordRefusal(ctx, r, c, audit.Event{SubmissionID: id}); err != nil {
 		return err
 	}
 	if !c.CanOn(f, seeSubmissions...) {
@@ -324,13 +325,16 @@ func (a *api) retrySubmission(w http.ResponseWriter, r *http.Request, c caller) 
 			return outdated(), nil
 		}
 		var s submission.Submission
-		if errors.Is(err, workflow.ErrNotAllowed) { // it is no failed release
+		if errors.Is(err, workflow.ErrNotAllowed) { // it is no failed release: scan it again
 			s, err = a.Submissions.Retry(r.Context(), tx, c.User, c.upload, c.source)
 		} else if err == nil {
 			s, err = a.Submissions.Read(r.Context(), tx, c.User, c.upload)
 		}
 		if errors.Is(err, workflow.ErrNotAllowed) {
-			return nil, stateConflict("Only a failed inspection or release can be retried.")
+			return nil, stateConflict("Only a failed inspection or release, or an expired one, can be retried.")
+		}
+		if errors.Is(err, release.ErrRemoved) {
+			return nil, fileRemoved()
 		}
 		return s, err
 	})

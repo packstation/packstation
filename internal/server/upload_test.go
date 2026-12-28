@@ -141,7 +141,7 @@ func newContent(t *testing.T) *uploads {
 	log := slog.New(slog.NewTextHandler(u.log, nil))
 	u.files.Store, u.files.Log = u.store, log
 	u.released = &memory{}
-	u.releases = &release.Releases{DB: db, Queue: queue.New(db, queue.Config{Hold: time.Minute, Attempts: 2}), Quarantine: u.store, Store: u.released, Log: slog.New(slog.DiscardHandler)}
+	u.releases = &release.Releases{DB: db, Queue: queue.New(db, queue.Config{Hold: time.Minute, Attempts: 2}), Quarantine: u.store, Store: u.released, KeepEnded: u.files.KeepFinished, Log: slog.New(slog.DiscardHandler)}
 	u.plain = Handler(Options{DB: db, Submissions: u.files, Releases: u.releases, Tokens: tokens{}, Log: log})
 	u.Handler = checkContract(t, u.plain)
 	return u
@@ -594,22 +594,26 @@ func TestCleanQuarantine(t *testing.T) {
 		t.Error("no error without the store")
 	}
 	var marked int
-	if err := u.db.QueryRow(t.Context(), "SELECT count(*) FROM objects WHERE removed_at IS NOT NULL").Scan(&marked); err != nil || marked != 0 {
-		t.Errorf("%d marked as removed, %v", marked, err)
+	if err := u.db.QueryRow(t.Context(), "SELECT count(*) FROM objects WHERE removed_at IS NOT NULL").Scan(&marked); err != nil || marked != 3 { // so that nothing releases them again
+		t.Errorf("%d marked as removed, %v, want 3", marked, err)
 	}
 	u.store.noDelete = false
+	if _, err := u.db.Exec(t.Context(), "UPDATE objects SET removed_at = NULL"); err != nil {
+		t.Fatal(err)
+	}
 
 	// In a database from a backup, all newer files have no record.
 	if _, err := u.db.Exec(t.Context(), "UPDATE instance SET restored_at = now()"); err != nil {
 		t.Fatal(err)
 	}
-	if err := u.files.Clean(t.Context()); !errors.Is(err, database.ErrRestoring) || !slices.Contains(u.store.keys(), orphan) {
-		t.Errorf("in restore mode: %v", err)
+	if err := u.files.Clean(t.Context()); !errors.Is(err, database.ErrRestoring) || len(u.store.keys()) != len(want) {
+		t.Errorf("in restore mode: %v, %d files", err, len(u.store.keys()))
 	}
-	for _, sql := range []string{"UPDATE instance SET restored_at = NULL", "UPDATE objects SET removed_at = NULL"} {
-		if _, err := u.db.Exec(t.Context(), sql); err != nil {
-			t.Fatal(err)
-		}
+	if err := u.db.QueryRow(t.Context(), "SELECT count(*) FROM objects WHERE removed_at IS NOT NULL").Scan(&marked); err != nil || marked != 0 {
+		t.Errorf("in restore mode: %d marked as removed, %v", marked, err)
+	}
+	if _, err := u.db.Exec(t.Context(), "UPDATE instance SET restored_at = NULL"); err != nil {
+		t.Fatal(err)
 	}
 	u.log.Reset()
 	for range 2 {

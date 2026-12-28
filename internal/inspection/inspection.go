@@ -194,7 +194,9 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) error {
 	fail := func(err error) error { return fmt.Errorf("evaluate submission: %w", err) }
 	var repeated bool // the last evaluation already asked for another scan
-	err := tx.QueryRow(ctx, "SELECT coalesce((SELECT outcome = 'INDETERMINATE' FROM "+policy.CurrentEvaluation("$1")+" e), false)", submission).Scan(&repeated)
+	var again bool    // there was a release before, so a person decides
+	err := tx.QueryRow(ctx, "SELECT coalesce((SELECT outcome = 'INDETERMINATE' FROM "+policy.CurrentEvaluation("$1")+" e), false), EXISTS (SELECT FROM releases WHERE submission_id = $1)", submission).
+		Scan(&repeated, &again)
 	if err != nil {
 		return fail(err)
 	}
@@ -204,11 +206,13 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 	}
 	step := e.step(submission, correlationID)
 	switch {
-	case e.Outcome == policy.AllowAutomatic:
+	case e.Outcome == policy.AllowAutomatic && !again:
 		if _, err := Authorize(ctx, tx, submission, Authorization{Evaluation: e.ID, Rule: e.Rule}); err != nil {
 			return fail(err)
 		}
 		step.To = workflow.Releasing
+	case e.Outcome == policy.AllowAutomatic:
+		step.To, step.Reason = workflow.PendingRelease, "The file was released before, so a person decides."
 	case e.Outcome == policy.RequireApproval:
 		step.To = workflow.PendingRelease
 	case e.Outcome == policy.Deny:

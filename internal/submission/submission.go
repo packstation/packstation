@@ -66,7 +66,7 @@ type Submissions struct {
 	MaxRunningPerUser int64
 	MaxUserBytes      int64         // in quarantine, of one user
 	MaxTotalBytes     int64         // in quarantine; 0: no limit
-	KeepFinished      time.Duration // how long the bytes stay after a submission has ended
+	KeepFinished      time.Duration // how long the bytes stay after a submission has ended, and can be released again after a release has expired
 	KeepWaiting       time.Duration // how long a submission can wait until it is cancelled; 0: for ever
 	// Free returns how much space the disk has. It is nil if nobody knows.
 	Free         func() (int64, error)
@@ -98,6 +98,7 @@ type Submission struct {
 	Authorization  **Authorization `json:"authorization,omitempty"`
 	OwnUpload      *bool           `json:"own_upload,omitempty"` // left out if the caller cannot release the file
 	ReleaseID      *string         `json:"release_id"`
+	ReleaseAgain   *time.Time      `json:"release_again_until"`
 	CreatedAt      time.Time       `json:"created_at"`
 	StateChangedAt time.Time       `json:"state_changed_at"`
 	CancelledAfter *time.Time      `json:"cancelled_after"` // null if it does not wait
@@ -338,14 +339,16 @@ func (m *Submissions) Count(ctx context.Context, user access.User, releasable bo
 
 // read returns the submissions that fit a condition and that user can see.
 func (m *Submissions) read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs, condition string) ([]Submission, error) {
+	args["keep"] = m.KeepFinished.Seconds()
 	args["keep_waiting"] = m.KeepWaiting.Seconds()
 	rows, err := db.Query(ctx, `
 		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.created_at, s.state_changed_at, `+waitsUntil+`,
 			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), r.id,
+			CASE WHEN s.state = 'EXPIRED' AND o.removed_at IS NULL AND s.state_changed_at > clock_timestamp() - make_interval(secs => @keep) THEN s.state_changed_at + make_interval(secs => @keep) END,
 			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until,
 			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id), `+access.ResponsibleColumns+`,
 			z.id, z.audience, z.destinations, z.expires_at
-		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN service_accounts a ON a.user_id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN releases r ON r.submission_id = s.id
+		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN service_accounts a ON a.user_id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN LATERAL (SELECT id FROM releases WHERE submission_id = s.id ORDER BY seq DESC LIMIT 1) r ON true
 			LEFT JOIN LATERAL `+policy.CurrentEvaluation("s.id")+` v ON true
 			LEFT JOIN LATERAL (
 				SELECT a.id, e.audience, e.destinations, a.expires_at
@@ -378,7 +381,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	var authorization *string
 	var z Authorization
 	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt, &s.CancelledAfter,
-		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID,
+		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID, &s.ReleaseAgain,
 		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers,
 		&authorization, &z.audience, &z.Destinations, &z.ExpiresAt)
 	if err != nil {
@@ -531,7 +534,7 @@ func (m *Submissions) Cancel(ctx context.Context, tx pgx.Tx, user access.User, i
 	return m.Read(ctx, tx, user, id)
 }
 
-// Reject ends a submission that waits for a person. Whether user may do this is checked by the caller. The error can be
+// Reject ends a submission that waits for a person, or whose release has expired. Whether user may do this is checked by the caller. The error can be
 // workflow.ErrNotAllowed.
 func (m *Submissions) Reject(ctx context.Context, tx pgx.Tx, user access.User, id, reason string, by audit.Source) (Submission, error) {
 	if err := workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Rejected, Reason: reason}); err != nil {
@@ -540,7 +543,7 @@ func (m *Submissions) Reject(ctx context.Context, tx pgx.Tx, user access.User, i
 	return m.Read(ctx, tx, user, id)
 }
 
-// Retry scans a file again after its inspection has failed. The old results stay, and still count. Whether user may do
+// Retry scans a file again after its inspection has failed or its release has expired. The old results stay, and still count. Whether user may do
 // this is checked by the caller. The error can be workflow.ErrNotAllowed.
 func (m *Submissions) Retry(ctx context.Context, tx pgx.Tx, user access.User, id string, by audit.Source) (Submission, error) {
 	if err := workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Quarantined}); err != nil {

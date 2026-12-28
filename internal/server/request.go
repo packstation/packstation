@@ -31,6 +31,7 @@ import (
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/session"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 const (
@@ -107,7 +108,7 @@ func (a *api) signedIn(rt route) http.HandlerFunc {
 // refuse records an attempt without the permission and returns the answer to it: forbidden, or not found if it is about
 // a submission or a release that the caller cannot see.
 func (a *api) refuse(ctx context.Context, r *http.Request, c caller) error {
-	err := audit.Record(ctx, a.DB, audit.Event{Source: c.source, Action: c.route.action, Result: audit.Refused, SubmissionID: c.upload, ReleaseID: c.release, Details: refusedDetails(r)})
+	err := a.recordRefusal(ctx, r, c, audit.Event{SubmissionID: c.upload, ReleaseID: c.release, Details: refusedDetails(r)})
 	if err != nil {
 		return err
 	}
@@ -125,6 +126,17 @@ func (a *api) refuse(ctx context.Context, r *http.Request, c caller) error {
 		}
 	}
 	return &problem{status: http.StatusForbidden, code: "forbidden", message: "You do not have the permission for this."}
+}
+
+// recordRefusal fills in who was refused and what. A release has two names, see workflow.ReleaseEvent.
+func (a *api) recordRefusal(ctx context.Context, r *http.Request, c caller, e audit.Event) (err error) {
+	e.Source, e.Action, e.Result = c.source, c.route.action, audit.Refused
+	if id := r.PathValue("id"); e.Action == "submission.release" && validID(id) {
+		if e.Action, e.ReleaseID, err = workflow.ReleaseEvent(ctx, a.DB, id); err != nil {
+			return err
+		}
+	}
+	return audit.Record(ctx, a.DB, e)
 }
 
 // checkIDs keeps text that cannot be an ID away from the database.

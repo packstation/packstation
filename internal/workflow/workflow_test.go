@@ -30,7 +30,7 @@ RELEASED          REVOKED uo, EXPIRED s
 REJECTED
 CANCELLED
 REVOKED
-EXPIRED`
+EXPIRED           RELEASING u, REJECTED u, QUARANTINED us, EVALUATING s`
 
 var actors = map[string]audit.Actor{
 	"u": {Type: audit.User, ID: "usr_1", Name: "Kim", Source: "https://login.example.com"},
