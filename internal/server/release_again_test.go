@@ -281,7 +281,7 @@ func TestOldRequestAfterARelease(t *testing.T) {
 	other, _ := s.publish("b", "data", toStaff, "")
 	id := s.waiting("CLEAN")
 	path := submissions + "/" + id + "/release"
-	body := fmt.Sprintf(`{"evaluation_id":%q,"audience":%s}`, s.evaluation(id), toStaff)
+	body := fmt.Sprintf(`{"evaluation_id":%q,"audience":%s,"reason":"Checked"}`, s.evaluation(id), toStaff)
 	send := func(who, body string) answer {
 		t.Helper()
 		return call(t, s, who, "POST", path, body, "Idempotency-Key", "k")
@@ -320,7 +320,7 @@ func TestOldRequestAfterARelease(t *testing.T) {
 	// A new scan does not release it. What the releaser names after it still has to be right.
 	expect(t, "retry", s.retry("bob:leads", id), 200, "")
 	s.scan("CLEAN")
-	body = fmt.Sprintf(`{"evaluation_id":%q,"audience":%s}`, s.evaluation(id), toStaff)
+	body = fmt.Sprintf(`{"evaluation_id":%q,"audience":%s,"reason":"Checked"}`, s.evaluation(id), toStaff)
 	refused("after the scan, another release", send("kim:leads", after(other)))
 	expect(t, "after the scan, without a release", send("kim:leads", body), 202, "")
 	s.copied(id, "RELEASED")
@@ -393,7 +393,7 @@ func TestReleaseAgainAtTheSameMoment(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		body := fmt.Sprintf(`{"evaluation_id":%q,"audience":%s,"after_release_id":%q}`, s.evaluation(id), toStaff, s.newest(id))
+		body := fmt.Sprintf(`{"evaluation_id":%q,"audience":%s,"reason":"Checked","after_release_id":%q}`, s.evaluation(id), toStaff, s.newest(id))
 		start := make(chan struct{})
 		codes := make([]int, 4)
 		var all sync.WaitGroup
@@ -428,7 +428,7 @@ func TestReleaseAgainAtTheSameMoment(t *testing.T) {
 func TestCleanupDuringANewRelease(t *testing.T) {
 	s := newScanning(t)
 	_, id := s.expired()
-	body := fmt.Sprintf(`{"evaluation_id":%q,"audience":%s,"after_release_id":%q}`, s.evaluation(id), toStaff, s.newest(id))
+	body := fmt.Sprintf(`{"evaluation_id":%q,"audience":%s,"reason":"Checked","after_release_id":%q}`, s.evaluation(id), toStaff, s.newest(id))
 	tx, err := s.db.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)

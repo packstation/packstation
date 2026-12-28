@@ -356,7 +356,8 @@ func introduce(t *testing.T, to map[string]any) {
 
 func audience(groups ...string) map[string]any { return map[string]any{"groups": groups} }
 
-// release asks for the release of a submission, naming the evaluation that is current now.
+// release asks for the release of a submission, naming the evaluation that is current now. It gives a reason, because a new
+// installation wants one for every approval. With the reason nil, it gives none.
 func release(t *testing.T, by person, id string, to map[string]any, more ...any) reply {
 	t.Helper()
 	evaluation := call(t, by, "GET", "/api/v1/submissions/"+id, nil).want(t, http.StatusOK).str("evaluation.id")
@@ -364,9 +365,11 @@ func release(t *testing.T, by person, id string, to map[string]any, more ...any)
 		evaluation = "evl_DoesNotExist"
 	}
 	introduce(t, to)
-	body := map[string]any{"evaluation_id": evaluation, "audience": to}
+	body := map[string]any{"evaluation_id": evaluation, "audience": to, "reason": "Asked for by the team"}
 	for pair := range slices.Chunk(more, 2) {
-		body[pair[0].(string)] = pair[1]
+		if body[pair[0].(string)] = pair[1]; pair[1] == nil {
+			delete(body, pair[0].(string))
+		}
 	}
 	return call(t, by, "POST", "/api/v1/submissions/"+id+"/release", body)
 }

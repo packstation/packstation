@@ -304,7 +304,7 @@ func TestAReleaseNamesOnlyWhatPackstationKnows(t *testing.T) {
 		"user":        {"audience": map[string]any{"users": []string{"usr_DoesNotExist"}}},
 		"destination": {"audience": audience("everyone"), "destinations": []string{"nowhere"}},
 	} {
-		body["evaluation_id"] = evaluation
+		body["evaluation_id"], body["reason"] = evaluation, "Asked for"
 		if r := call(t, releaser, "POST", "/api/v1/submissions/"+id+"/release", body); r.status != http.StatusUnprocessableEntity || r.str("code") != "invalid" {
 			t.Errorf("unknown %s: got %d %.200s, want 422 invalid", what, r.status, r.body)
 		}

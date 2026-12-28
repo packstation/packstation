@@ -155,6 +155,8 @@ type Authorization struct {
 	Audience     *Audience  `json:"audience"`
 	Destinations []string   `json:"destinations"`
 	ExpiresAt    *time.Time `json:"expires_at"`
+	// Compliance has the answers of the releaser: left out in a list, and null if a rule of the policy released the file.
+	Compliance **compliance.Answers `json:"compliance,omitempty"`
 
 	audience *workflow.Audience
 }
@@ -184,7 +186,7 @@ type New struct {
 }
 
 // Create adds a submission of user and records it. The error can be a *LimitError, an *AudienceError or one of
-// compliance.Declare.
+// compliance.Form.Declare.
 func (m *Submissions) Create(ctx context.Context, tx pgx.Tx, user access.User, n New, by audit.Source) (Submission, error) {
 	// One at a time for each user, or many at once would all be the last one within the limit.
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "submissions of "+user.ID); err != nil {
@@ -202,7 +204,11 @@ func (m *Submissions) Create(ctx context.Context, tx pgx.Tx, user access.User, n
 			return Submission{}, err
 		}
 	}
-	declared, err := compliance.Declare(ctx, tx, n.Form, n.Answers)
+	form, err := compliance.Current(ctx, tx, compliance.Upload)
+	if err != nil {
+		return Submission{}, err
+	}
+	declared, err := form.Declare(n.Form, n.Answers)
 	if err != nil {
 		return Submission{}, err
 	}
@@ -252,8 +258,17 @@ func (m *Submissions) Read(ctx context.Context, db querier, user access.User, id
 	if len(all) == 0 {
 		return Submission{}, ErrNotFound
 	}
-	all[0].Compliance, err = compliance.Of(ctx, db, id)
-	return all[0], err
+	if all[0].Compliance, err = compliance.Of(ctx, db, compliance.Upload, id); err != nil {
+		return Submission{}, err
+	}
+	if z := all[0].Authorization; z != nil && *z != nil {
+		answers, err := compliance.Of(ctx, db, compliance.Approval, (*z).ID)
+		if err != nil {
+			return Submission{}, err
+		}
+		(*z).Compliance = &answers
+	}
+	return all[0], nil
 }
 
 // Filter says which submissions to list. An empty field does not limit them.

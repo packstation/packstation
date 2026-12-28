@@ -344,6 +344,11 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 			d.Form.start(start)
 		}
 		d.Form.see(f)
+		if all, err := v.reasonForAll(); err != nil {
+			return err
+		} else if all {
+			d.Form.NeedsReason = true
+		}
 		if after := f.Evaluation.EndsAfter; after > 0 {
 			d.Form.Ends = period(time.Duration(after) * time.Second)
 		}

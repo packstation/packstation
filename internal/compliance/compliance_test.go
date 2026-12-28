@@ -70,7 +70,7 @@ func TestCheckForm(t *testing.T) {
 }
 
 func TestAnswers(t *testing.T) {
-	form := Form{Number: 4, Fields: []Field{
+	form := Form{Kind: Upload, Number: 4, Fields: []Field{
 		{ID: "class", Label: "Class", Type: Choice, Choices: []string{"Public", "Internal"}, Required: true},
 		{ID: "personal", Label: "Personal?", Type: YesNo, Required: true},
 		{ID: "ticket", Label: "Ticket", Type: Text},
@@ -172,13 +172,20 @@ var absent = marker{}
 
 // Both read the same version before the other one has saved.
 func TestTwoSaveTogether(t *testing.T) {
+	for _, kind := range []Kind{Upload, Approval} {
+		t.Run(kind.name, func(t *testing.T) { twoSaveTogether(t, kind) })
+	}
+}
+
+func twoSaveTogether(t *testing.T, kind Kind) {
+	t.Helper()
 	db := dbtest.New(t)
 	if _, err := db.Exec(t.Context(), "INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 's', 'Ada')"); err != nil {
 		t.Fatal(err)
 	}
 	by := audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada", Source: "i"}, CorrelationID: "c"}
 	save := func(ctx context.Context, tx pgx.Tx, label string) error {
-		_, err := Save(ctx, tx, []Field{{ID: "a", Label: label, Type: Text}}, "form-1", by)
+		_, err := Save(ctx, tx, Form{Kind: kind, Fields: []Field{{ID: "a", Label: label, Type: Text}}}, kind.name+"-1", by)
 		return err
 	}
 	second := make(chan error, 1)
@@ -203,7 +210,7 @@ func TestTwoSaveTogether(t *testing.T) {
 	if err := <-second; !errors.Is(err, ErrOutdated) {
 		t.Errorf("the second: %v", err)
 	}
-	if f, err := Current(t.Context(), db); err != nil || f.Number != 2 || f.Fields[0].Label != "first" {
+	if f, err := Current(t.Context(), db, kind); err != nil || f.Number != 2 || f.Fields[0].Label != "first" {
 		t.Errorf("in force: %+v, %v", f, err)
 	}
 }

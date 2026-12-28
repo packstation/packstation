@@ -73,6 +73,15 @@ func (f *releaseForm) see(now file) {
 	f.NeedsReason = f.NeedsReason || now.own() || slices.Contains([]string{"suspicious", "unknown"}, now.Evaluation.Reason.Code)
 }
 
+// reasonForAll reports whether every release by a person needs a reason. The page does not show the other questions of that form yet.
+func (v *visit) reasonForAll() (bool, error) {
+	var form struct {
+		Reason bool `json:"reason_required"`
+	}
+	err := v.call(http.MethodGet, "/api/v1/approval-form", nil, &form)
+	return form.Reason, err
+}
+
 // canRelease reports whether this person can release the file now. The API decides, this is only for the buttons.
 func (m *me) canRelease(f file, now time.Time) bool {
 	return f.undecided() && !f.stale(now) && f.Evaluation != nil && m.can("submissions:release") && m.Uploads.covers(f) &&
@@ -187,6 +196,11 @@ func (u *ui) releaseFile(v *visit) error {
 		return u.drawFile(v, http.StatusConflict, drawing{Form: f, Late: true})
 	}
 	f.see(now)
+	if all, err := v.reasonForAll(); err != nil {
+		return err
+	} else if all {
+		f.NeedsReason = true
+	}
 
 	if !f.Uploader && len(f.People.Chosen) == 0 && f.People.Error == "" {
 		f.People.Error = "Name a person or group"

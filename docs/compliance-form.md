@@ -4,6 +4,8 @@ The compliance form asks questions about each upload, for example its classifica
 
 A new installation has an empty form. To change it, you need the `security_officer` or `admin` role.
 
+Releasers fill in a separate form, see [Questions for releasers](#questions-for-releasers).
+
 ## Change the form in the browser
 
 1. Open **Administration > Compliance form** and select **Change the form**.
@@ -79,3 +81,38 @@ Answers cannot be changed. If one is wrong, cancel the submission and upload the
 The uploader, releasers who can view the file, and admins. A single submission contains the answers, the list of submissions does not. The [audit event](audit-events.md) of the new submission contains them too, so auditors can read them. Users who only download the file do not see them.
 
 Audit events cannot be deleted. Prefer `choice` over `text` to keep personal data out of the answers.
+
+## Questions for releasers
+
+Releasers fill in the approval form each time they release a file. By default, it requires a reason and has no other questions. It doesn't apply to files that a policy rule releases.
+
+You can make the reason optional and add questions with the same [field types](#field-types). This requires the `security_officer` or `admin` role. There is no page for it yet, so use the API:
+
+1. **Get the current form.** Note its `version`.
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/approval-form | jq
+    ```
+
+2. **Save the new form.** Send both `reason_required` and all fields.
+
+    ```bash
+    curl -s -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+      'http://127.0.0.1:8080/api/v1/approval-form?replaces=approval-1' -d '{
+        "reason_required": true,
+        "fields": [
+          {"id": "change_ticket", "label": "Change ticket", "help": "For example CHG-2041", "type": "text", "required": true}
+        ]
+      }' | jq
+    ```
+
+    The response contains the new version, `approval-2`.
+
+> [!WARNING]
+> If the form has a required question, you can't release files in the browser: the release page doesn't show the questions yet. [Use the API](release-queue.md#release-with-the-api) instead.
+
+With `"reason_required": false`, a reason is still required for your own uploads and for files with the result Suspicious or Not fully scanned.
+
+Both forms are versioned separately. A new version only applies to new releases. Earlier releases keep their answers and the wording of the questions. [Retrying a failed release](release-queue.md#retry-a-failed-release) doesn't ask again.
+
+Admins, and releasers who can view the file, see the reason and the answers in the release. The [audit event](audit-events.md) contains them too, so auditors can read them. They are not visible to the uploader or to users who download the file.

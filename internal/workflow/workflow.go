@@ -187,9 +187,10 @@ type Step struct {
 	Source       audit.Source
 	Submission   string
 	To           State
-	Reason       string         // shown to everyone who can read the submission, so it must not name a policy rule; see ReasonHidden
-	EvaluationID string         // the evaluation that decided, if one did
-	Details      map[string]any // what else the audit trail has to say
+	Reason       string                  // shown to everyone who can read the submission, so it must not name a policy rule; see ReasonHidden
+	EvaluationID string                  // the evaluation that decided, if one did
+	Details      map[string]any          // what else the audit trail has to say
+	Declared     *compliance.Declaration // what the releaser answered; nil: nobody was asked
 }
 
 // Move changes the state of a submission and records it. Jobs that are open and no longer needed are cancelled. Everything that belongs to the change, such as new jobs or
@@ -222,6 +223,9 @@ func Move(ctx context.Context, tx pgx.Tx, s Step) error {
 		s.Submission, s.To, s.Reason).Scan(&e.Time, &e.Digest, &e.ReleaseID)
 	if err != nil {
 		return fmt.Errorf("move submission: %w", err)
+	}
+	if d := s.Declared; d != nil && len(d.Form.Fields) > 0 {
+		e.Compliance = d.Form.Show(d.Values)
 	}
 	switch {
 	case s.To == Released || s.To == Revoked || s.To == Expired: // about this release

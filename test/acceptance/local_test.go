@@ -541,7 +541,7 @@ func TestTwoAccountsOfAPersonCountAsOne(t *testing.T) {
 	}
 	releaseAs := func(session, id string) reply {
 		evaluation := browse(t, session, "GET", "/api/v1/submissions/"+id, nil).want(t, http.StatusOK).str("evaluation.id")
-		return browse(t, session, "POST", "/api/v1/submissions/"+id+"/release", map[string]any{"evaluation_id": evaluation, "audience": audience("everyone")})
+		return browse(t, session, "POST", "/api/v1/submissions/"+id+"/release", map[string]any{"evaluation_id": evaluation, "audience": audience("everyone"), "reason": "Asked for"})
 	}
 
 	before := uploadAs(session)

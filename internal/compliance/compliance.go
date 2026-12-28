@@ -1,4 +1,4 @@
-// Package compliance keeps the form with the questions that an uploader answers, and checks the answers.
+// Package compliance keeps the two forms with questions, one for uploaders and one for approvers, and checks the answers.
 package compliance
 
 import (
@@ -37,8 +37,30 @@ const (
 	maxTexts   = 10000 // of all text answers together: a list of audit events has the answers of many submissions
 )
 
+// Kind is one of the two forms. Each has its own versions.
+type Kind struct {
+	name     string // of a version, before its number
+	table    string // of the versions
+	answered string // the table with the answers
+	reason   bool   // whether the form says that a reason is required
+}
+
+// The form for an upload, and the one for a release by a person.
+var (
+	Upload   = Kind{name: "form", table: "form_versions", answered: "submissions"}
+	Approval = Kind{name: "approval", table: "approval_form_versions", answered: "authorizations", reason: true}
+)
+
+// columns are what a new version takes over from the one before it.
+func (k Kind) columns() string {
+	if k.reason {
+		return "fields, reason_required"
+	}
+	return "fields"
+}
+
 // ErrOutdated means that another version of the form is in force than the one that was named.
-var ErrOutdated = errors.New("another version of the compliance form is in force")
+var ErrOutdated = errors.New("another version of the form is in force")
 
 var fieldID = regexp.MustCompile(`\A[a-z][a-z0-9_]{0,62}\z`)
 
@@ -54,14 +76,16 @@ type Field struct {
 
 // Form is a saved form. It never changes.
 type Form struct {
-	Number  int
-	Fields  []Field
-	SavedAt time.Time
-	SavedBy *access.Person // nil: the empty form of a new installation, or the same form again after a restore
+	Kind           Kind
+	Number         int
+	Fields         []Field
+	ReasonRequired bool // only for Approval: whether every release by a person needs a reason
+	SavedAt        time.Time
+	SavedBy        *access.Person // nil: the first form of a new installation, or the same form again after a restore
 }
 
 // Version is how the API and the audit trail call the form.
-func (f Form) Version() string { return fmt.Sprintf("form-%d", f.Number) }
+func (f Form) Version() string { return fmt.Sprintf("%s-%d", f.Kind.name, f.Number) }
 
 // Problem is something wrong with a form or with answers.
 type Problem struct{ Field, Message string }
@@ -80,15 +104,19 @@ func (e *InvalidError) Error() string {
 // Current returns the form in force.
 func Current(ctx context.Context, db interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}) (Form, error) {
-	var f Form
+}, kind Kind) (Form, error) {
+	f := Form{Kind: kind}
+	reason := "false"
+	if kind.reason {
+		reason = "f.reason_required"
+	}
 	var by, name, source, username *string
 	err := db.QueryRow(ctx, `
-		SELECT f.version, f.fields, f.created_at, `+access.PersonColumns("u")+`
-		FROM form_versions f LEFT JOIN users u ON u.id = f.created_by ORDER BY f.version DESC LIMIT 1`).
-		Scan(&f.Number, &f.Fields, &f.SavedAt, &by, &name, &source, &username)
+		SELECT f.version, f.fields, `+reason+`, f.created_at, `+access.PersonColumns("u")+`
+		FROM `+kind.table+` f LEFT JOIN users u ON u.id = f.created_by ORDER BY f.version DESC LIMIT 1`).
+		Scan(&f.Number, &f.Fields, &f.ReasonRequired, &f.SavedAt, &by, &name, &source, &username)
 	if err != nil {
-		return Form{}, fmt.Errorf("read compliance form: %w", err)
+		return Form{}, fmt.Errorf("read %s: %w", kind.table, err)
 	}
 	f.SavedBy = access.NewPerson(by, name, source, username)
 	return f, nil
@@ -96,68 +124,77 @@ func Current(ctx context.Context, db interface {
 
 // Skip puts the form in force once more, under a number that is n higher, so that none in between is ever given out. It
 // returns both versions.
-func Skip(ctx context.Context, tx pgx.Tx, n int) (before, after string, err error) {
-	var from, to Form
+func Skip(ctx context.Context, tx pgx.Tx, kind Kind, n int) (before, after string, err error) {
+	from, to := Form{Kind: kind}, Form{Kind: kind}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO form_versions (version, fields)
-		SELECT version + $1, fields FROM form_versions ORDER BY version DESC LIMIT 1
+		INSERT INTO `+kind.table+` (version, `+kind.columns()+`)
+		SELECT version + $1, `+kind.columns()+` FROM `+kind.table+` ORDER BY version DESC LIMIT 1
 		RETURNING version - $1, version`, n).Scan(&from.Number, &to.Number)
 	if err != nil {
-		return "", "", fmt.Errorf("skip compliance forms: %w", err)
+		return "", "", fmt.Errorf("skip %s: %w", kind.table, err)
 	}
 	return from.Version(), to.Version(), nil
 }
 
-// Of returns the answers of a submission, with the questions of the form they were given to.
+// Of returns the answers that were given for a submission or an authorization, with the questions of the form they were given
+// to. They are nil for a release that a rule of the policy authorized, because nobody was asked.
 func Of(ctx context.Context, db interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}, submission string) (*Answers, error) {
-	var f Form
+}, kind Kind, id string) (*Answers, error) {
+	f := Form{Kind: kind}
 	var values map[string]any
-	err := db.QueryRow(ctx, "SELECT f.version, f.fields, s.answers FROM submissions s JOIN form_versions f ON f.version = s.form_version WHERE s.id = $1", submission).
+	err := db.QueryRow(ctx, "SELECT f.version, f.fields, a.answers FROM "+kind.answered+" a JOIN "+kind.table+" f ON f.version = a.form_version WHERE a.id = $1", id).
 		Scan(&f.Number, &f.Fields, &values)
+	if kind == Approval && errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil //nolint:nilnil // see above
+	}
 	if err != nil {
-		return nil, fmt.Errorf("read compliance answers: %w", err)
+		return nil, fmt.Errorf("read answers of %s: %w", kind.answered, err)
 	}
 	all := f.Show(values)
 	return &all, nil
 }
 
-// Save puts a form in force in place of the version replaces, and records it. The error is an *InvalidError or
-// ErrOutdated.
-func Save(ctx context.Context, tx pgx.Tx, fields []Field, replaces string, by audit.Source) (Form, error) {
-	before, err := Current(ctx, tx)
+// Save puts a form in force in place of the version replaces, and records it. Of next, only the kind, the fields and
+// ReasonRequired count. The error is an *InvalidError or ErrOutdated.
+func Save(ctx context.Context, tx pgx.Tx, next Form, replaces string, by audit.Source) (Form, error) {
+	before, err := Current(ctx, tx, next.Kind)
 	if err != nil {
 		return Form{}, err
 	}
 	if before.Version() != replaces {
 		return Form{}, ErrOutdated
 	}
-	if wrong := check(fields); len(wrong) > 0 {
+	if wrong := check(next.Fields); len(wrong) > 0 {
 		return Form{}, &InvalidError{wrong}
 	}
-	saved := append([]Field{}, fields...) // not null in the database
+	saved := append([]Field{}, next.Fields...) // not null in the database
 	for i := range saved {
 		if h := saved[i].Help; h != nil && blank(*h) {
 			saved[i].Help = nil
 		}
 	}
 	// Of two saves that replace the same version, the second finds its number taken.
-	tag, err := tx.Exec(ctx, "INSERT INTO form_versions (version, fields, created_by) VALUES ($1, $2, $3) ON CONFLICT (version) DO NOTHING",
-		before.Number+1, saved, by.Actor.ID)
+	columns, values, args := "version, created_by, fields", "$1, $2, $3", []any{before.Number + 1, by.Actor.ID, saved}
+	if next.Kind.reason {
+		columns, values, args = columns+", reason_required", values+", $4", append(args, next.ReasonRequired)
+	}
+	tag, err := tx.Exec(ctx, "INSERT INTO "+next.Kind.table+" ("+columns+") VALUES ("+values+") ON CONFLICT (version) DO NOTHING", args...)
 	if err != nil {
-		return Form{}, fmt.Errorf("save compliance form: %w", err)
+		return Form{}, fmt.Errorf("save %s: %w", next.Kind.table, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return Form{}, ErrOutdated
 	}
-	f, err := Current(ctx, tx)
+	f, err := Current(ctx, tx, next.Kind)
 	if err != nil {
 		return Form{}, err
 	}
-	return f, audit.Record(ctx, tx, audit.Event{
-		Source: by, Action: "form.save", Result: audit.OK, Details: map[string]any{"form_version": f.Version()},
-	})
+	details := map[string]any{"form_version": f.Version()}
+	if f.Kind.reason {
+		details["reason_required"] = f.ReasonRequired
+	}
+	return f, audit.Record(ctx, tx, audit.Event{Source: by, Action: "form.save", Result: audit.OK, Details: details})
 }
 
 func check(fields []Field) (wrong []Problem) {
@@ -205,19 +242,15 @@ func check(fields []Field) (wrong []Problem) {
 	return wrong
 }
 
-// Declaration is what an uploader answered, and to which form.
+// Declaration is what somebody answered, and to which form.
 type Declaration struct {
 	Form   Form
 	Values map[string]any // by field ID, without the fields that were not answered
 }
 
-// Declare checks answers against the form in force. version is the form that was filled in, or empty if the request does
-// not name it. The error is ErrOutdated or an *InvalidError.
-func Declare(ctx context.Context, tx pgx.Tx, version string, values map[string]any) (*Declaration, error) {
-	f, err := Current(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
+// Declare checks answers to the form, which is the one in force. version is the form that was filled in, or empty if the
+// request does not name it. The error is ErrOutdated or an *InvalidError.
+func (f Form) Declare(version string, values map[string]any) (*Declaration, error) {
 	if version != "" && version != f.Version() {
 		return nil, ErrOutdated
 	}

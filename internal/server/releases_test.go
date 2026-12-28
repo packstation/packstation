@@ -71,10 +71,22 @@ func (s scanning) evaluation(id string) string {
 	return s.value("SELECT id FROM evaluations WHERE submission_id = $1 AND NOT for_release ORDER BY seq DESC LIMIT 1", id)
 }
 
-// release sends a release of the current evaluation.
+// release sends a release of the current evaluation. It has a reason, as every release needs one by default, unless more has the
+// field.
 func (s scanning) release(who, id, audience, more string) answer {
 	s.Helper()
+	if !strings.Contains(more, `"reason"`) {
+		more += `,"reason":"Checked"`
+	}
 	return call(s.T, s, who, "POST", submissions+"/"+id+"/release", fmt.Sprintf(`{"evaluation_id":%q,"audience":%s%s}`, s.evaluation(id), audience, more))
+}
+
+const noReason = `,"reason":null`
+
+// reasonOptional turns off that every release needs a reason.
+func (s scanning) reasonOptional() {
+	s.Helper()
+	s.exec("INSERT INTO approval_form_versions (version, reason_required, fields) SELECT max(version) + 1, false, '[]' FROM approval_form_versions")
 }
 
 // copied lets the copy jobs run until the file is in another state.
@@ -196,9 +208,10 @@ func TestReleaseInvalid(t *testing.T) {
 func TestDoubtfulFileNeedsAReason(t *testing.T) {
 	s := newScanning(t)
 	s.policy(byHand)
+	s.reasonOptional()
 	for _, verdict := range []string{"SUSPICIOUS", "UNKNOWN"} {
 		id := s.waiting(verdict)
-		if a := s.release("bob:leads", id, toStaff, ""); a.Code != 422 || fieldsOf(a) != "reason" || s.state(id) != "PENDING_RELEASE" {
+		if a := s.release("bob:leads", id, toStaff, noReason); a.Code != 422 || fieldsOf(a) != "reason" || s.state(id) != "PENDING_RELEASE" {
 			t.Errorf("%s: %d %s", verdict, a.Code, a.Body)
 		}
 		expect(t, verdict, s.release("bob:leads", id, toStaff, `,"reason":"Checked by hand"`), 202, "")
@@ -349,6 +362,7 @@ func TestReleaseOutdated(t *testing.T) {
 func TestReleaseOfAnOwnUpload(t *testing.T) {
 	s := newScanning(t)
 	s.grant("self_release", "self", "")
+	s.reasonOptional()
 	own := s.waiting("CLEAN")
 	refused := func(who, id, audience string) {
 		t.Helper()
@@ -363,7 +377,7 @@ func TestReleaseOfAnOwnUpload(t *testing.T) {
 	refused("ada:leads", own, `{"groups":["leads"]}`)
 	refused("ada:admins", own, `{"uploader":true}`)
 	expect(t, "the role for own uploads alone", s.release("ada:staff,self", own, toStaff, `,"reason":"Urgent"`), 403, "forbidden")
-	if a := s.release("ada:leads,self", own, toStaff, ""); a.Code != 422 || fieldsOf(a) != "reason" {
+	if a := s.release("ada:leads,self", own, toStaff, noReason); a.Code != 422 || fieldsOf(a) != "reason" {
 		t.Errorf("without a reason: %d %s", a.Code, a.Body)
 	}
 	expect(t, "with a reason", s.release("ada:leads,self", own, toStaff, `,"reason":"Urgent"`), 202, "")
@@ -394,8 +408,8 @@ func TestReleaseOfAnOwnUpload(t *testing.T) {
 	refused("kim:leads,ops", first, `{"groups":["ops","leads"]}`)
 	refused("kim:leads,later", first, toStaff)
 	refused("ada:leads,later", first, `{"uploader":true}`)
-	expect(t, "nobody's own", s.release("kim:leads", first, toStaff, ""), 202, "")
-	if a := s.release("kim:leads,ops,self", second, toStaff, ""); a.Code != 422 || fieldsOf(a) != "reason" {
+	expect(t, "nobody's own", s.release("kim:leads", first, toStaff, noReason), 202, "")
+	if a := s.release("kim:leads,ops,self", second, toStaff, noReason); a.Code != 422 || fieldsOf(a) != "reason" {
 		t.Errorf("with the permission, without a reason: %d %s", a.Code, a.Body)
 	}
 	expect(t, "with the permission", s.release("kim:leads,ops,self", second, toStaff, `,"reason":"Urgent"`), 202, "")
@@ -584,7 +598,7 @@ func TestGroupDeletedDuringARelease(t *testing.T) {
 		by := audit.Source{Actor: audit.Actor{Type: audit.User, ID: bob.ID, Name: "bob", Source: "i"}, CorrelationID: "c"}
 		var deleted chan answer
 		err = pgx.BeginFunc(t.Context(), s.db, func(tx pgx.Tx) error {
-			request := release.Request{Evaluation: s.evaluation(id), Audience: workflow.Audience{Groups: []string{"staff", "local:team"}}, Destinations: []string{"main"}}
+			request := release.Request{Evaluation: s.evaluation(id), Audience: workflow.Audience{Groups: []string{"staff", "local:team"}}, Destinations: []string{"main"}, Reason: "Checked"}
 			if _, refused, err := s.releases.Release(t.Context(), tx, bob, id, request, by); err != nil || refused != nil {
 				return errors.Join(err, refused)
 			}
@@ -622,11 +636,12 @@ func TestNewResultWhileAFileWaits(t *testing.T) {
 	for verdict, want := range map[string]string{"MALICIOUS": "REJECTED", "SUSPICIOUS": "PENDING_RELEASE"} {
 		s := newScanning(t)
 		s.policy(byHand)
+		s.reasonOptional()
 		id := s.waiting("CLEAN")
 		s.exec("INSERT INTO jobs (id, submission_id, uploader, kind, scanner, status) SELECT 'job_new', id, uploader, 'scan', 'other', 'finished' FROM submissions WHERE id = $1", id)
 		s.exec(`INSERT INTO evidence (id, job_id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, started_at, finished_at)
 			SELECT 'evd_new', 'job_new', $1, findings, coverage_gaps, digest, bytes, adapter_version, started_at, clock_timestamp() FROM evidence LIMIT 1`, verdict)
-		if a := s.release("bob:leads", id, toStaff, ""); a.Code < 400 || s.state(id) != want {
+		if a := s.release("bob:leads", id, toStaff, noReason); a.Code < 400 || s.state(id) != want {
 			t.Errorf("%s: %d %s, state %s, want %s", verdict, a.Code, a.Body, s.state(id), want)
 		}
 	}
@@ -933,7 +948,7 @@ func TestReleaseAtTheSameMoment(t *testing.T) {
 		call(t, s, who, "GET", "/api/v1/me", "")
 		release := func(who string) func() answer {
 			return func() answer {
-				return call(t, s, who, "POST", path+"/release", fmt.Sprintf(`{"evaluation_id":%q,"audience":%s}`, evaluation, toStaff))
+				return call(t, s, who, "POST", path+"/release", fmt.Sprintf(`{"evaluation_id":%q,"audience":%s,"reason":"Checked"}`, evaluation, toStaff))
 			}
 		}
 		others := map[string]func() answer{

@@ -13,6 +13,7 @@ import (
 
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/compliance"
 	"github.com/packstation/packstation/internal/inspection"
 	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/queue"
@@ -35,7 +36,9 @@ type Releases struct {
 var (
 	// ErrOwnUpload means that the releaser has uploaded the file and lacks submissions:release-own.
 	ErrOwnUpload = errors.New("the file is an own upload of the releaser")
-	// ErrOwnReason and ErrScanReason mean that the releaser has to say why.
+	// ErrReason, ErrOwnReason and ErrScanReason mean that the releaser has to say why. The form for approvers can turn off only
+	// the first one.
+	ErrReason     = errors.New("the release needs a reason")
 	ErrOwnReason  = errors.New("the release of an own upload needs a reason")
 	ErrScanReason = errors.New("the release of a file that is not clean needs a reason")
 )
@@ -67,6 +70,8 @@ type Request struct {
 	Destinations []string
 	ExpiresAt    *time.Time // nil: after the time in the policy
 	Reason       string
+	Form         string         // the version of the form for approvers that was filled in, or empty
+	Answers      map[string]any // to that form, by field ID
 }
 
 // Started is a release whose copy has begun.
@@ -80,7 +85,8 @@ type Started struct {
 //
 // refused is ErrOutdated or a *DeniedError. What the transaction has done by then belongs to the refusal, so it has to be
 // committed. After err, it has to be rolled back. err can be access.ErrNotPermitted, workflow.ErrNotAllowed, a
-// *submission.AudienceError, ErrRemoved, ErrOtherRelease or one of the first errors above.
+// *submission.AudienceError, ErrRemoved, ErrOtherRelease, one of compliance.Form.Declare or one of the first errors above.
+// ErrReason and a *compliance.InvalidError can come together.
 func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id string, r Request, by audit.Source) (s Started, refused, err error) {
 	user, file, err := access.LockFile(ctx, tx, user, id)
 	switch {
@@ -119,6 +125,17 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 	if seen != r.Evaluation {
 		return s, ErrOutdated, nil
 	}
+	form, err := compliance.Current(ctx, tx, compliance.Approval)
+	if err != nil {
+		return s, nil, err
+	}
+	declared, err := form.Declare(r.Form, r.Answers)
+	if form.ReasonRequired && r.Reason == "" && !errors.Is(err, compliance.ErrOutdated) {
+		err = errors.Join(ErrReason, err)
+	}
+	if err != nil {
+		return s, nil, err
+	}
 
 	e, err := inspection.Judge(ctx, tx, id, &inspection.Request{Audience: &r.Audience, Destinations: r.Destinations})
 	if err != nil {
@@ -148,12 +165,12 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 
 	s = Started{Submission: id, State: workflow.Releasing}
 	s.Authorization, details["expires_at"], err = inspection.Authorize(ctx, tx, id, inspection.Authorization{
-		Evaluation: e.ID, Releaser: user.ID, OwnUpload: own, Reason: r.Reason, ExpiresAt: r.ExpiresAt, ExpireAfter: e.Policy.ExpireAfter,
+		Evaluation: e.ID, Releaser: user.ID, OwnUpload: own, Reason: r.Reason, Declared: declared, ExpiresAt: r.ExpiresAt, ExpireAfter: e.Policy.ExpireAfter,
 	})
 	if err != nil {
 		return s, nil, err
 	}
-	return s, nil, workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Releasing, EvaluationID: e.ID, Reason: r.Reason, Details: details})
+	return s, nil, workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Releasing, EvaluationID: e.ID, Reason: r.Reason, Details: details, Declared: declared})
 }
 
 // Current returns the state of a submission that the caller has locked. If the time of its release is over, it records that

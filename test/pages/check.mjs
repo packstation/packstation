@@ -178,7 +178,7 @@ for (const id of ['sub_more1', 'sub_more2', 'sub_more3']) {
 
 await send('rob', '/files/sub_more2?release'); // mistakes
 await send('rob', '/files/sub_more1?reject');
-await send('rob', '/files/sub_more4?release', { uploader: true });
+await send('rob', '/files/sub_more4?release', { uploader: true, reason: 'Checked' });
 await says('Releasing');
 await send('rob', '/files/sub_more1?reject', { reason: 'Wrong version' });
 await says('Rejected');
