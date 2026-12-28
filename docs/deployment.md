@@ -259,7 +259,7 @@ A restored database is out of date: users that you blocked after the backup can 
     docker compose -f compose.main.yaml up -d
     ```
 
-    Everyone except admins sees that Packstation was restored. Their API requests, and those of service accounts, get `503` with `restore_mode`. Uploads, scans and releases are paused, also for admins.
+    Everyone except admins sees that Packstation was restored. Their API requests, and those of service accounts, get `503` with `restore_mode`. Uploads, scans, releases and downloads are paused, also for admins.
 
 5. **Find the lost changes** in the exported events. `since` is the time from step 2:
 

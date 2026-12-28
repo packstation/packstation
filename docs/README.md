@@ -3,14 +3,14 @@
 Packstation is a secure file gateway. Uploaded files are quarantined, scanned, and released by policy or approval before they can be downloaded.
 
 > [!WARNING]
-> Packstation is in early development. Downloads are not implemented yet.
+> Packstation is in early development. The page for downloads is not implemented yet. Use the [API](api.md).
 
 ## How it works
 
 1. A user [uploads a file](uploads.md) to quarantine.
 2. [Workers](workers.md) scan the file.
 3. The policy rejects it, releases it, or sends it to the [release queue](release-queue.md) for an approval.
-4. The users and groups it was released to can download it.
+4. The users and groups it was released to can [download it](downloads.md).
 
 Every step is recorded as an [audit event](audit-events.md).
 

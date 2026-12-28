@@ -174,6 +174,28 @@ func ReadFile(ctx context.Context, db querier, submission string) (File, error) 
 	return f, nil
 }
 
+// Refresh reads the groups and the permissions of a user again. After a lock, they are the ones of this moment.
+func (u User) Refresh(ctx context.Context, tx pgx.Tx) (User, error) {
+	err := u.readRights(ctx, tx)
+	return u, err
+}
+
+// NewestGroups replaces the groups of the token by those of the newest token of this user, if both name any. This is only
+// for something that goes on long after the request, where the token of the request says too little. Refresh has to follow.
+func (u User) NewestGroups(ctx context.Context, tx pgx.Tx) (User, error) {
+	if u.Directory == nil {
+		return u, nil
+	}
+	var newest []string
+	if err := tx.QueryRow(ctx, "SELECT token_groups FROM users WHERE id = $1", u.ID).Scan(&newest); err != nil {
+		return u, fmt.Errorf("read groups: %w", err)
+	}
+	if newest != nil {
+		u.Directory = newest
+	}
+	return u, nil
+}
+
 // LockFile locks a submission for the rest of the transaction, and then reads again what the rights for it depend on: the
 // file and the user. Until then, somebody else could have changed both.
 func LockFile(ctx context.Context, tx pgx.Tx, u User, submission string) (User, File, error) {

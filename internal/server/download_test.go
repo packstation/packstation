@@ -1,0 +1,1126 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"mime"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
+
+	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/podcd/packstation/internal/storage"
+)
+
+const releases = "/api/v1/releases"
+
+// publish releases a file of ada and returns the IDs of the release and the submission.
+func (s scanning) publish(name, data, audience, more string) (id, submission string) {
+	s.Helper()
+	call(s.T, s, "ada:staff", "GET", "/api/v1/me", "")
+	a := call(s.T, s, "ada:staff", "POST", submissions, fmt.Sprintf(`{"filename":%q}`, name))
+	expect(s.T, "create", a, 201, "")
+	submission = text(a, "id")
+	expect(s.T, "upload", call(s.T, s, "ada:staff", "PUT", contentOf(submission), data), 200, "")
+	s.scan("CLEAN")
+	expect(s.T, "release", s.release("bob:leads", submission, audience, more), 202, "")
+	s.copied(submission, "RELEASED")
+	return s.value("SELECT id FROM releases WHERE submission_id = $1", submission), submission
+}
+
+func (s scanning) user(who string) (id string) {
+	s.Helper()
+	return text(call(s.T, s, who, "GET", "/api/v1/me", ""), "id")
+}
+
+func download(id string) string { return releases + "/" + id + "/content" }
+
+// events are the downloads in the audit trail, the oldest first.
+func (s scanning) downloads(id string) string {
+	s.Helper()
+	return s.value("SELECT string_agg(concat_ws(' ', actor_name, result, details->>'step', details->>'bytes', reason), ', ' ORDER BY seq) FROM audit_events WHERE action = 'release.download' AND release_id = $1", id)
+}
+
+func TestDownload(t *testing.T) {
+	s := newScanning(t)
+	data := strings.Repeat("0123456789", 60000) // three parts
+	kim := s.user("kim:other")
+	id, submission := s.publish("report 1.pdf", data, fmt.Sprintf(`{"groups":["staff"],"users":[%q]}`, kim), `,"reason":"About Eve"`)
+	sum := sha256.Sum256([]byte(data))
+	digest := hex.EncodeToString(sum[:])
+
+	for _, who := range []string{"eve:staff", "kim:other", "ada:staff,x"} {
+		a := call(t, s, who, "GET", download(id), "", "Range", "bytes=0-9")
+		if a.Code != 200 || a.Body.String() != data {
+			t.Errorf("%s: %d with %d bytes", who, a.Code, a.Body.Len())
+		}
+		h := a.Header()
+		if h.Get("X-Checksum-Sha256") != digest || h.Get("Content-Length") != "600000" || h.Get("Content-Type") != "application/octet-stream" ||
+			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Disposition") != `attachment; filename="report 1.pdf"` || h.Get("Cache-Control") != "no-store" {
+			t.Errorf("header: %v", h)
+		}
+	}
+	want := "eve ok start, eve ok end 600000, kim ok start, kim ok end 600000, ada ok start, ada ok end 600000"
+	if got := s.downloads(id); got != want {
+		t.Errorf("events: %s, log: %s", got, s.log)
+	}
+
+	// A look is not a download.
+	a := call(t, s, "eve:staff", "HEAD", download(id), "")
+	if a.Code != 200 || a.Body.Len() != 0 || a.Header().Get("Content-Length") != "600000" || a.Header().Get("X-Checksum-Sha256") != digest {
+		t.Errorf("HEAD: %d, %v, %d bytes", a.Code, a.Header(), a.Body.Len())
+	}
+	if got := s.downloads(id); got != want {
+		t.Errorf("events after HEAD: %s", got)
+	}
+
+	// Everybody else gets the same answer as for a release that does not exist, whatever their role is.
+	twin := "ada2:leads2"
+	for _, who := range []string{twin, "eve:STAFF", "eve:staf", "eve:staff-2", "ada:other", "eve:"} {
+		for _, path := range []string{"", "/content"} {
+			for _, method := range []string{"GET", "HEAD"} {
+				if method == "HEAD" && path == "" {
+					continue
+				}
+				there, missing := call(t, s, who, method, releases+"/"+id+path, ""), call(t, s, who, method, releases+"/rel_none"+path, "")
+				clean := func(a answer) string {
+					h := a.Header().Clone()
+					h.Del("X-Correlation-Id")
+					return strings.ReplaceAll(fmt.Sprint(a.Code, h, a.Body), a.Header().Get("X-Correlation-Id"), "")
+				}
+				if there.Code != 404 || clean(there) != clean(missing) {
+					t.Errorf("%s %s%s: %s, but without a release %s", who, method, path, clean(there), clean(missing))
+				}
+			}
+		}
+	}
+	for _, who := range []string{"bob:leads", admin} {
+		expect(t, who, call(t, s, who, "GET", download(id), ""), 403, "forbidden")
+		if a := call(t, s, who, "HEAD", download(id), ""); a.Code != 403 {
+			t.Errorf("%s: HEAD %d", who, a.Code)
+		}
+	}
+	if n := s.value("SELECT count(*) FROM audit_events WHERE action = 'release.download' AND result = 'refused' AND release_id = $1 AND submission_id = $2", id, submission); n != "16" {
+		t.Errorf("%s refused downloads are recorded, want 16", n)
+	}
+	expect(t, "no token", call(t, s, "", "GET", download(id), ""), 401, "unauthenticated")
+
+	// What the releaser wrote is only for people with releases:read.
+	reader, member := call(t, s, "bob:leads", "GET", releases+"/"+id, ""), call(t, s, "ada:staff", "GET", releases+"/"+id, "")
+	expect(t, "releaser", reader, 200, "")
+	expect(t, "uploader", member, 200, "")
+	for _, name := range []string{"audience", "evaluation_id", "policy_version", "released_by", "policy_rule", "self_release", "reason", "download_count"} {
+		_, there := reader.body[name]
+		if _, secret := member.body[name]; !there || secret {
+			t.Errorf("%s: releaser %t, uploader %t", name, there, secret)
+		}
+	}
+	if reader.body["downloadable"] != false || member.body["downloadable"] != true || reader.body["download_count"] != 3.0 || reader.body["reason"] != "About Eve" ||
+		reader.body["self_release"] != false || reader.body["policy_rule"] != nil || reader.body["released_by"].(map[string]any)["name"] != "bob" || reader.body["submission_id"] != submission {
+		t.Errorf("release: %s", reader.Body)
+	}
+	for _, path := range []string{releases + "/" + id, releases, submissions + "/" + submission, submissions + "/" + submission + "/history"} {
+		if a := call(t, s, "ada:staff", "GET", path, ""); a.Code != 200 || strings.Contains(a.Body.String(), "About Eve") {
+			t.Errorf("%s: %d %s", path, a.Code, a.Body)
+		}
+	}
+	// By a user who is blocked.
+	s.exec("UPDATE users SET blocked_at = now() WHERE id = $1", kim)
+	expect(t, "blocked", call(t, s, "kim:other", "GET", download(id), ""), 401, "unauthenticated")
+}
+
+func TestDownloadForTheUploader(t *testing.T) {
+	s := newScanning(t)
+	id, _ := s.publish("a", "data", `{"uploader":true}`, "")
+	expect(t, "somebody else", call(t, s, "eve:staff", "GET", download(id), ""), 404, "not_found")
+	if a := call(t, s, "ada:other", "GET", download(id), ""); a.Code != 200 || a.Body.String() != "data" {
+		t.Errorf("uploader: %d %s", a.Code, a.Body)
+	}
+}
+
+func TestDownloadOfAnInactiveRelease(t *testing.T) {
+	s := newScanning(t)
+	revoked, _ := s.publish("a", "data", toStaff, "")
+	s.exec("UPDATE releases SET status = 'revoked', status_changed_at = now() WHERE id = $1", revoked)
+	expired, _ := s.publish("b", "data", toStaff, "")
+	// Its time has just ended, and no job has seen it yet.
+	dbtest.AsOwner(t, s.db, "UPDATE authorizations SET expires_at = now() WHERE id = (SELECT authorization_id FROM releases WHERE id = $1)", expired)
+	for id, status := range map[string]string{revoked: "revoked", expired: "expired"} {
+		for _, who := range []string{"eve:staff", "bob:leads"} {
+			expect(t, status, call(t, s, who, "GET", download(id), ""), 410, "release_inactive")
+			a := call(t, s, who, "GET", releases+"/"+id, "")
+			place := a.body["destinations"].([]any)[0].(map[string]any)
+			if a.body["status"] != status || a.body["downloadable"] != false || place["name"] != "main" || place["available_at"] == nil || place["removed_at"] == nil {
+				t.Errorf("%s for %s: %s", status, who, a.Body)
+			}
+		}
+		if a := call(t, s, "eve:staff", "HEAD", download(id), ""); a.Code != 410 {
+			t.Errorf("HEAD: %d", a.Code)
+		}
+		expect(t, "somebody else", call(t, s, "kim:other", "GET", download(id), ""), 404, "not_found")
+	}
+	if a := call(t, s, "eve:staff", "GET", releases, ""); len(a.items()) != 0 {
+		t.Errorf("list: %s", a.Body)
+	}
+	if a := call(t, s, "eve:staff", "GET", releases+"?status=revoked&status=expired", ""); len(a.items()) != 0 {
+		t.Errorf("list of inactive ones for the audience: %s", a.Body)
+	}
+	if a := call(t, s, "bob:leads", "GET", releases+"?status=expired", ""); names(a, "id") != expired {
+		t.Errorf("list for the releaser: %s", a.Body)
+	}
+	if got := s.downloads(revoked); strings.Contains(got, "start") {
+		t.Errorf("events: %s", got)
+	}
+}
+
+func TestListReleases(t *testing.T) {
+	s := newScanning(t)
+	first, _ := s.publish("first", "1", toStaff, "")
+	second, _ := s.publish("second", "2", `{"groups":["leads"]}`, "")
+	third, _ := s.publish("third", "3", `{"groups":["staff","leads"]}`, "")
+	s.grant("releaser", "finance-leads", `,"uploads_from":{"groups":["finance"]}`)
+	s.grant("releaser", "staff-leads", `,"uploads_from":{"groups":["staff"]}`)
+	for _, tt := range []struct{ who, query, want string }{
+		{"eve:staff", "", third + " " + first},
+		{"eve:staff", "?status=active", third + " " + first},
+		{"eve:other", "", ""},
+		{"bob:leads", "", third + " " + second + " " + first},
+		{"bob:leads", "?downloadable=true", third + " " + second},
+		{admin, "?downloadable=true", ""},
+		{admin, "?downloadable=false", third + " " + second + " " + first},
+		{admin, "?status=revoked", ""},
+		{"kim:finance-leads", "", ""},
+		{"kim:finance-leads,staff", "", third + " " + first}, // what they can download, beyond the limit of the role
+		{"kim:staff-leads", "", third + " " + second + " " + first},
+	} {
+		a := call(t, s, tt.who, "GET", releases+tt.query, "")
+		expect(t, tt.who, a, 200, "")
+		if got := names(a, "id"); got != tt.want {
+			t.Errorf("%s %s: %s, want %s", tt.who, tt.query, got, tt.want)
+		}
+	}
+	// The limit of a role counts for one release too.
+	if a := call(t, s, "kim:finance-leads,staff", "GET", releases+"/"+first, ""); a.Code != 200 || a.body["reason"] != nil || strings.Contains(a.Body.String(), "audience") {
+		t.Errorf("without the right to read: %d %s", a.Code, a.Body)
+	}
+	expect(t, "outside the limit", call(t, s, "kim:finance-leads", "GET", releases+"/"+first, ""), 404, "not_found")
+
+	var got []string
+	for path := releases + "?limit=1"; ; {
+		a := call(t, s, admin, "GET", path, "")
+		got = append(got, names(a, "id"))
+		next, more := a.body["next_cursor"].(string)
+		if !more {
+			break
+		}
+		path = releases + "?limit=1&cursor=" + next
+	}
+	if strings.Join(got, " ") != third+" "+second+" "+first {
+		t.Errorf("pages: %v", got)
+	}
+	for _, query := range []string{"?status=gone", "?downloadable=1", "?limit=0", "?cursor=x", "?filename=a", "?downloadable=true&downloadable=true"} {
+		expect(t, query, call(t, s, admin, "GET", releases+query, ""), 400, "bad_request")
+	}
+}
+
+type opener func(data []byte) (io.Reader, error)
+
+// damaged is a store whose files can be replaced when they are read.
+type damaged struct {
+	storage.Store
+	open atomic.Pointer[opener]
+}
+
+func (s scanning) damaged() *damaged {
+	d := &damaged{Store: s.releases.Store}
+	s.releases.Store = d
+	return d
+}
+
+func (d *damaged) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	f, err := d.Store.Open(ctx, key)
+	open := d.open.Load()
+	if err != nil || open == nil {
+		return f, err
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+	r, err := (*open)(data)
+	return io.NopCloser(r), err
+}
+
+// Whatever is wrong with the stored file, the client never gets all of it, over HTTP/1.1 and HTTP/2.
+func TestDamagedDownload(t *testing.T) {
+	s := newScanning(t)
+	store := s.damaged()
+	server := httptest.NewUnstartedServer(s.plain)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	old := server.Client().Transport.(*http.Transport).Clone()
+	old.ForceAttemptHTTP2, old.TLSClientConfig.NextProtos = false, []string{"http/1.1"}
+	clients := map[string]*http.Client{"HTTP/1.1": {Transport: old}, "HTTP/2.0": server.Client()}
+	defer old.CloseIdleConnections()
+
+	changed := func(i int) opener {
+		return func(data []byte) (io.Reader, error) {
+			data = bytes.Clone(data)
+			data[(i+len(data))%len(data)] ^= 1
+			return bytes.NewReader(data), nil
+		}
+	}
+	broken := errors.New("connection reset")
+	for _, size := range []int{1, downloadPart, 2*downloadPart + 10} {
+		random := letters(size)
+		id, _ := s.publish("a", string(random), toStaff, "")
+		get := func(t *testing.T, proto string) (status int, data []byte, err error) {
+			t.Helper()
+			r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+download(id), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Header.Set("Authorization", "Bearer eve:staff")
+			a, err := clients[proto].Do(r)
+			if err != nil {
+				return 0, nil, err // the server cut the connection before the first part
+			}
+			defer a.Body.Close() //nolint:errcheck // it was only read
+			if a.Proto != proto {
+				t.Fatalf("protocol %s, want %s", a.Proto, proto)
+			}
+			data, err = io.ReadAll(a.Body)
+			return a.StatusCode, data, err
+		}
+		for name, tt := range map[string]struct {
+			open   opener
+			reason string
+		}{
+			"first byte": {changed(0), "The stored file has changed."},
+			"last byte":  {changed(-1), "The stored file has changed."},
+			"shorter":    {func(d []byte) (io.Reader, error) { return bytes.NewReader(d[:size-1]), nil }, "The stored file has changed."},
+			"longer":     {func(d []byte) (io.Reader, error) { return bytes.NewReader(append(d, 'x')), nil }, "The stored file has changed."},
+			"breaks": {func(d []byte) (io.Reader, error) {
+				return io.MultiReader(bytes.NewReader(d[:size-1]), failing{broken}), nil
+			}, "The storage has failed."},
+			"ends too early": {func(d []byte) (io.Reader, error) {
+				return io.MultiReader(bytes.NewReader(d[:size-1]), failing{io.ErrUnexpectedEOF}), nil
+			}, "The storage has failed."},
+		} {
+			for proto := range clients {
+				t.Run(fmt.Sprintf("%d bytes, %s, %s", size, name, proto), func(t *testing.T) {
+					store.open.Store(&tt.open)
+					status, data, err := get(t, proto)
+					store.open.Store(nil)
+					if err == nil || len(data) > (size-1)/downloadPart*downloadPart {
+						t.Errorf("%d with %d bytes, %v", status, len(data), err)
+					}
+					events := scanning{t, s.uploads, s.inspections}.ended(id)
+					if !strings.HasPrefix(events, "failed ") || !strings.HasSuffix(events, tt.reason) {
+						t.Errorf("event: %s", events)
+					}
+				})
+			}
+		}
+		away := opener(func([]byte) (io.Reader, error) { return nil, broken })
+		store.open.Store(&away)
+		if status, _, _ := get(t, "HTTP/2.0"); status != 503 || !strings.HasPrefix(s.ended(id), "failed 0 ") {
+			t.Errorf("no storage: %d, %s", status, s.ended(id))
+		}
+		store.open.Store(nil)
+		for proto := range clients {
+			if status, data, err := get(t, proto); err != nil || status != 200 || !bytes.Equal(data, random) {
+				t.Errorf("%s: afterwards: %d with %d bytes, %v", proto, status, len(data), err)
+			}
+		}
+		if n := s.value("SELECT downloads || status FROM releases WHERE id = $1", id); n != "2active" {
+			t.Errorf("downloads and status: %s", n)
+		}
+	}
+}
+
+// letters returns n letters without a pattern, the same ones each time.
+func letters(n int) []byte {
+	b := make([]byte, n)
+	_, _ = rand.NewChaCha8([32]byte{}).Read(b)
+	for i := range b {
+		b[i] = 'a' + b[i]%26
+	}
+	return b
+}
+
+type failing struct{ error }
+
+func (f failing) Read([]byte) (int, error) { return 0, f.error }
+
+// ended waits for the end of the last download that has started, and returns the result, the bytes and the reason.
+func (s scanning) ended(id string) string {
+	s.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if v := s.value("SELECT CASE WHEN details->>'step' = 'end' THEN concat_ws(' ', result, details->>'bytes', reason) END FROM audit_events WHERE action = 'release.download' AND release_id = $1 ORDER BY seq DESC LIMIT 1", id); v != "" {
+			return v
+		}
+	}
+	s.Fatal("the end of the download was not recorded")
+	return ""
+}
+
+// The file is read once more, and only if it is still wrong an error asks to look at the storage.
+func TestDamagedFileIsReadAgain(t *testing.T) {
+	s := newScanning(t)
+	id, _ := s.publish("a", "data", toStaff, "")
+	log := &lockedBuffer{}
+	s.releases.Log = slog.New(slog.NewTextHandler(log, nil))
+	store := s.damaged()
+	for _, tt := range []struct {
+		wrong int
+		want  string
+	}{{1, "level=WARN"}, {2, "level=ERROR"}} {
+		var reads atomic.Int64
+		done := make(chan struct{})
+		open := opener(func(data []byte) (io.Reader, error) {
+			n := reads.Add(1)
+			if n == 2 {
+				defer close(done)
+			}
+			if n <= int64(tt.wrong) {
+				return strings.NewReader("evil"), nil
+			}
+			return bytes.NewReader(data), nil
+		})
+		store.open.Store(&open)
+		func() {
+			defer func() { _ = recover() }() // http.ErrAbortHandler
+			call(t, s.plain, "eve:staff", "GET", download(id), "")
+		}()
+		<-done
+		for end := time.Now().Add(5 * time.Second); !strings.Contains(log.String(), tt.want) && time.Now().Before(end); time.Sleep(time.Millisecond) {
+		}
+		if got := log.String(); !strings.Contains(got, tt.want) || !strings.Contains(got, id) || strings.Count(got, "level=") != tt.wrong {
+			t.Errorf("wrong %d times: %s", tt.wrong, got)
+		}
+	}
+}
+
+func TestClientLeavesDuringADownload(t *testing.T) {
+	s := newScanning(t)
+	s.files.MaxBytes, s.files.MaxUserBytes = 32<<20, 64<<20 // more than any connection takes at once
+	id, _ := s.publish("a", strings.Repeat("x", 32<<20), toStaff, "")
+	for _, http2 := range []bool{false, true} {
+		server := httptest.NewUnstartedServer(s.plain)
+		server.EnableHTTP2 = http2
+		server.StartTLS()
+		ctx, leave := context.WithCancel(t.Context())
+		r, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+download(id), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer eve:staff")
+		a, err := server.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(a.Body, make([]byte, 100)); err != nil {
+			t.Fatal(err)
+		}
+		leave()
+		_ = a.Body.Close()
+		if got := s.ended(id); !strings.HasPrefix(got, "failed ") || !strings.HasSuffix(got, "The client did not read the whole file.") {
+			t.Errorf("event: %s", got)
+		}
+		server.Close()
+	}
+	if n := s.value("SELECT downloads FROM releases"); n != "0" {
+		t.Errorf("%s downloads", n)
+	}
+}
+
+func TestSaveAs(t *testing.T) {
+	for name, want := range map[string]string{ //nolint:gosec // names of files, no secrets
+		"report 1.pdf": "report 1.pdf", "gr\u00f6\u00dfe.pdf": "gr\u00f6\u00dfe.pdf", "\u65e5\u672c.txt": "\u65e5\u672c.txt", "100%.txt": "100%.txt", "a;b='c'.txt": "a;b='c'.txt",
+		`a.pdf"; filename="evil.exe`: "a.pdf_; filename=_evil.exe", "../../etc/passwd": "_._.._etc_passwd", `..\evil.exe`: "_._evil.exe", "a\r\nSet-Cookie: b": "a__Set-Cookie: b",
+		"a\x00": "a_", "invoice\u202efdp.exe": "invoice_fdp.exe", "a\u200bb": "a_b", "a\u2028b": "a_b", "a\u00a0b": "a_b", "a\xffb": "a_b", "": "file", "..": "file", " . ": "file",
+		".curlrc": "_curlrc", "a.b.": "a.b.",
+	} {
+		got := saveAs(name)
+		_, params, err := mime.ParseMediaType(attachment(got))
+		if got != want || err != nil || params["filename"] != want {
+			t.Errorf("%q: %q, sent as %q, %v, want %q", name, got, params["filename"], err, want)
+		}
+	}
+}
+
+func TestAttachment(t *testing.T) {
+	for name, want := range map[string]string{
+		"report 1.pdf":          `attachment; filename="report 1.pdf"`,
+		"gr\u00f6\u00dfe 1.pdf": `attachment; filename="gr__e 1.pdf"; filename*=utf-8''gr%C3%B6%C3%9Fe%201.pdf`,
+	} {
+		if got := attachment(name); got != want {
+			t.Errorf("%q: %s, want %s", name, got, want)
+		}
+	}
+}
+
+// A client of HTTP/2 allows the server to send everything, and then reads nothing from the connection at all. The end of a
+// single download cannot get through then, so the whole connection has to end.
+func TestConnectionThatTakesNothing(t *testing.T) {
+	s := newScanning(t)
+	s.files.MaxBytes, s.files.MaxUserBytes = 2*bigFile, 4*bigFile
+	id, _ := s.publish("a", strings.Repeat("x", 2*bigFile), toStaff, "")
+	server := httptest.NewUnstartedServer(nil)
+	log := slog.New(slog.DiscardHandler)
+	server.Config = newServer(Handler(Options{DB: s.db, Submissions: s.files, Releases: s.releases, Tokens: tokens{}, Log: log, stalled: time.Second}), log, time.Second)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	begin := time.Now()
+	_ = openHTTP2(t, server, download(id), "eve:staff", 4*bigFile)
+	if got := s.ended(id); !strings.HasPrefix(got, "failed ") || !strings.HasSuffix(got, "The client did not read the whole file.") || time.Since(begin) < time.Second {
+		t.Errorf("after %s: %s", time.Since(begin), got)
+	}
+}
+
+// openHTTP2 asks for a download, of which the client takes window bytes. It reads nothing.
+func openHTTP2(t *testing.T, server *httptest.Server, path, who string, window uint32) *http2.Framer {
+	t.Helper()
+	dialer := &tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}}} //nolint:gosec // the server of the test
+	c, err := dialer.DialContext(t.Context(), "tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if err := c.SetDeadline(time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var headers bytes.Buffer
+	encoder := hpack.NewEncoder(&headers)
+	for _, h := range [][2]string{{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", path}, {"authorization", "Bearer " + who}} {
+		_ = encoder.WriteField(hpack.HeaderField{Name: h[0], Value: h[1]})
+	}
+	_, _ = io.WriteString(c, http2.ClientPreface)
+	frames := http2.NewFramer(c, c)
+	_ = frames.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: window})
+	if window > 65535 { // what a connection takes at first
+		_ = frames.WriteWindowUpdate(0, window)
+	}
+	if err := frames.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headers.Bytes(), EndStream: true, EndHeaders: true}); err != nil {
+		t.Fatal(err)
+	}
+	return frames
+}
+
+// What allows a download ends while its request waits for a lock. The answer is the one that a new request gets.
+func TestDownloadThatWaits(t *testing.T) {
+	s := newScanning(t)
+	eve := s.user("eve:")
+	group := text(call(t, s, admin, "POST", "/api/v1/groups", `{"name":"local:board"}`), "id")
+	const ofUser, ofRelease = "SELECT pg_advisory_xact_lock(hashtextextended('user ' || $1, 0)) WHERE $2 <> ''", "SELECT pg_advisory_xact_lock(hashtextextended('release ' || $2, 0)) WHERE $1 <> ''"
+	const leaves, expires, revoked = "DELETE FROM group_members WHERE user_id = $1 AND $2 <> ''",
+		"UPDATE authorizations SET expires_at = clock_timestamp() WHERE $1 <> '' AND id = (SELECT authorization_id FROM releases WHERE id = $2)",
+		"UPDATE releases SET status = 'revoked' WHERE id = $2 AND $1 <> ''"
+	for _, tt := range []struct {
+		name, lock, change string // both get the user and the release
+		status             int
+	}{
+		{"left the group, waits for the user", ofUser, leaves, 404},
+		{"left the group, waits for the release", ofRelease, leaves, 404},
+		{"expired, waits for the user", ofUser, expires, 410},
+		{"expired, waits for the release", ofRelease, expires, 410},
+		{"revoked, waits for the release", ofRelease, revoked, 410},
+		{"blocked, waits for the user", ofUser, "UPDATE users SET blocked_at = now() WHERE id = $1 AND $2 <> ''", 401},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := s
+			s.T = t
+			call(t, s, admin, "POST", "/api/v1/groups/"+group+"/members", fmt.Sprintf(`{"user_id":%q}`, eve)) // again, if they have left
+			id, _ := s.publish("a", "data", `{"groups":["local:board"]}`, "")
+			expect(t, "before", call(t, s, "eve:", "GET", download(id), ""), 200, "")
+			tx, err := s.db.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck // only if the test has failed
+			if _, err := tx.Exec(t.Context(), tt.lock, eve, id); err != nil {
+				t.Fatal(err)
+			}
+			waited := make(chan answer, 1)
+			go func() { waited <- call(t, s.plain, "eve:", "GET", download(id), "") }()
+			for end := time.Now().Add(20 * time.Second); s.value("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory'") == "0"; time.Sleep(5 * time.Millisecond) {
+				if len(waited) > 0 || time.Now().After(end) {
+					t.Fatal("the request does not wait")
+				}
+			}
+			dbtest.AsOwner(t, s.db, tt.change, eve, id)
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if a := <-waited; a.Code != tt.status {
+				t.Errorf("the request that waited: %d %s, want %d", a.Code, a.Body, tt.status)
+			}
+			if a := call(t, s, "eve:", "GET", download(id), ""); a.Code != tt.status {
+				t.Errorf("a new request: %d %s, want %d", a.Code, a.Body, tt.status)
+			}
+		})
+	}
+}
+
+// Somebody outside the audience hangs up before the refusal is recorded. It is recorded all the same.
+func TestHangUpBeforeARefusal(t *testing.T) {
+	s := newScanning(t)
+	id, _ := s.publish("a", "data", toStaff, "")
+	s.user("kim:other")
+	server := httptest.NewServer(s.plain)
+	defer server.Close()
+	dbtest.AsOwner(t, s.db, "GRANT TRUNCATE ON audit_events TO PUBLIC") // so that the test can lock the table
+	tx, err := s.db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck // only if the test has failed
+	if _, err := tx.Exec(t.Context(), "LOCK TABLE audit_events IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+download(id), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("Authorization", "Bearer kim:other")
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		if a, err := server.Client().Do(r); err == nil {
+			_ = a.Body.Close()
+			t.Error("there was an answer before the record")
+		}
+	}()
+	for end := time.Now().Add(20 * time.Second); s.value("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'relation'") == "0"; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the record does not wait")
+		}
+	}
+	leave()
+	<-left
+	time.Sleep(100 * time.Millisecond) // for the server to notice it
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(20 * time.Second); s.downloads(id) == "" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+	if got := s.downloads(id); got != "kim refused" {
+		t.Errorf("events: %q", got)
+	}
+}
+
+// A client that takes all but the last byte has the file. The audit trail must not say less than what they have.
+func TestBytesOfACutDownload(t *testing.T) {
+	const size = 60_000 // in two steps. A connection takes 65535 bytes at first.
+	s := newScanning(t)
+	id, _ := s.publish("a", strings.Repeat("x", size), toStaff, "")
+	server := httptest.NewUnstartedServer(s.plain)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	frames := openHTTP2(t, server, download(id), "eve:staff", size-1)
+	for got := 0; got < size-1; {
+		f, err := frames.ReadFrame()
+		if err != nil {
+			t.Fatalf("after %d bytes: %v", got, err)
+		}
+		switch f := f.(type) {
+		case *http2.SettingsFrame:
+			if !f.IsAck() {
+				_ = frames.WriteSettingsAck()
+			}
+		case *http2.DataFrame:
+			got += len(f.Data())
+		}
+	}
+	_ = frames.WriteRSTStream(1, http2.ErrCodeCancel)
+	if got := s.ended(id); got != fmt.Sprintf("failed %d The client did not read the whole file.", size) {
+		t.Errorf("event: %s", got)
+	}
+}
+
+// The server stops during a slow download and cuts it. The end is recorded before the server is gone.
+func TestStopDuringADownload(t *testing.T) {
+	s := newScanning(t)
+	s.files.MaxBytes, s.files.MaxUserBytes = bigFile, 4*bigFile
+	id, _ := s.publish("a", strings.Repeat("x", bigFile), toStaff, "")
+	ln, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The record takes a while, so that a server that does not wait for it is gone before.
+	dbtest.AsOwner(t, s.db, `CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $$;
+		CREATE TRIGGER slow BEFORE INSERT ON audit_events FOR EACH ROW WHEN (NEW.details->>'step' = 'end') EXECUTE FUNCTION slow()`)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	stopped := make(chan error, 1)
+	go func() { stopped <- run(ctx, ln, nil, s.plain, slog.New(slog.DiscardHandler), 100*time.Millisecond) }()
+	openDownload(t, slowClient(t, &http.Transport{}), "http://"+ln.Addr().String()+download(id), "eve:staff") //nolint:bodyclose // openDownload closes it at the end
+	stop()
+	if err := <-stopped; !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the server has stopped with %v", err)
+	}
+	if got := s.downloads(id); !strings.Contains(got, "failed end") {
+		t.Errorf("events: %s", got)
+	}
+}
+
+// Many at the same time: each one is complete, and all are counted.
+func TestParallelDownloads(t *testing.T) {
+	s := newScanning(t)
+	data := strings.Repeat("0123456789abcdef", 1<<16)
+	id, _ := s.publish("a", data, toStaff, "")
+	server := httptest.NewServer(s.plain)
+	defer server.Close()
+	const n = 40
+	results := make(chan error, n)
+	for range n {
+		go func() {
+			r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+download(id), nil)
+			if err != nil {
+				results <- err
+				return
+			}
+			r.Header.Set("Authorization", "Bearer eve:staff")
+			a, err := http.DefaultClient.Do(r)
+			if err != nil {
+				results <- err
+				return
+			}
+			defer a.Body.Close() //nolint:errcheck // it was only read
+			got, err := io.ReadAll(a.Body)
+			if err == nil && string(got) != data {
+				err = fmt.Errorf("%d with %d bytes", a.StatusCode, len(got))
+			}
+			results <- err
+		}()
+	}
+	for range n {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	for end := time.Now().Add(10 * time.Second); s.value("SELECT downloads FROM releases") != fmt.Sprint(n); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%s downloads are counted, want %d", s.value("SELECT downloads FROM releases"), n)
+		}
+	}
+	if got := strings.Split(s.downloads(id), ", "); len(got) != 2*n || slices.ContainsFunc(got, func(e string) bool { return !strings.Contains(e, "ok") }) {
+		t.Errorf("%d events", len(got))
+	}
+}
+
+// slowClient takes little from a connection before somebody reads the answer.
+func slowClient(t *testing.T, tr *http.Transport) *http.Client {
+	t.Helper()
+	tr = tr.Clone()
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := new(net.Dialer).DialContext(ctx, network, addr)
+		if err == nil {
+			err = c.(*net.TCPConn).SetReadBuffer(256 << 10)
+		}
+		return c, err
+	}
+	t.Cleanup(tr.CloseIdleConnections)
+	return &http.Client{Transport: tr}
+}
+
+// openDownload starts a download and reads only the header.
+func openDownload(t *testing.T, client *http.Client, url, who string) *http.Response {
+	t.Helper()
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("Authorization", "Bearer "+who)
+	a, err := client.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Body.Close() })
+	return a
+}
+
+const bigFile = 10 << 20 // more than a connection of slowClient takes
+
+// Each place for a download is free again, however its download ends. All of them together need no connection to the
+// database while they send.
+func TestPlacesForDownloads(t *testing.T) {
+	s := newScanning(t)
+	s.files.MaxBytes, s.files.MaxUserBytes = bigFile, 4*bigFile
+	data := strings.Repeat("x", bigFile)
+	id, _ := s.publish("a", data, toStaff, "")
+	store := s.damaged()
+	server := httptest.NewServer(s.plain)
+	t.Cleanup(server.Close) // after the bodies are closed
+	client, url := slowClient(t, server.Client().Transport.(*http.Transport)), server.URL+download(id)
+	starts := func() string {
+		return s.value("SELECT count(*) FROM audit_events WHERE action = 'release.download' AND details->>'step' = 'start'")
+	}
+	refused := func(who string, status int, part string) {
+		t.Helper()
+		before := starts()
+		a := openDownload(t, client, url, who) //nolint:bodyclose // openDownload closes it at the end
+		body, _ := io.ReadAll(io.LimitReader(a.Body, 1000))
+		if a.StatusCode != status || a.Header.Get("Retry-After") == "" || !strings.Contains(string(body), part) || starts() != before {
+			t.Fatalf("one too many of %s: %d %.200s", who, a.StatusCode, body)
+		}
+	}
+	ofUser := func() {
+		t.Helper()
+		refused("eve:staff", 429, `"limit":{"name":"running_downloads","max":100,"used":100}`)
+	}
+	// get repeats a download until it has a place.
+	get := func(who string) io.ReadCloser {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			a := openDownload(t, client, url, who) //nolint:bodyclose // openDownload closes it at the end
+			if a.StatusCode == 200 {
+				return a.Body
+			}
+			if time.Now().After(end) {
+				t.Fatalf("no place is free again: %d", a.StatusCode)
+			}
+		}
+	}
+
+	var running []io.ReadCloser
+	for range maxUserDownloads {
+		running = append(running, get("eve:staff"))
+	}
+	ofUser()
+	if a := call(t, s.plain, "eve:staff", "HEAD", download(id), ""); a.Code != 200 {
+		t.Errorf("HEAD: %d", a.Code)
+	}
+	for range maxDownloadsAll - maxUserDownloads {
+		running = append(running, get("kim:staff"))
+	}
+	refused("ada:staff", 503, `"unavailable"`)
+	ofUser()
+	if stat := s.db.Stat(); stat.AcquiredConns() != 0 || int(stat.MaxConns()) >= maxDownloadsAll {
+		t.Errorf("%d of %d connections to the database are in use", stat.AcquiredConns(), stat.MaxConns())
+	}
+	expect(t, "another request", call(t, s.plain, "ada:staff", "GET", releases, ""), 200, "")
+
+	// The client leaves.
+	_ = running[0].Close()
+	running = append(running, get("eve:staff"))
+	ofUser()
+
+	// The storage fails before the first byte, later, or returns something else.
+	_ = running[1].Close()
+	for i, open := range []opener{
+		func([]byte) (io.Reader, error) { return nil, errors.New("connection refused") },
+		func(d []byte) (io.Reader, error) {
+			return io.MultiReader(bytes.NewReader(d[:10]), failing{errors.New("connection reset")}), nil
+		},
+		func([]byte) (io.Reader, error) { return strings.NewReader("evil"), nil },
+	} {
+		store.open.Store(&open)
+		for range 2 {
+			s.fail(t, client, url, i)
+		}
+	}
+	store.open.Store(nil)
+	running = append(running, get("eve:staff"))
+	ofUser()
+
+	// A download that ends before the next check is complete, and its place is free.
+	s.exec("UPDATE releases SET status = 'revoked' WHERE id = $1", id)
+	if got, err := io.ReadAll(running[2]); err != nil || string(got) != data {
+		t.Errorf("a running download after the revoke: %d bytes, %v", len(got), err)
+	}
+	s.exec("UPDATE releases SET status = 'active' WHERE id = $1", id)
+	get("eve:staff")
+	ofUser()
+}
+
+// fail sends downloads until one of them has a place, and expects that it fails.
+func (s scanning) fail(t *testing.T, client *http.Client, url string, what int) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer eve:staff")
+		a, err := client.Do(r)
+		if err != nil {
+			return // cut before the header
+		}
+		_, err = io.Copy(io.Discard, a.Body)
+		_ = a.Body.Close()
+		if a.StatusCode == 503 || err != nil {
+			return
+		}
+		if a.StatusCode != 429 {
+			t.Fatalf("failure %d: %d, %v", what, a.StatusCode, err)
+		}
+	}
+	t.Fatalf("failure %d: no place is free again", what)
+}
+
+// The right to a download ends while the client takes nothing. The download is cut at the next check, and the audit trail
+// says why. This frees its place.
+func TestRunningDownloadEnds(t *testing.T) {
+	s := newScanning(t)
+	s.files.MaxBytes, s.files.MaxUserBytes = bigFile, 20*bigFile
+	eve := s.user("eve:")
+	group := text(call(t, s, admin, "POST", "/api/v1/groups", `{"name":"local:board"}`), "id")
+	servers := map[string]*httptest.Server{}
+	for _, version := range []string{"HTTP/1.1", "HTTP/2.0"} {
+		server := httptest.NewUnstartedServer(Handler(Options{DB: s.db, Submissions: s.files, Releases: s.releases, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), recheck: 50 * time.Millisecond}))
+		server.EnableHTTP2 = version == "HTTP/2.0"
+		server.StartTLS()
+		t.Cleanup(server.Close)
+		servers[version] = server
+	}
+	for _, tt := range []struct{ name, change, undo, reason string }{
+		{"revoked", "UPDATE releases SET status = 'revoked' WHERE id = '$release'", "", "The release was revoked or has expired."},
+		{"expired", "UPDATE authorizations SET expires_at = clock_timestamp() WHERE id = (SELECT authorization_id FROM releases WHERE id = '$release')", "", "The release was revoked or has expired."},
+		{"left the group", "DELETE FROM group_members WHERE user_id = '$user'", "", "The user is no longer in the audience."},
+		{"blocked", "UPDATE users SET blocked_at = now() WHERE id = '$user'", "UPDATE users SET blocked_at = NULL", "The user was blocked, or their sign-in is no longer valid."},
+		{"restore mode", "UPDATE instance SET restored_at = now(), finished_at = NULL", "UPDATE instance SET finished_at = now()", "Restore mode was turned on."},
+		{"no answer", "ALTER TABLE group_members RENAME TO away", "ALTER TABLE away RENAME TO group_members", "The database did not answer."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := s
+			s.T = t
+			call(t, s, admin, "POST", "/api/v1/groups/"+group+"/members", fmt.Sprintf(`{"user_id":%q}`, eve)) // again, if they have left
+			id, _ := s.publish("a", strings.Repeat("x", bigFile), `{"groups":["local:board"]}`, "")
+			running := map[string]io.Reader{}
+			for version, server := range servers {
+				a := openDownload(t, slowClient(t, server.Client().Transport.(*http.Transport)), server.URL+download(id), "eve:") //nolint:bodyclose // openDownload closes it at the end
+				if a.StatusCode != 200 || a.Proto != version {
+					t.Fatalf("%s: %s, %d", version, a.Proto, a.StatusCode)
+				}
+				running[version] = a.Body
+			}
+			time.Sleep(200 * time.Millisecond) // a few checks
+			if got := s.downloads(id); got != "eve ok start, eve ok start" {
+				t.Fatalf("before the change: %s", got)
+			}
+			dbtest.AsOwner(t, s.db, strings.NewReplacer("$user", eve, "$release", id).Replace(tt.change))
+			if tt.undo != "" {
+				defer dbtest.AsOwner(t, s.db, tt.undo)
+			}
+			ends := func() int { return strings.Count(s.downloads(id), " end ") }
+			for end := time.Now().Add(20 * time.Second); ends() < 2 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			}
+			if got := s.downloads(id); strings.Count(got, tt.reason) != 2 || strings.Count(got, "failed end") != 2 {
+				t.Errorf("events: %s", got)
+			}
+			for version, body := range running {
+				if n, err := io.Copy(io.Discard, body); err == nil || n == bigFile {
+					t.Errorf("%s: the client got %d bytes, %v", version, n, err)
+				}
+			}
+		})
+	}
+}
+
+// The token of a service account expires during a download.
+func TestTokenExpiresDuringADownload(t *testing.T) {
+	s := newScanning(t)
+	s.files.MaxBytes, s.files.MaxUserBytes = bigFile, 4*bigFile
+	call(t, s, "ops:ops", "GET", "/api/v1/me", "")
+	account := text(call(t, s, admin, "POST", services, `{"name":"fetch","responsible":{"groups":["ops"]}}`), "id")
+	_, token := newToken(t, s, account, "")
+	id, _ := s.publish("a", strings.Repeat("x", bigFile), fmt.Sprintf(`{"users":[%q]}`, account), "")
+	server := httptest.NewServer(Handler(Options{DB: s.db, Submissions: s.files, Releases: s.releases, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), recheck: 50 * time.Millisecond}))
+	t.Cleanup(server.Close)
+	a := openDownload(t, slowClient(t, server.Client().Transport.(*http.Transport)), server.URL+download(id), token) //nolint:bodyclose // openDownload closes it at the end
+	if a.StatusCode != 200 {
+		t.Fatalf("status %d", a.StatusCode)
+	}
+	dbtest.AsOwner(t, s.db, "UPDATE service_tokens SET expires_at = clock_timestamp()")
+	if got := s.ended(id); !strings.HasPrefix(got, "failed ") || !strings.HasSuffix(got, "their sign-in is no longer valid.") {
+		t.Errorf("event: %s", got)
+	}
+}
+
+// ending refuses all tokens once they have expired.
+type ending struct {
+	tokens
+	expired atomic.Bool
+}
+
+func (e *ending) Verify(ctx context.Context, raw string) (auth.Token, error) {
+	if e.expired.Load() {
+		return auth.Token{}, errors.New("the token has expired")
+	}
+	return e.tokens.Verify(ctx, raw)
+}
+
+// The groups of the identity provider are those of the newest token that names any. That a token expires does not matter.
+func TestSignInDuringADownload(t *testing.T) {
+	s := newScanning(t)
+	s.files.MaxBytes, s.files.MaxUserBytes = bigFile, 4*bigFile
+	id, _ := s.publish("a", strings.Repeat("x", bigFile), toStaff, "")
+	verifier := &ending{}
+	server := httptest.NewServer(Handler(Options{DB: s.db, Submissions: s.files, Releases: s.releases, Tokens: verifier, Log: slog.New(slog.DiscardHandler), recheck: 50 * time.Millisecond}))
+	t.Cleanup(server.Close)
+	client := slowClient(t, server.Client().Transport.(*http.Transport))
+
+	a := openDownload(t, client, server.URL+download(id), "eve:staff") //nolint:bodyclose // openDownload closes it at the end
+	s.user("eve:")                                                     // a token without the claim says nothing about the groups
+	verifier.expired.Store(true)
+	expect(t, "a new request", call(t, server.Config.Handler, "eve:staff", "GET", "/api/v1/me", ""), 401, "unauthenticated")
+	time.Sleep(500 * time.Millisecond) // some checks
+	if n, err := io.Copy(io.Discard, a.Body); err != nil || n != bigFile {
+		t.Errorf("after the end of the token: %d bytes, %v", n, err)
+	}
+	if got := s.ended(id); got != fmt.Sprintf("ok %d", bigFile) {
+		t.Errorf("event: %s", got)
+	}
+
+	verifier.expired.Store(false)
+	b := openDownload(t, client, server.URL+download(id), "eve:staff") //nolint:bodyclose // openDownload closes it at the end
+	if b.StatusCode != 200 {
+		t.Fatalf("status %d", b.StatusCode)
+	}
+	s.user("eve:other")
+	if got := s.ended(id); !strings.HasPrefix(got, "failed ") || !strings.HasSuffix(got, "The user is no longer in the audience.") {
+		t.Errorf("event: %s", got)
+	}
+}
+
+func TestLongestDownload(t *testing.T) {
+	s := newScanning(t)
+	s.files.MaxBytes, s.files.MaxUserBytes = bigFile, 4*bigFile
+	id, _ := s.publish("a", strings.Repeat("x", bigFile), toStaff, "")
+	server := httptest.NewServer(Handler(Options{DB: s.db, Submissions: s.files, Releases: s.releases, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), longest: 300 * time.Millisecond}))
+	t.Cleanup(server.Close)
+	begin := time.Now()
+	openDownload(t, slowClient(t, server.Client().Transport.(*http.Transport)), server.URL+download(id), "eve:staff") //nolint:bodyclose // openDownload closes it at the end
+	if got := s.ended(id); !strings.HasPrefix(got, "failed ") || !strings.HasSuffix(got, "The download took longer than 12 hours.") || time.Since(begin) < 300*time.Millisecond {
+		t.Errorf("after %s: %s", time.Since(begin), got)
+	}
+}
+
+// deadlines keeps the last deadline of a connection.
+type deadlines struct {
+	http.ResponseWriter
+	last time.Time
+}
+
+func (d *deadlines) SetWriteDeadline(at time.Time) error {
+	d.last = at
+	return nil
+}
+
+// A cut can come just before the next part begins. That must not get a new minute.
+func TestNoMoreTimeAfterACut(t *testing.T) {
+	d := &deadlines{ResponseWriter: httptest.NewRecorder()}
+	s := &sending{connection: http.NewResponseController(d), stalled: time.Minute}
+	if s.extend(); time.Until(d.last) < 50*time.Second {
+		t.Errorf("the client has %s for the first part", time.Until(d.last))
+	}
+	s.extended = time.Time{}
+	s.cut()
+	if s.extend(); time.Until(d.last) > 0 {
+		t.Errorf("the client has %s after the cut", time.Until(d.last))
+	}
+}
+
+// A download that is still allowed is complete after many checks, also if the database fails now and then.
+func TestRunningDownloadGoesOn(t *testing.T) {
+	s := newScanning(t)
+	s.files.MaxBytes, s.files.MaxUserBytes = bigFile, 4*bigFile
+	eve := s.user("eve:")
+	group := text(call(t, s, admin, "POST", "/api/v1/groups", `{"name":"local:board"}`), "id")
+	expect(t, "member", call(t, s, admin, "POST", "/api/v1/groups/"+group+"/members", fmt.Sprintf(`{"user_id":%q}`, eve)), 201, "")
+	data := string(bytes.Repeat([]byte("0123456789abcdef"), bigFile/16))
+	id, _ := s.publish("a", data, `{"groups":["local:board"]}`, "")
+	server := httptest.NewServer(Handler(Options{DB: s.db, Submissions: s.files, Releases: s.releases, Tokens: tokens{}, Log: slog.New(slog.NewTextHandler(t.Output(), nil)), recheck: 20 * time.Millisecond}))
+	t.Cleanup(server.Close)
+	a := openDownload(t, slowClient(t, server.Client().Transport.(*http.Transport)), server.URL+download(id), "eve:") //nolint:bodyclose // openDownload closes it at the end
+
+	// Four checks fail, and the fifth does not.
+	dbtest.AsOwner(t, s.db, `
+		CREATE SEQUENCE checks;
+		CREATE FUNCTION fails() RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+			IF current_setting('test.counted', true) IS DISTINCT FROM 'yes' THEN -- once in a transaction
+				PERFORM set_config('test.counted', 'yes', true);
+				IF nextval('checks') % 5 <> 0 THEN RAISE 'no'; END IF;
+			END IF;
+			RETURN true;
+		END $$;
+		ALTER TABLE group_members RENAME TO real_members;
+		CREATE VIEW group_members AS SELECT * FROM real_members WHERE fails();
+		GRANT SELECT ON group_members, checks TO PUBLIC`)
+	for end := time.Now().Add(30 * time.Second); s.value("SELECT last_value > 30 FROM checks") != "true"; time.Sleep(5 * time.Millisecond) {
+		if got := s.downloads(id); got != "eve ok start" || time.Now().After(end) {
+			t.Fatalf("events: %s", got)
+		}
+	}
+	if got, err := io.ReadAll(a.Body); err != nil || string(got) != data {
+		t.Errorf("%d bytes, %v", len(got), err)
+	}
+	if got := s.ended(id); got != fmt.Sprintf("ok %d", bigFile) {
+		t.Errorf("event: %s", got)
+	}
+}
+
+// A client that reads nothing loses its place. One that reads slowly keeps it, also for longer than this time.
+func TestStalledDownload(t *testing.T) {
+	for _, http2 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("HTTP/2: %t", http2), func(t *testing.T) {
+			t.Parallel()
+			s := newScanning(t)
+			s.files.MaxBytes, s.files.MaxUserBytes = bigFile, 4*bigFile
+			id, _ := s.publish("a", strings.Repeat("x", bigFile), toStaff, "")
+			const stalled = 2 * time.Second
+			server := httptest.NewUnstartedServer(Handler(Options{DB: s.db, Submissions: s.files, Releases: s.releases, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), stalled: stalled}))
+			server.EnableHTTP2 = http2
+			server.StartTLS()
+			t.Cleanup(server.Close)
+			client := slowClient(t, server.Client().Transport.(*http.Transport))
+
+			begin := time.Now()
+			a := openDownload(t, client, server.URL+download(id), "eve:staff") //nolint:bodyclose // openDownload closes it at the end
+			got := s.ended(id)
+			if took := time.Since(begin); !strings.HasPrefix(got, "failed ") || !strings.HasSuffix(got, "The client did not read the whole file.") || took < stalled {
+				t.Errorf("after %s: %s", took, got)
+			}
+			if n, err := io.Copy(io.Discard, a.Body); err == nil || n == bigFile {
+				t.Errorf("the client got %d bytes, %v", n, err)
+			}
+
+			begin = time.Now()
+			a = openDownload(t, client, server.URL+download(id), "eve:staff") //nolint:bodyclose // openDownload closes it at the end
+			n := 0
+			for buf := make([]byte, 1<<20); n < bigFile; time.Sleep(stalled / 4) {
+				m, err := io.ReadFull(a.Body, buf)
+				if n += m; err != nil {
+					t.Fatalf("after %s and %d bytes: %v", time.Since(begin), n, err)
+				}
+			}
+			if took := time.Since(begin); took < 2*stalled || s.ended(id) != fmt.Sprintf("ok %d", bigFile) {
+				t.Errorf("slow client: %d bytes in %s, %s", n, took, s.ended(id))
+			}
+		})
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -50,6 +51,11 @@ type Options struct {
 	// Pages puts the pages for browsers around the API. It is nil if people cannot sign in with a browser.
 	Pages func(api http.Handler) http.Handler
 	Log   *slog.Logger
+
+	places  *places       // the running ones, by user ID
+	stalled time.Duration // for tests: see stallTime
+	recheck time.Duration // for tests: see recheckTime
+	longest time.Duration // for tests: see longestDownload
 }
 
 type api struct{ Options }
@@ -138,6 +144,11 @@ func (a *api) routes() []route {
 		{pattern: "PUT /api/v1/submissions/{id}/content", action: "submission.store", handler: a.uploadContent, needs: []access.Permission{access.SubmissionsCreate}, paused: true},
 		{pattern: "POST /api/v1/submissions/{id}/cancel", action: "submission.cancel", handler: a.cancelSubmission, needs: []access.Permission{access.SubmissionsCancelOwn}},
 
+		{pattern: "GET /api/v1/releases", action: "release.list", query: []string{"status", "downloadable", "limit", "cursor"}, handler: a.listReleases},
+		{pattern: "GET /api/v1/releases/{id}", action: "release.read", handler: a.readRelease},
+		{pattern: "GET /api/v1/releases/{id}/content", action: "release.download", handler: a.download, paused: true},
+		{pattern: "HEAD /api/v1/releases/{id}/content", action: "release.download", handler: a.checkDownload, paused: true},
+
 		{pattern: "GET /api/v1/restore", action: "instance.read", handler: a.readRestore, needs: []access.Permission{access.RBACManage}},
 		{pattern: "POST /api/v1/restore/finish", action: "instance.finish_restore", handler: a.finishRestore, needs: []access.Permission{access.RBACManage}},
 
@@ -151,6 +162,16 @@ func (a *api) routes() []route {
 
 // Handler returns the public API.
 func Handler(o Options) http.Handler {
+	o.places = &places{of: map[string]int{}}
+	if o.stalled == 0 {
+		o.stalled = stallTime
+	}
+	if o.recheck == 0 {
+		o.recheck = recheckTime
+	}
+	if o.longest == 0 {
+		o.longest = longestDownload
+	}
 	a := &api{o}
 	mux := http.NewServeMux()
 	for _, r := range a.routes() {
@@ -224,16 +245,17 @@ func (a *api) readiness(w http.ResponseWriter, r *http.Request) {
 
 // Run serves handler on ln until ctx ends, then lets open requests finish. Without secure, it is plain HTTP.
 func Run(ctx context.Context, ln net.Listener, secure *tls.Config, handler http.Handler, log *slog.Logger) error {
-	srv := &http.Server{
-		Handler: handler, TLSConfig: secure,
-		// No ReadTimeout: a large upload may take long. Slow headers and idle connections are cut.
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		// How much of an upload can be on its way at once. The default of 1 MB makes uploads slow over longer distances:
-		// with 20 ms there and back, 50 MB/s at most.
-		HTTP2:    &http.HTTP2Config{MaxReceiveBufferPerConnection: 4 << 20, MaxReceiveBufferPerStream: 4 << 20},
-		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
-	}
+	return run(ctx, ln, secure, handler, log, shutdownTimeout)
+}
+
+func run(ctx context.Context, ln net.Listener, secure *tls.Config, handler http.Handler, log *slog.Logger, timeout time.Duration) error {
+	var running sync.WaitGroup
+	srv := newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		running.Add(1)
+		defer running.Done()
+		handler.ServeHTTP(w, r)
+	}), log, stallTime)
+	srv.TLSConfig = secure
 	failed := make(chan error, 1)
 	go func() {
 		if secure != nil {
@@ -249,10 +271,27 @@ func Run(ctx context.Context, ln net.Listener, secure *tls.Config, handler http.
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	if err := srv.Shutdown(stopCtx); err != nil {
-		return errors.Join(err, srv.Close())
+		err = errors.Join(err, srv.Close())
+		running.Wait() // for the requests that were cut to record how they ended
+		return err
 	}
 	return nil
+}
+
+// newServer closes an HTTP/2 connection that takes nothing for the time stalled. The deadline of a single response is not
+// enough: its end is a message too, and waits behind the others.
+func newServer(handler http.Handler, log *slog.Logger, stalled time.Duration) *http.Server {
+	return &http.Server{
+		Handler: handler,
+		// No ReadTimeout: a large upload may take long. Slow headers and idle connections are cut.
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		// How much of an upload can be on its way at once. The default of 1 MB makes uploads slow over longer distances:
+		// with 20 ms there and back, 50 MB/s at most.
+		HTTP2:    &http.HTTP2Config{MaxReceiveBufferPerConnection: 4 << 20, MaxReceiveBufferPerStream: 4 << 20, WriteByteTimeout: stalled},
+		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
 }

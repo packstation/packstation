@@ -243,6 +243,7 @@ type Authorization struct {
 	Evaluation string // of the audience and destinations
 	Releaser   string // user ID; empty: a rule
 	Rule       string
+	OwnUpload  bool // of the releaser
 	Reason     string
 	ExpiresAt  *time.Time
 }
@@ -252,9 +253,9 @@ type Authorization struct {
 func Authorize(ctx context.Context, tx pgx.Tx, submission string, a Authorization) (authorization string, err error) {
 	authorization = id.New("aut")
 	_, err = tx.Exec(ctx, `
-		INSERT INTO authorizations (id, evaluation_id, releaser, policy_rule, reason, expires_at, created_at)
-		VALUES ($1, $2, nullif($3, ''), nullif($4, ''), nullif($5, ''), $6, clock_timestamp())`,
-		authorization, a.Evaluation, a.Releaser, a.Rule, a.Reason, a.ExpiresAt)
+		INSERT INTO authorizations (id, evaluation_id, releaser, policy_rule, own_upload, reason, expires_at, created_at)
+		VALUES ($1, $2, nullif($3, ''), nullif($4, ''), $5, nullif($6, ''), $7, clock_timestamp())`,
+		authorization, a.Evaluation, a.Releaser, a.Rule, a.OwnUpload, a.Reason, a.ExpiresAt)
 	if err != nil {
 		return "", fmt.Errorf("authorize release: %w", err)
 	}

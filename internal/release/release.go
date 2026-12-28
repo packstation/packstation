@@ -130,7 +130,7 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 	}
 
 	s = Started{Submission: id, State: workflow.Releasing}
-	s.Authorization, err = inspection.Authorize(ctx, tx, id, inspection.Authorization{Evaluation: e.ID, Releaser: user.ID, Reason: r.Reason, ExpiresAt: r.ExpiresAt})
+	s.Authorization, err = inspection.Authorize(ctx, tx, id, inspection.Authorization{Evaluation: e.ID, Releaser: user.ID, OwnUpload: own, Reason: r.Reason, ExpiresAt: r.ExpiresAt})
 	if err != nil {
 		return s, nil, err
 	}

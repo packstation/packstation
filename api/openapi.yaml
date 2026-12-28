@@ -1720,6 +1720,8 @@ paths:
         Only for the audience of the release. No role grants downloads.
 
         Packstation checks the bytes while it sends them. If they are damaged, the connection closes before the last block, so fewer than `Content-Length` bytes arrive. Treat such a download as failed. Range requests are not supported.
+
+        The connection also closes if you read nothing for one minute, or if you are not allowed to download the release any more. That is checked every minute.
       x-permission: none
       responses:
         "200":
@@ -1757,12 +1759,31 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: "`limit_reached`: you already run 100 downloads. `limit.name` is `running_downloads`."
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Retry-After: {required: true, description: Seconds to wait, schema: {type: integer, minimum: 1}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: "`unavailable`: 200 downloads are already running, or something Packstation needs is down"
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Retry-After: {description: "Seconds to wait, if it is known", schema: {type: integer, minimum: 1}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         default: {$ref: "#/components/responses/Failed"}
     head:
       tags: [Releases]
       operationId: checkDownload
       summary: Check a download without starting it
-      description: Same checks and headers as the download, no body. It is not recorded as a download.
+      description: |
+        Same checks and headers as the download, no body. It is not recorded as a download.
+
+        It does not count for the limits of running downloads, so a download after it can still answer `429` or `503`.
       x-permission: none
       responses:
         "200":
@@ -3280,7 +3301,7 @@ components:
         policy_rule: {type: [string, "null"], description: The rule that released it; `null` if a person did. Only with `releases:read`.}
         self_release: {type: boolean, description: Whether the uploader released it. Only with `releases:read`.}
         reason: {type: [string, "null"], description: Only with `releases:read`}
-        download_count: {type: integer, minimum: 0, description: Completed downloads from this instance. Only with `releases:read`.}
+        download_count: {type: integer, minimum: 0, description: Downloads from this instance that were sent completely. Only with `releases:read`.}
         released_at: {type: string, format: date-time}
         expires_at: {type: [string, "null"], format: date-time}
 
@@ -3518,9 +3539,10 @@ components:
                 - `open_submissions`: number of your submissions that are not finished
                 - `quarantine_bytes`: bytes of your files in quarantine
                 - `running_uploads`: your uploads that are running at the same time
+                - `running_downloads`: your downloads that are running at the same time
                 - `group_members`: members of the Packstation group
                 - `service_account_tokens`: valid tokens of the service account
-              enum: [open_submissions, quarantine_bytes, running_uploads, group_members, service_account_tokens]
+              enum: [open_submissions, quarantine_bytes, running_uploads, running_downloads, group_members, service_account_tokens]
             max: {type: integer, format: int64, minimum: 0}
             used: {type: integer, format: int64, minimum: 0}
         correlation_id: {type: string, description: Quote this when you report a problem}

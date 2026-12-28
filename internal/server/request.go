@@ -128,7 +128,7 @@ func checkIDs(r *http.Request) error {
 	return nil
 }
 
-// checkQuery accepts only the named parameters, each with a value, and at most once except for state. A filter that is misspelled or
+// checkQuery accepts only the named parameters, each with a value, and at most once except for state and status. A filter that is misspelled or
 // broken must not count as no filter.
 func checkQuery(r *http.Request, names []string) error {
 	query, err := url.ParseQuery(r.URL.RawQuery)
@@ -146,7 +146,7 @@ func checkQuery(r *http.Request, names []string) error {
 		if !slices.Contains(names, name) {
 			return badRequest(fmt.Sprintf("There is no parameter %q.", name))
 		}
-		if len(values) > 1 && name != "state" {
+		if len(values) > 1 && name != "state" && name != "status" {
 			return badRequest(name + " is there more than once.")
 		}
 		for _, value := range values {
