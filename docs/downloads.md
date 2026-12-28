@@ -59,6 +59,7 @@ A `HEAD` request returns the same headers without the file, and does not count a
 |---|---|
 | `403 forbidden` | You can read the release, but are not in its audience |
 | `404 not_found` | The release does not exist, or you are not in its audience |
+| `409 release_paused` | Packstation was restored from a backup, and a releaser has to [confirm the release](release-queue.md#confirm-releases-after-a-restore) first. Try again later. |
 | `410 release_inactive` | The release was revoked or has expired |
 | `429 limit_reached` | You already run 100 downloads |
 | `503 unavailable` | 200 downloads are already running, or the storage or the database is down. Retry later. |

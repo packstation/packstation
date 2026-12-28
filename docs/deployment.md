@@ -306,7 +306,7 @@ A restored database is out of date: users that you blocked after the backup can 
     docker compose -f compose.main.yaml run --rm main restored
     ```
 
-    This ends all browser sessions, join tokens and setup codes, and stops releases that were not complete. The output lists the admins of the restored database.
+    The command asks before it changes anything. In a script, use `--yes`. With `podman kube play`, always use it: `./play.sh run restored --yes`, because that container cannot ask. The command ends all browser sessions, join tokens and setup codes, stops releases that were not complete, and pauses all others. The output lists the admins of the restored database.
 
 3. **Block former admins.** An admin that you removed after the backup is an admin again. Repeat for each one:
 
@@ -332,9 +332,11 @@ A restored database is out of date: users that you blocked after the backup can 
 
     Repeat each change in the browser or with the API. For `local_user.setup_code`, create a new setup code, because the old password works again. For `submission.cancel`, reject the file, because an admin cannot cancel it.
 
+    For `release.revoke`, revoke the release again. All other releases stay paused until step 7, so they can wait.
+
     Files whose release was stopped are in **Shipments** under **Needs a retry**. Packstation evaluates them again when you retry them after step 6. Reject those that should not be released.
 
-    Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers. Look through the active releases too, and [revoke](release-queue.md#revoke-a-release) those that should not be available.
+    Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers.
 
 6. **Turn off restore mode:** sign in as an admin and select **End restore mode** at the top of any page. Or use the API with the [access token](api.md) of an admin:
 
@@ -344,6 +346,16 @@ A restored database is out of date: users that you blocked after the backup can 
     ```
 
     Packstation continues without a restart. Files that were uploaded after the backup have to be uploaded again, and files that were released after it need a new release. Packstation deletes the old copies from quarantine and the release store after one day. Until then, the log says once an hour how many there are. If you do not expect them, check that the volumes and the database belong together.
+
+7. **Confirm the releases:** a releaser [confirms or revokes](release-queue.md#confirm-releases-after-a-restore) each release from before the backup. Until then, nobody can download these files.
+
+    Decisions from after the backup are lost: a file that was rejected waits for a release again, and one that was released again and then revoked is only expired. No such file is released without a person. Before the first release, compare with the events from step 5, and reject these files again.
+
+    Files that wait for a release are evaluated again at the first release request. With the API, this request returns `409 evaluation_outdated` once. Read the file again and repeat the request.
+
+    The audit event `instance.finish_restore` says how many releases are paused, and how many of them have lost their file: `paused_releases` and `missing_files`. For each lost file there is an event `release.file_missing`. If many are missing, check first that the right volume is in use. `missing_files` is `null` if the storage did not answer.
+
+    In the event `instance.restore`, `paused_releases` also counts releases that have expired since the backup. Nobody has to confirm these. `paused_releases_expired` says how many there are.
 
 **If the log says that more than 100 files have no record in the database,** `main` was not running in the week after step 6, or the storage does not belong to this database. Packstation then deletes none of these files. Check first that the volumes and the database are the right ones. Then let Packstation delete them after one more day:
 

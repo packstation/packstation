@@ -49,6 +49,9 @@ func (a *api) listReleases(w http.ResponseWriter, r *http.Request, c caller) err
 	if f.Downloadable, err = flag(r, "downloadable"); err != nil {
 		return err
 	}
+	if f.Releasable, err = flag(r, "releasable"); err != nil {
+		return err
+	}
 	all, err := a.Releases.List(r.Context(), c.User, f, after, limit+1)
 	if err != nil {
 		return err
@@ -75,6 +78,8 @@ func noDownload(err error) error {
 		return &problem{status: http.StatusForbidden, code: "forbidden", message: "You are not in the audience of this release."}
 	case errors.Is(err, release.ErrInactive):
 		return &problem{status: http.StatusGone, code: "release_inactive", message: "The release was revoked or has expired."}
+	case errors.Is(err, release.ErrPaused):
+		return &problem{status: http.StatusConflict, code: "release_paused", message: "Packstation was restored from a backup, so somebody has to confirm this release first."}
 	}
 	return err
 }
@@ -93,22 +98,77 @@ func (a *api) refuseDownload(r *http.Request, c caller, file release.Content, er
 	return noDownload(err)
 }
 
-func (a *api) revokeRelease(w http.ResponseWriter, r *http.Request, c caller) error {
+// findRelease adds the release of the request to the caller, if they have this permission for its file.
+func (a *api) findRelease(r *http.Request, c *caller, p access.Permission) (file access.File, err error) {
 	id := r.PathValue("id")
 	found, submission, err := release.Find(r.Context(), a.DB, id)
 	if err == nil && found != id { // the ID of a submission
 		err = release.ErrNotFound
 	}
 	if err != nil {
-		return noDownload(err)
+		return file, noDownload(err)
 	}
-	file, err := access.ReadFile(r.Context(), a.DB, submission)
+	if file, err = access.ReadFile(r.Context(), a.DB, submission); err != nil {
+		return file, err
+	}
+	c.upload, c.release = submission, id
+	if !c.CanOn(file, p) {
+		return file, a.refuse(r.Context(), r, *c)
+	}
+	return file, nil
+}
+
+// confirmRelease makes a release active again that was paused by a restore. The rules are those for a release.
+func (a *api) confirmRelease(w http.ResponseWriter, r *http.Request, c caller) error {
+	file, err := a.findRelease(r, &c, access.SubmissionsRelease)
 	if err != nil {
 		return err
 	}
-	c.upload, c.release = submission, id
-	if !c.CanOn(file, access.ReleasesRevoke) {
-		return a.refuse(r.Context(), r, c)
+	if !c.CanRelease(file) {
+		return a.refuseOwnUpload(r, c)
+	}
+	var in struct {
+		Reason *string `json:"reason"`
+	}
+	body, err := decode(w, r, &in)
+	if err != nil {
+		return err
+	}
+	reason := ""
+	if in.Reason != nil {
+		if wrong := checkReason(in.Reason); wrong != nil {
+			return invalid(wrong...)
+		}
+		reason = *in.Reason
+	}
+	looked := a.Releases.Look(r.Context(), c.release)
+	err = a.once(w, r, c, body, http.StatusOK, func(tx pgx.Tx) (any, error) {
+		err := a.Releases.Confirm(r.Context(), tx, c.User, c.upload, c.release, reason, looked, c.source)
+		if noStore := (*release.StoreError)(nil); errors.As(err, &noStore) {
+			a.Log.Error("cannot look for a released file", "release_id", c.release, "error", err)
+			return nil, unavailable()
+		}
+		switch {
+		case errors.Is(err, release.ErrNotPaused):
+			return nil, stateConflict("The release does not wait for a confirmation.")
+		case errors.Is(err, release.ErrFileMissing):
+			return nil, &problem{status: http.StatusConflict, code: "file_missing", message: "The file is missing in the release store. Revoke the release."}
+		case errors.Is(err, release.ErrOwnReason):
+			return nil, invalid(field{"reason", "Required when you confirm the release of your own upload."})
+		case err != nil:
+			return nil, err
+		}
+		return a.Releases.Read(r.Context(), tx, c.User, c.release)
+	})
+	if errors.Is(err, release.ErrOwnUpload) { // since the check above
+		return a.refuseOwnUpload(r, c)
+	}
+	return err
+}
+
+func (a *api) revokeRelease(w http.ResponseWriter, r *http.Request, c caller) error {
+	if _, err := a.findRelease(r, &c, access.ReleasesRevoke); err != nil {
+		return err
 	}
 	var in struct {
 		Reason string `json:"reason"`
@@ -124,14 +184,14 @@ func (a *api) revokeRelease(w http.ResponseWriter, r *http.Request, c caller) er
 		if err := c.lock(r.Context(), tx, access.ReleasesRevoke); err != nil {
 			return nil, err
 		}
-		err := release.Revoke(r.Context(), tx, id, in.Reason, c.source)
+		err := release.Revoke(r.Context(), tx, c.release, in.Reason, c.source)
 		if errors.Is(err, release.ErrInactive) {
 			return nil, stateConflict("The release was already revoked or has expired.")
 		}
 		if err != nil {
 			return nil, err
 		}
-		return a.Releases.Read(r.Context(), tx, c.User, id)
+		return a.Releases.Read(r.Context(), tx, c.User, c.release)
 	})
 }
 
@@ -325,6 +385,8 @@ func (a *api) watchDownload(ctx context.Context, c caller, id string) error {
 			unanswered = 0
 		case errors.Is(err, release.ErrInactive):
 			return ended("The release was revoked or has expired.")
+		case errors.Is(err, release.ErrPaused):
+			return ended("The release was paused by a restore.")
 		case errors.Is(err, release.ErrNotFound) || errors.Is(err, release.ErrNotInAudience):
 			return ended("The user is no longer in the audience.")
 		case errors.Is(err, access.ErrBlocked):

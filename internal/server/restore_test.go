@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/packstation/packstation/internal/release"
 	"github.com/packstation/packstation/internal/restore"
 )
 
@@ -43,6 +44,7 @@ func TestPausedRoutes(t *testing.T) {
 		"POST /api/v1/submissions/{id}/release": true,
 		"GET /api/v1/releases/{id}/content":     true,
 		"HEAD /api/v1/releases/{id}/content":    true,
+		"POST /api/v1/releases/{id}/confirm":    true,
 		"POST /api/v1/releases/{id}/revoke":     false, // an admin repeats it
 	}
 	for _, r := range (&api{}).routes() {
@@ -95,7 +97,7 @@ func TestRestoreMode(t *testing.T) {
 func TestFinishRestore(t *testing.T) {
 	_, db := newAPIWithoutContract(t)
 	var down error
-	h := checkContract(t, Handler(Options{DB: db, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Ready: func(context.Context) error { return down }}))
+	h := checkContract(t, Handler(Options{DB: db, Releases: &release.Releases{DB: db, Store: &memory{}}, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Ready: func(context.Context) error { return down }}))
 	const path = "/api/v1/restore/finish"
 	if a := call(t, h, admin, "GET", "/api/v1/restore", ""); a.Code != 200 || a.body["restoring"] != false || a.body["restored_at"] != nil {
 		t.Errorf("before a restore: %d %s", a.Code, a.Body)

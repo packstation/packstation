@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,13 +21,15 @@ import (
 )
 
 func newRestoredCommand() *cobra.Command {
-	var moved bool
+	var moved, yes bool
 	cmd := hostCommandWith(database.OpenRestored, &cobra.Command{
 		Use:   "restored",
 		Short: "turn on restore mode after the database was restored from a backup",
 		Long: `Turn on restore mode. Run it after you restored the database from a backup, before packstation serve starts.
 
-A restored database is out of date: blocked users, revoked tokens and removed roles are active again. The command ends all sessions, join tokens and setup codes, and stops releases that were not complete. Then only admins can work, until one of them ends restore mode.
+A restored database is out of date: blocked users, revoked tokens and removed roles are active again. The command ends all sessions, join tokens and setup codes, and stops releases that were not complete. Then only admins can work, until one of them ends restore mode. Nobody can download a file that was released before, until a releaser has confirmed the release.
+
+The command asks before it changes anything. In a script, use --yes.
 
 Use --moved after a dump and restore, or pg_upgrade, for a new server or a new version of PostgreSQL. Nothing is ended then. It is only safe if packstation serve was stopped before the dump, and has not run since.`,
 		Args: cobra.NoArgs,
@@ -40,6 +45,9 @@ Use --moved after a dump and restore, or pg_upgrade, for a new server or a new v
 			fmt.Fprintln(cmd.OutOrStdout(), "Packstation uses the database at its new place")
 			return nil
 		}
+		if !yes && !confirmed(cmd) {
+			return errors.New("nothing was changed: answer y, or use --yes if nobody can answer")
+		}
 		var r restore.Report
 		if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
 			r, err = restore.Begin(ctx, tx, by)
@@ -51,7 +59,22 @@ Use --moved after a dump and restore, or pg_upgrade, for a new server or a new v
 		return nil
 	})
 	cmd.Flags().BoolVar(&moved, "moved", false, "the database was moved and nothing is lost")
+	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask")
 	return cmd
+}
+
+// confirmed asks on a terminal. Without one it does not wait for an answer.
+func confirmed(cmd *cobra.Command) bool {
+	in := cmd.InOrStdin()
+	if f, ok := in.(*os.File); ok {
+		if info, err := f.Stat(); err != nil || info.Mode()&os.ModeCharDevice == 0 {
+			return false
+		}
+	}
+	fmt.Fprint(cmd.OutOrStdout(), "Only admins can work after this, and every active release is paused until a releaser confirms it. Continue? [y/N] ")
+	answer, _ := bufio.NewReader(in).ReadString('\n') // an error is no answer
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer == "y" || answer == "yes"
 }
 
 func showRestored(w io.Writer, r restore.Report) {
@@ -60,7 +83,7 @@ func showRestored(w io.Writer, r restore.Report) {
 		// A change that was not complete during the dump can have an earlier time than one that was.
 		since = r.NewestEvent.Add(-time.Minute).UTC().Format(time.RFC3339)
 	}
-	fmt.Fprintf(w, "restore mode is on\nended: %d sessions, %d join tokens, %d setup codes, %d unfinished releases\nlook at exported audit events since: %s\n", r.Sessions, r.JoinTokens, r.SetupCodes, r.Releases, since)
+	fmt.Fprintf(w, "restore mode is on\nended: %d sessions, %d join tokens, %d setup codes, %d unfinished releases\npaused: %d releases, until a releaser confirms them; %d of them have expired already\nlook at exported audit events since: %s\n", r.Sessions, r.JoinTokens, r.SetupCodes, r.Releases, r.Paused, r.PausedExpired, since)
 	if r.PolicyAfter != "" {
 		fmt.Fprintf(w, "policy: %s is now %s\n", r.PolicyBefore, r.PolicyAfter)
 	}

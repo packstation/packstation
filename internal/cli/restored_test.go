@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -109,9 +111,45 @@ func TestRestored(t *testing.T) {
 
 	refused("run packstation restored first", "serve")
 	refused("run packstation restored first", "block-user", "ada")
-	must("restore mode is on\nended: 0 sessions, 0 join tokens, 0 setup codes, 0 unfinished releases\nlook at exported audit events since: 2", "restored")
-	must("policy: policy-1001 is now policy-2001\ncompliance form: form-1001 is now form-2001\n", "restored") // twice does no harm
-	must("  \"group admins\"\n", "restored")
+	answered := func(in io.Reader) (string, error) {
+		var out bytes.Buffer
+		root := newRootCommand()
+		root.SetIn(in)
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs([]string{"restored"})
+		err := root.ExecuteContext(t.Context())
+		return out.String(), err
+	}
+	open, w, err := os.Pipe() // nobody writes to it or closes it
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = open.Close(), w.Close() }()
+	closed, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = closed.Close()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = null.Close() }()
+	for name, in := range map[string]io.Reader{
+		"no input": null, "closed": closed, "a pipe that stays open": open,
+		"empty": strings.NewReader(""), "an empty line": strings.NewReader("\n"), "no": strings.NewReader("n\n"), "something else": strings.NewReader("yellow\n"),
+	} {
+		if out, err := answered(in); err == nil || !strings.Contains(err.Error(), "--yes") {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
+	}
+	refused("run packstation restored first", "serve")
+	must("restore mode is on\nended: 0 sessions, 0 join tokens, 0 setup codes, 0 unfinished releases\npaused: 0 releases, until a releaser confirms them; 0 of them have expired already\nlook at exported audit events since: 2", "restored", "--yes")
+	must("policy: policy-1001 is now policy-2001\ncompliance form: form-1001 is now form-2001\n", "restored", "--yes") // twice does no harm
+	if out, err := answered(strings.NewReader("y\n")); err != nil || !strings.Contains(out, "  \"group admins\"\n") {
+		t.Errorf("answered with yes: %v\n%s", err, out)
+	}
 	refused("no user", "block-user", "ada") // the other commands work again
 
 	// An upload that ran out of time, a file that waited for too long and a copy of a released file wait until restore mode is over, without a restart.

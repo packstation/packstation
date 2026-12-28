@@ -200,7 +200,11 @@ func (a *api) countSubmissions(w http.ResponseWriter, r *http.Request, c caller)
 	if err != nil {
 		return err
 	}
-	write(w, http.StatusOK, map[string]any{"counts": counts})
+	paused, err := a.Releases.Count(r.Context(), c.User, release.Filter{Statuses: []string{release.Paused}, Releasable: only})
+	if err != nil {
+		return err
+	}
+	write(w, http.StatusOK, map[string]any{"counts": counts, "paused_releases": paused})
 	return nil
 }
 

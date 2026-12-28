@@ -139,8 +139,33 @@ dex=http://$(podman port "$name-dex-dex" 5556/tcp)/dex
 wait_for dex curl -fs "$dex/.well-known/openid-configuration"
 once -e PACKSTATION_DATABASE_MIGRATION_URL="postgres://packstation_owner:test$database" "$IMAGE" migrate
 once "$IMAGE" init --admin-group research/admins
+once "$IMAGE" grant --role submitter --group research
 start_main
 answers "before the backup" uma None
+
+# A released file. The scan is only written into the database, because ClamAV needs 3 GB of memory. The copy is real.
+echo "The released file" >"$dir/file"
+upload=$(api uma submissions -d '{"filename": "file"}' | field id)
+curl -fsS -X PUT -H "Authorization: Bearer $(token uma)" -H 'Content-Type: application/octet-stream' --data-binary "@$dir/file" "$url/api/v1/submissions/$upload/content" >/dev/null
+sql packstation <<SQL
+BEGIN;
+DELETE FROM jobs WHERE submission_id = '$upload';
+INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, evaluated_at)
+  SELECT 'evl_1', submission_id, false, (SELECT max(version) FROM policy_versions), digest, '{}', '{}', '{"uploader": true, "users": [], "groups": []}', '{main}', 'ALLOW_AUTOMATIC', 'rule', now() FROM objects WHERE submission_id = '$upload';
+INSERT INTO authorizations (id, evaluation_id, policy_rule) VALUES ('aut_1', 'evl_1', 'test');
+INSERT INTO jobs (id, submission_id, uploader, kind, authorization_id) SELECT 'job_1', id, uploader, 'release', 'aut_1' FROM submissions WHERE id = '$upload';
+UPDATE submissions SET state = 'RELEASING', state_changed_at = now() WHERE id = '$upload';
+COMMIT;
+SQL
+released() { release=$(api uma "submissions/$upload" | field release_id) && [ "$release" != None ]; }
+wait_for "the release" released
+download() { # what, code
+  local got
+  got=$(api uma "releases/$release/content" -o "$dir/got" -w '%{http_code}')
+  [ "$got" = "$2" ] || fail "$1: the download gets $got, not $2: $(cat "$dir/got")"
+  [ "$2" != 200 ] || cmp "$dir/file" "$dir/got" || fail "$1: the download is another file"
+}
+download "before the backup" 200
 
 # The backup, and what happens after it
 events() { sleep 1.5; podman logs "$name-main-main" 2>/dev/null; } # the export looks for new events once a second
@@ -163,7 +188,7 @@ once -e PACKSTATION_DATABASE_MIGRATION_URL="postgres://packstation_owner:test$da
 grep -q 'run packstation restored first' "$dir/out" || fail "main with a restored database: $(cat "$dir/out")"
 echo "ok    main does not start with a restored database"
 
-once "$IMAGE" restored >"$dir/out"
+once "$IMAGE" restored --yes >"$dir/out"
 grep -q '"group research/admins"' "$dir/out" || fail "the admins are not listed: $(cat "$dir/out")"
 start_main
 answers "in restore mode" uma restore_mode
@@ -180,6 +205,14 @@ at=$(api ada restore | field restored_at)
 [ "$(api ada restore/finish -d "{\"restored_at\": \"$at\"}" | field restoring)" = False ] || fail "restore mode does not end"
 answers "after restore mode" uma None
 echo "ok    everybody can work after restore mode"
+
+download "after the restore" 409
+[ "$(field code <"$dir/got")" = release_paused ] || fail "after the restore: $(cat "$dir/got")"
+api ada 'releases?status=paused' >"$dir/got"
+[ "$(jq -r '.items[]?.id' "$dir/got")" = "$release" ] || fail "the paused release is not in the list: $(cat "$dir/got")"
+[ "$(api ada "releases/$release/confirm" -d '{}' | field status)" = active ] || fail "the release cannot be confirmed"
+download "after the confirmation" 200
+echo "ok    a released file waits for a confirmation"
 
 # Moved without a loss
 podman kube down "$dir/main.yaml" >/dev/null

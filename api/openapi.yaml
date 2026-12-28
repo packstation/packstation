@@ -1390,7 +1390,7 @@ paths:
       tags: [Submissions]
       operationId: countSubmissions
       summary: Count submissions by state
-      description: Counts the submissions that you can list.
+      description: Counts the submissions that you can list, and the releases that wait for a confirmation after a restore.
       x-permission: submissions:read-own or submissions:read
       parameters:
         - name: releasable
@@ -1406,13 +1406,17 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [counts]
+                required: [counts, paused_releases]
                 properties:
                   counts:
                     type: object
                     description: Every state, also those with no submissions
                     additionalProperties: {type: integer, minimum: 0}
                     examples: [{PENDING_RELEASE: 6, RELEASED: 214, REJECTED: 0}]
+                  paused_releases:
+                    type: integer
+                    minimum: 0
+                    description: The releases with the status `paused` that you can list. With `releasable`, only those of files that your roles let you release.
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
         default: {$ref: "#/components/responses/Failed"}
@@ -1667,7 +1671,7 @@ paths:
       tags: [Releases]
       operationId: listReleases
       summary: List releases
-      description: Lists the active releases you can download, newest first. With `releases:read` it lists all releases, also revoked and expired ones.
+      description: Lists the active releases you can download, newest first. With `releases:read` it lists all releases, also paused, revoked and expired ones. A releaser who is limited to some uploaders sees only releases of their files.
       x-permission: none
       parameters:
         - name: submission_id
@@ -1683,6 +1687,10 @@ paths:
         - name: downloadable
           in: query
           description: "`true` lists only releases you can download"
+          schema: {type: boolean, default: false}
+        - name: releasable
+          in: query
+          description: With `true`, only releases of files that your roles let you release. Your own are included only with `submissions:release-own`.
           schema: {type: boolean, default: false}
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -1763,6 +1771,13 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: "`release_paused`: Packstation was restored from a backup, and a releaser has to confirm the release first. Only the audience gets this answer. Try again later."
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "410":
           description: "`release_inactive`: the release was revoked or has expired. Only the audience and callers with `releases:read` get this answer."
           headers:
@@ -1829,6 +1844,10 @@ paths:
           description: It does not exist, or you may not know that it does
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "409":
+          description: "`release_paused`: Packstation was restored from a backup, and a releaser has to confirm the release first. Only the audience gets this answer. Try again later."
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
         "410":
           description: "`release_inactive`: the release was revoked or has expired. Only the audience and callers with `releases:read` get this answer."
           headers:
@@ -1837,6 +1856,45 @@ paths:
           description: Something failed, try again later
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+
+  /api/v1/releases/{id}/confirm:
+    parameters:
+      - $ref: "#/components/parameters/ReleaseId"
+    post:
+      tags: [Releases]
+      operationId: confirmRelease
+      summary: Confirm a release after a restore
+      description: |
+        A restore from a backup pauses all active releases, because some of them could have been revoked after the backup. This makes a release active again, with the same audience and end. Revoke it if it should not be active.
+
+        The rules are those for a release: you cannot confirm the release of your own upload without `submissions:release-own` (`own_upload`), and with it, a reason is required. Not possible in restore mode.
+
+        `state_conflict`: the release is not paused, or its end has passed. `file_missing`: the file is not in the release store, so the release can only be revoked.
+      x-permission: submissions:release
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason:
+                  description: Required for your own upload
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+      responses:
+        "200": {$ref: "#/components/responses/Release"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
 
   /api/v1/releases/{id}/revoke:
     parameters:
@@ -2350,7 +2408,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Conflict:
-      description: "`state_conflict`, `evaluation_outdated`, `file_removed`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `limit_reached`, `policy_outdated`, `form_outdated` or `idempotency_key_reused`"
+      description: "`state_conflict`, `evaluation_outdated`, `file_removed`, `file_missing`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `limit_reached`, `policy_outdated`, `form_outdated` or `idempotency_key_reused`"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -3270,7 +3328,8 @@ components:
 
     ReleaseStatus:
       type: string
-      enum: [active, revoked, expired]
+      enum: [active, paused, revoked, expired]
+      description: "`paused`: Packstation was restored from a backup, and nobody can download the file until a releaser has confirmed the release"
 
     ReleaseDestination:
       type: object
@@ -3290,6 +3349,7 @@ components:
         - submission_id
         - status
         - downloadable
+        - confirmable
         - filename
         - digest
         - bytes
@@ -3302,6 +3362,7 @@ components:
         submission_id: {$ref: "#/components/schemas/SubmissionId"}
         status: {$ref: "#/components/schemas/ReleaseStatus"}
         downloadable: {type: boolean, description: "Whether you can download it from this instance now: it is active, names this instance as a destination, and you are in its audience"}
+        confirmable: {type: boolean, description: "Whether it is `paused` and you can confirm it with `confirmRelease`"}
         filename: {type: string}
         digest: {$ref: "#/components/schemas/Digest"}
         bytes: {type: integer, format: int64, minimum: 0}
@@ -3534,6 +3595,8 @@ components:
             - form_outdated
             - idempotency_key_reused
             - release_inactive
+            - release_paused
+            - file_missing
             - too_large
             - invalid
             - digest_mismatch

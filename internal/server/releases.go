@@ -137,7 +137,7 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 func (a *api) refuseOwnUpload(r *http.Request, c caller) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout) // who hangs up must not get around the record
 	defer cancel()
-	err := a.recordRefusal(ctx, r, c, audit.Event{SubmissionID: c.upload, Details: map[string]any{"own_upload": true}})
+	err := a.recordRefusal(ctx, r, c, audit.Event{SubmissionID: c.upload, ReleaseID: c.release, Details: map[string]any{"own_upload": true}})
 	if err != nil {
 		return err
 	}

@@ -120,6 +120,23 @@ After a release has expired, the file can be released again with the API, with a
 
 Each release has its own ID, audience and expiry. `release_id` of the submission is the newest one. To list all of them, use `GET /api/v1/releases?submission_id=$id`.
 
+## Confirm releases after a restore
+
+After a [restore from a backup](deployment.md#restore), all active releases are paused, because some of them could have been revoked since the backup. Nobody can download such a file until you confirm its release.
+
+Look at each release before you confirm it: the audience, who released the file and why. If you are not sure, revoke it.
+
+```bash
+curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/releases?status=paused' | jq
+curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/api/v1/releases/$release/confirm -d '{}' | jq
+```
+
+- **Your own upload** needs another releaser, or the role `self_release` and a `reason`. This also applies if a rule of the policy released it.
+- **`409 file_missing`:** the storage has lost the file. You can only revoke the release.
+- **`expires_at` stays the same.** A paused release can expire too.
+- **Files that were uploaded before the restore** are not released by a rule of the policy anymore. They wait in **Shipments** for a releaser.
+
 ## Search
 
 - **Filename or full SHA-256:** a part of the filename, or all 64 characters of the SHA-256. Spaces in the SHA-256 are ignored.

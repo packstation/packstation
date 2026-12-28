@@ -236,7 +236,7 @@ func TestListReleases(t *testing.T) {
 	if strings.Join(got, " ") != third+" "+second+" "+first {
 		t.Errorf("pages: %v", got)
 	}
-	for _, query := range []string{"?status=gone", "?downloadable=1", "?limit=0", "?cursor=x", "?filename=a", "?downloadable=true&downloadable=true"} {
+	for _, query := range []string{"?status=gone", "?downloadable=1", "?releasable=1", "?limit=0", "?cursor=x", "?filename=a", "?downloadable=true&downloadable=true"} {
 		expect(t, query, call(t, s, admin, "GET", releases+query, ""), 400, "bad_request")
 	}
 }
