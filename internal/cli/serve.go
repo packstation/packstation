@@ -177,7 +177,7 @@ func together(ctx context.Context, a, b func(context.Context) error) error {
 	return errors.Join(err, <-ended)
 }
 
-// watchCA says once an hour that no worker can connect any more, instead of for every connection.
+// watchCA says once an hour why no worker can connect any more. The server only logs a TLS error for each connection.
 func watchCA(ctx context.Context, ca *pki.CA, log *slog.Logger) {
 	for tick := time.NewTicker(time.Hour); ; {
 		if end := ca.Certificate.NotAfter; !time.Now().Before(end) {

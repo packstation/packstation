@@ -67,7 +67,7 @@ func (m *mainCertificate) get() (*tls.Certificate, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
-	valid := m.cert != nil && now.Before(m.cert.Leaf.NotAfter)
+	valid := m.cert != nil && now.Before(m.cert.Leaf.NotAfter) && !now.Before(m.cert.Leaf.NotBefore) // a clock can be set back
 	if valid && (now.Before(m.cert.Leaf.NotAfter.Add(-RenewBefore)) || now.Before(m.retry) ||
 		m.cert.Leaf.NotAfter.Equal(m.ca.Certificate.NotAfter)) { // a new one would not last longer
 		return m.cert, nil
