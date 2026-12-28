@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-SERVER=docker.io/clamav/clamav:1.5.5 # the tag comes with signatures
+SERVER=$(scripts/image.sh clamav) # the tag comes with signatures
 
 id=
 trap '[ -z "$id" ] || podman rm -f -v -t 1 "$id" >/dev/null' EXIT

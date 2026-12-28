@@ -6,10 +6,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 IMAGE=${IMAGE:?set it to the image to test}
-POSTGRES=docker.io/library/postgres:17.11-alpine
+POSTGRES=$(scripts/image.sh postgres)
 DEX=ghcr.io/dexidp/dex:v2.46.1
 S3=docker.io/versity/versitygw:v1.12.0
-CLAMAV=docker.io/clamav/clamav:1.5.5 # the tag comes with signatures
+CLAMAV=$(scripts/image.sh clamav) # the tag comes with signatures
 
 name=packstation-e2e-$$
 logs=$PWD/dist/e2e
