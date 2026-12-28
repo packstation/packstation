@@ -68,7 +68,7 @@ func TestWorkersCannotJoin(t *testing.T) {
 	f := &fake{t: t, answers: map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "a", "clamav", pending))}}
 	h := Handler(f, Options{Zone: testNow.Location()})
 	page := ask(h, "GET", "/workers?token=cmp_1")
-	has(t, "off", text(page), "Workers cannot join Set keysDir in the configuration", "Remove")
+	has(t, "off", text(page), "Workers cannot join Set internal.listen and keysDir in the configuration", "Remove")
 	hasNot(t, "off", page.Body.String(), "/workers/new", "New join token", "<dialog")
 	f.answers[listWorkers] = noGrants
 	hasNot(t, "off and none", text(ask(h, "GET", "/workers")), "without a worker")
@@ -124,7 +124,7 @@ func TestAddWorker(t *testing.T) {
 		"bad name":    {"name=A&scanners=clamav", fmt.Sprintf(invalid, "name", "Use a-z."), `{"kind":"worker","name":"A","scanners":["clamav"]}`, 422, "Use a-z."},
 		"bad scanner": {"name=a&scanners=clamav,Clam+AV", fmt.Sprintf(invalid, "scanners[1]", "Use a-z."), `{"kind":"worker","name":"a","scanners":["clamav","Clam AV"]}`, 422, "Not a scanner name: &#34;Clam AV&#34;"},
 		"too many":    {"name=a&scanners=clamav", fmt.Sprintf(invalid, "scanners", "Name 1 to 20 scanners."), `{"kind":"worker","name":"a","scanners":["clamav"]}`, 422, "Name 1 to 20 scanners."},
-		"off":         {"name=a&scanners=clamav", `409 {"code":"internal_port_off","message":"Set keysDir."}`, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 409, "Nothing was changed Set keysDir."},
+		"off":         {"name=a&scanners=clamav", `409 {"code":"internal_port_off","message":"Set internal.listen and keysDir."}`, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 409, "Nothing was changed Set internal.listen and keysDir."},
 		"no rights":   {"name=a&scanners=clamav", "403 " + refused, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 403, "No access"},
 	} {
 		h, f, log := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "scanner-1", "clamav", fresh+pending)), addWorker: tt.answer})
