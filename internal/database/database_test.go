@@ -110,7 +110,7 @@ func TestRightsOfTheServer(t *testing.T) {
 	want := map[string]string{
 		"schema_migrations":   "SELECT",
 		"users":               "SELECT INSERT UPDATE(blocked_at,email,name)",
-		"groups":              "SELECT INSERT",
+		"groups":              "SELECT INSERT UPDATE(display_name,seen)",
 		"grants":              "SELECT INSERT UPDATE(expires_at) DELETE",
 		"policy_versions":     "SELECT INSERT",
 		"submissions":         "SELECT INSERT UPDATE(state,state_changed_at,state_reason)",

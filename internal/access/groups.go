@@ -1,0 +1,232 @@
+package access
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/id"
+)
+
+var (
+	// ErrNoGroup means that there is no group with this ID.
+	ErrNoGroup = errors.New("there is no such group")
+	// ErrGroupExists means that the group is registered already.
+	ErrGroupExists = errors.New("this group already exists")
+	// ErrDisplayNameTaken means that another group has this name or display name.
+	ErrDisplayNameTaken = errors.New("another group has this name or display name")
+	// ErrIsDisplayName means that a name was given that is the display name of another group.
+	ErrIsDisplayName = errors.New("this is the display name of a group, not its name in the token")
+	// ErrReserved means that only Packstation itself uses such a name.
+	ErrReserved = errors.New("a name that starts with local: or service: cannot come from the identity provider")
+)
+
+// Group is a group of the identity provider. Only Name decides anything: it is the exact value in the token.
+type Group struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	DisplayName *string `json:"display_name"`
+	Kind        string  `json:"kind"`
+	Seen        *bool   `json:"seen,omitempty"` // only where a group is looked for or managed: it was in a token
+}
+
+const directory = "directory"
+
+func (g Group) label() string {
+	if g.DisplayName != nil {
+		return *g.DisplayName
+	}
+	return g.Name
+}
+
+// groupsLock is the advisory lock for everything that adds a group or a display name. Without it, two transactions
+// could each miss the name that the other one adds. The number has no meaning.
+const groupsLock = 7225_8474
+
+// same compares names the way a reader does: upper and lower case and different encodings of a letter look alike.
+const same = "lower(normalize(%s, NFKC)) = lower(normalize($1, NFKC))"
+
+func lockGroups(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", groupsLock)
+	return err
+}
+
+// ValidDisplayName reports whether a display name can be shown without misleading anyone.
+func ValidDisplayName(s string) bool {
+	n := utf8.RuneCountInString(s)
+	return n >= 1 && n <= auth.MaxLength && strings.TrimSpace(s) == s && !auth.Reserved(s) &&
+		!strings.ContainsFunc(s, func(r rune) bool { return unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) })
+}
+
+// insertGroup needs the lock. displayName is empty for none. seen says that the group comes from a token.
+func insertGroup(ctx context.Context, tx pgx.Tx, name, displayName string, seen bool) (Group, error) {
+	if auth.Reserved(name) {
+		return Group{}, ErrReserved
+	}
+	var exists, isDisplayName bool
+	err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE name = $1), EXISTS (SELECT FROM groups WHERE "+fmt.Sprintf(same, "display_name")+")", name).
+		Scan(&exists, &isDisplayName)
+	switch {
+	case err != nil:
+		return Group{}, err
+	case exists:
+		return Group{}, ErrGroupExists
+	case isDisplayName:
+		return Group{}, ErrIsDisplayName
+	}
+	g := Group{ID: id.New("grp"), Name: name, Kind: directory, Seen: &seen}
+	if displayName != "" {
+		if err := freeDisplayName(ctx, tx, displayName, g.ID); err != nil {
+			return Group{}, err
+		}
+		g.DisplayName = &displayName
+	}
+	_, err = tx.Exec(ctx, "INSERT INTO groups (id, name, display_name, seen) VALUES ($1, $2, $3, $4)", g.ID, g.Name, g.DisplayName, seen)
+	return g, err
+}
+
+func freeDisplayName(ctx context.Context, tx pgx.Tx, displayName, group string) error {
+	var taken bool
+	err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE id <> $2 AND ("+fmt.Sprintf(same, "name")+" OR "+fmt.Sprintf(same, "display_name")+"))",
+		displayName, group).Scan(&taken)
+	if err == nil && taken {
+		return ErrDisplayNameTaken
+	}
+	return err
+}
+
+// RegisterGroup adds a group before one of its members has signed in, and records it. displayName is empty for none.
+func RegisterGroup(ctx context.Context, tx pgx.Tx, name, displayName string, by audit.Source) (Group, error) {
+	if err := lockGroups(ctx, tx); err != nil {
+		return Group{}, fmt.Errorf("register group: %w", err)
+	}
+	g, err := insertGroup(ctx, tx, name, displayName, false)
+	if err != nil {
+		return Group{}, fmt.Errorf("register group: %w", err)
+	}
+	return g, audit.Record(ctx, tx, audit.Event{
+		Source: by, Action: "group.create", Result: audit.OK, Details: map[string]any{"group": g.Name, "display_name": g.DisplayName},
+	})
+}
+
+// SetDisplayName changes how a group is shown, and records it. displayName is empty to remove it.
+func SetDisplayName(ctx context.Context, tx pgx.Tx, group, displayName string, by audit.Source) (Group, error) {
+	g := Group{Kind: directory}
+	err := lockGroups(ctx, tx)
+	if err == nil {
+		err = tx.QueryRow(ctx, "SELECT id, name, display_name, seen FROM groups WHERE id = $1", group).Scan(&g.ID, &g.Name, &g.DisplayName, &g.Seen)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Group{}, ErrNoGroup
+	}
+	if err == nil && displayName != "" {
+		err = freeDisplayName(ctx, tx, displayName, g.ID)
+	}
+	if err == nil {
+		err = g.rename(ctx, tx, displayName, by)
+	}
+	if err != nil {
+		return Group{}, fmt.Errorf("set display name: %w", err)
+	}
+	return g, nil
+}
+
+func (g *Group) rename(ctx context.Context, tx pgx.Tx, displayName string, by audit.Source) error {
+	before := g.DisplayName
+	if g.DisplayName = nil; displayName != "" {
+		g.DisplayName = &displayName
+	}
+	if before == nil && g.DisplayName == nil || before != nil && *before == displayName {
+		return nil // nothing changes, so there is nothing to record
+	}
+	if _, err := tx.Exec(ctx, "UPDATE groups SET display_name = $2 WHERE id = $1", g.ID, g.DisplayName); err != nil {
+		return err
+	}
+	return audit.Record(ctx, tx, audit.Event{
+		Source: by, Action: "group.update", Result: audit.OK,
+		Details: map[string]any{"group": g.Name, "display_name": g.DisplayName, "previous_display_name": before},
+	})
+}
+
+// rememberGroups adds the groups of a token that are new, and marks those that were registered as seen. If a new one has the name that another group is displayed with,
+// the other one loses its display name: the token cannot be refused, and the two must not be confused.
+func rememberGroups(ctx context.Context, db *pgxpool.Pool, names []string) error {
+	missing := func(q interface {
+		Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	}) ([]string, error) {
+		rows, err := q.Query(ctx, "SELECT unnest($1::text[]) EXCEPT SELECT name FROM groups WHERE name = ANY ($1) AND seen", names)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if found, err := missing(db); err != nil || len(found) == 0 {
+		return err
+	}
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if err := lockGroups(ctx, tx); err != nil {
+			return err
+		}
+		added, err := missing(tx) // another request may have been faster
+		if err != nil {
+			return err
+		}
+		for _, name := range added {
+			registered, err := tx.Exec(ctx, "UPDATE groups SET seen = true WHERE name = $1", name)
+			if err != nil {
+				return err
+			}
+			if registered.RowsAffected() > 0 {
+				continue
+			}
+			var other Group
+			err = tx.QueryRow(ctx, "SELECT id, name, display_name FROM groups WHERE "+fmt.Sprintf(same, "display_name"), name).Scan(&other.ID, &other.Name, &other.DisplayName)
+			if err == nil {
+				err = other.rename(ctx, tx, "", audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()})
+			}
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if _, err := insertGroup(ctx, tx, name, "", true); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Groups returns the groups with these names, in the same order. Names that Packstation does not know are left out.
+func Groups(ctx context.Context, db *pgxpool.Pool, names []string) ([]Group, error) {
+	rows, err := db.Query(ctx, `
+		SELECT g.id, g.name, g.display_name, 'directory', NULL::boolean FROM unnest($1::text[]) WITH ORDINALITY n (name, i) JOIN groups g USING (name) ORDER BY n.i`, names)
+	if err != nil {
+		return nil, fmt.Errorf("read groups: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Group])
+}
+
+// SearchGroups returns groups whose name or display name contains text, sorted by what is displayed. after is the last
+// one of the page before.
+func SearchGroups(ctx context.Context, db *pgxpool.Pool, text string, after *Group, limit int) ([]Group, error) {
+	if after == nil {
+		after = &Group{}
+	}
+	rows, err := db.Query(ctx, `
+		SELECT id, name, display_name, 'directory', seen FROM groups
+		WHERE (name ILIKE $1 OR display_name ILIKE $1) AND (coalesce(display_name, name), name) > ($2, $3)
+		ORDER BY coalesce(display_name, name), name LIMIT $4`, database.Contains(text), after.label(), after.Name, limit)
+	if err != nil {
+		return nil, fmt.Errorf("search groups: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Group])
+}

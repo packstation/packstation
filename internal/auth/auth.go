@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -24,6 +25,13 @@ const (
 	// MaxLength is how many characters a name, an ID or an email address can have. They end up in every audit event.
 	MaxLength = 255
 )
+
+// Reserved reports whether a name looks like one that only Packstation gives to its own users and groups. The provider
+// must not put a user into such a group.
+func Reserved(name string) bool {
+	name = strings.ToLower(strings.TrimLeftFunc(name, unicode.IsSpace))
+	return strings.HasPrefix(name, "local:") || strings.HasPrefix(name, "service:")
+}
 
 // ErrUnavailable means that a token cannot be checked, because the provider does not answer.
 var ErrUnavailable = errors.New("the identity provider does not answer")
@@ -186,7 +194,13 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 		return Token{}, fmt.Errorf("the user ID or the client ID has more than %d characters", MaxLength)
 	}
 	token.Name, token.Email = cut(token.Name), cut(token.Email)
-	token.Groups = groups(claims[v.cfg.GroupsClaim])
+	token.Groups = slices.DeleteFunc(groups(claims[v.cfg.GroupsClaim]), func(g string) bool {
+		reserved := Reserved(g)
+		if reserved {
+			v.cfg.Log.Warn("ignored a group in a token, because its name is reserved for Packstation", "group", g, "subject", token.Subject)
+		}
+		return reserved
+	})
 	return token, nil
 }
 

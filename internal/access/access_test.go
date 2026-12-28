@@ -31,6 +31,13 @@ func identify(t *testing.T, db *pgxpool.Pool, token auth.Token) User {
 	return u
 }
 
+func names(groups []Group) (all []string) {
+	for _, g := range groups {
+		all = append(all, g.Name)
+	}
+	return all
+}
+
 func grant(t *testing.T, db *pgxpool.Pool, n NewGrant) (g Grant, err error) {
 	t.Helper()
 	err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
@@ -92,9 +99,11 @@ func TestIdentify(t *testing.T) {
 			}
 		}
 	}
-	if groups, err := SearchGroups(t.Context(), db, "", "", 10); err != nil || !slices.Equal(groups, []string{"a", "b", "new"}) {
-		t.Errorf("groups: %q, %v", groups, err)
+	groups, err := SearchGroups(t.Context(), db, "", nil, 10)
+	if got := names(groups); err != nil || !slices.Equal(got, []string{"a", "b", "new"}) {
+		t.Errorf("groups: %q, %v", got, err)
 	}
+
 }
 
 func TestGrants(t *testing.T) {
@@ -113,6 +122,9 @@ func TestGrants(t *testing.T) {
 	g, err := grant(t, db, NewGrant{Role: "submitter", UserID: user.ID})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if g.User == nil || *g.User != (Person{ID: user.ID, Name: "robot", Source: "https://sso"}) {
+		t.Errorf("the grant is for %+v", g.User)
 	}
 	if got := identify(t, db, robot).Permissions; !slices.Equal(got, []Permission{SubmissionsCancelOwn, SubmissionsCreate, SubmissionsReadOwn}) {
 		t.Errorf("a grant to a user gives %q", got)
@@ -397,7 +409,7 @@ func TestSearch(t *testing.T) {
 		}
 	}
 	identify(t, db, auth.Token{Subject: "Carl"}) // a token without the email does not remove it
-	if users, err := SearchUsers(t.Context(), db, "carl", nil, 10); err != nil || len(users) != 1 || users[0].Email == nil || *users[0].Email != "Carl@x" {
+	if users, err := SearchUsers(t.Context(), db, "carl", nil, 10); err != nil || len(users) != 1 || users[0].Email == nil || *users[0].Email != "Carl@x" || users[0].Source != "https://sso" {
 		t.Errorf("the email of Carl: %+v, %v", users, err)
 	}
 	identify(t, db, auth.Token{Subject: "Carl", Email: "new@x"})
@@ -405,7 +417,7 @@ func TestSearch(t *testing.T) {
 		t.Errorf("the new email of Carl: %+v, %v", users, err)
 	}
 
-	var names []string
+	var all []string
 	var after *Found
 	for {
 		page, err := SearchUsers(t.Context(), db, "e", after, 2)
@@ -413,14 +425,14 @@ func TestSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, u := range page {
-			names = append(names, u.Name)
+			all = append(all, u.Name)
 		}
 		if len(page) < 2 {
 			break
 		}
 		after = &page[1]
 	}
-	if slices.Sort(names); strings.Join(names, " ") != "Abe_100% Bea abel" {
-		t.Errorf("page by page: %q", names)
+	if slices.Sort(all); strings.Join(all, " ") != "Abe_100% Bea abel" {
+		t.Errorf("page by page: %q", all)
 	}
 }

@@ -11,11 +11,15 @@ CREATE TABLE users (
     UNIQUE (issuer, subject)
 );
 
--- Groups seen in a token.
+-- Groups seen in a token, granted a role, or registered by an admin.
 CREATE TABLE groups (
-    name       text PRIMARY KEY,
-    created_at timestamptz NOT NULL DEFAULT now()
+    name         text PRIMARY KEY,     -- the exact value in the token. Grants, audiences and the policy use only this.
+    id           text NOT NULL UNIQUE, -- for paths, because a name can contain a slash
+    display_name text,                 -- for display only
+    seen         boolean NOT NULL,     -- false: registered or granted a role, but never in a token
+    created_at   timestamptz NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX ON groups (lower(normalize(display_name, NFKC)));
 
 CREATE TABLE grants (
     id         text PRIMARY KEY,

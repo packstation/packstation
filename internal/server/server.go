@@ -55,8 +55,10 @@ func (a *api) routes() []route {
 		{pattern: "GET /readyz", public: a.readiness},
 
 		{pattern: "GET /api/v1/me", action: "user.read", handler: a.me},
-		{pattern: "GET /api/v1/users", action: "user.list", query: []string{"q", "limit", "cursor"}, handler: a.searchUsers, needs: []access.Permission{access.SubmissionsRelease, access.AuditRead}},
-		{pattern: "GET /api/v1/groups", action: "group.list", query: []string{"q", "limit", "cursor"}, handler: a.searchGroups, needs: []access.Permission{access.SubmissionsCreate, access.SubmissionsRelease}},
+		{pattern: "GET /api/v1/users", action: "user.list", query: []string{"q", "limit", "cursor"}, handler: a.searchUsers, needs: []access.Permission{access.SubmissionsRelease, access.AuditRead, access.RBACManage}},
+		{pattern: "GET /api/v1/groups", action: "group.list", query: []string{"q", "limit", "cursor"}, handler: a.searchGroups, needs: []access.Permission{access.SubmissionsCreate, access.SubmissionsRelease, access.RBACManage}},
+		{pattern: "POST /api/v1/groups", action: "group.create", handler: a.createGroup, needs: []access.Permission{access.RBACManage}},
+		{pattern: "PATCH /api/v1/groups/{id}", action: "group.update", handler: a.updateGroup, needs: []access.Permission{access.RBACManage}},
 
 		{pattern: "GET /api/v1/grants", action: "grant.list", query: []string{"limit", "cursor"}, handler: a.listGrants, needs: []access.Permission{access.RBACManage}},
 		{pattern: "POST /api/v1/grants", action: "grant.create", handler: a.createGrant, needs: []access.Permission{access.RBACManage}},

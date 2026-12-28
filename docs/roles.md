@@ -27,6 +27,31 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 
 Group names are case-sensitive and must match the token. The grant applies from the next request. Set `expires_at` for a temporary grant.
 
+## Display names for groups
+
+Some identity providers send IDs instead of group names, for example Entra ID. Give these groups a display name, so that users can find them:
+
+1. **Search for the group.** `q` is a part of its name with at least 2 characters.
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/groups?q=5f0c' | jq
+    ```
+
+    Packstation adds a group when it is first used in a token or a grant. To add it earlier, send its `name` with `POST /api/v1/groups`.
+
+2. **Set the display name** with the `id` of the group.
+
+    ```bash
+    curl -s -X PATCH -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+      http://127.0.0.1:8080/api/v1/groups/grp_3Pd8kV5wQx1B -d '{"display_name": "Research"}' | jq
+    ```
+
+Search results contain `seen`. It is `false` if the group was never part of a token. In this case, check the name for a typing error.
+
+Names that start with `local:` or `service:` are reserved. Packstation ignores such groups in a token and writes a warning to the server log.
+
+Requires the `admin` role. Grants, audiences and the policy always use the name from the token, not the display name.
+
 ## Grant a role to a service account
 
 1. **Request `/api/v1/me`** with a token of the service account. The response contains its `id`, for example `usr_7Qk2mX9aLr4T`.

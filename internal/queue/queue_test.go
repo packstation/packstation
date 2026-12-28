@@ -495,6 +495,11 @@ func TestManyWorkers(t *testing.T) {
 					if value[int](t, db, "SELECT count(*) FROM jobs WHERE status IN ('waiting', 'running')") == 0 {
 						return
 					}
+					// Expire skips a job that is locked at that moment, so it runs again and again, as in Run.
+					if _, err := q.Expire(t.Context()); err != nil {
+						t.Error(err)
+						return
+					}
 					time.Sleep(time.Millisecond)
 					continue
 				}

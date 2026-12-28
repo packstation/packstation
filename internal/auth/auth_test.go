@@ -122,9 +122,10 @@ func TestVerify(t *testing.T) {
 			map[string]any{"name": strings.Repeat("\u00e4", 256), "email": strings.Repeat("e", 256), "groups": []string{strings.Repeat("\u00e4", 255)}},
 			Token{Subject: "ada", Name: strings.Repeat("\u00e4", 255), Email: strings.Repeat("e", 255), Groups: []string{strings.Repeat("\u00e4", 255)}}, "",
 		},
-		"the longest user ID": {map[string]any{"sub": strings.Repeat("\u00e4", 255)}, Token{Subject: strings.Repeat("\u00e4", 255)}, ""},
-		"a longer user ID":    {map[string]any{"sub": strings.Repeat("a", 256)}, Token{}, "more than 255"},
-		"a longer client ID":  {map[string]any{"client_id": strings.Repeat("a", 256)}, Token{}, "more than 255"},
+		"a group of Packstation": {map[string]any{"groups": []string{"local:staff", "local", "local:", "LOCAL:x", " \t\u00a0local:x", "Service:x"}}, Token{Subject: "ada", Groups: []string{"local"}}, ""},
+		"the longest user ID":    {map[string]any{"sub": strings.Repeat("\u00e4", 255)}, Token{Subject: strings.Repeat("\u00e4", 255)}, ""},
+		"a longer user ID":       {map[string]any{"sub": strings.Repeat("a", 256)}, Token{}, "more than 255"},
+		"a longer client ID":     {map[string]any{"client_id": strings.Repeat("a", 256)}, Token{}, "more than 255"},
 
 		"no audience":               {map[string]any{"aud": nil}, Token{}, "issued for"},
 		"part of an audience":       {map[string]any{"aud": "packstation2"}, Token{}, "issued for"},

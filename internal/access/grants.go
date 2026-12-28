@@ -26,15 +26,16 @@ var (
 
 // Person is how a user appears in a record.
 type Person struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`   // from the token, so it can be anything
+	Source string `json:"source"` // where they sign in, for a page that tells users with the same name apart
 }
 
 // Grant gives a role to a group or to a user.
 type Grant struct {
 	ID        string     `json:"id"`
 	Role      string     `json:"role"`
-	Group     *string    `json:"group"`
+	Group     *Group     `json:"group"`
 	User      *Person    `json:"user"`
 	ExpiresAt *time.Time `json:"expires_at"`
 	CreatedAt time.Time  `json:"created_at"`
@@ -53,18 +54,21 @@ type NewGrant struct {
 const grantsLock = 7225_8473
 
 const selectGrants = `
-	SELECT g.id, g.role, g.group_name, u.id, u.name, g.expires_at, g.created_at, c.id, c.name
-	FROM grants g LEFT JOIN users u ON u.id = g.user_id LEFT JOIN users c ON c.id = g.created_by`
+	SELECT g.id, g.role, r.id, r.name, r.display_name, u.id, u.name, u.issuer, g.expires_at, g.created_at, c.id, c.name, c.issuer
+	FROM grants g LEFT JOIN groups r ON r.name = g.group_name LEFT JOIN users u ON u.id = g.user_id LEFT JOIN users c ON c.id = g.created_by`
 
 func scanGrant(row pgx.CollectableRow) (Grant, error) {
 	var g Grant
-	var user, name, by, byName *string
-	err := row.Scan(&g.ID, &g.Role, &g.Group, &user, &name, &g.ExpiresAt, &g.CreatedAt, &by, &byName)
+	var group, groupName, displayName, user, name, source, by, byName, bySource *string
+	err := row.Scan(&g.ID, &g.Role, &group, &groupName, &displayName, &user, &name, &source, &g.ExpiresAt, &g.CreatedAt, &by, &byName, &bySource)
+	if group != nil {
+		g.Group = &Group{ID: *group, Name: *groupName, DisplayName: displayName, Kind: directory}
+	}
 	if user != nil {
-		g.User = &Person{*user, *name}
+		g.User = &Person{*user, *name, *source}
 	}
 	if by != nil {
-		g.CreatedBy = &Person{*by, *byName}
+		g.CreatedBy = &Person{*by, *byName, *bySource}
 	}
 	return g, err
 }
@@ -82,12 +86,12 @@ func (g Grant) event(action string, by audit.Source) audit.Event {
 	if g.User != nil {
 		details["user_id"] = g.User.ID
 	} else {
-		details["group"] = g.Group
+		details["group"] = g.Group.Name
 	}
 	return audit.Event{Source: by, Action: action, Result: audit.OK, Details: details}
 }
 
-// AddGrant saves a grant and records it.
+// AddGrant saves a grant and records it. A group that Packstation has not seen yet is registered.
 func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Grant, error) {
 	if !IsRole(n.Role) || (n.Group == "") == (n.UserID == "") {
 		return Grant{}, errors.New("a grant needs a known role and either a group or a user")
@@ -111,6 +115,14 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	}
 	if exists {
 		return Grant{}, ErrGrantExists
+	}
+	if n.Group != "" {
+		if err := lockGroups(ctx, tx); err != nil {
+			return Grant{}, fmt.Errorf("add grant: %w", err)
+		}
+		if _, err := insertGroup(ctx, tx, n.Group, "", false); err != nil && !errors.Is(err, ErrGroupExists) {
+			return Grant{}, fmt.Errorf("add grant: %w", err)
+		}
 	}
 	createdBy := ""
 	if by.Actor.Type == audit.User {

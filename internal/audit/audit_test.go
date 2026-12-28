@@ -34,7 +34,7 @@ func count(t *testing.T, db *pgxpool.Pool, table string) (n int) {
 }
 
 func addGroup(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, "INSERT INTO groups (name) VALUES ('research')")
+	_, err := tx.Exec(ctx, "INSERT INTO groups (id, name, seen) VALUES ('grp_research', 'research', true)")
 	return err
 }
 
