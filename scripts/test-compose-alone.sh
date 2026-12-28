@@ -74,30 +74,24 @@ scan
 echo "ok    workers on their own scan files"
 
 # Each target that it cannot reach has one next to it that it can, or a mistake here would look like a locked network.
-reach() { # service, host, port. The image of the worker has no program for this.
-  "$ENGINE" run --rm --network "container:$(w 1 ps -q "$1")" --entrypoint nc "$clamav_image" -z -w 2 "$2" "$3" >/dev/null 2>&1
-}
+inside() { "$ENGINE" run --rm --network "container:$(w 1 ps -q "$1")" --entrypoint "$2" "$clamav_image" "${@:3}"; }
 clamav_image=$("$ENGINE" inspect "$(w 1 ps -q clamav)" --format '{{.Image}}')
 main_public=$("$ENGINE" inspect "$(c ps -q main)" --format "{{(index .NetworkSettings.Networks \"${name}_public\").IPAddress}}")
 [ -n "$main_public" ] || fail "main has no address"
-reach worker "$main_address" "$worker_port" || fail "the worker cannot reach the main instance"
-reach worker clamav 3310 || fail "the worker cannot reach ClamAV"
-reach signatures database.clamav.net 443 || fail "the updates cannot reach the servers with the signatures"
-for target in "$main_address 5432" "$main_public 5432" "database 5432" "main 9443"; do
-  # shellcheck disable=SC2086 # host and port
-  ! reach worker $target || fail "the worker can reach $target"
-done
-for target in "$main_address $worker_port" "$main_public 9443" "1.1.1.1 443"; do
-  # shellcheck disable=SC2086
-  ! reach clamav $target || fail "ClamAV can reach $target"
-done
-outside_names "$(w 1 ps -q signatures)" "$(w 1 ps -q clamav)" "$name-worker-1_scan"
+targets=(127.0.0.1:3310 clamav:3310 gate:9443 main:9443 "$main_address:$worker_port" "$main_address:5432" "$main_public:9443" "$main_public:8080" "$main_public:5432" database:5432 1.1.1.1:443)
+found=$(reached clamav "${targets[@]}")
+[ "$found" = "127.0.0.1:3310 clamav:3310" ] || fail "ClamAV reaches $found"
+found=$(reached worker "${targets[@]}")
+[ "$found" = "clamav:3310 gate:9443" ] || fail "the worker reaches $found"
+found=$(reached gate "$main_address:$worker_port" "$main_address:5432" database:5432)
+[ "$found" = "$main_address:$worker_port" ] || fail "the gate reaches $found"
+outside_names "$name-worker-1_scan" "$name-worker-1_gate"
 [ "$("$ENGINE" inspect "$(c ps -q database)" --format '{{.HostConfig.NetworkMode}}')" = none ] || fail "the database has a network"
-for s in worker clamav signatures; do
+for s in worker gate clamav signatures; do
   "$ENGINE" inspect "$(w 1 ps -q "$s")" --format '{{range .Mounts}}{{println .Name .Source}}{{end}}' >"$dir/out"
   ! grep -E "${name}_|$dir/deploy/" "$dir/out" || fail "$s has files of the main instance"
 done
-echo "ok    a worker reaches the main instance, but no database and no files of it"
+echo "ok    a worker reaches the main instance only through the gate, and has no files of it"
 
 # Uploads a file, and pauses the ClamAV of the first worker during its scan. A worker asks ClamAV before each scan, so the
 # scan has to begin first, and it takes only about two seconds. The database itself waits for it, because a new connection

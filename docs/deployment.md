@@ -96,7 +96,7 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
 
     Paste the token, press Enter and then Ctrl+D.
 
-2. **Add its address** to `.env`. On the same host, the worker uses the name of the container:
+2. **Add its address** to `.env`. On the same host, this is the name of the container:
 
     ```bash
     PACKSTATION_WORKER_URL=https://main:9443
@@ -127,6 +127,8 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
     PACKSTATION_IMAGE=packstation:1.0.0
     PACKSTATION_WORKER_URL=https://packstation.internal:9443
     ```
+
+    The container `gate` connects to this address. The worker reaches the main instance only through it.
 
 5. [Register the worker](workers.md#register-a-worker), and save its join token:
 
@@ -239,7 +241,8 @@ Make sure that your proxy passes uploads and downloads on without storing them f
 |---|---|
 | `nginx` | Everything that the host reaches, because it uses the network of the host |
 | `main` | The internet, for your identity provider, and the worker |
-| `worker` | ClamAV and `main`. On a host of its own also the internet, unless your firewall blocks it. |
+| `worker` | ClamAV and `gate` |
+| `gate` | `main`. It passes the connection of the worker on. On a host of its own, it could also reach the internet. |
 | `clamav` | The worker |
 | `signatures` | The internet, to download signatures |
 | `database`, `migrate` | No network |

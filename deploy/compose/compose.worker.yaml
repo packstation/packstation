@@ -1,7 +1,7 @@
 # A worker with ClamAV. See docs/workers.md. The join token is in the file secrets/join-token. Set these variables, for
 # example in a file .env next to this one:
 #   PACKSTATION_IMAGE       the image of Packstation. Update the main instance first, and then the workers.
-#   PACKSTATION_WORKER_URL  https://<host of the main instance>:9443
+#   PACKSTATION_WORKER_URL  https://<host of the main instance>:9443, for the gate
 name: packstation # as in compose.main.yaml, so that both files together are one project
 
 x-locked: &locked
@@ -16,16 +16,34 @@ services:
     image: ${PACKSTATION_IMAGE:?}
     command: worker
     environment:
-      PACKSTATION_WORKER_URL: ${PACKSTATION_WORKER_URL:?}
+      PACKSTATION_WORKER_URL: https://gate:9443
       PACKSTATION_WORKER_JOIN_TOKEN_FILE: /run/secrets/join-token
       PACKSTATION_WORKER_DIR: /var/lib/packstation/worker
       PACKSTATION_WORKER_CLAMAV: tcp://clamav:3310
     secrets: [join-token]
-    networks: [main, scan]
+    depends_on: [gate]
+    networks: [gate, scan]
+    dns: 127.0.0.1 # no name server there, so it only finds the other containers
     volumes: ["worker:/var/lib/packstation/worker"]
     mem_limit: 256m
     cpus: 1
     pids_limit: 100
+
+  # The only way from the worker to the main instance. The worker still checks the certificate.
+  gate:
+    <<: *locked
+    image: ${PACKSTATION_IMAGE:?}
+    command: gate
+    environment:
+      PACKSTATION_WORKER_URL: ${PACKSTATION_WORKER_URL:?}
+    networks: [gate, main]
+    # The buffers of the network count for the limit: 64 connections on each side, with at most 3 MB each, are 384 MB.
+    mem_limit: 512m
+    sysctls:
+      net.ipv4.tcp_rmem: "4096 131072 2097152"
+      net.ipv4.tcp_wmem: "4096 16384 1048576"
+    cpus: 1
+    pids_limit: 50
 
   # It reads files from people you may not trust, so it reaches nothing but the worker.
   clamav:
@@ -40,7 +58,7 @@ services:
     depends_on:
       signatures: {condition: service_healthy}
     networks: [scan]
-    dns: 127.0.0.1 # no name server there: with Podman, an internal network also looks up names of the internet
+    dns: 127.0.0.1
     volumes:
       - ../clamd.conf:/etc/clamav/clamd.conf:ro,z
       - signatures:/var/lib/clamav:ro
@@ -75,6 +93,8 @@ secrets:
 
 networks:
   main: # to the main instance; together with compose.main.yaml, it has no way to the internet
+  gate:
+    internal: true
   updates: # to the servers with the signatures
   scan:
     internal: true

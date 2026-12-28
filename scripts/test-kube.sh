@@ -19,7 +19,7 @@ mkdir -p dist
 kube() { "$dir/deploy/kube/play.sh" "$@"; }
 container() { # service
   case $1 in
-    main | migrate | worker) echo "$name-$1-packstation" ;;
+    main | migrate | worker | gate) echo "$name-$1-packstation" ;;
     nginx) echo "$name-nginx-nginx" ;;
     database) echo "$name-database-postgres" ;;
     clamav) echo "$name-clamav-clamd" ;;
@@ -28,7 +28,7 @@ container() { # service
 }
 sql() { podman exec "$(container database)" psql -At packstation -c "$1"; }
 
-services=(nginx main database worker clamav signatures)
+services=(nginx main database worker gate clamav signatures)
 cleanup() {
   status=$?
   trap '' TERM INT
@@ -70,7 +70,7 @@ refuses() { # what, the message, command
   [ -z "$(podman pod ls -q --filter "name=^$name-")" ] || fail "play.sh starts pods with $1"
 }
 refuses "a worker without the address of main" "set PACKSTATION_WORKER_URL" env -u PACKSTATION_WORKER_URL "$dir/deploy/kube/play.sh" worker
-for part in main scan; do
+for part in main gate scan; do
   podman network create "$name-$part" >/dev/null
   refuses "a network that is not internal" "$name-$part is not internal" kube worker
   podman network rm "$name-$part" >/dev/null
@@ -140,28 +140,29 @@ echo "ok    main cannot log in as the owner of the database"
 
 # What can be reached. Each part also has targets that it must reach, or the others say nothing.
 clamav_image=$(podman inspect "$(container clamav)" --format '{{.Image}}')
-reached() { # service, then host:port of all targets; prints those that answer
-  podman run --rm --pod "$name-$1" --entrypoint sh "$clamav_image" -c \
-    'for t; do (nc -z -w 3 "${t%:*}" "${t##*:}" 2>/dev/null && echo "$t") & done; wait' sh "${@:2}" | sort | paste -sd' ' -
-}
+inside() { podman run --rm --pod "$name-$1" --entrypoint "$2" "$clamav_image" "${@:3}"; }
 address() { # service, network
   podman inspect "$(podman pod inspect "$name-$1" --format '{{.InfraContainerID}}')" --format "{{(index .NetworkSettings.Networks \"$name-$2\").IPAddress}}"
 }
 main=$(address main main) main_public=$(address main public)
 [ -n "$main" ] && [ -n "$main_public" ] || fail "main has no address"
-targets=(127.0.0.1:3310 "$main:9443" "$main_public:9443" "host.containers.internal:$port" 1.1.1.1:443 clamav:3310 database.clamav.net:443 dex:5556 main:9443)
+targets=(127.0.0.1:3310 "$main:9443" "$main_public:9443" "host.containers.internal:$port" 1.1.1.1:443 clamav:3310 database.clamav.net:443 dex:5556 main:9443 gate:9443 "$main:8080" database:5432)
 found=$(reached clamav "${targets[@]}")
 [ "$found" = "127.0.0.1:3310 clamav:3310" ] || fail "ClamAV reaches $found"
 found=$(reached worker "${targets[@]}")
-[ "$found" = "$main:9443 clamav:3310 main:9443" ] || fail "the worker reaches $found"
+[ "$found" = "clamav:3310 gate:9443" ] || fail "the worker reaches $found"
+found=$(reached gate main:9443)
+[ "$found" = main:9443 ] || fail "the gate does not reach main"
 found=$(reached signatures "${targets[@]}")
 [[ $found = *database.clamav.net:443* && $found != *:9443* && $found != *clamav:3310* && $found != *dex* ]] || fail "the updates reach $found"
-outside_names "$(container signatures)" "$(container clamav)" "$name-scan"
+outside_names "$name-scan" "$name-gate"
+gate_buffers
+slow_clients
 networks() { podman inspect "$(podman pod inspect "$name-$1" --format '{{.InfraContainerID}}')" --format '{{.HostConfig.NetworkMode}} {{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}'; }
 [ "$(networks clamav)" = "bridge $name-scan " ] || fail "ClamAV has the networks $(networks clamav)"
 [[ $(networks database) = none* ]] || fail "the database has the networks $(networks database)"
 [ "$(podman exec "$(container database)" sh -c 'ls /sys/class/net')" = lo ] || fail "the database has a network"
-echo "ok    ClamAV reaches only the worker, the worker only main and ClamAV, and the database has no network"
+echo "ok    ClamAV reaches nothing, the worker only the gate and ClamAV, and the database has no network"
 scan
 
 # The other commands of the guide: a new certificate, a backup, and its restore into an empty volume

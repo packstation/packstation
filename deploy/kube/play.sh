@@ -94,7 +94,7 @@ internal() { # A network that is there already keeps its settings, and could lea
 case ${1:-} in
   main)
     network "$name-public" # for the identity provider, and for workers on other hosts
-    internal "$name-main"  # for a worker on this host
+    internal "$name-main"  # for the gate of a worker on this host
     database
     once migrate migrate
     play main --network "$name-public" --network "$name-main:alias=main"
@@ -106,11 +106,13 @@ case ${1:-} in
       https://main:*) to_main=$name-main && internal "$to_main" ;;
       *) to_main=$name-worker && network "$to_main" ;;
     esac
+    internal "$name-gate"
     internal "$name-scan"
     network "$name-updates"
     play signatures --network "$name-updates"
     play clamav --network "$name-scan:alias=clamav"
-    play worker --network "$to_main" --network "$name-scan"
+    play gate --network "$to_main" --network "$name-gate:alias=gate"
+    play worker --network "$name-gate" --network "$name-scan"
     ;;
   database) database ;;
   run)
@@ -122,7 +124,7 @@ case ${1:-} in
     once run main
     ;;
   down)
-    pods=("$name-nginx" "$name-worker" "$name-clamav" "$name-signatures" "$name-main" "$name-migrate" "$name-run")
+    pods=("$name-nginx" "$name-worker" "$name-gate" "$name-clamav" "$name-signatures" "$name-main" "$name-migrate" "$name-run")
     podman pod stop --ignore "${pods[@]}" >/dev/null
     podman pod stop --ignore "$name-database" >/dev/null
     podman pod rm --ignore "${pods[@]}" "$name-database" >/dev/null
