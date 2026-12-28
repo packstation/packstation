@@ -286,6 +286,44 @@ func TestHistory(t *testing.T) {
 	}
 }
 
+// own_upload is only for those who can release the file, and says whether they need the permission for own uploads.
+func TestOwnUpload(t *testing.T) {
+	h, db := newUploads(t)
+	id := func(who string) string { return text(call(t, h, who, "GET", "/api/v1/me", ""), "id") }
+	ada := id("ada:staff")
+	for _, grant := range []string{
+		`{"role":"self_release","group":"self"}`, `{"role":"releaser","group":"some","uploads_from":{"users":["` + ada + `"]}}`,
+	} {
+		expect(t, grant, call(t, h, admin, "POST", "/api/v1/grants", grant), 201, "")
+	}
+	byAda := create(t, h, "ada:staff", "a.pdf")
+	service := call(t, h, admin, "POST", services, `{"name":"robot","responsible":{"groups":["ops"]}}`)
+	expect(t, "service account", service, 201, "")
+	insertOld(t, db, "sub_robot", text(service, "id"), "1 hour", "PENDING_RELEASE")
+	short := strings.NewReplacer(byAda, "ada", "sub_robot", "robot")
+	for who, want := range map[string]string{ // in the list, newest first
+		"ada:staff": "ada <nil>", "bob:leads": "ada false, robot false", "bob:leads,ops": "ada false, robot true", "bob:leads,ops,self": "ada false, robot true",
+		"ada:leads": "ada true, robot false", "ada:leads,self": "ada true, robot false", "ada:staff,self": "ada <nil>",
+		"kim:some": "ada false", "ada:some": "ada true", "ada:admins": "ada true, robot false",
+	} {
+		var got []string
+		for _, item := range call(t, h, who, "GET", submissions, "").items() {
+			s := item.(map[string]any)
+			own, there := s["own_upload"]
+			if there == (own == nil) {
+				t.Errorf("%s: own_upload is null", who)
+			}
+			got = append(got, short.Replace(fmt.Sprint(s["id"], " ", own)))
+			if one := call(t, h, who, "GET", submissions+"/"+fmt.Sprint(s["id"]), ""); one.body["own_upload"] != own {
+				t.Errorf("%s: %v in the list, alone %s", who, own, one.Body)
+			}
+		}
+		if strings.Join(got, ", ") != want {
+			t.Errorf("%s: %q, want %q", who, got, want)
+		}
+	}
+}
+
 // The reason of a release can name people or a finding, so the uploader must not see it.
 func TestReasonOfAReleaseIsHidden(t *testing.T) {
 	h, db := newUploads(t)

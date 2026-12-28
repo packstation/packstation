@@ -2817,6 +2817,7 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Authorization"
             - type: "null"
+        own_upload: {type: boolean, description: "Whether this counts as your own upload: you need `submissions:release-own` to release it. Also `true` if another account of yours uploaded it, or a service account you are responsible for. Only with `submissions:release` for this file."}
         release_id:
           description: "`null` until the file is released"
           oneOf:
@@ -3456,6 +3457,7 @@ components:
           evaluated_at: "2026-01-01T12:03:10Z"
           valid_until: "2026-01-04T12:03:08Z"
         authorization: null
+        own_upload: false
         release_id: null
         created_at: "2026-01-01T12:00:00Z"
         state_changed_at: "2026-01-01T12:03:10Z"

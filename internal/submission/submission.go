@@ -93,6 +93,7 @@ type Submission struct {
 	Compliance     Compliance     `json:"compliance"`
 	Upload         *Upload        `json:"upload"`
 	Evaluation     *Evaluation    `json:"evaluation"`
+	OwnUpload      *bool          `json:"own_upload,omitempty"` // left out if the caller cannot release the file
 	ReleaseID      *string        `json:"release_id"`
 	CreatedAt      time.Time      `json:"created_at"`
 	StateChangedAt time.Time      `json:"state_changed_at"`
@@ -323,21 +324,21 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, ar
 		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.created_at, s.state_changed_at,
 			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), r.id,
 			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until,
-			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id)
-		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN releases r ON r.submission_id = s.id
+			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id), `+access.ResponsibleColumns+`
+		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN service_accounts a ON a.user_id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN releases r ON r.submission_id = s.id
 			LEFT JOIN LATERAL (SELECT * FROM evaluations WHERE submission_id = s.id AND NOT for_release ORDER BY evaluated_at DESC, id DESC LIMIT 1) v ON true
 		WHERE `+user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)+" AND "+condition, args)
 	if err != nil {
 		return nil, fmt.Errorf("read submissions: %w", err)
 	}
-	all, err := pgx.CollectRows(rows, m.scan)
+	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Submission, error) { return m.scan(row, user) })
 	if err != nil {
 		return nil, fmt.Errorf("read submissions: %w", err)
 	}
 	return all, addNames(ctx, db, all)
 }
 
-func (m *Submissions) scan(row pgx.CollectableRow) (Submission, error) {
+func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission, error) {
 	s := Submission{Compliance: Compliance{"form-1", []struct{}{}}}
 	var person [4]*string
 	var email, object *string
@@ -348,9 +349,10 @@ func (m *Submissions) scan(row pgx.CollectableRow) (Submission, error) {
 	var evaluation, outcome, code, rule *string // null without an evaluation
 	var version *int
 	var at *time.Time
+	var file access.File
 	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt,
 		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID,
-		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.Evidence)
+		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers)
 	if err != nil {
 		return s, err
 	}
@@ -359,6 +361,11 @@ func (m *Submissions) scan(row pgx.CollectableRow) (Submission, error) {
 		s.Uploader.Email = &email
 	} else if s.State.ReasonHidden() {
 		s.StateReason = nil
+	}
+	file.Uploader, file.UploaderGroups, file.CreatedAt = s.Uploader.ID, s.groups, s.CreatedAt
+	if user.CanOn(file, access.SubmissionsRelease) {
+		own := user.OwnUpload(file)
+		s.OwnUpload = &own
 	}
 	if object != nil {
 		s.Object = &Object{*object, Digest{"sha256", digest}, bytes}

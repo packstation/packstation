@@ -152,10 +152,14 @@ type File struct {
 	CreatedAt                           time.Time
 }
 
+// ResponsibleColumns selects the ResponsibleGroups and ResponsibleUsers of a File. It needs the tables submissions s and,
+// with a LEFT JOIN, service_accounts a.
+const ResponsibleColumns = "s.responsible_groups || coalesce(a.responsible_groups, '{}'), s.responsible_users || coalesce(a.responsible_users, '{}')"
+
 // ReadFile returns what the rights for a submission depend on.
 func ReadFile(ctx context.Context, db querier, submission string) (File, error) {
 	rows, err := db.Query(ctx, `
-		SELECT s.uploader, s.uploader_groups, s.responsible_groups || coalesce(a.responsible_groups, '{}'), s.responsible_users || coalesce(a.responsible_users, '{}'), s.created_at
+		SELECT s.uploader, s.uploader_groups, `+ResponsibleColumns+`, s.created_at
 		FROM submissions s LEFT JOIN service_accounts a ON a.user_id = s.uploader WHERE s.id = $1`, submission)
 	if err != nil {
 		return File{}, fmt.Errorf("read submission: %w", err)
@@ -170,9 +174,10 @@ func ReadFile(ctx context.Context, db querier, submission string) (File, error) 
 	return f, nil
 }
 
-// ownRelease reports whether a release needs submissions:release-own: the user has uploaded the file, or is responsible
-// for the service account that did.
-func (u User) ownRelease(f File) bool {
+// OwnUpload reports whether a release needs submissions:release-own: the user has uploaded the file, also with another
+// account of theirs, or is responsible for the service account that did. It is only known for a user with
+// SubmissionsRelease.
+func (u User) OwnUpload(f File) bool {
 	own := func(id string, groups []string) bool {
 		return f.Uploader == id || slices.Contains(f.ResponsibleUsers, id) ||
 			slices.ContainsFunc(f.ResponsibleGroups, func(g string) bool { return slices.Contains(groups, g) })
@@ -183,7 +188,7 @@ func (u User) ownRelease(f File) bool {
 // CanRelease reports whether the user can release this file. An own upload needs both permissions: the one to release
 // it, which can be limited, and the one for own uploads.
 func (u User) CanRelease(f File) bool {
-	return u.CanOn(f, SubmissionsRelease) && (u.Can(SubmissionsReleaseOwn) || !u.ownRelease(f))
+	return u.CanOn(f, SubmissionsRelease) && (u.Can(SubmissionsReleaseOwn) || !u.OwnUpload(f))
 }
 
 // WhereReleasable is CanRelease as a condition for a query on submissions s. It adds its values to args, as Where does.

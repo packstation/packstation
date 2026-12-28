@@ -118,6 +118,8 @@ func TestOwnUploadOfAnotherAccount(t *testing.T) {
 	}
 	if f, _ := ReadFile(t.Context(), db, "then:provider"); !identifyLocal(t, db, two).CanRelease(f) || !strings.Contains(releasable(t, db, identifyLocal(t, db, two)), "then:provider") {
 		t.Error("with self_release, the upload of the other account cannot be released")
+	} else if !identifyLocal(t, db, two).OwnUpload(f) {
+		t.Error("with self_release, the upload of the other account does not count as an own one")
 	}
 }
 
