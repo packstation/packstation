@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -193,6 +194,16 @@ func addToken(ctx context.Context, tx pgx.Tx, component string, ca [sha256.Size]
 		INSERT INTO join_tokens (hash, component_id, created_at, expires_at) VALUES ($1, $2, clock_timestamp(), clock_timestamp() + make_interval(secs => $3))
 		RETURNING expires_at`, hash[:], component, TokenTime.Seconds()).Scan(&t.ExpiresAt)
 	return t, err
+}
+
+// TokenCA returns the fingerprint of the CA in a join token.
+func TokenCA(token string) (ca [sha256.Size]byte, err error) {
+	text, ok := strings.CutPrefix(token, TokenPrefix)
+	content, err := base64.RawURLEncoding.DecodeString(text)
+	if !ok || err != nil || len(content) != 2*sha256.Size {
+		return ca, errors.New("this is not a join token") // without the text, which can be a part of one
+	}
+	return [sha256.Size]byte(content), nil
 }
 
 func record(ctx context.Context, tx pgx.Tx, action string, c Component, more map[string]any, by audit.Source) error {

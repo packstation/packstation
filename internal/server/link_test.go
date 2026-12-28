@@ -1,0 +1,163 @@
+package server
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/podcd/packstation/internal/link"
+	"github.com/podcd/packstation/internal/pki"
+)
+
+func (p *port) open(dir, token string) (*link.Link, error) {
+	return link.Open(p.Context(), link.Options{URL: p.url, Dir: dir, Token: token, Log: slog.New(slog.NewTextHandler(p.log, nil)), Now: p.now})
+}
+
+func (p *port) mustOpen(dir, token string) *link.Link {
+	p.Helper()
+	l, err := p.open(dir, token)
+	if err != nil {
+		p.Fatal(err)
+	}
+	return l
+}
+
+// works makes a request that is wrong, so it changes nothing. The code says what the main instance thinks of the
+// certificate.
+func (p *port) works(what string, l *link.Link, want string) {
+	p.Helper()
+	err := l.Call(p.Context(), http.MethodPost, "/internal/v1/renew", map[string]string{"certificate_request": "eA=="}, nil)
+	if e := (*link.Error)(nil); !errors.As(err, &e) || e.Code != want || e.CorrelationID == "" {
+		p.Errorf("%s: %v, want %s", what, err, want)
+	}
+}
+
+func TestLinkJoinsOnce(t *testing.T) {
+	p := newPort(t)
+	id, token := newWorker(t, p.public, "scan-1")
+	dir := filepath.Join(t.TempDir(), "new")
+	if _, err := p.open(dir, ""); err == nil || !strings.Contains(err.Error(), "there is no join token") {
+		t.Errorf("neither certificate nor token: %v", err)
+	}
+	l := p.mustOpen(dir, token)
+	if l.Name() != "scan-1" || strings.Join(l.Scanners(), " ") != "clamav" {
+		t.Errorf("%s has %v", l.Name(), l.Scanners())
+	}
+	p.works("joined", l, "invalid")
+	file := filepath.Join(dir, link.File)
+	content, err := os.ReadFile(file) //nolint:gosec // from the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("%v, %v", info, err)
+	}
+	if strings.Contains(string(content)+p.log.String(), token) || !strings.Contains(string(content), id) {
+		t.Error("the file or the log has the token, or the file has no ID")
+	}
+	if all, _ := os.ReadDir(dir); len(all) != 1 {
+		t.Errorf("files: %v", all)
+	}
+
+	// After a restart, the token is still in the settings, or not.
+	p.works("the same token", p.mustOpen(dir, token), "invalid")
+	p.works("no token", p.mustOpen(dir, ""), "invalid")
+	if n := len(p.events("component.join")); n != 1 {
+		t.Errorf("%d joins, want 1", n)
+	}
+
+	a := call(t, p.public, admin, "POST", components+"/"+id+"/join-token", "")
+	again := p.mustOpen(dir, text(a, "value"))
+	p.works("joined again", again, "invalid")
+	p.works("from before", l, "certificate_replaced")
+
+	expect(t, "remove", call(t, p.public, admin, "DELETE", components+"/"+id, ""), 204, "")
+	p.works("removed", again, "not_registered")
+}
+
+func TestLinkRenews(t *testing.T) {
+	p := newPort(t)
+	_, token := newWorker(t, p.public, "scan-1")
+	dir := t.TempDir()
+	l := p.mustOpen(dir, token)
+	number := func() (n int64) {
+		t.Helper()
+		if err := p.db.QueryRow(t.Context(), "SELECT (certificates->'current'->>'number')::bigint FROM components").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	renew := func(l *link.Link) {
+		t.Helper()
+		if err := l.Renew(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := number()
+	p.later(pki.Lifetime - pki.RenewBefore - time.Minute)
+	renew(l)
+	if p.works("too early", l, "invalid"); number() != first {
+		t.Error("the certificate was renewed too early")
+	}
+	p.later(2 * time.Minute)
+	old := p.mustOpen(dir, "")
+	renew(l)
+	if p.works("renewed", l, "invalid"); number() <= first {
+		t.Error("the certificate was not renewed")
+	}
+	second := number()
+	p.works("the one before, during the ten minutes", old, "invalid")
+	p.later(11 * time.Minute)
+	p.works("the one before, after them", old, "certificate_replaced")
+	p.works("after a restart", p.mustOpen(dir, token), "invalid")
+
+	// The main instance was away for some days. The certificate lasts until the end.
+	p.later(pki.Lifetime - time.Hour)
+	renew(l)
+	if p.works("renewed late", l, "invalid"); number() <= second {
+		t.Error("the certificate was not renewed late")
+	}
+	p.later(pki.Lifetime + time.Minute)
+	if err := l.Renew(t.Context()); err == nil || !strings.Contains(err.Error(), "create a new join token") {
+		t.Errorf("after the end: %v", err)
+	}
+}
+
+func TestLinkKeepsTheToken(t *testing.T) {
+	p, other := newPort(t), newPort(t)
+	_, token := newWorker(t, p.public, "scan-1")
+
+	// Another main instance gets the connection, and must not get the token.
+	mine := p.url
+	p.url = other.url
+	if _, err := p.open(t.TempDir(), token); err == nil || !strings.Contains(err.Error(), "another CA") {
+		t.Errorf("another main instance: %v", err)
+	}
+	p.url = mine
+	if strings.Contains(other.log.String(), "refused") {
+		t.Errorf("the other main instance got a request: %s", other.log)
+	}
+	readOnly := t.TempDir()
+	if err := os.Chmod(readOnly, 0o500); err != nil { //nolint:gosec // a directory
+		t.Fatal(err)
+	}
+	if os.Getuid() != 0 { // root can write everywhere
+		if _, err := p.open(readOnly, token); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("the certificate cannot be stored: %v", err)
+		}
+	}
+	for _, bad := range []string{"pkj_x", token[4:], token + "eA"} {
+		if _, err := p.open(t.TempDir(), bad); err == nil || strings.Contains(err.Error(), bad) || !strings.Contains(err.Error(), "not a join token") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	p.works("the token still works", p.mustOpen(t.TempDir(), token), "invalid")
+	if _, err := p.open(t.TempDir(), token); err == nil || !strings.Contains(err.Error(), "join_refused") {
+		t.Errorf("a used token: %v", err)
+	}
+}

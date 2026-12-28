@@ -68,7 +68,7 @@ func Create(path string, now time.Time) (*CA, error) {
 	}
 	// Both are in one file, so a key never meets the certificate of another CA.
 	content := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})...)
-	if err := writeNew(path, content); err != nil {
+	if err := writePrivate(path, content, os.Link); err != nil { // a rename would replace a file that is there
 		return nil, err
 	}
 	return &CA{Certificate: cert, key: key}, nil
@@ -76,7 +76,7 @@ func Create(path string, now time.Time) (*CA, error) {
 
 // Load reads a CA that Create has written.
 func Load(path string) (*CA, error) {
-	content, err := readPrivate(path)
+	content, err := ReadPrivate(path)
 	if err != nil {
 		return nil, err
 	}
@@ -202,8 +202,8 @@ func isMLDSA65(key crypto.PublicKey) bool {
 	return ok && k.Parameters() == mldsa.MLDSA65()
 }
 
-// readPrivate reads a file with a private key. It refuses one that other users can read.
-func readPrivate(path string) ([]byte, error) {
+// ReadPrivate reads a file with a private key. It refuses one that other users can read.
+func ReadPrivate(path string) ([]byte, error) {
 	f, err := os.Open(path) //nolint:gosec // the path is from the configuration
 	if err != nil {
 		return nil, err
@@ -219,9 +219,11 @@ func readPrivate(path string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-// writeNew creates a file that only this user can read, and waits until it is on the disk. The file is complete or not
-// there at all.
-func writeNew(path string, content []byte) error {
+// ReplacePrivate writes a file that only this user can read, and waits until it is on the disk. After a crash, the path
+// has the old content or the new one.
+func ReplacePrivate(path string, content []byte) error { return writePrivate(path, content, os.Rename) }
+
+func writePrivate(path string, content []byte, place func(from, to string) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -235,7 +237,7 @@ func writeNew(path string, content []byte) error {
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	if err := os.Link(f.Name(), path); err != nil { // a rename would replace a file that is there
+	if err := place(f.Name(), path); err != nil {
 		return err
 	}
 	d, err := os.Open(dir) //nolint:gosec // as above

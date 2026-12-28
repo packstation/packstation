@@ -1,0 +1,245 @@
+package link
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/podcd/packstation/internal/component"
+	"github.com/podcd/packstation/internal/pki"
+)
+
+// mainInstance issues certificates for every request, or gives another answer.
+type mainInstance struct {
+	*httptest.Server
+	answer atomic.Pointer[string]
+	renews atomic.Int32
+	log    bytes.Buffer // read it after Run has ended
+	dir    string
+	waits  chan struct{}
+}
+
+func newMain(t *testing.T) (*mainInstance, *Link) {
+	t.Helper()
+	ca, err := pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &mainInstance{dir: t.TempDir(), waits: make(chan struct{})}
+	issue := func(request []byte) []byte {
+		key, err := pki.ParseRequest(request)
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		cert, err := ca.Issue(pki.Identity{ID: "cmp_1", Number: 1, Join: 1}, key, time.Now().Add(pki.RenewBefore-pki.Lifetime))
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		return cert.Raw
+	}
+	m.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a := m.answer.Load(); a != nil {
+			m.renews.Add(1)
+			status, body, _ := strings.Cut(*a, " ")
+			var code int
+			_, _ = fmt.Sscan(status, &code)
+			w.Header().Set("Location", "/internal/v1/other")
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		switch r.URL.Path {
+		case "/wait":
+			m.waits <- struct{}{}
+			<-m.waits
+			fallthrough
+		case "/who":
+			_ = json.NewEncoder(w).Encode(r.TLS.PeerCertificates[0].Raw)
+			return
+		}
+		var in struct {
+			Request []byte `json:"certificate_request"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Error(err)
+		}
+		if r.URL.Path == "/internal/v1/renew" {
+			m.renews.Add(1)
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"component_id": "cmp_1", "name": "a", "certificate": issue(in.Request), "key": []byte("x"), "ca": []byte("x")})
+	}))
+	m.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
+	m.TLS = ca.ServerTLS(time.Now, slog.New(slog.DiscardHandler))
+	m.StartTLS()
+	t.Cleanup(m.Close)
+	l, err := Open(t.Context(), Options{URL: m.URL, Dir: m.dir, Token: tokenFor(ca), Log: slog.New(slog.NewTextHandler(&m.log, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m, l
+}
+
+func tokenFor(ca *pki.CA) string {
+	f := pki.Fingerprint(ca.Certificate)
+	return component.TokenPrefix + base64.RawURLEncoding.EncodeToString(append(f[:], make([]byte, 32)...))
+}
+
+func TestRunRetries(t *testing.T) {
+	m, l := newMain(t)
+	every, first := checkEvery, firstRetry
+	checkEvery, firstRetry = 40*time.Millisecond, 10*time.Millisecond
+	defer func() { checkEvery, firstRetry = every, first }()
+	bad := `500 {"code":"internal","message":"It broke.","correlation_id":"C1"}`
+	m.answer.Store(&bad)
+	var running sync.WaitGroup
+	ctx, stop := context.WithCancel(t.Context())
+	began := time.Now()
+	running.Go(func() { l.Run(ctx) })
+	for m.renews.Load() < 5 {
+		time.Sleep(time.Millisecond)
+	}
+	if took := time.Since(began); took < 110*time.Millisecond { // 10 + 20 + 40 + 40
+		t.Errorf("five attempts within %s", took)
+	}
+	m.answer.Store(nil)
+	before := l.current()
+	for l.current() == before {
+		time.Sleep(time.Millisecond)
+	}
+	stop()
+	running.Wait()
+	log := m.log.String()
+	_, failed, _ := strings.Cut(log, "level=ERROR")
+	failed, _, _ = strings.Cut(failed, "\n")
+	if !strings.Contains(failed, "C1") || !strings.Contains(failed, "certificate_expires=") || !strings.Contains(log, `msg="certificate renewed"`) {
+		t.Errorf("the log has %s", log)
+	}
+}
+
+// A long request keeps its connection. The next one shows the new certificate anyway, because the old one ends soon.
+func TestRenewalDuringARequest(t *testing.T) {
+	m, l := newMain(t)
+	old := l.current().Certificate
+	var long []byte
+	done := make(chan error)
+	go func() { done <- l.Call(t.Context(), http.MethodPost, "/wait", nil, &long) }()
+	<-m.waits
+	if err := l.Renew(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var next []byte
+	if err := l.Call(t.Context(), http.MethodPost, "/who", nil, &next); err != nil || !bytes.Equal(next, l.current().Certificate) || bytes.Equal(next, old) {
+		t.Errorf("the next request does not show the new certificate (%v)", err)
+	}
+	m.waits <- struct{}{}
+	if err := <-done; err != nil || !bytes.Equal(long, old) {
+		t.Errorf("the long request: %v", err)
+	}
+}
+
+func TestBadAnswerKeepsTheCertificate(t *testing.T) {
+	m, l := newMain(t)
+	file := filepath.Join(m.dir, File)
+	before, err := os.ReadFile(file) //nolint:gosec // from the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := l.current()
+	other, _ := json.Marshal(map[string][]byte{"certificate": old.Certificate}) // for another key
+	for answer, want := range map[string]string{
+		"502 <html>":                 "status 502",
+		`307 {"certificate":"eA=="}`: "status 307",
+		"201 {":                      "the answer of the main instance",
+		"201 {}":                     "the certificate",
+		"201 " + string(other):       "does not belong",
+		`403 {"code":"certificate_replaced","message":"M","correlation_id":"C"}`: "certificate_replaced",
+	} {
+		m.answer.Store(&answer)
+		if err := l.Renew(t.Context()); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", answer, err)
+		}
+	}
+	now, _ := os.ReadFile(file) //nolint:gosec // from the test
+	if !bytes.Equal(now, before) || l.current() != old {
+		t.Error("the certificate has changed")
+	}
+
+	// The disk is full or read-only: the new certificate is not used.
+	m.answer.Store(nil)
+	if err := os.Chmod(m.dir, 0o500); err != nil { //nolint:gosec // a directory
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(m.dir, 0o700) }() //nolint:gosec // as above
+	if err := l.Renew(t.Context()); os.Getuid() != 0 && (err == nil || l.current() != old) {
+		t.Errorf("a certificate that is not stored is used: %v", err)
+	}
+}
+
+func TestDamagedFile(t *testing.T) {
+	m, l := newMain(t)
+	file := filepath.Join(m.dir, File)
+	good, err := os.ReadFile(file) //nolint:gosec // from the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := func(f func(s *state)) string {
+		s := *l.current()
+		f(&s)
+		content, _ := json.Marshal(s)
+		return string(content)
+	}
+	otherMain, _ := newMain(t)
+	otherFile, err := load(filepath.Join(otherMain.dir, File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"empty": "", "cut off": string(good[:len(good)/2]),
+		"no CA": change(func(s *state) { s.CA = nil }), "no certificate": change(func(s *state) { s.Certificate = nil }), "no key": change(func(s *state) { s.Key = nil }),
+		"another key": change(func(s *state) { s.Key = otherFile.Key }), "another CA": change(func(s *state) { s.CA = otherFile.CA }),
+	} {
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// With a new token too: joining would hide what happened.
+		if _, err := Open(t.Context(), Options{URL: m.URL, Dir: m.dir, Token: "pkj_new"}); err == nil || !strings.Contains(err.Error(), File) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := os.WriteFile(file, good, 0o600); err != nil { //nolint:gosec // from the test
+		t.Fatal(err)
+	}
+	if err := os.Chmod(file, 0o640); err != nil { //nolint:gosec // that is the test
+		t.Fatal(err)
+	}
+	if _, err := load(file); err == nil || !strings.Contains(err.Error(), "chmod 600") {
+		t.Errorf("a file that others can read: %v", err)
+	}
+}
+
+func TestURL(t *testing.T) {
+	for url, ok := range map[string]bool{
+		"https://a:9443": true, "https://a:9443/": true, "https://[::1]:9443": true,
+		"": false, "a:9443": false, "http://a:9443": false, "https://": false, "https://a/x": false, "https://a?x": false, "https://u:p@a": false,
+	} {
+		_, err := Open(t.Context(), Options{URL: url, Dir: t.TempDir()})
+		if got := !strings.Contains(err.Error(), "the URL"); got != ok {
+			t.Errorf("%q: %v", url, err)
+		}
+	}
+}
