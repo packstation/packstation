@@ -47,12 +47,17 @@ type Certificates struct {
 	Previous *Certificate `json:"previous"` // works until PreviousEnd
 	// PreviousEnd is Overlap after the first use of the current one.
 	PreviousEnd time.Time `json:"previous_end"`
+	// Ended refuses every certificate until the next join, because the CA was replaced. Whoever has the key of the old
+	// one could make a certificate with a number that looks forgotten.
+	Ended bool `json:"ended"`
 }
 
 // Use says whether a component may use this certificate, and records its first use. The caller has checked that the CA
 // issued it for this registration, and that it has not expired. If changed is true, save the certificates.
 func (c *Certificates) Use(shown Certificate, now time.Time) (ok, changed bool) {
 	switch {
+	case c.Ended:
+		return false, false
 	case c.Current != nil && *c.Current == shown:
 		return true, false
 	case c.Previous != nil && *c.Previous == shown:
@@ -94,6 +99,7 @@ func (c *Certificates) NextJoin(now time.Time) (number, join int64) {
 func (c *Certificates) Joined(issued Certificate) {
 	c.Last, c.Current = issued.Number, &issued
 	c.Renewed, c.Previous, c.PreviousEnd = nil, nil, time.Time{}
+	c.Ended = false
 }
 
 // NextRenewal returns the numbers for a renewal of the current certificate. Call it only if there is one.

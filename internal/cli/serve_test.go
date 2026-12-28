@@ -530,7 +530,7 @@ func TestReplaceCA(t *testing.T) {
 	if want := "created a new internal CA: " + path + "\nRestart packstation serve now. Until then, it uses the old CA.\nThen create a new join token for each worker: w-1, w-2\n"; err != nil || out != want {
 		t.Errorf("got %q, %v, want %q", out, err, want)
 	}
-	if got, want := state(), `cmp_1 t t {"last": 7}, cmp_2 t t {"last": 0}, cmp_3 f f {"last": 3} tokens cmp_1 t, cmp_2 f events 1`; got != want {
+	if got, want := state(), `cmp_1 t t {"last": 7, "ended": true}, cmp_2 t t {"last": 0, "ended": true}, cmp_3 f f {"last": 3} tokens cmp_1 t, cmp_2 f events 1`; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 	first, err := pki.Load(path)

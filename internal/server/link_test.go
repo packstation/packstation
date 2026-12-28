@@ -170,7 +170,8 @@ func TestReplaceTheCA(t *testing.T) {
 	p := newPort(t)
 	id, token := newWorker(t, p.public, "scan-1")
 	_, unused := newWorker(t, p.public, "scan-2")
-	old := p.joined("scan-3").cert
+	third := p.joined("scan-3")
+	old := third.cert
 	dir := t.TempDir()
 	l := p.mustOpen(dir, token)
 	p.works("before", l, "invalid")
@@ -183,6 +184,11 @@ func TestReplaceTheCA(t *testing.T) {
 
 	// The server was not restarted yet, so the connection still works.
 	p.works("the old certificate", l, "certificate_replaced")
+	forged, err := p.ca.Issue(pki.Identity{ID: third.id, Number: 50, Join: 50}, third.key.PublicKey(), time.Now()) // with the stolen key
+	if err != nil {
+		t.Fatal(err)
+	}
+	third.use("a forged certificate", &tls.Certificate{Certificate: [][]byte{forged.Raw}, PrivateKey: third.key, Leaf: forged}, "certificate_replaced")
 	if _, err := p.open(t.TempDir(), unused); err == nil || !strings.Contains(err.Error(), "join_refused") {
 		t.Errorf("a token from before: %v", err)
 	}

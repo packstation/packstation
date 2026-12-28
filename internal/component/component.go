@@ -179,7 +179,7 @@ func Remove(ctx context.Context, tx pgx.Tx, component string, by audit.Source) e
 func ReplaceCA(ctx context.Context, tx pgx.Tx, end time.Time, by audit.Source) ([]string, error) {
 	// The last number stays: a number is never used twice for a registration.
 	rows, err := tx.Query(ctx, `
-		UPDATE components SET joined_at = NULL, certificate_expires_at = NULL, certificates = jsonb_build_object('last', coalesce(certificates->'last', '0'))
+		UPDATE components SET joined_at = NULL, certificate_expires_at = NULL, certificates = jsonb_build_object('last', coalesce(certificates->'last', '0'), 'ended', true)
 		WHERE removed_at IS NULL RETURNING name`)
 	if err != nil {
 		return nil, fmt.Errorf("replace CA: %w", err)
