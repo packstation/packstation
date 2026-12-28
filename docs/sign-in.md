@@ -2,6 +2,8 @@
 
 Packstation uses an OpenID Connect provider such as Keycloak, Entra ID or Authentik. API requests carry an access token from the provider, and Packstation reads the user and groups from it.
 
+For users who are not in your provider, or if you have none, use [local users](#local-users).
+
 ## Set up the provider
 
 1. **Register Packstation** as an application or API with its own audience (`aud`). If other applications share the audience, their tokens are valid for Packstation too.
@@ -77,6 +79,90 @@ Packstation does not connect to LDAP directly. Use a provider that supports it, 
 
 With Dex, register a client `packstation` and add the clients that call the API to its `trustedPeers`. They request the scope `audience:server:client_id:packstation`. See [scripts/dex.yaml](../scripts/dex.yaml) for an example.
 
+## Local users
+
+Local users sign in with a username, a password and a code from an authenticator app. Use them for external partners, or to run Packstation without an identity provider. They are turned off by default.
+
+If you have an identity provider, use it for everyone in it. When a person leaves, you block them there once. Local users have to be blocked in Packstation.
+
+### Turn on local users
+
+1. **Set up HTTPS** and a host name only for Packstation, as for [sign-in with a browser](#sign-in-with-a-browser).
+2. **Create a key.** Packstation encrypts the secrets of the authenticator apps with it.
+
+    ```bash
+    openssl rand -base64 32 > local.key
+    chmod 600 local.key
+    ```
+
+3. **Configure Packstation:**
+
+    ```yaml
+    auth:
+      local:
+        enabled: true
+        keyFile: /etc/packstation/local.key
+    ui:
+      publicUrl: https://packstation.example.org
+    ```
+
+    To run without an identity provider, leave out `auth.oidc`.
+
+4. **Back up the key,** but not together with the database. If you lose it, all local users need a new setup code.
+
+### Create a local user
+
+Requires the `admin` role:
+
+```bash
+curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  https://packstation.example.org/api/v1/local-users \
+  -d '{"username": "jane", "name": "Jane Doe"}' | jq
+```
+
+The response contains a `setup_code`. Give it to the user in person or by phone. It is valid for 3 days and works once. With it, the user chooses a password and adds the account to an authenticator app:
+
+1. `POST /api/v1/setup` with the setup code returns a new secret for the app.
+2. `POST /api/v1/setup/finish` stores the password, if the code of the app is right.
+
+A password needs 12 to 128 characters. Common passwords and those that contain the username are refused.
+
+A new user has no role. [Grant one](roles.md), or add the user to a [group of Packstation](roles.md#packstation-groups). A username cannot be changed or used again.
+
+### First admin without an identity provider
+
+Run this on the host instead of `packstation init --admin-group`:
+
+```bash
+packstation init --admin-user jane
+```
+
+It prints the setup code.
+
+### Lost phone or forgotten password
+
+Create a new setup code with `POST /api/v1/local-users/{id}/setup-code`. If no admin can sign in, run on the host:
+
+```bash
+packstation setup-code jane
+```
+
+The old password and app stop working at once, and all sessions of the user end.
+
+### Connect the accounts of one person
+
+If a local user also has an account at your identity provider, set `same_person` to the user ID of that account. Files that one of the accounts uploads then count as their own uploads for all of them, so they cannot release them without the role `self_release`. The accounts do not share roles or groups.
+
+### Block a local user
+
+Send `{"blocked": true}` with `PATCH /api/v1/local-users/{id}`, or run [`packstation block-user`](#block-a-user) on the host. Admins cannot undo a block that was set on the host.
+
+### Failed sign-ins
+
+After 5 failed attempts for a username from one network, the user has to wait 5 seconds. Each further attempt doubles the time, up to 15 minutes. An IPv6 network is a `/64`. After 50 failed attempts from all networks together, the wait applies to all of them. Behind a reverse proxy, set [`trustedProxies`](configuration.md#server). Otherwise all users share one network.
+
+The response does not say what was wrong. The reason is in the server log and, if the username exists, in the audit events.
+
 ## Service accounts
 
 Create a service account for automation, such as a CI job that uploads files. It uses the API with tokens from Packstation. Requires the `admin` role.
@@ -118,8 +204,8 @@ To revoke access at once, also for a valid token or a browser session, run on th
 packstation block-user ada@example.org
 ```
 
-The user can be an email address, a Packstation user ID, or the user ID of the provider. A Packstation user ID always takes precedence. If an email address or provider ID matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to restore access. In a browser, the user has to sign in again.
+The user can be an email address, a Packstation user ID, a username, or the user ID of the provider. A Packstation user ID always takes precedence. If an email address, username or provider ID matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to restore access. In a browser, the user has to sign in again.
 
 ## Provider outage
 
-Valid tokens keep working during an outage. A browser session works until its access token expires. After that, requests return `503` until the provider is back. If Packstation is restarted while the provider is down, API requests return `503` until the provider is back.
+Valid tokens keep working during an outage. A browser session works until its access token expires. After that, requests return `503` until the provider is back. Local users can still sign in. If Packstation is restarted while the provider is down, API requests return `503` until the provider is back.

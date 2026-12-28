@@ -26,17 +26,17 @@ func TestLoad(t *testing.T) {
 		want    Config
 		wantErr string
 	}{
-		{name: "defaults", want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, sessions}, Jobs: jobs, UI: UI{TimeZone: "UTC"}}},
+		{name: "defaults", want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, UI: UI{TimeZone: "UTC"}}},
 		{
 			name: "file",
 			file: "listen: :9000\nlog:\n  level: debug\n  format: json\n",
-			want: Config{Listen: ":9000", Log: Log{Level: slog.LevelDebug, Format: "json"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, sessions}, Jobs: jobs, UI: UI{TimeZone: "UTC"}},
+			want: Config{Listen: ":9000", Log: Log{Level: slog.LevelDebug, Format: "json"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, UI: UI{TimeZone: "UTC"}},
 		},
 		{
 			name: "environment wins over the file",
 			file: "listen: :9000\ntls: {certFile: /c, keyFile: /k}\nlog:\n  level: debug\n",
 			env:  map[string]string{"PACKSTATION_TLS_CERT_FILE": "/c2", "PACKSTATION_TLS_KEY_FILE": "/k2", "PACKSTATION_LISTEN": ":9001", "PACKSTATION_LOG_LEVEL": "warn", "PACKSTATION_LOG_FORMAT": "json"},
-			want: Config{Listen: ":9001", TLS: TLS{CertFile: "/c2", KeyFile: "/k2"}, Log: Log{Level: slog.LevelWarn, Format: "json"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, sessions}, Jobs: jobs, UI: UI{TimeZone: "UTC"}},
+			want: Config{Listen: ":9001", TLS: TLS{CertFile: "/c2", KeyFile: "/k2"}, Log: Log{Level: slog.LevelWarn, Format: "json"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, UI: UI{TimeZone: "UTC"}},
 		},
 		{
 			name: "database and storage",
@@ -46,7 +46,7 @@ func TestLoad(t *testing.T) {
 				"PACKSTATION_RELEASE_S3_ALLOW_HTTP": "false", "PACKSTATION_QUARANTINE_PATH": "/q2",
 			},
 			want: Config{
-				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, sessions}, Jobs: jobs, UI: UI{TimeZone: "UTC"},
+				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, UI: UI{TimeZone: "UTC"},
 				Database: Database{URL: "postgres://c@db/p", MigrationURL: "postgres://b@db/p"},
 				Storage: Storage{
 					Quarantine: Store{Path: "/q2"},
@@ -60,7 +60,7 @@ func TestLoad(t *testing.T) {
 			env:  map[string]string{"PACKSTATION_OIDC_API_AUDIENCES": "b, c,", "PACKSTATION_TRUSTED_PROXIES": "", "PACKSTATION_OIDC_ALLOW_HTTP": "true", "PACKSTATION_OIDC_CLIENT_SECRET": "s", "PACKSTATION_OIDC_SCOPES": "openid,groups", "PACKSTATION_SESSION_MAX": "8h", "PACKSTATION_UI_TIME_ZONE": "Europe/Berlin", "PACKSTATION_JOBS_HOLD": "1m", "PACKSTATION_JOBS_ATTEMPTS": "5"},
 			want: Config{
 				Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
-				Auth: Auth{OIDC{Issuer: "https://sso", APIAudiences: []string{"b", "c"}, UserIDClaim: "sub", GroupsClaim: "roles", AllowHTTP: true, ClientID: "ui", ClientSecret: "s", Scopes: []string{"openid", "groups"}}, Session{Idle: 10 * time.Minute, Max: 8 * time.Hour}},
+				Auth: Auth{OIDC: OIDC{Issuer: "https://sso", APIAudiences: []string{"b", "c"}, UserIDClaim: "sub", GroupsClaim: "roles", AllowHTTP: true, ClientID: "ui", ClientSecret: "s", Scopes: []string{"openid", "groups"}}, Session: Session{Idle: 10 * time.Minute, Max: 8 * time.Hour}},
 				UI:   UI{PublicURL: "https://p", TimeZone: "Europe/Berlin"},
 				Jobs: Jobs{Hold: time.Minute, MaxScanTime: 2 * time.Hour, Attempts: 5, Pause: 30 * time.Second},
 			},
@@ -142,7 +142,7 @@ func TestCheckServe(t *testing.T) {
 		{"quarantine inside release", Store{Path: dir + "/q"}, Store{Path: dir}, "separate directories"},
 		{"the same bucket", bucket("https://s3", "q"), bucket("https://S3:443/", "q"), "separate buckets"},
 	} {
-		c := Config{Jobs: jobs, UI: UI{TimeZone: "UTC"}, Auth: Auth{oidc, sessions}, Database: Database{URL: "postgres://a@db/p"}, Storage: Storage{Quarantine: tt.quarantine, Release: tt.release}}
+		c := Config{Jobs: jobs, UI: UI{TimeZone: "UTC"}, Auth: Auth{OIDC: oidc, Session: sessions}, Database: Database{URL: "postgres://a@db/p"}, Storage: Storage{Quarantine: tt.quarantine, Release: tt.release}}
 		err := c.CheckServe()
 		if (err == nil) != (tt.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tt.wantErr)) {
 			t.Errorf("%s: got %v, want %q", tt.name, err, tt.wantErr)
@@ -153,7 +153,7 @@ func TestCheckServe(t *testing.T) {
 	}
 	good := Config{
 		Jobs: jobs, UI: UI{TimeZone: "UTC"},
-		Auth: Auth{oidc, sessions}, Database: Database{URL: "postgres://a@db/p"},
+		Auth: Auth{OIDC: oidc, Session: sessions}, Database: Database{URL: "postgres://a@db/p"},
 		Storage: Storage{Quarantine: Store{Path: dir + "/q"}, Release: Store{Path: dir + "/r"}},
 	}
 	for name, change := range map[string]func(*Config){
@@ -179,15 +179,27 @@ func TestCheckServe(t *testing.T) {
 		"client, no address":   func(c *Config) { c.Auth.OIDC.ClientID = "ui" },
 		"secret, no client":    func(c *Config) { c.Auth.OIDC.ClientSecret = "geheim" },
 		"no scope openid":      func(c *Config) { c.Auth.OIDC.ClientID, c.UI.PublicURL = "ui", "https://p.example.org" },
-		"idle for a minute":    func(c *Config) { c.Auth.Session.Idle = time.Minute },
-		"idle beyond the end":  func(c *Config) { c.Auth.Session.Idle = 13 * time.Hour },
-		"proxy by name":        func(c *Config) { c.TrustedProxies = []string{"proxy.example.org"} },
+		"local without a key":  func(c *Config) { c.Auth.Local.Enabled, c.UI.PublicURL = true, "https://p.example.org" },
+		"local, no address":    func(c *Config) { c.Auth.Local = Local{true, "/key"} },
+		"no way to sign in":    func(c *Config) { c.Auth.OIDC.Issuer, c.Auth.OIDC.APIAudiences = "", nil },
+		"client, no provider": func(c *Config) {
+			c.Auth.OIDC = OIDC{ClientID: "ui", Scopes: scopes}
+			c.Auth.Local, c.UI.PublicURL = Local{true, "/key"}, "https://p.example.org"
+		},
+		"idle for a minute":   func(c *Config) { c.Auth.Session.Idle = time.Minute },
+		"idle beyond the end": func(c *Config) { c.Auth.Session.Idle = 13 * time.Hour },
+		"proxy by name":       func(c *Config) { c.TrustedProxies = []string{"proxy.example.org"} },
 	} {
 		c := good
 		change(&c)
 		if err := c.CheckServe(); err == nil || strings.Contains(err.Error(), "geheim") {
 			t.Errorf("%s: got %v", name, err)
 		}
+	}
+	onlyLocal := good
+	onlyLocal.Auth.OIDC, onlyLocal.Auth.Local, onlyLocal.UI.PublicURL = OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Local{true, "/key"}, "https://p.example.org"
+	if err := onlyLocal.CheckServe(); err != nil {
+		t.Errorf("without a provider: %v", err)
 	}
 	good.TLS = TLS{CertFile: "/c", KeyFile: "/k"}
 	good.UI.PublicURL, good.Auth.OIDC.ClientID, good.Auth.OIDC.ClientSecret, good.Auth.OIDC.Scopes = "https://p.example.org:8443", "ui", "s", scopes

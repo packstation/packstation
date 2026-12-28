@@ -15,6 +15,7 @@ import (
 
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/local"
 )
 
 const (
@@ -31,6 +32,8 @@ type Options struct {
 	}
 	// Browsers is nil if people cannot sign in with a browser.
 	Browsers *Browsers
+	// Local is nil if local users are turned off. It needs Browsers.
+	Local *local.Users
 	// Ready reports whether the database and the stores can be reached.
 	Ready func(context.Context) error
 	// Proxies are the reverse proxies whose X-Forwarded-For names the client.
@@ -62,6 +65,10 @@ func (a *api) routes() []route {
 		{pattern: "GET /sign-in", query: []string{"return_to"}, public: a.answer(a.signIn)},
 		{pattern: "GET " + callbackPath, public: a.answer(a.finishSignIn)},
 		{pattern: "GET /api/v1/session", action: "session.read", handler: a.readSession},
+		{pattern: "POST /api/v1/session", public: a.answer(a.signInLocal)},
+		{pattern: "GET /api/v1/sign-in-methods", public: a.answer(a.signInMethods)},
+		{pattern: "POST /api/v1/setup", public: a.answer(a.startSetup)},
+		{pattern: "POST /api/v1/setup/finish", public: a.answer(a.finishSetup)},
 		{pattern: "DELETE /api/v1/session", public: a.answer(a.signOut)},
 
 		{pattern: "GET /api/v1/me", action: "user.read", handler: a.me},
@@ -79,6 +86,12 @@ func (a *api) routes() []route {
 		{pattern: "GET /api/v1/grants", action: "grant.list", query: []string{"limit", "cursor"}, handler: a.listGrants, needs: []access.Permission{access.RBACManage}},
 		{pattern: "POST /api/v1/grants", action: "grant.create", handler: a.createGrant, needs: []access.Permission{access.RBACManage}},
 		{pattern: "DELETE /api/v1/grants/{id}", action: "grant.delete", handler: a.deleteGrant, needs: []access.Permission{access.RBACManage}},
+
+		{pattern: "GET /api/v1/local-users", action: "local_user.list", query: []string{"limit", "cursor"}, handler: a.listLocalUsers, needs: []access.Permission{access.RBACManage}},
+		{pattern: "POST /api/v1/local-users", action: "local_user.create", handler: a.createLocalUser, needs: []access.Permission{access.RBACManage}},
+		{pattern: "GET /api/v1/local-users/{id}", action: "local_user.read", handler: a.readLocalUser, needs: []access.Permission{access.RBACManage}},
+		{pattern: "PATCH /api/v1/local-users/{id}", action: "local_user.update", handler: a.updateLocalUser, needs: []access.Permission{access.RBACManage}},
+		{pattern: "POST /api/v1/local-users/{id}/setup-code", action: "local_user.setup_code", handler: a.createSetupCode, needs: []access.Permission{access.RBACManage}},
 
 		{pattern: "GET /api/v1/service-accounts", action: "service_account.list", query: []string{"limit", "cursor"}, handler: a.listServices, needs: []access.Permission{access.RBACManage}},
 		{pattern: "POST /api/v1/service-accounts", action: "service_account.create", handler: a.createService, needs: []access.Permission{access.RBACManage}},

@@ -206,7 +206,12 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 		}
 		return caller{}, err
 	}
-	user, err := access.Identify(ctx, a.DB, token)
+	var user access.User
+	if open != nil && open.Token.Issuer == access.Local {
+		user, err = access.IdentifyLocal(ctx, a.DB, open.UserID, background(r))
+	} else {
+		user, err = access.Identify(ctx, a.DB, token)
+	}
 	if errors.Is(err, access.ErrBlocked) {
 		return caller{}, a.unauthenticated(source, "blocked", "user_id", user.ID)
 	}
@@ -244,10 +249,13 @@ func bearer(r *http.Request) string {
 // refusedToken says why a token or a session is not accepted.
 type refusedToken struct{ error }
 
+// background reports whether a page made this request on its own, without the person.
+func background(r *http.Request) bool { return r.Header.Get("X-Packstation-Background") == "true" }
+
 // token returns what is known about the caller from the token in the request, or from the session of the browser.
 func (a *api) token(ctx context.Context, r *http.Request) (auth.Token, *session.Session, error) {
 	if a.withSession(r) {
-		s, err := a.Browsers.Sessions.Open(ctx, sessionID(r), r.Header.Get("X-Packstation-Background") == "true")
+		s, err := a.Browsers.Sessions.Open(ctx, sessionID(r), background(r))
 		if errors.Is(err, session.ErrEnded) {
 			err = refusedToken{err}
 		}

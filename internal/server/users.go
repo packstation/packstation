@@ -23,10 +23,11 @@ func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
 		ID          string              `json:"id"`
 		Name        string              `json:"name"`
 		Source      string              `json:"source"`
+		Username    string              `json:"username,omitempty"`
 		Groups      []access.Group      `json:"groups"`
 		Permissions []access.Permission `json:"permissions"`
 		Uploads     any                 `json:"uploads_from,omitempty"`
-	}{c.ID, c.Name, c.Source, append([]access.Group{}, groups...), append([]access.Permission{}, c.Permissions...), uploadsFrom(c.User, uploads)})
+	}{c.ID, c.Name, c.Source, c.Username, append([]access.Group{}, groups...), append([]access.Permission{}, c.Permissions...), uploadsFrom(c.User, uploads)})
 	return nil
 }
 

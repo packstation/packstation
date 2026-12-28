@@ -63,8 +63,16 @@ type Jobs struct {
 
 // Auth says who can sign in.
 type Auth struct {
-	OIDC    OIDC    `yaml:"oidc"`
+	OIDC    OIDC    `yaml:"oidc"` // can be left out with local users
+	Local   Local   `yaml:"local"`
 	Session Session `yaml:"session"`
+}
+
+// Local is for users who sign in with a password in Packstation.
+type Local struct {
+	Enabled bool `yaml:"enabled"` // (PACKSTATION_LOCAL_ENABLED)
+	// KeyFile has 32 random bytes as base64. They encrypt the second factors in the database (PACKSTATION_LOCAL_KEY_FILE).
+	KeyFile string `yaml:"keyFile"`
 }
 
 // Session says how long a browser stays signed in.
@@ -139,8 +147,8 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 	cfg := Config{
 		Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
 		Auth: Auth{
-			OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: []string{"openid", "profile", "email", "offline_access"}},
-			Session{Idle: time.Hour, Max: 12 * time.Hour},
+			OIDC:    OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: []string{"openid", "profile", "email", "offline_access"}},
+			Session: Session{Idle: time.Hour, Max: 12 * time.Hour},
 		},
 		Jobs: Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second},
 		UI:   UI{TimeZone: "UTC"},
@@ -168,6 +176,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"OIDC_GROUPS_CLAIM":        &cfg.Auth.OIDC.GroupsClaim,
 		"OIDC_CLIENT_ID":           &cfg.Auth.OIDC.ClientID,
 		"OIDC_CLIENT_SECRET":       &cfg.Auth.OIDC.ClientSecret,
+		"LOCAL_KEY_FILE":           &cfg.Auth.Local.KeyFile,
 		"UI_PUBLIC_URL":            &cfg.UI.PublicURL,
 		"UI_TIME_ZONE":             &cfg.UI.TimeZone,
 		"QUARANTINE_PATH":          &cfg.Storage.Quarantine.Path,
@@ -202,6 +211,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		}
 	}
 	for name, field := range map[string]*bool{
+		"PACKSTATION_LOCAL_ENABLED":            &cfg.Auth.Local.Enabled,
 		"PACKSTATION_OIDC_ALLOW_HTTP":          &cfg.Auth.OIDC.AllowHTTP,
 		"PACKSTATION_QUARANTINE_S3_ALLOW_HTTP": &cfg.Storage.Quarantine.S3.AllowHTTP,
 		"PACKSTATION_RELEASE_S3_ALLOW_HTTP":    &cfg.Storage.Release.S3.AllowHTTP,
@@ -262,11 +272,16 @@ func (c Config) CheckServe() error {
 	if (c.TLS.CertFile == "") != (c.TLS.KeyFile == "") {
 		return errors.New("tls: set certFile and keyFile, or neither")
 	}
-	if err := c.Auth.OIDC.check(); err != nil {
-		return fmt.Errorf("auth.oidc: %w", err)
+	if o := c.Auth.OIDC; c.HasProvider() || len(o.APIAudiences) > 0 || o.ClientID != "" || !c.Auth.Local.Enabled {
+		if err := o.check(); err != nil {
+			return fmt.Errorf("auth.oidc: %w", err)
+		}
 	}
 	if err := c.UI.check(); err != nil {
 		return fmt.Errorf("ui: %w", err)
+	}
+	if l := c.Auth.Local; l.Enabled && (l.KeyFile == "" || c.UI.PublicURL == "") {
+		return errors.New("auth.local: local users also need keyFile and ui.publicUrl")
 	}
 	if o := c.Auth.OIDC; o.ClientID != "" && c.UI.PublicURL == "" {
 		return errors.New("auth.oidc.clientId: sign-in with a browser also needs ui.publicUrl")
@@ -347,6 +362,9 @@ func asBrowsersSendIt(address string) bool {
 	}
 	return address == "https://"+host
 }
+
+// HasProvider reports whether users of an identity provider can sign in.
+func (c Config) HasProvider() bool { return c.Auth.OIDC.Issuer != "" }
 
 func (o OIDC) check() error {
 	if o.Issuer == "" || len(o.APIAudiences) == 0 || slices.Contains(o.APIAudiences, "") {

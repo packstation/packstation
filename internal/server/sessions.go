@@ -31,8 +31,8 @@ const (
 
 // Browsers is the sign-in with a browser.
 type Browsers struct {
-	PublicURL string // scheme and host that people open, without a path
-	Provider  *auth.Browser
+	PublicURL string        // scheme and host that people open, without a path
+	Provider  *auth.Browser // nil: only local users can sign in
 	Sessions  *session.Sessions
 }
 
@@ -57,7 +57,7 @@ func signInFailed() error {
 
 // signIn sends the browser to the identity provider.
 func (a *api) signIn(w http.ResponseWriter, r *http.Request) error {
-	if a.Browsers == nil {
+	if a.Browsers == nil || a.Browsers.Provider == nil {
 		return notConfigured()
 	}
 	if err := checkQuery(r, []string{"return_to"}); err != nil {
@@ -124,7 +124,7 @@ func seeOther(w http.ResponseWriter, to string) {
 
 // finishSignIn is where the identity provider sends the browser afterwards.
 func (a *api) finishSignIn(w http.ResponseWriter, r *http.Request) error {
-	if a.Browsers == nil {
+	if a.Browsers == nil || a.Browsers.Provider == nil {
 		return notConfigured()
 	}
 	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
@@ -220,9 +220,10 @@ func (a *api) sameSite(next http.Handler) http.Handler {
 	protection := http.NewCrossOriginProtection()
 	fromOutside := func(r *http.Request) bool {
 		safe := r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
-		if !safe && r.Header.Get("Sec-Fetch-Site") == "" && a.withSession(r) {
-			// An older browser. The library would accept a request without Origin, and one that fits the Host header.
-			return r.Header.Get("Origin") != a.Browsers.PublicURL
+		// An older browser. The library would accept a request with a session but without Origin, and one whose Origin
+		// fits the Host header.
+		if origin := r.Header.Get("Origin"); !safe && r.Header.Get("Sec-Fetch-Site") == "" && a.Browsers != nil && (origin != "" || a.withSession(r)) {
+			return origin != a.Browsers.PublicURL
 		}
 		return protection.Check(r) != nil
 	}
@@ -240,13 +241,17 @@ func (a *api) readSession(w http.ResponseWriter, _ *http.Request, c caller) erro
 	if c.session == nil {
 		return noSession()
 	}
-	idle, latest := a.Browsers.Sessions.Ends(*c.session)
-	write(w, http.StatusOK, struct {
+	a.writeSession(w, http.StatusOK, *c.session)
+	return nil
+}
+
+func (a *api) writeSession(w http.ResponseWriter, status int, s session.Session) {
+	idle, latest := a.Browsers.Sessions.Ends(s)
+	write(w, status, struct {
 		Created time.Time `json:"created_at"`
 		Idle    time.Time `json:"idle_until"`
 		Latest  time.Time `json:"ends_at"`
-	}{c.session.Created, idle, latest})
-	return nil
+	}{s.Created, idle, latest})
 }
 
 func noSession() error {
@@ -264,7 +269,7 @@ func (a *api) signOut(w http.ResponseWriter, r *http.Request) error {
 		return noSession()
 	}
 	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
-	err := a.Browsers.Sessions.End(ctx, sessionID(r), source)
+	ended, err := a.Browsers.Sessions.End(ctx, sessionID(r), source)
 	if errors.Is(err, session.ErrEnded) {
 		return a.unauthenticated(source, err.Error())
 	}
@@ -272,8 +277,10 @@ func (a *api) signOut(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var provider *string
-	if s := a.Browsers.Provider.SignOutURL(); s != "" {
-		provider = &s
+	if ended.Token.Issuer != access.Local {
+		if s := a.Browsers.Provider.SignOutURL(); s != "" {
+			provider = &s
+		}
 	}
 	http.SetCookie(w, cookie(sessionCookie, "", 0))
 	write(w, http.StatusOK, map[string]*string{"provider_sign_out_url": provider})

@@ -27,6 +27,21 @@ type Person struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`   // from the token, so it can be anything
 	Source string `json:"source"` // where they sign in, for a page that tells users with the same name apart
+	// Username is only for local users.
+	Username *string `json:"username,omitempty"`
+}
+
+// PersonColumns lists the columns for NewPerson of a table of users.
+func PersonColumns(table string) string {
+	return fmt.Sprintf("%[1]s.id, %[1]s.name, %[1]s.issuer, CASE WHEN %[1]s.issuer = 'local' THEN %[1]s.subject END", table)
+}
+
+// NewPerson makes a Person from the PersonColumns, or nil if there is none.
+func NewPerson(id, name, source, username *string) *Person {
+	if id == nil {
+		return nil
+	}
+	return &Person{*id, *name, *source, username}
 }
 
 // Grant gives a role to a group or to a user.
@@ -54,24 +69,19 @@ type NewGrant struct {
 const grantsLock = 7225_8473
 
 var selectGrants = `
-	SELECT g.id, g.role, r.id, r.name, r.display_name, u.id, u.name, u.issuer, ` + fmt.Sprintf(selectUploads, "g.from_groups", "g.from_users") + `,
-		g.expires_at, g.created_at, c.id, c.name, c.issuer
+	SELECT g.id, g.role, r.id, r.name, r.display_name, ` + PersonColumns("u") + `, ` + fmt.Sprintf(selectUploads, "g.from_groups", "g.from_users") + `,
+		g.expires_at, g.created_at, ` + PersonColumns("c") + `
 	FROM grants g LEFT JOIN groups r ON r.name = g.group_name LEFT JOIN users u ON u.id = g.user_id LEFT JOIN users c ON c.id = g.created_by`
 
 func scanGrant(row pgx.CollectableRow) (Grant, error) {
 	var g Grant
-	var group, groupName, displayName, user, name, source, by, byName, bySource *string
-	err := row.Scan(&g.ID, &g.Role, &group, &groupName, &displayName, &user, &name, &source, &g.Uploads, &g.ExpiresAt, &g.CreatedAt, &by, &byName, &bySource)
+	var group, groupName, displayName, user, name, source, username, by, byName, bySource, byUsername *string
+	err := row.Scan(&g.ID, &g.Role, &group, &groupName, &displayName, &user, &name, &source, &username, &g.Uploads, &g.ExpiresAt, &g.CreatedAt, &by, &byName, &bySource, &byUsername)
 	g.Uploads.setKinds()
 	if group != nil {
 		g.Group = &Group{ID: *group, Name: *groupName, DisplayName: displayName, Kind: kind(*groupName)}
 	}
-	if user != nil {
-		g.User = &Person{*user, *name, *source}
-	}
-	if by != nil {
-		g.CreatedBy = &Person{*by, *byName, *bySource}
-	}
+	g.User, g.CreatedBy = NewPerson(user, name, source, username), NewPerson(by, byName, bySource, byUsername)
 	return g, err
 }
 
@@ -265,6 +275,27 @@ func Init(ctx context.Context, db interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 }, adminGroup string, by audit.Source,
 ) (Grant, error) {
+	return firstAdmin(ctx, db, by, func(pgx.Tx) (NewGrant, error) { return NewGrant{Role: Admin, Group: adminGroup}, nil })
+}
+
+// InitLocal creates a local user and gives them the admin role. It returns their setup code, and fails if somebody can
+// already be an admin.
+func InitLocal(ctx context.Context, db interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}, username string, by audit.Source,
+) (g Grant, code string, err error) {
+	g, err = firstAdmin(ctx, db, by, func(tx pgx.Tx) (NewGrant, error) {
+		var u LocalUser
+		u, code, err = AddLocalUser(ctx, tx, NewLocalUser{Username: username, Destination: Main}, by)
+		return NewGrant{Role: Admin, UserID: u.ID}, err
+	})
+	return g, code, err
+}
+
+func firstAdmin(ctx context.Context, db interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}, by audit.Source, who func(tx pgx.Tx) (NewGrant, error),
+) (Grant, error) {
 	var g Grant
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
@@ -277,8 +308,10 @@ func Init(ctx context.Context, db interface {
 		if done {
 			return errors.New("there already is an admin, use packstation grant to add another one")
 		}
-		var err error
-		g, err = AddGrant(ctx, tx, NewGrant{Role: Admin, Group: adminGroup}, by)
+		n, err := who(tx)
+		if err == nil {
+			g, err = AddGrant(ctx, tx, n, by)
+		}
 		return err
 	})
 	return g, err

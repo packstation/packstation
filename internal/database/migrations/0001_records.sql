@@ -9,6 +9,7 @@ CREATE TABLE users (
     token_groups text[] NOT NULL DEFAULT '{}', -- in the newest token. Only to show who has access: rights come from the token of a request.
     token_at     timestamptz,                  -- when that token was issued
     blocked_at timestamptz,   -- set: every request is refused
+    blocked_by text REFERENCES users, -- null: a command on the host, and only there it can be undone
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (issuer, subject)
 );
@@ -85,6 +86,34 @@ CREATE TABLE idempotency_keys (
     PRIMARY KEY (user_id, key)
 );
 CREATE INDEX ON idempotency_keys (created_at);
+
+-- People who sign in with a password here. Their issuer is "local", and the subject is their username.
+CREATE TABLE local_users (
+    user_id          text PRIMARY KEY REFERENCES users,
+    destination      text NOT NULL,        -- the only place where they can sign in
+    setup_hash       bytea UNIQUE,         -- SHA-256 of the setup code. Null: it was used.
+    setup_expires_at timestamptz,
+    setup_secret     bytea,                -- the second factor that is being set up
+    password         text,                 -- Argon2id, with its parameters and salt. Null: not set up.
+    secret           bytea,                -- of the second factor. Both are encrypted with a key that is not in the database.
+    used_step        bigint NOT NULL DEFAULT 0, -- time step of the newest code that was used, so that each works once
+    used_at          timestamptz,          -- last request, exact to a minute
+    CHECK ((password IS NULL) = (secret IS NULL)),
+    CHECK ((setup_hash IS NULL) = (setup_expires_at IS NULL)),
+    CHECK ((setup_hash IS NULL) = (password IS NOT NULL))
+);
+
+-- Which user of the identity provider is the same person as a local user, and when. A connection that has ended still
+-- counts for the uploads from its time.
+CREATE TABLE same_persons (
+    local_user text NOT NULL REFERENCES local_users,
+    user_id    text NOT NULL REFERENCES users,
+    since      timestamptz NOT NULL,
+    until      timestamptz
+);
+CREATE UNIQUE INDEX ON same_persons (local_user) WHERE until IS NULL;
+CREATE INDEX ON same_persons (local_user);
+CREATE INDEX ON same_persons (user_id);
 
 -- Users for automation. Their issuer is "service", and the subject is their name.
 CREATE TABLE service_accounts (

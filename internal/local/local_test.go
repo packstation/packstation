@@ -1,0 +1,157 @@
+package local
+
+import (
+	"encoding/base64"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCheckPassword(t *testing.T) {
+	for password, want := range map[string]string{
+		"correct horse battery":           "",
+		"eleven char":                     "Use 12",
+		"            ":                    "",
+		strings.Repeat("a\u0308", 11):     "Use 12", // 22 code points, but 11 characters
+		strings.Repeat("\u00e4b", 6):      "",
+		strings.Repeat("x\U0001F600", 64): "",
+		strings.Repeat("x\U0001F600", 65): "Use 12",
+		"Qwerty123456":                    "too common",
+		"1QAZ2wsx3edc":                    "too common",
+		"my name is JANE.D okay":          "username",
+	} {
+		if got := checkPassword(password, "jane.d"); got == "" != (want == "") || !strings.Contains(got, want) {
+			t.Errorf("%q: %q, want %q", password, got, want)
+		}
+	}
+	if got := checkPassword("just a password", "a"); got != "" {
+		t.Errorf("a username of one letter: %s", got)
+	}
+}
+
+func TestPasswordHash(t *testing.T) {
+	stored := hashPassword("caf\u00e9 au lait 12")
+	if !strings.HasPrefix(stored, "$argon2id$v=19$m=19456,t=2,p=1$") || stored == hashPassword("caf\u00e9 au lait 12") {
+		t.Errorf("stored as %s", stored)
+	}
+	for password, want := range map[string]bool{"caf\u00e9 au lait 12": true, "cafe\u0301 au lait 12": true, "cafe au lait 12": false, "": false} {
+		if got, err := samePassword(password, stored); err != nil || got != want {
+			t.Errorf("%q: %v, %v", password, got, err)
+		}
+	}
+	for _, broken := range []string{"", "x", "$argon2i$v=19$m=19456,t=2,p=1$AAAA$AAAA", stored[:len(stored)-4], strings.Replace(stored, "v=19", "v=16", 1), strings.Replace(stored, "m=", "x=", 1)} {
+		if got, err := samePassword("caf\u00e9 au lait 12", broken); err == nil || got {
+			t.Errorf("%q was read", broken)
+		}
+	}
+}
+
+// The values are from RFC 6238, appendix B, without the first two digits.
+func TestCodes(t *testing.T) {
+	secret := []byte("12345678901234567890")
+	for at, want := range map[int64]string{59: "287082", 1111111109: "081804", 1111111111: "050471", 1234567890: "005924", 2000000000: "279037", 20000000000: "353130"} {
+		if got := codeAt(secret, at/codeTime); got != want {
+			t.Errorf("at %d: %s, want %s", at, got, want)
+		}
+	}
+	now := time.Unix(59, 0) // step 1
+	for name, tt := range map[string]struct {
+		code string
+		used int64
+		want int64
+	}{
+		"now":            {"287082", 0, 1},
+		"with a space":   {" 287 082", 0, 1},
+		"used":           {"287082", 1, 0},
+		"a step ago":     {codeAt(secret, 0), -1, 0},
+		"next":           {codeAt(secret, 2), 1, 2},
+		"two steps away": {codeAt(secret, 3), 0, 0},
+		"empty":          {"", 0, 0},
+		"wrong":          {"287083", 0, 0},
+	} {
+		if step, ok := matchCode(secret, tt.code, tt.used, now); step != tt.want || ok != (tt.want != 0 || name == "a step ago") {
+			t.Errorf("%s: step %d, %v", name, step, ok)
+		}
+	}
+	if got := secretURI(secret, "packstation.example.org", "jane"); got != "otpauth://totp/packstation.example.org:jane?issuer=packstation.example.org&secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" {
+		t.Error(got)
+	}
+}
+
+func TestAttempts(t *testing.T) {
+	now := time.Unix(1e9, 0)
+	a := attempts{now: func() time.Time { return now }, all: map[[32]byte]*failed{}}
+	try := func(name, ip string, want time.Duration) {
+		t.Helper()
+		if got := a.waiting(name, ip); got != want {
+			t.Errorf("%s from %s has to wait %v, want %v", name, ip, got, want)
+		}
+		if got := a.begin(name, ip); got != want {
+			t.Errorf("%s from %s: begin says %v, want %v", name, ip, got, want)
+		}
+	}
+	for range 5 {
+		try("jane", "10.0.0.1", 0)
+	}
+	for _, wait := range []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second, 160 * time.Second, 320 * time.Second, 640 * time.Second, 15 * time.Minute, 15 * time.Minute} {
+		try("jane", "10.0.0.1", wait)
+		try("jane", "::ffff:10.0.0.1", wait)
+		now = now.Add(wait - time.Second)
+		try("jane", "10.0.0.1", time.Second)
+		now = now.Add(time.Second)
+		try("jane", "10.0.0.1", 0)
+	}
+	try("jane", "10.0.0.2", 0)
+	try("eve", "10.0.0.1", 0)
+	now = now.Add(maxWait + forgetAfter + time.Second)
+	for range 5 {
+		try("jane", "10.0.0.1", 0)
+	}
+
+	for i := range 5 {
+		try("v6", fmt.Sprintf("2001:db8:1:2:%d::1", i), 0)
+	}
+	try("v6", "2001:db8:1:2::9", 5*time.Second)
+	try("v6", "2001:db8:1:3::1", 0)
+
+	for range 4 {
+		try("kim", "10.0.0.3", 0)
+	}
+	try("kim", "10.0.0.3", 0)
+	a.succeeded("kim", "10.0.0.3")
+	for range 5 {
+		try("kim", "10.0.0.3", 0)
+	}
+
+	// From many networks, more attempts are free, because a stranger could keep somebody out this way.
+	for i := range freeAttemptsAll {
+		try("bob", fmt.Sprintf("10.1.%d.1", i), 0)
+	}
+	try("bob", "10.2.0.1", 5*time.Second)
+	now = now.Add(5 * time.Second)
+	try("bob", "10.2.0.1", 0)
+	a.succeeded("bob", "10.2.0.1")
+	if n := a.all[func() [32]byte { _, all := keys("bob", ""); return all }()].n; n != freeAttemptsAll {
+		t.Errorf("after a sign-in, %d attempts from other networks count, want %d", n, freeAttemptsAll)
+	}
+	now = now.Add(maxWait + forgetAfter + time.Minute)
+	a.begin("last", "10.0.0.1")
+	if len(a.all) != 2 {
+		t.Errorf("%d counters were kept", len(a.all)-2)
+	}
+}
+
+func TestReadKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key")
+	for text, want := range map[string]bool{base64.StdEncoding.EncodeToString(make([]byte, 32)) + "\n": true, "": false, base64.StdEncoding.EncodeToString(make([]byte, 16)): false, "geheim": false} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if key, err := ReadKey(path); (err == nil && len(key) == 32) != want || err != nil && strings.Contains(err.Error(), "geheim") {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+}

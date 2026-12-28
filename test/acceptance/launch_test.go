@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,7 @@ import (
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/database/dbtest"
+	localusers "github.com/podcd/packstation/internal/local"
 	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/session"
@@ -69,11 +71,15 @@ func launch(o options) (url string, stop func(), err error) {
 	log := slog.New(slog.DiscardHandler)
 	tokens := auth.New(auth.Config{Issuer: o.issuer, Audiences: []string{o.apiAudience}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: true, Log: log})
 	provider := tokens.Browser(o.clientID, o.clientSecret, server.CallbackURL(o.publicURL), []string{"openid", "profile", "email", "offline_access"})
+	sessions := &session.Sessions{Store: session.Database{Pool: db}, Idle: time.Hour, Max: 12 * time.Hour, Issuer: o.issuer, Refresher: provider, Local: true, Log: log}
+	users, err := localusers.New(db, sessions, []byte(strings.Repeat("k", 32)), "packstation.example", nil)
+	if err != nil {
+		db.Close()
+		return "", nil, errors.Join(err, drop())
+	}
 	srv := httptest.NewServer(server.Handler(server.Options{
-		DB: db, Log: log, Ready: db.Ping, Tokens: tokens,
-		Browsers: &server.Browsers{PublicURL: o.publicURL, Provider: provider, Sessions: &session.Sessions{
-			Store: session.Database{Pool: db}, Idle: time.Hour, Max: 12 * time.Hour, Issuer: o.issuer, Refresher: provider, Log: log,
-		}},
+		DB: db, Log: log, Ready: db.Ping, Tokens: tokens, Local: users,
+		Browsers: &server.Browsers{PublicURL: o.publicURL, Provider: provider, Sessions: sessions},
 	}))
 	return srv.URL, func() {
 		srv.Close()

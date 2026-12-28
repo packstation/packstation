@@ -176,8 +176,8 @@ func (a *api) listTokens(w http.ResponseWriter, r *http.Request, _ caller) error
 }
 
 func (a *api) createToken(w http.ResponseWriter, r *http.Request, c caller) error {
-	if len(r.Header.Values("Idempotency-Key")) > 0 {
-		return badRequest("This request does not take an Idempotency-Key, because the token would have to be stored to send it again.")
+	if err := noKey(r, "token"); err != nil {
+		return err
 	}
 	var in struct {
 		Name        string     `json:"name"`

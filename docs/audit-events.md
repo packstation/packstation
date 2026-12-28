@@ -12,7 +12,7 @@ Requires the `auditor` or `admin` role. Filter by user, action, filename or time
 curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/events?filename=report' | jq
 ```
 
-Requests with an invalid token are written to the server log only.
+Requests with an invalid token are written to the server log only. A failed sign-in of a [local user](sign-in.md#local-users) is an event with the action `session.create` and the result `refused`. If the username does not exist, it is only in the server log.
 
 ## Export events
 

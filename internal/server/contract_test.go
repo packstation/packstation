@@ -20,8 +20,6 @@ import (
 // notBuilt lists the operations of the contract that the server does not have yet. Remove an operation
 // when you add its route.
 var notBuilt = []string{
-	"getSignInMethods", "startSetup", "finishSetup", "signInLocal",
-	"listLocalUsers", "createLocalUser", "getLocalUser", "updateLocalUser", "createSetupCode",
 	"createSubmission", "listSubmissions", "countSubmissions", "getSubmission", "uploadContent", "listInspections", "listHistory",
 	"releaseSubmission", "rejectSubmission", "retrySubmission", "cancelSubmission",
 	"listReleases", "getRelease", "downloadRelease", "checkDownload", "revokeRelease",

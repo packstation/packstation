@@ -34,20 +34,18 @@ func Current(ctx context.Context, db interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }) (Version, error) {
 	var v Version
-	var by, name, source *string
+	var by, name, source, username *string
 	err := db.QueryRow(ctx, `
-		SELECT p.version, p.document, p.created_at, u.id, u.name, u.issuer
+		SELECT p.version, p.document, p.created_at, `+access.PersonColumns("u")+`
 		FROM policy_versions p LEFT JOIN users u ON u.id = p.created_by ORDER BY p.version DESC LIMIT 1`).
-		Scan(&v.Number, &v.Document, &v.SavedAt, &by, &name, &source)
+		Scan(&v.Number, &v.Document, &v.SavedAt, &by, &name, &source, &username)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, errors.New("there is no policy: run packstation init")
 	}
 	if err != nil {
 		return Version{}, fmt.Errorf("read policy: %w", err)
 	}
-	if by != nil {
-		v.SavedBy = &access.Person{ID: *by, Name: *name, Source: *source}
-	}
+	v.SavedBy = access.NewPerson(by, name, source, username)
 	return v, nil
 }
 

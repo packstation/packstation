@@ -17,10 +17,15 @@ import (
 type Database struct{ Pool *pgxpool.Pool }
 
 // Add implements Store. The error is access.ErrBlocked if the user was blocked meanwhile.
-func (d Database) Add(ctx context.Context, s Session, old []byte, created, seen time.Time, by audit.Source) error {
+func (d Database) Add(ctx context.Context, s Session, old []byte, created, seen time.Time, claim Claim, by audit.Source) error {
 	err := audit.Change(ctx, d.Pool, func(tx pgx.Tx) (audit.Event, error) {
 		if err := access.Recheck(ctx, tx, access.User{ID: s.UserID}); err != nil {
 			return audit.Event{}, err
+		}
+		if claim != nil {
+			if err := claim(ctx, tx); err != nil {
+				return audit.Event{}, err
+			}
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE id_hash = $1 OR created_at <= $2 OR seen_at <= $3", old, created, seen); err != nil {
 			return audit.Event{}, err

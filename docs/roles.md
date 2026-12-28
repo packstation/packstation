@@ -9,7 +9,7 @@ Roles are granted to groups of the identity provider or to single users. New use
 | `auditor` | Read audit events |
 | `security_officer` | Edit the compliance form |
 | `admin` | All of the above, and manage roles, policy and components |
-| `self_release` | Release your own uploads, and those of service accounts you are responsible for. Requires `releaser`. |
+| `self_release` | Release your own uploads, including those of your [other accounts](sign-in.md#connect-the-accounts-of-one-person) and of service accounts you are responsible for. Requires `releaser`. |
 
 Downloads do not need a role. They depend on the users and groups a file was released to.
 

@@ -203,6 +203,7 @@ paths:
                   secret: {type: string, pattern: "^[A-Z2-7]{32}$", description: "For typing into the app. The app uses SHA-1, 6 digits and 30 seconds, which is the default everywhere."}
                   otpauth_uri: {type: string, pattern: "^otpauth://totp/", description: The same secret for a QR code}
         "400": {$ref: "#/components/responses/SignInFailed"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "422": {$ref: "#/components/responses/Invalid"}
         default: {$ref: "#/components/responses/Failed"}
@@ -236,6 +237,7 @@ paths:
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
         "400": {$ref: "#/components/responses/SignInFailed"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "422": {$ref: "#/components/responses/Invalid"}
         default: {$ref: "#/components/responses/Failed"}
@@ -3042,6 +3044,10 @@ components:
             - A Packstation group was deleted: `group`, and its last members in `member_user_ids` and `member_groups`
             - A service account was created, changed or turned off: `user_id`, `name`, `description`, `responsible_user_ids`, `responsible_groups` and `disabled`
             - A token was created or revoked: `token_id`, `name`, `user_id`, and when it was created `expires_at`, `destination` and `networks`
+            - A local user was created or changed: `user_id`, `username`, `name`, `email`, `destination` and `same_person`, the ID of the connected user
+            - A local user got a new setup code: `user_id`, `username` and `expires_at`
+            - A local user finished the setup: `user_id` and `username`
+            - A user was blocked or unblocked: `user_id`
             - A policy was saved: `policy_version`
             - A compliance form was saved: `form_version`
           examples: [{grant_id: grt_1Xa7dJ4pQe8Z, role: releaser, group: research, expires_at: null}]

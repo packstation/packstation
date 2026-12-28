@@ -71,6 +71,8 @@ export PACKSTATION_LISTEN="127.0.0.1:$port" PACKSTATION_OIDC_ALLOW_HTTP=true PAC
 export PACKSTATION_TLS_CERT_FILE="$dir/tls.crt" PACKSTATION_TLS_KEY_FILE="$dir/tls.key" PACKSTATION_UI_PUBLIC_URL="$url"
 export PACKSTATION_OIDC_CLIENT_ID=ui PACKSTATION_OIDC_CLIENT_SECRET=ui-secret
 export PACKSTATION_OIDC_SCOPES=openid,profile,email,groups,offline_access,audience:server:client_id:packstation
+[ -s "$dir/local.key" ] || (umask 077 && openssl rand -base64 32 >"$dir/local.key")
+export PACKSTATION_LOCAL_ENABLED=true PACKSTATION_LOCAL_KEY_FILE="$dir/local.key"
 export PACKSTATION_QUARANTINE_PATH="$dir/quarantine" PACKSTATION_RELEASE_PATH="$dir/release"
 
 PACKSTATION_DATABASE_MIGRATION_URL="postgres://packstation_owner:dev@$address/packstation?sslmode=disable" dist/packstation migrate

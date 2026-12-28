@@ -27,17 +27,15 @@ type Member struct {
 // A large group belongs in the identity provider, and can be one member here.
 const MaxMembers = 1000
 
-const selectMembers = `
-	SELECT m.id, m.seq, u.id, u.name, u.issuer, g.id, g.name, g.display_name
+var selectMembers = `
+	SELECT m.id, m.seq, ` + PersonColumns("u") + `, g.id, g.name, g.display_name
 	FROM group_members m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN groups g ON g.name = m.member_group`
 
 func scanMember(row pgx.CollectableRow) (Member, error) {
 	var m Member
-	var user, name, source, group, groupName, displayName *string
-	err := row.Scan(&m.ID, &m.Seq, &user, &name, &source, &group, &groupName, &displayName)
-	if user != nil {
-		m.User = &Person{*user, *name, *source}
-	}
+	var user, name, source, username, group, groupName, displayName *string
+	err := row.Scan(&m.ID, &m.Seq, &user, &name, &source, &username, &group, &groupName, &displayName)
+	m.User = NewPerson(user, name, source, username)
 	if group != nil {
 		m.Group = &Group{ID: *group, Name: *groupName, DisplayName: displayName, Kind: kind(*groupName)}
 	}

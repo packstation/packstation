@@ -364,6 +364,15 @@ func TestHostCommands(t *testing.T) {
 		{"init", "admin-group", false},
 		{"init --admin-group admins", "admins now", true},
 		{"init --admin-group others", "already is an admin", false},
+		{"init --admin-user jane", "already is an admin", false},
+		{"!DELETE FROM grants", "", true},
+		{"init --admin-user Jane", "a username has", false},
+		{"init --admin-user=", "cannot be empty", false},
+		{"init --admin-user jane --admin-group admins", "admin-user", false},
+		{"init --admin-user jane", "setup code: ", true},
+		{"!UPDATE local_users SET password = 'x', secret = 'x', setup_hash = NULL, setup_expires_at = NULL", "", true},
+		{"setup-code jane", "setup code: ", true},
+		{"setup-code nobody", `no local user "nobody"`, false},
 		{"!DELETE FROM grants", "", true},
 		{"init --admin-group admins", "admins now", true}, // nobody was an admin any more; the policy stays
 		{"grant --role releaser --group staff --for 2h", "granted releaser to staff", true},
@@ -383,8 +392,8 @@ func TestHostCommands(t *testing.T) {
 		{"grant --role releaser --group staff --uploads-from-group=", "1 to 255 characters", false},
 		{"block-user ada", "no user", false},
 		{"!INSERT INTO users (id, issuer, subject, name, email) VALUES ('usr_1', 'i', 'ada', E'Ada\\x1b[2J', 'a@x'), ('usr_2', 'i', 'eve', 'Eve', 'a@x')", "", true},
-		{"block-user a@x", `usr_2 name="Eve" subject="eve" email="a@x"`, false},
-		{"block-user ada", `blocked usr_1 name="Ada\x1b[2J" subject="ada" email="a@x"`, true},
+		{"block-user a@x", `usr_2 source="i" name="Eve" subject="eve" email="a@x"`, false},
+		{"block-user ada", `blocked usr_1 source="i" name="Ada\x1b[2J" subject="ada" email="a@x"`, true},
 		{"unblock-user usr_1", "unblocked usr_1", true},
 	} {
 		if sql, ok := strings.CutPrefix(tt.args, "!"); ok {
@@ -407,7 +416,7 @@ func TestHostCommands(t *testing.T) {
 	}
 	var events string
 	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
-	if want := "operator kim grant.create, operator kim policy.save, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
+	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
 		t.Errorf("recorded %q, %v, want %q", events, err, want)
 	}
 }
