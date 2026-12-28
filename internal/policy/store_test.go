@@ -98,7 +98,7 @@ func TestPreview(t *testing.T) {
 			run("INSERT INTO evaluation_evidence (evaluation_id, evidence_id) VALUES ($1, $2)", id, e)
 		}
 	}
-	// add makes a file with one result per verdict. The scanners are clamav, then second.
+	// add makes a file with one result per verdict. The scanners are clamav, then second. "+gap" is a scan that was not complete.
 	add := func(id, state, audience string, age time.Duration, verdicts ...string) {
 		t.Helper()
 		run(`INSERT INTO submissions (id, uploader, uploader_groups, uploader_groups_unknown, filename, requested_audience, requested_destinations, created_at, state, state_changed_at)
@@ -107,9 +107,14 @@ func TestPreview(t *testing.T) {
 		for i, v := range verdicts {
 			scanner := []string{"clamav", "second"}[i]
 			e := fmt.Sprintf("evd_%s_%d", id, i)
+			gaps := []string{}
+			v, gap := strings.CutSuffix(v, "+gap")
+			if gap {
+				gaps = append(gaps, "macros")
+			}
 			run("INSERT INTO jobs (id, submission_id, uploader, kind, scanner) SELECT $1, id, uploader, 'scan', $3 FROM submissions WHERE id = $2", "job_"+e, id, scanner)
 			run(`INSERT INTO evidence (id, job_id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, signature_time, started_at, finished_at)
-				VALUES ($1, $2, $3, '[]', '{}', $4, 1, '1', $5, $5, $5)`, e, "job_"+e, v, strings.Repeat("a", 64), at.Add(-age))
+				VALUES ($1, $2, $3, '[]', $6, $4, 1, '1', $5, $5, $5)`, e, "job_"+e, v, strings.Repeat("a", 64), at.Add(-age), gaps)
 			evidence = append(evidence, e)
 		}
 		evaluate("evl_before_"+id, id, false, at.Add(time.Hour)) // by a clock that was ahead
@@ -121,6 +126,7 @@ func TestPreview(t *testing.T) {
 	add("nobody", "PENDING_RELEASE", "", time.Hour, "CLEAN")
 	add("external", "PENDING_RELEASE", `{"uploader": true, "users": [], "groups": ["external"]}`, time.Hour, "CLEAN")
 	add("second", "PENDING_RELEASE", research, time.Hour, "CLEAN", "SUSPICIOUS")
+	add("gap", "PENDING_RELEASE", research, time.Hour, "SUSPICIOUS+gap")
 	add("old", "PENDING_RELEASE", research, 100*time.Hour, "CLEAN")
 	add("released", "RELEASED", research, time.Hour, "CLEAN")
 	add("rejected", "REJECTED", research, time.Hour, "CLEAN")
@@ -133,7 +139,7 @@ func TestPreview(t *testing.T) {
   - {name: b, audienceGroups: [external], release: deny}
 `)
 	got, err := p.Preview(t.Context(), db, at)
-	want := map[Outcome]int{AllowAutomatic: 2, RequireApproval: 1, Deny: 2, Indeterminate: 1}
+	want := map[Outcome]int{AllowAutomatic: 2, RequireApproval: 1, Deny: 3, Indeterminate: 1}
 	if err != nil || !maps.Equal(got, want) {
 		t.Errorf("got %v, %v, want %v", got, err, want)
 	}
@@ -142,11 +148,15 @@ func TestPreview(t *testing.T) {
   - {name: b, uploaderGroups: [guests], release: deny}
 `)
 	got, err = guests.Preview(t.Context(), db, at)
-	if want := (map[Outcome]int{AllowAutomatic: 1, RequireApproval: 3, Deny: 1, Indeterminate: 1}); err != nil || !maps.Equal(got, want) {
+	if want := (map[Outcome]int{AllowAutomatic: 1, RequireApproval: 3, Deny: 2, Indeterminate: 1}); err != nil || !maps.Equal(got, want) {
 		t.Errorf("unknown groups: got %v, %v, want %v", got, err, want)
 	}
+	got, err = parse(t, strings.Replace(head, "suspicious: deny", "suspicious: review", 1)).Preview(t.Context(), db, at)
+	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 5, Deny: 1, Indeterminate: 1}); err != nil || !maps.Equal(got, want) {
+		t.Errorf("only the gap is denied: got %v, %v, want %v", got, err, want)
+	}
 	got, err = parse(t, strings.Replace(head, "default: approval", "default: deny", 1)).Preview(t.Context(), db, at)
-	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 5, Indeterminate: 1}); err != nil || !maps.Equal(got, want) {
+	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 6, Indeterminate: 1}); err != nil || !maps.Equal(got, want) {
 		t.Errorf("deny everything: got %v, %v, want %v", got, err, want)
 	}
 	if v, err := Current(t.Context(), db); err != nil || v.Number != 1 {

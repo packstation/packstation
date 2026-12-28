@@ -34,7 +34,7 @@ const (
 
 var (
 	scanned   = step("INSPECTING", "EVALUATING", "2026-12-28T09:06:00Z", "system", "")
-	waits     = step("EVALUATING", "PENDING_RELEASE", "2026-12-28T09:06:00Z", "policy", "clamav could not judge the file. The policy requires a person to release the file.")
+	waits     = step("EVALUATING", "PENDING_RELEASE", "2026-12-28T09:06:00Z", "policy", "clamav did not scan all of the file. The policy requires a person to release the file.")
 	failed    = step("INSPECTING", "INSPECTION_FAILED", "2026-12-28T09:06:00Z", "system", "clamav could not scan the file.")
 	again     = step("INSPECTION_FAILED", "QUARANTINED", second, "person", "")
 	noAnswer  = aScan("clamav", first, "failed", `"error":"There was no answer in time.","evidence":null`)
@@ -51,7 +51,7 @@ func TestShowScans(t *testing.T) {
 		"nothing found": {
 			"PENDING_RELEASE", decided("default", "null", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", ""))),
 			[]string{"Nothing found 10:06 Scanner clamav Version 1.4.3, signatures 27861, 5 h old at the scan Good until 31 Dec 2026, 10:06 Needs approval 10:06, policy-17 No rule matches"},
-			[]string{"Finding", "Not scanned", "Earlier", "could not judge", "Checking policy"},
+			[]string{"Finding", "Not scanned", "Earlier", "did not scan all", "Checking policy"},
 		},
 		"no audience": {
 			"PENDING_RELEASE", decided("default", "null", `,"audience":null,"valid_until":null`), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", ""))),
@@ -63,7 +63,7 @@ func TestShowScans(t *testing.T) {
 		},
 		"suspicious": {
 			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", suspicious))),
-			[]string{"Suspicious 10:06 Finding Heuristics.&lt;b&gt; Scanner", "Needs approval 10:06, policy-17 Requested"}, []string{"Nothing found", "could not judge"},
+			[]string{"Suspicious 10:06 Finding Heuristics.&lt;b&gt; Scanner", "Needs approval 10:06, policy-17 Requested"}, []string{"Nothing found", "did not scan all"},
 		},
 		"many findings": {
 			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started),

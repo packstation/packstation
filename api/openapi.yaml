@@ -1567,7 +1567,7 @@ paths:
 
         Policy checks the audience and destinations you send. If it denies them, you get `policy_denied` and the submission stays `PENDING_RELEASE`.
 
-        Releasing your own upload also needs `submissions:release-own` and a `reason`. A file that a scanner found suspicious or could not judge also needs a `reason`. Without one you get `invalid`.
+        Releasing your own upload also needs `submissions:release-own` and a `reason`. A file that a scanner found suspicious or did not scan completely also needs a `reason`. Without one you get `invalid`.
       x-permission: submissions:release
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -3139,7 +3139,7 @@ components:
             - `CLEAN`: scanned completely, nothing found
             - `MALICIOUS`: malware found
             - `SUSPICIOUS`: only a heuristic matched
-            - `UNKNOWN`: the scanner could not judge the file, for example an encrypted archive
+            - `UNKNOWN`: the scanner did not scan all of the file, for example an encrypted archive
           enum: [CLEAN, MALICIOUS, SUSPICIOUS, UNKNOWN]
         findings:
           type: array
@@ -3204,7 +3204,8 @@ components:
         code:
           type: string
           description: |
-            - `malicious`, `unknown`, `suspicious`: the verdict of `scanner`
+            - `malicious`, `suspicious`: the verdict of `scanner`
+            - `unknown`: `scanner` did not scan all of the file, whatever else it found
             - `evidence_missing`, `evidence_too_old`, `signatures_too_old`: the result of `scanner` cannot be used
             - `rule`: a policy rule
             - `default`: no rule matched

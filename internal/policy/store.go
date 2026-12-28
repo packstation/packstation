@@ -129,7 +129,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (m
 	// The results are those of the current evaluation.
 	rows, err = db.Query(ctx, `
 		SELECT s.id, s.uploader, s.uploader_groups, s.uploader_groups_unknown, s.requested_audience, s.requested_destinations,
-			v.id, j.scanner, v.verdict, v.finished_at, v.signature_time
+			v.id, j.scanner, v.verdict, v.finished_at, v.signature_time, cardinality(v.coverage_gaps) > 0
 		FROM submissions s
 		LEFT JOIN LATERAL `+CurrentEvaluation("s.id")+` e ON true
 		LEFT JOIN evaluation_evidence ee ON ee.evaluation_id = e.id
@@ -152,8 +152,9 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (m
 		var submission string
 		var evidence, scanner, verdict *string
 		var finished, signatures *time.Time
+		var gaps *bool
 		if err := rows.Scan(&submission, &next.Uploader, &next.UploaderGroups, &next.UploaderGroupsUnknown, &next.Audience, &next.Destinations,
-			&evidence, &scanner, &verdict, &finished, &signatures); err != nil {
+			&evidence, &scanner, &verdict, &finished, &signatures, &gaps); err != nil {
 			return nil, fmt.Errorf("preview policy: %w", err)
 		}
 		if submission != last {
@@ -161,7 +162,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (m
 			last, in = submission, next
 		}
 		if evidence != nil {
-			in.Evidence = append(in.Evidence, Evidence{*evidence, *scanner, *verdict, *finished, signatures})
+			in.Evidence = append(in.Evidence, Evidence{*evidence, *scanner, *verdict, *finished, signatures, *gaps})
 		}
 	}
 	if err := rows.Err(); err != nil {

@@ -138,10 +138,15 @@ func TestOutcomes(t *testing.T) {
 		state    string
 		code     string
 	}{
-		"automatic":            {research, result("CLEAN"), "RELEASING", "ALLOW_AUTOMATIC rule"},
-		"by a person":          {nil, result("CLEAN"), "PENDING_RELEASE", "REQUIRE_APPROVAL default"},
-		"malware":              {research, result("MALICIOUS", "Eicar"), "REJECTED", "DENY malicious"},
-		"suspicious":           {research, result("SUSPICIOUS", "Heur"), "PENDING_RELEASE", "REQUIRE_APPROVAL suspicious"},
+		"automatic":   {research, result("CLEAN"), "RELEASING", "ALLOW_AUTOMATIC rule"},
+		"by a person": {nil, result("CLEAN"), "PENDING_RELEASE", "REQUIRE_APPROVAL default"},
+		"malware":     {research, result("MALICIOUS", "Eicar"), "REJECTED", "DENY malicious"},
+		"suspicious":  {research, result("SUSPICIOUS", "Heur"), "PENDING_RELEASE", "REQUIRE_APPROVAL suspicious"},
+		"suspicious with a gap": {research, func() inspection.Report {
+			r := result("SUSPICIOUS", "Heur")
+			r.CoverageGaps = []string{"macros"}
+			return r
+		}(), "REJECTED", "DENY unknown"},
 		"not scanned in full":  {research, result("UNKNOWN", "Limit"), "REJECTED", "DENY unknown"},
 		"old signatures":       {research, func() inspection.Report { r := result("CLEAN"); r.SignatureTime = &old; return r }(), "INSPECTION_FAILED", "INDETERMINATE signatures_too_old"},
 		"no age of signatures": {research, func() inspection.Report { r := result("CLEAN"); r.SignatureTime = nil; return r }(), "INSPECTION_FAILED", "INDETERMINATE signatures_too_old"},
@@ -214,7 +219,7 @@ func TestWhatIsStored(t *testing.T) {
 	if got := text(t, e.DB, `
 		SELECT string_agg(concat_ws(' ', actor_type, action, new_state, details->>'scanner', details->>'verdict', details->>'findings', correlation_id, digest IS NOT NULL, evaluation_id IS NOT NULL), ', ' ORDER BY seq)
 		FROM audit_events WHERE submission_id = $1 AND correlation_id = 'scan'`, sub); got !=
-		`worker submission.inspect INSPECTING scan t f, system submission.evaluate EVALUATING scan t f, worker submission.scan clamav SUSPICIOUS ["Heuristics.X"] scan t f, system submission.hold PENDING_RELEASE scan t t` {
+		`worker submission.inspect INSPECTING scan t f, system submission.evaluate EVALUATING scan t f, worker submission.scan clamav SUSPICIOUS ["Heuristics.X"] scan t f, system submission.reject REJECTED scan t t` {
 		t.Errorf("events: %s", got)
 	}
 }

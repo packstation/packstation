@@ -162,7 +162,7 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 		return fail(err)
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT v.id, j.scanner, v.verdict, v.finished_at, v.signature_time FROM evidence v JOIN jobs j ON j.id = v.job_id
+		SELECT v.id, j.scanner, v.verdict, v.finished_at, v.signature_time, cardinality(v.coverage_gaps) > 0 FROM evidence v JOIN jobs j ON j.id = v.job_id
 		WHERE j.submission_id = $1 AND v.digest = $2 ORDER BY v.id`, submission, digest)
 	if err != nil {
 		return fail(err)
