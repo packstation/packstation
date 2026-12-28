@@ -137,3 +137,13 @@ ORDER BY w.created_at, w.id, n;
 INSERT INTO audit_events (id, time, actor_type, actor_id, actor_name, actor_source, action, result, reason, correlation_id)
 SELECT 'evt_' || i, now() - i * interval '1 hour', 'user', 'usr_gone', 'Eve Example', 'https://sso.example.org', 'session.create', 'refused', 'The account is blocked', 'pages'
 FROM generate_series(1, 60) i;
+
+-- A question of every type, and answers to them.
+INSERT INTO form_versions (version, created_by, fields) SELECT 2, id, '[
+  {"id": "classification", "label": "Classification", "help": "As in the information security policy", "type": "choice", "choices": ["Public", "Internal", "Confidential, only for people who have a contract with the research department"], "required": true},
+  {"id": "personal_data", "label": "Does the file contain personal data, or anything that can identify a person together with other data?", "help": null, "type": "yes_no", "choices": null, "required": true},
+  {"id": "ticket", "label": "Change ticket", "help": "For example CHG-12345", "type": "text", "choices": null, "required": false},
+  {"id": "delete_on", "label": "Delete on", "help": null, "type": "date", "choices": null, "required": false}]'
+FROM users WHERE email = 'ada@example.org';
+UPDATE submissions SET form_version = 2, answers = '{"classification": "Internal", "personal_data": false, "ticket": "https://tickets.example.org/browse/A-VERY-LONG-PROJECT-NAME-12345?focusedCommentId=1234567890"}'
+WHERE id IN ('sub_pendingrelease', 'sub_more1');

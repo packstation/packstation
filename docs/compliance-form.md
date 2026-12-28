@@ -5,7 +5,7 @@ The compliance form asks questions about each upload, for example its classifica
 A new installation has an empty form. To change it, you need the `security_officer` or `admin` role.
 
 > [!NOTE]
-> The web interface shows the answers, but cannot ask the questions or change the form yet. With a required field, uploads in the browser are rejected.
+> The web interface cannot change the form yet. Use the API.
 
 ## Change the form
 

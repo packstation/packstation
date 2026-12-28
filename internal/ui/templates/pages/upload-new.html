@@ -2,15 +2,28 @@
 <div class="page-head"><h1>Upload a file</h1></div>
 {{with .Taken}}<div class="notice t-wait" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not uploaded, {{.Used}} of your {{.Max}} places are taken</strong><p>A file takes one until it is released, rejected or withdrawn</p><a class="btn" href="/files">Show your files</a></div></div>
 {{else}}<noscript><div class="notice t-stop gap-under">{{template "icon" "alert"}}<div><strong>Uploads need JavaScript</strong></div></div></noscript>
-<form class="form" method="post" action="/files/new" novalidate>
-{{with .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not uploaded</strong><ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul></div></div>{{end}}
+{{/* No autocomplete: the Back button of the browser must not put an old answer under a changed question. */ -}}
+<form class="form" method="post" action="/files/new" autocomplete="off" novalidate>
+{{if or .Asked.Changed .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not uploaded{{if .Asked.Changed}}, the questions have changed{{end}}</strong>{{with .Mistakes}}<ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul>{{end}}</div></div>{{end}}
 <div class="notice t-stop" id="silent" role="alert" tabindex="-1" hidden>{{template "icon" "alert"}}<div><strong>Not uploaded, Packstation does not answer</strong></div></div>
 <div class="part"><label for="file">File</label><div class="drop">{{template "icon" "upload"}}<span class="name" id="file-name"></span><span class="btn" id="file-pick" aria-hidden="true">Choose a file</span><span class="help" id="file-help">Up to {{.Max}}</span>
 {{with .FileError}}<span class="error" id="file-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<input id="file" type="file" aria-describedby="file-name file-help{{if .FileError}} file-error" aria-invalid="true{{end}}"></div></div>
 <fieldset class="part"{{if .WhoError}} aria-describedby="self-error"{{end}}><legend>For</legend><div class="part-body"><div class="checks"><label class="check"><input type="checkbox" id="self" name="self"{{if .Self}} checked{{end}}><span>Me</span></label>
 {{with .WhoError}}<span class="error" id="self-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
 {{template "picker" .Groups}}</div></fieldset>
-<input type="hidden" name="filename" autocomplete="off"><input type="hidden" name="size" autocomplete="off">
+{{with .Asked}}{{if .Questions}}<fieldset class="part" id="compliance" tabindex="-1"{{if .Error}} aria-describedby="compliance-error"{{end}}><legend>Compliance</legend><div class="part-body">{{with .Error}}<span class="error" id="compliance-error">{{template "icon" "alert"}}{{.}}</span>{{end}}
+{{range .Questions}}{{template "question" .}}<input type="hidden" name="print.{{.ID}}" value="{{.Print}}">
+{{end}}<p class="help">Cannot be changed later</p></div></fieldset>{{end}}
+<input type="hidden" name="form_version" value="{{.Version}}">{{end}}<input type="hidden" name="filename" autocomplete="off"><input type="hidden" name="size" autocomplete="off">
 <div class="row part-end"><button class="btn btn-primary" type="submit" hidden>Upload</button><a class="btn" href="/files">Back</a></div>
 </form>{{end}}</div>
 <script src="{{asset "upload.js"}}" defer></script>{{end}}{{end}}
+
+{{define "question"}}<div class="field"><label for="{{.Name}}">{{visible .Label}}{{if not .Required}}, optional{{end}}</label>
+{{if eq .Type "choice"}}<select {{template "answer" .}}><option value="">Choose one</option>{{range .Choices}}<option value="{{.}}"{{if eq . $.Answer}} selected{{end}}>{{visible .}}</option>{{end}}</select>
+{{else if eq .Type "yes_no"}}<select {{template "answer" .}}><option value="">Choose one</option><option value="yes"{{if eq .Answer "yes"}} selected{{end}}>Yes</option><option value="no"{{if eq .Answer "no"}} selected{{end}}>No</option></select>
+{{else if eq .Type "date"}}<input {{template "answer" .}} type="date" value="{{.Answer}}">
+{{else}}<input {{template "answer" .}} type="text" maxlength="2000" autocomplete="off" value="{{.Answer}}">{{end}}
+{{with .Error}}<span class="error" id="{{$.Name}}-error">{{template "icon" "alert"}}{{.}}</span>{{end}}{{with .Help}}<span class="help" id="{{$.Name}}-help">{{visible .}}</span>{{end}}</div>{{end}}
+
+{{define "answer"}}class="input{{if eq .Type "date"}} short{{end}}" id="{{.Name}}" name="{{.Name}}"{{if .Required}} aria-required="true"{{end}}{{if .Error}} aria-invalid="true"{{end}}{{if or .Help .Error}} aria-describedby="{{if .Error}}{{.Name}}-error{{end}}{{if and .Help .Error}} {{end}}{{if .Help}}{{.Name}}-help{{end}}"{{end}}{{end}}

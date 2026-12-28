@@ -168,6 +168,13 @@ for (const id of ['sub_more1', 'sub_more2', 'sub_more3']) {
 }
 
 await signIn('uma');
+await open('/files/new');
+await run(`new Promise((done) => {
+  new MutationObserver(() => done(0)).observe(document.getElementById('upload'), { childList: true });
+  document.querySelector('main form').requestSubmit(); // the script puts the answer into this page
+})`);
+if (!await run(`document.querySelectorAll('main .notice li').length`)) problem('does not name the mistakes', here);
+await look('uma: mistakes in /files/new');
 await walk('uma', '/', '/queue/retry', '/queue/all', '/files', '/files/new', '/files/sub_receiving/upload');
 
 await cmd('Network.clearBrowserCookies');
