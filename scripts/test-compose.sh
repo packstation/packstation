@@ -103,7 +103,7 @@ export CURL_CA_BUNDLE=$PWD/secrets/tls/tls.crt SSL_CERT_FILE=$PWD/secrets/tls/tl
 url=https://localhost:$port
 dex=http://$(c port dex 5556)/dex
 tries=0
-until curl -fs "$url/readyz" "$dex/.well-known/openid-configuration" >/dev/null; do
+until curl -fs --fail-early "$url/readyz" "$dex/.well-known/openid-configuration" >/dev/null; do
   [ $((tries += 1)) -le 60 ] || fail "the main instance is not ready"
   sleep 0.5
 done
