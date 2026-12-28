@@ -499,7 +499,10 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 }
 /* Two fields side by side would cut a date or a long choice. */
 @media (max-width: 28rem) { .audit-filters > .field:nth-child(3), .audit-filters > .field:nth-child(4) { grid-column: 1 / -1; } }
-@media (max-width: 22rem) { .filters { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 22rem) {
+  .filters { grid-template-columns: minmax(0, 1fr); }
+  .tabs { gap: var(--space-sm); } /* all four fit at 320px */
+}
 @media (forced-colors: active) {
   .check input { appearance: auto; }
   progress { forced-color-adjust: none; border: 1px solid CanvasText; background: Canvas; }

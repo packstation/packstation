@@ -87,7 +87,7 @@ func (v *visit) readPicker(p *picker) error {
 		}
 		p.Text = ""
 	case slices.ContainsFunc(found, func(e entry) bool { return !e.Exact }):
-		p.Error = "Choose one from the list"
+		p.Error = "Choose one from the list, or enter the full name" // without scripts there is no list
 	default:
 		p.Error = `Not found: "` + visible(p.Text) + `"`
 	}
