@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/podcd/packstation/internal/database/dbtest"
 	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/server"
+	"github.com/podcd/packstation/internal/session"
 )
 
 // options is what a test instance has to be configured with.
@@ -64,9 +66,14 @@ func launch(o options) (url string, stop func(), err error) {
 		db.Close()
 		return "", nil, errors.Join(err, drop())
 	}
+	log := slog.New(slog.DiscardHandler)
+	tokens := auth.New(auth.Config{Issuer: o.issuer, Audiences: []string{o.apiAudience}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: true, Log: log})
+	provider := tokens.Browser(o.clientID, o.clientSecret, server.CallbackURL(o.publicURL), []string{"openid", "profile", "email", "offline_access"})
 	srv := httptest.NewServer(server.Handler(server.Options{
-		DB: db, Log: slog.New(slog.DiscardHandler), Ready: db.Ping,
-		Tokens: auth.New(auth.Config{Issuer: o.issuer, Audiences: []string{o.apiAudience}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: true, Log: slog.New(slog.DiscardHandler)}),
+		DB: db, Log: log, Ready: db.Ping, Tokens: tokens,
+		Browsers: &server.Browsers{PublicURL: o.publicURL, Provider: provider, Sessions: &session.Sessions{
+			Store: session.Database{Pool: db}, Idle: time.Hour, Max: 12 * time.Hour, Issuer: o.issuer, Refresher: provider, Log: log,
+		}},
 	}))
 	return srv.URL, func() {
 		srv.Close()
