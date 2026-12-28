@@ -442,11 +442,15 @@ func TestStoredUploadTakesNoPlace(t *testing.T) {
 // hanging is a store that does not answer after it has read some bytes.
 type hanging struct {
 	storage.Store
-	read int64
+	read  int64
+	begun chan struct{} // closed when it has read them, can be nil
 }
 
 func (h hanging) Create(ctx context.Context, _ string, r io.Reader) error {
 	_, _ = io.CopyN(io.Discard, r, h.read)
+	if h.begun != nil {
+		close(h.begun)
+	}
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -479,9 +483,10 @@ func TestCancelDuringTheQueryOrTheStore(t *testing.T) {
 	stop("during the query", receive(), 0)
 	unlock()
 	good := m.Store
-	m.Store = hanging{good, 1}
+	begun := make(chan struct{})
+	m.Store = hanging{good, 1, begun}
 	done := receive()
-	time.Sleep(50 * time.Millisecond)
+	<-begun
 	finish := cancelTime
 	cancelTime = 300 * time.Millisecond
 	defer func() { cancelTime = finish }()
@@ -492,7 +497,7 @@ func TestCancelDuringTheQueryOrTheStore(t *testing.T) {
 	storeTimeout = 200 * time.Millisecond
 	defer func() { storeTimeout = before }()
 	for _, read := range []int64{0, 1} {
-		m.Store = hanging{good, read}
+		m.Store = hanging{good, read, nil}
 		began := time.Now()
 		if err := <-receive(); !errors.Is(err, ErrStore) || time.Since(began) > 2*time.Second {
 			t.Errorf("a store that hangs after %d bytes: %v after %s", read, err, time.Since(began))
