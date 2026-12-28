@@ -8,6 +8,9 @@
 {{with .Reject}}<dialog open id="question" aria-labelledby="question-h" data-from="reject"><form class="stack" method="post" action="{{$.Page.Address}}/reject" novalidate><h2 id="question-h">Reject this file?</h2><p class="fn"><bdi>{{visible $.Page.Name}}</bdi></p><p>This cannot be undone</p>
 <div class="field"><label for="why">Reason</label><textarea class="input" id="why" name="reason" maxlength="2000" aria-required="true" aria-describedby="why-help{{if .Error}} why-error{{end}}"{{if .Error}} aria-invalid="true" autofocus{{end}}>{{.Reason}}</textarea>{{with .Error}}<span class="error" id="why-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<span class="help" id="why-help">The uploader reads this</span></div>
 <div class="row"><button class="btn btn-stop" type="submit">Reject file</button><a class="btn" href="{{$.Page.Address}}" data-close{{if not .Error}} autofocus{{end}}>Keep file</a></div></form></dialog>{{end}}
+{{with .Revoke}}<dialog open id="question" aria-labelledby="question-h" data-from="revoke"><form class="stack" method="post" action="{{$.Page.Address}}/revoke" novalidate><h2 id="question-h">Revoke this release?</h2><p class="fn"><bdi>{{visible $.Page.Name}}</bdi></p><p>{{$.Page.Released.Taken}}</p>
+<div class="field"><label for="why">Reason</label><textarea class="input" id="why" name="reason" maxlength="2000" aria-required="true" aria-describedby="why-help{{if .Error}} why-error{{end}}"{{if .Error}} aria-invalid="true" autofocus{{end}}>{{.Reason}}</textarea>{{with .Error}}<span class="error" id="why-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<span class="help" id="why-help">The uploader reads this</span></div>
+<div class="row"><button class="btn btn-stop" type="submit">Revoke release</button><a class="btn" href="{{$.Page.Address}}" data-close{{if not .Error}} autofocus{{end}}>Keep release</a></div></form></dialog>{{end}}
 <div class="note" data-live><section aria-labelledby="way"><h2 class="vh" id="way">What happened to this file</h2><ol class="path">
 {{range .Stops}}<li><span class="mark{{with .Head.Tone}} t-{{.}}{{end}}">{{template "icon" .Head.Icon}}</span><div class="stop-head"><h3{{with .Head.Tone}}{{if ne . "ok"}} class="t-{{.}}"{{end}}{{end}}>{{.Head.Text}}</h3><span class="value">{{.Time}}{{with .Policy}}, {{visible .}}{{end}}</span></div>
 <div class="stop-body">{{with .Answers}}<dl class="facts">{{range .}}<div><dt>{{visible .Label}}</dt><dd>{{with .Value}}{{.}}{{else}}<span class="muted">No answer</span>{{end}}</dd></div>{{end}}</dl>{{end}}
@@ -27,7 +30,7 @@
 {{else if .Released}}<div class="rule t-{{.Condition.Tone}}"></div><section class="request" aria-label="Release">{{with .Released}}<dl class="facts">{{with .For}}<div><dt>For</dt><dd>{{.}}</dd></div>{{end}}<div><dt>Until</dt><dd>{{.Until}}</dd></div>
 {{- with .Count}}<div><dt>Downloads</dt><dd class="value">{{.}}</dd></div>{{end}}</dl>
 {{template "rows" .Where}}
-{{if .Open}}<div class="row"><a class="btn btn-primary" href="{{.Address}}">{{template "icon" "download"}}Download</a></div>{{end}}{{end}}</section>
+{{if or .Open .Revoke}}<div class="row">{{if .Open}}<a class="btn btn-primary" href="{{.Address}}">{{template "icon" "download"}}Download</a>{{end}}{{if .Revoke}}<a class="btn btn-stop" id="revoke" href="{{$.Page.Address}}?revoke">Revoke</a>{{end}}</div>{{end}}{{end}}</section>
 {{else if .Others}}<div class="rule t-ok"></div><section class="request"><h2>Not released to you</h2></section>
 {{else if .Replace}}<div class="rule t-stop"></div><div class="request"><div class="row"><a class="btn btn-primary" href="/files/new?from={{.ID}}">Upload a new version</a></div></div>{{end}}</div>{{end}}{{end}}
 

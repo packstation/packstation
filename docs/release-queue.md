@@ -85,14 +85,14 @@ If the server log says `these are not the bytes that were uploaded`, the bytes i
 
 ## Revoke a release
 
-Requires a reason, which the uploader can read. `$release` is the `release_id` of the submission:
+Open the released file, select **Revoke** and enter a reason. The uploader can read it. New downloads are refused at once, and running downloads end within a minute. Copies that were already downloaded stay. This cannot be undone: to share the file again, upload it again.
+
+With the API, `$release` is the `release_id` of the submission:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   http://127.0.0.1:8080/api/v1/releases/$release/revoke -d '{"reason": "Wrong version"}' | jq
 ```
-
-New downloads are refused at once, and running downloads end within a minute. This cannot be undone: to share the file again, upload it again.
 
 If you cannot sign in, run the command on the host. It takes the ID of the release or of the submission:
 

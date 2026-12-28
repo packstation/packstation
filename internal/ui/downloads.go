@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -182,10 +183,11 @@ func (u *ui) download(v *visit) error {
 // released is what the page of a file says about its release.
 type released struct {
 	release
-	For   string
-	Until string
-	Where []row
-	Open  bool // for a download now
+	For    string
+	Until  string
+	Where  []row
+	Open   bool // for a download now
+	Revoke bool // it can be revoked
 }
 
 // released reads the release of a file. It is nil if there is none that this person may see.
@@ -219,5 +221,51 @@ func (v *visit) released(f file) (*released, error) {
 		}
 		out.Where = append(out.Where, row{Name: place(p.Name), State: &state})
 	}
+	out.Revoke = r.Status == "active" && v.me.can("releases:revoke") && v.me.Uploads.covers(f)
 	return out, nil
+}
+
+// Taken says what a revocation does not change.
+func (r released) Taken() string {
+	switch {
+	case r.Count == nil:
+		return "This cannot be undone. Copies already downloaded stay."
+	case *r.Count == 0:
+		return "This cannot be undone."
+	case *r.Count == 1:
+		return "This cannot be undone. Downloaded once, and that copy stays."
+	}
+	return fmt.Sprintf("This cannot be undone. Downloaded %d times, and those copies stay.", *r.Count)
+}
+
+func (u *ui) revokeRelease(v *visit) error {
+	in, err := v.form()
+	if err != nil {
+		return err
+	}
+	var f file
+	if err := v.call(http.MethodGet, "/api/v1/submissions/"+url.PathEscape(v.r.PathValue("id")), nil, &f); err != nil {
+		return err
+	}
+	const late = "Not revoked, the release has already ended"
+	if f.ReleaseID == nil || f.State != "RELEASED" {
+		return u.drawFile(v, http.StatusConflict, drawing{Problem: late})
+	}
+	ask := &reasonForm{Reason: strings.TrimSpace(in.Get("reason"))}
+	if ask.Reason == "" {
+		ask.Error = "Enter a reason"
+		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Revoke: ask})
+	}
+	err = v.call(http.MethodPost, "/api/v1/releases/"+url.PathEscape(*f.ReleaseID)+"/revoke", map[string]string{"reason": ask.Reason}, nil)
+	if isRefusal(err, "state_conflict") {
+		return u.drawFile(v, http.StatusConflict, drawing{Problem: late})
+	}
+	if text, ok := invalidFields(err)["reason"]; ok {
+		ask.Error = text
+		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Revoke: ask})
+	}
+	if err != nil {
+		return err
+	}
+	return v.goTo(f.Address())
 }

@@ -230,6 +230,7 @@ type filePage struct {
 	CanTurn  bool // it can be rejected
 	Reject   *reasonForm
 	Released *released
+	Revoke   *reasonForm
 	Others   bool // the file was released, but not to the uploader who asks
 	Decided  *authorized
 	Problem  string
@@ -245,6 +246,7 @@ type drawing struct {
 	Form     *releaseForm
 	Late     bool // the form was sent, but the file has changed
 	Reject   *reasonForm
+	Revoke   *reasonForm
 	Problem  string
 	Details  string
 }
@@ -256,6 +258,8 @@ func (u *ui) showFile(v *visit) error {
 		d.Withdraw = true
 	case q.Has("reject"):
 		d.Reject = &reasonForm{}
+	case q.Has("revoke"):
+		d.Revoke = &reasonForm{}
 	case q.Has("release"):
 		d.Form = u.newReleaseForm()
 	}
@@ -338,6 +342,9 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	}
 	if page.Released, err = v.released(f); err != nil {
 		return err
+	}
+	if page.Released != nil && page.Released.Revoke {
+		page.Revoke = d.Revoke
 	}
 	page.Others = f.State == "RELEASED" && page.Released == nil
 	page.Audience = f.Audience.names(f, page.Mine)
