@@ -148,6 +148,21 @@ func (a *internal) failJob(w http.ResponseWriter, r *http.Request, p peer) error
 	return nil
 }
 
+func (a *internal) returnJob(w http.ResponseWriter, r *http.Request, p peer) error {
+	h, err := hold(r, p)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := a.working(r)
+	defer cancel()
+	if err := a.jobs.Return(ctx, h, p.source); err != nil {
+		return a.lost(r, p, err)
+	}
+	a.Log.Info("a worker gave a scan back", "component_id", p.ID, "job_id", h.Job, "attempt", h.Attempt)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (a *internal) finishJob(w http.ResponseWriter, r *http.Request, p peer) error {
 	h, err := hold(r, p)
 	if err != nil {

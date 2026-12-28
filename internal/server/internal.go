@@ -88,6 +88,7 @@ func (a *internal) routes() []internalRoute {
 		{pattern: "POST /internal/v1/jobs/{id}/attempts/{attempt}/extend", action: "job.extend", kinds: []string{component.Worker}, handler: a.extendJob},
 		{pattern: "POST /internal/v1/jobs/{id}/attempts/{attempt}/result", action: "job.finish", kinds: []string{component.Worker}, handler: a.finishJob},
 		{pattern: "POST /internal/v1/jobs/{id}/attempts/{attempt}/failure", action: "job.fail", kinds: []string{component.Worker}, handler: a.failJob},
+		{pattern: "POST /internal/v1/jobs/{id}/attempts/{attempt}/return", action: "job.return", kinds: []string{component.Worker}, handler: a.returnJob},
 		{pattern: "POST /internal/v1/renew", action: "component.renew", kinds: []string{component.Worker}, handler: a.renew, single: true},
 	}
 }

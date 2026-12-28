@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"sync"
 	"time"
 
@@ -167,16 +168,21 @@ func (w *Worker) do(ctx context.Context, j job, version clamav.Version) {
 		log.Info("file scanned", "verdict", result.Verdict, "finding", result.Finding, "seconds", int(time.Since(start).Seconds()))
 	case errors.Is(err, errLost) || hasCode(err, "not_held"):
 		log.Info("the job has ended without this worker, for example because the file was cancelled")
+	case stopping.Err() != nil:
+		// Otherwise the file waits until the main instance notices that this worker is gone.
+		w.end(ctx, path+"/return", nil, log)
 	default:
-		if stopping.Err() == nil {
-			log.Error("scan failed", "error", err)
-		}
-		// Also when the worker is stopped. Otherwise the file waits until the job is free again.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := w.Main.Call(ctx, http.MethodPost, path+"/failure", map[string]string{"message": message(err, stopping)}, nil); err != nil && !hasCode(err, "not_held") {
-			log.Warn("cannot report the failed scan", "error", err)
-		}
+		log.Error("scan failed", "error", err)
+		w.end(ctx, path+"/failure", map[string]string{"message": message(err)}, log)
+	}
+}
+
+// end says that there is no result, also when ctx has ended.
+func (w *Worker) end(ctx context.Context, path string, body any, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := w.Main.Call(ctx, http.MethodPost, path, body, nil); err != nil && !hasCode(err, "not_held") {
+		log.Warn("cannot tell the main instance that the scan has ended", "error", err)
 	}
 }
 
@@ -186,11 +192,9 @@ func hasCode(err error, code string) bool {
 }
 
 // message is for the owner of the file. It contains nothing about this network.
-func message(err error, stopping context.Context) string {
+func message(err error) string {
 	var input *clamav.InputError
 	switch {
-	case stopping.Err() != nil:
-		return "The worker was stopped during the scan."
 	case errors.Is(err, clamav.ErrStreamSize):
 		return "ClamAV refused the file, because its setting StreamMaxLength is too low."
 	case errors.Is(err, clamav.ErrScanTime), errors.Is(err, errTime):
@@ -289,6 +293,8 @@ func (w *Worker) send(ctx context.Context, path string, j job, version clamav.Ve
 	}
 }
 
+var digits = regexp.MustCompile(`[0-9]+`)
+
 // trouble logs a problem when it begins, once an hour while it lasts, and when it has ended.
 type trouble struct {
 	mu     sync.Mutex
@@ -306,6 +312,7 @@ func (t *trouble) report(log *slog.Logger, text string, err error) {
 	if answer := (*link.Error)(nil); errors.As(err, &answer) {
 		what = answer.Code // the rest is different each time
 	}
+	what = digits.ReplaceAllString(what, "") // as are the port of this side and the numbers of requests
 	switch {
 	case what == "" && t.what != "":
 		log.Info("solved", "problem", text)

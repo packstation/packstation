@@ -244,6 +244,25 @@ paths:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /internal/v1/jobs/{id}/attempts/{attempt}/return:
+    post:
+      operationId: returnJob
+      summary: Give a job back
+      description: |
+        Do this when the worker is stopped during a scan. Another worker gets the job at once, and the attempt does not count.
+
+        A job can be given back 10 times. After that, it is a failed attempt.
+      x-components: [worker]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, pattern: "^job_[A-Za-z0-9]+$"}}
+        - {name: attempt, in: path, required: true, description: "From the answer that gave you the job", schema: {type: integer, minimum: 1}}
+      responses:
+        "204":
+          description: The job is free again
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        default: {$ref: "#/components/responses/Failed"}
+
 components:
   headers:
     CorrelationId:

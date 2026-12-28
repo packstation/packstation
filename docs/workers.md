@@ -45,6 +45,8 @@ The worker joins and stores its certificate in the directory. Every worker needs
 
 Before it takes files, the worker tests ClamAV with three small files. The log shows `the scanner works`, or which setting of ClamAV is wrong. The worker repeats the test each time ClamAV was not reachable. Until ClamAV works, the worker takes no files and shows as **No contact** after 10 minutes.
 
+You can restart a worker at any time. It gives its files back, and the interrupted scans do not count as failed attempts.
+
 See [Configuration](configuration.md#worker) for all settings.
 
 ## Results

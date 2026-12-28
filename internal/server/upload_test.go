@@ -611,7 +611,6 @@ func TestCleanQuarantine(t *testing.T) {
 	}
 }
 
-// Over a real connection: a client that breaks off, one that takes too long, and one whose file is refused at once.
 // readSignal says when the server begins to read a file.
 type readSignal struct {
 	io.ReadCloser
@@ -626,6 +625,7 @@ func (s readSignal) Read(p []byte) (int, error) {
 	return s.ReadCloser.Read(p)
 }
 
+// Over a real connection: a client that breaks off, one that takes too long, and one whose file is refused at once.
 func TestUploadOverTheNetwork(t *testing.T) {
 	u := newContent(t)
 	reading := make(chan bool, 1)

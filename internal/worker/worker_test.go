@@ -419,7 +419,7 @@ func TestStopDuringAScan(t *testing.T) {
 	log, stop := start(t, f, nil)
 	<-scanning
 	stop()
-	if len(f.calls) != 1 || !strings.Contains(f.calls[0], `/failure {"message":"The worker was stopped during the scan."}`) || strings.Contains(log.String(), "level=ERROR") {
+	if len(f.calls) != 1 || !strings.Contains(f.calls[0], "job_1/attempts/2/return null") || strings.Contains(log.String(), "level=ERROR") {
 		t.Errorf("it reports %q and logs %s", f.calls, log)
 	}
 }
@@ -462,6 +462,7 @@ func TestTrouble(t *testing.T) {
 		want int
 	}{
 		{nil, 0}, {refused(403, "not_registered"), 1}, {&link.Error{Code: "not_registered", CorrelationID: "C2"}, 0}, {refused(403, "certificate_replaced"), 1}, {errors.New("x"), 1}, {nil, 1}, {nil, 0}, {errors.New("x"), 1},
+		{errors.New("read tcp 10.0.0.2:41234->10.0.0.3:3310: connection reset"), 1}, {errors.New("read tcp 10.0.0.2:41236->10.0.0.3:3310: connection reset"), 0}, {errors.New("x"), 1},
 	} {
 		if tr.report(l, "problem", tt.err); lines() != tt.want {
 			t.Errorf("step %d: not %d lines", i, tt.want)
