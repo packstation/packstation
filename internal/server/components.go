@@ -119,7 +119,7 @@ func (a *api) removeComponent(w http.ResponseWriter, r *http.Request, c caller) 
 }
 
 func portOff() error {
-	return &problem{status: http.StatusConflict, code: "internal_port_off", message: "Components cannot join, because keysDir is not set in the configuration of the server."}
+	return &problem{status: http.StatusConflict, code: "internal_port_off", message: "Workers cannot join, because internal.listen and keysDir are not set in the configuration of the server."}
 }
 
 func componentProblem(err error) error {

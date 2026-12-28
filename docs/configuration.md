@@ -31,17 +31,20 @@ Packstation does not request certificates. Use certbot or your internal CA. A re
 
 TLS 1.2 and 1.3 are supported.
 
-## Internal CA
+## Internal port
 
-Packstation issues the certificates of its workers and proxies itself, with a private CA.
+Workers connect to a port of their own, which has no pages and no API for users. Packstation issues their certificates itself, with a private CA.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
+| `internal.listen` | `PACKSTATION_INTERNAL_LISTEN` | | Address of the port, for example `:9443` |
 | `keysDir` | `PACKSTATION_KEYS_DIR` | | Directory for the CA. `packstation init` creates it as `ca.pem`, and keeps a CA that is already there. |
 
-`ca.pem` contains the private key. Include it in your backup, and keep it readable only for the user that runs Packstation (mode `0600`). Packstation refuses the file otherwise.
+Set both or neither. Without them, you cannot register [workers](workers.md). If `ca.pem` is missing or unusable, Packstation does not start.
 
-If `keysDir` is set and the file is missing or unusable, Packstation does not start. Without `keysDir`, you cannot register [workers](workers.md).
+- `ca.pem` contains the private key. Include it in your backup, and keep it readable only for the user that runs Packstation (mode `0600`). Packstation refuses the file otherwise.
+- Do not open the port to the internet.
+- A load balancer in front of it must pass the TLS connection through. The port accepts only TLS 1.3 with the key exchange `X25519MLKEM768`, and only certificates from this CA.
 
 ## Database
 

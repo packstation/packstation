@@ -29,7 +29,12 @@ var notBuilt = []string{
 
 func loadContract(t *testing.T) *openapi3.T {
 	t.Helper()
-	doc, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.yaml")
+	return loadFile(t, "../../api/openapi.yaml")
+}
+
+func loadFile(t *testing.T, path string) *openapi3.T {
+	t.Helper()
+	doc, err := openapi3.NewLoader().LoadFromFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +165,12 @@ func TestResponsesMatchTheContract(t *testing.T) {
 // judge requests, so a test can send a wrong one and check the answer.
 func checkContract(t *testing.T, h http.Handler) http.Handler {
 	t.Helper()
-	router, err := gorillamux.NewRouter(loadContract(t))
+	return checkAgainst(t, loadContract(t), h)
+}
+
+func checkAgainst(t *testing.T, doc *openapi3.T, h http.Handler) http.Handler {
+	t.Helper()
+	router, err := gorillamux.NewRouter(doc)
 	if err != nil {
 		t.Fatal(err)
 	}

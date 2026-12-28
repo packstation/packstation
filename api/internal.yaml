@@ -1,0 +1,128 @@
+openapi: 3.1.0
+info:
+  title: Packstation internal port
+  version: v1
+  description: |
+    Requests of workers to the main instance. Users never call them, and this port has nothing else.
+
+    Every request needs TLS 1.3 with the key exchange X25519MLKEM768, and a client certificate that Packstation has issued. Only joining works without one.
+
+    `x-components` lists the kinds of components that can use an operation.
+
+paths:
+  /internal/v1/join:
+    post:
+      operationId: join
+      summary: Get the first certificate
+      description: |
+        Check the certificate of the main instance before you send the token: bytes 1 to 32 of the token, after `pkj_` and base64url, are the SHA-256 of the CA certificate. The main instance sends the CA certificate after its own.
+
+        Joining ends all earlier certificates of the component.
+      x-components: [none]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, certificate_request]
+              additionalProperties: false
+              properties:
+                token: {type: string}
+                certificate_request: {$ref: "#/components/schemas/CertificateRequest"}
+      responses:
+        "201":
+          description: The component with its certificate
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [component_id, kind, name, scanners, certificate]
+                additionalProperties: false
+                properties:
+                  component_id: {type: string, pattern: "^cmp_[A-Za-z0-9]+$"}
+                  kind: {type: string, enum: [worker]}
+                  name: {type: string}
+                  scanners: {type: array, items: {type: string}}
+                  certificate: {$ref: "#/components/schemas/Certificate"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /internal/v1/renew:
+    post:
+      operationId: renew
+      summary: Renew the certificate
+      description: |
+        Do this 10 days before the certificate expires. The current one works until 10 minutes after the first use of the new one.
+
+        If you lose the answer, ask again: the earlier renewal is refused from then on.
+      x-components: [worker]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [certificate_request]
+              additionalProperties: false
+              properties:
+                certificate_request: {$ref: "#/components/schemas/CertificateRequest"}
+      responses:
+        "201":
+          description: The new certificate
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [certificate]
+                additionalProperties: false
+                properties:
+                  certificate: {$ref: "#/components/schemas/Certificate"}
+        default: {$ref: "#/components/responses/Failed"}
+
+components:
+  headers:
+    CorrelationId:
+      required: true
+      description: Identifies this request in logs and audit events
+      schema: {type: string}
+  responses:
+    Failed:
+      description: The request was refused or failed
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        Retry-After: {description: "Seconds to wait, with `too_many_attempts`", schema: {type: integer}}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  schemas:
+    CertificateRequest: {type: string, contentEncoding: base64, description: PKCS#10 request in DER for an ML-DSA-65 key. Only the key in it counts.}
+    Certificate: {type: string, contentEncoding: base64, description: X.509 certificate in DER}
+    Error:
+      type: object
+      required: [code, message, correlation_id]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: |
+            - `certificate_required` (403): there is no client certificate, or it has expired
+            - `certificate_replaced` (403): a newer certificate was used
+            - `not_registered` (403): the component was removed
+            - `forbidden` (403): this kind of component cannot do this
+            - `join_refused` (403): the join token is unknown, used, replaced or expired
+            - `too_many_attempts` (429)
+          enum: [bad_request, certificate_required, certificate_replaced, not_registered, forbidden, join_refused, not_found, method_not_allowed, too_large, invalid, too_many_attempts, unavailable, internal]
+        message: {type: string}
+        fields:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: {type: string}
+              message: {type: string}
+        correlation_id: {type: string}

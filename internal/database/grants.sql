@@ -24,7 +24,7 @@ GRANT UPDATE (setup_hash, setup_expires_at, setup_secret, password, secret, setu
 GRANT UPDATE (until) ON same_persons TO {{user}};
 GRANT UPDATE (description, responsible_groups, responsible_users, disabled_at) ON service_accounts TO {{user}};
 GRANT UPDATE (revoked_at, used_at, used_from) ON service_tokens TO {{user}};
-GRANT UPDATE (removed_at) ON components TO {{user}};
-GRANT UPDATE (replaced_at) ON join_tokens TO {{user}};
+GRANT UPDATE (removed_at, joined_at, certificates, certificate_expires_at, refused_at, used_at, used_from) ON components TO {{user}};
+GRANT UPDATE (used_at, replaced_at) ON join_tokens TO {{user}};
 
 GRANT DELETE ON grants, group_members, audit_export, idempotency_keys, sessions TO {{user}};

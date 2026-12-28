@@ -206,12 +206,20 @@ func TestCheckServe(t *testing.T) {
 		"idle for a minute":   func(c *Config) { c.Auth.Session.Idle = time.Minute },
 		"idle beyond the end": func(c *Config) { c.Auth.Session.Idle = 13 * time.Hour },
 		"proxy by name":       func(c *Config) { c.TrustedProxies = []string{"proxy.example.org"} },
+		"workers, no CA":      func(c *Config) { c.Internal.Listen = ":9443" },
+		"a CA, no workers":    func(c *Config) { c.KeysDir = "/k" },
+		"address of workers":  func(c *Config) { c.KeysDir, c.Internal.Listen = "/k", "nonsense" },
 	} {
 		c := good
 		change(&c)
 		if err := c.CheckServe(); err == nil || strings.Contains(err.Error(), "geheim") {
 			t.Errorf("%s: got %v", name, err)
 		}
+	}
+	workers := good
+	workers.KeysDir, workers.Internal.Listen = "/k", ":9443"
+	if err := workers.CheckServe(); err != nil {
+		t.Errorf("a port for workers: %v", err)
 	}
 	onlyLocal := good
 	onlyLocal.Auth.OIDC, onlyLocal.Auth.Local, onlyLocal.UI.PublicURL = OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Local{true, "/key"}, "https://p.example.org"

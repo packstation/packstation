@@ -1130,7 +1130,7 @@ paths:
       description: |
         The answer contains a join token, which the component uses to get its first certificate. It works once, within an hour.
 
-        `internal_port_off` means that `keysDir` is not set in the configuration.
+        `internal_port_off` means that `internal.listen` and `keysDir` are not set in the configuration.
 
         This request does not take an `Idempotency-Key`, because the token is not stored. If you lose the answer, find the component in the list and create a new join token.
       x-permission: components:manage
