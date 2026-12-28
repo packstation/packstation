@@ -3,6 +3,7 @@ package access_test
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -120,6 +121,43 @@ func TestMembersHaveTheRolesOfTheGroup(t *testing.T) {
 		"group.add_membermap[group:local:team member_group:finance]", "group.add_membermap[group:local:team member_user_id:" + id + "]",
 	}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("events %q, %v", got, err)
+	}
+}
+
+func TestMembersWithTheSameName(t *testing.T) {
+	db := dbtest.New(t)
+	team := create(t, db, "local:team")
+	mail := "jane@example.org"
+	first := identify(t, db, auth.Token{Subject: "1", Name: "Jane", Email: mail}).ID
+	second := identify(t, db, auth.Token{Subject: "2", Name: "Jane"}).ID
+	var third LocalUser
+	err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
+		third, _, err = AddLocalUser(t.Context(), tx, NewLocalUser{Username: "jane", Name: "Jane", Destination: Main}, operator)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first, second, third.ID} {
+		if _, err := addMember(t, db, team.ID, id, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	members, err := ListMembers(t.Context(), db, team.ID, 0, 10)
+	if err != nil || len(members) != 3 {
+		t.Fatalf("%+v, %v", members, err)
+	}
+	found, err := SearchUsers(t.Context(), db, "jane", "", nil, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range members { // the list says the same about a user as the search in which they were chosen
+		if !slices.ContainsFunc(found, func(f Found) bool { return reflect.DeepEqual(f, *m.User) }) {
+			t.Errorf("%+v is not in %+v", *m.User, found)
+		}
+	}
+	if u := members[0].User; u.Email == nil || *u.Email != mail || members[1].User.Email != nil || *members[2].User.Username != "jane" || *members[2].User.Destination != Main {
+		t.Errorf("%+v", members)
 	}
 }
 
