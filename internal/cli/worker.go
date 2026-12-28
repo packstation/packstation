@@ -51,8 +51,8 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	defer main.Close() //nolint:errcheck // the process ends
-	if !slices.Contains(main.Scanners(), worker.Scanner) {
-		return fmt.Errorf("the worker %s is not registered for the scanner %s: remove it and register it again", main.Name(), worker.Scanner)
+	if !slices.Contains(main.Scanners(), engine.Name()) {
+		return fmt.Errorf("the worker %s is not registered for the scanner %s: remove it and register it again", main.Name(), engine.Name())
 	}
 	log.Info("worker started", "name", main.Name(), "version", Version)
 	var renewing sync.WaitGroup

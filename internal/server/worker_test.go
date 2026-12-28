@@ -10,31 +10,34 @@ import (
 	"time"
 
 	"github.com/podcd/packstation/internal/clamav"
+	"github.com/podcd/packstation/internal/scanner"
 	scan "github.com/podcd/packstation/internal/worker"
 )
 
-// scanner finds a virus in files that say so.
-type scanner struct{}
+// engine finds a virus in files that say so.
+type engine struct{}
 
-func (scanner) Version(context.Context) (clamav.Version, error) {
-	return clamav.Version{Engine: "1.5.5", Signatures: "28210", SignatureTime: time.Now()}, nil
+func (engine) Name() string { return "clamav" }
+
+func (engine) Version(context.Context) (scanner.Version, error) {
+	return scanner.Version{Engine: "1.5.5", Signatures: "28210", SignatureTime: time.Now()}, nil
 }
 
-func (scanner) Test(context.Context) error { return nil }
+func (engine) Test(context.Context) error { return nil }
 
-func (scanner) Scan(_ context.Context, file io.Reader, _ int64) (clamav.Result, error) {
+func (engine) Scan(_ context.Context, file io.Reader, _ int64) (scanner.Result, error) {
 	content, err := io.ReadAll(file)
 	switch {
 	case err != nil:
-		return clamav.Result{}, &clamav.InputError{Err: err}
+		return scanner.Result{}, &scanner.InputError{Err: err}
 	case strings.HasPrefix(string(content), "virus"):
-		return clamav.Result{Verdict: clamav.Malicious, Finding: "Eicar-Test-Signature"}, nil
+		return scanner.Result{Verdict: scanner.Malicious, Findings: []string{"Eicar-Test-Signature"}}, nil
 	case strings.HasPrefix(string(content), "locked"):
-		return clamav.Result{Verdict: clamav.Unknown, Finding: "Heuristics.Encrypted.Zip", Gap: "Encrypted content"}, nil
+		return scanner.Result{Verdict: scanner.Unknown, Findings: []string{"Heuristics.Encrypted.Zip"}, Gaps: []string{"Encrypted content"}}, nil
 	case strings.HasPrefix(string(content), "broken"):
-		return clamav.Result{}, clamav.ErrScanTime
+		return scanner.Result{}, clamav.ErrScanTime
 	}
-	return clamav.Result{Verdict: clamav.Clean}, nil
+	return scanner.Result{Verdict: scanner.Clean}, nil
 }
 
 // The worker against the real port: every request and answer is also compared with the contract.
@@ -52,7 +55,7 @@ func TestWorkerOnThePort(t *testing.T) {
 	broken := p.file([]byte("broken"), "clamav")
 
 	log := &lockedBuffer{}
-	w := &scan.Worker{Main: p.mustOpen(t.TempDir(), token), Engine: scanner{}, Parallel: 2, ScanTime: time.Minute, Version: "v1", Log: slog.New(slog.NewTextHandler(log, nil))}
+	w := &scan.Worker{Main: p.mustOpen(t.TempDir(), token), Engine: engine{}, Parallel: 2, ScanTime: time.Minute, Version: "v1", Log: slog.New(slog.NewTextHandler(log, nil))}
 	ctx, cancel := context.WithCancel(t.Context())
 	var running sync.WaitGroup
 	running.Go(func() { w.Run(ctx) })

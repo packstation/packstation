@@ -12,14 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
-)
 
-// The verdicts. A file that could not be scanned has none: Scan returns an error for it.
-const (
-	Clean      = "CLEAN"
-	Malicious  = "MALICIOUS"
-	Suspicious = "SUSPICIOUS"
-	Unknown    = "UNKNOWN" // not all of it was scanned
+	"github.com/podcd/packstation/internal/scanner"
 )
 
 const (
@@ -33,27 +27,14 @@ const (
 // value. ClamAV cannot read more than 2 GiB.
 const MaxFile = 2047 << 20
 
-// Errors that can be shown to the owner of the file. All others contain what the daemon or the network has said.
+// Errors that mean something to the owner of the file. All others contain what the daemon or the network has said.
 var (
-	ErrScanTime   = errors.New("the scan took longer than the MaxScanTime of ClamAV")
-	ErrStreamSize = errors.New("the StreamMaxLength of ClamAV is too low: it must be 2047M")
+	ErrScanTime   = &scanner.TimeError{Err: errors.New("the scan took longer than the MaxScanTime of ClamAV")}
+	ErrStreamSize = &scanner.PublicError{
+		Err:     errors.New("the StreamMaxLength of ClamAV is too low: it must be 2047M"),
+		Message: "ClamAV refused the file, because its setting StreamMaxLength is too low.",
+	}
 )
-
-// InputError means that the file could not be read. The daemon is not the reason.
-type InputError struct{ Err error }
-
-func (e *InputError) Error() string { return "read file: " + e.Err.Error() }
-
-// Unwrap returns the reason.
-func (e *InputError) Unwrap() error { return e.Err }
-
-// ConnectionError means that the daemon could not be reached, or that it has gone before it had an answer.
-type ConnectionError struct{ Err error }
-
-func (e *ConnectionError) Error() string { return "clamav: " + e.Err.Error() }
-
-// Unwrap returns the reason.
-func (e *ConnectionError) Unwrap() error { return e.Err }
 
 // Engine is a ClamAV daemon.
 type Engine struct{ network, address string }
@@ -74,89 +55,78 @@ func New(address string) (*Engine, error) {
 	return nil, errors.New("must be like unix:///run/clamav/clamd.sock or tcp://clamav:3310")
 }
 
-// Version is what the daemon scans with.
-type Version struct {
-	Engine        string
-	Signatures    string
-	SignatureTime time.Time
-}
+// Name returns the name that a worker is registered with.
+func (*Engine) Name() string { return "clamav" }
 
 // Version asks the daemon for its version. A daemon without signatures finds nothing, so that is an error.
-func (e *Engine) Version(ctx context.Context) (Version, error) {
+func (e *Engine) Version(ctx context.Context) (scanner.Version, error) {
 	ctx, cancel := context.WithTimeout(ctx, shortTimeout)
 	defer cancel()
 	answer, err := e.ask(ctx, "VERSION", nil)
 	if err != nil {
-		return Version{}, err
+		return scanner.Version{}, err
 	}
 	// ClamAV 1.5.5/28210/Sun Dec 13 06:26:32 2026
 	engine, rest, _ := strings.Cut(answer, "/")
 	signatures, at, _ := strings.Cut(rest, "/")
 	number, isClamAV := strings.CutPrefix(engine, "ClamAV ")
 	if !isClamAV {
-		return Version{}, fmt.Errorf("clamav: unexpected answer %q", answer)
+		return scanner.Version{}, fmt.Errorf("clamav: unexpected answer %q", answer)
 	}
 	if signatures == "" {
-		return Version{}, errors.New("clamav: the daemon has no signatures")
+		return scanner.Version{}, errors.New("clamav: the daemon has no signatures")
 	}
 	t, err := time.Parse(time.ANSIC, at) // it is the local time of the daemon, without the time zone
 	if err != nil {
-		return Version{}, fmt.Errorf("clamav: unexpected answer %q", answer)
+		return scanner.Version{}, fmt.Errorf("clamav: unexpected answer %q", answer)
 	}
 	if time.Until(t) > 24*time.Hour { // they would count as new for too long
-		return Version{}, fmt.Errorf("clamav: the signatures are from the future (%s): check the clocks", at)
+		return scanner.Version{}, fmt.Errorf("clamav: the signatures are from the future (%s): check the clocks", at)
 	}
-	return Version{number, signatures, t}, nil
-}
-
-// Result is what the daemon says about a file.
-type Result struct {
-	Verdict string
-	Finding string // the name that the daemon gives to what it found; can be empty
-	Gap     string // what was not scanned, for people. Every Unknown has one.
+	return scanner.Version{Engine: number, Signatures: signatures, SignatureTime: t}, nil
 }
 
 const tooLarge = "Content above 2 GB"
 
-// Scan sends a file to the daemon. The error is an *InputError if the file could not be read to its end. A file above
-// MaxFile is read, but not sent.
-func (e *Engine) Scan(ctx context.Context, file io.Reader, size int64) (Result, error) {
+// Scan sends a file to the daemon. The error is a *scanner.InputError if the file could not be read to its end. A file
+// above MaxFile is read, but not sent.
+func (e *Engine) Scan(ctx context.Context, file io.Reader, size int64) (scanner.Result, error) {
 	if size > MaxFile {
 		if _, err := io.Copy(io.Discard, file); err != nil {
-			return Result{}, &InputError{err}
+			return scanner.Result{}, &scanner.InputError{Err: err}
 		}
-		return Result{Verdict: Unknown, Gap: tooLarge}, nil
+		return scanner.Result{Verdict: scanner.Unknown, Gaps: []string{tooLarge}}, nil
 	}
 	answer, err := e.ask(ctx, "INSTREAM", file)
 	if err != nil {
-		return Result{}, err
+		return scanner.Result{}, err
 	}
 	return meaning(answer)
 }
 
 // meaning is strict: only the exact answer for a clean file makes it clean.
-func meaning(answer string) (Result, error) {
+func meaning(answer string) (scanner.Result, error) {
 	if answer == "stream: OK" {
-		return Result{Verdict: Clean}, nil
+		return scanner.Result{Verdict: scanner.Clean}, nil
 	}
 	if strings.HasPrefix(answer, "INSTREAM size limit exceeded") {
-		return Result{}, ErrStreamSize
+		return scanner.Result{}, ErrStreamSize
 	}
 	name, ok := strings.CutPrefix(answer, "stream: ")
 	name, found := strings.CutSuffix(name, " FOUND")
 	if !ok || !found || name == "" {
-		return Result{}, fmt.Errorf("clamav: unexpected answer %q", answer)
+		return scanner.Result{}, fmt.Errorf("clamav: unexpected answer %q", answer)
 	}
 	switch {
 	case name == limits+"MaxScanTime": // a busy computer can be the reason, so another attempt can work
-		return Result{}, ErrScanTime
+		return scanner.Result{}, ErrScanTime
 	// The daemon reports these like a detection, although it means that it did not see everything.
 	case strings.HasPrefix(name, "Heuristics.Limits."), strings.HasPrefix(name, encrypted), strings.HasPrefix(name, notScanned), strings.HasPrefix(name, notScannedRule):
-		return Result{Unknown, name, gap(name)}, nil
+		return scanner.Result{Verdict: scanner.Unknown, Findings: []string{name}, Gaps: []string{gap(name)}}, nil
 	case strings.HasPrefix(name, "Heuristics."):
-		return Result{Verdict: Suspicious, Finding: name}, nil
+		return scanner.Result{Verdict: scanner.Suspicious, Findings: []string{name}}, nil
 	}
-	return Result{Verdict: Malicious, Finding: name}, nil
+	return scanner.Result{Verdict: scanner.Malicious, Findings: []string{name}}, nil
 }
 
 const (
@@ -189,7 +159,7 @@ func gap(name string) string {
 func (e *Engine) ask(ctx context.Context, command string, file io.Reader) (string, error) {
 	conn, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, e.network, e.address)
 	if err != nil {
-		return "", &ConnectionError{err}
+		return "", &scanner.ConnectionError{Err: fmt.Errorf("clamav: %w", err)}
 	}
 	defer conn.Close() //nolint:errcheck // everything was read, or there is an error already
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
@@ -197,13 +167,13 @@ func (e *Engine) ask(ctx context.Context, command string, file io.Reader) (strin
 		if ctx.Err() != nil {
 			return fmt.Errorf("clamav: %w", context.Cause(ctx))
 		}
-		return &ConnectionError{err}
+		return &scanner.ConnectionError{Err: fmt.Errorf("clamav: %w", err)}
 	}
 
 	_, err = io.WriteString(conn, "z"+command+"\x00")
 	if err == nil && file != nil {
 		err = send(conn, file)
-		if in := (*InputError)(nil); errors.As(err, &in) {
+		if in := (*scanner.InputError)(nil); errors.As(err, &in) {
 			return "", in // closing the connection now is what tells the daemon that the file is not complete
 		}
 	}
@@ -228,7 +198,7 @@ func send(w io.Writer, file io.Reader) error {
 		n, err := io.ReadFull(file, buf[4:])
 		end := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 		if err != nil && !end {
-			return &InputError{err}
+			return &scanner.InputError{Err: err}
 		}
 		if n > 0 {
 			binary.BigEndian.PutUint32(buf, uint32(n)) //nolint:gosec // at most chunk
