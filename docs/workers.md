@@ -68,7 +68,7 @@ See [Configuration](configuration.md#worker) for all settings.
 
 ClamAV reads at most 2 GB of an archive after unpacking it. A larger one is `UNKNOWN`. The policy decides what happens to each result, see [Your files](files.md#states).
 
-Scanning 2 GB takes several minutes. On a slow computer, increase these three times together: `MaxScanTime` in `clamd.conf`, then `worker.maxScanTime` and `jobs.maxScanTime`, each longer than the one before.
+Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. On a slow computer, increase these three times together: `MaxScanTime` in `clamd.conf`, then `worker.maxScanTime` and `jobs.maxScanTime`, each longer than the one before.
 
 ### Archives that ClamAV cannot open
 
@@ -84,7 +84,12 @@ ClamAV calls these files clean without a look at their content. `deploy/packstat
 
 ClamAV treats every format that it does not know as normal data. Brotli files, for example, have no mark that a signature can find, so they are `CLEAN`.
 
-The self-extracting installer of an archive program can contain the marks of its formats. It can then be `UNKNOWN` although nothing is hidden in it.
+Two kinds of normal files are `UNKNOWN` because of this:
+
+- Bootable ISO images. They contain a FAT or SquashFS image.
+- Self-extracting programs that contain one of these formats.
+
+In HTML and script files above 500 MB, ClamAV does not find code that is written in an unusual way to hide it.
 
 ## States
 
