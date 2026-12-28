@@ -282,6 +282,9 @@ func (c Config) CheckServe() error {
 	}
 	if l := c.Auth.Local; l.Enabled && (l.KeyFile == "" || c.UI.PublicURL == "") {
 		return errors.New("auth.local: local users also need keyFile and ui.publicUrl")
+	} else if l.Enabled && c.TLS.CertFile == "" && len(c.TrustedProxies) == 0 {
+		// Browsers use HTTPS, so there is a proxy. All users would have its address, and one could make all of them wait.
+		return errors.New("auth.local: local users need tls.certFile, or trustedProxies if a reverse proxy has TLS")
 	}
 	if o := c.Auth.OIDC; o.ClientID != "" && c.UI.PublicURL == "" {
 		return errors.New("auth.oidc.clientId: sign-in with a browser also needs ui.publicUrl")

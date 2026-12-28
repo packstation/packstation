@@ -369,9 +369,13 @@ func TestHostCommands(t *testing.T) {
 		{"init --admin-user Jane", "a username has", false},
 		{"init --admin-user=", "cannot be empty", false},
 		{"init --admin-user jane --admin-group admins", "admin-user", false},
-		{"init --admin-user jane", "setup code: ", true},
+		{"init --admin-user jane", "not shown again.\nwarning: local users are turned off", true},
+		{"!DELETE FROM grants", "", true},
+		{"init --admin-user jane", `already is a local user "jane", use packstation grant --role admin --user usr_`, false},
 		{"!UPDATE local_users SET password = 'x', secret = 'x', setup_hash = NULL, setup_expires_at = NULL", "", true},
-		{"setup-code jane", "setup code: ", true},
+		{"setup-code jane", `for the local user "jane" (usr_`, true},
+		{"block-user jane", "blocked usr_", true},
+		{"setup-code jane", "warning: the user is blocked", true},
 		{"setup-code nobody", `no local user "nobody"`, false},
 		{"!DELETE FROM grants", "", true},
 		{"init --admin-group admins", "admins now", true}, // nobody was an admin any more; the policy stays
@@ -416,7 +420,7 @@ func TestHostCommands(t *testing.T) {
 	}
 	var events string
 	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
-	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
+	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim user.block, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
 		t.Errorf("recorded %q, %v, want %q", events, err, want)
 	}
 }

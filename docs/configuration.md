@@ -65,7 +65,7 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.session.max` | `PACKSTATION_SESSION_MAX` | `12h` | A browser session ends after this time |
 | `auth.oidc.allowHttp` | `PACKSTATION_OIDC_ALLOW_HTTP` | `false` | Allows `http://` for the issuer and its keys. Use it only for tests. |
 | `auth.local.enabled` | `PACKSTATION_LOCAL_ENABLED` | `false` | Turns on [local users](sign-in.md#local-users). Without `auth.oidc.issuer`, only they and service accounts can sign in. |
-| `auth.local.keyFile` | `PACKSTATION_LOCAL_KEY_FILE` | | File with the key for the secrets of the authenticator apps: 32 bytes as base64. Required with `auth.local.enabled`. |
+| `auth.local.keyFile` | `PACKSTATION_LOCAL_KEY_FILE` | | File with the key for the secrets of the authenticator apps: 32 bytes as base64. Required with `auth.local.enabled`, and so is `tls.certFile` or `trustedProxies`. |
 
 Set up an identity provider, local users, or both. See [Sign-in](sign-in.md).
 

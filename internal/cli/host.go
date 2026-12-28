@@ -24,7 +24,7 @@ import (
 
 // The commands in this file work on the database directly, so they also work while nobody can sign in.
 
-func hostCommand(cmd *cobra.Command, run func(context.Context, *cobra.Command, *pgxpool.Pool, audit.Source, []string) error) *cobra.Command {
+func hostCommand(cmd *cobra.Command, run func(context.Context, *cobra.Command, config.Config, *pgxpool.Pool, audit.Source, []string) error) *cobra.Command {
 	var path string
 	configFlag(cmd, &path)
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -43,7 +43,7 @@ func hostCommand(cmd *cobra.Command, run func(context.Context, *cobra.Command, *
 		}
 		defer db.Close()
 		by := audit.Source{Actor: audit.Actor{Type: audit.Operator, Name: hostUser()}, CorrelationID: rand.Text()}
-		return run(ctx, cmd, db, by, args)
+		return run(ctx, cmd, cfg, db, by, args)
 	}
 	return cmd
 }
@@ -66,7 +66,7 @@ func newInitCommand() *cobra.Command {
 		Short: "prepare a new installation",
 		Long:  "Create the default policy and grant the admin role to a group of the identity provider, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy.",
 		Args:  cobra.NoArgs,
-	}, func(ctx context.Context, cmd *cobra.Command, db *pgxpool.Pool, by audit.Source, _ []string) error {
+	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if group == "" && name == "" {
 			return errors.New("--admin-group or --admin-user cannot be empty")
 		}
@@ -83,12 +83,22 @@ func newInitCommand() *cobra.Command {
 			}
 			return policy.Init(ctx, tx, by)
 		})
+		if errors.Is(err, access.ErrUsernameTaken) {
+			user, err := access.FindLocalUser(ctx, db, name)
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("there already is a local user %q, use packstation grant --role admin --user %s", name, user)
+		}
 		if err != nil {
 			return err
 		}
 		if name != "" {
-			fmt.Fprintf(cmd.OutOrStdout(), "the local user %q is an admin now (%s)\n", name, g.ID)
+			fmt.Fprintf(cmd.OutOrStdout(), "the local user %q (%s) is an admin now (%s)\n", name, g.User.ID, g.ID)
 			showSetupCode(cmd, code)
+			if !cfg.Auth.Local.Enabled {
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning: local users are turned off, set auth.local.enabled")
+			}
 			return nil
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "members of the group %q are admins now (%s)\n", group, g.ID)
@@ -111,12 +121,13 @@ func newSetupCodeCommand() *cobra.Command {
 		Short: "create a new setup code for a local user",
 		Long:  "Create a new setup code for a local user, for example for the last admin after they lost their phone.\nTheir password and second factor stop working, and their sessions end.\nUSER is a username or a user ID.",
 		Args:  cobra.ExactArgs(1),
-	}, func(ctx context.Context, cmd *cobra.Command, db *pgxpool.Pool, by audit.Source, args []string) error {
+	}, func(ctx context.Context, cmd *cobra.Command, _ config.Config, db *pgxpool.Pool, by audit.Source, args []string) error {
+		var u access.LocalUser
 		var code string
 		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 			user, err := access.FindLocalUser(ctx, tx, args[0])
 			if err == nil {
-				_, code, err = access.NewSetupCode(ctx, tx, user, by)
+				u, code, err = access.NewSetupCode(ctx, tx, user, by)
 			}
 			return err
 		})
@@ -126,7 +137,11 @@ func newSetupCodeCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		fmt.Fprintf(cmd.OutOrStdout(), "new setup code for the local user %q (%s)\n", u.Username, u.ID)
 		showSetupCode(cmd, code)
+		if u.Blocked {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: the user is blocked and cannot use the code before packstation unblock-user %s\n", u.ID)
+		}
 		return nil
 	})
 }
@@ -140,7 +155,7 @@ func newGrantCommand() *cobra.Command {
 		Short: "give a role to a group or a user",
 		Long:  "Give a role to a group or a user, for example after a mistake left nobody with the admin role.\nIf the role is already granted, the command changes when the grant ends. A grant with a different limit is a different grant.",
 		Args:  cobra.NoArgs,
-	}, func(ctx context.Context, cmd *cobra.Command, db *pgxpool.Pool, by audit.Source, _ []string) error {
+	}, func(ctx context.Context, cmd *cobra.Command, _ config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if !access.IsRole(n.Role) {
 			return fmt.Errorf("there is no role %q", n.Role)
 		}
@@ -206,7 +221,7 @@ func newBlockCommand(block bool) *cobra.Command {
 		c.Use, c.Short, done = "unblock-user USER", "allow a blocked user again", "unblocked"
 		c.Long = "Allow a blocked user again.\nUSER is a user ID, or the exact email address or subject of the user."
 	}
-	return hostCommand(c, func(ctx context.Context, cmd *cobra.Command, db *pgxpool.Pool, by audit.Source, args []string) error {
+	return hostCommand(c, func(ctx context.Context, cmd *cobra.Command, _ config.Config, db *pgxpool.Pool, by audit.Source, args []string) error {
 		found, err := access.Block(ctx, db, args[0], block, by)
 		if err != nil {
 			return err

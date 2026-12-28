@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -151,6 +152,7 @@ func TestCheckServe(t *testing.T) {
 			t.Errorf("%s: the error shows the key: %v", tt.name, err)
 		}
 	}
+	proxy := []string{"10.0.0.1"}
 	good := Config{
 		Jobs: jobs, UI: UI{TimeZone: "UTC"},
 		Auth: Auth{OIDC: oidc, Session: sessions}, Database: Database{URL: "postgres://a@db/p"},
@@ -179,12 +181,15 @@ func TestCheckServe(t *testing.T) {
 		"client, no address":   func(c *Config) { c.Auth.OIDC.ClientID = "ui" },
 		"secret, no client":    func(c *Config) { c.Auth.OIDC.ClientSecret = "geheim" },
 		"no scope openid":      func(c *Config) { c.Auth.OIDC.ClientID, c.UI.PublicURL = "ui", "https://p.example.org" },
-		"local without a key":  func(c *Config) { c.Auth.Local.Enabled, c.UI.PublicURL = true, "https://p.example.org" },
-		"local, no address":    func(c *Config) { c.Auth.Local = Local{true, "/key"} },
+		"local without a key": func(c *Config) {
+			c.Auth.Local.Enabled, c.UI.PublicURL, c.TrustedProxies = true, "https://p.example.org", proxy
+		},
+		"local, unknown proxy": func(c *Config) { c.Auth.Local, c.UI.PublicURL = Local{true, "/key"}, "https://p.example.org" },
+		"local, no address":    func(c *Config) { c.Auth.Local, c.TrustedProxies = Local{true, "/key"}, proxy },
 		"no way to sign in":    func(c *Config) { c.Auth.OIDC.Issuer, c.Auth.OIDC.APIAudiences = "", nil },
 		"client, no provider": func(c *Config) {
 			c.Auth.OIDC = OIDC{ClientID: "ui", Scopes: scopes}
-			c.Auth.Local, c.UI.PublicURL = Local{true, "/key"}, "https://p.example.org"
+			c.Auth.Local, c.UI.PublicURL, c.TrustedProxies = Local{true, "/key"}, "https://p.example.org", proxy
 		},
 		"idle for a minute":   func(c *Config) { c.Auth.Session.Idle = time.Minute },
 		"idle beyond the end": func(c *Config) { c.Auth.Session.Idle = 13 * time.Hour },
@@ -198,7 +203,9 @@ func TestCheckServe(t *testing.T) {
 	}
 	onlyLocal := good
 	onlyLocal.Auth.OIDC, onlyLocal.Auth.Local, onlyLocal.UI.PublicURL = OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Local{true, "/key"}, "https://p.example.org"
-	if err := onlyLocal.CheckServe(); err != nil {
+	withTLS := onlyLocal
+	onlyLocal.TrustedProxies, withTLS.TLS = proxy, TLS{CertFile: "/c", KeyFile: "/k"}
+	if err := errors.Join(onlyLocal.CheckServe(), withTLS.CheckServe()); err != nil {
 		t.Errorf("without a provider: %v", err)
 	}
 	good.TLS = TLS{CertFile: "/c", KeyFile: "/k"}
