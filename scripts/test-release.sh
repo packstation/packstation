@@ -79,6 +79,10 @@ for text in "" "All rights reserved." "GNU GENERAL PUBLIC LICENSE" "Mozilla Publ
 done
 echo "ok: a dependency with another kind of license is refused"
 
+# ghcr.io links the image to this repository.
+grep -q 'org.opencontainers.image.source="https://github.com/packstation/packstation"' Containerfile || fail "the image names another repository"
+echo "ok: the image names this repository"
+
 VERSION=0.1.0 scripts/build-release.sh >"$dir/log" 2>&1 || { cat "$dir/log" >&2; fail "build-release.sh"; }
 for arch in amd64 arm64; do
   archive=packstation_0.1.0_linux_$arch.tar.gz
