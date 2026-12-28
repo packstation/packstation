@@ -14,7 +14,10 @@ import (
 
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/component"
+	"github.com/podcd/packstation/internal/inspection"
 	"github.com/podcd/packstation/internal/pki"
+	"github.com/podcd/packstation/internal/queue"
+	"github.com/podcd/packstation/internal/storage"
 )
 
 // maxCertificateBody is for the requests with a certificate request, which has about 7 KB as base64.
@@ -30,20 +33,28 @@ const maxJoins = 2
 
 // InternalOptions are what the internal port needs.
 type InternalOptions struct {
-	DB  *pgxpool.Pool // with InternalConns connections, not the pool of the public port
-	CA  *pki.CA
-	Log *slog.Logger
-	Now func() time.Time // for certificates. Nil: the clock.
+	DB *pgxpool.Pool // with InternalConns connections, not the pool of the public port
+	CA *pki.CA
+	// Jobs is how long and how often a scan is tried, as for the queue of the main instance.
+	Jobs  queue.Config
+	Store storage.Store // the quarantine
+	Log   *slog.Logger
+	Now   func() time.Time // for certificates. Nil: the clock.
 }
 
 // internal is the port for workers and proxies. It has no endpoint for users, and the public port has none of these.
 type internal struct {
-	api        // for the answers
-	now        func() time.Time
-	joins      chan struct{} // one place for each join that is running
-	running    sync.Map      // the certificates with a request to a route that takes one at a time
-	strangers  fewLines      // refusals of somebody who is not a component
-	components fewLines      // refusals of components, so that the others cannot hide them
+	api         // for the answers
+	jobs        *queue.Queue
+	inspections *inspection.Inspections
+	store       storage.Store
+	maxScanTime time.Duration
+	downloads   downloads
+	now         func() time.Time
+	joins       chan struct{} // one place for each join that is running
+	running     sync.Map      // requests that a component can only have once at a time: by certificate, or by job
+	strangers   fewLines      // refusals of somebody who is not a component
+	components  fewLines      // refusals of components, so that the others cannot hide them
 }
 
 // peer is the component that sent a request.
@@ -66,6 +77,11 @@ type internalRoute struct {
 func (a *internal) routes() []internalRoute {
 	return []internalRoute{
 		{pattern: "POST /internal/v1/join", joining: a.join},
+		{pattern: "POST /internal/v1/jobs", action: "job.take", kinds: []string{component.Worker}, handler: a.takeJob},
+		{pattern: "GET /internal/v1/jobs/{id}/attempts/{attempt}/file", action: "job.read", kinds: []string{component.Worker}, handler: a.readFile},
+		{pattern: "POST /internal/v1/jobs/{id}/attempts/{attempt}/extend", action: "job.extend", kinds: []string{component.Worker}, handler: a.extendJob},
+		{pattern: "POST /internal/v1/jobs/{id}/attempts/{attempt}/result", action: "job.finish", kinds: []string{component.Worker}, handler: a.finishJob},
+		{pattern: "POST /internal/v1/jobs/{id}/attempts/{attempt}/failure", action: "job.fail", kinds: []string{component.Worker}, handler: a.failJob},
 		{pattern: "POST /internal/v1/renew", action: "component.renew", kinds: []string{component.Worker}, handler: a.renew, single: true},
 	}
 }
@@ -75,7 +91,10 @@ func InternalHandler(o InternalOptions) http.Handler {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	a := &internal{api: api{Options{DB: o.DB, CA: o.CA, Log: o.Log}}, now: o.Now, joins: make(chan struct{}, maxJoins), strangers: fewLines{log: o.Log, of: "unknown"}, components: fewLines{log: o.Log, of: "known"}}
+	jobs := queue.New(o.DB, o.Jobs)
+	a := &internal{api: api{Options{DB: o.DB, CA: o.CA, Log: o.Log}}, now: o.Now,
+		jobs: jobs, inspections: &inspection.Inspections{DB: o.DB, Queue: jobs}, store: o.Store, maxScanTime: o.Jobs.MaxScanTime,
+		joins: make(chan struct{}, maxJoins), strangers: fewLines{log: o.Log, of: "unknown"}, components: fewLines{log: o.Log, of: "known"}}
 	mux := http.NewServeMux()
 	for _, r := range a.routes() {
 		mux.HandleFunc(r.pattern, a.answer(func(w http.ResponseWriter, req *http.Request) error {

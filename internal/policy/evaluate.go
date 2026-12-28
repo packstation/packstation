@@ -218,6 +218,9 @@ func (r rule) covers(in Input) bool {
 		(!empty || r.Release != automatic)
 }
 
+// TooOld reports whether a new scan can lead to another outcome, because only the age of a result decided.
+func (d Decision) TooOld() bool { return d.Code == evidenceTooOld }
+
 // Message says what decided, for people. It does not name the rule, because uploaders read it too.
 func (d Decision) Message() string {
 	then := map[Outcome]string{

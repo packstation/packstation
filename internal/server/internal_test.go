@@ -31,19 +31,25 @@ import (
 	"github.com/podcd/packstation/internal/component"
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/pki"
+	"github.com/podcd/packstation/internal/queue"
+	"github.com/podcd/packstation/internal/storage"
+	"github.com/podcd/packstation/internal/storage/filesystem"
 )
 
 // port is an internal port with TLS, and the public API with the same database.
 type port struct {
 	*testing.T
-	public http.Handler
-	db     *pgxpool.Pool // as its owner, for the tests
-	users  *pgxpool.Pool // of the public port
-	own    *pgxpool.Pool // of the internal port
-	ca     *pki.CA
-	url    string
-	log    *lockedBuffer
-	ahead  atomic.Int64 // how far the clock for certificates is ahead
+	public   http.Handler
+	db       *pgxpool.Pool // as its owner, for the tests
+	users    *pgxpool.Pool // of the public port
+	own      *pgxpool.Pool // of the internal port
+	store    storage.Store
+	dir      string        // of the store
+	scanTime time.Duration // the longest time for a scan
+	ca       *pki.CA
+	url      string
+	log      *lockedBuffer
+	ahead    atomic.Int64 // how far the clock for certificates is ahead
 }
 
 type lockedBuffer struct {
@@ -68,23 +74,41 @@ func (p *port) later(d time.Duration) { p.ahead.Add(int64(d)) }
 
 func newPort(t *testing.T) *port {
 	t.Helper()
-	p := &port{T: t, log: &lockedBuffer{}}
+	p := &port{T: t, log: &lockedBuffer{}, scanTime: 30 * time.Minute}
 	p.public, p.users, p.db, p.ca = newPublicPort(t)
 	var err error
 	if p.own, err = database.Reserve(t.Context(), p.users, InternalConns); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(p.own.Close)
+	p.dir = t.TempDir()
+	if p.store, err = filesystem.New(p.dir); err != nil {
+		t.Fatal(err)
+	}
 	p.start()
 	return p
 }
+
+// direct is the header of requests whose answer is not checked against the contract: the check needs all of it first,
+// so the handler would never see a slow or a lost connection.
+const direct = "X-Test-Direct"
 
 // start opens the port with the CA that p has now.
 func (p *port) start() {
 	t := p.T
 	t.Helper()
-	h := InternalHandler(InternalOptions{DB: p.own, CA: p.ca, Log: slog.New(slog.NewTextHandler(p.log, nil)), Now: p.now})
-	s := httptest.NewUnstartedServer(checkAgainst(t, loadFile(t, "../../api/internal.yaml"), h))
+	h := InternalHandler(InternalOptions{
+		DB: p.own, CA: p.ca, Log: slog.New(slog.NewTextHandler(p.log, nil)), Now: p.now, Store: p.store,
+		Jobs: queue.Config{Hold: 5 * time.Minute, MaxScanTime: p.scanTime, Attempts: 3},
+	})
+	checked := checkAgainst(t, loadFile(t, "../../api/internal.yaml"), h)
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(direct) != "" {
+			h.ServeHTTP(w, r)
+			return
+		}
+		checked.ServeHTTP(w, r)
+	}))
 	s.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
 	s.TLS = p.ca.ServerTLS(p.now, slog.New(slog.DiscardHandler))
 	s.StartTLS()

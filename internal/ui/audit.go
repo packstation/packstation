@@ -26,6 +26,7 @@ var actions = []actionGroup{
 		{"submission.create", "Upload started"},
 		{"submission.store", "Upload"},
 		{"submission.inspect", "Scan started"},
+		{"submission.scan", "Scan result"},
 		{"submission.fail_inspection", "Scan failed"},
 		{"submission.inspect_again", "New scan"},
 		{"submission.evaluate", "Policy check"},
