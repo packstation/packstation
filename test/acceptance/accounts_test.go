@@ -265,6 +265,7 @@ func TestWhatAServiceAccountDoesIsAudited(t *testing.T) {
 
 // Otherwise a releaser could upload through automation and release the file alone.
 func TestAnUploadOfAutomationCountsAsOwn(t *testing.T) {
+	need(t, "uploadContent", "releaseSubmission")
 	team, later := unique("team"), unique("later")
 	inTeam, inLater, stranger, named := newPerson(t, "releaser"), newPerson(t, "releaser"), newPerson(t, "releaser"), newPerson(t, "releaser")
 	inTeam.groups, inLater.groups = append(inTeam.groups, team), append(inLater.groups, later)

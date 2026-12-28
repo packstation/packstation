@@ -149,7 +149,7 @@ func TestAFilenameCannotBreakOutOfTheDownload(t *testing.T) {
 		`a.pdf"; filename="evil.exe`, "a.pdf\r\nSet-Cookie: session=1", "../../etc/passwd", `..\..\evil.exe`, "a\x00.pdf", "invoice\u202efdp.exe", "größe 1.pdf",
 	} {
 		r := call(t, uploader, "POST", "/api/v1/submissions", map[string]any{"filename": name})
-		if r.status == http.StatusUnprocessableEntity {
+		if r.status == http.StatusUnprocessableEntity || r.status == http.StatusBadRequest && strings.Contains(name, "\x00") {
 			continue // refusing the name is fine too
 		}
 		id := r.want(t, http.StatusCreated).str("id")

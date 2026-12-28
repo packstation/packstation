@@ -513,10 +513,10 @@ func TestTheSamePersonIsAUserOfTheProvider(t *testing.T) {
 
 // Otherwise a releaser with two accounts could upload with one and release the file with the other.
 func TestTwoAccountsOfAPersonCountAsOne(t *testing.T) {
+	need(t, "uploadContent", "releaseSubmission")
 	team := unique("team")
 	p, stranger := newPerson(t, "submitter", "releaser"), newPerson(t, "releaser")
 	p.groups = append(p.groups, team)
-	call(t, p, "GET", "/api/v1/submissions", nil).want(t, http.StatusOK) // skips while there are no uploads
 	l, twin := newLocal(t, "submitter", "releaser"), newLocal(t, "releaser")
 	session, other := l.signIn(t), twin.signIn(t)
 	connect := func(l *local, id any) {
