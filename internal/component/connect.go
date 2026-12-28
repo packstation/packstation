@@ -80,7 +80,7 @@ func Join(ctx context.Context, db *pgxpool.Pool, ca *pki.CA, token string, key *
 		if err != nil {
 			return err
 		}
-		number, join := all.NextJoin()
+		number, join := all.NextJoin(now)
 		cert, err := ca.Issue(pki.Identity{ID: c.ID, Number: number, Join: join}, key, now)
 		if err != nil {
 			return err
@@ -204,7 +204,7 @@ func Renew(ctx context.Context, db *pgxpool.Pool, ca *pki.CA, shown Shown, key *
 		if all.Current == nil || *all.Current != shown.certificate() {
 			return ErrReplaced
 		}
-		number, join := all.NextRenewal()
+		number, join := all.NextRenewal(now)
 		if cert, err = ca.Issue(pki.Identity{ID: shown.ID, Number: number, Join: join}, key, now); err != nil {
 			return err
 		}

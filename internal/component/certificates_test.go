@@ -1,6 +1,8 @@
 package component
 
 import (
+	"encoding/binary"
+	"math/rand/v2"
 	"testing"
 	"time"
 )
@@ -21,14 +23,14 @@ func (h *history) issue(number, join int64) Certificate {
 }
 
 func (h *history) join() Certificate {
-	n, j := h.c.NextJoin()
+	n, j := h.c.NextJoin(h.now)
 	cert := h.issue(n, j)
 	h.c.Joined(cert)
 	return cert
 }
 
 func (h *history) renew() Certificate {
-	n, j := h.c.NextRenewal()
+	n, j := h.c.NextRenewal(h.now)
 	cert := h.issue(n, j)
 	h.c.Renewal(cert)
 	return cert
@@ -93,12 +95,10 @@ func TestOtherCertificates(t *testing.T) {
 	h.use("the number of the renewal, but another certificate", h.issue(h.c.Last, first.Join), false)
 }
 
-// restore continues with the certificates from a backup, as packstation restored does.
+// restore continues with the certificates from a backup. That takes some time.
 func (h *history) restore(backup Certificates) {
-	backup.ForgottenAfter = backup.Last
-	backup.Last += 1000
-	backup.ForgottenTo = backup.Last
 	h.c = backup
+	h.now = h.now.Add(5 * time.Millisecond)
 }
 
 func TestRestore(t *testing.T) {
@@ -118,7 +118,7 @@ func TestRestore(t *testing.T) {
 	h.use("the one in the backup, after them", first, false)
 
 	fourth := h.renew()
-	if fourth.Number <= third.Number+100 {
+	if fourth.Number <= third.Number {
 		t.Errorf("the number %d may be used twice", fourth.Number)
 	}
 	h.use("a renewal after the restore", fourth, true)
@@ -139,7 +139,7 @@ func TestRestoreAndJoin(t *testing.T) {
 	h.use("from the join", joined, true)
 
 	// It joined again before the restore. Its older certificate ends without the ten minutes.
-	h.c = backup
+	h.restore(backup)
 	h.join()
 	joined = h.renew()
 	h.restore(backup)
@@ -179,30 +179,28 @@ func TestCopyRenewsAfterARestore(t *testing.T) {
 		h.use("from the join", joined, true)
 		h.use("the renewed copy", copied, false)
 		h.use("the stolen one", stolen, false)
+		if h.c.Last < copied.Number {
+			h.Errorf("the number %d of the copy can be given out again", copied.Number)
+		}
 		next := h.renew()
 		h.use("the renewal of the component", next, true)
 		h.use("the renewed copy, after it", copied, false)
 	}
 }
 
-// A renewal that was not used yet stays valid if an older certificate from the same join turns up after a restore.
-func TestRenewalOutlastsAForgottenCertificate(t *testing.T) {
+// After a restore, somebody renews an older certificate of the same join first. That can be the component or a copy, and
+// nothing tells them apart. The other one is refused, which is recorded, and joins again.
+func TestTheFirstRenewalAfterARestoreWins(t *testing.T) {
 	h := &history{T: t, now: start}
 	h.join()
 	backup := h.c
 	second := h.renew()
 	h.restore(backup)
 	renewed := h.renew()
-	h.use("one that the backup does not know", second, true)
+	h.use("one that the backup does not know", second, false)
 	h.use("the renewal", renewed, true)
-}
-
-func TestLastForgottenNumber(t *testing.T) {
-	h := &history{T: t, now: start}
-	first := h.join()
-	h.restore(h.c)
-	h.renew()
-	h.use("the last number that can be forgotten", h.issue(h.c.ForgottenTo, first.Join), true)
+	h.use("from a join", h.join(), true)
+	h.use("the renewal, after the join", renewed, false)
 }
 
 func TestFingerprintText(t *testing.T) {
@@ -228,16 +226,122 @@ func TestCancelledRenewalAfterARestore(t *testing.T) {
 	h.use("the one that counts", used, true)
 }
 
-// A backup was restored, but packstation restored was not run.
-func TestRestoreWithoutSayingSo(t *testing.T) {
+// A copy from before a join has got a higher number than the join, because the database forgot both.
+func TestTwoRestores(t *testing.T) {
 	h := &history{T: t, now: start}
-	h.join()
+	stolen := h.join()
 	backup := h.c
-	h.renew()
-	third := h.renew()
-	h.c = backup
-	h.use("a number that was never given out", third, true)
-	if next := h.renew(); next.Number <= third.Number {
-		t.Errorf("the number %d was given out twice", next.Number)
+	copied := h.renew()
+	h.use("the renewed copy", copied, true)
+	h.restore(backup)
+	joined := h.join()
+	h.restore(backup)
+	h.use("from the join", joined, true)
+	for _, old := range []Certificate{stolen, copied} {
+		h.use("from before the join", old, false)
+	}
+}
+
+// Numbers from a clock that was ahead do not come again after it was set right.
+func TestClockSetBack(t *testing.T) {
+	h := &history{T: t, now: start.AddDate(1, 0, 0)}
+	first := h.join()
+	h.now = start
+	second := h.renew()
+	if second.Number != first.Number+1 {
+		t.Errorf("%d comes after %d", second.Number, first.Number)
+	}
+	h.use("the renewal", second, true)
+	h.use("from a join", h.join(), true)
+}
+
+// Many random histories of a component and a thief who copies its certificates, with lost answers and restores.
+// After the first use of a join, nothing from before it works, and without the thief the component is never locked out.
+func TestRandomHistories(t *testing.T) {
+	type owned struct {
+		Certificate
+		joined int // counts the joins in their true order, which the code cannot know
+	}
+	uses := 0
+	for seed := range uint64(100_000) {
+		r := rand.New(rand.NewPCG(seed, 7)) //nolint:gosec // the same histories every time
+		var c Certificates
+		var backups []Certificates
+		var mine *owned
+		var stolen []owned
+		now, id, joins, used, thief := start, uint32(0), 0, 0, false
+		issue := func(number, join int64, joined int) owned {
+			id++
+			o := owned{Certificate{Number: number, Join: join}, joined}
+			binary.BigEndian.PutUint32(o.Fingerprint[:], id)
+			return o
+		}
+		renew := func(o owned) owned {
+			number, join := c.NextRenewal(now)
+			n := issue(number, join, o.joined)
+			c.Renewal(n.Certificate)
+			return n
+		}
+		call := func() bool {
+			ok, _ := c.Use(mine.Certificate, now)
+			if ok {
+				uses++
+				used = max(used, mine.joined)
+			} else if !thief {
+				t.Fatalf("history %d: locked out without a thief: %+v", seed, c)
+			}
+			return ok
+		}
+		for range 14 {
+			now = now.Add(time.Duration(r.IntN(3)) * time.Millisecond) // often the same one
+			switch r.IntN(9) {
+			case 0:
+				number, join := c.NextJoin(now)
+				joins++
+				o := issue(number, join, joins)
+				c.Joined(o.Certificate)
+				mine, used = &o, joins
+			case 1, 2:
+				if mine != nil && call() && *c.Current == mine.Certificate {
+					if o := renew(*mine); r.IntN(3) > 0 { // else the answer is lost
+						mine = &o
+					}
+				}
+			case 3:
+				backups = append(backups, c)
+			case 4:
+				if len(backups) > 0 {
+					c, used = backups[r.IntN(len(backups))], 0
+					now = now.Add(5 * time.Millisecond)
+				}
+			case 5:
+				if mine != nil {
+					stolen = append(stolen, *mine)
+				}
+			case 6, 7:
+				if len(stolen) == 0 {
+					continue
+				}
+				o := stolen[r.IntN(len(stolen))]
+				if ok, _ := c.Use(o.Certificate, now); !ok {
+					continue
+				}
+				thief = true
+				if o.joined < used {
+					t.Fatalf("history %d: a copy from before a join works after it: %+v", seed, c)
+				}
+				if *c.Current == o.Certificate {
+					stolen = append(stolen, renew(o))
+				}
+			case 8:
+				now = now.Add(Overlap)
+				if mine != nil {
+					call()
+				}
+			}
+		}
+	}
+	if uses < 100_000 {
+		t.Errorf("the component was accepted only %d times, so this tests nothing", uses)
 	}
 }

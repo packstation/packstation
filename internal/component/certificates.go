@@ -13,7 +13,7 @@ const Overlap = 10 * time.Minute
 
 // Certificate is what the main instance remembers about a certificate it has issued.
 type Certificate struct {
-	Number      int64       `json:"number"` // counts the certificates of a registration
+	Number      int64       `json:"number"` // goes up with every certificate of a registration, see next
 	Join        int64       `json:"join"`   // the number of the certificate from the last join
 	Fingerprint Fingerprint `json:"fingerprint"`
 }
@@ -47,10 +47,6 @@ type Certificates struct {
 	Previous *Certificate `json:"previous"` // works until PreviousEnd
 	// PreviousEnd is Overlap after the first use of the current one.
 	PreviousEnd time.Time `json:"previous_end"`
-	// After a restore from a backup, the numbers above ForgottenAfter and up to ForgottenTo may have been given out
-	// without a trace.
-	ForgottenAfter int64 `json:"forgotten_after"`
-	ForgottenTo    int64 `json:"forgotten_to"`
 }
 
 // Use says whether a component may use this certificate, and records its first use. The caller has checked that the CA
@@ -62,30 +58,37 @@ func (c *Certificates) Use(shown Certificate, now time.Time) (ok, changed bool) 
 	case c.Previous != nil && *c.Previous == shown:
 		return now.Before(c.PreviousEnd), false
 	case c.Renewed != nil && *c.Renewed == shown:
-	case c.forgotten(shown.Number) && (c.Current == nil || shown.after(*c.Current)):
+	case c.forgotten(shown):
 	default:
 		return false, false
 	}
-	c.Previous, c.PreviousEnd = nil, time.Time{}
-	if c.Current != nil && c.Current.Join == shown.Join { // a join ends everything before it at once
+	c.Renewed, c.Previous, c.PreviousEnd = nil, nil, time.Time{} // every certificate that gets here is newer than all three
+	if c.Current != nil && c.Current.Join == shown.Join {        // a join ends everything before it at once
 		c.Previous, c.PreviousEnd = c.Current, now.Add(Overlap)
-	}
-	if c.Renewed != nil && !c.Renewed.after(shown) {
-		c.Renewed = nil
 	}
 	c.Current = &shown
 	c.Last = max(c.Last, shown.Number)
 	return true, true
 }
 
-// forgotten says whether a certificate with this number can exist although nothing is known about it. Without a restore
-// that is not possible, so a number above the last one means that a backup was restored without saying so.
-func (c *Certificates) forgotten(number int64) bool {
-	return number > c.Last || number > c.ForgottenAfter && number <= c.ForgottenTo
+// forgotten says whether this certificate was issued after the backup that the database was restored from. A join that
+// the database knows is the current one at once, so a higher one can only be forgotten.
+func (c *Certificates) forgotten(shown Certificate) bool {
+	if c.Current == nil {
+		return shown.Number > c.Last
+	}
+	return shown.Join > c.Current.Join || shown.Number > c.Last && shown.after(*c.Current)
 }
 
+// next returns a number that was never given out, also if the database was restored and does not know the last ones:
+// they are from an earlier millisecond.
+func (c *Certificates) next(now time.Time) int64 { return max(c.Last+1, now.UnixMilli()) }
+
 // NextJoin returns the numbers for the certificate of a component that joins.
-func (c *Certificates) NextJoin() (number, join int64) { return c.Last + 1, c.Last + 1 }
+func (c *Certificates) NextJoin(now time.Time) (number, join int64) {
+	n := c.next(now)
+	return n, n
+}
 
 // Joined records that certificate. All earlier ones end at once.
 func (c *Certificates) Joined(issued Certificate) {
@@ -94,7 +97,9 @@ func (c *Certificates) Joined(issued Certificate) {
 }
 
 // NextRenewal returns the numbers for a renewal of the current certificate. Call it only if there is one.
-func (c *Certificates) NextRenewal() (number, join int64) { return c.Last + 1, c.Current.Join }
+func (c *Certificates) NextRenewal(now time.Time) (number, join int64) {
+	return c.next(now), c.Current.Join
+}
 
 // Renewal records that certificate. An earlier renewal that was not used is refused from now on, so an answer that was
 // lost does no harm.
