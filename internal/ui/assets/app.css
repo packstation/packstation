@@ -223,6 +223,10 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .notice .icon { margin-top: 2px; }
 .notice > div { display: grid; gap: var(--space-xs); color: var(--color-ink); }
 .notice strong { font-weight: 500; }
+.restoring { border-bottom: 1px solid currentColor; background: var(--color-paper-2); }
+.restoring .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-lg); padding-block: var(--space-xs); }
+.restoring p { display: flex; gap: var(--space-xs); align-items: center; }
+.restoring strong { font-weight: 500; color: var(--color-ink); }
 
 /* Tables: horizontal rules only. */
 .table { width: 100%; border-collapse: collapse; table-layout: fixed; }

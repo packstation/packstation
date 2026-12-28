@@ -1,0 +1,3 @@
+{{define "content"}}{{with .Page}}<form class="blank" method="post" action="/restore"><h1>End restore mode?</h1><p>Did you repeat the changes made after the backup, such as blocked users?</p><p>Everyone can work again, and this cannot be undone</p>
+<input type="hidden" name="restored_at" value="{{.At}}"><input type="hidden" name="from" value="{{.Back}}">
+<div class="row"><button class="btn btn-primary" type="submit">End restore mode</button><a class="btn" href="{{.Back}}">Back</a></div></form>{{end}}{{end}}

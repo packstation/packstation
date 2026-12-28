@@ -42,8 +42,8 @@ func round(n int64) string { return strings.NewReplacer(".00 ", " ", ".0 ", " ")
 const uploadTitle = "Upload a file"
 
 func (u *ui) showUploadForm(v *visit) error {
-	if !v.me.can("submissions:create") {
-		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
+	if err := v.me.need("submissions:create"); err != nil {
+		return err
 	}
 	f := u.newUploadForm()
 	if id := v.r.URL.Query().Get("from"); id != "" {
@@ -133,6 +133,9 @@ func (u *ui) showUpload(v *visit) error {
 	}
 	if f.Upload == nil || f.Uploader.ID != v.me.ID {
 		return v.goTo(f.Address())
+	}
+	if err := v.me.need("submissions:create"); err != nil {
+		return err
 	}
 	return v.show(http.StatusOK, "upload", uploadTitle, uploadPage{f, round(u.MaxBytes), u.at(f.Upload.ExpiresAt, u.Now())})
 }

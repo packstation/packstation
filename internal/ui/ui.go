@@ -120,6 +120,8 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /workers/new", u.page(u.addWorker))
 	mux.HandleFunc("POST /workers/{id}/token", u.page(u.renewJoinToken))
 	mux.HandleFunc("POST /workers/{id}/remove", u.page(u.removeWorker))
+	mux.HandleFunc("GET /restore", u.page(u.askRestored))
+	mux.HandleFunc("POST /restore", u.page(u.endRestore))
 	mux.HandleFunc("GET /sign-in/local", u.public(u.showSignIn))
 	mux.HandleFunc("POST /sign-in/local", u.public(u.signInLocal))
 	mux.HandleFunc("GET /setup", u.public(u.showSetup))
@@ -226,9 +228,21 @@ type me struct {
 	Groups      []group  `json:"groups"`
 	Permissions []string `json:"permissions"`
 	Uploads     *uploads `json:"uploads_from"` // nil: of everyone, for those who release files
+	Restoring   bool     `json:"restoring"`    // restore mode is on
 }
 
-func (m *me) can(permission string) bool { return slices.Contains(m.Permissions, permission) }
+func (m *me) can(permission string) bool { return m.need(permission) == nil }
+
+// need returns the answer of the API to somebody who can't do this now.
+func (m *me) need(permission string) error {
+	if !slices.Contains(m.Permissions, permission) {
+		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
+	}
+	if m.Restoring && slices.Contains(paused, permission) {
+		return &refusal{Status: http.StatusServiceUnavailable, Code: restoreMode}
+	}
+	return nil
+}
 
 // GroupNames is what the menu shows.
 func (m *me) GroupNames() string {
@@ -437,6 +451,8 @@ type view struct {
 	Main  []link
 	Admin []link
 	Page  any
+
+	EndRestore string // where restore mode ends, empty: it is off, or this is that page
 }
 
 // OnePage reports whether this person has a single page of the administration. It then stands alone in the top bar.
@@ -448,7 +464,11 @@ func (v view) InAdmin() bool {
 }
 
 func (v *visit) show(status int, page, title string, data any) error {
-	return v.write(status, page, "frame.html", view{Title: title, Me: v.me, Main: v.places(), Admin: v.administration(), Page: data})
+	all := view{Title: title, Me: v.me, Main: v.places(), Admin: v.administration(), Page: data}
+	if v.me != nil && v.me.Restoring && page != "restore" {
+		all.EndRestore = "/restore?" + url.Values{"from": {v.back()}}.Encode()
+	}
+	return v.write(status, page, "frame.html", all)
 }
 
 // write answers with a template of a page.
