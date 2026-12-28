@@ -8,7 +8,7 @@ x-locked: &locked
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
-  restart: unless-stopped
+  restart: always # podman-restart.service starts no others after a reboot
 
 services:
   worker:

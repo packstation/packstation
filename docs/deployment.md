@@ -75,7 +75,16 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
     docker compose -f compose.main.yaml up -d
     ```
 
-9. **Open the address.** At `/setup`, use the setup code to choose a password and connect an authenticator app.
+9. **Start the containers after a reboot.** Docker does this itself. With Podman, turn on its service for your user:
+
+    ```bash
+    systemctl --user enable podman-restart.service
+    sudo loginctl enable-linger "$USER"
+    ```
+
+    It starts all your containers that have the restart policy `always`. The tests stop and start the containers in the same way, but do not restart a host.
+
+10. **Open the address.** At `/setup`, use the setup code to choose a password and connect an authenticator app.
 
 ## Add a worker
 
@@ -173,14 +182,7 @@ The files in [deploy/kube](../deploy/kube) start the same containers with `podma
     podman logs -f packstation-worker-packstation
     ```
 
-5. **Start the containers after a reboot:**
-
-    ```bash
-    systemctl --user enable podman-restart.service
-    sudo loginctl enable-linger "$USER"
-    ```
-
-    This starts all your containers that have the restart policy `always`. The tests stop and start the containers in the same way, but do not restart a host.
+5. **Start the containers after a reboot** with step 9 of [Start Packstation](#start-packstation).
 
 For the other parts of this guide, use these commands:
 
@@ -188,6 +190,7 @@ For the other parts of this guide, use these commands:
 |---|---|
 | `up -d` | `./play.sh main`, `./play.sh worker` or both |
 | `run --rm main ...` | `./play.sh run ...` |
+| `down` | `./play.sh down` |
 | `up -d --wait database` | `./play.sh database` |
 | `exec -T database ...` | `podman exec -i packstation-database-postgres ...` |
 | `exec nginx nginx -s reload` | `podman exec packstation-nginx-nginx nginx -s reload` |
@@ -287,9 +290,10 @@ docker compose -f compose.main.yaml exec -T database pg_dump -Fc packstation > p
 
 A restored database is out of date: users that you blocked after the backup can sign in again, and revoked tokens work again. In restore mode, only admins can use Packstation until you have repeated these changes. You need the [exported audit events](audit-events.md#export-events) and `jq`.
 
-1. **Restore the database** into an empty volume:
+1. **Restore the database** into an empty volume. Remove the containers first, so that a reboot does not start `main` too early:
 
     ```bash
+    docker compose -f compose.main.yaml down
     docker compose -f compose.main.yaml up -d --wait database
     docker compose -f compose.main.yaml exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
     ```
@@ -354,7 +358,7 @@ Restore mode should not last longer than a week. Workers cannot renew their cert
 
 ### Move the database
 
-A dump and restore for a new server or a new major version of PostgreSQL looks like a restore, and so does `pg_upgrade`. Stop `main` before you begin. Then run this instead of step 2:
+A dump and restore for a new server or a new major version of PostgreSQL looks like a restore, and so does `pg_upgrade`. Remove the containers with `docker compose -f compose.main.yaml down` before you begin. Then run this instead of step 2:
 
 ```bash
 docker compose -f compose.main.yaml run --rm main restored --moved
