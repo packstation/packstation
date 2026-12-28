@@ -36,7 +36,7 @@ trap 'exit 1' TERM INT
 fail() { echo "FAIL  $*" >&2; exit 1; }
 
 if [ "$ENGINE" = podman ] && [ -z "${DOCKER_HOST:-}" ]; then
-  podman system service --time 0 "unix://$dir/podman.sock" &
+  setsid podman system service --time 0 "unix://$dir/podman.sock" & # Ctrl+C must not end it before the cleanup
   service=$!
   until [ -S "$dir/podman.sock" ]; do sleep 0.1; done
   export DOCKER_HOST=unix://$dir/podman.sock
