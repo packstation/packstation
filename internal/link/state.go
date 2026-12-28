@@ -37,12 +37,16 @@ func load(path string) (*state, error) {
 	}
 	s := &state{}
 	if err := json.Unmarshal(content, s); err != nil {
-		return nil, fmt.Errorf("%s: the file is damaged", path) // the reason could contain a part of the key
+		return nil, damaged(path, errors.New("this is not JSON")) // the reason could contain a part of the key
 	}
 	if err := s.parse(); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, damaged(path, err)
 	}
 	return s, nil
+}
+
+func damaged(path string, reason error) error {
+	return fmt.Errorf("%s is damaged (%w): delete the file and set a new join token", path, reason)
 }
 
 func (s *state) save(path string) error {

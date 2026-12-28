@@ -38,6 +38,8 @@ Select **New join token**, or send `POST /api/v1/components/{id}/join-token`. Th
 
 Use this also if a worker lost its certificate, for example after a new installation of the host.
 
+To join again, set the new token and restart the worker.
+
 ## Remove a worker
 
 Select **Remove**, or send `DELETE /api/v1/components/{id}`. Packstation refuses the next request of the worker. If no other worker in contact has one of its scanners, the browser shows a warning.

@@ -217,7 +217,7 @@ func TestDamagedFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		// With a new token too: joining would hide what happened.
-		if _, err := Open(t.Context(), Options{URL: m.URL, Dir: m.dir, Token: "pkj_new"}); err == nil || !strings.Contains(err.Error(), File) {
+		if _, err := Open(t.Context(), Options{URL: m.URL, Dir: m.dir, Token: "pkj_new"}); err == nil || !strings.Contains(err.Error(), File+" is damaged") || !strings.Contains(err.Error(), "delete the file and set a new join token") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
