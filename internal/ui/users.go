@@ -10,21 +10,28 @@ import (
 	"unicode/utf8"
 )
 
+// blocking says whether a user is blocked, and who did it.
+type blocking struct {
+	Blocked   bool       `json:"blocked"`
+	BlockedAt *time.Time `json:"blocked_at"`
+	BlockedBy *person    `json:"blocked_by"` // nil: a command on the host
+}
+
 // localUser is a user who signs in with a password of Packstation.
 type localUser struct {
 	user
+	blocking
 	Username    string     `json:"username"`
 	Destination string     `json:"destination"`
 	SamePerson  *person    `json:"same_person"`
 	State       string     `json:"state"`
 	SetupEnds   *time.Time `json:"setup_code_expires_at"`
-	Blocked     bool       `json:"blocked"`
-	BlockedAt   *time.Time `json:"blocked_at"`
-	BlockedBy   *person    `json:"blocked_by"` // nil: a command on the host
 	LastUsed    *time.Time `json:"last_used_at"`
 }
 
-func (l localUser) Address() string { return "/access/users/" + url.PathEscape(l.ID) }
+func userAddress(id string) string { return "/access/users/" + url.PathEscape(id) }
+
+func (l localUser) Address() string { return userAddress(l.ID) }
 
 func (l localUser) Waiting() bool { return l.State == "not_set_up" }
 
@@ -286,8 +293,8 @@ type userPage struct {
 
 // userAccess is what a user can do now, and why.
 type userAccess struct {
-	User     person     `json:"user"`
-	Blocked  bool       `json:"blocked"`
+	User person `json:"user"`
+	blocking
 	Groups   []group    `json:"groups"`
 	GroupsAt *time.Time `json:"groups_as_of"` // the groups of single sign-on are only known from a token
 	Grants   []grant    `json:"grants"`
@@ -333,6 +340,17 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 	return a, nil
 }
 
+// otherPage is the page of a user who is not a local user.
+type otherPage struct {
+	person
+	blocking
+	Access userAccess
+	Block  bool // the question
+	Self   bool
+}
+
+func (p otherPage) Address() string { return userAddress(p.ID) }
+
 // showOther shows a user who is not a local user.
 func (u *ui) showOther(v *visit) error {
 	a, err := v.accessOf(v.r.PathValue("id"))
@@ -342,7 +360,8 @@ func (u *ui) showOther(v *visit) error {
 	if a.User.Source == service {
 		return v.goTo(account{person: a.User}.Address())
 	}
-	return v.show(http.StatusOK, "access-of", visible(a.User.Name), a)
+	page := otherPage{person: a.User, blocking: a.blocking, Access: a, Block: v.r.URL.Query().Has("block") && !a.Blocked, Self: a.User.ID == v.me.ID}
+	return v.show(http.StatusOK, "access-of", visible(a.User.Name), page)
 }
 
 func (u *ui) showUser(v *visit) error {
@@ -400,10 +419,10 @@ func (u *ui) renewCode(v *visit) error {
 
 func (u *ui) blockUser(blocked bool) func(*visit) error {
 	return func(v *visit) error {
-		address := "/" + url.PathEscape(v.r.PathValue("id"))
-		if err := v.call(http.MethodPatch, "/api/v1/local-users"+address, map[string]bool{"blocked": blocked}, nil); err != nil {
+		id := v.r.PathValue("id")
+		if err := v.call(http.MethodPatch, "/api/v1/users/"+url.PathEscape(id), map[string]bool{"blocked": blocked}, nil); err != nil {
 			return err
 		}
-		return v.goTo("/access/users" + address)
+		return v.goTo(userAddress(id))
 	}
 }

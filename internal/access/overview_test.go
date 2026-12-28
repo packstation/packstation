@@ -29,7 +29,7 @@ func TestOverview(t *testing.T) {
 	token := auth.Token{Subject: "ada", Name: "Ada", Groups: []string{"finance", "leads"}}
 	ada := identify(t, db, token).ID
 	identify(t, db, auth.Token{Subject: "eve", Groups: []string{"other"}})
-	if o := overview(t, db, ada); o.User != (Person{ID: ada, Name: "Ada", Source: "https://sso"}) || o.Blocked || len(o.Grants) != 0 || len(o.Rights.Permissions) != 0 || strings.Join(names(o.Groups), " ") != "finance leads local:everyone" {
+	if o := overview(t, db, ada); o.User != (Person{ID: ada, Name: "Ada", Source: "https://sso"}) || o.BlockedAt != nil || len(o.Grants) != 0 || len(o.Rights.Permissions) != 0 || strings.Join(names(o.Groups), " ") != "finance leads local:everyone" {
 		t.Errorf("without a grant: %+v", o)
 	}
 	team, direct := create(t, db, "local:team"), create(t, db, "local:direct")
@@ -82,7 +82,7 @@ func TestOverview(t *testing.T) {
 	if _, err := Block(t.Context(), db, ada, true, operator); err != nil {
 		t.Fatal(err)
 	}
-	if o := overview(t, db, ada); !o.Blocked || o.Rights.Can(AuditRead) || len(o.Grants) != 4 {
+	if o := overview(t, db, ada); o.BlockedAt == nil || o.BlockedBy != nil || o.Rights.Can(AuditRead) || len(o.Grants) != 4 {
 		t.Errorf("after a change: %+v", o)
 	}
 	if _, err := ReadOverview(t.Context(), db, "usr_X"); !errors.Is(err, ErrUnknownUser) {

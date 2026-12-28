@@ -33,8 +33,6 @@ var (
 	ErrUsernameTaken = errors.New("this username is taken")
 	// ErrNotOfProvider means that the other account of a person is not one of the identity provider.
 	ErrNotOfProvider = errors.New("this is not a user of the identity provider")
-	// ErrHostBlock means that a command on the host has blocked the user.
-	ErrHostBlock = errors.New("the user was blocked on the host")
 )
 
 // ValidUsername reports whether a local user can have this username.
@@ -203,26 +201,10 @@ func ChangeLocalUser(ctx context.Context, tx pgx.Tx, user string, c LocalUserCha
 			return LocalUser{}, err
 		}
 	}
-	if c.Blocked == nil || *c.Blocked == before.Blocked {
+	if c.Blocked == nil {
 		return after, nil
 	}
-	action := "user.block"
-	if *c.Blocked {
-		_, err = tx.Exec(ctx, "UPDATE users SET blocked_at = now(), blocked_by = nullif($2, '') WHERE id = $1", user, by.Actor.ID)
-		if err == nil {
-			err = endSessions(ctx, tx, user)
-		}
-	} else {
-		if before.BlockedBy == nil {
-			return LocalUser{}, ErrHostBlock
-		}
-		action = "user.unblock"
-		_, err = tx.Exec(ctx, "UPDATE users SET blocked_at = NULL, blocked_by = NULL WHERE id = $1", user)
-	}
-	if err != nil {
-		return LocalUser{}, fmt.Errorf("change local user: %w", err)
-	}
-	if err := audit.Record(ctx, tx, audit.Event{Source: by, Action: action, Result: audit.OK, Details: map[string]any{"user_id": user}}); err != nil {
+	if err := SetBlocked(ctx, tx, user, *c.Blocked, by); err != nil {
 		return LocalUser{}, err
 	}
 	return ReadLocalUser(ctx, tx, user)

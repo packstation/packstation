@@ -45,7 +45,7 @@ func TestCondition(t *testing.T) {
 	far, today := at("2027-03-01T00:00:00Z"), at("2026-12-28T10:00:00Z")
 	for want, a := range map[string]account{
 		"":                       {LastUsed: today, NextExpiry: far},
-		"Blocked on the host":    {Blocked: true, Disabled: true},
+		"Blocked":                {Blocked: true, Disabled: true},
 		"Turned off":             {Disabled: true, NextExpiry: far},
 		"No token":               {LastUsed: today},
 		"Token ends today":       {LastUsed: today, NextExpiry: at("2026-12-28T23:00:00Z")}, // midnight in Berlin
@@ -149,8 +149,14 @@ func TestShowAccount(t *testing.T) {
 	h, _, _ = newUI(t, answers)
 	has(t, "not used", text(ask(h, "GET", accountPath)), "Not used for 361 days")
 	answers[oneAccount] = "200 " + acc("usr_1", "ci", `,"blocked":true`)
+	answers[itsAccess] = `200 {"user":{"id":"usr_1","name":"ci","source":"service"},"grants":[],"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_by":null}`
 	h, _, _ = newUI(t, answers)
-	has(t, "blocked", text(ask(h, "GET", accountPath)), "Blocked by a command on the host")
+	page = ask(h, "GET", accountPath).Body.String()
+	has(t, "blocked on the host", page, "Blocked on 4 Dec 2026 by a command on the host", "Its tokens do not work")
+	hasNot(t, "blocked on the host", page, "Unblock")
+	answers[itsAccess] = strings.Replace(answers[itsAccess], `"blocked_by":null`, `"blocked_by":{"id":"u-1","name":"Ada","source":"https://sso"}`, 1)
+	h, _, _ = newUI(t, answers)
+	has(t, "blocked", ask(h, "GET", accountPath).Body.String(), "Blocked on 4 Dec 2026 by Ada", `action="/access/users/usr_1/unblock"`)
 }
 
 func TestCreateToken(t *testing.T) {

@@ -392,6 +392,47 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/users/{id}:
+    patch:
+      tags: [Grants]
+      operationId: updateUser
+      summary: Block or unblock a user
+      description: |
+        For every kind of user. From the next request on, their tokens and sessions are refused, and so are changes that are still running. All of their sessions end.
+
+        `state_conflict`: a command on the host has blocked the user, and only the host can undo this. A service account can also be turned off with `disabled`. It works again when it is neither blocked nor turned off.
+      x-permission: rbac:manage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/UserId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [blocked]
+              additionalProperties: false
+              properties:
+                blocked: {type: boolean}
+      responses:
+        "200":
+          description: The access of the user after the change
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UserAccess"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/users/{id}/access:
     get:
       tags: [Grants]
@@ -2549,7 +2590,7 @@ components:
               type: array
               items: {$ref: "#/components/schemas/User"}
         disabled: {type: boolean, description: An admin has turned the account off}
-        blocked: {type: boolean, description: A command on the host has blocked the account}
+        blocked: {type: boolean, description: "The account is blocked, see `updateUser`"}
         created_at: {type: string, format: date-time}
         last_used_at: {type: [string, "null"], format: date-time, description: "When one of its tokens was last used, exact to about a minute"}
         next_expiry: {type: [string, "null"], format: date-time, description: When the next of its valid tokens ends. `null` if it has none.}
@@ -2654,10 +2695,17 @@ components:
 
     UserAccess:
       type: object
-      required: [user, blocked, groups, groups_as_of, permissions, grants]
+      required: [user, blocked, blocked_at, blocked_by, disabled, groups, groups_as_of, permissions, grants]
       properties:
         user: {$ref: "#/components/schemas/User"}
-        blocked: {type: boolean, description: "`true` if every request of the user is refused, whatever the permissions say"}
+        blocked: {type: boolean, description: "`true`: every request of the user is refused, whatever the permissions say"}
+        blocked_at: {type: [string, "null"], format: date-time}
+        blocked_by:
+          description: Who blocked the user. `null` if it was a command on the host, which only the host can undo, or if the user is not blocked.
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+        disabled: {type: boolean, description: "`true`: the user is a service account that was turned off. Its requests are refused, too."}
         groups:
           type: array
           description: The groups in the newest token with the groups claim, and those of Packstation

@@ -12,6 +12,7 @@ const (
 	listLocal   = "GET /api/v1/local-users"
 	addLocal    = "POST /api/v1/local-users"
 	janeLocal   = "GET /api/v1/local-users/usr_7"
+	blockJane   = "PATCH /api/v1/users/usr_7"
 	changeJane  = "PATCH /api/v1/local-users/usr_7"
 	janeAccess  = "GET /api/v1/users/usr_7/access"
 	janePath    = "/access/users/usr_7"
@@ -181,13 +182,14 @@ func TestChangeUser(t *testing.T) {
 		}
 	}
 
+	answers[blockJane] = janeCan
 	h, f, _ := newUI(t, answers)
 	for _, action := range []string{"/block", "/unblock"} {
 		if w := send(h, janePath+action, url.Values{}); w.Header().Get("Location") != janePath {
 			t.Errorf("%s: %d %v", action, w.Code, w.Header())
 		}
 	}
-	if got, want := f.changes(), changeJane+`{"blocked":true}`+"\n"+changeJane+`{"blocked":false}`; got != want {
+	if got, want := f.changes(), blockJane+`{"blocked":true}`+"\n"+blockJane+`{"blocked":false}`; got != want {
 		t.Errorf("got %s", got)
 	}
 }
@@ -214,19 +216,25 @@ func TestSetupCode(t *testing.T) {
 
 func TestShowOtherUser(t *testing.T) {
 	const its, path = "GET /api/v1/users/u-3/access", "/access/users/u-3"
-	page := func(answer string) string {
+	page := func(answer string, query ...string) string {
 		t.Helper()
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, its: answer})
-		return text(ask(h, "GET", path))
+		return text(ask(h, "GET", path+strings.Join(query, "")))
 	}
 	says := page(`200 {"user":{"id":"u-3","name":"Jade\u202e","source":"https://sso"},"blocked":false,"groups_as_of":"2026-12-28T09:05:00Z",
 		"groups":[{"name":"research"},{"name":"local:everyone"},{"name":"finance","display_name":"Finance"}],
 		"grants":[{"id":"g-1","role":"releaser","group":{"name":"finance","display_name":"Finance"},"expires_at":"2026-12-31T23:00:00Z","uploads_from":{"groups":[{"name":"research"}],"users":[{"id":"u-1","name":"Ada"}]}},` + g("g-2", "submitter", "local:everyone", "") + `]}`)
-	has(t, "user", says, "Jade[U&#43;202E] Role Releaser, uploads from research and Ada, through Finance, until 31 Dec 2026 Submitter, through Everyone who signs in Groups Finance research Single sign-on groups as of 28 Dec 2026, 10:05 CET Assign Role")
-	hasNot(t, "user", says, "Blocked", "Edit", "setup code")
+	has(t, "user", says, "Jade[U&#43;202E] Block Role Releaser, uploads from research and Ada, through Finance, until 31 Dec 2026 Submitter, through Everyone who signs in Groups Finance research Single sign-on groups as of 28 Dec 2026, 10:05 CET Assign Role")
+	hasNot(t, "user", says, "Blocked", "Edit", "setup code", "Block Jade")
 
-	says = page(`200 {"user":{"id":"u-3","name":"Jade","source":"https://sso"},"blocked":true,"groups":[{"name":"local:everyone"}],"grants":[],"groups_as_of":null}`)
-	has(t, "blocked", says, "Blocked by a command on the host Role None Assign Role")
+	const jade = `200 {"user":{"id":"u-3","name":"Jade","source":"https://sso"},"groups":[{"name":"local:everyone"}],"grants":[],"groups_as_of":null,"blocked":`
+	has(t, "question", page(jade+`false}`, "?block"), "Block Jade? All sessions end at once Block Back")
+	has(t, "own account", page(strings.Replace(jade, "u-3", "u-1", 1)+`false}`, "?block"), "Block yourself? You are signed out")
+	const since = `true,"blocked_at":"2026-12-04T10:00:00Z"`
+	says = page(jade+since+`}`, "?block")
+	has(t, "blocked on the host", says, "Jade Blocked on 4 Dec 2026 by a command on the host Role None Assign Role")
+	hasNot(t, "blocked on the host", says, "Unblock", "Block Jade")
+	has(t, "blocked", page(jade+since+`,"blocked_by":{"id":"usr_9","name":"Root","source":"local"}}`), "Jade Unblock Blocked on 4 Dec 2026 by Root Local Role None")
 
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, its: `200 {"user":{"id":"u-3","name":"ci","source":"service"},"groups":[],"grants":[]}`})
 	if w := ask(h, "GET", path); w.Header().Get("Location") != "/access/accounts/u-3" {

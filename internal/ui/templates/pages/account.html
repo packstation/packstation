@@ -1,7 +1,7 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access/accounts">{{template "icon" "back"}}Service accounts</a>
 <div class="page-head"><div><h1>{{visible .Name}}</h1>{{with .Description}}<p class="muted">{{visible .}}</p>{{end}}</div>
 {{if not .Alone}}{{if .Disabled}}<form method="post" action="{{.Address}}/on"><button class="btn" type="submit">Turn on</button></form>{{else}}<a class="btn btn-stop" id="off" href="{{.Address}}?off">Turn off</a>{{end}}{{end}}</div>
-{{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>Blocked by a command on the host</strong><p>Its tokens do not work</p></div></div>
+{{if .Block.Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .Block}}</strong><p>Its tokens do not work</p>{{if .Block.BlockedBy}}<form method="post" action="/access/users/{{.ID}}/unblock"><button class="btn" type="submit">Unblock</button></form>{{end}}</div></div>
 {{else if .Disabled}}<div class="notice gap-under">{{template "icon" "minus"}}<div><strong>Turned off</strong><p>Its tokens do not work</p></div></div>
 {{else if .Unused}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>{{.Unused}}</strong></div></div>{{end}}
 {{with .New}}<dialog open id="question" aria-labelledby="question-h" data-from="new"><form class="stack" method="post" action="{{$.Page.Address}}/tokens" novalidate><h2 id="question-h">New token</h2>

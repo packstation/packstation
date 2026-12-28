@@ -52,7 +52,7 @@ type condition struct{ Icon, Tone, Text string }
 func (u *ui) condition(a account) *condition {
 	switch {
 	case a.Blocked:
-		return &condition{"slash", "stop", "Blocked on the host"}
+		return &condition{"slash", "stop", "Blocked"}
 	case a.Disabled:
 		return &condition{"minus", "closed", "Turned off"}
 	case a.NextExpiry == nil:
@@ -346,6 +346,7 @@ type accountPage struct {
 	Unused string
 	Tokens []token
 	Uses   []use // the roles
+	Block  blocking
 	New    *tokenForm
 	Shown  *secret
 	Alone  bool // nothing else could be read
@@ -394,7 +395,7 @@ func (u *ui) drawAccount(v *visit, status int, page accountPage) error {
 	if err != nil {
 		return err
 	}
-	page.Uses = access.Uses
+	page.Uses, page.Block = access.Uses, access.blocking
 	if !page.Disabled && !page.Blocked {
 		page.Unused = u.unused(page.account)
 	}
