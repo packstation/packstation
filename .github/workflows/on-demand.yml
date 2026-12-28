@@ -1,0 +1,44 @@
+name: Checks on demand
+
+# All checks on our own runner, for when a local computer is busy. Push what you want to check to a branch check/<name>,
+# and delete the branch afterwards. There is no trigger for pull requests, so nobody else can run code on the runner.
+on:
+  push:
+    branches: ["check/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: on-demand-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The runner does one job at a time. Each one has its own result, and one that fails does not stop the others.
+  make:
+    name: ${{ matrix.target }}
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [fmt-check tidy-check vet, lint, test, test-db, test-s3, test-dex, test-clamav, test-pages, image, e2e]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # the runner keeps its own
+      - name: make
+        env:
+          TARGET: ${{ matrix.target }}
+          CHROME: chromium
+        run: |
+          free -m
+          make $TARGET
+      - name: memory
+        if: always()
+        run: free -m && df -h . | tail -1
