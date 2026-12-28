@@ -668,11 +668,6 @@ func TestReasons(t *testing.T) {
 			t.Errorf("%q: %d %s", reason, a.Code, a.Body)
 		}
 	}
-	for text, want := range map[string]bool{"\U0001f44d": true, "\u2764\ufe0f": true, "?": true, "42": true, "e\u0301": true, "\u0301": false, "": false} {
-		if legible(text) != want {
-			t.Errorf("%+q can be read: %t", text, !want)
-		}
-	}
 	const good = `Wrong version.\r\n\nUse \ud83d\udc68\u200d\ud83d\udcbb 2 \u2764\ufe0f, \u0645\u06cc\u200c\u062e`
 	expect(t, "reject", reject(good), 200, "")
 	if got := s.read("ada:staff", id)["state_reason"]; !strings.HasPrefix(fmt.Sprint(got), "Wrong version.\r\n\nUse \U0001f468\u200d") {

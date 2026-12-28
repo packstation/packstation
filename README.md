@@ -24,6 +24,7 @@ Read it at [packstation.github.io/packstation](https://packstation.github.io/pac
 - [Sign-in](docs/sign-in.md): connect your identity provider, or create local users.
 - [Roles](docs/roles.md): roles and how to grant them.
 - [Uploads](docs/uploads.md): upload files in the browser or with the API.
+- [Compliance form](docs/compliance-form.md): ask questions about each upload.
 - [Your files](docs/files.md): follow and withdraw uploads.
 - [Release queue](docs/release-queue.md): find the files that wait for a decision.
 - [Workers](docs/workers.md): scan files with ClamAV.

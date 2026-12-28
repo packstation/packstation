@@ -8,13 +8,13 @@ import (
 	"net/netip"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/legible"
 	"github.com/podcd/packstation/internal/network"
 )
 
@@ -73,19 +73,7 @@ func (s *responsible) check() (access.Limit, []field) {
 // visible reports whether a text for people has 1 to longest characters, all of them visible.
 func visible(s string, longest int) bool {
 	n := utf8.RuneCountInString(s)
-	return n >= 1 && n <= longest && strings.TrimSpace(s) == s && legible(s)
-}
-
-// legible reports whether a text has something to see and nothing hidden. A mark, such as an accent, only changes the
-// character before it.
-func legible(s string) bool {
-	return !strings.ContainsFunc(s, hidden) && strings.ContainsFunc(s, func(r rune) bool { return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S) })
-}
-
-// hidden reports whether nobody can see a character. The ones in the string have no picture either, although Unicode calls
-// them letters or symbols.
-func hidden(r rune) bool {
-	return unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) || strings.ContainsRune("\u115f\u1160\u2800\u3164\uffa0", r)
+	return n >= 1 && n <= longest && strings.TrimSpace(s) == s && legible.All(s)
 }
 
 func checkDescription(s *string) (string, []field) {

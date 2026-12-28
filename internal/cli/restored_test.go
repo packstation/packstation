@@ -109,7 +109,7 @@ func TestRestored(t *testing.T) {
 	refused("run packstation restored first", "serve")
 	refused("run packstation restored first", "block-user", "ada")
 	must("restore mode is on\nended: 0 sessions, 0 join tokens, 0 setup codes, 0 unfinished releases\nlook at exported audit events since: 2", "restored")
-	must("policy: policy-1001 is now policy-2001", "restored") // twice does no harm
+	must("policy: policy-1001 is now policy-2001\ncompliance form: form-1001 is now form-2001\n", "restored") // twice does no harm
 	must("  \"group admins\"\n", "restored")
 	refused("no user", "block-user", "ada") // the other commands work again
 

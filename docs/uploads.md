@@ -26,7 +26,7 @@ Set `$token` to an access token of your identity provider or to the token of a s
       -d '{"filename":"report.pdf"}' | jq -r .id)
     ```
 
-    Use `requested_audience` to name the users and groups who should be able to download the file. See the [API](api.md) for all fields.
+    Use `requested_audience` to name the users and groups who should be able to download the file. If the [compliance form](compliance-form.md) has required fields, also send `compliance`. See the [API](api.md) for all fields.
 
 2. **Send the file.**
 
@@ -46,6 +46,7 @@ Send the whole file again to the same submission. You have one hour after you cr
 | Response | Cause |
 |---|---|
 | `400 bad_request` | The connection broke off, no data arrived for one minute, or a header or the body is not accepted |
+| `409 form_outdated` | The compliance form has changed since the version in `form_version` |
 | `409 upload_in_progress` | Another upload to this submission is running |
 | `409 state_conflict` | The submission already has a file, was cancelled or is older than one hour |
 | `413 too_large` | The file is larger than `uploads.maxBytes` |

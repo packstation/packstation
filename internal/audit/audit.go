@@ -64,6 +64,7 @@ type Event struct {
 	EvaluationID string
 	Details      map[string]any // what else the action was about, such as the role and group of a grant
 	Reason       string
+	Compliance   any // the answers of the uploader, only for a new submission. The event keeps them with the questions.
 
 	seq   int64
 	shown bool // read for the API, which also says whom the event is about
@@ -111,7 +112,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		OldState      *string        `json:"old_state"`
 		NewState      *string        `json:"new_state"`
 		EvaluationID  *string        `json:"evaluation_id"`
-		Compliance    *struct{}      `json:"compliance"` // always null until there is a compliance form
+		Compliance    any            `json:"compliance"`
 		Details       map[string]any `json:"details"`
 		Reason        *string        `json:"reason"`
 		CorrelationID string         `json:"correlation_id"`
@@ -122,7 +123,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		ID: e.ID, Time: e.Time.UTC(), Actor: actor{e.Actor.Type, null(e.Actor.ID), null(e.Actor.Name), null(e.Actor.Source)},
 		Action: e.Action, Result: e.Result, SubmissionID: null(e.SubmissionID), ReleaseID: null(e.ReleaseID),
 		Filename: null(e.Filename), Digest: d, OldState: null(e.OldState), NewState: null(e.NewState),
-		EvaluationID: null(e.EvaluationID), Details: e.Details, Reason: null(e.Reason),
+		EvaluationID: null(e.EvaluationID), Compliance: e.Compliance, Details: e.Details, Reason: null(e.Reason),
 		CorrelationID: e.CorrelationID, SourceIP: null(e.IP), ClientID: null(e.ClientID),
 	}
 	if !e.shown {
@@ -146,13 +147,13 @@ const columns = `e.seq, e.id, e.time, e.actor_type, coalesce(e.actor_id, ''), co
 	coalesce(e.submission_id, ''), coalesce(e.release_id, ''),
 	coalesce((SELECT filename FROM submissions WHERE id = e.submission_id), ''),
 	coalesce(e.digest, ''), coalesce(e.old_state, ''), coalesce(e.new_state, ''), coalesce(e.evaluation_id, ''),
-	e.details, coalesce(e.reason, ''), e.correlation_id, coalesce(e.source_ip, ''), coalesce(e.client_id, '')`
+	e.details, coalesce(e.reason, ''), e.correlation_id, coalesce(e.source_ip, ''), coalesce(e.client_id, ''), e.compliance`
 
 func (e *Event) targets() []any {
 	return []any{
 		&e.seq, &e.ID, &e.Time, &e.Actor.Type, &e.Actor.ID, &e.Actor.Name, &e.Actor.Source, &e.Action, &e.Result, &e.SubmissionID, &e.ReleaseID,
 		&e.Filename, &e.Digest, &e.OldState, &e.NewState, &e.EvaluationID, &e.Details, &e.Reason, &e.CorrelationID,
-		&e.IP, &e.ClientID,
+		&e.IP, &e.ClientID, &e.Compliance,
 	}
 }
 
@@ -186,14 +187,14 @@ func Record(ctx context.Context, db interface {
 	_, err := db.Exec(ctx, `
 		WITH event AS (
 			INSERT INTO audit_events (id, time, actor_type, actor_id, actor_name, actor_source, action, result, submission_id,
-				release_id, digest, old_state, new_state, evaluation_id, details, reason, correlation_id, source_ip, client_id)
-			VALUES ($1, coalesce($2, clock_timestamp()), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+				release_id, digest, old_state, new_state, evaluation_id, details, reason, correlation_id, source_ip, client_id, compliance)
+			VALUES ($1, coalesce($2, clock_timestamp()), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 			RETURNING seq
 		)
 		INSERT INTO audit_export SELECT seq FROM event`,
 		id.New("evt"), at, e.Actor.Type, null(e.Actor.ID), null(e.Actor.Name), null(e.Actor.Source), e.Action, e.Result, null(e.SubmissionID),
 		null(e.ReleaseID), null(e.Digest), null(e.OldState), null(e.NewState), null(e.EvaluationID), details, null(e.Reason),
-		e.CorrelationID, null(e.IP), null(e.ClientID))
+		e.CorrelationID, null(e.IP), null(e.ClientID), e.Compliance)
 	if err != nil {
 		return fmt.Errorf("record audit event: %w", err)
 	}
