@@ -1,10 +1,19 @@
 name: CI
 
+# A pull request is checked together with main, so main itself needs no run, and minutes are limited in a private
+# repository. The exception is for the build cache: pull requests can only use the one of main.
 on:
   push:
     branches: [main]
+    paths: [go.mod, go.sum, .github/workflows/ci.yml]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+# A new push makes the run of the last one useless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
