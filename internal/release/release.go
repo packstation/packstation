@@ -164,7 +164,7 @@ const orphans = "SELECT key, r.id IS NOT NULL FROM unnest($1::text[]) key LEFT J
 // copied, it leaves the second part for the next time.
 func (m *Releases) Clean(ctx context.Context) error {
 	old, err1 := storage.RemoveOld(ctx, m.DB, m.Store, "the release store", m.KeepEnded, ended, "UPDATE releases SET removed_at = clock_timestamp() WHERE id = $1")
-	lost, err2 := storage.RemoveOrphans(ctx, m.DB, m.Store, "the release store", orphans)
+	lost, err2 := storage.RemoveOrphans(ctx, m.DB, m.Store, m.Log, "the release store", orphans)
 	var busy bool
 	var unfinished int
 	err3 := m.DB.QueryRow(ctx, "SELECT "+copying).Scan(&busy)
