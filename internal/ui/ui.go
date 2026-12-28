@@ -75,6 +75,13 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("GET /access/find", u.page(u.showFound))
 	mux.HandleFunc("POST /access/grants/{id}/revoke", u.page(u.revokeRole))
 	mux.HandleFunc("POST /access/everyone", u.page(u.allowEveryone))
+	mux.HandleFunc("GET /access/groups", u.page(u.showGroups))
+	mux.HandleFunc("POST /access/groups", u.page(u.addGroup))
+	mux.HandleFunc("GET /access/groups/{id}", u.page(u.showGroup))
+	mux.HandleFunc("POST /access/groups/{id}/name", u.page(u.nameGroup))
+	mux.HandleFunc("POST /access/groups/{id}/delete", u.page(u.deleteGroup))
+	mux.HandleFunc("POST /access/groups/{id}/members", u.page(u.addMember))
+	mux.HandleFunc("POST /access/groups/{id}/members/{member}/remove", u.page(u.removeMember))
 	mux.HandleFunc("GET /audit", u.page(u.showAudit))
 	mux.HandleFunc("POST /sign-out", u.signOut)
 	mux.HandleFunc("/", u.other)
@@ -120,7 +127,7 @@ func (u *ui) parse() map[string]*template.Template {
 		"facts":   func(e event) []fact { return e.Facts(u) },
 		"visible": visible,
 	}
-	frame := template.Must(template.New("frame.html").Funcs(funcs).ParseFS(templateFiles, "templates/frame.html"))
+	frame := template.Must(template.New("frame.html").Funcs(funcs).ParseFS(templateFiles, "templates/*.html"))
 	pages, err := fs.Glob(templateFiles, "templates/pages/*.html")
 	if err != nil {
 		panic(err)
@@ -281,10 +288,13 @@ func (a *answer) refusal() *refusal {
 	return no
 }
 
-// all reads every page of a list.
+// all reads every page of a list. path can have a query.
 func all[T any](v *visit, path string) ([]T, error) {
 	var items []T
-	next := ""
+	next, more := "", "?"
+	if strings.Contains(path, "?") {
+		more = "&"
+	}
 	for {
 		q := url.Values{"limit": {"200"}}
 		if next != "" {
@@ -294,7 +304,7 @@ func all[T any](v *visit, path string) ([]T, error) {
 			Items []T     `json:"items"`
 			Next  *string `json:"next_cursor"`
 		}
-		if err := v.call(http.MethodGet, path+"?"+q.Encode(), nil, &page); err != nil {
+		if err := v.call(http.MethodGet, path+more+q.Encode(), nil, &page); err != nil {
 			return nil, err
 		}
 		items = append(items, page.Items...)

@@ -43,3 +43,11 @@
 {{- else if eq . "slash"}}<rect x="2.25" y="2.25" width="11.5" height="11.5"/><path d="m5.2 10.8 5.6-5.6"/>
 {{- else if eq . "alert"}}<rect x="2.25" y="2.25" width="11.5" height="11.5"/><path d="M8 4.8v4M8 10.4v1.2"/>
 {{- end}}</svg>{{end}}
+
+{{define "tabs"}}<nav class="tabs" aria-label="Access"><a href="/access"{{if eq . "roles"}} aria-current="page"{{end}}>Roles</a><a href="/access/groups"{{if eq . "groups"}} aria-current="page"{{end}}>Groups</a></nav>{{end}}
+
+{{define "naming"}}<dialog open id="question" aria-labelledby="question-h" data-from="{{if .Local}}rename{{else}}{{.ID}}{{end}}"><form class="stack" method="post" action="/access/groups/{{.ID}}/name" novalidate>
+<h2 id="question-h">{{.Lead}}</h2><p class="value">{{visible .Name}}</p>
+<div class="field"><label for="display">Display name</label><input class="input" id="display" name="display_name" type="text" autocomplete="off" maxlength="255" value="{{.Text}}"{{if .Error}} aria-invalid="true" aria-describedby="display-error"{{end}} autofocus>
+{{with .Error}}<span class="error" id="display-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{with .Search}}<input type="hidden" name="q" value="{{.}}">{{end}}
+<div class="row"><button class="btn btn-primary" type="submit">Save</button><a class="btn" href="{{.Back}}" data-close>Back</a></div></form></dialog>{{end}}

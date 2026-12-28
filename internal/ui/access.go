@@ -121,7 +121,7 @@ type role struct {
 
 func roles() []role {
 	return []role{
-		{ID: "self_release", Name: "Own uploads", What: "Releases own uploads, no second person looks", Risk: true},
+		{ID: "self_release", Name: "Own uploads", What: "Releases own uploads without a second review", Risk: true},
 		{ID: "admin", Name: "Admin", What: "Everything except releasing own uploads"},
 		{ID: "releaser", Name: "Releaser", What: "Sees files, releases, rejects and revokes"},
 		{ID: "submitter", Name: "Submitter", What: "Uploads files and sees their own", ForEveryone: true},

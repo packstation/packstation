@@ -175,6 +175,18 @@ func TestGiveRoleRefused(t *testing.T) {
 	has(t, "half way", text(w), "The role is saved, but the change for own uploads is not", "Try again")
 }
 
+// A last day in the form does not change a right that exists, so its own end is shown.
+func TestFindSaysWhenOwnUploadsEnd(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{
+		"GET /api/v1/me": anAdmin, listGrants: grants(g("g-7", "self_release", "ops", `,"expires_at":"2026-12-30T23:00:00Z"`)),
+		findGroups: `200 {"items":[{"name":"ops","seen":true},{"name":"local:ops","seen":true}]}`, findUsers: noGrants,
+	})
+	has(t, "end", ask(h, "GET", "/access/find?in=groups&q=ops").Body.String(), `data-own="until 30 Dec 2026"`)
+	page := ask(h, "GET", "/access/find?in=members&q=ops").Body.String()
+	has(t, "members", page, `data-title="ops"`, "Directory group")
+	hasNot(t, "members", page, "local:ops", "Use exactly", `class="typed"`)
+}
+
 func TestFind(t *testing.T) {
 	h, f, _ := newUI(t, map[string]string{
 		"GET /api/v1/me": anAdmin, listGrants: grants(g("g-7", "self_release", "ops", "")),
@@ -182,7 +194,7 @@ func TestFind(t *testing.T) {
 		findUsers:  `200 {"items":[{"id":"u-1","name":"Ops <b>","email":"o@example.org","source":"service"}]}`,
 	})
 	page := ask(h, "GET", "/access/find?in=groups&q=ops").Body.String()
-	has(t, "groups", page, `data-title="ops" data-own>`, "Never seen", "[U&#43;202E]Ops C", `<small class="value">0f-ee</small>`)
+	has(t, "groups", page, `data-title="ops" data-own="no end">`, "Never seen", "[U&#43;202E]Ops C", `<small class="value">0f-ee</small>`)
 	hasNot(t, "groups", page, "everyone", "u-1", "<html", `class="typed"`)
 	if strings.Index(page, `data-title="ops"`) > strings.Index(page, `data-title="ops-b"`) {
 		t.Error("the full name does not come first")

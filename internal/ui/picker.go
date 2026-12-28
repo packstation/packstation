@@ -17,9 +17,10 @@ type entry struct {
 	Email  string `json:"email,omitempty"`
 	Source string `json:"source,omitempty"`
 	Unseen bool   `json:"unseen,omitempty"`
-	Own    string `json:"own,omitempty"`   // the grant for own uploads, if there is one
-	Exact  bool   `json:"exact,omitempty"` // it was typed and is not known
-	Kind   string `json:"kind,omitempty"`  // where groups and users are mixed
+	Own    string `json:"own,omitempty"`     // the grant for own uploads, if there is one
+	OwnEnd string `json:"own_end,omitempty"` // until when
+	Exact  bool   `json:"exact,omitempty"`   // it was typed and is not known
+	Kind   string `json:"kind,omitempty"`    // where groups and users are mixed
 }
 
 // Value is the entry as the form sends it.
@@ -42,19 +43,21 @@ func (e entry) Name() string {
 type picker struct {
 	Name   string // of the text field. What was chosen is sent as <Name>_chosen.
 	Label  string
-	Finds  string // groups, users or all
+	Finds  string // groups, users, all, or members: whoever can be in a group of Packstation
 	One    bool
 	Text   string
 	Chosen []entry
 	Error  string
 }
 
+func (p *picker) mixed() bool { return p.Finds == "all" || p.Finds == "members" }
+
 // readPicker reads what was chosen. Text that was typed but not chosen counts if it names exactly one entry.
 func (v *visit) readPicker(p *picker) error {
 	p.Text = strings.TrimSpace(v.r.PostForm.Get(p.Name))
 	for _, s := range v.r.PostForm[p.Name+"_chosen"] {
 		var e entry
-		if err := json.Unmarshal([]byte(s), &e); err == nil && e.ID != "" && (p.Finds == "all" || e.Group == (p.Finds == "groups")) {
+		if err := json.Unmarshal([]byte(s), &e); err == nil && e.ID != "" && (p.mixed() || e.Group == (p.Finds == "groups")) {
 			p.Chosen = append(p.Chosen, e)
 		}
 	}
@@ -104,12 +107,16 @@ func (v *visit) find(what, text string) ([]entry, error) {
 				return nil, err
 			}
 			for _, g := range groups.Items {
-				if g.Name == everyone { // it has its own row on the page of the roles
+				// Everyone has a row of their own on the page of the roles, and groups of Packstation cannot be members.
+				if g.Name == everyone || what == "members" && strings.HasPrefix(g.Name, localGroup) {
 					continue
 				}
 				e := entry{Group: true, ID: g.Name, Title: g.title(), Unseen: !g.Seen}
-				if what == "all" {
+				switch what {
+				case "all":
 					e.Kind = "Group"
+				case "members":
+					e.Kind = "Directory group"
 				}
 				found = append(found, e)
 			}
@@ -145,7 +152,7 @@ func (v *visit) find(what, text string) ([]entry, error) {
 func (u *ui) showFound(v *visit) error {
 	q := v.r.URL.Query()
 	what := q.Get("in")
-	if !slices.Contains([]string{"groups", "users", "all"}, what) {
+	if !slices.Contains([]string{"groups", "users", "all", "members"}, what) {
 		what = "all"
 	}
 	found, err := v.find(what, strings.TrimSpace(q.Get("q")))
@@ -164,17 +171,22 @@ func (u *ui) showFound(v *visit) error {
 		return err
 	}
 	for i, e := range found {
-		found[i].Own = ownUploads(grants, e)
+		if g := ownUploads(grants, e); g != nil {
+			found[i].Own, found[i].OwnEnd = g.ID, "no end"
+			if g.ExpiresAt != nil {
+				found[i].OwnEnd = "until " + u.until(*g.ExpiresAt)
+			}
+		}
 	}
 	return v.write(http.StatusOK, "grant", "options", found)
 }
 
 // ownUploads returns the grant with which e can release own uploads.
-func ownUploads(grants []grant, e entry) string {
-	for _, g := range grants {
+func ownUploads(grants []grant, e entry) *grant {
+	for i, g := range grants {
 		if g.Role == "self_release" && !g.Expired && (e.Group && g.Group != nil && g.Group.Name == e.ID || !e.Group && g.User != nil && g.User.ID == e.ID) {
-			return g.ID
+			return &grants[i]
 		}
 	}
-	return ""
+	return nil
 }
