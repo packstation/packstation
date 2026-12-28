@@ -1,5 +1,5 @@
-# Identity provider to try Packstation out, and for `make test-dex`: one person and one program, with passwords that
-# everybody can read. Do not use this file for a real installation.
+# Identity provider to try Packstation out, and for `make test-dex`: three people and one program, with passwords
+# that everybody can read. Do not use this file for a real installation.
 issuer: http://127.0.0.1:5556/dex
 storage: {type: memory}
 web: {http: 0.0.0.0:5556}
@@ -14,6 +14,18 @@ staticPasswords:
     userID: "1001"
     groups: [research, research/admins]
     hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W" # password
+  - email: rob@example.org
+    username: rob
+    name: Rob Example
+    userID: "1002"
+    groups: [research, research/releasers]
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  - email: uma@example.org
+    username: uma
+    name: Uma Example
+    userID: "1003"
+    groups: [research]
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
 staticClients:
   # Tokens for Packstation carry this ID as audience. trustedPeers are the clients that may ask for such a token.
   - {id: packstation, name: Packstation, public: true, trustedPeers: [cli, ci], redirectURIs: ["http://127.0.0.1/callback"]}

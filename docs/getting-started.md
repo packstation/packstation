@@ -10,7 +10,7 @@ Run Packstation locally, with PostgreSQL and an identity provider in containers.
 
 ## Start Packstation
 
-Run the commands in the root of the repository.
+Run the commands in the root of the repository. To skip the setup and only try Packstation out, run `make dev` instead. See [Development](development.md#run-a-local-instance).
 
 1. **Start PostgreSQL and an identity provider.** Packstation signs users in through an OpenID Connect provider. This guide uses [Dex](https://dexidp.io) with one test user from `scripts/dex.yaml`.
 

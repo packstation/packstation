@@ -4,6 +4,10 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 
 | Command | What it does | Needs Podman |
 |---|---|---|
+| `make help` | Lists all commands | |
+| `make dev` | Runs Packstation with a new database and three test users | yes |
+| `make token` | Prints an access token for `make dev` | |
+| `make check` | Runs the code checks and tests of CI, several at a time | yes |
 | `make build` | Builds `dist/packstation` | |
 | `make test` | Runs the unit tests with the race detector and coverage | |
 | `make test-db` | Runs the tests that need PostgreSQL, in a container | yes |
@@ -11,6 +15,28 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make test-dex` | Tests the sign-in with a real identity provider in a container | yes |
 | `make lint` | Runs golangci-lint | |
 | `make image` | Builds the container image | yes |
+
+## Run a local instance
+
+1. **Start it.** If port 8080 is in use, add `PORT=8090`.
+
+    ```bash
+    make dev
+    ```
+
+2. **Send a request** as one of the test users: `ada` (admin), `rob` (releaser) or `uma` (submitter).
+
+    ```bash
+    curl -H "Authorization: Bearer $(make -s token WHO=uma)" http://127.0.0.1:8080/api/v1/me
+    ```
+
+Press Ctrl+C to stop it. The next start begins with an empty database.
+
+## Tests for one package
+
+```bash
+make test-db PKG=./internal/access
+```
 
 ## Acceptance tests
 
