@@ -93,8 +93,8 @@ func TestGiveRoleMistakes(t *testing.T) {
 		"day is over":    {"role=admin&until=2026-12-27&group_chosen=" + opsEntry, "This day has passed"},
 		"no day":         {"role=admin&until=soon&group_chosen=" + opsEntry, "Enter a day such as 2026-12-31"},
 		"unknown group":  {"role=admin&group=Finanz", "Not found: &#34;Finanz&#34;"},
-		"part of a name": {"role=admin&group=op", "Choose one from the list"},
-		"two people":     {"kind=user&role=admin&user=alex", "Choose one from the list"},
+		"part of a name": {"role=admin&group=op", "Choose one from the list, or enter the full name"},
+		"two people":     {"kind=user&role=admin&user=alex", "Choose one from the list, or enter the full name"},
 		"not an entry":   {"role=admin&group_chosen=nonsense", "Choose a group"},
 		"user as group":  {"role=admin&group_chosen=" + adaEntry, "Choose a group"},
 	} {
