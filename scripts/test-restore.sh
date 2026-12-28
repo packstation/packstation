@@ -143,11 +143,14 @@ start_main
 answers "before the backup" uma None
 
 # The backup, and what happens after it
+events() { sleep 1.5; podman logs "$name-main-main" 2>/dev/null; } # the export looks for new events once a second
+events >"$dir/before.jsonl"
 podman exec "$name-db-db" pg_dump -Fc -h 127.0.0.1 -U postgres packstation >"$dir/packstation.dump"
 once "$IMAGE" block-user uma@example.org
 answers "after the backup" uma unauthenticated
-sleep 1.5 # the export looks for new events once a second
-podman logs "$name-main-main" 2>/dev/null >"$dir/events.jsonl"
+# "restored" names a time one minute too early, to be safe. Without the events from before the backup, the guide must find
+# exactly what was lost.
+events | tail -n +"$(($(wc -l <"$dir/before.jsonl") + 1))" >"$dir/events.jsonl"
 
 # The database is lost
 podman kube down "$dir/main.yaml" >/dev/null
