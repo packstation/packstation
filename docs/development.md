@@ -19,6 +19,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make test-compose` | Starts the files in `deploy/compose`, scans files and checks what the containers can reach | yes |
 | `make test-restore` | Restores a backup of the database as [the guide](deployment.md#restore) tells, with `podman kube play`. Also needs `jq`. | yes |
 | `make test-pages` | Checks every page of the web interface in Chrome with [axe-core](https://github.com/dequelabs/axe-core). Also needs Node.js and Chrome. | yes |
+| `make test-release` | Tests the scripts of a release without publishing anything. Also needs Node.js. | |
 | `make lint` | Runs golangci-lint | |
 | `make image` | Builds the container image | yes |
 | `make docs` | Builds the documentation site from `docs`, and fails on a broken link. Needs Node.js 20 or newer. | |

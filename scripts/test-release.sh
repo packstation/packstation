@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Tests the scripts of a release: the next version, the check of a version, the licenses and the archives. Publishes nothing.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+root=$PWD
+dir=$(mktemp -d)
+trap 'chmod -R u+w "$dir"; rm -rf "$dir"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+(cd .github/release && npm ci --ignore-scripts --no-audit --no-fund --silent)
+
+# A repository with one commit for each message, after the tag in the first argument.
+after() {
+  local tag=$1; shift
+  rm -rf "$dir/repo"
+  git init -q -b main "$dir/repo"
+  commit "chore: start"
+  [ -z "$tag" ] || git -C "$dir/repo" tag "$tag"
+  for message; do commit "$message"; done
+}
+commit() {
+  git -C "$dir/repo" -c user.name=test -c user.email=test@example.org -c commit.gpgsign=false commit -q --allow-empty -m "$1"
+}
+next() { # WANTED: the version that the commits lead to, or nothing
+  local wanted=$1 found
+  : >"$dir/output"
+  (cd "$dir/repo" && GITHUB_OUTPUT="$dir/output" STABLE="${STABLE:-false}" node "$root/.github/release/next.mjs") >"$dir/log" 2>&1 ||
+    { cat "$dir/log" >&2; fail "next.mjs"; }
+  found=$(sed -n 's/^version=//p' "$dir/output")
+  [ "$found" = "$wanted" ] || fail "next version is '$found', not '$wanted', after: $(git -C "$dir/repo" log --format=%s | paste -sd';')"
+}
+
+after "" "feat: a"; next 0.1.0
+after v0.1.0 "docs: a" "test: b"; next ""
+after v0.1.0 "fix: a"; next 0.1.1
+after v0.1.9 "fix: a" "feat(ui): b"; next 0.2.0
+after v0.1.0 "feat(api)!: a"; next 0.2.0
+after v0.1.0 $'fix: a\n\nBREAKING CHANGE: b'; next 0.2.0
+after v0.9.0 "feat: a"; next 0.10.0
+after v1.2.3 "fix: a"; next 1.2.4
+after v1.2.3 "feat: a"; next 1.3.0
+after v1.2.3 "feat(api)!: a"; next 2.0.0
+after v1.2.3 "chore!: a"; next 2.0.0
+after v1.2.3 $'fix: a\n\nBREAKING CHANGE: b'; next 2.0.0
+after v0.4.2 "docs: a"; STABLE=true next 1.0.0
+after v1.2.3 "fix: a"; STABLE=true next 1.2.4
+after v0.9.0 "feat: a"; git -C "$dir/repo" tag v0.10.0; commit "fix: b"; next 0.10.1
+after v0.1.0 "feat: a"; git -C "$dir/repo" tag v9.0.0-test; next 0.2.0
+echo "ok: the next version follows from the commits"
+
+checked() { REPO_URL="$dir/repo" VERSION=$1 scripts/check-release-version.sh >"$dir/log" 2>&1; }
+accepts() { for v; do checked "$v" || fail "version $v is refused: $(cat "$dir/log")"; done; }
+refuses() { for v; do ! checked "$v" || fail "version $v is accepted"; done; }
+after ""; accepts 0.1.0; refuses 1.0.0 0.0.1 0.2.0
+after v0.9.2; git -C "$dir/repo" tag v0.10.0; git -C "$dir/repo" tag v9.0.0-test
+accepts 0.10.1 0.11.0 1.0.0
+refuses 0.10.0 0.9.3 0.10.2 0.12.0 2.0.0 1.0.1 v0.10.1 0.10.1-rc1 "" '0.10.1 x' $'0.10.1\nx'
+mv "$dir/repo" "$dir/away"; refuses 0.1.0; mv "$dir/away" "$dir/repo"
+echo "ok: a version that does not follow the last release is refused"
+
+# A program with one dependency that has the license in the first argument.
+licensed() {
+  rm -rf "$dir/app"; mkdir -p "$dir/app/dep" "$dir/app/cmd/packstation"
+  printf 'module example.org/app\ngo 1.27\nrequire example.org/dep v1.0.0\nreplace example.org/dep => ./dep\n' >"$dir/app/go.mod"
+  printf 'module example.org/dep\ngo 1.27\n' >"$dir/app/dep/go.mod"
+  echo 'package dep' >"$dir/app/dep/dep.go"
+  printf 'package main\n\nimport _ "example.org/dep"\n\nfunc main() {}\n' >"$dir/app/cmd/packstation/main.go"
+  [ -z "$1" ] || printf '%s\n' "$1" >"$dir/app/dep/LICENSE"
+}
+licenses() { (cd "$dir/app" && GOFLAGS=-mod=mod GOWORK=off sh "$root/scripts/licenses.sh" "$dir/licenses") >"$dir/log" 2>&1; }
+mit='Permission is hereby granted, free of charge, to any person obtaining a copy'
+licensed "$mit"; licenses || fail "a dependency with the MIT License is refused: $(cat "$dir/log")"
+grep -q "$mit" "$dir/licenses/example.org/dep/LICENSE" || fail "the license of the dependency is missing"
+for text in "" "All rights reserved." "GNU GENERAL PUBLIC LICENSE" "Mozilla Public License Version 2.0" "$mit"$'\nMozilla Public License' "$mit"$'\nGNU AFFERO GENERAL PUBLIC LICENSE' "$mit"$'\nGNU Lesser General Public License' "$mit"$'\nCommons Clause'; do
+  licensed "$text"
+  ! licenses || fail "a dependency with this license is accepted: $text"
+  grep -q 'example.org/dep' "$dir/log" || fail "the message does not name the dependency: $(cat "$dir/log")"
+done
+echo "ok: a dependency with another kind of license is refused"
+
+# ghcr.io links the image to this repository.
+grep -q 'org.opencontainers.image.source="https://github.com/packstation/packstation"' Containerfile || fail "the image names another repository"
+echo "ok: the image names this repository"
+
+VERSION=0.1.0 scripts/build-release.sh >"$dir/log" 2>&1 || { cat "$dir/log" >&2; fail "build-release.sh"; }
+for arch in amd64 arm64; do
+  archive=packstation_0.1.0_linux_$arch.tar.gz
+  (cd dist/release && sha256sum -c --quiet "$archive.sha256") || fail "checksum of $archive"
+  mkdir "$dir/$arch"; tar -C "$dir/$arch" -xzf "dist/release/$archive"
+  cmp -s LICENSE "$dir/$arch/LICENSE" || fail "LICENSE is missing in $archive"
+  for file in go/LICENSE github.com/spf13/cobra/LICENSE.txt github.com/minio/minio-go/v7/NOTICE fonts/OFL-Inter.txt fonts/OFL-GeistMono.txt common-passwords/LICENSE; do
+    [ -s "$dir/$arch/licenses/$file" ] || fail "$file is missing in $archive"
+  done
+done
+case $(uname -m) in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+[[ "$("$dir/$arch/packstation" version)" == *0.1.0* ]] || fail "the binary does not have the version"
+echo "ok: the archives contain the program and all licenses"
