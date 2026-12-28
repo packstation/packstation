@@ -27,6 +27,19 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 
 Group names are case-sensitive and must match the token. The grant applies from the next request. Set `expires_at` for a temporary grant.
 
+## Check the access of a user
+
+To view what a user can do and which grants allow it, use the `id` from the user search:
+
+```bash
+curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/users?q=ada' | jq
+curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/users/usr_7Qk2mX9aLr4T/access | jq
+```
+
+The groups are those of the user's newest token. `groups_as_of` is the time it was issued. If the groups have changed in the identity provider since then, Packstation does not know it yet.
+
+`GET /api/v1/roles` lists the permissions of each role.
+
 ## Limit a releaser
 
 By default, a releaser can view and release the files of all users. Set `uploads_from` to limit a grant to the files of certain groups or users:

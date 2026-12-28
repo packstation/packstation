@@ -93,6 +93,18 @@ func (p *provider) token(t *testing.T, change map[string]any) string {
 	return raw
 }
 
+func TestIssuedAt(t *testing.T) {
+	p := newProvider(t)
+	v := New(p.config())
+	at := time.Now().Add(-time.Minute).Truncate(time.Second)
+	if got, err := v.Verify(t.Context(), p.token(t, map[string]any{"iat": at.Unix()})); err != nil || !got.IssuedAt.Equal(at) {
+		t.Errorf("got %v, %v, want %v", got.IssuedAt, err, at)
+	}
+	if got, err := v.Verify(t.Context(), p.token(t, nil)); err != nil || !got.IssuedAt.IsZero() {
+		t.Errorf("without the claim: %v, %v", got.IssuedAt, err)
+	}
+}
+
 func (p *provider) config() Config {
 	return Config{Issuer: p.URL, Audiences: []string{"packstation", "ci"}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: true, Log: slog.New(slog.DiscardHandler)}
 }

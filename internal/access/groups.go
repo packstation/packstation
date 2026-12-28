@@ -284,7 +284,7 @@ func rememberGroups(ctx context.Context, db *pgxpool.Pool, names []string) error
 }
 
 // Groups returns the groups with these names, in the same order. Names that Packstation does not know are left out.
-func Groups(ctx context.Context, db *pgxpool.Pool, names []string) ([]Group, error) {
+func Groups(ctx context.Context, db querier, names []string) ([]Group, error) {
 	rows, err := db.Query(ctx, "SELECT "+columns+" FROM unnest($1::text[]) WITH ORDINALITY n (name, i) JOIN groups g USING (name) ORDER BY n.i", names)
 	if err != nil {
 		return nil, fmt.Errorf("read groups: %w", err)

@@ -59,7 +59,8 @@ type Token struct {
 	Name     string // empty if there is none
 	Email    string // empty if there is none
 	Groups   []string
-	ClientID string // the application it was issued to, empty if the provider does not say
+	ClientID string    // the application it was issued to, empty if the provider does not say
+	IssuedAt time.Time // zero if the provider does not say
 }
 
 // Verifier checks tokens of one provider. It reads the keys of the provider when the first token arrives and keeps
@@ -185,7 +186,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 	}
 	token := Token{
 		Issuer: t.Issuer, Subject: text(v.cfg.UserIDClaim), Name: first("name", "preferred_username"), Email: text("email"),
-		ClientID: first("client_id", "azp", "cid", "appid"),
+		ClientID: first("client_id", "azp", "cid", "appid"), IssuedAt: t.IssuedAt,
 	}
 	if token.Subject == "" {
 		return Token{}, fmt.Errorf("no user ID in the claim %q", v.cfg.UserIDClaim)

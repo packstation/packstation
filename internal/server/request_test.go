@@ -412,7 +412,7 @@ func TestUnknownRoutes(t *testing.T) {
 func TestActionsOfTheRoutes(t *testing.T) {
 	h, db := newAPI(t)
 	want := map[string]string{
-		"GET /api/v1/users": "user.list", "GET /api/v1/groups": "group.list", "GET /api/v1/events": "event.list",
+		"GET /api/v1/users": "user.list", "GET /api/v1/users/{id}/access": "user.read_access", "GET /api/v1/groups": "group.list", "GET /api/v1/events": "event.list",
 		"GET /api/v1/grants": "grant.list", "POST /api/v1/grants": "grant.create", "DELETE /api/v1/grants/{id}": "grant.delete",
 		"POST /api/v1/groups": "group.create", "PATCH /api/v1/groups/{id}": "group.update",
 		"DELETE /api/v1/groups/{id}": "group.delete", "GET /api/v1/groups/{id}/members": "group.list_members",
@@ -556,6 +556,46 @@ func TestGroups(t *testing.T) {
 		t.Errorf("seen: %s", got)
 	}
 	expect(t, "without the role", call(t, h, "ada", "POST", "/api/v1/groups", `{"name":"x"}`), 403, "forbidden")
+}
+
+func TestUserAccess(t *testing.T) {
+	h, _ := newAPI(t)
+	ada, _ := call(t, h, "ada:leads", "GET", "/api/v1/me", "").body["id"].(string)
+	read := func() answer {
+		t.Helper()
+		a := call(t, h, admin, "GET", "/api/v1/users/"+ada+"/access", "")
+		expect(t, "read", a, 200, "")
+		return a
+	}
+	if a := read(); fmt.Sprint(a.body["permissions"], a.body["grants"], a.body["blocked"]) != "[] [] false" || a.body["groups_as_of"] == nil {
+		t.Errorf("without a grant: %s", a.Body)
+	} else if _, there := a.body["uploads_from"]; there {
+		t.Errorf("a limit for a user who is no releaser: %s", a.Body)
+	}
+	expect(t, "grant", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"leads","uploads_from":{"groups":["finance"]}}`), 201, "")
+	a, me := read(), call(t, h, "ada:leads", "GET", "/api/v1/me", "")
+	for _, key := range []string{"groups", "permissions", "uploads_from"} {
+		if got, want := fmt.Sprint(a.body[key]), fmt.Sprint(me.body[key]); got != want || a.body[key] == nil {
+			t.Errorf("%s: got %s, want %s", key, got, want)
+		}
+	}
+	if grants, _ := a.body["grants"].([]any); len(grants) != 1 || grants[0].(map[string]any)["group"].(map[string]any)["name"] != "leads" {
+		t.Errorf("grants: %v", a.body["grants"])
+	}
+	expect(t, "unknown", call(t, h, admin, "GET", "/api/v1/users/usr_X/access", ""), 404, "not_found")
+	expect(t, "not an ID", call(t, h, admin, "GET", "/api/v1/users/%00/access", ""), 404, "not_found")
+	expect(t, "the user", call(t, h, "ada:leads", "GET", "/api/v1/users/"+ada+"/access", ""), 403, "forbidden")
+
+	roles := call(t, h, "new", "GET", "/api/v1/roles", "")
+	expect(t, "roles", roles, 200, "")
+	var names []string
+	for _, r := range roles.items() {
+		r := r.(map[string]any)
+		names = append(names, fmt.Sprint(r["name"], " ", len(r["permissions"].([]any))))
+	}
+	if got := strings.Join(names, ", "); got != "submitter 3, releaser 6, auditor 1, security_officer 1, admin 14, self_release 1" {
+		t.Errorf("roles: %s", got)
+	}
 }
 
 func TestLimitedReleaser(t *testing.T) {

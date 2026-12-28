@@ -1,7 +1,9 @@
 package server
 
 import (
+	"errors"
 	"net/http"
+	"time"
 	"unicode/utf8"
 
 	"github.com/podcd/packstation/internal/access"
@@ -12,11 +14,9 @@ func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
 	if err != nil {
 		return err
 	}
-	var uploads any // left out for a user whose rights do not depend on it
-	if c.Can(access.SubmissionsRead) {
-		if uploads, err = c.ShowUploads(r.Context(), a.DB); err != nil {
-			return err
-		}
+	uploads, err := c.ShowUploads(r.Context(), a.DB)
+	if err != nil {
+		return err
 	}
 	write(w, http.StatusOK, struct {
 		ID          string              `json:"id"`
@@ -25,7 +25,44 @@ func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
 		Groups      []access.Group      `json:"groups"`
 		Permissions []access.Permission `json:"permissions"`
 		Uploads     any                 `json:"uploads_from,omitempty"`
-	}{c.ID, c.Name, c.Source, append([]access.Group{}, groups...), append([]access.Permission{}, c.Permissions...), uploads})
+	}{c.ID, c.Name, c.Source, append([]access.Group{}, groups...), append([]access.Permission{}, c.Permissions...), uploadsFrom(c.User, uploads)})
+	return nil
+}
+
+// uploadsFrom leaves the limit out for a user whose rights do not depend on it. An interface with a nil pointer is
+// written as null.
+func uploadsFrom(u access.User, uploads *access.Uploads) any {
+	if !u.Can(access.SubmissionsRead) {
+		return nil
+	}
+	return uploads
+}
+
+func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error {
+	o, err := access.ReadOverview(r.Context(), a.DB, r.PathValue("id"))
+	if errors.Is(err, access.ErrUnknownUser) {
+		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such user."}
+	}
+	if err != nil {
+		return err
+	}
+	write(w, http.StatusOK, struct {
+		User        access.Person       `json:"user"`
+		Blocked     bool                `json:"blocked"`
+		Groups      []access.Group      `json:"groups"`
+		GroupsAt    *time.Time          `json:"groups_as_of"`
+		Permissions []access.Permission `json:"permissions"`
+		Uploads     any                 `json:"uploads_from,omitempty"`
+		Grants      []access.Grant      `json:"grants"`
+	}{
+		o.User, o.Blocked, append([]access.Group{}, o.Groups...), o.GroupsAt, append([]access.Permission{}, o.Rights.Permissions...),
+		uploadsFrom(o.Rights, o.Uploads), append([]access.Grant{}, o.Grants...),
+	})
+	return nil
+}
+
+func listRoles(w http.ResponseWriter, _ *http.Request, _ caller) error {
+	write(w, http.StatusOK, map[string][]access.Role{"items": access.Roles()})
 	return nil
 }
 

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestDex signs in a person and a program at a real provider, set up by scripts/dex.yaml.
@@ -48,6 +49,10 @@ func TestDex(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Token{Issuer: issuer, Subject: got.Subject, Name: "Ada Example", Email: "ada@example.org", Groups: []string{"research", "research/admins"}, ClientID: "cli"}
+	if age := time.Since(got.IssuedAt); age < -time.Second || age > time.Minute {
+		t.Errorf("person: issued at %v", got.IssuedAt)
+	}
+	got.IssuedAt = time.Time{}
 	if got.Subject == "" || !reflect.DeepEqual(got, want) {
 		t.Errorf("person: got %+v, want %+v", got, want)
 	}
