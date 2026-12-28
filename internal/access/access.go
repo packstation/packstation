@@ -245,13 +245,15 @@ type Found struct {
 }
 
 // SearchUsers returns users whose name contains text, sorted by name. after is the last one of the page before.
-func SearchUsers(ctx context.Context, db *pgxpool.Pool, text string, after *Found, limit int) ([]Found, error) {
+func SearchUsers(ctx context.Context, db *pgxpool.Pool, text, source string, after *Found, limit int) ([]Found, error) {
 	if after == nil {
 		after = &Found{}
 	}
 	rows, err := db.Query(ctx, `
 		SELECT id, name, issuer, email FROM users
-		WHERE name ILIKE $1 AND (name, id) > ($2, $3) ORDER BY name, id LIMIT $4`, database.Contains(text), after.Name, after.ID, limit)
+		WHERE (name ILIKE $1 OR issuer = 'local' AND subject ILIKE $1) AND (name, id) > ($2, $3)
+			AND ($5 = '' OR $5 = CASE WHEN issuer IN ('local', 'service') THEN issuer ELSE 'provider' END)
+		ORDER BY name, id LIMIT $4`, database.Contains(text), after.Name, after.ID, limit, source)
 	if err != nil {
 		return nil, fmt.Errorf("search users: %w", err)
 	}

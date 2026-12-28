@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -79,11 +80,15 @@ func (a *api) searchUsers(w http.ResponseWriter, r *http.Request, _ caller) erro
 	if err != nil {
 		return err
 	}
+	source := r.URL.Query().Get("source")
+	if !slices.Contains([]string{"", "provider", "local", "service"}, source) {
+		return badRequest("source must be provider, local or service.")
+	}
 	limit, after, err := paging[access.Found](r)
 	if err != nil {
 		return err
 	}
-	users, err := access.SearchUsers(r.Context(), a.DB, text, after, limit+1)
+	users, err := access.SearchUsers(r.Context(), a.DB, text, source, after, limit+1)
 	if err != nil {
 		return err
 	}
