@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 POSTGRES=docker.io/library/postgres:17.11-alpine
 DEX=ghcr.io/dexidp/dex:v2.46.1
 port=${PORT:-8080}
+url=https://localhost:$port
 dir=$PWD/dist/dev
 info=$dir/running.env # for scripts/token.sh, empty while nothing runs
 
@@ -41,7 +42,17 @@ wait_for() { # name, container, command
 }
 
 export PACKSTATION_OIDC_ISSUER="http://127.0.0.1:$dex_port/dex"
-sed "s#^issuer: .*#issuer: $PACKSTATION_OIDC_ISSUER#" scripts/dex.yaml >"$dir/dex.yaml"
+sed -e "s#^issuer: .*#issuer: $PACKSTATION_OIDC_ISSUER#" -e "s#\"https://packstation.example/sign-in/callback\"#\"$url/sign-in/callback\"#" scripts/dex.yaml >"$dir/dex.yaml"
+
+# Browsers accept the session cookie only over HTTPS. The certificate stays the same for a month, so that a browser
+# asks only once whether to trust it.
+if ! openssl x509 -in "$dir/tls.crt" -noout -checkend 86400 >/dev/null 2>&1; then
+  (umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 30 -subj "/CN=Packstation make dev" \
+    -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout "$dir/tls.key" -out "$dir/tls.crt" 2>/dev/null) || {
+    echo "cannot create a certificate, is openssl installed?" >&2
+    exit 1
+  }
+fi
 
 ids+=("$(podman run -d --rm --name packstation-dev-db -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=dev "$POSTGRES" -c fsync=off)")
 ids+=("$(podman run -d --rm --name packstation-dev-dex -p "127.0.0.1:$dex_port:5556" -v "$dir/dex.yaml:/etc/dex/config.yaml:ro,z" "$DEX" dex serve /etc/dex/config.yaml)")
@@ -57,6 +68,9 @@ SQL
 address=$(podman port packstation-dev-db 5432/tcp)
 export PACKSTATION_DATABASE_URL="postgres://packstation:dev@$address/packstation?sslmode=disable"
 export PACKSTATION_LISTEN="127.0.0.1:$port" PACKSTATION_OIDC_ALLOW_HTTP=true PACKSTATION_OIDC_API_AUDIENCES=packstation
+export PACKSTATION_TLS_CERT_FILE="$dir/tls.crt" PACKSTATION_TLS_KEY_FILE="$dir/tls.key" PACKSTATION_UI_PUBLIC_URL="$url"
+export PACKSTATION_OIDC_CLIENT_ID=ui PACKSTATION_OIDC_CLIENT_SECRET=ui-secret
+export PACKSTATION_OIDC_SCOPES=openid,profile,email,groups,offline_access,audience:server:client_id:packstation
 export PACKSTATION_QUARANTINE_PATH="$dir/quarantine" PACKSTATION_RELEASE_PATH="$dir/release"
 
 PACKSTATION_DATABASE_MIGRATION_URL="postgres://packstation_owner:dev@$address/packstation?sslmode=disable" dist/packstation migrate
@@ -67,9 +81,10 @@ dist/packstation grant --role submitter --group research
 echo "issuer=$PACKSTATION_OIDC_ISSUER" >"$info"
 cat <<TEXT
 
-API:      http://127.0.0.1:$port
-Users:    ada (admin), rob (releaser), uma (submitter)
-Example:  curl -H "Authorization: Bearer \$(make -s token WHO=uma)" http://127.0.0.1:$port/api/v1/me
+API:      $url
+Sign in:  $url/sign-in with ada@example.org (admin), rob@example.org (releaser) or uma@example.org (submitter)
+          Password: password. The browser warns about the certificate, because it was made on this computer.
+Example:  curl --cacert dist/dev/tls.crt -H "Authorization: Bearer \$(make -s token WHO=uma)" $url/api/v1/me
 Database: podman exec -it packstation-dev-db psql -U postgres packstation
 
 Press Ctrl+C to stop. The next start begins with an empty database.

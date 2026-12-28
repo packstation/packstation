@@ -1,6 +1,6 @@
 # Development
 
-Requires `make` and the Go version in [go.mod](../go.mod). Some targets also need Podman.
+Requires `make` and the Go version in [go.mod](../go.mod). Some targets also need Podman, and `make dev` needs OpenSSL.
 
 | Command | What it does | Needs Podman |
 |---|---|---|
@@ -27,8 +27,10 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 2. **Send a request** as one of the test users: `ada` (admin), `rob` (releaser) or `uma` (submitter).
 
     ```bash
-    curl -H "Authorization: Bearer $(make -s token WHO=uma)" http://127.0.0.1:8080/api/v1/me
+    curl --cacert dist/dev/tls.crt -H "Authorization: Bearer $(make -s token WHO=uma)" https://localhost:8080/api/v1/me
     ```
+
+3. **Sign in with a browser** at <https://localhost:8080/sign-in>, for example as `ada@example.org`. The password is `password`. The browser warns about the certificate, because it was created on your computer.
 
 Press Ctrl+C to stop it. The next start begins with an empty database.
 
