@@ -234,6 +234,8 @@ func groupProblem(err error, nameField string) error {
 		return invalid(field{"display_name", "Another group has this name or display name."})
 	case errors.Is(err, access.ErrIsDisplayName):
 		return invalid(field{nameField, "This is the display name of another group. Use the name from the token."})
+	case errors.Is(err, access.ErrIsID):
+		return invalid(field{nameField, "This is an ID. Use the name of the group."})
 	case errors.Is(err, access.ErrReserved):
 		return invalid(field{nameField, "Names that start with service: are reserved for Packstation. For a group of Packstation, use local: in lower case."})
 	case errors.Is(err, access.ErrLocalName):

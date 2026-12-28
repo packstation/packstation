@@ -266,3 +266,20 @@ func TestTheSourceOfAUserIsNotTheirName(t *testing.T) {
 		t.Errorf("search: got %v, want one user with the issuer as the source", found)
 	}
 }
+
+// An ID in the field for a name would be saved as a group that never exists, for example as the group responsible for an account.
+func TestAnIDIsNoGroupName(t *testing.T) {
+	id, _ := localGroup(t)
+	other, _ := localGroup(t)
+	for path, body := range map[string]map[string]any{
+		"/api/v1/grants":                       {"role": "auditor", "group": id},
+		"/api/v1/groups/" + other + "/members": {"group": id},
+		"/api/v1/service-accounts":             {"name": unique("robot"), "responsible": responsible([]string{}, id)},
+	} {
+		call(t, admin, "POST", path, body).want(t, http.StatusUnprocessableEntity)
+	}
+	limited := map[string]any{"role": "releaser", "group": unique("team"), "uploads_from": map[string]any{"groups": []string{id}, "users": []string{}}}
+	call(t, admin, "POST", "/api/v1/grants", limited).want(t, http.StatusUnprocessableEntity)
+	// A directory can have a group with such a name.
+	call(t, admin, "POST", "/api/v1/grants", map[string]any{"role": "auditor", "group": "grp_" + unique("ops")}).want(t, http.StatusCreated)
+}

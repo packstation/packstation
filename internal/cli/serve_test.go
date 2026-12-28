@@ -362,6 +362,7 @@ func TestHostCommands(t *testing.T) {
 		{"init --admin-group admins", "run packstation migrate", false},
 		{"migrate", "schema version", true},
 		{"init", "admin-group", false},
+		{"init --admin-group grp_K5XJDQ7RZT2WNVH3MBYCPLF6GA", "this is an ID", false},
 		{"init --admin-group admins", "admins now", true},
 		{"init --admin-group others", "already is an admin", false},
 		{"init --admin-user jane", "already is an admin", false},
@@ -379,6 +380,7 @@ func TestHostCommands(t *testing.T) {
 		{"setup-code nobody", `no local user "nobody"`, false},
 		{"!DELETE FROM grants", "", true},
 		{"init --admin-group admins", "admins now", true}, // nobody was an admin any more; the policy stays
+		{"grant --role releaser --group grp_K5XJDQ7RZT2WNVH3MBYCPLF6GA", "this is an ID", false},
 		{"grant --role releaser --group staff --for 2h", "granted releaser to staff", true},
 		{"grant --role releaser --group staff", "already granted to staff", true},
 		{"grant --role releaser --group staff", "end before: never\nend now: never", true},
