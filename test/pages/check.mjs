@@ -1,10 +1,10 @@
 // Opens every page that a link leads to, as an administrator, a releaser, a submitter and signed out, and the answers to
 // forms. Fails if axe-core finds a violation, if something is cut off or if a page scrolls sideways. scripts/test-pages.sh
 // starts it.
-import { spawn } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const { CHROME, PROFILE, URL: base, AXE } = process.env; // PROFILE is an empty folder
+const { CHROME, PROFILE, URL: base, AXE, RESTORE } = process.env; // PROFILE is an empty folder, RESTORE a command that turns on restore mode
 const LOOKS = ['light', 'dark'].flatMap((theme) => [[theme, 1280, 900], [theme, 320, 640]]);
 const PER_KIND = 2; // pages that differ only in an ID
 const AT_LEAST = 60; // pages. Fewer mean that the check has lost its way.
@@ -22,7 +22,7 @@ const answers = new Map();
 let session, loaded = () => {}, last = 0, rest = '';
 const problems = new Map(); // what: where
 const problem = (what, where) => problems.set(what, [...problems.get(what) ?? [], where]);
-let here = '';
+let here = '', restoring = false;
 
 chrome.stdio[4].setEncoding('utf8').on('data', (text) => {
   const parts = (rest + text).split('\0');
@@ -31,7 +31,7 @@ chrome.stdio[4].setEncoding('utf8').on('data', (text) => {
     if (id) answers.get(id)(error ? Promise.reject(new Error(error.message)) : result);
     else if (method === 'Page.loadEventFired') loaded();
     else if (method === 'Runtime.exceptionThrown') problem(`script: ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text}`, here);
-    else if (method === 'Network.responseReceived' && (params.response.status >= 500 || (params.response.status === 404 && !here.startsWith('/no-such-')))) problem(`status ${params.response.status}`, params.response.url);
+    else if (method === 'Network.responseReceived' && ((params.response.status >= 500 && !(restoring && params.response.status === 503)) || (params.response.status === 404 && !here.startsWith('/no-such-')))) problem(`status ${params.response.status}`, params.response.url);
   }
 });
 const cmd = (method, params = {}) => new Promise((resolve) => {
@@ -185,6 +185,23 @@ await loads(() => signInLocal({ code: '123456' }));
 await look('signed out: answer to /sign-in/local');
 await send('signed out', '/setup', { setup_code: 'wrong' });
 await send('signed out', '/setup', { setup_code: code }); // asks for the password and the app
+
+await signIn('uma');
+execSync(RESTORE);
+restoring = true;
+await open('/files');
+if (await run(`!!document.querySelector('.topbar')`)) problem('works in restore mode', here);
+await look('uma: restore mode');
+await loads(() => run(`document.querySelector('form[action="/sign-out"] button').click()`));
+await open('/files');
+if (!await run(`location.pathname.startsWith('/sign-in')`)) problem('still signed in after signing out in restore mode', here);
+await signIn('ada');
+for (const path of ['/access', '/files', '/files/new', '/restore']) {
+  await open(path);
+  await look(`ada: restore mode, ${path}`);
+}
+await send('ada', '/restore?from=/workers');
+if (await run(`location.pathname !== '/workers' || !!document.querySelector('.restoring')`)) problem('restore mode does not end', here);
 
 for (const [what, where] of [...problems].sort()) console.log(`${what}\n  ${where.length} times, for example ${where[0]}\n`);
 console.log(`${pages} pages, ${pages * LOOKS.length} looks, ${problems.size} problems`);

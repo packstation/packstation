@@ -22,6 +22,8 @@
     <form method="post" action="/sign-out"><button class="menu-row" type="submit">{{template "icon" "out"}}Sign out</button></form>
   </div></details>
 </div></header>
+{{- with .EndRestore}}
+<section class="restoring t-wait" aria-label="Restore mode"><div class="wrap"><p>{{template "icon" "alert"}}<strong>Restore mode, only admins can work</strong></p><a class="btn" href="{{.}}">End restore mode</a></div></section>{{end}}
 {{- else}}<header><span class="brand">{{template "logo"}}</span></header>{{end}}
 {{if .InAdmin}}<div class="wrap admin"><nav class="side" aria-label="Administration">{{template "links" .Admin}}</nav><main>{{template "content" .}}</main></div>
 {{- else}}<main{{if .Me}} class="wrap"{{end}}>{{template "content" .}}</main>{{end}}

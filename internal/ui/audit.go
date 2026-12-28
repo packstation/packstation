@@ -70,6 +70,9 @@ var actions = []actionGroup{
 		{"component.create", "Worker added"},
 		{"component.token", "New join token"},
 		{"component.delete", "Worker removed"},
+		{"instance.restore", "Restored from backup"},
+		{"instance.finish_restore", "Restore mode ended"},
+		{"instance.move", "Database moved"},
 	}},
 }
 
@@ -172,6 +175,9 @@ func (e event) whom() string {
 
 // Setting is what an event is about that is not about a file.
 func (e event) Setting() string {
+	if strings.HasPrefix(e.Action, "instance.") {
+		return "" // a restore also names a policy
+	}
 	if name := e.text("role"); name != "" {
 		for _, r := range roles() {
 			if r.ID == name {

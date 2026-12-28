@@ -15,6 +15,7 @@ type message struct {
 	Action, To    string // the button and where it leads
 	Main          bool   // the button is what the person came for
 	Alert         bool
+	SignOut       bool // there is no menu to do it with
 }
 
 // back is the page to return to: this one, or for a form the page it is on.
@@ -50,6 +51,15 @@ func (v *visit) explain(no *refusal) error {
 	reading := v.r.Method == http.MethodGet
 	m := message{Request: no.Request, Action: "Try again", To: v.back(), Alert: true}
 	switch {
+	case no.Code == restoreMode && v.me == nil:
+		m.Heading, m.Text, m.Request, m.Alert = "Packstation was restored from a backup", "It is being checked. Try again later.", "", !reading
+		_, err := v.r.Cookie(sessionCookie)
+		m.SignOut = err == nil // an admin can have a second account
+	case no.Code == restoreMode:
+		m = message{Heading: "Paused in restore mode", Action: "Back", To: v.back(), Alert: true}
+		if reading {
+			m.Action, m.To = "Start page", "/"
+		}
 	case no.Status == http.StatusUnauthorized:
 		if _, err := v.r.Cookie(sessionCookie); err != nil && reading {
 			return v.goTo(v.signInAddress(v.back()))

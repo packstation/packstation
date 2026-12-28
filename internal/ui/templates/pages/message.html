@@ -1,4 +1,5 @@
 {{define "content"}}{{with .Page}}<div class="blank{{if not $.Me}} single{{end}}"{{if .Alert}} role="alert"{{end}}><h1>{{.Heading}}</h1>
 {{- with .Text}}<p>{{.}}</p>{{end}}
 {{- with .Request}}<p class="value">Request {{.}}</p>{{end}}
-{{- if .Action}}<a class="btn{{if .Main}} btn-primary{{end}}" href="{{.To}}">{{.Action}}</a>{{end}}</div>{{end}}{{end}}
+{{- if .Action}}<a class="btn{{if .Main}} btn-primary{{end}}" href="{{.To}}">{{.Action}}</a>{{end}}
+{{- if .SignOut}}<form method="post" action="/sign-out"><button class="btn" type="submit">Sign out</button></form>{{end}}</div>{{end}}{{end}}

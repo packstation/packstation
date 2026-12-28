@@ -212,6 +212,9 @@ func (u *ui) drawFile(v *visit, status int, ask bool, problem string) error {
 	page.Open = f.open() || f.State == "EVALUATING" || f.State == "RELEASING" || f.State == "RELEASE_FAILED"
 	page.Can = page.Mine && f.open() && v.me.can("submissions:cancel-own")
 	page.Withdraw = ask && page.Can
+	if !v.me.can("submissions:create") {
+		page.Upload = nil
+	}
 	page.Replace = page.Mine && f.State == "REJECTED" && v.me.can("submissions:create") &&
 		(f.Audience == nil || len(f.Audience.Users) == 0) // the form offers groups only
 
