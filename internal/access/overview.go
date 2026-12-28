@@ -12,13 +12,15 @@ import (
 
 // Overview says what a user can do and why.
 type Overview struct {
-	User     Person
-	Blocked  bool
-	Rights   User // as if the user sent the newest token again now
-	Groups   []Group
-	GroupsAt *time.Time // when the newest token was issued; nil if there was none
-	Uploads  *Uploads   // nil: all, or the user is no releaser
-	Grants   []Grant    // all that are in force for this user, newest first
+	User      Person
+	BlockedAt *time.Time // nil: not blocked
+	BlockedBy *Person    // nil: a command on the host
+	Disabled  bool       // a service account that was turned off
+	Rights    User       // as if the user sent the newest token again now
+	Groups    []Group
+	GroupsAt  *time.Time // when the newest token was issued; nil if there was none
+	Uploads   *Uploads   // nil: all, or the user is no releaser
+	Grants    []Grant    // all that are in force for this user, newest first
 }
 
 // ReadOverview returns the overview of a user. The groups of the identity provider are those of the newest token:
@@ -27,16 +29,18 @@ func ReadOverview(ctx context.Context, db *pgxpool.Pool, user string) (Overview,
 	var o Overview
 	// One state of the database for all queries, so that the rights fit the grants.
 	err := pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var by [4]*string
 		err := tx.QueryRow(ctx, `
-			SELECT `+PersonColumns("users")+`, blocked_at IS NOT NULL OR EXISTS (SELECT FROM service_accounts WHERE user_id = $1 AND disabled_at IS NOT NULL), token_groups, token_at
-			FROM users WHERE id = $1`, user).
-			Scan(&o.User.ID, &o.User.Name, &o.User.Source, &o.User.Username, &o.Blocked, &o.Rights.Directory, &o.GroupsAt)
+			SELECT `+PersonColumns("u")+`, u.blocked_at, `+PersonColumns("b")+`, a.disabled_at IS NOT NULL, u.token_groups, u.token_at
+			FROM users u LEFT JOIN users b ON b.id = u.blocked_by LEFT JOIN service_accounts a ON a.user_id = u.id WHERE u.id = $1`, user).
+			Scan(&o.User.ID, &o.User.Name, &o.User.Source, &o.User.Username, &o.BlockedAt, &by[0], &by[1], &by[2], &by[3], &o.Disabled, &o.Rights.Directory, &o.GroupsAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrUnknownUser
 		}
 		if err != nil {
 			return err
 		}
+		o.BlockedBy = NewPerson(by[0], by[1], by[2], by[3])
 		o.Rights.ID, o.Rights.Name, o.Rights.Source = o.User.ID, o.User.Name, o.User.Source
 		if err := o.Rights.readRights(ctx, tx); err != nil {
 			return err

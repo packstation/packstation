@@ -1,5 +1,8 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access/users">{{template "icon" "back"}}Users</a>
-<div class="page-head"><h1>{{visible .User.Name}}</h1></div>
-{{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>Blocked by a command on the host</strong></div></div>{{end}}
-<div class="stack"><dl class="facts">{{template "access" .}}</dl>
-<div class="row"><a class="btn" href="/access/new?user={{.User.ID}}">Assign Role</a></div></div>{{end}}{{end}}
+<div class="page-head"><h1>{{visible .Name}}</h1>
+{{if not .Blocked}}<a class="btn btn-stop" id="block" href="{{.Address}}?block">Block</a>
+{{else if .BlockedBy}}<form method="post" action="{{.Address}}/unblock"><button class="btn" type="submit">Unblock</button></form>{{end}}</div>
+{{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .}}</strong></div></div>{{end}}
+{{if .Block}}{{template "ask-block" .}}{{end}}
+<div class="stack"><dl class="facts">{{template "access" .Access}}</dl>
+<div class="row"><a class="btn" href="/access/new?user={{.ID}}">Assign Role</a></div></div>{{end}}{{end}}

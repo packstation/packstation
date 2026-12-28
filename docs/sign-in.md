@@ -174,10 +174,6 @@ The old password and app stop working at once. All sessions of the user end, and
 
 If a local user also has an account at your identity provider, select it under **Other account** when you create or edit the user. In the API, set `same_person` to the user ID of that account. Files that one of the accounts uploads then count as their own uploads for all of them, so they cannot release them without the role `self_release`. The accounts do not share roles or groups.
 
-### Block a local user
-
-Open the user in **Administration > Access > Users** and select **Block**, or send `{"blocked": true}` with `PATCH /api/v1/local-users/{id}`, or run [`packstation block-user`](#block-a-user) on the host. Admins cannot undo a block that was set on the host.
-
 ### Failed sign-ins
 
 After 5 failed attempts for a username from one network, the user has to wait 5 seconds. Each further attempt doubles the time, up to 15 minutes. An IPv6 network is a `/64`. After 50 failed attempts from all networks together, the wait applies to all of them. After 100 failed attempts from one network for any usernames, it applies to all users there.
@@ -229,13 +225,26 @@ If a token is refused, the response is always the same `401`. The log contains t
 
 ## Block a user
 
-To revoke access at once, also for a valid token or a browser session, run on the host:
+A block works at once for every kind of user, also with a valid token or an open browser session. Changes that are still running are refused. Requires the `admin` role.
+
+**In the browser,** search for the user in **Administration > Access > Users**, open them and select **Block**. **Unblock** is in the same place. For a service account, select **Turn off** on its page instead.
+
+**With the API,** send `{"blocked": true}` or `{"blocked": false}`:
+
+```bash
+curl -s -X PATCH -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/api/v1/users/usr_7Qk2mX9aLr4T -d '{"blocked": true}' | jq
+```
+
+**On the host,** for example if no admin can sign in or an admin account is misused. Admins cannot undo this block in the browser or with the API:
 
 ```bash
 packstation block-user ada@example.org
 ```
 
-The user can be an email address, a Packstation user ID, a username, or the user ID of the provider. A Packstation user ID always takes precedence. If an email address, username or provider ID matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to restore access. In a browser, the user has to sign in again.
+The user can be an email address, a Packstation user ID, a username, or the user ID of the provider. A Packstation user ID always takes precedence. If an email address, username or provider ID matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to undo any block.
+
+After a block is undone, the user has to sign in again in the browser.
 
 ## Provider outage
 

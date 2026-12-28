@@ -337,6 +337,44 @@ func SearchUsers(ctx context.Context, db *pgxpool.Pool, text, source string, aft
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Found])
 }
 
+// ErrHostBlock means that a command on the host has blocked the user. Only the host can undo that.
+var ErrHostBlock = errors.New("the user was blocked on the host")
+
+// SetBlocked blocks a user for an admin, or undoes the block of an admin, and records it. Blocking ends all sessions.
+func SetBlocked(ctx context.Context, tx pgx.Tx, user string, block bool, by audit.Source) error {
+	if err := lockUser(ctx, tx, user, false); err != nil {
+		return fmt.Errorf("block user: %w", err)
+	}
+	var blocked, onHost bool
+	err := tx.QueryRow(ctx, "SELECT blocked_at IS NOT NULL, blocked_by IS NULL FROM users WHERE id = $1", user).Scan(&blocked, &onHost)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUnknownUser
+	}
+	if err != nil {
+		return fmt.Errorf("block user: %w", err)
+	}
+	if block == blocked {
+		return nil
+	}
+	action := "user.block"
+	if block {
+		_, err = tx.Exec(ctx, "UPDATE users SET blocked_at = now(), blocked_by = nullif($2, '') WHERE id = $1", user, by.Actor.ID)
+		if err == nil {
+			err = endSessions(ctx, tx, user) // unblocked later, the user has to sign in again
+		}
+	} else {
+		if onHost {
+			return ErrHostBlock
+		}
+		action = "user.unblock"
+		_, err = tx.Exec(ctx, "UPDATE users SET blocked_at = NULL, blocked_by = NULL WHERE id = $1", user)
+	}
+	if err != nil {
+		return fmt.Errorf("block user: %w", err)
+	}
+	return audit.Record(ctx, tx, audit.Event{Source: by, Action: action, Result: audit.OK, Details: map[string]any{"user_id": user}})
+}
+
 // Match is a user that an operator may have meant.
 type Match struct{ ID, Name, Source, Subject, Email string }
 
@@ -371,7 +409,7 @@ func Block(ctx context.Context, db *pgxpool.Pool, who string, block bool, by aud
 			return audit.Event{}, err
 		}
 		if block { // unblocked later, the user has to sign in again
-			if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = $1", found[0].ID); err != nil {
+			if err := endSessions(ctx, tx, found[0].ID); err != nil {
 				return audit.Event{}, err
 			}
 		}

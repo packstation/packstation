@@ -189,7 +189,7 @@ func TestServiceAccountCannotRelease(t *testing.T) {
 		t.Errorf("groups: %v", u.Groups)
 	}
 	o, err := ReadOverview(t.Context(), db, a.ID)
-	if err != nil || fmt.Sprint(o.Rights.Permissions) != fmt.Sprint(u.Permissions) || fmt.Sprint(o.Rights.Groups) != "[local:robots]" || o.Blocked {
+	if err != nil || fmt.Sprint(o.Rights.Permissions) != fmt.Sprint(u.Permissions) || fmt.Sprint(o.Rights.Groups) != "[local:robots]" || o.BlockedAt != nil || o.Disabled {
 		t.Errorf("overview: %+v, %v", o, err)
 	}
 	err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return Recheck(t.Context(), tx, u, SubmissionsRelease) })
@@ -205,7 +205,7 @@ func TestServiceAccountCannotRelease(t *testing.T) {
 	if err != ErrBlocked { //nolint:errorlint // it has to be this one
 		t.Errorf("turned off during a request: %v", err)
 	}
-	if o, err := ReadOverview(t.Context(), db, a.ID); err != nil || !o.Blocked {
+	if o, err := ReadOverview(t.Context(), db, a.ID); err != nil || !o.Disabled || o.BlockedAt != nil {
 		t.Errorf("overview of an account that is off: %+v, %v", o, err)
 	}
 }
