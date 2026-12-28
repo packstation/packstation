@@ -53,7 +53,7 @@ func newSite(t *testing.T) *site {
 		Store: session.Database{Pool: s.db}, Idle: twoHours, Max: 12 * time.Hour, Issuer: s.provider.URL, Refresher: b, Log: log,
 		Now: func() time.Time { return s.now },
 	}
-	s.options = Options{DB: s.db, Tokens: tokens, Browsers: &Browsers{PublicURL: publicURL, Provider: b, Sessions: s.sessions}, Log: log}
+	s.options = Options{DB: s.db, Submissions: files(s.db), Tokens: tokens, Browsers: &Browsers{PublicURL: publicURL, Provider: b, Sessions: s.sessions}, Log: log}
 	s.Handler = checkContract(t, Handler(s.options))
 	return s
 }

@@ -37,6 +37,7 @@ type Config struct {
 	// from (PACKSTATION_TRUSTED_PROXIES).
 	TrustedProxies []string `yaml:"trustedProxies"`
 	Jobs           Jobs     `yaml:"jobs"`
+	Uploads        Uploads  `yaml:"uploads"`
 	UI             UI       `yaml:"ui"`
 }
 
@@ -99,6 +100,16 @@ type OIDC struct {
 	Scopes []string `yaml:"scopes"`
 }
 
+// Uploads limits what users can upload.
+type Uploads struct {
+	MaxBytes int64 `yaml:"maxBytes"` // of one file (PACKSTATION_UPLOADS_MAX_BYTES)
+	// MaxOpen is how many submissions of one user can be on their way (PACKSTATION_UPLOADS_MAX_OPEN).
+	MaxOpen int64 `yaml:"maxOpen"`
+}
+
+// maxFile is the largest file that the scanner can read.
+const maxFile = 2_000_000_000
+
 // Log configures the log output.
 type Log struct {
 	// Level is debug, info, warn or error (PACKSTATION_LOG_LEVEL).
@@ -150,8 +161,9 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			OIDC:    OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: []string{"openid", "profile", "email", "offline_access"}},
 			Session: Session{Idle: time.Hour, Max: 12 * time.Hour},
 		},
-		Jobs: Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second},
-		UI:   UI{TimeZone: "UTC"},
+		Jobs:    Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second},
+		Uploads: Uploads{MaxBytes: maxFile, MaxOpen: 100},
+		UI:      UI{TimeZone: "UTC"},
 	}
 	if path != "" {
 		data, err := os.ReadFile(path) // #nosec G304 -- the operator names the file
@@ -246,6 +258,18 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		}
 		cfg.Jobs.Attempts = n
 	}
+	for name, field := range map[string]*int64{
+		"PACKSTATION_UPLOADS_MAX_BYTES": &cfg.Uploads.MaxBytes,
+		"PACKSTATION_UPLOADS_MAX_OPEN":  &cfg.Uploads.MaxOpen,
+	} {
+		if v, ok := env(name); ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return Config{}, fmt.Errorf("%s: %q is not a number", name, v)
+			}
+			*field = n
+		}
+	}
 	if v, ok := env("PACKSTATION_LOG_LEVEL"); ok {
 		if err := cfg.Log.Level.UnmarshalText([]byte(v)); err != nil {
 			return Config{}, fmt.Errorf("PACKSTATION_LOG_LEVEL: %w", err)
@@ -301,6 +325,9 @@ func (c Config) CheckServe() error {
 	}
 	if j := c.Jobs; j.Hold < time.Second || j.MaxScanTime < j.Hold || j.Attempts < 1 || j.Attempts > 10 || j.Pause < 0 {
 		return errors.New("jobs: hold must be at least 1s, maxScanTime at least as long as hold, attempts from 1 to 10, and pause not negative")
+	}
+	if u := c.Uploads; u.MaxBytes < 1 || u.MaxBytes > maxFile || u.MaxOpen < 1 {
+		return fmt.Errorf("uploads: maxBytes must be from 1 to %d, and maxOpen at least 1", maxFile)
 	}
 	q, r := c.Storage.Quarantine, c.Storage.Release
 	if err := q.check(); err != nil {

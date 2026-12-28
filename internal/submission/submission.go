@@ -1,0 +1,478 @@
+// Package submission creates, shows and cancels submissions.
+package submission
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/access"
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/workflow"
+)
+
+const (
+	// UploadTime is how long after its creation the bytes of a submission have to be complete.
+	UploadTime = time.Hour
+	// MaxAudience is how many users, and how many groups, can be named.
+	MaxAudience   = 100
+	sweepInterval = time.Minute
+)
+
+// ErrNotFound means there is no such submission, or the caller must not know about it.
+var ErrNotFound = errors.New("submission not found")
+
+// LimitError means that the user has too many open submissions.
+type LimitError struct{ Max, Used int64 }
+
+func (e *LimitError) Error() string { return fmt.Sprintf("%d of %d open submissions", e.Used, e.Max) }
+
+// AudienceError names a user or group in a request that does not exist.
+type AudienceError struct {
+	Kind  string // users or groups
+	Index int
+}
+
+func (e *AudienceError) Error() string {
+	return fmt.Sprintf("audience.%s[%d] does not exist", e.Kind, e.Index)
+}
+
+// Submissions are all submissions of an instance.
+type Submissions struct {
+	DB       *pgxpool.Pool
+	MaxBytes int64 // of one file
+	MaxOpen  int64 // submissions of one user that have not ended
+}
+
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// Submission is what one caller sees of a submission.
+type Submission struct {
+	ID             string         `json:"id"`
+	State          workflow.State `json:"state"`
+	StateReason    *string        `json:"state_reason"`
+	Filename       string         `json:"filename"`
+	Uploader       Uploader       `json:"uploader"`
+	UploaderGroups []access.Group `json:"uploader_groups"`
+	Object         *Object        `json:"object"`
+	Audience       *Audience      `json:"requested_audience"`
+	Destinations   []string       `json:"requested_destinations"`
+	Compliance     Compliance     `json:"compliance"`
+	Upload         *Upload        `json:"upload"`
+	Evaluation     *struct{}      `json:"evaluation"` // always null until files are scanned
+	ReleaseID      *string        `json:"release_id"`
+	CreatedAt      time.Time      `json:"created_at"`
+	StateChangedAt time.Time      `json:"state_changed_at"`
+
+	groups   []string
+	audience *workflow.Audience
+}
+
+// Uploader is who created a submission.
+type Uploader struct {
+	access.Person
+	Email **string `json:"email,omitempty"` // left out if the caller must not see it, null if there is none
+}
+
+// Object describes the bytes of a submission.
+type Object struct {
+	ID     string `json:"id"`
+	Digest Digest `json:"digest"`
+	Bytes  int64  `json:"bytes"`
+}
+
+// Digest is a checksum with its algorithm.
+type Digest struct {
+	Algorithm string `json:"algorithm"`
+	Value     string `json:"value"`
+}
+
+// Audience is who can download a file, with the names to show.
+type Audience struct {
+	Uploader bool            `json:"uploader"`
+	Users    []access.Person `json:"users"`
+	Groups   []access.Group  `json:"groups"`
+}
+
+// Compliance has the answers of the uploader. The first form has no questions.
+type Compliance struct {
+	FormVersion string     `json:"form_version"`
+	Answers     []struct{} `json:"answers"`
+}
+
+// Upload says where the bytes go.
+type Upload struct {
+	Path      string    `json:"path"`
+	MaxBytes  int64     `json:"max_bytes"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// New is a submission to create.
+type New struct {
+	Filename     string
+	Audience     *workflow.Audience // nil: none was requested
+	Destinations []string
+}
+
+// Create adds a submission of user and records it. The error can be a *LimitError or an *AudienceError.
+func (m *Submissions) Create(ctx context.Context, tx pgx.Tx, user access.User, n New, by audit.Source) (Submission, error) {
+	// One at a time for each user, or many at once would all be the last one within the limit.
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "submissions of "+user.ID); err != nil {
+		return Submission{}, fmt.Errorf("create submission: %w", err)
+	}
+	var open int64
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM submissions WHERE uploader = $1 AND "+workflow.WhereOpen, user.ID).Scan(&open); err != nil {
+		return Submission{}, fmt.Errorf("create submission: %w", err)
+	}
+	if open >= m.MaxOpen {
+		return Submission{}, &LimitError{m.MaxOpen, open}
+	}
+	if n.Audience != nil {
+		if err := known(ctx, tx, n.Audience); err != nil {
+			return Submission{}, err
+		}
+	}
+	id, err := workflow.Create(ctx, tx, workflow.Submission{
+		Source: by, UploaderGroups: user.Groups, Filename: n.Filename, Audience: n.Audience, Destinations: n.Destinations,
+	})
+	if err != nil {
+		return Submission{}, err
+	}
+	return m.Read(ctx, tx, user, id)
+}
+
+func known(ctx context.Context, tx pgx.Tx, a *workflow.Audience) error {
+	for _, named := range []struct {
+		kind, sql string
+		values    []string
+	}{
+		{"users", "SELECT id FROM users WHERE id = ANY ($1)", a.Users},
+		{"groups", "SELECT name FROM groups WHERE name = ANY ($1) AND deleted_at IS NULL", a.Groups},
+	} {
+		rows, err := tx.Query(ctx, named.sql, named.values)
+		if err != nil {
+			return fmt.Errorf("check audience: %w", err)
+		}
+		found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return fmt.Errorf("check audience: %w", err)
+		}
+		for i, value := range named.values {
+			if !slices.Contains(found, value) {
+				return &AudienceError{named.kind, i}
+			}
+		}
+	}
+	return nil
+}
+
+// Read returns a submission as user sees it, or ErrNotFound.
+func (m *Submissions) Read(ctx context.Context, db querier, user access.User, id string) (Submission, error) {
+	args := pgx.NamedArgs{"id": id}
+	all, err := m.read(ctx, db, user, args, "s.id = @id")
+	if err != nil {
+		return Submission{}, err
+	}
+	if len(all) == 0 {
+		return Submission{}, ErrNotFound
+	}
+	return all[0], nil
+}
+
+// Filter says which submissions to list. An empty field does not limit them.
+type Filter struct {
+	States        []string
+	Uploader      string // user ID
+	Filename      string // part of the name
+	Digest        string
+	UploaderGroup string
+	Destination   string
+	Releasable    bool
+	OldestFirst   bool
+}
+
+// Position is where a page ended.
+type Position struct {
+	Time time.Time `json:"t"`
+	ID   string    `json:"id"`
+}
+
+// Position returns where a page that ends with this submission stops.
+func (s Submission) Position() Position { return Position{s.CreatedAt, s.ID} }
+
+// List returns submissions that user can see. after is nil for the first page.
+func (m *Submissions) List(ctx context.Context, user access.User, f Filter, after *Position, limit int) ([]Submission, error) {
+	args := pgx.NamedArgs{"limit": limit}
+	where := []string{"true"}
+	add := func(condition, name string, value any) { where, args[name] = append(where, condition), value }
+	if len(f.States) > 0 {
+		add("s.state = ANY (@states)", "states", f.States)
+	}
+	if f.Uploader != "" {
+		add("s.uploader = @uploader", "uploader", f.Uploader)
+	}
+	if f.Filename != "" {
+		add("s.filename ILIKE @filename", "filename", database.Contains(f.Filename))
+	}
+	if f.Digest != "" {
+		add("o.digest = @digest", "digest", f.Digest)
+	}
+	if f.UploaderGroup != "" {
+		add("@uploader_group = ANY (s.uploader_groups)", "uploader_group", f.UploaderGroup)
+	}
+	if f.Destination != "" {
+		add("@destination = ANY (s.requested_destinations)", "destination", f.Destination)
+	}
+	if f.Releasable {
+		where = append(where, user.WhereReleasable(args))
+	}
+	order, next := "DESC", "<"
+	if f.OldestFirst {
+		order, next = "ASC", ">"
+	}
+	if after != nil {
+		args["after_time"], args["after_id"] = after.Time, after.ID
+		where = append(where, "(s.created_at, s.id) "+next+" (@after_time, @after_id)")
+	}
+	return m.read(ctx, m.DB, user, args, strings.Join(where, " AND ")+" ORDER BY s.created_at "+order+", s.id "+order+" LIMIT @limit")
+}
+
+// Count returns how many submissions user can see in each state.
+func (m *Submissions) Count(ctx context.Context, user access.User, releasable bool) (map[workflow.State]int64, error) {
+	args := pgx.NamedArgs{}
+	where := user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)
+	if releasable {
+		where += " AND " + user.WhereReleasable(args)
+	}
+	rows, err := m.DB.Query(ctx, "SELECT s.state, count(*) FROM submissions s WHERE "+where+" GROUP BY s.state", args)
+	if err != nil {
+		return nil, fmt.Errorf("count submissions: %w", err)
+	}
+	counts := map[workflow.State]int64{}
+	for _, s := range workflow.States {
+		counts[s] = 0
+	}
+	var state workflow.State
+	var n int64
+	_, err = pgx.ForEachRow(rows, []any{&state, &n}, func() error { counts[state] = n; return nil })
+	if err != nil {
+		return nil, fmt.Errorf("count submissions: %w", err)
+	}
+	return counts, nil
+}
+
+// read returns the submissions that fit a condition and that user can see.
+func (m *Submissions) read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs, condition string) ([]Submission, error) {
+	rows, err := db.Query(ctx, `
+		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.created_at, s.state_changed_at,
+			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), r.id
+		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN releases r ON r.submission_id = s.id
+		WHERE `+user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)+" AND "+condition, args)
+	if err != nil {
+		return nil, fmt.Errorf("read submissions: %w", err)
+	}
+	all, err := pgx.CollectRows(rows, m.scan)
+	if err != nil {
+		return nil, fmt.Errorf("read submissions: %w", err)
+	}
+	return all, addNames(ctx, db, all)
+}
+
+func (m *Submissions) scan(row pgx.CollectableRow) (Submission, error) {
+	s := Submission{Compliance: Compliance{"form-1", []struct{}{}}}
+	var person [4]*string
+	var email, object *string
+	var digest string
+	var bytes int64
+	var full bool
+	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt,
+		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID)
+	if err != nil {
+		return s, err
+	}
+	s.Uploader.Person = *access.NewPerson(person[0], person[1], person[2], person[3])
+	if full {
+		s.Uploader.Email = &email
+	}
+	if object != nil {
+		s.Object = &Object{*object, Digest{"sha256", digest}, bytes}
+	}
+	if s.State == workflow.Receiving {
+		s.Upload = &Upload{"/api/v1/submissions/" + s.ID + "/content", m.MaxBytes, s.CreatedAt.Add(UploadTime)}
+	}
+	return s, nil
+}
+
+// addNames fills in the groups and people. It looks each of them up once for all submissions.
+func addNames(ctx context.Context, db querier, all []Submission) error {
+	names, ids := map[string]bool{}, map[string]bool{}
+	for _, s := range all {
+		for _, g := range s.groups {
+			names[g] = true
+		}
+		if s.audience != nil {
+			for _, g := range s.audience.Groups {
+				names[g] = true
+			}
+			for _, u := range s.audience.Users {
+				ids[u] = true
+			}
+		}
+	}
+	groups, people := map[string]access.Group{}, map[string]access.Person{}
+	if len(names) > 0 {
+		found, err := access.Groups(ctx, db, slices.Collect(maps.Keys(names)))
+		if err != nil {
+			return err
+		}
+		for _, g := range found {
+			groups[g.Name] = g
+		}
+	}
+	if len(ids) > 0 {
+		found, err := access.People(ctx, db, slices.Collect(maps.Keys(ids)))
+		if err != nil {
+			return err
+		}
+		for _, p := range found {
+			people[p.ID] = p
+		}
+	}
+	for i := range all {
+		s := &all[i]
+		s.UploaderGroups = pick(s.groups, groups)
+		if s.audience != nil {
+			s.Audience = &Audience{s.audience.Uploader, pick(s.audience.Users, people), pick(s.audience.Groups, groups)}
+		}
+	}
+	return nil
+}
+
+func pick[T any](keys []string, from map[string]T) []T {
+	picked := []T{} // not null in JSON
+	for _, k := range keys {
+		if v, ok := from[k]; ok {
+			picked = append(picked, v)
+		}
+	}
+	return picked
+}
+
+// Cancel ends a submission. Whether user may do this is checked by the caller. The error can be workflow.ErrNotAllowed.
+func (m *Submissions) Cancel(ctx context.Context, tx pgx.Tx, user access.User, id string, by audit.Source) (Submission, error) {
+	if err := workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Cancelled}); err != nil {
+		return Submission{}, err
+	}
+	return m.Read(ctx, tx, user, id)
+}
+
+// StateChange is one step on the way of a submission.
+type StateChange struct {
+	From   *workflow.State `json:"from"`
+	To     workflow.State  `json:"to"`
+	At     time.Time       `json:"at"`
+	By     string          `json:"by"`             // person, policy or system
+	User   **access.Person `json:"user,omitempty"` // left out if the caller must not see it, null if it was no person
+	Reason *string         `json:"reason"`
+
+	seq int64
+}
+
+// HistoryPosition is where a page of the history ended.
+type HistoryPosition struct {
+	Seq int64 `json:"s"`
+}
+
+// Position returns where a page that ends with this change stops.
+func (c StateChange) Position() HistoryPosition { return HistoryPosition{c.seq} }
+
+// History returns the changes of state, newest first. full says whether user sees who made them.
+func (m *Submissions) History(ctx context.Context, id string, full bool, after *HistoryPosition, limit int) ([]StateChange, error) {
+	var before *int64
+	if after != nil {
+		before = &after.Seq
+	}
+	rows, err := m.DB.Query(ctx, `
+		SELECT e.seq, e.old_state, e.new_state, e.time,
+			CASE WHEN e.actor_type IN ('user', 'operator') THEN 'person' WHEN e.evaluation_id IS NOT NULL THEN 'policy' ELSE 'system' END, e.reason, `+access.PersonColumns("u")+`
+		FROM audit_events e LEFT JOIN users u ON e.actor_type = 'user' AND u.id = e.actor_id
+		WHERE e.submission_id = $1 AND e.new_state IS NOT NULL AND e.result = 'ok' AND ($2::bigint IS NULL OR e.seq < $2)
+		ORDER BY e.seq DESC LIMIT $3`, id, before, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read history: %w", err)
+	}
+	changes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (c StateChange, err error) {
+		var p [4]*string
+		err = row.Scan(&c.seq, &c.From, &c.To, &c.At, &c.By, &c.Reason, &p[0], &p[1], &p[2], &p[3])
+		if full {
+			who := access.NewPerson(p[0], p[1], p[2], p[3])
+			c.User = &who
+		}
+		return c, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read history: %w", err)
+	}
+	return changes, nil
+}
+
+// CancelLate cancels submissions whose bytes were not complete in time, and returns how many there were.
+func (m *Submissions) CancelLate(ctx context.Context) (n int, err error) {
+	errNone := errors.New("none left")
+	for {
+		err := pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
+			var id string // one that is locked is just being stored or cancelled, or it is there next time
+			err := tx.QueryRow(ctx, `
+				SELECT id FROM submissions WHERE state = 'RECEIVING' AND created_at <= clock_timestamp() - make_interval(secs => $1)
+				LIMIT 1 FOR UPDATE SKIP LOCKED`, UploadTime.Seconds()).Scan(&id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNone
+			}
+			if err != nil {
+				return err
+			}
+			by := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}
+			return workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Cancelled, Reason: "The upload was not complete in time."})
+		})
+		if errors.Is(err, errNone) {
+			return n, nil
+		}
+		if err != nil {
+			return n, fmt.Errorf("cancel late uploads: %w", err)
+		}
+		n++
+	}
+}
+
+// Run calls CancelLate until ctx ends.
+func (m *Submissions) Run(ctx context.Context, log *slog.Logger) {
+	tick := time.NewTicker(sweepInterval)
+	defer tick.Stop()
+	for {
+		n, err := m.CancelLate(ctx)
+		if n > 0 {
+			log.Info("submissions cancelled, their uploads were not complete in time", "submissions", n)
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Error("cannot look for late uploads", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}

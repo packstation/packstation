@@ -186,15 +186,15 @@ func (u User) CanRelease(f File) bool {
 	return u.CanOn(f, SubmissionsRelease) && (u.Can(SubmissionsReleaseOwn) || !u.ownRelease(f))
 }
 
-// WhereReleasable is CanRelease as a condition for a query on submissions s. It adds its values to args.
+// WhereReleasable is CanRelease as a condition for a query on submissions s. It adds its values to args, as Where does.
 func (u User) WhereReleasable(args pgx.NamedArgs) string {
 	where := u.Where(args, SubmissionsRelease)
 	if u.Can(SubmissionsReleaseOwn) {
 		return where
 	}
-	args["user"], args["groups"] = u.ID, append([]string{}, u.Groups...) // not null, or nothing would match
-	where += ` AND s.uploader <> @user AND @user <> ALL (s.responsible_users) AND NOT s.responsible_groups && @groups
-		AND NOT EXISTS (SELECT FROM service_accounts a WHERE a.user_id = s.uploader AND (@user = ANY (a.responsible_users) OR a.responsible_groups && @groups))`
+	args["access_user"], args["access_groups"] = u.ID, append([]string{}, u.Groups...) // not null, or nothing would match
+	where += ` AND s.uploader <> @access_user AND @access_user <> ALL (s.responsible_users) AND NOT s.responsible_groups && @access_groups
+		AND NOT EXISTS (SELECT FROM service_accounts a WHERE a.user_id = s.uploader AND (@access_user = ANY (a.responsible_users) OR a.responsible_groups && @access_groups))`
 	if len(u.accounts) > 0 {
 		var values []string
 		var isGroup []bool
@@ -205,11 +205,11 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 				since, until, otherSince, otherUntil = append(since, a.Since), append(until, a.Until), append(otherSince, a.OtherSince), append(otherUntil, a.OtherUntil)
 			}
 		}
-		args["other"], args["other_group"] = values, isGroup
-		args["since"], args["until"], args["other_since"], args["other_until"] = since, until, otherSince, otherUntil
+		args["access_other"], args["access_other_group"] = values, isGroup
+		args["access_since"], args["access_until"], args["access_other_since"], args["access_other_until"] = since, until, otherSince, otherUntil
 		where += `
 			AND NOT EXISTS (
-				SELECT FROM unnest(@other::text[], @other_group::boolean[], @since::timestamptz[], @until::timestamptz[], @other_since::timestamptz[], @other_until::timestamptz[])
+				SELECT FROM unnest(@access_other::text[], @access_other_group::boolean[], @access_since::timestamptz[], @access_until::timestamptz[], @access_other_since::timestamptz[], @access_other_until::timestamptz[])
 					o (value, is_group, since, until, other_since, other_until)
 					LEFT JOIN service_accounts a ON a.user_id = s.uploader
 				WHERE (o.until > now() OR s.created_at >= o.since AND s.created_at < o.until)
@@ -236,18 +236,19 @@ func (u User) CanOn(f File, any ...Permission) bool {
 	})
 }
 
-// Where is CanOn as a condition for a query on submissions s. It adds its values to args.
+// Where is CanOn as a condition for a query on submissions s. It adds its values to args. Their names start with access_,
+// so that no other condition of the caller replaces them.
 func (u User) Where(args pgx.NamedArgs, any ...Permission) string {
 	either := []string{"false"}
 	for _, p := range any {
 		switch {
 		case !u.Can(p):
 		case own(p):
-			args["user"] = u.ID
-			either = append(either, "s.uploader = @user")
+			args["access_user"] = u.ID
+			either = append(either, "s.uploader = @access_user")
 		case limited(p) && u.Uploads != nil:
-			args["from_groups"], args["from_users"] = u.Uploads.columns()
-			either = append(either, "s.uploader = ANY (@from_users)", "s.uploader_groups && @from_groups")
+			args["access_from_groups"], args["access_from_users"] = u.Uploads.columns()
+			either = append(either, "s.uploader = ANY (@access_from_users)", "s.uploader_groups && @access_from_groups")
 		default:
 			return "true"
 		}

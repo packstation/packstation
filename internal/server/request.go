@@ -117,7 +117,7 @@ func checkIDs(r *http.Request) error {
 	return nil
 }
 
-// checkQuery accepts only the named parameters, each at most once and with a value. A filter that is misspelled or
+// checkQuery accepts only the named parameters, each with a value, and at most once except for state. A filter that is misspelled or
 // broken must not count as no filter.
 func checkQuery(r *http.Request, names []string) error {
 	query, err := url.ParseQuery(r.URL.RawQuery)
@@ -132,15 +132,19 @@ func checkQuery(r *http.Request, names []string) error {
 		case "return_to":
 			longest = maxReturn
 		}
-		switch n := utf8.RuneCountInString(values[0]); {
-		case !slices.Contains(names, name):
+		if !slices.Contains(names, name) {
 			return badRequest(fmt.Sprintf("There is no parameter %q.", name))
-		case len(values) > 1:
+		}
+		if len(values) > 1 && name != "state" {
 			return badRequest(name + " is there more than once.")
-		case n < 1 || n > longest:
-			return badRequest(fmt.Sprintf("%s must have 1 to %d characters.", name, longest))
-		case !utf8.ValidString(values[0]) || strings.ContainsRune(values[0], 0): // the database cannot search for it
-			return badRequest(name + " contains a character that is not allowed.")
+		}
+		for _, value := range values {
+			if n := utf8.RuneCountInString(value); n < 1 || n > longest {
+				return badRequest(fmt.Sprintf("%s must have 1 to %d characters.", name, longest))
+			}
+			if !utf8.ValidString(value) || strings.ContainsRune(value, 0) { // the database cannot search for it
+				return badRequest(name + " contains a character that is not allowed.")
+			}
 		}
 	}
 	return nil

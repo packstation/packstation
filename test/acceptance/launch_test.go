@@ -22,6 +22,7 @@ import (
 	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/session"
+	"github.com/podcd/packstation/internal/submission"
 )
 
 // options is what a test instance has to be configured with.
@@ -82,7 +83,8 @@ func launch(o options) (url string, stop func(), err error) {
 	}
 	srv := httptest.NewServer(server.Handler(server.Options{
 		DB: db, Log: log, Ready: db.Ping, Tokens: tokens, Local: users,
-		Browsers: &server.Browsers{PublicURL: o.publicURL, Provider: provider, Sessions: sessions},
+		Submissions: &submission.Submissions{DB: db, MaxBytes: o.maxUpload, MaxOpen: int64(o.maxOpen)},
+		Browsers:    &server.Browsers{PublicURL: o.publicURL, Provider: provider, Sessions: sessions},
 	}))
 	return srv.URL, func() {
 		srv.Close()

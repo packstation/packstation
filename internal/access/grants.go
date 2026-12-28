@@ -44,6 +44,19 @@ func NewPerson(id, name, source, username *string) *Person {
 	return &Person{*id, *name, *source, username}
 }
 
+// People returns the users with these IDs, in no particular order. IDs that Packstation does not know are left out.
+func People(ctx context.Context, db querier, ids []string) ([]Person, error) {
+	rows, err := db.Query(ctx, "SELECT "+PersonColumns("u")+" FROM users u WHERE u.id = ANY ($1)", ids)
+	if err != nil {
+		return nil, fmt.Errorf("read users: %w", err)
+	}
+	people, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Person])
+	if err != nil {
+		return nil, fmt.Errorf("read users: %w", err)
+	}
+	return people, nil
+}
+
 // Grant gives a role to a group or to a user.
 type Grant struct {
 	ID        string     `json:"id"`

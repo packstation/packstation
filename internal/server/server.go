@@ -16,6 +16,7 @@ import (
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/local"
+	"github.com/podcd/packstation/internal/submission"
 )
 
 const (
@@ -34,6 +35,8 @@ type Options struct {
 	Browsers *Browsers
 	// Local is nil if local users are turned off. It needs Browsers.
 	Local *local.Users
+	// Submissions are the uploaded files.
+	Submissions *submission.Submissions
 	// Ready reports whether the database and the stores can be reached.
 	Ready func(context.Context) error
 	// Proxies are the reverse proxies whose X-Forwarded-For names the client.
@@ -101,6 +104,16 @@ func (a *api) routes() []route {
 		{pattern: "GET /api/v1/service-accounts/{id}/tokens", action: "token.list", query: []string{"limit", "cursor"}, handler: a.listTokens, needs: []access.Permission{access.RBACManage}},
 		{pattern: "POST /api/v1/service-accounts/{id}/tokens", action: "token.create", handler: a.createToken, needs: []access.Permission{access.RBACManage}},
 		{pattern: "DELETE /api/v1/service-accounts/{id}/tokens/{token}", action: "token.revoke", handler: a.revokeToken, needs: []access.Permission{access.RBACManage}},
+
+		{pattern: "POST /api/v1/submissions", action: "submission.create", handler: a.createSubmission, needs: []access.Permission{access.SubmissionsCreate}},
+		{
+			pattern: "GET /api/v1/submissions", action: "submission.list", handler: a.listSubmissions, needs: seeSubmissions,
+			query: []string{"state", "uploader", "filename", "digest", "uploader_group", "requested_destination", "releasable", "order", "limit", "cursor"},
+		},
+		{pattern: "GET /api/v1/submissions/counts", action: "submission.count", query: []string{"releasable"}, handler: a.countSubmissions, needs: seeSubmissions},
+		{pattern: "GET /api/v1/submissions/{id}", action: "submission.read", handler: a.readSubmission, needs: seeSubmissions},
+		{pattern: "GET /api/v1/submissions/{id}/history", action: "submission.read_history", query: []string{"limit", "cursor"}, handler: a.listHistory, needs: seeSubmissions},
+		{pattern: "POST /api/v1/submissions/{id}/cancel", action: "submission.cancel", handler: a.cancelSubmission, needs: []access.Permission{access.SubmissionsCancelOwn}},
 
 		{
 			pattern: "GET /api/v1/events", action: "event.list", handler: a.listEvents, needs: []access.Permission{access.AuditRead},

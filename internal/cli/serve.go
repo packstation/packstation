@@ -26,6 +26,7 @@ import (
 	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/storage/filesystem"
 	"github.com/podcd/packstation/internal/storage/s3"
+	"github.com/podcd/packstation/internal/submission"
 	"github.com/podcd/packstation/internal/ui"
 )
 
@@ -81,6 +82,9 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	jobs := queue.New(db, queue.Config{Hold: cfg.Jobs.Hold, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: cfg.Jobs.Pause})
 	background.Go(func() { jobs.Run(backgroundCtx, log) })
 
+	submissions := &submission.Submissions{DB: db, MaxBytes: cfg.Uploads.MaxBytes, MaxOpen: cfg.Uploads.MaxOpen}
+	background.Go(func() { submissions.Run(backgroundCtx, log) })
+
 	var key []byte
 	if cfg.Auth.Local.Enabled {
 		if key, err = local.ReadKey(cfg.Auth.Local.KeyFile); err != nil {
@@ -91,7 +95,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		Issuer: cfg.Auth.OIDC.Issuer, Audiences: cfg.Auth.OIDC.APIAudiences,
 		UserIDClaim: cfg.Auth.OIDC.UserIDClaim, GroupsClaim: cfg.Auth.OIDC.GroupsClaim, AllowHTTP: cfg.Auth.OIDC.AllowHTTP, Log: log,
 	})
-	options := server.Options{DB: db, Tokens: tokens, Ready: ready, Proxies: proxies, Log: log}
+	options := server.Options{DB: db, Tokens: tokens, Submissions: submissions, Ready: ready, Proxies: proxies, Log: log}
 	if !cfg.HasProvider() {
 		options.Tokens = noProvider{}
 	}

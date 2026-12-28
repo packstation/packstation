@@ -33,6 +33,15 @@ const (
 	Expired          State = "EXPIRED"
 )
 
+// States lists all of them, in the order of the way.
+var States = []State{
+	Receiving, Quarantined, Inspecting, InspectionFailed, Evaluating, PendingRelease, Releasing, ReleaseFailed, Released,
+	Rejected, Cancelled, Revoked, Expired,
+}
+
+// WhereOpen is a condition for submissions that somebody or something still has to work on. An index has the same one.
+const WhereOpen = "state NOT IN ('RELEASED', 'REJECTED', 'CANCELLED', 'REVOKED', 'EXPIRED')"
+
 var (
 	// ErrNotFound means there is no such submission.
 	ErrNotFound = errors.New("submission not found")
