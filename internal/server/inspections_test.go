@@ -129,8 +129,8 @@ func TestRetry(t *testing.T) {
 		t.Fatalf("state %v", state)
 	}
 	expect(t, "the uploader", call(t, s, "ada:staff", "POST", retry, ""), 403, "forbidden")
-	expect(t, "somebody else", call(t, s, "eve:staff", "POST", retry, ""), 403, "forbidden")
-	expect(t, "somebody else, another ID", call(t, s, "eve:staff", "POST", submissions+"/sub_none/retry", ""), 403, "forbidden")
+	expect(t, "somebody else", call(t, s, "eve:staff", "POST", retry, ""), 404, "not_found")
+	expect(t, "somebody else, another ID", call(t, s, "eve:staff", "POST", submissions+"/sub_none/retry", ""), 404, "not_found")
 	expect(t, "another ID", call(t, s, "bob:leads", "POST", submissions+"/sub_none/retry", ""), 404, "not_found")
 	if state := s.read("bob:leads", id)["state"]; state != "INSPECTION_FAILED" {
 		t.Fatalf("after refusals: %v", state)

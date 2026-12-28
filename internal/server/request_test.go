@@ -455,7 +455,11 @@ func TestActionsOfTheRoutes(t *testing.T) {
 			continue
 		}
 		method, path, _ := strings.Cut(rt.pattern, " ")
-		expect(t, rt.pattern, call(t, h, "eve", method, strings.NewReplacer("{id}", "x_1", "{member}", "x_1", "{token}", "x_1").Replace(path), ""), 403, "forbidden")
+		status, code := 403, "forbidden"
+		if strings.HasPrefix(path, submissions+"/{id}") { // one that they cannot see
+			status, code = 404, "not_found"
+		}
+		expect(t, rt.pattern, call(t, h, "eve", method, strings.NewReplacer("{id}", "x_1", "{member}", "x_1", "{token}", "x_1").Replace(path), ""), status, code)
 		last, err := audit.List(t.Context(), db, audit.Filter{Result: audit.Refused}, nil, 1)
 		if err != nil || len(last) != 1 || last[0].Action != want[rt.pattern] {
 			t.Errorf("%s: recorded %+v, %v, want %q", rt.pattern, last, err, want[rt.pattern])
