@@ -103,6 +103,7 @@ jobs:
       - name: install podman
         run: sudo apt-get update -qq && sudo apt-get install -y -qq podman uidmap
       - run: make test-db
+      - run: make test-db-login
 
   sign-in:
     runs-on: ubuntu-latest

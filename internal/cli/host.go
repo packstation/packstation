@@ -39,6 +39,9 @@ func hostCommand(cmd *cobra.Command, run func(context.Context, *cobra.Command, c
 		if cfg.Database.URL == "" {
 			return errors.New("database.url is not set")
 		}
+		if _, err := database.Secure(cfg.Database.URL); err != nil {
+			return fmt.Errorf("database.url: %w", err)
+		}
 		ctx, cancel := context.WithTimeout(cmd.Context(), startTimeout)
 		defer cancel()
 		db, err := database.Open(ctx, cfg.Database.URL)

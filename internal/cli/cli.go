@@ -83,6 +83,11 @@ func newMigrateCommand() *cobra.Command {
 			if cfg.Database.URL == "" || cfg.Database.MigrationURL == "" {
 				return errors.New("database.url and database.migrationUrl must be set")
 			}
+			for name, url := range map[string]string{"database.url": cfg.Database.URL, "database.migrationUrl": cfg.Database.MigrationURL} {
+				if _, err := database.Secure(url); err != nil {
+					return fmt.Errorf("%s: %w", name, err)
+				}
+			}
 			from, to, err := database.Migrate(cmd.Context(), cfg.Database.MigrationURL, cfg.Database.URL)
 			if err != nil {
 				return err

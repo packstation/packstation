@@ -1,0 +1,208 @@
+# Deployment
+
+Run Packstation, its database and a worker on one host with Compose. To run the worker on another host, see [Worker on another host](#worker-on-another-host).
+
+## What you need
+
+- Podman or Docker, and Compose v2. The files were tested with Podman 4.9 without root. They were not tested with Docker or with SELinux.
+- 10 GB of memory with a worker, or 3 GB without.
+- 20 GB of disk space, and more for the files.
+- A host name for Packstation, and a certificate for it.
+
+## Start Packstation
+
+1. **Allow port 443 without root.** nginx runs as a normal user in the network of the host:
+
+    ```bash
+    echo net.ipv4.ip_unprivileged_port_start=443 | sudo tee /etc/sysctl.d/90-packstation.conf
+    sudo sysctl --system
+    ```
+
+    Every user of the host can then open the ports from 443. If you do not want this, change both ports in `nginx.conf` to `8443`, and redirect port 443 in the firewall. With nftables, in `/etc/nftables.conf`:
+
+    ```text
+    table inet packstation {
+      chain prerouting {
+        type nat hook prerouting priority dstnat;
+        tcp dport 443 redirect to :8443
+      }
+    }
+    ```
+
+2. **Copy the directory [deploy](../deploy)** to the host, for example to `/opt/packstation`. Run the next commands in its directory `compose`.
+
+3. **Name the image** in a new file `.env`. `make image` builds it.
+
+    ```bash
+    PACKSTATION_IMAGE=packstation:1.0.0
+    ```
+
+    If you use a registry, name the image by its digest: `registry.example.org/packstation@sha256:...`.
+
+4. **Create the key** for [local users](sign-in.md#local-users):
+
+    ```bash
+    mkdir -m 700 secrets
+    openssl rand -base64 32 > secrets/local-key
+    chmod 644 secrets/local-key
+    ```
+
+    The user in the container has another ID than you, so the file must be readable for all. The directory protects it on the host.
+
+5. **Add the certificate** as `secrets/tls/tls.crt`, followed by the intermediate certificates, and the private key as `secrets/tls/tls.key`:
+
+    ```bash
+    mkdir secrets/tls
+    install -m 644 /path/to/fullchain.pem secrets/tls/tls.crt
+    install -m 644 /path/to/privkey.pem secrets/tls/tls.key
+    ```
+
+    When you renew the certificate, repeat the last two commands and run `docker compose -f main.yaml exec nginx nginx -s reload`.
+
+6. **Set the address** `ui.publicUrl` in `packstation.yaml`. To sign in with an identity provider, add `auth.oidc` there and remove the comments in front of `oidc-client-secret` in `main.yaml`. See [Sign-in](sign-in.md) and [Configuration](configuration.md).
+
+7. **Create the first admin:**
+
+    ```bash
+    docker compose -f main.yaml run --rm main init --admin-user ada
+    ```
+
+    This starts the database, creates the tables and the CA for workers, and prints a setup code. With an identity provider, use `--admin-group` and the name of a group instead.
+
+8. **Start Packstation:**
+
+    ```bash
+    docker compose -f main.yaml up -d
+    ```
+
+9. **Open the address.** At `/setup`, use the setup code to choose a password and connect an authenticator app.
+
+## Add a worker
+
+1. **Register the worker** at **Administration > Workers** with the scanner `clamav`. Save the join token:
+
+    ```bash
+    install -m 644 /dev/stdin secrets/join-token
+    ```
+
+    Paste the token, press Enter and then Ctrl+D.
+
+2. **Add its address** to `.env`. On the same host, the worker uses the name of the container:
+
+    ```bash
+    PACKSTATION_WORKER_URL=https://main:9443
+    ```
+
+3. **Start everything together.** Use both files in every command from now on.
+
+    ```bash
+    docker compose -f main.yaml -f worker.yaml up -d
+    ```
+
+4. **Check the log:**
+
+    ```bash
+    docker compose -f main.yaml -f worker.yaml logs -f worker
+    ```
+
+    After about a minute, it shows `the scanner works`. Until then, the worker reports that it cannot reach ClamAV.
+
+### Worker on another host
+
+1. In `main.yaml`, remove the comment in front of `ports`. Set an address that is only reachable for the other host.
+2. Copy `deploy` to the other host, and follow the steps above with these differences:
+    - Set `PACKSTATION_WORKER_URL` to a name or address of the main instance, for example `https://packstation.internal:9443`.
+    - Use only `worker.yaml`.
+
+## Limits for requests
+
+Packstation does not limit the number of requests per minute. nginx does it, with [deploy/nginx.conf](../deploy/nginx.conf):
+
+| Limit for one address | Value | Above it |
+|---|---|---|
+| Requests | 100 per second, and 500 more at once | `429` |
+| Requests at the same time, including uploads and downloads | 300 | `429` |
+
+This is enough for an office with a few hundred users behind one address. Increase the values if many build servers share an address. For IPv6, the limits are for a `/64` network. They do not stop a flood from many addresses. For that, you need your provider or a firewall.
+
+### Use your own reverse proxy
+
+Put your proxy in front of nginx, and tell nginx its address in the `server` block of `nginx.conf`. Otherwise all users share one limit:
+
+```nginx
+set_real_ip_from 10.0.0.7;
+real_ip_header   X-Forwarded-For;
+```
+
+Make sure that your proxy passes uploads and downloads on without storing them first, and has no time limit for a whole request. It must replace `X-Forwarded-For`, or add the address of the client at its end.
+
+> [!WARNING]
+> Check the IP address in a new [audit event](audit-events.md) from another computer. If all users have the same address, failed sign-ins of one user block the others. This happens with Podman without root when a container publishes a port: every client gets the address of the container.
+
+## Networks
+
+| Container | Reaches |
+|---|---|
+| `nginx` | Everything that the host reaches, because it uses the network of the host |
+| `main` | The internet, for your identity provider, and the worker |
+| `worker` | ClamAV and `main`. On a host of its own also the internet, unless your firewall blocks it. |
+| `clamav` | The worker |
+| `signatures` | The internet, to download signatures |
+| `database`, `migrate` | No network |
+
+nginx reaches `main` over a Unix socket. It is the only container that can use it, so `main` trusts the address of the client that nginx sends.
+
+`main` and `migrate` reach the database over another socket. PostgreSQL checks the user of the operating system, so there is no password. Only `migrate` can log in as the owner of the tables. `main` cannot change audit events.
+
+All containers run without root and capabilities, and their file systems are read-only.
+
+If a host has no access to the internet, copy `daily.cvd`, `main.cvd` and `bytecode.cvd` into the volume `signatures` at least every two days.
+
+## Before production
+
+- [ ] `ui.publicUrl` has the right host name, and the certificate is valid for it.
+- [ ] Audit events show the IP addresses of the users.
+- [ ] Only port 443 is open to users. Port 9443 is closed, or only open to the hosts of your workers.
+- [ ] The directory `secrets` has mode `0700`, and is in no Git repository.
+- [ ] The first admin has signed in, and a second admin exists.
+- [ ] A test upload has the result `CLEAN`, and the [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/) is rejected.
+- [ ] [Audit events](audit-events.md) are exported to another system.
+- [ ] The [upload limits](configuration.md#uploads) fit your disk.
+- [ ] You have restored a backup once.
+
+If you use a database or an S3 server on another host, also check that `sslmode` is `verify-full` and that `allowHttp` is not set.
+
+## Backup
+
+| What | Where | Without it |
+|---|---|---|
+| Database | `pg_dump`, see below | Users, rights, policies and audit events are lost |
+| Files | Volumes `quarantine` and `release` | Released files are lost |
+| CA for workers | Volume `keys` | [Every worker has to join again](workers.md#replace-the-ca) |
+| Key for local users | `secrets/local-key` | All local users need a new setup code |
+
+> [!WARNING]
+> Keep the two keys in another place than the database. Together, `local-key` and the database contain the second factor of every local user.
+
+Back up the database first, and the files after it. Then every file that the database knows is in the backup.
+
+```bash
+umask 077 # only you can read the new file
+docker compose -f main.yaml exec -T database pg_dump -Fc packstation > packstation.dump
+```
+
+To restore it, start only the database with an empty volume:
+
+```bash
+docker compose -f main.yaml up -d --wait database
+docker compose -f main.yaml exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
+```
+
+Then restore the other volumes and start Packstation.
+
+## Update
+
+1. Back up the database.
+2. Copy the new `deploy` over the old one, and keep `packstation.yaml`, `.env`, `secrets` and your changes in `main.yaml` and `nginx.conf`.
+3. Set the new version of the image in `.env`, also on the hosts of your workers.
+4. Run `docker compose -f main.yaml -f worker.yaml up -d`. `migrate` updates the tables before `main` starts.

@@ -11,6 +11,8 @@
 *.key
 *.pem
 
+/deploy/compose/secrets/
+
 # files from docs/getting-started.md
 /packstation.yaml
 /data/

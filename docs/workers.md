@@ -20,6 +20,12 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 - The name and the scanners cannot be changed. Remove the worker and register it again.
 - A join token works once and for one hour.
 
+## Start a worker with Compose
+
+[deploy/compose/worker.yaml](../deploy/compose/worker.yaml) runs a worker, ClamAV and the updates of its signatures. See [Deployment](deployment.md#add-a-worker) for the steps.
+
+The rest of this page is for a worker without Compose.
+
 ## Set up ClamAV
 
 1. Use the settings in [deploy/clamd.conf](../deploy/clamd.conf).
@@ -42,7 +48,7 @@ With other settings, ClamAV calls some files clean that it has not scanned compl
 export PACKSTATION_WORKER_URL=https://packstation.internal:9443
 export PACKSTATION_WORKER_DIR=/var/lib/packstation-worker
 export PACKSTATION_WORKER_CLAMAV=tcp://127.0.0.1:3310
-export PACKSTATION_WORKER_JOIN_TOKEN=... # from the registration
+export PACKSTATION_WORKER_JOIN_TOKEN_FILE=/etc/packstation/join-token # a file with the join token
 packstation worker
 ```
 

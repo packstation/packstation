@@ -298,16 +298,19 @@ func TestAFailedSignInDoesNotSayWhy(t *testing.T) {
 
 func TestPasswordsCannotBeTriedOut(t *testing.T) {
 	l, calm := newLocal(t), newLocal(t)
+	var r reply
 	for _, username := range []string{l.username, unique("nobody")} {
 		for i := range 5 {
 			try(t, username, "wrong "+rand.Text(), "123456", "X-Forwarded-For", fmt.Sprintf("192.0.2.%d", i)).want(t, http.StatusBadRequest, "sign_in_failed")
 		}
 		// Another address in a header of the client is no other network.
 		try(t, username, "wrong "+rand.Text(), "123456", "X-Forwarded-For", "192.0.2.99").want(t, http.StatusTooManyRequests, "too_many_attempts")
-	}
-	r := try(t, l.username, l.password, l.code(t)).want(t, http.StatusTooManyRequests, "too_many_attempts")
-	if len(cookiesOf(r)) != 0 {
-		t.Error("a session in spite of the wait")
+		if username == l.username { // at once, because the wait is short
+			r = try(t, l.username, l.password, l.code(t)).want(t, http.StatusTooManyRequests, "too_many_attempts")
+			if len(cookiesOf(r)) != 0 {
+				t.Error("a session in spite of the wait")
+			}
+		}
 	}
 	calm.signIn(t) // the wait is for one username
 	seconds, err := strconv.Atoi(r.header.Get("Retry-After"))

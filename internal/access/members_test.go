@@ -382,7 +382,7 @@ func TestDeleteGroup(t *testing.T) {
 func TestDeleteWhileAGrantIsExtended(t *testing.T) {
 	db := dbtest.New(t)
 	team := create(t, db, "local:team")
-	end := time.Now().Add(300 * time.Millisecond)
+	end := time.Now().Add(2 * time.Second) // a busy computer needs some of it for the next steps
 	n := NewGrant{Role: "auditor", Group: "local:team", ExpiresAt: &end}
 	if _, err := grant(t, db, n); err != nil {
 		t.Fatal(err)

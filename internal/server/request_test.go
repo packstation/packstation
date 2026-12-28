@@ -304,6 +304,19 @@ func TestClientIP(t *testing.T) {
 			t.Errorf("%s with %q: got %q, want %q", tt.remote, tt.header, got, tt.want)
 		}
 	}
+	for header, want := range map[string]string{ // over a Unix socket
+		"198.51.100.1":                    "198.51.100.1",
+		"1.1.1.1, 198.51.100.1":           "198.51.100.1", // the first one is made up
+		"1.1.1.1, 198.51.100.1, 10.0.0.2": "198.51.100.1",
+		"unknown":                         "",
+		"":                                "",
+	} {
+		ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, &net.UnixAddr{Name: "/run/p", Net: "unix"})
+		r := (&http.Request{RemoteAddr: "@", Header: http.Header{"X-Forwarded-For": {header}}}).WithContext(ctx)
+		if got := clientIP(r, proxies); got != want {
+			t.Errorf("over a socket with %q: got %q, want %q", header, got, want)
+		}
+	}
 }
 
 func TestCreateGrant(t *testing.T) {

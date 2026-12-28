@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,6 +89,16 @@ func TestMigrateAndServe(t *testing.T) {
 	if out, err := run(t, "migrate"); err != nil || !strings.HasPrefix(out, "schema version ") {
 		t.Fatalf("migrate: %v\n%s", err, out)
 	}
+	wrong, err := url.Parse(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong.User = url.UserPassword(wrong.User.Username(), "geheim")
+	t.Setenv("PACKSTATION_DATABASE_URL", wrong.String())
+	if out, err := run(t, "serve"); err == nil || !strings.Contains(err.Error(), "password authentication failed") || strings.Contains(out+err.Error(), "geheim") {
+		t.Fatalf("serve with a wrong password: %v\n%s", err, out)
+	}
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
 
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -137,6 +148,36 @@ func TestMigrateAndServe(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), `msg="not ready" error="release: `) {
 		t.Errorf("the log does not name the part that failed:\n%s", logs.String())
+	}
+}
+
+func TestListenOn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "http.sock")
+	first, err := listenOn(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o660 {
+		t.Errorf("only the group of the server can connect: %v, %v", info, err)
+	}
+	if ln, err := listenOn(t.Context(), path); err == nil {
+		_ = ln.Close()
+		t.Error("two servers on one socket")
+	}
+	first.(*net.UnixListener).SetUnlinkOnClose(false) // as after a crash
+	_ = first.Close()
+	second, err := listenOn(t.Context(), path)
+	if err != nil {
+		t.Fatalf("after a crash: %v", err)
+	}
+	_ = second.Close()
+
+	if err := os.WriteFile(path, []byte("no socket"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ln, err := listenOn(t.Context(), path); err == nil {
+		_ = ln.Close()
+		t.Error("another file is replaced")
 	}
 }
 

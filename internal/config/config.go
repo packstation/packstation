@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -26,7 +27,7 @@ import (
 
 // Config is the configuration file. Environment variables override single fields.
 type Config struct {
-	// Listen is the address of the public API (PACKSTATION_LISTEN).
+	// Listen is the address of the public API, or unix:// and the path of a socket for a reverse proxy (PACKSTATION_LISTEN).
 	Listen   string   `yaml:"listen"`
 	TLS      TLS      `yaml:"tls"`
 	Log      Log      `yaml:"log"`
@@ -243,6 +244,29 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			*field = v
 		}
 	}
+	for name, field := range map[string]*string{
+		"PACKSTATION_DATABASE_URL":             &cfg.Database.URL,
+		"PACKSTATION_DATABASE_MIGRATION_URL":   &cfg.Database.MigrationURL,
+		"PACKSTATION_OIDC_CLIENT_SECRET":       &cfg.Auth.OIDC.ClientSecret,
+		"PACKSTATION_WORKER_JOIN_TOKEN":        &cfg.Worker.JoinToken,
+		"PACKSTATION_QUARANTINE_S3_ACCESS_KEY": &cfg.Storage.Quarantine.S3.AccessKey,
+		"PACKSTATION_QUARANTINE_S3_SECRET_KEY": &cfg.Storage.Quarantine.S3.SecretKey,
+		"PACKSTATION_RELEASE_S3_ACCESS_KEY":    &cfg.Storage.Release.S3.AccessKey,
+		"PACKSTATION_RELEASE_S3_SECRET_KEY":    &cfg.Storage.Release.S3.SecretKey,
+	} {
+		path, ok := env(name + "_FILE")
+		if !ok {
+			continue
+		}
+		if _, both := env(name); both {
+			return Config{}, fmt.Errorf("set %s or %s_FILE, not both", name, name)
+		}
+		v, err := secret(path)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s_FILE: %w", name, err)
+		}
+		*field = v
+	}
 	for name, field := range map[string]*[]string{
 		"PACKSTATION_OIDC_API_AUDIENCES": &cfg.Auth.OIDC.APIAudiences,
 		"PACKSTATION_OIDC_SCOPES":        &cfg.Auth.OIDC.Scopes,
@@ -321,8 +345,37 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 	return cfg, cfg.validate()
 }
 
+// secret reads a file with one secret. An error does not name the file: somebody can have set the secret itself.
+func secret(path string) (string, error) {
+	data, err := os.ReadFile(path) // #nosec G304 -- the operator names the file
+	if cause := (*fs.PathError)(nil); errors.As(err, &cause) {
+		err = cause.Err
+	}
+	if err != nil {
+		return "", fmt.Errorf("cannot read the file: %w", err)
+	}
+	v := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+	if v == "" {
+		return "", errors.New("the file is empty")
+	}
+	return v, nil
+}
+
+// Socket returns the path of the Unix socket to listen on, or "" for an address.
+func (c Config) Socket() string {
+	path, _ := strings.CutPrefix(c.Listen, "unix://")
+	if path == c.Listen {
+		return ""
+	}
+	return path
+}
+
 func (c Config) validate() error {
-	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+	if strings.HasPrefix(c.Listen, "unix:") {
+		if !filepath.IsAbs(c.Socket()) {
+			return fmt.Errorf("listen: %q is not like unix:///run/packstation/http.sock", c.Listen)
+		}
+	} else if _, _, err := net.SplitHostPort(c.Listen); err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
 	if c.Log.Format != "text" && c.Log.Format != "json" {
@@ -372,7 +425,7 @@ func (c Config) CheckServe() error {
 	}
 	if l := c.Auth.Local; l.Enabled && (l.KeyFile == "" || c.UI.PublicURL == "") {
 		return errors.New("auth.local: local users also need keyFile and ui.publicUrl")
-	} else if l.Enabled && c.TLS.CertFile == "" && len(c.TrustedProxies) == 0 {
+	} else if l.Enabled && c.TLS.CertFile == "" && len(c.TrustedProxies) == 0 && c.Socket() == "" {
 		// Browsers use HTTPS, so there is a proxy. All users would have its address, and one could make all of them wait.
 		return errors.New("auth.local: local users need tls.certFile, or trustedProxies if a reverse proxy has TLS")
 	}

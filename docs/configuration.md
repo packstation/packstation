@@ -2,25 +2,55 @@
 
 Packstation reads its settings from a YAML file. Name the file with `--config`, or set `PACKSTATION_CONFIG`.
 
-Every setting also has an environment variable, which overrides the file. Use them for passwords and keys. Packstation does not start if the file contains an unknown setting.
+Every setting also has an environment variable, which overrides the file. Packstation does not start if the file contains an unknown setting.
+
+## Passwords and keys
+
+Keep each secret in a file of its own, and set its variable with `_FILE` at the end to the path of that file. This works with the secrets of Podman, Docker, systemd and Kubernetes:
+
+```bash
+PACKSTATION_DATABASE_URL_FILE=/run/secrets/database-url
+```
+
+These settings support it:
+
+| Setting | Variable |
+|---|---|
+| `database.url` | `PACKSTATION_DATABASE_URL_FILE` |
+| `database.migrationUrl` | `PACKSTATION_DATABASE_MIGRATION_URL_FILE` |
+| `auth.oidc.clientSecret` | `PACKSTATION_OIDC_CLIENT_SECRET_FILE` |
+| `storage.quarantine.s3.accessKey` | `PACKSTATION_QUARANTINE_S3_ACCESS_KEY_FILE` |
+| `storage.quarantine.s3.secretKey` | `PACKSTATION_QUARANTINE_S3_SECRET_KEY_FILE` |
+| `storage.release.s3.accessKey` | `PACKSTATION_RELEASE_S3_ACCESS_KEY_FILE` |
+| `storage.release.s3.secretKey` | `PACKSTATION_RELEASE_S3_SECRET_KEY_FILE` |
+| `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN_FILE` |
+
+- A line end at the end of the file is ignored.
+- Packstation does not start if the file is missing or empty, or if the variable without `_FILE` is set too.
+- Packstation reads the files when it starts. Restart it after you change a secret.
 
 ## Server
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `listen` | `PACKSTATION_LISTEN` | `127.0.0.1:8080` | Address of the API. Use `:8443` to listen on all addresses. |
+| `listen` | `PACKSTATION_LISTEN` | `127.0.0.1:8080` | Address of the API. Use `:8443` to listen on all addresses, or `unix:///run/packstation/http.sock` for a reverse proxy on the same host. |
 | `log.level` | `PACKSTATION_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `log.format` | `PACKSTATION_LOG_FORMAT` | `text` | `text` or `json` |
 | `trustedProxies` | `PACKSTATION_TRUSTED_PROXIES` | | Addresses or networks of your reverse proxies, for example `10.0.0.5` or `10.0.0.0/24` |
 
 In a variable that takes a list, separate the entries with commas.
 
+Over a Unix socket, Packstation takes the address of the client from the last entry of `X-Forwarded-For`. If the header is missing or invalid, the address is unknown.
+
+> [!WARNING]
+> Whoever can open the socket can claim any address. Only the user and the group of Packstation can open it (mode `0660`), so add only the proxy to this group.
+
 ## TLS
 
 Without TLS, Packstation serves plain HTTP, so tokens and files are sent unencrypted. In production, use one of these options:
 
 - **TLS in Packstation:** set both files.
-- **TLS in a reverse proxy:** add the proxy to `trustedProxies`. Otherwise audit events contain the IP address of the proxy instead of the client. If the proxy supports it, turn on the key exchange `X25519MLKEM768`.
+- **TLS in a reverse proxy:** add the proxy to `trustedProxies`. Otherwise audit events contain the IP address of the proxy instead of the client. See [Use your own reverse proxy](deployment.md#use-your-own-reverse-proxy). If the proxy supports it, turn on the key exchange `X25519MLKEM768`.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
@@ -54,15 +84,64 @@ Packstation uses PostgreSQL with two database users: an owner for migrations, an
 | Setting | Variable | Default | Description |
 |---|---|---|---|
 | `database.url` | `PACKSTATION_DATABASE_URL` | | URL for the user the server runs as |
-| `database.migrationUrl` | `PACKSTATION_DATABASE_MIGRATION_URL` | | URL for the owner. Only `packstation migrate` uses it. |
+| `database.migrationUrl` | `PACKSTATION_DATABASE_MIGRATION_URL` | | URL for the owner. Only `packstation migrate` uses it. Do not give it to the server, which logs a warning if it is set. |
 
 See [Getting started](getting-started.md#start-packstation) for the commands that create both users.
 
-To encrypt the connection and check the certificate of the server, add `sslmode=verify-full` to both URLs. If the certificate is from an internal CA, also add `sslrootcert` with the path of the CA file:
+### Encryption
+
+If PostgreSQL runs on another host, both URLs need `sslmode`. Without it, Packstation does not start.
+
+| `sslmode` | Encrypted | Checks the server | |
+|---|---|---|---|
+| `verify-full` | yes | certificate and name | Recommended |
+| `verify-ca` | yes | certificate | Logs a warning |
+| `require` | yes | no | Logs a warning. With `sslrootcert`, it works like `verify-ca`. |
+| `prefer`, `allow` | only if the server supports it | no | Logs a warning |
+| `disable` | no | no | Logs a warning |
+
+If the certificate is from an internal CA, also add `sslrootcert` with the path of the CA file:
 
 ```text
 postgres://packstation:PASSWORD@db.example.org/packstation?sslmode=verify-full&sslrootcert=/etc/packstation/db-ca.pem
 ```
+
+A connection to `localhost` or over a Unix socket does not leave the host and needs no `sslmode`.
+
+### Log in without a password
+
+**With a client certificate,** add `sslcert` and `sslkey` to the URL. The common name (CN) of the certificate must be the database user:
+
+```text
+postgres://packstation@db.example.org/packstation?sslmode=verify-full&sslrootcert=/etc/packstation/db-ca.pem&sslcert=/etc/packstation/db.pem&sslkey=/etc/packstation/db.key
+```
+
+Set `ssl_ca_file` in PostgreSQL to the CA of the client certificates, and add this line to `pg_hba.conf`:
+
+```text
+hostssl packstation packstation,packstation_owner 10.0.0.5/32 cert
+```
+
+**Over a Unix socket,** PostgreSQL checks which user of the operating system connects. Name the directory of the socket in the URL:
+
+```text
+postgres://packstation@/packstation?host=/run/postgresql
+```
+
+If the user of the operating system has the same name as the database user, `peer` is all you need in `pg_hba.conf`. For other names, add a map in `pg_ident.conf`:
+
+```text
+# pg_hba.conf
+local packstation packstation,packstation_owner peer map=packstation
+
+# pg_ident.conf: map, user of the operating system, database user
+packstation packstation packstation
+packstation packstation-admin packstation_owner
+```
+
+Run `packstation migrate` as `packstation-admin` and the server as `packstation`. If one user of the operating system can log in as both database users, the server could change audit events.
+
+### Connections
 
 Each instance opens up to 16 connections, and 4 more for workers if `internal.listen` is set. Make sure `max_connections` in PostgreSQL allows them. To change the 16, add `pool_max_conns` to `database.url`. The 4 for workers are separate, so that workers never slow down users.
 
@@ -77,7 +156,7 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.oidc.userIdClaim` | `PACKSTATION_OIDC_USER_ID_CLAIM` | `sub` | Claim with the permanent ID of the user. For Entra ID, use `oid`. |
 | `auth.oidc.groupsClaim` | `PACKSTATION_OIDC_GROUPS_CLAIM` | `groups` | Claim with the groups of the user |
 | `auth.oidc.clientId` | `PACKSTATION_OIDC_CLIENT_ID` | | Client for sign-in with a browser. Without it, only tokens are accepted. |
-| `auth.oidc.clientSecret` | `PACKSTATION_OIDC_CLIENT_SECRET` | | Secret of this client. Use the variable. |
+| `auth.oidc.clientSecret` | `PACKSTATION_OIDC_CLIENT_SECRET` | | Secret of this client |
 | `auth.oidc.scopes` | `PACKSTATION_OIDC_SCOPES` | `openid`, `profile`, `email`, `offline_access` | Scopes to request when a user signs in with a browser |
 | `auth.session.idle` | `PACKSTATION_SESSION_IDLE` | `1h` | A browser session ends after this time without a request. At least `5m`. |
 | `auth.session.max` | `PACKSTATION_SESSION_MAX` | `12h` | A browser session ends after this time |

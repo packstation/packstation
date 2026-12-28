@@ -223,12 +223,19 @@ func TestLocalSignInLimit(t *testing.T) {
 	_, code := newLocalUser(t, s, "jane", "")
 	secret := setUp(t, s, code)
 	s.now = s.now.Add(30 * time.Second)
+	signIn := func(username, password, code string) answer {
+		for {
+			if a := call(t, s, "", "POST", sessions, credentials(username, password, code)); a.Code != http.StatusServiceUnavailable {
+				return a // else the computer is busy, and the attempt does not count
+			}
+		}
+	}
 	for _, username := range []string{"jane", "unknown"} { // all at once: only five may be checked
 		var wg sync.WaitGroup
 		codes := make([]int, 12)
 		for i := range codes {
 			wg.Go(func() {
-				a := call(t, s, "", "POST", sessions, credentials(username, "wrong horse battery", "000000"))
+				a := signIn(username, "wrong horse battery", "000000")
 				codes[i] = a.Code
 				if wait, _ := strconv.Atoi(a.Header().Get("Retry-After")); a.Code == http.StatusTooManyRequests && (wait < 1 || wait > 5 || a.body["code"] != "too_many_attempts") {
 					t.Errorf("%s: Retry-After %d, %s", username, wait, a.Body)
@@ -252,7 +259,7 @@ func TestLocalSignInLimit(t *testing.T) {
 	var good [4]int
 	for i := range good {
 		wg.Go(func() {
-			good[i] = call(t, s, "", "POST", sessions, credentials("jane", password, otp(t, secret, s.now))).Code
+			good[i] = signIn("jane", password, otp(t, secret, s.now)).Code
 		})
 	}
 	wg.Wait()
