@@ -14,6 +14,7 @@ const (
 )
 
 type group struct {
+	ID          string  `json:"id"`
 	Name        string  `json:"name"`
 	DisplayName *string `json:"display_name"`
 }

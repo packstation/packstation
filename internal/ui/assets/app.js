@@ -27,12 +27,22 @@ const question = document.getElementById('question');
 if (question) {
   const row = document.getElementById(question.dataset.from);
   question.removeAttribute('open');
+  question.querySelectorAll('[data-copies]').forEach((b) => { b.hidden = false; }); // before the dialog looks where the focus goes
   row?.scrollIntoView({ block: 'center' });
   question.showModal();
   question.querySelector('[data-close]').addEventListener('click', (e) => { e.preventDefault(); question.close(); });
+  // A reload must neither ask for a new secret nor show this one again.
+  if ('secret' in question.dataset) history.replaceState(null, '', question.querySelector('[data-close]').href);
   question.addEventListener('close', () => {
     history.replaceState(null, '', question.querySelector('[data-close]').href); // so a reload does not ask again
     (row?.matches('.btn') ? row : row?.querySelector('.btn'))?.focus();
+  });
+}
+
+for (const button of document.querySelectorAll('[data-copies]')) {
+  const what = document.getElementById(button.dataset.copies), said = button.firstElementChild;
+  button.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(what.textContent); said.textContent = 'Copied'; } catch { getSelection().selectAllChildren(what); }
   });
 }
 
