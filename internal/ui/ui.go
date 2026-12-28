@@ -70,6 +70,9 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET "+u.assets, forever(http.StripPrefix(u.assets, http.FileServerFS(files))))
 	mux.HandleFunc("GET /{$}", u.page(u.home))
+	mux.HandleFunc("GET /files", u.page(u.showFiles))
+	mux.HandleFunc("GET /files/{id}", u.page(u.showFile))
+	mux.HandleFunc("POST /files/{id}/withdraw", u.page(u.withdrawFile))
 	mux.HandleFunc("GET /access", u.page(u.showAccess))
 	mux.HandleFunc("GET /access/new", u.page(u.showGrantForm))
 	mux.HandleFunc("POST /access/new", u.page(u.giveRole))
@@ -153,6 +156,8 @@ func (u *ui) parse() map[string]*template.Template {
 		"facts":   func(e event) []fact { return e.Facts(u) },
 		"visible": visible,
 		"moment":  u.moment,
+		"at":      func(t time.Time) string { return u.at(t, time.Time{}) },
+		"fours":   fours,
 		"qr":      drawCode,
 	}
 	frame := template.Must(template.New("frame.html").Funcs(funcs).ParseFS(templateFiles, "templates/*.html"))
@@ -164,6 +169,15 @@ func (u *ui) parse() map[string]*template.Template {
 	for _, path := range pages {
 		name := strings.TrimSuffix(path[strings.LastIndex(path, "/")+1:], ".html")
 		all[name] = template.Must(template.Must(frame.Clone()).ParseFS(templateFiles, path))
+	}
+	return all
+}
+
+// fours cuts a digest into groups of four, so that two of them can be compared by eye.
+func fours(s string) []string {
+	var all []string
+	for part := range slices.Chunk([]rune(s), 4) {
+		all = append(all, string(part))
 	}
 	return all
 }
@@ -351,6 +365,21 @@ type link struct {
 	Current    bool
 }
 
+// places lists the pages for daily work.
+func (v *visit) places() []link {
+	if v.me == nil || !v.me.can("submissions:read-own") {
+		return nil
+	}
+	return v.mark([]link{{Name: "Your files", Path: "/files"}})
+}
+
+func (v *visit) mark(links []link) []link {
+	for i, l := range links {
+		links[i].Current = v.r.URL.Path == l.Path || strings.HasPrefix(v.r.URL.Path, l.Path+"/")
+	}
+	return links
+}
+
 // administration lists the pages that this person may open.
 func (v *visit) administration() []link {
 	if v.me == nil {
@@ -363,16 +392,14 @@ func (v *visit) administration() []link {
 	if v.me.can("audit:read") {
 		links = append(links, link{Name: "Audit", Path: "/audit"})
 	}
-	for i, l := range links {
-		links[i].Current = v.r.URL.Path == l.Path || strings.HasPrefix(v.r.URL.Path, l.Path+"/")
-	}
-	return links
+	return v.mark(links)
 }
 
 // view is what every template gets.
 type view struct {
 	Title string
 	Me    *me
+	Main  []link
 	Admin []link
 	Page  any
 }
@@ -386,7 +413,7 @@ func (v view) InAdmin() bool {
 }
 
 func (v *visit) show(status int, page, title string, data any) error {
-	return v.write(status, page, "frame.html", view{Title: title, Me: v.me, Admin: v.administration(), Page: data})
+	return v.write(status, page, "frame.html", view{Title: title, Me: v.me, Main: v.places(), Admin: v.administration(), Page: data})
 }
 
 // write answers with a template of a page.
@@ -415,7 +442,7 @@ func (v *visit) goTo(path string) error {
 
 // home opens the first page that this person has.
 func (u *ui) home(v *visit) error {
-	if links := v.administration(); len(links) > 0 {
+	if links := append(v.places(), v.administration()...); len(links) > 0 {
 		return v.goTo(links[0].Path)
 	}
 	return v.show(http.StatusOK, "message", "Packstation", message{Heading: "Nothing here for you yet", Text: "Access comes from your groups. Ask an administrator."})

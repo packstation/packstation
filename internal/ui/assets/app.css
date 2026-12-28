@@ -206,6 +206,7 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 
 /* A state: colour, icon and word, never colour alone. */
 .state { display: inline-flex; align-items: center; gap: var(--space-xs); white-space: nowrap; }
+.t-ok { color: var(--color-ok); }
 .t-wait { color: var(--color-wait); }
 .t-stop { color: var(--color-stop); }
 .t-closed { color: var(--color-muted); }
@@ -279,7 +280,33 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .event .facts { padding-bottom: var(--space-sm); }
 .w-file { width: 34%; }
 .w-mid { width: 18%; }
+.w-sides { width: 30%; }
+/* Held or released: the state stands on its side of one line that runs through the whole table. */
+.table .out { border-inline-start: 2px solid var(--color-ink); padding-inline-start: var(--space-md); }
 .w-wait { width: 7rem; }
+/* One file is one document: the steps of its way, and what was asked for at the end. */
+.title { display: grid; gap: var(--space-sm); padding-bottom: var(--space-lg); }
+.title h1 { overflow-wrap: anywhere; white-space: pre-wrap; }
+.meta { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-lg); margin: 0; }
+.meta div { display: flex; gap: var(--space-xs); }
+.meta dt { color: var(--color-muted); }
+.meta dd { margin: 0; }
+.note { border: 1px solid var(--color-outline); }
+.path { margin: 0; padding: 0 var(--space-lg); list-style: none; }
+.path > li { display: grid; grid-template-columns: 16px 14rem minmax(0, 1fr); gap: var(--space-2xs) var(--space-md); padding-block: var(--space-md); border-top: 1px solid var(--color-rule); }
+.path > li:first-child { border-top: 0; }
+.path > li > .icon { margin-top: 2px; }
+.stop-head { display: grid; align-content: start; gap: var(--space-2xs); }
+.stop-head h3 { margin: 0; font-size: inherit; font-weight: 500; }
+.stop-head .value { color: var(--color-muted); }
+.stop-body { display: grid; align-content: start; gap: var(--space-xs); min-width: 0; overflow-wrap: anywhere; }
+/* The gaps are no characters, so a copy has none. */
+.digest { max-width: 50rem; line-height: 1.6; }
+.digest span { margin-inline-end: 1ch; }
+.rule { margin-inline-start: var(--space-lg); border-top: 2px solid currentColor; }
+.request { display: grid; gap: var(--space-md); padding: var(--space-md) var(--space-lg) var(--space-lg); }
+.request h2, .request .facts { margin: 0; }
+.request .facts dt { width: calc(15rem + 24px); }
 .foot { display: flex; justify-content: space-between; gap: var(--space-md); padding-top: var(--space-md); color: var(--color-muted); }
 .foot .older { margin-inline-start: auto; }
 .facts div { display: flex; gap: var(--space-xs); }
@@ -421,6 +448,12 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .input { font-size: var(--text-md); }
   .facts div { display: block; }
   .foot { flex-wrap: wrap; }
+  .path > li { grid-template-columns: 16px minmax(0, 1fr); }
+  .stop-body { grid-column: 2; }
+  .note { border-inline: 0; }
+  .path, .request { padding-inline: 0; }
+  .rule { margin-inline-start: 0; }
+  .digest { max-width: 21ch; }
   .part, .part-picker .picker { grid-template-columns: minmax(0, 1fr); }
   .part-picker .picker > :not(label) { grid-column: 1; }
   .part-picker .picker > label { margin-bottom: var(--space-2xs); }
@@ -434,6 +467,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .table td[data-label] { display: grid; grid-template-columns: min(6.75rem, 40%) minmax(0, 1fr); gap: var(--space-sm); }
   .table td[data-label]::before { content: attr(data-label); color: var(--color-muted); }
   .table td[data-label] > * { grid-column: 2; }
+  .table .out { border: 0; padding-inline-start: 0; }
   .table .group th { display: block; border: 0; }
   .table .end { text-align: start; padding-top: var(--space-xs); }
   .table .end:empty, .table td:empty { display: none; }

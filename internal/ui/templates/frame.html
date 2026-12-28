@@ -13,10 +13,10 @@
 <body>
 <header class="topbar"><div class="wrap">
   {{if .Me}}<a class="brand" href="/">{{template "logo"}}</a>
-  {{with .Admin}}<nav class="nav" aria-label="Main">{{if $.OnePage}}{{template "links" .}}{{else}}<a href="{{(index . 0).Path}}"{{if $.InAdmin}} aria-current="true"{{end}}>Administration</a>{{end}}</nav>{{end}}
+  {{if or .Main .Admin}}<nav class="nav" aria-label="Main">{{template "links" .Main}}{{with .Admin}}{{if $.OnePage}}{{template "links" .}}{{else}}<a href="{{(index . 0).Path}}"{{if $.InAdmin}} aria-current="true"{{end}}>Administration</a>{{end}}{{end}}</nav>{{end}}
   <details class="menu"><summary>{{visible .Me.Name}}{{template "icon" "down"}}</summary><div class="menu-list">
     <p class="menu-who"><strong>{{visible .Me.Name}}</strong>{{with .Me.GroupNames}}<span>Groups: {{.}}</span>{{end}}</p>
-    {{with .Admin}}<nav class="nav" aria-label="All pages">{{if not $.OnePage}}<p class="nav-head">Administration</p>{{end}}{{template "links" .}}</nav>{{end}}
+    {{if or .Main .Admin}}<nav class="nav" aria-label="All pages">{{template "links" .Main}}{{with .Admin}}{{if not $.OnePage}}<p class="nav-head">Administration</p>{{end}}{{template "links" .}}{{end}}</nav>{{end}}
     <fieldset class="menu-look" hidden><legend>Appearance</legend><div class="choice">
       <label><input type="radio" name="theme" value="" checked><span>System</span></label><label><input type="radio" name="theme" value="light"><span>Light</span></label><label><input type="radio" name="theme" value="dark"><span>Dark</span></label></div></fieldset>
     <form method="post" action="/sign-out"><button class="menu-row" type="submit">{{template "icon" "out"}}Sign out</button></form>
@@ -41,11 +41,21 @@
 {{- else if eq . "clock"}}<circle cx="8" cy="8" r="5.75"/><path d="M8 4.8V8l2.3 1.6"/>
 {{- else if eq . "back"}}<path d="M10 4 6 8l4 4"/>
 {{- else if eq . "slash"}}<rect x="2.25" y="2.25" width="11.5" height="11.5"/><path d="m5.2 10.8 5.6-5.6"/>
+{{- else if eq . "upload"}}<path d="M8 10.5v-8M4.8 5.7 8 2.5l3.2 3.2M2.5 13.5h11"/>
+{{- else if eq . "box"}}<rect x="2.25" y="2.25" width="11.5" height="11.5" stroke-dasharray="2.6 2"/>
+{{- else if eq . "search"}}<circle cx="7" cy="7" r="4.4"/><path d="m10.3 10.3 3.7 3.7"/>
+{{- else if eq . "rules"}}<path d="M2 4h9M2 8h6M2 12h4M8.6 11.4l1.9 1.9 3.7-4.2"/>
+{{- else if eq . "person"}}<circle cx="8" cy="5" r="2.6"/><path d="M2.8 13.8c.4-3 2.4-4.6 5.2-4.6s4.8 1.6 5.2 4.6"/>
+{{- else if eq . "copy"}}<rect x="2.25" y="2.25" width="8" height="8"/><path d="M13.75 5.75v8h-8"/>
+{{- else if eq . "cross"}}<rect x="2.25" y="2.25" width="11.5" height="11.5"/><path d="m5.6 5.6 4.8 4.8m0-4.8-4.8 4.8"/>
+{{- else if eq . "form"}}<rect x="2.75" y="2.25" width="10.5" height="11.5"/><path d="M5.4 5.6h5.2M5.4 8h5.2M5.4 10.4h3"/>
 {{- else if eq . "minus"}}<rect x="2.25" y="2.25" width="11.5" height="11.5"/><path d="M5.2 8h5.6"/>
 {{- else if eq . "alert"}}<rect x="2.25" y="2.25" width="11.5" height="11.5"/><path d="M8 4.8v4M8 10.4v1.2"/>
 {{- end}}</svg>{{end}}
 
 {{define "notice"}}<div class="notice t-stop" role="alert">{{template "icon" "alert"}}<div><strong>{{.Heading}}</strong>{{with .Text}}<p>{{.}}</p>{{end}}</div></div>{{end}}
+
+{{define "state"}}<span class="state{{with .Tone}} t-{{.}}{{end}}">{{template "icon" .Icon}}{{.Text}}</span>{{end}}
 
 {{define "tabs"}}<nav class="tabs" aria-label="Access"><a href="/access"{{if eq . "roles"}} aria-current="page"{{end}}>Roles</a><a href="/access/groups"{{if eq . "groups"}} aria-current="page"{{end}}>Groups</a><a href="/access/users"{{if eq . "users"}} aria-current="page"{{end}}>Users</a><a href="/access/accounts"{{if eq . "accounts"}} aria-current="page"{{end}}>Service accounts</a></nav>{{end}}
 

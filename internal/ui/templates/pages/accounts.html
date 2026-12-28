@@ -3,7 +3,7 @@
 {{if .Page}}<table class="table rows"><caption class="vh">Service accounts</caption>
 <thead><tr><th scope="col" class="w-file">Name</th><th scope="col">State</th><th scope="col">Responsible</th><th scope="col">Role</th><th scope="col" class="w-wait">Last used</th></tr></thead><tbody>
 {{range .Page}}<tr><td><a class="row-link" href="{{.Address}}"><span class="name">{{visible .Name}}</span></a>{{with .Description}}<small>{{visible .}}</small>{{end}}</td>
-<td{{if .Condition}} data-label="State"{{end}}>{{with .Condition}}<span class="state t-{{.Tone}}">{{template "icon" .Icon}}{{.Text}}</span>{{end}}</td>
+<td{{if .Condition}} data-label="State"{{end}}>{{with .Condition}}{{template "state" .}}{{end}}</td>
 <td data-label="Responsible"><span>{{.ResponsibleNames}}</span></td>
 <td data-label="Role">{{with .Roles}}<span>{{.}}</span>{{else}}<span class="muted">None</span>{{end}}</td>
 <td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td></tr>
