@@ -18,6 +18,12 @@ type Certificate struct {
 	Fingerprint Fingerprint `json:"fingerprint"`
 }
 
+// after says whether this certificate is newer. The join counts first: a renewal of a certificate from before the last
+// join can have a higher number after a restore, and it can be from a copy.
+func (c Certificate) after(other Certificate) bool {
+	return c.Join > other.Join || c.Join == other.Join && c.Number > other.Number
+}
+
 // Fingerprint is the SHA-256 of a certificate. In the database, it is hexadecimal.
 type Fingerprint [sha256.Size]byte
 
@@ -56,7 +62,7 @@ func (c *Certificates) Use(shown Certificate, now time.Time) (ok, changed bool) 
 	case c.Previous != nil && *c.Previous == shown:
 		return now.Before(c.PreviousEnd), false
 	case c.Renewed != nil && *c.Renewed == shown:
-	case c.forgotten(shown.Number) && (c.Current == nil || shown.Number > c.Current.Number):
+	case c.forgotten(shown.Number) && (c.Current == nil || shown.after(*c.Current)):
 	default:
 		return false, false
 	}
@@ -64,7 +70,7 @@ func (c *Certificates) Use(shown Certificate, now time.Time) (ok, changed bool) 
 	if c.Current != nil && c.Current.Join == shown.Join { // a join ends everything before it at once
 		c.Previous, c.PreviousEnd = c.Current, now.Add(Overlap)
 	}
-	if c.Renewed != nil && c.Renewed.Number <= shown.Number {
+	if c.Renewed != nil && !c.Renewed.after(shown) {
 		c.Renewed = nil
 	}
 	c.Current = &shown

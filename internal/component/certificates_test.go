@@ -163,6 +163,40 @@ func TestRestoreDuringTheOverlap(t *testing.T) {
 	h.use("second, after the join", second, false)
 }
 
+// The component joined again because its certificate was stolen, but the backup is from before that. The copy renews
+// first and gets a higher number. The certificate from the join wins anyway, and the copy ends with its first use.
+func TestCopyRenewsAfterARestore(t *testing.T) {
+	for _, usedFirst := range []bool{false, true} {
+		h := &history{T: t, now: start}
+		stolen := h.join()
+		backup := h.c
+		joined := h.join()
+		h.restore(backup)
+		copied := h.renew()
+		if usedFirst {
+			h.use("the renewed copy, before the component calls", copied, true)
+		}
+		h.use("from the join", joined, true)
+		h.use("the renewed copy", copied, false)
+		h.use("the stolen one", stolen, false)
+		next := h.renew()
+		h.use("the renewal of the component", next, true)
+		h.use("the renewed copy, after it", copied, false)
+	}
+}
+
+// A renewal that was not used yet stays valid if an older certificate from the same join turns up after a restore.
+func TestRenewalOutlastsAForgottenCertificate(t *testing.T) {
+	h := &history{T: t, now: start}
+	h.join()
+	backup := h.c
+	second := h.renew()
+	h.restore(backup)
+	renewed := h.renew()
+	h.use("one that the backup does not know", second, true)
+	h.use("the renewal", renewed, true)
+}
+
 func TestLastForgottenNumber(t *testing.T) {
 	h := &history{T: t, now: start}
 	first := h.join()
