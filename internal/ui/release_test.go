@@ -267,7 +267,7 @@ func TestReleaseTooLate(t *testing.T) {
 func TestRejectFile(t *testing.T) {
 	answers := releaseAnswers()
 	h, f, _ := newUI(t, answers)
-	has(t, "question", text(ask(h, "GET", "/files/sub_1?reject")), "Reject this file? a.bin This cannot be undone Reason The uploader reads this Reject file Keep file")
+	has(t, "question", text(ask(h, "GET", "/files/sub_1?reject")), "Reject this file? a.bin This cannot be undone Reason The uploader reads this Reject Keep")
 
 	w := send(h, "/files/sub_1/reject", url.Values{"reason": {" "}})
 	if w.Code != http.StatusUnprocessableEntity || sent(t, f, rejectIt) != nil {

@@ -21,6 +21,7 @@ type release struct {
 		Value string `json:"value"`
 	} `json:"digest"`
 	Uploader user       `json:"uploader"`
+	Since    time.Time  `json:"released_at"`
 	Ends     *time.Time `json:"expires_at"`
 	Places   []struct {
 		Name    string     `json:"name"`
@@ -30,6 +31,8 @@ type release struct {
 
 	// Only for those who release files.
 	Audience *audience `json:"audience"`
+	By       *person   `json:"released_by"` // nil: policy
+	Reason   string    `json:"reason"`
 	Count    *int      `json:"download_count"`
 }
 
@@ -184,10 +187,10 @@ func (u *ui) download(v *visit) error {
 type released struct {
 	release
 	For    string
-	Until  string
-	Where  []row
-	Open   bool // for a download now
-	Revoke bool // it can be revoked
+	Until  string // empty once it is revoked
+	Where  []row  // not where it has been removed
+	Open   bool   // for a download now
+	Revoke bool   // it can be revoked
 }
 
 // released reads the release of a file. It is nil if there is none that this person may see.
@@ -204,14 +207,18 @@ func (v *visit) released(f file) (*released, error) {
 		return nil, err
 	}
 	out := &released{release: r, For: r.Audience.names(f, f.Uploader.ID == v.me.ID), Until: "No end", Open: r.Downloadable && !v.me.Restoring}
-	if r.Ends != nil {
+	switch {
+	case r.Status == "revoked":
+		out.Until = ""
+	case r.Ends != nil:
 		out.Until = v.until(*r.Ends)
 	}
 	for _, p := range r.Places {
+		if p.Removed != nil {
+			continue
+		}
 		state := condition{"copy", "", "On its way"}
 		switch {
-		case p.Removed != nil:
-			state = condition{"tick", "ok", "Removed, " + v.at(*p.Removed, time.Time{})}
 		case p.Since != nil && r.Status == "active":
 			state = condition{"tick", "ok", "Since " + v.at(*p.Since, time.Time{})}
 		case p.Since != nil:
@@ -223,6 +230,82 @@ func (v *visit) released(f file) (*released, error) {
 	}
 	out.Revoke = r.Status == "active" && v.me.can("releases:revoke") && v.me.Uploads.covers(f)
 	return out, nil
+}
+
+// next says whether an expired file can be released again, for those who can do that.
+func (u *ui) next(f file) []row {
+	switch {
+	case f.State != "EXPIRED" || f.OwnUpload == nil:
+		return nil
+	case f.AgainUntil == nil:
+		return []row{{Name: "File", Text: "Deleted"}}
+	}
+	until := "until " + u.at(*f.AgainUntil, time.Time{})
+	if f.stale(u.Now()) {
+		return []row{{Name: "Scan", Text: "Too old for a release"}, {Name: "Can be scanned again", Text: until}}
+	}
+	return []row{{Name: "Can be released again", Text: until}}
+}
+
+// earlierReleases lists the releases of a file, newest first, for those who release files. The page already shows the newest
+// one, unless the file waits for the next.
+func (v *visit) earlierReleases(f file, waits bool) (rows []row, err error) {
+	if f.ReleaseID == nil || !v.me.has("releases:read") || !v.me.Uploads.covers(f) {
+		return nil, nil
+	}
+	all, err := all[release](v, "/api/v1/releases?submission_id="+url.QueryEscape(f.ID))
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range all {
+		if r.ID == *f.ReleaseID && !waits {
+			continue
+		}
+		by, until := "policy", "no end, "
+		if r.By != nil {
+			by = strings.Replace(v.me.call(*r.By), "You", "you", 1)
+		}
+		switch {
+		case r.Status == "revoked":
+			until = ""
+		case r.Ends != nil:
+			until = "until " + v.at(*r.Ends, time.Time{}) + ", "
+		}
+		rows = append(rows, row{
+			Name: v.at(r.Since, time.Time{}), Text: r.Audience.names(f, f.Uploader.ID == v.me.ID),
+			Small: "Released by " + by + ", " + until + r.downloaded(),
+		})
+		if r.Reason != "" {
+			rows[len(rows)-1].Small += `, "` + visible(r.Reason) + `"`
+		}
+	}
+	return rows, nil
+}
+
+// withoutEarlier leaves the releases out of a history that the page lists as earlier ones.
+func withoutEarlier(changes []change, waits bool) (kept []change) {
+	newest := len(changes)
+	for i, c := range changes {
+		if c.To == "RELEASED" && !waits {
+			newest = i
+		}
+	}
+	for i, c := range changes {
+		if i >= newest || c.To != "RELEASED" && c.To != "EXPIRED" {
+			kept = append(kept, c)
+		}
+	}
+	return kept
+}
+
+func (r release) downloaded() string {
+	switch {
+	case r.Count == nil || *r.Count == 0:
+		return "never downloaded"
+	case *r.Count == 1:
+		return "downloaded once"
+	}
+	return fmt.Sprintf("downloaded %d times", *r.Count)
 }
 
 // Taken says what a revocation does not change.
@@ -248,7 +331,8 @@ func (u *ui) revokeRelease(v *visit) error {
 		return err
 	}
 	const late = "Not revoked, the release has already ended"
-	if f.ReleaseID == nil || f.State != "RELEASED" {
+	seen := in.Get("release") // the file can have another one by now
+	if seen == "" || seen != f.newest() || f.State != "RELEASED" {
 		return u.drawFile(v, http.StatusConflict, drawing{Problem: late})
 	}
 	ask := &reasonForm{Reason: strings.TrimSpace(in.Get("reason"))}
@@ -256,7 +340,7 @@ func (u *ui) revokeRelease(v *visit) error {
 		ask.Error = "Enter a reason"
 		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Revoke: ask})
 	}
-	err = v.call(http.MethodPost, "/api/v1/releases/"+url.PathEscape(*f.ReleaseID)+"/revoke", map[string]string{"reason": ask.Reason}, nil)
+	err = v.call(http.MethodPost, "/api/v1/releases/"+url.PathEscape(seen)+"/revoke", map[string]string{"reason": ask.Reason}, nil)
 	if isRefusal(err, "state_conflict") {
 		return u.drawFile(v, http.StatusConflict, drawing{Problem: late})
 	}

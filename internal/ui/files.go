@@ -25,9 +25,10 @@ type file struct {
 			Value string `json:"value"`
 		} `json:"digest"`
 	} `json:"object"`
-	Audience      *audience `json:"requested_audience"`
-	ReleaseID     *string   `json:"release_id"`
-	OwnUpload     *bool     `json:"own_upload"` // only for those who can release it
+	Audience      *audience  `json:"requested_audience"`
+	ReleaseID     *string    `json:"release_id"`          // the newest one
+	AgainUntil    *time.Time `json:"release_again_until"` // of an expired file that can still be released again
+	OwnUpload     *bool      `json:"own_upload"`          // only for those who can release it
 	Authorization *struct {
 		Audience *audience  `json:"audience"`
 		Ends     *time.Time `json:"expires_at"`
@@ -232,7 +233,9 @@ type filePage struct {
 	Reject   *reasonForm
 	Released *released
 	Revoke   *reasonForm
-	Others   bool // the file was released, but not to the uploader who asks
+	Next     []row // whether an expired file can be released again
+	Earlier  []row // releases before the one that the page shows
+	Others   bool  // the file was released, but not to the uploader who asks
 	Decided  *authorized
 	Problem  string
 	Details  string
@@ -288,8 +291,16 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	if err != nil {
 		return err
 	}
-	page := filePage{file: f, Mine: f.Uploader.ID == v.me.ID, Again: v.me.again(f), Problem: d.Problem, Details: d.Details}
-	page.Stops = u.stops(f, changes, scans, v.me)
+	page := filePage{file: f, Mine: f.Uploader.ID == v.me.ID, Again: v.me.again(f, u.Now()), Problem: d.Problem, Details: d.Details}
+	page.Open = f.open() || f.State == "EVALUATING" || f.State == "RELEASING" || f.State == "RELEASE_FAILED"
+	if page.Earlier, err = v.earlierReleases(f, page.Open); err != nil {
+		return err
+	}
+	steps := changes
+	if page.Earlier != nil {
+		steps = withoutEarlier(changes, page.Open)
+	}
+	page.Stops = u.stops(f, steps, scans, v.me)
 	for i, s := range page.Stops {
 		if s.Digest != "" {
 			page.Stops[i].Before = repeats(before)
@@ -298,7 +309,6 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	if !page.Mine {
 		v.in = "/queue" // only those who release files see the files of others
 	}
-	page.Open = f.open() || f.State == "EVALUATING" || f.State == "RELEASING" || f.State == "RELEASE_FAILED"
 	page.Can = page.Mine && f.open() && v.me.can("submissions:cancel-own")
 	page.Withdraw = d.Withdraw && page.Can
 	if !v.me.can("submissions:create") {
@@ -306,25 +316,32 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	}
 	page.Replace = page.Mine && f.State == "REJECTED" && v.me.can("submissions:create") &&
 		(f.Audience == nil || len(f.Audience.Users) == 0) // the form offers groups only
-	page.Release = v.me.canRelease(f)
-	page.Another = f.State == "PENDING_RELEASE" && (page.Mine || f.own()) && v.me.can("submissions:release") && !v.me.can("submissions:release-own")
+	page.Release = v.me.canRelease(f, u.Now())
+	page.Another = f.undecided() && (page.Mine || f.own()) && v.me.can("submissions:release") && !v.me.can("submissions:release-own")
 	page.CanTurn = v.me.canReject(f) && !page.Can // who can withdraw a file does not have to reject it
 	if page.CanTurn {
 		page.Reject = d.Reject
 	}
 	if d.Late {
 		var mine bool
-		page.Problem, page.Details, mine = v.me.late(f, changes[len(changes)-1], d.Form)
+		page.Problem, page.Details, mine = v.me.late(f, changes[len(changes)-1], d.Form, u.Now())
 		if mine {
 			return v.goTo(f.Address())
 		}
+	}
+	if page.Released, err = v.released(f); err != nil {
+		return err
 	}
 	if d.Form != nil && page.Release {
 		page.Form = d.Form
 		if d.Late {
 			d.Form.Refused, d.Form.Details, page.Problem, page.Details = page.Problem, page.Details, "", ""
 		} else if d.Form.Evaluation == "" {
-			d.Form.request(f)
+			start := f.Audience
+			if f.AgainUntil != nil && page.Released != nil { // the page has just shown this one
+				start = page.Released.Audience
+			}
+			d.Form.start(start)
 		}
 		d.Form.see(f)
 	}
@@ -341,12 +358,10 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 			}
 		}
 	}
-	if page.Released, err = v.released(f); err != nil {
-		return err
-	}
 	if page.Released != nil && page.Released.Revoke {
 		page.Revoke = d.Revoke
 	}
+	page.Next = u.next(f)
 	page.Others = f.State == "RELEASED" && page.Released == nil
 	page.Audience = f.Audience.names(f, page.Mine)
 	var places []string

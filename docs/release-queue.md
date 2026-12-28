@@ -67,7 +67,7 @@ A release applies to the scan result and policy version on the page. If one of t
 
 ## Reject a file
 
-Select **Reject** and enter a reason. The uploader can read it. You can reject files in the states `PENDING_RELEASE`, `INSPECTION_FAILED` and `RELEASE_FAILED`, and with the API also [expired files](#release-an-expired-file-again). This cannot be undone, but the file can be uploaded again.
+Select **Reject** and enter a reason. The uploader can read it. You can reject files in the states `PENDING_RELEASE`, `INSPECTION_FAILED` and `RELEASE_FAILED`, and [expired files](#release-an-expired-file-again) that can still be released again. This cannot be undone, but the file can be uploaded again.
 
 With the API:
 
@@ -107,16 +107,26 @@ Packstation deletes the file of a revoked or expired release after [`uploads.kee
 
 ## Release an expired file again
 
-After a release has expired, the file can be released again with the API, with another audience and expiry. A revoked file cannot.
+After a release has expired, the file can be released again for some time, with another audience and expiry. A revoked file cannot.
 
-- **Release it** as [the first time](#release-with-the-api), and add `"after_release_id": "rel_..."` with the `release_id` of the submission. Requires the same permissions, and the policy is evaluated again.
-- **Scan it first** if the scan results are too old: `POST /api/v1/submissions/{id}/retry`. Afterwards the file waits for a release, even if a policy rule releases such files automatically.
-- **Reject it** to prevent another release: `POST /api/v1/submissions/{id}/reject` with a reason. This cannot be undone.
+Open the file, for example in **Shipments > All files** with the state **Expired**. **Can be released again** shows until when: [`uploads.keepFinished`](configuration.md#uploads) after the release has expired, 7 days by default. After that, upload the file again.
 
-`release_again_until` of the submission is the end of this period: `uploads.keepFinished` after the release has expired, 7 days by default. After that, all three requests return `409` with the code `file_removed`. Upload the file again.
+- **Release Again** opens the same form as [the first time](#release-a-file), with the audience of the last release. It requires the same permissions, and the policy is evaluated again.
+- **Scan again** is there instead if the scan results are too old for a release. Afterwards the file waits for a release, even if a policy rule releases such files automatically.
+- **Reject** prevents another release. This cannot be undone.
+
+**Earlier releases** lists the other releases of the file, with their audience, expiry and downloads.
+
+With the API:
+
+- **Release:** send the [same request](#release-with-the-api) and add `"after_release_id": "rel_..."` with the `release_id` of the submission.
+- **Scan:** `POST /api/v1/submissions/{id}/retry`
+- **Reject:** `POST /api/v1/submissions/{id}/reject` with a `reason`
+
+`release_again_until` of the submission is the end of this period. After that, all three requests return `409` with the code `file_removed`.
 
 > [!WARNING]
-> A release that lasts longer than `uploads.keepFinished` cannot be followed by another one. The file leaves quarantine while the release is still active.
+> A release that lasts longer than `uploads.keepFinished` cannot be followed by another one. The file leaves quarantine while the release is still active. The release form shows this next to the last day.
 
 Each release has its own ID, audience and expiry. `release_id` of the submission is the newest one. To list all of them, use `GET /api/v1/releases?submission_id=$id`.
 
