@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,6 +19,7 @@ import (
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/workflow"
 )
 
@@ -32,10 +34,13 @@ const (
 // ErrNotFound means there is no such submission, or the caller must not know about it.
 var ErrNotFound = errors.New("submission not found")
 
-// LimitError means that the user has too many open submissions.
-type LimitError struct{ Max, Used int64 }
+// LimitError means that the user has too many open submissions, or too many bytes in quarantine.
+type LimitError struct {
+	Name      string // open_submissions or quarantine_bytes
+	Max, Used int64
+}
 
-func (e *LimitError) Error() string { return fmt.Sprintf("%d of %d open submissions", e.Used, e.Max) }
+func (e *LimitError) Error() string { return fmt.Sprintf("%s: %d of %d", e.Name, e.Used, e.Max) }
 
 // AudienceError names a user or group in a request that does not exist.
 type AudienceError struct {
@@ -49,9 +54,23 @@ func (e *AudienceError) Error() string {
 
 // Submissions are all submissions of an instance.
 type Submissions struct {
-	DB       *pgxpool.Pool
-	MaxBytes int64 // of one file
-	MaxOpen  int64 // submissions of one user that have not ended
+	DB    *pgxpool.Pool
+	Store storage.Store // the quarantine
+	Log   *slog.Logger
+
+	MaxBytes   int64 // of one file
+	MaxOpen    int64 // submissions of one user that have not ended
+	MaxRunning int64 // uploads at the same time
+	// MaxRunningPerUser is for one user. A user can cancel a submission and begin the next, so MaxOpen is not enough.
+	MaxRunningPerUser int64
+	MaxUserBytes      int64         // in quarantine, of one user
+	MaxTotalBytes     int64         // in quarantine; 0: no limit
+	KeepFinished      time.Duration // how long the bytes stay after a submission has ended
+	// Free returns how much space the disk has. It is nil if nobody knows.
+	Free         func() (int64, error)
+	MinFreeBytes int64 // that uploads leave on the disk
+
+	space space
 }
 
 type querier interface {
@@ -138,7 +157,7 @@ func (m *Submissions) Create(ctx context.Context, tx pgx.Tx, user access.User, n
 		return Submission{}, fmt.Errorf("create submission: %w", err)
 	}
 	if open >= m.MaxOpen {
-		return Submission{}, &LimitError{m.MaxOpen, open}
+		return Submission{}, &LimitError{"open_submissions", m.MaxOpen, open}
 	}
 	if n.Audience != nil {
 		if err := known(ctx, tx, n.Audience); err != nil {
@@ -433,8 +452,9 @@ func (m *Submissions) History(ctx context.Context, id string, full bool, after *
 func (m *Submissions) CancelLate(ctx context.Context) (n int, err error) {
 	errNone := errors.New("none left")
 	for {
+		var id string
 		err := pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
-			var id string // one that is locked is just being stored or cancelled, or it is there next time
+			// One that is locked is just being stored or cancelled, or it is there next time
 			err := tx.QueryRow(ctx, `
 				SELECT id FROM submissions WHERE state = 'RECEIVING' AND created_at <= clock_timestamp() - make_interval(secs => $1)
 				LIMIT 1 FOR UPDATE SKIP LOCKED`, UploadTime.Seconds()).Scan(&id)
@@ -453,26 +473,23 @@ func (m *Submissions) CancelLate(ctx context.Context) (n int, err error) {
 		if err != nil {
 			return n, fmt.Errorf("cancel late uploads: %w", err)
 		}
+		m.Stop(id)
 		n++
 	}
 }
 
-// Run calls CancelLate until ctx ends.
-func (m *Submissions) Run(ctx context.Context, log *slog.Logger) {
-	tick := time.NewTicker(sweepInterval)
-	defer tick.Stop()
-	for {
-		n, err := m.CancelLate(ctx)
-		if n > 0 {
-			log.Info("submissions cancelled, their uploads were not complete in time", "submissions", n)
-		}
-		if err != nil && ctx.Err() == nil {
-			log.Error("cannot look for late uploads", "error", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
+// Run cancels late uploads and cleans the quarantine until ctx ends.
+func (m *Submissions) Run(ctx context.Context) {
+	var both sync.WaitGroup
+	both.Go(func() {
+		every(ctx, sweepInterval, m.Log, "cannot cancel late uploads", func(ctx context.Context) error {
+			n, err := m.CancelLate(ctx)
+			if n > 0 {
+				m.Log.Info("submissions cancelled, their uploads were not complete in time", "submissions", n)
+			}
+			return err
+		})
+	})
+	both.Go(func() { every(ctx, cleanInterval, m.Log, "cannot clean the quarantine", m.Clean) })
+	both.Wait()
 }

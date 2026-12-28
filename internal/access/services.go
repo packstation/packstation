@@ -398,6 +398,7 @@ func IdentifyService(ctx context.Context, db *pgxpool.Pool, value, ip string) (U
 			return User{}, "", fmt.Errorf("identify service account: %w", err)
 		}
 	}
+	u.token = token
 	return u, token, u.readRights(ctx, db)
 }
 

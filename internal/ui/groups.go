@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -145,6 +146,7 @@ func (v *visit) form() (url.Values, error) {
 	if err := v.r.ParseForm(); err != nil {
 		return nil, &refusal{Status: http.StatusBadRequest, Code: "bad_request", Message: "The form is too large or cannot be read."}
 	}
+	_ = http.NewResponseController(v.w).SetReadDeadline(time.Time{}) // the answer may take longer, and the connection goes on
 	return v.r.PostForm, nil
 }
 

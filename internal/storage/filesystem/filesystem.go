@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"iter"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/podcd/packstation/internal/storage"
@@ -52,6 +53,20 @@ func (s *Store) prepare() error {
 		}
 	}
 	return s.sync(".")
+}
+
+// Free returns how many bytes Packstation can still write to the disk.
+func (s *Store) Free() (int64, error) {
+	d, err := s.root.Open(".")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = d.Close() }() // read-only; nothing to lose on close
+	var disk syscall.Statfs_t
+	if err := syscall.Fstatfs(int(d.Fd()), &disk); err != nil {
+		return 0, fmt.Errorf("free space: %w", err)
+	}
+	return int64(disk.Bavail) * int64(disk.Bsize), nil //nolint:gosec,unconvert // no disk is that large, and Bsize has another type on macOS
 }
 
 // Close releases the directory.
@@ -113,7 +128,7 @@ func (s *Store) Delete(_ context.Context, key string) error {
 	if err := s.root.Remove(objects + "/" + key); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return nil
+	return s.sync(objects) // also if it is gone already: the sync of the first attempt can have failed
 }
 
 // List returns every object.

@@ -107,13 +107,14 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 			return nil, invalid(notThere("requested_audience", no.Kind, no.Index))
 		}
 		if full := (*submission.LimitError)(nil); errors.As(err, &full) {
-			return nil, &problem{
-				status: http.StatusTooManyRequests, code: "limit_reached", limit: &limit{"open_submissions", full.Max, full.Used},
-				message: fmt.Sprintf("You can have %d open submissions. Wait until some are finished, or cancel one.", full.Max),
-			}
+			return nil, limitReached(full, fmt.Sprintf("You can have %d open submissions. Wait until some are finished, or cancel one.", full.Max))
 		}
 		return s, err
 	})
+}
+
+func limitReached(e *submission.LimitError, message string) error {
+	return &problem{status: http.StatusTooManyRequests, code: "limit_reached", limit: &limit{e.Name, e.Max, e.Used}, message: message}
 }
 
 func (a *api) listSubmissions(w http.ResponseWriter, r *http.Request, c caller) error {
@@ -213,13 +214,13 @@ func (a *api) listHistory(w http.ResponseWriter, r *http.Request, c caller) erro
 
 // mayChange checks the permission for one submission. A refusal is recorded. The answer to it does not say that there
 // is a submission which the caller cannot see.
-func (a *api) mayChange(r *http.Request, c caller, permission access.Permission) error {
+func (a *api) mayChange(r *http.Request, c caller, may func(access.File) bool) error {
 	id := r.PathValue("id")
 	f, err := access.ReadFile(r.Context(), a.DB, id)
 	if errors.Is(err, access.ErrNoFile) {
 		return noSubmission()
 	}
-	if err != nil || c.CanOn(f, permission) {
+	if err != nil || may(f) {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout) // who hangs up must not get around the record
@@ -234,14 +235,19 @@ func (a *api) mayChange(r *http.Request, c caller, permission access.Permission)
 }
 
 func (a *api) cancelSubmission(w http.ResponseWriter, r *http.Request, c caller) error {
-	if err := a.mayChange(r, c, access.SubmissionsCancelOwn); err != nil {
+	if err := a.mayChange(r, c, func(f access.File) bool { return c.CanOn(f, access.SubmissionsCancelOwn) }); err != nil {
 		return err
 	}
-	return a.once(w, r, c, nil, http.StatusOK, func(tx pgx.Tx) (any, error) {
-		s, err := a.Submissions.Cancel(r.Context(), tx, c.User, r.PathValue("id"), c.source)
+	c.upload = r.PathValue("id")
+	err := a.once(w, r, c, nil, http.StatusOK, func(tx pgx.Tx) (any, error) {
+		s, err := a.Submissions.Cancel(r.Context(), tx, c.User, c.upload, c.source)
 		if errors.Is(err, workflow.ErrNotAllowed) {
 			return nil, &problem{status: http.StatusConflict, code: "state_conflict", message: "The submission can no longer be cancelled."}
 		}
 		return s, err
 	})
+	if err == nil {
+		a.Submissions.Stop(c.upload)
+	}
+	return err
 }

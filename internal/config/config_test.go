@@ -18,7 +18,7 @@ var (
 )
 
 var jobs = Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second}
-var uploads = Uploads{MaxBytes: 2_000_000_000, MaxOpen: 100}
+var uploads = Uploads{MaxBytes: 2_000_000_000, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, KeepFinished: 168 * time.Hour}
 
 func TestLoad(t *testing.T) {
 	tests := []struct {
@@ -58,14 +58,14 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "sign-in, proxies and jobs",
-			file: "auth:\n  oidc:\n    issuer: https://sso\n    apiAudiences: [a]\n    groupsClaim: roles\n    clientId: ui\n  session: {idle: 10m, max: 9h}\nui: {publicUrl: \"https://p\"}\ntrustedProxies: [10.0.0.1]\njobs: {hold: 2m, maxScanTime: 2h}\nuploads: {maxOpen: 7}\n",
-			env:  map[string]string{"PACKSTATION_OIDC_API_AUDIENCES": "b, c,", "PACKSTATION_TRUSTED_PROXIES": "", "PACKSTATION_OIDC_ALLOW_HTTP": "true", "PACKSTATION_OIDC_CLIENT_SECRET": "s", "PACKSTATION_OIDC_SCOPES": "openid,groups", "PACKSTATION_SESSION_MAX": "8h", "PACKSTATION_UI_TIME_ZONE": "Europe/Berlin", "PACKSTATION_JOBS_HOLD": "1m", "PACKSTATION_JOBS_ATTEMPTS": "5", "PACKSTATION_UPLOADS_MAX_BYTES": "5000"},
+			file: "auth:\n  oidc:\n    issuer: https://sso\n    apiAudiences: [a]\n    groupsClaim: roles\n    clientId: ui\n  session: {idle: 10m, max: 9h}\nui: {publicUrl: \"https://p\"}\ntrustedProxies: [10.0.0.1]\njobs: {hold: 2m, maxScanTime: 2h}\nuploads: {maxOpen: 7, maxUserBytes: 1, maxTotalBytes: 8000, keepFinished: 1h}\n",
+			env:  map[string]string{"PACKSTATION_OIDC_API_AUDIENCES": "b, c,", "PACKSTATION_TRUSTED_PROXIES": "", "PACKSTATION_OIDC_ALLOW_HTTP": "true", "PACKSTATION_OIDC_CLIENT_SECRET": "s", "PACKSTATION_OIDC_SCOPES": "openid,groups", "PACKSTATION_SESSION_MAX": "8h", "PACKSTATION_UI_TIME_ZONE": "Europe/Berlin", "PACKSTATION_JOBS_HOLD": "1m", "PACKSTATION_JOBS_ATTEMPTS": "5", "PACKSTATION_UPLOADS_MAX_BYTES": "5000", "PACKSTATION_UPLOADS_MAX_RUNNING": "8", "PACKSTATION_UPLOADS_MAX_RUNNING_PER_USER": "2", "PACKSTATION_UPLOADS_MAX_USER_BYTES": "6000", "PACKSTATION_UPLOADS_MAX_TOTAL_BYTES": "7000", "PACKSTATION_UPLOADS_MIN_FREE_BYTES": "0", "PACKSTATION_UPLOADS_KEEP_FINISHED": "30m"},
 			want: Config{
 				Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
 				Auth:    Auth{OIDC: OIDC{Issuer: "https://sso", APIAudiences: []string{"b", "c"}, UserIDClaim: "sub", GroupsClaim: "roles", AllowHTTP: true, ClientID: "ui", ClientSecret: "s", Scopes: []string{"openid", "groups"}}, Session: Session{Idle: 10 * time.Minute, Max: 8 * time.Hour}},
 				UI:      UI{PublicURL: "https://p", TimeZone: "Europe/Berlin"},
 				Jobs:    Jobs{Hold: time.Minute, MaxScanTime: 2 * time.Hour, Attempts: 5, Pause: 30 * time.Second},
-				Uploads: Uploads{MaxBytes: 5000, MaxOpen: 7},
+				Uploads: Uploads{MaxBytes: 5000, MaxOpen: 7, MaxRunning: 8, MaxRunningPerUser: 2, MaxUserBytes: 6000, MaxTotalBytes: 7000, KeepFinished: 30 * time.Minute},
 			},
 		},
 		{name: "a time without a unit", env: map[string]string{"PACKSTATION_JOBS_HOLD": "60"}, wantErr: "PACKSTATION_JOBS_HOLD"},
@@ -174,6 +174,12 @@ func TestCheckServe(t *testing.T) {
 		"file too large":       func(c *Config) { c.Uploads.MaxBytes++ },
 		"files of no size":     func(c *Config) { c.Uploads.MaxBytes = 0 },
 		"nothing open":         func(c *Config) { c.Uploads.MaxOpen = 0 },
+		"nothing runs":         func(c *Config) { c.Uploads.MaxRunning = 0 },
+		"nothing of one user":  func(c *Config) { c.Uploads.MaxRunningPerUser = 0 },
+		"a user, not one file": func(c *Config) { c.Uploads.MaxUserBytes = c.Uploads.MaxBytes - 1 },
+		"all, not one file":    func(c *Config) { c.Uploads.MaxTotalBytes = c.Uploads.MaxBytes - 1 },
+		"no negative reserve":  func(c *Config) { c.Uploads.MinFreeBytes = -1 },
+		"no negative time":     func(c *Config) { c.Uploads.KeepFinished = -1 },
 		"no attempts":          func(c *Config) { c.Jobs.Attempts = 0 },
 		"negative pause":       func(c *Config) { c.Jobs.Pause = -1 },
 		"IPv4 and IPv6 mixed":  func(c *Config) { c.TrustedProxies = []string{"::ffff:0.0.0.0/90"} },

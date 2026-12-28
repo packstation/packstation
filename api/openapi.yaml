@@ -1403,6 +1403,9 @@ paths:
       description: |
         Streams the file into quarantine. Only the uploader can do this, while the submission is `RECEIVING`.
         If the upload fails, send the whole file again. Only one upload per submission runs at a time.
+
+        The body is the file itself. Forms, a `Content-Encoding` and a `Content-Range` get `400`. With curl, use `-T file`.
+        An upload without data for one minute ends with `400`. It must be complete one hour after the submission was created.
       x-permission: submissions:create
       parameters:
         - name: X-Checksum-Sha256
@@ -2235,7 +2238,7 @@ components:
             answerMissing: {$ref: "#/components/examples/ErrorAnswerMissing"}
             policyDenied: {$ref: "#/components/examples/ErrorPolicyDenied"}
     LimitReached:
-      description: "`limit_reached`: you have too many open submissions or too many bytes in quarantine"
+      description: "`limit_reached`: you have too many open submissions, too many bytes in quarantine or too many running uploads"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -2246,6 +2249,7 @@ components:
     Failed:
       description: "`unavailable` (503): something Packstation needs is down, try again later. `storage_full` (503): no space for new uploads. `internal` (500): a fault in Packstation."
       headers:
+        Retry-After: {description: "Seconds to wait, only with `unavailable` and if it is known", schema: {type: integer, minimum: 1}}
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
         application/json:
@@ -3384,9 +3388,10 @@ components:
               description: |
                 - `open_submissions`: number of your submissions that are not finished
                 - `quarantine_bytes`: bytes of your files in quarantine
+                - `running_uploads`: your uploads that are running at the same time
                 - `group_members`: members of the Packstation group
                 - `service_account_tokens`: valid tokens of the service account
-              enum: [open_submissions, quarantine_bytes, group_members, service_account_tokens]
+              enum: [open_submissions, quarantine_bytes, running_uploads, group_members, service_account_tokens]
             max: {type: integer, format: int64, minimum: 0}
             used: {type: integer, format: int64, minimum: 0}
         correlation_id: {type: string, description: Quote this when you report a problem}

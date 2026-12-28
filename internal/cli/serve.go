@@ -91,8 +91,17 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	jobs := queue.New(db, queue.Config{Hold: cfg.Jobs.Hold, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: cfg.Jobs.Pause})
 	background.Go(func() { jobs.Run(backgroundCtx, log) })
 
-	submissions := &submission.Submissions{DB: db, MaxBytes: cfg.Uploads.MaxBytes, MaxOpen: cfg.Uploads.MaxOpen}
-	background.Go(func() { submissions.Run(backgroundCtx, log) })
+	u := cfg.Uploads
+	submissions := &submission.Submissions{
+		DB: db, Store: quarantine, Log: log, MaxBytes: u.MaxBytes, MaxOpen: u.MaxOpen, MaxRunning: u.MaxRunning, MaxRunningPerUser: u.MaxRunningPerUser,
+		MaxUserBytes: u.MaxUserBytes, MaxTotalBytes: u.MaxTotalBytes, MinFreeBytes: u.MinFreeBytes, KeepFinished: u.KeepFinished,
+	}
+	if disk, ok := quarantine.(*filesystem.Store); ok {
+		submissions.Free = disk.Free
+	} else if u.MaxTotalBytes == 0 {
+		log.Warn("uploads can fill the bucket: set uploads.maxTotalBytes, because its free space is not known", "store", "quarantine")
+	}
+	background.Go(func() { submissions.Run(backgroundCtx) })
 
 	var key []byte
 	if cfg.Auth.Local.Enabled {

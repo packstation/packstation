@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,5 +108,26 @@ func TestCheckFindsAMissingDirectory(t *testing.T) {
 	}
 	if err := s.Check(t.Context()); err == nil {
 		t.Error("the check passed without the directory")
+	}
+}
+
+func TestFree(t *testing.T) {
+	dir := t.TempDir()
+	free, err := open(t, dir).Free()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// df asks the same question in its own way. Other programs write to the disk too, so allow a difference.
+	out, err := exec.CommandContext(t.Context(), "df", "-P", "-k", dir).Output() // #nosec G204 -- a directory of this test
+	if err != nil {
+		t.Skip("no df:", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	want, err := strconv.ParseInt(strings.Fields(lines[len(lines)-1])[3], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := free - want*1024; diff < -1<<30 || diff > 1<<30 {
+		t.Errorf("%d bytes free, df says %d", free, want*1024)
 	}
 }
