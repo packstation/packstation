@@ -137,14 +137,21 @@ func TestOneUserCannotOpenTooManySubmissions(t *testing.T) {
 		t.Errorf("a repeated request opened %s, not %s", again.str("id"), first)
 	}
 
-	// A file that waits for a person is still open.
-	call(t, uploader, "PUT", "/api/v1/submissions/"+first+"/content", content(verdictClean)).want(t, http.StatusOK)
-	reach(t, uploader, first, "PENDING_RELEASE")
-	reached(t, open(), "open_submissions", maxOpen)
+	replace := func(id string) string {
+		t.Helper()
+		call(t, uploader, "POST", "/api/v1/submissions/"+id+"/cancel", nil).want(t, http.StatusOK)
+		next := open().want(t, http.StatusCreated).str("id")
+		reached(t, open(), "open_submissions", maxOpen)
+		return next
+	}
+	second := replace(first)
 
-	call(t, uploader, "POST", "/api/v1/submissions/"+first+"/cancel", nil).want(t, http.StatusOK)
-	open().want(t, http.StatusCreated)
+	// A file that waits for a scan or for a person is still open.
+	call(t, uploader, "PUT", "/api/v1/submissions/"+second+"/content", content(verdictClean)).want(t, http.StatusOK)
 	reached(t, open(), "open_submissions", maxOpen)
+	reach(t, uploader, second, "PENDING_RELEASE")
+	reached(t, open(), "open_submissions", maxOpen)
+	replace(second)
 }
 
 func TestOneUserCannotFillTheQuarantine(t *testing.T) {

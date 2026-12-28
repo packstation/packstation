@@ -1,9 +1,11 @@
 package acceptance
 
 import (
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"testing"
 )
 
@@ -100,5 +102,31 @@ func TestAnAuditorFindsOutWhoDidWhatFromWhere(t *testing.T) {
 	}
 	if ip, _ := e["source_ip"].(string); !net.ParseIP(ip).IsLoopback() {
 		t.Errorf("source_ip is %q, want the address of this computer", ip)
+	}
+}
+
+func TestAnEventNamesTheUserItIsAbout(t *testing.T) {
+	need(t, "getEvent", "addGroupMember")
+	boss, auditor, someone := newPerson(t, "admin"), newPerson(t, "auditor"), newPerson(t, "submitter")
+	group := call(t, boss, "POST", "/api/v1/groups", map[string]any{"name": "local:" + unique("team")}).want(t, http.StatusCreated).str("id")
+	call(t, boss, "POST", "/api/v1/groups/"+group+"/members", map[string]any{"user_id": someone.id(t)}).want(t, http.StatusCreated)
+	call(t, boss, "POST", "/api/v1/grants", map[string]any{"role": "auditor", "user_id": someone.id(t)}).want(t, http.StatusCreated)
+
+	for _, action := range []string{"group.add_member", "grant.create"} {
+		events := call(t, auditor, "GET", "/api/v1/events?actor_id="+boss.id(t)+"&action="+action, nil).want(t, http.StatusOK).items()
+		if len(events) != 1 {
+			t.Fatalf("%s: %d events, want 1", action, len(events))
+		}
+		listed, _ := events[0].(map[string]any)
+		id, _ := listed["id"].(string)
+		one := call(t, auditor, "GET", "/api/v1/events/"+id, nil).want(t, http.StatusOK)
+		if one.str("about.id") != someone.id(t) || one.str("about.name") != someone.name {
+			t.Errorf("%s is about %v, want %s", action, one.at("about"), someone.name)
+		}
+		got := map[string]any{}
+		if err := json.Unmarshal(one.body, &got); err != nil || !reflect.DeepEqual(got, listed) {
+			t.Errorf("%s: alone it is %v, in the list %v", action, got, listed)
+		}
+		call(t, newPerson(t, "submitter"), "GET", "/api/v1/events/"+id, nil).want(t, http.StatusForbidden)
 	}
 }
