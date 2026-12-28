@@ -127,7 +127,7 @@ func TestShowUser(t *testing.T) {
 		return text(w), w.Body.String()
 	}
 	says, body := page(`,"email":"j@example.org","same_person":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "")
-	has(t, "user", says, "Jane[U&#43;202E] Local jane New setup code Block Email j@example.org Same person as Ada Signs in at Main Role Submitter, through Everyone who signs in Auditor Groups Team Last used 11:05 Edit Give a role")
+	has(t, "user", says, "Jane[U&#43;202E] Local jane New setup code Block Email j@example.org Same person as Ada Signs in at Main Role Submitter, through Everyone who signs in Auditor Groups Team Last used 11:05 Edit Assign Role")
 	has(t, "user", body, `href="/access#g-2"`, `href="/access/new?user=usr_7"`)
 	hasNot(t, "user", body, "<dialog", "notice")
 
@@ -206,7 +206,7 @@ func TestSetupCode(t *testing.T) {
 			t.Errorf("%s: %d", name, w.Code)
 		}
 		has(t, name, w.Body.String(), oneCode, "data-secret", "Not set up yet", "31 Dec 2026, 14:40")
-		if strings.Contains(w.Body.String(), "Give a role") != (broken == "") || strings.Contains(log.String(), oneCode) {
+		if strings.Contains(w.Body.String(), "Assign Role") != (broken == "") || strings.Contains(log.String(), oneCode) {
 			t.Errorf("%s: %s %s", name, text(w), log)
 		}
 	}
@@ -222,11 +222,11 @@ func TestShowOtherUser(t *testing.T) {
 	says := page(`200 {"user":{"id":"u-3","name":"Jade\u202e","source":"https://sso"},"blocked":false,"groups_as_of":"2026-12-28T09:05:00Z",
 		"groups":[{"name":"research"},{"name":"local:everyone"},{"name":"finance","display_name":"Finance"}],
 		"grants":[{"id":"g-1","role":"releaser","group":{"name":"finance","display_name":"Finance"},"expires_at":"2026-12-31T23:00:00Z","uploads_from":{"groups":[{"name":"research"}],"users":[{"id":"u-1","name":"Ada"}]}},` + g("g-2", "submitter", "local:everyone", "") + `]}`)
-	has(t, "user", says, "Jade[U&#43;202E] Role Releaser, uploads from research and Ada, through Finance, until 31 Dec 2026 Submitter, through Everyone who signs in Groups Finance research Single sign-on groups as of 28 Dec 2026, 10:05 CET Give a role")
+	has(t, "user", says, "Jade[U&#43;202E] Role Releaser, uploads from research and Ada, through Finance, until 31 Dec 2026 Submitter, through Everyone who signs in Groups Finance research Single sign-on groups as of 28 Dec 2026, 10:05 CET Assign Role")
 	hasNot(t, "user", says, "Blocked", "Edit", "setup code")
 
 	says = page(`200 {"user":{"id":"u-3","name":"Jade","source":"https://sso"},"blocked":true,"groups":[{"name":"local:everyone"}],"grants":[],"groups_as_of":null}`)
-	has(t, "blocked", says, "Blocked by a command on the host Role None Give a role")
+	has(t, "blocked", says, "Blocked by a command on the host Role None Assign Role")
 
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, its: `200 {"user":{"id":"u-3","name":"ci","source":"service"},"groups":[],"grants":[]}`})
 	if w := ask(h, "GET", path); w.Header().Get("Location") != "/access/accounts/u-3" {

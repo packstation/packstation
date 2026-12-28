@@ -81,7 +81,7 @@ func (u *ui) showGrantForm(v *visit) error {
 		u.markOwn(&e, grants)
 		f.User, f.Users.Chosen, f.Own = true, []entry{e}, e.Own != ""
 	}
-	return v.show(http.StatusOK, "grant", "Give a role", f)
+	return v.show(http.StatusOK, "grant", "Assign Role", f)
 }
 
 type grantRequest struct {
@@ -137,7 +137,7 @@ func (u *ui) giveRole(v *visit) error {
 		request.ExpiresAt = &end
 	}
 	if len(f.Mistakes()) > 0 {
-		return v.show(http.StatusUnprocessableEntity, "grant", "Give a role", f)
+		return v.show(http.StatusUnprocessableEntity, "grant", "Assign Role", f)
 	}
 
 	holder := who.Chosen[0]
@@ -204,7 +204,7 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) er
 			return err
 		}
 		f.Again, f.Problem, f.Details = true, "The role is saved, but the change for own uploads is not", no.Message
-		return v.show(no.Status, "grant", "Give a role", f)
+		return v.show(no.Status, "grant", "Assign Role", f)
 	}
 	if saved.ID == "" {
 		return v.goTo("/access")
@@ -240,5 +240,5 @@ func (u *ui) notGiven(v *visit, f *grantForm, err error, already string) error {
 	default:
 		return err
 	}
-	return v.show(no.Status, "grant", "Give a role", f)
+	return v.show(no.Status, "grant", "Assign Role", f)
 }

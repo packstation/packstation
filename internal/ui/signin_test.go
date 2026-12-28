@@ -94,7 +94,7 @@ func TestShowSignIn(t *testing.T) {
 		t.Errorf("provider down: %d", w.Code)
 	}
 	has(t, "provider down", text(w), "Only local users can sign in right now", "Username")
-	has(t, "provider down", w.Body.String(), `href="/sign-in?return_to=%2Faudit">Try again`, `value="/audit"`)
+	has(t, "provider down", w.Body.String(), `href="/sign-in?return_to=%2Faudit">Retry`, `value="/audit"`)
 
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/sign-in-methods": onlyLocal})
 	w = ask(h, "GET", "/sign-in/local")

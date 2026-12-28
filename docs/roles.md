@@ -20,11 +20,11 @@ Downloads do not need a role. They depend on the users and groups a file was rel
 
 Open **Administration > Access**. The page lists all grants by role. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
-- **Give a role** creates a grant for a group or a user.
+- **Assign Role** creates a grant for a group or a user.
 - **Revoke** deletes a grant. It has no effect on the other grants of the group or user.
 - **Allow** next to "Everyone who signs in" grants the `submitter` role to [every user](#default-role).
 
-In the form of **Give a role**:
+In the form of **Assign Role**:
 
 - **Group** finds groups by name or display name. For a group that Packstation does not know yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
 - **User** finds users who have signed in at least once, and service accounts.
@@ -136,7 +136,7 @@ Every user is in the group `local:everyone`. Grant it the `submitter` role to le
 
 ## Grant a role to a service account
 
-**In the browser,** open the page of the account and select **Give a role**.
+**In the browser,** open the page of the account and select **Assign Role**.
 
 **With the API,** use the `id` of the [service account](sign-in.md#service-accounts) as `user_id`:
 

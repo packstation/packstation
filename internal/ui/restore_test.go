@@ -19,7 +19,7 @@ func TestRestoreModeForOthers(t *testing.T) {
 		if w.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s: %d", method, w.Code)
 		}
-		has(t, method, text(w), "Packstation was restored from a backup It is being checked. Try again later. Try again")
+		has(t, method, text(w), "Packstation was restored from a backup It is being checked. Try again later. Retry")
 		hasNot(t, method, w.Body.String(), "End restore mode", "req-1", "/sign-out")
 	}
 	has(t, "with a session", ask(h, "GET", "/files", "Cookie", sessionCookie+"=x").Body.String(), `action="/sign-out"`)

@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Page}}<div class="single" data-at="1"><h1>Sign in</h1>
-{{- if and .Provider .Down}}<div class="notice t-wait" role="alert" data-step="1">{{template "icon" "warn"}}<div><strong>Only local users can sign in right now</strong><p>Packstation can't reach single sign-on. <a href="{{.Provider}}">Try again</a></p></div></div>
+{{- if and .Provider .Down}}<div class="notice t-wait" role="alert" data-step="1">{{template "icon" "warn"}}<div><strong>Only local users can sign in right now</strong><p>Packstation can't reach single sign-on. <a href="{{.Provider}}">Retry</a></p></div></div>
 {{- else if .Provider}}<a class="btn btn-primary" href="{{.Provider}}" data-step="1">Sign in with single sign-on</a><h2 class="gap-over" data-step="1">Local users</h2>{{end}}
 <form class="stack" method="post" action="/sign-in/local" novalidate>
 {{with .Problem}}<div data-step="1">{{template "notice" .}}</div>{{end}}

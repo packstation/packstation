@@ -49,7 +49,7 @@ func (v *visit) explain(no *refusal) error {
 		v.w.Header().Set("Retry-After", strconv.Itoa(no.Wait))
 	}
 	reading := v.r.Method == http.MethodGet
-	m := message{Request: no.Request, Action: "Try again", To: v.back(), Alert: true}
+	m := message{Request: no.Request, Action: "Retry", To: v.back(), Alert: true}
 	switch {
 	case no.Code == restoreMode && v.me == nil:
 		m.Heading, m.Text, m.Request, m.Alert = "Packstation was restored from a backup", "It is being checked. Try again later.", "", !reading
