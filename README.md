@@ -28,3 +28,7 @@ Every step is recorded as an audit event.
 - [Audit events](docs/audit-events.md): search and export events.
 - [API](docs/api.md): Swagger UI and a mock server.
 - [Development](docs/development.md): build, test and lint.
+
+## License
+
+Packstation is licensed under the [Apache License 2.0](LICENSE).

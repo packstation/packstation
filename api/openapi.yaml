@@ -2,6 +2,7 @@ openapi: 3.1.0
 info:
   title: Packstation API
   version: v1
+  license: {name: Apache License 2.0, identifier: Apache-2.0}
   description: |
     Upload files into quarantine, follow their inspection, release them to an audience, and download released files.
 
