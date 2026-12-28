@@ -131,11 +131,18 @@ func TestFinishRestore(t *testing.T) {
 	}
 }
 
-// Releases that were not complete before a restore. An admin can reject them in restore mode. After it, a retry needs a new
-// decision, and the authorization from before is never used.
+// Releases that were not complete before a restore: two are stopped, and one has failed already. An admin can reject them in
+// restore mode. After it, a retry needs a new decision by a person, also if a rule would release the file now. The
+// authorization from before is never used.
 func TestUnfinishedReleaseAfterARestore(t *testing.T) {
 	s := newScanning(t)
 	s.policy(byHand)
+	failed := s.waiting("CLEAN")
+	key := s.value("SELECT storage_key FROM objects WHERE submission_id = $1", failed)
+	s.store.put(key, []byte("evil"), time.Now())
+	expect(t, "release", s.release("bob:leads", failed, toStaff, ""), 202, "")
+	s.copied(failed, "RELEASE_FAILED")
+	s.store.put(key, []byte("data"), time.Now())
 	id, bad := s.waiting("CLEAN"), s.waiting("CLEAN")
 	for _, file := range []string{id, bad} {
 		expect(t, "release", s.release("bob:leads", file, toStaff, ""), 202, "")
@@ -150,10 +157,12 @@ func TestUnfinishedReleaseAfterARestore(t *testing.T) {
 	expect(t, "retry in restore mode", call(t, s, admin, "POST", path(id, "retry"), ""), 503, "restore_mode")
 	expect(t, "reject in restore mode", call(t, s, admin, "POST", path(bad, "reject"), `{"reason":"It was revoked"}`), 200, "")
 	s.exec("UPDATE instance SET finished_at = clock_timestamp()")
+	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1))
 
 	expect(t, "retry", call(t, s, "bob:leads", "POST", path(id, "retry"), ""), 409, "evaluation_outdated")
-	if s.state(id) != "PENDING_RELEASE" || s.state(bad) != "REJECTED" || s.value("SELECT count(*) FROM jobs WHERE kind = 'release' AND status IN ('waiting', 'running')") != "0" {
-		t.Errorf("states %s and %s", s.state(id), s.state(bad))
+	expect(t, "retry of the failed one", call(t, s, "bob:leads", "POST", path(failed, "retry"), ""), 409, "evaluation_outdated")
+	if s.state(id) != "PENDING_RELEASE" || s.state(failed) != "PENDING_RELEASE" || s.state(bad) != "REJECTED" || s.value("SELECT count(*) FROM jobs WHERE kind = 'release' AND status IN ('waiting', 'running')") != "0" {
+		t.Errorf("states %s, %s and %s", s.state(id), s.state(failed), s.state(bad))
 	}
 	expect(t, "a new decision", s.release("bob:leads", id, toStaff, ""), 202, "")
 	s.copied(id, "RELEASED")

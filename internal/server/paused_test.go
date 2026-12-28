@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -278,17 +279,50 @@ func TestRestoreWithAWrongClock(t *testing.T) {
 
 // The permission for own uploads ends while the request arrives.
 func TestRightsEndDuringAConfirmation(t *testing.T) {
+	for name, tt := range map[string]struct{ who, group, problem string }{
+		"self_release":       {"ada:leads,self", "self", "own_upload"},
+		"the role":           {"kim:temps", "temps", "forbidden"},
+		"only for this file": {"kim:temps,few", "temps", "forbidden"}, // the releaser of another group still has the permission
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScanning(t)
+			s.grant("self_release", "self", "")
+			s.grant("releaser", "temps", "")
+			s.grant("releaser", "few", `,"uploads_from":{"groups":["other"]}`)
+			id, _ := s.publish("a", "1", toStaff, "")
+			s.finish(s.restore())
+			r := httptest.NewRequestWithContext(t.Context(), "POST", confirm(id), &late{strings.NewReader(`{"reason":"Checked"}`), func() { s.exec("DELETE FROM grants WHERE group_name = $1", tt.group) }})
+			r.Header.Set("Authorization", "Bearer "+tt.who)
+			a := answer{ResponseRecorder: httptest.NewRecorder()}
+			s.ServeHTTP(a.ResponseRecorder, r)
+			_ = json.Unmarshal(a.Body.Bytes(), &a.body)
+			expect(t, "confirm", a, 403, tt.problem)
+			if got := s.status(id) + s.value("SELECT count(*) FROM audit_events WHERE action = 'release.confirm' AND result = 'refused'"); got != "paused RELEASED1" {
+				t.Errorf("after it: %s", got)
+			}
+		})
+	}
+}
+
+// Both have seen a paused release before one of them gets the lock.
+func TestConfirmAtTheSameMoment(t *testing.T) {
 	s := newScanning(t)
-	s.grant("self_release", "self", "")
-	own, _ := s.publish("own", "1", toStaff, "")
+	id, _ := s.publish("a", "1", toStaff, "")
 	s.finish(s.restore())
-	r := httptest.NewRequestWithContext(t.Context(), "POST", confirm(own), &late{strings.NewReader(`{"reason":"Mine"}`), func() { s.exec("DELETE FROM grants WHERE group_name = 'self'") }})
-	r.Header.Set("Authorization", "Bearer ada:leads,self")
-	a := answer{ResponseRecorder: httptest.NewRecorder()}
-	s.ServeHTTP(a.ResponseRecorder, r)
-	_ = json.Unmarshal(a.Body.Bytes(), &a.body)
-	expect(t, "confirm", a, 403, "own_upload")
-	if got := s.status(own) + s.value("SELECT count(*) FROM audit_events WHERE action = 'release.confirm' AND result = 'refused'"); got != "paused RELEASED1" {
+	var both sync.WaitGroup
+	both.Add(2)
+	s.releases.Store = asked{s.releases.Store, func(context.Context) { both.Done(); both.Wait() }}
+	answers := make(chan answer, 2)
+	for range 2 {
+		go func() { answers <- call(t, s.plain, "bob:leads", "POST", confirm(id), `{}`) }()
+	}
+	first, second := <-answers, <-answers
+	if first.Code != 200 {
+		first, second = second, first
+	}
+	expect(t, "one", first, 200, "")
+	expect(t, "the other", second, 409, "state_conflict")
+	if got := s.status(id) + s.value("SELECT count(*) FROM audit_events WHERE action = 'release.confirm'"); got != "active RELEASED1" {
 		t.Errorf("after it: %s", got)
 	}
 }
