@@ -15,6 +15,7 @@ type uploadForm struct {
 	Self      bool
 	WhoError  string
 	Groups    picker
+	Asked     *complianceForm
 	Max       string
 	Taken     *taken
 }
@@ -29,11 +30,12 @@ func (f *uploadForm) Mistakes() []Mistake {
 			all = append(all, m)
 		}
 	}
-	return all
+	return append(all, f.Asked.mistakes()...)
 }
 
-func (u *ui) newUploadForm() *uploadForm {
-	return &uploadForm{Self: true, Max: round(u.MaxBytes), Groups: picker{Name: "groups", Label: "Groups", Finds: "audience"}}
+func (u *ui) newUploadForm(v *visit) (*uploadForm, error) {
+	asked, err := v.complianceForm()
+	return &uploadForm{Self: true, Asked: asked, Max: round(u.MaxBytes), Groups: picker{Name: "groups", Label: "Groups", Finds: "audience"}}, err
 }
 
 // round is the size without zeros at the end. Limits are round numbers.
@@ -45,7 +47,10 @@ func (u *ui) showUploadForm(v *visit) error {
 	if err := v.me.need("submissions:create"); err != nil {
 		return err
 	}
-	f := u.newUploadForm()
+	f, err := u.newUploadForm(v)
+	if err != nil {
+		return err
+	}
 	if id := v.r.URL.Query().Get("from"); id != "" {
 		var old file
 		if err := v.call(http.MethodGet, "/api/v1/submissions/"+url.PathEscape(id), nil, &old); err != nil {
@@ -73,7 +78,11 @@ func (u *ui) createFile(v *visit) error {
 	if err != nil {
 		return err
 	}
-	f := u.newUploadForm()
+	f, err := u.newUploadForm(v)
+	if err != nil {
+		return err
+	}
+	f.Asked.read(in)
 	f.Name, f.Self = in.Get("filename"), in.Has("self")
 	if err := v.readPicker(&f.Groups); err != nil {
 		return err
@@ -87,7 +96,10 @@ func (u *ui) createFile(v *visit) error {
 		f.WhoError = "Choose yourself or a group"
 	}
 	again := func(status int) error { return v.show(status, "upload-new", uploadTitle, f) }
-	if len(f.Mistakes()) > 0 {
+	switch {
+	case f.Asked.Changed:
+		return again(http.StatusConflict)
+	case len(f.Mistakes()) > 0:
 		return again(http.StatusUnprocessableEntity)
 	}
 
@@ -98,6 +110,7 @@ func (u *ui) createFile(v *visit) error {
 	var created file
 	err = v.call(http.MethodPost, "/api/v1/submissions", map[string]any{
 		"filename": f.Name, "requested_audience": map[string]any{"uploader": f.Self, "groups": groups},
+		"compliance": f.Asked.request(),
 	}, &created)
 	if err == nil {
 		return v.goTo(created.Address() + "/upload")
@@ -106,7 +119,16 @@ func (u *ui) createFile(v *visit) error {
 		f.Taken = &taken{no.Limit.Used, no.Limit.Max}
 		return again(http.StatusTooManyRequests)
 	}
+	if isRefusal(err, "form_outdated") { // in this moment
+		if f.Asked, err = v.complianceForm(); err != nil {
+			return err
+		}
+		f.Asked.read(in)
+		f.Asked.Changed = true
+		return again(http.StatusConflict)
+	}
 	for name, text := range invalidFields(err) {
+		f.Asked.refuse(name, text)
 		switch {
 		case name == "filename":
 			f.FileError = "Rename the file. " + text

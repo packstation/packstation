@@ -152,7 +152,12 @@ await save('/workers/new', { name: 'scan-5', scanners: 'clamav' }); // shows the
 await save('/access/users/new', { username: 'lena', name: 'Lena Local', same: 'no' }); // shows the setup code
 const code = await run(`document.getElementById('secret').textContent`);
 await save('/access/accounts/new', { name: 'build-server', responsible: 'research' });
-await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?group=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/workers', '/access/users?q=nobody', '/no-such-page');
+await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?group=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/compliance', '/workers', '/access/users?q=nobody', '/no-such-page');
+await open('/compliance/edit');
+for (const button of ['edit.0', 'add', 'save']) await loads(() => run(`document.querySelector('button[value="${button}"]').click()`)); // the new question is empty
+await look('ada: mistakes in the compliance form');
+await loads(() => run(`document.querySelector('button[value="remove.1"]').click()`));
+await look('ada: a change that breaks automation');
 await open('/access');
 await run(`document.querySelector('.menu').open = true`);
 await look('ada: menu', 'header'); // it covers a part of the page
@@ -178,6 +183,13 @@ await send('rob', '/files/sub_more1?reject', { reason: 'Wrong version' });
 await says('Rejected');
 
 await signIn('uma');
+await open('/files/new');
+await run(`new Promise((done) => {
+  new MutationObserver(() => done(0)).observe(document.getElementById('upload'), { childList: true });
+  document.querySelector('main form').requestSubmit(); // the script puts the answer into this page
+})`);
+if (!await run(`document.querySelectorAll('main .notice li').length`)) problem('does not name the mistakes', here);
+await look('uma: mistakes in /files/new');
 await walk('uma', '/', '/queue/retry', '/queue/all', '/files', '/files/new', '/files/sub_receiving/upload');
 
 await cmd('Network.clearBrowserCookies');

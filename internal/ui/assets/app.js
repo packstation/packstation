@@ -244,3 +244,17 @@ if (kinds.length) {
   kinds.forEach((k) => k.addEventListener('change', tick));
   document.querySelectorAll('.for-group, .for-user').forEach((p) => p.addEventListener('picked', tick));
 }
+
+// The compliance form. The kind of answer decides which fields a question has.
+document.querySelectorAll('[data-kind]').forEach((select) => select.addEventListener('change', () => {
+  select.closest('.edit').querySelectorAll('[data-for]').forEach((e) => { e.hidden = e.dataset.for !== select.value; });
+}));
+const unsaved = document.querySelector('form#draft');
+if (unsaved) {
+  let sent = false;
+  const leave = (e) => { if (!sent) e.preventDefault(); };
+  const watch = () => addEventListener('beforeunload', leave);
+  if ('unsaved' in unsaved.dataset) watch();
+  unsaved.addEventListener('input', watch);
+  unsaved.addEventListener('submit', () => { sent = true; });
+}

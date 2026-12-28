@@ -2,6 +2,7 @@ package ui
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -10,6 +11,14 @@ const (
 	newFile  = "POST /api/v1/submissions"
 	aGroup   = `{"id":"grp_1","name":"research","display_name":"Research","seen":true}`
 	research = `{"group":true,"id":"research","title":"Research"}`
+
+	theForm  = "GET /api/v1/compliance-form"
+	nothing1 = `200 {"version":"form-1","fields":[]}`
+	asked4   = `200 {"version":"form-4","fields":[
+		{"id":"class","label":"Class <b>","help":"See the \u202e handbook","type":"choice","choices":["Public","Top \"x\""],"required":true},
+		{"id":"personal","label":"Personal data?","help":null,"type":"yes_no","choices":null,"required":true},
+		{"id":"ticket","label":"Ticket","help":null,"type":"text","choices":null,"required":false},
+		{"id":"until","label":"Delete on","help":null,"type":"date","choices":null,"required":false}]}`
 )
 
 func toUpload(rest string) string {
@@ -17,12 +26,12 @@ func toUpload(rest string) string {
 }
 
 func TestUploadForm(t *testing.T) {
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, myFiles: noGrants})
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, myFiles: noGrants, theForm: nothing1})
 	has(t, "list", ask(h, "GET", "/files").Body.String(), `href="/files/new">Upload a file`)
 	w := ask(h, "GET", "/files/new")
 	has(t, "form", text(w), "Uploads need JavaScript", "Choose a file Up to 2 GB", "Me", "Groups")
 	has(t, "form", w.Body.String(), `name="self" checked`, `data-in="audience"`, `type="submit" hidden>Upload<`, "/upload.js")
-	hasNot(t, "form", w.Body.String(), `aria-invalid`, "Not uploaded</strong><ul>")
+	hasNot(t, "form", w.Body.String(), `aria-invalid`, "Not uploaded</strong><ul>", "Compliance")
 
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": strings.Replace(aSubmitter, `"submissions:create",`, "", 1), myFiles: noGrants})
 	hasNot(t, "without the permission", ask(h, "GET", "/files").Body.String(), "/files/new")
@@ -53,7 +62,7 @@ func TestUploadNewVersion(t *testing.T) {
 		}
 	}
 
-	answers := map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + rejected}
+	answers := map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + rejected, theForm: nothing1}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/files/new?from=sub_1")
 	has(t, "form", w.Body.String(), `name="self"><span>Me`, `name="groups_chosen"`, `data-title="Research"`, `name="filename" autocomplete="off">`)
@@ -69,17 +78,17 @@ func TestUploadNewVersion(t *testing.T) {
 }
 
 func TestCreateFile(t *testing.T) {
-	const file = "filename=data.zip&size=1000"
+	const file = "filename=data.zip&size=1000&form_version=form-1"
 	for name, c := range map[string]struct {
 		form, answer string
 		status       int
 		want         string // in the request if it worked, else on the page
 	}{
-		"for the uploader":    {file + "&self=on", "201 " + toUpload(""), 303, `{"filename":"data.zip","requested_audience":{"groups":[],"uploader":true}}`},
-		"for a group":         {file + "&groups_chosen=" + research, "201 " + toUpload(""), 303, `{"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false}}`},
-		"typed group":         {file + "&groups=Research", "201 " + toUpload(""), 303, `{"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false}}`},
-		"nothing":             {"", "", 422, "Not uploaded Choose a file Choose yourself or a group"},
-		"too large":           {"filename=data.zip&size=3400000000&self=on", "", 422, "3.40 GB is too large"},
+		"for the uploader":    {file + "&self=on", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true}}`},
+		"for a group":         {file + "&groups_chosen=" + research, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false}}`},
+		"typed group":         {file + "&groups=Research", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false}}`},
+		"nothing":             {"form_version=form-1", "", 422, "Not uploaded Choose a file Choose yourself or a group"},
+		"too large":           {"form_version=form-1&filename=data.zip&size=3400000000&self=on", "", 422, "3.40 GB is too large"},
 		"unknown group":       {file + "&groups=nope", "", 422, `Not found: &#34;nope&#34;`},
 		"filename":            {file + "&self=on", `422 {"code":"invalid","fields":[{"field":"filename","message":"No <b>."}]}`, 422, "Rename the file. No &lt;b&gt;."},
 		"group is gone":       {file + "&groups_chosen=" + research, `422 {"code":"invalid","fields":[{"field":"requested_audience.groups[0]","message":"There is no such group."}]}`, 422, "There is no such group."},
@@ -87,7 +96,7 @@ func TestCreateFile(t *testing.T) {
 		"no permission":       {file + "&self=on", "403 " + refused, 403, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, newFile: c.answer, "GET /api/v1/groups?limit=200&q=Research": grants(aGroup), "GET /api/v1/groups?limit=200&q=nope": noGrants})
+			h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, newFile: c.answer, theForm: nothing1, "GET /api/v1/groups?limit=200&q=Research": grants(aGroup), "GET /api/v1/groups?limit=200&q=nope": noGrants})
 			w := send(h, "/files/new", values(t, c.form))
 			if w.Code != c.status {
 				t.Fatalf("status %d, want %d: %s", w.Code, c.status, text(w))
@@ -104,6 +113,89 @@ func TestCreateFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestQuestions(t *testing.T) {
+	const all = "form_version=form-4&filename=data.zip&size=1000&self=on"
+	answers := map[string]string{"GET /api/v1/me": aSubmitter, theForm: asked4, newFile: "201 " + toUpload("")}
+	h, f, _ := newUI(t, answers)
+	w := ask(h, "GET", "/files/new")
+	has(t, "questions", text(w), "Compliance Class &lt;b&gt; Choose one Public Top &#34;x&#34; See the [U&#43;202E] handbook", "Personal data? Choose one Yes No", "Ticket, optional", "Delete on, optional Cannot be changed later")
+	has(t, "questions", w.Body.String(), `name="form_version" value="form-4"`, `<select class="input" id="answer.class" name="answer.class" aria-required="true" aria-describedby="answer.class-help">`, `name="answer.ticket" type="text" maxlength="2000"`, `name="answer.until" type="date"`, `action="/files/new" autocomplete="off"`)
+	hasNot(t, "questions", w.Body.String(), `aria-invalid`)
+
+	for name, c := range map[string]struct {
+		form string
+		want string // answers in the request if it worked, else on the page
+	}{
+		"all":              {`&answer.class=Top "x"&answer.personal=no&answer.ticket= CHG-1 &answer.until=2026-12-31`, `{"class":"Top \"x\"","personal":false,"ticket":"CHG-1","until":"2026-12-31"}`},
+		"only what is due": {"&answer.class=Public&answer.personal=yes&answer.ticket= ", `{"class":"Public","personal":true}`},
+		"none":             {"", "Not uploaded Class &lt;b&gt;: Choose an answer Personal data? Choose yes or no"},
+		"no such choice":   {"&answer.class=Secret&answer.personal=true", "Not uploaded Class &lt;b&gt;: Choose an answer Personal data? Choose yes or no"},
+		"not a day":        {"&answer.class=Public&answer.personal=no&answer.until=31.12.2026", "Not uploaded Delete on: Enter a day such as 2026-01-31"},
+	} {
+		w := send(h, "/files/new", values(t, all+c.form))
+		if strings.HasPrefix(c.want, "{") {
+			if got := f.bodies[len(f.bodies)-1]; w.Code != http.StatusSeeOther || !strings.Contains(got, `"answers":`+c.want+`,"form_version":"form-4"`) {
+				t.Errorf("%s: %d, sent %s", name, w.Code, got)
+			}
+		} else if has(t, name, text(w), c.want); w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+
+	good := values(t, all+"&answer.class=Public&answer.personal=yes&answer.ticket=CHG-1")
+	answers[newFile] = `422 {"code":"invalid","fields":[{"field":"compliance.answers.ticket","message":"No control characters."}]}`
+	w = send(h, "/files/new", good)
+	has(t, "refused by the API", text(w), "Not uploaded Ticket: No control characters.")
+	has(t, "refused by the API", w.Body.String(), `<option value="Public" selected>`, `<option value="yes" selected>`, `value="CHG-1"`, `id="answer.ticket-error"`)
+
+	answers[newFile] = `422 {"code":"invalid","fields":[{"field":"compliance.answers","message":"Too much text."}]}`
+	long := send(h, "/files/new", good)
+	has(t, "too much text", text(long), "Not uploaded Too much text. Not uploaded, Packstation", "Compliance Too much text. Class")
+	has(t, "too much text", long.Body.String(), `href="#compliance"`, `id="compliance" tabindex="-1" aria-describedby="compliance-error"`, `value="CHG-1"`)
+
+	// Another form is in force. Only the answers to the same questions stay, and nothing is sent.
+	for _, p := range regexp.MustCompile(`name="(print\.\w+)" value="(\w+)"`).FindAllStringSubmatch(w.Body.String(), -1) {
+		good.Set(p[1], p[2])
+	}
+	before := len(f.changes())
+	for what, c := range map[string]struct{ old, now, want string }{
+		"other questions": {`"fields":[`, `"fields":[{"id":"more","label":"More","type":"text","required":false},`, "More: This question is new"},
+		"text":            {"Personal data?", "Free of personal data?", "Free of personal data? This question has changed"},
+		"help":            {`"Personal data?","help":null`, `"Personal data?","help":"Answer no if there is any"`, "Personal data? This question has changed"},
+		"type":            {`"help":null,"type":"yes_no"`, `"help":null,"type":"text"`, "Personal data? This question has changed"},
+		"choices":         {`["Public",`, `["Public","Internal",`, "Class &lt;b&gt;: This question has changed"},
+		"optional":        {`"Ticket"`, `"Ticket of the customer"`, "Ticket of the customer: This question has changed"},
+		"required or not": {`"choices":null,"required":true`, `"choices":null,"required":false`, ""},
+		"ID":              {`"id":"class"`, `"id":"kind"`, "Class &lt;b&gt;: This question is new"},
+	} {
+		answers[theForm] = strings.Replace(strings.Replace(asked4, c.old, c.now, 1), "form-4", "form-5", 1)
+		w = send(h, "/files/new", good)
+		page := w.Body.String()
+		has(t, what, text(w), strings.TrimSpace("Not uploaded, the questions have changed "+c.want))
+		has(t, what, page, `name="form_version" value="form-5"`)
+		for name, answer := range map[string]string{"Class": `<option value="Public" selected>`, "Personal": `<option value="yes" selected>`, "Ticket": `value="CHG-1"`} {
+			if strings.Contains(strings.ToLower(c.want), strings.ToLower(name)) {
+				hasNot(t, what, page, answer)
+			} else {
+				has(t, what, page, answer)
+			}
+		}
+		if w.Code != http.StatusConflict || len(f.changes()) != before {
+			t.Errorf("%s: %d, sent %s", what, w.Code, f.changes())
+		}
+	}
+	answers[theForm] = asked4
+
+	// It changes between the question for the form and the upload.
+	good.Set("form_version", "form-4")
+	good.Set("answer.class", "Public")
+	answers[newFile] = `409 {"code":"form_outdated","message":"x"}`
+	if w = send(h, "/files/new", good); w.Code != http.StatusConflict {
+		t.Errorf("changed just now: %d", w.Code)
+	}
+	has(t, "changed just now", text(w), "Not uploaded, the questions have changed")
 }
 
 func TestShowUpload(t *testing.T) {

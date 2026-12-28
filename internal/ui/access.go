@@ -133,7 +133,7 @@ func roles() []role {
 		{ID: "releaser", Name: "Releaser", What: "Sees files, releases, rejects and revokes"},
 		{ID: "submitter", Name: "Submitter", What: "Uploads files and sees their own", ForEveryone: true},
 		{ID: "auditor", Name: "Auditor", What: "Reads the audit trail"},
-		{ID: "security_officer", Name: "Security officer", What: "Changes the compliance fields"},
+		{ID: "security_officer", Name: "Security officer", What: "Changes the compliance form"},
 	}
 }
 

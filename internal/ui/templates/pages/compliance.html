@@ -1,0 +1,6 @@
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Compliance form</h1>{{if .Questions}}<a class="btn btn-primary" href="/compliance/edit">Change the form</a>{{end}}</div>
+{{if .Questions}}<div class="editor"><section aria-labelledby="questions"><h2 id="questions">Questions</h2>
+<p class="muted">{{.Version}}{{with .SavedBy}}, saved by {{visible .Name}}{{template "mark" .}} on <span class="value">{{$.Page.Saved}}</span>{{end}}</p>
+<ol class="fields">{{range .Questions}}<li><p><strong class="name">{{visible .Label}}</strong><br><span class="muted">{{.Kind}}</span></p></li>{{end}}</ol></section>
+<div>{{template "preview" .Questions}}<p class="help">Policy does not look at the answers, also when it releases a file on its own.</p></div></div>
+{{else}}<div class="blank"><h2>No questions yet</h2><a class="btn btn-primary" href="/compliance/edit">Add a question</a></div>{{end}}{{end}}{{end}}
