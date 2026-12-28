@@ -91,6 +91,7 @@ for target in "$main_address $worker_port" "$main_public 9443" "1.1.1.1 443"; do
   # shellcheck disable=SC2086
   ! reach clamav $target || fail "ClamAV can reach $target"
 done
+outside_names "$(w 1 ps -q signatures)" "$(w 1 ps -q clamav)" "$name-worker-1_scan"
 [ "$("$ENGINE" inspect "$(c ps -q database)" --format '{{.HostConfig.NetworkMode}}')" = none ] || fail "the database has a network"
 for s in worker clamav signatures; do
   "$ENGINE" inspect "$(w 1 ps -q "$s")" --format '{{range .Mounts}}{{println .Name .Source}}{{end}}' >"$dir/out"
