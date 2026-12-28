@@ -31,6 +31,16 @@ Packstation does not request certificates. Use certbot or your internal CA. A re
 
 TLS 1.2 and 1.3 are supported.
 
+## Internal CA
+
+Packstation issues the certificates of its workers and proxies itself, with a private CA.
+
+| Setting | Variable | Default | Description |
+|---|---|---|---|
+| `keysDir` | `PACKSTATION_KEYS_DIR` | | Directory for the CA. `packstation init` creates it as `ca.pem`, and keeps a CA that is already there. |
+
+`ca.pem` contains the private key. Include it in your backup, and keep it readable only for the user that runs Packstation (mode `0600`). Packstation refuses the file otherwise.
+
 ## Database
 
 Packstation uses PostgreSQL with two database users: an owner for migrations, and a runtime user without permission to change audit events. The server does not start if its user has that permission.

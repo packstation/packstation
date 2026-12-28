@@ -38,7 +38,9 @@ type Config struct {
 	TrustedProxies []string `yaml:"trustedProxies"`
 	Jobs           Jobs     `yaml:"jobs"`
 	Uploads        Uploads  `yaml:"uploads"`
-	UI             UI       `yaml:"ui"`
+	// KeysDir is the directory for the private CA, which packstation init creates (PACKSTATION_KEYS_DIR).
+	KeysDir string `yaml:"keysDir"`
+	UI      UI     `yaml:"ui"`
 }
 
 // UI is what people see in the browser.
@@ -181,6 +183,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"TLS_CERT_FILE":            &cfg.TLS.CertFile,
 		"TLS_KEY_FILE":             &cfg.TLS.KeyFile,
 		"LOG_FORMAT":               &cfg.Log.Format,
+		"KEYS_DIR":                 &cfg.KeysDir,
 		"DATABASE_URL":             &cfg.Database.URL,
 		"DATABASE_MIGRATION_URL":   &cfg.Database.MigrationURL,
 		"OIDC_ISSUER":              &cfg.Auth.OIDC.Issuer,
