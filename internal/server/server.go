@@ -80,8 +80,36 @@ func Handler(o Options) http.Handler {
 			mux.HandleFunc(r.pattern, a.signedIn(r))
 		}
 	}
-	return withCorrelationID(mux)
+	return withCorrelationID(a.known(mux))
 }
+
+// known answers a request for which there is no route with an error in the format of all others.
+func (a *api) known(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := mux.Handler(r); pattern != "" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		refusal := &onlyHeader{header: http.Header{}}
+		mux.ServeHTTP(refusal, r)
+		if refusal.status != http.StatusMethodNotAllowed {
+			a.fail(w, r, &problem{status: http.StatusNotFound, code: "not_found", message: "There is nothing at this address."})
+			return
+		}
+		w.Header().Set("Allow", refusal.header.Get("Allow"))
+		a.fail(w, r, &problem{status: http.StatusMethodNotAllowed, code: "method_not_allowed", message: r.Method + " is not possible here."})
+	})
+}
+
+// onlyHeader keeps the status and the header of an answer and drops the rest.
+type onlyHeader struct {
+	header http.Header
+	status int
+}
+
+func (o *onlyHeader) Header() http.Header         { return o.header }
+func (o *onlyHeader) WriteHeader(status int)      { o.status = status }
+func (o *onlyHeader) Write(p []byte) (int, error) { return len(p), nil }
 
 func health(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)

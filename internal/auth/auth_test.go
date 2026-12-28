@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -28,6 +29,7 @@ type provider struct {
 	down atomic.Bool
 	hits atomic.Int32
 	more []any                          // other keys that the provider has
+	keys []any                          // instead of its own key
 	urls func(url string) (keys string) // where the keys are, if not here
 }
 
@@ -43,7 +45,10 @@ func newProvider(t *testing.T) *provider {
 		}
 		var body any = map[string]string{"issuer": p.URL, "jwks_uri": jwks}
 		if r.URL.Path == "/keys" {
-			body = map[string]any{"keys": append(slices.Clone(p.more), jose.JSONWebKey{Key: &p.key.PublicKey, KeyID: p.kid, Algorithm: "ES256", Use: "sig"})}
+			body = map[string]any{"keys": p.keys}
+			if p.keys == nil {
+				body = map[string]any{"keys": append(slices.Clone(p.more), jose.JSONWebKey{Key: &p.key.PublicKey, KeyID: p.kid, Algorithm: "ES256", Use: "sig"})}
+			}
 		}
 		if p.down.Load() {
 			w.WriteHeader(http.StatusBadGateway)
@@ -112,6 +117,14 @@ func TestVerify(t *testing.T) {
 		"groups of another kind":          {map[string]any{"groups": map[string]string{"a": "b"}}, Token{Subject: "ada"}, ""},
 		"groups that are not all text":    {map[string]any{"groups": []any{"a", 1}}, Token{Subject: "ada"}, ""},
 		"a group nobody can store":        {map[string]any{"groups": []string{"a", "b\x00", strings.Repeat("x", 256)}}, Token{Subject: "ada", Groups: []string{"a"}}, ""},
+
+		"a long name and email are cut": {
+			map[string]any{"name": strings.Repeat("\u00e4", 256), "email": strings.Repeat("e", 256), "groups": []string{strings.Repeat("\u00e4", 255)}},
+			Token{Subject: "ada", Name: strings.Repeat("\u00e4", 255), Email: strings.Repeat("e", 255), Groups: []string{strings.Repeat("\u00e4", 255)}}, "",
+		},
+		"the longest user ID": {map[string]any{"sub": strings.Repeat("\u00e4", 255)}, Token{Subject: strings.Repeat("\u00e4", 255)}, ""},
+		"a longer user ID":    {map[string]any{"sub": strings.Repeat("a", 256)}, Token{}, "more than 255"},
+		"a longer client ID":  {map[string]any{"client_id": strings.Repeat("a", 256)}, Token{}, "more than 255"},
 
 		"no audience":               {map[string]any{"aud": nil}, Token{}, "issued for"},
 		"part of an audience":       {map[string]any{"aud": "packstation2"}, Token{}, "issued for"},
@@ -235,6 +248,43 @@ func TestOddKeys(t *testing.T) {
 	}
 	if n := strings.Count(log.String(), "skipped a key"); n != len(p.more) {
 		t.Errorf("%d skipped keys in the log, want %d:\n%s", n, len(p.more), log.String())
+	}
+}
+
+// An answer without a usable key is a mistake of the provider. The keys from before stay.
+func TestNoUsableKey(t *testing.T) {
+	p := newProvider(t)
+	v := New(p.config())
+	v.pause, v.interval = 0, 0
+	good := p.token(t, nil)
+	if _, err := v.Verify(t.Context(), good); err != nil {
+		t.Fatal(err)
+	}
+	p.keys = []any{map[string]string{"kty": "AKP", "alg": "ML-DSA-65", "kid": "new", "pub": "AAAA"}}
+	p.kid = "2"
+	other := p.token(t, nil)
+	for _, keys := range [][]any{p.keys, {}} {
+		p.keys = keys
+		if _, err := v.Verify(t.Context(), other); !errors.Is(err, ErrUnavailable) {
+			t.Errorf("a token with a key that may exist: %v", err)
+		}
+		if _, err := v.Verify(t.Context(), good); err != nil {
+			t.Errorf("the keys from before are gone: %v", err)
+		}
+	}
+}
+
+// Whoever asks first may leave. The others still get the answer of the provider.
+func TestTheFirstCallerLeaves(t *testing.T) {
+	p := newProvider(t)
+	v := New(p.config())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := v.Connect(ctx); err != nil {
+		t.Errorf("the configuration: %v", err)
+	}
+	if _, err := v.Verify(ctx, p.token(t, nil)); err != nil {
+		t.Errorf("the keys: %v", err)
 	}
 }
 

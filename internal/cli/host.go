@@ -92,7 +92,7 @@ func newGrantCommand() *cobra.Command {
 	cmd := hostCommand(&cobra.Command{
 		Use:   "grant --role ROLE (--group NAME | --user ID)",
 		Short: "give a role to a group or a user",
-		Long:  "Give a role to a group or a user, for example after a mistake left nobody with the admin role.",
+		Long:  "Give a role to a group or a user, for example after a mistake left nobody with the admin role.\nIf the role is already granted, the command changes when the grant ends.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if !access.IsRole(n.Role) {
@@ -108,15 +108,23 @@ func newGrantCommand() *cobra.Command {
 			end := time.Now().Add(lasts)
 			n.ExpiresAt = &end
 		}
-		var g access.Grant
+		var g, before access.Grant
+		var exists bool
 		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
 			g, err = access.AddGrant(ctx, tx, n, by)
+			if exists = errors.Is(err, access.ErrGrantExists); exists {
+				before, g, err = access.ChangeEnd(ctx, tx, n, by)
+			}
 			return err
 		})
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "granted %s to %s (%s)\n", n.Role, n.Group+n.UserID, g.ID)
+		if exists {
+			fmt.Fprintf(cmd.OutOrStdout(), "%s was already granted to %s (%s)\nend before: %s\nend now: %s\n", n.Role, n.Group+n.UserID, g.ID, end(before), end(g))
+			return nil
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "granted %s to %s (%s)\nend: %s\n", n.Role, n.Group+n.UserID, g.ID, end(g))
 		return nil
 	})
 	cmd.Flags().StringVar(&n.Role, "role", "", "submitter, releaser, auditor, security_officer, admin or self_release")
@@ -127,6 +135,13 @@ func newGrantCommand() *cobra.Command {
 	cmd.MarkFlagsOneRequired("group", "user")
 	cmd.MarkFlagsMutuallyExclusive("group", "user")
 	return cmd
+}
+
+func end(g access.Grant) string {
+	if g.ExpiresAt == nil {
+		return "never"
+	}
+	return g.ExpiresAt.Format(time.RFC3339)
 }
 
 func newBlockCommand(block bool) *cobra.Command {

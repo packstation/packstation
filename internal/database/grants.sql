@@ -11,6 +11,7 @@ GRANT INSERT ON
 TO {{user}};
 
 GRANT UPDATE (name, email, blocked_at) ON users TO {{user}};
+GRANT UPDATE (expires_at) ON grants TO {{user}};
 GRANT UPDATE (state, state_reason, state_changed_at) ON submissions TO {{user}};
 GRANT UPDATE (status, attempts, error, holder, taken_at, held_until, run_after) ON jobs TO {{user}};
 GRANT UPDATE (status, status_changed_at) ON releases TO {{user}};

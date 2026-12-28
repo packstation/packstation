@@ -4,10 +4,12 @@ import (
 	"errors"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/podcd/packstation/internal/access"
+	"github.com/podcd/packstation/internal/auth"
 )
 
 func (a *api) listGrants(w http.ResponseWriter, r *http.Request, _ caller) error {
@@ -45,7 +47,7 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 	case in.Group != nil && in.UserID != nil:
 		wrong = append(wrong, field{"user_id", "Name a group or a user, not both."})
 	case in.Group != nil:
-		if grant.Group = *in.Group; grant.Group == "" || len([]rune(grant.Group)) > 255 {
+		if grant.Group = *in.Group; grant.Group == "" || utf8.RuneCountInString(grant.Group) > auth.MaxLength {
 			wrong = append(wrong, field{"group", "A group name has 1 to 255 characters."})
 		}
 	case in.UserID != nil:
@@ -55,8 +57,12 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 	default:
 		wrong = append(wrong, field{"group", "Name a group or a user."})
 	}
-	if in.ExpiresAt != nil && !in.ExpiresAt.After(time.Now()) {
+	switch end := in.ExpiresAt; {
+	case end == nil:
+	case !end.After(time.Now()):
 		wrong = append(wrong, field{"expires_at", "This is in the past."})
+	case end.UTC().Year() > 9999: // no answer could contain it
+		wrong = append(wrong, field{"expires_at", "This is after the year 9999."})
 	}
 	if len(wrong) > 0 {
 		return invalid(wrong...)

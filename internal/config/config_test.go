@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -161,6 +162,7 @@ func TestCheckServe(t *testing.T) {
 		"hold beyond the scan": func(c *Config) { c.Jobs.Hold = c.Jobs.MaxScanTime + 1 },
 		"no attempts":          func(c *Config) { c.Jobs.Attempts = 0 },
 		"negative pause":       func(c *Config) { c.Jobs.Pause = -1 },
+		"IPv4 and IPv6 mixed":  func(c *Config) { c.TrustedProxies = []string{"::ffff:0.0.0.0/90"} },
 		"proxy by name":        func(c *Config) { c.TrustedProxies = []string{"proxy.example.org"} },
 	} {
 		c := good
@@ -169,8 +171,12 @@ func TestCheckServe(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	good.TrustedProxies = []string{"10.0.0.0/8", "192.168.1.5", "2001:db8::/32"}
+	good.TrustedProxies = []string{"10.0.0.0/8", "192.168.1.5", "2001:db8::/32", "::ffff:10.1.0.0/112", "::ffff:10.2.0.1"}
 	if err := good.CheckServe(); err != nil {
 		t.Error(err)
+	}
+	got, err := good.Proxies()
+	if want := "[10.0.0.0/8 192.168.1.5/32 2001:db8::/32 10.1.0.0/16 10.2.0.1/32]"; err != nil || fmt.Sprint(got) != want {
+		t.Errorf("got %v, %v, want %s", got, err, want)
 	}
 }

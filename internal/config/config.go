@@ -275,6 +275,12 @@ func (c Config) Proxies() ([]netip.Prefix, error) {
 			}
 			p = netip.PrefixFrom(addr, addr.BitLen())
 		}
+		if p.Addr().Is4In6() { // ::ffff:10.0.0.0/104 is 10.0.0.0/8, which is how addresses are compared
+			if p.Bits() < 96 {
+				return nil, fmt.Errorf("trustedProxies: %q mixes IPv4 and IPv6 addresses, name them separately", s)
+			}
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		}
 		all = append(all, p.Masked())
 	}
 	return all, nil
