@@ -21,6 +21,7 @@ Every step is recorded as an audit event.
 - [Sign-in](docs/sign-in.md): connect your identity provider, or create local users.
 - [Roles](docs/roles.md): roles and how to grant them.
 - [Your files](docs/files.md): follow and withdraw uploads.
+- [Workers](docs/workers.md): register the hosts that scan files.
 - [Audit events](docs/audit-events.md): search and export events.
 - [API](docs/api.md): Swagger UI and a mock server.
 - [Development](docs/development.md): build, test and lint.

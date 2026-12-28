@@ -1,0 +1,176 @@
+package ui
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+const (
+	anOperator  = `200 {"id":"u-1","name":"Ada Example","groups":[],"permissions":["audit:read","components:manage"]}`
+	listWorkers = "GET /api/v1/components"
+	addWorker   = "POST /api/v1/components"
+	joinValue   = "pkj_0123456789"
+)
+
+// wrk is a worker that has joined and is in contact at testNow. More fields of the API follow in rest.
+func wrk(id, name, scanners, rest string) string {
+	return `{"id":"` + id + `","kind":"worker","name":"` + name + `","scanners":["` + strings.ReplaceAll(scanners, " ", `","`) + `"],"state":"joined","created_at":"2026-12-01T10:00:00Z","join_token_expires_at":null,
+		"joined_at":"2026-12-01T10:05:00Z","certificate_expires_at":"2027-01-20T10:00:00Z","last_used_at":"2026-12-28T11:59:00Z","last_used_from":"192.0.2.10"` + rest + `}`
+}
+
+const (
+	fresh   = `,"state":"waiting","joined_at":null,"certificate_expires_at":null,"last_used_at":null,"last_used_from":null`
+	pending = `,"join_token_expires_at":"2026-12-28T12:40:00Z"`
+)
+
+func TestShowWorkers(t *testing.T) {
+	for name, tt := range map[string]struct{ rest, want string }{
+		"healthy":            {"", "Joined 12:59 192.0.2.10 New join token"},
+		"with a new token":   {pending, "Joined Join token works until 13:40 12:59"},
+		"waiting":            {fresh + pending, "Waiting to join Join token works until 13:40 New join token"},
+		"token over":         {fresh, "Join token expired New join token"},
+		"expired":            {`,"state":"expired","certificate_expires_at":"2026-12-25T10:00:00Z","last_used_at":"2026-12-24T02:12:00Z"`, "Certificate expired 24 Dec 2026, 03:12 192.0.2.10"},
+		"ten minutes":        {`,"last_used_at":"2026-12-28T11:50:00Z"`, "Joined 12:50"},
+		"longer":             {`,"last_used_at":"2026-12-28T11:49:59Z"`, "No contact 12:49"},
+		"just joined":        {`,"joined_at":"2026-12-28T11:55:00Z","last_used_at":null,"last_used_from":null`, "Joined 12:55 New join token"},
+		"never after that":   {`,"joined_at":"2026-12-28T11:00:00Z","last_used_at":null,"last_used_from":null`, "No contact 12:00 New join token"},
+		"seven days":         {`,"certificate_expires_at":"2027-01-04T12:00:00Z"`, "Joined 12:59"},
+		"fewer":              {`,"certificate_expires_at":"2027-01-04T11:59:59Z"`, "Certificate not renewed It ends on 4 Jan 2027 12:59"},
+		"silent and expires": {`,"certificate_expires_at":"2027-01-02T12:00:00Z","last_used_at":"2026-12-27T12:00:00Z"`, "No contact Certificate ends on 2 Jan 2027 27 Dec 2026, 13:00"},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "scanner-1", "clamav yara", tt.rest))})
+		has(t, name, text(ask(h, "GET", "/workers")), "Actions scanner-1 clamav, yara "+tt.want)
+	}
+
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_2", "b", "clamav", ""), wrk("cmp_1", "a", "clamav", pending))})
+	page := ask(h, "GET", "/workers").Body.String()
+	has(t, "actions", page, `<a href="/workers" aria-current="page">Workers</a>`, `href="/workers/new"`, `href="/workers?token=cmp_1"`, `action="/workers/cmp_2/token"`, `href="/workers?remove=cmp_1"`)
+	hasNot(t, "actions", page, "<dialog", "cannot join", "without a worker", `action="/workers/cmp_1/token"`)
+	if strings.Index(page, `id="cmp_1"`) > strings.Index(page, `id="cmp_2"`) {
+		t.Error("not in the order of the names")
+	}
+
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: noGrants})
+	has(t, "none", text(ask(h, "GET", "/workers")), "Add a worker No file is scanned without a worker")
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAuditor, listWorkers: "403 " + refused})
+	for _, path := range []string{"/workers", "/workers/new"} {
+		w := ask(h, "GET", path)
+		hasNot(t, path, w.Body.String(), `href="/workers"`)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s: %d", path, w.Code)
+		}
+	}
+}
+
+func TestWorkersCannotJoin(t *testing.T) {
+	f := &fake{t: t, answers: map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "a", "clamav", pending))}}
+	h := Handler(f, Options{Zone: testNow.Location()})
+	page := ask(h, "GET", "/workers?token=cmp_1")
+	has(t, "off", text(page), "Workers cannot join Set keysDir in the configuration", "Remove")
+	hasNot(t, "off", page.Body.String(), "/workers/new", "New join token", "<dialog")
+	f.answers[listWorkers] = noGrants
+	hasNot(t, "off and none", text(ask(h, "GET", "/workers")), "without a worker")
+	if w := ask(h, "GET", "/workers/new"); w.Header().Get("Location") != "/workers" {
+		t.Errorf("form: %d", w.Code)
+	}
+}
+
+func TestWorkerQuestions(t *testing.T) {
+	const silent = `,"last_used_at":"2026-12-28T10:00:00Z"`
+	question := func(query string, workers ...string) string {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(workers...)})
+		page := ask(h, "GET", "/workers?"+query)
+		if !strings.Contains(page.Body.String(), "<dialog") {
+			return ""
+		}
+		all, _, _ := strings.Cut(text(page), " Workers Name") // the table follows
+		return strings.TrimPrefix(all, "Workers Add a worker ")
+	}
+	one := wrk("cmp_1", "a", "clamav yara", "")
+	for name, tt := range map[string]struct{ got, want string }{
+		"new token":        {question("token=cmp_1", wrk("cmp_1", "a", "clamav", fresh+pending)), "New join token for a? The old one stops working New join token Back"},
+		"nothing to lose":  {question("token=cmp_1", one), ""},
+		"the only one":     {question("remove=cmp_1", one), "Remove a? It gets no more files to scan No other worker scans with clamav or yara Remove Keep"},
+		"another for one":  {question("remove=cmp_1", one, wrk("cmp_2", "b", "clamav", "")), "Remove a? It gets no more files to scan No other worker scans with yara Remove Keep"},
+		"another for both": {question("remove=cmp_1", one, wrk("cmp_2", "b", "yara clamav", "")), "Remove a? It gets no more files to scan Remove Keep"},
+		"a silent one":     {question("remove=cmp_1", one, wrk("cmp_2", "b", "yara clamav", silent)), "Remove a? It gets no more files to scan No other worker scans with clamav or yara Remove Keep"},
+		"one that waits":   {question("remove=cmp_1", one, wrk("cmp_2", "b", "yara clamav", fresh+pending)), "Remove a? It gets no more files to scan No other worker scans with clamav or yara Remove Keep"},
+		"waiting":          {question("remove=cmp_1", wrk("cmp_1", "a", "clamav", fresh+pending)), "Remove a? Its join token stops working Remove Keep"},
+		"expired":          {question("remove=cmp_1", wrk("cmp_1", "a", "clamav", `,"state":"expired"`)), "Remove a? Remove Keep"},
+		"unknown":          {question("remove=cmp_9", one), ""},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("%s: %q", name, tt.got)
+		}
+	}
+}
+
+func TestAddWorker(t *testing.T) {
+	const added = `201 {"id":"cmp_1","name":"scanner-1","state":"waiting","join_token":{"value":"` + joinValue + `","expires_at":"2026-12-28T13:00:00Z"}}`
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator})
+	has(t, "form", ask(h, "GET", "/workers/new").Body.String(), `action="/workers/new"`, `value="clamav"`)
+
+	for name, tt := range map[string]struct {
+		form, answer, sent string
+		status             int
+		says               string
+	}{
+		"one":         {"name=+scanner-1+&scanners=clamav", added, `{"kind":"worker","name":"scanner-1","scanners":["clamav"]}`, 200, "Join token for scanner-1 " + joinValue + " Works once, until 28 Dec 2026, 14:00 CET. Not shown again."},
+		"more":        {"name=a&scanners=clamav,+yara,,clamav,", added, `{"kind":"worker","name":"a","scanners":["clamav","yara"]}`, 200, joinValue},
+		"empty":       {"scanners=+,", "", "", 422, "Not saved Enter a name Enter a scanner"},
+		"taken":       {"name=a&scanners=clamav", `409 {"code":"already_exists"}`, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 409, "This name is taken"},
+		"bad name":    {"name=A&scanners=clamav", fmt.Sprintf(invalid, "name", "Use a-z."), `{"kind":"worker","name":"A","scanners":["clamav"]}`, 422, "Use a-z."},
+		"bad scanner": {"name=a&scanners=clamav,Clam+AV", fmt.Sprintf(invalid, "scanners[1]", "Use a-z."), `{"kind":"worker","name":"a","scanners":["clamav","Clam AV"]}`, 422, "Not a scanner name: &#34;Clam AV&#34;"},
+		"too many":    {"name=a&scanners=clamav", fmt.Sprintf(invalid, "scanners", "Name 1 to 20 scanners."), `{"kind":"worker","name":"a","scanners":["clamav"]}`, 422, "Name 1 to 20 scanners."},
+		"off":         {"name=a&scanners=clamav", `409 {"code":"internal_port_off","message":"Set keysDir."}`, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 409, "Nothing was changed Set keysDir."},
+		"no rights":   {"name=a&scanners=clamav", "403 " + refused, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 403, "No access"},
+	} {
+		h, f, log := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "scanner-1", "clamav", fresh+pending)), addWorker: tt.answer})
+		w := send(h, "/workers/new", values(t, tt.form))
+		if w.Code != tt.status {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+		if got := strings.TrimPrefix(f.changes(), addWorker); got != tt.sent {
+			t.Errorf("%s: sent %q", name, got)
+		}
+		has(t, name, text(w), tt.says)
+		if tt.answer == added {
+			has(t, name, w.Body.String(), "data-secret", `data-from="cmp_1"`, `id="cmp_1"`)
+			if w.Header().Get("Cache-Control") != "no-store" || strings.Contains(log.String(), joinValue) {
+				t.Errorf("%s: the value is kept: %v %s", name, w.Header(), log)
+			}
+		}
+	}
+}
+
+func TestChangeWorker(t *testing.T) {
+	const read, renew, remove = "GET /api/v1/components/cmp_1", "POST /api/v1/components/cmp_1/join-token", "DELETE /api/v1/components/cmp_1"
+	answers := map[string]string{
+		"GET /api/v1/me": anOperator, listWorkers: noGrants, read: "200 " + wrk("cmp_1", "scanner-1", "clamav", ""), remove: "204",
+		renew: `201 {"value":"` + joinValue + `","expires_at":"2026-12-28T13:00:00Z"}`,
+	}
+	h, f, _ := newUI(t, answers)
+	w := send(h, "/workers/cmp_1/token", nil)
+	has(t, "new token", text(w), "Join token for scanner-1 "+joinValue+" Works once, until 28 Dec 2026, 14:00 CET.")
+	if w := send(h, "/workers/cmp_1/remove", nil); w.Header().Get("Location") != "/workers" {
+		t.Errorf("remove: %d", w.Code)
+	}
+	if got := f.changes(); got != renew+"\n"+remove {
+		t.Errorf("got %s", got)
+	}
+	if w := send(h, "/workers/cmp_9/token", nil); w.Code != http.StatusNotFound {
+		t.Errorf("unknown: %d", w.Code)
+	}
+
+	// The value is only in this answer. A list that cannot be read must not take it away.
+	answers[listWorkers] = `500 {"code":"internal"}`
+	h, _, log := newUI(t, answers)
+	w = send(h, "/workers/cmp_1/token", nil)
+	has(t, "alone", w.Body.String(), joinValue, `href="/workers" data-close`)
+	hasNot(t, "alone", w.Body.String(), "/workers/new", "without a worker", "cannot join")
+	if w.Code != http.StatusOK || !strings.Contains(log.String(), "page after a new join token") || strings.Contains(log.String(), joinValue) {
+		t.Errorf("alone: %d %s", w.Code, log)
+	}
+}
