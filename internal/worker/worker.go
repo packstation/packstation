@@ -11,15 +11,13 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/podcd/packstation/internal/clamav"
 	"github.com/podcd/packstation/internal/link"
+	"github.com/podcd/packstation/internal/scanner"
 )
-
-// Scanner is the name that the worker is registered for.
-const Scanner = "clamav"
 
 var (
 	pause     = 5 * time.Second // before the next question, if there was no work or something failed
@@ -35,9 +33,10 @@ type Main interface {
 
 // Engine is the scanner.
 type Engine interface {
-	Version(ctx context.Context) (clamav.Version, error)
+	Name() string // the worker is registered for it
+	Version(ctx context.Context) (scanner.Version, error)
 	Test(ctx context.Context) error
-	Scan(ctx context.Context, file io.Reader, size int64) (clamav.Result, error)
+	Scan(ctx context.Context, file io.Reader, size int64) (scanner.Result, error)
 }
 
 // Worker scans files.
@@ -104,7 +103,7 @@ func (w *Worker) next(ctx context.Context) bool {
 		return false
 	}
 	var j job
-	err = w.Main.Call(ctx, http.MethodPost, "/internal/v1/jobs", map[string]any{"scanners": []string{Scanner}}, &j)
+	err = w.Main.Call(ctx, http.MethodPost, "/internal/v1/jobs", map[string]any{"scanners": []string{w.Engine.Name()}}, &j)
 	if ctx.Err() != nil {
 		return false
 	}
@@ -117,7 +116,7 @@ func (w *Worker) next(ctx context.Context) bool {
 
 // ready says what the scanner works with. It is tested first after a start, with other signatures, and each time it
 // could not be reached or had an error.
-func (w *Worker) ready(ctx context.Context) (clamav.Version, error) {
+func (w *Worker) ready(ctx context.Context) (scanner.Version, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	version, err := w.Engine.Version(ctx)
@@ -175,7 +174,7 @@ var (
 	errContent = errors.New("the content is not that of the file")
 )
 
-func (w *Worker) do(ctx context.Context, j job, version clamav.Version) {
+func (w *Worker) do(ctx context.Context, j job, version scanner.Version) {
 	log := w.Log.With("job_id", j.ID, "attempt", j.Attempt, "bytes", j.Bytes)
 	path := fmt.Sprintf("/internal/v1/jobs/%s/attempts/%d", j.ID, j.Attempt)
 	start := time.Now()
@@ -193,11 +192,12 @@ func (w *Worker) do(ctx context.Context, j job, version clamav.Version) {
 	if err != nil && ctx.Err() != nil {
 		err = context.Cause(ctx)
 	}
-	var broken *clamav.ConnectionError
+	var broken *scanner.ConnectionError
+	var slow *scanner.TimeError
 	switch {
 	case err == nil:
 		w.works()
-		log.Info("file scanned", "verdict", result.Verdict, "finding", result.Finding, "seconds", int(time.Since(start).Seconds()))
+		log.Info("file scanned", "verdict", result.Verdict, "finding", strings.Join(result.Findings, ", "), "seconds", int(time.Since(start).Seconds()))
 	case errors.Is(err, errLost) || hasCode(err, "not_held"):
 		log.Info("the job has ended without this worker, for example because the file was cancelled")
 	case stopping.Err() != nil:
@@ -209,7 +209,7 @@ func (w *Worker) do(ctx context.Context, j job, version clamav.Version) {
 		log.Error("scan interrupted", "error", err)
 		w.end(ctx, path+"/return", nil, log)
 	default:
-		if !errors.Is(err, clamav.ErrScanTime) && !errors.Is(err, errTime) && !errors.Is(err, errContent) {
+		if !errors.As(err, &slow) && !errors.Is(err, errTime) && !errors.Is(err, errContent) {
 			w.slower()
 		}
 		log.Error("scan failed", "error", err)
@@ -233,11 +233,15 @@ func hasCode(err error, code string) bool {
 
 // message is for the owner of the file. It contains nothing about this network.
 func message(err error) string {
-	var input *clamav.InputError
+	var (
+		input  *scanner.InputError
+		slow   *scanner.TimeError
+		public *scanner.PublicError
+	)
 	switch {
-	case errors.Is(err, clamav.ErrStreamSize):
-		return "ClamAV refused the file, because its setting StreamMaxLength is too low."
-	case errors.Is(err, clamav.ErrScanTime), errors.Is(err, errTime):
+	case errors.As(err, &public):
+		return public.Message
+	case errors.As(err, &slow), errors.Is(err, errTime):
 		return "The scan took too long."
 	case errors.As(err, &input):
 		return "The worker could not read the file."
@@ -275,7 +279,7 @@ func (w *Worker) extend(ctx context.Context, path string, until time.Time, log *
 
 // scan reads the file only as long as holding lasts. The scanner has more time: once it has the file, it goes on without
 // us, and the next scan has to wait for it.
-func (w *Worker) scan(ctx, holding context.Context, path string, j job) (clamav.Result, error) {
+func (w *Worker) scan(ctx, holding context.Context, path string, j job) (scanner.Result, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, w.ScanTime, errTime)
 	defer cancel()
 	reading, stop := context.WithCancel(ctx)
@@ -283,28 +287,28 @@ func (w *Worker) scan(ctx, holding context.Context, path string, j job) (clamav.
 	defer context.AfterFunc(holding, stop)()
 	content, err := w.Main.Get(reading, path+"/file")
 	if err != nil {
-		return clamav.Result{}, &clamav.InputError{Err: err}
+		return scanner.Result{}, &scanner.InputError{Err: err}
 	}
 	defer content.Close() //nolint:errcheck // it was only read
 	hash, size := sha256.New(), counter(0)
 	file := io.TeeReader(content, io.MultiWriter(hash, &size))
 	result, err := w.Engine.Scan(ctx, file, j.Bytes)
-	input := (*clamav.InputError)(nil)
+	input, slow := (*scanner.InputError)(nil), (*scanner.TimeError)(nil)
 	if err == nil {
 		// The scanner can have an answer before the end of the file.
 		if _, err = io.Copy(io.Discard, file); err != nil {
-			err = &clamav.InputError{Err: err}
+			err = &scanner.InputError{Err: err}
 		}
-	} else if !errors.As(err, &input) && !errors.Is(err, clamav.ErrScanTime) && ctx.Err() == nil {
+	} else if !errors.As(err, &input) && !errors.As(err, &slow) && ctx.Err() == nil {
 		w.testAgain() // for example, its disk can be full, and then no other file can be scanned either
 	}
 	switch {
 	case ctx.Err() != nil:
-		return clamav.Result{}, context.Cause(ctx)
+		return scanner.Result{}, context.Cause(ctx)
 	case err != nil:
-		return clamav.Result{}, err
+		return scanner.Result{}, err
 	case hex.EncodeToString(hash.Sum(nil)) != j.Digest || int64(size) != j.Bytes:
-		return clamav.Result{}, errContent
+		return scanner.Result{}, errContent
 	}
 	return result, nil
 }
@@ -316,16 +320,23 @@ func (c *counter) Write(p []byte) (int, error) { *c += counter(len(p)); return l
 const maxName = 200
 
 // send tries until the main instance has answered: the scan can have taken long.
-func (w *Worker) send(ctx context.Context, path string, j job, version clamav.Version, r clamav.Result, log *slog.Logger) error {
+func (w *Worker) send(ctx context.Context, path string, j job, version scanner.Version, r scanner.Result, log *slog.Logger) error {
 	body := map[string]any{
 		"verdict": r.Verdict, "digest": j.Digest, "bytes": j.Bytes, "adapter_version": w.Version,
-		"engine_version": version.Engine, "signature_version": version.Signatures, "signature_time": version.SignatureTime,
+		"engine_version": version.Engine, "signature_version": version.Signatures,
 	}
-	if r.Finding != "" {
-		body["findings"] = []map[string]string{{"code": r.Finding[:min(len(r.Finding), maxName)]}}
+	if !version.SignatureTime.IsZero() {
+		body["signature_time"] = version.SignatureTime
 	}
-	if r.Gap != "" {
-		body["coverage_gaps"] = []string{r.Gap}
+	if len(r.Findings) > 0 {
+		findings := make([]map[string]string, len(r.Findings))
+		for i, name := range r.Findings {
+			findings[i] = map[string]string{"code": name[:min(len(name), maxName)]}
+		}
+		body["findings"] = findings
+	}
+	if len(r.Gaps) > 0 {
+		body["coverage_gaps"] = r.Gaps
 	}
 	for {
 		err := w.Main.Call(ctx, http.MethodPost, path+"/result", body, nil)

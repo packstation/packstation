@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/podcd/packstation/internal/scanner"
 )
 
 const testTime = 5 * time.Minute // normally it takes a few seconds
@@ -31,7 +33,7 @@ func (e *Engine) Test(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("test virus: %w", err)
 	}
-	if r.Verdict != Malicious {
+	if r.Verdict != scanner.Malicious {
 		return fmt.Errorf("ClamAV does not find the test virus (%s): check its signatures", r.Verdict)
 	}
 
@@ -47,7 +49,7 @@ func (e *Engine) Test(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("test with an encrypted file: %w", err)
 	}
-	if r.Verdict != Unknown || !strings.HasPrefix(r.Finding, encrypted) {
+	if r.Verdict != scanner.Unknown || !has(r.Findings, encrypted) {
 		return fmt.Errorf("ClamAV does not report encrypted files (%s): set AlertEncrypted to yes", r.Verdict)
 	}
 
@@ -62,7 +64,7 @@ func (e *Engine) Test(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("test with an archive that ClamAV cannot open: %w", err)
 	}
-	if r.Verdict != Unknown || !strings.HasPrefix(r.Finding, notScanned) {
+	if r.Verdict != scanner.Unknown || !has(r.Findings, notScanned) {
 		return fmt.Errorf("ClamAV does not report archives that it cannot open (%s): copy packstation.ldb to its signatures and restart it", r.Verdict)
 	}
 
@@ -78,7 +80,7 @@ func (e *Engine) Test(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("test with an archive behind other data: %w", err)
 	}
-	if r.Verdict != Unknown || !strings.HasPrefix(r.Finding, notScannedRule) {
+	if r.Verdict != scanner.Unknown || !has(r.Findings, notScannedRule) {
 		return fmt.Errorf("ClamAV does not report archives behind other data (%s): copy packstation.yar to its signatures and restart it", r.Verdict)
 	}
 
@@ -96,7 +98,7 @@ func (e *Engine) Test(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("test with a virus at the end of a large file: %w", err)
 	}
-	if r.Verdict != Malicious {
+	if r.Verdict != scanner.Malicious {
 		return fmt.Errorf("ClamAV does not find a virus at the end of a large file (%s): set PCREMaxFileSize to 2047M", r.Verdict)
 	}
 
@@ -115,19 +117,19 @@ func (e *Engine) Test(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("test with a large file in an archive: %w", err)
 	}
-	if r.Verdict != Unknown || r.Gap != tooLarge {
+	if r.Verdict != scanner.Unknown || !slices.Contains(r.Gaps, tooLarge) {
 		return fmt.Errorf("ClamAV does not report files that are too large (%s): set AlertExceedsMax to yes, and StreamMaxLength, MaxFileSize and MaxScanSize to 2047M", r.Verdict)
 	}
 	return nil
 }
 
 // scanZip sends an archive while it is written.
-func (e *Engine) scanZip(ctx context.Context, fill func(*zip.Writer) error) (Result, error) {
+func (e *Engine) scanZip(ctx context.Context, fill func(*zip.Writer) error) (scanner.Result, error) {
 	return e.scanZipAfter(ctx, nil, fill)
 }
 
 // scanZipAfter puts other data in front of the archive.
-func (e *Engine) scanZipAfter(ctx context.Context, data []byte, fill func(*zip.Writer) error) (Result, error) {
+func (e *Engine) scanZipAfter(ctx context.Context, data []byte, fill func(*zip.Writer) error) (scanner.Result, error) {
 	r, w := io.Pipe()
 	defer r.Close() //nolint:errcheck // ends the writer if the scan has ended first
 	go func() {
@@ -135,6 +137,10 @@ func (e *Engine) scanZipAfter(ctx context.Context, data []byte, fill func(*zip.W
 		_ = w.CloseWithError(errors.Join(fill(z), z.Close()))
 	}()
 	return e.Scan(ctx, io.MultiReader(bytes.NewReader(data), r), 0)
+}
+
+func has(findings []string, prefix string) bool {
+	return slices.ContainsFunc(findings, func(name string) bool { return strings.HasPrefix(name, prefix) })
 }
 
 type zeros struct{}
