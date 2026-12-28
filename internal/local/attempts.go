@@ -150,21 +150,3 @@ func (a *attempts) sweep(now time.Time) {
 		}
 	}
 }
-
-// Networks counts failed attempts for each network, for requests without a username.
-type Networks struct{ attempts attempts }
-
-// NewNetworks returns an empty one.
-func NewNetworks(now func() time.Time) *Networks {
-	return &Networks{attempts{now: now, all: map[key]*failed{}}}
-}
-
-func (n *Networks) limits(ip string) []limit {
-	return []limit{{key: keyOf("network", networkOf(ip)), free: freeAttemptsNetwork}}
-}
-
-// Begin counts an attempt as failed. If it has to wait, it returns for how long, and does not count.
-func (n *Networks) Begin(ip string) time.Duration { return n.attempts.begin(n.limits(ip)) }
-
-// Undo takes back what Begin has counted, for an attempt that worked or was not checked to the end.
-func (n *Networks) Undo(ip string) { n.attempts.undo(n.limits(ip)) }

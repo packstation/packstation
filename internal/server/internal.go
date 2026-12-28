@@ -3,25 +3,26 @@ package server
 import (
 	"context"
 	"crypto/mldsa"
-	"crypto/x509"
 	"errors"
 	"log/slog"
-	"math"
 	"net/http"
 	"slices"
-	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/component"
-	"github.com/podcd/packstation/internal/local"
 	"github.com/podcd/packstation/internal/pki"
 )
 
 // maxCertificateBody is for the requests with a certificate request, which has about 7 KB as base64.
 const maxCertificateBody = 32 << 10
+
+// maxJoins is how many components can join at the same time. The others wait before they take a connection to the
+// database, which users need too.
+const maxJoins = 4
 
 // InternalOptions are what the internal port needs.
 type InternalOptions struct {
@@ -33,9 +34,11 @@ type InternalOptions struct {
 
 // internal is the port for workers and proxies. It has no endpoint for users, and the public port has none of these.
 type internal struct {
-	api   // for the answers
-	now   func() time.Time
-	joins *local.Networks
+	api     // for the answers
+	now     func() time.Time
+	joins   chan struct{} // one place for each join that is running
+	running sync.Map      // the certificates with a request to a route that takes one at a time
+	unknown fewLines
 }
 
 // peer is the component that sent a request.
@@ -51,13 +54,14 @@ type internalRoute struct {
 	kinds   []string // which components may use it. It has no default: every component would be too many.
 	handler func(w http.ResponseWriter, r *http.Request, p peer) error
 	joining func(w http.ResponseWriter, r *http.Request) error // without a certificate, instead of handler
+	single  bool                                               // one request at a time with the same certificate
 }
 
 // routes lists the endpoints of the internal port. Each one is described in api/internal.yaml.
 func (a *internal) routes() []internalRoute {
 	return []internalRoute{
 		{pattern: "POST /internal/v1/join", joining: a.join},
-		{pattern: "POST /internal/v1/renew", action: "component.renew", kinds: []string{component.Worker}, handler: a.renew},
+		{pattern: "POST /internal/v1/renew", action: "component.renew", kinds: []string{component.Worker}, handler: a.renew, single: true},
 	}
 }
 
@@ -66,7 +70,7 @@ func InternalHandler(o InternalOptions) http.Handler {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	a := &internal{api: api{Options{DB: o.DB, CA: o.CA, Log: o.Log}}, now: o.Now, joins: local.NewNetworks(o.Now)}
+	a := &internal{api: api{Options{DB: o.DB, CA: o.CA, Log: o.Log}}, now: o.Now, joins: make(chan struct{}, maxJoins), unknown: fewLines{log: o.Log}}
 	mux := http.NewServeMux()
 	for _, r := range a.routes() {
 		mux.HandleFunc(r.pattern, a.answer(func(w http.ResponseWriter, req *http.Request) error {
@@ -89,12 +93,21 @@ func (a *internal) certified(w http.ResponseWriter, r *http.Request, rt internal
 		a.refusedComponent(p.source, err, "")
 		return &problem{status: http.StatusForbidden, code: "certificate_required", message: "This needs a valid client certificate."}
 	}
+	if rt.single {
+		// They would wait for each other in the database, and each would hold a connection that users need. Another
+		// certificate of the same component does not count: it can be a stolen one.
+		if _, running := a.running.LoadOrStore(identity, nil); running {
+			w.Header().Set("Retry-After", "1")
+			return &problem{status: http.StatusTooManyRequests, code: "too_many_attempts", message: "The same request of this component is still running."}
+		}
+		defer a.running.Delete(identity)
+	}
 	p.shown = component.Shown{Identity: identity, Certificate: cert}
 	p.Component, err = component.Identify(ctx, a.DB, p.shown, a.now(), p.source)
 	switch {
 	case errors.Is(err, component.ErrNone):
 		a.refusedComponent(p.source, err, identity.ID)
-		return &problem{status: http.StatusForbidden, code: "not_registered", message: "This component is not registered any more."}
+		return notRegistered()
 	case errors.Is(err, component.ErrReplaced):
 		a.refusedComponent(p.source, err, identity.ID)
 		return certificateReplaced()
@@ -117,8 +130,47 @@ func (a *internal) certified(w http.ResponseWriter, r *http.Request, rt internal
 	return rt.handler(w, r, p)
 }
 
+// refusedComponent logs who was refused. Without an ID it can be anybody who reaches the port, so only some are logged.
 func (a *internal) refusedComponent(source audit.Source, reason error, id string) {
-	a.Log.Warn("component refused", "reason", reason, "component_id", id, "source_ip", source.IP, "correlation_id", source.CorrelationID)
+	warn := a.Log.Warn
+	if id == "" {
+		warn = a.unknown.warn
+	}
+	warn("component refused", "reason", reason, "component_id", id, "source_ip", source.IP, "correlation_id", source.CorrelationID)
+}
+
+// maxLines is how many lines fewLines writes in a minute.
+const maxLines = 60
+
+// fewLines is a log for what somebody can cause without limit. What it leaves out, it counts.
+type fewLines struct {
+	log *slog.Logger
+	mu  sync.Mutex
+	n   int // in this minute
+}
+
+func (f *fewLines) warn(message string, args ...any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.n++; f.n == 1 {
+		time.AfterFunc(time.Minute, f.count)
+	}
+	if f.n <= maxLines {
+		f.log.Warn(message, args...)
+	}
+}
+
+func (f *fewLines) count() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.n > maxLines {
+		f.log.Warn("more components were refused in the last minute than the log shows", "left_out", f.n-maxLines)
+	}
+	f.n = 0
+}
+
+func notRegistered() error {
+	return &problem{status: http.StatusForbidden, code: "not_registered", message: "This component is not registered any more."}
 }
 
 func certificateReplaced() error {
@@ -139,17 +191,22 @@ func (a *internal) join(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, nil)}
-	if wait := a.joins.Begin(source.IP); wait > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-		a.refusedComponent(source, errors.New("too many attempts"), "")
-		return &problem{status: http.StatusTooManyRequests, code: "too_many_attempts", message: "There were too many attempts. Wait before you try again."}
+	// Who hangs up leaves the queue. After that, the join goes on: ending it early costs the connection to the database.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
+	defer cancel()
+	select {
+	case a.joins <- struct{}{}:
+		defer func() { <-a.joins }()
+	case <-r.Context().Done():
+		return r.Context().Err()
+	case <-ctx.Done():
+		return unavailable()
 	}
-	issued, err := component.Join(r.Context(), a.DB, a.CA, in.Token, key, a.now(), source)
+	issued, err := component.Join(ctx, a.DB, a.CA, in.Token, key, a.now(), source)
 	if no := (*component.TokenError)(nil); errors.As(err, &no) {
 		a.refusedComponent(source, err, no.ComponentID)
 		return &problem{status: http.StatusForbidden, code: "join_refused", message: "This join token is not valid. Create a new one."} // the same for every reason
 	}
-	a.joins.Undo(source.IP)
 	if err != nil {
 		return err
 	}
@@ -175,12 +232,17 @@ func (a *internal) renew(w http.ResponseWriter, r *http.Request, p peer) error {
 	if err != nil {
 		return err
 	}
-	var cert *x509.Certificate
-	cert, err = component.Renew(r.Context(), a.DB, a.CA, p.shown, key, a.now())
-	if errors.Is(err, component.ErrReplaced) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
+	defer cancel()
+	cert, err := component.Renew(ctx, a.DB, a.CA, p.shown, key, a.now(), p.source)
+	switch {
+	case errors.Is(err, component.ErrNone): // removed since the check
+		a.refusedComponent(p.source, err, p.ID)
+		return notRegistered()
+	case errors.Is(err, component.ErrReplaced):
+		a.refusedComponent(p.source, err, p.ID)
 		return certificateReplaced()
-	}
-	if err != nil {
+	case err != nil:
 		return err
 	}
 	a.Log.Info("certificate renewed", "component_id", p.ID, "name", p.Name, "certificate_expires", cert.NotAfter)

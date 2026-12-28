@@ -190,11 +190,13 @@ func refused(ctx context.Context, db *pgxpool.Pool, c Component, shown Shown, by
 }
 
 // Renew issues the next certificate of a component. The current one works until ten minutes after the first use of the
-// new one. Only the current one can be renewed: else a copy of the one before could take its place.
-func Renew(ctx context.Context, db *pgxpool.Pool, ca *pki.CA, shown Shown, key *mldsa.PublicKey, now time.Time) (*x509.Certificate, error) {
+// new one. Only the current one can be renewed: else a copy of the one before could take its place. The error is ErrNone
+// or ErrReplaced if the component is refused.
+func Renew(ctx context.Context, db *pgxpool.Pool, ca *pki.CA, shown Shown, key *mldsa.PublicKey, now time.Time, by audit.Source) (*x509.Certificate, error) {
 	var cert *x509.Certificate
-	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		if _, err := lock(ctx, tx, shown.ID); err != nil {
+	var c Component
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
+		if c, err = lock(ctx, tx, shown.ID); err != nil {
 			return err
 		}
 		all, err := certificates(ctx, tx, shown.ID)
@@ -212,6 +214,11 @@ func Renew(ctx context.Context, db *pgxpool.Pool, ca *pki.CA, shown Shown, key *
 		_, err = tx.Exec(ctx, "UPDATE components SET certificates = $2 WHERE id = $1", shown.ID, all)
 		return err
 	})
+	if errors.Is(err, ErrReplaced) {
+		if failed := refused(ctx, db, c, shown, by); failed != nil {
+			err = failed
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("renew certificate: %w", err)
 	}

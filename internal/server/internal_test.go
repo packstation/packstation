@@ -21,11 +21,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/component"
 	"github.com/podcd/packstation/internal/pki"
 )
 
@@ -363,33 +365,209 @@ func TestInvalidJoin(t *testing.T) {
 	expect(t, "the token still works", p.join(token, p.key()), 201, "")
 }
 
-func TestTooManyJoins(t *testing.T) {
+// post sends a request that can wait for something, and says later what the answer was.
+func (p *port) post(ctx context.Context, cert *tls.Certificate, path, body string) <-chan answer {
+	if cert == nil {
+		cert = &tls.Certificate{}
+	}
+	done := make(chan answer, 1)
+	go func() {
+		tr := &http.Transport{TLSClientConfig: pki.ClientTLS(p.ca.Certificate, func() (*tls.Certificate, error) { return cert, nil }, p.now), ForceAttemptHTTP2: true}
+		defer tr.CloseIdleConnections()
+		a := answer{ResponseRecorder: httptest.NewRecorder()}
+		r, _ := http.NewRequestWithContext(ctx, "POST", p.url+path, strings.NewReader(body))
+		if res, err := tr.RoundTrip(r); err != nil {
+			if ctx.Err() == nil {
+				p.Errorf("%s: %v", path, err)
+			}
+		} else {
+			a.WriteHeader(res.StatusCode)
+			_, _ = io.Copy(a, res.Body)
+			_ = res.Body.Close()
+			a.Header().Set("Retry-After", res.Header.Get("Retry-After"))
+			_ = json.Unmarshal(a.Body.Bytes(), &a.body)
+		}
+		done <- a
+	}()
+	return done
+}
+
+// eventually waits until something is true.
+func (p *port) eventually(what string, is func() bool) {
+	p.Helper()
+	for end := time.Now().Add(10 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			p.Fatalf("not in time: %s", what)
+		}
+	}
+}
+
+// hold locks all components until the returned function is called.
+func (p *port) hold(change string) (release func()) {
+	p.Helper()
+	ctx := context.WithoutCancel(p.Context())
+	tx, err := p.db.Begin(ctx)
+	if err == nil {
+		_, err = tx.Exec(ctx, "SELECT FROM components FOR UPDATE")
+	}
+	if err == nil && change != "" {
+		_, err = tx.Exec(ctx, change)
+	}
+	if err != nil {
+		p.Fatal(err)
+	}
+	p.Cleanup(func() { _ = tx.Rollback(ctx) }) // if the test ends early, the server can still stop
+	return func() {
+		p.Helper()
+		if err := tx.Commit(ctx); err != nil {
+			p.Fatal(err)
+		}
+	}
+}
+
+func (p *port) waiting() (n int) {
+	p.Helper()
+	if err := p.db.QueryRow(p.Context(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n); err != nil {
+		p.Fatal(err)
+	}
+	return n
+}
+
+func TestManyJoins(t *testing.T) {
+	p := newPort(t)
+	const workers = 12
+	var bodies []string
+	for i := range workers {
+		_, token := newWorker(t, p.public, fmt.Sprint("scan-", i))
+		bodies = append(bodies, fmt.Sprintf(`{"token":%q,"certificate_request":%q}`, token, p.request(p.key())))
+	}
+	release := p.hold("")
+	var answers []<-chan answer
+	for _, b := range bodies[1:] {
+		answers = append(answers, p.post(t.Context(), nil, "/internal/v1/join", b))
+	}
+	p.eventually("four joins", func() bool { return p.waiting() >= maxJoins })
+	ctx, hangUp := context.WithCancel(t.Context())
+	gone := p.post(ctx, nil, "/internal/v1/join", bodies[0])
+	time.Sleep(200 * time.Millisecond)
+	if n := p.waiting(); n != maxJoins {
+		t.Errorf("%d joins use the database, not %d", n, maxJoins)
+	}
+	if n := p.db.Stat().AcquiredConns(); n > maxJoins+1 {
+		t.Errorf("%d connections are in use", n)
+	}
+	hangUp()
+	<-gone
+	time.Sleep(50 * time.Millisecond) // until the server knows
+	release()
+	for i, a := range answers {
+		expect(t, fmt.Sprint("join ", i+1), <-a, 201, "")
+	}
+	expect(t, "the one that hung up did not use its token", <-p.post(t.Context(), nil, "/internal/v1/join", bodies[0]), 201, "")
+}
+
+func TestWrongTokensDoNotKeepOthersOut(t *testing.T) {
 	p := newPort(t)
 	_, token := newWorker(t, p.public, "scan-1")
-	h := InternalHandler(InternalOptions{DB: p.db, CA: p.ca, Log: slog.New(slog.DiscardHandler), Now: p.now})
-	request := p.request(p.key())
-	join := func(token, ip string) answer {
-		r := httptest.NewRequestWithContext(t.Context(), "POST", "/internal/v1/join", strings.NewReader(fmt.Sprintf(`{"token":%q,"certificate_request":%q}`, token, request)))
-		r.RemoteAddr = ip + ":1"
-		a := answer{ResponseRecorder: httptest.NewRecorder()}
-		h.ServeHTTP(a.ResponseRecorder, r)
-		_ = json.Unmarshal(a.Body.Bytes(), &a.body)
-		return a
+	key := p.key()
+	for range 150 {
+		expect(t, "guess", p.join("pkj_x", key), 403, "join_refused")
 	}
-	for range 100 {
-		expect(t, "guess", join("pkj_x", "192.0.2.1"), 403, "join_refused")
+	if n := strings.Count(p.log.String(), "component refused"); n != maxLines {
+		t.Errorf("%d lines in the log, not %d", n, maxLines)
 	}
-	a := join(token, "192.0.2.1")
-	expect(t, "after 100 guesses", a, 429, "too_many_attempts")
-	if a.Header().Get("Retry-After") != "5" {
-		t.Errorf("Retry-After: %q", a.Header().Get("Retry-After"))
+	expect(t, "the right token", p.join(token, key), 201, "")
+	expect(t, "the same token again", p.join(token, key), 403, "join_refused")
+	if !strings.Contains(p.log.String(), "it was used before") {
+		t.Error("the refusal of a known token is not in the log")
 	}
-	for range 99 {
-		expect(t, "guess", join("pkj_x", "192.0.2.2"), 403, "join_refused")
+}
+
+func TestFewLines(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		out := &lockedBuffer{}
+		f := fewLines{log: slog.New(slog.NewTextHandler(out, nil))}
+		lines := func(want int, last string) {
+			t.Helper()
+			all := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if len(all) != want || !strings.Contains(all[len(all)-1], last) {
+				t.Errorf("%d lines, not %d. The last one is %s", len(all), want, all[len(all)-1])
+			}
+		}
+		for range 100 {
+			f.warn("refused")
+		}
+		lines(60, "refused")
+		time.Sleep(time.Minute + time.Second)
+		lines(61, "left_out=40")
+		for range 60 {
+			f.warn("refused")
+		}
+		time.Sleep(2 * time.Minute)
+		lines(121, "refused")
+	})
+}
+
+func TestOneRenewalAtATime(t *testing.T) {
+	p := newPort(t)
+	w, other := p.joined("scan-1"), p.joined("scan-2")
+	previous := w.cert
+	w.cert = w.renew(previous)
+	w.use("before", w.cert, "") // the first request of a minute is recorded, which would wait for the lock
+	other.use("before", other.cert, "")
+	body := fmt.Sprintf(`{"certificate_request":%q}`, w.request(w.key))
+	release := p.hold("")
+	first := p.post(t.Context(), w.cert, "/internal/v1/renew", body)
+	p.eventually("a renewal", func() bool { return p.waiting() == 1 })
+	second := <-p.post(t.Context(), w.cert, "/internal/v1/renew", body)
+	expect(t, "a second one", second, 429, "too_many_attempts")
+	if got := second.Header().Get("Retry-After"); got != "1" {
+		t.Errorf("Retry-After: %q", got)
 	}
-	expect(t, "from another network", join(token, "192.0.2.2"), 201, "")
-	expect(t, "a join that worked does not count", join("pkj_x", "192.0.2.2"), 403, "join_refused")
-	expect(t, "after 100 guesses there", join("pkj_x", "192.0.2.2"), 429, "too_many_attempts")
+	others := p.post(t.Context(), other.cert, "/internal/v1/renew", fmt.Sprintf(`{"certificate_request":%q}`, other.request(other.key)))
+	p.eventually("the renewal of another component", func() bool { return p.waiting() == 2 })
+	// A copy of an older certificate cannot keep the component from renewing, and the other way round.
+	copied := p.post(t.Context(), previous, "/internal/v1/renew", body)
+	p.eventually("the renewal with another certificate", func() bool { return p.waiting() == 3 })
+	release()
+	expect(t, "the copy", <-copied, 403, "certificate_replaced")
+	expect(t, "the first one", <-first, 201, "")
+	expect(t, "the other component", <-others, 201, "")
+	w.renew(w.cert)
+}
+
+func TestRemovedWhileRenewing(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("scan-1")
+	w.use("before", w.cert, "")
+	release := p.hold("UPDATE components SET removed_at = now()")
+	renewal := p.post(t.Context(), w.cert, "/internal/v1/renew", fmt.Sprintf(`{"certificate_request":%q}`, w.request(w.key)))
+	p.eventually("the renewal", func() bool { return p.waiting() == 1 })
+	release()
+	expect(t, "renew", <-renewal, 403, "not_registered")
+	if _, refused, _ := strings.Cut(p.log.String(), "component refused"); !strings.Contains(refused, w.id) {
+		t.Errorf("the log does not name the component: %s", p.log)
+	}
+}
+
+// The previous certificate still works for a while, but it cannot be renewed: that can be a copy.
+func TestRenewalWithThePreviousCertificate(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("scan-1")
+	second := w.renew(w.cert)
+	w.use("second", second, "")
+	w.use("the previous one", w.cert, "")
+	for range 2 {
+		a := w.send(w.cert, "POST", "/internal/v1/renew", fmt.Sprintf(`{"certificate_request":%q}`, w.request(w.key)))
+		expect(t, "renew the previous one", a, 403, "certificate_replaced")
+	}
+	if n := strings.Count(p.log.String(), "component refused"); n != 2 {
+		t.Errorf("%d refusals in the log", n)
+	}
+	e := p.events("component.connect")
+	if len(e) != 1 || e[0].Result != audit.Refused || e[0].Actor.ID != w.id || e[0].Details["reason"] != "replaced_certificate" {
+		t.Errorf("recorded: %+v", e) // once an hour
+	}
 }
 
 func TestWithoutACertificate(t *testing.T) {
@@ -447,10 +625,20 @@ func TestFirstUseAtTheSameTime(t *testing.T) {
 	p := newPort(t)
 	w := p.joined("scan-1")
 	second := w.renew(w.cert)
+	identify := func(what string, cert *tls.Certificate) { // a renewal would allow only one at a time
+		state := &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert.Leaf}, VerifiedChains: [][]*x509.Certificate{{cert.Leaf, p.ca.Certificate}}}
+		identity, leaf, err := pki.Component(state, p.now())
+		if err == nil {
+			_, err = component.Identify(t.Context(), p.db, component.Shown{Identity: identity, Certificate: leaf}, p.now(), audit.Source{CorrelationID: "c"})
+		}
+		if err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Go(func() { w.use("second", second, "") })
-		wg.Go(func() { w.use("first", w.cert, "") })
+		wg.Go(func() { identify("second", second) })
+		wg.Go(func() { identify("first", w.cert) })
 	}
 	wg.Wait()
 }
@@ -506,7 +694,7 @@ func TestCertificateAfterARestore(t *testing.T) {
 	}
 	second := w.renew(w.cert)
 	w.use("second", second, "")
-	exec("UPDATE components SET certificates = $1::jsonb || '{\"last\": 1001, \"forgotten_after\": 1, \"forgotten_to\": 1001}'", string(backup))
+	exec("UPDATE components SET certificates = $1::jsonb", string(backup))
 	w.use("second, after the restore", second, "")
 	p.later(10 * time.Minute)
 	w.use("the one from the backup", w.cert, "certificate_replaced")

@@ -114,7 +114,7 @@ components:
             - `not_registered` (403): the component was removed
             - `forbidden` (403): this kind of component cannot do this
             - `join_refused` (403): the join token is unknown, used, replaced or expired
-            - `too_many_attempts` (429)
+            - `too_many_attempts` (429): another renewal with this certificate is running
           enum: [bad_request, certificate_required, certificate_replaced, not_registered, forbidden, join_refused, not_found, method_not_allowed, too_large, invalid, too_many_attempts, unavailable, internal]
         message: {type: string}
         fields:
