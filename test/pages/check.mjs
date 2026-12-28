@@ -161,6 +161,11 @@ await run(`fetch(document.querySelector('main form').action, { method: 'POST' })
 await loads(() => run(`document.querySelector('main form').requestSubmit()`));
 await look('rob: a scan that has started already');
 await send('rob', '/files/sub_more9'); // scans it again
+for (const id of ['sub_more1', 'sub_more2', 'sub_more3']) {
+  await open(`/files/${id}`);
+  await run(`document.querySelectorAll('main details').forEach((d) => { d.open = true; })`);
+  await look(`rob: everything unfolded in ${id}`);
+}
 
 await signIn('uma');
 await walk('uma', '/', '/queue/retry', '/queue/all', '/files', '/files/new', '/files/sub_receiving/upload');
