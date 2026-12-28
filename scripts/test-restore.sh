@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 IMAGE=${IMAGE:?set it to the image to test}
 command -v jq >/dev/null || { echo "jq is missing: the guide needs it to compare the audit events" >&2; exit 1; }
-POSTGRES=docker.io/library/postgres:17.11-alpine
+POSTGRES=$(scripts/image.sh postgres)
 DEX=ghcr.io/dexidp/dex:v2.46.1
 
 name=packstation-restore-$$

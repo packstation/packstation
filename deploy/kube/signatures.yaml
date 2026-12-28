@@ -1,0 +1,28 @@
+# Downloads the signatures for ClamAV.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${PACKSTATION_NAME}-signatures
+  annotations:
+    io.podman.annotations.pids-limit/freshclam: "20"
+spec:
+  restartPolicy: Always
+  containers:
+    - name: freshclam
+      image: "${CLAMAV_IMAGE}"
+      command:
+        - sh
+        - -c
+        - cp /etc/clamav/packstation.* /var/lib/clamav/ && exec freshclam --daemon --foreground --stdout --config-file=/etc/clamav/freshclam.conf
+      securityContext: {runAsUser: 100, runAsGroup: 101, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 2Gi, cpu: "1"}}
+      volumeMounts:
+        - {name: config, mountPath: "/etc/clamav/freshclam.conf:ro,z"}
+        - {name: ldb, mountPath: "/etc/clamav/packstation.ldb:ro,z"}
+        - {name: yar, mountPath: "/etc/clamav/packstation.yar:ro,z"}
+        - {name: signatures, mountPath: /var/lib/clamav} # the first start copies the signatures of the image into it
+  volumes:
+    - {name: config, hostPath: {path: ../freshclam.conf, type: File}}
+    - {name: ldb, hostPath: {path: ../packstation.ldb, type: File}}
+    - {name: yar, hostPath: {path: ../packstation.yar, type: File}}
+    - {name: signatures, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-signatures"}}

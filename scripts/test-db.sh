@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-SERVER=docker.io/library/postgres:17.11-alpine
+SERVER=$(scripts/image.sh postgres)
 
 id=
 out=$(mktemp -d)

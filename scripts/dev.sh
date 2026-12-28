@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-POSTGRES=docker.io/library/postgres:17.11-alpine
+POSTGRES=$(scripts/image.sh postgres)
 DEX=ghcr.io/dexidp/dex:v2.46.1
 port=${PORT:-8080}
 url=https://localhost:$port

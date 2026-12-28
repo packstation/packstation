@@ -1,0 +1,38 @@
+# ClamAV reads files from people you may not trust, so it reaches nothing but the worker: play.sh starts it with an internal
+# network.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${PACKSTATION_NAME}-clamav
+  annotations:
+    io.podman.annotations.pids-limit/clamd: "100"
+spec:
+  restartPolicy: Always
+  # No name server there: an internal network of Podman also looks up names of the internet.
+  dnsPolicy: None
+  dnsConfig: {nameservers: [127.0.0.1]}
+  containers:
+    - name: clamd
+      image: "${CLAMAV_IMAGE}"
+      # After a crash, old files are left. When the disk is full, ClamAV can call an archive clean that it could not unpack.
+      # The pod with the signatures copies the rules of Packstation.
+      command:
+        - sh
+        - -c
+        - |
+          rm -rf /var/log/clamav/*
+          until [ -s /var/lib/clamav/packstation.ldb ] && [ -s /var/lib/clamav/packstation.yar ]; do sleep 1; done
+          exec clamd --config-file=/etc/clamav/clamd.conf
+      env:
+        - {name: TMPDIR, value: /var/log/clamav} # belongs to this user in the image. /tmp is in memory.
+        - {name: TZ, value: UTC}
+      securityContext: {runAsUser: 100, runAsGroup: 101, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 5Gi, cpu: "2"}}
+      volumeMounts:
+        - {name: config, mountPath: "/etc/clamav/clamd.conf:ro,z"}
+        - {name: signatures, mountPath: "/var/lib/clamav:ro"}
+        - {name: scanning, mountPath: /var/log/clamav} # the files while they are scanned, up to 16 GB
+  volumes:
+    - {name: config, hostPath: {path: ../clamd.conf, type: File}}
+    - {name: signatures, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-signatures"}}
+    - {name: scanning, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-scanning"}}

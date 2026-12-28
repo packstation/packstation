@@ -1,0 +1,27 @@
+# nginx opens port 443, and reaches main over a Unix socket. It uses the network of the host. Behind a published port, Podman
+# without root gives it one address for all clients, and the limits for one address would then stop everybody.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${PACKSTATION_NAME}-nginx
+  annotations:
+    io.podman.annotations.pids-limit/nginx: "50"
+spec:
+  hostNetwork: true
+  restartPolicy: Always
+  containers:
+    - name: nginx
+      image: "${NGINX_IMAGE}"
+      # nginx, in the group of main, which owns the socket
+      securityContext: {runAsUser: 101, runAsGroup: 65532, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 256Mi, cpu: "1"}}
+      volumeMounts:
+        - {name: nginx, mountPath: "/etc/nginx/nginx.conf:ro,z"}
+        - {name: site, mountPath: "/etc/nginx/conf.d/default.conf:ro,z"}
+        - {name: tls, mountPath: "/etc/nginx/tls:ro,z"}
+        - {name: web-socket, mountPath: "/run/packstation:ro"}
+  volumes:
+    - {name: nginx, hostPath: {path: nginx.conf, type: File}}
+    - {name: site, hostPath: {path: ../nginx.conf, type: File}}
+    - {name: tls, hostPath: {path: ../compose/secrets/tls, type: Directory}}
+    - {name: web-socket, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-web-socket"}}

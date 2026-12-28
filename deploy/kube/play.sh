@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Starts Packstation with podman kube play. See docs/deployment.md.
+#
+#   ./play.sh main                start the main instance with its database and nginx, or start it again after a change
+#   ./play.sh worker              the same for a worker with ClamAV
+#   ./play.sh database            start only the database
+#   ./play.sh run COMMAND...      run a command of packstation, for example: ./play.sh run init --admin-user ada
+#   ./play.sh down                remove the containers of all parts. The volumes stay.
+#
+# The settings PACKSTATION_IMAGE and PACKSTATION_WORKER_URL come from ../compose/.env. PACKSTATION_NAME is the start of all
+# names, by default packstation.
+set -euo pipefail
+cd "$(dirname "$0")"
+args= # for "run"; the shell can have a variable with this name
+
+# One at a time: two would replace the pods of each other. The containers must not keep the lock.
+exec 9<play.sh
+flock -n 9 || { echo "waiting for another play.sh" >&2; flock 9; }
+podman() { command podman "$@" 9<&-; }
+
+setting() { # name, default. A variable of the shell comes before the file.
+  local value=${!1:-}
+  if [ -z "$value" ] && [ -e ../compose/.env ]; then
+    value=$(sed -n "s/^$1=//p" ../compose/.env | tail -1)
+    case $value in \"*\" | \'*\') value=${value:1:-1} ;; esac # as Compose does
+  fi
+  value=${value:-${2:-}}
+  [ -n "$value" ] || { echo "set $1 in deploy/compose/.env" >&2; return 1; }
+  printf '%s' "$value"
+}
+name=$(setting PACKSTATION_NAME packstation)
+
+# The images of others have their versions in one place, the Compose files.
+image() { sed -n "s#^ *image: \(.*/$1:.*\)#\1#p" ../compose/compose.*.yaml | sort -u; }
+
+# Relative paths in the files start in this directory.
+# shellcheck disable=SC2016 # the files have the variables, not this script
+play() { # file, options of podman kube play
+  local yaml image='' url='' part
+  yaml=$(cat "$1.yaml")
+  case $yaml in *'${PACKSTATION_IMAGE}'*) image=$(setting PACKSTATION_IMAGE) ;; esac
+  case $yaml in *'${PACKSTATION_WORKER_URL}'*) url=$(setting PACKSTATION_WORKER_URL) ;; esac
+  yaml=${yaml//'${PACKSTATION_NAME}'/"$name"}
+  yaml=${yaml//'${PACKSTATION_IMAGE}'/"$image"}
+  yaml=${yaml//'${PACKSTATION_WORKER_URL}'/"$url"}
+  for part in postgres nginx clamav; do yaml=${yaml//"\${${part^^}_IMAGE}"/"$(image "$part")"}; done
+  if [ -n "$args" ]; then # one command of packstation, next to the pod that serves
+    yaml=${yaml/"name: $name-main"/"name: $name-run"}
+    yaml=${yaml/'args: [serve]'/"args: [$args]"}
+    yaml=${yaml/'restartPolicy: Always'/'restartPolicy: Never'}
+    yaml=$(sed '/^ *ports:/d' <<<"$yaml")
+  fi
+  podman kube play --quiet --replace "${@:2}" - <<<"$yaml" >/dev/null
+}
+
+once() { # pod, file
+  local status=0
+  play "$2" --network none --start=false
+  podman start --attach "$name-$1-packstation" || status=$?
+  podman pod rm --force "$name-$1" >/dev/null
+  return "$status"
+}
+
+database() {
+  play database --network none
+  local tries=0
+  # While the image sets itself up, another process has the number 1.
+  until podman exec "$name-database-postgres" sh -c 'pg_isready -q && [ "$(cat /proc/1/comm)" = postgres ]' 2>/dev/null; do
+    [ $((tries += 1)) -le 120 ] || { echo "the database does not start, see: podman logs $name-database-postgres" >&2; return 1; }
+    sleep 0.5
+  done
+}
+
+nginx() {
+  play nginx
+  local tries=0
+  until podman exec "$name-nginx-nginx" test -s /tmp/nginx.pid 2>/dev/null; do # it writes this file when its ports are open
+    [ $((tries += 1)) -le 40 ] || {
+      echo "nginx does not start: $(podman logs "$name-nginx-nginx" 2>&1 | grep -F '[emerg]' | grep -v 'still could not' | tail -1)" >&2
+      return 1
+    }
+    sleep 0.5
+  done
+}
+
+# Nothing can go from one isolated network to another.
+network() { podman network create --ignore --opt isolate=true "$1" >/dev/null; }
+internal() { # A network that is there already keeps its settings, and could lead to the internet.
+  podman network create --ignore --internal "$1" >/dev/null
+  [ "$(podman network inspect "$1" --format '{{.Internal}}')" = true ] ||
+    { echo "the network $1 is not internal: stop the containers that use it, run podman network rm $1, and try again" >&2; return 1; }
+}
+
+case ${1:-} in
+  main)
+    network "$name-public" # for the identity provider, and for workers on other hosts
+    internal "$name-main"  # for a worker on this host
+    database
+    once migrate migrate
+    play main --network "$name-public" --network "$name-main:alias=main"
+    nginx
+    ;;
+  worker)
+    url=$(setting PACKSTATION_WORKER_URL)
+    case $url in
+      https://main:*) to_main=$name-main && internal "$to_main" ;;
+      *) to_main=$name-worker && network "$to_main" ;;
+    esac
+    internal "$name-scan"
+    network "$name-updates"
+    play signatures --network "$name-updates"
+    play clamav --network "$name-scan:alias=clamav"
+    play worker --network "$to_main" --network "$name-scan"
+    ;;
+  database) database ;;
+  run)
+    [ $# -gt 1 ] || { echo "name a command, for example: ./play.sh run init --admin-user ada" >&2; exit 2; }
+    case "$*" in *$'\n'*) echo "an argument cannot have a line break" >&2; exit 2 ;; esac
+    [ "$(podman pod inspect "$name-database" --format '{{.State}}' 2>/dev/null)" = Running ] || database
+    once migrate migrate
+    args=$(printf '%s\n' "${@:2}" | sed 's/[\\"]/\\&/g; s/.*/"&"/' | paste -sd, -)
+    once run main
+    ;;
+  down)
+    pods=("$name-nginx" "$name-worker" "$name-clamav" "$name-signatures" "$name-main" "$name-migrate" "$name-run")
+    podman pod stop --ignore "${pods[@]}" >/dev/null
+    podman pod stop --ignore "$name-database" >/dev/null
+    podman pod rm --ignore "${pods[@]}" "$name-database" >/dev/null
+    ;;
+  *) sed -n '2,/^set/{/^set/d;s/^# \{0,1\}//p}' play.sh; exit 2 ;;
+esac

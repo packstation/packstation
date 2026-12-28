@@ -1,0 +1,36 @@
+# The database. It has no network: play.sh starts it with --network none. PostgreSQL asks the kernel which user connects.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${PACKSTATION_NAME}-database
+  annotations:
+    io.podman.annotations.pids-limit/postgres: "200"
+spec:
+  restartPolicy: Always
+  terminationGracePeriodSeconds: 60
+  containers:
+    - name: postgres
+      image: "${POSTGRES_IMAGE}"
+      # The image asks for a password, but nothing can log in with one.
+      command: [sh, -c, 'POSTGRES_PASSWORD=$(head -c 24 /dev/urandom | base64) exec docker-entrypoint.sh "$@"', sh]
+      args:
+        - postgres
+        - --listen-addresses=
+        - --hba-file=/etc/postgresql/pg_hba.conf
+        - --ident-file=/etc/postgresql/pg_ident.conf
+      securityContext: {runAsUser: 70, runAsGroup: 70, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 1Gi, cpu: "2"}}
+      volumeMounts:
+        - {name: hba, mountPath: "/etc/postgresql/pg_hba.conf:ro,z"}
+        - {name: ident, mountPath: "/etc/postgresql/pg_ident.conf:ro,z"}
+        - {name: passwd, mountPath: "/etc/passwd:ro,z"}
+        - {name: setup, mountPath: "/docker-entrypoint-initdb.d/setup.sql:ro,z"}
+        - {name: database, mountPath: /var/lib/postgresql/data}
+        - {name: database-socket, mountPath: /var/run/postgresql}
+  volumes:
+    - {name: hba, hostPath: {path: ../compose/postgres/pg_hba.conf, type: File}}
+    - {name: ident, hostPath: {path: ../compose/postgres/pg_ident.conf, type: File}}
+    - {name: passwd, hostPath: {path: ../compose/postgres/passwd, type: File}}
+    - {name: setup, hostPath: {path: ../compose/postgres/setup.sql, type: File}}
+    - {name: database, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-database"}}
+    - {name: database-socket, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-database-socket"}}
