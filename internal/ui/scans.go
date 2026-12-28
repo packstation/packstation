@@ -52,6 +52,8 @@ func (e *evaluation) because() string {
 		return "No audience requested"
 	case e.Reason.Code == "default":
 		return "No rule matches"
+	case e.Reason.Code == "uploader_groups_unknown":
+		return "Groups of the uploader unknown"
 	}
 	return ""
 }
@@ -62,7 +64,7 @@ func (f file) Scan() *condition {
 	if f.State != "PENDING_RELEASE" || f.Evaluation == nil {
 		return nil
 	}
-	verdict := map[string]string{"suspicious": "SUSPICIOUS", "unknown": "UNKNOWN", "rule": "CLEAN", "default": "CLEAN"}[f.Evaluation.Reason.Code]
+	verdict := map[string]string{"suspicious": "SUSPICIOUS", "unknown": "UNKNOWN", "rule": "CLEAN", "default": "CLEAN", "uploader_groups_unknown": "CLEAN"}[f.Evaluation.Reason.Code]
 	if verdict == "" {
 		return nil
 	}

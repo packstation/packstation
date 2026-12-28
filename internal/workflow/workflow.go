@@ -116,6 +116,7 @@ type Audience struct {
 type Submission struct {
 	Source         audit.Source // the uploader
 	UploaderGroups []string     // all groups of the uploader now
+	GroupsUnknown  bool         // the token did not name those of the identity provider
 	Filename       string
 	Audience       *Audience // nil if none was requested
 	Destinations   []string
@@ -126,12 +127,12 @@ func Create(ctx context.Context, tx pgx.Tx, s Submission) (string, error) {
 	sub := id.New("sub")
 	var at time.Time
 	err := tx.QueryRow(ctx, `
-		INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations,
+		INSERT INTO submissions (id, uploader, uploader_groups, uploader_groups_unknown, filename, requested_audience, requested_destinations,
 			state, created_at, state_changed_at, responsible_groups, responsible_users)
-		SELECT $1, $2, coalesce($3::text[], '{}'), $4, $5, $6, $7, t, t, coalesce(a.responsible_groups, '{}'), coalesce(a.responsible_users, '{}')
+		SELECT $1, $2, coalesce($3::text[], '{}'), $8, $4, $5, $6, $7, t, t, coalesce(a.responsible_groups, '{}'), coalesce(a.responsible_users, '{}')
 		FROM clock_timestamp() t LEFT JOIN service_accounts a ON a.user_id = $2
 		RETURNING created_at`,
-		sub, s.Source.Actor.ID, s.UploaderGroups, s.Filename, s.Audience, s.Destinations, Receiving).Scan(&at)
+		sub, s.Source.Actor.ID, s.UploaderGroups, s.Filename, s.Audience, s.Destinations, Receiving, s.GroupsUnknown).Scan(&at)
 	if err != nil {
 		return "", fmt.Errorf("create submission: %w", err)
 	}

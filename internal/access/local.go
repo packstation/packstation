@@ -322,7 +322,7 @@ func IdentifyLocal(ctx context.Context, db *pgxpool.Pool, user string, setups in
 // account is another account of the same person.
 type account struct {
 	ID     string
-	Groups []string // all of them, those of the provider from its newest token
+	Groups []string // all of them, those of the provider from its newest token. If no token named them, also the missing ones.
 	// When the two were connected. Two local users are connected through a user of the provider, each for its own time.
 	Since, Until           time.Time
 	OtherSince, OtherUntil time.Time
@@ -351,7 +351,8 @@ func otherAccounts(ctx context.Context, db querier, user string) ([]account, err
 			UNION ALL
 			SELECT c.local_user, p.since, p.until, c.since, c.until FROM provider p JOIN connection c ON c.user_id = p.id WHERE c.local_user <> $1
 		)
-		SELECT u.id, ARRAY(SELECT unnest(u.token_groups) UNION SELECT group_name FROM group_members m WHERE m.user_id = u.id OR m.member_group = ANY (u.token_groups)),
+		SELECT u.id, ARRAY(SELECT unnest(u.token_groups) UNION SELECT group_name FROM group_members m WHERE m.user_id = u.id OR m.member_group = ANY (u.token_groups)) ||
+				CASE WHEN u.token_groups IS NULL AND u.issuer NOT IN ('local', 'service') THEN `+missingGroups+` END,
 			o.since, o.until, o.other_since, o.other_until
 		FROM other o JOIN users u ON u.id = o.id`, user)
 	if err != nil {

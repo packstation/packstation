@@ -43,7 +43,7 @@ func identifyLocal(t *testing.T, db *pgxpool.Pool, user string) User {
 func TestOwnUploadOfAnotherAccount(t *testing.T) {
 	db := dbtest.New(t)
 	me := auth.Token{Subject: "me", Groups: []string{"team", "releasers"}}
-	provider, other := identify(t, db, me).ID, identify(t, db, auth.Token{Subject: "other"}).ID
+	provider, other := identify(t, db, me).ID, identify(t, db, auth.Token{Subject: "other", Groups: []string{}}).ID
 	one, two, was, never := localUser(t, db, "one", provider), localUser(t, db, "two", provider), localUser(t, db, "was", provider), localUser(t, db, "never", other)
 	change(t, db, func(tx pgx.Tx) error {
 		g, err := RegisterGroup(t.Context(), tx, "local:desk", "", operator)

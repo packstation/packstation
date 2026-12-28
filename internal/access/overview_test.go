@@ -126,8 +126,15 @@ func TestNewestToken(t *testing.T) {
 	}
 	send(hour, "a")
 	want("another one of the same second", hour, "a")
-	send(hour.Add(time.Minute))
-	want("a newer one without groups", hour.Add(time.Minute), "")
+	send(hour.Add(time.Minute), []string{}...)
+	want("a newer one with an empty claim", hour.Add(time.Minute), "")
+	send(hour.Add(2*time.Minute), "c")
+	send(hour.Add(3 * time.Minute)) // nil
+	want("a newer one without the claim", hour.Add(2*time.Minute), "c")
+
+	if o := overview(t, db, identify(t, db, auth.Token{Subject: "never"}).ID); o.GroupsAt != nil || !o.Rights.GroupsUnknown() {
+		t.Errorf("only a token without the claim: %+v", o)
+	}
 
 	// A clock that is ahead must not keep later tokens out.
 	send(time.Now().Add(24*time.Hour), "ahead")

@@ -82,14 +82,22 @@ type User struct {
 	Name        string
 	Source      string   // where they signed in: the issuer of the token, Local or Service
 	Username    string   // only of a local user
-	Directory   []string // groups in the token of this request
+	Directory   []string // groups in the token of this request; nil if it does not name them, see GroupsUnknown
 	Groups      []string // all groups: those and the ones of Packstation
 	Permissions []Permission
 	Uploads     *Limit // whose uploads the permissions of a releaser are for; nil: all
 
-	token    string    // ID of the token of a service account
-	setups   int       // of a local user: how many setup codes there were when the request began
-	accounts []account // other accounts of this person, only for a user who can release files
+	token  string // ID of the token of a service account
+	setups int    // of a local user: how many setup codes there were when the request began
+	// Only for a user who can release files:
+	accounts []account // other accounts of this person
+	missing  []string  // groups that the user can be in, but the token does not say it. anyDirectory stands for those of the provider.
+}
+
+// GroupsUnknown reports whether the token did not say in which groups of the identity provider the user is. That is not
+// the same as being in none: it never gives a right, but a restriction for a group can apply.
+func (u User) GroupsUnknown() bool {
+	return u.Directory == nil && u.Source != Local && u.Source != Service
 }
 
 // Can reports whether the user has at least one of the permissions.
@@ -136,9 +144,10 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token) (User, error)
 		}
 		u.Name = name
 	}
-	// A person can use an older token of another application at the same time. Only the newest one is kept.
-	if at := issuedAt(t, time.Now()); tokenAt == nil || at.After(*tokenAt) || at.Equal(*tokenAt) && !slices.Equal(t.Groups, tokenGroups) {
-		if _, err := db.Exec(ctx, "UPDATE users SET token_groups = coalesce($2::text[], '{}'), token_at = $3 WHERE id = $1 AND (token_at IS NULL OR token_at <= $3)", u.ID, t.Groups, at); err != nil {
+	// A person can use an older token of another application at the same time. Only the newest one is kept. One that does
+	// not name the groups says nothing about them.
+	if at := issuedAt(t, time.Now()); t.Groups != nil && (tokenAt == nil || at.After(*tokenAt) || at.Equal(*tokenAt) && !slices.Equal(t.Groups, tokenGroups)) {
+		if _, err := db.Exec(ctx, "UPDATE users SET token_groups = $2, token_at = $3 WHERE id = $1 AND (token_at IS NULL OR token_at <= $3)", u.ID, t.Groups, at); err != nil {
 			return User{}, fmt.Errorf("identify user: %w", err)
 		}
 	}
@@ -179,12 +188,29 @@ func (u *User) readRights(ctx context.Context, db querier) (err error) {
 	if err := u.readGrants(ctx, db); err != nil {
 		return err
 	}
-	u.accounts = nil
-	if u.Can(SubmissionsRelease) {
-		u.accounts, err = otherAccounts(ctx, db, u.ID)
+	u.accounts, u.missing = nil, nil
+	if !u.Can(SubmissionsRelease) {
+		return nil
 	}
+	if u.GroupsUnknown() {
+		rows, err := db.Query(ctx, "SELECT "+missingGroups)
+		if err != nil {
+			return fmt.Errorf("read groups: %w", err)
+		}
+		if u.missing, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[[]string]); err != nil {
+			return fmt.Errorf("read groups: %w", err)
+		}
+	}
+	u.accounts, err = otherAccounts(ctx, db, u.ID)
 	return err
 }
+
+// anyDirectory stands for every group of the identity provider. No group has this name.
+const anyDirectory = ""
+
+// missingGroups selects the groups that somebody can be in whose token does not name any: all of the identity provider,
+// and those of Packstation that have one of them as a member.
+const missingGroups = "ARRAY(SELECT DISTINCT group_name FROM group_members WHERE member_group IS NOT NULL) || ARRAY['" + anyDirectory + "']"
 
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)

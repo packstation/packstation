@@ -128,6 +128,10 @@ func TestVerify(t *testing.T) {
 		"one group as text":               {map[string]any{"groups": "a"}, Token{Subject: "ada", Groups: []string{"a"}}, ""},
 		"groups of another kind":          {map[string]any{"groups": map[string]string{"a": "b"}}, Token{Subject: "ada"}, ""},
 		"groups that are not all text":    {map[string]any{"groups": []any{"a", 1}}, Token{Subject: "ada"}, ""},
+		"groups that are null":            {map[string]any{"groups": nil}, Token{Subject: "ada"}, ""},
+		"groups that are empty text":      {map[string]any{"groups": ""}, Token{Subject: "ada"}, ""},
+		"an empty list of groups":         {map[string]any{"groups": []string{}}, Token{Subject: "ada", Groups: []string{}}, ""},
+		"only groups of Packstation":      {map[string]any{"groups": []string{"local:x"}}, Token{Subject: "ada", Groups: []string{}}, ""},
 		"a group nobody can store":        {map[string]any{"groups": []string{"a", "b\x00", strings.Repeat("x", 256)}}, Token{Subject: "ada", Groups: []string{"a"}}, ""},
 
 		"a long name and email are cut": {

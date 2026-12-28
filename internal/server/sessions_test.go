@@ -375,6 +375,35 @@ func TestExpiredAccessToken(t *testing.T) {
 	expect(t, "second refresh", j.call(t, s, "GET", "/api/v1/me"), http.StatusOK, "")
 }
 
+// A session keeps the difference between a token without the groups claim and one with an empty claim. So does a file.
+func TestSessionWithoutTheGroups(t *testing.T) {
+	s := newSite(t)
+	if _, err := s.db.Exec(t.Context(), "INSERT INTO grants (id, role, group_name) VALUES ('gr_1', 'submitter', 'local:everyone')"); err != nil {
+		t.Fatal(err)
+	}
+	upload := func(j jar, want bool) {
+		t.Helper()
+		a := j.send(t, s, "POST", submissions, `{"filename":"f"}`, "Sec-Fetch-Site", "same-origin")
+		expect(t, "create", a, http.StatusCreated, "")
+		var unknown bool
+		if err := s.db.QueryRow(t.Context(), "SELECT uploader_groups_unknown FROM submissions WHERE id = $1", text(a, "id")).Scan(&unknown); err != nil || unknown != want {
+			t.Errorf("groups unknown: %v, %v, want %v", unknown, err, want)
+		}
+	}
+	s.provider.Access["groups"] = nil
+	upload(signedInBrowser(t, s), true)
+	s.provider.Set(func() { s.provider.Access["groups"] = []string{} })
+	j := signedInBrowser(t, s)
+	upload(j, false)
+	s.provider.Set(func() { s.provider.Access["groups"], s.provider.Lifetime = nil, 150*time.Minute })
+	s.now = s.now.Add(61 * time.Minute)
+	upload(j, true)
+	upload(j, true) // now with what the refresh has stored
+	s.provider.Set(func() { s.provider.Access["groups"] = []string{} })
+	s.now = s.now.Add(119 * time.Minute)
+	upload(j, false)
+}
+
 func TestRefreshEndsTheSession(t *testing.T) {
 	for name, change := range map[string]func(*authtest.Provider){
 		"refused":          func(p *authtest.Provider) { p.Refuse = "invalid_grant" },

@@ -6,8 +6,8 @@ CREATE TABLE users (
     subject    text NOT NULL, -- the user ID claim
     name       text,          -- name and email are for display only: they can change or be reused
     email      text,
-    token_groups text[] NOT NULL DEFAULT '{}', -- in the newest token. Only to show who has access: rights come from the token of a request.
-    token_at     timestamptz,                  -- when that token was issued
+    token_groups text[],      -- in the newest token that named them, null if none did. Rights come only from the token of a request.
+    token_at     timestamptz, -- when that token was issued
     blocked_at timestamptz,   -- set: every request is refused
     blocked_by text REFERENCES users, -- null: a command on the host, and only there it can be undone
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -66,7 +66,7 @@ CREATE TABLE sessions (
     id_hash          bytea PRIMARY KEY, -- SHA-256 of the ID, which only the browser has
     user_id          text NOT NULL REFERENCES users,
     client_id        text NOT NULL,
-    token_groups     text[] NOT NULL,
+    token_groups     text[], -- null: the token does not name them
     token_at         timestamptz NOT NULL,
     token_expires_at timestamptz NOT NULL,
     refresh_token    bytea, -- encrypted with a key made from the ID. Null: the provider gave none.
@@ -184,6 +184,7 @@ CREATE TABLE submissions (
     id                     text PRIMARY KEY,
     uploader               text NOT NULL REFERENCES users,
     uploader_groups        text[] NOT NULL, -- at the time of the upload
+    uploader_groups_unknown boolean NOT NULL DEFAULT false, -- true: the token did not name those of the identity provider
     responsible_groups     text[] NOT NULL DEFAULT '{}', -- for a service account that uploads, at the time of the upload
     responsible_users      text[] NOT NULL DEFAULT '{}',
     filename               text NOT NULL,
@@ -265,6 +266,7 @@ CREATE TABLE evaluations (
     policy_version  integer NOT NULL REFERENCES policy_versions,
     digest          text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
     uploader_groups text[] NOT NULL,
+    uploader_groups_unknown boolean NOT NULL DEFAULT false,
     group_members   jsonb NOT NULL, -- of the groups in the request and in the rules, as they were then
     audience        jsonb,
     destinations    text[] NOT NULL,

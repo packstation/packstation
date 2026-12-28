@@ -101,8 +101,8 @@ func TestPreview(t *testing.T) {
 	// add makes a file with one result per verdict. The scanners are clamav, then second.
 	add := func(id, state, audience string, age time.Duration, verdicts ...string) {
 		t.Helper()
-		run(`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, 'usr_1', '{staff}', 'f', nullif($2, '')::jsonb, '{main}', now(), $3, now())`, id, audience, state)
+		run(`INSERT INTO submissions (id, uploader, uploader_groups, uploader_groups_unknown, filename, requested_audience, requested_destinations, created_at, state, state_changed_at)
+			VALUES ($1, 'usr_1', '{staff}', $1 = 'failed', 'f', nullif($2, '')::jsonb, '{main}', now(), $3, now())`, id, audience, state)
 		var evidence []string
 		for i, v := range verdicts {
 			scanner := []string{"clamav", "second"}[i]
@@ -136,6 +136,14 @@ func TestPreview(t *testing.T) {
 	want := map[Outcome]int{AllowAutomatic: 2, RequireApproval: 1, Deny: 2, Indeterminate: 1}
 	if err != nil || !maps.Equal(got, want) {
 		t.Errorf("got %v, %v, want %v", got, err, want)
+	}
+	guests := parse(t, head+`rules:
+  - {name: a, audienceGroups: [research], destinations: [main], release: automatic}
+  - {name: b, uploaderGroups: [guests], release: deny}
+`)
+	got, err = guests.Preview(t.Context(), db, at)
+	if want := (map[Outcome]int{AllowAutomatic: 1, RequireApproval: 3, Deny: 1, Indeterminate: 1}); err != nil || !maps.Equal(got, want) {
+		t.Errorf("unknown groups: got %v, %v, want %v", got, err, want)
 	}
 	got, err = parse(t, strings.Replace(head, "default: approval", "default: deny", 1)).Preview(t.Context(), db, at)
 	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 5, Indeterminate: 1}); err != nil || !maps.Equal(got, want) {
