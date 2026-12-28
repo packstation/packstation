@@ -74,6 +74,11 @@ if [ -z "${COMPOSE:-}" ]; then
 fi
 read -ra compose <<<"${COMPOSE:-$dir/docker-compose}"
 
+# The guide starts the main instance with one file, and then adds the worker with both. Another name would mean other volumes.
+project() { env -u COMPOSE_PROJECT_NAME PACKSTATION_IMAGE=x PACKSTATION_WORKER_URL=x "${compose[@]}" "$@" config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])'; }
+main_only=$(project -f deploy/compose/compose.main.yaml) both=$(project -f deploy/compose/compose.main.yaml -f deploy/compose/compose.worker.yaml)
+[ "$main_only" = "$both" ] || fail "with the worker, the project has the name $both and not $main_only"
+
 # What the guide tells to prepare
 cp -r deploy "$dir/deploy"
 cd "$dir/deploy/compose"
