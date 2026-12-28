@@ -72,6 +72,26 @@ func TestShowFiles(t *testing.T) {
 	has(t, "empty", text(ask(h, "GET", "/files")), "No files yet")
 }
 
+// The mark turns, and the page keeps up, only while Packstation itself has something to do.
+func TestBusy(t *testing.T) {
+	for state, want := range map[string]bool{
+		"RECEIVING": false, "QUARANTINED": true, "INSPECTING": true, "INSPECTION_FAILED": false, "EVALUATING": true, "PENDING_RELEASE": false,
+		"RELEASING": true, "RELEASE_FAILED": false, "RELEASED": false, "REJECTED": false,
+	} {
+		h, _, _ := newUI(t, map[string]string{
+			"GET /api/v1/me": aSubmitter, myFiles: grants(sub("sub_1", state, "a.bin", "")),
+			oneFile: "200 " + sub("sub_1", state, "a.bin", ""), itsHistory: grants(received, started), itsScans: noGrants,
+		})
+		for _, path := range []string{"/files", "/files/sub_1"} {
+			page := ask(h, "GET", path).Body.String()
+			if got := strings.Contains(page, `class="icon busy"`); got != want {
+				t.Errorf("%s in %s: busy is %t", path, state, got)
+			}
+			has(t, path, page, " data-live")
+		}
+	}
+}
+
 func TestShowFile(t *testing.T) {
 	answered := `,"compliance":{"form_version":"form-4","answers":[{"label":"Class <b>","value":"Internal"},{"label":"Personal data?","value":false},{"label":"Ticket","value":null}]}`
 	for name, c := range map[string]struct {

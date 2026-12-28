@@ -339,7 +339,11 @@ func TestFailures(t *testing.T) {
 		has(t, name, text(w), tt.want)
 	}
 
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin})
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": "429 {}"})
+	if w := ask(h, "GET", "/access"); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "95" {
+		t.Errorf("too many requests: %d %v", w.Code, w.Header())
+	}
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin})
 	if w := ask(h, "GET", "/nothing"); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "Ada Example") {
 		t.Errorf("no menu on the page of an unknown address: %d %s", w.Code, w.Body)
 	}

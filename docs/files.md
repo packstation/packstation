@@ -2,7 +2,7 @@
 
 Open **Your files** to see the files you uploaded, newest first. Requires the `submitter` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
-Select a file to see what happened to it: the answers given at the upload, its SHA-256, and each decision with its reason.
+Select a file to see what happened to it: the answers given at the upload, its SHA-256, and each decision with its reason. While Packstation scans, checks or copies a file, a mark turns beside the state, and the page updates by itself.
 
 ## States
 
