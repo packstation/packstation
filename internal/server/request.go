@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -316,66 +318,34 @@ func decode(w http.ResponseWriter, r *http.Request, v any) ([]byte, error) {
 	if bytes.Contains(data, []byte(`\u0000`)) {
 		return nil, badRequest("The request contains a character that is not allowed.")
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	err = dec.Decode(v)
-	var wrong *json.UnmarshalTypeError
+	var wrong *jsonv2.SemanticError
+	var broken *jsontext.SyntacticError
+	err = jsonv2.Unmarshal(data, v, jsonv2.RejectUnknownMembers(true))
 	switch {
-	case errors.As(err, &wrong) && wrong.Field != "":
-		return nil, invalid(field{wrong.Field, "This has the wrong type."})
-	case err != nil && strings.HasPrefix(err.Error(), "json: unknown field "):
-		name, _ := strconv.Unquote(strings.TrimPrefix(err.Error(), "json: unknown field "))
-		return nil, invalid(field{name, "There is no such field."})
-	case err != nil:
-		return nil, badRequest("The request is not valid JSON.")
+	case err == nil:
+		return data, nil
+	case errors.Is(err, jsonv2.ErrUnknownName) && errors.As(err, &wrong):
+		return nil, invalid(field{fieldPath(wrong.JSONPointer), "There is no such field."})
+	case errors.As(err, &wrong) && wrong.JSONPointer != "":
+		return nil, invalid(field{fieldPath(wrong.JSONPointer), "This has the wrong type or format."})
+	case errors.Is(err, jsontext.ErrDuplicateName) && errors.As(err, &broken):
+		return nil, badRequest(fmt.Sprintf("%q is there more than once.", fieldPath(broken.JSONPointer)))
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, badRequest("There is something after the JSON object.")
-	}
-	if key, ok := repeatedKey(data); ok {
-		return nil, badRequest(fmt.Sprintf("%q is there more than once.", key))
-	}
-	return data, nil
+	return nil, badRequest("The request is not a valid JSON object.")
 }
 
-// repeatedKey returns a key that an object in valid JSON has more than once. encoding/json would use the last one and
-// say nothing. It does not tell upper and lower case apart, so neither does this.
-func repeatedKey(data []byte) (string, bool) {
-	type value struct {
-		keys map[string]bool // nil: not an object
-		next bool            // a key has been read, its value comes next
+// fieldPath writes /audience/groups/0 as audience.groups[0].
+func fieldPath(p jsontext.Pointer) string {
+	var path strings.Builder
+	for name := range p.Tokens() {
+		if _, err := strconv.ParseUint(name, 10, 64); err == nil {
+			name = "[" + name + "]"
+		} else if path.Len() > 0 {
+			name = "." + name
+		}
+		path.WriteString(name)
 	}
-	var open []*value
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber() // else a very large number is an error
-	for {
-		token, err := dec.Token()
-		if err != nil {
-			return "", false // the end
-		}
-		in := &value{}
-		if len(open) > 0 {
-			in = open[len(open)-1]
-		}
-		if key, ok := token.(string); ok && in.keys != nil && !in.next {
-			folded := strings.ToLower(strings.ToUpper(key))
-			if in.keys[folded] {
-				return key, true
-			}
-			in.keys[folded], in.next = true, true
-			continue
-		}
-		switch token {
-		case json.Delim('}'), json.Delim(']'):
-			open = open[:len(open)-1]
-			continue
-		case json.Delim('{'):
-			open = append(open, &value{keys: map[string]bool{}})
-		case json.Delim('['):
-			open = append(open, &value{})
-		}
-		in.next = false
-	}
+	return path.String()
 }
 
 // once makes a change in one transaction and answers with what it returns. With an Idempotency-Key, a repeat of the

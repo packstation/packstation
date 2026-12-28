@@ -6,7 +6,7 @@ DIST    := dist
 GO      ?= go
 IMAGE   ?= packstation:$(VERSION)
 # Keep in sync with .github/workflows/ci.yml.
-GOLANGCILINT_VERSION ?= v2.13.2
+GOLANGCILINT_VERSION ?= v2.16.0
 
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)

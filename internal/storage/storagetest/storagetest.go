@@ -147,7 +147,10 @@ func Run(t *testing.T, open func(t *testing.T) storage.Store) {
 		if len(want) > 0 {
 			t.Errorf("not listed: %v", want)
 		}
-		for range s.List(t.Context()) {
+		for _, err := range s.List(t.Context()) {
+			if err != nil {
+				t.Error(err)
+			}
 			break // must not block or leak
 		}
 	})
