@@ -249,6 +249,16 @@ type member struct {
 	ID    string      `json:"id"`
 	User  *user       `json:"user"`
 	Group *knownGroup `json:"group"`
+
+	Asks bool `json:"-"` // removing it takes the admin role from the person who looks at the page
+}
+
+// is reports whether m belongs to this group through the member.
+func (m *me) is(one member) bool {
+	if one.User != nil {
+		return one.User.ID == m.ID
+	}
+	return slices.ContainsFunc(m.Groups, func(mine group) bool { return mine.Name == one.Group.Name })
 }
 
 // use is a place that names a group.
@@ -260,6 +270,7 @@ type groupPage struct {
 	Uses    []use
 	Add     picker
 	Naming  *nameForm
+	Remove  *member // the question before it is removed
 	Delete  bool
 	InUse   string // why it cannot be deleted
 }
@@ -298,6 +309,7 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 	if err != nil {
 		return err
 	}
+	v.markOwn(&page, grants)
 	for _, g := range grants {
 		at := slices.IndexFunc(roles(), func(r role) bool { return r.ID == g.Role })
 		if at < 0 || g.Expired {
@@ -319,6 +331,36 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 		}
 	}
 	return v.show(status, "group", page.Title(), page)
+}
+
+// markOwn finds the member through which this person is an admin, if there is no other way in which they are one.
+func (v *visit) markOwn(page *groupPage, grants []grant) {
+	here := false
+	for _, g := range grants {
+		if g.Role != "admin" || g.Expired || !v.me.holds(g) {
+			continue
+		}
+		if g.Group == nil || g.Group.Name != page.Name {
+			return
+		}
+		here = true
+	}
+	own := -1
+	for i, m := range page.Members {
+		if v.me.is(m) {
+			if own >= 0 {
+				return // the other one stays
+			}
+			own = i
+		}
+	}
+	if !here || own < 0 {
+		return
+	}
+	m := &page.Members[own]
+	if m.Asks = true; v.r.URL.Query().Get("remove") == m.ID {
+		page.Remove = m
+	}
 }
 
 func (u *ui) addMember(v *visit) error {
