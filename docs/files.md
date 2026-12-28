@@ -24,18 +24,22 @@ Select a file to see what happened to it: the answers given at the upload, its S
 
 ## Scan results
 
+Open a file to see its scan results. With several scanners, the heading is the worst result and each scanner has its own line.
+
+All results of a file count, also those of earlier scans. If an earlier result is worse than the newest one of the same scanner, it stays visible as **earlier**, for example `clamav, earlier`.
+
 With the API, read the scans of a file, newest first:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/submissions/$id/inspections | jq
 ```
 
-| `verdict` | Meaning |
-|---|---|
-| `CLEAN` | Scanned completely, nothing found |
-| `SUSPICIOUS` | Only a heuristic matched |
-| `UNKNOWN` | The scanner could not check the whole file, for example an encrypted archive |
-| `MALICIOUS` | Malware found |
+| Result | `verdict` | Meaning |
+|---|---|---|
+| Nothing found | `CLEAN` | Scanned completely, nothing found |
+| Suspicious | `SUSPICIOUS` | Only a heuristic matched |
+| Not fully scanned | `UNKNOWN` | The scanner could not check the whole file, for example an encrypted archive |
+| Malware found | `MALICIOUS` | Malware found |
 
 The verdict does not release a file. The policy decides what happens next. Its decision is in `evaluation` of `GET /api/v1/submissions/{id}`.
 
@@ -43,7 +47,7 @@ The verdict does not release a file. The policy decides what happens next. Its d
 
 A file in the state Scan incomplete stays there until you scan it again or withdraw it. Requires the `releaser` role.
 
-With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file in which malware was found.
+Select **Scan again** on the page of the file, or in the [release queue](release-queue.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file in which malware was found.
 
 If the server log says that a file in quarantine is missing, first check that its volume is mounted and that the [storage settings](configuration.md#storage) are right.
 

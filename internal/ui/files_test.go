@@ -14,6 +14,7 @@ const (
 	myFiles    = "GET /api/v1/submissions?limit=50&uploader=me"
 	oneFile    = "GET /api/v1/submissions/sub_1"
 	itsHistory = "GET /api/v1/submissions/sub_1/history"
+	itsScans   = "GET /api/v1/submissions/sub_1/inspections"
 	cancelFile = "POST /api/v1/submissions/sub_1/cancel"
 	aDigest    = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 )
@@ -119,7 +120,7 @@ func TestShowFile(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, log := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + c.file, itsHistory: c.history})
+			h, _, log := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + c.file, itsHistory: c.history, itsScans: noGrants})
 			w := ask(h, "GET", "/files/sub_1?withdraw")
 			if log.Len() > 0 {
 				t.Fatal(log)
@@ -135,7 +136,7 @@ func TestShowFile(t *testing.T) {
 }
 
 func TestWithdrawFile(t *testing.T) {
-	answers := map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + sub("sub_1", "QUARANTINED", "data.zip", ""), itsHistory: grants(received, started), cancelFile: "200 " + sub("sub_1", "CANCELLED", "data.zip", "")}
+	answers := map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + sub("sub_1", "QUARANTINED", "data.zip", ""), itsHistory: grants(received, started), itsScans: noGrants, cancelFile: "200 " + sub("sub_1", "CANCELLED", "data.zip", "")}
 	h, f, _ := newUI(t, answers)
 	has(t, "question", text(ask(h, "GET", "/files/sub_1?withdraw")), "Withdraw this file? data.zip This cannot be undone Withdraw file Keep file")
 	if w := send(h, "/files/sub_1/withdraw", url.Values{}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/files/sub_1" {

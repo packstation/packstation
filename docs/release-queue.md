@@ -8,12 +8,14 @@ Open **Release queue** to see the files you may release. Requires the `releaser`
 | Needs a retry | `INSPECTION_FAILED` and `RELEASE_FAILED` | Newest upload first |
 | All files | Every [state](files.md#states) | Newest upload first |
 
+- **Scan** is the [result of the scan](files.md#scan-results).
 - **Waiting** is the time since the upload.
+- **Scan again** starts a [new scan](files.md#scan-a-file-again). For a failed release, this is not implemented yet.
 - Your own uploads are only in the queue if you have the `self_release` role. They are always in [Your files](files.md).
 - With a [limited role](roles.md#limit-a-releaser), the queue has only the files of the groups and users next to its title. The numbers on the tabs count only these files.
 - **Misleading name** marks a filename with characters that change how other programs show it. Packstation shows them by their code, for example `invoice[U+202E]fdp.exe`.
 
-Select a file to see its uploader, SHA-256, history and the requested audience. Releasing and rejecting files is not implemented yet.
+Select a file to see its uploader, SHA-256, scan results, history and the requested audience. Releasing and rejecting files is not implemented yet.
 
 ## Search
 

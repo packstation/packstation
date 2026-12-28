@@ -10,13 +10,13 @@
 {{if .Groups}}<h2>Several groups match</h2>
 <ul class="choose">{{range .Groups}}<li><a href="{{.Link}}">{{.Name}}</a>{{with .Value}}<small class="value">{{visible .}}</small>{{end}}</li>{{end}}</ul>
 {{else if .Files}}<table class="table rows"><caption class="vh">{{.Tab.Name}}, {{if .Tab.Waiting}}oldest{{else}}newest{{end}} upload first</caption>
-<thead><tr><th scope="col" class="w-file">File</th>{{if .Tab.Waiting}}<th scope="col">Uploaded by</th><th scope="col">Requested for</th><th scope="col" class="w-wait end">Waiting</th>
+<thead><tr><th scope="col" class="w-file">File</th>{{if .Tab.Waiting}}<th scope="col">Scan</th><th scope="col">Uploaded by</th><th scope="col">Requested for</th><th scope="col" class="w-wait end">Waiting</th>
 {{- else if .Tab.All}}<th scope="col" class="w-sides" colspan="2">State</th><th scope="col">Uploaded by</th><th scope="col" class="w-mid end">Uploaded</th>
-{{- else}}<th scope="col">State</th><th scope="col">What went wrong</th><th scope="col">Uploaded by</th>{{end}}</tr></thead><tbody>
+{{- else}}<th scope="col">State</th><th scope="col">What went wrong</th><th scope="col">Uploaded by</th><th scope="col" class="w-act"><span class="vh">Scan again</span></th>{{end}}</tr></thead><tbody>
 {{range .Files}}<tr><td><a class="row-link" href="{{.Address}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a>{{if or .Misleading .Size}}<small>{{if .Misleading}}<span class="t-wait">Misleading name</span>{{if .Size}}, {{end}}{{end}}<span class="value">{{.Size}}</span></small>{{end}}</td>
-{{if $.Page.Tab.Waiting}}{{template "uploader" .}}<td data-label="Requested for"><span>{{with .For}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</span></td><td class="end" data-label="Waiting"><span class="value">{{.Since}}</span></td>
+{{if $.Page.Tab.Waiting}}<td{{if .Scan}} data-label="Scan"{{end}}>{{with .Scan}}{{template "state" .}}{{end}}</td>{{template "uploader" .}}<td data-label="Requested for"><span>{{with .For}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</span></td><td class="end" data-label="Waiting"><span class="value">{{.Since}}</span></td>
 {{- else if $.Page.Tab.All}}{{if .Out}}<td></td><td class="out" data-label="State">{{template "state" .Condition}}</td>{{else}}<td data-label="State">{{template "state" .Condition}}</td><td class="out"></td>{{end}}{{template "uploader" .}}<td class="end" data-label="Uploaded"><span class="value">{{at .CreatedAt}}</span></td>
-{{- else}}<td data-label="State">{{template "state" .Condition}}</td><td{{if .Reason}} data-label="Went wrong"{{end}}>{{with .Reason}}<span>{{visible .}}</span>{{end}}</td>{{template "uploader" .}}{{end}}</tr>
+{{- else}}<td data-label="State">{{template "state" .Condition}}</td><td{{if .Reason}} data-label="Went wrong"{{end}}>{{with .Reason}}<span>{{visible .}}</span>{{end}}</td>{{template "uploader" .}}<td class="end">{{if .Again}}<form method="post" action="{{.Address}}/scan"><input type="hidden" name="back" value="{{$.Page.Here}}"><button class="btn" type="submit">Scan again<span class="vh">: {{visible .Name}}</span></button></form>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table>
 {{else if .Searching}}<div class="blank"><h2>Nothing found</h2>{{with .Everywhere}}<a class="btn" href="{{.}}">Search all files</a>{{end}}</div>
 {{else}}<div class="blank"><h2>{{if .Tab.Waiting}}Nothing to release{{else if .Tab.All}}No files yet{{else}}Nothing to retry{{end}}</h2></div>{{end}}

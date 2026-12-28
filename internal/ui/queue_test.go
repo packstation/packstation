@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	aReleaser = `200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read-own","submissions:read","submissions:release"],"uploads_from":null}`
-	aLimited  = `200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read-own","submissions:read","submissions:release"],"uploads_from":{"groups":[{"id":"grp_2","name":"finance","display_name":null}],"users":[{"id":"usr_7","name":"Bo"}]}}`
+	aReleaser = `200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read-own","submissions:read","submissions:retry","submissions:release"],"uploads_from":null}`
+	aLimited  = `200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read-own","submissions:read","submissions:retry","submissions:release"],"uploads_from":{"groups":[{"id":"grp_2","name":"finance","display_name":null}],"users":[{"id":"usr_7","name":"Bo"}]}}`
 	counts    = "GET /api/v1/submissions/counts?releasable=true"
 	someCount = `200 {"counts":{"PENDING_RELEASE":3,"INSPECTION_FAILED":1,"RELEASE_FAILED":4,"RELEASED":70}}`
 	toRelease = "GET /api/v1/submissions?limit=50&order=oldest&releasable=true&state=PENDING_RELEASE"
@@ -133,6 +133,7 @@ func TestShowFileOfOthers(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{
 		"GET /api/v1/me": aReleaser,
 		oneFile:          "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", `,"uploader":{"id":"usr_1","name":"Ada","source":"https://sso","email":"ada@example.org"},"uploader_groups":[{"name":"finance"}]`),
+		itsScans:         noGrants,
 		itsHistory:       `200 {"items":[` + received + "," + started + `],"next_cursor":null}`,
 	})
 	w := ask(h, "GET", "/files/sub_1")
