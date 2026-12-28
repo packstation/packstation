@@ -249,9 +249,9 @@ paths:
       operationId: returnJob
       summary: Give a job back
       description: |
-        Do this when the worker is stopped during a scan. Another worker gets the job at once, and the attempt does not count.
+        Do this when a scan was interrupted, because the worker or the scanner was stopped. The attempt does not count.
 
-        A job can be given back 10 times. After that, it is a failed attempt.
+        The first time, a worker can get the job again at once. After that, the pause is random, up to one more minute each time. A job can be given back 10 times. After that, it is a failed attempt.
       x-components: [worker]
       parameters:
         - {name: id, in: path, required: true, schema: {type: string, pattern: "^job_[A-Za-z0-9]+$"}}

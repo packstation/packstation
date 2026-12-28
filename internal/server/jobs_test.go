@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -408,10 +409,19 @@ func TestReturnedScans(t *testing.T) {
 	p := newPort(t)
 	w := p.joined("scan-1")
 	sub := p.file([]byte("x"), "clamav")
+	var pauses []time.Duration
 	giveBack := func(want int, code string) (path string) {
 		t.Helper()
 		path, _ = w.take(200)
 		expect(t, "return", w.send(w.cert, "POST", path+"/return", ""), want, code)
+		var pause float64
+		if err := p.db.QueryRow(t.Context(), "SELECT extract(epoch FROM run_after - clock_timestamp()) FROM jobs").Scan(&pause); err != nil {
+			t.Fatal(err)
+		}
+		pauses = append(pauses, time.Duration(pause*float64(time.Second)))
+		if _, err := p.db.Exec(t.Context(), "UPDATE jobs SET run_after = clock_timestamp()"); err != nil {
+			t.Fatal(err)
+		}
 		return path
 	}
 	first := giveBack(204, "")
@@ -439,6 +449,9 @@ func TestReturnedScans(t *testing.T) {
 	}
 	shown(1)
 	p.state(sub, "INSPECTING")
+	if longest := slices.Max(pauses); pauses[0] > 0 || longest < 10*time.Second || longest > 9*time.Minute {
+		t.Errorf("the pauses are %v", pauses)
+	}
 	giveBack(204, "") // the eleventh counts
 	shown(2)
 	fail()

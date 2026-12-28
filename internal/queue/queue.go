@@ -249,15 +249,18 @@ func (q *Queue) Fail(ctx context.Context, h Hold, message string, by audit.Sourc
 	return final, nil
 }
 
-// Return gives a job back that was interrupted, for example because the holder is stopped. Somebody else can take it at
-// once, and the attempt does not count. After maxReturns, it is a failed attempt.
+// Return gives a job back that was interrupted, for example because the holder is stopped. The attempt does not count.
+// After maxReturns, it is a failed attempt.
+//
+// The first time, somebody else can take the job at once. Then there is a random pause: if one file ends the scanner, the
+// others should not be scanned together with it each time.
 func (q *Queue) Return(ctx context.Context, h Hold, by audit.Source) error {
 	err := pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
 		if _, err := lock(ctx, tx, h.Job); err != nil {
 			return err
 		}
 		args := []any{h.Job, h.Holder, h.Attempt}
-		done, err := tx.Exec(ctx, "UPDATE jobs SET status = 'waiting', returned = returned + 1, run_after = clock_timestamp() WHERE "+held+" AND returned < $4", append(args, maxReturns)...)
+		done, err := tx.Exec(ctx, "UPDATE jobs SET status = 'waiting', returned = returned + 1, run_after = clock_timestamp() + random() * returned * interval '1 minute' WHERE "+held+" AND returned < $4", append(args, maxReturns)...)
 		if err != nil || done.RowsAffected() > 0 {
 			return err
 		}

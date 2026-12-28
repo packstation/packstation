@@ -23,7 +23,8 @@ const Scanner = "clamav"
 
 var (
 	pause     = 5 * time.Second // before the next question, if there was no work or something failed
-	testPause = time.Minute     // after a failed test of the scanner
+	maxPause  = 5 * time.Minute // while everything fails
+	testPause = time.Minute     // from one test of the scanner to the next. A test costs as much as a large file.
 )
 
 // Main is the main instance.
@@ -49,9 +50,11 @@ type Worker struct {
 	Log      *slog.Logger
 
 	mu       sync.Mutex
-	tested   bool
+	tested   clamav.Version // the test was successful with this one
 	nextTest time.Time
 	testErr  error
+	pause    time.Duration // after failures that are not about one file. It is for all jobs.
+	resume   time.Time
 
 	engine, main trouble
 }
@@ -65,6 +68,10 @@ func (w *Worker) Run(ctx context.Context) {
 				if !w.next(ctx) {
 					sleep(ctx, pause)
 				}
+				w.mu.Lock()
+				resume := w.resume
+				w.mu.Unlock()
+				sleep(ctx, time.Until(resume))
 			}
 		})
 	}
@@ -108,27 +115,31 @@ func (w *Worker) next(ctx context.Context) bool {
 	return true
 }
 
-// ready says what the scanner works with. After a start, and each time the scanner could not be reached, it is tested
-// first.
+// ready says what the scanner works with. It is tested first after a start, with other signatures, and each time it
+// could not be reached or had an error.
 func (w *Worker) ready(ctx context.Context) (clamav.Version, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	version, err := w.Engine.Version(ctx)
 	if err != nil {
-		w.tested, w.nextTest = false, time.Time{}
+		w.tested, w.testErr = clamav.Version{}, nil
 		return version, err
 	}
-	if w.tested {
+	if w.tested == version {
 		return version, nil
 	}
 	if time.Now().Before(w.nextTest) {
+		if w.testErr != nil {
+			return version, w.testErr
+		}
+		return version, errWait
+	}
+	w.testErr = w.Engine.Test(ctx)
+	w.nextTest = time.Now().Add(testPause)
+	if w.testErr != nil {
 		return version, w.testErr
 	}
-	if w.testErr = w.Engine.Test(ctx); w.testErr != nil {
-		w.nextTest = time.Now().Add(testPause)
-		return version, w.testErr
-	}
-	w.tested = true
+	w.tested = version
 	w.Log.Info("the scanner works", "version", version.Engine, "signatures", version.Signatures, "signature_time", version.SignatureTime)
 	return version, nil
 }
@@ -136,10 +147,28 @@ func (w *Worker) ready(ctx context.Context) (clamav.Version, error) {
 func (w *Worker) testAgain() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.tested = false
+	w.tested = clamav.Version{}
+}
+
+// slower makes all jobs wait, longer each time until one is successful.
+func (w *Worker) slower() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if time.Now().Before(w.resume) {
+		return // the same problem, seen by another job
+	}
+	w.pause = min(max(2*w.pause, pause), maxPause)
+	w.resume = time.Now().Add(w.pause)
+}
+
+func (w *Worker) works() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.pause = 0
 }
 
 var (
+	errWait    = errors.New("it must be tested again, and the last test was less than a minute ago")
 	errLost    = errors.New("this worker does not hold the job any more")
 	errTime    = errors.New("the scanner has not answered in time: its own limit should have ended the scan")
 	errContent = errors.New("the content is not that of the file")
@@ -156,22 +185,32 @@ func (w *Worker) do(ctx context.Context, j job, version clamav.Version) {
 	defer end(nil)
 	extending.Go(func() { w.extend(ctx, path, j.Until, log, end) })
 
-	result, err := w.scan(ctx, path, j)
+	result, err := w.scan(stopping, ctx, path, j)
 	if err == nil {
 		err = w.send(ctx, path, j, version, result, log)
 	}
 	if ctx.Err() != nil {
 		err = context.Cause(ctx)
 	}
+	var broken *clamav.ConnectionError
 	switch {
 	case err == nil:
+		w.works()
 		log.Info("file scanned", "verdict", result.Verdict, "finding", result.Finding, "seconds", int(time.Since(start).Seconds()))
 	case errors.Is(err, errLost) || hasCode(err, "not_held"):
 		log.Info("the job has ended without this worker, for example because the file was cancelled")
 	case stopping.Err() != nil:
 		// Otherwise the file waits until the main instance notices that this worker is gone.
 		w.end(ctx, path+"/return", nil, log)
+	case errors.As(err, &broken):
+		// Another file can be the reason: when it ends the daemon, all scans end. Until the daemon is back, this worker
+		// takes no jobs.
+		log.Error("scan interrupted", "error", err)
+		w.end(ctx, path+"/return", nil, log)
 	default:
+		if !errors.Is(err, clamav.ErrScanTime) && !errors.Is(err, errTime) && !errors.Is(err, errContent) {
+			w.slower()
+		}
 		log.Error("scan failed", "error", err)
 		w.end(ctx, path+"/failure", map[string]string{"message": message(err)}, log)
 	}
@@ -209,6 +248,7 @@ func message(err error) string {
 
 // extend keeps the job until ctx ends.
 func (w *Worker) extend(ctx context.Context, path string, until time.Time, log *slog.Logger, end context.CancelCauseFunc) {
+	var main trouble
 	for {
 		// At least once a minute, in case the clocks are not the same.
 		sleep(ctx, min(max(time.Until(until)/3, time.Second), time.Minute))
@@ -225,18 +265,22 @@ func (w *Worker) extend(ctx context.Context, path string, until time.Time, log *
 		case hasCode(err, "not_held"):
 			end(errLost)
 			return
-		case err != nil:
-			log.Warn("cannot extend the job", "error", err)
-		default:
+		case err == nil:
 			until = answer.Until
 		}
+		main.report(log, "cannot extend the job", err)
 	}
 }
 
-func (w *Worker) scan(ctx context.Context, path string, j job) (clamav.Result, error) {
+// scan reads the file only as long as holding lasts. The scanner has more time: once it has the file, it goes on without
+// us, and the next scan has to wait for it.
+func (w *Worker) scan(ctx, holding context.Context, path string, j job) (clamav.Result, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, w.ScanTime, errTime)
 	defer cancel()
-	content, err := w.Main.Get(ctx, path+"/file")
+	reading, stop := context.WithCancel(ctx)
+	defer stop()
+	defer context.AfterFunc(holding, stop)()
+	content, err := w.Main.Get(reading, path+"/file")
 	if err != nil {
 		return clamav.Result{}, &clamav.InputError{Err: err}
 	}

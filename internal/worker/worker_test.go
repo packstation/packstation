@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,8 +33,10 @@ type fake struct {
 	asked   int
 	tests   int
 
+	get     func(ctx context.Context) (io.ReadCloser, error)
 	read    func() (io.ReadCloser, error)
 	version func() error
+	number  atomic.Int32 // of the signatures, on top of 28210
 	test    func() error
 	scan    func(ctx context.Context, file io.Reader) (clamav.Result, error)
 	answer  func(what string) error // of extend, result and failure
@@ -73,7 +76,10 @@ func (f *fake) Call(ctx context.Context, method, path string, in, out any) error
 	return nil
 }
 
-func (f *fake) Get(context.Context, string) (io.ReadCloser, error) {
+func (f *fake) Get(ctx context.Context, _ string) (io.ReadCloser, error) {
+	if f.get != nil {
+		return f.get(ctx)
+	}
 	if f.read != nil {
 		return f.read()
 	}
@@ -81,7 +87,7 @@ func (f *fake) Get(context.Context, string) (io.ReadCloser, error) {
 }
 
 func (f *fake) Version(context.Context) (clamav.Version, error) {
-	v := clamav.Version{Engine: "1.5.5", Signatures: "28210", SignatureTime: signatures}
+	v := clamav.Version{Engine: "1.5.5", Signatures: strconv.Itoa(28210 + int(f.number.Load())), SignatureTime: signatures}
 	if f.version != nil {
 		return v, f.version()
 	}
@@ -150,9 +156,9 @@ func start(t *testing.T, f *fake, change func(*Worker)) (log *buffer, stop func(
 
 func fast(t *testing.T) {
 	t.Helper()
-	p, tp := pause, testPause
-	pause, testPause = 5*time.Millisecond, 50*time.Millisecond
-	t.Cleanup(func() { pause, testPause = p, tp })
+	p, mp, tp := pause, maxPause, testPause
+	pause, maxPause, testPause = 5*time.Millisecond, 40*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { pause, maxPause, testPause = p, mp, tp })
 }
 
 func until(t *testing.T, what string, ok func() bool) {
@@ -224,31 +230,37 @@ func TestFailures(t *testing.T) {
 		f       *fake
 		message string
 		tests   bool // the scanner is tested again
+		pause   bool // for all jobs
 	}{
-		"scanner":         {fails(private), "The scanner reported an error. The log of the worker has the details.", true},
-		"StreamMaxLength": {fails(clamav.ErrStreamSize), "ClamAV refused the file, because its setting StreamMaxLength is too low.", true},
-		"MaxScanTime":     {fails(clamav.ErrScanTime), "The scan took too long.", false},
+		"scanner":         {fails(private), "The scanner reported an error. The log of the worker has the details.", true, true},
+		"StreamMaxLength": {fails(clamav.ErrStreamSize), "ClamAV refused the file, because its setting StreamMaxLength is too low.", true, true},
+		"MaxScanTime":     {fails(clamav.ErrScanTime), "The scan took too long.", false, false},
 		"no scan in time": {&fake{scan: func(ctx context.Context, _ io.Reader) (clamav.Result, error) {
 			<-ctx.Done()
 			return clamav.Result{}, fmt.Errorf("clamav: %w", context.Cause(ctx))
-		}}, "The scan took too long.", false},
-		"no file":         {&fake{read: func() (io.ReadCloser, error) { return nil, private }}, "The worker could not read the file.", false},
-		"connection lost": {&fake{read: func() (io.ReadCloser, error) { return io.NopCloser(iotest.ErrReader(private)), nil }}, "The worker could not read the file.", false},
+		}}, "The scan took too long.", false, false},
+		"no file":         {&fake{read: func() (io.ReadCloser, error) { return nil, private }}, "The worker could not read the file.", false, true},
+		"connection lost": {&fake{read: func() (io.ReadCloser, error) { return io.NopCloser(iotest.ErrReader(private)), nil }}, "The worker could not read the file.", false, true},
 		"lost after an answer": {&fake{read: func() (io.ReadCloser, error) { return io.NopCloser(iotest.ErrReader(private)), nil }, scan: func(context.Context, io.Reader) (clamav.Result, error) {
 			return clamav.Result{Verdict: "CLEAN"}, nil
-		}}, "The worker could not read the file.", false},
-		"other content": {other("a FILE"), "The worker did not receive the file as it was uploaded.", false},
-		"cut off":       {other("a fil"), "The worker did not receive the file as it was uploaded.", false},
-		"longer":        {other("a file."), "The worker did not receive the file as it was uploaded.", false},
+		}}, "The worker could not read the file.", false, true},
+		"other content": {other("a FILE"), "The worker did not receive the file as it was uploaded.", false, false},
+		"cut off":       {other("a fil"), "The worker did not receive the file as it was uploaded.", false, false},
+		"longer":        {other("a file."), "The worker did not receive the file as it was uploaded.", false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			var worker *Worker
 			call, log := one(t, tt.f, func(w *Worker) {
+				worker = w
 				if name == "no scan in time" {
 					w.ScanTime = 20 * time.Millisecond
 				}
 			})
 			if call != `job_1/attempts/2/failure {"message":"`+tt.message+`"}` {
 				t.Errorf("it reports %s", call)
+			}
+			if (worker.pause > 0) != tt.pause {
+				t.Errorf("the pause is %v", worker.pause)
 			}
 			if !strings.Contains(log, "level=ERROR") || !strings.Contains(log, "job_id=job_1") {
 				t.Errorf("the log has %s", log)
@@ -319,29 +331,139 @@ func TestNoJobsWithoutAScanner(t *testing.T) {
 	}
 }
 
+// The scanner goes on with a file that it has received, so the worker takes no other job until it has an answer.
 func TestLostJob(t *testing.T) {
 	fast(t)
-	ended := make(chan error, 1)
-	f := &fake{content: []byte("a file"), scan: func(ctx context.Context, _ io.Reader) (clamav.Result, error) {
-		<-ctx.Done()
-		ended <- context.Cause(ctx)
-		return clamav.Result{}, ctx.Err()
-	}, answer: func(string) error { return refused(409, "not_held") }}
+	extended, answer := make(chan bool, 10), make(chan bool)
+	f := &fake{content: []byte("a file"), scan: func(ctx context.Context, file io.Reader) (clamav.Result, error) {
+		_, _ = io.Copy(io.Discard, file)
+		select {
+		case <-answer:
+			return clamav.Result{Verdict: "CLEAN"}, nil
+		case <-ctx.Done():
+			return clamav.Result{}, ctx.Err()
+		}
+	}, answer: func(string) error { extended <- true; return refused(409, "not_held") }}
 	f.addJob("job_1", 0)
 	log, stop := start(t, f, nil)
-	select {
-	case err := <-ended:
-		if !errors.Is(err, errLost) {
-			t.Error(err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the scan goes on without the job")
-	}
+	<-extended
 	asked, _, _ := f.count()
+	time.Sleep(50 * time.Millisecond)
+	if now, _, _ := f.count(); now != asked {
+		t.Error("it takes another job while the scanner is busy")
+	}
+	close(answer)
 	until(t, "the next question", func() bool { now, _, _ := f.count(); return now > asked })
 	stop()
 	if len(f.calls) != 0 || strings.Contains(log.String(), "level=ERROR") {
 		t.Errorf("it reports %q and logs %s", f.calls, log)
+	}
+}
+
+// A file that the scanner does not have yet is not sent to the end.
+func TestLostJobWhileReading(t *testing.T) {
+	fast(t)
+	f := &fake{content: []byte("a file"), answer: func(string) error { return refused(409, "not_held") }}
+	f.get = func(ctx context.Context) (io.ReadCloser, error) { return waiting{ctx}, nil }
+	f.addJob("job_1", 0)
+	log, stop := start(t, f, nil)
+	until(t, "the next question", func() bool { asked, _, _ := f.count(); return asked > 1 })
+	stop()
+	if len(f.calls) != 0 || strings.Contains(log.String(), "level=ERROR") {
+		t.Errorf("it reports %q and logs %s", f.calls, log)
+	}
+}
+
+// waiting is a file of which nothing arrives.
+type waiting struct{ ctx context.Context }
+
+func (w waiting) Read([]byte) (int, error) { <-w.ctx.Done(); return 0, w.ctx.Err() }
+func (waiting) Close() error               { return nil }
+
+// When one file ends the scanner, the scans of all other files end as well.
+func TestInterruptedScan(t *testing.T) {
+	fast(t)
+	f := &fake{content: []byte("a file")}
+	f.scan = func(context.Context, io.Reader) (clamav.Result, error) {
+		return clamav.Result{}, &clamav.ConnectionError{Err: errors.New("the answer is not complete")}
+	}
+	f.addJob("job_1", time.Hour)
+	log, stop := start(t, f, nil)
+	until(t, "another test", func() bool { _, tests, _ := f.count(); return tests == 2 })
+	stop()
+	if len(f.calls) != 1 || f.calls[0] != "job_1/attempts/2/return null" || !strings.Contains(log.String(), "level=ERROR") {
+		t.Errorf("it reports %q and logs %s", f.calls, log)
+	}
+}
+
+// The storage and the scanner can be broken for hours. This must not cost all files their attempts.
+func TestLongerPauses(t *testing.T) {
+	w := &Worker{}
+	for i, want := range []time.Duration{5, 10, 20, 40, 80, 160, 300, 300} {
+		w.slower()
+		w.slower() // of a second job
+		if left := time.Until(w.resume).Round(time.Second); w.pause != want*time.Second || left != w.pause {
+			t.Errorf("failure %d: %v, %v left", i+1, w.pause, left)
+		}
+		w.resume = time.Now()
+	}
+	w.works()
+	if w.slower(); w.pause != 5*time.Second {
+		t.Errorf("after a success: %v", w.pause)
+	}
+}
+
+func TestAllJobsWait(t *testing.T) {
+	fast(t)
+	maxPause = 200 * time.Millisecond
+	var tries atomic.Int32
+	var broken atomic.Bool
+	broken.Store(true)
+	f := &fake{content: []byte("a file")}
+	f.read = func() (io.ReadCloser, error) {
+		if tries.Add(1); broken.Load() {
+			return nil, refused(503, "unavailable")
+		}
+		return io.NopCloser(bytes.NewReader(f.content)), nil
+	}
+	for i := range 100 {
+		f.addJob(fmt.Sprintf("job_%d", i), time.Hour)
+	}
+	var worker *Worker
+	_, stop := start(t, f, func(w *Worker) { w.Parallel, worker = 2, w })
+	time.Sleep(500 * time.Millisecond)
+	if n := tries.Load(); n < 6 || n > 18 { // two jobs, then the pauses 5, 10, 20, 40, 80, 160 and 200
+		t.Errorf("%d jobs have failed", n)
+	}
+	broken.Store(false)
+	until(t, "the other jobs", func() bool { return tries.Load() == 100 })
+	stop()
+	if worker.pause != 0 {
+		t.Errorf("the pause is still %v", worker.pause)
+	}
+}
+
+func TestOtherSignatures(t *testing.T) {
+	fast(t)
+	testPause = 300 * time.Millisecond
+	f := &fake{content: []byte("a file")}
+	_, stop := start(t, f, nil)
+	until(t, "the first test", func() bool { asked, tests, _ := f.count(); return tests == 1 && asked > 0 })
+	begin := time.Now()
+	f.number.Add(1)
+	time.Sleep(20 * time.Millisecond)
+	f.addJob("job_1", time.Hour)
+	time.Sleep(50 * time.Millisecond)
+	if _, tests, calls := f.count(); tests != 1 || calls != 0 {
+		t.Errorf("before the pause has ended: %d tests, %d scans", tests, calls)
+	}
+	until(t, "a scan", func() bool { _, _, n := f.count(); return n == 1 })
+	stop()
+	if d := time.Since(begin); f.tests != 2 || d < 200*time.Millisecond {
+		t.Errorf("%d tests after %v", f.tests, d)
+	}
+	if !strings.Contains(f.calls[0], `"signature_version":"28211"`) {
+		t.Errorf("it reports %q", f.calls)
 	}
 }
 
@@ -352,25 +474,28 @@ func TestExtendsTheJob(t *testing.T) {
 	f.answer = func(what string) error {
 		if what == "extend" {
 			extended <- true
-			if len(extended) == 1 {
+			if len(extended) <= 2 {
 				return errors.New("connection lost") // it tries again
 			}
 		}
 		return nil
 	}
 	f.scan = func(_ context.Context, file io.Reader) (clamav.Result, error) {
-		for len(extended) < 2 {
+		for len(extended) < 3 {
 			time.Sleep(time.Millisecond)
 		}
 		_, _ = io.Copy(io.Discard, file)
 		return clamav.Result{Verdict: "CLEAN"}, nil
 	}
 	f.addJob("job_1", 3*time.Second)
-	_, stop := start(t, f, nil)
+	log, stop := start(t, f, nil)
 	until(t, "a result", func() bool { _, _, n := f.count(); return n == 1 })
 	stop()
 	if !strings.Contains(f.calls[0], "/result ") {
 		t.Errorf("it reports %q", f.calls)
+	}
+	if n := strings.Count(log.String(), `msg="cannot extend the job"`); n != 1 {
+		t.Errorf("the same problem is %d times in the log", n)
 	}
 }
 
