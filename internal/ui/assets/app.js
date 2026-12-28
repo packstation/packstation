@@ -43,6 +43,14 @@ document.addEventListener('submit', (e) => {
 });
 addEventListener('pageshow', () => document.querySelectorAll('form').forEach((f) => delete f.dataset.sent));
 
+// A new password can be checked before it is saved.
+for (const box of document.querySelectorAll('[data-shows]')) {
+  const field = document.getElementById(box.dataset.shows);
+  box.closest('label').hidden = false;
+  box.addEventListener('change', () => { field.type = box.checked ? 'text' : 'password'; });
+  field.form.addEventListener('submit', () => { field.type = 'password'; }); // browsers may keep what stands in a text field
+}
+
 // A search box shows what matches while somebody types. The server draws the options, see /access/find.
 function startPicker(picker) {
   const box = picker.querySelector('input'), picked = picker.querySelector('.picked'), one = 'single' in picker.dataset;

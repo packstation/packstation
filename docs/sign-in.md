@@ -83,8 +83,7 @@ With Dex, register a client `packstation` and add the clients that call the API 
 
 Local users sign in with a username, a password and a code from an authenticator app. Use them for external partners, or to run Packstation without an identity provider. They are turned off by default.
 
-> [!NOTE]
-> There are no pages for the setup and the sign-in of local users yet. Both use the API: `POST /api/v1/setup` and `POST /api/v1/session`.
+If an identity provider is configured too, the sign-in page has both: a button for single sign-on and a form for local users.
 
 If you have an identity provider, use it for everyone in it. When a person leaves, you block them there once. Local users have to be blocked in Packstation.
 
@@ -125,10 +124,14 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   -d '{"username": "jane", "name": "Jane Doe"}' | jq
 ```
 
-The response contains a `setup_code`. Give it to the user in person or by phone. It is valid for 3 days and works once. With it, the user chooses a password and adds the account to an authenticator app:
+The response contains a `setup_code`. Give it to the user in person or by phone. It is valid for 3 days and works once. With it, the user sets up the account:
 
-1. `POST /api/v1/setup` with the setup code returns a new secret for the app.
-2. `POST /api/v1/setup/finish` stores the password, if the code of the app is right.
+1. Open `https://packstation.example.org/setup` and enter the setup code.
+2. Choose a password.
+3. Scan the QR code with an authenticator app, or type the key into the app.
+4. Enter the code from the app and select **Finish**.
+
+Then the user signs in with the next code of the app. If the page is reloaded before **Finish**, the QR code changes and has to be scanned again.
 
 A password needs 12 to 128 characters. Common passwords are refused, and so are those that contain a username of 3 or more characters.
 
@@ -142,7 +145,7 @@ Run this on the host instead of `packstation init --admin-group`:
 packstation init --admin-user jane
 ```
 
-It prints the user ID and the setup code.
+It prints the user ID and the setup code. [Set up the account](#create-a-local-user) with it.
 
 ### Lost phone or forgotten password
 
@@ -172,7 +175,7 @@ Failed attempts are forgotten after one hour without another one. For a username
 
 If a user is locked out on a new device because someone else keeps guessing, create a [new setup code](#lost-phone-or-forgotten-password). After the setup, the device is known.
 
-The response does not say what was wrong. The reason is in the server log and, if the username exists, in the audit events.
+The sign-in page shows how long the user has to wait, but not what was wrong. The reason is in the server log and, if the username exists, in the audit events.
 
 ## Service accounts
 

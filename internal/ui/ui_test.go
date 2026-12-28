@@ -19,7 +19,8 @@ import (
 // fake answers like the API: a status and a body for each request, 404 for all others.
 type fake struct {
 	t       *testing.T
-	answers map[string]string // "GET /path": "200 {json}"
+	answers map[string]string   // "GET /path": "200 {json}"
+	cookies map[string][]string // that come with an answer
 	got     []*http.Request
 	bodies  []string
 }
@@ -36,7 +37,13 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	status, body2, _ := strings.Cut(a, " ")
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(map[string]int{"200": 200, "201": 201, "204": 204, "303": 303, "400": 400, "401": 401, "403": 403, "404": 404, "409": 409, "422": 422, "500": 500, "503": 503}[status])
+	for _, c := range f.cookies[r.Method+" "+r.URL.Path] {
+		w.Header().Add("Set-Cookie", c)
+	}
+	if status == "429" {
+		w.Header().Set("Retry-After", "95")
+	}
+	w.WriteHeader(map[string]int{"200": 200, "201": 201, "204": 204, "303": 303, "400": 400, "401": 401, "403": 403, "404": 404, "409": 409, "422": 422, "429": 429, "500": 500, "503": 503}[status])
 	_, _ = io.WriteString(w, body2)
 }
 

@@ -44,6 +44,8 @@
 {{- else if eq . "alert"}}<rect x="2.25" y="2.25" width="11.5" height="11.5"/><path d="M8 4.8v4M8 10.4v1.2"/>
 {{- end}}</svg>{{end}}
 
+{{define "notice"}}<div class="notice t-stop" role="alert">{{template "icon" "alert"}}<div><strong>{{.Heading}}</strong>{{with .Text}}<p>{{.}}</p>{{end}}</div></div>{{end}}
+
 {{define "tabs"}}<nav class="tabs" aria-label="Access"><a href="/access"{{if eq . "roles"}} aria-current="page"{{end}}>Roles</a><a href="/access/groups"{{if eq . "groups"}} aria-current="page"{{end}}>Groups</a></nav>{{end}}
 
 {{define "naming"}}<dialog open id="question" aria-labelledby="question-h" data-from="{{if .Local}}rename{{else}}{{.ID}}{{end}}"><form class="stack" method="post" action="/access/groups/{{.ID}}/name" novalidate>
