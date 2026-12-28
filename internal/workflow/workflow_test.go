@@ -72,6 +72,18 @@ func value[T any](t *testing.T, db *pgxpool.Pool, sql string, args ...any) (v T)
 	return v
 }
 
+func TestResponsibleAtTheUpload(t *testing.T) {
+	db := dbtest.New(t)
+	create(t, db)
+	if _, err := db.Exec(t.Context(), "INSERT INTO service_accounts (user_id, responsible_groups, responsible_users) VALUES ('usr_1', '{ops}', '{usr_1}')"); err != nil {
+		t.Fatal(err)
+	}
+	sub := create(t, db)
+	if got := value[string](t, db, "SELECT responsible_groups::text || responsible_users::text FROM submissions WHERE id = $1", sub); got != "{ops}{usr_1}" {
+		t.Errorf("stored %s", got)
+	}
+}
+
 func TestOnlyTheListedChanges(t *testing.T) {
 	db := dbtest.New(t)
 	sub := create(t, db)

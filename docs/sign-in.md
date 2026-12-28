@@ -79,7 +79,36 @@ With Dex, register a client `packstation` and add the clients that call the API 
 
 ## Service accounts
 
-Service accounts, such as a CI job that uploads files, use a client ID and secret of the same provider. Their tokens usually have no groups, so grant the role to the user ID. See [Roles](roles.md#grant-a-role-to-a-service-account).
+Create a service account for automation, such as a CI job that uploads files. It uses the API with tokens from Packstation. Requires the `admin` role.
+
+1. **Create the account.** `responsible` names the groups or users who look after it. The response contains its `id`.
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+      http://127.0.0.1:8080/api/v1/service-accounts \
+      -d '{"name": "build-server", "responsible": {"groups": ["build-team"]}}' | jq
+    ```
+
+2. **Create a token.** Copy `value` from the response. Packstation does not show it again.
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+      http://127.0.0.1:8080/api/v1/service-accounts/usr_7Qk2mX9aLr4T/tokens \
+      -d '{"name": "nightly", "networks": ["10.20.0.0/16"]}' | jq
+    ```
+
+    A token is valid for 90 days. Set `expires_at` for another end, at most 365 days from now. With `networks`, it only works from these addresses. Behind a reverse proxy, this requires [`trustedProxies`](configuration.md#server).
+
+3. **[Grant a role](roles.md#grant-a-role-to-a-service-account)**, for example `submitter`.
+4. **Use the token** as `Authorization: Bearer pks_...`.
+
+To replace a token, create a new one, change the job, and then revoke the old one with `DELETE /api/v1/service-accounts/{id}/tokens/{token}`. To turn off the account, send `{"disabled": true}` with `PATCH /api/v1/service-accounts/{id}`. Both apply from the next request.
+
+If a token is refused, the response is always the same `401`. The log contains the reason and the ID of the token.
+
+**Responsible users** cannot release files of the account without the role `self_release`, because these count as their own uploads. This also applies to users who were responsible at the time of the upload.
+
+**Clients of the identity provider.** A job can also use a client ID and secret of your provider. Its tokens usually have no groups, so grant the role to its user ID.
 
 ## Block a user
 

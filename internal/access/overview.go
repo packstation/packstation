@@ -27,7 +27,9 @@ func ReadOverview(ctx context.Context, db *pgxpool.Pool, user string) (Overview,
 	var o Overview
 	// One state of the database for all queries, so that the rights fit the grants.
 	err := pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, "SELECT id, name, issuer, blocked_at IS NOT NULL, token_groups, token_at FROM users WHERE id = $1", user).
+		err := tx.QueryRow(ctx, `
+			SELECT id, name, issuer, blocked_at IS NOT NULL OR EXISTS (SELECT FROM service_accounts WHERE user_id = $1 AND disabled_at IS NOT NULL), token_groups, token_at
+			FROM users WHERE id = $1`, user).
 			Scan(&o.User.ID, &o.User.Name, &o.User.Source, &o.Blocked, &o.Rights.Directory, &o.GroupsAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrUnknownUser

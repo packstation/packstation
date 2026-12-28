@@ -109,7 +109,7 @@ func (a *api) refuse(ctx context.Context, r *http.Request, c caller) error {
 
 // checkIDs keeps text that cannot be an ID away from the database.
 func checkIDs(r *http.Request) error {
-	for _, name := range []string{"id", "member"} {
+	for _, name := range []string{"id", "member", "token"} {
 		if id := r.PathValue(name); id != "" && !validID(id) {
 			return &problem{status: http.StatusNotFound, code: "not_found", message: "There is nothing with this ID."}
 		}
@@ -191,6 +191,9 @@ func (a *api) refusedSignIn(source audit.Source, reason string, more ...any) {
 
 func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
+	if value := bearer(r); access.IsServiceToken(value) { // never sent to the provider, whatever is wrong with it
+		return a.service(ctx, value, source)
+	}
 	token, open, err := a.token(ctx, r)
 	if errors.Is(err, auth.ErrUnavailable) {
 		a.Log.Error("tokens cannot be checked", "error", err)
@@ -215,6 +218,29 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 	return caller{User: user, source: source, session: open}, nil
 }
 
+// service identifies a service account by its token.
+func (a *api) service(ctx context.Context, value string, source audit.Source) (caller, error) {
+	user, token, err := access.IdentifyService(ctx, a.DB, value, source.IP)
+	if no := (*access.TokenError)(nil); errors.As(err, &no) {
+		return caller{}, a.unauthenticated(source, err.Error(), "token_id", no.TokenID)
+	}
+	if err != nil {
+		return caller{}, err
+	}
+	source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name, Source: user.Source}
+	source.ClientID = token
+	return caller{User: user, source: source}, nil
+}
+
+// bearer returns the token in the request, or nothing.
+func bearer(r *http.Request) string {
+	scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(raw)
+}
+
 // refusedToken says why a token or a session is not accepted.
 type refusedToken struct{ error }
 
@@ -227,11 +253,11 @@ func (a *api) token(ctx context.Context, r *http.Request) (auth.Token, *session.
 		}
 		return s.Token, &s, err
 	}
-	scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !strings.EqualFold(scheme, "Bearer") || raw == "" {
+	raw := bearer(r)
+	if raw == "" {
 		return auth.Token{}, nil, refusedToken{errors.New("no token")}
 	}
-	t, err := a.Tokens.Verify(ctx, strings.TrimSpace(raw))
+	t, err := a.Tokens.Verify(ctx, raw)
 	if err != nil && !errors.Is(err, auth.ErrUnavailable) {
 		err = refusedToken{err}
 	}

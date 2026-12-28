@@ -9,7 +9,7 @@ Roles are granted to groups of the identity provider or to single users. New use
 | `auditor` | Read audit events |
 | `security_officer` | Edit the compliance form |
 | `admin` | All of the above, and manage roles, policy and components |
-| `self_release` | Release your own uploads. Requires `releaser`. |
+| `self_release` | Release your own uploads, and those of service accounts you are responsible for. Requires `releaser`. |
 
 Downloads do not need a role. They depend on the users and groups a file was released to.
 
@@ -101,7 +101,7 @@ If you cannot change the groups of your identity provider, create a group in Pac
 
 3. **Grant a role** to `local:finance-releasers`, as for any other group.
 
-A Packstation group cannot contain another one and has at most 1000 members. For more users, add a group of your identity provider. You can delete it if no grant, active release or policy names it.
+A Packstation group cannot contain another one and has at most 1000 members. For more users, add a group of your identity provider. You can delete it if no grant, service account, active release or policy names it.
 
 ### Default role
 
@@ -109,8 +109,18 @@ Every user is in the group `local:everyone`. Grant it the `submitter` role to le
 
 ## Grant a role to a service account
 
-1. **Request `/api/v1/me`** with a token of the service account. The response contains its `id`, for example `usr_7Qk2mX9aLr4T`.
-2. **Grant the role** with `user_id` instead of `group`.
+Use the `id` of the [service account](sign-in.md#service-accounts) as `user_id`:
+
+```bash
+curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/api/v1/grants -d '{"role": "submitter", "user_id": "usr_7Qk2mX9aLr4T"}' | jq
+```
+
+You can also add it to a [Packstation group](#packstation-groups). It is not part of `local:everyone`.
+
+A service account cannot release files. Use an automatic rule in the policy. The roles `releaser` and `admin` give it all their other permissions.
+
+For a client of the identity provider, request `/api/v1/me` with its token to get the `id`.
 
 ## Grant a role on the host
 

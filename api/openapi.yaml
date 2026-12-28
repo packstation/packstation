@@ -8,6 +8,8 @@ info:
     **Sign-in.** Send an access token from your identity provider: `Authorization: Bearer <token>`.
     `x-permission` on each operation names the permission it needs.
 
+    Automation can also use the token of a service account, which starts with `pks_`.
+
     **Browser.** Open `/sign-in` to sign in at the identity provider. The browser gets a session cookie, which works in place of a token. If a request has an `Authorization` header, the cookie is ignored. A change with the cookie must come from Packstation's own pages: the browser has to send `Sec-Fetch-Site` or `Origin`, otherwise the answer is `403` with `cross_site`. A session ends after a time without requests. Send `X-Packstation-Background: true` with a request that a page makes by itself, so that it does not count.
 
     **Lists** return `items` and `next_cursor`. To get the next page, repeat the request with `cursor` set to that value. The last page has `next_cursor: null`.
@@ -43,6 +45,8 @@ tags:
     description: What uploaders declare about a file
   - name: Grants
     description: Roles given to groups
+  - name: Service accounts
+    description: Users for automation, with tokens from Packstation
   - name: Events
     description: The audit trail
   - name: Health
@@ -503,6 +507,238 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/service-accounts:
+    get:
+      tags: [Service accounts]
+      operationId: listServiceAccounts
+      summary: List service accounts
+      description: Newest first
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of service accounts
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/ServiceAccount"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+    post:
+      tags: [Service accounts]
+      operationId: createServiceAccount
+      summary: Create a service account
+      description: |
+        A service account is a user for automation, such as a build job. It uses the API with its own tokens and cannot sign in with a browser. Give it roles with a grant, or make it a member of a Packstation group.
+
+        It is not part of `local:everyone`.
+
+        It cannot release files, whatever its roles are. For files that need no person, use an automatic rule in the policy.
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, responsible]
+              additionalProperties: false
+              properties:
+                name: {$ref: "#/components/schemas/ServiceAccountName"}
+                description: {$ref: "#/components/schemas/ServiceAccountDescription"}
+                responsible: {$ref: "#/components/schemas/ResponsibleRequest"}
+      responses:
+        "201":
+          description: The new service account
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServiceAccount"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/service-accounts/{id}:
+    get:
+      tags: [Service accounts]
+      operationId: getServiceAccount
+      summary: Read a service account
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      responses:
+        "200":
+          description: The service account
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServiceAccount"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+    patch:
+      tags: [Service accounts]
+      operationId: updateServiceAccount
+      summary: Change a service account, or turn it off or on
+      description: Fields that you leave out stay as they are. The name cannot be changed. A service account cannot be deleted, because uploads and events refer to it. While it is off, all of its tokens are refused.
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                description:
+                  oneOf:
+                    - $ref: "#/components/schemas/ServiceAccountDescription"
+                    - type: "null"
+                responsible: {$ref: "#/components/schemas/ResponsibleRequest"}
+                disabled: {type: boolean}
+      responses:
+        "200":
+          description: The service account after the change
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServiceAccount"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/service-accounts/{id}/tokens:
+    get:
+      tags: [Service accounts]
+      operationId: listServiceTokens
+      summary: List the tokens of a service account
+      description: Newest first, with expired and revoked ones. The value of a token is never shown again.
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of tokens
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/ServiceToken"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+    post:
+      tags: [Service accounts]
+      operationId: createServiceToken
+      summary: Create a token
+      description: |
+        Send the token as `Authorization: Bearer <value>`. The answer is the only place where its value appears.
+
+        This request does not take an `Idempotency-Key`, because the answer is not stored. If you lose it, revoke the token and create another one.
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: {type: string, minLength: 1, maxLength: 64, description: "What the token is for", examples: [pipeline]}
+                expires_at: {type: string, format: date-time, description: "When it ends, at most 365 days from now. Default: in 90 days."}
+                destination:
+                  description: "The only place where the token works. Default: `main`."
+                  allOf:
+                    - $ref: "#/components/schemas/DestinationName"
+                networks: {$ref: "#/components/schemas/Networks"}
+      responses:
+        "201":
+          description: The new token with its value
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ServiceToken"
+                  - type: object
+                    required: [value]
+                    properties:
+                      value: {type: string, pattern: "^pks_[A-Za-z0-9_-]{43}$", description: The token itself. Store it now.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/service-accounts/{id}/tokens/{token}:
+    delete:
+      tags: [Service accounts]
+      operationId: revokeServiceToken
+      summary: Revoke a token
+      description: It is refused from the next request on. Revoking a token twice is not an error.
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+        - name: token
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/ServiceTokenId"}
+      responses:
+        "204":
+          description: The token is revoked
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/Failed"}
 
   /api/v1/submissions:
@@ -1284,6 +1520,12 @@ components:
       name: __Host-packstation
 
   parameters:
+    ServiceAccountId:
+      name: id
+      in: path
+      required: true
+      description: User ID of the service account
+      schema: {$ref: "#/components/schemas/UserId"}
     SubmissionId:
       name: id
       in: path
@@ -1577,10 +1819,80 @@ components:
     UserSource:
       type: string
       description: |
-        Where the user signs in: the issuer URL of the identity provider.
+        Where the user comes from: the issuer URL of the identity provider, or `service` for a service account.
 
         Show it next to the name if there can be more than one source. The name comes from the token and can be any text.
       examples: ["https://sso.example.org"]
+
+    ServiceTokenId: {type: string, pattern: "^tok_[A-Za-z0-9]+$", examples: [tok_4Rk8sW2mZe6B]}
+    ServiceAccountName:
+      type: string
+      pattern: "^[a-z0-9][a-z0-9._-]{0,63}$"
+      description: "1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`. It cannot be changed or used again."
+      examples: [build-server]
+    ServiceAccountDescription: {type: string, minLength: 1, maxLength: 255, examples: [Uploads the nightly build]}
+    Networks:
+      type: array
+      minItems: 1
+      maxItems: 50
+      description: "The token works only from these addresses or networks. Default: from everywhere."
+      items: {type: string, examples: [192.0.2.0/24]}
+    ResponsibleRequest:
+      type: object
+      description: |
+        Who is responsible for the account, at least one user or group. They are the people to ask when something is wrong.
+
+        They cannot release files that the account uploads, unless they have the role `self_release`.
+      additionalProperties: false
+      properties:
+        groups:
+          type: array
+          maxItems: 50
+          items: {$ref: "#/components/schemas/GroupName"}
+        users:
+          type: array
+          maxItems: 50
+          items: {$ref: "#/components/schemas/UserId"}
+    ServiceAccount:
+      type: object
+      required: [id, name, source, description, responsible, disabled, blocked, created_at, last_used_at, next_expiry]
+      properties:
+        id: {$ref: "#/components/schemas/UserId"}
+        name: {$ref: "#/components/schemas/ServiceAccountName"}
+        source: {type: string, const: service}
+        description: {type: [string, "null"]}
+        responsible:
+          type: object
+          required: [groups, users]
+          properties:
+            groups:
+              type: array
+              items: {$ref: "#/components/schemas/Group"}
+            users:
+              type: array
+              items: {$ref: "#/components/schemas/User"}
+        disabled: {type: boolean, description: An admin has turned the account off}
+        blocked: {type: boolean, description: A command on the host has blocked the account}
+        created_at: {type: string, format: date-time}
+        last_used_at: {type: [string, "null"], format: date-time, description: "When one of its tokens was last used, exact to about a minute"}
+        next_expiry: {type: [string, "null"], format: date-time, description: When the next of its valid tokens ends. `null` if it has none.}
+    ServiceToken:
+      type: object
+      required: [id, name, state, destination, networks, created_at, expires_at, revoked_at, last_used_at, last_used_from]
+      properties:
+        id: {$ref: "#/components/schemas/ServiceTokenId"}
+        name: {type: string}
+        state: {type: string, enum: [active, expired, revoked]}
+        destination: {$ref: "#/components/schemas/DestinationName"}
+        networks:
+          type: array
+          description: Empty if the token works from everywhere
+          items: {type: string}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        revoked_at: {type: [string, "null"], format: date-time}
+        last_used_at: {type: [string, "null"], format: date-time, description: Exact to about a minute}
+        last_used_from: {type: [string, "null"], description: Address of the last request, examples: [192.0.2.10]}
 
     Session:
       type: object
@@ -2327,13 +2639,15 @@ components:
             - A group was registered or got another display name: `group`, `display_name`, and `previous_display_name` after a change
             - A member was added or removed: `group`, and `member_user_id` or `member_group`
             - A Packstation group was deleted: `group`, and its last members in `member_user_ids` and `member_groups`
+            - A service account was created, changed or turned off: `user_id`, `name`, `description`, `responsible_user_ids`, `responsible_groups` and `disabled`
+            - A token was created or revoked: `token_id`, `name`, `user_id`, and when it was created `expires_at`, `destination` and `networks`
             - A policy was saved: `policy_version`
             - A compliance form was saved: `form_version`
           examples: [{grant_id: grt_1Xa7dJ4pQe8Z, role: releaser, group: research, expires_at: null}]
         reason: {type: [string, "null"]}
         correlation_id: {type: string}
         source_ip: {type: [string, "null"], description: Address the request came from, examples: [192.0.2.10]}
-        client_id: {type: [string, "null"], description: The application the token was issued to, examples: [packstation-cli]}
+        client_id: {type: [string, "null"], description: "The application the token was issued to. For a service account, the ID of its token.", examples: [packstation-cli]}
 
     Error:
       type: object
@@ -2390,7 +2704,8 @@ components:
                 - `open_submissions`: number of your submissions that are not finished
                 - `quarantine_bytes`: bytes of your files in quarantine
                 - `group_members`: members of the Packstation group
-              enum: [open_submissions, quarantine_bytes, group_members]
+                - `service_account_tokens`: valid tokens of the service account
+              enum: [open_submissions, quarantine_bytes, group_members, service_account_tokens]
             max: {type: integer, format: int64, minimum: 0}
             used: {type: integer, format: int64, minimum: 0}
         correlation_id: {type: string, description: Quote this when you report a problem}

@@ -20,6 +20,8 @@ import (
 	_ "time/tzdata" // for ui.timeZone: a container may have no time zones
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/podcd/packstation/internal/network"
 )
 
 // Config is the configuration file. Environment variables override single fields.
@@ -365,21 +367,11 @@ func (o OIDC) check() error {
 func (c Config) Proxies() ([]netip.Prefix, error) {
 	var all []netip.Prefix
 	for _, s := range c.TrustedProxies {
-		p, err := netip.ParsePrefix(s)
+		p, err := network.Parse(s)
 		if err != nil {
-			addr, err := netip.ParseAddr(s)
-			if err != nil {
-				return nil, fmt.Errorf("trustedProxies: %q is not an address or a network such as 10.0.0.0/8", s)
-			}
-			p = netip.PrefixFrom(addr, addr.BitLen())
+			return nil, fmt.Errorf("trustedProxies: %q: %w", s, err)
 		}
-		if p.Addr().Is4In6() { // ::ffff:10.0.0.0/104 is 10.0.0.0/8, which is how addresses are compared
-			if p.Bits() < 96 {
-				return nil, fmt.Errorf("trustedProxies: %q mixes IPv4 and IPv6 addresses, name them separately", s)
-			}
-			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
-		}
-		all = append(all, p.Masked())
+		all = append(all, p)
 	}
 	return all, nil
 }

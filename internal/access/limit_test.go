@@ -40,8 +40,8 @@ func TestRightsForAFile(t *testing.T) {
 	}
 	me := identify(t, db, auth.Token{Subject: "me"}).ID
 	files := map[string]File{
-		"finance": {eve, []string{"finance", "staff"}}, "lab": {eve, []string{"lab"}}, "none": {eve, []string{}}, "case": {eve, []string{"Finance"}},
-		"ada": {ada, []string{"other"}}, "mine": {me, []string{"other"}}, "mine-finance": {me, []string{"finance"}},
+		"finance": {Uploader: eve, UploaderGroups: []string{"finance", "staff"}}, "lab": {Uploader: eve, UploaderGroups: []string{"lab"}}, "none": {Uploader: eve, UploaderGroups: []string{}}, "case": {Uploader: eve, UploaderGroups: []string{"Finance"}},
+		"ada": {Uploader: ada, UploaderGroups: []string{"other"}}, "mine": {Uploader: me, UploaderGroups: []string{"other"}}, "mine-finance": {Uploader: me, UploaderGroups: []string{"finance"}},
 	}
 	for name, f := range files {
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)

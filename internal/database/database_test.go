@@ -114,6 +114,8 @@ func TestRightsOfTheServer(t *testing.T) {
 		"group_members":       "SELECT INSERT DELETE",
 		"grants":              "SELECT INSERT UPDATE(expires_at) DELETE",
 		"policy_versions":     "SELECT INSERT",
+		"service_accounts":    "SELECT INSERT UPDATE(description,disabled_at,responsible_groups,responsible_users)",
+		"service_tokens":      "SELECT INSERT UPDATE(revoked_at,used_at,used_from)",
 		"submissions":         "SELECT INSERT UPDATE(state,state_changed_at,state_reason)",
 		"objects":             "SELECT INSERT",
 		"jobs":                "SELECT INSERT UPDATE(attempts,error,held_until,holder,run_after,status,taken_at)",
