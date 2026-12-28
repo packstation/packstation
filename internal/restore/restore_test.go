@@ -79,7 +79,7 @@ func TestBegin(t *testing.T) {
 		"INSERT INTO users (id, issuer, subject, name, blocked_at) VALUES ('usr_1', 'i', 'ada', 'Ada', NULL), ('usr_2', 'local', 'new', 'New', NULL), ('usr_3', 'local', 'late', 'Late', NULL), ('usr_4', 'local', 'ready', 'Ready', NULL), ('usr_5', 'i', 'eve', 'Eve', now())",
 		"INSERT INTO grants (id, role, user_id, expires_at) VALUES ('grt_1', 'admin', 'usr_1', NULL), ('grt_2', 'admin', 'usr_2', now() - interval '1 hour'), ('grt_3', 'admin', 'usr_5', NULL), ('grt_4', 'auditor', 'usr_4', NULL)",
 		"INSERT INTO sessions (id_hash, user_id, client_id, token_groups, token_at, token_expires_at, created_at, seen_at) VALUES ('a', 'usr_1', '', '{}', now(), now(), now(), now()), ('b', 'usr_4', '', '{}', now(), now(), now(), now())",
-		"INSERT INTO local_users (user_id, destination, setup_hash, setup_expires_at, setup_secret) VALUES ('usr_2', 'main', 'x', now() + interval '1 day', 's'), ('usr_3', 'main', 'y', '2020-01-01', NULL)",
+		"INSERT INTO local_users (user_id, destination, setup_hash, setup_expires_at, setup_secret) VALUES ('usr_2', 'main', sha256('x'), now() + interval '1 day', 's'), ('usr_3', 'main', sha256('y'), '2020-01-01', NULL)",
 		"INSERT INTO local_users (user_id, destination, password, secret) VALUES ('usr_4', 'main', 'p', 's')",
 		"INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_1', 'worker', 'w1', '{clamav}', now()), ('cmp_2', 'worker', 'w2', '{clamav}', now())",
 		`INSERT INTO form_versions (version, fields, created_by) VALUES (1002, '[{"id":"a","label":"A","type":"text","required":true}]', 'usr_1')`,
@@ -95,7 +95,7 @@ func TestBegin(t *testing.T) {
 
 	first := *read(t, db).RestoredAt
 	r := begin(t, db)
-	if r.Sessions != 2 || r.JoinTokens != 1 || r.SetupCodes != 1 || r.PolicyBefore != "policy-1" || r.PolicyAfter != "policy-1001" || r.FormBefore != "form-1002" || r.FormAfter != "form-2002" {
+	if r.Sessions != 2 || r.JoinTokens != 1 || r.SetupCodes != 2 || r.PolicyBefore != "policy-1" || r.PolicyAfter != "policy-1001" || r.FormBefore != "form-1002" || r.FormAfter != "form-2002" {
 		t.Errorf("got %+v", r)
 	}
 	if want := "[group admins user usr_1 Ada user usr_5 Eve (blocked)]"; fmt.Sprint(r.Admins) != want {
@@ -106,6 +106,7 @@ func TestBegin(t *testing.T) {
 		"SELECT count(*) FROM join_tokens WHERE used_at IS NULL AND replaced_at IS NULL":                                                                                   "0",
 		"SELECT replaced_at IS NULL FROM join_tokens WHERE hash = 'b'":                                                                                                     "true", // it was used
 		"SELECT setup_expires_at <= now() AND setup_secret IS NULL FROM local_users WHERE user_id = 'usr_2'":                                                               "true",
+		"SELECT count(*) FROM local_users WHERE setup_hash IN (sha256('x'), sha256('y'))":                                                                                  "0",
 		"SELECT setup_expires_at = '2020-01-01' FROM local_users WHERE user_id = 'usr_3'":                                                                                  "true",
 		"SELECT password || convert_from(secret, 'UTF8') FROM local_users WHERE user_id = 'usr_4'":                                                                         "ps", // an admin compares these
 		"SELECT string_agg(version::text, ' ' ORDER BY version) FROM policy_versions":                                                                                      "1 1001",
@@ -125,6 +126,9 @@ func TestBegin(t *testing.T) {
 	}
 	if v, err := policy.Current(t.Context(), db); err != nil || v.Name() != "policy-1001" || v.Document != document || v.SavedBy != nil {
 		t.Errorf("policy in force: %+v, %v", v, err)
+	}
+	if r := begin(t, db); r.SetupCodes != 0 {
+		t.Errorf("%d setup codes were ended twice", r.SetupCodes)
 	}
 	if m := read(t, db); !m.On || !m.RestoredAt.After(first) || m.FinishedAt != nil {
 		t.Errorf("mode %+v", m)

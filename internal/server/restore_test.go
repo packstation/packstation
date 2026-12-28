@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -196,4 +197,30 @@ func TestInternalPortInRestoreMode(t *testing.T) {
 	}
 	expect(t, "a join token from before", p.join(token, p.key()), 403, "join_refused")
 	w.use("the certificate from before", w.cert, "")
+}
+
+// A restore ends all setup codes, whatever their end is. New ones work.
+func TestSetupCodesAfterARestore(t *testing.T) {
+	s := newLocalSite(t)
+	ends := func(user, in string) {
+		t.Helper()
+		if _, err := s.db.Exec(t.Context(), "UPDATE local_users SET setup_expires_at = clock_timestamp() + $2::interval WHERE user_id = $1", user, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	valid, first := newLocalUser(t, s, "jane", "")
+	late, second := newLocalUser(t, s, "kim", "")
+	ends(late, "-30 minutes")
+	restored(t, s.db)
+	if _, err := s.db.Exec(t.Context(), "UPDATE instance SET finished_at = clock_timestamp()"); err != nil {
+		t.Fatal(err)
+	}
+	for user, code := range map[string]string{valid: first, late: second} {
+		ends(user, "30 minutes")
+		expect(t, "setup", call(t, s, "", "POST", setup, fmt.Sprintf(`{"setup_code":%q}`, code)), 400, "sign_in_failed")
+		expect(t, "finish", call(t, s, "", "POST", finish, fmt.Sprintf(`{"setup_code":%q,"password":%q,"code":"123456"}`, code, password)), 400, "sign_in_failed")
+		next := call(t, s, admin, "POST", localUsers+"/"+user+"/setup-code", "")
+		expect(t, "new code", next, 201, "")
+		setUp(t, s, text(next, "setup_code"))
+	}
 }

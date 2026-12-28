@@ -84,7 +84,8 @@ func Begin(ctx context.Context, tx pgx.Tx, by audit.Source) (r Report, err error
 	}{
 		{&r.Sessions, "DELETE FROM sessions"},
 		{&r.JoinTokens, "UPDATE join_tokens SET replaced_at = clock_timestamp() WHERE used_at IS NULL AND replaced_at IS NULL"},
-		{&r.SetupCodes, "UPDATE local_users SET setup_expires_at = clock_timestamp(), setup_secret = NULL WHERE setup_expires_at > clock_timestamp()"},
+		// No SHA-256 has 33 bytes, so no code fits any more.
+		{&r.SetupCodes, `UPDATE local_users SET setup_hash = setup_hash || '\x00', setup_expires_at = least(setup_expires_at, clock_timestamp()), setup_secret = NULL WHERE octet_length(setup_hash) = 32`},
 	} {
 		done, err := tx.Exec(ctx, end.sql)
 		if err != nil {
