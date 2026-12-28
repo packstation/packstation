@@ -95,6 +95,7 @@ if (location.hash) addEventListener('load', () => document.querySelector(`input#
 
 for (const button of document.querySelectorAll('[data-copies]')) {
   const what = document.getElementById(button.dataset.copies), said = button.firstElementChild;
+  button.hidden = false;
   button.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(what.textContent); said.textContent = 'Copied'; } catch { getSelection().selectAllChildren(what); }
   });
