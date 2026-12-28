@@ -118,7 +118,7 @@ func TestCreateSubmissionInvalid(t *testing.T) {
 	}
 	many := strings.TrimSuffix(strings.Repeat(`"g",`, submission.MaxAudience+1), ",")
 	for body, field := range map[string]string{
-		`{}`: "filename", `{"filename":"a","state":"RELEASED"}`: "state", `{"filename":"a","compliance":{"answers":{}}}`: "compliance",
+		`{}`: "filename", `{"filename":"a","state":"RELEASED"}`: "state",
 		`{"filename":"a","requested_audience":{}}`:                          "requested_audience",
 		`{"filename":"a","requested_audience":{"users":["usr_x"]}}`:         "requested_audience.users[0]",
 		`{"filename":"a","requested_audience":{"users":["x' OR 1"]}}`:       "requested_audience.users[0]",

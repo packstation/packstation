@@ -7,7 +7,7 @@ Roles are granted to groups of the identity provider or to single users. New use
 | `submitter` | Upload files and view your own uploads |
 | `releaser` | View all files. Release, reject and revoke files of other users. Can be [limited](#limit-a-releaser) to certain uploaders. |
 | `auditor` | Read audit events |
-| `security_officer` | Edit the compliance form |
+| `security_officer` | Edit the [compliance form](compliance-form.md) |
 | `admin` | All of the above, and manage roles, policy and components |
 | `self_release` | Release your own uploads, including those of your [other accounts](sign-in.md#connect-the-accounts-of-one-person) and of service accounts you are responsible for. Requires `releaser`. |
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/legible"
 	"github.com/podcd/packstation/internal/release"
 	"github.com/podcd/packstation/internal/submission"
 	"github.com/podcd/packstation/internal/workflow"
@@ -55,7 +56,7 @@ func checkReason(reason *string) (wrong []field) {
 	if utf8.RuneCountInString(*reason) > maxReason {
 		return []field{{"reason", fmt.Sprintf("Use at most %d characters.", maxReason)}}
 	}
-	if !legible(noLines.Replace(*reason)) {
+	if !legible.All(noLines.Replace(*reason)) {
 		return []field{{"reason", "Use only visible characters and line breaks."}}
 	}
 	return nil

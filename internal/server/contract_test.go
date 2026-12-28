@@ -22,7 +22,6 @@ import (
 var notBuilt = []string{
 	"listReleases", "getRelease", "downloadRelease", "checkDownload", "revokeRelease",
 	"getPolicy", "replacePolicy", "previewPolicy",
-	"getComplianceForm", "replaceComplianceForm",
 }
 
 func loadContract(t *testing.T) *openapi3.T {

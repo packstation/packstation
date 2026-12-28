@@ -265,7 +265,7 @@ A restored database is out of date: users that you blocked after the backup can 
     ```bash
     jq -c --arg since 2026-12-28T18:00:00Z 'select(.time[:19] >= $since[:19] and .result == "ok" and (.action |
       IN("user.block", "grant.delete", "grant.update", "group.delete", "group.remove_member", "token.revoke", "service_account.update",
-        "service_account.disable", "local_user.update", "local_user.setup_code", "component.delete", "policy.save", "submission.reject", "submission.cancel"))) | {time, action, submission_id, details}' events.jsonl
+        "service_account.disable", "local_user.update", "local_user.setup_code", "component.delete", "policy.save", "form.save", "submission.reject", "submission.cancel"))) | {time, action, submission_id, details}' events.jsonl
     ```
 
     Repeat each change in the browser or with the API. For `local_user.setup_code`, create a new setup code, because the old password works again. For `submission.cancel`, reject the file, because an admin cannot cancel it.

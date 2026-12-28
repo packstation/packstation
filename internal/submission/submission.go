@@ -18,6 +18,7 @@ import (
 
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/compliance"
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/storage"
@@ -81,18 +82,18 @@ type querier interface {
 
 // Submission is what one caller sees of a submission.
 type Submission struct {
-	ID             string         `json:"id"`
-	State          workflow.State `json:"state"`
-	StateReason    *string        `json:"state_reason"`
-	Filename       string         `json:"filename"`
-	Uploader       Uploader       `json:"uploader"`
-	UploaderGroups []access.Group `json:"uploader_groups"`
-	Object         *Object        `json:"object"`
-	Audience       *Audience      `json:"requested_audience"`
-	Destinations   []string       `json:"requested_destinations"`
-	Compliance     Compliance     `json:"compliance"`
-	Upload         *Upload        `json:"upload"`
-	Evaluation     *Evaluation    `json:"evaluation"`
+	ID             string              `json:"id"`
+	State          workflow.State      `json:"state"`
+	StateReason    *string             `json:"state_reason"`
+	Filename       string              `json:"filename"`
+	Uploader       Uploader            `json:"uploader"`
+	UploaderGroups []access.Group      `json:"uploader_groups"`
+	Object         *Object             `json:"object"`
+	Audience       *Audience           `json:"requested_audience"`
+	Destinations   []string            `json:"requested_destinations"`
+	Compliance     *compliance.Answers `json:"compliance,omitempty"` // left out in a list, where long answers would fill the memory
+	Upload         *Upload             `json:"upload"`
+	Evaluation     *Evaluation         `json:"evaluation"`
 	// Authorization is left out if the caller must not see it, and null unless a release is in progress or has failed.
 	Authorization  **Authorization `json:"authorization,omitempty"`
 	OwnUpload      *bool           `json:"own_upload,omitempty"` // left out if the caller cannot release the file
@@ -163,12 +164,6 @@ type Reason struct {
 	Message string   `json:"message"`
 }
 
-// Compliance has the answers of the uploader. The first form has no questions.
-type Compliance struct {
-	FormVersion string     `json:"form_version"`
-	Answers     []struct{} `json:"answers"`
-}
-
 // Upload says where the bytes go.
 type Upload struct {
 	Path      string    `json:"path"`
@@ -181,9 +176,12 @@ type New struct {
 	Filename     string
 	Audience     *workflow.Audience // nil: none was requested
 	Destinations []string
+	Form         string         // the version of the compliance form that was filled in, or empty
+	Answers      map[string]any // to the form, by field ID
 }
 
-// Create adds a submission of user and records it. The error can be a *LimitError or an *AudienceError.
+// Create adds a submission of user and records it. The error can be a *LimitError, an *AudienceError or one of
+// compliance.Declare.
 func (m *Submissions) Create(ctx context.Context, tx pgx.Tx, user access.User, n New, by audit.Source) (Submission, error) {
 	// One at a time for each user, or many at once would all be the last one within the limit.
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "submissions of "+user.ID); err != nil {
@@ -201,8 +199,12 @@ func (m *Submissions) Create(ctx context.Context, tx pgx.Tx, user access.User, n
 			return Submission{}, err
 		}
 	}
+	declared, err := compliance.Declare(ctx, tx, n.Form, n.Answers)
+	if err != nil {
+		return Submission{}, err
+	}
 	id, err := workflow.Create(ctx, tx, workflow.Submission{
-		Source: by, UploaderGroups: user.Groups, GroupsUnknown: user.GroupsUnknown(), Filename: n.Filename, Audience: n.Audience, Destinations: n.Destinations,
+		Source: by, UploaderGroups: user.Groups, GroupsUnknown: user.GroupsUnknown(), Filename: n.Filename, Audience: n.Audience, Destinations: n.Destinations, Declared: declared,
 	})
 	if err != nil {
 		return Submission{}, err
@@ -247,7 +249,8 @@ func (m *Submissions) Read(ctx context.Context, db querier, user access.User, id
 	if len(all) == 0 {
 		return Submission{}, ErrNotFound
 	}
-	return all[0], nil
+	all[0].Compliance, err = compliance.Of(ctx, db, id)
+	return all[0], err
 }
 
 // Filter says which submissions to list. An empty field does not limit them.
@@ -359,7 +362,7 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, ar
 }
 
 func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission, error) {
-	s := Submission{Compliance: Compliance{"form-1", []struct{}{}}}
+	var s Submission
 	var person [4]*string
 	var email, object *string
 	var digest string

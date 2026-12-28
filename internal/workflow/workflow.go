@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/compliance"
 	"github.com/podcd/packstation/internal/id"
 )
 
@@ -120,24 +121,30 @@ type Submission struct {
 	Filename       string
 	Audience       *Audience // nil if none was requested
 	Destinations   []string
+	Declared       *compliance.Declaration // nil: nothing was asked
 }
 
 // Create adds a submission in the state Receiving and records it. It returns the ID.
 func Create(ctx context.Context, tx pgx.Tx, s Submission) (string, error) {
 	sub := id.New("sub")
 	var at time.Time
+	form, values := 1, map[string]any{} // the first form asks nothing
+	var declared any
+	if d := s.Declared; d != nil {
+		form, values, declared = d.Form.Number, d.Values, d.Form.Show(d.Values)
+	}
 	err := tx.QueryRow(ctx, `
 		INSERT INTO submissions (id, uploader, uploader_groups, uploader_groups_unknown, filename, requested_audience, requested_destinations,
-			state, created_at, state_changed_at, responsible_groups, responsible_users)
-		SELECT $1, $2, coalesce($3::text[], '{}'), $8, $4, $5, $6, $7, t, t, coalesce(a.responsible_groups, '{}'), coalesce(a.responsible_users, '{}')
+			state, created_at, state_changed_at, responsible_groups, responsible_users, form_version, answers)
+		SELECT $1, $2, coalesce($3::text[], '{}'), $8, $4, $5, $6, $7, t, t, coalesce(a.responsible_groups, '{}'), coalesce(a.responsible_users, '{}'), $9, $10
 		FROM clock_timestamp() t LEFT JOIN service_accounts a ON a.user_id = $2
 		RETURNING created_at`,
-		sub, s.Source.Actor.ID, s.UploaderGroups, s.Filename, s.Audience, s.Destinations, Receiving, s.GroupsUnknown).Scan(&at)
+		sub, s.Source.Actor.ID, s.UploaderGroups, s.Filename, s.Audience, s.Destinations, Receiving, s.GroupsUnknown, form, values).Scan(&at)
 	if err != nil {
 		return "", fmt.Errorf("create submission: %w", err)
 	}
 	return sub, audit.Record(ctx, tx, audit.Event{
-		Source: s.Source, Time: at, Action: "submission.create", Result: audit.OK, SubmissionID: sub, NewState: string(Receiving),
+		Source: s.Source, Time: at, Action: "submission.create", Result: audit.OK, SubmissionID: sub, NewState: string(Receiving), Compliance: declared,
 	})
 }
 

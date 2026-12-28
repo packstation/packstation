@@ -194,6 +194,15 @@ CREATE TABLE policy_versions (
     created_by text REFERENCES users -- null: the first policy of a new installation, or the same one again after a restore
 );
 
+-- The compliance form. A version never changes: submissions point to the one that was answered.
+CREATE TABLE form_versions (
+    version    integer PRIMARY KEY CHECK (version > 0),
+    fields     jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    created_by text REFERENCES users -- null: the first form, which asks nothing, or the same one again after a restore
+);
+INSERT INTO form_versions (version, fields) VALUES (1, '[]');
+
 CREATE TABLE submissions (
     id                     text PRIMARY KEY,
     uploader               text NOT NULL REFERENCES users,
@@ -204,6 +213,8 @@ CREATE TABLE submissions (
     filename               text NOT NULL,
     requested_audience     jsonb,
     requested_destinations text[] NOT NULL,
+    form_version           integer NOT NULL DEFAULT 1 REFERENCES form_versions,
+    answers                jsonb NOT NULL DEFAULT '{}', -- to the form, by field ID
     created_at             timestamptz NOT NULL,
     state                  text NOT NULL,
     state_reason           text,
@@ -346,6 +357,7 @@ CREATE TABLE audit_events (
     new_state      text,
     evaluation_id  text,
     details        jsonb, -- what else the action was about, such as the role and group of a grant
+    compliance     jsonb, -- the answers of the uploader with the questions, on the event of a new submission
     reason         text,
     correlation_id text NOT NULL CHECK (correlation_id <> ''),
     source_ip      text,

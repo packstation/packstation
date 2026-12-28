@@ -64,7 +64,7 @@ func value(t *testing.T, db *pgxpool.Pool, sql string) (v string) {
 
 func TestBegin(t *testing.T) {
 	db := dbtest.New(t)
-	if r := begin(t, db); r.NewestEvent != nil || r.PolicyAfter != "" || len(r.Admins) != 0 {
+	if r := begin(t, db); r.NewestEvent != nil || r.PolicyAfter != "" || r.FormAfter != "form-1001" || len(r.Admins) != 0 {
 		t.Errorf("of an empty database: %+v", r)
 	}
 	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
@@ -82,6 +82,7 @@ func TestBegin(t *testing.T) {
 		"INSERT INTO local_users (user_id, destination, setup_hash, setup_expires_at, setup_secret) VALUES ('usr_2', 'main', 'x', now() + interval '1 day', 's'), ('usr_3', 'main', 'y', '2020-01-01', NULL)",
 		"INSERT INTO local_users (user_id, destination, password, secret) VALUES ('usr_4', 'main', 'p', 's')",
 		"INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_1', 'worker', 'w1', '{clamav}', now()), ('cmp_2', 'worker', 'w2', '{clamav}', now())",
+		`INSERT INTO form_versions (version, fields, created_by) VALUES (1002, '[{"id":"a","label":"A","type":"text","required":true}]', 'usr_1')`,
 		"INSERT INTO join_tokens (hash, component_id, created_at, expires_at, used_at) VALUES ('a', 'cmp_1', now(), now() + interval '1 day', NULL), ('b', 'cmp_2', now(), now() + interval '1 day', '2020-01-01')",
 	} {
 		if _, err := db.Exec(t.Context(), sql); err != nil {
@@ -89,11 +90,12 @@ func TestBegin(t *testing.T) {
 		}
 	}
 	document := value(t, db, "SELECT document FROM policy_versions WHERE version = 1")
+	questions := value(t, db, "SELECT fields FROM form_versions WHERE version = 1002")
 	newest := value(t, db, "SELECT max(time) FROM audit_events")
 
 	first := *read(t, db).RestoredAt
 	r := begin(t, db)
-	if r.Sessions != 2 || r.JoinTokens != 1 || r.SetupCodes != 1 || r.PolicyBefore != "policy-1" || r.PolicyAfter != "policy-1001" {
+	if r.Sessions != 2 || r.JoinTokens != 1 || r.SetupCodes != 1 || r.PolicyBefore != "policy-1" || r.PolicyAfter != "policy-1001" || r.FormBefore != "form-1002" || r.FormAfter != "form-2002" {
 		t.Errorf("got %+v", r)
 	}
 	if want := "[group admins user usr_1 Ada user usr_5 Eve (blocked)]"; fmt.Sprint(r.Admins) != want {
@@ -101,15 +103,18 @@ func TestBegin(t *testing.T) {
 	}
 	for sql, want := range map[string]string{
 		"SELECT count(*) FROM sessions": "0",
-		"SELECT count(*) FROM join_tokens WHERE used_at IS NULL AND replaced_at IS NULL":                                     "0",
-		"SELECT replaced_at IS NULL FROM join_tokens WHERE hash = 'b'":                                                       "true", // it was used
-		"SELECT setup_expires_at <= now() AND setup_secret IS NULL FROM local_users WHERE user_id = 'usr_2'":                 "true",
-		"SELECT setup_expires_at = '2020-01-01' FROM local_users WHERE user_id = 'usr_3'":                                    "true",
-		"SELECT password || convert_from(secret, 'UTF8') FROM local_users WHERE user_id = 'usr_4'":                           "ps", // an admin compares these
-		"SELECT string_agg(version::text, ' ' ORDER BY version) FROM policy_versions":                                        "1 1001",
-		"SELECT count(DISTINCT document) FROM policy_versions":                                                               "1",
-		"SELECT details->>'policy_version' FROM audit_events WHERE action = 'instance.restore' AND seq > 3":                  "policy-1001",
-		"SELECT string_agg(concat_ws(' ', actor_type, actor_name), ',') FROM audit_events WHERE action = 'instance.restore'": "operator kim,operator kim",
+		"SELECT count(*) FROM join_tokens WHERE used_at IS NULL AND replaced_at IS NULL":                                                                                   "0",
+		"SELECT replaced_at IS NULL FROM join_tokens WHERE hash = 'b'":                                                                                                     "true", // it was used
+		"SELECT setup_expires_at <= now() AND setup_secret IS NULL FROM local_users WHERE user_id = 'usr_2'":                                                               "true",
+		"SELECT setup_expires_at = '2020-01-01' FROM local_users WHERE user_id = 'usr_3'":                                                                                  "true",
+		"SELECT password || convert_from(secret, 'UTF8') FROM local_users WHERE user_id = 'usr_4'":                                                                         "ps", // an admin compares these
+		"SELECT string_agg(version::text, ' ' ORDER BY version) FROM policy_versions":                                                                                      "1 1001",
+		"SELECT count(DISTINCT document) FROM policy_versions":                                                                                                             "1",
+		"SELECT details->>'policy_version' FROM audit_events WHERE action = 'instance.restore' AND seq > 3":                                                                "policy-1001",
+		"SELECT string_agg(version::text, ' ' ORDER BY version) FROM form_versions":                                                                                        "1 1001 1002 2002",
+		"SELECT fields::text FROM form_versions WHERE version = 2002 AND created_by IS NULL":                                                                               questions,
+		"SELECT concat_ws(' ', details->>'previous_form_version', details->>'form_version') FROM audit_events WHERE action = 'instance.restore' ORDER BY seq DESC LIMIT 1": "form-1002 form-2002",
+		"SELECT string_agg(concat_ws(' ', actor_type, actor_name), ',') FROM audit_events WHERE action = 'instance.restore'":                                               "operator kim,operator kim",
 	} {
 		if got := value(t, db, sql); got != want {
 			t.Errorf("%s: got %q, want %q", sql, got, want)

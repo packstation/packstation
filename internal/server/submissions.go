@@ -85,9 +85,10 @@ func checkFilename(name string) []field {
 
 func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller) error {
 	var in struct {
-		Filename     string    `json:"filename"`
-		Audience     *audience `json:"requested_audience"`
-		Destinations []string  `json:"requested_destinations"`
+		Filename     string       `json:"filename"`
+		Audience     *audience    `json:"requested_audience"`
+		Destinations []string     `json:"requested_destinations"`
+		Compliance   *declaration `json:"compliance"`
 	}
 	body, err := decode(w, r, &in)
 	if err != nil {
@@ -101,6 +102,13 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 		wrong = append(wrong, in.Audience.check("requested_audience")...)
 		n.Audience = (*workflow.Audience)(in.Audience)
 	}
+	if d := in.Compliance; d != nil {
+		wrong = append(wrong, d.check()...)
+		n.Answers = d.Answers
+		if d.Form != nil {
+			n.Form = *d.Form
+		}
+	}
 	wrong = append(wrong, checkDestinations("requested_destinations", in.Destinations)...)
 	if len(wrong) > 0 {
 		return invalid(wrong...)
@@ -113,7 +121,7 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 		if full := (*submission.LimitError)(nil); errors.As(err, &full) {
 			return nil, limitReached(full, fmt.Sprintf("You can have %d open submissions. Wait until some are finished, or cancel one.", full.Max))
 		}
-		return s, err
+		return s, formProblem(err, "compliance.")
 	})
 }
 

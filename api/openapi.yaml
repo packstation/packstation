@@ -2828,7 +2828,6 @@ components:
         - object
         - requested_audience
         - requested_destinations
-        - compliance
         - upload
         - evaluation
         - release_id
@@ -2870,7 +2869,10 @@ components:
         requested_destinations:
           type: array
           items: {$ref: "#/components/schemas/DestinationName"}
-        compliance: {$ref: "#/components/schemas/Compliance"}
+        compliance:
+          description: Only for a single submission, not in a list
+          allOf:
+            - $ref: "#/components/schemas/Compliance"
         upload:
           description: Where to send the bytes; `null` once the upload is complete or cancelled
           oneOf:
@@ -2920,7 +2922,10 @@ components:
       properties:
         fields:
           type: array
-          description: In the order they are shown. An empty list asks nothing. Two fields with the same `id` are `invalid`.
+          description: |
+            In the order they are shown. An empty list asks nothing. Two fields with the same `id` are `invalid`.
+
+            Text must not contain control characters. Line breaks and tabs are allowed only in `help`.
           maxItems: 50
           items:
             type: object
@@ -2963,7 +2968,7 @@ components:
               required: {type: boolean, description: Whether an upload needs an answer}
         saved_at: {type: string, format: date-time}
         saved_by:
-          description: Only with `compliance:manage`. `null` for the empty form a new installation starts with.
+          description: Only with `compliance:manage`. `null` for the empty form a new installation starts with, and after a restore from a backup.
           oneOf:
             - $ref: "#/components/schemas/User"
             - type: "null"
@@ -2979,9 +2984,11 @@ components:
         answers:
           type: object
           description: |
-            The answers by field ID. Leave out a field that has no answer. Empty text, or text with only spaces, counts as no answer.
+            The answers by field ID. Leave out a field that has no answer. Text with nothing to see, such as spaces, counts as no answer.
 
-            An answer to a field that is not in the form is `invalid`.
+            All answers to `text` fields together have at most 10000 characters. More are `invalid`, with the field `compliance.answers`.
+
+            An answer to a field that is not in the form is `invalid`. So is text with control characters other than line breaks and tabs.
           additionalProperties:
             type: [string, boolean]
             maxLength: 2000
@@ -3397,7 +3404,7 @@ components:
             - A user was blocked or unblocked: `user_id`
             - A policy was saved: `policy_version`
             - A compliance form was saved: `form_version`
-            - The database was restored: `newest_event_at`, the time of the last event before it; the numbers of ended `sessions`, `join_tokens`, `setup_codes` and `unfinished_releases`; `previous_policy_version` and `policy_version`
+            - The database was restored: `newest_event_at`, the time of the last event before it; the numbers of ended `sessions`, `join_tokens`, `setup_codes` and `unfinished_releases`; `previous_policy_version` and `policy_version`; `previous_form_version` and `form_version` of the compliance form
             - Restore mode was turned off: `restored_at`
           examples: [{grant_id: grt_1Xa7dJ4pQe8Z, role: releaser, group: research, expires_at: null}]
         reason: {type: [string, "null"]}
