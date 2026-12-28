@@ -78,7 +78,8 @@ func Backup(t *testing.T, server string) (restore func()) {
 	})
 	return func() {
 		t.Helper()
-		run("DROP DATABASE "+name, "ALTER DATABASE "+backup+" RENAME TO "+name)
+		// A connection that began just before they were turned off is not in the list yet. FORCE ends it too.
+		run("DROP DATABASE "+name+" WITH (FORCE)", "ALTER DATABASE "+backup+" RENAME TO "+name)
 	}
 }
 
