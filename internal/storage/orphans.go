@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,8 +26,9 @@ const (
 // for each of them that is not needed, the key and whether there is a record. Those with a record are always deleted:
 // bytes can come back after they were removed, for example with a backup of the storage.
 //
-// Files from before the end of restore mode stay for OrphanAge after it, so that there is time to notice a mistake.
-func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, s Store, name, records string) (n int, err error) {
+// Files from before the end of restore mode stay for OrphanAge after it, so that there is time to notice a mistake. The log
+// says how many there are.
+func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, s Store, log *slog.Logger, name, records string) (n int, err error) {
 	// First the files and then the records, or a file that is stored in between would look like one without a record.
 	var finished *time.Time // the last restore mode
 	if err := db.QueryRow(ctx, "SELECT finished_at FROM instance").Scan(&finished); err != nil {
@@ -34,18 +36,19 @@ func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, s Store, name, records
 	}
 	var keys []string
 	expected := map[string]bool{} // to have no record
+	waiting := map[string]bool{}  // for the end of the first day after restore mode
 	before := time.Now().Add(-OrphanAge)
 	for o, err := range s.List(ctx) {
 		if err != nil {
 			return 0, fmt.Errorf("list %s: %w", name, err)
 		}
-		if !o.Created.Before(before) {
+		restored := finished != nil && o.Created.Before(*finished) && time.Since(*finished) < afterRestore
+		switch {
+		case restored && finished.After(before):
+			waiting[o.Key] = true
+		case !o.Created.Before(before):
 			continue
-		}
-		if finished != nil && o.Created.Before(*finished) && time.Since(*finished) < afterRestore {
-			if finished.After(before) {
-				continue
-			}
+		case restored:
 			expected[o.Key] = true
 		}
 		keys = append(keys, o.Key)
@@ -57,10 +60,16 @@ func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, s Store, name, records
 	var remove, orphans []string
 	var key string
 	var is bool
+	var wait int
 	if _, err := pgx.ForEachRow(rows, []any{&key, &is}, func() error {
-		if is || expected[key] {
+		switch {
+		case waiting[key]:
+			if !is {
+				wait++
+			}
+		case is || expected[key]:
 			remove = append(remove, key)
-		} else {
+		default:
 			orphans = append(orphans, key)
 		}
 		return nil
@@ -70,6 +79,9 @@ func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, s Store, name, records
 	// In a database from a backup, every newer file looks like one without a record.
 	if err := database.Available(ctx, db); err != nil {
 		return 0, fmt.Errorf("remove files without a record: %w", err)
+	}
+	if wait > 0 {
+		log.Warn("files have no record in the restored database and will be deleted: check that database and storage belong together", "store", name, "files", wait, "deleted_from", finished.Add(OrphanAge))
 	}
 	var tooMany error
 	if len(orphans) > maxOrphans {

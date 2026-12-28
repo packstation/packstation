@@ -16,7 +16,7 @@ const CleanInterval = time.Hour
 // Clean removes the bytes of finished submissions, and what failed uploads have left behind.
 func (m *Submissions) Clean(ctx context.Context) error {
 	old, err1 := storage.RemoveOld(ctx, m.DB, m.Store, "quarantine", m.KeepFinished, finished, "UPDATE objects SET removed_at = clock_timestamp() WHERE id = $1")
-	lost, err2 := storage.RemoveOrphans(ctx, m.DB, m.Store, "quarantine", orphans)
+	lost, err2 := storage.RemoveOrphans(ctx, m.DB, m.Store, m.Log, "quarantine", orphans)
 	unfinished, err3 := m.Store.RemoveUnfinished(ctx, time.Now().Add(-storage.OrphanAge))
 	if old+lost+unfinished > 0 {
 		m.Log.Info("quarantine cleaned", "finished_submissions", old, "without_a_record", lost, "incomplete_uploads", unfinished)

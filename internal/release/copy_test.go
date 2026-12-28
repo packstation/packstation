@@ -930,11 +930,32 @@ func TestCleanInRestoreMode(t *testing.T) {
 		t.Errorf("in restore mode: %v, %d files", err, len(e.files()))
 	}
 	finished := func(ago string) { e.exec("UPDATE instance SET finished_at = clock_timestamp() - $1::interval", ago) }
+	var log bytes.Buffer
+	e.Log = slog.New(slog.NewTextHandler(&log, nil))
 	finished("23 hours")
-	e.clean()
-	if n := len(e.files()); n != 101 {
-		t.Errorf("on the first day after it: %d files, want 101", n)
+	e.file()
+	e.attempt(true) // this one has a record
+	for range 2 {
+		log.Reset()
+		e.clean()
+		if n := len(e.files()); n != 102 {
+			t.Errorf("on the first day after it: %d files, want 102", n)
+		}
+		if got := log.String(); strings.Count(got, "level=WARN") != 1 || !strings.Contains(got, `store="the release store" files=101 deleted_from=`) {
+			t.Errorf("log: %s", got)
+		}
 	}
+	e.exec("UPDATE releases SET status = 'revoked', status_changed_at = now() - interval '1 year'")
+	e.clean()
+	if err := e.Store.Create(t.Context(), e.value("SELECT storage_key FROM releases"), strings.NewReader(data)); err != nil { // from a backup of the storage
+		t.Fatal(err)
+	}
+	e.age()
+	log.Reset()
+	if e.clean(); len(e.files()) != 102 || !strings.Contains(log.String(), "files=101 ") {
+		t.Errorf("bytes that came back: %d files, log: %s", len(e.files()), &log)
+	}
+	log.Reset()
 	refused := func(what string) {
 		t.Helper()
 		if err := e.Clean(t.Context()); err == nil || !strings.Contains(err.Error(), "101 files in the release store have no record") || len(e.files()) != 101 {
@@ -948,6 +969,9 @@ func TestCleanInRestoreMode(t *testing.T) {
 	e.clean()
 	if n := len(e.files()); n != 0 {
 		t.Errorf("after a day: %d files", n)
+	}
+	if strings.Contains(log.String(), "level=WARN") {
+		t.Errorf("log after a day: %s", &log)
 	}
 
 	finished("26 hours") // these are newer than the restore, so they do not come from it
