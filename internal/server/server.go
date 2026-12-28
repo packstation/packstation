@@ -35,7 +35,9 @@ type Options struct {
 	Ready func(context.Context) error
 	// Proxies are the reverse proxies whose X-Forwarded-For names the client.
 	Proxies []netip.Prefix
-	Log     *slog.Logger
+	// Pages puts the pages for browsers around the API. It is nil if people cannot sign in with a browser.
+	Pages func(api http.Handler) http.Handler
+	Log   *slog.Logger
 }
 
 type api struct{ Options }
@@ -104,7 +106,11 @@ func Handler(o Options) http.Handler {
 			mux.HandleFunc(r.pattern, a.signedIn(r))
 		}
 	}
-	return withCorrelationID(a.sameSite(a.known(mux)))
+	h := a.sameSite(a.known(mux))
+	if o.Pages != nil {
+		h = o.Pages(h)
+	}
+	return withCorrelationID(h)
 }
 
 // answer lets a public handler return its error.

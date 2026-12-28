@@ -1,0 +1,211 @@
+package ui
+
+import (
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	everyone = "local:everyone" // the group that every user is in
+	service  = "service"        // the source of service accounts
+)
+
+type group struct {
+	Name        string  `json:"name"`
+	DisplayName *string `json:"display_name"`
+}
+
+func (g group) title() string {
+	if g.Name == everyone {
+		return "Everyone who signs in"
+	}
+	if g.DisplayName != nil {
+		return *g.DisplayName
+	}
+	return g.Name
+}
+
+type person struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Source string `json:"source"`
+}
+
+// Mark names users who do not come from the identity provider. Names cannot be trusted for that.
+func (p person) Mark() string {
+	return map[string]string{"local": "Local", service: "Service account"}[p.Source]
+}
+
+type grant struct {
+	ID      string  `json:"id"`
+	Role    string  `json:"role"`
+	Group   *group  `json:"group"`
+	User    *person `json:"user"`
+	Uploads *struct {
+		Groups []group  `json:"groups"`
+		Users  []person `json:"users"`
+	} `json:"uploads_from"`
+	ExpiresAt *time.Time `json:"expires_at"`
+	CreatedAt time.Time  `json:"created_at"`
+	CreatedBy *person    `json:"created_by"`
+
+	Expired  bool   `json:"-"`
+	RoleName string `json:"-"`
+}
+
+// Name is how the page calls the group or user.
+func (g grant) Name() string {
+	if g.User != nil {
+		return g.User.Name
+	}
+	return g.Group.title()
+}
+
+// Value is what the token contains, if the page shows another name.
+func (g grant) Value() string {
+	if g.Group != nil && g.Group.DisplayName != nil && g.Group.Name != everyone {
+		return g.Group.Name
+	}
+	return ""
+}
+
+// From names whose uploads a releaser covers. It is empty for all.
+func (g grant) From() string {
+	if g.Uploads == nil {
+		return ""
+	}
+	var names []string
+	for _, from := range g.Uploads.Groups {
+		names = append(names, from.title())
+	}
+	for _, from := range g.Uploads.Users {
+		names = append(names, from.Name)
+	}
+	return list(names)
+}
+
+func list(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+func (g grant) sameHolder(other grant) bool {
+	if g.User != nil {
+		return other.User != nil && g.User.ID == other.User.ID
+	}
+	return other.Group != nil && g.Group.Name == other.Group.Name
+}
+
+func (g grant) canRelease() bool { return g.Role == "admin" || g.Role == "releaser" }
+
+func (m *me) holds(g grant) bool {
+	if g.User != nil {
+		return g.User.ID == m.ID
+	}
+	return slices.ContainsFunc(m.Groups, func(mine group) bool { return mine.Name == g.Group.Name })
+}
+
+// role is one part of the page.
+type role struct {
+	ID, Name, What string
+	Risk           bool
+	Grants         []grant
+	ForEveryone    bool   // everyone who signs in can get it
+	Everyone       *grant // nil: they do not have it
+}
+
+func roles() []role {
+	return []role{
+		{ID: "self_release", Name: "Own uploads", What: "Releases own uploads, no second person looks", Risk: true},
+		{ID: "admin", Name: "Admin", What: "Everything except releasing own uploads"},
+		{ID: "releaser", Name: "Releaser", What: "Sees files, releases, rejects and revokes"},
+		{ID: "submitter", Name: "Submitter", What: "Uploads files and sees their own", ForEveryone: true},
+		{ID: "auditor", Name: "Auditor", What: "Reads the audit trail"},
+		{ID: "security_officer", Name: "Security officer", What: "Changes the compliance fields"},
+	}
+}
+
+// revocation is the question before a role is revoked.
+type revocation struct {
+	grant
+	LastAdmin, Mine, OwnUploads bool
+}
+
+type accessPage struct {
+	Roles  []role
+	Revoke *revocation
+}
+
+func (u *ui) showAccess(v *visit) error {
+	grants, err := all[grant](v, "/api/v1/grants")
+	if err != nil {
+		return err
+	}
+	page := accessPage{Roles: roles()}
+	for i := range grants {
+		g := &grants[i]
+		g.Expired = g.ExpiresAt != nil && !g.ExpiresAt.After(u.Now())
+		at := slices.IndexFunc(page.Roles, func(r role) bool { return r.ID == g.Role })
+		if at < 0 { // a role that this page does not know yet must not be hidden
+			page.Roles = append(page.Roles, role{ID: g.Role, Name: g.Role})
+			at = len(page.Roles) - 1
+		}
+		r := &page.Roles[at]
+		g.RoleName = r.Name
+		if r.ForEveryone && g.Group != nil && g.Group.Name == everyone && !g.Expired {
+			r.Everyone = g
+		} else {
+			r.Grants = append(r.Grants, *g)
+		}
+	}
+	// The part about own uploads warns. It says nothing while nobody has the right.
+	page.Roles = slices.DeleteFunc(page.Roles, func(r role) bool { return r.Risk && len(r.Grants) == 0 })
+	for i := range page.Roles {
+		slices.SortStableFunc(page.Roles[i].Grants, func(a, b grant) int { return strings.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name())) })
+	}
+	if id := v.r.URL.Query().Get("revoke"); id != "" {
+		if at := slices.IndexFunc(grants, func(g grant) bool { return g.ID == id }); at >= 0 {
+			page.Revoke = v.revocation(grants[at], grants)
+		}
+	}
+	return v.show(http.StatusOK, "access", "Access", page)
+}
+
+// revocation says what else changes when g is revoked.
+func (v *visit) revocation(g grant, grants []grant) *revocation {
+	r := &revocation{grant: g}
+	if g.Expired {
+		return r // it has no effect any more
+	}
+	others := func(also func(grant) bool) bool {
+		return slices.ContainsFunc(grants, func(o grant) bool { return o.ID != g.ID && !o.Expired && also(o) })
+	}
+	r.OwnUploads = g.canRelease() && others(func(o grant) bool { return o.Role == "self_release" && o.sameHolder(g) }) &&
+		!others(func(o grant) bool { return o.canRelease() && o.sameHolder(g) })
+	// A service account cannot sign in to give the role back.
+	r.LastAdmin = g.Role == "admin" && !others(func(o grant) bool { return o.Role == "admin" && (o.User == nil || o.User.Source != service) })
+	r.Mine = !r.LastAdmin && v.me.holds(g) && !others(func(o grant) bool { return o.Role == g.Role && v.me.holds(o) })
+	return r
+}
+
+func (u *ui) revokeRole(v *visit) error {
+	err := v.call(http.MethodDelete, "/api/v1/grants/"+url.PathEscape(v.r.PathValue("id")), nil, nil)
+	if err != nil && !isRefusal(err, "not_found") { // somebody else was faster
+		return err
+	}
+	return v.goTo("/access")
+}
+
+// allowEveryone lets everyone who signs in upload files.
+func (u *ui) allowEveryone(v *visit) error {
+	err := v.call(http.MethodPost, "/api/v1/grants", map[string]string{"role": "submitter", "group": everyone}, nil)
+	if err != nil && !isRefusal(err, "already_exists") {
+		return err
+	}
+	return v.goTo("/access")
+}

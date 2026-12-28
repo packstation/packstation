@@ -16,6 +16,15 @@ Downloads do not need a role. They depend on the users and groups a file was rel
 > [!WARNING]
 > `self_release` lets a user release a file without a second review. It is not granted by default and not part of `admin`. Use it for emergencies, with an expiry date. If you delete the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too.
 
+## View and revoke roles in the browser
+
+Open **Administration > Access**. The page lists all grants by role. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+
+- **Revoke** deletes a grant. It has no effect on the other grants of the group or user.
+- **Allow** next to "Everyone who signs in" grants the `submitter` role to [every user](#default-role).
+
+Grant all other roles with the API.
+
 ## Grant a role to a group
 
 Requires the `admin` role:
