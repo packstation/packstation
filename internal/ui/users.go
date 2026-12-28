@@ -275,7 +275,7 @@ func (u *ui) saveUser(v *visit, of *localUser) error {
 type userPage struct {
 	localUser
 	Expired bool // the setup code
-	Uses    []use
+	Access  userAccess
 	Codes   bool // setup codes can be created
 	Shown   string
 	Alone   bool // nothing else could be read
@@ -284,8 +284,72 @@ type userPage struct {
 	Self    bool
 }
 
+// userAccess is what a user can do now, and why.
+type userAccess struct {
+	User     person     `json:"user"`
+	Blocked  bool       `json:"blocked"`
+	Groups   []group    `json:"groups"`
+	GroupsAt *time.Time `json:"groups_as_of"` // the groups of single sign-on are only known from a token
+	Grants   []grant    `json:"grants"`
+
+	Uses []use `json:"-"`
+}
+
+// Names lists the groups. Everyone is left out, because it says nothing about one user.
+func (a userAccess) Names() []string {
+	var names []string
+	for _, g := range a.Groups {
+		if g.Name != everyone {
+			names = append(names, g.title())
+		}
+	}
+	slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	return names
+}
+
+func (v *visit) accessOf(id string) (userAccess, error) {
+	var a userAccess
+	if err := v.call(http.MethodGet, "/api/v1/users/"+url.PathEscape(id)+"/access", nil, &a); err != nil {
+		return a, err
+	}
+	for _, r := range roles() {
+		for _, g := range a.Grants {
+			if g.Role != r.ID {
+				continue
+			}
+			text := r.Name
+			if from := g.From(); from != "" {
+				text += ", uploads from " + from
+			}
+			if g.Group != nil {
+				text += ", through " + g.Group.title()
+			}
+			if g.ExpiresAt != nil {
+				text += ", until " + v.until(*g.ExpiresAt)
+			}
+			a.Uses = append(a.Uses, use{text, "/access#" + g.ID})
+		}
+	}
+	return a, nil
+}
+
+// showOther shows a user who is not a local user.
+func (u *ui) showOther(v *visit) error {
+	a, err := v.accessOf(v.r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if a.User.Source == service {
+		return v.goTo(account{person: a.User}.Address())
+	}
+	return v.show(http.StatusOK, "access-of", visible(a.User.Name), a)
+}
+
 func (u *ui) showUser(v *visit) error {
 	l, err := v.readLocalUser()
+	if isRefusal(err, "not_found") {
+		return u.showOther(v)
+	}
 	if err != nil {
 		return err
 	}
@@ -298,7 +362,7 @@ func (u *ui) drawUser(v *visit, page userPage) error {
 	if err != nil {
 		return err
 	}
-	if page.Uses, err = v.usesOf(page.ID); err != nil {
+	if page.Access, err = v.accessOf(page.ID); err != nil {
 		return err
 	}
 	page.Codes, page.Renew, page.Self = m.Local, page.Renew && m.Local, page.ID == v.me.ID

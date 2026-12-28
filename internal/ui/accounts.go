@@ -390,38 +390,16 @@ func (u *ui) drawAccount(v *visit, status int, page accountPage) error {
 			page.Revoke = &t
 		}
 	}
-	if page.Uses, err = v.usesOf(page.ID); err != nil {
+	access, err := v.accessOf(page.ID)
+	if err != nil {
 		return err
 	}
+	page.Uses = access.Uses
 	if !page.Disabled && !page.Blocked {
 		page.Unused = u.unused(page.account)
 	}
 	page.Zone = u.Zone.String()
 	return v.show(status, "account", visible(page.Name), page)
-}
-
-// usesOf lists the roles that a user has now, with the group they come from.
-func (v *visit) usesOf(id string) ([]use, error) {
-	var access struct {
-		Grants []grant `json:"grants"`
-	}
-	if err := v.call(http.MethodGet, "/api/v1/users/"+url.PathEscape(id)+"/access", nil, &access); err != nil {
-		return nil, err
-	}
-	var uses []use
-	for _, r := range roles() {
-		for _, g := range access.Grants {
-			if g.Role != r.ID {
-				continue
-			}
-			text := r.Name
-			if g.Group != nil {
-				text += ", through " + g.Group.title()
-			}
-			uses = append(uses, use{text, "/access#" + g.ID})
-		}
-	}
-	return uses, nil
 }
 
 func (u *ui) createToken(v *visit) error {

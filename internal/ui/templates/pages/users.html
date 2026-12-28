@@ -12,7 +12,7 @@
 {{else}}<tr><td colspan="4" class="muted">None yet</td></tr>
 {{end}}</tbody>{{end}}
 {{if or .Provider (and .Methods.Provider (not .Asked))}}<tbody><tr class="group"><th colspan="4" scope="rowgroup">Single sign-on</th></tr>
-{{range .Provider}}<tr><td><span class="name">{{visible .Name}}</span></td><td{{if .Email}} data-label="Email"{{end}}><span>{{visible .Email}}</span></td><td></td><td></td></tr>
+{{range .Provider}}<tr><td><a class="row-link" href="/access/users/{{.ID}}"><span class="name">{{visible .Name}}</span></a></td><td{{if .Email}} data-label="Email"{{end}}><span>{{visible .Email}}</span></td><td></td><td></td></tr>
 {{else}}<tr><td colspan="4" class="muted">Search to see them</td></tr>
 {{end}}</tbody>{{end}}</table>
 {{if .More}}<p class="help gap-over">There are more. Enter more of the name.</p>{{end}}{{end}}{{end}}{{end}}
