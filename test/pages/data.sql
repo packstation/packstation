@@ -108,6 +108,9 @@ SELECT 'evd_' || submission || round || scanner, 'job_' || submission || round |
   w.created_at + (round + 1) * interval '1 minute', w.created_at + (round + 2) * interval '1 minute'
 FROM scans JOIN ways w ON w.id = submission JOIN objects o ON o.submission_id = submission WHERE verdict IS NOT NULL;
 
+-- As many findings as a result can have.
+UPDATE evidence SET findings = findings || (SELECT jsonb_agg(jsonb_build_object('code', 'Heuristics.Archive.Member-' || n || '.Suspicious', 'summary', n::text)) FROM generate_series(1, 99) n)
+WHERE job_id IN ('job_sub_more21clamav', 'job_sub_more31clamav');
 INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at)
 SELECT 'evl_' || s.id, s.id, false, 1, o.digest, s.uploader_groups, '{}', s.requested_audience, s.requested_destinations,
   CASE WHEN s.id = 'sub_more6' THEN 'DENY' WHEN s.id = 'sub_more9' THEN 'INDETERMINATE' WHEN s.state IN ('RELEASED', 'REVOKED', 'EXPIRED') THEN 'ALLOW_AUTOMATIC' ELSE 'REQUIRE_APPROVAL' END,

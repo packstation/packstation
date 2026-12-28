@@ -112,27 +112,37 @@ func (s scan) condition() condition {
 	return condition{"search", "", "Scanning"}
 }
 
-func (s scan) findings() string {
-	var codes []string
+func (s scan) findings() (codes []string) {
 	for _, f := range s.Result.Findings {
 		codes = append(codes, visible(f.Code))
 	}
-	return some(codes)
+	return codes
 }
 
-func (s scan) gaps() string {
-	var gaps []string
+func (s scan) gaps() (gaps []string) {
 	for _, g := range s.Result.Gaps {
 		gaps = append(gaps, visible(g))
 	}
-	return some(gaps)
+	return gaps
 }
 
-// more says what the result does not: what was not scanned and what was found, or why there is no result.
-func (s scan) more() string {
-	var parts []string
+// few splits a long list into what the page shows at once and the rest, which it folds.
+func few(items []string) (first string, rest []string) {
+	if len(items) > 4 {
+		items, rest = items[:3], items[3:]
+	}
+	return strings.Join(items, ", "), rest
+}
+
+// row says how the scan ended, what was not scanned and what was found, or why there is no result. The time is optional.
+func (s scan) row(name, at string) row {
+	state := s.condition()
+	r := row{Name: name, State: &state}
+	parts := []string{at}
 	if s.Result != nil {
-		parts = append(parts, s.gaps(), s.findings())
+		gaps, moreGaps := few(s.gaps())
+		found, moreFound := few(s.findings())
+		parts, r.More = append(parts, gaps, found), slices.Concat(moreGaps, moreFound)
 	} else if s.Error != "" {
 		attempts := "1 attempt"
 		if s.Attempts != 1 {
@@ -140,7 +150,8 @@ func (s scan) more() string {
 		}
 		parts = append(parts, strings.TrimSuffix(visible(s.Error), "."), attempts)
 	}
-	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), ", ")
+	r.Small = strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), ", ")
+	return r
 }
 
 // at is when the scan ended, or when it started if that is not known.
@@ -167,8 +178,7 @@ func splitScans(f file, scans []scan) (done, running []scan) {
 func progress(running []scan) (rows []row) {
 	for _, s := range running {
 		if s.Result != nil || s.Error != "" {
-			state := s.condition()
-			rows = append(rows, row{Name: visible(s.Scanner), State: &state, Small: s.more()})
+			rows = append(rows, s.row(visible(s.Scanner), ""))
 		}
 	}
 	slices.SortStableFunc(rows, func(a, b row) int { return strings.Compare(a.Name, b.Name) })
@@ -182,6 +192,7 @@ type row struct {
 	Text  string
 	Value string // like Text, but something to compare or to copy
 	Small string
+	More  []string // the rest of a long list
 }
 
 type folded struct {
@@ -198,12 +209,10 @@ func (u *ui) showScans(s *stop, at time.Time, all []scan, named, full bool) {
 		byScanner[c.Scanner] = append(byScanner[c.Scanner], c)
 	}
 	line := func(name string, c scan, timed bool) row {
-		state := c.condition()
-		r := row{Name: name, State: &state, Small: c.more()}
 		if timed {
-			r.Small = join(u.at(c.at(), at), r.Small)
+			return c.row(name, u.at(c.at(), at))
 		}
-		return r
+		return c.row(name, "")
 	}
 	var versions, earlier []row
 	for _, scanner := range slices.Sorted(maps.Keys(byScanner)) {
@@ -246,11 +255,11 @@ func (u *ui) showScans(s *stop, at time.Time, all []scan, named, full bool) {
 
 // details are the rows for the only scan there is.
 func (s scan) details() (rows []row) {
-	if gaps := s.gaps(); gaps != "" {
-		rows = append(rows, row{Name: "Not scanned", Text: gaps})
+	if gaps, more := few(s.gaps()); gaps != "" {
+		rows = append(rows, row{Name: "Not scanned", Text: gaps, More: more})
 	}
-	if found := s.findings(); found != "" {
-		rows = append(rows, row{Name: "Finding", Value: found})
+	if found, more := few(s.findings()); found != "" {
+		rows = append(rows, row{Name: "Finding", Value: found, More: more})
 	}
 	return rows
 }
@@ -271,13 +280,6 @@ func (s scan) versions() string {
 		parts = append(parts, lasted(s.Result.FinishedAt.Sub(*t))+" old at the scan")
 	}
 	return strings.Join(parts, ", ")
-}
-
-func join(a, b string) string {
-	if b == "" {
-		return a
-	}
-	return a + ", " + b
 }
 
 // worst is the most serious result, or nil if there is none.

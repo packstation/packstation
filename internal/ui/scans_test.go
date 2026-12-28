@@ -61,6 +61,16 @@ func TestShowScans(t *testing.T) {
 			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", suspicious))),
 			[]string{"Suspicious 10:06 Finding Heuristics.&lt;b&gt; Scanner", "Needs approval 10:06, policy-17 Requested"}, []string{"Nothing found", "could not judge"},
 		},
+		"many findings": {
+			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started),
+			grants(aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", `,"coverage_gaps":["g1","g2","g3","g4"],"findings":[{"code":"f1"},{"code":"f2"},{"code":"f3"},{"code":"f4"},{"code":"<f5>"}]`))),
+			[]string{"Not scanned g1, g2, g3, g4 Finding f1, f2, f3 2 more f4 &lt;f5&gt; Scanner"}, nil,
+		},
+		"many findings of two scanners": {
+			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started),
+			grants(aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", `,"coverage_gaps":["g1","g2","g3","g4","g5"],"findings":[{"code":"f1"},{"code":"f2"},{"code":"f3"},{"code":"f4"},{"code":"f5"}]`)), aScan("yara", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", ""))),
+			[]string{"clamav Suspicious g1, g2, g3, f1, f2, f3 4 more g4 g5 f4 f5 yara Nothing found"}, nil,
+		},
 		"two scanners": {
 			"PENDING_RELEASE", decided("rule", "all <b>", ""), grants(waits, scanned, received, started),
 			grants(aScan("yara", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", "")), aScan("clamav", first, "finished", found("UNKNOWN", "2026-12-28T09:06:00Z", `,"coverage_gaps":["Content above 2 GB"]`))),
