@@ -7,7 +7,7 @@
 {{if or .Local (not .Asked)}}<tbody><tr class="group"><th colspan="4" scope="rowgroup">Local users{{if not .Methods.Local}}<small>Turned off in the configuration. They cannot sign in.</small>{{end}}</th></tr>
 {{range .Local}}<tr><td><a class="row-link" href="{{.Address}}"><span class="name">{{visible .Name}}</span></a></td>
 <td data-label="Username"><span class="value">{{.Username}}</span></td>
-<td{{if .Condition}} data-label="State"{{end}}>{{with .Condition}}<span class="state{{with .Tone}} t-{{.}}{{end}}">{{template "icon" .Icon}}{{.Text}}</span>{{end}}</td>
+<td{{if .Condition}} data-label="State"{{end}}>{{with .Condition}}{{template "state" .}}{{end}}</td>
 <td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td></tr>
 {{else}}<tr><td colspan="4" class="muted">None yet</td></tr>
 {{end}}</tbody>{{end}}
