@@ -25,11 +25,11 @@ log=$PWD/dist/compose.log
 [ "$mode" = together ] || log=$PWD/dist/compose-$mode.log
 mkdir -p dist
 
-files=(-f "$dir/deploy/compose/main.yaml" -f "$dir/deploy/compose/test.yaml")
-[ "$mode" = alone ] || files+=(-f "$dir/deploy/compose/worker.yaml" -f "$dir/deploy/compose/test-worker.yaml")
+files=(-f "$dir/deploy/compose/compose.main.yaml" -f "$dir/deploy/compose/test.yaml")
+[ "$mode" = alone ] || files+=(-f "$dir/deploy/compose/compose.worker.yaml" -f "$dir/deploy/compose/test-worker.yaml")
 c() { PACKSTATION_IMAGE=$IMAGE PACKSTATION_WORKER_URL=https://main:9443 "${compose[@]}" --progress quiet -p "$name" "${files[@]}" "$@"; }
 w() { # number of the worker, then the command. The file .env has the name of the project.
-  (cd "$dir/host-$1/deploy/compose" && "${compose[@]}" --progress quiet -f worker.yaml -f test-worker.yaml "${@:2}")
+  (cd "$dir/host-$1/deploy/compose" && "${compose[@]}" --progress quiet -f compose.worker.yaml -f test-worker.yaml "${@:2}")
 }
 cleanup() {
   status=$?
@@ -114,8 +114,8 @@ if [ "$mode" = alone ]; then
   # Packstation on this host, without a worker. Another port than 9443, which can be in use here.
   host=$(ip route get 1.1.1.1 | sed -n 's/.* src \([^ ]*\).*/\1/p')
   worker_port=$((port - 10000))
-  sed -i "s/# ports: \\[\"10.0.0.5:9443:/ports: [\"$host:$worker_port:/" main.yaml
-  grep -q "^    ports: \\[\"$host:$worker_port:9443\"\\]" main.yaml || fail "main.yaml has no port to turn on"
+  sed -i "s/# ports: \\[\"10.0.0.5:9443:/ports: [\"$host:$worker_port:/" compose.main.yaml
+  grep -q "^    ports: \\[\"$host:$worker_port:9443\"\\]" compose.main.yaml || fail "compose.main.yaml has no port to turn on"
   c up -d dex
 else
   # Docker refuses to start it, and with Podman, the worker itself stops.
@@ -136,11 +136,20 @@ c up -d nginx
 export CURL_CA_BUNDLE=$PWD/secrets/tls/tls.crt SSL_CERT_FILE=$PWD/secrets/tls/tls.crt
 url=https://localhost:$port
 dex=http://$(c port dex 5556)/dex
-tries=0
-until curl -fs --fail-early "$url/readyz" "$dex/.well-known/openid-configuration" >/dev/null; do
-  [ $((tries += 1)) -le 60 ] || fail "the main instance is not ready"
-  sleep 0.5
-done
+ready() {
+  local tries=0
+  until curl -fs --fail-early "$url/readyz" "$dex/.well-known/openid-configuration" >/dev/null; do
+    [ $((tries += 1)) -le 60 ] || fail "the main instance is not ready"
+    sleep 0.5
+  done
+  # If it cannot open its socket, it is started again, and then it can work by luck.
+  [ "$("$ENGINE" inspect "$(c ps -q main)" --format '{{.RestartCount}}')" = 0 ] || fail "main needed another start: $(c logs main 2>&1 | grep 'error:')"
+}
+ready
+c stop -t 10 nginx main
+c start main nginx
+ready
+echo "ok    main starts at the first try, also after a stop"
 token() { # person
   curl -fsS -u cli:cli-secret "$dex/token" -d grant_type=password -d "username=$1@example.org" -d password=password \
     --data-urlencode 'scope=openid profile email groups audience:server:client_id:packstation' |

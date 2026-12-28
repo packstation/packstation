@@ -114,7 +114,7 @@ secrets:
 
 networks:
   public: # for the identity provider, and for workers on other hosts
-  main: # for a worker on this host, see worker.yaml
+  main: # for a worker on this host, see compose.worker.yaml
     internal: true
 
 volumes:
