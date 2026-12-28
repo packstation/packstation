@@ -10,7 +10,7 @@ GRANT INSERT ON
     evaluation_evidence, authorizations, releases, audit_events, audit_export, idempotency_keys
 TO {{user}};
 
-GRANT UPDATE (name, email, blocked_at) ON users TO {{user}};
+GRANT UPDATE (name, email, token_groups, token_at, blocked_at) ON users TO {{user}};
 GRANT UPDATE (display_name, seen, deleted_at) ON groups TO {{user}};
 GRANT UPDATE (expires_at) ON grants TO {{user}};
 GRANT UPDATE (state, state_reason, state_changed_at) ON submissions TO {{user}};

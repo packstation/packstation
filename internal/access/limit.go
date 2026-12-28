@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/podcd/packstation/internal/auth"
 )
@@ -114,10 +113,14 @@ func (u *Uploads) setKinds() {
 }
 
 // ShowUploads returns whose uploads the user can work on, with names to show. It is nil if there is no limit.
-func (u User) ShowUploads(ctx context.Context, db *pgxpool.Pool) (*Uploads, error) {
-	var shown *Uploads
+func (u User) ShowUploads(ctx context.Context, db querier) (*Uploads, error) {
 	groups, users := u.Uploads.columns()
-	if err := db.QueryRow(ctx, "SELECT "+fmt.Sprintf(selectUploads, "$1::text[]", "$2::text[]"), groups, users).Scan(&shown); err != nil {
+	rows, err := db.Query(ctx, "SELECT "+fmt.Sprintf(selectUploads, "$1::text[]", "$2::text[]"), groups, users)
+	if err != nil {
+		return nil, fmt.Errorf("read the limit of a releaser: %w", err)
+	}
+	shown, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[*Uploads])
+	if err != nil {
 		return nil, fmt.Errorf("read the limit of a releaser: %w", err)
 	}
 	shown.setKinds()

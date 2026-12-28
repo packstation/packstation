@@ -123,6 +123,61 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/users/{id}/access:
+    get:
+      tags: [Grants]
+      operationId: getUserAccess
+      summary: Read what a user can do, and why
+      description: Packstation knows the groups of the identity provider only from tokens. It uses the newest token of the user, see `groups_as_of`.
+      x-permission: rbac:manage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/UserId"}
+      responses:
+        "200":
+          description: The access of the user now
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UserAccess"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/roles:
+    get:
+      tags: [Grants]
+      operationId: listRoles
+      summary: List the roles and their permissions
+      x-permission: none
+      responses:
+        "200":
+          description: All roles
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, permissions]
+                      properties:
+                        name: {$ref: "#/components/schemas/Role"}
+                        permissions:
+                          type: array
+                          items: {$ref: "#/components/schemas/Permission"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/groups:
     get:
       tags: [You]
@@ -1431,6 +1486,33 @@ components:
           oneOf:
             - $ref: "#/components/schemas/UploadsFrom"
             - type: "null"
+
+    UserAccess:
+      type: object
+      required: [user, blocked, groups, groups_as_of, permissions, grants]
+      properties:
+        user: {$ref: "#/components/schemas/User"}
+        blocked: {type: boolean, description: "`true` if every request of the user is refused, whatever the permissions say"}
+        groups:
+          type: array
+          description: The groups in the newest token, and those of Packstation
+          items: {$ref: "#/components/schemas/Group"}
+        groups_as_of:
+          type: [string, "null"]
+          format: date-time
+          description: When the newest token was issued. A later change in the identity provider is not known here. `null` if there was no token yet.
+        permissions:
+          type: array
+          items: {$ref: "#/components/schemas/Permission"}
+        uploads_from:
+          description: Whose files the user can work on as a releaser. `null` means all. Missing without the role `releaser` or `admin`.
+          oneOf:
+            - $ref: "#/components/schemas/UploadsFrom"
+            - type: "null"
+        grants:
+          type: array
+          description: The grants that give these permissions, newest first. Expired grants are missing.
+          items: {$ref: "#/components/schemas/Grant"}
 
     UploadsFrom:
       type: object

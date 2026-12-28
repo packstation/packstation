@@ -6,6 +6,8 @@ CREATE TABLE users (
     subject    text NOT NULL, -- the user ID claim
     name       text,          -- name and email are for display only: they can change or be reused
     email      text,
+    token_groups text[] NOT NULL DEFAULT '{}', -- in the newest token. Only to show who has access: rights come from the token of a request.
+    token_at     timestamptz,                  -- when that token was issued
     blocked_at timestamptz,   -- set: every request is refused
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (issuer, subject)

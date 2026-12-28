@@ -109,7 +109,7 @@ func TestTheServerCannotRunAsTheOwner(t *testing.T) {
 func TestRightsOfTheServer(t *testing.T) {
 	want := map[string]string{
 		"schema_migrations":   "SELECT",
-		"users":               "SELECT INSERT UPDATE(blocked_at,email,name)",
+		"users":               "SELECT INSERT UPDATE(blocked_at,email,name,token_at,token_groups)",
 		"groups":              "SELECT INSERT UPDATE(deleted_at,display_name,seen)",
 		"group_members":       "SELECT INSERT DELETE",
 		"grants":              "SELECT INSERT UPDATE(expires_at) DELETE",

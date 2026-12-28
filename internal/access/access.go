@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -57,6 +58,21 @@ var roles = map[string][]Permission{
 	},
 }
 
+// Role is a role as it is shown.
+type Role struct {
+	Name        string       `json:"name"`
+	Permissions []Permission `json:"permissions"`
+}
+
+// Roles returns all roles, always in the same order.
+func Roles() []Role {
+	var all []Role
+	for _, name := range []string{"submitter", "releaser", "auditor", "security_officer", Admin, "self_release"} {
+		all = append(all, Role{name, roles[name]})
+	}
+	return all
+}
+
 // IsRole reports whether there is a role with this name.
 func IsRole(name string) bool { return roles[name] != nil }
 
@@ -85,10 +101,12 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token) (User, error)
 	u := User{Source: t.Issuer, Directory: t.Groups}
 	var email string
 	var blocked bool
+	var tokenAt *time.Time
+	var tokenGroups []string
 	read := func() error {
 		return db.QueryRow(ctx, `
-			SELECT id, coalesce(name, ''), coalesce(email, ''), blocked_at IS NOT NULL FROM users WHERE issuer = $1 AND subject = $2`,
-			t.Issuer, t.Subject).Scan(&u.ID, &u.Name, &email, &blocked)
+			SELECT id, coalesce(name, ''), coalesce(email, ''), blocked_at IS NOT NULL, token_at, token_groups FROM users WHERE issuer = $1 AND subject = $2`,
+			t.Issuer, t.Subject).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups)
 	}
 	err := read()
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -112,10 +130,28 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token) (User, error)
 		}
 		u.Name = name
 	}
+	// A person can use an older token of another application at the same time. Only the newest one is kept.
+	if at := issuedAt(t, time.Now()); tokenAt == nil || at.After(*tokenAt) || at.Equal(*tokenAt) && !slices.Equal(t.Groups, tokenGroups) {
+		if _, err := db.Exec(ctx, "UPDATE users SET token_groups = coalesce($2::text[], '{}'), token_at = $3 WHERE id = $1 AND (token_at IS NULL OR token_at <= $3)", u.ID, t.Groups, at); err != nil {
+			return User{}, fmt.Errorf("identify user: %w", err)
+		}
+	}
 	if err := rememberGroups(ctx, db, t.Groups); err != nil {
 		return User{}, fmt.Errorf("remember groups: %w", err)
 	}
 	return u, u.readRights(ctx, db)
+}
+
+// issuedAt returns when a token was issued. If the token does not say, it is about now, in steps, so that not every
+// request changes it.
+func issuedAt(t auth.Token, now time.Time) time.Time {
+	switch {
+	case t.IssuedAt.Year() < 2000:
+		return now.Truncate(5 * time.Minute)
+	case t.IssuedAt.After(now): // the clock of the provider is ahead
+		return now
+	}
+	return t.IssuedAt
 }
 
 // readRights works out the groups and the permissions as they are now. Nothing else decides who is in a group.
