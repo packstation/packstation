@@ -14,9 +14,11 @@ import (
 type releaseForm struct {
 	Evaluation  string // what the releaser has seen
 	Policy      string // the version of the policy then
+	After       string // the newest release then, empty if there was none
 	Uploader    bool
 	People      picker
 	Until, Last string // Last is the last day that can be chosen
+	Late        string // the first day after which the file cannot be released again
 	UntilError  string
 	Zone        string
 	NeedsReason bool
@@ -38,17 +40,20 @@ func (f *releaseForm) Mistakes() []Mistake {
 
 const maxYears = 10 // that the API accepts until a release ends
 
+// TooLate reports whether the file will have left quarantine by the end of the release.
+func (f *releaseForm) TooLate() bool { return f.Until >= f.Late }
+
 func (u *ui) newReleaseForm() *releaseForm {
 	return &releaseForm{
 		People: picker{Name: "audience", Label: "People and groups", Finds: "readers", Help: "Only people who have signed in before"},
 		Zone:   u.Zone.String(),
 		Last:   u.Now().In(u.Zone).AddDate(maxYears, 0, -1).Format(time.DateOnly), // it counts as a whole
+		Late:   u.Now().Add(u.KeepFinished - 1).In(u.Zone).Format(time.DateOnly),
 	}
 }
 
-// request fills the form with what the uploader has asked for.
-func (f *releaseForm) request(from file) {
-	a := from.Audience
+// start fills the form with an audience: what the uploader has asked for, or that of the release before.
+func (f *releaseForm) start(a *audience) {
 	if a == nil {
 		return
 	}
@@ -63,21 +68,37 @@ func (f *releaseForm) request(from file) {
 
 // see notes what the page shows about the file, so that a release is only for that.
 func (f *releaseForm) see(now file) {
-	f.Evaluation, f.Policy = now.Evaluation.ID, now.Evaluation.Policy
+	f.Evaluation, f.Policy, f.After = now.Evaluation.ID, now.Evaluation.Policy, now.newest()
 	f.NeedsReason = f.NeedsReason || now.own() || slices.Contains([]string{"suspicious", "unknown"}, now.Evaluation.Reason.Code)
 }
 
 // canRelease reports whether this person can release the file now. The API decides, this is only for the buttons.
-func (m *me) canRelease(f file) bool {
-	return f.State == "PENDING_RELEASE" && f.Evaluation != nil && m.can("submissions:release") && m.Uploads.covers(f) &&
+func (m *me) canRelease(f file, now time.Time) bool {
+	return f.undecided() && !f.stale(now) && f.Evaluation != nil && m.can("submissions:release") && m.Uploads.covers(f) &&
 		f.OwnUpload != nil && (!f.own() || m.can("submissions:release-own"))
+}
+
+// undecided reports whether a person can release the file: it waits for that, or its release has expired.
+func (f file) undecided() bool { return f.State == "PENDING_RELEASE" || f.AgainUntil != nil }
+
+// stale reports whether an expired file needs a new scan before it can be released again.
+func (f file) stale(now time.Time) bool {
+	return f.AgainUntil != nil && f.Evaluation != nil && f.Evaluation.ValidUntil != nil && !now.Before(*f.Evaluation.ValidUntil)
+}
+
+// newest is the ID of the newest release, or empty.
+func (f file) newest() string {
+	if f.ReleaseID == nil {
+		return ""
+	}
+	return *f.ReleaseID
 }
 
 // own reports whether the file counts as an upload of the person who asks, also through an account.
 func (f file) own() bool { return f.OwnUpload != nil && *f.OwnUpload }
 
 func (m *me) canReject(f file) bool {
-	return slices.Contains([]string{"PENDING_RELEASE", "INSPECTION_FAILED", "RELEASE_FAILED"}, f.State) && m.can("submissions:reject") && m.Uploads.covers(f)
+	return (f.undecided() || f.State == "INSPECTION_FAILED" || f.State == "RELEASE_FAILED") && m.can("submissions:reject") && m.Uploads.covers(f)
 }
 
 // Risk is what a releaser has to know before anything else.
@@ -103,6 +124,8 @@ func (p filePage) Go() string {
 		return "Release File with Misleading Name"
 	case p.Risk() != "":
 		return "Release Anyway"
+	case p.AgainUntil != nil:
+		return "Release Again"
 	}
 	return "Release File"
 }
@@ -138,12 +161,13 @@ func (u *ui) releaseFile(v *visit) error {
 	}
 	f := u.newReleaseForm()
 	f.Evaluation, f.Policy, f.Uploader = in.Get("evaluation"), in.Get("policy"), in.Has("uploader")
+	f.After = in.Get("after")
 	f.Until, f.Reason = in.Get("until"), strings.TrimSpace(in.Get("reason"))
 	f.NeedsReason = in.Has("reason") // the API can ask for one that the page does not know about
 	if err := v.readPicker(&f.People); err != nil {
 		return err
 	}
-	if !v.me.canRelease(now) || now.Evaluation.ID != f.Evaluation {
+	if !v.me.canRelease(now, u.Now()) || now.Evaluation.ID != f.Evaluation || now.newest() != f.After {
 		return u.drawFile(v, http.StatusConflict, drawing{Form: f, Late: true})
 	}
 	f.see(now)
@@ -175,6 +199,9 @@ func (u *ui) releaseFile(v *visit) error {
 	if f.Reason != "" {
 		request["reason"] = f.Reason
 	}
+	if f.After != "" {
+		request["after_release_id"] = f.After
+	}
 	err = v.call(http.MethodPost, path+"/release", request, nil)
 	var no *refusal
 	if err == nil {
@@ -183,6 +210,8 @@ func (u *ui) releaseFile(v *visit) error {
 		return err
 	}
 	switch {
+	case no.Code == "file_removed":
+		return u.drawFile(v, no.Status, drawing{Problem: "Not released, " + removed})
 	case no.Status == http.StatusConflict:
 		return u.drawFile(v, no.Status, drawing{Form: f, Late: true})
 	case no.Code == "own_upload":
@@ -255,16 +284,25 @@ func (f *releaseForm) invalid(no *refusal) {
 	}
 }
 
+// removed is said when somebody wants to do something with an expired file that has left quarantine.
+const removed = "the file has been deleted"
+
 // late says why nothing was released although the page offered it: something has changed in the meantime. mine reports
 // that this person did it, for example with a second click.
-func (m *me) late(f file, last change, form *releaseForm) (problem, details string, mine bool) {
+func (m *me) late(f file, last change, form *releaseForm, now time.Time) (problem, details string, mine bool) {
 	who, mine := "Somebody else", false
 	if last.User != nil {
 		who, mine = visible(last.User.Name), last.User.ID == m.ID
 	}
 	switch f.State {
-	case "PENDING_RELEASE":
+	case "PENDING_RELEASE", "EXPIRED":
 		switch {
+		case !f.undecided():
+			return "Not released, " + removed, "", false
+		case f.newest() != form.After:
+			return "Not released, the file was released in the meantime", "", false
+		case f.stale(now):
+			return "Not released, the scan is too old", "", false
 		case f.Evaluation == nil || f.Evaluation.ID == form.Evaluation:
 			return "Not released", "Try again", false
 		case f.Evaluation.Policy != form.Policy:
@@ -304,6 +342,9 @@ func (u *ui) rejectFile(v *visit) error {
 		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Reject: f})
 	}
 	err = v.call(http.MethodPost, "/api/v1/submissions/"+id+"/reject", map[string]string{"reason": f.Reason}, nil)
+	if isRefusal(err, "file_removed") {
+		return u.drawFile(v, http.StatusConflict, drawing{Problem: "Not rejected, " + removed})
+	}
 	if isRefusal(err, "state_conflict") {
 		return u.drawFile(v, http.StatusConflict, drawing{Problem: "Not rejected, the file is no longer waiting"})
 	}

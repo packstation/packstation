@@ -59,10 +59,10 @@ func (e *evaluation) because() string {
 	return ""
 }
 
-// Scan is the result of the scans of a file that waits for its release. An unknown reason gives none, because
+// Scan is the result of the scans of a file that a person can release. An unknown reason gives none, because
 // "Nothing found" has to be certain.
 func (f file) Scan() *condition {
-	if f.State != "PENDING_RELEASE" || f.Evaluation == nil {
+	if !f.undecided() || f.Evaluation == nil {
 		return nil
 	}
 	verdict := map[string]string{"suspicious": "SUSPICIOUS", "unknown": "UNKNOWN", "rule": "CLEAN", "default": "CLEAN", "uploader_groups_unknown": "CLEAN"}[f.Evaluation.Reason.Code]
@@ -308,18 +308,25 @@ func (from *uploads) covers(f file) bool {
 		})
 }
 
-// again names what this person can start again after it has failed. It is empty if there is nothing.
-func (m *me) again(f file) string {
+// again names what this person can start again: what has failed, or the scan of an expired file if it is too old for another
+// release. It is empty if there is nothing.
+func (m *me) again(f file, now time.Time) string {
 	if !m.can("submissions:retry") || !m.Uploads.covers(f) {
 		return ""
+	}
+	if f.stale(now) {
+		return "Scan again"
 	}
 	return map[string]string{"INSPECTION_FAILED": "Scan again", "RELEASE_FAILED": "Retry"}[f.State]
 }
 
-// retryFile starts a scan or a release again after it has failed.
+// retryFile starts a scan or a release again.
 func (u *ui) retryFile(v *visit) error {
 	id := url.PathEscape(v.r.PathValue("id"))
 	err := v.call(http.MethodPost, "/api/v1/submissions/"+id+"/retry", nil, nil)
+	if isRefusal(err, "file_removed") {
+		return u.drawFile(v, http.StatusConflict, drawing{Problem: "Not scanned, " + removed})
+	}
 	outdated := isRefusal(err, "evaluation_outdated") // the API has started another check instead of the release
 	if outdated || isRefusal(err, "state_conflict") {
 		var f file

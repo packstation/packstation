@@ -21,6 +21,7 @@ const (
 	myDownloads = "GET /api/v1/releases?downloadable=true&limit=50"
 	oneRelease  = "GET /api/v1/releases/rel_1"
 	itsContent  = "GET /api/v1/releases/rel_1/content"
+	itsReleases = "GET /api/v1/releases?submission_id=sub_1&limit=200"
 	revokeIt    = "POST /api/v1/releases/rel_1/revoke"
 	forOps      = `,"audience":{"uploader":true,"users":[],"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}]},"reason":"Checked by hand","download_count":`
 	onMain      = `,"destinations":[{"name":"main","available_at":"2026-12-28T11:00:00Z","removed_at":null}]`
@@ -312,11 +313,13 @@ func TestReleasedFile(t *testing.T) {
 		"on its way": {aRevoker, "RELEASED", "200 " + rel("active", `,"downloadable":false,"destinations":[{"name":"lab","available_at":null,"removed_at":null}]`), "",
 			[]string{"lab On its way"}, nil},
 		"revoked": {aRevoker, "REVOKED", "200 " + rel("revoked", forOps+`1,"downloadable":false`+removed), revoked,
-			[]string{`Revoked by you 12:30 "Wrong version" For`, "Main Removed, 28 Dec 2026, 12:30 lab Still available far Never available"}, []string{"Revoke ", "Download Revoke"}},
+			[]string{`Revoked by you 12:30 "Wrong version" For Ada (uploader) and Operations Downloads 1 lab Still available far Never available`}, []string{"Revoke ", "Download Revoke", "Until", "Main"}},
 		"expired": {aRevoker, "EXPIRED", "200 " + rel("expired", forOps+`1,"downloadable":false,"expires_at":"2026-12-28T11:30:00Z"`+removed), step("RELEASED", "EXPIRED", "2026-12-28T11:30:00Z", "system", ""),
-			[]string{"Expired 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET"}, nil},
+			[]string{"Expired 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET Downloads 1 lab Still available"}, []string{"Main"}},
 		"the uploader": {aSubmitter, "RELEASED", "200 " + rel("active", ""), "",
 			[]string{"Released by a person 12:00 Until No end Main Since 28 Dec 2026, 12:00 Download"}, []string{"For ", "Reason", "Downloads", "Revoke"}},
+		"revoked, for the uploader": {aSubmitter, "REVOKED", "200 " + rel("revoked", `,"downloadable":false`+removed), revoked,
+			[]string{"lab Still available"}, []string{"For ", "Until", "Main"}},
 		"not for the uploader": {aSubmitter, "RELEASED", `404 {"code":"not_found","message":"x"}`, "",
 			[]string{"Not released to you"}, []string{"Download", "Until"}},
 		"revoked, not for the uploader": {aSubmitter, "REVOKED", `404 {"code":"not_found","message":"x"}`, revoked,
@@ -330,7 +333,7 @@ func TestReleasedFile(t *testing.T) {
 			if c.me == aSubmitter { // the API does not name people to the uploader
 				history = strings.ReplaceAll(regexp.MustCompile(`,"user":\{[^}]*\}`).ReplaceAllString(history, ""), `"Checked by hand"`, "null")
 			}
-			h, _, log := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneFile: "200 " + sub("sub_1", c.state, "a.bin", itsRelease), itsHistory: history, itsScans: grants(isClean), sameContent: noGrants, oneRelease: c.release})
+			h, _, log := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneFile: "200 " + sub("sub_1", c.state, "a.bin", itsRelease), itsHistory: history, itsScans: grants(isClean), sameContent: noGrants, oneRelease: c.release, itsReleases: grants(rel("active", ""))})
 			_, page, _ := strings.Cut(text(ask(h, "GET", "/files/sub_1")), "SHA-256")
 			has(t, "page", page, c.want...)
 			hasNot(t, "page", page, c.not...)
@@ -349,26 +352,32 @@ func TestRevokeRelease(t *testing.T) {
 
 	answers := revokeAnswers("1")
 	h, f, _ := newUI(t, answers)
-	w := send(h, "/files/sub_1/revoke", url.Values{"reason": {" "}})
+	has(t, "question", ask(h, "GET", "/files/sub_1?revoke").Body.String(), `name="release" value="rel_1"`)
+	w := send(h, "/files/sub_1/revoke", url.Values{"release": {"rel_1"}, "reason": {" "}})
 	if w.Code != http.StatusUnprocessableEntity || sent(t, f, revokeIt) != nil {
 		t.Errorf("without a reason: %d", w.Code)
 	}
 	has(t, "without a reason", text(w), "Revoke this release?", "Enter a reason")
 
-	w = send(h, "/files/sub_1/revoke", url.Values{"reason": {" Wrong version "}})
+	w = send(h, "/files/sub_1/revoke", url.Values{"release": {"rel_1"}, "reason": {" Wrong version "}})
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/files/sub_1" || sent(t, f, revokeIt)["reason"] != "Wrong version" {
 		t.Errorf("revoke: %d, sent %v", w.Code, sent(t, f, revokeIt))
 	}
 
 	answers[revokeIt] = `409 {"code":"state_conflict","message":"x"}`
-	w = send(h, "/files/sub_1/revoke", url.Values{"reason": {"x"}})
+	w = send(h, "/files/sub_1/revoke", url.Values{"release": {"rel_1"}, "reason": {"x"}})
 	if w.Code != http.StatusConflict {
 		t.Errorf("too late: %d", w.Code)
 	}
 	has(t, "too late", text(w), "Not revoked, the release has already ended")
 
+	delete(f.answers, revokeIt)
+	for name, in := range map[string]url.Values{"released again meanwhile": {"release": {"rel_0"}, "reason": {"x"}}, "without the release": {"reason": {"x"}}} {
+		has(t, name, text(send(h, "/files/sub_1/revoke", in)), "Not revoked, the release has already ended", "Released")
+	}
+
 	answers[oneFile] = "200 " + sub("sub_1", "REVOKED", "a.bin", itsRelease)
-	has(t, "revoked meanwhile", text(send(h, "/files/sub_1/revoke", url.Values{"reason": {"x"}})), "Not revoked, the release has already ended")
+	has(t, "revoked meanwhile", text(send(h, "/files/sub_1/revoke", url.Values{"release": {"rel_1"}, "reason": {"x"}})), "Not revoked, the release has already ended")
 
 	answers = revokeAnswers("1")
 	answers["GET /api/v1/me"] = aReleaser
@@ -378,5 +387,5 @@ func TestRevokeRelease(t *testing.T) {
 
 func revokeAnswers(count string) map[string]string {
 	return map[string]string{"GET /api/v1/me": aRevoker, oneFile: "200 " + sub("sub_1", "RELEASED", "a.bin", itsRelease), itsHistory: grants(isReleased, hasStarted, needsApproval, scanned, received, started), itsScans: grants(isClean), sameContent: noGrants,
-		oneRelease: "200 " + rel("active", forOps+count), revokeIt: "200 " + rel("revoked", forOps+count)}
+		oneRelease: "200 " + rel("active", forOps+count), itsReleases: grants(rel("active", forOps+count)), revokeIt: "200 " + rel("revoked", forOps+count)}
 }

@@ -177,7 +177,7 @@ func (u *ui) showQueue(v *visit) error {
 	}
 	for i, f := range files.Items {
 		files.Items[i].Since = lasted(u.Now().Sub(f.CreatedAt))
-		files.Items[i].Again = v.me.again(f.file)
+		files.Items[i].Again = v.me.again(f.file, u.Now())
 		if f.Cancelled == nil {
 			continue
 		}
