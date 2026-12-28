@@ -86,7 +86,6 @@ CREATE TABLE idempotency_keys (
 );
 CREATE INDEX ON idempotency_keys (created_at);
 
--- A save adds the version after the one it replaces. Of two saves that replace the same one, the key lets one through.
 -- Users for automation. Their issuer is "service", and the subject is their name.
 CREATE TABLE service_accounts (
     user_id            text PRIMARY KEY REFERENCES users,
@@ -112,6 +111,7 @@ CREATE TABLE service_tokens (
 );
 CREATE INDEX ON service_tokens (user_id, created_at, id);
 
+-- A save adds the version after the one it replaces. Of two saves that replace the same one, the key lets one through.
 CREATE TABLE policy_versions (
     version    integer PRIMARY KEY CHECK (version > 0),
     document   text NOT NULL,
