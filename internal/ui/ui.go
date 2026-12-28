@@ -83,6 +83,14 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /access/groups/{id}/delete", u.page(u.deleteGroup))
 	mux.HandleFunc("POST /access/groups/{id}/members", u.page(u.addMember))
 	mux.HandleFunc("POST /access/groups/{id}/members/{member}/remove", u.page(u.removeMember))
+	mux.HandleFunc("GET /access/accounts", u.page(u.showAccounts))
+	mux.HandleFunc("GET /access/accounts/new", u.page(u.showAccountForm))
+	mux.HandleFunc("POST /access/accounts/new", u.page(u.createAccount))
+	mux.HandleFunc("GET /access/accounts/{id}", u.page(u.showAccount))
+	mux.HandleFunc("POST /access/accounts/{id}/off", u.page(u.turnAccount(true)))
+	mux.HandleFunc("POST /access/accounts/{id}/on", u.page(u.turnAccount(false)))
+	mux.HandleFunc("POST /access/accounts/{id}/tokens", u.page(u.createToken))
+	mux.HandleFunc("POST /access/accounts/{id}/tokens/{token}/revoke", u.page(u.revokeToken))
 	mux.HandleFunc("GET /audit", u.page(u.showAudit))
 	mux.HandleFunc("GET /sign-in/local", u.public(u.showSignIn))
 	mux.HandleFunc("POST /sign-in/local", u.public(u.signInLocal))
@@ -133,6 +141,7 @@ func (u *ui) parse() map[string]*template.Template {
 		"clock":   func(t time.Time) string { return t.In(u.Zone).Format(time.TimeOnly) },
 		"facts":   func(e event) []fact { return e.Facts(u) },
 		"visible": visible,
+		"moment":  u.moment,
 		"qr":      drawCode,
 	}
 	frame := template.Must(template.New("frame.html").Funcs(funcs).ParseFS(templateFiles, "templates/*.html"))

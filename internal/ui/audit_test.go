@@ -125,9 +125,11 @@ func TestAuditNames(t *testing.T) {
 		ev("e-3", "2026-12-27T08:00:00Z", "user.block", "ok", `,"details":{`+id+`},"about":{"id":"usr_1","name":"Ada","source":"https://sso"}`),
 		ev("e-4", "2026-12-27T07:00:00Z", "user.block", "ok", `,"details":{"user_id":"usr_2"},"about":null`),
 		ev("e-5", "2026-12-27T06:00:00Z", "local_user.update", "ok", `,"details":{`+id+`,"username":"jane","name":"Jane D."}`+jane),
+		ev("e-6", "2026-12-27T05:00:00Z", "group.remove_member", "ok", `,"details":{"group":"local:team","member_group":"research"}`),
+		ev("e-7", "2026-12-27T04:00:00Z", "group.create", "ok", `,"details":{"group":"local:team","display_name":"Team"}`),
 	)
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: list})
-	has(t, "rows", text(ask(h, "GET", "/audit")), "Role granted Auditor to Jane[U&#43;202E] (jane)", "Member added local:team", "User blocked Ada", "User blocked usr_2", "Local user changed Jane D. (jane)")
+	has(t, "rows", text(ask(h, "GET", "/audit")), "Role granted Auditor to Jane[U&#43;202E] (jane)", "Member added Jane[U&#43;202E] (jane) to local:team", "Member removed research from local:team", "User blocked Ada", "User blocked usr_2", "Local user changed Jane D. (jane)", "Group added Team")
 	for event, want := range map[string]string{"e-2": "User Jane[U&#43;202E] (jane) Group local:team Member user ID usr_1", "e-3": "User Ada User ID usr_1", "e-4": "User ID usr_2", "e-5": "Name Jane D. User ID usr_1 Username jane"} {
 		got := text(ask(h, "GET", "/audit?event="+event))
 		has(t, event, got, want)

@@ -1,0 +1,217 @@
+package ui
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	listAccounts = "GET /api/v1/service-accounts"
+	oneAccount   = "GET /api/v1/service-accounts/usr_1"
+	listIssued   = "GET /api/v1/service-accounts/usr_1/tokens"
+	itsAccess    = "GET /api/v1/users/usr_1/access"
+	issueOne     = "POST /api/v1/service-accounts/usr_1/tokens"
+	accountPath  = "/access/accounts/usr_1"
+	noRoles      = `200 {"user":{"id":"usr_1","name":"ci","source":"service"},"grants":[]}`
+)
+
+// acc is a service account that somebody has used today. More fields of the API follow in rest.
+func acc(id, name, rest string) string {
+	return `{"id":"` + id + `","name":"` + name + `","source":"service","description":null,"responsible":{"groups":[{"id":"grp_2","name":"ops"}],"users":[{"id":"u-1","name":"Ada\u202e","source":"https://sso"}]},
+		"disabled":false,"blocked":false,"created_at":"2026-01-01T10:00:00Z","last_used_at":"2026-12-28T10:05:00Z","next_expiry":"2027-03-01T00:00:00Z"` + rest + `}`
+}
+
+func tok(id, name, state, end, rest string) string {
+	return `{"id":"` + id + `","name":"` + name + `","state":"` + state + `","destination":"main","networks":[],"created_at":"2026-11-01T10:00:00Z","expires_at":"` + end + `","last_used_at":null` + rest + `}`
+}
+
+func TestCondition(t *testing.T) {
+	zone, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &ui{Options: Options{Zone: zone, Now: func() time.Time { return testNow }}} // 28 December, 13:00 in Berlin
+	at := func(s string) *time.Time {
+		t.Helper()
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &v
+	}
+	far, today := at("2027-03-01T00:00:00Z"), at("2026-12-28T10:00:00Z")
+	for want, a := range map[string]account{
+		"":                       {LastUsed: today, NextExpiry: far},
+		"Blocked on the host":    {Blocked: true, Disabled: true},
+		"Turned off":             {Disabled: true, NextExpiry: far},
+		"No token":               {LastUsed: today},
+		"Token ends today":       {LastUsed: today, NextExpiry: at("2026-12-28T23:00:00Z")}, // midnight in Berlin
+		"Token ends tomorrow":    {LastUsed: today, NextExpiry: at("2026-12-29T23:00:00Z")},
+		"Token ends in 14 days":  {LastUsed: today, NextExpiry: at("2027-01-11T23:00:00Z")},
+		"Not used for 90 days":   {LastUsed: at("2026-09-29T12:00:00Z"), NextExpiry: far},
+		"Not used for 100 days":  {CreatedAt: *at("2026-09-19T12:00:00Z"), NextExpiry: far},
+		"Not used for 1000 days": {CreatedAt: *at("2024-04-02T12:00:00Z"), NextExpiry: at("2027-01-12T23:00:00Z")},
+	} {
+		got := ""
+		if c := u.condition(a); c != nil {
+			got = c.Text
+		}
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestShowAccounts(t *testing.T) {
+	const team = `"group":{"id":"grp_1","name":"local:team"}`
+	h, _, _ := newUI(t, map[string]string{
+		"GET /api/v1/me": anAdmin,
+		listAccounts:     grants(acc("usr_1", "ci", `,"description":"Nightly <b>"`), acc("usr_2", "lab", `,"last_used_at":null`), acc("usr_3", "old", `,"disabled":true,"last_used_at":"2026-09-02T10:00:00Z"`)),
+		listGrants: grants(`{"id":"g-1","role":"submitter",`+team+`}`, `{"id":"g-2","role":"auditor","user":{"id":"usr_1","name":"ci","source":"service"}}`,
+			`{"id":"g-3","role":"admin","user":{"id":"usr_1","name":"ci"},"expires_at":"2026-12-01T00:00:00Z"}`, g("g-4", "submitter", "local:everyone", ""), g("g-5", "auditor", "ops", "")),
+		"GET /api/v1/groups/grp_1/members": grants(`{"id":"mbr_1","user":{"id":"usr_1","name":"ci"},"group":null}`, `{"id":"mbr_2","user":null,"group":{"id":"grp_2","name":"ops"}}`),
+	})
+	w := ask(h, "GET", "/access/accounts")
+	has(t, "list", text(w), "ci Nightly &lt;b&gt; ops and Ada[U&#43;202E] Submitter and Auditor 11:05", "lab Not used for 361 days ops and Ada[U&#43;202E] None Never", "old Turned off", "None 2 Sep 2026")
+	has(t, "list", w.Body.String(), `href="/access/accounts/usr_1"`, `<a href="/access/accounts" aria-current="page">Service accounts</a>`)
+
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listAccounts: noGrants})
+	has(t, "none", text(ask(h, "GET", "/access/accounts")), "No service accounts yet")
+	if last := f.got[len(f.got)-1].URL.Path; last != "/api/v1/service-accounts" {
+		t.Errorf("asked for %s without a need", last)
+	}
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser, listAccounts: "403 " + refused})
+	for _, path := range []string{"/access/accounts", "/access/accounts/new"} {
+		if w := ask(h, "GET", path); w.Code != http.StatusForbidden {
+			t.Errorf("%s: %d", path, w.Code)
+		}
+	}
+}
+
+func TestCreateAccount(t *testing.T) {
+	const create = "POST /api/v1/service-accounts"
+	for name, tt := range map[string]struct {
+		form, answer, sent string
+		status             int
+		says               string
+	}{
+		"both":        {"name=+ci+&description=Nightly&responsible_chosen=" + opsEntry + "&responsible_chosen=" + adaEntry, "201 " + acc("usr_9", "ci", ""), `{"description":"Nightly","name":"ci","responsible":{"groups":["ops"],"users":["u-1"]}}`, 303, ""},
+		"by name":     {"name=ci&responsible=ada", "201 " + acc("usr_9", "ci", ""), `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 303, ""},
+		"empty":       {"", "", "", 422, "Enter a name Name a user or a group"},
+		"a service":   {"name=ci&responsible=robot", "", "", 422, "Not found: &#34;robot&#34;"},
+		"taken":       {"name=ci&responsible_chosen=" + adaEntry, `409 {"code":"already_exists"}`, `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 409, "This name is taken"},
+		"bad name":    {"name=CI&responsible_chosen=" + adaEntry, fmt.Sprintf(invalid, "name", "Use a-z."), `{"name":"CI","responsible":{"groups":[],"users":["u-1"]}}`, 422, "Use a-z."},
+		"who is gone": {"name=ci&responsible_chosen=" + adaEntry, fmt.Sprintf(invalid, "responsible.users[0]", "No such user."), `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 422, "No such user."},
+		"no rights":   {"name=ci&responsible_chosen=" + adaEntry, "403 " + refused, `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 403, "No access"},
+	} {
+		h, f, _ := newUI(t, map[string]string{
+			"GET /api/v1/me": anAdmin, create: tt.answer, listGroups: noGrants, findUsers + "?limit=200&q=ada": `200 {"items":[{"id":"u-1","name":"Ada"}]}`,
+			findUsers + "?limit=200&q=robot": `200 {"items":[{"id":"usr_5","name":"robot","source":"service"}]}`,
+		})
+		w := send(h, "/access/accounts/new", values(t, tt.form))
+		if w.Code != tt.status || tt.status == 303 && w.Header().Get("Location") != "/access/accounts/usr_9" {
+			t.Errorf("%s: %d %v", name, w.Code, w.Header())
+		}
+		if got := strings.TrimPrefix(f.changes(), create); got != tt.sent {
+			t.Errorf("%s: sent %q", name, got)
+		}
+		has(t, name, text(w), tt.says)
+	}
+}
+
+func TestShowAccount(t *testing.T) {
+	answers := map[string]string{
+		"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", ""),
+		listIssued: grants(tok("tok_1", "nightly", "active", "2027-01-03T23:00:00Z", `,"networks":["10.0.0.0/8","192.0.2.1/32"],"last_used_at":"2026-12-28T10:05:00Z"`), tok("tok_2", "spare", "active", "2027-03-28T22:00:00Z", ""),
+			tok("tok_3", "ended", "expired", "2026-12-01T23:00:00Z", ""), tok("tok_4", "long gone", "expired", "2026-08-01T22:00:00Z", ""), tok("tok_5", "taken back", "revoked", "2027-01-03T23:00:00Z", "")),
+		itsAccess: `200 {"user":{"id":"usr_1","name":"ci","source":"service"},"grants":[{"id":"g-2","role":"auditor","user":{"id":"usr_1","name":"ci"}},` + g("g-1", "submitter", "local:team", "") + `]}`,
+	}
+	h, _, _ := newUI(t, answers)
+	w := ask(h, "GET", accountPath)
+	has(t, "account", text(w), "nightly Main 10.0.0.0/8, 192.0.2.1/32 3 Jan 2027 11:05 Revoke spare Main 28 Mar 2027 Never Revoke ended Main Expired, 1 Dec 2026 Never Account", "ops and Ada[U&#43;202E]", "Submitter, through local:team Auditor")
+	has(t, "account", w.Body.String(), `<span class="state t-wait">`, `href="/access#g-1"`, `href="/access/new?user=usr_1"`, `href="/access/accounts/usr_1?revoke=tok_1"`)
+	hasNot(t, "account", w.Body.String(), "long gone", "taken back", "revoke=tok_3", "<dialog", "Not used")
+	has(t, "revoke", text(ask(h, "GET", accountPath+"?revoke=tok_1")), "Revoke token nightly? Last used 11:05")
+	has(t, "revoke", text(ask(h, "GET", accountPath+"?revoke=tok_2")), "Revoke token spare? Never used")
+	hasNot(t, "revoke an old one", ask(h, "GET", accountPath+"?revoke=tok_3").Body.String(), "<dialog")
+	has(t, "off", ask(h, "GET", accountPath+"?off").Body.String(), `action="/access/accounts/usr_1/off"`)
+	has(t, "new", ask(h, "GET", accountPath+"?new").Body.String(), `value="2027-03-28" min="2026-12-28" max="2027-12-27"`)
+
+	answers[oneAccount] = "200 " + acc("usr_1", "ci", `,"disabled":true,"last_used_at":null`)
+	h, _, _ = newUI(t, answers)
+	page := ask(h, "GET", accountPath+"?new&off").Body.String()
+	has(t, "turned off", page, "Turned off", `action="/access/accounts/usr_1/on"`)
+	hasNot(t, "turned off", page, "<dialog", "New token", "Not used")
+	answers[oneAccount] = "200 " + acc("usr_1", "ci", `,"last_used_at":null`)
+	h, _, _ = newUI(t, answers)
+	has(t, "not used", text(ask(h, "GET", accountPath)), "Not used for 361 days")
+	answers[oneAccount] = "200 " + acc("usr_1", "ci", `,"blocked":true`)
+	h, _, _ = newUI(t, answers)
+	has(t, "blocked", text(ask(h, "GET", accountPath)), "Blocked by a command on the host")
+}
+
+func TestCreateToken(t *testing.T) {
+	const value = "pks_0123456789"
+	for name, tt := range map[string]struct {
+		form, answer, sent string
+		status             int
+		says               string
+	}{
+		"all":         {"name=+nightly+&until=2027-01-31&networks=10.0.0.0/8,+192.0.2.1", `201 {"name":"nightly","value":"` + value + `"}`, `{"expires_at":"2027-02-01T00:00:00+01:00","name":"nightly","networks":["10.0.0.0/8","192.0.2.1"]}`, 200, "Token nightly " + value + " Not shown again"},
+		"everywhere":  {"name=a&until=2026-12-28", `201 {"name":"a","value":"` + value + `"}`, `{"expires_at":"2026-12-29T00:00:00+01:00","name":"a"}`, 200, value},
+		"empty":       {"", "", "", 422, "Enter a name"},
+		"no day":      {"name=a", "", "", 422, "Choose a day"},
+		"not a day":   {"name=a&until=soon", "", "", 422, "Enter a day such as"},
+		"past":        {"name=a&until=2026-12-27", "", "", 422, "This day has passed"},
+		"too long":    {"name=a&until=2029-01-01", fmt.Sprintf(invalid, "expires_at", "At most 365 days."), `{"expires_at":"2029-01-02T00:00:00+01:00","name":"a"}`, 422, "At most 365 days."},
+		"bad network": {"name=a&until=2026-12-28&networks=10.0.0.0/8+home", fmt.Sprintf(invalid, "networks[1]", "no"), `{"expires_at":"2026-12-29T00:00:00+01:00","name":"a","networks":["10.0.0.0/8","home"]}`, 422, "home is not an address or a network"},
+		"too many":    {"name=a&until=2026-12-28", `409 {"code":"limit_reached","message":"It can have 20 tokens."}`, `{"expires_at":"2026-12-29T00:00:00+01:00","name":"a"}`, 409, "Not created It can have 20 tokens."},
+		"no rights":   {"name=a&until=2026-12-28", "403 " + refused, `{"expires_at":"2026-12-29T00:00:00+01:00","name":"a"}`, 403, "No access"},
+	} {
+		h, f, log := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", ""), listIssued: noGrants, itsAccess: noRoles, issueOne: tt.answer})
+		w := send(h, accountPath+"/tokens", values(t, tt.form))
+		if w.Code != tt.status {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+		if got := strings.TrimPrefix(f.changes(), issueOne); got != tt.sent {
+			t.Errorf("%s: sent %q", name, got)
+		}
+		has(t, name, text(w), tt.says)
+		if strings.Contains(tt.answer, value) {
+			has(t, name, w.Body.String(), "data-secret")
+			if w.Header().Get("Cache-Control") != "no-store" || strings.Contains(log.String(), value) {
+				t.Errorf("%s: the value is kept: %v %s", name, w.Header(), log)
+			}
+		}
+	}
+}
+
+func TestChangeAccount(t *testing.T) {
+	const patch, revoke = "PATCH /api/v1/service-accounts/usr_1", "DELETE /api/v1/service-accounts/usr_1/tokens/tok_1"
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, patch: "200 {}", revoke: "204"})
+	for _, action := range []string{"/off", "/on", "/tokens/tok_1/revoke"} {
+		if w := send(h, accountPath+action, nil); w.Header().Get("Location") != accountPath {
+			t.Errorf("%s: %d %v", action, w.Code, w.Header())
+		}
+	}
+	if got, want := f.changes(), patch+`{"disabled":true}`+"\n"+patch+`{"disabled":false}`+"\n"+revoke; got != want {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestGiveRoleToThisUser(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{
+		"GET /api/v1/me": anAdmin, itsAccess: noRoles, "GET /api/v1/users/usr_2/access": `200 {"user":{"id":"usr_2","name":"Jane","source":"local"},"grants":[]}`,
+		listGrants: grants(`{"id":"g-1","role":"self_release","user":{"id":"usr_2","name":"Jane"}}`),
+	})
+	page := ask(h, "GET", "/access/new?user=usr_1").Body.String()
+	has(t, "account", page, `value="user" checked`, `<li data-title="ci" data-service>`, `Service account</span>`)
+	hasNot(t, "account", page, `value="releaser" checked`, "data-own=")
+	has(t, "own uploads", ask(h, "GET", "/access/new?user=usr_2").Body.String(), `data-own="no end"`)
+	if w := ask(h, "GET", "/access/new?user=usr_3"); w.Code != http.StatusNotFound {
+		t.Errorf("unknown: %d", w.Code)
+	}
+}

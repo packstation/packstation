@@ -43,14 +43,15 @@ func (e entry) Name() string {
 type picker struct {
 	Name   string // of the text field. What was chosen is sent as <Name>_chosen.
 	Label  string
-	Finds  string // groups, users, all, or members: whoever can be in a group of Packstation
+	Finds  string // groups, users, all, people: all without service accounts, or members: whoever can be in a group of Packstation
 	One    bool
+	Help   string
 	Text   string
 	Chosen []entry
 	Error  string
 }
 
-func (p *picker) mixed() bool { return p.Finds == "all" || p.Finds == "members" }
+func (p *picker) mixed() bool { return !slices.Contains([]string{"groups", "users"}, p.Finds) }
 
 // readPicker reads what was chosen. Text that was typed but not chosen counts if it names exactly one entry.
 func (v *visit) readPicker(p *picker) error {
@@ -113,7 +114,7 @@ func (v *visit) find(what, text string) ([]entry, error) {
 				}
 				e := entry{Group: true, ID: g.Name, Title: g.title(), Unseen: !g.Seen}
 				switch what {
-				case "all":
+				case "all", "people":
 					e.Kind = "Group"
 				case "members":
 					e.Kind = "Directory group"
@@ -129,6 +130,9 @@ func (v *visit) find(what, text string) ([]entry, error) {
 				return nil, err
 			}
 			for _, p := range users.Items {
+				if what == "people" && p.Source == service {
+					continue
+				}
 				found = append(found, entry{ID: p.ID, Title: visible(p.Name), Email: visible(p.Email), Source: p.Source})
 			}
 		}
@@ -152,7 +156,7 @@ func (v *visit) find(what, text string) ([]entry, error) {
 func (u *ui) showFound(v *visit) error {
 	q := v.r.URL.Query()
 	what := q.Get("in")
-	if !slices.Contains([]string{"groups", "users", "all", "members"}, what) {
+	if !slices.Contains([]string{"groups", "users", "all", "people", "members"}, what) {
 		what = "all"
 	}
 	found, err := v.find(what, strings.TrimSpace(q.Get("q")))
@@ -170,15 +174,20 @@ func (u *ui) showFound(v *visit) error {
 	if err != nil {
 		return err
 	}
-	for i, e := range found {
-		if g := ownUploads(grants, e); g != nil {
-			found[i].Own, found[i].OwnEnd = g.ID, "no end"
-			if g.ExpiresAt != nil {
-				found[i].OwnEnd = "until " + u.until(*g.ExpiresAt)
-			}
-		}
+	for i := range found {
+		u.markOwn(&found[i], grants)
 	}
 	return v.write(http.StatusOK, "grant", "options", found)
+}
+
+// markOwn notes that e can release own uploads already.
+func (u *ui) markOwn(e *entry, grants []grant) {
+	if g := ownUploads(grants, *e); g != nil {
+		e.Own, e.OwnEnd = g.ID, "no end"
+		if g.ExpiresAt != nil {
+			e.OwnEnd = "until " + u.until(*g.ExpiresAt)
+		}
+	}
 }
 
 // ownUploads returns the grant with which e can release own uploads.

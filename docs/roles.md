@@ -133,7 +133,9 @@ Every user is in the group `local:everyone`. Grant it the `submitter` role to le
 
 ## Grant a role to a service account
 
-Use the `id` of the [service account](sign-in.md#service-accounts) as `user_id`:
+**In the browser,** open the page of the account and select **Give a role**.
+
+**With the API,** use the `id` of the [service account](sign-in.md#service-accounts) as `user_id`:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \

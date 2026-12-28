@@ -181,6 +181,10 @@ The sign-in page shows how long the user has to wait, but not what was wrong. Th
 
 Create a service account for automation, such as a CI job that uploads files. It uses the API with tokens from Packstation. Requires the `admin` role.
 
+**In the browser,** open **Administration > Access > Service accounts** and select **Create a service account**. On the page of the account, select **New token** and **Give a role**. The list shows accounts without a valid token, tokens that end within 14 days, and accounts that were not used for 90 days.
+
+**With the API:**
+
 1. **Create the account.** `responsible` names the groups or users who look after it. The response contains its `id`.
 
     ```bash
@@ -202,7 +206,7 @@ Create a service account for automation, such as a CI job that uploads files. It
 3. **[Grant a role](roles.md#grant-a-role-to-a-service-account)**, for example `submitter`.
 4. **Use the token** as `Authorization: Bearer pks_...`.
 
-To replace a token, create a new one, change the job, and then revoke the old one with `DELETE /api/v1/service-accounts/{id}/tokens/{token}`. To turn off the account, send `{"disabled": true}` with `PATCH /api/v1/service-accounts/{id}`. Both apply from the next request.
+To replace a token, create a new one, change the job, and then revoke the old one on the page of the account or with `DELETE /api/v1/service-accounts/{id}/tokens/{token}`. To turn off the account, select **Turn off** or send `{"disabled": true}` with `PATCH /api/v1/service-accounts/{id}`. Both apply from the next request.
 
 If a token is refused, the response is always the same `401`. The log contains the reason and the ID of the token.
 

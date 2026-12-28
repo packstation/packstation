@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -499,5 +500,24 @@ func TestDatabaseHasNoSecrets(t *testing.T) {
 	}
 	if n != 2 || strings.Contains(s.log.String(), one[sessionCookie]) {
 		t.Errorf("%d rows, log %s", n, s.log)
+	}
+}
+
+// The pages check the same addresses, see TestOwnPath in internal/ui. An empty result is refused.
+func TestLocalPath(t *testing.T) {
+	data, err := os.ReadFile("testdata/return_to.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var addresses map[string]string
+	if err := json.Unmarshal(data, &addresses); err != nil {
+		t.Fatal(err)
+	}
+	addresses["/"+strings.Repeat("a", maxReturn-1)] = "/" + strings.Repeat("a", maxReturn-1)
+	addresses["/"+strings.Repeat("a", maxReturn)] = ""
+	for in, want := range addresses {
+		if got := localPath(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
 	}
 }

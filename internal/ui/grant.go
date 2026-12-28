@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -64,7 +65,23 @@ func (u *ui) showGrantForm(v *visit) error {
 	if !v.me.can("rbac:manage") {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
-	return v.show(http.StatusOK, "grant", "Give a role", u.newGrantForm())
+	f := u.newGrantForm()
+	if id := v.r.URL.Query().Get("user"); id != "" { // the link on the page of a user
+		var access struct {
+			User person `json:"user"`
+		}
+		if err := v.call(http.MethodGet, "/api/v1/users/"+url.PathEscape(id)+"/access", nil, &access); err != nil {
+			return err
+		}
+		grants, err := v.grants()
+		if err != nil {
+			return err
+		}
+		e := entry{ID: access.User.ID, Title: visible(access.User.Name), Source: access.User.Source}
+		u.markOwn(&e, grants)
+		f.User, f.Users.Chosen, f.Own = true, []entry{e}, e.Own != ""
+	}
+	return v.show(http.StatusOK, "grant", "Give a role", f)
 }
 
 type grantRequest struct {
