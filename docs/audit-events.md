@@ -16,11 +16,15 @@ Requires the `auditor` or `admin` role.
 curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/events?filename=report' | jq
 ```
 
+If an event is about another user, for example a new grant, `about` contains their current name. To read a single event, use `GET /api/v1/events/{id}`.
+
 Requests with an invalid token are written to the server log only. A failed sign-in of a [local user](sign-in.md#local-users) is an event with the action `session.create` and the result `refused`. If the username does not exist, it is only in the server log.
 
 ## Export events
 
 `packstation serve` writes each event to stdout as one line of JSON. The server log goes to stderr. Collect stdout with your log collector, and store it where Packstation admins do not have write access.
+
+Exported events contain only the ID of the user an event is about, not `about`.
 
 - After a restart, the export continues where it stopped.
 - After a crash, an event can be exported twice with the same `id`. Deduplicate by `id`.

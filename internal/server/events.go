@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
@@ -40,5 +41,17 @@ func (a *api) listEvents(w http.ResponseWriter, r *http.Request, _ caller) error
 		return err
 	}
 	writePage(w, events, limit, audit.Event.Position)
+	return nil
+}
+
+func (a *api) readEvent(w http.ResponseWriter, r *http.Request, _ caller) error {
+	event, err := audit.Read(r.Context(), a.DB, r.PathValue("id"))
+	if errors.Is(err, audit.ErrNoEvent) {
+		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such event."}
+	}
+	if err != nil {
+		return err
+	}
+	write(w, http.StatusOK, event)
 	return nil
 }

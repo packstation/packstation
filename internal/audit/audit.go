@@ -65,13 +65,24 @@ type Event struct {
 	Details      map[string]any // what else the action was about, such as the role and group of a grant
 	Reason       string
 
-	seq int64
+	seq   int64
+	shown bool // read for the API, which also says whom the event is about
+	about *Person
 }
 
 // Position returns where a page that ends with this event stops.
 func (e Event) Position() Position { return Position{e.Time, e.seq} }
 
-// MarshalJSON writes the event as the API and the export show it.
+// Person is a user that an event is about, with the name they have now.
+type Person struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Source   string  `json:"source"`
+	Username *string `json:"username,omitempty"` // only of a local user
+}
+
+// MarshalJSON writes the event as the API and the export show it. The export has no names that are looked up, because
+// they can change.
 func (e Event) MarshalJSON() ([]byte, error) {
 	type actor struct {
 		Type   string  `json:"type"`
@@ -87,7 +98,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 	if e.Digest != "" {
 		d = &digest{"sha256", e.Digest}
 	}
-	return json.Marshal(struct {
+	type exported struct {
 		ID            string         `json:"id"`
 		Time          time.Time      `json:"time"`
 		Actor         actor          `json:"actor"`
@@ -106,13 +117,21 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		CorrelationID string         `json:"correlation_id"`
 		SourceIP      *string        `json:"source_ip"`
 		ClientID      *string        `json:"client_id"`
-	}{
+	}
+	event := exported{
 		ID: e.ID, Time: e.Time.UTC(), Actor: actor{e.Actor.Type, null(e.Actor.ID), null(e.Actor.Name), null(e.Actor.Source)},
 		Action: e.Action, Result: e.Result, SubmissionID: null(e.SubmissionID), ReleaseID: null(e.ReleaseID),
 		Filename: null(e.Filename), Digest: d, OldState: null(e.OldState), NewState: null(e.NewState),
 		EvaluationID: null(e.EvaluationID), Details: e.Details, Reason: null(e.Reason),
 		CorrelationID: e.CorrelationID, SourceIP: null(e.IP), ClientID: null(e.ClientID),
-	})
+	}
+	if !e.shown {
+		return json.Marshal(event)
+	}
+	return json.Marshal(struct {
+		exported
+		About *Person `json:"about"`
+	}{event, e.about})
 }
 
 func null(s string) *string {
