@@ -39,7 +39,7 @@ cd internal/server
 running=()
 for ((i = 0; i < parts; i++)); do
   names=$(awk -v i="$i" -v n="$parts" 'NR % n == i' "$out/names" | paste -sd'|')
-  "$out/server" -test.count=1 -test.run "^($names)\$" >"$out/part$i" 2>&1 &
+  "$out/server" -test.count=1 -test.timeout=5m -test.run "^($names)\$" >"$out/part$i" 2>&1 &
   running+=($!)
 done
 cd ../..
