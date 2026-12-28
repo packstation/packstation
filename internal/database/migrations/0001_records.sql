@@ -86,6 +86,31 @@ CREATE TABLE idempotency_keys (
 );
 CREATE INDEX ON idempotency_keys (created_at);
 
+-- Users for automation. Their issuer is "service", and the subject is their name.
+CREATE TABLE service_accounts (
+    user_id            text PRIMARY KEY REFERENCES users,
+    description        text,
+    responsible_groups text[] NOT NULL,
+    responsible_users  text[] NOT NULL,
+    disabled_at        timestamptz, -- set: turned off by an admin
+    CHECK (cardinality(responsible_groups) + cardinality(responsible_users) > 0)
+);
+
+CREATE TABLE service_tokens (
+    id          text PRIMARY KEY,
+    user_id     text NOT NULL REFERENCES service_accounts,
+    name        text NOT NULL,
+    hash        bytea NOT NULL UNIQUE, -- SHA-256 of the value, which is random and shown once
+    destination text NOT NULL,         -- the only place where it works
+    networks    text[] NOT NULL,       -- empty: from everywhere
+    created_at  timestamptz NOT NULL,
+    expires_at  timestamptz NOT NULL,
+    revoked_at  timestamptz,
+    used_at     timestamptz,           -- last request, exact to a minute
+    used_from   text
+);
+CREATE INDEX ON service_tokens (user_id, created_at, id);
+
 -- A save adds the version after the one it replaces. Of two saves that replace the same one, the key lets one through.
 CREATE TABLE policy_versions (
     version    integer PRIMARY KEY CHECK (version > 0),
@@ -98,6 +123,8 @@ CREATE TABLE submissions (
     id                     text PRIMARY KEY,
     uploader               text NOT NULL REFERENCES users,
     uploader_groups        text[] NOT NULL, -- at the time of the upload
+    responsible_groups     text[] NOT NULL DEFAULT '{}', -- for a service account that uploads, at the time of the upload
+    responsible_users      text[] NOT NULL DEFAULT '{}',
     filename               text NOT NULL,
     requested_audience     jsonb,
     requested_destinations text[] NOT NULL,

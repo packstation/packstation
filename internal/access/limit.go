@@ -18,6 +18,8 @@ var (
 	ErrLimitRole = errors.New("only the releaser role can be limited to certain uploads")
 	// ErrLimitEmpty means that a limit names no group and no user.
 	ErrLimitEmpty = errors.New("a limit needs at least one group or user")
+	// ErrNoFile means that there is no submission with this ID.
+	ErrNoFile = errors.New("there is no such submission")
 )
 
 // Limit names whose uploads a releaser can work on: those of these users, and of everyone who was in one of these
@@ -36,7 +38,7 @@ type LimitError struct {
 func (e *LimitError) Error() string { return "limit: " + e.Field + ": " + e.Err.Error() }
 func (e *LimitError) Unwrap() error { return e.Err }
 
-// check needs both locks. It registers the groups that are new.
+// check needs both locks. A limit is only for the releaser role.
 func (l *Limit) check(ctx context.Context, tx pgx.Tx, role string) error {
 	if l == nil {
 		return nil
@@ -47,6 +49,12 @@ func (l *Limit) check(ctx context.Context, tx pgx.Tx, role string) error {
 	if len(l.Groups)+len(l.Users) == 0 {
 		return ErrLimitEmpty
 	}
+	return l.known(ctx, tx)
+}
+
+// known needs the lock for groups. It fails if a user or a group of Packstation does not exist, and registers the other
+// groups that are new.
+func (l *Limit) known(ctx context.Context, tx pgx.Tx) error {
 	for i, g := range l.Groups {
 		if err := nameGroup(ctx, tx, g); err != nil {
 			return &LimitError{fmt.Sprintf("groups[%d]", i), err}
@@ -138,6 +146,50 @@ func own(p Permission) bool {
 type File struct {
 	Uploader       string   // user ID
 	UploaderGroups []string // at the time of the upload
+	// Who is responsible for a service account that uploaded the file: at the time of the upload, or now.
+	ResponsibleGroups, ResponsibleUsers []string
+}
+
+// ReadFile returns what the rights for a submission depend on.
+func ReadFile(ctx context.Context, db querier, submission string) (File, error) {
+	rows, err := db.Query(ctx, `
+		SELECT s.uploader, s.uploader_groups, s.responsible_groups || coalesce(a.responsible_groups, '{}'), s.responsible_users || coalesce(a.responsible_users, '{}')
+		FROM submissions s LEFT JOIN service_accounts a ON a.user_id = s.uploader WHERE s.id = $1`, submission)
+	if err != nil {
+		return File{}, fmt.Errorf("read submission: %w", err)
+	}
+	f, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[File])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return File{}, ErrNoFile
+	}
+	if err != nil {
+		return File{}, fmt.Errorf("read submission: %w", err)
+	}
+	return f, nil
+}
+
+// ownRelease reports whether a release needs submissions:release-own: the user has uploaded the file, or is responsible
+// for the service account that did.
+func (u User) ownRelease(f File) bool {
+	return f.Uploader == u.ID || slices.Contains(f.ResponsibleUsers, u.ID) ||
+		slices.ContainsFunc(f.ResponsibleGroups, func(g string) bool { return slices.Contains(u.Groups, g) })
+}
+
+// CanRelease reports whether the user can release this file. An own upload needs both permissions: the one to release
+// it, which can be limited, and the one for own uploads.
+func (u User) CanRelease(f File) bool {
+	return u.CanOn(f, SubmissionsRelease) && (u.Can(SubmissionsReleaseOwn) || !u.ownRelease(f))
+}
+
+// WhereReleasable is CanRelease as a condition for a query on submissions s. It adds its values to args.
+func (u User) WhereReleasable(args pgx.NamedArgs) string {
+	where := u.Where(args, SubmissionsRelease)
+	if u.Can(SubmissionsReleaseOwn) {
+		return where
+	}
+	args["user"], args["groups"] = u.ID, append([]string{}, u.Groups...) // not null, or nothing would match
+	return "(" + where + ` AND s.uploader <> @user AND @user <> ALL (s.responsible_users) AND NOT s.responsible_groups && @groups
+		AND NOT EXISTS (SELECT FROM service_accounts a WHERE a.user_id = s.uploader AND (@user = ANY (a.responsible_users) OR a.responsible_groups && @groups)))`
 }
 
 // CanOn reports whether the user has at least one of the permissions for this file. If not, the file does not exist for

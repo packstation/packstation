@@ -420,13 +420,17 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		"POST /api/v1/groups": "group.create", "PATCH /api/v1/groups/{id}": "group.update",
 		"DELETE /api/v1/groups/{id}": "group.delete", "GET /api/v1/groups/{id}/members": "group.list_members",
 		"POST /api/v1/groups/{id}/members": "group.add_member", "DELETE /api/v1/groups/{id}/members/{member}": "group.remove_member",
+		"GET /api/v1/service-accounts": "service_account.list", "POST /api/v1/service-accounts": "service_account.create",
+		"GET /api/v1/service-accounts/{id}": "service_account.read", "PATCH /api/v1/service-accounts/{id}": "service_account.update",
+		"GET /api/v1/service-accounts/{id}/tokens": "token.list", "POST /api/v1/service-accounts/{id}/tokens": "token.create",
+		"DELETE /api/v1/service-accounts/{id}/tokens/{token}": "token.revoke",
 	}
 	for _, rt := range (&api{}).routes() {
 		if len(rt.needs) == 0 {
 			continue
 		}
 		method, path, _ := strings.Cut(rt.pattern, " ")
-		expect(t, rt.pattern, call(t, h, "eve", method, strings.NewReplacer("{id}", "x_1", "{member}", "x_1").Replace(path), ""), 403, "forbidden")
+		expect(t, rt.pattern, call(t, h, "eve", method, strings.NewReplacer("{id}", "x_1", "{member}", "x_1", "{token}", "x_1").Replace(path), ""), 403, "forbidden")
 		last, err := audit.List(t.Context(), db, audit.Filter{Result: audit.Refused}, nil, 1)
 		if err != nil || len(last) != 1 || last[0].Action != want[rt.pattern] {
 			t.Errorf("%s: recorded %+v, %v, want %q", rt.pattern, last, err, want[rt.pattern])

@@ -80,7 +80,7 @@ func IsRole(name string) bool { return roles[name] != nil }
 type User struct {
 	ID          string
 	Name        string
-	Source      string   // where they signed in: the issuer of the token
+	Source      string   // where they signed in: the issuer of the token, or Service
 	Directory   []string // groups in the token of this request
 	Groups      []string // all groups: those and the ones of Packstation
 	Permissions []Permission
@@ -164,7 +164,10 @@ func (u *User) readRights(ctx context.Context, db querier) (err error) {
 	if err != nil {
 		return fmt.Errorf("read groups: %w", err)
 	}
-	u.Groups = slices.Concat(u.Directory, local, []string{Everyone})
+	u.Groups = slices.Concat(u.Directory, local)
+	if u.Source != Service {
+		u.Groups = append(u.Groups, Everyone)
+	}
 	slices.Sort(u.Groups)
 	u.Groups = slices.Compact(u.Groups)
 	return u.readGrants(ctx, db)
@@ -198,6 +201,11 @@ func (u *User) readGrants(ctx context.Context, db querier) error {
 	if err != nil {
 		return fmt.Errorf("read grants: %w", err)
 	}
+	if u.Source == Service {
+		// Else somebody could upload a file and release it alone, with an account that they are responsible for. A file
+		// that needs no person is a case for the policy.
+		u.Permissions = slices.DeleteFunc(u.Permissions, func(p Permission) bool { return p == SubmissionsRelease || p == SubmissionsReleaseOwn })
+	}
 	slices.Sort(u.Permissions)
 	u.Permissions = slices.Compact(u.Permissions)
 	return nil
@@ -211,7 +219,9 @@ var ErrNotPermitted = errors.New("the user does not have the permission")
 // the transaction ends, the user cannot be blocked.
 func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error {
 	var blocked bool
-	if err := tx.QueryRow(ctx, "SELECT blocked_at IS NOT NULL FROM users WHERE id = $1 FOR SHARE", u.ID).Scan(&blocked); err != nil {
+	if err := tx.QueryRow(ctx, `
+		SELECT blocked_at IS NOT NULL OR EXISTS (SELECT FROM service_accounts WHERE user_id = $1 AND disabled_at IS NOT NULL)
+		FROM users WHERE id = $1 FOR SHARE`, u.ID).Scan(&blocked); err != nil {
 		return fmt.Errorf("check user: %w", err)
 	}
 	if blocked {

@@ -112,14 +112,17 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
 	fromGroups, fromUsers := n.Limit.columns()
-	var known, exists bool
-	err := tx.QueryRow(ctx, "SELECT $2 = '' OR EXISTS (SELECT FROM users WHERE id = $2), EXISTS (SELECT FROM grants WHERE "+sameGrant+")",
-		n.Role, n.UserID, n.Group, fromGroups, fromUsers).Scan(&known, &exists)
+	var known, exists, service bool
+	err := tx.QueryRow(ctx, "SELECT $2 = '' OR EXISTS (SELECT FROM users WHERE id = $2), EXISTS (SELECT FROM grants WHERE "+sameGrant+"), EXISTS (SELECT FROM service_accounts WHERE user_id = $2)",
+		n.Role, n.UserID, n.Group, fromGroups, fromUsers).Scan(&known, &exists, &service)
 	if err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
 	if !known {
 		return Grant{}, ErrUnknownUser
+	}
+	if service && n.Role == "self_release" {
+		return Grant{}, ErrServiceRole
 	}
 	if exists {
 		return Grant{}, ErrGrantExists
