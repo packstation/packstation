@@ -20,6 +20,8 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make test-pages` | Checks every page of the web interface in Chrome with [axe-core](https://github.com/dequelabs/axe-core). Also needs Node.js and Chrome. | yes |
 | `make lint` | Runs golangci-lint | |
 | `make image` | Builds the container image | yes |
+| `make docs` | Builds the documentation site from `docs`, and fails on a broken link. Needs Node.js 20 or newer. | |
+| `make docs-serve` | Shows the documentation site and reloads it after every change | |
 
 ## Run a local instance
 

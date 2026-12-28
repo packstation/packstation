@@ -16,6 +16,8 @@ Every step is recorded as an audit event.
 
 ## Documentation
 
+Read it at [packstation.github.io/packstation](https://packstation.github.io/packstation/), or here:
+
 - [Getting started](docs/getting-started.md): run Packstation locally.
 - [Deployment](docs/deployment.md): run Packstation on a server with Compose.
 - [Configuration](docs/configuration.md): all settings.

@@ -1,0 +1,13 @@
+// @ts-check
+const section = (label, items) => ({ type: 'category', label, collapsible: false, items });
+
+/** @type {import('@docusaurus/plugin-content-docs').SidebarsConfig} */
+export default {
+  docs: [
+    { type: 'doc', id: 'README', label: 'Overview' },
+    section('Set up', ['getting-started', 'deployment', 'configuration', 'sign-in', 'workers']),
+    section('Use', ['uploads', 'files', 'release-queue']),
+    section('Administer', ['roles', 'audit-events']),
+    section('Develop', ['api', 'development']),
+  ],
+};

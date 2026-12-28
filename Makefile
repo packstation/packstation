@@ -11,7 +11,7 @@ GOLANGCILINT_VERSION ?= v2.16.0
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-clamav test-pages test-compose e2e cover vet fmt fmt-check tidy-check lint api-docs
+.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-clamav test-pages test-compose e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve
 
 all: build
 
@@ -103,3 +103,11 @@ lint:
 ## api-docs: browse the API in Swagger UI, with a mock server to try requests (needs podman)
 api-docs:
 	@scripts/api-docs.sh
+
+## docs: build the documentation site into website/build (needs Node.js 20 or newer)
+docs:
+	cd website && npm ci --ignore-scripts --no-fund --no-audit && npm run build
+
+## docs-serve: show the documentation site and reload it after every change
+docs-serve:
+	cd website && npm ci --ignore-scripts --no-fund --no-audit && npm start

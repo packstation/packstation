@@ -1,0 +1,103 @@
+/* The look of the web interface (internal/ui/assets/app.css) for the documentation. */
+
+@font-face { font-family: 'Inter'; src: url('/fonts/Inter-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('/fonts/Inter-Medium.woff2') format('woff2'); font-weight: 500 700; font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('/fonts/GeistMono-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+
+:root {
+  --paper: #f2f1ee;
+  --paper-2: #faf9f7;
+  --sunken: #e9e8e4;
+  --ink: #121316;
+  --muted: #5c5d60;
+  --rule: #d0d0ce;
+  --accent: #2d81ff;
+  --accent-ink: #1659c4;
+  --wait: #8a5300;
+  --stop: #b3281c;
+  --code-string: #1d6b3c;
+  --code-number: #8a5300;
+}
+
+[data-theme='dark'] {
+  --paper: #121316;
+  --paper-2: #202127;
+  --sunken: #0a0a0c;
+  --ink: #f2f1ee;
+  --muted: #a9a9a7;
+  --rule: #f2f1ee26;
+  --accent-ink: #74aaff;
+  --wait: #ffb547;
+  --stop: #ff7a6b;
+  --code-string: #6fcf97;
+  --code-number: #ffb547;
+}
+
+:root,
+html[data-theme='dark'] {
+  --ifm-color-primary: var(--accent-ink);
+  --ifm-color-primary-dark: var(--accent-ink);
+  --ifm-color-primary-darker: var(--accent-ink);
+  --ifm-color-primary-darkest: var(--accent-ink);
+  --ifm-color-primary-light: var(--accent-ink);
+  --ifm-color-primary-lighter: var(--accent-ink);
+  --ifm-color-primary-lightest: var(--accent-ink);
+  --ifm-background-color: var(--paper);
+  --ifm-background-surface-color: var(--paper);
+  --ifm-font-color-base: var(--ink);
+  --ifm-heading-color: var(--ink);
+  --ifm-color-content: var(--ink);
+  --ifm-color-content-secondary: var(--muted);
+  --ifm-color-emphasis-300: var(--rule);
+  --ifm-toc-border-color: var(--rule);
+  --ifm-font-family-base: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --ifm-font-family-monospace: 'Geist Mono', ui-monospace, Menlo, Consolas, monospace;
+  --ifm-heading-font-weight: 500;
+  --ifm-font-weight-bold: 500;
+  --ifm-global-radius: 2px;
+  --ifm-global-shadow-lw: none;
+  --ifm-navbar-height: 3.5rem;
+  --ifm-navbar-background-color: var(--sunken);
+  --ifm-navbar-shadow: none;
+  --ifm-navbar-link-color: var(--muted);
+  --ifm-navbar-link-hover-color: var(--ink);
+  --ifm-menu-color: var(--muted);
+  --ifm-menu-color-active: var(--ink);
+  --ifm-menu-color-background-active: var(--sunken);
+  --ifm-menu-color-background-hover: var(--sunken);
+  --ifm-code-font-size: 0.875em;
+  --ifm-code-background: var(--sunken);
+  --ifm-code-border-radius: 2px;
+  --ifm-table-stripe-background: transparent;
+  --ifm-table-border-color: var(--rule);
+}
+
+.navbar { border-bottom: 1px solid var(--rule); }
+.navbar__title { font-weight: 500; }
+.navbar__logo { height: 1.5rem; }
+.navbar__search-input { background-color: var(--paper); border: 1px solid var(--rule); border-radius: 2px; color: var(--ink); }
+
+.theme-doc-sidebar-item-category-level-1 > .menu__list-item-collapsible > .menu__link { color: var(--ink); font-weight: 500; cursor: default; background: none; }
+.theme-doc-sidebar-item-category-level-1:not(:first-child) { margin-top: 1rem; }
+
+.markdown h1:first-child { --ifm-h1-font-size: 2rem; }
+.markdown { --ifm-h2-font-size: 1.5rem; --ifm-h3-font-size: 1.1875rem; }
+.markdown a:not(.hash-link) { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+.markdown :not(pre) > code { border: 0; overflow-wrap: break-word; }
+.theme-code-block { border: 1px solid var(--rule); box-shadow: none; }
+
+.markdown tr { border: 0; border-bottom: 1px solid var(--rule); }
+.markdown th, .markdown td { border: 0; vertical-align: top; text-align: left; }
+
+.theme-admonition.alert {
+  --ifm-alert-background-color: var(--paper-2);
+  --ifm-alert-foreground-color: var(--ink);
+  --ifm-alert-border-color: var(--accent);
+  --ifm-alert-border-width: 0;
+  --ifm-alert-border-left-width: 2px;
+  box-shadow: none;
+}
+.theme-admonition.alert--warning { --ifm-alert-border-color: var(--wait); }
+.theme-admonition.alert--danger { --ifm-alert-border-color: var(--stop); }
+.theme-admonition [class*='admonitionHeading'] { text-transform: none; }
+.theme-admonition [class*='admonitionIcon'] svg { fill: var(--ifm-alert-border-color); }
