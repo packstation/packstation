@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/database/dbtest"
 	localusers "github.com/podcd/packstation/internal/local"
+	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/session"
@@ -81,15 +83,25 @@ func launch(o options) (url string, stop func(), err error) {
 		db.Close()
 		return "", nil, errors.Join(err, drop())
 	}
+	keys, err := os.MkdirTemp("", "packstation-keys-")
+	if err != nil {
+		db.Close()
+		return "", nil, errors.Join(err, drop())
+	}
+	ca, err := pki.Create(filepath.Join(keys, pki.File), time.Now())
+	if err != nil {
+		db.Close()
+		return "", nil, errors.Join(err, drop(), os.RemoveAll(keys))
+	}
 	srv := httptest.NewServer(server.Handler(server.Options{
-		DB: db, Log: log, Ready: db.Ping, Tokens: tokens, Local: users,
+		CA: ca, DB: db, Log: log, Ready: db.Ping, Tokens: tokens, Local: users,
 		Submissions: &submission.Submissions{DB: db, MaxBytes: o.maxUpload, MaxOpen: int64(o.maxOpen)},
 		Browsers:    &server.Browsers{PublicURL: o.publicURL, Provider: provider, Sessions: sessions},
 	}))
 	return srv.URL, func() {
 		srv.Close()
 		db.Close()
-		if err := drop(); err != nil {
+		if err := errors.Join(drop(), os.RemoveAll(keys)); err != nil {
 			fmt.Fprintln(os.Stderr, "acceptance:", err)
 		}
 	}, nil

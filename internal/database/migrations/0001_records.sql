@@ -141,6 +141,35 @@ CREATE TABLE service_tokens (
 );
 CREATE INDEX ON service_tokens (user_id, created_at, id);
 
+-- Workers and proxies. The record stays after a removal, because events and evidence name it.
+CREATE TABLE components (
+    id                     text PRIMARY KEY,
+    kind                   text NOT NULL CHECK (kind IN ('worker', 'proxy')),
+    name                   text NOT NULL,
+    scanners               text[] NOT NULL, -- whose jobs a worker gets
+    created_at             timestamptz NOT NULL,
+    removed_at             timestamptz,
+    joined_at              timestamptz, -- the last time
+    certificate_expires_at timestamptz,
+    used_at                timestamptz, -- last request, exact to a minute
+    used_from              text,
+    CHECK ((kind = 'worker') = (cardinality(scanners) > 0)),
+    CHECK ((joined_at IS NULL) = (certificate_expires_at IS NULL))
+);
+CREATE UNIQUE INDEX ON components (name) WHERE removed_at IS NULL;
+CREATE INDEX ON components (created_at, id) WHERE removed_at IS NULL;
+
+-- Old ones stay, so that the log can say which component a token was for when it shows up again.
+CREATE TABLE join_tokens (
+    hash         bytea PRIMARY KEY, -- SHA-256 of the value, which is random and shown once
+    component_id text NOT NULL REFERENCES components,
+    created_at   timestamptz NOT NULL,
+    expires_at   timestamptz NOT NULL,
+    used_at      timestamptz,
+    replaced_at  timestamptz -- by a newer token, before it was used
+);
+CREATE UNIQUE INDEX ON join_tokens (component_id) WHERE used_at IS NULL AND replaced_at IS NULL;
+
 -- A save adds the version after the one it replaces. Of two saves that replace the same one, the key lets one through.
 CREATE TABLE policy_versions (
     version    integer PRIMARY KEY CHECK (version > 0),

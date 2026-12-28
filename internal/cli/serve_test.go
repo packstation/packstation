@@ -185,7 +185,7 @@ func TestServeUsesTheSettings(t *testing.T) {
 	for name, value := range map[string]string{
 		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "QUARANTINE_PATH": t.TempDir(), "RELEASE_PATH": t.TempDir(), "LISTEN": addr,
 		"OIDC_ISSUER": provider.URL, "OIDC_ALLOW_HTTP": "true", "OIDC_API_AUDIENCES": "packstation", "OIDC_USER_ID_CLAIM": "oid", "OIDC_GROUPS_CLAIM": "roles",
-		"TRUSTED_PROXIES": "127.0.0.1", "UI_PUBLIC_URL": "https://p.example", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "OIDC_SCOPES": "openid,roles",
+		"KEYS_DIR": t.TempDir(), "TRUSTED_PROXIES": "127.0.0.1", "UI_PUBLIC_URL": "https://p.example", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "OIDC_SCOPES": "openid,roles",
 	} {
 		t.Setenv("PACKSTATION_"+name, value)
 	}
@@ -194,6 +194,12 @@ func TestServeUsesTheSettings(t *testing.T) {
 			t.Fatalf("%v: %v\n%s", args, err, out)
 		}
 	}
+	keys := os.Getenv("PACKSTATION_KEYS_DIR")
+	t.Setenv("PACKSTATION_KEYS_DIR", t.TempDir())
+	if _, err := run(t, "serve"); err == nil || !strings.Contains(err.Error(), "keysDir: ") {
+		t.Errorf("serve without the CA: %v", err)
+	}
+	t.Setenv("PACKSTATION_KEYS_DIR", keys)
 	ctx, stop := context.WithCancel(t.Context())
 	root := newRootCommand()
 	root.SetOut(io.Discard)
@@ -209,7 +215,7 @@ func TestServeUsesTheSettings(t *testing.T) {
 	}()
 	waitFor(t, "http://"+addr+"/readyz", http.StatusNoContent)
 
-	get := func(path string, claims map[string]any) (body string) {
+	ask := func(method, path string, claims map[string]any) (body string) {
 		t.Helper()
 		claims["iss"], claims["aud"], claims["exp"] = provider.URL, "packstation", time.Now().Add(time.Hour).Unix()
 		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key}, nil)
@@ -222,7 +228,7 @@ func TestServeUsesTheSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw, _ := signed.CompactSerialize()
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
+		req, err := http.NewRequestWithContext(t.Context(), method, "http://"+addr+path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -235,6 +241,10 @@ func TestServeUsesTheSettings(t *testing.T) {
 		defer func() { _ = res.Body.Close() }()
 		all, _ := io.ReadAll(res.Body)
 		return string(all)
+	}
+	get := func(path string, claims map[string]any) string { t.Helper(); return ask(http.MethodGet, path, claims) }
+	if body := ask(http.MethodPost, "/api/v1/components/cmp_1/join-token", map[string]any{"oid": "ada", "roles": []string{"admins"}}); !strings.Contains(body, "not_found") {
+		t.Errorf("the server does not use the CA: %s", body)
 	}
 	if body := get("/api/v1/grants", map[string]any{"oid": "eve", "groups": []string{"admins"}}); !strings.Contains(body, "forbidden") {
 		t.Errorf("another groups claim counts: %s", body)
@@ -418,6 +428,16 @@ func TestHostCommands(t *testing.T) {
 			t.Errorf("%s: got %q, want %q and success %v", tt.args, out, tt.want, tt.ok)
 		}
 	}
+	// With components, a missing CA is not replaced, and nothing else is changed either.
+	t.Setenv("PACKSTATION_KEYS_DIR", t.TempDir())
+	for _, sql := range []string{"DELETE FROM grants WHERE role = 'admin'", "INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_1', 'worker', 'w', '{clamav}', now())"} {
+		if _, err := conn.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := run(t, "init", "--admin-group", "admins"); err == nil || !strings.Contains(err.Error(), "restore it from your backup") {
+		t.Errorf("init without the CA of the components: %v", err)
+	}
 	var lasts time.Duration
 	if err := conn.QueryRow(t.Context(), "SELECT expires_at - now() FROM grants WHERE role = 'releaser' AND from_groups IS NULL").Scan(&lasts); err != nil || lasts < 55*time.Minute || lasts > time.Hour {
 		t.Errorf("the grant ends in %v, %v, want 1h", lasts, err)
@@ -430,22 +450,25 @@ func TestHostCommands(t *testing.T) {
 }
 
 func TestInitKeys(t *testing.T) {
-	if said, err := initKeys(""); said != "" || err != nil {
+	if said, err := initKeys("", true); said != "" || err != nil {
 		t.Errorf("without a directory: %q, %v", said, err)
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ca.pem")
+	if _, err := initKeys(dir, true); err == nil || !strings.Contains(err.Error(), "restore it from your backup") {
+		t.Errorf("components without a CA: %v", err)
+	}
 	if err := os.WriteFile(path, []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := initKeys(dir); err == nil || !strings.Contains(err.Error(), "keysDir: "+path) {
+	if _, err := initKeys(dir, true); err == nil || !strings.Contains(err.Error(), "keysDir: "+path) {
 		t.Errorf("a broken CA: %v", err)
 	}
 	after, _ := os.ReadFile(path) //nolint:gosec // a file of this test
 	if string(after) != "broken" {
 		t.Error("init replaced a file")
 	}
-	if _, err := initKeys(path); err == nil || !strings.Contains(err.Error(), "keysDir") {
+	if _, err := initKeys(path, false); err == nil || !strings.Contains(err.Error(), "keysDir") {
 		t.Errorf("a file as the directory: %v", err)
 	}
 }
