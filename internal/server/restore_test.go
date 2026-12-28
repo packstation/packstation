@@ -1,0 +1,166 @@
+package server
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/restore"
+)
+
+// restored turns restore mode on and returns its time as the API shows it.
+func restored(t *testing.T, db *pgxpool.Pool) string {
+	t.Helper()
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		_, err := restore.Begin(t.Context(), tx, operator)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := restore.Read(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.RestoredAt.Format(time.RFC3339Nano)
+}
+
+// A new endpoint that changes files has to be in one of the two lists.
+func TestPausedRoutes(t *testing.T) {
+	paused := map[string]bool{
+		"POST /api/v1/submissions":              true,
+		"POST /api/v1/submissions/{id}/retry":   true,
+		"PUT /api/v1/submissions/{id}/content":  true,
+		"POST /api/v1/submissions/{id}/cancel":  false,
+		"POST /api/v1/submissions/{id}/reject":  false, // an admin repeats it
+		"POST /api/v1/submissions/{id}/release": true,
+		"GET /api/v1/releases/{id}/content":     true,
+		"HEAD /api/v1/releases/{id}/content":    true,
+		"POST /api/v1/releases/{id}/revoke":     false, // an admin repeats it
+	}
+	for _, r := range (&api{}).routes() {
+		want, listed := paused[r.pattern]
+		method, path, _ := strings.Cut(r.pattern, " ")
+		aboutFiles := strings.HasPrefix(path, "/api/v1/submissions") || strings.HasPrefix(path, "/api/v1/releases")
+		if !listed && aboutFiles && (method != http.MethodGet || strings.HasSuffix(path, "/content")) {
+			t.Errorf("does %s work in restore mode?", r.pattern)
+		}
+		if r.paused != want || r.paused && r.public != nil {
+			t.Errorf("%s: paused is %v, want %v", r.pattern, r.paused, want)
+		}
+	}
+}
+
+func TestRestoreMode(t *testing.T) {
+	h, db := newAPI(t)
+	bot := call(t, h, admin, "POST", services, `{"name":"bot","responsible":{"groups":["admins"],"users":[]}}`)
+	expect(t, "a service account", bot, 201, "")
+	expect(t, "with the admin role", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"admin","user_id":"`+text(bot, "id")+`"}`), 201, "")
+	token := call(t, h, admin, "POST", services+"/"+text(bot, "id")+"/tokens", `{"name":"t","expires_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`)
+	expect(t, "its token", token, 201, "")
+	expect(t, "a releaser", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"staff"}`), 201, "")
+	restored(t, db)
+
+	callers := map[string]string{"a user": "ada", "a releaser": "ada:staff", "a service account with the admin role": text(token, "value")}
+	for _, r := range (&api{}).routes() {
+		method, path, _ := strings.Cut(r.pattern, " ")
+		if r.public != nil {
+			continue
+		}
+		path = strings.NewReplacer("{id}", "sub_1", "{member}", "mem_1", "{token}", "tok_1").Replace(path)
+		for who, token := range callers {
+			a := call(t, h, token, method, path, "{}")
+			expect(t, who+", "+r.pattern, a, 503, "restore_mode")
+			if a.Header().Get("Retry-After") != "60" {
+				t.Errorf("%s: Retry-After %q", r.pattern, a.Header().Get("Retry-After"))
+			}
+		}
+		if a := call(t, h, admin, method, path, "{}"); (a.body["code"] == "restore_mode") != r.paused {
+			t.Errorf("an admin, %s: %d %s", r.pattern, a.Code, a.Body)
+		}
+	}
+	expect(t, "nobody", call(t, h, "", "GET", "/api/v1/me", ""), 401, "unauthenticated")
+	if me := call(t, h, admin, "GET", "/api/v1/me", ""); me.body["restoring"] != true {
+		t.Errorf("me: %s", me.Body)
+	}
+}
+
+func TestFinishRestore(t *testing.T) {
+	_, db := newAPIWithoutContract(t)
+	var down error
+	h := checkContract(t, Handler(Options{DB: db, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Ready: func(context.Context) error { return down }}))
+	const path = "/api/v1/restore/finish"
+	if a := call(t, h, admin, "GET", "/api/v1/restore", ""); a.Code != 200 || a.body["restoring"] != false || a.body["restored_at"] != nil {
+		t.Errorf("before a restore: %d %s", a.Code, a.Body)
+	}
+	expect(t, "without a restore", call(t, h, admin, "POST", path, `{"restored_at":"2026-01-01T00:00:00Z"}`), 409, "state_conflict")
+	expect(t, "read by a user", call(t, h, "ada", "GET", "/api/v1/restore", ""), 403, "forbidden")
+	expect(t, "finished by a user", call(t, h, "ada", "POST", path, `{}`), 403, "forbidden")
+
+	at := restored(t, db)
+	if a := call(t, h, admin, "GET", "/api/v1/restore", ""); a.body["restoring"] != true || a.body["restored_at"] != at || a.body["finished_at"] != nil {
+		t.Errorf("in restore mode: %s, want %s", a.Body, at)
+	}
+	expect(t, "without a time", call(t, h, admin, "POST", path, `{}`), 422, "invalid")
+	expect(t, "another time", call(t, h, admin, "POST", path, `{"restored_at":"2026-01-01T00:00:00Z"}`), 409, "state_conflict")
+	down = errors.New("no store")
+	expect(t, "without a store", call(t, h, admin, "POST", path, `{"restored_at":"`+at+`"}`), 503, "unavailable")
+	down = nil
+	expect(t, "a user", call(t, h, "ada", "GET", "/api/v1/me", ""), 503, "restore_mode")
+	a := call(t, h, admin, "POST", path, `{"restored_at":"`+at+`"}`)
+	if expect(t, "the end", a, 200, ""); a.body["restoring"] != false || a.body["restored_at"] != at || a.body["finished_at"] == nil {
+		t.Errorf("the end: %s", a.Body)
+	}
+	expect(t, "again", call(t, h, admin, "POST", path, `{"restored_at":"`+at+`"}`), 409, "state_conflict")
+	if me := call(t, h, "ada", "GET", "/api/v1/me", ""); me.Code != 200 || me.body["restoring"] != false {
+		t.Errorf("a user after it: %d %s", me.Code, me.Body)
+	}
+	if n := count(t, db, "SELECT count(*) FROM audit_events WHERE action = 'instance.finish_restore' AND result = 'ok' AND actor_name = 'root' AND details ? 'restored_at'"); n != 1 {
+		t.Errorf("%d events", n)
+	}
+}
+
+// The identity is not the one in the table, and nobody has told Packstation.
+func TestRestoreNotAnnounced(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("w")
+	if _, err := p.db.Exec(t.Context(), "UPDATE instance SET table_id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	p.users.Reset()
+	expect(t, "an admin", call(t, p.public, admin, "GET", "/api/v1/me", ""), 503, "restore_mode")
+	expect(t, "a worker", p.send(w.cert, "POST", "/internal/v1/jobs", "{}"), 503, "restore_mode")
+}
+
+func TestInternalPortInRestoreMode(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("w")
+	_, token := newWorker(t, p.public, "next")
+	at := restored(t, p.users)
+	for _, r := range (&internal{}).routes() {
+		method, path, _ := strings.Cut(r.pattern, " ")
+		path = strings.NewReplacer("{id}", "job_1", "{attempt}", "1").Replace(path)
+		for who, cert := range map[string]*tls.Certificate{"a worker": w.cert, "a stranger": nil} {
+			a := p.send(cert, method, path, "{}")
+			if expect(t, who+", "+r.pattern, a, 503, "restore_mode"); a.Header().Get("Retry-After") != "60" {
+				t.Errorf("Retry-After %q", a.Header().Get("Retry-After"))
+			}
+		}
+	}
+	expect(t, "the join", p.join(token, p.key()), 503, "restore_mode")
+	if strings.Contains(p.log.String(), "request failed") {
+		t.Errorf("a worker that asks again and again fills the log:\n%s", p.log)
+	}
+	if _, err := p.users.Exec(t.Context(), "UPDATE instance SET finished_at = $1", at); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "a join token from before", p.join(token, p.key()), 403, "join_refused")
+	w.use("the certificate from before", w.cert, "")
+}

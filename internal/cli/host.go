@@ -29,6 +29,10 @@ import (
 // The commands in this file work on the database directly, so they also work while nobody can sign in.
 
 func hostCommand(cmd *cobra.Command, run func(context.Context, *cobra.Command, config.Config, *pgxpool.Pool, audit.Source, []string) error) *cobra.Command {
+	return hostCommandWith(database.Open, cmd, run)
+}
+
+func hostCommandWith(open func(context.Context, string) (*pgxpool.Pool, error), cmd *cobra.Command, run func(context.Context, *cobra.Command, config.Config, *pgxpool.Pool, audit.Source, []string) error) *cobra.Command {
 	var path string
 	configFlag(cmd, &path)
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -44,7 +48,7 @@ func hostCommand(cmd *cobra.Command, run func(context.Context, *cobra.Command, c
 		}
 		ctx, cancel := context.WithTimeout(cmd.Context(), startTimeout)
 		defer cancel()
-		db, err := database.Open(ctx, cfg.Database.URL)
+		db, err := open(ctx, cfg.Database.URL)
 		if err != nil {
 			return err
 		}

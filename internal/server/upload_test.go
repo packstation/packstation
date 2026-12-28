@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/submission"
@@ -569,6 +570,20 @@ func TestCleanQuarantine(t *testing.T) {
 		t.Errorf("%d marked as removed, %v", marked, err)
 	}
 	u.store.noDelete = false
+
+	// In a database from a backup, all newer files have no record.
+	if _, err := u.db.Exec(t.Context(), "UPDATE instance SET restored_at = now()"); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.files.Clean(t.Context()); !errors.Is(err, database.ErrRestoring) || !slices.Contains(u.store.keys(), orphan) {
+		t.Errorf("in restore mode: %v", err)
+	}
+	for _, sql := range []string{"UPDATE instance SET restored_at = NULL", "UPDATE objects SET removed_at = NULL"} {
+		if _, err := u.db.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u.log.Reset()
 	for range 2 {
 		if err := u.files.Clean(t.Context()); err != nil {
 			t.Error(err)

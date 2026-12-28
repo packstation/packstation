@@ -25,6 +25,7 @@ import (
 	"github.com/podcd/packstation/internal/local"
 	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/queue"
+	"github.com/podcd/packstation/internal/restore"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/session"
 	"github.com/podcd/packstation/internal/storage"
@@ -113,7 +114,6 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	background.Go(func() { audit.Export(backgroundCtx, db, events, log) })
 	scans := queue.Config{Hold: cfg.Jobs.Hold, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: cfg.Jobs.Pause}
 	jobs := queue.New(db, scans)
-	background.Go(func() { jobs.Run(backgroundCtx, log) })
 
 	u := cfg.Uploads
 	submissions := &submission.Submissions{
@@ -125,7 +125,14 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	} else if u.MaxTotalBytes == 0 {
 		log.Warn("uploads can fill the bucket: set uploads.maxTotalBytes, because its free space is not known", "store", "quarantine")
 	}
-	background.Go(func() { submissions.Run(backgroundCtx) })
+	background.Go(func() {
+		restore.Outside(backgroundCtx, db, log, func(ctx context.Context) {
+			var all sync.WaitGroup
+			all.Go(func() { jobs.Run(ctx, log) })
+			all.Go(func() { submissions.Run(ctx) })
+			all.Wait()
+		})
+	})
 
 	var key []byte
 	if cfg.Auth.Local.Enabled {

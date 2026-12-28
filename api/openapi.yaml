@@ -24,6 +24,8 @@ info:
 
     **Missing or `null`.** A field is missing when you may not see it. `null` means there is no value.
 
+    **Restore mode.** After Packstation was restored from a backup, only users with `rbac:manage` can work until one of them ends the mode. Everyone else, and every service account, gets `503` with `restore_mode`. Uploads, retries, releases and downloads are paused for all.
+
     **404 or 403.** You get `404` for anything you may not know about, and `403` if you can see it but may not do this.
 servers:
   - url: /
@@ -53,6 +55,8 @@ tags:
     description: Workers that scan files, with a certificate from Packstation
   - name: Events
     description: The audit trail
+  - name: Restore
+    description: Restore mode, after the database was restored from a backup
   - name: Health
     description: For monitoring
 
@@ -1960,6 +1964,47 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/restore:
+    get:
+      tags: [Restore]
+      operationId: getRestore
+      summary: Read whether restore mode is on
+      x-permission: rbac:manage
+      responses:
+        "200": {$ref: "#/components/responses/Restore"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/restore/finish:
+    post:
+      tags: [Restore]
+      operationId: finishRestore
+      summary: Turn off restore mode
+      description: |
+        Before this, repeat what happened after the backup, for example revoked tokens and blocked users. Exported audit events have it. Then everybody can work again, and uploads, scans and the cleanup continue.
+
+        The answer is `state_conflict` if restore mode is off, or if `restored_at` is not the time of the last restore.
+      x-permission: rbac:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [restored_at]
+              additionalProperties: false
+              properties:
+                restored_at: {type: string, format: date-time, description: "From `GET /api/v1/restore`"}
+      responses:
+        "200": {$ref: "#/components/responses/Restore"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/events:
     get:
       tags: [Events]
@@ -2177,6 +2222,13 @@ components:
           schema: {$ref: "#/components/schemas/ComplianceForm"}
           examples:
             form: {$ref: "#/components/examples/ComplianceForm"}
+    Restore:
+      description: Whether restore mode is on, and the last restore
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Restore"}
     BadRequest:
       description: "`bad_request`: the request cannot be read, for example broken JSON or an upload that ended early"
       headers:
@@ -2253,9 +2305,9 @@ components:
           examples:
             limitReached: {$ref: "#/components/examples/ErrorLimitReached"}
     Failed:
-      description: "`unavailable` (503): something Packstation needs is down, try again later. `storage_full` (503): no space for new uploads. `internal` (500): a fault in Packstation."
+      description: "`unavailable` (503): something Packstation needs is down, try again later. `restore_mode` (503): only admins can work, and this is paused for them too. `storage_full` (503): no space for new uploads. `internal` (500): a fault in Packstation."
       headers:
-        Retry-After: {description: "Seconds to wait, only with `unavailable` and if it is known", schema: {type: integer, minimum: 1}}
+        Retry-After: {description: "Seconds to wait, only with `restore_mode`, or with `unavailable` if it is known", schema: {type: integer, minimum: 1}}
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
         application/json:
@@ -2566,7 +2618,7 @@ components:
 
     Me:
       type: object
-      required: [id, name, source, groups, permissions]
+      required: [id, name, source, groups, permissions, restoring]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name: {type: string}
@@ -2588,6 +2640,16 @@ components:
           oneOf:
             - $ref: "#/components/schemas/UploadsFrom"
             - type: "null"
+
+        restoring: {type: boolean, description: "Restore mode is on. Only admins get this answer then; everyone else gets `restore_mode`."}
+
+    Restore:
+      type: object
+      required: [restoring, restored_at, finished_at]
+      properties:
+        restoring: {type: boolean, description: Restore mode is on}
+        restored_at: {type: [string, "null"], format: date-time, description: "The last restore. `null` if there was none."}
+        finished_at: {type: [string, "null"], format: date-time, description: "When an admin turned off restore mode. `null` while it is on."}
 
     UserAccess:
       type: object
@@ -3176,7 +3238,7 @@ components:
         document: {type: string, description: "The YAML document as it was saved, comments included"}
         saved_at: {type: string, format: date-time}
         saved_by:
-          description: "`null` for the policy a new installation starts with"
+          description: "`null` for the policy a new installation starts with, and for the same policy with a new version after a restore"
           oneOf:
             - $ref: "#/components/schemas/User"
             - type: "null"
@@ -3334,6 +3396,8 @@ components:
             - A user was blocked or unblocked: `user_id`
             - A policy was saved: `policy_version`
             - A compliance form was saved: `form_version`
+            - The database was restored: `newest_event_at`, the time of the last event before it; the numbers of ended `sessions`, `join_tokens` and `setup_codes`; `previous_policy_version` and `policy_version`
+            - Restore mode was turned off: `restored_at`
           examples: [{grant_id: grt_1Xa7dJ4pQe8Z, role: releaser, group: research, expires_at: null}]
         reason: {type: [string, "null"]}
         correlation_id: {type: string}
@@ -3373,6 +3437,7 @@ components:
             - policy_denied
             - limit_reached
             - unavailable
+            - restore_mode
             - storage_full
             - internal
         message: {type: string}

@@ -274,7 +274,7 @@ components:
       description: The request was refused or failed
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
-        Retry-After: {description: "Seconds to wait, with `too_many_attempts`", schema: {type: integer}}
+        Retry-After: {description: "Seconds to wait, with `too_many_attempts` and `restore_mode`", schema: {type: integer}}
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
@@ -296,8 +296,9 @@ components:
             - `forbidden` (403): this kind of component cannot do this
             - `join_refused` (403): the join token is unknown, used, replaced or expired
             - `not_held` (409): the worker does not hold the job, or not any more. It can also mean that an earlier, identical result was stored and only its answer was lost. Go on with the next job.
+            - `restore_mode` (503): the main instance was restored from a backup, and an admin has to check it first. This comes before every other check. Try again later.
             - `too_many_attempts` (429): another renewal with this certificate is running, or the file of this job is already being sent, or the worker reads too many files at the same time
-          enum: [bad_request, certificate_required, certificate_replaced, not_registered, forbidden, join_refused, not_held, not_found, method_not_allowed, too_large, invalid, too_many_attempts, unavailable, internal]
+          enum: [bad_request, certificate_required, certificate_replaced, not_registered, forbidden, join_refused, not_held, not_found, method_not_allowed, too_large, invalid, too_many_attempts, unavailable, restore_mode, internal]
         message: {type: string}
         fields:
           type: array

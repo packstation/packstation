@@ -36,8 +36,18 @@ const statementTimeout = "10s"
 const maxConns = 16
 
 // Open connects as the user the server runs with. It fails if the schema is not the one this version needs, or if
-// the user could change audit events.
+// the user could change audit events. The error is ErrRestored if the database came from a dump, also for a connection
+// that the pool opens later: when somebody replaces the database, all connections break.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	return open(ctx, url, checkIdentity)
+}
+
+// OpenRestored is Open for packstation restored, which also works on a database from a dump.
+func OpenRestored(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	return open(ctx, url, func(context.Context, *pgx.Conn) error { return nil })
+}
+
+func open(ctx context.Context, url string, accept func(context.Context, *pgx.Conn) error) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
@@ -48,10 +58,10 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	if _, set := cfg.ConnConfig.RuntimeParams["statement_timeout"]; !set {
 		cfg.ConnConfig.RuntimeParams["statement_timeout"] = statementTimeout
 	}
-	cfg.AfterConnect = func(_ context.Context, conn *pgx.Conn) error {
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		// Times in answers and in events are in UTC, whatever the time zone of the host is.
 		conn.TypeMap().RegisterType(&pgtype.Type{Name: "timestamptz", OID: pgtype.TimestamptzOID, Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC}})
-		return nil
+		return accept(ctx, conn)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -76,6 +86,13 @@ func Reserve(ctx context.Context, pool *pgxpool.Pool, conns int32) (*pgxpool.Poo
 	return reserved, nil
 }
 
+var errNotSetUp = errors.New("not set up for this user, run packstation migrate")
+
+func notSetUp(err error) bool {
+	pg := (*pgconn.PgError)(nil)
+	return errors.As(err, &pg) && (pg.Code == "42P01" || pg.Code == "42501") // no such table, or no rights on it
+}
+
 func check(ctx context.Context, pool *pgxpool.Pool) error {
 	want, err := migrations()
 	if err != nil {
@@ -83,8 +100,8 @@ func check(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	var have int
 	err = pool.QueryRow(ctx, "SELECT coalesce(max(version), 0) FROM schema_migrations").Scan(&have)
-	if pg := (*pgconn.PgError)(nil); errors.As(err, &pg) && (pg.Code == "42P01" || pg.Code == "42501") { // no such table, or no rights on it
-		return errors.New("not set up for this user, run packstation migrate")
+	if notSetUp(err) {
+		return errNotSetUp
 	}
 	if err != nil {
 		return err

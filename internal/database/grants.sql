@@ -11,6 +11,7 @@ GRANT INSERT ON
     sessions, service_accounts, service_tokens, local_users, same_persons, components, join_tokens
 TO {{user}};
 
+GRANT UPDATE (cluster_id, database_id, table_id, restored_at, finished_at) ON instance TO {{user}};
 GRANT UPDATE (name, email, token_groups, token_at, blocked_at, blocked_by) ON users TO {{user}};
 GRANT UPDATE (display_name, seen, deleted_at) ON groups TO {{user}};
 GRANT UPDATE (expires_at) ON grants TO {{user}};

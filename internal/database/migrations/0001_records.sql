@@ -1,5 +1,19 @@
 -- Records are never edited, except for the columns that grants.sql lists.
 
+-- One row about this database. A dump carries the first three values with it, and in the restored database they do not
+-- fit any more. So Packstation notices a restore by itself.
+CREATE TABLE instance (
+    one         boolean PRIMARY KEY DEFAULT true CHECK (one),
+    cluster_id  bigint NOT NULL, -- of the PostgreSQL server
+    database_id oid NOT NULL,
+    table_id    oid NOT NULL,    -- of this table
+    restored_at timestamptz,     -- the last time
+    finished_at timestamptz,     -- when an admin ended restore mode
+    restoring   boolean NOT NULL GENERATED ALWAYS AS (restored_at IS NOT NULL AND finished_at IS NULL) STORED
+);
+INSERT INTO instance (cluster_id, database_id, table_id)
+SELECT system_identifier, (SELECT oid FROM pg_database WHERE datname = current_database()), 'instance'::regclass FROM pg_control_system();
+
 CREATE TABLE users (
     id         text PRIMARY KEY,
     issuer     text NOT NULL,
@@ -177,7 +191,7 @@ CREATE TABLE policy_versions (
     version    integer PRIMARY KEY CHECK (version > 0),
     document   text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
-    created_by text REFERENCES users -- null: the first policy of a new installation
+    created_by text REFERENCES users -- null: the first policy of a new installation, or the same one again after a restore
 );
 
 CREATE TABLE submissions (

@@ -191,14 +191,76 @@ umask 077 # only you can read the new file
 docker compose -f main.yaml exec -T database pg_dump -Fc packstation > packstation.dump
 ```
 
-To restore it, start only the database with an empty volume:
+## Restore
+
+A restored database is out of date: users that you blocked after the backup can sign in again, and revoked tokens work again. In restore mode, only admins can use Packstation until you have repeated these changes. You need the [exported audit events](audit-events.md#export-events) and `jq`.
+
+1. **Restore the database** into an empty volume:
+
+    ```bash
+    docker compose -f main.yaml up -d --wait database
+    docker compose -f main.yaml exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
+    ```
+
+    Restore the other volumes too. Use the newest copy of the two keys.
+
+2. **Turn on restore mode** before you start `main`:
+
+    ```bash
+    docker compose -f main.yaml run --rm main restored
+    ```
+
+    This ends all browser sessions, join tokens and setup codes. The output lists the admins of the restored database.
+
+3. **Block former admins.** An admin that you removed after the backup is an admin again. Repeat for each one:
+
+    ```bash
+    docker compose -f main.yaml run --rm main block-user ada@example.org
+    ```
+
+4. **Start Packstation:**
+
+    ```bash
+    docker compose -f main.yaml up -d
+    ```
+
+    Users and service accounts get `503` with `restore_mode`. Uploads and scans are paused, also for admins.
+
+5. **Find the lost changes** in the exported events. `since` is the time from step 2:
+
+    ```bash
+    jq -c --arg since 2026-12-28T18:00:00Z 'select(.time[:19] >= $since[:19] and .result == "ok" and (.action |
+      IN("user.block", "grant.delete", "grant.update", "group.delete", "group.remove_member", "token.revoke", "service_account.update",
+        "service_account.disable", "local_user.update", "local_user.setup_code", "component.delete"))) | {time, action, details}' events.jsonl
+    ```
+
+    Repeat each change in the browser or with the API. For `local_user.setup_code`, create a new setup code, because the old password works again.
+
+    Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers.
+
+6. **Turn off restore mode** with the [access token](api.md) of an admin:
+
+    ```bash
+    at=$(curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/restore | jq .restored_at)
+    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' https://packstation.example.org/api/v1/restore/finish -d "{\"restored_at\": $at}"
+    ```
+
+    Packstation continues without a restart. Files that were uploaded after the backup have to be uploaded again. Packstation deletes the old copies from quarantine, unless there are more than 100. Then it logs an error, and you have to delete them.
+
+Restore mode should not last longer than a week. Workers cannot renew their certificates meanwhile, and have to join again if one expires.
+
+> [!WARNING]
+> If you skip step 2, `main` does not start: `the database was restored from a dump or moved to another server: run packstation restored first`. Packstation does not notice a restored copy of the volume or a snapshot of the host. Always run step 2 before `main` starts then.
+
+### Move the database
+
+A dump and restore for a new server or a new major version of PostgreSQL looks like a restore, and so does `pg_upgrade`. Stop `main` before you begin. Then run this instead of step 2:
 
 ```bash
-docker compose -f main.yaml up -d --wait database
-docker compose -f main.yaml exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
+docker compose -f main.yaml run --rm main restored --moved
 ```
 
-Then restore the other volumes and start Packstation.
+Nothing is ended, and restore mode stays off. A standby that takes over needs no command.
 
 ## Update
 
