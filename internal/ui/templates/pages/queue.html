@@ -1,4 +1,4 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Release queue</h1>{{with .From}}<p class="muted">Uploads from {{.}}</p>{{end}}</div>
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Shipments</h1>{{with .From}}<p class="muted">Uploads from {{.}}</p>{{end}}</div>
 <nav class="tabs" aria-label="Files by state">{{range .Tabs}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}{{with .Count}} <span class="value">{{.}}</span>{{end}}</a>{{end}}</nav>
 <form class="filters" role="search" action="{{.Tab.Path}}">
   <div class="field"><label for="file">Filename or full SHA-256</label><input class="input" id="file" name="file" type="search" enterkeyhint="search" autocomplete="off" maxlength="255" value="{{.Search.file}}"></div>

@@ -15,7 +15,7 @@ var fileStates = []string{
 	"RELEASE_FAILED", "RELEASED", "REJECTED", "CANCELLED", "REVOKED", "EXPIRED",
 }
 
-// queueTab is one of the lists of the release queue.
+// queueTab is one of the lists under Shipments.
 type queueTab struct {
 	link
 	Count  string   // of the files in it
@@ -154,7 +154,7 @@ func (u *ui) showQueue(v *visit) error {
 			return err
 		}
 		if name == "" {
-			return v.show(http.StatusOK, "queue", "Release queue", page)
+			return v.show(http.StatusOK, "queue", "Shipments", page)
 		}
 		q.Set("uploader_group", name)
 	}
@@ -182,7 +182,7 @@ func (u *ui) showQueue(v *visit) error {
 	if files.Next != nil {
 		page.Older = with(page.Tab.Path, kept, "cursor", *files.Next)
 	}
-	return v.show(http.StatusOK, "queue", "Release queue", page)
+	return v.show(http.StatusOK, "queue", "Shipments", page)
 }
 
 // findGroup returns the name of the group that a search means. If it can mean several, the page asks.

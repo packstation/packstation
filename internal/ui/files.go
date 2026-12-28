@@ -151,7 +151,7 @@ func (u *ui) showFiles(v *visit) error {
 	if cursor != "" {
 		page.Newest = "/files"
 	}
-	return v.show(http.StatusOK, "files", "Your files", page)
+	return v.show(http.StatusOK, "files", "My Parcels", page)
 }
 
 // change is one entry of the history.

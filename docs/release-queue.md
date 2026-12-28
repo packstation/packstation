@@ -1,6 +1,6 @@
-# Release queue
+# Shipments
 
-Open **Release queue** to see the files you may release. Requires the `releaser` or `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+Open **Shipments** to see the files you may release. Requires the `releaser` or `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
 | Tab | Files | Order |
 |---|---|---|
@@ -11,8 +11,8 @@ Open **Release queue** to see the files you may release. Requires the `releaser`
 - **Scan** is the [result of the scan](files.md#scan-results).
 - **Waiting** is the time since the upload.
 - **Scan again** starts a [new scan](files.md#scan-a-file-again). **Retry** [copies the file again](#retry-a-failed-release) after a failed release.
-- Your own uploads are only in the queue if you have the `self_release` role. They are always in [Your files](files.md).
-- With a [limited role](roles.md#limit-a-releaser), the queue has only the files of the groups and users next to its title. The numbers on the tabs count only these files.
+- Your own uploads are only in **Shipments** if you have the `self_release` role. They are always in [My Parcels](files.md).
+- With a [limited role](roles.md#limit-a-releaser), the list has only the files of the groups and users next to its title. The numbers on the tabs count only these files.
 - **Misleading name** marks a filename with characters that change how other programs show it. Packstation shows them by their code, for example `invoice[U+202E]fdp.exe`.
 
 Select a file to see its uploader, SHA-256, scan results, history and the requested audience. **Uploaded once before** links to an earlier upload of the same content.
@@ -34,7 +34,7 @@ A release applies to the scan result and policy version on the page. If one of t
 | Message | What to do |
 |---|---|
 | The policy has changed, or the file was scanned again | Check the page again, then send the form. Your entries are still there. |
-| A scan result was too old | Wait for the new scan. The file then comes back to the queue. |
+| A scan result was too old | Wait for the new scan. The file then comes back to **Shipments**. |
 | The policy blocks a group | Remove the group, or change the policy |
 
 ### Release with the API

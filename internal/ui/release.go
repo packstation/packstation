@@ -272,7 +272,7 @@ func (m *me) late(f file, last change, form *releaseForm) (problem, details stri
 		}
 		return "Not released, the file was scanned again", "", false
 	case "QUARANTINED", "INSPECTING":
-		return "Not released, a scan result was too old", "The file comes back to the queue after the new scan", false
+		return "Not released, a scan result was too old", "The file comes back to Shipments after the new scan", false
 	case "EVALUATING", "INSPECTION_FAILED":
 		return "Not released, the policy has changed", "", false
 	case "REJECTED":

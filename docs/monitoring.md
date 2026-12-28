@@ -44,7 +44,7 @@ The metrics contain no names of users, files, groups or workers, no IDs and no a
 | `packstation_jobs` | `kind`, `scanner`, `status`: `waiting`, `running` | Length of the queue. `kind` is `scan` or `release`. |
 | `packstation_job_oldest_waiting_seconds` | `kind`, `scanner` | Age of the oldest waiting job |
 | `packstation_job_failed_attempts_total` | `kind`, `scanner` | Failed attempts since the start, also those that were repeated |
-| `packstation_submissions` | `state` | Open submissions. See [Your files](files.md#states) for the states. |
+| `packstation_submissions` | `state` | Open submissions. See [My Parcels](files.md#states) for the states. |
 | `packstation_workers` | `state`: `waiting`, `in_contact`, `no_contact`, `expired` | Registered workers. See [Workers](workers.md#states). |
 | `packstation_certificate_remaining_seconds` | `certificate`: `tls`, `ca`, `worker` | Time until the certificate expires. `ca` is the CA for workers, and `worker` is the worker certificate that expires first. |
 | `packstation_audit_export_oldest_seconds` | | Age of the oldest [audit event](audit-events.md#export-events) that is not exported yet |

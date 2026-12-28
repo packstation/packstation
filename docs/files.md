@@ -1,12 +1,12 @@
-# Your files
+# My Parcels
 
-Open **Your files** to see the files you uploaded, newest first. Requires the `submitter` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+Open **My Parcels** to see the files you uploaded, newest first. Requires the `submitter` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
 Select a file to see what happened to it: the answers given at the upload, its SHA-256, and each decision with its reason. While Packstation scans, checks or copies a file, a mark turns beside the state, and the page updates by itself.
 
 ## States
 
-| Your files | API | Meaning |
+| My Parcels | API | Meaning |
 |---|---|---|
 | Uploading | `RECEIVING` | The file is not complete yet |
 | Waiting for scan | `QUARANTINED` | The file is complete |
@@ -53,7 +53,7 @@ The verdict does not release a file. The policy decides what happens next. Its d
 
 A file in the state Scan incomplete stays there until you scan it again or withdraw it. Requires the `releaser` role.
 
-Select **Scan again** on the page of the file, or in the [release queue](release-queue.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file in which malware was found.
+Select **Scan again** on the page of the file, or in [Shipments](release-queue.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file in which malware was found.
 
 If the server log says that a file in quarantine is missing, first check that its volume is mounted and that the [storage settings](configuration.md#storage) are right.
 

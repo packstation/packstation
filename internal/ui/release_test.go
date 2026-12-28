@@ -209,7 +209,7 @@ func TestReleaseTooLate(t *testing.T) {
 	}{
 		"scanned again":       {judged("evl_2", "suspicious", "policy-17", ""), reviewed, true, "Suspicious a.bin"},
 		"policy changed":      {judged("evl_2", "default", "policy-18", ""), reviewed, true, "Not released, the policy has changed"},
-		"result too old":      {state("QUARANTINED"), step("PENDING_RELEASE", "QUARANTINED", second, "system", ""), false, "Not released, a scan result was too old The file comes back to the queue after the new scan"},
+		"result too old":      {state("QUARANTINED"), step("PENDING_RELEASE", "QUARANTINED", second, "system", ""), false, "Not released, a scan result was too old The file comes back to Shipments after the new scan"},
 		"scan has started":    {state("INSPECTING"), scanStart, false, "Not released, a scan result was too old"},
 		"checking":            {state("EVALUATING"), step("PENDING_RELEASE", "EVALUATING", second, "system", ""), false, "Not released, the policy has changed"},
 		"rejected by policy":  {state("REJECTED"), step("EVALUATING", "REJECTED", second, "policy", ""), false, "Not released, the policy has changed"},

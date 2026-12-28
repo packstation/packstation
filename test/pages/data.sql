@@ -42,7 +42,7 @@ FROM files;
 INSERT INTO objects (id, submission_id, digest, bytes, storage_key)
 SELECT 'obj_' || id, id, encode(sha256(id::bytea), 'hex'), 1420000000, id FROM files WHERE state NOT IN ('RECEIVING', 'CANCELLED');
 
--- More for the release queue: other uploaders, a misleading name, no audience, many groups, every result of a scan.
+-- More for Shipments: other uploaders, a misleading name, no audience, many groups, every result of a scan.
 INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_reason, state_changed_at) VALUES
   ('sub_more1', 'usr_tomas', '{staff}', 'driver-package-signed.exe', '{"groups": ["staff"]}', '{main}', now() - interval '28 hours', 'PENDING_RELEASE', NULL, now()),
   ('sub_more2', 'usr_james', '{finance}', U&'invoice\202Efdp.exe', '{"groups": ["finance"]}', '{main}', now() - interval '55 minutes', 'PENDING_RELEASE', NULL, now()),

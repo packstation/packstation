@@ -4,16 +4,16 @@ Requires the `submitter` role. See [Roles](roles.md) to grant it.
 
 ## Upload a file in the browser
 
-1. Open **Your files** and select **Upload a file**.
+1. Open **My Parcels** and select **Upload a file**.
 2. Choose the file, and under **For** who should be able to download it: yourself, groups, or both.
 3. Answer the questions under **Compliance**, if there are any. The answers cannot be changed later.
 4. Select **Upload** and keep the page open until the file is complete.
 
 **Not uploaded, the questions have changed** means that the [compliance form](compliance-form.md) was changed while you had the page open. Answer the questions that are marked as changed or new, and select **Upload** again.
 
-If the upload stops, select **Retry**. If you closed the page, open the file in **Your files** and select **Choose the file**. The upload starts from the beginning each time, and has to be complete within one hour.
+If the upload stops, select **Retry**. If you closed the page, open the file in **My Parcels** and select **Choose the file**. The upload starts from the beginning each time, and has to be complete within one hour.
 
-The page needs JavaScript. See [Your files](files.md) for what happens next.
+The page needs JavaScript. See [My Parcels](files.md) for what happens next.
 
 ## Upload a file with the API
 

@@ -1,6 +1,6 @@
-{{define "content"}}{{with .Page}}<div class="narrow centred" id="upload"><a class="back" href="/files">{{template "icon" "back"}}Your files</a>
+{{define "content"}}{{with .Page}}<div class="narrow centred" id="upload"><a class="back" href="/files">{{template "icon" "back"}}My Parcels</a>
 <div class="page-head"><h1>Upload a file</h1></div>
-{{with .Taken}}<div class="notice t-wait" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not uploaded, {{.Used}} of your {{.Max}} places are taken</strong><p>A file takes one until it is released, rejected or withdrawn</p><a class="btn" href="/files">Show your files</a></div></div>
+{{with .Taken}}<div class="notice t-wait" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not uploaded, {{.Used}} of your {{.Max}} places are taken</strong><p>A file takes one until it is released, rejected or withdrawn</p><a class="btn" href="/files">My Parcels</a></div></div>
 {{else}}<noscript><div class="notice t-stop gap-under">{{template "icon" "alert"}}<div><strong>Uploads need JavaScript</strong></div></div></noscript>
 {{/* No autocomplete: the Back button of the browser must not put an old answer under a changed question. */ -}}
 <form class="form" method="post" action="/files/new" autocomplete="off" novalidate>

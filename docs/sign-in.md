@@ -31,7 +31,7 @@ See [Configuration](configuration.md#sign-in) for all settings.
 If a token does not contain the groups claim, Packstation does not know the groups of the user from the provider. The user gets no rights from groups of the provider, but restrictions for them apply:
 
 - Files of a service account count as own uploads of the user if a group of the provider is responsible for the account. This also applies to a group of Packstation with a group of the provider as a member.
-- A file that the user uploads is not released automatically if a policy rule for certain uploaders could prevent it. It waits in the release queue, and its page shows **Groups of the uploader unknown**. The page also shows this if the file waits anyway and a `deny` rule could apply.
+- A file that the user uploads is not released automatically if a policy rule for certain uploaders could prevent it. It waits in **Shipments**, and its page shows **Groups of the uploader unknown**. The page also shows this if the file waits anyway and a `deny` rule could apply.
 
 With an empty list, Packstation knows that the user is in no group of the provider, and these restrictions do not apply.
 
