@@ -235,10 +235,19 @@ type filePage struct {
 	Revoke   *reasonForm
 	Next     []row // whether an expired file can be released again
 	Earlier  []row // releases before the one that the page shows
-	Others   bool  // the file was released, but not to the uploader who asks
+	Confirm  *reasonForm
+	Others   bool // the file was released, but not to the uploader who asks
 	Decided  *authorized
 	Problem  string
 	Details  string
+}
+
+// Condition is that of the file, or of its release if that is paused.
+func (p filePage) Condition() condition {
+	if p.Released != nil && p.Released.Paused {
+		return condition{"warn", "wait", "Paused after a restore"}
+	}
+	return p.file.Condition()
 }
 
 // authorized is a release that has started.
@@ -251,6 +260,8 @@ type drawing struct {
 	Late     bool // the form was sent, but the file has changed
 	Reject   *reasonForm
 	Revoke   *reasonForm
+	Confirm  *reasonForm
+	Lost     bool // the storage does not have the released file
 	Problem  string
 	Details  string
 }
@@ -360,6 +371,12 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	}
 	if page.Released != nil && page.Released.Revoke {
 		page.Revoke = d.Revoke
+	}
+	if page.Released != nil && page.Released.Confirm {
+		page.Released.Confirm = !d.Lost
+		if page.Confirm = d.Confirm; page.Confirm == nil {
+			page.Confirm = &reasonForm{}
+		}
 	}
 	page.Next = u.next(f)
 	page.Others = f.State == "RELEASED" && page.Released == nil

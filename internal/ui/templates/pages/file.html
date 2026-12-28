@@ -1,4 +1,4 @@
-{{define "content"}}{{with .Page}}<a class="back" href="{{if .Mine}}/files{{else}}/queue{{end}}">{{template "icon" "back"}}{{if .Mine}}My Parcels{{else}}Shipments{{end}}</a>
+{{define "content"}}{{with .Page}}<a class="back" href="{{if .Mine}}/files{{else if and .Released .Released.Paused}}/queue/paused{{else}}/queue{{end}}">{{template "icon" "back"}}{{if .Mine}}My Parcels{{else}}Shipments{{end}}</a>
 <header class="title" data-live="{{.Address}}"><h1><bdi>{{visible .Name}}</bdi></h1><dl class="meta"><div><dt class="vh">State</dt><dd>{{template "state" .Condition}}</dd></div>
 {{if not .Mine}}<div><dt>By</dt><dd>{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}, {{.}}{{end}}</dd></div>
 {{with .Uploader.Email}}<div><dt class="vh">Email of the uploader</dt><dd><a href="mailto:{{.}}">{{visible .}}</a></dd></div>{{end}}{{end}}{{with .Size}}<div><dt>Size</dt><dd class="value">{{.}}</dd></div>{{end}}</dl></header>
@@ -29,7 +29,12 @@
 {{else if .Released}}<div class="rule t-{{.Condition.Tone}}"></div><section class="request" aria-label="Release">{{with .Released}}<dl class="facts">{{with .For}}<div><dt>For</dt><dd>{{.}}</dd></div>{{end}}{{with .Until}}<div><dt>Until</dt><dd>{{.}}</dd></div>{{end}}
 {{- with .Count}}<div><dt>Downloads</dt><dd class="value">{{.}}</dd></div>{{end}}</dl>
 {{template "rows" .Where}}
-{{if or .Open .Revoke}}<div class="row">{{if .Open}}<a class="btn btn-primary" href="{{.Address}}">{{template "icon" "download"}}Download</a>{{end}}{{if .Revoke}}<a class="btn btn-stop" id="revoke" href="{{$.Page.Address}}?revoke">Revoke</a>{{end}}</div>{{end}}{{end}}
+{{if .Another}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>Someone else has to confirm the release of your file</strong></div></div>
+{{else if .Confirm}}<p>It could have been revoked since the backup</p>
+<form class="stack" id="confirm" method="post" action="{{$.Page.Address}}/confirm" novalidate><input type="hidden" name="release" value="{{.ID}}">
+{{with $.Page.Confirm}}{{if or $.Page.Released.Own .Error}}<div class="field"><label for="sure">Reason to confirm your own upload</label><textarea class="input" id="sure" name="reason" maxlength="1000" aria-required="true"{{if .Error}} aria-invalid="true" aria-describedby="sure-error" autofocus{{end}}>{{.Reason}}</textarea>{{with .Error}}<span class="error" id="sure-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{end}}{{end}}</form>
+{{else if and .Paused (not .Revoke)}}<p>A releaser has to confirm it before it can be downloaded again</p>{{end}}
+{{if or .Open .Confirm .Revoke}}<div class="row">{{if .Open}}<a class="btn btn-primary" href="{{.Address}}">{{template "icon" "download"}}Download</a>{{end}}{{if .Confirm}}<button class="btn btn-primary" type="submit" form="confirm">Confirm Release</button>{{end}}{{if .Revoke}}<a class="btn btn-stop" id="revoke" href="{{$.Page.Address}}?revoke">Revoke</a>{{end}}</div>{{end}}{{end}}
 {{with .Next}}{{template "rows" .}}{{end}}
 {{if .Another}}{{template "another" .}}{{end}}
 {{if or .Again .Release .CanTurn}}<div class="row">{{template "decide" .}}</div>{{end}}
