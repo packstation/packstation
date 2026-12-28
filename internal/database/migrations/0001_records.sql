@@ -221,6 +221,7 @@ CREATE TABLE jobs (
     scanner       text CHECK ((kind = 'scan') = (scanner IS NOT NULL)),
     status        text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'running', 'finished', 'failed', 'cancelled')),
     attempts      integer NOT NULL DEFAULT 0, -- started ones; together with the holder it says who may finish the job
+    returned      integer NOT NULL DEFAULT 0, -- attempts whose holder gave the job back. They do not count as failed.
     error         text,                       -- of the last failed attempt
     holder        text,                       -- who works on it, or did so last
     taken_at      timestamptz,

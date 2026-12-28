@@ -1,9 +1,8 @@
 # Workers
 
-A worker scans the files in quarantine. Register each worker before it joins. Requires the `admin` role and the [internal port](configuration.md#internal-port).
+A worker scans the files in quarantine with ClamAV. Without a worker, files stay in quarantine.
 
-> [!NOTE]
-> The worker is not available yet. You can register workers and create join tokens, but nothing can use them.
+You need the `admin` role, the [internal port](configuration.md#internal-port) and a ClamAV daemon (`clamd`). The worker and ClamAV can run on another host than Packstation.
 
 ## Register a worker
 
@@ -21,6 +20,77 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 - The name and the scanners cannot be changed. Remove the worker and register it again.
 - A join token works once and for one hour.
 
+## Set up ClamAV
+
+1. Use the settings in [deploy/clamd.conf](../deploy/clamd.conf).
+2. Copy [deploy/packstation.ldb](../deploy/packstation.ldb) to the directory with the signatures, for example `/var/lib/clamav`. With this file, ClamAV reports [archives that it cannot open](#archives-that-clamav-cannot-open).
+3. Set `TZ=UTC` in the environment of `clamd`. It reports the time of its signatures as local time.
+4. Empty the temporary directory each time before `clamd` starts. After a crash, old files stay there.
+
+With other settings, ClamAV calls some files clean that it has not scanned completely.
+
+- **Memory:** 1 GB, 1.2 GB more for each file that is scanned at the same time, and 1 GB more while ClamAV loads new signatures. For `worker.parallel` 2, plan 5 GB. With less, one small archive can be enough to stop ClamAV.
+- **Disk:** 4 GB for each of the `MaxThreads` in `clamd.conf`, so 16 GB. When the temporary directory is full, ClamAV can call a RAR archive clean that it could not unpack. Use a disk for this directory, and not memory. Set `TMPDIR` to change it.
+- **Signatures:** run `freshclam` at least once a day. The default policy does not accept a scan with signatures older than 48 hours.
+- **Network:** ClamAV and the worker read files from people you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. `clamd` has no password, so do not open its port to other hosts.
+
+## Start a worker
+
+[Register the worker](#register-a-worker) first. Then start it with the join token:
+
+```bash
+export PACKSTATION_WORKER_URL=https://packstation.internal:9443
+export PACKSTATION_WORKER_DIR=/var/lib/packstation-worker
+export PACKSTATION_WORKER_CLAMAV=tcp://127.0.0.1:3310
+export PACKSTATION_WORKER_JOIN_TOKEN=... # from the registration
+packstation worker
+```
+
+The worker joins and stores its certificate in the directory. Every worker needs a directory of its own. The join token is not needed after that, but it can stay in the settings.
+
+Before it takes files, the worker tests ClamAV with five files. The log shows `the scanner works`, or which setting of ClamAV is wrong. The worker repeats the test when ClamAV was not reachable, had an error or has new signatures, but not more than once a minute. Until ClamAV works, the worker takes no files and shows as **No contact** after 10 minutes.
+
+If the storage or ClamAV fails during a scan, the worker waits before it takes the next file: first 5 seconds, then longer each time, up to 5 minutes. A successful scan ends this.
+
+You can restart a worker or ClamAV at any time. The worker gives its files back, and the interrupted scans do not count as failed attempts. After 10 interruptions of the same file, they do.
+
+See [Configuration](configuration.md#worker) for all settings.
+
+## Results
+
+| ClamAV | Result |
+|---|---|
+| Nothing found | `CLEAN` |
+| A virus or other malware | `MALICIOUS` |
+| Something that only looks dangerous, for example a link that hides its real address | `SUSPICIOUS` |
+| Encrypted content, more than ClamAV can read, or an archive that it cannot open | `UNKNOWN`, with the part that was not scanned |
+| An error, or the scan took too long | None. The scan is repeated, see [Jobs](configuration.md#jobs). |
+
+ClamAV reads at most 2 GB of an archive after unpacking it. A larger one is `UNKNOWN`. The policy decides what happens to each result, see [Your files](files.md#states).
+
+Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. On a slow computer, increase these three times together: `MaxScanTime` in `clamd.conf`, then `worker.maxScanTime` and `jobs.maxScanTime`, each longer than the one before.
+
+### Archives that ClamAV cannot open
+
+ClamAV calls these files clean without a look at their content. `deploy/packstation.ldb` makes them `UNKNOWN`, also inside other archives. If ClamAV finds a virus in one of them, the file is `MALICIOUS`.
+
+| Kind | Formats |
+|---|---|
+| Archives | 7z, ARJ, ACE, WIM. ClamAV opens some 7z and ARJ files, but does not say when it fails. |
+| Packages | `.deb` and other `ar` archives, `.rpm` |
+| Compressed files | zstd, LZ4, lzop, lzip, `.lzma`, `.Z`, bzip2 files with several parts, for example from `pbzip2` |
+| ZIP | ZIP files with LZMA, PPMd, XZ or zstd, ZIP64 files, and streamed ZIP files behind other data |
+| Disks | SquashFS, ext, FAT, NTFS, XFS and Btrfs file systems, and qcow2, VMDK, VHD, VHDX and VDI images |
+
+ClamAV treats every format that it does not know as normal data. Brotli files, for example, have no mark that a signature can find, so they are `CLEAN`.
+
+Two kinds of normal files are `UNKNOWN` because of this:
+
+- Bootable ISO images. They contain a FAT or SquashFS image.
+- Self-extracting programs that contain one of these formats.
+
+In HTML and script files above 500 MB, ClamAV does not find code that is written in an unusual way to hide it.
+
 ## States
 
 | Browser | `state` in the API | Meaning |
@@ -28,7 +98,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 | Waiting to join | `waiting` | The join token has not been used yet |
 | Join token expired | `waiting`, `join_token_expires_at` is `null` | Create a new join token |
 | Joined | `joined` | The worker has a valid certificate and is in contact |
-| No contact | `joined` | The last request is more than 10 minutes old. The worker is down or cannot reach Packstation. |
+| No contact | `joined` | The last request is more than 10 minutes old. The worker is down, cannot reach Packstation, or its scanner does not work. |
 | Certificate not renewed | `joined` | The certificate ends in less than 7 days. A worker renews it 10 days before the end. |
 | Certificate expired | `expired` | Create a new join token |
 

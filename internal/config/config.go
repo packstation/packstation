@@ -43,6 +43,18 @@ type Config struct {
 	// KeysDir is the directory for the private CA, which packstation init creates (PACKSTATION_KEYS_DIR).
 	KeysDir string `yaml:"keysDir"`
 	UI      UI     `yaml:"ui"`
+	Worker  Worker `yaml:"worker"`
+}
+
+// Worker is only for packstation worker.
+type Worker struct {
+	URL       string `yaml:"url"`       // of the internal port of the main instance (PACKSTATION_WORKER_URL)
+	Dir       string `yaml:"dir"`       // for the certificate (PACKSTATION_WORKER_DIR)
+	JoinToken string `yaml:"joinToken"` // needed once (PACKSTATION_WORKER_JOIN_TOKEN)
+	ClamAV    string `yaml:"clamav"`    // address of clamd (PACKSTATION_WORKER_CLAMAV)
+	Parallel  int64  `yaml:"parallel"`  // files at the same time (PACKSTATION_WORKER_PARALLEL)
+	// MaxScanTime is how long to wait for ClamAV, which should end the scan itself before that (PACKSTATION_WORKER_MAX_SCAN_TIME).
+	MaxScanTime time.Duration `yaml:"maxScanTime"`
 }
 
 // UI is what people see in the browser.
@@ -180,6 +192,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		Jobs:    Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second},
 		Uploads: Uploads{MaxBytes: maxFile, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, KeepFinished: 7 * 24 * time.Hour},
 		UI:      UI{TimeZone: "UTC"},
+		Worker:  Worker{Parallel: 2, MaxScanTime: 21 * time.Minute},
 	}
 	if path != "" {
 		data, err := os.ReadFile(path) // #nosec G304 -- the operator names the file
@@ -209,6 +222,10 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"LOCAL_KEY_FILE":           &cfg.Auth.Local.KeyFile,
 		"UI_PUBLIC_URL":            &cfg.UI.PublicURL,
 		"UI_TIME_ZONE":             &cfg.UI.TimeZone,
+		"WORKER_URL":               &cfg.Worker.URL,
+		"WORKER_DIR":               &cfg.Worker.Dir,
+		"WORKER_JOIN_TOKEN":        &cfg.Worker.JoinToken,
+		"WORKER_CLAMAV":            &cfg.Worker.ClamAV,
 		"QUARANTINE_PATH":          &cfg.Storage.Quarantine.Path,
 		"QUARANTINE_S3_ENDPOINT":   &cfg.Storage.Quarantine.S3.Endpoint,
 		"QUARANTINE_S3_REGION":     &cfg.Storage.Quarantine.S3.Region,
@@ -261,6 +278,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"PACKSTATION_SESSION_IDLE":          &cfg.Auth.Session.Idle,
 		"PACKSTATION_UPLOADS_KEEP_FINISHED": &cfg.Uploads.KeepFinished,
 		"PACKSTATION_SESSION_MAX":           &cfg.Auth.Session.Max,
+		"PACKSTATION_WORKER_MAX_SCAN_TIME":  &cfg.Worker.MaxScanTime,
 	} {
 		if v, ok := env(name); ok {
 			d, err := time.ParseDuration(v)
@@ -285,6 +303,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"PACKSTATION_UPLOADS_MAX_USER_BYTES":       &cfg.Uploads.MaxUserBytes,
 		"PACKSTATION_UPLOADS_MAX_TOTAL_BYTES":      &cfg.Uploads.MaxTotalBytes,
 		"PACKSTATION_UPLOADS_MIN_FREE_BYTES":       &cfg.Uploads.MinFreeBytes,
+		"PACKSTATION_WORKER_PARALLEL":              &cfg.Worker.Parallel,
 	} {
 		if v, ok := env(name); ok {
 			n, err := strconv.ParseInt(v, 10, 64)
@@ -308,6 +327,19 @@ func (c Config) validate() error {
 	}
 	if c.Log.Format != "text" && c.Log.Format != "json" {
 		return fmt.Errorf("log.format: %q is not text or json", c.Log.Format)
+	}
+	return nil
+}
+
+// CheckWorker checks the settings that only packstation worker needs.
+func (c Config) CheckWorker() error {
+	switch w := c.Worker; {
+	case w.URL == "" || w.Dir == "" || w.ClamAV == "":
+		return errors.New("worker: url, dir and clamav must be set")
+	case w.Parallel < 1 || w.Parallel > 8:
+		return errors.New("worker.parallel must be from 1 to 8")
+	case w.MaxScanTime < time.Minute:
+		return errors.New("worker.maxScanTime must be at least 1m")
 	}
 	return nil
 }

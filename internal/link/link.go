@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/podcd/packstation/internal/component"
@@ -61,6 +62,7 @@ func (e *Error) Error() string {
 // Link is a component that has joined.
 type Link struct {
 	url, file string
+	dir       *os.File // locked
 	log       *slog.Logger
 	now       func() time.Time
 
@@ -79,20 +81,56 @@ func Open(ctx context.Context, o Options) (*Link, error) {
 		return nil, errors.New("the URL of the main instance must look like https://packstation.internal:9443")
 	}
 	l := &Link{url: "https://" + u.Host, file: filepath.Join(o.Dir, File), log: o.Log, now: o.Now}
+	if l.dir, err = lock(o.Dir); err != nil {
+		return nil, err
+	}
+	if err := l.start(ctx, o); err != nil {
+		return nil, errors.Join(err, l.Close())
+	}
+	return l, nil
+}
+
+// lock makes sure that no other process uses the directory. Two of them would replace each other's certificate.
+func lock(path string) (*os.File, error) {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return nil, err
+	}
+	dir, err := os.Open(path) // #nosec G304 -- the operator names the directory
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { //nolint:gosec // a descriptor is small
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			err = errors.New("another process uses this directory: every worker needs its own")
+		}
+		return nil, errors.Join(fmt.Errorf("%s: %w", path, err), dir.Close())
+	}
+	return dir, nil
+}
+
+// Close lets another process use the directory.
+func (l *Link) Close() error {
+	if l.tr != nil {
+		l.tr.CloseIdleConnections()
+	}
+	return l.dir.Close()
+}
+
+func (l *Link) start(ctx context.Context, o Options) (err error) {
 	l.state, err = load(l.file)
 	switch {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return nil, err // it does not join again: the token would be lost, and the reason too
+		return err // it does not join again: the token would be lost, and the reason too
 	case err != nil && o.Token == "":
-		return nil, fmt.Errorf("%s does not exist, and there is no join token", l.file)
+		return fmt.Errorf("%s does not exist, and there is no join token", l.file)
 	case err != nil || o.Token != "" && !bytes.Equal(l.state.Token, hashOf(o.Token)):
 		if l.state, err = l.join(ctx, o.Token); err != nil {
-			return nil, fmt.Errorf("join: %w", err)
+			return fmt.Errorf("join: %w", err)
 		}
 		o.Log.Info("joined", "component_id", l.state.ID, "name", l.state.Name, "certificate_expires", l.state.cert.Leaf.NotAfter)
 	}
 	l.tr = l.transport(pki.ClientTLS(l.state.ca, l.certificate, l.now))
-	return l, nil
+	return nil
 }
 
 // Name returns the name of the component.
@@ -117,51 +155,84 @@ func (l *Link) certificate() (*tls.Certificate, error) {
 
 // transport ignores the proxy in the environment: it could not open these connections anyway.
 func (l *Link) transport(c *tls.Config) *http.Transport {
-	return &http.Transport{TLSClientConfig: c, ForceAttemptHTTP2: true, TLSHandshakeTimeout: callTime, IdleConnTimeout: 90 * time.Second}
+	return &http.Transport{
+		TLSClientConfig: c, ForceAttemptHTTP2: true, TLSHandshakeTimeout: callTime, IdleConnTimeout: 90 * time.Second,
+		// Without a ping, all requests would go on using a connection that a firewall has dropped.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 15 * time.Second},
+	}
 }
 
-// Call sends a request with a body as JSON, and reads the answer into out. The error is an *Error if the main instance
-// has answered.
+// Call sends a request with a body as JSON, and reads the answer into out. Both can be nil. An answer without content
+// (204) leaves out as it is. The error is an *Error if the main instance has answered.
 func (l *Link) Call(ctx context.Context, method, path string, in, out any) error {
+	return l.call(ctx, l.connections(), method, path, in, out)
+}
+
+// Get returns the content at a path. Reading it has no time limit except ctx.
+func (l *Link) Get(ctx context.Context, path string) (io.ReadCloser, error) {
+	a, err := l.do(ctx, l.connections(), http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	return a.Body, nil
+}
+
+func (l *Link) connections() *http.Transport {
 	l.mu.Lock()
-	tr := l.tr
-	l.mu.Unlock()
-	return l.call(ctx, tr, method, path, in, out)
+	defer l.mu.Unlock()
+	return l.tr
 }
 
 func (l *Link) call(ctx context.Context, tr *http.Transport, method, path string, in, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callTime)
 	defer cancel()
-	body, err := json.Marshal(in)
-	if err != nil {
-		return err
-	}
-	r, err := http.NewRequestWithContext(ctx, method, l.url+path, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	r.Header.Set("Content-Type", "application/json")
-	a, err := tr.RoundTrip(r) // not a client, which would follow a redirect
+	a, err := l.do(ctx, tr, method, path, in)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = a.Body.Close() }()
 	content, err := io.ReadAll(io.LimitReader(a.Body, maxAnswer))
-	if err != nil {
+	if err != nil || out == nil || a.StatusCode == http.StatusNoContent {
 		return err
-	}
-	if a.StatusCode/100 != 2 {
-		e := &Error{}
-		if json.Unmarshal(content, e) != nil || e.Code == "" {
-			return fmt.Errorf("the main instance answers with status %d", a.StatusCode)
-		}
-		e.Status = a.StatusCode
-		return e
 	}
 	if err := json.Unmarshal(content, out); err != nil {
 		return fmt.Errorf("the answer of the main instance: %w", err)
 	}
 	return nil
+}
+
+// do returns the answer to a request if it is a success. The caller closes its body.
+func (l *Link) do(ctx context.Context, tr *http.Transport, method, path string, in any) (*http.Response, error) {
+	var body io.Reader
+	if in != nil {
+		content, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(content)
+	}
+	r, err := http.NewRequestWithContext(ctx, method, l.url+path, body)
+	if err != nil {
+		return nil, err
+	}
+	if in != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	a, err := tr.RoundTrip(r) // not a client, which would follow a redirect
+	if err != nil || a.StatusCode/100 == 2 {
+		return a, err
+	}
+	defer func() { _ = a.Body.Close() }()
+	content, err := io.ReadAll(io.LimitReader(a.Body, maxAnswer))
+	if err != nil {
+		return nil, err
+	}
+	e := &Error{}
+	if json.Unmarshal(content, e) != nil || e.Code == "" {
+		return nil, fmt.Errorf("the main instance answers with status %d", a.StatusCode)
+	}
+	e.Status = a.StatusCode
+	return nil, e
 }
 
 func (l *Link) join(ctx context.Context, token string) (*state, error) {

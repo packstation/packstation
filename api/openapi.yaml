@@ -2980,7 +2980,7 @@ components:
           type: string
           description: "`failed` means no attempts are left"
           enum: [waiting, running, finished, failed, cancelled]
-        attempts: {type: integer, minimum: 0}
+        attempts: {type: integer, minimum: 0, description: "Without those that were interrupted, for example by a restart of the worker"}
         error: {type: [string, "null"], description: What went wrong in the last attempt}
         evidence:
           description: The result; `null` until the scan has finished

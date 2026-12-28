@@ -611,10 +611,28 @@ func TestCleanQuarantine(t *testing.T) {
 	}
 }
 
+// readSignal says when the server begins to read a file.
+type readSignal struct {
+	io.ReadCloser
+	begun chan<- bool
+}
+
+func (s readSignal) Read(p []byte) (int, error) {
+	select {
+	case s.begun <- true:
+	default:
+	}
+	return s.ReadCloser.Read(p)
+}
+
 // Over a real connection: a client that breaks off, one that takes too long, and one whose file is refused at once.
 func TestUploadOverTheNetwork(t *testing.T) {
 	u := newContent(t)
-	s := httptest.NewServer(u.plain)
+	reading := make(chan bool, 1)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = readSignal{r.Body, reading}
+		u.plain.ServeHTTP(w, r)
+	}))
 	defer s.Close()
 	ada := text(call(t, u, "ada:staff", "GET", "/api/v1/me", ""), "id")
 	open := func(id string, length int) net.Conn {
@@ -670,10 +688,17 @@ func TestUploadOverTheNetwork(t *testing.T) {
 	// Cancelling ends an upload that waits for its client, and makes room for the next one.
 	u.files.MaxRunningPerUser = 1
 	cancelled := create(t, u, "ada:staff", "c.pdf")
-	conn = open(cancelled, 100)
-	for running := false; !running; time.Sleep(5 * time.Millisecond) {
-		running = call(t, u, "ada:staff", "PUT", contentOf(cancelled), "x", "X-Checksum-Sha256", strings.Repeat("a", 64)).body["code"] != "digest_mismatch"
+	select {
+	case <-reading: // from an upload before
+	default:
 	}
+	conn = open(cancelled, 100)
+	select {
+	case <-reading:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the upload does not begin")
+	}
+	expect(t, "while it is running", call(t, u, "ada:staff", "PUT", contentOf(cancelled), "x"), 409, "upload_in_progress")
 	expect(t, "cancel", call(t, u, "ada:staff", "POST", submissions+"/"+cancelled+"/cancel", ""), 200, "")
 	began := time.Now()
 	answered("cancelled", conn, 409, "state_conflict")

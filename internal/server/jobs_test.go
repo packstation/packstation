@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/component"
+	"github.com/podcd/packstation/internal/inspection"
 	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/queue"
 	"github.com/podcd/packstation/internal/storage"
@@ -400,6 +402,60 @@ func TestFailedScans(t *testing.T) {
 	if !strings.Contains(p.log.String(), "the scan took too long") {
 		t.Error("the message is not in the log")
 	}
+}
+
+// A worker that is restarted during a scan does not use up the attempts of the file, but only so often.
+func TestReturnedScans(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("scan-1")
+	sub := p.file([]byte("x"), "clamav")
+	var pauses []time.Duration
+	giveBack := func(want int, code string) (path string) {
+		t.Helper()
+		path, _ = w.take(200)
+		expect(t, "return", w.send(w.cert, "POST", path+"/return", ""), want, code)
+		var pause float64
+		if err := p.db.QueryRow(t.Context(), "SELECT extract(epoch FROM run_after - clock_timestamp()) FROM jobs").Scan(&pause); err != nil {
+			t.Fatal(err)
+		}
+		pauses = append(pauses, time.Duration(pause*float64(time.Second)))
+		if _, err := p.db.Exec(t.Context(), "UPDATE jobs SET run_after = clock_timestamp()"); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	first := giveBack(204, "")
+	second := giveBack(204, "")
+	if first == second {
+		t.Error("two attempts have the same number")
+	}
+	expect(t, "the same again", w.send(w.cert, "POST", second+"/return", ""), 409, "not_held")
+	expect(t, "a late result", w.send(w.cert, "POST", first+"/result", report([]byte("x"), nil)), 409, "not_held")
+	fail := func() {
+		t.Helper()
+		path, _ := w.take(200)
+		expect(t, "failure", w.send(w.cert, "POST", path+"/failure", `{"message":"no"}`), 204, "")
+	}
+	fail()
+	for range 8 {
+		giveBack(204, "")
+	}
+	shown := func(want int) {
+		t.Helper()
+		list, err := inspection.List(t.Context(), p.db, sub, nil, 10)
+		if err != nil || len(list) != 1 || list[0].Attempts != want {
+			t.Errorf("%+v, %v, want %d attempts", list, err, want)
+		}
+	}
+	shown(1)
+	p.state(sub, "INSPECTING")
+	if longest := slices.Max(pauses); pauses[0] > 0 || longest < 10*time.Second || longest > 9*time.Minute {
+		t.Errorf("the pauses are %v", pauses)
+	}
+	giveBack(204, "") // the eleventh counts
+	shown(2)
+	fail()
+	p.state(sub, "INSPECTION_FAILED")
 }
 
 // losing is a store that loses the connection after some bytes, the way an HTTP client reports it.

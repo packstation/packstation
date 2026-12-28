@@ -156,6 +156,19 @@ Packstation scans files and copies released files in jobs. A failed job is retri
 | `jobs.attempts` | `PACKSTATION_JOBS_ATTEMPTS` | `3` | Attempts before a job fails, from 1 to 10 |
 | `jobs.pause` | `PACKSTATION_JOBS_PAUSE` | `30s` | Pause after the first failed attempt. Each further pause is four times as long, up to one hour. |
 
+## Worker
+
+These settings are for `packstation worker`. It uses only them and `log`, so do not give it the settings of the server. See [Workers](workers.md).
+
+| Setting | Variable | Default | Description |
+|---|---|---|---|
+| `worker.url` | `PACKSTATION_WORKER_URL` | | Address of the internal port of Packstation, for example `https://packstation.internal:9443` |
+| `worker.dir` | `PACKSTATION_WORKER_DIR` | | Directory for the certificate. It contains a private key. |
+| `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN` | | Join token. Needed for the first start, and to join again. |
+| `worker.clamav` | `PACKSTATION_WORKER_CLAMAV` | | Address of ClamAV, for example `tcp://127.0.0.1:3310` or `unix:///run/clamav/clamd.sock` |
+| `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `2` | Files to scan at the same time, from 1 to 8 |
+| `worker.maxScanTime` | `PACKSTATION_WORKER_MAX_SCAN_TIME` | `21m` | How long to wait for ClamAV. Set it longer than `MaxScanTime` in `clamd.conf`, and shorter than `jobs.maxScanTime`. |
+
 ## Health checks
 
 | Address | Answer |

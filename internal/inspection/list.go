@@ -56,7 +56,7 @@ func List(ctx context.Context, db *pgxpool.Pool, id string, after *Position, lim
 		args["time"], args["id"] = after.Time, after.ID
 	}
 	rows, err := db.Query(ctx, `
-		SELECT j.id, j.scanner, j.status, j.attempts, j.error, j.created_at,
+		SELECT j.id, j.scanner, j.status, j.attempts - j.returned, j.error, j.created_at,
 			v.id, coalesce(v.verdict, ''), v.findings, v.coverage_gaps, coalesce(v.digest, ''), coalesce(v.bytes, 0), coalesce(v.adapter_version, ''),
 			v.engine_version, v.signature_version, v.signature_time, coalesce(v.started_at, j.created_at), coalesce(v.finished_at, j.created_at)
 		FROM jobs j LEFT JOIN evidence v ON v.job_id = j.id

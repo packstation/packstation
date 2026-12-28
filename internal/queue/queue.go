@@ -24,7 +24,10 @@ const (
 	Release = "release"
 )
 
-const expireInterval = 15 * time.Second
+const (
+	expireInterval = 15 * time.Second
+	maxReturns     = 10 // for each job. Something that always stops in the middle must not go on forever.
+)
 
 var (
 	// ErrEmpty means that there is no job to take now.
@@ -246,13 +249,37 @@ func (q *Queue) Fail(ctx context.Context, h Hold, message string, by audit.Sourc
 	return final, nil
 }
 
+// Return gives a job back that was interrupted, for example because the holder is stopped. The attempt does not count.
+// After maxReturns, it is a failed attempt.
+//
+// The first time, somebody else can take the job at once. Then there is a random pause: if one file ends the scanner, the
+// others should not be scanned together with it each time.
+func (q *Queue) Return(ctx context.Context, h Hold, by audit.Source) error {
+	err := pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
+		if _, err := lock(ctx, tx, h.Job); err != nil {
+			return err
+		}
+		args := []any{h.Job, h.Holder, h.Attempt}
+		done, err := tx.Exec(ctx, "UPDATE jobs SET status = 'waiting', returned = returned + 1, run_after = clock_timestamp() + random() * returned * interval '1 minute' WHERE "+held+" AND returned < $4", append(args, maxReturns)...)
+		if err != nil || done.RowsAffected() > 0 {
+			return err
+		}
+		_, err = q.fail(ctx, tx, held, args, "It was interrupted too often.", by.CorrelationID)
+		return err
+	})
+	if err != nil && !errors.Is(err, ErrNotHeld) {
+		return fmt.Errorf("return job: %w", err)
+	}
+	return err
+}
+
 // fail needs locks on the job and its submission. The condition says which job, with up to three args.
 func (q *Queue) fail(ctx context.Context, tx pgx.Tx, condition string, args []any, message, correlationID string) (final bool, err error) {
 	var submission, kind, scanner string
 	n := len(args)
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
-		UPDATE jobs SET error = $%d, status = CASE WHEN attempts >= $%d THEN 'failed' ELSE 'waiting' END,
-			run_after = clock_timestamp() + least($%d::interval * 4 ^ (attempts - 1), '1 hour')
+		UPDATE jobs SET error = $%d, status = CASE WHEN attempts - returned >= $%d THEN 'failed' ELSE 'waiting' END,
+			run_after = clock_timestamp() + least($%d::interval * 4 ^ (attempts - returned - 1), '1 hour')
 		WHERE %s RETURNING submission_id, kind, coalesce(scanner, ''), status = 'failed'`, n+1, n+2, n+3, condition),
 		append(args, message, q.cfg.Attempts, q.cfg.Pause)...).Scan(&submission, &kind, &scanner, &final)
 	if errors.Is(err, pgx.ErrNoRows) {

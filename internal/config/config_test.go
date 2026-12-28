@@ -20,6 +20,8 @@ var (
 var jobs = Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second}
 var uploads = Uploads{MaxBytes: 2_000_000_000, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, KeepFinished: 168 * time.Hour}
 
+var worker = Worker{Parallel: 2, MaxScanTime: 21 * time.Minute}
+
 func TestLoad(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -28,17 +30,17 @@ func TestLoad(t *testing.T) {
 		want    Config
 		wantErr string
 	}{
-		{name: "defaults", want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}}},
+		{name: "defaults", want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker}},
 		{
 			name: "file",
 			file: "listen: :9000\nlog:\n  level: debug\n  format: json\n",
-			want: Config{Listen: ":9000", Log: Log{Level: slog.LevelDebug, Format: "json"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}},
+			want: Config{Listen: ":9000", Log: Log{Level: slog.LevelDebug, Format: "json"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker},
 		},
 		{
 			name: "environment wins over the file",
 			file: "listen: :9000\ntls: {certFile: /c, keyFile: /k}\nlog:\n  level: debug\n",
 			env:  map[string]string{"PACKSTATION_TLS_CERT_FILE": "/c2", "PACKSTATION_TLS_KEY_FILE": "/k2", "PACKSTATION_LISTEN": ":9001", "PACKSTATION_LOG_LEVEL": "warn", "PACKSTATION_LOG_FORMAT": "json"},
-			want: Config{Listen: ":9001", TLS: TLS{CertFile: "/c2", KeyFile: "/k2"}, Log: Log{Level: slog.LevelWarn, Format: "json"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}},
+			want: Config{Listen: ":9001", TLS: TLS{CertFile: "/c2", KeyFile: "/k2"}, Log: Log{Level: slog.LevelWarn, Format: "json"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker},
 		},
 		{
 			name: "database and storage",
@@ -48,7 +50,7 @@ func TestLoad(t *testing.T) {
 				"PACKSTATION_RELEASE_S3_ALLOW_HTTP": "false", "PACKSTATION_QUARANTINE_PATH": "/q2",
 			},
 			want: Config{
-				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"},
+				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker,
 				Database: Database{URL: "postgres://c@db/p", MigrationURL: "postgres://b@db/p"},
 				Storage: Storage{
 					Quarantine: Store{Path: "/q2"},
@@ -65,7 +67,17 @@ func TestLoad(t *testing.T) {
 				Auth:    Auth{OIDC: OIDC{Issuer: "https://sso", APIAudiences: []string{"b", "c"}, UserIDClaim: "sub", GroupsClaim: "roles", AllowHTTP: true, ClientID: "ui", ClientSecret: "s", Scopes: []string{"openid", "groups"}}, Session: Session{Idle: 10 * time.Minute, Max: 8 * time.Hour}},
 				UI:      UI{PublicURL: "https://p", TimeZone: "Europe/Berlin"},
 				Jobs:    Jobs{Hold: time.Minute, MaxScanTime: 2 * time.Hour, Attempts: 5, Pause: 30 * time.Second},
+				Worker:  worker,
 				Uploads: Uploads{MaxBytes: 5000, MaxOpen: 7, MaxRunning: 8, MaxRunningPerUser: 2, MaxUserBytes: 6000, MaxTotalBytes: 7000, KeepFinished: 30 * time.Minute},
+			},
+		},
+		{
+			name: "worker",
+			file: "worker: {url: \"https://a:9443\", dir: /d, joinToken: t, clamav: \"tcp://c:3310\", parallel: 3, maxScanTime: 30m}\n",
+			env:  map[string]string{"PACKSTATION_WORKER_URL": "https://b:9443", "PACKSTATION_WORKER_DIR": "/d2", "PACKSTATION_WORKER_JOIN_TOKEN": "t2", "PACKSTATION_WORKER_CLAMAV": "unix:///c", "PACKSTATION_WORKER_PARALLEL": "4", "PACKSTATION_WORKER_MAX_SCAN_TIME": "31m"},
+			want: Config{
+				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"},
+				Worker: Worker{URL: "https://b:9443", Dir: "/d2", JoinToken: "t2", ClamAV: "unix:///c", Parallel: 4, MaxScanTime: 31 * time.Minute},
 			},
 		},
 		{name: "a time without a unit", env: map[string]string{"PACKSTATION_JOBS_HOLD": "60"}, wantErr: "PACKSTATION_JOBS_HOLD"},
@@ -146,7 +158,7 @@ func TestCheckServe(t *testing.T) {
 		{"quarantine inside release", Store{Path: dir + "/q"}, Store{Path: dir}, "separate directories"},
 		{"the same bucket", bucket("https://s3", "q"), bucket("https://S3:443/", "q"), "separate buckets"},
 	} {
-		c := Config{Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Auth: Auth{OIDC: oidc, Session: sessions}, Database: Database{URL: "postgres://a@db/p"}, Storage: Storage{Quarantine: tt.quarantine, Release: tt.release}}
+		c := Config{Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker, Auth: Auth{OIDC: oidc, Session: sessions}, Database: Database{URL: "postgres://a@db/p"}, Storage: Storage{Quarantine: tt.quarantine, Release: tt.release}}
 		err := c.CheckServe()
 		if (err == nil) != (tt.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tt.wantErr)) {
 			t.Errorf("%s: got %v, want %q", tt.name, err, tt.wantErr)
@@ -157,7 +169,7 @@ func TestCheckServe(t *testing.T) {
 	}
 	proxy := []string{"10.0.0.1"}
 	good := Config{
-		Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"},
+		Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker,
 		Auth: Auth{OIDC: oidc, Session: sessions}, Database: Database{URL: "postgres://a@db/p"},
 		Storage: Storage{Quarantine: Store{Path: dir + "/q"}, Release: Store{Path: dir + "/r"}},
 	}
@@ -253,6 +265,23 @@ func TestPublicURL(t *testing.T) {
 		err := UI{TimeZone: "UTC", PublicURL: address}.check()
 		if (err == nil) != want {
 			t.Errorf("%s: %v", address, err)
+		}
+	}
+}
+
+func TestCheckWorker(t *testing.T) {
+	good := Config{Worker: Worker{URL: "https://a", Dir: "/d", ClamAV: "tcp://c:3310", Parallel: 1, MaxScanTime: time.Minute}}
+	if err := good.CheckWorker(); err != nil {
+		t.Error(err)
+	}
+	for name, change := range map[string]func(*Worker){
+		"worker: url": func(w *Worker) { w.URL = "" }, "worker: url, dir": func(w *Worker) { w.Dir = "" }, "worker: url, dir and clamav": func(w *Worker) { w.ClamAV = "" },
+		"worker.parallel": func(w *Worker) { w.Parallel = 0 }, "worker.parallel must be": func(w *Worker) { w.Parallel = 9 }, "worker.maxScanTime": func(w *Worker) { w.MaxScanTime = time.Second },
+	} {
+		c := good
+		change(&c.Worker)
+		if err := c.CheckWorker(); err == nil || !strings.HasPrefix(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
