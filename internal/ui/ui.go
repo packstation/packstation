@@ -32,7 +32,8 @@ var templateFiles embed.FS
 
 const (
 	maxForm       = 64 << 10
-	maxReturn     = 1024 // that sign-in accepts
+	maxQuestions  = 1 << 20 // the compliance form, and the answers to it
+	maxReturn     = 1024    // that sign-in accepts
 	sessionCookie = "__Host-packstation"
 )
 
@@ -77,7 +78,7 @@ func Handler(api http.Handler, o Options) http.Handler {
 	}
 	mux.HandleFunc("GET /files", u.page(u.showFiles))
 	mux.HandleFunc("GET /files/new", u.page(u.showUploadForm))
-	mux.HandleFunc("POST /files/new", u.page(u.createFile))
+	mux.HandleFunc("POST /files/new", u.pageUpTo(maxQuestions, u.createFile))
 	mux.HandleFunc("GET /files/{id}/upload", u.page(u.showUpload))
 	mux.HandleFunc("GET /files/{id}", u.page(u.showFile))
 	mux.HandleFunc("POST /files/{id}/withdraw", u.page(u.withdrawFile))
@@ -115,6 +116,9 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /access/accounts/{id}/tokens", u.page(u.createToken))
 	mux.HandleFunc("POST /access/accounts/{id}/tokens/{token}/revoke", u.page(u.revokeToken))
 	mux.HandleFunc("GET /audit", u.page(u.showAudit))
+	mux.HandleFunc("GET /compliance", u.page(u.showQuestions))
+	mux.HandleFunc("GET /compliance/edit", u.page(u.showDraft))
+	mux.HandleFunc("POST /compliance/edit", u.pageUpTo(maxQuestions, u.changeDraft))
 	mux.HandleFunc("GET /workers", u.page(u.showWorkers))
 	mux.HandleFunc("GET /workers/new", u.page(u.showWorkerForm))
 	mux.HandleFunc("POST /workers/new", u.page(u.addWorker))
@@ -175,6 +179,7 @@ func (u *ui) parse() map[string]*template.Template {
 		"at":      func(t time.Time) string { return u.at(t, time.Time{}) },
 		"fours":   fours,
 		"qr":      drawCode,
+		"kinds":   func() []kind { return kinds },
 	}
 	frame := template.Must(template.New("frame.html").Funcs(funcs).ParseFS(templateFiles, "templates/*.html"))
 	pages, err := fs.Glob(templateFiles, "templates/pages/*.html")
@@ -256,10 +261,13 @@ func (m *me) GroupNames() string {
 }
 
 // page answers with a page for a person who is signed in.
-func (u *ui) page(show func(*visit) error) http.HandlerFunc {
+func (u *ui) page(show func(*visit) error) http.HandlerFunc { return u.pageUpTo(maxForm, show) }
+
+// pageUpTo is a page whose form can have this many bytes.
+func (u *ui) pageUpTo(longest int64, show func(*visit) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		v := &visit{ui: u, w: w, r: r}
-		r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+		r.Body = http.MaxBytesReader(w, r.Body, longest)
 		var who me
 		err := v.call(http.MethodGet, "/api/v1/me", nil, &who)
 		if err == nil {
@@ -437,6 +445,9 @@ func (v *visit) administration() []link {
 	}
 	if v.me.can("audit:read") {
 		links = append(links, link{Name: "Audit", Path: "/audit"})
+	}
+	if v.me.can("compliance:manage") {
+		links = append(links, link{Name: "Compliance form", Path: "/compliance"})
 	}
 	if v.me.can("components:manage") {
 		links = append(links, link{Name: "Workers", Path: "/workers"})

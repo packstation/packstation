@@ -1,0 +1,10 @@
+{{define "question"}}<div class="field"><label for="{{.Name}}">{{visible .Label}}{{if not .Required}}, optional{{end}}</label>
+{{if eq .Type "choice"}}<select {{template "answer" .}}><option value="">Choose one</option>{{range .Choices}}<option value="{{.}}"{{if eq . $.Answer}} selected{{end}}>{{visible .}}</option>{{end}}</select>
+{{else if eq .Type "yes_no"}}<select {{template "answer" .}}><option value="">Choose one</option><option value="yes"{{if eq .Answer "yes"}} selected{{end}}>Yes</option><option value="no"{{if eq .Answer "no"}} selected{{end}}>No</option></select>
+{{else if eq .Type "date"}}<input {{template "answer" .}} type="date" value="{{.Answer}}">
+{{else}}<input {{template "answer" .}} type="text" maxlength="2000" autocomplete="off" value="{{.Answer}}">{{end}}
+{{with .Error}}<span class="error" id="{{$.Name}}-error">{{template "icon" "alert"}}{{.}}</span>{{end}}{{with .Help}}<span class="help" id="{{$.Name}}-help">{{visible .}}</span>{{end}}</div>{{end}}
+
+{{define "answer"}}class="input{{if eq .Type "date"}} short{{end}}" id="{{.Name}}" name="{{.Name}}"{{if .Required}} aria-required="true"{{end}}{{if .Error}} aria-invalid="true"{{end}}{{if or .Help .Error}} aria-describedby="{{if .Error}}{{.Name}}-error{{end}}{{if and .Help .Error}} {{end}}{{if .Help}}{{.Name}}-help{{end}}"{{end}}{{end}}
+
+{{define "preview"}}<section class="panel" aria-labelledby="preview"><h2 id="preview">Preview</h2>{{range .}}{{template "question" .}}{{else}}<p class="muted">No questions</p>{{end}}</section>{{end}}

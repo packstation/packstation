@@ -4,10 +4,18 @@ The compliance form asks questions about each upload, for example its classifica
 
 A new installation has an empty form. To change it, you need the `security_officer` or `admin` role.
 
-> [!NOTE]
-> The web interface cannot change the form yet. Use the API.
+## Change the form in the browser
 
-## Change the form
+1. Open **Administration > Compliance form** and select **Change the form**.
+2. Add, change, move or remove questions. **Preview** shows them as uploaders will see them.
+3. Check **Changes**. Scripts that upload files fail after the changes under **Automation has to change too**, until you update them.
+4. Select **Save as form-2**.
+
+The draft is only on this page. If you leave the page, it is lost. If another user saves the form in the meantime, your draft is not saved, and **Changes** compares it with their form. Select **Save** again to replace their form with your draft.
+
+The **ID for automation** names the question in requests. It cannot be changed after you save the question.
+
+## Change the form with the API
 
 1. **Read the form in force.** Note its `version`.
 

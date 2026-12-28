@@ -15,8 +15,10 @@ import (
 type complianceForm struct {
 	Version   string     `json:"version"`
 	Questions []question `json:"fields"`
-	Changed   bool       `json:"-"` // since the uploader has opened the page
-	Error     string     `json:"-"` // about all answers together
+	SavedAt   time.Time  `json:"saved_at"`
+	SavedBy   *person    `json:"saved_by"` // nil for the first form, and for those who cannot change it
+	Changed   bool       `json:"-"`        // since the page was opened
+	Error     string     `json:"-"`        // about all answers together
 }
 
 type question struct {
