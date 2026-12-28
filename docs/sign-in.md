@@ -8,7 +8,7 @@ For users who are not in your provider, or if you have none, use [local users](#
 
 1. **Register Packstation** as an application or API with its own audience (`aud`). If other applications share the audience, their tokens are valid for Packstation too.
 2. **Issue access tokens as signed JWTs.** Opaque tokens are not supported.
-3. **Add the groups of the user** to the access token, in the claim `groups`. For another claim, set `auth.oidc.groupsClaim`.
+3. **Add the groups of the user** to the access token, in the claim `groups`. For another claim, set `auth.oidc.groupsClaim`. Configure the provider to always send the claim, with an empty list for a user or client without groups. See [Tokens without groups](#tokens-without-groups).
 4. **Use a short token lifetime,** for example 10 minutes. Tokens stay valid until they expire, even if the user is removed at the provider.
 5. **Configure the provider** in `packstation.yaml`:
 
@@ -25,6 +25,15 @@ See [Configuration](configuration.md#sign-in) for all settings.
 
 > [!NOTE]
 > For Entra ID, set `auth.oidc.userIdClaim` to `oid`. Its `sub` claim is different in every application.
+
+### Tokens without groups
+
+If a token does not contain the groups claim, Packstation does not know the groups of the user from the provider. The user gets no rights from groups of the provider, but restrictions for them apply:
+
+- Files of a service account count as own uploads of the user if a group of the provider is responsible for the account. This also applies to a group of Packstation with a group of the provider as a member.
+- A file that the user uploads is not released automatically if a policy rule for certain uploaders could prevent it. It waits in the release queue, and its page shows **Groups of the uploader unknown**. The page also shows this if the file waits anyway and a `deny` rule could apply.
+
+With an empty list, Packstation knows that the user is in no group of the provider, and these restrictions do not apply.
 
 ## Sign-in with a browser
 

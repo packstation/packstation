@@ -68,12 +68,17 @@ func (e env) in(f func(tx pgx.Tx) error) {
 }
 
 // file adds a submission that waits for its scans.
-func (e env) file(audience *workflow.Audience, scanners ...string) (submission string) {
+func (e env) file(audience *workflow.Audience, scanners ...string) string {
+	e.Helper()
+	return e.fileOf(false, audience, scanners...)
+}
+
+func (e env) fileOf(groupsUnknown bool, audience *workflow.Audience, scanners ...string) (submission string) {
 	e.Helper()
 	e.in(func(tx pgx.Tx) (err error) {
 		submission, err = workflow.Create(e.Context(), tx, workflow.Submission{
 			Source:         audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada", Source: "i"}, CorrelationID: "c"},
-			UploaderGroups: []string{"staff"}, Filename: "a.zip", Audience: audience, Destinations: []string{"main"},
+			UploaderGroups: []string{"staff"}, GroupsUnknown: groupsUnknown, Filename: "a.zip", Audience: audience, Destinations: []string{"main"},
 		})
 		if err != nil {
 			return err
@@ -161,6 +166,26 @@ func TestOutcomes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The mark of the submission reaches the policy and is stored with the evaluation. The members of a group of
+// Packstation count as they are at that moment.
+func TestUnknownGroupsOfTheUploader(t *testing.T) {
+	e := setup(t, "clamav", "rules: [{name: no, uploaderGroups: ['local:guests'], release: deny}, {name: fast, audienceGroups: [research], destinations: [main], release: automatic}]\n")
+	e.exec("INSERT INTO groups (id, name, seen) VALUES ('grp_1', 'local:guests', false), ('grp_2', 'partners', false)")
+	upload := func(unknown bool, state, want string) {
+		t.Helper()
+		sub := e.fileOf(unknown, &workflow.Audience{Groups: []string{"research"}}, "clamav")
+		e.scan("clamav", "CLEAN")
+		e.state(sub, state)
+		if got := text(t, e.DB, "SELECT concat_ws(' ', outcome, reason_code, uploader_groups_unknown) FROM evaluations WHERE submission_id = $1", sub); got != want {
+			t.Errorf("the evaluation is %q, not %q", got, want)
+		}
+	}
+	upload(true, "RELEASING", "ALLOW_AUTOMATIC rule t")
+	e.exec("INSERT INTO group_members (id, group_name, member_group) VALUES ('mbr_1', 'local:guests', 'partners')")
+	upload(true, "PENDING_RELEASE", "REQUIRE_APPROVAL uploader_groups_unknown t")
+	upload(false, "RELEASING", "ALLOW_AUTOMATIC rule f")
 }
 
 func TestWhatIsStored(t *testing.T) {

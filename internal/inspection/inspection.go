@@ -119,10 +119,10 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 	var digest string
 	var repeated bool // the last evaluation already asked for another scan
 	err := tx.QueryRow(ctx, `
-		SELECT s.uploader, s.uploader_groups, s.requested_audience, s.requested_destinations, o.digest, clock_timestamp(),
+		SELECT s.uploader, s.uploader_groups, s.uploader_groups_unknown, s.requested_audience, s.requested_destinations, o.digest, clock_timestamp(),
 			coalesce((SELECT outcome = 'INDETERMINATE' FROM evaluations WHERE submission_id = s.id AND NOT for_release ORDER BY evaluated_at DESC, id DESC LIMIT 1), false)
 		FROM submissions s JOIN objects o ON o.submission_id = s.id WHERE s.id = $1 FOR UPDATE OF s`, submission).
-		Scan(&in.Uploader, &in.UploaderGroups, &in.Audience, &in.Destinations, &digest, &in.At, &repeated)
+		Scan(&in.Uploader, &in.UploaderGroups, &in.UploaderGroupsUnknown, &in.Audience, &in.Destinations, &digest, &in.At, &repeated)
 	if err != nil {
 		return fail(err)
 	}
@@ -154,10 +154,10 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 	d := p.Evaluate(in)
 	evaluation := id.New("evl")
 	_, err = tx.Exec(ctx, `
-		INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience,
+		INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, uploader_groups_unknown, group_members, audience,
 			destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at)
-		VALUES ($1, $2, false, $3, $4, $5, $6, $7, $8, $9, $10, nullif($11, ''), nullif($12, ''), $13, $14)`,
-		evaluation, submission, inForce.Number, digest, in.UploaderGroups, in.Members, in.Audience,
+		VALUES ($1, $2, false, $3, $4, $5, $6, $7, $8, $9, $10, $11, nullif($12, ''), nullif($13, ''), $14, $15)`,
+		evaluation, submission, inForce.Number, digest, in.UploaderGroups, in.UploaderGroupsUnknown, in.Members, in.Audience,
 		in.Destinations, d.Outcome, d.Code, d.Scanner, d.Rule, d.ValidUntil, in.At)
 	if err != nil {
 		return fail(err)

@@ -56,10 +56,10 @@ type Config struct {
 // Token is what a valid token says about its owner.
 type Token struct {
 	Issuer   string
-	Subject  string // value of the user ID claim
-	Name     string // empty if there is none
-	Email    string // empty if there is none
-	Groups   []string
+	Subject  string    // value of the user ID claim
+	Name     string    // empty if there is none
+	Email    string    // empty if there is none
+	Groups   []string  // nil if the token does not name them. That is not the same as an empty list.
 	ClientID string    // the application it was issued to, empty if the provider does not say
 	IssuedAt time.Time // zero if the provider does not say
 	Expires  time.Time
@@ -228,7 +228,7 @@ func cut(s string) string {
 	return s
 }
 
-// groups reads a list of names or a single name. Anything else counts as no groups.
+// groups reads a list of names or a single name. It returns nil for anything else, and an empty list for an empty one.
 func groups(claim json.RawMessage) []string {
 	var one string
 	var all []string

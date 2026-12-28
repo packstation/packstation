@@ -36,6 +36,8 @@ type Input struct {
 	Evidence       []Evidence
 	Uploader       string   // user ID
 	UploaderGroups []string // at the time of the upload, those of Packstation included
+	// UploaderGroupsUnknown means that UploaderGroups lacks those of the identity provider, because the token did not name them.
+	UploaderGroupsUnknown bool
 	// Members are those of the groups of Packstation that the request or the policy names, see Policy.Groups.
 	Members      map[string]access.MemberList
 	Audience     *workflow.Audience
@@ -53,6 +55,8 @@ const (
 	suspicious       = "suspicious"
 	byRule           = "rule"
 	byDefault        = "default"
+
+	uploaderGroupsUnknown = "uploader_groups_unknown"
 )
 
 // Decision is an outcome and what decided it.
@@ -126,18 +130,29 @@ func (p *Policy) Evaluate(in Input) Decision {
 		return d
 	}
 
+	// Whether a rule of this kind would apply if the uploader were in a group that is not known. Then there is no automatic
+	// release. A releaser has to know about a deny rule in any case, because it is meant for them too.
+	var canDeny, canAsk bool
 	for _, r := range p.Rules {
-		if r.Release == deny && r.denies(in) {
+		switch {
+		case r.Release != deny || !r.denies(in):
+		case r.appliesTo(in.UploaderGroups):
 			return decide(Deny, byRule, "", r.Name)
+		case r.canApplyTo(in):
+			canDeny = true
 		}
 	}
 	for _, r := range p.Rules {
-		if r.Release == deny || !r.covers(in) {
-			continue
-		}
 		switch {
+		case r.Release == deny || !r.covers(in):
+			continue
+		case !r.appliesTo(in.UploaderGroups):
+			canAsk = canAsk || r.Release == approval && r.canApplyTo(in)
+			continue
 		case d.Code != "":
 			return d
+		case canDeny || canAsk && r.Release == automatic:
+			return decide(RequireApproval, uploaderGroupsUnknown, "", "")
 		case r.Release == automatic:
 			return decide(AllowAutomatic, byRule, "", r.Name)
 		default:
@@ -149,6 +164,8 @@ func (p *Policy) Evaluate(in Input) Decision {
 		return decide(Deny, byDefault, "", "")
 	case d.Code != "":
 		return d
+	case canDeny:
+		return decide(RequireApproval, uploaderGroupsUnknown, "", "")
 	default:
 		return decide(RequireApproval, byDefault, "", "")
 	}
@@ -166,6 +183,15 @@ func (r rule) appliesTo(uploaderGroups []string) bool {
 	return r.UploaderGroups == nil || overlap(r.UploaderGroups, uploaderGroups)
 }
 
+// canApplyTo reports whether the rule could apply if the token of the uploader had named the groups. A group of
+// Packstation is not known either if it has a group of the identity provider as a member.
+func (r rule) canApplyTo(in Input) bool {
+	return in.UploaderGroupsUnknown && slices.ContainsFunc(r.UploaderGroups, func(g string) bool {
+		m, known := in.members(g)
+		return !known || len(m.Groups) > 0
+	})
+}
+
 // audience returns what was asked for. An uploader who is named as a user is the uploader too: otherwise a rule about
 // the uploader could be avoided.
 func (in Input) audience() (a workflow.Audience, empty bool) {
@@ -176,12 +202,12 @@ func (in Input) audience() (a workflow.Audience, empty bool) {
 	return a, !a.Uploader && len(a.Users) == 0 && len(a.Groups) == 0
 }
 
-// denies reports whether any part of the request is in the rule. Asking for more never avoids it. A request always has
-// a destination. If one is missing by mistake, every deny rule about destinations applies and no other rule does.
+// denies reports whether any part of the request is in the rule, whoever the uploader is. Asking for more never avoids
+// it. A request always has a destination. If one is missing by mistake, every deny rule about destinations applies and
+// no other rule does.
 func (r rule) denies(in Input) bool {
 	a, _ := in.audience()
-	return r.appliesTo(in.UploaderGroups) &&
-		(r.Destinations == nil || len(in.Destinations) == 0 || overlap(r.Destinations, in.Destinations)) &&
+	return (r.Destinations == nil || len(in.Destinations) == 0 || overlap(r.Destinations, in.Destinations)) &&
 		(!r.namesAudience() || r.Uploader && a.Uploader || r.Users && len(a.Users) > 0 || in.sharesMembers(r.AudienceGroups, a.Groups))
 }
 
@@ -210,11 +236,10 @@ func (in Input) members(group string) (access.MemberList, bool) {
 	return m, known
 }
 
-// covers reports whether everything in the request is in the rule.
+// covers reports whether everything in the request is in the rule, whoever the uploader is.
 func (r rule) covers(in Input) bool {
 	a, empty := in.audience()
-	return r.appliesTo(in.UploaderGroups) &&
-		len(in.Destinations) > 0 && within(in.Destinations, r.Destinations) &&
+	return len(in.Destinations) > 0 && within(in.Destinations, r.Destinations) &&
 		(!a.Uploader || r.Uploader) && (len(a.Users) == 0 || r.Users) && within(a.Groups, r.AudienceGroups) &&
 		(!empty || r.Release != automatic)
 }
@@ -237,5 +262,7 @@ func (d Decision) Message() string {
 		suspicious:       fmt.Sprintf("%s found something suspicious.", d.Scanner),
 		byRule:           "A rule matched.",
 		byDefault:        "No rule matched.",
+
+		uploaderGroupsUnknown: "The groups of the uploader are not known.",
 	}[d.Code] + " " + then)
 }

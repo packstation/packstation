@@ -190,7 +190,7 @@ func (m *Submissions) Create(ctx context.Context, tx pgx.Tx, user access.User, n
 		}
 	}
 	id, err := workflow.Create(ctx, tx, workflow.Submission{
-		Source: by, UploaderGroups: user.Groups, Filename: n.Filename, Audience: n.Audience, Destinations: n.Destinations,
+		Source: by, UploaderGroups: user.Groups, GroupsUnknown: user.GroupsUnknown(), Filename: n.Filename, Audience: n.Audience, Destinations: n.Destinations,
 	})
 	if err != nil {
 		return Submission{}, err

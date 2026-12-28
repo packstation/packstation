@@ -175,14 +175,17 @@ func ReadFile(ctx context.Context, db querier, submission string) (File, error) 
 }
 
 // OwnUpload reports whether a release needs submissions:release-own: the user has uploaded the file, also with another
-// account of theirs, or is responsible for the service account that did. It is only known for a user with
-// SubmissionsRelease.
+// account of theirs, or is responsible for the service account that did. If a token did not name the groups, a group that
+// it could have named counts too: otherwise leaving out the claim would be a way around the rule. It is only known for a
+// user with SubmissionsRelease.
 func (u User) OwnUpload(f File) bool {
 	own := func(id string, groups []string) bool {
 		return f.Uploader == id || slices.Contains(f.ResponsibleUsers, id) ||
-			slices.ContainsFunc(f.ResponsibleGroups, func(g string) bool { return slices.Contains(groups, g) })
+			slices.ContainsFunc(f.ResponsibleGroups, func(g string) bool {
+				return slices.Contains(groups, g) || kind(g) == "directory" && slices.Contains(groups, anyDirectory)
+			})
 	}
-	return own(u.ID, u.Groups) || slices.ContainsFunc(u.accounts, func(a account) bool { return a.counts(f.CreatedAt) && own(a.ID, a.Groups) })
+	return own(u.ID, slices.Concat(u.Groups, u.missing)) || slices.ContainsFunc(u.accounts, func(a account) bool { return a.counts(f.CreatedAt) && own(a.ID, a.Groups) })
 }
 
 // CanRelease reports whether the user can release this file. An own upload needs both permissions: the one to release
@@ -197,9 +200,13 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 	if u.Can(SubmissionsReleaseOwn) {
 		return where
 	}
-	args["access_user"], args["access_groups"] = u.ID, append([]string{}, u.Groups...) // not null, or nothing would match
+	args["access_user"], args["access_groups"] = u.ID, slices.Concat([]string{}, u.Groups, u.missing) // not null, or nothing would match
 	where += ` AND s.uploader <> @access_user AND @access_user <> ALL (s.responsible_users) AND NOT s.responsible_groups && @access_groups
 		AND NOT EXISTS (SELECT FROM service_accounts a WHERE a.user_id = s.uploader AND (@access_user = ANY (a.responsible_users) OR a.responsible_groups && @access_groups))`
+	const directoryResponsible = `EXISTS (SELECT FROM unnest(s.responsible_groups || coalesce((SELECT responsible_groups FROM service_accounts WHERE user_id = s.uploader), '{}')) g WHERE NOT starts_with(g, 'local:'))`
+	if slices.Contains(u.missing, anyDirectory) {
+		where += " AND NOT " + directoryResponsible
+	}
 	if len(u.accounts) > 0 {
 		var values []string
 		var isGroup []bool
@@ -219,7 +226,7 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 					LEFT JOIN service_accounts a ON a.user_id = s.uploader
 				WHERE (o.until > now() OR s.created_at >= o.since AND s.created_at < o.until)
 					AND (o.other_until > now() OR s.created_at >= o.other_since AND s.created_at < o.other_until) AND CASE WHEN o.is_group
-					THEN o.value = ANY (s.responsible_groups || coalesce(a.responsible_groups, '{}'))
+					THEN o.value = ANY (s.responsible_groups || coalesce(a.responsible_groups, '{}')) OR o.value = '` + anyDirectory + `' AND ` + directoryResponsible + `
 					ELSE o.value = s.uploader OR o.value = ANY (s.responsible_users || coalesce(a.responsible_users, '{}')) END)`
 	}
 	return "(" + where + ")"

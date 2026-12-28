@@ -104,7 +104,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (m
 	}
 	// The results are those of the current evaluation, which is the latest one of the requested audience.
 	rows, err = db.Query(ctx, `
-		SELECT s.id, s.uploader, s.uploader_groups, s.requested_audience, s.requested_destinations,
+		SELECT s.id, s.uploader, s.uploader_groups, s.uploader_groups_unknown, s.requested_audience, s.requested_destinations,
 			v.id, j.scanner, v.verdict, v.finished_at, v.signature_time
 		FROM submissions s
 		LEFT JOIN LATERAL (
@@ -130,7 +130,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (m
 		var submission string
 		var evidence, scanner, verdict *string
 		var finished, signatures *time.Time
-		if err := rows.Scan(&submission, &next.Uploader, &next.UploaderGroups, &next.Audience, &next.Destinations,
+		if err := rows.Scan(&submission, &next.Uploader, &next.UploaderGroups, &next.UploaderGroupsUnknown, &next.Audience, &next.Destinations,
 			&evidence, &scanner, &verdict, &finished, &signatures); err != nil {
 			return nil, fmt.Errorf("preview policy: %w", err)
 		}

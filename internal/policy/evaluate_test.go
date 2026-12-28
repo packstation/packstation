@@ -206,6 +206,88 @@ func TestMembers(t *testing.T) {
 	}
 }
 
+// Without the groups claim, a rule for uploader groups could apply. Then only a person can release the file. If it is a
+// deny rule, the reason always says so, unless a scan result is the reason.
+func TestUnknownGroupsOfTheUploader(t *testing.T) {
+	members := map[string]access.MemberList{
+		"local:users": {Users: []string{"usr_2"}}, "local:mixed": {Users: []string{"usr_2"}, Groups: []string{"partners"}},
+		"local:mine": {Users: []string{"usr_1"}, Groups: []string{"partners"}}, "local:empty": {},
+	}
+	const (
+		deny      = "{name: no, uploaderGroups: [%s], release: deny}"
+		ask       = "{name: ask, uploaderGroups: [%s], audienceGroups: [research], destinations: [main], release: approval}"
+		auto      = "{name: fast, audienceGroups: [research], destinations: [main], release: automatic}"
+		all       = "{name: all, audienceGroups: [research], destinations: [main], release: approval}"
+		autoStaff = "{name: staff, uploaderGroups: [staff], audienceGroups: [research], destinations: [main], release: automatic}"
+		held      = "REQUIRE_APPROVAL uploader_groups_unknown "
+		released  = "ALLOW_AUTOMATIC rule fast"
+	)
+	of := func(rule, groups string) string { return strings.Replace(rule, "%s", groups, 1) }
+	review := strings.Replace(head, "suspicious: deny", "suspicious: review", 1)
+	clean, suspicious := scan("clamav", "CLEAN"), scan("clamav", "SUSPICIOUS")
+	for _, tt := range []struct {
+		name     string
+		head     string
+		rules    []string
+		evidence Evidence
+		want     string // and the usual outcome if the groups are known and empty, after a slash
+	}{
+		{"deny", head, []string{of(deny, "external"), auto}, clean, held + "/" + released},
+		{"deny, after the automatic rule", head, []string{auto, of(deny, "external")}, clean, held + "/" + released},
+		{"deny, a group with only users", head, []string{of(deny, "local:users"), auto}, clean, released},
+		{"deny, a group without members", head, []string{of(deny, "local:empty"), auto}, clean, released},
+		{"deny, a group with a group", head, []string{of(deny, "local:mixed"), auto}, clean, held + "/" + released},
+		{"deny, a group whose members the caller left out", head, []string{of(deny, "local:left-out"), auto}, clean, held + "/" + released},
+		{"deny, a group that the uploader is in anyway", head, []string{of(deny, "local:mine"), auto}, clean, "DENY rule no"},
+		{"deny, everyone", head, []string{of(deny, "'local:everyone'"), auto}, clean, "DENY rule no"},
+		{"deny, one known group that fits and an unknown one", head, []string{of(deny, "local:mine, external"), auto}, clean, "DENY rule no"},
+		{"deny, one known group that does not fit and an unknown one", head, []string{of(deny, "local:users, external"), auto}, clean, held + "/" + released},
+		{"deny, another audience", head, []string{"{name: no, uploaderGroups: [external], audienceGroups: [lab], release: deny}", auto}, clean, released},
+		{"deny, another destination", head, []string{"{name: no, uploaderGroups: [external], destinations: [zone], release: deny}", auto}, clean, released},
+		{"deny, but another rule denies anyway", head, []string{of(deny, "external"), "{name: all, release: deny}", auto}, clean, "DENY rule all"},
+
+		{"approval before", head, []string{of(ask, "external"), auto}, clean, held + "/" + released},
+		{"approval before, one known group that does not fit and an unknown one", head, []string{of(ask, "local:users, external"), auto}, clean, held + "/" + released},
+		{"approval before, a group with only users", head, []string{of(ask, "local:users"), auto}, clean, released},
+		{"approval before, a group that the uploader is in anyway", head, []string{of(ask, "local:mine"), auto}, clean, "REQUIRE_APPROVAL rule ask"},
+		{"approval before, another audience", head, []string{strings.Replace(of(ask, "external"), "research", "lab", 1), auto}, clean, released},
+		{"approval before, another destination", head, []string{strings.Replace(of(ask, "external"), "main", "zone", 1), auto}, clean, released},
+		{"approval after", head, []string{auto, of(ask, "external")}, clean, released},
+
+		{"an automatic rule gives no right", head, []string{autoStaff}, clean, "REQUIRE_APPROVAL default "},
+		{"an automatic rule before another one", head, []string{autoStaff, auto}, clean, released},
+		{"deny, and the default needs a person anyway", head, []string{of(deny, "external")}, clean, held + "/REQUIRE_APPROVAL default "},
+		{"deny, and an approval rule needs a person anyway", head, []string{of(deny, "external"), all}, clean, held + "/REQUIRE_APPROVAL rule all"},
+		{"deny, another audience, and the default", head, []string{"{name: no, uploaderGroups: [external], audienceGroups: [lab], release: deny}"}, clean, "REQUIRE_APPROVAL default "},
+		{"deny, a group with only users, and an approval rule", head, []string{of(deny, "local:users"), all}, clean, "REQUIRE_APPROVAL rule all"},
+		{"approval, and the default needs a person anyway", head, []string{of(ask, "external")}, clean, "REQUIRE_APPROVAL default "},
+		{"approval, and another approval rule", head, []string{of(ask, "external"), all}, clean, "REQUIRE_APPROVAL rule all"},
+		{"the default denies", strings.Replace(head, "default: approval", "default: deny", 1), []string{of(deny, "external")}, clean, "DENY default "},
+		{"a scan result denies", head, []string{of(deny, "external"), auto}, suspicious, "DENY suspicious clamav"},
+		{"a scan result needs a person", review, []string{of(deny, "external"), auto}, suspicious, "REQUIRE_APPROVAL suspicious clamav"},
+		{"a scan result needs a person, like the default", review, []string{of(deny, "external")}, suspicious, "REQUIRE_APPROVAL suspicious clamav"},
+		{"an unknown scan result needs a person", strings.Replace(head, "unknown: deny", "unknown: review", 1), []string{of(deny, "external"), all}, scan("clamav", "UNKNOWN"), "REQUIRE_APPROVAL unknown clamav"},
+		{"a scan result is missing", head, []string{of(deny, "external"), auto}, scan("extra", "CLEAN"), "INDETERMINATE evidence_missing clamav"},
+	} {
+		p := parse(t, tt.head+"rules: ["+strings.Join(tt.rules, ", ")+"]\n")
+		in := Input{
+			Evidence: []Evidence{tt.evidence}, Uploader: "usr_1", UploaderGroups: []string{"local:everyone", "local:mine"}, UploaderGroupsUnknown: true,
+			Audience: groups("research"), Members: members, Destinations: []string{"main"}, At: now,
+		}
+		unknown, known, differs := strings.Cut(tt.want, "/")
+		if !differs {
+			known = unknown
+		}
+		for _, want := range []string{unknown, known} {
+			d := p.Evaluate(in)
+			if got := string(d.Outcome) + " " + d.Code + " " + d.Scanner + d.Rule; got != want {
+				t.Errorf("%s: unknown %v: got %q, want %q", tt.name, in.UploaderGroupsUnknown, got, want)
+			}
+			in.UploaderGroupsUnknown = false
+		}
+	}
+}
+
 func TestGroupsOfThePolicy(t *testing.T) {
 	p := parse(t, head+"rules: [{name: r, uploaderGroups: [c, local:a], audienceGroups: [b, c], release: deny}]\n")
 	if got := p.Groups(); !slices.Equal(got, []string{"b", "c", "local:a"}) {
@@ -236,8 +318,9 @@ func TestValidUntil(t *testing.T) {
 
 func TestMessage(t *testing.T) {
 	for want, d := range map[string]Decision{
-		"clamav scanned the file with signatures that are too old.":    {Outcome: Indeterminate, Code: signaturesTooOld, Scanner: "clamav"},
-		"clamav found malware. The policy does not allow the release.": {Outcome: Deny, Code: malicious, Scanner: "clamav"},
+		"clamav scanned the file with signatures that are too old.":                                   {Outcome: Indeterminate, Code: signaturesTooOld, Scanner: "clamav"},
+		"clamav found malware. The policy does not allow the release.":                                {Outcome: Deny, Code: malicious, Scanner: "clamav"},
+		"The groups of the uploader are not known. The policy requires a person to release the file.": {Outcome: RequireApproval, Code: uploaderGroupsUnknown},
 	} {
 		if got := d.Message(); got != want {
 			t.Errorf("%q, want %q", got, want)

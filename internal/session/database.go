@@ -32,7 +32,7 @@ func (d Database) Add(ctx context.Context, s Session, old []byte, created, seen 
 		}
 		_, err := tx.Exec(ctx, `
 			INSERT INTO sessions (id_hash, user_id, client_id, token_groups, token_at, token_expires_at, refresh_token, created_at, seen_at)
-			VALUES ($1, $2, $3, coalesce($4::text[], '{}'), $5, $6, $7, $8, $9)`,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 			s.hash, s.UserID, s.Token.ClientID, s.Token.Groups, s.Token.IssuedAt, s.Token.Expires, s.refresh, s.Created, s.Seen)
 		return audit.Event{Source: by, Action: "session.create", Result: audit.OK}, err
 	})
@@ -55,7 +55,7 @@ func (d Database) Read(ctx context.Context, hash []byte) (Session, error) {
 // Refresh implements Store.
 func (d Database) Refresh(ctx context.Context, s Session) error {
 	tag, err := d.Pool.Exec(ctx, `
-		UPDATE sessions SET client_id = $2, token_groups = coalesce($3::text[], '{}'), token_at = $4, token_expires_at = $5, refresh_token = $6
+		UPDATE sessions SET client_id = $2, token_groups = $3, token_at = $4, token_expires_at = $5, refresh_token = $6
 		WHERE id_hash = $1`, s.hash, s.Token.ClientID, s.Token.Groups, s.Token.IssuedAt, s.Token.Expires, s.refresh)
 	if err == nil && tag.RowsAffected() == 0 { // signed out or blocked meanwhile
 		return ErrEnded
