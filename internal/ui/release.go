@@ -1,0 +1,358 @@
+package ui
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// releaseForm is the last step of a releaser: who gets the file, and until when.
+type releaseForm struct {
+	Evaluation  string // what the releaser has seen
+	Policy      string // the version of the policy then
+	Uploader    bool
+	People      picker
+	Until, Last string // Last is the last day that can be chosen
+	UntilError  string
+	Zone        string
+	NeedsReason bool
+	Reason      string
+	ReasonError string
+	Refused     string // why nothing was released
+	Details     string
+}
+
+func (f *releaseForm) Mistakes() []Mistake {
+	var all []Mistake
+	for _, m := range []Mistake{{f.People.Name, f.People.Error}, {"until", f.UntilError}, {"reason", f.ReasonError}} {
+		if m.Text != "" {
+			all = append(all, m)
+		}
+	}
+	return all
+}
+
+const maxYears = 10 // that the API accepts until a release ends
+
+func (u *ui) newReleaseForm() *releaseForm {
+	return &releaseForm{
+		People: picker{Name: "audience", Label: "People and groups", Finds: "readers", Help: "Only people who have signed in before"},
+		Zone:   u.Zone.String(),
+		Last:   u.Now().In(u.Zone).AddDate(maxYears, 0, -1).Format(time.DateOnly), // it counts as a whole
+	}
+}
+
+// request fills the form with what the uploader has asked for.
+func (f *releaseForm) request(from file) {
+	a := from.Audience
+	if a == nil {
+		return
+	}
+	f.Uploader = a.Uploader
+	for _, g := range a.Groups {
+		f.People.Chosen = append(f.People.Chosen, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group"})
+	}
+	for _, p := range a.Users {
+		f.People.Chosen = append(f.People.Chosen, entry{ID: p.ID, Title: visible(p.Name), Source: p.Source})
+	}
+}
+
+// see notes what the page shows about the file, so that a release is only for that.
+func (f *releaseForm) see(now file) {
+	f.Evaluation, f.Policy = now.Evaluation.ID, now.Evaluation.Policy
+	f.NeedsReason = f.NeedsReason || now.own() || slices.Contains([]string{"suspicious", "unknown"}, now.Evaluation.Reason.Code)
+}
+
+// canRelease reports whether this person can release the file now. The API decides, this is only for the buttons.
+func (m *me) canRelease(f file) bool {
+	return f.State == "PENDING_RELEASE" && f.Evaluation != nil && m.can("submissions:release") && m.Uploads.covers(f) &&
+		f.OwnUpload != nil && (!f.own() || m.can("submissions:release-own"))
+}
+
+// own reports whether the file counts as an upload of the person who asks, also through an account.
+func (f file) own() bool { return f.OwnUpload != nil && *f.OwnUpload }
+
+func (m *me) canReject(f file) bool {
+	return slices.Contains([]string{"PENDING_RELEASE", "INSPECTION_FAILED", "RELEASE_FAILED"}, f.State) && m.can("submissions:reject") && m.Uploads.covers(f)
+}
+
+// Risk is what a releaser has to know before anything else.
+func (p filePage) Risk() string {
+	switch {
+	case p.own():
+		return "Release your own file"
+	case visible(p.Name) != p.Name:
+		return "Release file with misleading name"
+	}
+	if s := p.Scan(); s != nil && s.Tone != "ok" {
+		return s.Text
+	}
+	return ""
+}
+
+// Go is the text of the button that releases the file.
+func (p filePage) Go() string {
+	switch {
+	case p.own():
+		return "Release Your Own File"
+	case visible(p.Name) != p.Name:
+		return "Release File with Misleading Name"
+	case p.Risk() != "":
+		return "Release Anyway"
+	}
+	return "Release File"
+}
+
+// lastDay reads the day at whose end something stops. Without one, it does not stop.
+func (u *ui) lastDay(day string) (end *time.Time, mistake string) {
+	if day == "" {
+		return nil, ""
+	}
+	t, err := time.ParseInLocation(time.DateOnly, day, u.Zone)
+	if err != nil {
+		return nil, "Enter a day such as 2026-12-31"
+	}
+	t = t.AddDate(0, 0, 1) // the last day counts as a whole
+	if !t.After(u.Now()) {
+		return nil, "This day has passed"
+	}
+	return &t, ""
+}
+
+func (u *ui) releaseFile(v *visit) error {
+	if err := v.me.need("submissions:release"); err != nil {
+		return err
+	}
+	in, err := v.form()
+	if err != nil {
+		return err
+	}
+	path := "/api/v1/submissions/" + url.PathEscape(v.r.PathValue("id"))
+	var now file
+	if err := v.call(http.MethodGet, path, nil, &now); err != nil {
+		return err
+	}
+	f := u.newReleaseForm()
+	f.Evaluation, f.Policy, f.Uploader = in.Get("evaluation"), in.Get("policy"), in.Has("uploader")
+	f.Until, f.Reason = in.Get("until"), strings.TrimSpace(in.Get("reason"))
+	f.NeedsReason = in.Has("reason") // the API can ask for one that the page does not know about
+	if err := v.readPicker(&f.People); err != nil {
+		return err
+	}
+	if !v.me.canRelease(now) || now.Evaluation.ID != f.Evaluation {
+		return u.drawFile(v, http.StatusConflict, drawing{Form: f, Late: true})
+	}
+	f.see(now)
+
+	if !f.Uploader && len(f.People.Chosen) == 0 && f.People.Error == "" {
+		f.People.Error = "Name a person or group"
+	}
+	var end *time.Time
+	end, f.UntilError = u.lastDay(f.Until)
+	if f.NeedsReason && f.Reason == "" {
+		f.ReasonError = "Enter a reason"
+	}
+	if len(f.Mistakes()) > 0 {
+		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Form: f})
+	}
+
+	users, groups := []string{}, []string{}
+	for _, e := range f.People.Chosen {
+		if e.Group {
+			groups = append(groups, e.ID)
+		} else {
+			users = append(users, e.ID)
+		}
+	}
+	request := map[string]any{
+		"evaluation_id": f.Evaluation, "audience": map[string]any{"uploader": f.Uploader, "users": users, "groups": groups},
+		"destinations": []string{"main"}, "expires_at": end,
+	}
+	if f.Reason != "" {
+		request["reason"] = f.Reason
+	}
+	err = v.call(http.MethodPost, path+"/release", request, nil)
+	var no *refusal
+	if err == nil {
+		return v.goTo(now.Address())
+	} else if !errors.As(err, &no) {
+		return err
+	}
+	switch {
+	case no.Status == http.StatusConflict:
+		return u.drawFile(v, no.Status, drawing{Form: f, Late: true})
+	case no.Code == "own_upload":
+		f.Refused = "Not released, this counts as your own upload"
+	case no.Code == "policy_denied":
+		f.denied(no)
+	case no.Code == "invalid":
+		f.invalid(no)
+	default:
+		return err
+	}
+	return u.drawFile(v, no.Status, drawing{Form: f})
+}
+
+// named returns the group or user that a field such as audience.groups[0] is about. The request has the groups and
+// users in the order of the form.
+func (f *releaseForm) named(field string) string {
+	kind, rest, _ := strings.Cut(strings.TrimPrefix(field, "audience."), "[")
+	number, _, _ := strings.Cut(rest, "]")
+	n, err := strconv.Atoi(number)
+	if err != nil || kind != "groups" && kind != "users" {
+		return ""
+	}
+	for _, e := range f.People.Chosen {
+		if e.Group == (kind == "groups") {
+			if n == 0 {
+				return e.Title
+			}
+			n--
+		}
+	}
+	return ""
+}
+
+// denied says whom the policy does not allow.
+func (f *releaseForm) denied(no *refusal) {
+	var blocked []string
+	for _, wrong := range no.Fields {
+		if name := f.named(wrong.Field); name != "" {
+			blocked = append(blocked, name)
+		} else if wrong.Field == "audience.uploader" {
+			blocked = append(blocked, "the uploader")
+		}
+	}
+	f.Refused = "Not released, the policy does not allow it"
+	if len(blocked) > 0 {
+		f.Refused = "Not released, the policy blocks " + list(blocked)
+	}
+	if no.Rule != "" {
+		f.Details = "Rule " + visible(no.Rule)
+	}
+}
+
+func (f *releaseForm) invalid(no *refusal) {
+	for _, wrong := range no.Fields {
+		switch {
+		case strings.HasPrefix(wrong.Field, "audience"):
+			f.People.Error = wrong.Message
+			if name := f.named(wrong.Field); name != "" {
+				f.People.Error = name + ": " + wrong.Message
+			}
+		case wrong.Field == "expires_at":
+			f.UntilError = wrong.Message
+		case wrong.Field == "reason":
+			f.NeedsReason, f.ReasonError = true, wrong.Message
+		}
+	}
+	if len(f.Mistakes()) == 0 {
+		f.Refused, f.Details = "Not released", no.Message
+	}
+}
+
+// late says why nothing was released although the page offered it: something has changed in the meantime. mine reports
+// that this person did it, for example with a second click.
+func (m *me) late(f file, last change, form *releaseForm) (problem, details string, mine bool) {
+	who, mine := "Somebody else", false
+	if last.User != nil {
+		who, mine = visible(last.User.Name), last.User.ID == m.ID
+	}
+	switch f.State {
+	case "PENDING_RELEASE":
+		switch {
+		case f.Evaluation == nil || f.Evaluation.ID == form.Evaluation:
+			return "Not released", "Try again", false
+		case f.Evaluation.Policy != form.Policy:
+			return "Not released, the policy has changed", "", false
+		}
+		return "Not released, the file was scanned again", "", false
+	case "QUARANTINED", "INSPECTING":
+		return "Not released, a scan result was too old", "The file comes back to the queue after the new scan", false
+	case "EVALUATING", "INSPECTION_FAILED":
+		return "Not released, the policy has changed", "", false
+	case "REJECTED":
+		if last.By == "policy" {
+			return "Not released, the policy has changed", "", false
+		}
+		return "Not released, " + who + " has rejected the file", "", false
+	case "CANCELLED":
+		return "Not released, the uploader has withdrawn the file", "", false
+	}
+	return who + " released it first", "Your release was not sent", mine
+}
+
+// rejectForm is the question before a file is rejected.
+type rejectForm struct{ Reason, Error string }
+
+func (u *ui) rejectFile(v *visit) error {
+	in, err := v.form()
+	if err != nil {
+		return err
+	}
+	id := url.PathEscape(v.r.PathValue("id"))
+	f := &rejectForm{Reason: strings.TrimSpace(in.Get("reason"))}
+	if f.Reason == "" {
+		f.Error = "Enter a reason"
+		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Reject: f})
+	}
+	err = v.call(http.MethodPost, "/api/v1/submissions/"+id+"/reject", map[string]string{"reason": f.Reason}, nil)
+	if isRefusal(err, "state_conflict") {
+		return u.drawFile(v, http.StatusConflict, drawing{Problem: "Not rejected, the file is no longer waiting"})
+	}
+	if text, ok := invalidFields(err)["reason"]; ok {
+		f.Error = text
+		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Reject: f})
+	}
+	if err != nil {
+		return err
+	}
+	return v.goTo("/files/" + id)
+}
+
+// earlier is another upload of the same content.
+type earlier struct {
+	file
+	Changed time.Time `json:"state_changed_at"`
+}
+
+// before lists the earlier uploads of the same content that this person can see, newest first.
+func (v *visit) before(f file) ([]earlier, error) {
+	if f.Object == nil || !v.me.can("submissions:read") {
+		return nil, nil
+	}
+	var same struct {
+		Items []earlier `json:"items"`
+	}
+	q := url.Values{"digest": {f.Object.Digest.Value}, "limit": {"200"}}
+	if err := v.call(http.MethodGet, "/api/v1/submissions?"+q.Encode(), nil, &same); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(same.Items, func(a earlier) bool { return a.ID == f.ID || !a.CreatedAt.Before(f.CreatedAt) }), nil
+}
+
+// repeated is what the page says about the earlier uploads.
+type repeated struct {
+	Times string
+	Bad   bool // one of them was refused
+	Files []earlier
+}
+
+func repeats(before []earlier) *repeated {
+	if len(before) == 0 {
+		return nil
+	}
+	r := &repeated{Times: "once", Files: before[:min(len(before), 3)]}
+	if len(before) > 1 {
+		r.Times = strconv.Itoa(len(before)) + " times"
+	}
+	r.Bad = slices.ContainsFunc(before, func(a earlier) bool { return a.State == "REJECTED" || a.State == "REVOKED" })
+	return r
+}
+
+// What is the state in the middle of a sentence.
+func (a earlier) What() string { return strings.ToLower(a.Condition().Text) }

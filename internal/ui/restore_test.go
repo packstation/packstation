@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	restoringAdmin = `200 {"id":"u-1","name":"Ada Example","groups":[],"restoring":true,"permissions":["rbac:manage","components:manage","submissions:create","submissions:read","submissions:read-own","submissions:retry","submissions:cancel-own"]}`
+	restoringAdmin = `200 {"id":"u-1","name":"Ada Example","groups":[],"restoring":true,"permissions":["rbac:manage","components:manage","submissions:create","submissions:release","submissions:read","submissions:read-own","submissions:retry","submissions:cancel-own"]}`
 	isRestored     = `503 {"code":"restore_mode","message":"later","correlation_id":"req-1"}`
 	restoredAt     = "2026-12-28T10:11:12.123456Z"
 )
@@ -51,13 +51,39 @@ func TestRestoreModeForAdmins(t *testing.T) {
 		hasNot(t, state+", paused", text(ask(h, "GET", "/files/sub_1")), tt[1])
 	}
 	answers["GET /api/v1/submissions/sub_1"] = "200 " + mine("RECEIVING", `,"upload":{"path":"/x","expires_at":"2026-12-28T13:00:00Z"}`)
-	for _, path := range []string{"GET /files/new", "GET /files/sub_1/upload", "POST /files/sub_1/scan"} {
+	for _, path := range []string{"GET /files/new", "GET /files/sub_1/upload", "POST /files/sub_1/retry", "POST /files/sub_1/release"} {
 		method, path, _ := strings.Cut(path, " ")
 		w := ask(h, method, path)
 		if w.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s: %d", path, w.Code)
 		}
 		has(t, path, text(w), "Paused in restore mode")
+	}
+}
+
+// Admins reject what was not to be released. Everything else about releasing waits.
+func TestRejectInRestoreMode(t *testing.T) {
+	answers := releaseAnswers()
+	me := strings.Replace(answers["GET /api/v1/me"], `"permissions":[`, `"restoring":true,"permissions":["rbac:manage",`, 1)
+	if me == answers["GET /api/v1/me"] {
+		t.Fatal("no permissions")
+	}
+	answers["GET /api/v1/me"] = me
+	h, _, _ := newUI(t, answers)
+	for _, path := range []string{"/files/sub_1", "/files/sub_1?release"} {
+		w := ask(h, "GET", path)
+		has(t, path, w.Body.String(), `href="/queue" aria-current="page"`, `href="/files/sub_1?reject"`)
+		hasNot(t, path, w.Body.String(), "/files/sub_1?release", "/files/sub_1/release")
+	}
+	has(t, "question", text(ask(h, "GET", "/files/sub_1?reject")), "Reject this file?")
+	answers["GET /api/v1/submissions/counts?releasable=true"] = `200 {"counts":{}}`
+	answers["GET /api/v1/submissions"] = noGrants
+	if w := ask(h, "GET", "/queue"); w.Code != http.StatusOK {
+		t.Errorf("queue: %d %s", w.Code, text(w))
+	}
+	answers["POST /api/v1/submissions/sub_1/reject"] = "200 {}"
+	if w := post(h, "/files/sub_1/reject", "reason", "Rejected after the backup"); w.Code != http.StatusSeeOther {
+		t.Errorf("reject: %d %s", w.Code, text(w))
 	}
 }
 

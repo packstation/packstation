@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -24,11 +25,12 @@ type file struct {
 			Value string `json:"value"`
 		} `json:"digest"`
 	} `json:"object"`
-	Audience *struct {
-		Uploader bool     `json:"uploader"`
-		Users    []person `json:"users"`
-		Groups   []group  `json:"groups"`
-	} `json:"requested_audience"`
+	Audience      *audience `json:"requested_audience"`
+	OwnUpload     *bool     `json:"own_upload"` // only for those who can release it
+	Authorization *struct {
+		Audience *audience  `json:"audience"`
+		Ends     *time.Time `json:"expires_at"`
+	} `json:"authorization"`
 	Compliance struct {
 		Answers []struct {
 			Label string `json:"label"`
@@ -40,6 +42,13 @@ type file struct {
 		ExpiresAt time.Time `json:"expires_at"`
 	} `json:"upload"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// audience is who can download a file.
+type audience struct {
+	Uploader bool     `json:"uploader"`
+	Users    []person `json:"users"`
+	Groups   []group  `json:"groups"`
 }
 
 func (f file) Address() string { return "/files/" + url.PathEscape(f.ID) }
@@ -150,7 +159,8 @@ type change struct {
 	From   *string   `json:"from"`
 	To     string    `json:"to"`
 	At     time.Time `json:"at"`
-	By     string    `json:"by"` // person, policy or system
+	By     string    `json:"by"`   // person, policy or system
+	User   *person   `json:"user"` // who made it, only for those who release files
 	Reason string    `json:"reason"`
 }
 
@@ -165,6 +175,7 @@ type stop struct {
 	Digest  string
 	Rows    []row
 	Folded  []folded
+	Before  *repeated
 }
 
 type answered struct{ Label, Value string } // no value: no answer
@@ -175,19 +186,48 @@ type filePage struct {
 	Stops    []stop
 	Audience string
 	Places   string
-	Open     bool // the request is still to be decided
-	Can      bool // the file can be withdrawn
-	Scan     bool // a new scan can be started
-	Replace  bool // the upload form can start with what was asked for
-	Withdraw bool // the question
+	Open     bool   // the request is still to be decided
+	Can      bool   // the file can be withdrawn
+	Again    string // the button that starts a scan or a release again
+	Withdraw bool   // the question
+	Replace  bool   // the upload form can start with what was asked for
+	Release  bool   // it can be released
+	Another  bool   // but only by somebody else
+	Form     *releaseForm
+	CanTurn  bool // it can be rejected
+	Reject   *rejectForm
+	Decided  *authorized
 	Problem  string
+	Details  string
+}
+
+// authorized is a release that has started.
+type authorized struct{ By, For, Until string }
+
+// drawing is what a page of a file shows besides the file.
+type drawing struct {
+	Withdraw bool
+	Form     *releaseForm
+	Late     bool // the form was sent, but the file has changed
+	Reject   *rejectForm
+	Problem  string
+	Details  string
 }
 
 func (u *ui) showFile(v *visit) error {
-	return u.drawFile(v, http.StatusOK, v.r.URL.Query().Has("withdraw"), "")
+	var d drawing
+	switch q := v.r.URL.Query(); {
+	case q.Has("withdraw"):
+		d.Withdraw = true
+	case q.Has("reject"):
+		d.Reject = &rejectForm{}
+	case q.Has("release"):
+		d.Form = u.newReleaseForm()
+	}
+	return u.drawFile(v, http.StatusOK, d)
 }
 
-func (u *ui) drawFile(v *visit, status int, ask bool, problem string) error {
+func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	var f file
 	path := "/api/v1/submissions/" + url.PathEscape(v.r.PathValue("id"))
 	if err := v.call(http.MethodGet, path, nil, &f); err != nil {
@@ -204,35 +244,64 @@ func (u *ui) drawFile(v *visit, status int, ask bool, problem string) error {
 			return err
 		}
 	}
-	page := filePage{file: f, Mine: f.Uploader.ID == v.me.ID, Scan: v.me.canScan(f), Problem: problem}
-	page.Stops = u.stops(f, changes, scans, v.me.can("submissions:read"))
+	before, err := v.before(f)
+	if err != nil {
+		return err
+	}
+	page := filePage{file: f, Mine: f.Uploader.ID == v.me.ID, Again: v.me.again(f), Problem: d.Problem, Details: d.Details}
+	page.Stops = u.stops(f, changes, scans, v.me)
+	for i, s := range page.Stops {
+		if s.Digest != "" {
+			page.Stops[i].Before = repeats(before)
+		}
+	}
 	if !page.Mine {
 		v.in = "/queue" // only those who release files see the files of others
 	}
 	page.Open = f.open() || f.State == "EVALUATING" || f.State == "RELEASING" || f.State == "RELEASE_FAILED"
 	page.Can = page.Mine && f.open() && v.me.can("submissions:cancel-own")
-	page.Withdraw = ask && page.Can
+	page.Withdraw = d.Withdraw && page.Can
 	if !v.me.can("submissions:create") {
 		page.Upload = nil
 	}
 	page.Replace = page.Mine && f.State == "REJECTED" && v.me.can("submissions:create") &&
 		(f.Audience == nil || len(f.Audience.Users) == 0) // the form offers groups only
-
-	var names []string
-	if a := f.Audience; a != nil {
-		if a.Uploader && page.Mine {
-			names = append(names, "You")
-		} else if a.Uploader {
-			names = append(names, visible(f.Uploader.Name)+" (uploader)")
-		}
-		for _, g := range a.Groups {
-			names = append(names, g.title())
-		}
-		for _, p := range a.Users {
-			names = append(names, visible(p.Name))
+	page.Release = v.me.canRelease(f)
+	page.Another = f.State == "PENDING_RELEASE" && (page.Mine || f.own()) && v.me.can("submissions:release") && !v.me.can("submissions:release-own")
+	page.CanTurn = v.me.canReject(f) && !page.Can // who can withdraw a file does not have to reject it
+	if page.CanTurn {
+		page.Reject = d.Reject
+	}
+	if d.Late {
+		var mine bool
+		page.Problem, page.Details, mine = v.me.late(f, changes[len(changes)-1], d.Form)
+		if mine {
+			return v.goTo(f.Address())
 		}
 	}
-	page.Audience = list(names)
+	if d.Form != nil && page.Release {
+		page.Form = d.Form
+		if d.Late {
+			d.Form.Refused, d.Form.Details, page.Problem, page.Details = page.Problem, page.Details, "", ""
+		} else if d.Form.Evaluation == "" {
+			d.Form.request(f)
+		}
+		d.Form.see(f)
+	}
+	if a := f.Authorization; a != nil {
+		page.Decided = &authorized{For: a.Audience.names(f, page.Mine), Until: "No end"}
+		if a.Ends != nil {
+			page.Decided.Until = u.until(*a.Ends)
+		}
+		for _, c := range changes {
+			if c.To == "RELEASING" && c.By == "policy" {
+				page.Decided.By = "Policy"
+			} else if c.To == "RELEASING" && c.User != nil {
+				page.Decided.By = v.me.call(*c.User)
+			}
+		}
+	}
+	page.Audience = f.Audience.names(f, page.Mine)
 	var places []string
 	for _, p := range f.Places {
 		places = append(places, place(p))
@@ -241,16 +310,44 @@ func (u *ui) drawFile(v *visit, status int, ask bool, problem string) error {
 	return v.show(status, "file", visible(f.Name), page)
 }
 
+// names lists who is meant, the uploader first.
+func (a *audience) names(f file, mine bool) string {
+	if a == nil {
+		return ""
+	}
+	var names []string
+	if a.Uploader && mine {
+		names = append(names, "You")
+	} else if a.Uploader {
+		names = append(names, visible(f.Uploader.Name)+" (uploader)")
+	}
+	for _, g := range a.Groups {
+		names = append(names, g.title())
+	}
+	for _, p := range a.Users {
+		names = append(names, visible(p.Name))
+	}
+	return list(names)
+}
+
+// call names a user the way this person reads it.
+func (m *me) call(p person) string {
+	if p.ID == m.ID {
+		return "You"
+	}
+	return visible(p.Name)
+}
+
 // stops turns the history into the steps that the page shows. A step that only leads to the next one is left out,
-// unless the file is there now. The scans have one step, where the last ones ended. full adds what is only for those who
-// release files.
-func (u *ui) stops(f file, changes []change, scans []scan, full bool) []stop {
+// unless the file is there now. The scans have one step, where the last ones ended. Those who release files see more.
+func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
+	full := who.can("submissions:read")
 	ended, asked := -1, -1 // the last scans, and the last request for an approval
 	for i, c := range changes {
-		switch c.To {
-		case "EVALUATING", "INSPECTION_FAILED":
+		switch {
+		case c.To == "INSPECTION_FAILED", c.To == "EVALUATING" && c.From != nil && *c.From == "INSPECTING": // not after a change of the policy
 			ended = i
-		case "PENDING_RELEASE":
+		case c.To == "PENDING_RELEASE":
 			asked = i
 		}
 	}
@@ -264,7 +361,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, full bool) []stop {
 	}
 	var stops []stop
 	var before time.Time
-	var decided string // who started the release
+	var decided change // who started the release
 	for i, c := range changes {
 		s := stop{Head: stateOf(c.To)}
 		if s.Head.Tone == "wait" || s.Head.Tone == "closed" {
@@ -318,13 +415,15 @@ func (u *ui) stops(f file, changes []change, scans []scan, full bool) []stop {
 			}
 		case "INSPECTING", "RELEASING":
 			if c.To == "RELEASING" {
-				decided = c.By
+				decided = c
 			}
 			if i < len(changes)-1 {
 				continue
 			}
 			if c.To == "INSPECTING" {
 				s.Rows = progress(running)
+			} else {
+				s.Head.Text, s.Said, s.Text = "Copying and checking the copy", "", ""
 			}
 		case "PENDING_RELEASE":
 			if i != asked {
@@ -335,10 +434,17 @@ func (u *ui) stops(f file, changes []change, scans []scan, full bool) []stop {
 				policy(&s)
 			}
 		case "RELEASED", "REJECTED":
-			if c.To == "RELEASED" && decided != "" {
-				c.By = decided // the last step, the copy, is done by the system
+			if c.To == "RELEASED" && decided.By != "" {
+				c.By, c.User = decided.By, decided.User // the last step, the copy, is done by the system
+				if c.By == "person" {
+					s.Said = decided.Reason
+				}
 			}
-			s.Head.Text += map[string]string{"person": " by a person", "policy": " by policy"}[c.By]
+			if c.User != nil {
+				s.Head.Text += " by " + strings.Replace(who.call(*c.User), "You", "you", 1)
+			} else {
+				s.Head.Text += map[string]string{"person": " by a person", "policy": " by policy"}[c.By]
+			}
 			if c.By == "policy" && f.Evaluation != nil {
 				policy(&s)
 			}
@@ -372,7 +478,7 @@ func (u *ui) withdrawFile(v *visit) error {
 	id := url.PathEscape(v.r.PathValue("id"))
 	err := v.call(http.MethodPost, "/api/v1/submissions/"+id+"/cancel", nil, nil)
 	if isRefusal(err, "state_conflict") {
-		return u.drawFile(v, http.StatusConflict, false, "Not withdrawn, the file is no longer open")
+		return u.drawFile(v, http.StatusConflict, drawing{Problem: "Not withdrawn, the file is no longer open"})
 	}
 	if err != nil {
 		return err

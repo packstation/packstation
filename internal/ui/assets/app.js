@@ -216,6 +216,22 @@ function startPicker(picker) {
 }
 document.querySelectorAll('.picker').forEach(startPicker);
 
+// One line that says what the button will do.
+const release = document.querySelector('form.release');
+if (release) {
+  const sum = release.querySelector('.sum');
+  const say = () => {
+    const names = [...release.querySelectorAll('[name=uploader]:checked, .picked > li')].map((x) => x.dataset.title);
+    const some = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
+    const day = release.elements.until.value && new Date(`${release.elements.until.value}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    sum.textContent = !names.length ? 'No audience yet' : [some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0], ...(day ? [`until ${day}`] : [])].join(', ');
+  };
+  for (const type of ['input', 'change', 'picked']) release.addEventListener(type, say);
+  addEventListener('pageshow', say); // the browser may have filled in the form again
+  sum.hidden = false;
+  say();
+}
+
 // Who already can release own uploads starts with the tick. Taking it out revokes the right.
 const kinds = document.querySelectorAll('[name=kind]');
 const tick = () => {

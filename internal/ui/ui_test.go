@@ -43,7 +43,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if status == "429" {
 		w.Header().Set("Retry-After", "95")
 	}
-	w.WriteHeader(map[string]int{"200": 200, "201": 201, "204": 204, "303": 303, "400": 400, "401": 401, "403": 403, "404": 404, "409": 409, "422": 422, "429": 429, "500": 500, "503": 503}[status])
+	w.WriteHeader(map[string]int{"200": 200, "201": 201, "202": 202, "204": 204, "303": 303, "400": 400, "401": 401, "403": 403, "404": 404, "409": 409, "422": 422, "429": 429, "500": 500, "503": 503}[status])
 	_, _ = io.WriteString(w, body2)
 }
 

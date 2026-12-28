@@ -119,7 +119,7 @@ func TestShowScans(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", c.state, "a.bin", c.evaluation), itsHistory: c.history, itsScans: c.scans}
+			answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", c.state, "a.bin", c.evaluation), itsHistory: c.history, itsScans: c.scans, sameContent: noGrants}
 			h, _, log := newUI(t, answers)
 			page := text(ask(h, "GET", "/files/sub_1"))
 			has(t, "page", page, c.want...)
@@ -136,11 +136,11 @@ func TestShowScans(t *testing.T) {
 
 func TestScanAgain(t *testing.T) {
 	file := func(state string) string { return "200 " + sub("sub_1", state, "a.bin", "") }
-	answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: file("INSPECTION_FAILED"), itsHistory: grants(failed, received, started), itsScans: grants(noAnswer), retryFile: file("QUARANTINED")}
+	answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: file("INSPECTION_FAILED"), itsHistory: grants(failed, received, started), itsScans: grants(noAnswer), sameContent: noGrants, retryFile: file("QUARANTINED")}
 	h, f, _ := newUI(t, answers)
 	for back, want := range map[string]string{"": "/files/sub_1", "/queue/retry": "/queue/retry", "/queue/retry?file=a": "/queue/retry?file=a", "/queue/retryx": "/files/sub_1", "https://other.example/queue/retry": "/files/sub_1"} {
 		f.got = nil
-		w := send(h, "/files/sub_1/scan", url.Values{"back": {back}})
+		w := send(h, "/files/sub_1/retry", url.Values{"back": {back}})
 		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != want {
 			t.Errorf("back to %q: %d to %q", back, w.Code, w.Header().Get("Location"))
 		}
@@ -150,11 +150,20 @@ func TestScanAgain(t *testing.T) {
 	}
 
 	answers[retryFile] = `409 {"code":"state_conflict","message":"x"}`
-	for state, want := range map[string]string{"INSPECTING": "A new scan has already started", "CANCELLED": "Not started, the file no longer needs a scan"} {
+	for state, want := range map[string]string{"INSPECTING": "A new scan has already started", "CANCELLED": "Not started, the file no longer needs it"} {
 		answers[oneFile] = file(state)
-		w := send(h, "/files/sub_1/scan", url.Values{})
+		w := send(h, "/files/sub_1/retry", url.Values{})
 		if has(t, state, text(w), want); w.Code != http.StatusConflict {
 			t.Errorf("%s: %d", state, w.Code)
+		}
+	}
+
+	answers[retryFile] = `409 {"code":"evaluation_outdated","message":"x"}`
+	for state, want := range map[string]string{"EVALUATING": "Not released, the file is checked again", "PENDING_RELEASE": "Not released, the file needs a new decision", "QUARANTINED": "Not released, the file is checked again", "RELEASING": "The release has already started again"} {
+		answers[oneFile] = file(state)
+		w := send(h, "/files/sub_1/retry", url.Values{})
+		if has(t, "release again, "+state, text(w), want); w.Code != http.StatusConflict {
+			t.Errorf("release again, %s: %d", state, w.Code)
 		}
 	}
 }
@@ -172,8 +181,8 @@ func TestQueueScans(t *testing.T) {
 
 	w := ask(h, "GET", "/queue/retry?file=")
 	has(t, "retry", text(w), "Scan again : e.bin", "Scan again : g.bin")
-	has(t, "retry", w.Body.String(), `action="/files/sub_5/scan"`, `name="back" value="/queue/retry?file="`)
-	hasNot(t, "retry", w.Body.String(), "/files/sub_6/scan")
+	has(t, "retry", w.Body.String(), `action="/files/sub_5/retry"`, `name="back" value="/queue/retry?file="`)
+	has(t, "retry", text(w), "Scan again : e.bin", "Retry : f.bin")
 
 	answers["GET /api/v1/me"] = aLimited
 	page := text(ask(h, "GET", "/queue/retry"))

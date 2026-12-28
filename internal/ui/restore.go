@@ -9,7 +9,7 @@ import (
 const restoreMode = "restore_mode"
 
 // paused are permissions that nobody can use in restore mode.
-var paused = []string{"submissions:create", "submissions:retry"}
+var paused = []string{"submissions:create", "submissions:retry", "submissions:release"}
 
 type restorePage struct {
 	At   string // of the restore that the person has seen

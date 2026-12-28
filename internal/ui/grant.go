@@ -125,17 +125,7 @@ func (u *ui) giveRole(v *visit) error {
 		f.From.Error = "Name a group or a user"
 	}
 	request := grantRequest{Role: f.Role}
-	if f.Until != "" {
-		day, err := time.ParseInLocation(time.DateOnly, f.Until, u.Zone)
-		end := day.AddDate(0, 0, 1) // the last day counts as a whole
-		switch {
-		case err != nil:
-			f.UntilError = "Enter a day such as 2026-12-31"
-		case !end.After(u.Now()):
-			f.UntilError = "This day has passed"
-		}
-		request.ExpiresAt = &end
-	}
+	request.ExpiresAt, f.UntilError = u.lastDay(f.Until)
 	if len(f.Mistakes()) > 0 {
 		return v.show(http.StatusUnprocessableEntity, "grant", "Give a role", f)
 	}

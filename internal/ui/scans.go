@@ -34,6 +34,7 @@ type result struct {
 
 // evaluation is what the policy said.
 type evaluation struct {
+	ID     string `json:"id"`
 	Reason struct {
 		Code string `json:"code"`
 		Rule string `json:"rule"`
@@ -307,25 +308,36 @@ func (from *uploads) covers(f file) bool {
 		})
 }
 
-// canScan reports whether this person can start a new scan of a file.
-func (m *me) canScan(f file) bool {
-	return f.State == "INSPECTION_FAILED" && m.can("submissions:retry") && m.Uploads.covers(f)
+// again names what this person can start again after it has failed. It is empty if there is nothing.
+func (m *me) again(f file) string {
+	if !m.can("submissions:retry") || !m.Uploads.covers(f) {
+		return ""
+	}
+	return map[string]string{"INSPECTION_FAILED": "Scan again", "RELEASE_FAILED": "Retry"}[f.State]
 }
 
-// scanAgain starts a new scan after one has failed.
-func (u *ui) scanAgain(v *visit) error {
+// retryFile starts a scan or a release again after it has failed.
+func (u *ui) retryFile(v *visit) error {
 	id := url.PathEscape(v.r.PathValue("id"))
 	err := v.call(http.MethodPost, "/api/v1/submissions/"+id+"/retry", nil, nil)
-	if isRefusal(err, "state_conflict") {
+	outdated := isRefusal(err, "evaluation_outdated") // the API has started another check instead of the release
+	if outdated || isRefusal(err, "state_conflict") {
 		var f file
 		if err := v.call(http.MethodGet, "/api/v1/submissions/"+id, nil, &f); err != nil {
 			return err
 		}
-		problem := "Not started, the file no longer needs a scan"
-		if f.State == "QUARANTINED" || f.State == "INSPECTING" {
+		problem := "Not started, the file no longer needs it"
+		switch {
+		case f.State == "RELEASING" || f.State == "RELEASED":
+			problem = "The release has already started again"
+		case outdated && f.State == "PENDING_RELEASE":
+			problem = "Not released, the file needs a new decision"
+		case outdated:
+			problem = "Not released, the file is checked again"
+		case f.State == "QUARANTINED" || f.State == "INSPECTING":
 			problem = "A new scan has already started"
 		}
-		return u.drawFile(v, http.StatusConflict, false, problem)
+		return u.drawFile(v, http.StatusConflict, drawing{Problem: problem})
 	}
 	if err != nil {
 		return err

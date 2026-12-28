@@ -2,19 +2,44 @@
 <header class="title" data-live="{{.Address}}"><h1><bdi>{{visible .Name}}</bdi></h1><dl class="meta"><div><dt class="vh">State</dt><dd>{{template "state" .Condition}}</dd></div>
 {{if not .Mine}}<div><dt>By</dt><dd>{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}, {{.}}{{end}}</dd></div>
 {{with .Uploader.Email}}<div><dt class="vh">Email of the uploader</dt><dd><a href="mailto:{{.}}">{{visible .}}</a></dd></div>{{end}}{{end}}{{with .Size}}<div><dt>Size</dt><dd class="value">{{.}}</dd></div>{{end}}</dl></header>
-{{with .Problem}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong></div></div>{{end}}
+{{with .Problem}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong>{{with $.Page.Details}}<p>{{.}}</p>{{end}}</div></div>{{end}}
 {{if .Withdraw}}<dialog open id="question" aria-labelledby="question-h" data-from="withdraw"><form class="stack" method="post" action="{{.Address}}/withdraw"><h2 id="question-h">Withdraw this file?</h2><p class="fn"><bdi>{{visible .Name}}</bdi></p><p>This cannot be undone</p>
 <div class="row"><button class="btn btn-stop" type="submit">Withdraw file</button><a class="btn" href="{{.Address}}" data-close autofocus>Keep file</a></div></form></dialog>{{end}}
+{{with .Reject}}<dialog open id="question" aria-labelledby="question-h" data-from="reject"><form class="stack" method="post" action="{{$.Page.Address}}/reject" novalidate><h2 id="question-h">Reject this file?</h2><p class="fn"><bdi>{{visible $.Page.Name}}</bdi></p><p>This cannot be undone</p>
+<div class="field"><label for="why">Reason</label><textarea class="input" id="why" name="reason" maxlength="2000" aria-required="true" aria-describedby="why-help{{if .Error}} why-error{{end}}"{{if .Error}} aria-invalid="true" autofocus{{end}}>{{.Reason}}</textarea>{{with .Error}}<span class="error" id="why-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<span class="help" id="why-help">The uploader reads this</span></div>
+<div class="row"><button class="btn btn-stop" type="submit">Reject file</button><a class="btn" href="{{$.Page.Address}}" data-close{{if not .Error}} autofocus{{end}}>Keep file</a></div></form></dialog>{{end}}
 <div class="note" data-live><section aria-labelledby="way"><h2 class="vh" id="way">What happened to this file</h2><ol class="path">
 {{range .Stops}}<li><span class="mark{{with .Head.Tone}} t-{{.}}{{end}}">{{template "icon" .Head.Icon}}</span><div class="stop-head"><h3{{with .Head.Tone}}{{if ne . "ok"}} class="t-{{.}}"{{end}}{{end}}>{{.Head.Text}}</h3><span class="value">{{.Time}}{{with .Policy}}, {{visible .}}{{end}}</span></div>
 <div class="stop-body">{{with .Answers}}<dl class="facts">{{range .}}<div><dt>{{visible .Label}}</dt><dd>{{with .Value}}{{.}}{{else}}<span class="muted">No answer</span>{{end}}</dd></div>{{end}}</dl>{{end}}
 {{- with .Said}}<p>"{{visible .}}"</p>{{end}}{{with .Text}}<p>{{visible .}}</p>{{end}}
 {{- with .Digest}}<p class="muted">SHA-256</p><p class="value digest">{{range fours .}}<span>{{.}}</span><wbr>{{end}}</p>{{end}}
+{{- with .Before}}<p{{if .Bad}} class="t-wait"{{end}}>Uploaded {{.Times}} before: {{range $i, $f := .Files}}{{if $i}}, {{end}}<a href="{{.Address}}">{{.What}} on {{day .Changed}}</a>{{end}}</p>{{end}}
 {{- with .Rows}}{{template "rows" .}}{{end}}{{range .Folded}}<details><summary>{{.Name}}</summary>{{template "rows" .Rows}}</details>{{end}}</div></li>
 {{end}}</ol></section>
-{{if .Open}}<div class="rule t-wait"></div><section class="request" aria-labelledby="asked"><h2 id="asked">Requested</h2><dl class="facts"><div><dt>For</dt><dd>{{with .Audience}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</dd></div><div><dt>Download from</dt><dd>{{.Places}}</dd></div></dl>
-{{if or .Can .Scan}}<div class="row">{{if .Scan}}<form method="post" action="{{.Address}}/scan"><button class="btn btn-primary" type="submit">Scan again</button></form>{{end}}
+{{if .Form}}<div class="rule t-wait"></div>{{template "release" .}}
+{{else if .Open}}<div class="rule t-wait"></div><section class="request" aria-label="Release">{{with .Decided}}<dl class="facts">{{with .By}}<div><dt>Approved by</dt><dd>{{.}}</dd></div>{{end}}<div><dt>For</dt><dd>{{.For}}</dd></div><div><dt>Until</dt><dd>{{.Until}}</dd></div></dl>
+{{else}}<h2>Requested</h2><dl class="facts"><div><dt>For</dt><dd>{{with .Audience}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</dd></div><div><dt>Download from</dt><dd>{{.Places}}</dd></div></dl>{{end}}
+{{if .Another}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>Someone else has to release your file</strong></div></div>{{end}}
+{{if or .Can .Again .Release .CanTurn}}<div class="row">{{with .Again}}<form method="post" action="{{$.Page.Address}}/retry"><button class="btn btn-primary" type="submit">{{.}}</button></form>{{end}}
+{{- if .Release}}<a class="btn{{if not .Risk}} btn-primary{{end}}" href="{{.Address}}?release#release">{{if .Risk}}{{.Go}}{{else}}Release{{end}}</a>{{end}}
+{{- if .CanTurn}}<a class="btn btn-stop" id="reject" href="{{.Address}}?reject">Reject</a>{{end}}
 {{- if .Can}}{{if .Upload}}<a class="btn btn-primary" href="{{.Address}}/upload">Choose the file</a>{{end}}<a class="btn btn-stop" id="withdraw" href="{{.Address}}?withdraw">Withdraw file</a>{{end}}</div>{{end}}</section>
 {{else if .Replace}}<div class="rule t-stop"></div><div class="request"><div class="row"><a class="btn btn-primary" href="/files/new?from={{.ID}}">Upload a new version</a></div></div>{{end}}</div>{{end}}{{end}}
 
 {{define "rows"}}<dl class="facts">{{range $row := .}}<div><dt>{{.Name}}</dt><dd>{{with .State}}{{template "state" .}}{{end}}{{.Text}}{{with .Value}}<span class="value">{{.}}</span>{{end}}{{with .Small}}<small>{{.}}</small>{{end}}{{with .More}}<details><summary>{{len .}} more</summary><ul{{if $row.Value}} class="value"{{end}}>{{range .}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</dd></div>{{end}}</dl>{{end}}
+
+{{define "release"}}<form class="request release" id="release" method="post" action="{{.Address}}/release" novalidate>
+<h2{{if .Risk}} class="risk t-wait"{{end}}>{{with .Risk}}{{template "icon" "warn"}}{{.}}{{else}}Release{{end}}</h2>
+<div class="same-file"><p class="fn"><bdi>{{visible .Name}}</bdi></p>{{with .Object}}<p class="value digest">{{range fours .Digest.Value}}<span>{{.}}</span><wbr>{{end}}</p>{{end}}</div>
+{{with .Form}}<input type="hidden" name="evaluation" value="{{.Evaluation}}"><input type="hidden" name="policy" value="{{.Policy}}">
+{{with .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not released</strong><ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul></div></div>
+{{else}}{{if .Refused}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>{{.Refused}}</strong>{{with .Details}}<p>{{.}}</p>{{end}}</div></div>{{end}}{{end}}
+<div class="columns"><fieldset><legend>Who</legend><div class="stack">
+  <label class="check"><input type="checkbox" name="uploader" value="yes" data-title="{{if $.Mine}}You{{else}}{{visible $.Uploader.Name}}{{end}}"{{if .Uploader}} checked{{end}}><span>{{if $.Mine}}You{{else}}{{visible $.Uploader.Name}}{{end}}</span><span class="help">Uploader</span></label>
+  {{template "picker" .People}}</div></fieldset>
+<div class="field"><label for="until">Last day, optional</label><input class="input short" id="until" name="until" type="date" value="{{.Until}}" max="{{.Last}}" aria-describedby="until-zone{{if .UntilError}} until-error{{end}}"{{if .UntilError}} aria-invalid="true"{{end}}><span class="help" id="until-zone">Until the end of the day, {{.Zone}}</span>
+  {{with .UntilError}}<span class="error" id="until-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+{{if .NeedsReason}}<div class="field wide"><label for="reason">Reason</label><textarea class="input" id="reason" name="reason" maxlength="2000" aria-required="true"{{if .ReasonError}} aria-invalid="true" aria-describedby="reason-error"{{end}}>{{.Reason}}</textarea>
+  {{with .ReasonError}}<span class="error" id="reason-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{end}}</div>{{end}}
+<div class="actions"><p class="sum" aria-live="polite" hidden></p><div class="row"><button class="btn btn-primary" type="submit">{{.Go}}</button><a class="btn" href="{{.Address}}">Back</a>{{if .CanTurn}}<a class="btn btn-stop" id="reject" href="{{.Address}}?reject">Reject</a>{{end}}</div></div>
+</form>{{end}}

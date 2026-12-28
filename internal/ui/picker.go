@@ -43,7 +43,7 @@ func (e entry) Name() string {
 type picker struct {
 	Name   string // of the text field. What was chosen is sent as <Name>_chosen.
 	Label  string
-	Finds  string // groups, audience: groups that can get a file, users, provider: users of single sign-on, all, people: all without service accounts, or members: whoever can be in a group of Packstation
+	Finds  string // groups, audience: groups that can get a file, users, provider: users of single sign-on, all, people: all without service accounts, readers: whoever can get a file, or members: whoever can be in a group of Packstation
 	One    bool
 	Help   string
 	Text   string
@@ -111,12 +111,12 @@ func (v *visit) find(what, text string) ([]entry, error) {
 			}
 			for _, g := range groups.Items {
 				// Everyone has a row of their own on the page of the roles, and groups of Packstation cannot be members.
-				if g.Name == everyone && what != "audience" || what == "members" && strings.HasPrefix(g.Name, localGroup) {
+				if g.Name == everyone && what != "audience" && what != "readers" || what == "members" && strings.HasPrefix(g.Name, localGroup) {
 					continue
 				}
 				e := entry{Group: true, ID: g.Name, Title: g.title(), Unseen: !g.Seen}
 				switch what {
-				case "all", "people":
+				case "all", "people", "readers":
 					e.Kind = "Group"
 				case "members":
 					e.Kind = "Directory group"
@@ -161,7 +161,7 @@ func (v *visit) find(what, text string) ([]entry, error) {
 func (u *ui) showFound(v *visit) error {
 	q := v.r.URL.Query()
 	what := q.Get("in")
-	if !slices.Contains([]string{"groups", "audience", "users", "provider", "all", "people", "members"}, what) {
+	if !slices.Contains([]string{"groups", "audience", "users", "provider", "all", "people", "members", "readers"}, what) {
 		what = "all"
 	}
 	found, err := v.find(what, strings.TrimSpace(q.Get("q")))
@@ -175,7 +175,7 @@ func (u *ui) showFound(v *visit) error {
 			found = append(found, last)
 		}
 	}
-	if what != "audience" { // who uploads cannot read the grants, and does not need them
+	if what != "audience" && what != "readers" { // who uploads or releases cannot read the grants, and does not need them
 		grants, err := v.grants()
 		if err != nil {
 			return err
