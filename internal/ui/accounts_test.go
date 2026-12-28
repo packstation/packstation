@@ -215,3 +215,53 @@ func TestGiveRoleToThisUser(t *testing.T) {
 		t.Errorf("unknown: %d", w.Code)
 	}
 }
+
+func TestEditAccount(t *testing.T) {
+	const patch = "PATCH /api/v1/service-accounts/usr_1"
+	saved := "200 " + acc("usr_1", "ci", "")
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", `,"description":"Nightly"`)})
+	page := ask(h, "GET", accountPath+"/edit").Body.String()
+	has(t, "form", page, "<h1>Edit ci</h1>", `action="/access/accounts/usr_1/edit"`, `value="Nightly"`, `<li data-title="ops">`, `<li data-title="Ada[U&#43;202E]">`, "replace the tokens too", ">Save</button>")
+	hasNot(t, "form", page, `name="name"`, "Create")
+
+	for name, tt := range map[string]struct {
+		form, answer, sent string
+		status             int
+		says               string
+	}{
+		"both":          {"description=New&responsible_chosen=" + adaEntry, saved, `{"description":"New","responsible":{"groups":[],"users":["u-1"]}}`, 303, ""},
+		"no text":       {"description=&responsible_chosen=" + opsEntry, saved, `{"description":null,"responsible":{"groups":["ops"],"users":[]}}`, 303, ""},
+		"not renamed":   {"name=other&responsible_chosen=" + opsEntry, saved, `{"description":null,"responsible":{"groups":["ops"],"users":[]}}`, 303, ""},
+		"nobody":        {"description=New", saved, "", 422, "Edit ci Not saved Name a user or a group"},
+		"a user is out": {"responsible_chosen=" + adaEntry, fmt.Sprintf(invalid, "responsible.users[0]", "No such user."), `{"description":null,"responsible":{"groups":[],"users":["u-1"]}}`, 422, "No such user."},
+	} {
+		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", ""), patch: tt.answer})
+		w := send(h, accountPath+"/edit", values(t, tt.form))
+		if w.Code != tt.status || tt.status == 303 && w.Header().Get("Location") != accountPath {
+			t.Errorf("%s: %d %v", name, w.Code, w.Header())
+		}
+		if got := strings.TrimPrefix(f.changes(), patch); got != tt.sent {
+			t.Errorf("%s: sent %q", name, got)
+		}
+		has(t, name, text(w), tt.says)
+	}
+}
+
+// The value is only in this answer. A page that cannot be drawn must not take it away.
+func TestTokenWithoutPage(t *testing.T) {
+	const value = "pks_0123456789"
+	for name, broken := range map[string]string{"tokens": listIssued, "roles": itsAccess} {
+		answers := map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", ""), listIssued: noGrants, itsAccess: noRoles, issueOne: `201 {"name":"nightly","value":"` + value + `"}`}
+		answers[broken] = `500 {"code":"internal"}`
+		h, _, log := newUI(t, answers)
+		w := send(h, accountPath+"/tokens", values(t, "name=nightly&until=2027-01-31"))
+		if w.Code != http.StatusOK {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+		has(t, name, w.Body.String(), value, `href="/access/accounts/usr_1" data-close`)
+		hasNot(t, name, w.Body.String(), "None", "Turn off", "New token")
+		if !strings.Contains(log.String(), "page after a new token") || strings.Contains(log.String(), value) {
+			t.Errorf("%s: log: %s", name, log)
+		}
+	}
+}

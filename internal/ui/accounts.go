@@ -164,8 +164,9 @@ func (v *visit) rolesOfUsers() (map[string][]string, error) {
 	return held, nil
 }
 
-// accountForm creates a service account.
+// accountForm creates or changes a service account.
 type accountForm struct {
+	Of                            *account // the one that changes
 	Name, NameError               string
 	Description, DescriptionError string
 	Responsible                   picker
@@ -193,7 +194,29 @@ func (u *ui) showAccountForm(v *visit) error {
 	if !v.me.can("rbac:manage") {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
-	return v.show(http.StatusOK, "account-new", "Create a service account", newAccountForm())
+	return v.show(http.StatusOK, "account-form", "Create a service account", newAccountForm())
+}
+
+func changeAccountForm(a *account) *accountForm {
+	f := newAccountForm()
+	f.Of, f.Name, f.Description = a, a.Name, a.Description
+	f.Responsible.Help = "Users or groups. They cannot release what this account uploads. If you change them, replace the tokens too."
+	return f
+}
+
+func (u *ui) showAccountChange(v *visit) error {
+	a, err := v.readAccount()
+	if err != nil {
+		return err
+	}
+	f := changeAccountForm(&a)
+	for _, g := range a.Responsible.Groups {
+		f.Responsible.Chosen = append(f.Responsible.Chosen, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group"})
+	}
+	for _, p := range a.Responsible.Users {
+		f.Responsible.Chosen = append(f.Responsible.Chosen, entry{ID: p.ID, Title: visible(p.Name), Source: p.Source})
+	}
+	return v.show(http.StatusOK, "account-form", "Edit "+visible(a.Name), f)
 }
 
 func (u *ui) createAccount(v *visit) error {
@@ -202,7 +225,23 @@ func (u *ui) createAccount(v *visit) error {
 		return err
 	}
 	f := newAccountForm()
-	f.Name, f.Description = strings.TrimSpace(in.Get("name")), strings.TrimSpace(in.Get("description"))
+	f.Name = strings.TrimSpace(in.Get("name"))
+	return v.saveAccount(f, "Create a service account")
+}
+
+func (u *ui) changeAccount(v *visit) error {
+	if _, err := v.form(); err != nil {
+		return err
+	}
+	a, err := v.readAccount()
+	if err != nil {
+		return err
+	}
+	return v.saveAccount(changeAccountForm(&a), "Edit "+visible(a.Name))
+}
+
+func (v *visit) saveAccount(f *accountForm, title string) error {
+	f.Description = strings.TrimSpace(v.r.PostForm.Get("description"))
 	if err := v.readPicker(&f.Responsible); err != nil {
 		return err
 	}
@@ -212,7 +251,7 @@ func (u *ui) createAccount(v *visit) error {
 	if len(f.Responsible.Chosen) == 0 && f.Responsible.Error == "" {
 		f.Responsible.Error = "Name a user or a group"
 	}
-	again := func(status int) error { return v.show(status, "account-new", "Create a service account", f) }
+	again := func(status int) error { return v.show(status, "account-form", title, f) }
 	if len(f.Mistakes()) > 0 {
 		return again(http.StatusUnprocessableEntity)
 	}
@@ -225,14 +264,21 @@ func (u *ui) createAccount(v *visit) error {
 			responsible.Users = append(responsible.Users, e.ID)
 		}
 	}
-	request := map[string]any{"name": f.Name, "responsible": responsible}
+	request := map[string]any{"responsible": responsible}
+	method, path := http.MethodPost, "/api/v1/service-accounts"
+	if f.Of == nil {
+		request["name"] = f.Name
+	} else {
+		method, path = http.MethodPatch, path+"/"+url.PathEscape(f.Of.ID)
+		request["description"] = nil // takes it away
+	}
 	if f.Description != "" {
 		request["description"] = f.Description
 	}
-	var created account
-	err = v.call(http.MethodPost, "/api/v1/service-accounts", request, &created)
+	var saved account
+	err := v.call(method, path, request, &saved)
 	if err == nil {
-		return v.goTo(created.Address())
+		return v.goTo(saved.Address())
 	}
 	if isRefusal(err, "already_exists") {
 		f.NameError = "This name is taken"
@@ -307,6 +353,7 @@ type accountPage struct {
 	Uses   []use // the roles
 	New    *tokenForm
 	Shown  *secret
+	Alone  bool // nothing else could be read
 	Revoke *token
 	Off    bool // the question before the account is turned off
 	Zone   string
@@ -410,7 +457,13 @@ func (u *ui) createToken(v *visit) error {
 	err = v.call(http.MethodPost, "/api/v1/service-accounts/"+url.PathEscape(a.ID)+"/tokens", request, &created)
 	if err == nil {
 		page.New, page.Shown = nil, &created
-		return u.drawAccount(v, http.StatusOK, page) // the only answer with the value
+		// This is the only answer with the value, so it has to come even if the rest of the page does not.
+		if err := u.drawAccount(v, http.StatusOK, page); err != nil {
+			u.Log.Warn("page after a new token", "error", err)
+			page.Alone = true
+			return v.show(http.StatusOK, "account", visible(a.Name), page)
+		}
+		return nil
 	}
 	var no *refusal
 	if !errors.As(err, &no) {
