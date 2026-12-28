@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Runs dist/packstation with PostgreSQL and an identity provider in containers. Ctrl+C stops all three.
+# For development only: the passwords are public. PORT changes the port of the API.
+# The database is new on every start. Stored files stay in dist/dev, where nothing refers to them any more.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+POSTGRES=docker.io/library/postgres:17.11-alpine
+DEX=ghcr.io/dexidp/dex:v2.46.1
+port=${PORT:-8080}
+dir=$PWD/dist/dev
+info=$dir/running.env # for scripts/token.sh, empty while nothing runs
+
+free() { python3 -c 'import socket, sys; s = socket.socket(); s.bind(("127.0.0.1", int(sys.argv[1]))); print(s.getsockname()[1])' "$1" 2>/dev/null; }
+
+mkdir -p "$dir/quarantine" "$dir/release"
+! podman container exists packstation-dev-db || {
+  echo "make dev is already running. If not, run: podman stop packstation-dev-db packstation-dev-dex" >&2
+  exit 1
+}
+free "$port" >/dev/null || { echo "port $port is in use, choose another one: make dev PORT=8090" >&2; exit 1; }
+dex_port=$(free 0) # the address is part of every token, so it has to be known before Dex starts
+
+ids=()
+server=
+cleanup() {
+  [ -z "$server" ] || { kill "$server" 2>/dev/null && wait "$server"; } || true
+  : >"$info"
+  [ ${#ids[@]} -eq 0 ] || podman stop -t 1 "${ids[@]}" >/dev/null # --rm removes them
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+
+wait_for() { # name, container, command
+  local name=$1 id=$2 tries=0
+  shift 2
+  until "$@" >/dev/null 2>&1; do
+    [ $((tries += 1)) -le 60 ] || { podman logs --tail 15 "$id" >&2; echo "$name does not start" >&2; exit 1; }
+    sleep 0.5
+  done
+}
+
+export PACKSTATION_OIDC_ISSUER="http://127.0.0.1:$dex_port/dex"
+sed "s#^issuer: .*#issuer: $PACKSTATION_OIDC_ISSUER#" scripts/dex.yaml >"$dir/dex.yaml"
+
+ids+=("$(podman run -d --rm --name packstation-dev-db -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=dev "$POSTGRES" -c fsync=off)")
+ids+=("$(podman run -d --rm --name packstation-dev-dex -p "127.0.0.1:$dex_port:5556" -v "$dir/dex.yaml:/etc/dex/config.yaml:ro,z" "$DEX" dex serve /etc/dex/config.yaml)")
+# Over TCP: while the image sets itself up, the server listens on its socket only.
+wait_for PostgreSQL packstation-dev-db podman exec packstation-dev-db pg_isready -q -h 127.0.0.1 -U postgres
+wait_for Dex packstation-dev-dex curl -fs "$PACKSTATION_OIDC_ISSUER/.well-known/openid-configuration"
+
+podman exec -i packstation-dev-db psql -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres <<'SQL'
+CREATE ROLE packstation_owner LOGIN PASSWORD 'dev';
+CREATE ROLE packstation LOGIN PASSWORD 'dev';
+CREATE DATABASE packstation OWNER packstation_owner;
+SQL
+address=$(podman port packstation-dev-db 5432/tcp)
+export PACKSTATION_DATABASE_URL="postgres://packstation:dev@$address/packstation?sslmode=disable"
+export PACKSTATION_LISTEN="127.0.0.1:$port" PACKSTATION_OIDC_ALLOW_HTTP=true PACKSTATION_OIDC_API_AUDIENCES=packstation
+export PACKSTATION_QUARANTINE_PATH="$dir/quarantine" PACKSTATION_RELEASE_PATH="$dir/release"
+
+PACKSTATION_DATABASE_MIGRATION_URL="postgres://packstation_owner:dev@$address/packstation?sslmode=disable" dist/packstation migrate
+dist/packstation init --admin-group research/admins
+dist/packstation grant --role releaser --group research/releasers
+dist/packstation grant --role submitter --group research
+
+echo "issuer=$PACKSTATION_OIDC_ISSUER" >"$info"
+cat <<TEXT
+
+API:      http://127.0.0.1:$port
+Users:    ada (admin), rob (releaser), uma (submitter)
+Example:  curl -H "Authorization: Bearer \$(make -s token WHO=uma)" http://127.0.0.1:$port/api/v1/me
+Database: podman exec -it packstation-dev-db psql -U postgres packstation
+
+Press Ctrl+C to stop. The next start begins with an empty database.
+
+TEXT
+dist/packstation serve &
+server=$!
+wait "$server"

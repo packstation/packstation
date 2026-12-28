@@ -11,9 +11,13 @@ GOLANGCILINT_VERSION ?= v2.16.0
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all build image test test-s3 test-db test-dex cover vet fmt lint api-docs
+.PHONY: all help build image dev token check test test-s3 test-db test-dex cover vet fmt fmt-check tidy-check lint api-docs
 
 all: build
+
+## help: list the commands
+help:
+	@sed -n 's/^## //p' Makefile | awk '{name = $$1; sub(/:$$/, "", name); sub(/^[^ ]* /, ""); printf "%-10s %s\n", name, $$0}'
 
 ## build: compile the binary into dist/
 build:
@@ -25,6 +29,19 @@ build:
 image:
 	podman build --build-arg VERSION=$(VERSION) -t $(IMAGE) -f Containerfile .
 
+## dev: run Packstation with a new database and test users (needs podman; PORT=8080)
+dev: build
+	@PORT="$(PORT)" scripts/dev.sh
+
+## token: print an access token for make dev (WHO=ada, rob or uma)
+token:
+	@WHO="$(WHO)" scripts/token.sh
+
+## check: the code checks and tests of CI, several at a time (needs podman)
+check:
+	@$(MAKE) --no-print-directory -j4 -Otarget fmt-check tidy-check vet lint test test-db test-s3 test-dex
+	@echo "all checks passed"
+
 ## test: unit tests with the race detector and coverage
 test:
 	$(GO) test $(RACE) -covermode=atomic -coverprofile=coverage.out -coverpkg=./... ./...
@@ -33,9 +50,9 @@ test:
 test-s3:
 	@GO="$(GO)" scripts/test-s3.sh $(RACE)
 
-## test-db: tests that need PostgreSQL, against a server in a container (needs podman)
+## test-db: tests that need PostgreSQL, against a server in a container (needs podman; PKG=./internal/access for one package)
 test-db:
-	@GO="$(GO)" scripts/test-db.sh $(RACE)
+	@GO="$(GO)" PKG="$(PKG)" scripts/test-db.sh $(RACE)
 
 ## test-dex: sign-in with a real identity provider in a container (needs podman)
 test-dex:
@@ -49,8 +66,15 @@ cover: test
 vet:
 	$(GO) vet ./...
 
+## fmt: format the code
 fmt:
 	gofmt -l -w .
+
+fmt-check:
+	@files=$$(gofmt -l .); [ -z "$$files" ] || { echo "run make fmt:" $$files >&2; exit 1; }
+
+tidy-check:
+	$(GO) mod tidy -diff
 
 ## lint: run golangci-lint (config: .golangci.yml)
 lint:
