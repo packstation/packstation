@@ -1,0 +1,310 @@
+package inspection_test
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/podcd/packstation/internal/inspection"
+	"github.com/podcd/packstation/internal/queue"
+	"github.com/podcd/packstation/internal/workflow"
+)
+
+const head = "scanners: {required: [%s], maxEvidenceAge: 72h, maxSignatureAge: 48h}\nsuspicious: review\nunknown: deny\ndefault: approval\n"
+
+var (
+	digest = strings.Repeat("a", 64)
+	system = audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"}
+	worker = audit.Source{Actor: audit.Actor{Type: audit.Worker, ID: "cmp_1", Name: "worker-1"}, CorrelationID: "scan"}
+)
+
+type env struct {
+	*testing.T
+	*inspection.Inspections
+}
+
+func setup(t *testing.T, scanners, rules string) env {
+	t.Helper()
+	db := dbtest.New(t)
+	e := env{t, &inspection.Inspections{DB: db, Queue: queue.New(db, queue.Config{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 0})}}
+	e.exec("INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 's', 'Ada')")
+	e.policy(fmt.Sprintf(head, scanners) + rules)
+	return e
+}
+
+func (e env) exec(sql string, args ...any) {
+	e.Helper()
+	if _, err := e.DB.Exec(e.Context(), sql, args...); err != nil {
+		e.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func (e env) policy(document string) {
+	e.Helper()
+	e.exec("INSERT INTO policy_versions (version, document) SELECT coalesce(max(version), 0) + 1, $1 FROM policy_versions", document)
+}
+
+func text(t *testing.T, db *pgxpool.Pool, sql string, args ...any) string {
+	t.Helper()
+	var v string
+	if err := db.QueryRow(t.Context(), "SELECT coalesce(("+sql+")::text, '')", args...).Scan(&v); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return v
+}
+
+func (e env) in(f func(tx pgx.Tx) error) {
+	e.Helper()
+	if err := pgx.BeginFunc(e.Context(), e.DB, f); err != nil {
+		e.Fatal(err)
+	}
+}
+
+// file adds a submission that waits for its scans.
+func (e env) file(audience *workflow.Audience, scanners ...string) (submission string) {
+	e.Helper()
+	e.in(func(tx pgx.Tx) (err error) {
+		submission, err = workflow.Create(e.Context(), tx, workflow.Submission{
+			Source:         audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada", Source: "i"}, CorrelationID: "c"},
+			UploaderGroups: []string{"staff"}, Filename: "a.zip", Audience: audience, Destinations: []string{"main"},
+		})
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(e.Context(), "INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ($1, $1, $2, 5, $1)", submission, digest); err != nil {
+			return err
+		}
+		if err = queue.AddScans(e.Context(), tx, submission, scanners); err != nil {
+			return err
+		}
+		return workflow.Move(e.Context(), tx, workflow.Step{Source: system, Submission: submission, To: workflow.Quarantined})
+	})
+	return submission
+}
+
+func (e env) take(scanner string) queue.Hold {
+	e.Helper()
+	j, err := e.Queue.TakeScan(e.Context(), []string{scanner}, worker)
+	if err != nil {
+		e.Fatalf("take %s: %v", scanner, err)
+	}
+	return j.Hold
+}
+
+func result(verdict string, findings ...string) inspection.Report {
+	now := time.Now()
+	r := inspection.Report{Verdict: verdict, Digest: digest, Bytes: 5, AdapterVersion: "1", EngineVersion: "2", SignatureVersion: "3", SignatureTime: &now}
+	for _, f := range findings {
+		r.Findings = append(r.Findings, inspection.Finding{Code: f})
+	}
+	return r
+}
+
+func (e env) scan(scanner, verdict string) {
+	e.Helper()
+	if err := e.Submit(e.Context(), e.take(scanner), result(verdict), worker); err != nil {
+		e.Fatalf("%s: %v", scanner, err)
+	}
+}
+
+func (e env) state(submission, want string) {
+	e.Helper()
+	if got := text(e.T, e.DB, "SELECT state FROM submissions WHERE id = $1", submission); got != want {
+		e.Errorf("the state is %s, not %s: %s", got, want, text(e.T, e.DB, "SELECT state_reason FROM submissions WHERE id = $1", submission))
+	}
+}
+
+const automatic = "rules: [{name: fast, audienceGroups: [research], destinations: [main], release: automatic}]\n"
+
+func TestOutcomes(t *testing.T) {
+	e := setup(t, "clamav", automatic)
+	research := &workflow.Audience{Groups: []string{"research"}}
+	old := time.Now().Add(-72 * time.Hour)
+	for name, tt := range map[string]struct {
+		audience *workflow.Audience
+		report   inspection.Report
+		state    string
+		code     string
+	}{
+		"automatic":            {research, result("CLEAN"), "RELEASING", "ALLOW_AUTOMATIC rule"},
+		"by a person":          {nil, result("CLEAN"), "PENDING_RELEASE", "REQUIRE_APPROVAL default"},
+		"malware":              {research, result("MALICIOUS", "Eicar"), "REJECTED", "DENY malicious"},
+		"suspicious":           {research, result("SUSPICIOUS", "Heur"), "PENDING_RELEASE", "REQUIRE_APPROVAL suspicious"},
+		"not scanned in full":  {research, result("UNKNOWN", "Limit"), "REJECTED", "DENY unknown"},
+		"old signatures":       {research, func() inspection.Report { r := result("CLEAN"); r.SignatureTime = &old; return r }(), "INSPECTION_FAILED", "INDETERMINATE signatures_too_old"},
+		"no age of signatures": {research, func() inspection.Report { r := result("CLEAN"); r.SignatureTime = nil; return r }(), "INSPECTION_FAILED", "INDETERMINATE signatures_too_old"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := env{t, e.Inspections}
+			sub := e.file(tt.audience, "clamav")
+			if err := e.Submit(t.Context(), e.take("clamav"), tt.report, worker); err != nil {
+				t.Fatal(err)
+			}
+			e.state(sub, tt.state)
+			if got := text(t, e.DB, "SELECT outcome || ' ' || reason_code FROM evaluations WHERE submission_id = $1", sub); got != tt.code {
+				t.Errorf("the evaluation is %q, not %q", got, tt.code)
+			}
+			released := "0 0"
+			if tt.state == "RELEASING" {
+				released = "1 1"
+			}
+			if got := text(t, e.DB, `SELECT (SELECT count(*) FROM jobs WHERE submission_id = $1 AND kind = 'release') || ' ' ||
+				(SELECT count(*) FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = $1 AND policy_rule = 'fast')`, sub); got != released {
+				t.Errorf("release jobs and authorizations: %s, not %s", got, released)
+			}
+		})
+	}
+}
+
+func TestWhatIsStored(t *testing.T) {
+	e := setup(t, "clamav", "rules: [{name: no, audienceGroups: ['local:guests'], release: deny}]\n")
+	e.exec("INSERT INTO groups (id, name, seen) VALUES ('grp_1', 'local:team', false), ('grp_2', 'local:guests', false)")
+	e.exec("INSERT INTO group_members (id, group_name, user_id) VALUES ('mbr_1', 'local:team', 'usr_1')")
+	sub := e.file(&workflow.Audience{Groups: []string{"local:team"}}, "clamav")
+	h := e.take("clamav")
+	r := result("SUSPICIOUS", "Heuristics.X")
+	r.CoverageGaps = []string{"macros"}
+	if err := e.Submit(t.Context(), h, r, worker); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(t, e.DB, `
+		SELECT concat_ws('|', v.verdict, v.findings, v.coverage_gaps, v.bytes, v.adapter_version, v.engine_version, v.signature_version,
+			v.started_at = j.taken_at, v.finished_at BETWEEN v.started_at AND clock_timestamp())
+		FROM evidence v JOIN jobs j ON j.id = v.job_id WHERE j.id = $1`, h.Job); got != `SUSPICIOUS|[{"code": "Heuristics.X", "summary": ""}]|{macros}|5|1|2|3|t|t` {
+		t.Errorf("evidence: %s", got)
+	}
+	if got := text(t, e.DB, `
+		SELECT concat_ws('|', for_release, policy_version, uploader_groups, group_members, audience->'groups', destinations, reason_scanner, valid_until > now() + interval '71 hours',
+			(SELECT count(*) FROM evaluation_evidence WHERE evaluation_id = e.id)) FROM evaluations e WHERE submission_id = $1`, sub); got !=
+		`f|1|{staff}|{"local:team": {"users": ["usr_1"], "groups": []}, "local:guests": {"users": [], "groups": []}}|["local:team"]|{main}|clamav|t|1` {
+		t.Errorf("evaluation: %s", got)
+	}
+	if got := text(t, e.DB, `
+		SELECT string_agg(concat_ws(' ', actor_type, action, new_state, details->>'scanner', details->>'verdict', details->>'findings', correlation_id, digest IS NOT NULL, evaluation_id IS NOT NULL), ', ' ORDER BY seq)
+		FROM audit_events WHERE submission_id = $1 AND correlation_id = 'scan'`, sub); got !=
+		`worker submission.inspect INSPECTING scan t f, system submission.evaluate EVALUATING scan t f, worker submission.scan clamav SUSPICIOUS ["Heuristics.X"] scan t f, system submission.hold PENDING_RELEASE scan t t` {
+		t.Errorf("events: %s", got)
+	}
+}
+
+func TestAResultAboutAnotherFile(t *testing.T) {
+	e := setup(t, "clamav", "")
+	sub := e.file(nil, "clamav")
+	for i, change := range []func(*inspection.Report){
+		func(r *inspection.Report) { r.Digest = strings.Repeat("b", 64) },
+		func(r *inspection.Report) { r.Bytes = 4 },
+	} {
+		h := e.take("clamav")
+		r := result("CLEAN")
+		change(&r)
+		if err := e.Submit(t.Context(), h, r, worker); !errors.Is(err, inspection.ErrOtherFile) {
+			t.Fatal(err)
+		}
+		e.state(sub, "INSPECTING")
+		if got := text(t, e.DB, "SELECT attempts || status || error || (SELECT count(*) FROM evidence) FROM jobs WHERE id = $1", h.Job); got != fmt.Sprintf("%dwaitingThe result was about another file.0", i+1) {
+			t.Errorf("the job: %s", got)
+		}
+		// The attempt is over, so the right result comes too late.
+		if err := e.Submit(t.Context(), h, result("CLEAN"), worker); !errors.Is(err, queue.ErrNotHeld) {
+			t.Errorf("a second result: %v", err)
+		}
+	}
+}
+
+func TestEveryRequiredScannerHasToAnswer(t *testing.T) {
+	e := setup(t, "clamav, second", "")
+	sub := e.file(nil, "clamav", "second")
+	e.scan("second", "CLEAN")
+	e.state(sub, "INSPECTING")
+	if n := text(t, e.DB, "SELECT count(*) FROM evaluations"); n != "0" {
+		t.Errorf("%s evaluations before the last result", n)
+	}
+	e.scan("clamav", "CLEAN")
+	e.state(sub, "PENDING_RELEASE")
+}
+
+// Between the upload and the scan, the policy can ask for another scanner. The file never had a job for it.
+func TestAScannerThatWasAddedLater(t *testing.T) {
+	e := setup(t, "clamav", "")
+	sub := e.file(nil, "clamav")
+	e.policy(fmt.Sprintf(head, "clamav, second"))
+	e.scan("clamav", "CLEAN")
+	e.state(sub, "INSPECTION_FAILED")
+}
+
+func TestOldResults(t *testing.T) {
+	e := setup(t, "clamav, second", "")
+	e.policy(strings.Replace(fmt.Sprintf(head, "clamav, second"), "72h", "1s", 1))
+	sub := e.file(nil, "clamav", "second")
+	again := func() {
+		e.Helper()
+		e.scan("second", "CLEAN")
+		time.Sleep(1100 * time.Millisecond)
+		e.scan("clamav", "CLEAN")
+	}
+	again()
+	e.state(sub, "QUARANTINED") // both are scanned again, once
+	if n := text(t, e.DB, "SELECT count(*) FROM jobs WHERE status = 'waiting'"); n != "2" {
+		t.Errorf("%s new scans", n)
+	}
+	again()
+	e.state(sub, "INSPECTION_FAILED")
+}
+
+func TestANewScanDoesNotHideMalware(t *testing.T) {
+	e := setup(t, "clamav, second", "")
+	sub := e.file(nil, "clamav", "second")
+	e.scan("second", "MALICIOUS")
+	for range 3 { // the attempts of the other one
+		if _, err := e.Queue.Fail(t.Context(), e.take("clamav"), "x", worker); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.state(sub, "INSPECTION_FAILED")
+	e.in(func(tx pgx.Tx) error {
+		if err := queue.AddScans(t.Context(), tx, sub, []string{"clamav", "second"}); err != nil {
+			return err
+		}
+		return workflow.Move(t.Context(), tx, workflow.Step{Source: audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Source: "i"}, CorrelationID: "c"}, Submission: sub, To: workflow.Quarantined})
+	})
+	e.scan("second", "CLEAN")
+	e.scan("clamav", "CLEAN")
+	e.state(sub, "REJECTED")
+}
+
+// With a damaged policy nothing can be decided. The result is then not stored either, so the scan is tried again.
+func TestAllOrNothing(t *testing.T) {
+	e := setup(t, "clamav", "")
+	sub := e.file(nil, "clamav")
+	h := e.take("clamav")
+	e.policy("damaged")
+	if err := e.Submit(t.Context(), h, result("CLEAN"), worker); err == nil {
+		t.Fatal("no error with a damaged policy")
+	}
+	e.state(sub, "INSPECTING")
+	if got := text(t, e.DB, "SELECT status || (SELECT count(*) FROM evidence) FROM jobs"); got != "running0" {
+		t.Errorf("the job and its results: %s", got)
+	}
+}
+
+// A file can have many findings. The audit trail names a few, and the evidence has all of them.
+func TestManyFindings(t *testing.T) {
+	e := setup(t, "clamav", "")
+	e.file(nil, "clamav")
+	if err := e.Submit(t.Context(), e.take("clamav"), result("MALICIOUS", "a", "b", "c", "d", "e", "f"), worker); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(t, e.DB, "SELECT details->>'findings' FROM audit_events WHERE action = 'submission.scan'"); got != `["a", "b", "c", "d", "e"]` {
+		t.Errorf("audit trail: %s", got)
+	}
+	if got := text(t, e.DB, "SELECT jsonb_array_length(findings) FROM evidence"); got != "6" {
+		t.Errorf("evidence: %s", got)
+	}
+}

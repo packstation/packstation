@@ -95,7 +95,8 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	backgroundCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	background.Go(func() { audit.Export(backgroundCtx, db, events, log) })
-	jobs := queue.New(db, queue.Config{Hold: cfg.Jobs.Hold, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: cfg.Jobs.Pause})
+	scans := queue.Config{Hold: cfg.Jobs.Hold, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: cfg.Jobs.Pause}
+	jobs := queue.New(db, scans)
 	background.Go(func() { jobs.Run(backgroundCtx, log) })
 
 	u := cfg.Uploads
@@ -164,7 +165,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	return together(ctx,
 		func(ctx context.Context) error { return server.Run(ctx, ln, secure, server.Handler(options), log) },
 		func(ctx context.Context) error {
-			return server.Run(ctx, internal, ca.ServerTLS(time.Now, log), server.InternalHandler(server.InternalOptions{DB: reserved, CA: ca, Log: log}), log)
+			return server.Run(ctx, internal, ca.ServerTLS(time.Now, log), server.InternalHandler(server.InternalOptions{DB: reserved, CA: ca, Jobs: scans, Store: quarantine, Log: log}), log)
 		})
 }
 

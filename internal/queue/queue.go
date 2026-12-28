@@ -169,6 +169,36 @@ func lock(ctx context.Context, tx pgx.Tx, job string) (submission string, err er
 	return submission, err
 }
 
+// Held says whether the worker still holds the job and is still registered.
+func (q *Queue) Held(ctx context.Context, h Hold) (is bool, err error) {
+	err = q.db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM jobs WHERE "+held+") AND EXISTS (SELECT FROM components WHERE id = $2 AND removed_at IS NULL)",
+		h.Job, h.Holder, h.Attempt).Scan(&is)
+	if err != nil {
+		return false, fmt.Errorf("check job: %w", err)
+	}
+	return is, nil
+}
+
+// Object is the stored file that a job is about.
+type Object struct {
+	Key    string
+	Digest string
+	Bytes  int64
+}
+
+// Object returns the file of a job, for its holder only.
+func (q *Queue) Object(ctx context.Context, h Hold) (o Object, err error) {
+	err = q.db.QueryRow(ctx, "SELECT storage_key, digest, bytes FROM objects WHERE submission_id = (SELECT submission_id FROM jobs WHERE "+held+")",
+		h.Job, h.Holder, h.Attempt).Scan(&o.Key, &o.Digest, &o.Bytes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Object{}, ErrNotHeld
+	}
+	if err != nil {
+		return Object{}, fmt.Errorf("read job: %w", err)
+	}
+	return o, nil
+}
+
 // Finish ends a job that has worked. Its result goes into the same transaction. The last scan of a submission moves it
 // to Evaluating, and last is true. After a release, the caller moves it.
 func Finish(ctx context.Context, tx pgx.Tx, h Hold, by audit.Source) (last bool, err error) {

@@ -83,6 +83,167 @@ paths:
                   certificate: {$ref: "#/components/schemas/Certificate"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /internal/v1/jobs:
+    post:
+      operationId: takeJob
+      summary: Take a scan
+      description: |
+        Name the scanners that work at the moment. You hold the job until `held_until`, and nobody else gets it before that.
+
+        Ask at least once a minute, also without work: this is how the main instance knows that the worker is running.
+      x-components: [worker]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scanners]
+              additionalProperties: false
+              properties:
+                scanners: {type: array, minItems: 1, items: {type: string}, description: The worker must be registered for each of them}
+      responses:
+        "200":
+          description: The job
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, attempt, scanner, digest, bytes, held_until]
+                additionalProperties: false
+                properties:
+                  job_id: {type: string, pattern: "^job_[A-Za-z0-9]+$"}
+                  attempt: {type: integer, minimum: 1}
+                  scanner: {type: string}
+                  digest: {$ref: "#/components/schemas/Digest"}
+                  bytes: {type: integer, format: int64, minimum: 0}
+                  held_until: {type: string, format: date-time}
+        "204":
+          description: There is no scan to do
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /internal/v1/jobs/{id}/attempts/{attempt}/file:
+    get:
+      operationId: readFile
+      summary: Read the file of a job
+      description: |
+        If the connection ends early, the file is not complete. Do not send a result for it. It also ends early if you lose the job in the meantime.
+
+        A worker can read 16 files at the same time. A download ends when the longest time for a scan is over.
+      x-components: [worker]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, pattern: "^job_[A-Za-z0-9]+$"}}
+        - {name: attempt, in: path, required: true, description: "From the answer that gave you the job", schema: {type: integer, minimum: 1}}
+      responses:
+        "200":
+          description: The file
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/octet-stream: {}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /internal/v1/jobs/{id}/attempts/{attempt}/extend:
+    post:
+      operationId: extendJob
+      summary: Keep a job for longer
+      description: Do this well before `held_until`. A scan cannot be extended beyond its longest time, which the main instance sets.
+      x-components: [worker]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, pattern: "^job_[A-Za-z0-9]+$"}}
+        - {name: attempt, in: path, required: true, description: "From the answer that gave you the job", schema: {type: integer, minimum: 1}}
+      responses:
+        "200":
+          description: How long you hold the job now
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [held_until]
+                additionalProperties: false
+                properties:
+                  held_until: {type: string, format: date-time}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /internal/v1/jobs/{id}/attempts/{attempt}/result:
+    post:
+      operationId: finishJob
+      summary: Send the result of a scan
+      description: |
+        `digest` and `bytes` are of what the scanner got. If they do not match the file of the job, the attempt fails.
+      x-components: [worker]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, pattern: "^job_[A-Za-z0-9]+$"}}
+        - {name: attempt, in: path, required: true, description: "From the answer that gave you the job", schema: {type: integer, minimum: 1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [verdict, digest, bytes, adapter_version]
+              additionalProperties: false
+              properties:
+                verdict:
+                  type: string
+                  enum: [CLEAN, MALICIOUS, SUSPICIOUS, UNKNOWN]
+                  description: "`UNKNOWN` means that the scanner did not see all of the file. A file with findings or coverage gaps is never `CLEAN`."
+                findings:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [code]
+                    additionalProperties: false
+                    properties:
+                      code: {type: string, minLength: 1, maxLength: 200, description: The name that the scanner gives to it}
+                      summary: {type: string, maxLength: 500}
+                coverage_gaps: {type: array, maxItems: 100, items: {type: string, minLength: 1, maxLength: 200}, description: What the scanner did not look at}
+                digest: {$ref: "#/components/schemas/Digest"}
+                bytes: {type: integer, format: int64, minimum: 0}
+                adapter_version: {type: string, minLength: 1, maxLength: 100}
+                engine_version: {type: string, maxLength: 100}
+                signature_version: {type: string, maxLength: 100}
+                signature_time: {type: string, format: date-time, description: "Without it, the signatures count as too old"}
+      responses:
+        "204":
+          description: The result is stored
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /internal/v1/jobs/{id}/attempts/{attempt}/failure:
+    post:
+      operationId: failJob
+      summary: Say that a scan failed
+      description: The job is tried again after a pause, until it has no attempts left.
+      x-components: [worker]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, pattern: "^job_[A-Za-z0-9]+$"}}
+        - {name: attempt, in: path, required: true, description: "From the answer that gave you the job", schema: {type: integer, minimum: 1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              additionalProperties: false
+              properties:
+                message: {type: string, minLength: 1, maxLength: 500}
+      responses:
+        "204":
+          description: The attempt has ended
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        default: {$ref: "#/components/responses/Failed"}
+
 components:
   headers:
     CorrelationId:
@@ -99,6 +260,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
   schemas:
+    Digest: {type: string, pattern: "^[0-9a-f]{64}$", description: SHA-256}
     CertificateRequest: {type: string, contentEncoding: base64, description: PKCS#10 request in DER for an ML-DSA-65 key. Only the key in it counts.}
     Certificate: {type: string, contentEncoding: base64, description: X.509 certificate in DER}
     Error:
@@ -114,8 +276,9 @@ components:
             - `not_registered` (403): the component was removed
             - `forbidden` (403): this kind of component cannot do this
             - `join_refused` (403): the join token is unknown, used, replaced or expired
-            - `too_many_attempts` (429): another renewal with this certificate is running
-          enum: [bad_request, certificate_required, certificate_replaced, not_registered, forbidden, join_refused, not_found, method_not_allowed, too_large, invalid, too_many_attempts, unavailable, internal]
+            - `not_held` (409): the worker does not hold the job, or not any more. It can also mean that an earlier, identical result was stored and only its answer was lost. Go on with the next job.
+            - `too_many_attempts` (429): another renewal with this certificate is running, or the file of this job is already being sent, or the worker reads too many files at the same time
+          enum: [bad_request, certificate_required, certificate_replaced, not_registered, forbidden, join_refused, not_held, not_found, method_not_allowed, too_large, invalid, too_many_attempts, unavailable, internal]
         message: {type: string}
         fields:
           type: array

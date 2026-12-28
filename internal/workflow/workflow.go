@@ -61,8 +61,6 @@ var transitions = []struct {
 	{Quarantined, Inspecting, audit.Worker, "submission.inspect"},
 	{Inspecting, Evaluating, audit.System, "submission.evaluate"},
 	{Inspecting, InspectionFailed, audit.System, "submission.fail_inspection"},
-	{Inspecting, Rejected, audit.System, "submission.reject"}, // object missing or damaged
-	{Releasing, Rejected, audit.System, "submission.reject"},  // object missing or damaged
 	{InspectionFailed, Quarantined, audit.User, "submission.retry"},
 	{InspectionFailed, Rejected, audit.User, "submission.reject"},
 
@@ -85,7 +83,6 @@ var transitions = []struct {
 	{ReleaseFailed, Quarantined, audit.System, "submission.inspect_again"}, // evidence too old
 
 	{Released, Revoked, audit.User, "release.revoke"},
-	{Released, Revoked, audit.System, "release.revoke"}, // stored bytes changed
 	{Released, Expired, audit.System, "release.expire"},
 
 	{Receiving, Cancelled, audit.User, "submission.cancel"},

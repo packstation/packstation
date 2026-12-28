@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/mldsa"
 	"errors"
@@ -14,7 +15,10 @@ import (
 
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/component"
+	"github.com/podcd/packstation/internal/inspection"
 	"github.com/podcd/packstation/internal/pki"
+	"github.com/podcd/packstation/internal/queue"
+	"github.com/podcd/packstation/internal/storage"
 )
 
 // maxCertificateBody is for the requests with a certificate request, which has about 7 KB as base64.
@@ -30,20 +34,33 @@ const maxJoins = 2
 
 // InternalOptions are what the internal port needs.
 type InternalOptions struct {
-	DB  *pgxpool.Pool // with InternalConns connections, not the pool of the public port
-	CA  *pki.CA
-	Log *slog.Logger
-	Now func() time.Time // for certificates. Nil: the clock.
+	DB *pgxpool.Pool // with InternalConns connections, not the pool of the public port
+	CA *pki.CA
+	// Jobs is how long and how often a scan is tried, as for the queue of the main instance.
+	Jobs  queue.Config
+	Store storage.Store // the quarantine
+	Log   *slog.Logger
+	Now   func() time.Time // for certificates. Nil: the clock.
+
+	checkEvery time.Duration // for tests
 }
 
 // internal is the port for workers and proxies. It has no endpoint for users, and the public port has none of these.
 type internal struct {
-	api        // for the answers
-	now        func() time.Time
-	joins      chan struct{} // one place for each join that is running
-	running    sync.Map      // the certificates with a request to a route that takes one at a time
-	strangers  fewLines      // refusals of somebody who is not a component
-	components fewLines      // refusals of components, so that the others cannot hide them
+	api         // for the answers
+	jobs        *queue.Queue
+	inspections *inspection.Inspections
+	store       storage.Store
+	maxScanTime time.Duration
+	downloads   downloads
+	now         func() time.Time
+	joins       chan struct{} // one place for each join that is running
+	running     sync.Map      // requests that a component can only have once at a time: by certificate, or by job
+	strangers   fewLines      // refusals of somebody who is not a component
+	components  fewLines      // refusals of components, so that the others cannot hide them
+	storage     fewLines      // failures of the storage: a worker can ask for a file without limit
+	checkEvery  time.Duration // how often a download checks that the worker still holds the job
+	recorded    recorded
 }
 
 // peer is the component that sent a request.
@@ -66,6 +83,11 @@ type internalRoute struct {
 func (a *internal) routes() []internalRoute {
 	return []internalRoute{
 		{pattern: "POST /internal/v1/join", joining: a.join},
+		{pattern: "POST /internal/v1/jobs", action: "job.take", kinds: []string{component.Worker}, handler: a.takeJob},
+		{pattern: "GET /internal/v1/jobs/{id}/attempts/{attempt}/file", action: "job.read", kinds: []string{component.Worker}, handler: a.readFile},
+		{pattern: "POST /internal/v1/jobs/{id}/attempts/{attempt}/extend", action: "job.extend", kinds: []string{component.Worker}, handler: a.extendJob},
+		{pattern: "POST /internal/v1/jobs/{id}/attempts/{attempt}/result", action: "job.finish", kinds: []string{component.Worker}, handler: a.finishJob},
+		{pattern: "POST /internal/v1/jobs/{id}/attempts/{attempt}/failure", action: "job.fail", kinds: []string{component.Worker}, handler: a.failJob},
 		{pattern: "POST /internal/v1/renew", action: "component.renew", kinds: []string{component.Worker}, handler: a.renew, single: true},
 	}
 }
@@ -75,7 +97,11 @@ func InternalHandler(o InternalOptions) http.Handler {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	a := &internal{api: api{Options{DB: o.DB, CA: o.CA, Log: o.Log}}, now: o.Now, joins: make(chan struct{}, maxJoins), strangers: fewLines{log: o.Log, of: "unknown"}, components: fewLines{log: o.Log, of: "known"}}
+	jobs := queue.New(o.DB, o.Jobs)
+	a := &internal{api: api{Options{DB: o.DB, CA: o.CA, Log: o.Log}}, now: o.Now,
+		jobs: jobs, inspections: &inspection.Inspections{DB: o.DB, Queue: jobs}, store: o.Store, maxScanTime: o.Jobs.MaxScanTime,
+		joins: make(chan struct{}, maxJoins), strangers: fewLines{log: o.Log, of: "unknown"}, components: fewLines{log: o.Log, of: "known"}, storage: fewLines{log: o.Log, of: "storage"},
+		checkEvery: cmp.Or(o.checkEvery, 5*time.Second)}
 	mux := http.NewServeMux()
 	for _, r := range a.routes() {
 		mux.HandleFunc(r.pattern, a.answer(func(w http.ResponseWriter, req *http.Request) error {
@@ -121,7 +147,7 @@ func (a *internal) certified(w http.ResponseWriter, r *http.Request, rt internal
 	}
 	p.source.Actor = p.Actor()
 	if !slices.Contains(rt.kinds, p.Kind) {
-		if err := audit.Record(ctx, a.DB, audit.Event{Source: p.source, Action: rt.action, Result: audit.Refused, Details: refusedDetails(r)}); err != nil {
+		if err := a.refuseComponent(ctx, p, audit.Event{Action: rt.action, Details: refusedDetails(r)}); err != nil {
 			return err
 		}
 		return &problem{status: http.StatusForbidden, code: "forbidden", message: "A " + p.Kind + " cannot do this."}
@@ -133,6 +159,47 @@ func (a *internal) certified(w http.ResponseWriter, r *http.Request, rt internal
 		return err
 	}
 	return rt.handler(w, r, p)
+}
+
+// recorded is when a refusal of a component was last written to the audit trail.
+type recorded struct {
+	mu sync.Mutex
+	at map[string]time.Time
+}
+
+// refuseComponent records that a component asked for something it may not do. The same action of the same component is
+// recorded once an hour: a worker can repeat it without limit. The log has more of them.
+func (a *internal) refuseComponent(ctx context.Context, p peer, e audit.Event) error {
+	a.components.warn("a component may not do this", "component_id", p.ID, "action", e.Action, "reason", e.Reason, "correlation_id", p.source.CorrelationID)
+	key := p.ID + " " + e.Action
+	if !a.recorded.due(key, time.Now()) {
+		return nil
+	}
+	e.Source, e.Result = p.source, audit.Refused
+	err := audit.Record(ctx, a.DB, e)
+	if err != nil {
+		a.recorded.forget(key) // the next one tries again
+	}
+	return err
+}
+
+func (r *recorded) due(key string, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if at, there := r.at[key]; there && now.Sub(at) < time.Hour {
+		return false
+	}
+	if r.at == nil {
+		r.at = map[string]time.Time{}
+	}
+	r.at[key] = now
+	return true
+}
+
+func (r *recorded) forget(key string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.at, key)
 }
 
 // refusedComponent logs who was refused. Without an ID it can be anybody who reaches the port.
@@ -150,19 +217,21 @@ const maxLines = 60
 // fewLines is a log for what somebody can cause without limit. What it leaves out, it counts.
 type fewLines struct {
 	log *slog.Logger
-	of  string // whose refusals these are
+	of  string // what the lines are about
 	mu  sync.Mutex
 	n   int // in this minute
 }
 
-func (f *fewLines) warn(message string, args ...any) {
+func (f *fewLines) warn(message string, args ...any) { f.write(slog.LevelWarn, message, args...) }
+
+func (f *fewLines) write(level slog.Level, message string, args ...any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.n++; f.n == 1 {
 		time.AfterFunc(time.Minute, f.count)
 	}
 	if f.n <= maxLines {
-		f.log.Warn(message, args...)
+		f.log.Log(context.Background(), level, message, args...)
 	}
 }
 
@@ -170,7 +239,7 @@ func (f *fewLines) count() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.n > maxLines {
-		f.log.Warn("more refusals in the last minute than the log shows", "components", f.of, "left_out", f.n-maxLines)
+		f.log.Warn("the log leaves out lines of the last minute", "about", f.of, "left_out", f.n-maxLines)
 	}
 	f.n = 0
 }
