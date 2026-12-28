@@ -1,0 +1,118 @@
+package ui
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// uploadForm creates a submission. The file is sent afterwards, by the script of the page.
+type uploadForm struct {
+	Name      string // of the file
+	FileError string
+	Self      bool
+	WhoError  string
+	Groups    picker
+	Max       string
+	Taken     *taken
+}
+
+// taken says that a user has as many open submissions as possible.
+type taken struct{ Used, Max int64 }
+
+func (f *uploadForm) Mistakes() []Mistake {
+	var all []Mistake
+	for _, m := range []Mistake{{"file", f.FileError}, {"self", f.WhoError}, {f.Groups.Name, f.Groups.Error}} {
+		if m.Text != "" {
+			all = append(all, m)
+		}
+	}
+	return all
+}
+
+func (u *ui) newUploadForm() *uploadForm {
+	return &uploadForm{Self: true, Max: round(u.MaxBytes), Groups: picker{Name: "groups", Label: "Groups", Finds: "audience"}}
+}
+
+// round is the size without zeros at the end. Limits are round numbers.
+func round(n int64) string { return strings.NewReplacer(".00 ", " ", ".0 ", " ").Replace(size(n)) }
+
+const uploadTitle = "Upload a file"
+
+func (u *ui) showUploadForm(v *visit) error {
+	if !v.me.can("submissions:create") {
+		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
+	}
+	return v.show(http.StatusOK, "upload-new", uploadTitle, u.newUploadForm())
+}
+
+func (u *ui) createFile(v *visit) error {
+	in, err := v.form()
+	if err != nil {
+		return err
+	}
+	f := u.newUploadForm()
+	f.Name, f.Self = in.Get("filename"), in.Has("self")
+	if err := v.readPicker(&f.Groups); err != nil {
+		return err
+	}
+	if n, _ := strconv.ParseInt(in.Get("size"), 10, 64); f.Name == "" {
+		f.FileError = "Choose a file"
+	} else if n > u.MaxBytes {
+		f.FileError = size(n) + " is too large"
+	}
+	if !f.Self && len(f.Groups.Chosen) == 0 && f.Groups.Error == "" {
+		f.WhoError = "Choose yourself or a group"
+	}
+	again := func(status int) error { return v.show(status, "upload-new", uploadTitle, f) }
+	if len(f.Mistakes()) > 0 {
+		return again(http.StatusUnprocessableEntity)
+	}
+
+	groups := []string{}
+	for _, e := range f.Groups.Chosen {
+		groups = append(groups, e.ID)
+	}
+	var created file
+	err = v.call(http.MethodPost, "/api/v1/submissions", map[string]any{
+		"filename": f.Name, "requested_audience": map[string]any{"uploader": f.Self, "groups": groups},
+	}, &created)
+	if err == nil {
+		return v.goTo(created.Address() + "/upload")
+	}
+	if no := (*refusal)(nil); errors.As(err, &no) && no.Code == "limit_reached" {
+		f.Taken = &taken{no.Limit.Used, no.Limit.Max}
+		return again(http.StatusTooManyRequests)
+	}
+	for name, text := range invalidFields(err) {
+		switch {
+		case name == "filename":
+			f.FileError = "Rename the file. " + text
+		case strings.HasPrefix(name, "requested_audience"):
+			f.Groups.Error = text
+		}
+	}
+	if len(f.Mistakes()) == 0 {
+		return err
+	}
+	return again(http.StatusUnprocessableEntity)
+}
+
+type uploadPage struct {
+	file
+	Max, Until string
+}
+
+// showUpload sends the file of a submission that has none yet. It is also where an upload that broke off starts again.
+func (u *ui) showUpload(v *visit) error {
+	var f file
+	if err := v.call(http.MethodGet, "/api/v1/submissions/"+url.PathEscape(v.r.PathValue("id")), nil, &f); err != nil {
+		return err
+	}
+	if f.Upload == nil || f.Uploader.ID != v.me.ID {
+		return v.goTo(f.Address())
+	}
+	return v.show(http.StatusOK, "upload", uploadTitle, uploadPage{f, round(u.MaxBytes), u.at(f.Upload.ExpiresAt, u.Now())})
+}

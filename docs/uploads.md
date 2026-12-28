@@ -1,8 +1,20 @@
 # Uploads
 
-An upload has two steps: create a submission, then send the file. Requires the `submitter` role. See [Roles](roles.md) to grant it.
+Requires the `submitter` role. See [Roles](roles.md) to grant it.
 
-## Upload a file
+## Upload a file in the browser
+
+1. Open **Your files** and select **Upload a file**.
+2. Choose the file, and under **For** who should be able to download it: yourself, groups, or both.
+3. Select **Upload** and keep the page open until the file is complete.
+
+If the upload stops, select **Try again**. If you closed the page, open the file in **Your files** and select **Choose the file**. The upload starts from the beginning each time, and has to be complete within one hour.
+
+The page needs JavaScript. See [Your files](files.md) for what happens next.
+
+## Upload a file with the API
+
+An upload has two steps: create a submission, then send the file.
 
 Set `$token` to an access token of your identity provider or to the token of a service account.
 
@@ -27,7 +39,7 @@ Set `$token` to an access token of your identity provider or to the token of a s
 
 Send the file itself as the body. Packstation rejects forms, so do not use `-F` or `-d`.
 
-## If an upload fails
+## If an upload with the API fails
 
 Send the whole file again to the same submission. You have one hour after you created it. After that, Packstation cancels the submission and you create a new one.
 

@@ -75,7 +75,7 @@ func newUI(t *testing.T, answers map[string]string) (http.Handler, *fake, *bytes
 	}
 	log := &bytes.Buffer{}
 	f := &fake{t: t, answers: answers}
-	return Handler(f, Options{Zone: zone, Workers: true, Log: slog.New(slog.NewTextHandler(log, nil)), Now: func() time.Time { return testNow }}), f, log
+	return Handler(f, Options{Zone: zone, MaxBytes: 2_000_000_000, Workers: true, Log: slog.New(slog.NewTextHandler(log, nil)), Now: func() time.Time { return testNow }}), f, log
 }
 
 func ask(h http.Handler, method, path string, headers ...string) *httptest.ResponseRecorder {
