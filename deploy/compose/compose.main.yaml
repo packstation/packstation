@@ -22,7 +22,7 @@ services:
     volumes:
       - ../nginx.conf:/etc/nginx/conf.d/default.conf:ro,z
       - ./secrets/tls:/etc/nginx/tls:ro,z
-      - web-socket:/run/packstation
+      - web-socket:/run/packstation:ro
     tmpfs: ["/var/cache/nginx:size=16m,mode=1777", "/run:size=1m,mode=1777"]
     mem_limit: 256m
     cpus: 1

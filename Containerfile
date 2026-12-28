@@ -14,6 +14,9 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -o /out/packstation ./cmd/packstation
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH scripts/licenses.sh /out/licenses && cp LICENSE /out/licenses/
 RUN mkdir -p /out/data/keys /out/data/quarantine /out/data/release /out/data/worker /out/data/run
+# Podman 5 gives an empty volume to the user of each container that mounts it. With this file, the volume of the socket is
+# not empty, and stays with the user of Packstation.
+RUN touch /out/data/run/.keep
 
 # No shell and no package manager; runs as a non-root user.
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
