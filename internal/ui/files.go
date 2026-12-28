@@ -42,7 +42,8 @@ type file struct {
 		Path      string    `json:"path"`
 		ExpiresAt time.Time `json:"expires_at"`
 	} `json:"upload"`
-	CreatedAt time.Time `json:"created_at"`
+	CreatedAt time.Time  `json:"created_at"`
+	Cancelled *time.Time `json:"cancelled_after"` // when the system cancels it if nothing happens
 }
 
 // audience is who can download a file.
@@ -495,9 +496,8 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 				policy(&s)
 			}
 		case "CANCELLED":
-			s.Head.Text = "Withdrawn"
-			if c.By != "person" {
-				s.Head.Text, s.Text = "Upload not completed", "" // the reason says the same
+			if c.By == "person" {
+				s.Head.Text = "Withdrawn"
 			}
 		}
 		s.Time, before = u.at(c.At, before), c.At

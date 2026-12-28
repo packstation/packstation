@@ -125,7 +125,19 @@ func TestShowFile(t *testing.T) {
 		},
 		"upload ran out": {
 			sub("sub_1", "CANCELLED", "data.zip", `,"object":null`), grants(step("RECEIVING", "CANCELLED", "2026-12-28T10:00:00Z", "system", "The upload was not complete in time."), started),
-			[]string{"Upload not completed 11:00"}, []string{"in time", "Withdrawn", "Requested"},
+			[]string{"Cancelled 11:00 The upload was not complete in time."}, []string{"Withdrawn", "Requested"},
+		},
+		"nobody decided": {
+			sub("sub_1", "CANCELLED", "data.zip", ""), grants(step("PENDING_RELEASE", "CANCELLED", "2026-12-28T10:00:00Z", "system", "Nobody decided within 30 days."), received, started),
+			[]string{"Cancelled 11:00 Nobody decided within 30 days."}, []string{"Withdrawn", "Upload not completed", "Waits until"},
+		},
+		"waits for a decision": {
+			sub("sub_1", "PENDING_RELEASE", "data.zip", `,"cancelled_after":"2027-01-26T11:28:00Z"`), grants(step("EVALUATING", "PENDING_RELEASE", "2026-12-27T11:28:00Z", "policy", ""), received, started),
+			[]string{"Waits until 26 Jan 2027, 12:28 CET, then cancelled"}, nil,
+		},
+		"waits for ever": {
+			sub("sub_1", "PENDING_RELEASE", "data.zip", `,"cancelled_after":null`), grants(step("EVALUATING", "PENDING_RELEASE", "2026-12-27T11:28:00Z", "policy", ""), received, started),
+			[]string{"Requested For"}, []string{"Waits until"},
 		},
 		"withdrawn": {
 			sub("sub_1", "CANCELLED", "data.zip", ""), grants(step("QUARANTINED", "CANCELLED", "2026-12-28T10:00:00Z", "person", ""), received, started),

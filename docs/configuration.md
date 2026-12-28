@@ -219,7 +219,7 @@ The table shows the settings of the quarantine store. For the release store, use
 | `uploads.maxTotalBytes` | `PACKSTATION_UPLOADS_MAX_TOTAL_BYTES` | `0` | How many bytes of all users can be in quarantine. `0` means no limit. New uploads get `503` when it is reached. |
 | `uploads.minFreeBytes` | `PACKSTATION_UPLOADS_MIN_FREE_BYTES` | `5000000000` | Free space that uploads leave on the disk of the quarantine directory. New uploads get `503` when it is reached. Not used with S3. |
 | `uploads.keepFinished` | `PACKSTATION_UPLOADS_KEEP_FINISHED` | `168h` | How long a file stays in quarantine after its submission was released, rejected or cancelled. It counts for the limits until then. A file in the release store stays for the same time after its release was revoked or has expired. |
-| `uploads.keepWaiting` | `PACKSTATION_UPLOADS_KEEP_WAITING` | `720h` | How long a file can wait for a scan or a decision before Packstation [withdraws it](files.md#files-that-wait-for-too-long). `0` means forever. A shorter time also applies to files that already wait. |
+| `uploads.keepWaiting` | `PACKSTATION_UPLOADS_KEEP_WAITING` | `720h` | How long a file can wait for a scan or a decision before Packstation [cancels it](files.md#files-that-wait-for-too-long). `0` means forever. A shorter time also applies to files that already wait. |
 
 If the quarantine is an S3 bucket, set `uploads.maxTotalBytes`. Packstation cannot see how much space a bucket has.
 

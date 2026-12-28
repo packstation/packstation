@@ -20,8 +20,8 @@
 {{- with .Rows}}{{template "rows" .}}{{end}}{{range .Folded}}<details><summary>{{.Name}}</summary>{{template "rows" .Rows}}</details>{{end}}</div></li>
 {{end}}</ol></section>
 {{if .Form}}<div class="rule t-wait"></div>{{template "release" .}}
-{{else if .Open}}<div class="rule t-wait"></div><section class="request" aria-label="Release">{{with .Decided}}<dl class="facts">{{with .By}}<div><dt>Approved by</dt><dd>{{.}}</dd></div>{{end}}<div><dt>For</dt><dd>{{.For}}</dd></div><div><dt>Until</dt><dd>{{.Until}}</dd></div></dl>
-{{else}}<h2>Requested</h2><dl class="facts"><div><dt>For</dt><dd>{{with .Audience}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</dd></div><div><dt>Download from</dt><dd>{{.Places}}</dd></div></dl>{{end}}
+{{else if .Open}}<div class="rule t-wait"></div><section class="request" aria-label="Release">{{with .Decided}}<dl class="facts">{{with .By}}<div><dt>Approved by</dt><dd>{{.}}</dd></div>{{end}}<div><dt>For</dt><dd>{{.For}}</dd></div><div><dt>Until</dt><dd>{{.Until}}</dd></div>{{with $.Page.Cancelled}}<div><dt>Waits until</dt><dd>{{until .}}, then cancelled</dd></div>{{end}}</dl>
+{{else}}<h2>Requested</h2><dl class="facts"><div><dt>For</dt><dd>{{with .Audience}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</dd></div><div><dt>Download from</dt><dd>{{.Places}}</dd></div>{{with $.Page.Cancelled}}<div><dt>Waits until</dt><dd>{{until .}}, then cancelled</dd></div>{{end}}</dl>{{end}}
 {{if .Another}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>Someone else has to release your file</strong></div></div>{{end}}
 {{if or .Can .Again .Release .CanTurn}}<div class="row">{{with .Again}}<form method="post" action="{{$.Page.Address}}/retry"><button class="btn btn-primary" type="submit">{{.}}</button></form>{{end}}
 {{- if .Release}}<a class="btn{{if not .Risk}} btn-primary{{end}}" href="{{.Address}}?release#release">{{if .Risk}}{{.Go}}{{else}}Release{{end}}</a>{{end}}

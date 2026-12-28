@@ -41,6 +41,7 @@ type queued struct {
 	file
 	Since string // how long it has waited
 	Again string // the button that starts a scan or a release again
+	Soon  string // in how much time the system cancels it, if that is less than a week
 }
 
 // Misleading reports whether the name has characters that change how other programs show it.
@@ -177,6 +178,19 @@ func (u *ui) showQueue(v *visit) error {
 	for i, f := range files.Items {
 		files.Items[i].Since = lasted(u.Now().Sub(f.CreatedAt))
 		files.Items[i].Again = v.me.again(f.file)
+		if f.Cancelled == nil {
+			continue
+		}
+		// One unit fits into the column. The page of the file has the date.
+		switch left := f.Cancelled.Sub(u.Now()); {
+		case left >= 7*24*time.Hour:
+		case left >= 24*time.Hour:
+			files.Items[i].Soon = lasted(left.Truncate(24 * time.Hour))
+		case left >= time.Hour:
+			files.Items[i].Soon = lasted(left.Truncate(time.Hour))
+		default:
+			files.Items[i].Soon = lasted(left)
+		}
 	}
 	page.Files = files.Items
 	if files.Next != nil {

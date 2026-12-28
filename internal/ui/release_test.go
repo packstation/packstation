@@ -215,6 +215,7 @@ func TestReleaseTooLate(t *testing.T) {
 		"rejected by policy":  {state("REJECTED"), step("EVALUATING", "REJECTED", second, "policy", ""), false, "Not released, the policy has changed"},
 		"rejected":            {state("REJECTED"), sam("PENDING_RELEASE", "REJECTED"), false, "Not released, Sam has rejected the file"},
 		"withdrawn":           {state("CANCELLED"), step("PENDING_RELEASE", "CANCELLED", second, "person", ""), false, "Not released, the uploader has withdrawn the file"},
+		"waited too long":     {state("CANCELLED"), step("PENDING_RELEASE", "CANCELLED", second, "system", "Nobody decided within 30 days."), false, "Not released, the file was cancelled Nobody decided within 30 days."},
 		"released by another": {state("RELEASING"), sam("PENDING_RELEASE", "RELEASING"), false, "Sam released it first Your release was not sent"},
 		"released, no name":   {state("RELEASED"), step("RELEASING", "RELEASED", second, "system", ""), false, "Somebody else released it first"},
 	} {
