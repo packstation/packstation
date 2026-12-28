@@ -187,12 +187,18 @@ func TestAttempts(t *testing.T) {
 		try("slow", fmt.Sprintf("10.6.%d.1", i%10), 0)
 	}
 	try("slow", "10.7.0.1", 5*time.Second)
-	now = now.Add(forgetNameAfter)
+	now = now.Add(24 * time.Hour)
 	try("slow", "10.7.0.1", 0)
 	if n := a.all[limits("slow", "")[1].key].n; n != 51 {
 		t.Errorf("%d attempts for a username count within 24 hours, want 51", n)
 	}
-	now = now.Add(forgetNameAfter + time.Hour)
+	try("few", "10.8.0.1", 0)
+	now = now.Add(forgetAfter + time.Second)
+	try("few", "10.8.0.2", 0)
+	if n := a.all[limits("few", "")[1].key].n; n != 1 {
+		t.Errorf("%d attempts for a username with few of them count after an hour, want 1", n)
+	}
+	now = now.Add(24*time.Hour + time.Hour)
 	a.begin(limits("last", "10.0.0.1"))
 	if len(a.all) != 3 {
 		t.Errorf("%d counters were kept", len(a.all)-3)
