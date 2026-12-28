@@ -42,3 +42,91 @@ document.addEventListener('submit', (e) => {
   e.target.dataset.sent = 'yes';
 });
 addEventListener('pageshow', () => document.querySelectorAll('form').forEach((f) => delete f.dataset.sent));
+
+// A search box shows what matches while somebody types. The server draws the options, see /access/find.
+function startPicker(picker) {
+  const box = picker.querySelector('input'), picked = picker.querySelector('.picked'), one = 'single' in picker.dataset;
+  const find = document.createElement('div'), list = document.createElement('ul'), said = document.createElement('span');
+  find.className = 'find'; list.className = 'options'; said.className = 'vh';
+  list.id = `${box.id}-options`; list.hidden = true;
+  list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', `${picker.querySelector('label').textContent}, found`); said.setAttribute('role', 'status');
+  for (const [k, v] of Object.entries({ role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': list.id })) box.setAttribute(k, v);
+  box.replaceWith(find); find.append(box, list); picker.append(said);
+
+  const active = () => list.querySelector('[aria-selected=true]');
+  const mark = (option) => {
+    active()?.setAttribute('aria-selected', 'false');
+    option?.setAttribute('aria-selected', 'true');
+    option?.scrollIntoView({ block: 'nearest' });
+    if (option) box.setAttribute('aria-activedescendant', option.id); else box.removeAttribute('aria-activedescendant');
+  };
+  const open = (yes) => { list.hidden = !yes; box.setAttribute('aria-expanded', String(yes)); if (!yes) mark(null); };
+
+  let asked = 0, timer;
+  const search = async () => {
+    const mine = ++asked, q = box.value.trim();
+    if (!q) return open(false);
+    try {
+      const answer = await fetch(`/access/find?${new URLSearchParams({ in: picker.dataset.in, q })}`);
+      const html = await answer.text();
+      if (mine !== asked) return; // somebody has typed on
+      if (!answer.ok) throw new Error(String(answer.status));
+      list.innerHTML = html;
+    } catch {
+      if (mine === asked) { open(false); said.textContent = 'The search did not work'; }
+      return;
+    }
+    const chosen = [...picked.querySelectorAll('input')].map((i) => i.value);
+    [...list.children].forEach((o, i) => { o.id = `${list.id}-${i}`; if (chosen.includes(o.dataset.value)) o.remove(); });
+    open(list.children.length > 0);
+    // With an unknown name in the list, only a full match is marked: Enter must not choose another group by accident.
+    const same = [...list.children].find((o) => !o.querySelector('.typed') && o.dataset.title.toLowerCase() === q.toLowerCase());
+    mark(same ?? (list.querySelector('.typed') ? null : list.firstElementChild));
+  };
+
+  const tidy = () => { box.hidden = one && picked.children.length > 0; picker.dispatchEvent(new Event('picked', { bubbles: true })); };
+  const addRemove = (li) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.setAttribute('aria-label', `Remove ${li.dataset.title}`);
+    b.innerHTML = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
+    b.addEventListener('click', () => { li.remove(); tidy(); said.textContent = `${li.dataset.title} removed`; box.focus(); });
+    li.append(b);
+  };
+  const choose = (option) => {
+    const li = document.createElement('li'), value = document.createElement('input');
+    for (const k of ['title', 'own', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
+    value.type = 'hidden'; value.name = `${box.name}_chosen`; value.value = option.dataset.value;
+    li.append(option.firstElementChild, value); addRemove(li); picked.append(li);
+    asked++; box.value = ''; box.removeAttribute('aria-invalid'); picker.querySelector('.error')?.remove(); open(false); tidy();
+    said.textContent = `${li.dataset.title} added`; (one ? li.querySelector('button') : box).focus();
+  };
+
+  box.addEventListener('input', () => { clearTimeout(timer); asked++; timer = setTimeout(search, 150); });
+  box.addEventListener('blur', () => open(false));
+  list.addEventListener('pointerdown', (e) => e.preventDefault()); // the box keeps the focus
+  list.addEventListener('click', (e) => { const o = e.target.closest('[role=option]'); if (o) choose(o); });
+  box.addEventListener('keydown', (e) => {
+    const all = [...list.children], at = all.indexOf(active());
+    if (e.key === 'Enter') { e.preventDefault(); if (at >= 0) choose(all[at]); else search(); }
+    if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); open(false); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (list.hidden) search();
+      else mark(all[at < 0 ? (e.key === 'ArrowDown' ? 0 : all.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]);
+    }
+  });
+  [...picked.children].forEach(addRemove);
+  box.hidden = one && picked.children.length > 0;
+}
+document.querySelectorAll('.picker').forEach(startPicker);
+
+// Who already can release own uploads starts with the tick. Taking it out revokes the right.
+const kinds = document.querySelectorAll('[name=kind]');
+const tick = () => {
+  const chosen = document.querySelector(`.for-${[...kinds].find((k) => k.checked).value} .picked li`);
+  document.querySelectorAll('[name=own]').forEach((own) => { own.checked = !!chosen && 'own' in chosen.dataset; });
+};
+if (kinds.length) {
+  kinds.forEach((k) => k.addEventListener('change', tick));
+  document.querySelectorAll('.for-group, .for-user').forEach((p) => p.addEventListener('picked', tick));
+}

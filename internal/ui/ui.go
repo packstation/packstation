@@ -70,6 +70,9 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.Handle("GET "+u.assets, forever(http.StripPrefix(u.assets, http.FileServerFS(files))))
 	mux.HandleFunc("GET /{$}", u.page(u.home))
 	mux.HandleFunc("GET /access", u.page(u.showAccess))
+	mux.HandleFunc("GET /access/new", u.page(u.showGrantForm))
+	mux.HandleFunc("POST /access/new", u.page(u.giveRole))
+	mux.HandleFunc("GET /access/find", u.page(u.showFound))
 	mux.HandleFunc("POST /access/grants/{id}/revoke", u.page(u.revokeRole))
 	mux.HandleFunc("POST /access/everyone", u.page(u.allowEveryone))
 	mux.HandleFunc("GET /audit", u.page(u.showAudit))
@@ -196,6 +199,10 @@ type refusal struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Request string `json:"correlation_id"`
+	Fields  []struct {
+		Field   string `json:"field"`
+		Message string `json:"message"`
+	} `json:"fields"`
 }
 
 func (e *refusal) Error() string { return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Message) }
@@ -339,9 +346,13 @@ func (v view) InAdmin() bool {
 }
 
 func (v *visit) show(status int, page, title string, data any) error {
+	return v.write(status, page, "frame.html", view{Title: title, Me: v.me, Admin: v.administration(), Page: data})
+}
+
+// write answers with a template of a page.
+func (v *visit) write(status int, page, name string, data any) error {
 	var body bytes.Buffer // so that a mistake in a template does not end in half a page
-	err := v.templates[page].ExecuteTemplate(&body, "frame.html", view{Title: title, Me: v.me, Admin: v.administration(), Page: data})
-	if err != nil {
+	if err := v.templates[page].ExecuteTemplate(&body, name, data); err != nil {
 		return fmt.Errorf("draw page %s: %w", page, err)
 	}
 	h := v.w.Header()

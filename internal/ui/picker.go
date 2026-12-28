@@ -1,0 +1,180 @@
+package ui
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+)
+
+// entry is a group or user in a search box: one that was found, or one that was chosen. Chosen ones travel with the
+// form, so that it looks the same after a mistake.
+type entry struct {
+	Group  bool   `json:"group"`
+	ID     string `json:"id"` // of a group: the name in tokens
+	Title  string `json:"title"`
+	Email  string `json:"email,omitempty"`
+	Source string `json:"source,omitempty"`
+	Unseen bool   `json:"unseen,omitempty"`
+	Own    string `json:"own,omitempty"`   // the grant for own uploads, if there is one
+	Exact  bool   `json:"exact,omitempty"` // it was typed and is not known
+	Kind   string `json:"kind,omitempty"`  // where groups and users are mixed
+}
+
+// Value is the entry as the form sends it.
+func (e entry) Value() (string, error) {
+	data, err := json.Marshal(e)
+	return string(data), err
+}
+
+func (e entry) Mark() string { return person{Source: e.Source}.Mark() }
+
+// Name is the value of a group that is called something else.
+func (e entry) Name() string {
+	if e.Group && e.ID != e.Title {
+		return visible(e.ID)
+	}
+	return ""
+}
+
+// picker is a search box for groups or users. Its options come from the page /access/find.
+type picker struct {
+	Name   string // of the text field. What was chosen is sent as <Name>_chosen.
+	Label  string
+	Finds  string // groups, users or all
+	One    bool
+	Text   string
+	Chosen []entry
+	Error  string
+}
+
+// readPicker reads what was chosen. Text that was typed but not chosen counts if it names exactly one entry.
+func (v *visit) readPicker(p *picker) error {
+	p.Text = strings.TrimSpace(v.r.PostForm.Get(p.Name))
+	for _, s := range v.r.PostForm[p.Name+"_chosen"] {
+		var e entry
+		if err := json.Unmarshal([]byte(s), &e); err == nil && e.ID != "" && (p.Finds == "all" || e.Group == (p.Finds == "groups")) {
+			p.Chosen = append(p.Chosen, e)
+		}
+	}
+	if p.One && len(p.Chosen) > 1 {
+		p.Chosen = p.Chosen[:1]
+	}
+	if p.Text == "" || p.One && len(p.Chosen) > 0 {
+		return nil
+	}
+	found, err := v.find(p.Finds, p.Text)
+	if err != nil {
+		return err
+	}
+	same := slices.DeleteFunc(slices.Clone(found), func(e entry) bool {
+		return e.Exact || e.ID != p.Text && !strings.EqualFold(e.Title, p.Text) && !strings.EqualFold(e.Email, p.Text)
+	})
+	if exact := slices.IndexFunc(same, func(e entry) bool { return e.ID == p.Text }); exact >= 0 {
+		same = same[exact : exact+1]
+	}
+	switch {
+	case len(same) == 1:
+		if !slices.ContainsFunc(p.Chosen, func(e entry) bool { return e.Group == same[0].Group && e.ID == same[0].ID }) {
+			p.Chosen = append(p.Chosen, same[0])
+		}
+		p.Text = ""
+	case slices.ContainsFunc(found, func(e entry) bool { return !e.Exact }):
+		p.Error = "Choose one from the list"
+	default:
+		p.Error = `Not found: "` + visible(p.Text) + `"`
+	}
+	return nil
+}
+
+// find searches groups and users. For groups alone, it also offers a name that is not known yet.
+func (v *visit) find(what, text string) ([]entry, error) {
+	var found []entry
+	if len([]rune(text)) >= 2 { // the API needs two characters
+		q := "?" + url.Values{"q": {text}, "limit": {"200"}}.Encode()
+		if what != "users" {
+			var groups struct {
+				Items []struct {
+					group
+					Seen bool `json:"seen"`
+				} `json:"items"`
+			}
+			if err := v.call(http.MethodGet, "/api/v1/groups"+q, nil, &groups); err != nil {
+				return nil, err
+			}
+			for _, g := range groups.Items {
+				if g.Name == everyone { // it has its own row on the page of the roles
+					continue
+				}
+				e := entry{Group: true, ID: g.Name, Title: g.title(), Unseen: !g.Seen}
+				if what == "all" {
+					e.Kind = "Group"
+				}
+				found = append(found, e)
+			}
+		}
+		if what != "groups" {
+			var users struct {
+				Items []user `json:"items"`
+			}
+			if err := v.call(http.MethodGet, "/api/v1/users"+q, nil, &users); err != nil {
+				return nil, err
+			}
+			for _, p := range users.Items {
+				found = append(found, entry{ID: p.ID, Title: visible(p.Name), Email: visible(p.Email), Source: p.Source})
+			}
+		}
+	}
+	slices.SortStableFunc(found, func(a, b entry) int { // the full name first
+		same := func(e entry) int {
+			if e.ID == text || strings.EqualFold(e.Title, text) {
+				return 0
+			}
+			return 1
+		}
+		return same(a) - same(b)
+	})
+	if what == "groups" && text != "" && text != everyone && !slices.ContainsFunc(found, func(e entry) bool { return e.ID == text }) {
+		found = append(found, entry{Group: true, ID: text, Title: visible(text), Unseen: true, Exact: true})
+	}
+	return found, nil
+}
+
+// showFound answers a search box with the entries that match.
+func (u *ui) showFound(v *visit) error {
+	q := v.r.URL.Query()
+	what := q.Get("in")
+	if !slices.Contains([]string{"groups", "users", "all"}, what) {
+		what = "all"
+	}
+	found, err := v.find(what, strings.TrimSpace(q.Get("q")))
+	if err != nil {
+		return err
+	}
+	const most = 20 // the exact name comes last and always stays
+	if n := len(found); n > most {
+		last := found[n-1]
+		if found = found[:most]; last.Exact {
+			found = append(found, last)
+		}
+	}
+	grants, err := v.grants()
+	if err != nil {
+		return err
+	}
+	for i, e := range found {
+		found[i].Own = ownUploads(grants, e)
+	}
+	return v.write(http.StatusOK, "grant", "options", found)
+}
+
+// ownUploads returns the grant with which e can release own uploads.
+func ownUploads(grants []grant, e entry) string {
+	for _, g := range grants {
+		if g.Role == "self_release" && !g.Expired && (e.Group && g.Group != nil && g.Group.Name == e.ID || !e.Group && g.User != nil && g.User.ID == e.ID) {
+			return g.ID
+		}
+	}
+	return ""
+}

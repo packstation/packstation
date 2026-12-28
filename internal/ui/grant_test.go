@@ -1,0 +1,208 @@
+package ui
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+const (
+	findGroups = "GET /api/v1/groups"
+	findUsers  = "GET /api/v1/users"
+	give       = "POST /api/v1/grants"
+	listGrants = "GET /api/v1/grants"
+	opsEntry   = `{"group":true,"id":"ops","title":"Ops"}`
+	adaEntry   = `{"group":false,"id":"u-1","title":"Ada"}`
+)
+
+func send(h http.Handler, path string, form url.Values) *httptest.ResponseRecorder {
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func values(t *testing.T, s string) url.Values {
+	t.Helper()
+	v, err := url.ParseQuery(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// changes lists what the page has asked the API to change.
+func (f *fake) changes() string {
+	var all []string
+	for i, r := range f.got {
+		if r.Method != http.MethodGet {
+			all = append(all, r.Method+" "+strings.TrimPrefix(r.URL.Path, "/api/v1/grants")+f.bodies[i])
+		}
+	}
+	return strings.Join(all, "\n")
+}
+
+func TestGiveRole(t *testing.T) {
+	const saved, none = `201 {"id":"g-9"}`, `"expires_at":null`
+	ownOps := grants(g("g-7", "self_release", "ops", ""))
+	for name, tt := range map[string]struct {
+		form, grants string
+		want         string
+	}{
+		"group":                         {"kind=group&role=auditor&group_chosen=" + opsEntry, "", `POST {"role":"auditor","group":"ops",` + none + `}`},
+		"user":                          {"kind=user&role=auditor&user_chosen=" + adaEntry + "&group_chosen=" + opsEntry, "", `POST {"role":"auditor","user_id":"u-1",` + none + `}`},
+		"last day":                      {"kind=group&role=auditor&until=2026-12-31&group_chosen=" + opsEntry, "", `POST {"role":"auditor","group":"ops","expires_at":"2027-01-01T00:00:00+01:00"}`},
+		"today":                         {"kind=group&role=auditor&until=2026-12-28&group_chosen=" + opsEntry, "", `POST {"role":"auditor","group":"ops","expires_at":"2026-12-29T00:00:00+01:00"}`},
+		"limited":                       {"kind=group&role=releaser&limit=some&group_chosen=" + opsEntry + "&from_chosen=" + adaEntry + "&from_chosen=" + opsEntry, "", `POST {"role":"releaser","group":"ops",` + none + `,"uploads_from":{"groups":["ops"],"users":["u-1"]}}`},
+		"limit of a role that has none": {"kind=group&role=admin&limit=some&group_chosen=" + opsEntry + "&from_chosen=" + adaEntry, "", `POST {"role":"admin","group":"ops",` + none + `}`},
+		"own uploads": {"kind=group&role=releaser&limit=some&own=releaser&until=2026-12-31&group_chosen=" + opsEntry + "&from_chosen=" + adaEntry, "",
+			`POST {"role":"releaser","group":"ops","expires_at":"2027-01-01T00:00:00+01:00","uploads_from":{"groups":[],"users":["u-1"]}}` + "\n" + `POST {"role":"self_release","group":"ops","expires_at":"2027-01-01T00:00:00+01:00"}`},
+		"own uploads of a role that cannot release": {"kind=group&role=auditor&own=releaser&group_chosen=" + opsEntry, "", `POST {"role":"auditor","group":"ops",` + none + `}`},
+		"own uploads of a service account":          {`kind=user&role=releaser&own=releaser&user_chosen={"id":"u-5","title":"CI","source":"service"}`, "", `POST {"role":"releaser","user_id":"u-5",` + none + `}`},
+		"has own uploads already":                   {"kind=group&role=admin&own=admin&group_chosen=" + opsEntry, ownOps, `POST {"role":"admin","group":"ops",` + none + `}`},
+		"tick taken out":                            {`kind=group&role=admin&group_chosen={"group":true,"id":"ops","title":"Ops","own":"g-7"}`, ownOps, `POST {"role":"admin","group":"ops",` + none + `}` + "\nDELETE /g-7"},
+		"tick never seen":                           {"kind=group&role=admin&group_chosen=" + opsEntry, ownOps, `POST {"role":"admin","group":"ops",` + none + `}`},
+		"another role leaves own uploads alone":     {`kind=group&role=auditor&group_chosen={"group":true,"id":"ops","title":"Ops","own":"g-7"}`, ownOps, `POST {"role":"auditor","group":"ops",` + none + `}`},
+		"a grant that is not theirs":                {`kind=group&role=admin&group_chosen={"group":true,"id":"ops","title":"Ops","own":"g-1"}`, ownOps, `POST {"role":"admin","group":"ops",` + none + `}`},
+	} {
+		if tt.grants == "" {
+			tt.grants = noGrants
+		}
+		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: tt.grants, give: saved, "DELETE /api/v1/grants/g-7": "204"})
+		w := send(h, "/access/new", values(t, tt.form))
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/access#g-9" {
+			t.Errorf("%s: %d %v\n%s", name, w.Code, w.Header(), text(w))
+		}
+		if got := f.changes(); got != tt.want {
+			t.Errorf("%s:\ngot  %s\nwant %s", name, got, tt.want)
+		}
+	}
+}
+
+func TestGiveRoleMistakes(t *testing.T) {
+	const twins = `200 {"items":[{"id":"u-1","name":"Alex"},{"id":"u-2","name":"Alex","source":"local"}]}`
+	for name, tt := range map[string]struct{ form, want string }{
+		"nothing":        {"", "Not saved Choose a group Choose a role"},
+		"no user":        {"kind=user&role=admin", "Choose a user"},
+		"unknown role":   {"role=self_release&group_chosen=" + opsEntry, "Choose a role"},
+		"no limit":       {"role=releaser&limit=some&group_chosen=" + opsEntry, "Name a group or a user"},
+		"day is over":    {"role=admin&until=2026-12-27&group_chosen=" + opsEntry, "This day has passed"},
+		"no day":         {"role=admin&until=soon&group_chosen=" + opsEntry, "Enter a day such as 2026-12-31"},
+		"unknown group":  {"role=admin&group=Finanz", "Not found: &#34;Finanz&#34;"},
+		"part of a name": {"role=admin&group=op", "Choose one from the list"},
+		"two people":     {"kind=user&role=admin&user=alex", "Choose one from the list"},
+		"not an entry":   {"role=admin&group_chosen=nonsense", "Choose a group"},
+		"user as group":  {"role=admin&group_chosen=" + adaEntry, "Choose a group"},
+	} {
+		h, f, _ := newUI(t, map[string]string{
+			"GET /api/v1/me": anAdmin, listGrants: noGrants, findUsers: twins, findGroups: noGrants,
+			findGroups + "?limit=200&q=op": `200 {"items":[{"name":"ops","seen":true}]}`,
+		})
+		w := send(h, "/access/new", values(t, tt.form))
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+		has(t, name, text(w), tt.want)
+		if f.changes() != "" {
+			t.Errorf("%s: %s", name, f.changes())
+		}
+	}
+
+	// What was entered is still there.
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin})
+	page := send(h, "/access/new", values(t, `kind=user&role=releaser&own=releaser&limit=some&until=2026-12-01&user_chosen={"id":"u-1","title":"<Ada>","email":"a@example.org"}&from_chosen=`+opsEntry)).Body.String()
+	has(t, "kept", page, `value="user" checked`, `value="releaser" checked`, `name="own" value="releaser" checked`, `value="some" checked`, `value="2026-12-01"`, "&lt;Ada&gt;", "a@example.org",
+		`name="from_chosen" value="{&#34;group&#34;:true,&#34;id&#34;:&#34;ops&#34;,&#34;title&#34;:&#34;Ops&#34;}"`)
+}
+
+// Without scripts, a full name is enough.
+func TestGiveRoleByName(t *testing.T) {
+	for form, want := range map[string]string{
+		"group=ops":               `"group":"ops"`, // the name in tokens goes before a display name
+		"group=research":          `"group":"0f-ee"`,
+		"kind=user&user=ada":      `"user_id":"u-1"`,
+		"kind=user&user=A@ex.org": `"user_id":"u-2"`,
+	} {
+		h, f, _ := newUI(t, map[string]string{
+			"GET /api/v1/me": anAdmin, listGrants: noGrants, give: `201 {"id":"g-9"}`,
+			findGroups: `200 {"items":[{"name":"x","display_name":"ops","seen":true},{"name":"ops","seen":true},{"name":"0f-ee","display_name":"Research","seen":true}]}`,
+			findUsers:  `200 {"items":[{"id":"u-1","name":"Ada"},{"id":"u-2","name":"Adam","email":"a@ex.org"}]}`,
+		})
+		if w := send(h, "/access/new", values(t, "role=auditor&"+form)); w.Code != http.StatusSeeOther || !strings.Contains(f.changes(), want) {
+			t.Errorf("%s: %d %s", form, w.Code, f.changes())
+		}
+	}
+}
+
+func TestGiveRoleRefused(t *testing.T) {
+	const conflict = `409 {"code":"already_exists","message":"exists"}`
+	form := "role=releaser&group_chosen=" + opsEntry
+	for name, tt := range map[string]struct {
+		form, answer string
+		status       int
+		want         string
+	}{
+		"exists":        {form, conflict, 409, "Not saved Ops already has the role Releaser"},
+		"group":         {form, `422 {"code":"invalid","message":"no","fields":[{"field":"group","message":"Reserved."}]}`, 422, "Not saved Reserved."},
+		"limit":         {form + "&limit=some&from_chosen=" + adaEntry, `422 {"code":"invalid","message":"no","fields":[{"field":"uploads_from.users[0]","message":"No such user."}]}`, 422, "Not saved No such user."},
+		"other field":   {form, `422 {"code":"invalid","message":"Something else.","fields":[{"field":"x","message":"y"}]}`, 422, "Not saved Something else."},
+		"no rights":     {form, "403 " + refused, 403, "No access"},
+		"session ended": {form, "401 " + noOne, 401, "your session has ended"},
+		"broken":        {form, `500 {"code":"internal"}`, 500, "This did not work"},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: noGrants, give: tt.answer})
+		w := send(h, "/access/new", values(t, tt.form))
+		if w.Code != tt.status {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+		has(t, name, text(w), tt.want)
+	}
+
+	// The role exists and only own uploads are new, as after an attempt that got half way.
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: noGrants, give: conflict})
+	if w := send(h, "/access/new", values(t, form+"&own=releaser")); w.Code != http.StatusSeeOther || !strings.Contains(f.changes(), "self_release") {
+		t.Errorf("second attempt: %d %s", w.Code, f.changes())
+	}
+	h, _, _ = newUI(t, map[string]string{
+		"GET /api/v1/me": anAdmin, listGrants: grants(g("g-7", "self_release", "ops", "")), give: `201 {"id":"g-9"}`,
+		"DELETE /api/v1/grants/g-7": `503 {"code":"unavailable","message":"The database does not answer."}`,
+	})
+	w := send(h, "/access/new", values(t, `role=releaser&group_chosen={"group":true,"id":"ops","title":"Ops","own":"g-7"}`))
+	has(t, "half way", text(w), "The role is saved, but the change for own uploads is not", "Try again")
+}
+
+func TestFind(t *testing.T) {
+	h, f, _ := newUI(t, map[string]string{
+		"GET /api/v1/me": anAdmin, listGrants: grants(g("g-7", "self_release", "ops", "")),
+		findGroups: `200 {"items":[{"name":"local:everyone","seen":true},{"name":"ops-b","seen":false},{"name":"ops","seen":true},{"name":"0f-ee","display_name":"\u202eOps C","seen":true}]}`,
+		findUsers:  `200 {"items":[{"id":"u-1","name":"Ops <b>","email":"o@example.org","source":"service"}]}`,
+	})
+	page := ask(h, "GET", "/access/find?in=groups&q=ops").Body.String()
+	has(t, "groups", page, `data-title="ops" data-own>`, "Never seen", "[U&#43;202E]Ops C", `<small class="value">0f-ee</small>`)
+	hasNot(t, "groups", page, "everyone", "u-1", "<html", `class="typed"`)
+	if strings.Index(page, `data-title="ops"`) > strings.Index(page, `data-title="ops-b"`) {
+		t.Error("the full name does not come first")
+	}
+	page = ask(h, "GET", "/access/find?in=groups&q=op").Body.String()
+	has(t, "typed", page, `<span class="typed">op</span>`)
+	page = ask(h, "GET", "/access/find?in=all&q=ops").Body.String()
+	has(t, "all", page, "<small>Group</small>", "Ops &lt;b&gt;", "Service account", "o@example.org", "data-service")
+	hasNot(t, "all", page, `class="typed"`)
+
+	asked := len(f.got)
+	page = ask(h, "GET", "/access/find?in=groups&q=o").Body.String()
+	has(t, "one character", page, `<span class="typed">o</span>`)
+	for _, r := range f.got[asked:] {
+		if r.URL.Path == "/api/v1/groups" {
+			t.Error("asks the API for one character, which it refuses")
+		}
+	}
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser})
+	if w := ask(h, "GET", "/access/new"); w.Code != http.StatusForbidden {
+		t.Errorf("form without rights: %d", w.Code)
+	}
+}

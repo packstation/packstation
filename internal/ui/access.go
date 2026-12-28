@@ -141,15 +141,22 @@ type accessPage struct {
 	Revoke *revocation
 }
 
-func (u *ui) showAccess(v *visit) error {
+func (v *visit) grants() ([]grant, error) {
 	grants, err := all[grant](v, "/api/v1/grants")
+	for i, g := range grants {
+		grants[i].Expired = g.ExpiresAt != nil && !g.ExpiresAt.After(v.Now())
+	}
+	return grants, err
+}
+
+func (u *ui) showAccess(v *visit) error {
+	grants, err := v.grants()
 	if err != nil {
 		return err
 	}
 	page := accessPage{Roles: roles()}
 	for i := range grants {
 		g := &grants[i]
-		g.Expired = g.ExpiresAt != nil && !g.ExpiresAt.After(u.Now())
 		at := slices.IndexFunc(page.Roles, func(r role) bool { return r.ID == g.Role })
 		if at < 0 { // a role that this page does not know yet must not be hidden
 			page.Roles = append(page.Roles, role{ID: g.Role, Name: g.Role})
