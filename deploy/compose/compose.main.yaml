@@ -15,7 +15,7 @@ services:
   # and the limits for one address would then stop everybody.
   nginx:
     <<: *locked
-    image: docker.io/library/nginx:1.29.8-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    image: docker.io/library/nginx:1.31.0-alpine@sha256:2f07d83bf561b506400dc183b1b2003803e39efbd22451f848adaba14d28c7c7
     user: "101:65532" # nginx, in the group of main, which owns the socket
     network_mode: host # opens port 443. It reaches main over a Unix socket.
     depends_on: [main]
@@ -80,7 +80,7 @@ services:
 
   database:
     <<: *locked
-    image: docker.io/library/postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+    image: docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     user: postgres
     # The image asks for a password, but nothing can log in with one.
     entrypoint: [sh, -c, 'POSTGRES_PASSWORD=$$(head -c 24 /dev/urandom | base64) exec docker-entrypoint.sh "$$@"', sh]
