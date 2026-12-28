@@ -3,11 +3,8 @@ package submission
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/workflow"
@@ -18,41 +15,19 @@ const CleanInterval = time.Hour
 
 // Clean removes the bytes of finished submissions, and what failed uploads have left behind.
 func (m *Submissions) Clean(ctx context.Context) error {
-	finished, err1 := m.removeFinished(ctx)
+	old, err1 := storage.RemoveOld(ctx, m.DB, m.Store, "quarantine", m.KeepFinished, finished, "UPDATE objects SET removed_at = clock_timestamp() WHERE id = $1")
 	lost, err2 := storage.RemoveOrphans(ctx, m.DB, m.Store, "quarantine", orphans)
 	unfinished, err3 := m.Store.RemoveUnfinished(ctx, time.Now().Add(-storage.OrphanAge))
-	if finished+lost+unfinished > 0 {
-		m.Log.Info("quarantine cleaned", "finished_submissions", finished, "without_a_record", lost, "incomplete_uploads", unfinished)
+	if old+lost+unfinished > 0 {
+		m.Log.Info("quarantine cleaned", "finished_submissions", old, "without_a_record", lost, "incomplete_uploads", unfinished)
 	}
 	return errors.Join(err1, err2, err3)
 }
 
-func (m *Submissions) removeFinished(ctx context.Context) (n int, err error) {
-	rows, err := m.DB.Query(ctx, `
-		SELECT o.id, o.storage_key FROM objects o JOIN submissions s ON s.id = o.submission_id
-		WHERE o.removed_at IS NULL AND NOT (`+workflow.WhereOpen+`) AND s.state_changed_at < clock_timestamp() - make_interval(secs => $1)`, m.KeepFinished.Seconds())
-	if err != nil {
-		return 0, fmt.Errorf("find finished submissions: %w", err)
-	}
-	old, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ ID, Key string }])
-	if err != nil {
-		return 0, fmt.Errorf("find finished submissions: %w", err)
-	}
-	var failed error
-	for _, o := range old {
-		// The mark comes last. After a crash in between, the bytes are removed again, which does no harm.
-		err := m.Store.Delete(ctx, o.Key)
-		if err == nil {
-			_, err = m.DB.Exec(ctx, "UPDATE objects SET removed_at = clock_timestamp() WHERE id = $1", o.ID)
-		}
-		if err != nil {
-			failed = fmt.Errorf("remove finished submissions: %w", err) // the others can still work
-			continue
-		}
-		n++
-	}
-	return n, failed
-}
+// finished selects the files in quarantine whose submission has ended long enough ago.
+const finished = `
+	SELECT o.id, o.storage_key FROM objects o JOIN submissions s ON s.id = o.submission_id
+	WHERE o.removed_at IS NULL AND NOT (` + workflow.WhereOpen + `) AND s.state_changed_at < clock_timestamp() - make_interval(secs => $1)`
 
 // orphans selects what storage.RemoveOrphans needs to know about files in quarantine.
 const orphans = `

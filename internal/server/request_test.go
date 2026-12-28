@@ -452,6 +452,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		"DELETE /api/v1/service-accounts/{id}/tokens/{token}": "token.revoke",
 		"GET /api/v1/components":                              "component.list", "POST /api/v1/components": "component.create", "GET /api/v1/components/{id}": "component.read",
 		"DELETE /api/v1/components/{id}": "component.delete", "POST /api/v1/components/{id}/join-token": "component.token",
+		"POST /api/v1/releases/{id}/revoke": "release.revoke",
 	}
 	for _, rt := range (&api{}).routes() {
 		if len(rt.needs) == 0 {
@@ -459,7 +460,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		}
 		method, path, _ := strings.Cut(rt.pattern, " ")
 		status, code := 403, "forbidden"
-		if strings.HasPrefix(path, submissions+"/{id}") { // one that they cannot see
+		if strings.HasPrefix(path, submissions+"/{id}") || strings.HasPrefix(path, "/api/v1/releases/{id}") { // one that they cannot see
 			status, code = 404, "not_found"
 		}
 		expect(t, rt.pattern, call(t, h, "eve", method, strings.NewReplacer("{id}", "x_1", "{member}", "x_1", "{token}", "x_1").Replace(path), ""), status, code)

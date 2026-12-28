@@ -1059,3 +1059,136 @@ func TestClean(t *testing.T) {
 		t.Errorf("%d files, want 102", n)
 	}
 }
+
+func (e env) revoke(submission string) error {
+	return pgx.BeginFunc(e.Context(), e.DB, func(tx pgx.Tx) error {
+		return Revoke(e.Context(), tx, submission, "Wrong file", audit.Source{Actor: audit.Actor{Type: audit.Operator, Name: "root"}, CorrelationID: "c"})
+	})
+}
+
+// ends sets when the release of a submission ends.
+func (e env) ends(submission string, after time.Duration) {
+	e.Helper()
+	used := e.value("SELECT authorization_id FROM releases WHERE submission_id = $1", submission)
+	if used == "" {
+		e.Fatal("there is no release yet")
+	}
+	dbtest.AsOwner(e.T, e.DB, "UPDATE authorizations SET expires_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1", used, after.Seconds())
+}
+
+func TestTheEndOfARelease(t *testing.T) {
+	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})
+	e.KeepEnded = time.Hour
+	is := func(submission, want string) {
+		e.Helper()
+		if got := e.value("SELECT concat_ws(' ', s.state, r.status, coalesce(s.state_reason, '-')) FROM submissions s JOIN releases r ON r.submission_id = s.id WHERE s.id = $1", submission); got != want {
+			e.Errorf("state: %s, want %s", got, want)
+		}
+	}
+	revoked, _ := e.file()
+	if err := e.revoke(revoked); !errors.Is(err, ErrInactive) || e.state(revoked) != "RELEASING" {
+		t.Errorf("before the release: %v, %s", err, e.state(revoked))
+	}
+	e.attempt(true)
+	expired, _ := e.file()
+	e.attempt(true)
+	e.ends(expired, 0)
+	later, _ := e.file()
+	e.attempt(true)
+	e.ends(later, time.Hour)
+	never, _ := e.file()
+	e.attempt(true)
+
+	if err := e.revoke(revoked); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.revoke(revoked); !errors.Is(err, ErrInactive) {
+		t.Errorf("twice: %v", err)
+	}
+	if err := e.revoke(expired); !errors.Is(err, ErrInactive) { // it is not recorded yet
+		t.Errorf("after the time has ended: %v", err)
+	}
+	is(expired, "RELEASED active -")
+	for _, want := range []int{1, 0} {
+		if n, err := e.Expire(t.Context()); n != want || err != nil {
+			t.Errorf("%d expired, %v, want %d", n, err, want)
+		}
+	}
+	is(revoked, "REVOKED revoked Wrong file")
+	is(expired, "EXPIRED expired -")
+	is(later, "RELEASED active -")
+	is(never, "RELEASED active -")
+	if got := e.value("SELECT string_agg(concat_ws(' ', actor_type, action, old_state, new_state, release_id IS NOT NULL), ', ' ORDER BY seq) FROM audit_events WHERE action IN ('release.revoke', 'release.expire')"); got != "operator release.revoke RELEASED REVOKED t, system release.expire RELEASED EXPIRED t" {
+		t.Errorf("events: %s", got)
+	}
+
+	// The bytes go after some time, and the records stay.
+	removed := func(want string) {
+		e.Helper()
+		e.clean()
+		if got := e.value("SELECT string_agg(s.id, ' ' ORDER BY s.created_at) FROM submissions s JOIN releases r ON r.submission_id = s.id WHERE r.removed_at IS NOT NULL"); got != want || len(e.files()) != 4-len(strings.Fields(want)) {
+			e.Errorf("removed: %s, %d files are left, want %s", got, len(e.files()), want)
+		}
+	}
+	removed("")
+	e.exec("UPDATE releases SET status_changed_at = now() - interval '59 minutes' WHERE status <> 'active'")
+	removed("")
+	e.exec("UPDATE releases SET status_changed_at = now() - interval '61 minutes'")
+	removed(revoked + " " + expired)
+	e.released(later)
+	e.released(never)
+
+	// Bytes that come back with a backup of the storage are removed again.
+	if err := e.Store.Create(t.Context(), e.value("SELECT storage_key FROM releases WHERE submission_id = $1", revoked), strings.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	e.age()
+	removed(revoked + " " + expired)
+	e.released(later)
+}
+
+func TestExpireEndsAll(t *testing.T) {
+	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})
+	for range 2 {
+		submission, _ := e.file()
+		e.attempt(true)
+		e.ends(submission, 0)
+	}
+	if n, err := e.Expire(t.Context()); n != 2 || err != nil {
+		t.Errorf("%d expired, %v", n, err)
+	}
+	if n := e.value("SELECT count(*) FROM audit_events WHERE action = 'release.expire'"); n != "2" {
+		t.Errorf("%s events", n)
+	}
+}
+
+// A revoke and the end of the time at the same moment: one of them is recorded.
+func TestRevokeWhileItExpires(t *testing.T) {
+	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})
+	for i := range 10 {
+		submission, _ := e.file()
+		e.attempt(true)
+		e.ends(submission, 25*time.Millisecond)
+		var both sync.WaitGroup
+		var err1, err2 error
+		stop := time.Now().Add(time.Second)
+		both.Go(func() {
+			time.Sleep(time.Duration(i) * 5 * time.Millisecond) // the first ones revoke before the end, the last ones after it
+			for err1 = ErrInactive; err1 != nil && time.Now().Before(stop); time.Sleep(time.Millisecond) {
+				if err1 = e.revoke(submission); err1 != nil && !errors.Is(err1, ErrInactive) {
+					return
+				}
+			}
+		})
+		both.Go(func() {
+			for err2 == nil && e.state(submission) == "RELEASED" && time.Now().Before(stop) {
+				_, err2 = e.Expire(e.Context())
+			}
+		})
+		both.Wait()
+		got := e.value("SELECT concat_ws(' ', s.state, r.status, (SELECT count(*) FROM audit_events WHERE submission_id = s.id AND new_state IN ('REVOKED', 'EXPIRED'))) FROM submissions s JOIN releases r ON r.submission_id = s.id WHERE s.id = $1", submission)
+		if err2 != nil || err1 == nil && got != "REVOKED revoked 1" || err1 != nil && (!errors.Is(err1, ErrInactive) || got != "EXPIRED expired 1") {
+			t.Errorf("%s, revoke: %v, expire: %v", got, err1, err2)
+		}
+	}
+}

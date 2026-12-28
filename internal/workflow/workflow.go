@@ -88,6 +88,7 @@ var transitions = []struct {
 	{ReleaseFailed, Quarantined, audit.System, "submission.inspect_again"}, // evidence too old
 
 	{Released, Revoked, audit.User, "release.revoke"},
+	{Released, Revoked, audit.Operator, "release.revoke"},
 	{Released, Expired, audit.System, "release.expire"},
 
 	{Receiving, Cancelled, audit.User, "submission.cancel"},

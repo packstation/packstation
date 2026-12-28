@@ -569,6 +569,17 @@ func TestHostCommands(t *testing.T) {
 		{"block-user a@x", `usr_2 source="i" name="Eve" subject="eve" email="a@x"`, false},
 		{"block-user ada", `blocked usr_1 source="i" name="Ada\x1b[2J" subject="ada" email="a@x"`, true},
 		{"unblock-user usr_1", "unblocked usr_1", true},
+		{"revoke rel_1", "reason", false},
+		{"revoke rel_1 --reason=", "cannot be empty", false},
+		{"revoke rel_1 --reason stolen", `no release "rel_1"`, false},
+		{`!INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, state, created_at, state_changed_at) SELECT 'sub_' || i, 'usr_1', '{}', 'a.zip', '{main}', 'RELEASED', now(), now() FROM generate_series(1, 2) i;
+			INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, evaluated_at)
+				SELECT 'evl_' || i, 'sub_' || i, true, 1, repeat('a', 64), '{}', '{}', '{"uploader": true, "users": [], "groups": []}', '{main}', 'REQUIRE_APPROVAL', 'default', now() FROM generate_series(1, 2) i;
+			INSERT INTO authorizations (id, evaluation_id, releaser, expires_at) VALUES ('aut_1', 'evl_1', 'usr_1', NULL), ('aut_2', 'evl_2', 'usr_1', now());
+			INSERT INTO releases (id, submission_id, authorization_id, storage_key) VALUES ('rel_1', 'sub_1', 'aut_1', 'a'), ('rel_2', 'sub_2', 'aut_2', 'b')`, "", true},
+		{"revoke sub_1 --reason stolen", `revoked rel_1 filename="a.zip"`, true},
+		{"revoke rel_1 --reason stolen", "rel_1 was already revoked or has expired", false},
+		{"revoke rel_2 --reason stolen", "rel_2 was already revoked or has expired", false},
 	} {
 		if sql, ok := strings.CutPrefix(tt.args, "!"); ok {
 			if _, err := conn.Exec(t.Context(), sql); err != nil {
@@ -600,7 +611,7 @@ func TestHostCommands(t *testing.T) {
 	}
 	var events string
 	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
-	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim user.block, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
+	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim user.block, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock, operator kim release.revoke"; err != nil || events != want {
 		t.Errorf("recorded %q, %v, want %q", events, err, want)
 	}
 }

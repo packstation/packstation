@@ -266,14 +266,14 @@ A restored database is out of date: users that you blocked after the backup can 
     ```bash
     jq -c --arg since 2026-12-28T18:00:00Z 'select(.time[:19] >= $since[:19] and .result == "ok" and (.action |
       IN("user.block", "grant.delete", "grant.update", "group.delete", "group.remove_member", "token.revoke", "service_account.update",
-        "service_account.disable", "local_user.update", "local_user.setup_code", "component.delete", "policy.save", "form.save", "submission.reject", "submission.cancel"))) | {time, action, submission_id, details}' events.jsonl
+        "service_account.disable", "local_user.update", "local_user.setup_code", "component.delete", "policy.save", "form.save", "submission.reject", "submission.cancel", "release.revoke"))) | {time, action, submission_id, release_id, details}' events.jsonl
     ```
 
     Repeat each change in the browser or with the API. For `local_user.setup_code`, create a new setup code, because the old password works again. For `submission.cancel`, reject the file, because an admin cannot cancel it.
 
     Files whose release was stopped are in **Shipments** under **Needs a retry**. Packstation evaluates them again when you retry them after step 6. Reject those that should not be released.
 
-    Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers.
+    Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers. Look through the active releases too, and [revoke](release-queue.md#revoke-a-release) those that should not be available.
 
 6. **Turn off restore mode:** sign in as an admin and select **End restore mode** at the top of any page. Or use the API with the [access token](api.md) of an admin:
 

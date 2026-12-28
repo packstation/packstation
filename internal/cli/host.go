@@ -24,6 +24,7 @@ import (
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/policy"
+	"github.com/podcd/packstation/internal/release"
 )
 
 // The commands in this file work on the database directly, so they also work while nobody can sign in.
@@ -317,4 +318,43 @@ func newBlockCommand(block bool) *cobra.Command {
 		fmt.Fprintf(cmd.OutOrStdout(), "%s %s source=%q name=%q subject=%q email=%q\n", done, found[0].ID, found[0].Source, found[0].Name, found[0].Subject, found[0].Email)
 		return nil
 	})
+}
+
+func newRevokeCommand() *cobra.Command {
+	var reason string
+	cmd := hostCommand(&cobra.Command{
+		Use:   "revoke RELEASE --reason TEXT",
+		Short: "end a release",
+		Long:  "End a release for good, for example while nobody can sign in. New downloads are refused at once, and running ones end within a minute.\nRELEASE is the ID of the release or of its submission.",
+		Args:  cobra.ExactArgs(1),
+	}, func(ctx context.Context, cmd *cobra.Command, _ config.Config, db *pgxpool.Pool, by audit.Source, args []string) error {
+		if reason = strings.TrimSpace(reason); reason == "" {
+			return errors.New("--reason cannot be empty")
+		}
+		var id, name string
+		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+			found, submission, err := release.Find(ctx, tx, args[0])
+			if err != nil {
+				return err
+			}
+			id = found
+			if err := tx.QueryRow(ctx, "SELECT filename FROM submissions WHERE id = $1", submission).Scan(&name); err != nil {
+				return err
+			}
+			return release.Revoke(ctx, tx, submission, reason, by)
+		})
+		switch {
+		case errors.Is(err, release.ErrNotFound):
+			return fmt.Errorf("there is no release %q", args[0])
+		case errors.Is(err, release.ErrInactive):
+			return fmt.Errorf("the release %s was already revoked or has expired", id)
+		case err != nil:
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "revoked %s filename=%q\n", id, name)
+		return nil
+	})
+	cmd.Flags().StringVar(&reason, "reason", "", "why, the uploader can read it")
+	_ = cmd.MarkFlagRequired("reason")
+	return cmd
 }

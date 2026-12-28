@@ -252,6 +252,51 @@ func TestReleaseDeniedByPolicy(t *testing.T) {
 	}
 }
 
+// A release is judged with the members of its moment. A change of members alone never rejects a file that waits, because
+// a rejection is final.
+func TestMembersChangeWhileAFileWaits(t *testing.T) {
+	s := newScanning(t)
+	members := func(name string) string {
+		t.Helper()
+		group := call(t, s, admin, "POST", "/api/v1/groups", fmt.Sprintf(`{"name":%q}`, name))
+		expect(t, "create "+name, group, 201, "")
+		return "/api/v1/groups/" + text(group, "id") + "/members"
+	}
+	denied, team := members("local:denied"), members("local:team")
+	expect(t, "member of the team", call(t, s, admin, "POST", team, `{"group":"partners"}`), 201, "")
+	s.policy(strings.Replace(byHand, "default:", `rules: [{name: never, audienceGroups: ["local:denied"], release: deny}]`+"\ndefault:", 1))
+
+	const toTeam = `{"groups":["local:team"]}`
+	call(t, s, "ada:staff", "GET", "/api/v1/me", "")
+	a := call(t, s, "ada:staff", "POST", submissions, `{"filename":"a.zip","requested_audience":`+toTeam+`}`)
+	expect(t, "create", a, 201, "")
+	id := text(a, "id")
+	expect(t, "upload", call(t, s, "ada:staff", "PUT", contentOf(id), "data"), 200, "")
+	s.scan("CLEAN")
+	before := s.evaluation(id)
+	waits := func(when string) {
+		t.Helper()
+		if s.state(id) != "PENDING_RELEASE" || s.evaluation(id) != before {
+			t.Fatalf("%s: %s, evaluation %s, want %s", when, s.state(id), s.evaluation(id), before)
+		}
+	}
+	waits("after the scan")
+
+	member := call(t, s, admin, "POST", denied, `{"group":"partners"}`)
+	expect(t, "member of the denied group", member, 201, "")
+	waits("with a denied member")
+	refused := s.release("bob:leads", id, toTeam, "")
+	expect(t, "with a denied member", refused, 422, "policy_denied")
+	if refused.body["rule"] != "never" || fieldsOf(refused) != "audience.groups[0]" {
+		t.Errorf("with a denied member: %s", refused.Body)
+	}
+	waits("after the refusal")
+
+	expect(t, "remove the member", call(t, s, admin, "DELETE", denied+"/"+text(member, "id"), ""), 204, "")
+	expect(t, "the same release", s.release("bob:leads", id, toTeam, ""), 202, "")
+	s.copied(id, "RELEASED")
+}
+
 func TestReleaseOutdated(t *testing.T) {
 	t.Run("another evaluation", func(t *testing.T) {
 		s := newScanning(t)

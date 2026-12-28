@@ -25,10 +25,11 @@ import (
 )
 
 const (
-	parallel    = 4                // copies at the same time
-	copyTime    = time.Hour        // for one attempt
-	afterwork   = 10 * time.Second // to end an attempt that has failed, also when the server stops
-	pollRelease = time.Second
+	parallel       = 4                // copies at the same time
+	copyTime       = time.Hour        // for one attempt
+	afterwork      = 10 * time.Second // to end an attempt that has failed, also when the server stops
+	pollRelease    = time.Second
+	expireInterval = time.Minute // a release that has expired counts as such at once, this is for the records
 )
 
 // errChanged means that a store does not return the bytes that were uploaded and scanned.
@@ -37,14 +38,23 @@ var errChanged = errors.New("these are not the bytes that were uploaded")
 // errExpired means that the time of the release was over before its file was copied.
 var errExpired = errors.New("the release has expired")
 
-// Run copies files and cleans the release store until ctx ends.
+// Run copies files, records the end of releases and cleans the release store until ctx ends.
 func (m *Releases) Run(ctx context.Context) {
-	var both sync.WaitGroup
-	both.Go(func() { m.copyAll(ctx) })
-	both.Go(func() {
+	var all sync.WaitGroup
+	all.Go(func() { m.copyAll(ctx) })
+	all.Go(func() {
+		submission.Every(ctx, expireInterval, m.Log, "cannot record the end of releases", func(ctx context.Context) error {
+			n, err := m.Expire(ctx)
+			if n > 0 {
+				m.Log.Info("releases have expired", "releases", n)
+			}
+			return err
+		})
+	})
+	all.Go(func() {
 		submission.Every(ctx, submission.CleanInterval, m.Log, "cannot clean the release store", m.Clean)
 	})
-	both.Wait()
+	all.Wait()
 }
 
 func (m *Releases) copyAll(ctx context.Context) {

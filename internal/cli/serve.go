@@ -141,7 +141,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	} else if u.MaxTotalBytes == 0 {
 		log.Warn("uploads can fill the bucket: set uploads.maxTotalBytes, because its free space is not known", "store", "quarantine")
 	}
-	releases := &release.Releases{DB: db, Queue: jobs, Quarantine: quarantine, Store: released, Log: log}
+	releases := &release.Releases{DB: db, Queue: jobs, Quarantine: quarantine, Store: released, KeepEnded: u.KeepFinished, Log: log}
 	background.Go(func() {
 		restore.Outside(backgroundCtx, db, log, func(ctx context.Context) {
 			var all sync.WaitGroup
