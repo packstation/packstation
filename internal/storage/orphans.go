@@ -16,33 +16,50 @@ const (
 	// OrphanAge is how old a file without a record has to be. No upload and no copy takes this long.
 	OrphanAge  = 24 * time.Hour
 	maxOrphans = 100 // more of them mean that something is wrong with the database, and not with the files
+
+	// After a restore, all files from after the backup have no record. For this long they do not count as too many.
+	afterRestore = 7 * 24 * time.Hour
 )
 
 // RemoveOrphans deletes files that have no record in the database. records is a query that gets keys as $1 and returns,
 // for each of them that is not needed, the key and whether there is a record. Those with a record are always deleted:
 // bytes can come back after they were removed, for example with a backup of the storage.
+//
+// Files from before the end of restore mode stay for OrphanAge after it, so that there is time to notice a mistake.
 func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, s Store, name, records string) (n int, err error) {
 	// First the files and then the records, or a file that is stored in between would look like one without a record.
+	var finished *time.Time // the last restore mode
+	if err := db.QueryRow(ctx, "SELECT finished_at FROM instance").Scan(&finished); err != nil {
+		return 0, fmt.Errorf("find files without a record: %w", err)
+	}
 	var keys []string
+	expected := map[string]bool{} // to have no record
 	before := time.Now().Add(-OrphanAge)
 	for o, err := range s.List(ctx) {
 		if err != nil {
 			return 0, fmt.Errorf("list %s: %w", name, err)
 		}
-		if o.Created.Before(before) {
-			keys = append(keys, o.Key)
+		if !o.Created.Before(before) {
+			continue
 		}
+		if finished != nil && o.Created.Before(*finished) && time.Since(*finished) < afterRestore {
+			if finished.After(before) {
+				continue
+			}
+			expected[o.Key] = true
+		}
+		keys = append(keys, o.Key)
 	}
 	rows, err := db.Query(ctx, records, keys)
 	if err != nil {
 		return 0, fmt.Errorf("find files without a record: %w", err)
 	}
-	var known, orphans []string
+	var remove, orphans []string
 	var key string
 	var is bool
 	if _, err := pgx.ForEachRow(rows, []any{&key, &is}, func() error {
-		if is {
-			known = append(known, key)
+		if is || expected[key] {
+			remove = append(remove, key)
 		} else {
 			orphans = append(orphans, key)
 		}
@@ -59,7 +76,7 @@ func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, s Store, name, records
 		tooMany = fmt.Errorf("%d files in %s have no record in the database, none of them was removed: check that database and storage belong together", len(orphans), name)
 		orphans = nil
 	}
-	for _, key := range append(known, orphans...) {
+	for _, key := range append(remove, orphans...) {
 		if err := s.Delete(ctx, key); err != nil {
 			return n, errors.Join(tooMany, fmt.Errorf("remove files without a record: %w", err))
 		}

@@ -282,7 +282,13 @@ A restored database is out of date: users that you blocked after the backup can 
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' https://packstation.example.org/api/v1/restore/finish -d "{\"restored_at\": $at}"
     ```
 
-    Packstation continues without a restart. Files that were uploaded after the backup have to be uploaded again, and files that were released after it need a new release. Packstation deletes the old copies from quarantine and the release store, unless one of them has more than 100. Then it logs an error, and you have to delete them.
+    Packstation continues without a restart. Files that were uploaded after the backup have to be uploaded again, and files that were released after it need a new release. Packstation deletes the old copies from quarantine and the release store after one day.
+
+**If the log says that more than 100 files have no record in the database,** `main` was not running in the week after step 6, or the storage does not belong to this database. Packstation then deletes none of these files. Check first that the volumes and the database are the right ones. Then let Packstation delete them after one more day:
+
+```bash
+docker compose -f compose.main.yaml exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
+```
 
 Restore mode should not last longer than a week. Workers cannot renew their certificates meanwhile, and have to join again if one expires.
 

@@ -178,9 +178,11 @@ func (e env) files() (all []string) {
 }
 
 // age makes everything in the release store older than any copy can take.
-func (e env) age() {
+func (e env) age() { e.Helper(); e.ageTo(storage.OrphanAge + time.Hour) }
+
+func (e env) ageTo(d time.Duration) {
 	e.Helper()
-	old := time.Now().Add(-storage.OrphanAge - time.Hour)
+	old := time.Now().Add(-d)
 	for _, f := range e.files() {
 		if err := os.Chtimes(f, old, old); err != nil {
 			e.Fatal(err)
@@ -910,22 +912,47 @@ func TestOnlyTheHolderRecords(t *testing.T) {
 	}
 }
 
-// In a database from a backup, every file that was released later has no record.
+// In a database from a backup, every file that was released later has no record. There can be many.
 func TestCleanInRestoreMode(t *testing.T) {
 	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})
-	if err := e.Store.Create(t.Context(), storage.NewKey(), strings.NewReader("newer")); err != nil {
-		t.Fatal(err)
+	lost := func() {
+		t.Helper()
+		for range 101 {
+			if err := e.Store.Create(t.Context(), storage.NewKey(), strings.NewReader("newer")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.age() // to 25 hours
 	}
-	e.age()
+	lost()
 	e.exec("UPDATE instance SET restored_at = clock_timestamp()")
-	if err := e.Clean(t.Context()); !errors.Is(err, database.ErrRestoring) || len(e.files()) != 1 {
+	if err := e.Clean(t.Context()); !errors.Is(err, database.ErrRestoring) || len(e.files()) != 101 {
 		t.Errorf("in restore mode: %v, %d files", err, len(e.files()))
 	}
-	e.exec("UPDATE instance SET finished_at = clock_timestamp()")
+	finished := func(ago string) { e.exec("UPDATE instance SET finished_at = clock_timestamp() - $1::interval", ago) }
+	finished("23 hours")
+	e.clean()
+	if n := len(e.files()); n != 101 {
+		t.Errorf("on the first day after it: %d files, want 101", n)
+	}
+	refused := func(what string) {
+		t.Helper()
+		if err := e.Clean(t.Context()); err == nil || !strings.Contains(err.Error(), "101 files in the release store have no record") || len(e.files()) != 101 {
+			t.Errorf("%s: %v, %d files", what, err, len(e.files()))
+		}
+	}
+	finished("8 days")
+	e.ageTo(9 * 24 * time.Hour)
+	refused("a week after it")
+	finished("24 hours 30 minutes")
 	e.clean()
 	if n := len(e.files()); n != 0 {
-		t.Errorf("after it: %d files", n)
+		t.Errorf("after a day: %d files", n)
 	}
+
+	finished("26 hours") // these are newer than the restore, so they do not come from it
+	lost()
+	refused("lost after the restore")
 }
 
 // The database is restored while a file is copied. The copy does not complete the release, also not after restore mode.
