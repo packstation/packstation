@@ -275,13 +275,14 @@ func TestAFilenameIsWhatItLooksLike(t *testing.T) {
 		return call(t, uploader, "POST", "/api/v1/submissions", map[string]any{"filename": name})
 	}
 	for _, name := range []string{
-		"", ".", "..", "a/b.pdf", "/etc/passwd", `a\b.pdf`, "a\nb.pdf", "a\x00.pdf", "a\x7f.pdf", "a\u0085.pdf",
+		"", ".", "..", "a/b.pdf", "/etc/passwd", `a\b.pdf`, "a\nb.pdf", "a\x7f.pdf", "a\u0085.pdf",
 		"invoice\u202efdp.exe", "a\u2066b.pdf", "a\u200fb.pdf", "a\u200bb.pdf", "\ufeffa.pdf", "a\u2028b.pdf", strings.Repeat("a", 256),
 	} {
 		if r := file(name); r.status != http.StatusUnprocessableEntity || !strings.Contains(string(r.body), `"filename"`) {
 			t.Errorf("%q: got %d %.200s, want 422 for the filename", name, r.status, r.body)
 		}
 	}
+	file("a\x00.pdf").want(t, http.StatusBadRequest) // as in every request
 	for _, name := range []string{
 		"a b (1).tar.gz", ".gitignore", "Smith et al..pdf", `5" pipe.txt`, "größe.pdf", "名前.txt", "gro\u0308ße.pdf",
 		"می\u200cخواهم.pdf", "\U0001f469\u200d\U0001f4bb.png", strings.Repeat("ä", 255),

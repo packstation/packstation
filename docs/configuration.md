@@ -110,6 +110,15 @@ The table shows the settings of the quarantine store. For the release store, use
 > [!WARNING]
 > Turn versioning off in both buckets. With versioning, a deleted file stays in the bucket. Packstation does not start if versioning is on.
 
+## Uploads
+
+| Setting | Variable | Default | Description |
+|---|---|---|---|
+| `uploads.maxBytes` | `PACKSTATION_UPLOADS_MAX_BYTES` | `2000000000` | Largest file in bytes. It cannot be larger than the default, because ClamAV cannot scan such files. |
+| `uploads.maxOpen` | `PACKSTATION_UPLOADS_MAX_OPEN` | `100` | How many submissions of one user can be open. A submission is open until it is released, rejected or cancelled. |
+
+A submission is cancelled if its file is not uploaded within one hour.
+
 ## Jobs
 
 Packstation scans files and copies released files in jobs. A failed job is retried after a pause. The defaults fit most installations.

@@ -1,0 +1,309 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/submission"
+	"github.com/podcd/packstation/internal/workflow"
+)
+
+const submissions = "/api/v1/submissions"
+
+// newUploads is an API where the group staff can upload and the group leads can release.
+func newUploads(t *testing.T) (http.Handler, *pgxpool.Pool) {
+	t.Helper()
+	h, db := newAPI(t)
+	for role, group := range map[string]string{"submitter": "staff", "releaser": "leads"} {
+		expect(t, role, call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":%q,"group":%q}`, role, group)), 201, "")
+	}
+	return h, db
+}
+
+func create(t *testing.T, h http.Handler, who, filename string) (id string) {
+	t.Helper()
+	a := call(t, h, who, "POST", submissions, fmt.Sprintf(`{"filename":%q}`, filename))
+	expect(t, "create "+filename, a, 201, "")
+	return text(a, "id")
+}
+
+func move(t *testing.T, db *pgxpool.Pool, id string, to ...workflow.State) {
+	t.Helper()
+	for _, state := range to {
+		by := operator
+		by.Actor.Type = map[workflow.State]string{workflow.Inspecting: "worker"}[state]
+		if by.Actor.Type == "" {
+			by.Actor.Type = "system"
+		}
+		if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+			return workflow.Move(t.Context(), tx, workflow.Step{Source: by, Submission: id, To: state, Reason: "because"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func names(a answer, key string) string {
+	var all []string
+	for _, item := range a.items() {
+		all = append(all, fmt.Sprint(item.(map[string]any)[key]))
+	}
+	return strings.Join(all, " ")
+}
+
+func TestCreateSubmission(t *testing.T) {
+	h, db := newUploads(t)
+	bob := text(call(t, h, "bob:leads", "GET", "/api/v1/me", ""), "id")
+	before := time.Now()
+	body := fmt.Sprintf(`{"filename":"report 1.pdf","requested_audience":{"users":[%q,%q],"groups":["leads","leads"]}}`, bob, bob)
+	a := call(t, h, "ada:staff", "POST", submissions, body, "Idempotency-Key", "k")
+	expect(t, "create", a, 201, "")
+	id, ada := text(a, "id"), a.body["uploader"].(map[string]any)["id"].(string)
+	upload := a.body["upload"].(map[string]any)
+	ends, err := time.Parse(time.RFC3339Nano, upload["expires_at"].(string))
+	if err != nil || ends.Before(before.Add(59*time.Minute)) || ends.After(before.Add(61*time.Minute)) || upload["path"] != submissions+"/"+id+"/content" || upload["max_bytes"] != 1048576.0 {
+		t.Errorf("upload: %v, %v", upload, err)
+	}
+	if a.body["state"] != "RECEIVING" || a.body["object"] != nil || a.body["release_id"] != nil || fmt.Sprint(a.body["requested_destinations"]) != "[main]" || fmt.Sprint(a.body["compliance"]) != "map[answers:[] form_version:form-1]" {
+		t.Errorf("created: %s", a.Body)
+	}
+	if u := a.body["uploader"].(map[string]any); u["name"] != "ada" || u["source"] != "i" || len(u) != 3 { // no email for the uploader
+		t.Errorf("uploader: %v", u)
+	}
+	audience := a.body["requested_audience"].(map[string]any)
+	if len(audience["users"].([]any)) != 1 || len(audience["groups"].([]any)) != 1 || audience["uploader"] != false || audience["users"].([]any)[0].(map[string]any)["name"] != "bob" {
+		t.Errorf("audience: %v", audience)
+	}
+	if groups := fmt.Sprint(a.body["uploader_groups"]); !strings.Contains(groups, "name:staff") || !strings.Contains(groups, "name:local:everyone") {
+		t.Errorf("groups: %s", groups)
+	}
+	again := call(t, h, "ada:staff", "POST", submissions, body, "Idempotency-Key", "k")
+	if again.Code != 201 || again.Body.String() != a.Body.String() {
+		t.Errorf("repeated: %d %s", again.Code, again.Body)
+	}
+	read := call(t, h, "ada:staff", "GET", submissions+"/"+id, "")
+	if fmt.Sprint(read.body) != fmt.Sprint(a.body) {
+		t.Errorf("read: %s\ncreated: %s", read.Body, a.Body)
+	}
+	if u := call(t, h, "bob:leads", "GET", submissions+"/"+id, "").body["uploader"].(map[string]any); len(u) != 4 || u["email"] != nil || u["id"] != ada {
+		t.Errorf("uploader for a releaser: %v", u)
+	}
+	var n int
+	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE action = 'submission.create' AND submission_id = $1 AND actor_id = $2 AND new_state = 'RECEIVING'", id, ada).Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d events, %v", n, err)
+	}
+}
+
+func TestCreateSubmissionInvalid(t *testing.T) {
+	h, db := newUploads(t)
+	call(t, h, "ada:staff", "GET", "/api/v1/me", "")
+	for name, ok := range map[string]bool{
+		"a": true, ".profile": true, "gr\u00f6\u00dfe 1.pdf": true, "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.pdf": true, "\U0001F468\u200d\U0001F4BB.txt": true, strings.Repeat("\u00e4", 255): true, "a..b": true,
+		"": false, ".": false, "..": false, "a/b": false, `a\b`: false, " a": false, "a ": false, "a\nb": false, "a\u202eb": false, "a\u200fb": false, "a\u0085": false, "\u200d": false, ".\u200d": false, "a\u2028b": false, strings.Repeat("a", 256): false,
+	} {
+		a := call(t, h, "ada:staff", "POST", submissions, `{"filename":"`+strings.NewReplacer(`\`, `\\`, "\n", `\n`).Replace(name)+`"}`)
+		if want := map[bool]int{true: 201, false: 422}[ok]; a.Code != want || ok && a.body["filename"] != name {
+			t.Errorf("%q: got %d %s, want %d", name, a.Code, a.Body, want)
+		}
+	}
+	many := strings.TrimSuffix(strings.Repeat(`"g",`, submission.MaxAudience+1), ",")
+	for body, field := range map[string]string{
+		`{}`: "filename", `{"filename":"a","state":"RELEASED"}`: "state", `{"filename":"a","compliance":{"answers":{}}}`: "compliance",
+		`{"filename":"a","requested_audience":{}}`:                          "requested_audience",
+		`{"filename":"a","requested_audience":{"users":["usr_x"]}}`:         "requested_audience.users[0]",
+		`{"filename":"a","requested_audience":{"users":["x' OR 1"]}}`:       "requested_audience.users[0]",
+		`{"filename":"a","requested_audience":{"groups":["staff","none"]}}`: "requested_audience.groups[1]",
+		`{"filename":"a","requested_audience":{"groups":[` + many + `]}}`:   "requested_audience.groups",
+		`{"filename":"a","requested_destinations":[]}`:                      "requested_destinations",
+		`{"filename":"a","requested_destinations":["main","lab"]}`:          "requested_destinations[1]",
+		`{"filename":"a","requested_destinations":["main","main"]}`:         "requested_destinations[1]",
+	} {
+		a := call(t, h, "ada:staff", "POST", submissions, body)
+		expect(t, body[:min(len(body), 90)], a, 422, "invalid")
+		if fields, _ := a.body["fields"].([]any); len(fields) != 1 || fields[0].(map[string]any)["field"] != field {
+			t.Errorf("%.90s: %s, want %s", body, a.Body, field)
+		}
+	}
+	expect(t, "create a group", call(t, h, admin, "POST", "/api/v1/groups", `{"name":"local:gone"}`), 201, "")
+	if _, err := db.Exec(t.Context(), "UPDATE groups SET deleted_at = now() WHERE name = 'local:gone'"); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "deleted group", call(t, h, "ada:staff", "POST", submissions, `{"filename":"a","requested_audience":{"groups":["local:gone"]}}`), 422, "invalid")
+	expect(t, "not a submitter", call(t, h, "bob:leads", "POST", submissions, `{"filename":"a"}`), 403, "forbidden")
+}
+
+func TestOpenSubmissionsAreLimited(t *testing.T) {
+	h, db := newUploads(t)
+	s := files(db)
+	s.MaxOpen = 3
+	small := checkContract(t, Handler(Options{DB: db, Submissions: s, Tokens: tokens{}}))
+	var wg sync.WaitGroup
+	codes := make([]int, 12)
+	for i := range codes {
+		wg.Go(func() {
+			a := call(t, small, "ada:staff", "POST", submissions, `{"filename":"a"}`)
+			if codes[i] = a.Code; a.Code == 429 && (a.body["code"] != "limit_reached" || fmt.Sprint(a.body["limit"]) != "map[max:3 name:open_submissions used:3]") {
+				t.Errorf("refused: %s", a.Body)
+			}
+		})
+	}
+	wg.Wait()
+	if slices.Sort(codes); fmt.Sprint(codes[:4]) != "[201 201 201 429]" {
+		t.Errorf("many at once: %v", codes)
+	}
+	expect(t, "somebody else", call(t, small, "eve:staff", "POST", submissions, `{"filename":"a"}`), 201, "")
+	mine := call(t, h, "ada:staff", "GET", submissions, "").items()
+	expect(t, "cancel", call(t, small, "ada:staff", "POST", submissions+"/"+mine[0].(map[string]any)["id"].(string)+"/cancel", ""), 200, "")
+	expect(t, "after that", call(t, small, "ada:staff", "POST", submissions, `{"filename":"a"}`), 201, "")
+}
+
+func TestListSubmissions(t *testing.T) {
+	h, db := newUploads(t)
+	a1, a2, e1 := create(t, h, "ada:staff", "Alpha 1.pdf"), create(t, h, "ada:staff", "alpha_2.pdf"), create(t, h, "eve:staff", "beta%.pdf")
+	digest := strings.Repeat("ab", 32)
+	if _, err := db.Exec(t.Context(), "INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ('obj_1', $1, $2, 5, 'k')", a2, digest); err != nil {
+		t.Fatal(err)
+	}
+	move(t, db, a2, workflow.Quarantined)
+	move(t, db, e1, workflow.Cancelled)
+	expect(t, "limited releaser", call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":"releaser","group":"some","uploads_from":{"users":[%q]}}`, text(call(t, h, "eve:staff", "GET", "/api/v1/me", ""), "id"))), 201, "")
+	short := strings.NewReplacer(a1, "a1", a2, "a2", e1, "e1")
+	for _, tt := range []struct{ who, query, want string }{
+		{"bob:leads", "", "e1 a2 a1"}, {admin, "", "e1 a2 a1"}, {"ada:staff", "", "a2 a1"}, {"eve:staff", "", "e1"}, {"kim:some", "", "e1"},
+		{admin, "order=oldest", "a1 a2 e1"}, {admin, "order=newest", "e1 a2 a1"},
+		{admin, "state=RECEIVING", "a1"}, {admin, "state=RECEIVING&state=CANCELLED", "e1 a1"}, {admin, "state=RELEASED", ""},
+		{admin, "filename=ALPHA", "a2 a1"}, {admin, "filename=%25", "e1"}, {admin, "filename=_", "a2"}, {"eve:staff", "filename=alpha", ""},
+		{admin, "digest=" + digest, "a2"}, {admin, "digest=" + strings.Repeat("0", 64), ""}, {"eve:staff", "digest=" + digest, ""},
+		{admin, "uploader_group=staff", "e1 a2 a1"}, {admin, "uploader_group=STAFF", ""}, {admin, "requested_destination=main", "e1 a2 a1"}, {admin, "requested_destination=lab", ""},
+		{admin, "uploader=me", ""}, {"ada:staff", "uploader=me", "a2 a1"}, {"bob:leads", "releasable=true", "e1 a2 a1"}, {"ada:staff", "releasable=true", ""}, {"ada:staff", "releasable=false", "a2 a1"}, {"kim:some", "releasable=true", "e1"},
+		{admin, "state=QUARANTINED&filename=alpha&uploader_group=staff", "a2"},
+	} {
+		a := call(t, h, tt.who, "GET", submissions+"?"+tt.query, "")
+		if got := short.Replace(names(a, "id")); a.Code != 200 || got != tt.want {
+			t.Errorf("%s %s: %d [%s], want [%s]", tt.who, tt.query, a.Code, got, tt.want)
+		}
+	}
+	for _, query := range []string{"state=released", "state=RELEASED&state=x", "order=up", "releasable=yes", "digest=x", "uploader=me&uploader=me", "limit=0", "cursor=x", "sort=x"} {
+		expect(t, query, call(t, h, admin, "GET", submissions+"?"+query, ""), 400, "bad_request")
+	}
+	if a := call(t, h, admin, "GET", submissions+"/"+a2, ""); a.body["upload"] != nil || a.body["state_reason"] != "because" || fmt.Sprint(a.body["object"]) != "map[bytes:5 digest:map[algorithm:sha256 value:"+digest+"] id:obj_1]" {
+		t.Errorf("a stored file: %s", a.Body)
+	}
+	for _, order := range []string{"newest", "oldest"} {
+		var got []string
+		for cursor, i := "", 0; i < 4; i++ {
+			page := call(t, h, admin, "GET", submissions+"?limit=1&order="+order+cursor, "")
+			got = append(got, names(page, "id"))
+			next, _ := page.body["next_cursor"].(string)
+			if next == "" {
+				break
+			}
+			cursor = "&cursor=" + next
+		}
+		if order == "oldest" {
+			slices.Reverse(got)
+		}
+		if short.Replace(strings.Join(got, " ")) != "e1 a2 a1" {
+			t.Errorf("%s first, one at a time: %v", order, got)
+		}
+	}
+	for who, want := range map[string][3]float64{admin + "|": {1, 1, 1}, "ada:staff|": {1, 1, 0}, "eve:staff|": {0, 0, 1}, "ada:staff|?releasable=true": {0, 0, 0}, "kim:some|?releasable=true": {0, 0, 1}} {
+		who, query, _ := strings.Cut(who, "|")
+		a := call(t, h, who, "GET", submissions+"/counts"+query, "")
+		counts, _ := a.body["counts"].(map[string]any)
+		if len(counts) != 13 || counts["RECEIVING"] != want[0] || counts["QUARANTINED"] != want[1] || counts["CANCELLED"] != want[2] || counts["RELEASED"] != 0.0 {
+			t.Errorf("%s%s: %s, want %v", who, query, a.Body, want)
+		}
+	}
+	expect(t, "without a role", call(t, h, "zoe", "GET", submissions, ""), 403, "forbidden")
+}
+
+func TestSubmissionOfSomebodyElse(t *testing.T) {
+	h, db := newUploads(t)
+	id := create(t, h, "ada:staff", "a.pdf")
+	path := submissions + "/" + id
+	for _, sub := range []string{"", "/history"} {
+		expect(t, "another submitter"+sub, call(t, h, "eve:staff", "GET", path+sub, ""), 404, "not_found")
+		expect(t, "releaser"+sub, call(t, h, "bob:leads", "GET", path+sub, ""), 200, "")
+		expect(t, "unknown"+sub, call(t, h, admin, "GET", submissions+"/sub_x"+sub, ""), 404, "not_found")
+	}
+	hidden, unknown := call(t, h, "eve:staff", "POST", path+"/cancel", ""), call(t, h, "eve:staff", "POST", submissions+"/sub_x/cancel", "")
+	expect(t, "cancel unseen", hidden, 404, "not_found")
+	if unknown.Code != hidden.Code || unknown.body["message"] != hidden.body["message"] {
+		t.Errorf("a hidden submission: %s, an unknown one: %s", hidden.Body, unknown.Body)
+	}
+	expect(t, "cancel seen", call(t, h, admin, "POST", path+"/cancel", ""), 403, "forbidden")
+	expect(t, "without the permission", call(t, h, "bob:leads", "POST", path+"/cancel", ""), 403, "forbidden")
+	var refused int
+	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE action = 'submission.cancel' AND result = 'refused' AND submission_id = $1", id).Scan(&refused); err != nil || refused != 2 {
+		t.Errorf("%d refused attempts recorded, %v, want 2", refused, err)
+	}
+
+	done := call(t, h, "ada:staff", "POST", path+"/cancel", "", "Idempotency-Key", "k")
+	expect(t, "cancel", done, 200, "")
+	if done.body["state"] != "CANCELLED" || done.body["upload"] != nil {
+		t.Errorf("cancelled: %s", done.Body)
+	}
+	expect(t, "repeated", call(t, h, "ada:staff", "POST", path+"/cancel", "", "Idempotency-Key", "k"), 200, "")
+	expect(t, "again", call(t, h, "ada:staff", "POST", path+"/cancel", ""), 409, "state_conflict")
+}
+
+func TestHistory(t *testing.T) {
+	h, db := newUploads(t)
+	id := create(t, h, "ada:staff", "a.pdf")
+	move(t, db, id, workflow.Quarantined, workflow.Inspecting)
+	expect(t, "refused, not part of it", call(t, h, admin, "POST", submissions+"/"+id+"/cancel", ""), 403, "forbidden")
+	expect(t, "cancel", call(t, h, "ada:staff", "POST", submissions+"/"+id+"/cancel", ""), 200, "")
+	show := func(a answer) string {
+		var all []string
+		for _, item := range a.items() {
+			c := item.(map[string]any)
+			u, there := c["user"]
+			if m, ok := u.(map[string]any); ok {
+				u = m["name"]
+			}
+			all = append(all, fmt.Sprint(c["from"], ">", c["to"], " ", c["by"], " ", c["reason"], " ", u, " ", there))
+		}
+		return strings.Join(all, ", ")
+	}
+	if got, want := show(call(t, h, "bob:leads", "GET", submissions+"/"+id+"/history", "")), "INSPECTING>CANCELLED person <nil> ada true, QUARANTINED>INSPECTING system because <nil> true, RECEIVING>QUARANTINED system because <nil> true, <nil>>RECEIVING person <nil> ada true"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	first := call(t, h, "ada:staff", "GET", submissions+"/"+id+"/history?limit=3", "")
+	next, _ := first.body["next_cursor"].(string)
+	if got := show(call(t, h, "ada:staff", "GET", submissions+"/"+id+"/history?limit=3&cursor="+next, "")); len(first.items()) != 3 || got != "<nil>>RECEIVING person <nil> <nil> false" {
+		t.Errorf("second page: %s", got)
+	}
+}
+
+func TestLateUploadsAreCancelled(t *testing.T) {
+	h, db := newUploads(t)
+	fresh := create(t, h, "ada:staff", "fresh")
+	ada := text(call(t, h, "ada:staff", "GET", "/api/v1/me", ""), "id")
+	for id, age := range map[string]string{"sub_late1": "61 minutes", "sub_late2": "2 days", "sub_intime": "59 minutes"} {
+		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+			VALUES ($1, $2, '{}', 'f', '{main}', now() - $3::interval, 'RECEIVING', now())`, id, ada, age); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []int{2, 0} {
+		if n, err := files(db).CancelLate(context.WithoutCancel(t.Context())); err != nil || n != want {
+			t.Errorf("cancelled %d, %v, want %d", n, err, want)
+		}
+	}
+	for id, want := range map[string]string{fresh: "RECEIVING", "sub_intime": "RECEIVING", "sub_late1": "CANCELLED", "sub_late2": "CANCELLED"} {
+		a := call(t, h, "ada:staff", "GET", submissions+"/"+id, "")
+		if a.body["state"] != want || want == "CANCELLED" && a.body["state_reason"] == nil {
+			t.Errorf("%s: %s", id, a.Body)
+		}
+	}
+}

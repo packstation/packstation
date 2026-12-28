@@ -20,8 +20,8 @@ import (
 // notBuilt lists the operations of the contract that the server does not have yet. Remove an operation
 // when you add its route.
 var notBuilt = []string{
-	"createSubmission", "listSubmissions", "countSubmissions", "getSubmission", "uploadContent", "listInspections", "listHistory",
-	"releaseSubmission", "rejectSubmission", "retrySubmission", "cancelSubmission",
+	"uploadContent", "listInspections",
+	"releaseSubmission", "rejectSubmission", "retrySubmission",
 	"listReleases", "getRelease", "downloadRelease", "checkDownload", "revokeRelease",
 	"getPolicy", "replacePolicy", "previewPolicy",
 	"getComplianceForm", "replaceComplianceForm",

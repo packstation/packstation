@@ -29,6 +29,7 @@ import (
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/database/dbtest"
 	"github.com/podcd/packstation/internal/policy"
+	"github.com/podcd/packstation/internal/submission"
 )
 
 // tokens accepts "NAME" or "NAME:GROUP" as a token.
@@ -61,8 +62,12 @@ func newAPIWithoutContract(t *testing.T) (http.Handler, *pgxpool.Pool) {
 	if _, err := access.Init(t.Context(), db, "admins", audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}); err != nil {
 		t.Fatal(err)
 	}
-	h := Handler(Options{DB: db, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}})
+	h := Handler(Options{DB: db, Submissions: files(db), Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}})
 	return h, db
+}
+
+func files(db *pgxpool.Pool) *submission.Submissions {
+	return &submission.Submissions{DB: db, MaxBytes: 1 << 20, MaxOpen: 100}
 }
 
 type answer struct {
@@ -415,7 +420,9 @@ func TestUnknownRoutes(t *testing.T) {
 func TestActionsOfTheRoutes(t *testing.T) {
 	h, db := newAPI(t)
 	want := map[string]string{
-		"GET /api/v1/users": "user.list", "GET /api/v1/users/{id}/access": "user.read_access", "GET /api/v1/groups": "group.list", "GET /api/v1/events": "event.list", "GET /api/v1/events/{id}": "event.read",
+		"GET /api/v1/users": "user.list", "GET /api/v1/users/{id}/access": "user.read_access", "GET /api/v1/groups": "group.list", "POST /api/v1/submissions": "submission.create", "GET /api/v1/submissions": "submission.list", "GET /api/v1/submissions/counts": "submission.count",
+		"GET /api/v1/submissions/{id}": "submission.read", "GET /api/v1/submissions/{id}/history": "submission.read_history", "POST /api/v1/submissions/{id}/cancel": "submission.cancel",
+		"GET /api/v1/events": "event.list", "GET /api/v1/events/{id}": "event.read",
 		"GET /api/v1/grants": "grant.list", "POST /api/v1/grants": "grant.create", "DELETE /api/v1/grants/{id}": "grant.delete",
 		"POST /api/v1/groups": "group.create", "GET /api/v1/groups/{id}": "group.read", "PATCH /api/v1/groups/{id}": "group.update",
 		"DELETE /api/v1/groups/{id}": "group.delete", "GET /api/v1/groups/{id}/members": "group.list_members",
@@ -471,7 +478,7 @@ func TestDatabaseDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	h := Handler(Options{DB: db, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)})
+	h := Handler(Options{DB: db, Submissions: files(db), Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)})
 	expect(t, "no connection", call(t, h, "ada", "GET", "/api/v1/me", ""), 503, "unavailable")
 	for code, want := range map[string]bool{"57P01": true, "57014": true, "53300": true, "23505": false, "42501": false} {
 		if got := databaseDown(fmt.Errorf("x: %w", &pgconn.PgError{Code: code})); got != want {
