@@ -19,14 +19,20 @@ mkdir -p "$logs"
 
 cleanup() {
   status=$?
+  trap '' TERM INT # a second Ctrl+C would leave containers behind
   for c in db dex s3 clamav main worker; do
     podman logs "$name-$c" >"$logs/$c.log" 2>&1 || true
+    [ "$status" = 0 ] || podman inspect "$name-$c" --format "$c: {{.State.Status}}, exit code {{.State.ExitCode}}, killed for memory: {{.State.OOMKilled}}" >&2 || true
   done
+  [ "$status" = 0 ] || for c in worker clamav main; do
+    echo "--- the end of $c.log"
+    tail -n 15 "$logs/$c.log"
+  done >&2
   podman rm -f -v -t 1 --ignore "$name"-{worker,main,clamav,s3,dex,db} >/dev/null
   podman volume rm -f "$name-keys" "$name-worker" >/dev/null
   podman network rm -f "$name-scan" "$name-data" >/dev/null
   rm -rf "$dir"
-  [ "$status" = 0 ] || echo "the logs of the containers are in dist/e2e" >&2
+  [ "$status" = 0 ] || echo "all logs of the containers are in dist/e2e" >&2
 }
 trap cleanup EXIT
 trap 'exit 1' TERM INT
@@ -55,7 +61,9 @@ start db --network "$name-data" --memory 512m -e POSTGRES_PASSWORD=e2e "$POSTGRE
 start dex --network "$name-data" --memory 256m -p 127.0.0.1::5556 -v "$dir/dex.yaml:/etc/dex/config.yaml:ro,z" "$DEX" dex serve /etc/dex/config.yaml
 start s3 --network "$name-data" --memory 512m --tmpfs /data:size=300m -e ROOT_ACCESS_KEY=e2e -e ROOT_SECRET_KEY=e2e-secret \
   --entrypoint sh "$S3" -c 'mkdir -p /data/quarantine /data/release && exec versitygw --port :7070 posix /data'
-start clamav --network "$name-scan" "${locked[@]}" --user clamav --memory 3g --mount type=volume,dst=/tmp,U=true \
+# ClamAV unpacks up to 2 GB. In a read-only container, Podman keeps /tmp in memory, so it uses another directory, which
+# belongs to this user in the image.
+start clamav --network "$name-scan" "${locked[@]}" --user clamav --memory 3g -v /var/log/clamav -e TMPDIR=/var/log/clamav \
   -v "$PWD/deploy/clamd.conf:/etc/clamav/clamd.conf:ro,z" --entrypoint clamd "$CLAMAV" --config-file=/etc/clamav/clamd.conf
 
 # Over TCP: while the image sets itself up, the server listens on its socket only.
