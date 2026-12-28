@@ -96,8 +96,8 @@ INSERT INTO scans VALUES
   ('sub_more8', 4, 'yara', 'finished', NULL, 'CLEAN', NULL, NULL);
 INSERT INTO scans SELECT id, 1, 'clamav', 'finished', NULL, 'CLEAN', NULL, NULL FROM ways WHERE 'EVALUATING' = ANY (states) AND id NOT IN (SELECT submission FROM scans);
 
-INSERT INTO jobs (id, submission_id, kind, scanner, status, attempts, error, holder, taken_at, held_until, run_after, created_at)
-SELECT 'job_' || submission || round || scanner, submission, 'scan', scanner, status, CASE WHEN status = 'failed' THEN 3 ELSE 1 END, error,
+INSERT INTO jobs (id, submission_id, uploader, kind, scanner, status, attempts, error, holder, taken_at, held_until, run_after, created_at)
+SELECT 'job_' || submission || round || scanner, submission, (SELECT uploader FROM submissions s WHERE s.id = submission), 'scan', scanner, status, CASE WHEN status = 'failed' THEN 3 ELSE 1 END, error,
   'cmp_2', now(), now() + interval '1 day', now() + interval '1 day', created_at + round * interval '1 minute'
 FROM scans JOIN ways ON id = submission;
 INSERT INTO evidence (id, job_id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, engine_version, signature_version, signature_time, started_at, finished_at)

@@ -174,7 +174,7 @@ func TestListInspections(t *testing.T) {
 	expect(t, "retry", call(t, s, "bob:leads", "POST", submissions+"/"+id+"/retry", ""), 200, "")
 	s.scan("SUSPICIOUS", inspection.Finding{Code: "Heuristics.Phishing", Summary: "a link"})
 
-	if _, err := s.db.Exec(t.Context(), "INSERT INTO jobs (id, submission_id, kind) VALUES ('job_release', $1, 'release')", id); err != nil { // not a scan
+	if _, err := s.db.Exec(t.Context(), "INSERT INTO jobs (id, submission_id, uploader, kind) SELECT 'job_release', id, uploader, 'release' FROM submissions WHERE id = $1", id); err != nil { // not a scan
 		t.Fatal(err)
 	}
 

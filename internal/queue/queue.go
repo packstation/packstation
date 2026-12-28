@@ -84,15 +84,17 @@ func AddRelease(ctx context.Context, tx pgx.Tx, submission string) error {
 }
 
 func add(ctx context.Context, tx pgx.Tx, submission, kind, scanner string) error {
-	_, err := tx.Exec(ctx, "INSERT INTO jobs (id, submission_id, kind, scanner) VALUES ($1, $2, $3, nullif($4, ''))", id.New("job"), submission, kind, scanner)
+	_, err := tx.Exec(ctx, `INSERT INTO jobs (id, submission_id, uploader, kind, scanner)
+		VALUES ($1, $2, (SELECT uploader FROM submissions WHERE id = $2), $3, nullif($4, ''))`, id.New("job"), submission, kind, scanner)
 	if err != nil {
 		return fmt.Errorf("add %s job: %w", kind, err)
 	}
 	return nil
 }
 
-// TakeScan gives the oldest waiting scan for one of the scanners to a worker. The first scan of a submission moves it
-// to Inspecting. The error is ErrEmpty if there is nothing to do.
+// TakeScan gives a waiting scan for one of the scanners to a worker. Uploaders take turns, so that nobody can block the
+// others with many files. The first scan of a submission moves it to Inspecting. The error is ErrEmpty if there is
+// nothing to do.
 func (q *Queue) TakeScan(ctx context.Context, scanners []string, worker audit.Source) (Job, error) {
 	return q.take(ctx, Scan, scanners, worker.Actor.ID, worker)
 }
@@ -102,22 +104,73 @@ func (q *Queue) TakeRelease(ctx context.Context, holder string) (Job, error) {
 	return q.take(ctx, Release, nil, holder, audit.Source{})
 }
 
+// turns lists who can get the next scan, with one row for each scanner. First comes the uploader with the fewest running
+// scans, then the one whose last scan started longest ago, then the one with the oldest file. Only the scanners in $1
+// count. An uploader whose files all pause is left out. The recursion reads one row for each uploader and not all of
+// their waiting jobs.
+const turns = `
+	WITH RECURSIVE waiting AS (
+		SELECT scanner, (SELECT min(uploader) FROM jobs j WHERE status = 'waiting' AND kind = 'scan' AND j.scanner = s.scanner) AS uploader
+		FROM unnest($1::text[]) s (scanner)
+		UNION ALL
+		SELECT scanner, (SELECT min(uploader) FROM jobs j WHERE status = 'waiting' AND kind = 'scan' AND j.scanner = w.scanner AND j.uploader > w.uploader)
+		FROM waiting w WHERE uploader IS NOT NULL
+	)
+	SELECT w.scanner, w.uploader FROM waiting w
+	CROSS JOIN LATERAL (
+		SELECT created_at, id FROM jobs WHERE status = 'waiting' AND kind = 'scan' AND scanner = w.scanner AND uploader = w.uploader
+			AND run_after <= clock_timestamp()
+		ORDER BY created_at, id LIMIT 1) oldest
+	LEFT JOIN (
+		SELECT uploader, count(*) FILTER (WHERE scanner = ANY ($1)) AS n FROM jobs WHERE status = 'running'
+		GROUP BY uploader) running USING (uploader)
+	ORDER BY coalesce(running.n, 0), (
+		SELECT max(last.taken_at) FROM unnest($1::text[]) s CROSS JOIN LATERAL (
+			SELECT taken_at FROM jobs WHERE kind = 'scan' AND scanner = s AND uploader = w.uploader AND taken_at IS NOT NULL
+			ORDER BY taken_at DESC LIMIT 1) last
+		) NULLS FIRST, oldest.created_at, oldest.id`
+
+// lockNext finds the next job and locks it and its submission. The error is ErrEmpty if there is none.
+//
+// Both rows are locked without waiting. Everybody else locks the submission first and then its jobs, so waiting here for
+// the submission could end in a deadlock. Two workers that ask at the same time do not see the scan of each other, so
+// both can get one of the same uploader.
+func lockNext(ctx context.Context, tx pgx.Tx, kind string, scanners []string, j *Job) (state workflow.State, err error) {
+	lock := func(condition string, args ...any) error {
+		return tx.QueryRow(ctx, `
+			SELECT j.id, s.id, s.state FROM jobs j JOIN submissions s ON s.id = j.submission_id
+			WHERE j.status = 'waiting' AND j.run_after <= clock_timestamp() AND `+condition+`
+			ORDER BY j.created_at, j.id LIMIT 1 FOR UPDATE SKIP LOCKED`, args...).Scan(&j.Job, &j.Submission, &state)
+	}
+	if kind == Release {
+		err = lock("j.kind = 'release'")
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrEmpty
+		}
+		return state, err
+	}
+	type turn struct{ Scanner, Uploader string }
+	rows, _ := tx.Query(ctx, turns, scanners)
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[turn])
+	if err != nil {
+		return "", err
+	}
+	for _, t := range all {
+		err = lock("j.kind = 'scan' AND j.scanner = $1 AND j.uploader = $2", t.Scanner, t.Uploader)
+		if !errors.Is(err, pgx.ErrNoRows) { // otherwise all of these are locked or were just taken
+			return state, err
+		}
+	}
+	return "", ErrEmpty
+}
+
 func (q *Queue) take(ctx context.Context, kind string, scanners []string, holder string, by audit.Source) (Job, error) {
 	if holder == "" {
 		return Job{}, errors.New("take job: no holder")
 	}
 	j := Job{Hold: Hold{Holder: holder}}
 	err := pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
-		// Both rows are locked without waiting. Everybody else locks the submission first and then its jobs, so
-		// waiting here for the submission could end in a deadlock.
-		var state workflow.State
-		err := tx.QueryRow(ctx, `
-			SELECT j.id, s.id, s.state FROM jobs j JOIN submissions s ON s.id = j.submission_id
-			WHERE j.status = 'waiting' AND j.kind = $1 AND (j.scanner IS NULL OR j.scanner = ANY ($2)) AND j.run_after <= clock_timestamp()
-			ORDER BY j.created_at, j.id LIMIT 1 FOR UPDATE SKIP LOCKED`, kind, scanners).Scan(&j.Job, &j.Submission, &state)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrEmpty
-		}
+		state, err := lockNext(ctx, tx, kind, scanners, &j)
 		if err != nil {
 			return err
 		}

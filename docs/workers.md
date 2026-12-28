@@ -52,6 +52,8 @@ Before it takes files, the worker tests ClamAV with five files. The log shows `t
 
 If the storage or ClamAV fails during a scan, the worker waits before it takes the next file: first 5 seconds, then longer each time, up to 5 minutes. A successful scan ends this.
 
+Uploaders take turns: the next scan goes to the uploader with the fewest running scans, and then to the one whose last scan started longest ago.
+
 You can restart a worker or ClamAV at any time. The worker gives its files back, and the interrupted scans do not count as failed attempts. After 10 interruptions of the same file, they do.
 
 See [Configuration](configuration.md#worker) for all settings.
