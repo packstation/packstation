@@ -22,7 +22,7 @@ import (
 	"github.com/packstation/packstation/internal/workflow"
 )
 
-const byHand = "scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: 48h}\nsuspicious: review\nunknown: review\ndefault: approval\n"
+const byHand = "scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\nsuspicious: review\nunknown: review\ndefault: approval\n"
 
 // policy puts a document in force, without an evaluation of the files that wait.
 func (s scanning) policy(document string) {
@@ -328,7 +328,7 @@ func TestReleaseOutdated(t *testing.T) {
 	})
 	// The policy has changed, and the file was not evaluated again yet. The new policy decides at once.
 	fast := strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1)
-	for want, document := range map[string]string{"PENDING_RELEASE": byHand, "REJECTED": strings.Replace(byHand, "approval", "deny", 1), "RELEASING": fast, "INSPECTION_FAILED": strings.Replace(byHand, "[clamav]", "[clamav, other]", 1)} {
+	for want, document := range map[string]string{"PENDING_RELEASE": byHand, "REJECTED": strings.Replace(byHand, "approval", "deny", 1), "RELEASING": fast, "INSPECTION_FAILED": strings.NewReplacer("[clamav]", "[clamav, other]", "{clamav: 48h}", "{clamav: 48h, other: 48h}").Replace(byHand)} {
 		t.Run("new policy, "+want, func(t *testing.T) {
 			s := newScanning(t)
 			id := s.waiting("CLEAN")

@@ -100,12 +100,13 @@ func (p *Policy) Evaluate(in Input) Decision {
 		}
 	}
 	for _, s := range p.Scanners.Required {
+		limit, enforced := p.signatureLimit(s)
 		switch e := newest(s); {
 		case e == nil:
 			return decide(Indeterminate, evidenceMissing, s, "")
 		case !in.At.Before(e.FinishedAt.Add(p.Scanners.MaxEvidenceAge)):
 			return decide(Indeterminate, evidenceTooOld, s, "")
-		case e.SignatureTime == nil || e.FinishedAt.Sub(*e.SignatureTime) > p.Scanners.MaxSignatureAge:
+		case enforced && (e.SignatureTime == nil || e.FinishedAt.Sub(*e.SignatureTime) > limit):
 			return decide(Indeterminate, signaturesTooOld, s, "")
 		}
 	}

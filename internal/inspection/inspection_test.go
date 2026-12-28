@@ -17,7 +17,12 @@ import (
 	"github.com/packstation/packstation/internal/workflow"
 )
 
-const head = "scanners: {required: [%s], maxEvidenceAge: 72h, maxSignatureAge: 48h}\nsuspicious: review\nunknown: deny\ndefault: approval\n"
+const head = "scanners: {required: [%s], maxEvidenceAge: 72h, maxSignatureAge: {%s}}\nsuspicious: review\nunknown: deny\ndefault: approval\n"
+
+// document is a policy that requires these scanners.
+func document(scanners string) string {
+	return fmt.Sprintf(head, scanners, strings.ReplaceAll(scanners, ",", ": 48h,")+": 48h")
+}
 
 var (
 	digest = strings.Repeat("a", 64)
@@ -35,7 +40,7 @@ func setup(t *testing.T, scanners, rules string) env {
 	db := dbtest.New(t)
 	e := env{t, &inspection.Inspections{DB: db, Queue: queue.New(db, queue.Config{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 0})}}
 	e.exec("INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 's', 'Ada')")
-	e.policy(fmt.Sprintf(head, scanners) + rules)
+	e.policy(document(scanners) + rules)
 	return e
 }
 
@@ -283,14 +288,14 @@ func TestEveryRequiredScannerHasToAnswer(t *testing.T) {
 func TestAScannerThatWasAddedLater(t *testing.T) {
 	e := setup(t, "clamav", "")
 	sub := e.file(nil, "clamav")
-	e.policy(fmt.Sprintf(head, "clamav, second"))
+	e.policy(document("clamav, second"))
 	e.scan("clamav", "CLEAN")
 	e.state(sub, "INSPECTION_FAILED")
 }
 
 func TestOldResults(t *testing.T) {
 	e := setup(t, "clamav, second", "")
-	e.policy(strings.Replace(fmt.Sprintf(head, "clamav, second"), "72h", "1s", 1))
+	e.policy(strings.Replace(document("clamav, second"), "72h", "1s", 1))
 	sub := e.file(nil, "clamav", "second")
 	again := func() {
 		e.Helper()

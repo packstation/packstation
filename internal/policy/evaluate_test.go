@@ -42,14 +42,23 @@ const (
 	autoStaff    = "rules: [{name: staff, uploaderGroups: [staff], audienceGroups: [research, lab], destinations: [main, zone], release: automatic}]\n"
 )
 
+// both is a policy that requires two scanners, with this age of the signatures for the second one.
+func both(second string) string {
+	return strings.NewReplacer("[clamav]", "[clamav, second]", "48h}", "48h, second: "+second+"}").Replace(head)
+}
+
 func TestTheOrder(t *testing.T) {
 	review := strings.NewReplacer("suspicious: deny", "suspicious: review", "unknown: deny", "unknown: review").Replace(head)
 	onlySuspiciousDenies := strings.Replace(review, "suspicious: review", "suspicious: deny", 1)
 	onlyUnknownDenies := strings.Replace(review, "unknown: review", "unknown: deny", 1)
-	two := strings.Replace(head, "[clamav]", "[clamav, second]", 1)
+	two := both("48h")
+	ignored := strings.Replace(head, "clamav: 48h", "clamav: ignore", 1)
+	mixed := strings.Replace(two, "clamav: 48h", "clamav: ignore", 1)
 	defaultDeny := func(s string) string { return strings.Replace(s, "default: approval", "default: deny", 1) }
 	unsigned := scan("clamav", "CLEAN")
 	unsigned.SignatureTime = nil
+	unsignedSecond := scan("second", "CLEAN")
+	unsignedSecond.SignatureTime = nil
 	const ms = time.Millisecond
 
 	for _, tt := range []struct {
@@ -73,6 +82,13 @@ func TestTheOrder(t *testing.T) {
 		{"2 signatures too old", head, []Evidence{aged("clamav", time.Hour, 48*time.Hour+ms)}, "INDETERMINATE signatures_too_old clamav"},
 		{"2 signatures count at the scan, not now", head, []Evidence{aged("clamav", 71*time.Hour, 47*time.Hour)}, "REQUIRE_APPROVAL default "},
 		{"2 signatures of unknown age", head, []Evidence{unsigned}, "INDETERMINATE signatures_too_old clamav"},
+		{"2 ignored, old signatures", ignored, []Evidence{aged("clamav", time.Hour, 9999*time.Hour)}, "REQUIRE_APPROVAL default "},
+		{"2 ignored, signatures of unknown age", ignored, []Evidence{unsigned}, "REQUIRE_APPROVAL default "},
+		{"2 ignored, but the result is too old", ignored, []Evidence{aged("clamav", 72*time.Hour, 0)}, "INDETERMINATE evidence_too_old clamav"},
+		{"2 ignored, but no result", ignored, nil, "INDETERMINATE evidence_missing clamav"},
+		{"2 ignored, but malware", ignored, []Evidence{func() Evidence { e := unsigned; e.Verdict = "MALICIOUS"; return e }()}, "DENY malicious clamav"},
+		{"2 ignored for one scanner only", mixed, []Evidence{unsigned, unsignedSecond}, "INDETERMINATE signatures_too_old second"},
+		{"2 another time for each scanner", both("1h"), []Evidence{aged("clamav", time.Hour, 2*time.Hour), aged("second", time.Hour, 2*time.Hour)}, "INDETERMINATE signatures_too_old second"},
 		{"2 before an unknown verdict", two, []Evidence{scan("clamav", "UNKNOWN")}, "INDETERMINATE evidence_missing second"},
 		{"2 an old result of a scanner that is not required", head, []Evidence{scan("clamav", "CLEAN"), aged("extra", 999*time.Hour, 0)}, "REQUIRE_APPROVAL default "},
 		{"2 a newer result replaces an old one", head, []Evidence{aged("clamav", 99*time.Hour, 0), aged("clamav", time.Hour, 0)}, "REQUIRE_APPROVAL default "},
@@ -317,8 +333,15 @@ func TestGroupsOfThePolicy(t *testing.T) {
 	}
 }
 
+func TestTheFirstPolicyNeedsAPerson(t *testing.T) {
+	in := Input{Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", Audience: groups("research"), Destinations: []string{"main"}, At: now}
+	if d := parse(t, First).Evaluate(in); d.Outcome != RequireApproval || d.Code != byDefault {
+		t.Errorf("a clean file: %+v", d)
+	}
+}
+
 func TestValidUntil(t *testing.T) {
-	p := parse(t, strings.Replace(head, "[clamav]", "[clamav, second]", 1))
+	p := parse(t, both("48h"))
 	in := Input{At: now, Destinations: []string{"main"}}
 	if d := p.Evaluate(in); d.ValidUntil != nil {
 		t.Errorf("without a result: %v", d.ValidUntil)

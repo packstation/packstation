@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const head = "scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: 48h}\nsuspicious: deny\nunknown: deny\ndefault: approval\n"
+const head = "scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\nsuspicious: deny\nunknown: deny\ndefault: approval\n"
 
 func parse(t *testing.T, document string) *Policy {
 	t.Helper()
@@ -39,26 +39,41 @@ func TestParse(t *testing.T) {
 		}
 		return strings.Replace(head, old, new, 1)
 	}
+	parse(t, with("48h", "ignore"))
+	parse(t, strings.Replace(with("[clamav]", "[clamav, second]"), "48h", "48h, second: ignore", 1))
 	rule := func(fields string) string { return head + "rules: [{name: a, " + fields + "}]\n" }
 	for document, want := range map[string]string{ // the field, or part of the message
-		"":                                 "empty",
-		"# nothing\n":                      "empty",
-		"null\n":                           "line 1: a value is missing",
-		"default: [":                       "line 1",
-		"- a\n":                            "line 1: wrong kind of value: a list",
-		head + "---\n" + head:              "more than one document",
-		head + "ruels: []\n":               "line 5: field ruels is not a setting here",
-		head + "default: deny\n":           "line 5: mapping key",
-		with("[clamav]", "[]"):             "scanners.required",
-		with("required: [clamav],", ""):    "scanners.required",
-		with("[clamav]", "['']"):           "scanners.required[0]",
-		with("[clamav]", "[~]"):            "a value is missing",
-		with("[clamav]", "[a, b, a]"):      "scanners.required[2]",
-		with("72h", "72"):                  "wrong kind of value: `72`",
-		with("72h", "3d"):                  "wrong kind of value: `3d`",
-		with("72h", "0s"):                  "scanners.maxEvidenceAge",
-		with("72h", "-1h"):                 "scanners.maxEvidenceAge",
-		with(", maxSignatureAge: 48h", ""): "scanners.maxSignatureAge",
+		"":                              "empty",
+		"# nothing\n":                   "empty",
+		"null\n":                        "line 1: a value is missing",
+		"default: [":                    "line 1",
+		"- a\n":                         "line 1: wrong kind of value: a list",
+		head + "---\n" + head:           "more than one document",
+		head + "ruels: []\n":            "line 5: field ruels is not a setting here",
+		head + "default: deny\n":        "line 5: mapping key",
+		with("[clamav]", "[]"):          "scanners.required",
+		with("required: [clamav],", ""): "scanners.required",
+		with("[clamav]", "['']"):        "scanners.required[0]",
+		with("[clamav]", "[~]"):         "a value is missing",
+		with("[clamav]", "[a, b, a]"):   "scanners.required[2]",
+		with("72h", "72"):               "wrong kind of value: `72`",
+		with("72h", "3d"):               "wrong kind of value: `3d`",
+		with("72h", "0s"):               "scanners.maxEvidenceAge",
+		with("72h", "-1h"):              "scanners.maxEvidenceAge",
+		with(", maxSignatureAge: {clamav: 48h}", ""):                           "scanners.maxSignatureAge.clamav",
+		with("{clamav: 48h}", "48h"):                                           "line 1: wrong kind of value: `48h`", // for all scanners at once
+		with("{clamav: 48h}", "{}"):                                            "scanners.maxSignatureAge.clamav",
+		with("[clamav]", "[clamav, second]"):                                   "scanners.maxSignatureAge.second",
+		with("{clamav: 48h}", "{clamav: 48h, second: 48h}"):                    "scanners.maxSignatureAge.second: This scanner is not in",
+		with("{clamav: 48h}", "{clamav: 48h, clamav: ignore}"):                 "mapping key",
+		with("{clamav: 48h}", "{clamav: }"):                                    "a value is missing",
+		with("48h", "48"):                                                      "scanners.maxSignatureAge.clamav",
+		with("48h", "0s"):                                                      "scanners.maxSignatureAge.clamav",
+		with("48h", "-1h"):                                                     "scanners.maxSignatureAge.clamav",
+		with("48h", "3d"):                                                      "scanners.maxSignatureAge.clamav",
+		with("48h", "off"):                                                     "scanners.maxSignatureAge.clamav",
+		with("48h", "false"):                                                   "scanners.maxSignatureAge.clamav",
+		with("48h", "Ignore"):                                                  "scanners.maxSignatureAge.clamav",
 		with("suspicious: deny", "suspicious: automatic"):                      "suspicious",
 		with("suspicious: deny\n", ""):                                         "suspicious",
 		with("unknown: deny", "unknown: approval"):                             "unknown",
@@ -83,6 +98,20 @@ func TestParse(t *testing.T) {
 		var invalid *InvalidError
 		if p != nil || !errors.As(err, &invalid) || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want %q in\n%s", err, want, document)
+		}
+	}
+	// The messages always come in the same order: the required scanners, then the others.
+	mixed := strings.Replace(with("[clamav]", "[z, clamav, a]"), "{clamav: 48h}", "{c: 1h, b: 1h}", 1)
+	for range 20 {
+		_, err := Parse(mixed)
+		var fields []string
+		if invalid := (*InvalidError)(nil); errors.As(err, &invalid) {
+			for _, p := range invalid.Problems {
+				fields = append(fields, strings.TrimPrefix(p.Field, "scanners.maxSignatureAge."))
+			}
+		}
+		if got := strings.Join(fields, " "); got != "z clamav a b c" {
+			t.Fatalf("order: %s", got)
 		}
 	}
 	// Everything that is wrong is named at once.

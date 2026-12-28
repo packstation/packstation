@@ -2301,7 +2301,8 @@ components:
             scanners:
               required: [clamav]
               maxEvidenceAge: 72h
-              maxSignatureAge: 48h
+              maxSignatureAge:
+                clamav: 48h
             suspicious: deny
             unknown: deny
             default: approval
@@ -3236,8 +3237,8 @@ components:
         bytes: {type: integer, format: int64, minimum: 0}
         adapter_version: {type: string}
         engine_version: {type: [string, "null"]}
-        signature_version: {type: [string, "null"]}
-        signature_time: {type: [string, "null"], format: date-time, description: When the signatures were made}
+        signature_version: {type: [string, "null"], description: Version of the signatures or rules}
+        signature_time: {type: [string, "null"], format: date-time, description: When the signatures or rules were made}
         started_at: {type: string, format: date-time}
         finished_at: {type: string, format: date-time}
 
