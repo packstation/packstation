@@ -1,0 +1,368 @@
+package access
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
+	"errors"
+	"fmt"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/id"
+)
+
+// Local is the source of users who sign in with a password in Packstation. No provider can have it: an issuer is a URL.
+const Local = "local"
+
+const setupTime = 3 * 24 * time.Hour
+
+var (
+	// ErrNoLocalUser means that there is no local user with this ID.
+	ErrNoLocalUser = errors.New("there is no such local user")
+	// ErrUsernameTaken means that the username belongs to somebody, or did so before.
+	ErrUsernameTaken = errors.New("this username is taken")
+	// ErrNotOfProvider means that the other account of a person is not one of the identity provider.
+	ErrNotOfProvider = errors.New("this is not a user of the identity provider")
+	// ErrHostBlock means that a command on the host has blocked the user.
+	ErrHostBlock = errors.New("the user was blocked on the host")
+)
+
+// ValidUsername reports whether a local user can have this username.
+func ValidUsername(s string) bool { return ownName.MatchString(s) }
+
+// LocalUser is a person who signs in with a password in Packstation.
+type LocalUser struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Source      string     `json:"source"`
+	Username    string     `json:"username"`
+	Email       *string    `json:"email"`
+	Destination string     `json:"destination"`
+	SamePerson  *Person    `json:"same_person"`
+	State       string     `json:"state"` // not_set_up or ready
+	SetupEnds   *time.Time `json:"setup_code_expires_at"`
+	Blocked     bool       `json:"blocked"`
+	BlockedAt   *time.Time `json:"blocked_at"`
+	BlockedBy   *Person    `json:"blocked_by"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UsedAt      *time.Time `json:"last_used_at"`
+}
+
+var selectLocalUsers = `
+	SELECT u.id, u.name, u.issuer, u.subject, u.email, l.destination, CASE WHEN l.password IS NULL THEN 'not_set_up' ELSE 'ready' END, l.setup_expires_at,
+		u.blocked_at, u.created_at, l.used_at, ` + PersonColumns("p") + `, ` + PersonColumns("b") + `
+	FROM local_users l JOIN users u ON u.id = l.user_id LEFT JOIN users b ON b.id = u.blocked_by
+		LEFT JOIN same_persons s ON s.local_user = u.id AND s.until IS NULL LEFT JOIN users p ON p.id = s.user_id`
+
+func scanLocalUser(row pgx.CollectableRow) (LocalUser, error) {
+	var u LocalUser
+	var same, by [4]*string
+	err := row.Scan(&u.ID, &u.Name, &u.Source, &u.Username, &u.Email, &u.Destination, &u.State, &u.SetupEnds, &u.BlockedAt, &u.CreatedAt, &u.UsedAt,
+		&same[0], &same[1], &same[2], &same[3], &by[0], &by[1], &by[2], &by[3])
+	u.Blocked = u.BlockedAt != nil
+	u.SamePerson, u.BlockedBy = NewPerson(same[0], same[1], same[2], same[3]), NewPerson(by[0], by[1], by[2], by[3])
+	return u, err
+}
+
+// ReadLocalUser returns a local user.
+func ReadLocalUser(ctx context.Context, db querier, user string) (LocalUser, error) {
+	rows, err := db.Query(ctx, selectLocalUsers+" WHERE u.id = $1", user)
+	if err != nil {
+		return LocalUser{}, fmt.Errorf("read local user: %w", err)
+	}
+	u, err := pgx.CollectExactlyOneRow(rows, scanLocalUser)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return LocalUser{}, ErrNoLocalUser
+	}
+	if err != nil {
+		return LocalUser{}, fmt.Errorf("read local user: %w", err)
+	}
+	return u, nil
+}
+
+// ListLocalUsers returns local users, newest first. after is the last one of the page before.
+func ListLocalUsers(ctx context.Context, db *pgxpool.Pool, after *LocalUser, limit int) ([]LocalUser, error) {
+	var at *time.Time
+	last := ""
+	if after != nil {
+		at, last = &after.CreatedAt, after.ID
+	}
+	rows, err := db.Query(ctx, selectLocalUsers+`
+		WHERE $1::timestamptz IS NULL OR (u.created_at, u.id) < ($1, $2) ORDER BY u.created_at DESC, u.id DESC LIMIT $3`, at, last, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list local users: %w", err)
+	}
+	return pgx.CollectRows(rows, scanLocalUser)
+}
+
+func (u LocalUser) event(action string, by audit.Source) audit.Event {
+	details := map[string]any{"user_id": u.ID, "username": u.Username, "name": u.Name, "email": u.Email, "destination": u.Destination, "same_person": nil}
+	if u.SamePerson != nil {
+		details["same_person"] = u.SamePerson.ID
+	}
+	return audit.Event{Source: by, Action: action, Result: audit.OK, Details: details}
+}
+
+// NewLocalUser is a local user to add. Email and SamePerson are empty for none.
+type NewLocalUser struct{ Username, Name, Email, Destination, SamePerson string }
+
+// AddLocalUser creates a local user and records it. It returns the setup code, which is stored nowhere.
+func AddLocalUser(ctx context.Context, tx pgx.Tx, n NewLocalUser, by audit.Source) (u LocalUser, code string, err error) {
+	if !ValidUsername(n.Username) {
+		return LocalUser{}, "", errors.New("a username has 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and starts with a letter or digit")
+	}
+	user := id.New("usr")
+	tag, err := tx.Exec(ctx, "INSERT INTO users (id, issuer, subject, name, email) VALUES ($1, $2, $3, $4, nullif($5, '')) ON CONFLICT (issuer, subject) DO NOTHING",
+		user, Local, n.Username, cmp.Or(n.Name, n.Username), n.Email)
+	if err != nil {
+		return LocalUser{}, "", fmt.Errorf("add local user: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return LocalUser{}, "", ErrUsernameTaken
+	}
+	code, hash := newSetupCode()
+	_, err = tx.Exec(ctx, "INSERT INTO local_users (user_id, destination, setup_hash, setup_expires_at) VALUES ($1, $2, $3, $4)", user, n.Destination, hash, time.Now().Add(setupTime))
+	if err != nil {
+		return LocalUser{}, "", fmt.Errorf("add local user: %w", err)
+	}
+	if err := connect(ctx, tx, user, n.SamePerson); err != nil {
+		return LocalUser{}, "", err
+	}
+	if u, err = ReadLocalUser(ctx, tx, user); err != nil {
+		return LocalUser{}, "", err
+	}
+	return u, code, audit.Record(ctx, tx, u.event("local_user.create", by))
+}
+
+// connect names the user of the provider that is the same person, or none.
+func connect(ctx context.Context, tx pgx.Tx, user, same string) error {
+	if same != "" {
+		var source string
+		err := tx.QueryRow(ctx, "SELECT issuer FROM users WHERE id = $1", same).Scan(&source)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrUnknownUser
+		}
+		if err != nil {
+			return fmt.Errorf("connect accounts: %w", err)
+		}
+		if source == Local || source == Service {
+			return ErrNotOfProvider
+		}
+	}
+	_, err := tx.Exec(ctx, "UPDATE same_persons SET until = clock_timestamp() WHERE local_user = $1 AND until IS NULL AND user_id <> $2", user, same)
+	if err == nil && same != "" {
+		_, err = tx.Exec(ctx, "INSERT INTO same_persons (local_user, user_id, since) VALUES ($1, $2, clock_timestamp()) ON CONFLICT (local_user) WHERE until IS NULL DO NOTHING", user, same)
+	}
+	if err != nil {
+		return fmt.Errorf("connect accounts: %w", err)
+	}
+	return nil
+}
+
+// LocalUserChange says what to change. nil: nothing.
+type LocalUserChange struct {
+	Name              *string
+	Email, SamePerson *string // empty: none
+	Blocked           *bool
+}
+
+// ChangeLocalUser changes a local user and records it. Blocking ends all sessions.
+func ChangeLocalUser(ctx context.Context, tx pgx.Tx, user string, c LocalUserChange, by audit.Source) (LocalUser, error) {
+	if err := lockLocalUser(ctx, tx, user); err != nil {
+		return LocalUser{}, err
+	}
+	before, err := ReadLocalUser(ctx, tx, user)
+	if err != nil {
+		return LocalUser{}, err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE users SET name = coalesce($2, name), email = CASE WHEN $3::text IS NULL THEN email ELSE nullif($3, '') END WHERE id = $1`, user, c.Name, c.Email); err != nil {
+		return LocalUser{}, fmt.Errorf("change local user: %w", err)
+	}
+	if c.SamePerson != nil {
+		if err := connect(ctx, tx, user, *c.SamePerson); err != nil {
+			return LocalUser{}, err
+		}
+	}
+	after, err := ReadLocalUser(ctx, tx, user)
+	if err != nil {
+		return LocalUser{}, err
+	}
+	if e := after.event("local_user.update", by); !reflect.DeepEqual(e.Details, before.event("", by).Details) {
+		if err := audit.Record(ctx, tx, e); err != nil {
+			return LocalUser{}, err
+		}
+	}
+	if c.Blocked == nil || *c.Blocked == before.Blocked {
+		return after, nil
+	}
+	action := "user.block"
+	if *c.Blocked {
+		_, err = tx.Exec(ctx, "UPDATE users SET blocked_at = now(), blocked_by = nullif($2, '') WHERE id = $1", user, by.Actor.ID)
+		if err == nil {
+			err = endSessions(ctx, tx, user)
+		}
+	} else {
+		if before.BlockedBy == nil {
+			return LocalUser{}, ErrHostBlock
+		}
+		action = "user.unblock"
+		_, err = tx.Exec(ctx, "UPDATE users SET blocked_at = NULL, blocked_by = NULL WHERE id = $1", user)
+	}
+	if err != nil {
+		return LocalUser{}, fmt.Errorf("change local user: %w", err)
+	}
+	if err := audit.Record(ctx, tx, audit.Event{Source: by, Action: action, Result: audit.OK, Details: map[string]any{"user_id": user}}); err != nil {
+		return LocalUser{}, err
+	}
+	return ReadLocalUser(ctx, tx, user)
+}
+
+// lockLocalUser lets one transaction at a time change a local user, a block on the host included.
+func lockLocalUser(ctx context.Context, tx pgx.Tx, user string) error {
+	tag, err := tx.Exec(ctx, "SELECT FROM users WHERE id = $1 AND issuer = $2 FOR UPDATE", user, Local)
+	if err != nil {
+		return fmt.Errorf("change local user: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNoLocalUser
+	}
+	return nil
+}
+
+func endSessions(ctx context.Context, tx pgx.Tx, user string) error {
+	_, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = $1", user)
+	return err
+}
+
+// NewSetupCode replaces the password and the second factor of a local user by a setup code, and ends their sessions.
+func NewSetupCode(ctx context.Context, tx pgx.Tx, user string, by audit.Source) (u LocalUser, code string, err error) {
+	if err := lockLocalUser(ctx, tx, user); err != nil {
+		return LocalUser{}, "", err
+	}
+	code, hash := newSetupCode()
+	_, err = tx.Exec(ctx, "UPDATE local_users SET setup_hash = $2, setup_expires_at = $3, setup_secret = NULL, password = NULL, secret = NULL, setups = setups + 1 WHERE user_id = $1", user, hash, time.Now().Add(setupTime))
+	if err == nil {
+		err = endSessions(ctx, tx, user)
+	}
+	if err != nil {
+		return LocalUser{}, "", fmt.Errorf("new setup code: %w", err)
+	}
+	if u, err = ReadLocalUser(ctx, tx, user); err != nil {
+		return LocalUser{}, "", err
+	}
+	return u, code, audit.Record(ctx, tx, audit.Event{Source: by, Action: "local_user.setup_code", Result: audit.OK, Details: map[string]any{"user_id": user, "username": u.Username, "expires_at": u.SetupEnds}})
+}
+
+// FindLocalUser returns the ID of a local user. who is a username or an ID.
+func FindLocalUser(ctx context.Context, db interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, who string,
+) (user string, err error) {
+	err = db.QueryRow(ctx, "SELECT u.id FROM users u WHERE u.issuer = $1 AND (u.id = $2 OR u.subject = $2)", Local, who).Scan(&user) // no ID is a username: it has upper case
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNoLocalUser
+	}
+	return user, err
+}
+
+// newSetupCode returns 140 random bits that can be read aloud and typed.
+func newSetupCode() (code string, hash []byte) {
+	random := make([]byte, 20)
+	_, _ = rand.Read(random) // it never fails
+	text := base32.StdEncoding.EncodeToString(random)[:28]
+	return strings.Join(slices.Collect(func(yield func(string) bool) {
+		for part := range slices.Chunk([]byte(text), 4) {
+			if !yield(string(part)) {
+				return
+			}
+		}
+	}), "-"), SetupHash(text)
+}
+
+// SetupHash returns what is stored of a setup code. Case, spaces and hyphens make no difference.
+func SetupHash(code string) []byte {
+	code = strings.NewReplacer(" ", "", "-", "").Replace(strings.ToUpper(code))
+	sum := sha256.Sum256([]byte(code))
+	return sum[:]
+}
+
+// IdentifyLocal returns a local user who has a session, with the permissions they have right now. setups is from the
+// session. background marks a request that the person did not make.
+func IdentifyLocal(ctx context.Context, db *pgxpool.Pool, user string, setups int, background bool) (User, error) {
+	u := User{ID: user, Source: Local, setups: setups}
+	var blocked, used bool
+	err := db.QueryRow(ctx, `
+		SELECT u.name, u.subject, u.blocked_at IS NOT NULL OR l.password IS NULL OR l.setups <> $3, coalesce(l.used_at > clock_timestamp() - make_interval(secs => $2), false)
+		FROM users u JOIN local_users l ON l.user_id = u.id WHERE u.id = $1`, user, usedStep.Seconds(), setups).Scan(&u.Name, &u.Username, &blocked, &used)
+	if err != nil {
+		return User{}, fmt.Errorf("identify local user: %w", err)
+	}
+	if blocked {
+		return u, ErrBlocked
+	}
+	if !used && !background {
+		if _, err := db.Exec(ctx, "UPDATE local_users SET used_at = clock_timestamp() WHERE user_id = $1", user); err != nil {
+			return User{}, fmt.Errorf("identify local user: %w", err)
+		}
+	}
+	return u, u.readRights(ctx, db)
+}
+
+// account is another account of the same person.
+type account struct {
+	ID     string
+	Groups []string // all of them, those of the provider from its newest token
+	// When the two were connected. Two local users are connected through a user of the provider, each for its own time.
+	Since, Until           time.Time
+	OtherSince, OtherUntil time.Time
+}
+
+// counts reports whether the two are one person for a file: each connection has to hold now, or at the time of the
+// upload. Both do not have to hold at the same time, or changing one of them would be a way around the rule.
+func (a account) counts(upload time.Time) bool {
+	holds := func(since, until time.Time) bool {
+		return until.After(time.Now()) || !upload.Before(since) && upload.Before(until)
+	}
+	return holds(a.Since, a.Until) && holds(a.OtherSince, a.OtherUntil)
+}
+
+// otherAccounts returns the accounts that are or were connected with a user. A user of the provider connects all of
+// their local users with each other, too. A local user never connects two users of the provider.
+func otherAccounts(ctx context.Context, db querier, user string) ([]account, error) {
+	rows, err := db.Query(ctx, `
+		WITH connection AS (
+			SELECT local_user, user_id, since, coalesce(until, '9999-01-01') AS until FROM same_persons -- Go has no infinity
+		), provider AS (
+			SELECT user_id AS id, since, until FROM connection WHERE local_user = $1
+			UNION ALL SELECT $1, '0001-01-01', '9999-01-01'
+		), other AS (
+			SELECT id, since, until, '0001-01-01'::timestamptz AS other_since, '9999-01-01'::timestamptz AS other_until FROM provider WHERE id <> $1
+			UNION ALL
+			SELECT c.local_user, p.since, p.until, c.since, c.until FROM provider p JOIN connection c ON c.user_id = p.id WHERE c.local_user <> $1
+		)
+		SELECT u.id, ARRAY(SELECT unnest(u.token_groups) UNION SELECT group_name FROM group_members m WHERE m.user_id = u.id OR m.member_group = ANY (u.token_groups)),
+			o.since, o.until, o.other_since, o.other_until
+		FROM other o JOIN users u ON u.id = o.id`, user)
+	if err != nil {
+		return nil, fmt.Errorf("read other accounts: %w", err)
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[account])
+	if err != nil {
+		return nil, fmt.Errorf("read other accounts: %w", err)
+	}
+	return all, nil
+}
+
+// ownName is for names that Packstation gives. Without upper case and other alphabets, no two of them look the same.
+var ownName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)

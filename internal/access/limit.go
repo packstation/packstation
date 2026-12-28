@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -109,7 +110,7 @@ type Uploads struct {
 // selectUploads reads the Uploads that two arrays name, or null if there is no limit.
 const selectUploads = `CASE WHEN %[1]s IS NOT NULL THEN jsonb_build_object(
 	'groups', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'display_name', display_name) ORDER BY name), '[]') FROM groups WHERE name = ANY (%[1]s)),
-	'users', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'source', issuer) ORDER BY name, id), '[]') FROM users WHERE id = ANY (%[2]s))) END`
+	'users', (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', id, 'name', name, 'source', issuer, 'username', CASE WHEN issuer = 'local' THEN subject END)) ORDER BY name, id), '[]') FROM users WHERE id = ANY (%[2]s))) END`
 
 func (u *Uploads) setKinds() {
 	if u == nil {
@@ -148,12 +149,13 @@ type File struct {
 	UploaderGroups []string // at the time of the upload
 	// Who is responsible for a service account that uploaded the file: at the time of the upload, or now.
 	ResponsibleGroups, ResponsibleUsers []string
+	CreatedAt                           time.Time
 }
 
 // ReadFile returns what the rights for a submission depend on.
 func ReadFile(ctx context.Context, db querier, submission string) (File, error) {
 	rows, err := db.Query(ctx, `
-		SELECT s.uploader, s.uploader_groups, s.responsible_groups || coalesce(a.responsible_groups, '{}'), s.responsible_users || coalesce(a.responsible_users, '{}')
+		SELECT s.uploader, s.uploader_groups, s.responsible_groups || coalesce(a.responsible_groups, '{}'), s.responsible_users || coalesce(a.responsible_users, '{}'), s.created_at
 		FROM submissions s LEFT JOIN service_accounts a ON a.user_id = s.uploader WHERE s.id = $1`, submission)
 	if err != nil {
 		return File{}, fmt.Errorf("read submission: %w", err)
@@ -171,8 +173,11 @@ func ReadFile(ctx context.Context, db querier, submission string) (File, error) 
 // ownRelease reports whether a release needs submissions:release-own: the user has uploaded the file, or is responsible
 // for the service account that did.
 func (u User) ownRelease(f File) bool {
-	return f.Uploader == u.ID || slices.Contains(f.ResponsibleUsers, u.ID) ||
-		slices.ContainsFunc(f.ResponsibleGroups, func(g string) bool { return slices.Contains(u.Groups, g) })
+	own := func(id string, groups []string) bool {
+		return f.Uploader == id || slices.Contains(f.ResponsibleUsers, id) ||
+			slices.ContainsFunc(f.ResponsibleGroups, func(g string) bool { return slices.Contains(groups, g) })
+	}
+	return own(u.ID, u.Groups) || slices.ContainsFunc(u.accounts, func(a account) bool { return a.counts(f.CreatedAt) && own(a.ID, a.Groups) })
 }
 
 // CanRelease reports whether the user can release this file. An own upload needs both permissions: the one to release
@@ -188,8 +193,31 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 		return where
 	}
 	args["user"], args["groups"] = u.ID, append([]string{}, u.Groups...) // not null, or nothing would match
-	return "(" + where + ` AND s.uploader <> @user AND @user <> ALL (s.responsible_users) AND NOT s.responsible_groups && @groups
-		AND NOT EXISTS (SELECT FROM service_accounts a WHERE a.user_id = s.uploader AND (@user = ANY (a.responsible_users) OR a.responsible_groups && @groups)))`
+	where += ` AND s.uploader <> @user AND @user <> ALL (s.responsible_users) AND NOT s.responsible_groups && @groups
+		AND NOT EXISTS (SELECT FROM service_accounts a WHERE a.user_id = s.uploader AND (@user = ANY (a.responsible_users) OR a.responsible_groups && @groups))`
+	if len(u.accounts) > 0 {
+		var values []string
+		var isGroup []bool
+		var since, until, otherSince, otherUntil []time.Time
+		for _, a := range u.accounts {
+			for i, value := range append([]string{a.ID}, a.Groups...) {
+				values, isGroup = append(values, value), append(isGroup, i > 0)
+				since, until, otherSince, otherUntil = append(since, a.Since), append(until, a.Until), append(otherSince, a.OtherSince), append(otherUntil, a.OtherUntil)
+			}
+		}
+		args["other"], args["other_group"] = values, isGroup
+		args["since"], args["until"], args["other_since"], args["other_until"] = since, until, otherSince, otherUntil
+		where += `
+			AND NOT EXISTS (
+				SELECT FROM unnest(@other::text[], @other_group::boolean[], @since::timestamptz[], @until::timestamptz[], @other_since::timestamptz[], @other_until::timestamptz[])
+					o (value, is_group, since, until, other_since, other_until)
+					LEFT JOIN service_accounts a ON a.user_id = s.uploader
+				WHERE (o.until > now() OR s.created_at >= o.since AND s.created_at < o.until)
+					AND (o.other_until > now() OR s.created_at >= o.other_since AND s.created_at < o.other_until) AND CASE WHEN o.is_group
+					THEN o.value = ANY (s.responsible_groups || coalesce(a.responsible_groups, '{}'))
+					ELSE o.value = s.uploader OR o.value = ANY (s.responsible_users || coalesce(a.responsible_users, '{}')) END)`
+	}
+	return "(" + where + ")"
 }
 
 // CanOn reports whether the user has at least one of the permissions for this file. If not, the file does not exist for

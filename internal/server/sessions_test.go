@@ -35,6 +35,7 @@ type site struct {
 	db       *pgxpool.Pool
 	provider *authtest.Provider
 	sessions *session.Sessions
+	options  Options
 	now      time.Time
 	log      *bytes.Buffer
 }
@@ -52,7 +53,8 @@ func newSite(t *testing.T) *site {
 		Store: session.Database{Pool: s.db}, Idle: twoHours, Max: 12 * time.Hour, Issuer: s.provider.URL, Refresher: b, Log: log,
 		Now: func() time.Time { return s.now },
 	}
-	s.Handler = checkContract(t, Handler(Options{DB: s.db, Tokens: tokens, Browsers: &Browsers{PublicURL: publicURL, Provider: b, Sessions: s.sessions}, Log: log}))
+	s.options = Options{DB: s.db, Tokens: tokens, Browsers: &Browsers{PublicURL: publicURL, Provider: b, Sessions: s.sessions}, Log: log}
+	s.Handler = checkContract(t, Handler(s.options))
 	return s
 }
 
@@ -63,10 +65,15 @@ type jar map[string]string
 
 func (j jar) call(t *testing.T, s *site, method, path string, headers ...string) answer {
 	t.Helper()
+	return j.send(t, s, method, path, "", headers...)
+}
+
+func (j jar) send(t *testing.T, s *site, method, path, body string, headers ...string) answer {
+	t.Helper()
 	for name, value := range j {
 		headers = append(headers, "Cookie", name+"="+value)
 	}
-	a := call(t, s, "", method, path, "", headers...)
+	a := call(t, s, "", method, path, body, headers...)
 	for _, c := range a.Result().Cookies() { //nolint:bodyclose // a recorder has nothing to close
 		if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" || !strings.HasPrefix(c.Name, "__Host-") {
 			t.Errorf("cookie: %s", c)

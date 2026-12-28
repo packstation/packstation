@@ -148,13 +148,22 @@ func checkQuery(r *http.Request, names []string) error {
 
 // change makes a change in one transaction. It checks the rights of the caller again: since the first check, they may
 // have taken a long time to send the rest of the request.
+//
+// f can run twice: the database ends one of two transactions that wait for each other, such as those of an admin who
+// changes their own account in two tabs.
 func (a *api) change(r *http.Request, c caller, f func(tx pgx.Tx) error) error {
-	err := pgx.BeginFunc(r.Context(), a.DB, func(tx pgx.Tx) error {
-		if err := access.Recheck(r.Context(), tx, c.User, c.route.needs...); err != nil {
-			return err
-		}
-		return f(tx)
-	})
+	run := func() error {
+		return pgx.BeginFunc(r.Context(), a.DB, func(tx pgx.Tx) error {
+			if err := access.Recheck(r.Context(), tx, c.User, c.route.needs...); err != nil {
+				return err
+			}
+			return f(tx)
+		})
+	}
+	err := run()
+	if pg := (*pgconn.PgError)(nil); errors.As(err, &pg) && pg.Code == "40P01" { // deadlock_detected
+		err = run()
+	}
 	if errors.Is(err, access.ErrBlocked) {
 		return a.unauthenticated(c.source, "blocked", "user_id", c.ID)
 	}
@@ -206,7 +215,12 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 		}
 		return caller{}, err
 	}
-	user, err := access.Identify(ctx, a.DB, token)
+	var user access.User
+	if open != nil && open.Token.Issuer == access.Local {
+		user, err = access.IdentifyLocal(ctx, a.DB, open.UserID, open.Setups, background(r))
+	} else {
+		user, err = access.Identify(ctx, a.DB, token)
+	}
 	if errors.Is(err, access.ErrBlocked) {
 		return caller{}, a.unauthenticated(source, "blocked", "user_id", user.ID)
 	}
@@ -244,10 +258,13 @@ func bearer(r *http.Request) string {
 // refusedToken says why a token or a session is not accepted.
 type refusedToken struct{ error }
 
+// background reports whether a page made this request on its own, without the person.
+func background(r *http.Request) bool { return r.Header.Get("X-Packstation-Background") == "true" }
+
 // token returns what is known about the caller from the token in the request, or from the session of the browser.
 func (a *api) token(ctx context.Context, r *http.Request) (auth.Token, *session.Session, error) {
 	if a.withSession(r) {
-		s, err := a.Browsers.Sessions.Open(ctx, sessionID(r), r.Header.Get("X-Packstation-Background") == "true")
+		s, err := a.Browsers.Sessions.Open(ctx, sessionID(r), background(r))
 		if errors.Is(err, session.ErrEnded) {
 			err = refusedToken{err}
 		}
@@ -387,7 +404,11 @@ func writeJSON(w http.ResponseWriter, status int, data []byte) {
 
 // decode reads a JSON object into v and returns its bytes.
 func decode(w http.ResponseWriter, r *http.Request, v any) ([]byte, error) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	return decodeUpTo(maxBody, w, r, v)
+}
+
+func decodeUpTo(longest int64, w http.ResponseWriter, r *http.Request, v any) ([]byte, error) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, longest))
 	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
 		return nil, &problem{status: http.StatusRequestEntityTooLarge, code: "too_large", message: fmt.Sprintf("The request is larger than %d bytes.", tooLarge.Limit)}
 	}

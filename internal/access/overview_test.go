@@ -29,7 +29,7 @@ func TestOverview(t *testing.T) {
 	token := auth.Token{Subject: "ada", Name: "Ada", Groups: []string{"finance", "leads"}}
 	ada := identify(t, db, token).ID
 	identify(t, db, auth.Token{Subject: "eve", Groups: []string{"other"}})
-	if o := overview(t, db, ada); o.User != (Person{ada, "Ada", "https://sso"}) || o.Blocked || len(o.Grants) != 0 || len(o.Rights.Permissions) != 0 || strings.Join(names(o.Groups), " ") != "finance leads local:everyone" {
+	if o := overview(t, db, ada); o.User != (Person{ID: ada, Name: "Ada", Source: "https://sso"}) || o.Blocked || len(o.Grants) != 0 || len(o.Rights.Permissions) != 0 || strings.Join(names(o.Groups), " ") != "finance leads local:everyone" {
 		t.Errorf("without a grant: %+v", o)
 	}
 	team, direct := create(t, db, "local:team"), create(t, db, "local:direct")
@@ -72,7 +72,7 @@ func TestOverview(t *testing.T) {
 		!slices.Equal(o.Rights.Uploads.Groups, u.Uploads.Groups) || !slices.Equal(o.Rights.Uploads.Users, u.Uploads.Users) {
 		t.Errorf("the overview has %+v, the user %+v", o.Rights, u)
 	}
-	if fmt.Sprint(names(o.Uploads.Groups), o.Uploads.Users) != "[lab] [{"+ada+" Ada https://sso}]" {
+	if fmt.Sprint(names(o.Uploads.Groups)) != "[lab]" || !slices.Equal(o.Uploads.Users, []Person{{ID: ada, Name: "Ada", Source: "https://sso"}}) {
 		t.Errorf("uploads from %+v", o.Uploads)
 	}
 

@@ -403,24 +403,24 @@ func TestSearch(t *testing.T) {
 		identify(t, db, auth.Token{Subject: name, Name: name, Email: name + "@x", Groups: []string{"team " + name}})
 	}
 	for text, want := range map[string]int{"abe": 2, "BE": 3, "0%": 1, "_": 1, `\`: 0, "x": 0, "a%l": 0} {
-		users, err := SearchUsers(t.Context(), db, text, nil, 10)
+		users, err := SearchUsers(t.Context(), db, text, "", nil, 10)
 		if err != nil || len(users) != want {
 			t.Errorf("%q finds %d users, %v, want %d", text, len(users), err, want)
 		}
 	}
 	identify(t, db, auth.Token{Subject: "Carl"}) // a token without the email does not remove it
-	if users, err := SearchUsers(t.Context(), db, "carl", nil, 10); err != nil || len(users) != 1 || users[0].Email == nil || *users[0].Email != "Carl@x" || users[0].Source != "https://sso" {
+	if users, err := SearchUsers(t.Context(), db, "carl", "", nil, 10); err != nil || len(users) != 1 || users[0].Email == nil || *users[0].Email != "Carl@x" || users[0].Source != "https://sso" {
 		t.Errorf("the email of Carl: %+v, %v", users, err)
 	}
 	identify(t, db, auth.Token{Subject: "Carl", Email: "new@x"})
-	if users, err := SearchUsers(t.Context(), db, "carl", nil, 10); err != nil || len(users) != 1 || users[0].Name != "Carl" || *users[0].Email != "new@x" {
+	if users, err := SearchUsers(t.Context(), db, "carl", "", nil, 10); err != nil || len(users) != 1 || users[0].Name != "Carl" || *users[0].Email != "new@x" {
 		t.Errorf("the new email of Carl: %+v, %v", users, err)
 	}
 
 	var all []string
 	var after *Found
 	for {
-		page, err := SearchUsers(t.Context(), db, "e", after, 2)
+		page, err := SearchUsers(t.Context(), db, "e", "", after, 2)
 		if err != nil {
 			t.Fatal(err)
 		}

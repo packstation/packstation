@@ -55,10 +55,8 @@ var (
 	ErrTooManyTokens = errors.New("the service account cannot have more tokens")
 )
 
-var serviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-
 // ValidServiceName reports whether a service account can have this name.
-func ValidServiceName(s string) bool { return serviceName.MatchString(s) }
+func ValidServiceName(s string) bool { return ownName.MatchString(s) }
 
 // ServiceAccount is a user for automation.
 type ServiceAccount struct {

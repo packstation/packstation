@@ -8,10 +8,10 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO {{user}};
 GRANT INSERT ON
     users, groups, group_members, grants, policy_versions, submissions, objects, jobs, evidence, evaluations,
     evaluation_evidence, authorizations, releases, audit_events, audit_export, idempotency_keys,
-    sessions, service_accounts, service_tokens
+    sessions, service_accounts, service_tokens, local_users, same_persons
 TO {{user}};
 
-GRANT UPDATE (name, email, token_groups, token_at, blocked_at) ON users TO {{user}};
+GRANT UPDATE (name, email, token_groups, token_at, blocked_at, blocked_by) ON users TO {{user}};
 GRANT UPDATE (display_name, seen, deleted_at) ON groups TO {{user}};
 GRANT UPDATE (expires_at) ON grants TO {{user}};
 GRANT UPDATE (state, state_reason, state_changed_at) ON submissions TO {{user}};
@@ -19,6 +19,8 @@ GRANT UPDATE (status, attempts, error, holder, taken_at, held_until, run_after) 
 GRANT UPDATE (status, status_changed_at) ON releases TO {{user}};
 GRANT UPDATE (client_id, token_groups, token_at, token_expires_at, refresh_token, seen_at) ON sessions TO {{user}};
 
+GRANT UPDATE (setup_hash, setup_expires_at, setup_secret, password, secret, setups, used_step, used_at) ON local_users TO {{user}};
+GRANT UPDATE (until) ON same_persons TO {{user}};
 GRANT UPDATE (description, responsible_groups, responsible_users, disabled_at) ON service_accounts TO {{user}};
 GRANT UPDATE (revoked_at, used_at, used_from) ON service_tokens TO {{user}};
 

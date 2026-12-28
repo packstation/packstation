@@ -17,10 +17,15 @@ import (
 type Database struct{ Pool *pgxpool.Pool }
 
 // Add implements Store. The error is access.ErrBlocked if the user was blocked meanwhile.
-func (d Database) Add(ctx context.Context, s Session, old []byte, created, seen time.Time, by audit.Source) error {
+func (d Database) Add(ctx context.Context, s Session, old []byte, created, seen time.Time, claim Claim, by audit.Source) error {
 	err := audit.Change(ctx, d.Pool, func(tx pgx.Tx) (audit.Event, error) {
 		if err := access.Recheck(ctx, tx, access.User{ID: s.UserID}); err != nil {
 			return audit.Event{}, err
+		}
+		if claim != nil {
+			if err := claim(ctx, tx); err != nil {
+				return audit.Event{}, err
+			}
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE id_hash = $1 OR created_at <= $2 OR seen_at <= $3", old, created, seen); err != nil {
 			return audit.Event{}, err
@@ -38,9 +43,9 @@ func (d Database) Add(ctx context.Context, s Session, old []byte, created, seen 
 func (d Database) Read(ctx context.Context, hash []byte) (Session, error) {
 	s := Session{hash: hash}
 	err := d.Pool.QueryRow(ctx, `
-		SELECT u.id, coalesce(u.name, ''), u.issuer, u.subject, s.client_id, s.token_groups, s.token_at, s.token_expires_at, s.refresh_token, s.created_at, s.seen_at
-		FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = $1`, hash).
-		Scan(&s.UserID, &s.UserName, &s.Token.Issuer, &s.Token.Subject, &s.Token.ClientID, &s.Token.Groups, &s.Token.IssuedAt, &s.Token.Expires, &s.refresh, &s.Created, &s.Seen)
+		SELECT u.id, coalesce(u.name, ''), u.issuer, u.subject, s.client_id, s.token_groups, s.token_at, s.token_expires_at, s.refresh_token, s.created_at, s.seen_at, coalesce(l.setups, 0)
+		FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN local_users l ON l.user_id = u.id WHERE s.id_hash = $1`, hash).
+		Scan(&s.UserID, &s.UserName, &s.Token.Issuer, &s.Token.Subject, &s.Token.ClientID, &s.Token.Groups, &s.Token.IssuedAt, &s.Token.Expires, &s.refresh, &s.Created, &s.Seen, &s.Setups)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrEnded
 	}

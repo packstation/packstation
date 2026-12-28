@@ -80,11 +80,15 @@ func IsRole(name string) bool { return roles[name] != nil }
 type User struct {
 	ID          string
 	Name        string
-	Source      string   // where they signed in: the issuer of the token, or Service
+	Source      string   // where they signed in: the issuer of the token, Local or Service
+	Username    string   // only of a local user
 	Directory   []string // groups in the token of this request
 	Groups      []string // all groups: those and the ones of Packstation
 	Permissions []Permission
 	Uploads     *Limit // whose uploads the permissions of a releaser are for; nil: all
+
+	setups   int       // of a local user: how many setup codes there were when the request began
+	accounts []account // other accounts of this person, only for a user who can release files of others
 }
 
 // Can reports whether the user has at least one of the permissions.
@@ -92,7 +96,7 @@ func (u User) Can(any ...Permission) bool {
 	return slices.ContainsFunc(any, func(p Permission) bool { return slices.Contains(u.Permissions, p) })
 }
 
-// ErrBlocked means that an operator has blocked this user.
+// ErrBlocked means that this user was blocked, or got a new setup code since the request began.
 var ErrBlocked = errors.New("the user is blocked")
 
 // Identify returns the user a token belongs to, with the permissions they have right now. It remembers new users
@@ -170,7 +174,14 @@ func (u *User) readRights(ctx context.Context, db querier) (err error) {
 	}
 	slices.Sort(u.Groups)
 	u.Groups = slices.Compact(u.Groups)
-	return u.readGrants(ctx, db)
+	if err := u.readGrants(ctx, db); err != nil {
+		return err
+	}
+	u.accounts = nil
+	if u.Can(SubmissionsRelease) && !u.Can(SubmissionsReleaseOwn) {
+		u.accounts, err = otherAccounts(ctx, db, u.ID)
+	}
+	return err
 }
 
 type querier interface {
@@ -224,6 +235,12 @@ func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error 
 		FROM users WHERE id = $1 FOR SHARE`, u.ID).Scan(&blocked); err != nil {
 		return fmt.Errorf("check user: %w", err)
 	}
+	if !blocked && u.Source == Local {
+		// Only now, with the lock, this sees a new setup code that somebody made at the same time.
+		if err := tx.QueryRow(ctx, "SELECT password IS NULL OR setups <> $2 FROM local_users WHERE user_id = $1", u.ID, u.setups).Scan(&blocked); err != nil {
+			return fmt.Errorf("check user: %w", err)
+		}
+	}
 	if blocked {
 		return ErrBlocked
 	}
@@ -242,16 +259,21 @@ type Found struct {
 	Name   string  `json:"name"`
 	Source string  `json:"source"`
 	Email  *string `json:"email"`
+	// Username and Destination are only for local users.
+	Username    *string `json:"username,omitempty"`
+	Destination *string `json:"destination,omitempty"`
 }
 
 // SearchUsers returns users whose name contains text, sorted by name. after is the last one of the page before.
-func SearchUsers(ctx context.Context, db *pgxpool.Pool, text string, after *Found, limit int) ([]Found, error) {
+func SearchUsers(ctx context.Context, db *pgxpool.Pool, text, source string, after *Found, limit int) ([]Found, error) {
 	if after == nil {
 		after = &Found{}
 	}
 	rows, err := db.Query(ctx, `
-		SELECT id, name, issuer, email FROM users
-		WHERE name ILIKE $1 AND (name, id) > ($2, $3) ORDER BY name, id LIMIT $4`, database.Contains(text), after.Name, after.ID, limit)
+		SELECT id, name, issuer, email, CASE WHEN issuer = 'local' THEN subject END, l.destination FROM users LEFT JOIN local_users l ON l.user_id = users.id
+		WHERE (name ILIKE $1 OR issuer = 'local' AND subject ILIKE $1) AND (name, id) > ($2, $3)
+			AND ($5 = '' OR $5 = CASE WHEN issuer IN ('local', 'service') THEN issuer ELSE 'provider' END)
+		ORDER BY name, id LIMIT $4`, database.Contains(text), after.Name, after.ID, limit, source)
 	if err != nil {
 		return nil, fmt.Errorf("search users: %w", err)
 	}
@@ -259,7 +281,7 @@ func SearchUsers(ctx context.Context, db *pgxpool.Pool, text string, after *Foun
 }
 
 // Match is a user that an operator may have meant.
-type Match struct{ ID, Name, Subject, Email string }
+type Match struct{ ID, Name, Source, Subject, Email string }
 
 // Block refuses every request of a user, or allows them again. who is an ID, or the exact subject or email address,
 // because an operator may not be able to look up the ID. It returns the users it fits; if there is not exactly one,
@@ -272,7 +294,7 @@ func Block(ctx context.Context, db *pgxpool.Pool, who string, block bool, by aud
 		// An ID belongs to one user. Subject and email come from the provider, where somebody may be able to choose
 		// theirs, so they count only if there is no such ID.
 		rows, err := tx.Query(ctx, `
-			SELECT id, coalesce(name, ''), subject, coalesce(email, '') FROM users
+			SELECT id, coalesce(name, ''), issuer, subject, coalesce(email, '') FROM users
 			WHERE id = $1 OR (subject = $1 OR lower(email) = lower($1)) AND NOT EXISTS (SELECT FROM users WHERE id = $1) ORDER BY id`, who)
 		if err != nil {
 			return audit.Event{}, err
@@ -283,7 +305,9 @@ func Block(ctx context.Context, db *pgxpool.Pool, who string, block bool, by aud
 		if len(found) != 1 {
 			return audit.Event{}, errNotOne
 		}
-		if _, err := tx.Exec(ctx, "UPDATE users SET blocked_at = CASE WHEN $2 THEN coalesce(blocked_at, now()) END WHERE id = $1", found[0].ID, block); err != nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE users SET blocked_by = NULL,
+				blocked_at = CASE WHEN $2 THEN CASE WHEN blocked_by IS NULL THEN coalesce(blocked_at, now()) ELSE now() END END WHERE id = $1`, found[0].ID, block); err != nil {
 			return audit.Event{}, err
 		}
 		if block { // unblocked later, the user has to sign in again

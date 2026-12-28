@@ -229,7 +229,7 @@ func TestLimitsOfGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(names(g.Uploads.Groups), g.Uploads.Users); got != "[b id/1 local:team] [{"+ada+" ada https://sso}]" || g.Uploads.Groups[2].Kind != "packstation" || g.Uploads.Groups[0].Kind != "directory" || *g.Uploads.Groups[1].DisplayName != "Shown" {
+	if got := fmt.Sprint(names(g.Uploads.Groups)); got != "[b id/1 local:team]" || !slices.Equal(g.Uploads.Users, []Person{{ID: ada, Name: "ada", Source: "https://sso"}}) || g.Uploads.Groups[2].Kind != "packstation" || g.Uploads.Groups[0].Kind != "directory" || *g.Uploads.Groups[1].DisplayName != "Shown" {
 		t.Errorf("shown as %s, %+v", got, g.Uploads)
 	}
 	u := identify(t, db, auth.Token{Subject: "rob", Groups: []string{"leads"}})

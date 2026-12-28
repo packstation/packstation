@@ -13,8 +13,10 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/auth"
 )
@@ -33,6 +35,7 @@ type Session struct {
 	UserID, UserName string
 	Token            auth.Token // without name and email
 	Created, Seen    time.Time
+	Setups           int // of a local user, to notice a new setup code while a request is running
 
 	hash    []byte // of the ID
 	refresh []byte // encrypted, nil if there is none
@@ -42,7 +45,7 @@ type Session struct {
 type Store interface {
 	// Add stores a new session, removes the one with the hash old, if there is one, and records the sign-in. Sessions
 	// that were created or seen last before the two times are removed.
-	Add(ctx context.Context, s Session, old []byte, created, seen time.Time, by audit.Source) error
+	Add(ctx context.Context, s Session, old []byte, created, seen time.Time, claim Claim, by audit.Source) error
 	Read(ctx context.Context, hash []byte) (Session, error)
 	// Refresh stores the token and the refresh token of s.
 	Refresh(ctx context.Context, s Session) error
@@ -51,17 +54,24 @@ type Store interface {
 	Remove(ctx context.Context, hash []byte, by *audit.Source) error
 }
 
+// Refresher gets new tokens from the identity provider.
+type Refresher interface {
+	Refresh(ctx context.Context, refresh string) (auth.Grant, error)
+}
+
+// Claim runs in the transaction that stores a new session. With an error, there is no session.
+type Claim func(ctx context.Context, tx pgx.Tx) error
+
 // Sessions decides how long a browser stays signed in.
 type Sessions struct {
 	Store     Store
 	Idle, Max time.Duration
-	Issuer    string // sessions of another one have ended
+	Issuer    string // sessions of another provider have ended
+	Local     bool   // whether local users can be signed in
 	// Refresher returns new tokens for a refresh token.
-	Refresher interface {
-		Refresh(ctx context.Context, refresh string) (auth.Grant, error)
-	}
-	Log *slog.Logger
-	Now func() time.Time // for tests; nil: the clock
+	Refresher Refresher
+	Log       *slog.Logger
+	Now       func() time.Time // for tests; nil: the clock
 
 	refreshing singleflight.Group
 }
@@ -81,7 +91,14 @@ func (m *Sessions) Start(ctx context.Context, userID string, g auth.Grant, old s
 		s.Token.IssuedAt = now
 	}
 	s.seal(id, g.Refresh)
-	return id, m.Store.Add(ctx, s, hash(old), now.Add(-m.Max), now.Add(-m.Idle), by)
+	return id, m.Store.Add(ctx, s, hash(old), now.Add(-m.Max), now.Add(-m.Idle), nil, by)
+}
+
+// StartLocal signs a local user in. There is no token, so nothing has to be refreshed until the session ends.
+func (m *Sessions) StartLocal(ctx context.Context, userID, old string, claim Claim, by audit.Source) (string, Session, error) {
+	id, now := rand.Text(), m.now().UTC().Truncate(time.Microsecond) // as the database returns it
+	s := Session{UserID: userID, Token: auth.Token{Issuer: access.Local, IssuedAt: now, Expires: now.Add(m.Max)}, Created: now, Seen: now, hash: hash(id)}
+	return id, s, m.Store.Add(ctx, s, hash(old), now.Add(-m.Max), now.Add(-m.Idle), claim, by)
 }
 
 // Ends returns when the session ends without another request, and when it ends at the latest.
@@ -121,14 +138,14 @@ func (m *Sessions) Open(ctx context.Context, id string, background bool) (Sessio
 }
 
 // End signs a browser out. It does not need the provider.
-func (m *Sessions) End(ctx context.Context, id string, by audit.Source) error {
+func (m *Sessions) End(ctx context.Context, id string, by audit.Source) (Session, error) {
 	s, err := m.read(ctx, id)
 	if err != nil {
-		return err
+		return Session{}, err
 	}
 	by.Actor = audit.Actor{Type: audit.User, ID: s.UserID, Name: s.UserName, Source: s.Token.Issuer}
 	by.ClientID = s.Token.ClientID
-	return m.Store.Remove(ctx, s.hash, &by)
+	return s, m.Store.Remove(ctx, s.hash, &by)
 }
 
 func (m *Sessions) read(ctx context.Context, id string) (Session, error) {
@@ -136,10 +153,17 @@ func (m *Sessions) read(ctx context.Context, id string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	if idle, _ := m.Ends(s); !m.now().Before(idle) || s.Token.Issuer != m.Issuer {
+	if idle, _ := m.Ends(s); !m.now().Before(idle) || !m.accepts(s.Token.Issuer) {
 		return Session{}, m.remove(ctx, s)
 	}
 	return s, nil
+}
+
+func (m *Sessions) accepts(source string) bool {
+	if source == access.Local {
+		return m.Local
+	}
+	return source == m.Issuer
 }
 
 func (m *Sessions) remove(ctx context.Context, s Session) error {

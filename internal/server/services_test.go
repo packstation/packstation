@@ -304,6 +304,16 @@ func TestManyServiceAccountsAndTokens(t *testing.T) {
 			t.Errorf("%s: %d, want %d", path, len(seen), want)
 		}
 	}
+	for source, want := range map[string]int{"": 5, "service": 5, "provider": 0, "local": 0} {
+		query := "/api/v1/users?q=robot"
+		if source != "" {
+			query += "&source=" + source
+		}
+		if a := call(t, h, admin, "GET", query, ""); len(a.items()) != want {
+			t.Errorf("%s: %s, want %d", query, a.Body, want)
+		}
+	}
+	expect(t, "unknown source", call(t, h, admin, "GET", "/api/v1/users?q=robot&source=robots", ""), 400, "bad_request")
 	// A repeat with the same key creates nothing.
 	ada := text(call(t, h, "ada", "GET", "/api/v1/me", ""), "id")
 	body := fmt.Sprintf(`{"name":"once","responsible":{"users":[%q]}}`, ada)

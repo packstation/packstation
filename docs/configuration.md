@@ -64,14 +64,16 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.session.idle` | `PACKSTATION_SESSION_IDLE` | `1h` | A browser session ends after this time without a request. At least `5m`. |
 | `auth.session.max` | `PACKSTATION_SESSION_MAX` | `12h` | A browser session ends after this time |
 | `auth.oidc.allowHttp` | `PACKSTATION_OIDC_ALLOW_HTTP` | `false` | Allows `http://` for the issuer and its keys. Use it only for tests. |
+| `auth.local.enabled` | `PACKSTATION_LOCAL_ENABLED` | `false` | Turns on [local users](sign-in.md#local-users). Without `auth.oidc.issuer`, only they and service accounts can sign in. |
+| `auth.local.keyFile` | `PACKSTATION_LOCAL_KEY_FILE` | | File with the key for the secrets of the authenticator apps: 32 bytes as base64. Required with `auth.local.enabled`, and so is `tls.certFile` or `trustedProxies`. |
 
-See [Sign-in](sign-in.md) for how to set up the provider.
+Set up an identity provider, local users, or both. See [Sign-in](sign-in.md).
 
 ## Browser
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `ui.publicUrl` | `PACKSTATION_UI_PUBLIC_URL` | | Address that users open, for example `https://packstation.example.org`. Required with `auth.oidc.clientId`. Use HTTPS, lower case, and no port 443 or slash at the end. |
+| `ui.publicUrl` | `PACKSTATION_UI_PUBLIC_URL` | | Address that users open, for example `https://packstation.example.org`. Required with `auth.oidc.clientId` and `auth.local.enabled`. Use HTTPS, lower case, and no port 443 or slash at the end. |
 | `ui.timeZone` | `PACKSTATION_UI_TIME_ZONE` | `UTC` | Time zone for times and dates on pages, for example `Europe/Berlin` |
 
 ## Storage

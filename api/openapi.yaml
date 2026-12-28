@@ -47,6 +47,8 @@ tags:
     description: Roles given to groups
   - name: Service accounts
     description: Users for automation, with tokens from Packstation
+  - name: Local users
+    description: People who sign in with a password and a second factor in Packstation, not at the identity provider
   - name: Events
     description: The audit trail
   - name: Health
@@ -142,7 +144,147 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/sign-in-methods:
+    get:
+      tags: [Sign-in]
+      operationId: getSignInMethods
+      summary: Read how people can sign in with a browser
+      x-permission: none
+      security: []
+      responses:
+        "200":
+          description: The ways that are turned on
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [provider, local]
+                properties:
+                  provider: {type: boolean, description: "At the identity provider. Open `/sign-in`."}
+                  local: {type: boolean, description: "With a username and a password. Send them to `POST /api/v1/session`."}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/setup:
+    post:
+      tags: [Sign-in]
+      operationId: startSetup
+      summary: Start to set up a local user
+      description: |
+        The first step for a person with a setup code. The answer has the secret for their authenticator app. Every request makes a new secret, and only the newest one works in the second step. After a reload, the person has to scan the code again.
+
+        An unknown, used or expired setup code and one of a blocked user get the same `400`. The answer is `404` if local users are turned off.
+      x-permission: none
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [setup_code]
+              additionalProperties: false
+              properties:
+                setup_code: {$ref: "#/components/schemas/SetupCodeValue"}
+      responses:
+        "200":
+          description: Whom the setup code is for, and the secret of the second factor
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [username, name, secret, otpauth_uri]
+                properties:
+                  username: {$ref: "#/components/schemas/Username"}
+                  name: {type: string}
+                  secret: {type: string, pattern: "^[A-Z2-7]{32}$", description: "For typing into the app. The app uses SHA-1, 6 digits and 30 seconds, which is the default everywhere."}
+                  otpauth_uri: {type: string, pattern: "^otpauth://totp/", description: The same secret for a QR code}
+        "400": {$ref: "#/components/responses/SignInFailed"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/setup/finish:
+    post:
+      tags: [Sign-in]
+      operationId: finishSetup
+      summary: Choose a password and finish the setup
+      description: |
+        The second step. It uses up the setup code. Sign in afterwards with `POST /api/v1/session` and the next code of the app.
+
+        With `invalid`, the setup code stays valid: `password` is too short, too common or contains the username, or `code` is wrong.
+      x-permission: none
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [setup_code, password, code]
+              additionalProperties: false
+              properties:
+                setup_code: {$ref: "#/components/schemas/SetupCodeValue"}
+                password: {type: string, minLength: 12, maxLength: 128, description: "Any characters, counted after Unicode normalization (NFC). Common passwords are refused, and so are those that contain a username of 3 or more characters."}
+                code: {$ref: "#/components/schemas/SecondFactorCode"}
+      responses:
+        "204":
+          description: The user can sign in now
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Set-Cookie: {required: true, description: "The cookie `__Host-packstation-known`, see `POST /api/v1/session`", schema: {type: string}}
+        "400": {$ref: "#/components/responses/SignInFailed"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/session:
+    post:
+      tags: [Sign-in]
+      operationId: signInLocal
+      summary: Sign in as a local user
+      description: |
+        Only for browsers, because the answer is a session cookie. Automation uses a service account.
+
+        An unknown username, a wrong password, a wrong or used code, and a user who is blocked, not set up or for another destination get the same `400`. After 5 wrong attempts, there is a wait that doubles each time, up to 15 minutes. It is the same for usernames that do not exist. Many failed attempts for one username from several networks, or for several usernames from one network, lead to the same wait.
+
+        A sign-in and a finished setup also set the cookie `__Host-packstation-known`, which is valid for one year. A browser that sends it for the same username has its own count of failed attempts. Those of others do not make it wait. A cookie that is not valid or for another user has no effect. Do not remove it when the user signs out.
+
+        The answer is `404` if local users are turned off.
+      x-permission: none
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, code]
+              additionalProperties: false
+              properties:
+                username: {type: string, minLength: 1, maxLength: 255, examples: [jane]}
+                password: {type: string, minLength: 1, maxLength: 255, description: Counted in characters after Unicode normalization (NFC)}
+                code: {type: string, minLength: 1, maxLength: 16, description: The 6 digits of the authenticator app. Spaces are ignored., examples: ["492039"]}
+      responses:
+        "201":
+          description: Signed in. A session that the browser had before has ended.
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Set-Cookie: {required: true, description: "The session cookie `__Host-packstation`, and `__Host-packstation-known` in a second header", schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Session"}
+        "400": {$ref: "#/components/responses/SignInFailed"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        "429": {$ref: "#/components/responses/TooManyAttempts"}
+        default: {$ref: "#/components/responses/Failed"}
     get:
       tags: [Sign-in]
       operationId: getSession
@@ -185,7 +327,7 @@ paths:
                   provider_sign_out_url:
                     type: [string, "null"]
                     format: uri
-                    description: Where to sign out at the identity provider. `null` if it has no such page.
+                    description: Where to sign out at the identity provider. `null` if it has no such page, and for a local user.
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -213,10 +355,14 @@ paths:
       tags: [You]
       operationId: searchUsers
       summary: Search users
-      description: Finds people who have signed in at least once, to choose an audience or to look up their events. Others cannot be named in an audience yet; release to one of their groups instead.
+      description: Finds local users, service accounts, and people who have signed in at least once, to choose an audience or to look up their events. `q` is a part of the name or the username. Others cannot be named in an audience yet; release to one of their groups instead.
       x-permission: submissions:release or audit:read or rbac:manage
       parameters:
         - $ref: "#/components/parameters/Search"
+        - name: source
+          in: query
+          description: "`provider`: only users of the identity provider. `local`: only local users. `service`: only service accounts."
+          schema: {type: string, enum: [provider, local, service]}
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -761,6 +907,185 @@ paths:
           description: The token is revoked
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/local-users:
+    get:
+      tags: [Local users]
+      operationId: listLocalUsers
+      summary: List local users
+      description: Newest first
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of local users
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/LocalUser"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+    post:
+      tags: [Local users]
+      operationId: createLocalUser
+      summary: Create a local user
+      description: |
+        Pass the setup code on to the person. With it, they choose a password and add a second factor. The answer is the only place where the code appears.
+
+        Roles are given with a grant or a Packstation group. A local user is part of `local:everyone`.
+
+        This request does not take an `Idempotency-Key`, because the answer is not stored. If you lose it, create a new setup code. The answer is `404` if local users are turned off.
+      x-permission: rbac:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, name]
+              additionalProperties: false
+              properties:
+                username: {$ref: "#/components/schemas/Username"}
+                name: {$ref: "#/components/schemas/LocalUserName"}
+                email: {$ref: "#/components/schemas/LocalUserEmail"}
+                destination:
+                  description: "The only place where the user can sign in. It cannot be changed. Default: `main`."
+                  allOf:
+                    - $ref: "#/components/schemas/DestinationName"
+                same_person:
+                  description: "The user of the identity provider who is the same person. An upload by one of them then counts as an own upload of the other, also after the connection was removed. It gives no rights. A local user or a service account is `invalid`."
+                  allOf:
+                    - $ref: "#/components/schemas/UserId"
+      responses:
+        "201":
+          description: The new local user and their setup code
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/LocalUser"
+                  - type: object
+                    required: [setup_code]
+                    properties:
+                      setup_code: {$ref: "#/components/schemas/SetupCodeValue"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/local-users/{id}:
+    get:
+      tags: [Local users]
+      operationId: getLocalUser
+      summary: Read a local user
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/LocalUserId"
+      responses:
+        "200":
+          description: The local user
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LocalUser"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+    patch:
+      tags: [Local users]
+      operationId: updateLocalUser
+      summary: Change a local user, or block or unblock them
+      description: "Fields that you leave out stay as they are. The username and the destination cannot be changed. A local user cannot be deleted, because uploads and events refer to them. Blocking ends all of their sessions. A block from a command on the host can only be undone there: `state_conflict`. This works while local users are turned off, too."
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/LocalUserId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                name: {$ref: "#/components/schemas/LocalUserName"}
+                email:
+                  oneOf:
+                    - $ref: "#/components/schemas/LocalUserEmail"
+                    - type: "null"
+                same_person:
+                  description: "The user of the identity provider who is the same person. An upload by one of them then counts as an own upload of the other, also after the connection was removed. It gives no rights. A local user or a service account is `invalid`."
+                  oneOf:
+                    - $ref: "#/components/schemas/UserId"
+                    - type: "null"
+                blocked: {type: boolean}
+      responses:
+        "200":
+          description: The local user after the change
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LocalUser"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/local-users/{id}/setup-code:
+    post:
+      tags: [Local users]
+      operationId: createSetupCode
+      summary: Create a new setup code
+      description: |
+        The answer is `404` if local users are turned off.
+
+        For a forgotten password, a lost second factor, or a setup code that has expired. The old password, second factor and setup code stop working, and all sessions of the user end.
+
+        This request does not take an `Idempotency-Key`, because the answer is not stored.
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/LocalUserId"
+      responses:
+        "201":
+          description: The new setup code. This is the only place where it appears.
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [setup_code, expires_at]
+                properties:
+                  setup_code: {$ref: "#/components/schemas/SetupCodeValue"}
+                  expires_at: {type: string, format: date-time}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -1546,6 +1871,12 @@ components:
       name: __Host-packstation
 
   parameters:
+    LocalUserId:
+      name: id
+      in: path
+      required: true
+      description: User ID of the local user
+      schema: {$ref: "#/components/schemas/UserId"}
     ServiceAccountId:
       name: id
       in: path
@@ -1657,6 +1988,21 @@ components:
       description: "`bad_request`: the request cannot be read, for example broken JSON or an upload that ended early"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    SignInFailed:
+      description: "`sign_in_failed`: the answer does not say why. The server log does. `bad_request`: the request cannot be read."
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    TooManyAttempts:
+      description: "`too_many_attempts`: wait before the next attempt, also with the right password"
+      headers:
+        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        Retry-After: {required: true, description: Seconds to wait, schema: {type: integer, minimum: 1, maximum: 900}}
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
@@ -1852,12 +2198,16 @@ components:
           description: Display name. It can change and is not unique; compare users by `id`.
           examples: [Alex Example]
         source: {$ref: "#/components/schemas/UserSource"}
+        username:
+          description: Only with the source `local`
+          allOf:
+            - $ref: "#/components/schemas/Username"
     UserSource:
       type: string
       description: |
-        Where the user comes from: the issuer URL of the identity provider, or `service` for a service account.
+        Where the user comes from: the issuer URL of the identity provider, `local` for a local user, or `service` for a service account.
 
-        Show it next to the name if there can be more than one source. The name comes from the token and can be any text.
+        Show it next to the name if there can be more than one source. A name from the identity provider can be any text, for example `local:jane`.
       examples: ["https://sso.example.org"]
 
     ServiceTokenId: {type: string, pattern: "^tok_[A-Za-z0-9]+$", examples: [tok_4Rk8sW2mZe6B]}
@@ -1889,6 +2239,50 @@ components:
           type: array
           maxItems: 50
           items: {$ref: "#/components/schemas/UserId"}
+    LocalUser:
+      type: object
+      required: [id, name, source, username, email, destination, same_person, state, setup_code_expires_at, blocked, blocked_at, blocked_by, created_at, last_used_at]
+      properties:
+        id: {$ref: "#/components/schemas/UserId"}
+        name: {$ref: "#/components/schemas/LocalUserName"}
+        source: {type: string, const: local}
+        username: {$ref: "#/components/schemas/Username"}
+        email: {type: [string, "null"]}
+        destination: {$ref: "#/components/schemas/DestinationName"}
+        same_person:
+          description: The user of the identity provider who is the same person
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+        state:
+          type: string
+          enum: [not_set_up, ready]
+          description: "`not_set_up`: the user has to use a setup code before they can sign in"
+        setup_code_expires_at: {type: [string, "null"], format: date-time, description: "When the setup code ends or has ended. `null` with the state `ready`."}
+        blocked: {type: boolean}
+        blocked_at: {type: [string, "null"], format: date-time}
+        blocked_by:
+          description: Who blocked the user. `null` if it was a command on the host, which only the host can undo, or if the user is not blocked.
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+        created_at: {type: string, format: date-time}
+        last_used_at: {type: [string, "null"], format: date-time, description: "The last request of the user, exact to about a minute"}
+    Username:
+      type: string
+      pattern: "^[a-z0-9][a-z0-9._-]{0,63}$"
+      description: "1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`. It cannot be changed or used again."
+      examples: [jane]
+    LocalUserName: {type: string, minLength: 1, maxLength: 255, description: Display name. It is not unique., examples: [Jane Example]}
+    LocalUserEmail: {type: string, minLength: 3, maxLength: 255, description: "Only to tell people apart. Packstation sends no email.", examples: [jane@example.org]}
+    SetupCodeValue:
+      type: string
+      minLength: 28
+      maxLength: 64
+      description: Valid for 3 days and one use. Upper and lower case, spaces and hyphens make no difference.
+      examples: [K7QF-2M9X-PL4T-W3HD-6RVB-NC5S-JYGA]
+    SecondFactorCode: {type: string, minLength: 6, maxLength: 16, description: The 6 digits of the authenticator app. Spaces are ignored. A code works once., examples: ["492039"]}
+
     ServiceAccount:
       type: object
       required: [id, name, source, description, responsible, disabled, blocked, created_at, last_used_at, next_expiry]
@@ -1945,6 +2339,10 @@ components:
         id: {$ref: "#/components/schemas/UserId"}
         name: {type: string}
         source: {$ref: "#/components/schemas/UserSource"}
+        username:
+          description: Only with the source `local`
+          allOf:
+            - $ref: "#/components/schemas/Username"
         groups:
           type: array
           description: Your groups, from the token and from Packstation
@@ -2057,6 +2455,14 @@ components:
         id: {$ref: "#/components/schemas/UserId"}
         name: {type: string}
         source: {$ref: "#/components/schemas/UserSource"}
+        username:
+          description: Only with the source `local`
+          allOf:
+            - $ref: "#/components/schemas/Username"
+        destination:
+          description: Only with the source `local`. The only place where the user can sign in and download.
+          allOf:
+            - $ref: "#/components/schemas/DestinationName"
         email: {type: [string, "null"], description: Tells people with the same name apart. It can change; use `id` in requests.}
 
     Digest:
@@ -2677,6 +3083,10 @@ components:
             - A Packstation group was deleted: `group`, and its last members in `member_user_ids` and `member_groups`
             - A service account was created, changed or turned off: `user_id`, `name`, `description`, `responsible_user_ids`, `responsible_groups` and `disabled`
             - A token was created or revoked: `token_id`, `name`, `user_id`, and when it was created `expires_at`, `destination` and `networks`
+            - A local user was created or changed: `user_id`, `username`, `name`, `email`, `destination` and `same_person`, the ID of the connected user
+            - A local user got a new setup code: `user_id`, `username` and `expires_at`
+            - A local user finished the setup: `user_id` and `username`
+            - A user was blocked or unblocked: `user_id`
             - A policy was saved: `policy_version`
             - A compliance form was saved: `form_version`
           examples: [{grant_id: grt_1Xa7dJ4pQe8Z, role: releaser, group: research, expires_at: null}]
@@ -2695,6 +3105,7 @@ components:
             - bad_request
             - unauthenticated
             - sign_in_failed
+            - too_many_attempts
             - cross_site
             - forbidden
             - own_upload

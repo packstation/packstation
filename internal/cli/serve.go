@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/local"
 	"github.com/podcd/packstation/internal/queue"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/session"
@@ -79,11 +81,33 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	jobs := queue.New(db, queue.Config{Hold: cfg.Jobs.Hold, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: cfg.Jobs.Pause})
 	background.Go(func() { jobs.Run(backgroundCtx, log) })
 
+	var key []byte
+	if cfg.Auth.Local.Enabled {
+		if key, err = local.ReadKey(cfg.Auth.Local.KeyFile); err != nil {
+			return fmt.Errorf("auth.local.keyFile: %w", err)
+		}
+	}
 	tokens := auth.New(auth.Config{
 		Issuer: cfg.Auth.OIDC.Issuer, Audiences: cfg.Auth.OIDC.APIAudiences,
 		UserIDClaim: cfg.Auth.OIDC.UserIDClaim, GroupsClaim: cfg.Auth.OIDC.GroupsClaim, AllowHTTP: cfg.Auth.OIDC.AllowHTTP, Log: log,
 	})
+	options := server.Options{DB: db, Tokens: tokens, Ready: ready, Proxies: proxies, Log: log}
+	if !cfg.HasProvider() {
+		options.Tokens = noProvider{}
+	}
+	if options.Browsers = browsers(cfg, tokens, db, log); key != nil {
+		address, _ := url.Parse(cfg.UI.PublicURL) // it was checked
+		if options.Local, err = local.New(db, options.Browsers.Sessions, key, address.Hostname(), nil); err != nil {
+			return err
+		}
+		if err := options.Local.CheckKey(starting); err != nil {
+			log.Error("local users cannot sign in", "error", err)
+		}
+	}
 	go func() { // not needed to start, but a mistake in the configuration shows at once
+		if !cfg.HasProvider() {
+			return
+		}
 		if err := tokens.Connect(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("nobody can sign in yet", "error", err)
 		}
@@ -93,27 +117,37 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		log.Warn("tokens and files are sent unencrypted: set tls.certFile and tls.keyFile, or trustedProxies if a reverse proxy has TLS")
 	}
 	log.Info("listening", "address", ln.Addr().String(), "tls", secure != nil, "version", Version)
-	o := server.Options{DB: db, Tokens: tokens, Browsers: browsers(cfg, tokens, db, log), Ready: ready, Proxies: proxies, Log: log}
-	if o.Browsers != nil {
-		o.Pages = func(api http.Handler) http.Handler { return ui.Handler(api, ui.Options{Zone: zone, Log: log}) }
+	if options.Browsers != nil {
+		options.Pages = func(api http.Handler) http.Handler { return ui.Handler(api, ui.Options{Zone: zone, Log: log}) }
 	}
-	return server.Run(ctx, ln, secure, server.Handler(o), log)
+	return server.Run(ctx, ln, secure, server.Handler(options), log)
+}
+
+// noProvider refuses all access tokens: there is nobody who could have issued them.
+type noProvider struct{}
+
+func (noProvider) Verify(context.Context, string) (auth.Token, error) {
+	return auth.Token{}, errors.New("no identity provider is configured")
 }
 
 // browsers returns the sign-in with a browser, or nil if it is not configured.
 func browsers(cfg config.Config, tokens *auth.Verifier, db *pgxpool.Pool, log *slog.Logger) *server.Browsers {
 	o := cfg.Auth.OIDC
-	if o.ClientID == "" {
+	if o.ClientID == "" && !cfg.Auth.Local.Enabled {
 		return nil
 	}
-	provider := tokens.Browser(o.ClientID, o.ClientSecret, server.CallbackURL(cfg.UI.PublicURL), o.Scopes)
-	return &server.Browsers{
-		PublicURL: cfg.UI.PublicURL, Provider: provider,
+	b := &server.Browsers{
+		PublicURL: cfg.UI.PublicURL,
 		Sessions: &session.Sessions{
 			Store: session.Database{Pool: db}, Idle: cfg.Auth.Session.Idle, Max: cfg.Auth.Session.Max,
-			Issuer: o.Issuer, Refresher: provider, Log: log,
+			Local: cfg.Auth.Local.Enabled, Log: log,
 		},
 	}
+	if o.ClientID != "" { // else sessions of the provider from an earlier configuration end
+		b.Provider = tokens.Browser(o.ClientID, o.ClientSecret, server.CallbackURL(cfg.UI.PublicURL), o.Scopes)
+		b.Sessions.Issuer, b.Sessions.Refresher = o.Issuer, b.Provider
+	}
+	return b
 }
 
 func openStore(ctx context.Context, name string, cfg config.Store, log *slog.Logger) (storage.Store, error) {

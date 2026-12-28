@@ -420,6 +420,8 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		"POST /api/v1/groups": "group.create", "GET /api/v1/groups/{id}": "group.read", "PATCH /api/v1/groups/{id}": "group.update",
 		"DELETE /api/v1/groups/{id}": "group.delete", "GET /api/v1/groups/{id}/members": "group.list_members",
 		"POST /api/v1/groups/{id}/members": "group.add_member", "DELETE /api/v1/groups/{id}/members/{member}": "group.remove_member",
+		"GET /api/v1/local-users": "local_user.list", "POST /api/v1/local-users": "local_user.create", "GET /api/v1/local-users/{id}": "local_user.read",
+		"PATCH /api/v1/local-users/{id}": "local_user.update", "POST /api/v1/local-users/{id}/setup-code": "local_user.setup_code",
 		"GET /api/v1/service-accounts": "service_account.list", "POST /api/v1/service-accounts": "service_account.create",
 		"GET /api/v1/service-accounts/{id}": "service_account.read", "PATCH /api/v1/service-accounts/{id}": "service_account.update",
 		"GET /api/v1/service-accounts/{id}/tokens": "token.list", "POST /api/v1/service-accounts/{id}/tokens": "token.create",

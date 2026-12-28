@@ -18,7 +18,7 @@ Every step is recorded as an audit event.
 
 - [Getting started](docs/getting-started.md): run Packstation locally.
 - [Configuration](docs/configuration.md): all settings.
-- [Sign-in](docs/sign-in.md): connect your identity provider.
+- [Sign-in](docs/sign-in.md): connect your identity provider, or create local users.
 - [Roles](docs/roles.md): roles and how to grant them.
 - [Audit events](docs/audit-events.md): search and export events.
 - [API](docs/api.md): Swagger UI and a mock server.
