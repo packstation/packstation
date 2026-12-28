@@ -40,15 +40,33 @@ func (p person) Mark() string {
 	return map[string]string{"local": "Local", service: "Service account"}[p.Source]
 }
 
+// uploads limits a releaser to the files of these groups and users.
+type uploads struct {
+	Groups []group  `json:"groups"`
+	Users  []person `json:"users"`
+}
+
+// names is empty without a limit.
+func (from *uploads) names() string {
+	if from == nil {
+		return ""
+	}
+	var names []string
+	for _, g := range from.Groups {
+		names = append(names, g.title())
+	}
+	for _, p := range from.Users {
+		names = append(names, visible(p.Name))
+	}
+	return list(names)
+}
+
 type grant struct {
-	ID      string  `json:"id"`
-	Role    string  `json:"role"`
-	Group   *group  `json:"group"`
-	User    *person `json:"user"`
-	Uploads *struct {
-		Groups []group  `json:"groups"`
-		Users  []person `json:"users"`
-	} `json:"uploads_from"`
+	ID        string     `json:"id"`
+	Role      string     `json:"role"`
+	Group     *group     `json:"group"`
+	User      *person    `json:"user"`
+	Uploads   *uploads   `json:"uploads_from"`
 	ExpiresAt *time.Time `json:"expires_at"`
 	CreatedAt time.Time  `json:"created_at"`
 	CreatedBy *person    `json:"created_by"`
@@ -74,19 +92,7 @@ func (g grant) Value() string {
 }
 
 // From names whose uploads a releaser covers. It is empty for all.
-func (g grant) From() string {
-	if g.Uploads == nil {
-		return ""
-	}
-	var names []string
-	for _, from := range g.Uploads.Groups {
-		names = append(names, from.title())
-	}
-	for _, from := range g.Uploads.Users {
-		names = append(names, visible(from.Name))
-	}
-	return list(names)
-}
+func (g grant) From() string { return g.Uploads.names() }
 
 func list(names []string) string {
 	if len(names) < 2 {

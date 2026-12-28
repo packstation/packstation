@@ -321,7 +321,7 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .gap-under { margin-bottom: var(--space-lg); }
 
 /* Forms */
-.tabs { display: flex; gap: var(--space-lg); overflow-x: auto; border-bottom: 1px solid var(--color-rule); }
+.tabs { display: flex; flex-wrap: wrap; column-gap: var(--space-lg); border-bottom: 1px solid var(--color-rule); }
 .tabs a { padding-block: var(--space-sm); color: var(--color-muted); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; }
 .tabs a[aria-current] { color: var(--color-ink); border-bottom-color: var(--color-accent); }
 .tabs a:focus-visible { outline-offset: -2px; }
@@ -462,6 +462,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filters.filters .field.field.field { width: auto; }
   .filters > .field:first-child, .audit-filters > .field:nth-child(2), .filters .row { grid-column: 1 / -1; }
+  .filters > .field:nth-child(2):nth-last-child(2) { grid-column: 1 / -1; }
   .filters .tail { display: contents; }
   .filters .row { gap: var(--space-md); }
   .filters .row .btn { flex: 1; }
@@ -501,7 +502,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 @media (max-width: 28rem) { .audit-filters > .field:nth-child(3), .audit-filters > .field:nth-child(4) { grid-column: 1 / -1; } }
 @media (max-width: 22rem) {
   .filters { grid-template-columns: minmax(0, 1fr); }
-  .tabs { gap: var(--space-sm); } /* all four fit at 320px */
+  .tabs { column-gap: var(--space-sm); } /* the four of Access fit at 320px */
 }
 @media (forced-colors: active) {
   .check input { appearance: auto; }

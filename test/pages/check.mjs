@@ -81,18 +81,18 @@ const cutOff = () => {
   }
   return found;
 };
-const violations = async () => (await axe.run(document, {
+const violations = async (part) => (await axe.run(part ?? document, {
   resultTypes: ['violations'],
   runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'],
 })).violations.flatMap((v) => v.nodes.map((n) => `axe ${v.id}: ${n.target.join(' ')}: ${n.failureSummary.split('\n').slice(1).join(' ').trim()}`));
 
-const look = async (name) => {
+const look = async (name, part) => {
   pages++;
   await run(`${axe}; 0`);
   for (const [theme, width, height] of LOOKS) {
     await cmd('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
     await cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-    for (const what of [...await run(`(${cutOff})()`), ...await run(`(${violations})()`)]) problem(what, `${name} (${theme}, ${width} px)`);
+    for (const what of [...await run(`(${cutOff})()`), ...await run(`(${violations})(${JSON.stringify(part)})`)]) problem(what, `${name} (${theme}, ${width} px)`);
   }
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 };
@@ -149,16 +149,16 @@ await save('/workers/new', { name: 'scan-5', scanners: 'clamav' }); // shows the
 await save('/access/users/new', { username: 'lena', name: 'Lena Local', same: 'no' }); // shows the setup code
 const code = await run(`document.getElementById('secret').textContent`);
 await save('/access/accounts/new', { name: 'build-server', responsible: 'research' });
-await walk('ada', '/', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/workers', '/access/users?q=nobody', '/no-such-page');
+await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?group=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/workers', '/access/users?q=nobody', '/no-such-page');
 await open('/access');
 await run(`document.querySelector('.menu').open = true`);
-await look('ada: menu');
+await look('ada: menu', 'header'); // it covers a part of the page
 
 await signIn('rob');
-await walk('rob', '/', '/access');
+await walk('rob', '/', '/queue/retry', '/access');
 
 await signIn('uma');
-await walk('uma', '/', '/files', '/files/new', '/files/sub_receiving/upload');
+await walk('uma', '/', '/queue/retry', '/queue/all', '/files', '/files/new', '/files/sub_receiving/upload');
 
 await cmd('Network.clearBrowserCookies');
 await walk('signed out', '/sign-in/local', '/setup', '/setup/done');

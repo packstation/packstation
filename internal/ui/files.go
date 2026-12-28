@@ -14,7 +14,7 @@ type file struct {
 	State    string   `json:"state"`
 	Reason   string   `json:"state_reason"`
 	Name     string   `json:"filename"`
-	Uploader person   `json:"uploader"`
+	Uploader user     `json:"uploader"`
 	Groups   []group  `json:"uploader_groups"`
 	Places   []string `json:"requested_destinations"`
 	Object   *struct {
@@ -42,6 +42,17 @@ type file struct {
 }
 
 func (f file) Address() string { return "/files/" + url.PathEscape(f.ID) }
+
+// From names the groups of the uploader at the time of the upload, without the one that every user is in.
+func (f file) From() string {
+	var names []string
+	for _, g := range f.Groups {
+		if g.Name != everyone {
+			names = append(names, g.title())
+		}
+	}
+	return some(names)
+}
 
 func (f file) Size() string {
 	if f.Object == nil {
@@ -181,6 +192,9 @@ func (u *ui) drawFile(v *visit, status int, ask bool, problem string) error {
 	}
 	slices.Reverse(changes) // the API starts with the newest
 	page := filePage{file: f, Mine: f.Uploader.ID == v.me.ID, Stops: u.stops(f, changes), Problem: problem}
+	if !page.Mine {
+		v.in = "/queue" // only those who release files see the files of others
+	}
 	page.Open = f.open() || f.State == "EVALUATING" || f.State == "RELEASING" || f.State == "RELEASE_FAILED"
 	page.Can = page.Mine && f.open() && v.me.can("submissions:cancel-own")
 	page.Withdraw = ask && page.Can

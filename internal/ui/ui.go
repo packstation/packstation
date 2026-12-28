@@ -72,6 +72,9 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET "+u.assets, forever(http.StripPrefix(u.assets, http.FileServerFS(files))))
 	mux.HandleFunc("GET /{$}", u.page(u.home))
+	for _, t := range queueTabs() {
+		mux.HandleFunc("GET "+t.Path, u.page(u.showQueue))
+	}
 	mux.HandleFunc("GET /files", u.page(u.showFiles))
 	mux.HandleFunc("GET /files/new", u.page(u.showUploadForm))
 	mux.HandleFunc("POST /files/new", u.page(u.createFile))
@@ -211,7 +214,8 @@ type visit struct {
 	*ui
 	w  http.ResponseWriter
 	r  *http.Request
-	me *me // nil until it is known who asks
+	me *me    // nil until it is known who asks
+	in string // the page of the navigation that this one belongs to, if its address does not say so
 }
 
 // me is the person who asks for a page.
@@ -220,6 +224,7 @@ type me struct {
 	Name        string   `json:"name"`
 	Groups      []group  `json:"groups"`
 	Permissions []string `json:"permissions"`
+	Uploads     *uploads `json:"uploads_from"` // nil: of everyone, for those who release files
 }
 
 func (m *me) can(permission string) bool { return slices.Contains(m.Permissions, permission) }
@@ -382,15 +387,26 @@ type link struct {
 
 // places lists the pages for daily work.
 func (v *visit) places() []link {
-	if v.me == nil || !v.me.can("submissions:read-own") {
+	if v.me == nil {
 		return nil
 	}
-	return v.mark([]link{{Name: "Your files", Path: "/files"}})
+	var links []link
+	if v.me.can("submissions:release") {
+		links = append(links, link{Name: "Release queue", Path: "/queue"})
+	}
+	if v.me.can("submissions:read-own") {
+		links = append(links, link{Name: "Your files", Path: "/files"})
+	}
+	return v.mark(links)
 }
 
 func (v *visit) mark(links []link) []link {
+	at := v.in
+	if at == "" {
+		at = v.r.URL.Path
+	}
 	for i, l := range links {
-		links[i].Current = v.r.URL.Path == l.Path || strings.HasPrefix(v.r.URL.Path, l.Path+"/")
+		links[i].Current = at == l.Path || strings.HasPrefix(at, l.Path+"/")
 	}
 	return links
 }

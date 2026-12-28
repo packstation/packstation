@@ -303,6 +303,14 @@ func visible(s string) string {
 	return b.String()
 }
 
+// fileFilter is the filter of the API for what a person has typed: part of a filename, or a SHA-256 as the pages show it.
+func fileFilter(text string) (name, value string) {
+	if digest := strings.ReplaceAll(text, " ", ""); sha256Pattern.MatchString(digest) {
+		return "digest", strings.ToLower(digest)
+	}
+	return "filename", text
+}
+
 var sha256Pattern = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 type user struct {
@@ -353,11 +361,7 @@ func (u *ui) showAudit(v *visit) error {
 	set("result", page.Search["result"])
 	set("submission_id", in.Get("submission"))
 	set("cursor", in.Get("cursor"))
-	if file := page.Search["file"]; sha256Pattern.MatchString(strings.ReplaceAll(file, " ", "")) {
-		set("digest", strings.ToLower(strings.ReplaceAll(file, " ", "")))
-	} else {
-		set("filename", file)
-	}
+	set(fileFilter(page.Search["file"]))
 	set("since", u.startOf(page.Search["since"], 0))
 	set("until", u.startOf(page.Search["until"], 1)) // the last day counts as a whole
 
