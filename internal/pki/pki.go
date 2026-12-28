@@ -50,13 +50,20 @@ type CA struct {
 
 // Create makes a new CA and writes it to path. It never replaces a file: the error is then fs.ErrExist.
 func Create(path string, now time.Time) (*CA, error) {
+	return create(path, now, os.Link) // a rename would replace a file that is there
+}
+
+// Replace is like Create, but it replaces the file.
+func Replace(path string, now time.Time) (*CA, error) { return create(path, now, os.Rename) }
+
+func create(path string, now time.Time, place func(from, to string) error) (*CA, error) {
 	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, err
 	}
 	cert, err := sign(&x509.Certificate{
 		Subject:   pkix.Name{CommonName: "Packstation internal CA"},
-		NotBefore: now.Add(-skew), NotAfter: now.AddDate(caYears, 0, 0),
+		NotBefore: now.Add(-skew), NotAfter: End(now),
 		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
 	}, nil, key.Public(), key)
 	if err != nil {
@@ -68,11 +75,14 @@ func Create(path string, now time.Time) (*CA, error) {
 	}
 	// Both are in one file, so a key never meets the certificate of another CA.
 	content := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})...)
-	if err := writePrivate(path, content, os.Link); err != nil { // a rename would replace a file that is there
+	if err := writePrivate(path, content, place); err != nil {
 		return nil, err
 	}
 	return &CA{Certificate: cert, key: key}, nil
 }
+
+// End returns when a CA that is created now ends. A certificate has no fractions of a second.
+func End(now time.Time) time.Time { return now.AddDate(caYears, 0, 0).Truncate(time.Second) }
 
 // Load reads a CA that Create has written.
 func Load(path string) (*CA, error) {

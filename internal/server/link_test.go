@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/tls"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/podcd/packstation/internal/component"
 	"github.com/podcd/packstation/internal/link"
 	"github.com/podcd/packstation/internal/pki"
 )
@@ -160,4 +164,58 @@ func TestLinkKeepsTheToken(t *testing.T) {
 	if _, err := p.open(t.TempDir(), token); err == nil || !strings.Contains(err.Error(), "join_refused") {
 		t.Errorf("a used token: %v", err)
 	}
+}
+
+func TestReplaceTheCA(t *testing.T) {
+	p := newPort(t)
+	id, token := newWorker(t, p.public, "scan-1")
+	_, unused := newWorker(t, p.public, "scan-2")
+	third := p.joined("scan-3")
+	old := third.cert
+	dir := t.TempDir()
+	l := p.mustOpen(dir, token)
+	p.works("before", l, "invalid")
+	if err := pgx.BeginFunc(t.Context(), p.db, func(tx pgx.Tx) error {
+		_, err := component.ReplaceCA(t.Context(), tx, time.Now(), operator)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The server was not restarted yet, so the connection still works.
+	p.works("the old certificate", l, "certificate_replaced")
+	forged, err := p.ca.Issue(pki.Identity{ID: third.id, Number: 50, Join: 50}, third.key.PublicKey(), time.Now()) // with the stolen key
+	if err != nil {
+		t.Fatal(err)
+	}
+	third.use("a forged certificate", &tls.Certificate{Certificate: [][]byte{forged.Raw}, PrivateKey: third.key, Leaf: forged}, "certificate_replaced")
+	if _, err := p.open(t.TempDir(), unused); err == nil || !strings.Contains(err.Error(), "join_refused") {
+		t.Errorf("a token from before: %v", err)
+	}
+	if c := call(t, p.public, admin, "GET", components+"/"+id, "").body; c["state"] != "waiting" || c["certificate_expires_at"] != nil {
+		t.Errorf("the API shows %v", c)
+	}
+
+	ca, err := pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ca = ca
+	p.public = checkContract(t, Handler(Options{DB: p.db, CA: ca, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)}))
+	p.start()
+	if err := p.mustOpen(dir, "").Call(t.Context(), http.MethodPost, "/internal/v1/renew", nil, nil); err == nil || !strings.Contains(err.Error(), "unknown authority") {
+		t.Errorf("the worker trusts another CA: %v", err)
+	}
+	tr := &http.Transport{TLSClientConfig: pki.ClientTLS(ca.Certificate, func() (*tls.Certificate, error) { return old, nil }, p.now), ForceAttemptHTTP2: true}
+	defer tr.CloseIdleConnections()
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, p.url+"/internal/v1/renew", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := tr.RoundTrip(r); err == nil {
+		_ = res.Body.Close()
+		t.Errorf("a certificate from the old CA: %s", res.Status)
+	}
+	a := call(t, p.public, admin, "POST", components+"/"+id+"/join-token", "")
+	p.works("joined again", p.mustOpen(dir, text(a, "value")), "invalid")
 }

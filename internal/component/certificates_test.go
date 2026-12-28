@@ -203,6 +203,27 @@ func TestTheFirstRenewalAfterARestoreWins(t *testing.T) {
 	h.use("the renewal, after the join", renewed, false)
 }
 
+// The CA was replaced, but the key of the old one was stolen, and the thief can choose the numbers.
+func TestEndedCertificates(t *testing.T) {
+	h := &history{T: t, now: start}
+	old := h.join()
+	h.c = Certificates{Last: h.c.Last, Ended: true}
+	h.use("from before", old, false)
+	h.use("a forged one", h.issue(old.Number+50, old.Number+50), false)
+	joined := h.join()
+	h.use("from the next join", joined, true)
+	h.use("a renewal after it", h.renew(), true)
+}
+
+// The backup is from before the first join. That looks the same, but the certificate is good.
+func TestRestoreFromBeforeTheFirstJoin(t *testing.T) {
+	h := &history{T: t, now: start}
+	backup := h.c
+	first := h.join()
+	h.restore(backup)
+	h.use("from the first join", first, true)
+}
+
 func TestFingerprintText(t *testing.T) {
 	var f Fingerprint
 	text, _ := Fingerprint{1, 2, 31: 3}.MarshalText()

@@ -174,6 +174,27 @@ func Remove(ctx context.Context, tx pgx.Tx, component string, by audit.Source) e
 	return record(ctx, tx, "component.delete", c, nil, by)
 }
 
+// ReplaceCA ends all certificates and join tokens, because they are from the CA before, and records it. It returns the
+// names of the components that have to join again.
+func ReplaceCA(ctx context.Context, tx pgx.Tx, end time.Time, by audit.Source) ([]string, error) {
+	// The last number stays: a number is never used twice for a registration.
+	rows, err := tx.Query(ctx, `
+		UPDATE components SET joined_at = NULL, certificate_expires_at = NULL, certificates = jsonb_build_object('last', coalesce(certificates->'last', '0'), 'ended', true)
+		WHERE removed_at IS NULL RETURNING name`)
+	if err != nil {
+		return nil, fmt.Errorf("replace CA: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("replace CA: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE join_tokens SET replaced_at = clock_timestamp() WHERE used_at IS NULL AND replaced_at IS NULL"); err != nil {
+		return nil, fmt.Errorf("replace CA: %w", err)
+	}
+	slices.Sort(names)
+	return names, audit.Record(ctx, tx, audit.Event{Source: by, Action: "ca.replace", Result: audit.OK, Details: map[string]any{"components": len(names), "expires_at": end}})
+}
+
 // lock returns a registered component, which nobody else can change until the transaction ends.
 func lock(ctx context.Context, tx pgx.Tx, component string) (Component, error) {
 	if _, err := tx.Exec(ctx, "SELECT FROM components WHERE id = $1 FOR UPDATE", component); err != nil {

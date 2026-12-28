@@ -75,6 +75,14 @@ func newPort(t *testing.T) *port {
 		t.Fatal(err)
 	}
 	t.Cleanup(p.own.Close)
+	p.start()
+	return p
+}
+
+// start opens the port with the CA that p has now.
+func (p *port) start() {
+	t := p.T
+	t.Helper()
 	h := InternalHandler(InternalOptions{DB: p.own, CA: p.ca, Log: slog.New(slog.NewTextHandler(p.log, nil)), Now: p.now})
 	s := httptest.NewUnstartedServer(checkAgainst(t, loadFile(t, "../../api/internal.yaml"), h))
 	s.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
@@ -82,7 +90,6 @@ func newPort(t *testing.T) *port {
 	s.StartTLS()
 	t.Cleanup(s.Close)
 	p.url = s.URL
-	return p
 }
 
 // worker is one that uses the port. Its certificate can be changed between requests.

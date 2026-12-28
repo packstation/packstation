@@ -477,6 +477,84 @@ func TestHostCommands(t *testing.T) {
 	}
 }
 
+func TestReplaceCA(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	t.Setenv("SUDO_USER", "kim")
+	if _, err := run(t, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "ca", "replace"); err == nil || !strings.Contains(err.Error(), "keysDir is not set") {
+		t.Errorf("without keysDir: %v", err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, pki.File)
+	t.Setenv("PACKSTATION_KEYS_DIR", dir)
+	conn, err := pgx.Connect(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := conn.Exec(t.Context(), `
+		INSERT INTO components (id, kind, name, scanners, created_at, joined_at, certificate_expires_at, certificates, removed_at) VALUES
+			('cmp_1', 'worker', 'w-2', '{clamav}', now(), now(), now(), '{"last": 7, "current": {"number": 7}}', NULL),
+			('cmp_2', 'worker', 'w-1', '{clamav}', now(), NULL, NULL, '{}', NULL),
+			('cmp_3', 'worker', 'gone', '{clamav}', now(), now(), now(), '{"last": 3}', now());
+		INSERT INTO join_tokens (hash, component_id, created_at, expires_at, used_at) VALUES ('a', 'cmp_1', now(), now(), now()), ('b', 'cmp_2', now(), now() + interval '1 hour', NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	state := func() (s string) {
+		t.Helper()
+		if err := conn.QueryRow(t.Context(), `SELECT
+			(SELECT string_agg(concat_ws(' ', id, joined_at IS NULL, certificate_expires_at IS NULL, certificates), ', ' ORDER BY id) FROM components) || ' tokens ' ||
+			(SELECT string_agg(concat_ws(' ', component_id, replaced_at IS NULL), ', ' ORDER BY component_id) FROM join_tokens) || ' events ' ||
+			(SELECT count(*) FROM audit_events)`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	// The file cannot be written, so nothing is changed.
+	before := state()
+	t.Setenv("PACKSTATION_KEYS_DIR", filepath.Join(path, "x"))
+	if err := os.WriteFile(path, []byte("lost"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "ca", "replace"); err == nil || !strings.Contains(err.Error(), "keysDir: ") || state() != before {
+		t.Errorf("no place for the file: %v, %s", err, state())
+	}
+
+	t.Setenv("PACKSTATION_KEYS_DIR", dir) // the file there is broken, and that does not matter
+	out, err := run(t, "ca", "replace")
+	if want := "created a new internal CA: " + path + "\nRestart packstation serve now. Until then, it uses the old CA.\nThen create a new join token for each worker: w-1, w-2\n"; err != nil || out != want {
+		t.Errorf("got %q, %v, want %q", out, err, want)
+	}
+	if got, want := state(), `cmp_1 t t {"last": 7, "ended": true}, cmp_2 t t {"last": 0, "ended": true}, cmp_3 f f {"last": 3} tokens cmp_1 t, cmp_2 f events 1`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	first, err := pki.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event string
+	if err := conn.QueryRow(t.Context(), "SELECT concat_ws(' ', actor_type, actor_name, action, result, details->>'components', (details->>'expires_at')::timestamptz = $1) FROM audit_events", first.Certificate.NotAfter).Scan(&event); err != nil || event != "operator kim ca.replace ok 2 t" {
+		t.Errorf("recorded %q, %v", event, err)
+	}
+	if _, err := run(t, "ca", "replace"); err != nil {
+		t.Fatal(err)
+	}
+	if second, err := pki.Load(path); err != nil || second.Certificate.Equal(first.Certificate) {
+		t.Errorf("the second one is the same CA (%v)", err)
+	}
+	if _, err := conn.Exec(t.Context(), "UPDATE components SET removed_at = now()"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, "ca", "replace"); err != nil || strings.Contains(out, "each worker") {
+		t.Errorf("without workers: %q, %v", out, err)
+	}
+}
+
 func TestInitKeys(t *testing.T) {
 	if said, err := initKeys("", true); said != "" || err != nil {
 		t.Errorf("without a directory: %q, %v", said, err)
