@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,13 +43,20 @@ func post(h http.Handler, path string, pairs ...string) *httptest.ResponseRecord
 	return w
 }
 
+// The API and the pages check where a sign-in may lead in two places, so both use this list. An empty result is refused.
 func TestOwnPath(t *testing.T) {
-	for in, want := range map[string]string{
-		"/access?q=a%20b": "/access?q=a%20b", "/": "/", "/caf\u00e9": "/caf%C3%A9",
-		"": "/", "access": "/", "//evil.example": "/", `/\evil.example`: "/", "https://evil.example/": "/", "/\t/evil.example": "/",
-		"javascript:alert(1)": "/", "/%2Fevil.example": "/%2Fevil.example", "/" + strings.Repeat("a", maxReturn): "/",
-	} {
-		if got := ownPath(in); got != want {
+	data, err := os.ReadFile("../server/testdata/return_to.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var addresses map[string]string
+	if err := json.Unmarshal(data, &addresses); err != nil {
+		t.Fatal(err)
+	}
+	addresses["/"+strings.Repeat("a", maxReturn-1)] = "/" + strings.Repeat("a", maxReturn-1)
+	addresses["/"+strings.Repeat("a", maxReturn)] = ""
+	for in, want := range addresses {
+		if got := ownPath(in); got != cmp.Or(want, "/") {
 			t.Errorf("%q: got %q, want %q", in, got, want)
 		}
 	}

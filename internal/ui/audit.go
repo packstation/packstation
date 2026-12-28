@@ -183,6 +183,12 @@ func (e event) Setting() string {
 		}
 		return name + " to " + to
 	}
+	if member := cmp.Or(e.text("member_group"), e.whom()); strings.HasPrefix(e.Action, "group.") && member != "" {
+		if e.Action == "group.remove_member" {
+			return member + " from " + e.text("group")
+		}
+		return member + " to " + e.text("group")
+	}
 	if name, username := e.text("name"), e.text("username"); name != "" && username != "" {
 		return name + " (" + username + ")"
 	}
