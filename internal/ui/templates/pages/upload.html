@@ -6,19 +6,19 @@
 <progress max="100" value="0" aria-label="Upload of {{visible .Name}}"></progress>
 <div data-when="running" hidden><p id="amount"></p><p class="help">Keep this page open</p></div>
 <div data-when="stopped choose" role="alert"><p class="state t-stop">{{template "icon" "alert"}}<span id="stopped">Not complete</span></p><p class="help"><span data-when="choose">Choose the same file again before {{.Until}}</span><span data-when="stopped" hidden>Try again before {{.Until}}</span></p><p class="error" id="other" hidden>{{template "icon" "alert"}}This is not {{visible .Name}}</p></div>
-<div class="row"><label class="btn btn-primary" data-when="choose" id="choose" hidden>Choose the file<input class="vh" id="file" type="file"></label><button class="btn btn-primary" type="button" data-when="stopped" data-again hidden>Try again</button>
+<div class="row"><label class="btn btn-primary" data-when="choose" id="choose" hidden>Choose the file<input class="vh" id="file" type="file"></label><button class="btn btn-primary" type="button" data-when="stopped" data-again hidden>Retry</button>
 <form method="post" action="{{.Address}}/withdraw"><button class="btn btn-stop" type="submit">Cancel upload</button></form></div></div>
 {{/* What the API can answer. The script shows one of them in place of the upload. */ -}}
 <template data-answer="too_large">{{template "refused" "stop"}}<strong>Not uploaded, the file is too large</strong><p>Up to {{.Max}}</p><a class="btn" href="/files/new">Choose another file</a></div></div></template>
 <template data-answer="state_conflict">{{template "refused" "stop"}}<strong>Not uploaded, this took more than an hour</strong><a class="btn" href="/files/new">Start again</a></div></div></template>
-<template data-answer="upload_in_progress">{{template "refused" "wait"}}<strong>Another upload of this file is still running</strong><button class="btn" type="button" data-again>Try again</button></div></div></template>
+<template data-answer="upload_in_progress">{{template "refused" "wait"}}<strong>Another upload of this file is still running</strong><button class="btn" type="button" data-again>Retry</button></div></div></template>
 <template data-answer="quarantine_bytes">{{template "refused" "wait"}}<strong>Not uploaded, you use <span data-used></span> of <span data-max></span></strong><p>A file counts until it is deleted, some days after the decision</p><a class="btn" href="/files">Show your files</a></div></div></template>
-<template data-answer="running_uploads">{{template "refused" "wait"}}<strong>Not uploaded</strong><p data-message></p><button class="btn" type="button" data-again>Try again</button></div></div></template>
-<template data-answer="storage_full">{{template "refused" "stop"}}<strong>Not uploaded, Packstation is full</strong><p>Tell an administrator</p><p class="value">Request <span data-request></span></p><button class="btn" type="button" data-again>Try again</button></div></div></template>
-<template data-answer="restore_mode">{{template "refused" "wait"}}<strong>Not uploaded, Packstation was restored from a backup</strong><p>It is being checked. Try again later.</p><button class="btn" type="button" data-again>Try again</button></div></div></template>
-<template data-answer="busy">{{template "refused" "wait"}}<strong>Not uploaded, Packstation is busy</strong><button class="btn" type="button" data-again>Try again</button></div></div></template>
+<template data-answer="running_uploads">{{template "refused" "wait"}}<strong>Not uploaded</strong><p data-message></p><button class="btn" type="button" data-again>Retry</button></div></div></template>
+<template data-answer="storage_full">{{template "refused" "stop"}}<strong>Not uploaded, Packstation is full</strong><p>Tell an administrator</p><p class="value">Request <span data-request></span></p><button class="btn" type="button" data-again>Retry</button></div></div></template>
+<template data-answer="restore_mode">{{template "refused" "wait"}}<strong>Not uploaded, Packstation was restored from a backup</strong><p>It is being checked. Try again later.</p><button class="btn" type="button" data-again>Retry</button></div></div></template>
+<template data-answer="busy">{{template "refused" "wait"}}<strong>Not uploaded, Packstation is busy</strong><button class="btn" type="button" data-again>Retry</button></div></div></template>
 <template data-answer="signed_out">{{template "refused" "wait"}}<strong>Not uploaded, you are signed out</strong><a class="btn" href="{{.Address}}/upload">Sign in</a></div></div></template>
-<template data-answer="failed">{{template "refused" "stop"}}<strong>Not uploaded</strong><p class="value">Request <span data-request></span></p><button class="btn" type="button" data-again>Try again</button></div></div></template>
+<template data-answer="failed">{{template "refused" "stop"}}<strong>Not uploaded</strong><p class="value">Request <span data-request></span></p><button class="btn" type="button" data-again>Retry</button></div></div></template>
 </div>
 <script src="{{asset "upload.js"}}" defer></script>{{end}}{{end}}
 

@@ -194,7 +194,7 @@ The sign-in page shows how long the user has to wait, but not what was wrong. Th
 
 Create a service account for automation, such as a CI job that uploads files. It uses the API with tokens from Packstation. Requires the `admin` role.
 
-**In the browser,** open **Administration > Access > Service accounts** and select **Create a service account**. On the page of the account, select **New token** and **Give a role**. **Edit** changes the description and who is responsible. The list shows accounts without a valid token, tokens that end within 14 days, and accounts that were not used for 90 days.
+**In the browser,** open **Administration > Access > Service accounts** and select **Create a service account**. On the page of the account, select **New token** and **Assign Role**. **Edit** changes the description and who is responsible. The list shows accounts without a valid token, tokens that end within 14 days, and accounts that were not used for 90 days.
 
 **With the API:**
 

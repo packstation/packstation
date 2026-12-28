@@ -2,4 +2,4 @@
 <div class="page-head"><h1>{{visible .User.Name}}</h1></div>
 {{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>Blocked by a command on the host</strong></div></div>{{end}}
 <div class="stack"><dl class="facts">{{template "access" .}}</dl>
-<div class="row"><a class="btn" href="/access/new?user={{.User.ID}}">Give a role</a></div></div>{{end}}{{end}}
+<div class="row"><a class="btn" href="/access/new?user={{.User.ID}}">Assign Role</a></div></div>{{end}}{{end}}

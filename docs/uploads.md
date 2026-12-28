@@ -8,7 +8,7 @@ Requires the `submitter` role. See [Roles](roles.md) to grant it.
 2. Choose the file, and under **For** who should be able to download it: yourself, groups, or both.
 3. Select **Upload** and keep the page open until the file is complete.
 
-If the upload stops, select **Try again**. If you closed the page, open the file in **Your files** and select **Choose the file**. The upload starts from the beginning each time, and has to be complete within one hour.
+If the upload stops, select **Retry**. If you closed the page, open the file in **Your files** and select **Choose the file**. The upload starts from the beginning each time, and has to be complete within one hour.
 
 The page needs JavaScript. See [Your files](files.md) for what happens next.
 

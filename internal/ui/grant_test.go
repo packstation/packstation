@@ -172,7 +172,7 @@ func TestGiveRoleRefused(t *testing.T) {
 		"DELETE /api/v1/grants/g-7": `503 {"code":"unavailable","message":"The database does not answer."}`,
 	})
 	w := send(h, "/access/new", values(t, `role=releaser&group_chosen={"group":true,"id":"ops","title":"Ops","own":"g-7"}`))
-	has(t, "half way", text(w), "The role is saved, but the change for own uploads is not", "Try again")
+	has(t, "half way", text(w), "The role is saved, but the change for own uploads is not", "Retry Back")
 }
 
 // A last day in the form does not change a right that exists, so its own end is shown.

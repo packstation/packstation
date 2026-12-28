@@ -18,4 +18,4 @@
 <div><dt>Signs in at</dt><dd>{{.Place}}</dd></div>
 {{template "access" .Access}}
 <div><dt>Last used</dt><dd>{{with .LastUsed}}{{moment .}}{{else}}<span class="muted">Never</span>{{end}}</dd></div></dl>
-<div class="row"><a class="btn" href="{{.Address}}/edit">Edit</a><a class="btn" href="/access/new?user={{.ID}}">Give a role</a></div></div>{{end}}{{end}}{{end}}
+<div class="row"><a class="btn" href="{{.Address}}/edit">Edit</a><a class="btn" href="/access/new?user={{.ID}}">Assign Role</a></div></div>{{end}}{{end}}{{end}}

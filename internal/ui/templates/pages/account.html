@@ -30,4 +30,4 @@
 {{end}}</tbody></table>{{else}}<p class="muted">None yet</p>{{end}}</section>
 <section class="panel" aria-labelledby="about"><h2 id="about">Account</h2><dl class="facts"><div><dt>Responsible</dt><dd>{{.ResponsibleNames}}</dd></div>
 <div><dt>Role</dt>{{range .Uses}}<dd><a href="{{.Link}}">{{.Text}}</a></dd>{{else}}<dd class="muted">None</dd>{{end}}</div></dl>
-<div class="row"><a class="btn" href="{{.Address}}/edit">Edit</a><a class="btn" href="/access/new?user={{.ID}}">Give a role</a></div></section></div>{{end}}{{end}}{{end}}
+<div class="row"><a class="btn" href="{{.Address}}/edit">Edit</a><a class="btn" href="/access/new?user={{.ID}}">Assign Role</a></div></section></div>{{end}}{{end}}{{end}}

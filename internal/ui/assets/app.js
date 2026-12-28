@@ -222,7 +222,7 @@ const tick = () => {
   const chosen = document.querySelector(`.for-${[...kinds].find((k) => k.checked).value} .picked li`);
   document.querySelectorAll('[name=own]').forEach((own) => { own.checked = !!chosen && 'own' in chosen.dataset; });
   // A last day in this form does not change the right that exists.
-  document.querySelectorAll('[data-given]').forEach((note) => { note.hidden = !(chosen && 'own' in chosen.dataset); note.textContent = note.hidden ? '' : `Already given, ${chosen.dataset.own}`; });
+  document.querySelectorAll('[data-given]').forEach((note) => { note.hidden = !(chosen && 'own' in chosen.dataset); note.textContent = note.hidden ? '' : `Already assigned, ${chosen.dataset.own}`; });
 };
 if (kinds.length) {
   kinds.forEach((k) => k.addEventListener('change', tick));
