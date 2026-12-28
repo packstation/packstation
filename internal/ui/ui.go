@@ -45,9 +45,12 @@ const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; 
 type Options struct {
 	Zone     *time.Location // of the times and dates on pages
 	MaxBytes int64          // of the largest file that can be uploaded
-	Workers  bool           // workers can join
-	Log      *slog.Logger
-	Now      func() time.Time // nil: the clock
+	// KeepFinished is how long a file stays in quarantine after its release. A release that lasts longer cannot be followed by
+	// another one.
+	KeepFinished time.Duration
+	Workers      bool // workers can join
+	Log          *slog.Logger
+	Now          func() time.Time // nil: the clock
 }
 
 type ui struct {

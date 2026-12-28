@@ -341,7 +341,7 @@ func newRevokeCommand() *cobra.Command {
 			if err := tx.QueryRow(ctx, "SELECT filename FROM submissions WHERE id = $1", submission).Scan(&name); err != nil {
 				return err
 			}
-			return release.Revoke(ctx, tx, submission, reason, by)
+			return release.Revoke(ctx, tx, found, reason, by)
 		})
 		switch {
 		case errors.Is(err, release.ErrNotFound):

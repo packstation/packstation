@@ -77,6 +77,7 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 		Destinations []string   `json:"destinations"`
 		ExpiresAt    *time.Time `json:"expires_at"`
 		Reason       *string    `json:"reason"`
+		After        *string    `json:"after_release_id"`
 	}
 	body, err := decode(w, r, &in)
 	if err != nil {
@@ -90,7 +91,7 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 	wrong = append(wrong, in.Audience.check("audience")...)
 	wrong = append(wrong, checkDestinations("destinations", in.Destinations)...)
 	wrong = append(wrong, checkEnd(in.ExpiresAt)...)
-	request := release.Request{Evaluation: in.Evaluation, Destinations: []string{access.Main}, ExpiresAt: in.ExpiresAt}
+	request := release.Request{Evaluation: in.Evaluation, Destinations: []string{access.Main}, ExpiresAt: in.ExpiresAt, After: in.After}
 	if in.Reason != nil {
 		wrong = append(wrong, checkReason(in.Reason)...)
 		request.Reason = *in.Reason
@@ -108,6 +109,12 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 			return nil, invalid(sent.unknown("audience", unknown)...)
 		case errors.Is(err, workflow.ErrNotAllowed):
 			return nil, stateConflict("The submission does not wait for a release.")
+		case errors.Is(err, release.ErrRemoved):
+			return nil, fileRemoved()
+		case errors.Is(err, release.ErrOtherRelease) && in.After == nil:
+			return nil, stateConflict("The file was released before. To release it again, send the ID of its newest release as after_release_id.")
+		case errors.Is(err, release.ErrOtherRelease):
+			return nil, stateConflict("The newest release of the file is not the one in after_release_id. Read the file again before you decide.")
 		case errors.Is(err, release.ErrOwnReason):
 			return nil, invalid(field{"reason", "Required when you release your own upload."})
 		case errors.Is(err, release.ErrScanReason):
@@ -130,11 +137,15 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 func (a *api) refuseOwnUpload(r *http.Request, c caller) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout) // who hangs up must not get around the record
 	defer cancel()
-	err := audit.Record(ctx, a.DB, audit.Event{Source: c.source, Action: c.route.action, Result: audit.Refused, SubmissionID: c.upload, Details: map[string]any{"own_upload": true}})
+	err := a.recordRefusal(ctx, r, c, audit.Event{SubmissionID: c.upload, Details: map[string]any{"own_upload": true}})
 	if err != nil {
 		return err
 	}
 	return &problem{status: http.StatusForbidden, code: "own_upload", message: "This is your own upload, so somebody else has to release it."}
+}
+
+func fileRemoved() *problem {
+	return &problem{status: http.StatusConflict, code: "file_removed", message: "The file is not in quarantine any more. Upload it again."}
 }
 
 // policyDenied names what the policy denies by its place in the request.
@@ -181,6 +192,12 @@ func (a *api) rejectSubmission(w http.ResponseWriter, r *http.Request, c caller)
 	}
 	return a.once(w, r, c, body, http.StatusOK, func(tx pgx.Tx) (any, error) {
 		if err := c.lock(r.Context(), tx, access.SubmissionsReject); err != nil {
+			return nil, err
+		}
+		// The end of the release comes first, and only a file that can still be released again can be rejected after it.
+		if _, err := a.Releases.Current(r.Context(), tx, c.upload, c.source.CorrelationID); errors.Is(err, release.ErrRemoved) {
+			return nil, fileRemoved()
+		} else if err != nil {
 			return nil, err
 		}
 		s, err := a.Submissions.Reject(r.Context(), tx, c.User, c.upload, in.Reason, c.source)

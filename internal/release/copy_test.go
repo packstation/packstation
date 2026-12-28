@@ -1113,7 +1113,11 @@ func TestClean(t *testing.T) {
 
 func (e env) revoke(submission string) error {
 	return pgx.BeginFunc(e.Context(), e.DB, func(tx pgx.Tx) error {
-		return Revoke(e.Context(), tx, submission, "Wrong file", audit.Source{Actor: audit.Actor{Type: audit.Operator, Name: "root"}, CorrelationID: "c"})
+		id, _, err := Find(e.Context(), tx, submission)
+		if err != nil {
+			return ErrInactive // nothing is released yet
+		}
+		return Revoke(e.Context(), tx, id, "Wrong file", audit.Source{Actor: audit.Actor{Type: audit.Operator, Name: "root"}, CorrelationID: "c"})
 	})
 }
 

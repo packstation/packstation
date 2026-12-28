@@ -100,6 +100,7 @@ type querier interface {
 
 // Filter selects releases.
 type Filter struct {
+	Submission   string // its releases
 	Statuses     []string
 	Downloadable bool
 }
@@ -113,6 +114,10 @@ func (m *Releases) List(ctx context.Context, user access.User, f Filter, after *
 		where += ")"
 	} else {
 		where += " OR " + user.Where(args, access.ReleasesRead) + ")"
+	}
+	if f.Submission != "" {
+		args["submission"] = f.Submission
+		where += " AND r.submission_id = @submission"
 	}
 	if len(f.Statuses) > 0 {
 		args["statuses"] = f.Statuses

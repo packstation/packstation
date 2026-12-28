@@ -36,7 +36,7 @@ const (
 )
 
 func (a *api) listReleases(w http.ResponseWriter, r *http.Request, c caller) error {
-	f := release.Filter{Statuses: r.URL.Query()["status"]}
+	f := release.Filter{Submission: r.URL.Query().Get("submission_id"), Statuses: r.URL.Query()["status"]}
 	for _, s := range f.Statuses {
 		if !slices.Contains(release.Statuses, s) {
 			return badRequest(fmt.Sprintf("There is no status %q.", s))
@@ -124,7 +124,7 @@ func (a *api) revokeRelease(w http.ResponseWriter, r *http.Request, c caller) er
 		if err := c.lock(r.Context(), tx, access.ReleasesRevoke); err != nil {
 			return nil, err
 		}
-		err := release.Revoke(r.Context(), tx, submission, in.Reason, c.source)
+		err := release.Revoke(r.Context(), tx, id, in.Reason, c.source)
 		if errors.Is(err, release.ErrInactive) {
 			return nil, stateConflict("The release was already revoked or has expired.")
 		}

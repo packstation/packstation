@@ -27,7 +27,7 @@ type Releases struct {
 	Queue      *queue.Queue
 	Quarantine storage.Store // only to read
 	Store      storage.Store // the released files; no other code writes to it
-	KeepEnded  time.Duration // how long the bytes stay after a release was revoked or has expired
+	KeepEnded  time.Duration // how long the bytes stay in both stores after a release was revoked or has expired
 	Log        *slog.Logger
 }
 
@@ -44,6 +44,13 @@ var (
 // again because of this attempt.
 var ErrOutdated = errors.New("the evaluation is outdated")
 
+// ErrRemoved means that the file has already left quarantine, so it cannot be released again.
+var ErrRemoved = errors.New("the file was removed from quarantine")
+
+// ErrOtherRelease means that the request does not name the newest release of the file. The evaluation stays the same during a
+// release, so without this name, a request from before the release could release the file a second time.
+var ErrOtherRelease = errors.New("the request does not follow the newest release")
+
 // DeniedError means that the policy does not allow the audience or the destinations.
 type DeniedError struct {
 	Rule    string            // empty: no rule matched, and the policy denies by default
@@ -54,7 +61,8 @@ func (e *DeniedError) Error() string { return "the policy denies the release" }
 
 // Request is what a releaser decides.
 type Request struct {
-	Evaluation   string // the one they have looked at
+	Evaluation   string  // the one they have looked at
+	After        *string // the ID of the newest release; an expired file needs it
 	Audience     workflow.Audience
 	Destinations []string
 	ExpiresAt    *time.Time
@@ -72,7 +80,7 @@ type Started struct {
 //
 // refused is ErrOutdated or a *DeniedError. What the transaction has done by then belongs to the refusal, so it has to be
 // committed. After err, it has to be rolled back. err can be access.ErrNotPermitted, workflow.ErrNotAllowed, a
-// *submission.AudienceError or one of the errors above.
+// *submission.AudienceError, ErrRemoved, ErrOtherRelease or one of the first errors above.
 func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id string, r Request, by audit.Source) (s Started, refused, err error) {
 	user, file, err := access.LockFile(ctx, tx, user, id)
 	switch {
@@ -90,12 +98,17 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 	if err := submission.Known(ctx, tx, &r.Audience); err != nil {
 		return s, nil, err
 	}
-	var state workflow.State
-	if err := tx.QueryRow(ctx, "SELECT state FROM submissions WHERE id = $1", id).Scan(&state); err != nil {
-		return s, nil, fmt.Errorf("release: %w", err)
+	state, err := m.Current(ctx, tx, id, by.CorrelationID)
+	if err != nil {
+		return s, nil, err
 	}
-	if state != workflow.PendingRelease {
+	if state != workflow.PendingRelease && state != workflow.Expired {
 		return s, nil, workflow.ErrNotAllowed
+	}
+	if _, newest, err := workflow.ReleaseEvent(ctx, tx, id); err != nil {
+		return s, nil, err
+	} else if r.After == nil && state == workflow.Expired || r.After != nil && (*r.After == "" || *r.After != newest) {
+		return s, nil, ErrOtherRelease
 	}
 	var seen string
 	var version int
@@ -121,7 +134,10 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 		if e.Rule != "" {
 			details["rule"] = e.Rule
 		}
-		err := audit.Record(ctx, tx, audit.Event{Source: by, Action: "submission.release", Result: audit.Refused, SubmissionID: id, EvaluationID: e.ID, Details: details})
+		action, before, err := workflow.ReleaseEvent(ctx, tx, id)
+		if err == nil {
+			err = audit.Record(ctx, tx, audit.Event{Source: by, Action: action, Result: audit.Refused, SubmissionID: id, ReleaseID: before, EvaluationID: e.ID, Details: details})
+		}
 		return s, &DeniedError{e.Rule, e.Policy.Blocked(e.Input)}, err
 	case e.Outcome == policy.Deny || e.Outcome == policy.Indeterminate:
 		// Not because of the request, so the current evaluation cannot be right any more.
@@ -141,7 +157,34 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 	return s, nil, workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Releasing, EvaluationID: e.ID, Reason: r.Reason, Details: details})
 }
 
-// again evaluates a submission that waits, or whose release has failed, once more.
+// Current returns the state of a submission that the caller has locked. If the time of its release is over, it records that
+// first. The error is ErrRemoved if the release has expired and the file cannot be released again any more. That depends on
+// the time only, and not on when the cleanup has run.
+func (m *Releases) Current(ctx context.Context, tx pgx.Tx, id, correlationID string) (state workflow.State, err error) {
+	var over string
+	err = tx.QueryRow(ctx, `
+		SELECT r.id FROM releases r JOIN authorizations z ON z.id = r.authorization_id
+		WHERE r.submission_id = $1 AND r.status = 'active' AND z.expires_at <= clock_timestamp()`, id).Scan(&over)
+	if err == nil {
+		err = m.expire(ctx, tx, over, correlationID)
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("end release: %w", err)
+	}
+	var removed bool
+	err = tx.QueryRow(ctx, `
+		SELECT s.state, o.removed_at IS NOT NULL OR s.state_changed_at <= clock_timestamp() - make_interval(secs => $2)
+		FROM submissions s LEFT JOIN objects o ON o.submission_id = s.id WHERE s.id = $1`, id, m.KeepEnded.Seconds()).Scan(&state, &removed)
+	if err != nil {
+		return "", fmt.Errorf("read submission: %w", err)
+	}
+	if state == workflow.Expired && removed {
+		return "", ErrRemoved
+	}
+	return state, nil
+}
+
+// again evaluates a submission that waits, or whose release has failed or expired, once more.
 func again(ctx context.Context, tx pgx.Tx, id, correlationID string) error {
 	system := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: correlationID}
 	if err := workflow.Move(ctx, tx, workflow.Step{Source: system, Submission: id, To: workflow.Evaluating}); err != nil {
@@ -150,8 +193,12 @@ func again(ctx context.Context, tx pgx.Tx, id, correlationID string) error {
 	return inspection.Evaluate(ctx, tx, id, correlationID)
 }
 
-// ended selects the released files that nobody can download any more.
-const ended = "SELECT id, storage_key FROM releases WHERE status <> 'active' AND removed_at IS NULL AND status_changed_at < clock_timestamp() - make_interval(secs => $1)"
+// ended selects the released files that nobody can download any more, and markEnded records that one of them is removed.
+const (
+	ended     = "SELECT id, storage_key FROM releases WHERE " + old + "$1)"
+	markEnded = "UPDATE releases SET removed_at = clock_timestamp() WHERE id = $2 AND " + old + "$1)"
+	old       = "status IN ('revoked', 'expired') AND removed_at IS NULL AND status_changed_at < clock_timestamp() - make_interval(secs => "
+)
 
 // copying is true while files are copied. The clock of a store can be wrong, so that a new copy looks like an old one.
 const copying = "EXISTS (SELECT FROM jobs WHERE kind = 'release' AND status = 'running')"
@@ -163,7 +210,7 @@ const orphans = "SELECT key, r.id IS NOT NULL FROM unnest($1::text[]) key LEFT J
 // Clean removes the bytes of releases that have ended, and what failed copies have left behind. While other files are
 // copied, it leaves the second part for the next time.
 func (m *Releases) Clean(ctx context.Context) error {
-	old, err1 := storage.RemoveOld(ctx, m.DB, m.Store, "the release store", m.KeepEnded, ended, "UPDATE releases SET removed_at = clock_timestamp() WHERE id = $1")
+	over, err1 := storage.RemoveOld(ctx, m.DB, m.Store, "the release store", m.KeepEnded, ended, markEnded)
 	lost, err2 := storage.RemoveOrphans(ctx, m.DB, m.Store, m.Log, "the release store", orphans)
 	var busy bool
 	var unfinished int
@@ -171,8 +218,8 @@ func (m *Releases) Clean(ctx context.Context) error {
 	if err3 == nil && !busy {
 		unfinished, err3 = m.Store.RemoveUnfinished(ctx, time.Now().Add(-storage.OrphanAge))
 	}
-	if old+lost+unfinished > 0 {
-		m.Log.Info("release store cleaned", "ended_releases", old, "without_a_record", lost, "incomplete_copies", unfinished)
+	if over+lost+unfinished > 0 {
+		m.Log.Info("release store cleaned", "ended_releases", over, "without_a_record", lost, "incomplete_copies", unfinished)
 	}
 	return errors.Join(err1, err2, err3)
 }
@@ -180,9 +227,9 @@ func (m *Releases) Clean(ctx context.Context) error {
 // Retry copies a file again after the copy has failed, with the same authorization. If that does not hold any more,
 // refused is ErrOutdated, as for Release. The caller has locked the submission and checked the rights.
 func (m *Releases) Retry(ctx context.Context, tx pgx.Tx, id string, by audit.Source) (refused, err error) {
-	var state workflow.State
-	if err := tx.QueryRow(ctx, "SELECT state FROM submissions WHERE id = $1", id).Scan(&state); err != nil {
-		return nil, fmt.Errorf("retry release: %w", err)
+	state, err := m.Current(ctx, tx, id, by.CorrelationID)
+	if err != nil {
+		return nil, err
 	}
 	if state != workflow.ReleaseFailed {
 		return nil, workflow.ErrNotAllowed

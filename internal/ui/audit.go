@@ -32,6 +32,7 @@ var actions = []actionGroup{
 		{"submission.evaluate", "Policy check"},
 		{"submission.hold", "Needs a person"},
 		{"submission.release", "Release"},
+		{"submission.release_again", "Release again"},
 		{"submission.fail_release", "Release failed"},
 		{"submission.reject", "Reject"},
 		{"submission.retry", "Retry"},
