@@ -22,6 +22,12 @@ Select a file to see what happened to it: the answers given at the upload, its S
 | Revoked | `REVOKED` | The file can no longer be downloaded |
 | Expired | `EXPIRED` | The time for downloads is over |
 
+## Upload a new version
+
+On a rejected file, select **Upload a new version**. The upload form opens with the same audience. The new version is a separate file with its own scan and decision.
+
+If the audience includes single users, which only the API can set, the button is missing. Use the API to upload the new version.
+
 ## Scan results
 
 Open a file to see its scan results. With several scanners, the heading is the worst result and each scanner has its own line.
