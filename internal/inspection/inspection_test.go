@@ -17,7 +17,7 @@ import (
 	"github.com/packstation/packstation/internal/workflow"
 )
 
-const head = "scanners: {required: [%s], maxEvidenceAge: 72h, maxSignatureAge: {%s}}\nsuspicious: review\nunknown: deny\ndefault: approval\n"
+const head = "scanners: {required: [%s], maxEvidenceAge: 72h, maxSignatureAge: {%s}}\nsuspicious: review\nunknown: deny\ndefault: approval\nexpireAfter: 24h\n"
 
 // document is a policy that requires these scanners.
 func document(scanners string) string {
@@ -132,6 +132,24 @@ func (e env) state(submission, want string) {
 }
 
 const automatic = "rules: [{name: fast, audienceGroups: [research], destinations: [main], release: automatic}]\n"
+
+// Without a person, the time in the policy says when the release ends, counted from the decision.
+func TestAutomaticReleasesEnd(t *testing.T) {
+	e := setup(t, "clamav", "")
+	e.policy(strings.Replace(document("clamav"), "24h", "2h", 1) + automatic)
+	sub := e.file(&workflow.Audience{Groups: []string{"research"}}, "clamav")
+	e.scan("clamav", "CLEAN")
+	e.state(sub, "RELEASING")
+	if got := text(t, e.DB, "SELECT expires_at - created_at FROM authorizations"); got != "02:00:00" {
+		t.Errorf("it ends after %s", got)
+	}
+	if got := text(t, e.DB, "SELECT (details->>'expires_at')::timestamptz = (SELECT expires_at FROM authorizations) FROM audit_events WHERE new_state = 'RELEASING'"); got != "true" {
+		t.Errorf("the event has the same end: %s", got)
+	}
+	if got := text(t, e.DB, "SELECT expire_after FROM evaluations"); got != "7200" {
+		t.Errorf("the evaluation has %s", got)
+	}
+}
 
 func TestOutcomes(t *testing.T) {
 	e := setup(t, "clamav", automatic)

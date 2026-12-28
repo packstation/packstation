@@ -45,7 +45,7 @@ func (p *port) file(content []byte, scanners ...string) (submission string) {
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) (err error) {
 		for _, sql := range []string{
 			"INSERT INTO users (id, issuer, subject, name) VALUES ('usr_file', 'i', 'file', 'Ada') ON CONFLICT DO NOTHING",
-			`INSERT INTO policy_versions (version, document) VALUES (1, E'scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\nsuspicious: deny\nunknown: deny\ndefault: approval\n') ON CONFLICT DO NOTHING`,
+			`INSERT INTO policy_versions (version, document) VALUES (1, E'scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\nsuspicious: deny\nunknown: deny\ndefault: approval\nexpireAfter: 24h\n') ON CONFLICT DO NOTHING`,
 		} {
 			if _, err := tx.Exec(ctx, sql); err != nil {
 				return err

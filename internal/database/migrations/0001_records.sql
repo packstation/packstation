@@ -304,7 +304,8 @@ CREATE TABLE evaluations (
     reason_scanner  text,
     reason_rule     text,
     valid_until     timestamptz,
-    evaluated_at    timestamptz NOT NULL
+    evaluated_at    timestamptz NOT NULL,
+    expire_after    bigint NOT NULL -- seconds until a release ends if its releaser does not say when, from the policy
 );
 CREATE INDEX ON evaluations (submission_id, seq);
 
@@ -323,12 +324,12 @@ CREATE TABLE authorizations (
     policy_rule   text,
     own_upload    boolean NOT NULL DEFAULT false, -- whether it was an own upload of the releaser
     reason        text,
-    expires_at    timestamptz,
+    expires_at    timestamptz NOT NULL,
     created_at    timestamptz NOT NULL DEFAULT now(),
     CHECK ((releaser IS NULL) <> (policy_rule IS NULL))
 );
 CREATE INDEX ON authorizations (evaluation_id);
-CREATE INDEX ON authorizations (expires_at) WHERE expires_at IS NOT NULL;
+CREATE INDEX ON authorizations (expires_at);
 ALTER TABLE jobs ADD FOREIGN KEY (authorization_id) REFERENCES authorizations;
 
 CREATE TABLE releases (

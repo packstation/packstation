@@ -26,6 +26,7 @@ scanners:
 suspicious: deny
 unknown: deny
 default: approval
+expireAfter: 24h
 `
 
 // What a setting or a rule can say.
@@ -36,6 +37,8 @@ const (
 	deny      = "deny"
 	ignore    = "ignore" // the age of signatures
 )
+
+const maxExpireAfter = 10 * 365 * 24 * time.Hour
 
 // Policy is a valid policy document. Only Parse makes one.
 type Policy struct {
@@ -48,6 +51,8 @@ type Policy struct {
 	Unknown    string `yaml:"unknown"`
 	Rules      []rule `yaml:"rules"`
 	Default    string `yaml:"default"`
+
+	ExpireAfter time.Duration `yaml:"expireAfter"` // when a release ends, unless its releaser says something else
 }
 
 type rule struct {
@@ -206,6 +211,9 @@ func (p *Policy) check(e *InvalidError) {
 	oneOf("suspicious", p.Suspicious, deny, review)
 	oneOf("unknown", p.Unknown, deny, review)
 	oneOf("default", p.Default, approval, deny)
+	if p.ExpireAfter < time.Hour || p.ExpireAfter > maxExpireAfter {
+		e.add("expireAfter", "Set a time from 1h to 87600h, such as 24h.")
+	}
 	names := map[string]bool{}
 	for i, r := range p.Rules {
 		at := fmt.Sprintf("rules[%d].", i)

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const head = "scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\nsuspicious: deny\nunknown: deny\ndefault: approval\n"
+const head = "scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\nsuspicious: deny\nunknown: deny\ndefault: approval\nexpireAfter: 24h\n"
 
 func parse(t *testing.T, document string) *Policy {
 	t.Helper()
@@ -41,6 +41,8 @@ func TestParse(t *testing.T) {
 	}
 	parse(t, with("48h", "ignore"))
 	parse(t, strings.Replace(with("[clamav]", "[clamav, second]"), "48h", "48h, second: ignore", 1))
+	parse(t, with("24h", "1h"))
+	parse(t, with("24h", "87600h"))
 	rule := func(fields string) string { return head + "rules: [{name: a, " + fields + "}]\n" }
 	for document, want := range map[string]string{ // the field, or part of the message
 		"":                              "empty",
@@ -49,8 +51,8 @@ func TestParse(t *testing.T) {
 		"default: [":                    "line 1",
 		"- a\n":                         "line 1: wrong kind of value: a list",
 		head + "---\n" + head:           "more than one document",
-		head + "ruels: []\n":            "line 5: field ruels is not a setting here",
-		head + "default: deny\n":        "line 5: mapping key",
+		head + "ruels: []\n":            "line 6: field ruels is not a setting here",
+		head + "default: deny\n":        "line 6: mapping key",
 		with("[clamav]", "[]"):          "scanners.required",
 		with("required: [clamav],", ""): "scanners.required",
 		with("[clamav]", "['']"):        "scanners.required[0]",
@@ -78,6 +80,12 @@ func TestParse(t *testing.T) {
 		with("suspicious: deny\n", ""):                                         "suspicious",
 		with("unknown: deny", "unknown: approval"):                             "unknown",
 		with("default: approval", "default: automatic"):                        "default",
+		with("expireAfter: 24h\n", ""):                                         "expireAfter: Set a time from 1h to 87600h",
+		with("24h", "0s"):                                                      "expireAfter",
+		with("24h", "-1h"):                                                     "expireAfter",
+		with("24h", "59m"):                                                     "expireAfter",
+		with("24h", "87601h"):                                                  "expireAfter",
+		with("24h", "24"):                                                      "wrong kind of value: `24`",
 		with("default: approval", "default: Deny"):                             "default",
 		rule("release: deny, audienceGroup: [x]"):                              "audienceGroup is not a setting here",
 		rule("release: review, destinations: [main]"):                          "rules[0].release",

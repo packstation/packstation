@@ -30,8 +30,8 @@ type file struct {
 	AgainUntil    *time.Time `json:"release_again_until"` // of an expired file that can still be released again
 	OwnUpload     *bool      `json:"own_upload"`          // only for those who can release it
 	Authorization *struct {
-		Audience *audience  `json:"audience"`
-		Ends     *time.Time `json:"expires_at"`
+		Audience *audience `json:"audience"`
+		Ends     time.Time `json:"expires_at"`
 	} `json:"authorization"`
 	Compliance struct {
 		Answers []struct {
@@ -344,12 +344,12 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 			d.Form.start(start)
 		}
 		d.Form.see(f)
+		if after := f.Evaluation.EndsAfter; after > 0 {
+			d.Form.Ends = period(time.Duration(after) * time.Second)
+		}
 	}
 	if a := f.Authorization; a != nil {
-		page.Decided = &authorized{For: a.Audience.names(f, page.Mine), Until: "No end"}
-		if a.Ends != nil {
-			page.Decided.Until = u.until(*a.Ends)
-		}
+		page.Decided = &authorized{For: a.Audience.names(f, page.Mine), Until: u.until(a.Ends)}
 		for _, c := range changes {
 			if c.To == "RELEASING" && c.By == "policy" {
 				page.Decided.By = "Policy"

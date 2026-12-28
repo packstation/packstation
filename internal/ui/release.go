@@ -21,6 +21,7 @@ type releaseForm struct {
 	Late        string // the first day after which the file cannot be released again
 	UntilError  string
 	Zone        string
+	Ends        string // how long the release lasts without a last day
 	NeedsReason bool
 	Reason      string
 	ReasonError string
@@ -128,6 +129,21 @@ func (p filePage) Go() string {
 		return "Release Again"
 	}
 	return "Release File"
+}
+
+// period writes how long something lasts, in the largest unit that fits. Up to two days, that is hours.
+func period(d time.Duration) string {
+	n, unit := int(d.Minutes()), "minute"
+	switch {
+	case n >= 48*60 && n%(24*60) == 0:
+		n, unit = n/(24*60), "day"
+	case n%60 == 0:
+		n, unit = n/60, "hour"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return strconv.Itoa(n) + " " + unit
 }
 
 // lastDay reads the day at whose end something stops. Without one, it does not stop.

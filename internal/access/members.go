@@ -175,7 +175,7 @@ func UsedBy(ctx context.Context, tx pgx.Tx, g Group, inPolicy []string) ([]strin
 			EXISTS (
 				SELECT FROM authorizations a JOIN evaluations e ON e.id = a.evaluation_id JOIN submissions s ON s.id = e.submission_id
 				LEFT JOIN releases r ON r.authorization_id = a.id
-				WHERE e.audience->'groups' ? $1 AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp())
+				WHERE e.audience->'groups' ? $1 AND a.expires_at > clock_timestamp()
 					AND (r.status IN ('active', 'paused') OR s.state IN ('RELEASING', 'RELEASE_FAILED'))),
 			EXISTS (SELECT FROM service_accounts WHERE $1 = ANY (responsible_groups))`, g.Name).Scan(&granted, &released, &responsible)
 	if err != nil {

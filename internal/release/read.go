@@ -49,7 +49,7 @@ type Info struct {
 	Uploader     access.Person     `json:"uploader"`
 	Destinations []Destination     `json:"destinations"`
 	ReleasedAt   time.Time         `json:"released_at"`
-	ExpiresAt    *time.Time        `json:"expires_at"`
+	ExpiresAt    time.Time         `json:"expires_at"`
 	*Decision                      // nil without releases:read
 
 	audience *workflow.Audience
@@ -236,7 +236,7 @@ func scan(row pgx.CollectableRow) (i Info, err error) {
 	case Revoked:
 		removed = &changed
 	case Expired:
-		removed = i.ExpiresAt
+		removed = &i.ExpiresAt
 	}
 	for _, name := range destinations { // there is only this instance so far
 		i.Destinations = append(i.Destinations, Destination{name, &i.ReleasedAt, removed})

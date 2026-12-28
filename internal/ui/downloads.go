@@ -20,9 +20,9 @@ type release struct {
 	Digest       struct {
 		Value string `json:"value"`
 	} `json:"digest"`
-	Uploader user       `json:"uploader"`
-	Since    time.Time  `json:"released_at"`
-	Ends     *time.Time `json:"expires_at"`
+	Uploader user      `json:"uploader"`
+	Since    time.Time `json:"released_at"`
+	Ends     time.Time `json:"expires_at"`
 	Places   []struct {
 		Name    string     `json:"name"`
 		Since   *time.Time `json:"available_at"`
@@ -206,12 +206,9 @@ func (v *visit) released(f file) (*released, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &released{release: r, For: r.Audience.names(f, f.Uploader.ID == v.me.ID), Until: "No end", Open: r.Downloadable && !v.me.Restoring}
-	switch {
-	case r.Status == "revoked":
-		out.Until = ""
-	case r.Ends != nil:
-		out.Until = v.until(*r.Ends)
+	out := &released{release: r, For: r.Audience.names(f, f.Uploader.ID == v.me.ID), Open: r.Downloadable && !v.me.Restoring}
+	if r.Status != "revoked" {
+		out.Until = v.until(r.Ends)
 	}
 	for _, p := range r.Places {
 		if p.Removed != nil {
@@ -261,15 +258,12 @@ func (v *visit) earlierReleases(f file, waits bool) (rows []row, err error) {
 		if r.ID == *f.ReleaseID && !waits {
 			continue
 		}
-		by, until := "policy", "no end, "
+		by, until := "policy", "until "+v.at(r.Ends, time.Time{})+", "
 		if r.By != nil {
 			by = strings.Replace(v.me.call(*r.By), "You", "you", 1)
 		}
-		switch {
-		case r.Status == "revoked":
+		if r.Status == "revoked" {
 			until = ""
-		case r.Ends != nil:
-			until = "until " + v.at(*r.Ends, time.Time{}) + ", "
 		}
 		rows = append(rows, row{
 			Name: v.at(r.Since, time.Time{}), Text: r.Audience.names(f, f.Uploader.ID == v.me.ID),

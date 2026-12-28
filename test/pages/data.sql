@@ -111,14 +111,14 @@ FROM scans JOIN ways w ON w.id = submission JOIN objects o ON o.submission_id = 
 -- As many findings as a result can have.
 UPDATE evidence SET findings = findings || (SELECT jsonb_agg(jsonb_build_object('code', 'Heuristics.Archive.Member-' || n || '.Suspicious', 'summary', n::text)) FROM generate_series(1, 99) n)
 WHERE job_id IN ('job_sub_more21clamav', 'job_sub_more31clamav');
-INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at)
+INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at, expire_after)
 SELECT 'evl_' || s.id, s.id, false, 1, o.digest, s.uploader_groups, '{}', s.requested_audience, s.requested_destinations,
   CASE WHEN s.id = 'sub_more6' THEN 'DENY' WHEN s.id = 'sub_more9' THEN 'INDETERMINATE' WHEN s.state IN ('RELEASED', 'REVOKED', 'EXPIRED') THEN 'ALLOW_AUTOMATIC' ELSE 'REQUIRE_APPROVAL' END,
   CASE WHEN s.id = 'sub_more6' THEN 'malicious' WHEN s.id = 'sub_more9' THEN 'signatures_too_old' WHEN s.id IN ('sub_more1', 'sub_more2') THEN 'suspicious' WHEN s.id = 'sub_more3' THEN 'unknown'
     WHEN s.id IN ('sub_more4', 'sub_pendingrelease') THEN 'default' ELSE 'rule' END,
   CASE WHEN s.id IN ('sub_more1', 'sub_more2', 'sub_more3', 'sub_more6', 'sub_more9') THEN 'clamav' END,
   CASE WHEN s.id NOT IN ('sub_more1', 'sub_more2', 'sub_more3', 'sub_more4', 'sub_more6', 'sub_more9', 'sub_pendingrelease') THEN 'research-to-itself' END,
-  s.created_at + interval '7 days', s.created_at + interval '6 minutes'
+  s.created_at + interval '7 days', s.created_at + interval '6 minutes', 86400
 FROM submissions s JOIN ways w ON w.id = s.id JOIN objects o ON o.submission_id = s.id WHERE 'EVALUATING' = ANY (w.states);
 INSERT INTO evaluation_evidence (evaluation_id, evidence_id)
 SELECT 'evl_' || submission, 'evd_' || submission || round || scanner FROM scans JOIN ways ON id = submission WHERE verdict IS NOT NULL AND 'EVALUATING' = ANY (states);

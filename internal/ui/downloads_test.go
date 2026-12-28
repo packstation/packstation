@@ -36,7 +36,7 @@ var (
 
 // rel is a release of a file of Ada. rest wins over the fields before it.
 func rel(status, rest string) string {
-	return `{"id":"rel_1","submission_id":"sub_1","status":"` + status + `","downloadable":true,"filename":"a.bin","digest":{"algorithm":"sha256","value":"` + aDigest + `"},"bytes":48210932,"uploader":{"id":"usr_1","name":"Ada","source":"https://sso"},"released_at":"2026-12-28T11:00:00Z","expires_at":null` + onMain + rest + `}`
+	return `{"id":"rel_1","submission_id":"sub_1","status":"` + status + `","downloadable":true,"filename":"a.bin","digest":{"algorithm":"sha256","value":"` + aDigest + `"},"bytes":48210932,"uploader":{"id":"usr_1","name":"Ada","source":"https://sso"},"released_at":"2026-12-28T11:00:00Z","expires_at":"2026-12-29T11:00:00Z"` + onMain + rest + `}`
 }
 
 func TestDownloads(t *testing.T) {
@@ -45,7 +45,7 @@ func TestDownloads(t *testing.T) {
 		me, releases string
 		want, not    []string
 	}{
-		"of others":   {aUser, grants(rel("active", "")), []string{"a.bin 48.2 MB Ada 9f86...0a08 9f86 d081", "No end Download : a.bin"}, []string{"Nothing released", "Older"}},
+		"of others":   {aUser, grants(rel("active", "")), []string{"a.bin 48.2 MB Ada 9f86...0a08 9f86 d081", "29 Dec 2026, 12:00 CET Download : a.bin"}, []string{"Nothing released", "Older"}},
 		"own":         {strings.Replace(aUser, "u-2", "usr_1", 1), grants(rel("active", `,"expires_at":"2026-12-31T23:00:00Z","filename":"b\u202egpj.exe"`)), []string{"b[U&#43;202E]gpj.exe 48.2 MB You", "31 Dec 2026 Download"}, nil},
 		"more":        {aUser, `200 {"items":[` + rel("active", "") + `],"next_cursor":"c2"}`, []string{"Older files"}, []string{"Newest files"}},
 		"none":        {anAdmin, noGrants, []string{"Nothing released to you"}, []string{nothing}},
@@ -305,7 +305,7 @@ func TestReleasedFile(t *testing.T) {
 		want, not                []string
 	}{
 		"released": {aRevoker, "RELEASED", "200 " + rel("active", forOps+"6"), "",
-			[]string{`Released by Sam 12:00 "Checked by hand" For Ada (uploader) and Operations Until No end Downloads 6 Main Since 28 Dec 2026, 12:00 Download Revoke`}, []string{"Requested", "Copying"}},
+			[]string{`Released by Sam 12:00 "Checked by hand" For Ada (uploader) and Operations Until 29 Dec 2026, 12:00 CET Downloads 6 Main Since 28 Dec 2026, 12:00 Download Revoke`}, []string{"Requested", "Copying"}},
 		"restoring": {strings.Replace(aRevoker, `"permissions"`, `"restoring":true,"permissions"`, 1), "RELEASED", "200 " + rel("active", forOps+"6"), "",
 			[]string{"Downloads 6 Main Since 28 Dec 2026, 12:00"}, []string{"12:00 Download"}},
 		"to others": {aRevoker, "RELEASED", "200 " + rel("active", forOps+`0,"downloadable":false`), "",
@@ -317,7 +317,7 @@ func TestReleasedFile(t *testing.T) {
 		"expired": {aRevoker, "EXPIRED", "200 " + rel("expired", forOps+`1,"downloadable":false,"expires_at":"2026-12-28T11:30:00Z"`+removed), step("RELEASED", "EXPIRED", "2026-12-28T11:30:00Z", "system", ""),
 			[]string{"Expired 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET Downloads 1 lab Still available"}, []string{"Main"}},
 		"the uploader": {aSubmitter, "RELEASED", "200 " + rel("active", ""), "",
-			[]string{"Released by a person 12:00 Until No end Main Since 28 Dec 2026, 12:00 Download"}, []string{"For ", "Reason", "Downloads", "Revoke"}},
+			[]string{"Released by a person 12:00 Until 29 Dec 2026, 12:00 CET Main Since 28 Dec 2026, 12:00 Download"}, []string{"For ", "Reason", "Downloads", "Revoke"}},
 		"revoked, for the uploader": {aSubmitter, "REVOKED", "200 " + rel("revoked", `,"downloadable":false`+removed), revoked,
 			[]string{"lab Still available"}, []string{"For ", "Until", "Main"}},
 		"not for the uploader": {aSubmitter, "RELEASED", `404 {"code":"not_found","message":"x"}`, "",

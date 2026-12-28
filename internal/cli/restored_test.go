@@ -159,9 +159,9 @@ func TestRestored(t *testing.T) {
 		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_2', 'usr_1', '{}', 'f', '{main}', now(), 'RELEASING', now())",
 		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_3', 'usr_1', '{}', 'f', '{main}', now(), 'PENDING_RELEASE', now())",
 		"INSERT INTO objects (id, submission_id, storage_key, digest, bytes) VALUES ('obj_2', 'sub_2', repeat('a', 32), repeat('a', 64), 1)",
-		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
-			SELECT 'evl_2', 'sub_2', false, max(version), repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'rule', now() FROM policy_versions`,
-		"INSERT INTO authorizations (id, evaluation_id, policy_rule) VALUES ('aut_2', 'evl_2', 'r')",
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
+			SELECT 'evl_2', 'sub_2', false, max(version), repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400 FROM policy_versions`,
+		"INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_2', 'evl_2', 'r', now() + interval '1 day')",
 		"INSERT INTO jobs (id, submission_id, uploader, kind, authorization_id) VALUES ('job_2', 'sub_2', 'usr_1', 'release', 'aut_2')",
 	} {
 		exec(sql)

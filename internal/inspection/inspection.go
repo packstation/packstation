@@ -174,10 +174,10 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 	e := Evaluation{Decision: p.Evaluate(in), ID: id.New("evl"), PolicyVersion: inForce.Number, Policy: p, Input: in}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, uploader_groups_unknown, group_members, audience,
-			destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, nullif($13, ''), nullif($14, ''), $15, $16)`,
+			destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at, expire_after)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, nullif($13, ''), nullif($14, ''), $15, $16, $17)`,
 		e.ID, submission, r != nil, inForce.Number, digest, in.UploaderGroups, in.UploaderGroupsUnknown, in.Members, in.Audience,
-		in.Destinations, e.Outcome, e.Code, e.Scanner, e.Rule, e.ValidUntil, in.At)
+		in.Destinations, e.Outcome, e.Code, e.Scanner, e.Rule, e.ValidUntil, in.At, int64(p.ExpireAfter.Seconds()))
 	if err != nil {
 		return fail(err)
 	}
@@ -211,10 +211,11 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 	case e.Outcome == policy.AllowAutomatic && restored:
 		step.To, step.Reason = workflow.PendingRelease, "The file is older than the last restore, so a person has to release it."
 	case e.Outcome == policy.AllowAutomatic && !again:
-		if _, err := Authorize(ctx, tx, submission, Authorization{Evaluation: e.ID, Rule: e.Rule}); err != nil {
+		_, end, err := Authorize(ctx, tx, submission, Authorization{Evaluation: e.ID, Rule: e.Rule, ExpireAfter: e.Policy.ExpireAfter})
+		if err != nil {
 			return fail(err)
 		}
-		step.To = workflow.Releasing
+		step.To, step.Details = workflow.Releasing, map[string]any{"expires_at": end}
 	case e.Outcome == policy.AllowAutomatic:
 		step.To, step.Reason = workflow.PendingRelease, "The file was released before, so a person decides."
 	case e.Outcome == policy.RequireApproval:
@@ -248,24 +249,26 @@ func (e Evaluation) Rescan(ctx context.Context, tx pgx.Tx, submission, correlati
 
 // Authorization is the permission to release a file, given by a person or by a rule of the policy.
 type Authorization struct {
-	Evaluation string // of the audience and destinations
-	Releaser   string // user ID; empty: a rule
-	Rule       string
-	OwnUpload  bool // of the releaser
-	Reason     string
-	ExpiresAt  *time.Time
+	Evaluation  string // of the audience and destinations
+	Releaser    string // user ID; empty: a rule
+	Rule        string
+	OwnUpload   bool // of the releaser
+	Reason      string
+	ExpiresAt   *time.Time
+	ExpireAfter time.Duration // from now on, if there is no ExpiresAt
 }
 
 // Authorize stores the permission and adds the job that copies the file. It goes into the transaction that moves the
-// submission to Releasing.
-func Authorize(ctx context.Context, tx pgx.Tx, submission string, a Authorization) (authorization string, err error) {
+// submission to Releasing. The end is the one of the release.
+func Authorize(ctx context.Context, tx pgx.Tx, submission string, a Authorization) (authorization string, end time.Time, err error) {
 	authorization = id.New("aut")
-	_, err = tx.Exec(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO authorizations (id, evaluation_id, releaser, policy_rule, own_upload, reason, expires_at, created_at)
-		VALUES ($1, $2, nullif($3, ''), nullif($4, ''), $5, nullif($6, ''), $7, clock_timestamp())`,
-		authorization, a.Evaluation, a.Releaser, a.Rule, a.OwnUpload, a.Reason, a.ExpiresAt)
+		SELECT $1, $2, nullif($3, ''), nullif($4, ''), $5, nullif($6, ''), coalesce($7, t + make_interval(secs => $8)), t FROM clock_timestamp() t
+		RETURNING expires_at`,
+		authorization, a.Evaluation, a.Releaser, a.Rule, a.OwnUpload, a.Reason, a.ExpiresAt, a.ExpireAfter.Seconds()).Scan(&end)
 	if err != nil {
-		return "", fmt.Errorf("authorize release: %w", err)
+		return "", end, fmt.Errorf("authorize release: %w", err)
 	}
-	return authorization, queue.AddRelease(ctx, tx, submission, authorization)
+	return authorization, end.UTC(), queue.AddRelease(ctx, tx, submission, authorization)
 }

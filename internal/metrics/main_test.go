@@ -69,9 +69,9 @@ func TestValues(t *testing.T) {
 			SELECT 'sub_secret' || n, 'usr_secret', '{}', 'secret.txt', '{main}', now(), CASE WHEN n = 1 THEN 'INSPECTING' WHEN n < 4 THEN 'PENDING_RELEASE' ELSE 'REJECTED' END, now()
 			FROM generate_series(1, 5) n`,
 		"INSERT INTO policy_versions (version, document) VALUES (1, 'secret')",
-		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
-			VALUES ('evl_secret', 'sub_secret2', false, 1, repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'rule', now())`,
-		"INSERT INTO authorizations (id, evaluation_id, policy_rule) VALUES ('aut_secret', 'evl_secret', 'secret')",
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
+			VALUES ('evl_secret', 'sub_secret2', false, 1, repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400)`,
+		"INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_secret', 'evl_secret', 'secret', now() + interval '1 day')",
 		`INSERT INTO jobs (id, submission_id, uploader, kind, scanner, authorization_id, status, created_at, holder, taken_at, held_until) VALUES
 			('job_1', 'sub_secret1', 'usr_secret', 'scan', 'clamav', NULL, 'waiting', now() - interval '100 seconds', NULL, NULL, NULL),
 			('job_2', 'sub_secret2', 'usr_secret', 'scan', 'clamav', NULL, 'waiting', now() - interval '50 seconds', NULL, NULL, NULL),

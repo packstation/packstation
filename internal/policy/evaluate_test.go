@@ -335,8 +335,12 @@ func TestGroupsOfThePolicy(t *testing.T) {
 
 func TestTheFirstPolicyNeedsAPerson(t *testing.T) {
 	in := Input{Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", Audience: groups("research"), Destinations: []string{"main"}, At: now}
-	if d := parse(t, First).Evaluate(in); d.Outcome != RequireApproval || d.Code != byDefault {
+	p := parse(t, First)
+	if d := p.Evaluate(in); d.Outcome != RequireApproval || d.Code != byDefault {
 		t.Errorf("a clean file: %+v", d)
+	}
+	if p.ExpireAfter != 24*time.Hour {
+		t.Errorf("a release ends after %s", p.ExpireAfter)
 	}
 }
 

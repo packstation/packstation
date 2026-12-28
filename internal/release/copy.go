@@ -252,7 +252,7 @@ func (m *Releases) record(ctx context.Context, j queue.Job, key string, by audit
 		done, err := tx.Exec(ctx, `
 			INSERT INTO releases (id, submission_id, authorization_id, storage_key, released_at, status_changed_at)
 			SELECT $2, j.submission_id, a.id, $3, t, t FROM clock_timestamp() t, jobs j JOIN authorizations a ON a.id = j.authorization_id
-			WHERE j.id = $1 AND (a.expires_at IS NULL OR a.expires_at > t)`, j.Job, id.New("rel"), key)
+			WHERE j.id = $1 AND a.expires_at > t`, j.Job, id.New("rel"), key)
 		if err != nil {
 			return fmt.Errorf("record release: %w", err)
 		}

@@ -100,10 +100,10 @@ func TestEvaluation(t *testing.T) {
 	call(t, s, "cleo", "GET", "/api/v1/me", "")
 	// A newer evaluation is the current one, also if the clock was set back. The check of a release request is not.
 	for _, sql := range []string{
-		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, evaluated_at)
-			SELECT 'evl_newer', submission_id, false, 1, digest, '{}', '{}', jsonb_build_object('uploader', true, 'users', ARRAY(SELECT id FROM users WHERE name = 'cleo'), 'groups', '{}'::text[]), '{main}', 'DENY', 'rule', NULL, 'secret-rule', evaluated_at - interval '1 hour' FROM evaluations WHERE NOT for_release`,
-		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
-			SELECT 'evl_release', submission_id, true, 1, digest, '{}', '{}', '{}', 'DENY', 'default', evaluated_at + interval '2 hours' FROM evaluations WHERE id <> 'evl_newer'`,
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, evaluated_at, expire_after)
+			SELECT 'evl_newer', submission_id, false, 1, digest, '{}', '{}', jsonb_build_object('uploader', true, 'users', ARRAY(SELECT id FROM users WHERE name = 'cleo'), 'groups', '{}'::text[]), '{main}', 'DENY', 'rule', NULL, 'secret-rule', evaluated_at - interval '1 hour', 86400 FROM evaluations WHERE NOT for_release`,
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
+			SELECT 'evl_release', submission_id, true, 1, digest, '{}', '{}', '{}', 'DENY', 'default', evaluated_at + interval '2 hours', 86400 FROM evaluations WHERE id <> 'evl_newer'`,
 	} {
 		if _, err := s.db.Exec(t.Context(), sql); err != nil {
 			t.Fatal(err)
