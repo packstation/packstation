@@ -89,7 +89,7 @@ func launch(o options) (url string, stop func(), err error) {
 		db.Close()
 		return "", nil, errors.Join(err, drop())
 	}
-	quarantine, err := filesystem.New(filepath.Join(dir, "quarantine"))
+	quarantine, err := filesystem.New(dir)
 	if err != nil {
 		db.Close()
 		return "", nil, errors.Join(err, os.RemoveAll(dir), drop())
@@ -99,7 +99,7 @@ func launch(o options) (url string, stop func(), err error) {
 		db.Close()
 		return "", nil, errors.Join(err, quarantine.Close(), os.RemoveAll(dir), drop())
 	}
-	files := &submission.Submissions{DB: db, Store: quarantine, Log: log, MaxBytes: o.maxUpload, MaxOpen: int64(o.maxOpen), MaxUserBytes: o.maxQuarantine}
+	files := &submission.Submissions{DB: db, Store: quarantine, Log: log, MaxBytes: o.maxUpload, MaxOpen: int64(o.maxOpen), MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: o.maxQuarantine}
 	srv := httptest.NewServer(server.Handler(server.Options{
 		CA: ca, DB: db, Log: log, Ready: db.Ping, Tokens: tokens, Local: users,
 		Submissions: files,

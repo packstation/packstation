@@ -238,11 +238,16 @@ func (a *api) cancelSubmission(w http.ResponseWriter, r *http.Request, c caller)
 	if err := a.mayChange(r, c, func(f access.File) bool { return c.CanOn(f, access.SubmissionsCancelOwn) }); err != nil {
 		return err
 	}
-	return a.once(w, r, c, nil, http.StatusOK, func(tx pgx.Tx) (any, error) {
-		s, err := a.Submissions.Cancel(r.Context(), tx, c.User, r.PathValue("id"), c.source)
+	c.upload = r.PathValue("id")
+	err := a.once(w, r, c, nil, http.StatusOK, func(tx pgx.Tx) (any, error) {
+		s, err := a.Submissions.Cancel(r.Context(), tx, c.User, c.upload, c.source)
 		if errors.Is(err, workflow.ErrNotAllowed) {
 			return nil, &problem{status: http.StatusConflict, code: "state_conflict", message: "The submission can no longer be cancelled."}
 		}
 		return s, err
 	})
+	if err == nil {
+		a.Submissions.Stop(c.upload)
+	}
+	return err
 }

@@ -93,7 +93,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 
 	u := cfg.Uploads
 	submissions := &submission.Submissions{
-		DB: db, Store: quarantine, Log: log, MaxBytes: u.MaxBytes, MaxOpen: u.MaxOpen,
+		DB: db, Store: quarantine, Log: log, MaxBytes: u.MaxBytes, MaxOpen: u.MaxOpen, MaxRunning: u.MaxRunning, MaxRunningPerUser: u.MaxRunningPerUser,
 		MaxUserBytes: u.MaxUserBytes, MaxTotalBytes: u.MaxTotalBytes, MinFreeBytes: u.MinFreeBytes, KeepFinished: u.KeepFinished,
 	}
 	if disk, ok := quarantine.(*filesystem.Store); ok {

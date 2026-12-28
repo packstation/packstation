@@ -232,6 +232,10 @@ func TestUploadRefused(t *testing.T) {
 		"form of curl":         {"ada:staff", "x", []string{"Content-Type", " Application/X-WWW-Form-Urlencoded ;charset=x"}, 400, "bad_request"},
 		"compressed":           {"ada:staff", "x", []string{"Content-Encoding", "gzip"}, 400, "bad_request"},
 		"a part":               {"ada:staff", "x", []string{"Content-Range", "bytes 0-1/5"}, 400, "bad_request"},
+		"two digests":          {"ada:staff", "x", []string{"X-Checksum-Sha256", hex.EncodeToString(sum[:]), "X-Checksum-Sha256", strings.Repeat("a", 64)}, 400, "bad_request"},
+		"two types":            {"ada:staff", "x", []string{"Content-Type", "application/pdf", "Content-Type", "multipart/form-data; boundary=x"}, 400, "bad_request"},
+		"two encodings":        {"ada:staff", "x", []string{"Content-Encoding", "", "Content-Encoding", "gzip"}, 400, "bad_request"},
+		"two ranges":           {"ada:staff", "x", []string{"Content-Range", "", "Content-Range", "bytes 0-0/2"}, 400, "bad_request"},
 		"no digest":            {"ada:staff", "x", []string{"X-Checksum-Sha256", "abc"}, 400, "bad_request"},
 		"an empty digest":      {"ada:staff", "x", []string{"X-Checksum-Sha256", ""}, 400, "bad_request"},
 		"other digest":         {"ada:staff", "x", []string{"X-Checksum-Sha256", hex.EncodeToString(sum[:])}, 422, "digest_mismatch"},
@@ -307,6 +311,11 @@ func TestRightsAtTheEndOfAnUpload(t *testing.T) {
 	}
 	refused(value, services+"/"+account+"/tokens/"+token, 401, "unauthenticated")
 	refused("zoe", "/api/v1/grants/"+grant, 403, "forbidden")
+	var event string
+	if err := u.db.QueryRow(t.Context(), `SELECT concat_ws(' ', e.action, e.result, s.filename, s.uploader = e.actor_id) FROM audit_events e JOIN submissions s ON s.id = e.submission_id
+		WHERE e.result = 'refused' ORDER BY e.seq DESC LIMIT 1`).Scan(&event); err != nil || event != "submission.store refused a.pdf t" {
+		t.Errorf("event of the refusal: %q, %v", event, err)
+	}
 	if len(u.store.keys()) != 0 || u.objects(t) != 0 {
 		t.Errorf("%d files in the store, %d records", len(u.store.keys()), u.objects(t))
 	}
@@ -443,6 +452,35 @@ func TestSpaceForUploads(t *testing.T) {
 	expect(t, "after a failure", put(4, 50), 200, "")
 }
 
+func TestRunningUploads(t *testing.T) {
+	u := newContent(t)
+	u.files.MaxRunningPerUser, u.files.MaxRunning = 2, 3
+	start := func(who string) func() answer {
+		t.Helper()
+		send, end := u.start(t, who, create(t, u, who, "a.pdf"), -1)
+		send("x")
+		return end
+	}
+	next := func(who string) answer { return call(t, u, who, "PUT", contentOf(create(t, u, who, "b.pdf")), "x") }
+	one, two := start("ada:staff"), start("ada:staff")
+	a := next("ada:staff")
+	expect(t, "third of one user", a, 429, "limit_reached")
+	if got := fmt.Sprint(a.body["limit"]); got != "map[max:2 name:running_uploads used:2]" {
+		t.Errorf("limit: %s", got)
+	}
+	three := start("eve:staff")
+	a = next("kim:staff")
+	expect(t, "fourth of all", a, 503, "unavailable")
+	if a.Header().Get("Retry-After") == "" || !strings.Contains(u.log.String(), "maxRunning") {
+		t.Errorf("Retry-After %q, log %s", a.Header().Get("Retry-After"), u.log)
+	}
+	expect(t, "one", one(), 200, "")
+	expect(t, "after one has ended", next("kim:staff"), 200, "")
+	expect(t, "for the first user too", next("ada:staff"), 200, "")
+	expect(t, "two", two(), 200, "")
+	expect(t, "three", three(), 200, "")
+}
+
 func TestSpaceOnTheDisk(t *testing.T) {
 	u := newContent(t)
 	free := int64(1000)
@@ -547,6 +585,13 @@ func TestCleanQuarantine(t *testing.T) {
 		t.Errorf("log: %s", u.log)
 	}
 
+	// Removed bytes that came back, for example with a backup, are removed again.
+	back := ""
+	if err := u.db.QueryRow(t.Context(), "SELECT storage_key FROM objects WHERE id = 'obj_released'").Scan(&back); err != nil {
+		t.Fatal(err)
+	}
+	u.store.put(back, nil, time.Now().Add(-48*time.Hour))
+
 	// That many files without a record mean another database.
 	for range 101 {
 		u.store.put(storage.NewKey(), nil, time.Now().Add(-48*time.Hour))
@@ -561,8 +606,8 @@ func TestCleanQuarantine(t *testing.T) {
 	if err := u.files.Clean(t.Context()); err == nil || !strings.Contains(err.Error(), "101 files") {
 		t.Errorf("many without a record: %v", err)
 	}
-	if n := len(u.store.keys()); n != before-1 || slices.Contains(u.store.keys(), key) {
-		t.Errorf("%d files, before %d: only the finished one goes", n, before)
+	if n := len(u.store.keys()); n != before-2 || slices.Contains(u.store.keys(), key) || slices.Contains(u.store.keys(), back) {
+		t.Errorf("%d files, before %d: only the finished one and the one that came back go", n, before)
 	}
 }
 
@@ -621,6 +666,22 @@ func TestUploadOverTheNetwork(t *testing.T) {
 	before := restTimeout
 	restTimeout = 100 * time.Millisecond
 	defer func() { restTimeout = before }()
+
+	// Cancelling ends an upload that waits for its client, and makes room for the next one.
+	u.files.MaxRunningPerUser = 1
+	cancelled := create(t, u, "ada:staff", "c.pdf")
+	conn = open(cancelled, 100)
+	for running := false; !running; time.Sleep(5 * time.Millisecond) {
+		running = call(t, u, "ada:staff", "PUT", contentOf(cancelled), "x", "X-Checksum-Sha256", strings.Repeat("a", 64)).body["code"] != "digest_mismatch"
+	}
+	expect(t, "cancel", call(t, u, "ada:staff", "POST", submissions+"/"+cancelled+"/cancel", ""), 200, "")
+	began := time.Now()
+	answered("cancelled", conn, 409, "state_conflict")
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("the upload went on for %s", took)
+	}
+	expect(t, "the next one after it", call(t, u, "ada:staff", "PUT", contentOf(create(t, u, "ada:staff", "d.pdf")), ""), 200, "")
+
 	answered("it has a file", open(id, 100), 409, "state_conflict")
 	u.files.MaxUserBytes = 5 // 4 are stored
 	answered("no space in the middle", open(create(t, u, "ada:staff", "b.pdf"), -1), 429, "limit_reached")

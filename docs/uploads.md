@@ -33,12 +33,13 @@ Send the whole file again to the same submission. You have one hour after you cr
 
 | Response | Cause |
 |---|---|
-| `400 bad_request` | The connection broke off, no data arrived for one minute, or the body is a form |
+| `400 bad_request` | The connection broke off, no data arrived for one minute, or a header or the body is not accepted |
 | `409 upload_in_progress` | Another upload to this submission is running |
 | `409 state_conflict` | The submission already has a file, was cancelled or is older than one hour |
 | `413 too_large` | The file is larger than `uploads.maxBytes` |
 | `422 digest_mismatch` | The file differs from `X-Checksum-Sha256` |
-| `429 limit_reached` | You have too many open submissions, or too many bytes in quarantine. The field `limit` shows which. |
+| `429 limit_reached` | You have too many open submissions, too many bytes in quarantine or too many running uploads. The field `limit` shows which. |
+| `503 unavailable` | Too many uploads are running, or something Packstation needs is down. Wait for the time in `Retry-After`, if there is one. |
 | `503 storage_full` | The quarantine has no space for new files. Retry later. |
 
 See [Configuration](configuration.md#uploads) for the limits.

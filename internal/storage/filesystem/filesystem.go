@@ -66,7 +66,7 @@ func (s *Store) Free() (int64, error) {
 	if err := syscall.Fstatfs(int(d.Fd()), &disk); err != nil {
 		return 0, fmt.Errorf("free space: %w", err)
 	}
-	return int64(disk.Bavail) * disk.Bsize, nil //nolint:gosec // no disk is that large
+	return int64(disk.Bavail) * int64(disk.Bsize), nil //nolint:gosec,unconvert // no disk is that large, and Bsize has another type on macOS
 }
 
 // Close releases the directory.
@@ -128,7 +128,7 @@ func (s *Store) Delete(_ context.Context, key string) error {
 	if err := s.root.Remove(objects + "/" + key); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return nil
+	return s.sync(objects) // also if it is gone already: the sync of the first attempt can have failed
 }
 
 // List returns every object.

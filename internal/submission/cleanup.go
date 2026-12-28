@@ -68,24 +68,38 @@ func (m *Submissions) removeOrphans(ctx context.Context) (n int, err error) {
 			keys = append(keys, o.Key)
 		}
 	}
-	rows, err := m.DB.Query(ctx, "SELECT key FROM unnest($1::text[]) key WHERE NOT EXISTS (SELECT FROM objects WHERE storage_key = key)", keys)
+	// Bytes can come back after they were removed, for example with a backup of the storage. Those are known.
+	rows, err := m.DB.Query(ctx, `
+		SELECT key, o.id IS NOT NULL FROM unnest($1::text[]) key LEFT JOIN objects o ON o.storage_key = key
+		WHERE o.id IS NULL OR o.removed_at IS NOT NULL`, keys)
 	if err != nil {
 		return 0, fmt.Errorf("find files without a record: %w", err)
 	}
-	orphans, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
+	var known, orphans []string
+	var key string
+	var is bool
+	if _, err := pgx.ForEachRow(rows, []any{&key, &is}, func() error {
+		if is {
+			known = append(known, key)
+		} else {
+			orphans = append(orphans, key)
+		}
+		return nil
+	}); err != nil {
 		return 0, fmt.Errorf("find files without a record: %w", err)
 	}
+	var tooMany error
 	if len(orphans) > maxOrphans {
-		return 0, fmt.Errorf("%d files in quarantine have no record in the database, none was removed: check that database and storage belong together", len(orphans))
+		tooMany = fmt.Errorf("%d files in quarantine have no record in the database, none of them was removed: check that database and storage belong together", len(orphans))
+		orphans = nil
 	}
-	for _, key := range orphans {
+	for _, key := range append(known, orphans...) {
 		if err := m.Store.Delete(ctx, key); err != nil {
-			return n, fmt.Errorf("remove files without a record: %w", err)
+			return n, errors.Join(tooMany, fmt.Errorf("remove files without a record: %w", err))
 		}
 		n++
 	}
-	return n, nil
+	return n, tooMany
 }
 
 // every runs work now and then regularly, until ctx ends.

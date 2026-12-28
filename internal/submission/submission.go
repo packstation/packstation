@@ -58,11 +58,14 @@ type Submissions struct {
 	Store storage.Store // the quarantine
 	Log   *slog.Logger
 
-	MaxBytes      int64         // of one file
-	MaxOpen       int64         // submissions of one user that have not ended
-	MaxUserBytes  int64         // in quarantine, of one user
-	MaxTotalBytes int64         // in quarantine; 0: no limit
-	KeepFinished  time.Duration // how long the bytes stay after a submission has ended
+	MaxBytes   int64 // of one file
+	MaxOpen    int64 // submissions of one user that have not ended
+	MaxRunning int64 // uploads at the same time
+	// MaxRunningPerUser is for one user. A user can cancel a submission and begin the next, so MaxOpen is not enough.
+	MaxRunningPerUser int64
+	MaxUserBytes      int64         // in quarantine, of one user
+	MaxTotalBytes     int64         // in quarantine; 0: no limit
+	KeepFinished      time.Duration // how long the bytes stay after a submission has ended
 	// Free returns how much space the disk has. It is nil if nobody knows.
 	Free         func() (int64, error)
 	MinFreeBytes int64 // that uploads leave on the disk
@@ -449,8 +452,9 @@ func (m *Submissions) History(ctx context.Context, id string, full bool, after *
 func (m *Submissions) CancelLate(ctx context.Context) (n int, err error) {
 	errNone := errors.New("none left")
 	for {
+		var id string
 		err := pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
-			var id string // one that is locked is just being stored or cancelled, or it is there next time
+			// One that is locked is just being stored or cancelled, or it is there next time
 			err := tx.QueryRow(ctx, `
 				SELECT id FROM submissions WHERE state = 'RECEIVING' AND created_at <= clock_timestamp() - make_interval(secs => $1)
 				LIMIT 1 FOR UPDATE SKIP LOCKED`, UploadTime.Seconds()).Scan(&id)
@@ -469,6 +473,7 @@ func (m *Submissions) CancelLate(ctx context.Context) (n int, err error) {
 		if err != nil {
 			return n, fmt.Errorf("cancel late uploads: %w", err)
 		}
+		m.Stop(id)
 		n++
 	}
 }

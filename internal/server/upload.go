@@ -21,6 +21,11 @@ var restTimeout = 5 * time.Second
 // checkContent refuses a body that is not the file itself. It would be stored as it is, and nobody would notice before
 // the download.
 func checkContent(h http.Header) error {
+	for _, name := range []string{"Content-Type", "Content-Encoding", "Content-Range", "X-Checksum-Sha256"} {
+		if len(h.Values(name)) > 1 {
+			return badRequest("Send the header " + name + " only once.")
+		}
+	}
 	kind, _, _ := strings.Cut(h.Get("Content-Type"), ";")
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	switch {
@@ -45,11 +50,12 @@ func (a *api) uploadContent(w http.ResponseWriter, r *http.Request, c caller) er
 	if err := a.mayChange(r, c, func(f access.File) bool { return f.Uploader == c.ID }); err != nil {
 		return err
 	}
+	c.upload = r.PathValue("id")
 	content := submission.Content{
 		Body: r.Body, Length: r.ContentLength, Digest: expected,
 		Deadline: func(t time.Time) { _ = http.NewResponseController(w).SetReadDeadline(t) }, // fails only in tests without a connection
 	}
-	s, err := a.Submissions.Receive(r.Context(), c.User, r.PathValue("id"), content, c.source, func(f func(tx pgx.Tx) error) error {
+	s, err := a.Submissions.Receive(r.Context(), c.User, c.upload, content, c.source, func(f func(tx pgx.Tx) error) error {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout) // everything is there, the client may leave
 		defer cancel()
 		return a.change(r.WithContext(ctx), c, f)
@@ -57,6 +63,9 @@ func (a *api) uploadContent(w http.ResponseWriter, r *http.Request, c caller) er
 	if err != nil {
 		if !errors.Is(err, submission.ErrSilent) && !errors.Is(err, submission.ErrLate) { // these have waited already
 			content.Deadline(time.Now().Add(restTimeout))
+		}
+		if errors.Is(err, submission.ErrBusy) {
+			w.Header().Set("Retry-After", "10")
 		}
 		return a.uploadProblem(r, err)
 	}
@@ -66,6 +75,9 @@ func (a *api) uploadContent(w http.ResponseWriter, r *http.Request, c caller) er
 
 func (a *api) uploadProblem(r *http.Request, err error) error {
 	if full := (*submission.LimitError)(nil); errors.As(err, &full) {
+		if full.Name == "running_uploads" {
+			return limitReached(full, fmt.Sprintf("You can run %d uploads at the same time.", full.Max))
+		}
 		return limitReached(full, fmt.Sprintf("You can have %d bytes in quarantine. The bytes of a finished submission count until they are removed.", full.Max))
 	}
 	is := func(target error) bool { return errors.Is(err, target) }
@@ -85,6 +97,9 @@ func (a *api) uploadProblem(r *http.Request, err error) error {
 	case is(submission.ErrFull):
 		a.Log.Warn("upload refused", "error", err, "correlation_id", correlationID(r))
 		return &problem{status: http.StatusServiceUnavailable, code: "storage_full", message: "There is no space for new uploads. Try again later."}
+	case is(submission.ErrBusy):
+		a.Log.Warn("upload refused", "error", err, "correlation_id", correlationID(r))
+		return &problem{status: http.StatusServiceUnavailable, code: "unavailable", message: "Packstation cannot take another upload right now. Try again later."}
 	case is(submission.ErrStore):
 		a.Log.Error("upload failed", "error", err, "correlation_id", correlationID(r))
 		return unavailable()

@@ -9,6 +9,7 @@ import (
 	"hash"
 	"io"
 	"os"
+	"sync"
 	"syscall"
 	"time"
 
@@ -24,15 +25,18 @@ import (
 	"github.com/podcd/packstation/internal/workflow"
 )
 
-// How long an upload can be silent, and how long the store and the database can take after the last byte.
+// How long an upload can be silent, how long the store and the database can take after the last byte, and how long the
+// question can take whether a file was recorded.
 var (
-	silence   = time.Minute
-	afterwork = 30 * time.Second
+	silence      = time.Minute
+	afterwork    = 30 * time.Second
+	checkTimeout = 10 * time.Second
 )
 
 // Why an upload was not stored. The submission stays as it was, so the uploader can send the file again.
 var (
 	ErrRunning  = errors.New("another upload of this submission is running")
+	ErrBusy     = errors.New("no upload can begin now")
 	ErrTooLarge = errors.New("the file is too large")
 	ErrDigest   = errors.New("the bytes do not have the expected digest")
 	ErrFull     = errors.New("no space for new uploads")
@@ -69,22 +73,21 @@ func (m *Submissions) Receive(ctx context.Context, user access.User, id string, 
 	case c.Length > m.MaxBytes:
 		return Submission{}, ErrTooLarge
 	}
-	run, err := m.begin(ctx, user.ID, id, c.Length)
+	in := &incoming{m: m, c: c, ends: ends, sum: sha256.New()}
+	defer in.close()
+	in.deadline(ends)
+	in.run, err = m.begin(ctx, user.ID, id, c.Length, in.cancel)
 	if err != nil {
 		return Submission{}, err
 	}
 	stored := false
-	defer func() { m.end(run, stored) }()
+	defer func() { m.end(in.run, stored) }()
 
 	// A client that hangs up ends the reading. After the last byte, it does not matter any more.
 	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), ends.Add(afterwork))
 	defer cancel()
 	key := storage.NewKey()
-	in := &incoming{m: m, run: run, c: c, ends: ends, sum: sha256.New()}
-	in.timer = time.AfterFunc(silence, func() { c.Deadline(time.Now()) })
-	c.Deadline(ends)
 	err = m.Store.Create(ctx, key, in)
-	in.timer.Stop()
 	if in.err != nil { // what it was, and not how the store reports it
 		err = in.err
 	} else if errors.Is(err, syscall.ENOSPC) {
@@ -97,11 +100,16 @@ func (m *Submissions) Receive(ctx context.Context, user access.User, id string, 
 			s, err = m.stored(ctx, tx, user, id, key, in, by)
 			return err
 		})
-		if err != nil && m.wasStored(ctx, id, key) {
-			// The database made the change, and only its answer was lost.
-			s, err = m.Read(ctx, m.DB, user, id)
-			stored = true
-			return s, err
+		if err != nil {
+			found, unclear := m.wasStored(ctx, id, key)
+			stored = found || unclear != nil
+			switch {
+			case found: // the database made the change, and only its answer was lost
+				return m.Read(ctx, m.DB, user, id)
+			case unclear != nil: // the client can try again, and the cleanup decides about the bytes
+				m.Log.Warn("the bytes of an upload stay in quarantine: it is not clear whether they were recorded", "submission_id", id, "error", unclear)
+				return Submission{}, err
+			}
 		}
 	}
 	if err != nil {
@@ -146,40 +154,95 @@ func (m *Submissions) stored(ctx context.Context, tx pgx.Tx, user access.User, s
 	return m.Read(ctx, tx, user, submission)
 }
 
-// wasStored reports whether the database has the object. If that is not clear, the answer is true: a file without a
-// record is removed later, but a record without its file cannot be repaired.
-func (m *Submissions) wasStored(ctx context.Context, submission, key string) (stored bool) {
-	err := pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
+// wasStored reports whether the database has the object. With an error, that is not known: a file without a record is
+// removed later, but a record without its file cannot be repaired.
+func (m *Submissions) wasStored(ctx context.Context, submission, key string) (found bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	err = pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
 		// The lock waits for the transaction that failed, if it is still there.
 		if _, err := tx.Exec(ctx, "SELECT FROM submissions WHERE id = $1 FOR UPDATE", submission); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM objects WHERE storage_key = $1)", key).Scan(&stored)
+		return tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM objects WHERE storage_key = $1)", key).Scan(&found)
 	})
-	return stored || err != nil
+	return found && err == nil, err
 }
 
 // incoming is the file on its way into the store. It ends with an error unless everything is right, so that the store
 // never shows a file that is not complete.
 type incoming struct {
-	m     *Submissions
-	run   *run
-	c     Content
-	ends  time.Time
-	timer *time.Timer
+	m    *Submissions
+	run  *run
+	c    Content
+	ends time.Time
 
 	sum hash.Hash
 	n   int64
 	err error
+
+	mu        sync.Mutex // for what a timer or another request can do
+	cancelled bool
+	closed    bool // the request can be over, so its connection must not be touched any more
+}
+
+func (in *incoming) deadline(t time.Time) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if !in.cancelled && !in.closed {
+		in.c.Deadline(t)
+	}
+}
+
+// cancel ends the upload, also while it waits for the client.
+func (in *incoming) cancel() {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if !in.closed {
+		in.c.Deadline(time.Now())
+	}
+	in.cancelled = true
+}
+
+func (in *incoming) isCancelled() bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return in.cancelled
+}
+
+func (in *incoming) close() {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.closed = true
+}
+
+// receive waits for the client, but not longer than silence. How long the store takes between two calls does not count.
+func (in *incoming) receive(p []byte) (int, error) {
+	done := false
+	timer := time.AfterFunc(silence, func() {
+		in.mu.Lock()
+		defer in.mu.Unlock()
+		if !done {
+			in.c.Deadline(time.Now())
+		}
+	})
+	defer func() { // Stop does not wait for the function
+		timer.Stop()
+		in.mu.Lock()
+		defer in.mu.Unlock()
+		done = true
+	}()
+	return in.c.Body.Read(p)
 }
 
 func (in *incoming) Read(p []byte) (int, error) {
+	if in.err == nil && in.isCancelled() {
+		in.err = workflow.ErrNotAllowed
+	}
 	if in.err != nil {
 		return 0, in.err
 	}
-	in.timer.Reset(silence)
-	n, err := in.c.Body.Read(p)
-	in.timer.Stop() // the store can take longer than the client
+	n, err := in.receive(p)
 	if n > 0 {
 		in.n += int64(n)
 		_, _ = in.sum.Write(p[:n]) // it never fails
@@ -191,12 +254,14 @@ func (in *incoming) Read(p []byte) (int, error) {
 	}
 	switch {
 	case in.err != nil:
+	case errors.Is(err, os.ErrDeadlineExceeded) && in.isCancelled():
+		in.err = workflow.ErrNotAllowed
 	case errors.Is(err, os.ErrDeadlineExceeded) && !time.Now().Before(in.ends):
 		in.err = ErrLate
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		in.err = ErrSilent
 	case errors.Is(err, io.EOF):
-		in.c.Deadline(time.Time{}) // the answer may take longer
+		in.deadline(time.Time{}) // the answer may take longer
 		if in.c.Digest != "" && in.c.Digest != hex.EncodeToString(in.sum.Sum(nil)) {
 			in.err = ErrDigest
 			break

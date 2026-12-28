@@ -50,6 +50,7 @@ type caller struct {
 	source  audit.Source
 	route   route
 	session *session.Session // nil: the caller has sent a token
+	upload  string           // the submission they want to change, once it is known that they can
 }
 
 type correlationKey struct{}
@@ -100,7 +101,7 @@ func (a *api) signedIn(rt route) http.HandlerFunc {
 
 // refuse records an attempt without the permission and returns the answer to it.
 func (a *api) refuse(ctx context.Context, r *http.Request, c caller) error {
-	err := audit.Record(ctx, a.DB, audit.Event{Source: c.source, Action: c.route.action, Result: audit.Refused, Details: refusedDetails(r)})
+	err := audit.Record(ctx, a.DB, audit.Event{Source: c.source, Action: c.route.action, Result: audit.Refused, SubmissionID: c.upload, Details: refusedDetails(r)})
 	if err != nil {
 		return err
 	}
