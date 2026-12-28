@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -243,6 +244,29 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			*field = v
 		}
 	}
+	for name, field := range map[string]*string{
+		"PACKSTATION_DATABASE_URL":             &cfg.Database.URL,
+		"PACKSTATION_DATABASE_MIGRATION_URL":   &cfg.Database.MigrationURL,
+		"PACKSTATION_OIDC_CLIENT_SECRET":       &cfg.Auth.OIDC.ClientSecret,
+		"PACKSTATION_WORKER_JOIN_TOKEN":        &cfg.Worker.JoinToken,
+		"PACKSTATION_QUARANTINE_S3_ACCESS_KEY": &cfg.Storage.Quarantine.S3.AccessKey,
+		"PACKSTATION_QUARANTINE_S3_SECRET_KEY": &cfg.Storage.Quarantine.S3.SecretKey,
+		"PACKSTATION_RELEASE_S3_ACCESS_KEY":    &cfg.Storage.Release.S3.AccessKey,
+		"PACKSTATION_RELEASE_S3_SECRET_KEY":    &cfg.Storage.Release.S3.SecretKey,
+	} {
+		path, ok := env(name + "_FILE")
+		if !ok {
+			continue
+		}
+		if _, both := env(name); both {
+			return Config{}, fmt.Errorf("set %s or %s_FILE, not both", name, name)
+		}
+		v, err := secret(path)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s_FILE: %w", name, err)
+		}
+		*field = v
+	}
 	for name, field := range map[string]*[]string{
 		"PACKSTATION_OIDC_API_AUDIENCES": &cfg.Auth.OIDC.APIAudiences,
 		"PACKSTATION_OIDC_SCOPES":        &cfg.Auth.OIDC.Scopes,
@@ -319,6 +343,22 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		}
 	}
 	return cfg, cfg.validate()
+}
+
+// secret reads a file with one secret. An error does not name the file: somebody can have set the secret itself.
+func secret(path string) (string, error) {
+	data, err := os.ReadFile(path) // #nosec G304 -- the operator names the file
+	if cause := (*fs.PathError)(nil); errors.As(err, &cause) {
+		err = cause.Err
+	}
+	if err != nil {
+		return "", fmt.Errorf("cannot read the file: %w", err)
+	}
+	v := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+	if v == "" {
+		return "", errors.New("the file is empty")
+	}
+	return v, nil
 }
 
 func (c Config) validate() error {

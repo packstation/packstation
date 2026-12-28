@@ -11,7 +11,7 @@ GOLANGCILINT_VERSION ?= v2.16.0
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all help build image dev token check test test-s3 test-db test-dex test-clamav test-pages e2e cover vet fmt fmt-check tidy-check lint api-docs
+.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-clamav test-pages e2e cover vet fmt fmt-check tidy-check lint api-docs
 
 all: build
 
@@ -39,7 +39,7 @@ token:
 
 ## check: the code checks and tests of CI, several at a time (needs podman)
 check:
-	@$(MAKE) --no-print-directory -j4 -Otarget fmt-check tidy-check vet lint test test-db test-s3 test-dex test-clamav
+	@$(MAKE) --no-print-directory -j4 -Otarget fmt-check tidy-check vet lint test test-db test-db-login test-s3 test-dex test-clamav
 	@echo "all checks passed"
 
 ## test: unit tests with the race detector and coverage
@@ -53,6 +53,10 @@ test-s3:
 ## test-db: tests that need PostgreSQL, against a server in a container (needs podman; PKG=./internal/access for one package)
 test-db:
 	@GO="$(GO)" PKG="$(PKG)" scripts/test-db.sh $(RACE)
+
+## test-db-login: log in to PostgreSQL with a client certificate and over a Unix socket (needs podman and OpenSSL)
+test-db-login:
+	@GO="$(GO)" scripts/test-db-login.sh
 
 ## test-dex: sign-in with a real identity provider in a container (needs podman)
 test-dex:

@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,6 +89,16 @@ func TestMigrateAndServe(t *testing.T) {
 	if out, err := run(t, "migrate"); err != nil || !strings.HasPrefix(out, "schema version ") {
 		t.Fatalf("migrate: %v\n%s", err, out)
 	}
+	wrong, err := url.Parse(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong.User = url.UserPassword(wrong.User.Username(), "geheim")
+	t.Setenv("PACKSTATION_DATABASE_URL", wrong.String())
+	if out, err := run(t, "serve"); err == nil || !strings.Contains(err.Error(), "password authentication failed") || strings.Contains(out+err.Error(), "geheim") {
+		t.Fatalf("serve with a wrong password: %v\n%s", err, out)
+	}
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
 
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()

@@ -54,6 +54,16 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	}
 	starting, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
+	warning, err := database.Secure(cfg.Database.URL)
+	if err != nil {
+		return fmt.Errorf("database.url: %w", err)
+	}
+	if warning != "" {
+		log.Warn(warning, "setting", "database.url")
+	}
+	if cfg.Database.MigrationURL != "" {
+		log.Warn("the server can see the password of the database owner, who can change audit events: set it only for packstation migrate", "setting", "database.migrationUrl")
+	}
 	db, err := database.Open(starting, cfg.Database.URL)
 	if err != nil {
 		return err

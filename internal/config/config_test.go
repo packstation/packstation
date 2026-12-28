@@ -116,6 +116,72 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestSecretFiles(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	env := map[string]string{}
+	load := func(file string) (Config, error) {
+		return Load(file, func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	}
+	fields := map[string]func(Config) string{
+		"PACKSTATION_DATABASE_URL":             func(c Config) string { return c.Database.URL },
+		"PACKSTATION_DATABASE_MIGRATION_URL":   func(c Config) string { return c.Database.MigrationURL },
+		"PACKSTATION_OIDC_CLIENT_SECRET":       func(c Config) string { return c.Auth.OIDC.ClientSecret },
+		"PACKSTATION_WORKER_JOIN_TOKEN":        func(c Config) string { return c.Worker.JoinToken },
+		"PACKSTATION_QUARANTINE_S3_ACCESS_KEY": func(c Config) string { return c.Storage.Quarantine.S3.AccessKey },
+		"PACKSTATION_QUARANTINE_S3_SECRET_KEY": func(c Config) string { return c.Storage.Quarantine.S3.SecretKey },
+		"PACKSTATION_RELEASE_S3_ACCESS_KEY":    func(c Config) string { return c.Storage.Release.S3.AccessKey },
+		"PACKSTATION_RELEASE_S3_SECRET_KEY":    func(c Config) string { return c.Storage.Release.S3.SecretKey },
+	}
+	for name := range fields {
+		env[name+"_FILE"] = write(name, name+" \n") // a space can belong to a password
+	}
+	file := write("packstation.yaml", "database: {url: \"postgres://from-the-file\"}\n")
+	cfg, err := load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, field := range fields {
+		if got := field(cfg); got != name+" " {
+			t.Errorf("%s_FILE: got %q", name, got)
+		}
+	}
+
+	const name = "PACKSTATION_DATABASE_URL"
+	for what, tt := range map[string]struct{ content, want string }{
+		"no line end": {"a", "a"}, "from Windows": {"a\r\n", "a"}, "only one line end is removed": {"a\n\n", "a\n"},
+	} {
+		env = map[string]string{name + "_FILE": write("one", tt.content)}
+		if cfg, err := load(""); err != nil || cfg.Database.URL != tt.want {
+			t.Errorf("%s: got %q, %v", what, cfg.Database.URL, err)
+		}
+	}
+
+	good := write("good", "geheim")
+	for what, e := range map[string]map[string]string{
+		"both":                       {name: "geheim", name + "_FILE": good},
+		"both, one of them empty":    {name: "", name + "_FILE": good},
+		"empty file":                 {name + "_FILE": write("empty", "")},
+		"only a line end":            {name + "_FILE": write("line", "\n")},
+		"missing file":               {name + "_FILE": filepath.Join(dir, "none")},
+		"no file named":              {name + "_FILE": ""},
+		"directory":                  {name + "_FILE": dir},
+		"the secret instead of file": {name + "_FILE": "geheim"},
+	} {
+		env = e
+		_, err := load("")
+		if err == nil || !strings.Contains(err.Error(), name+"_FILE") || strings.Contains(err.Error(), "geheim") {
+			t.Errorf("%s: got error %v, want one that names the variable and not the secret", what, err)
+		}
+	}
+}
+
 func TestCheckServe(t *testing.T) {
 	oidc := OIDC{Issuer: "https://sso", APIAudiences: []string{"packstation"}, UserIDClaim: "sub", GroupsClaim: "groups"}
 	dir := t.TempDir()

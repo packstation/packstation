@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +34,58 @@ func TestMigrateNeedsBothURLs(t *testing.T) {
 	t.Setenv("PACKSTATION_DATABASE_URL", "postgres://packstation@127.0.0.1:1/p")
 	if _, err := run(t, "migrate"); err == nil || !strings.Contains(err.Error(), "migrationUrl") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// All commands that connect refuse a database on another host if the URL does not say how to protect the connection.
+func TestDatabaseNeedsSSLMode(t *testing.T) {
+	const remote, here = "postgres://u:geheim@db.example.org/p", "postgres://u:geheim@127.0.0.1:1/p" //nolint:gosec // only for this test
+	t.Setenv("PGSSLMODE", "")
+	t.Setenv("PACKSTATION_QUARANTINE_PATH", t.TempDir())
+	t.Setenv("PACKSTATION_RELEASE_PATH", t.TempDir())
+	t.Setenv("PACKSTATION_OIDC_ISSUER", "https://127.0.0.1:1")
+	t.Setenv("PACKSTATION_OIDC_API_AUDIENCES", "packstation")
+	for _, tt := range []struct{ command, url, migrationURL, want string }{
+		{"serve", remote, "", "database.url: the database is on another host"},
+		{"migrate", remote, here, "database.url: the database is on another host"},
+		{"migrate", here, remote, "database.migrationUrl: the database is on another host"},
+		{"block-user usr_x", remote, "", "database.url: the database is on another host"},
+		{"serve", here, "", "database: "},
+		{"migrate", here, here, "database: "},
+	} {
+		t.Setenv("PACKSTATION_DATABASE_URL", tt.url)
+		t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", tt.migrationURL)
+		out, err := run(t, strings.Fields(tt.command)...)
+		if err == nil || !strings.HasPrefix(err.Error(), tt.want) {
+			t.Errorf("%s with %q and %q: %v, want %q", tt.command, tt.url, tt.migrationURL, err, tt.want)
+		} else if strings.Contains(out+err.Error(), "geheim") {
+			t.Errorf("%s shows the password: %v\n%s", tt.command, err, out)
+		}
+	}
+}
+
+func TestServeWarnsAboutTheDatabase(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "url")
+	if err := os.WriteFile(file, []byte("postgres://o:geheim@db.example.org/p\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PACKSTATION_QUARANTINE_PATH", t.TempDir())
+	t.Setenv("PACKSTATION_RELEASE_PATH", t.TempDir())
+	t.Setenv("PACKSTATION_OIDC_ISSUER", "https://127.0.0.1:1")
+	t.Setenv("PACKSTATION_OIDC_API_AUDIENCES", "packstation")
+	t.Setenv("PACKSTATION_DATABASE_URL", "postgres://u:geheim@db.invalid/p?sslmode=disable")
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL_FILE", file)
+	out, err := run(t, "serve")
+	if err == nil {
+		t.Fatal("serve started without a database")
+	}
+	for _, want := range []string{"the connection to the database can be unencrypted", "the server can see the password of the database owner"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no warning %q in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out+err.Error(), "geheim") {
+		t.Errorf("the output shows a password: %v\n%s", err, out)
 	}
 }
 
