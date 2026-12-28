@@ -1,6 +1,7 @@
-{{define "content"}}{{with .Page}}<a class="back" href="/files">{{template "icon" "back"}}Your files</a>
+{{define "content"}}{{with .Page}}<a class="back" href="{{if .Mine}}/files{{else}}/queue{{end}}">{{template "icon" "back"}}{{if .Mine}}Your files{{else}}Release queue{{end}}</a>
 <header class="title"><h1><bdi>{{visible .Name}}</bdi></h1><dl class="meta"><div><dt class="vh">State</dt><dd>{{template "state" .Condition}}</dd></div>
-{{if not .Mine}}<div><dt>By</dt><dd>{{visible .Uploader.Name}}{{template "mark" .Uploader}}</dd></div>{{end}}{{with .Size}}<div><dt>Size</dt><dd class="value">{{.}}</dd></div>{{end}}</dl></header>
+{{if not .Mine}}<div><dt>By</dt><dd>{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}, {{.}}{{end}}</dd></div>
+{{with .Uploader.Email}}<div><dt class="vh">Email of the uploader</dt><dd><a href="mailto:{{.}}">{{visible .}}</a></dd></div>{{end}}{{end}}{{with .Size}}<div><dt>Size</dt><dd class="value">{{.}}</dd></div>{{end}}</dl></header>
 {{with .Problem}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong></div></div>{{end}}
 {{if .Withdraw}}<dialog open id="question" aria-labelledby="question-h" data-from="withdraw"><form class="stack" method="post" action="{{.Address}}/withdraw"><h2 id="question-h">Withdraw this file?</h2><p class="fn"><bdi>{{visible .Name}}</bdi></p><p>This cannot be undone</p>
 <div class="row"><button class="btn btn-stop" type="submit">Withdraw file</button><a class="btn" href="{{.Address}}" data-close autofocus>Keep file</a></div></form></dialog>{{end}}
