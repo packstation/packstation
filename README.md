@@ -3,7 +3,7 @@
 Packstation is a secure file gateway. Uploaded files are quarantined, scanned, and released by policy or approval before they can be downloaded.
 
 > [!WARNING]
-> Packstation is in early development. File uploads are not implemented yet. Sign-in, roles and audit events work. The web interface shows only the roles.
+> Packstation is in early development. File uploads are not implemented yet. Sign-in, roles and audit events work. The web interface shows roles and audit events.
 
 ## How it works
 

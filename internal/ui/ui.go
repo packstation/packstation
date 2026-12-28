@@ -72,6 +72,7 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("GET /access", u.page(u.showAccess))
 	mux.HandleFunc("POST /access/grants/{id}/revoke", u.page(u.revokeRole))
 	mux.HandleFunc("POST /access/everyone", u.page(u.allowEveryone))
+	mux.HandleFunc("GET /audit", u.page(u.showAudit))
 	mux.HandleFunc("POST /sign-out", u.signOut)
 	mux.HandleFunc("/", u.other)
 	return mux
@@ -109,9 +110,12 @@ func forever(next http.Handler) http.Handler {
 // parse reads the templates. Each page is a file that fills the frame.
 func (u *ui) parse() map[string]*template.Template {
 	funcs := template.FuncMap{
-		"asset": func(name string) string { return u.assets + name },
-		"day":   u.day,
-		"until": u.end,
+		"asset":   func(name string) string { return u.assets + name },
+		"day":     u.day,
+		"until":   u.until,
+		"clock":   func(t time.Time) string { return t.In(u.Zone).Format(time.TimeOnly) },
+		"facts":   func(e event) []fact { return e.Facts(u) },
+		"visible": visible,
 	}
 	frame := template.Must(template.New("frame.html").Funcs(funcs).ParseFS(templateFiles, "templates/frame.html"))
 	pages, err := fs.Glob(templateFiles, "templates/pages/*.html")
@@ -130,8 +134,8 @@ const dayFormat = "2 Jan 2006"
 
 func (u *ui) day(t time.Time) string { return t.In(u.Zone).Format(dayFormat) }
 
-// end writes when something ends. A day counts as a whole, so the end of 31 December is midnight on 1 January.
-func (u *ui) end(t time.Time) string {
+// until writes when something ends. A day counts as a whole, so the end of 31 December is midnight on 1 January.
+func (u *ui) until(t time.Time) string {
 	t = t.In(u.Zone)
 	before := t.Add(-time.Nanosecond)
 	if y, m, d := t.Date(); t.Equal(time.Date(y, m, d, 0, 0, 0, 0, u.Zone)) {
@@ -309,6 +313,9 @@ func (v *visit) administration() []link {
 	if v.me.can("rbac:manage") {
 		links = append(links, link{Name: "Access", Path: "/access"})
 	}
+	if v.me.can("audit:read") {
+		links = append(links, link{Name: "Audit", Path: "/audit"})
+	}
 	for i, l := range links {
 		links[i].Current = v.r.URL.Path == l.Path || strings.HasPrefix(v.r.URL.Path, l.Path+"/")
 	}
@@ -323,9 +330,12 @@ type view struct {
 	Page  any
 }
 
+// OnePage reports whether this person has a single page of the administration. It then stands alone in the top bar.
+func (v view) OnePage() bool { return len(v.Admin) == 1 }
+
 // InAdmin reports whether this page has the panel of the administration beside it.
 func (v view) InAdmin() bool {
-	return slices.ContainsFunc(v.Admin, func(l link) bool { return l.Current })
+	return !v.OnePage() && slices.ContainsFunc(v.Admin, func(l link) bool { return l.Current })
 }
 
 func (v *visit) show(status int, page, title string, data any) error {

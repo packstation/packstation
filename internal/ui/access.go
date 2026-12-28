@@ -23,9 +23,9 @@ func (g group) title() string {
 		return "Everyone who signs in"
 	}
 	if g.DisplayName != nil {
-		return *g.DisplayName
+		return visible(*g.DisplayName)
 	}
-	return g.Name
+	return visible(g.Name)
 }
 
 type person struct {
@@ -59,7 +59,7 @@ type grant struct {
 // Name is how the page calls the group or user.
 func (g grant) Name() string {
 	if g.User != nil {
-		return g.User.Name
+		return visible(g.User.Name)
 	}
 	return g.Group.title()
 }
@@ -67,7 +67,7 @@ func (g grant) Name() string {
 // Value is what the token contains, if the page shows another name.
 func (g grant) Value() string {
 	if g.Group != nil && g.Group.DisplayName != nil && g.Group.Name != everyone {
-		return g.Group.Name
+		return visible(g.Group.Name)
 	}
 	return ""
 }
@@ -82,7 +82,7 @@ func (g grant) From() string {
 		names = append(names, from.title())
 	}
 	for _, from := range g.Uploads.Users {
-		names = append(names, from.Name)
+		names = append(names, visible(from.Name))
 	}
 	return list(names)
 }

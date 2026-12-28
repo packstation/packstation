@@ -87,6 +87,9 @@ func (v *visit) explain(no *refusal) error {
 		}
 	default:
 		m.Heading, m.Text, m.Action = "Nothing was changed", no.Message, "Back"
+		if reading {
+			m.Heading, m.Action, m.To = "This page does not work with these values", "Start again", v.r.URL.Path
+		}
 	}
 	return v.show(no.Status, "message", m.Heading, m)
 }

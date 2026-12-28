@@ -41,11 +41,12 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	anAdmin  = `200 {"id":"u-1","name":"Ada Example","groups":[{"name":"local:everyone"},{"name":"research/admins","display_name":"Research admins"}],"permissions":["rbac:manage"]}`
-	aUser    = `200 {"id":"u-2","name":"Uma","groups":[{"name":"local:everyone"}],"permissions":["submissions:create"]}`
-	noGrants = `200 {"items":[],"next_cursor":null}`
-	refused  = `{"code":"forbidden","message":"no","correlation_id":"req-1"}`
-	noOne    = `{"code":"unauthenticated","message":"sign in","correlation_id":"req-1"}`
+	anAdmin   = `200 {"id":"u-1","name":"Ada Example","groups":[{"name":"local:everyone"},{"name":"research/admins","display_name":"Research admins"}],"permissions":["rbac:manage","audit:read"]}`
+	anAuditor = `200 {"id":"u-3","name":"Ines","groups":[],"permissions":["audit:read"]}`
+	aUser     = `200 {"id":"u-2","name":"Uma","groups":[{"name":"local:everyone"}],"permissions":["submissions:create"]}`
+	noGrants  = `200 {"items":[],"next_cursor":null}`
+	refused   = `{"code":"forbidden","message":"no","correlation_id":"req-1"}`
+	noOne     = `{"code":"unauthenticated","message":"sign in","correlation_id":"req-1"}`
 )
 
 func grants(items ...string) string {
@@ -186,6 +187,10 @@ func TestHome(t *testing.T) {
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser})
 	w := ask(h, "GET", "/")
 	has(t, "user", text(w), "Access comes from your groups")
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAuditor, "GET /api/v1/events": noGrants})
+	page := ask(h, "GET", "/audit").Body.String()
+	has(t, "auditor", page, `<a href="/audit" aria-current="page">Audit</a>`)
+	hasNot(t, "auditor", page, "Administration")
 	hasNot(t, "user", w.Body.String(), "Administration", "/access")
 }
 
@@ -195,7 +200,7 @@ func TestAccess(t *testing.T) {
 		"GET /api/v1/grants?limit=200": `200 {"next_cursor":"c&2","items":[` + strings.Join([]string{
 			g("g-1", "admin", "ops", `,"expires_at":"2026-12-31T23:00:00Z","created_by":{"id":"u-1","name":"Ada Example","source":"https://sso"}`),
 			g("g-2", "releaser", "late", `,"expires_at":"2026-12-01T09:30:00Z"`),
-			`{"id":"g-3","role":"releaser","user":{"id":"u-9","name":"<script>alert(1)</script>","source":"local"},"created_at":"2026-12-01T10:00:00Z","uploads_from":{"groups":[{"name":"b"},{"name":"a","display_name":"Team A"}],"users":[{"id":"u-5","name":"Uma","source":"https://sso"}]}}`,
+			`{"id":"g-3","role":"releaser","user":{"id":"u-9","name":"\u202e<script>alert(1)</script>","source":"local"},"created_at":"2026-12-01T10:00:00Z","uploads_from":{"groups":[{"name":"b"},{"name":"a","display_name":"Team A"}],"users":[{"id":"u-5","name":"Uma","source":"https://sso"}]}}`,
 		}, ",") + `]}`,
 		"GET /api/v1/grants?cursor=c%262&limit=200": grants(
 			`{"id":"g-4","role":"auditor","group":{"name":"0f-ee","display_name":"Auditors"},"created_at":"2026-12-01T23:30:00Z"}`,
@@ -206,14 +211,14 @@ func TestAccess(t *testing.T) {
 	has(t, "page", got,
 		"Everything except releasing own uploads ops 31 Dec 2026 Ada Example 1 Dec 2026 Revoke",
 		"late Expired, 1 Dec 2026, 10:30 CET On the host",
-		"&lt;script&gt;alert(1)&lt;/script&gt; Local User Uploads from b, Team A and Uma No end",
+		"[U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; Local User Uploads from b, Team A and Uma No end",
 		"Auditors 0f-ee No end On the host 2 Dec 2026",
 		"Everyone who signs in Off Allow",
 		"Changes the compliance fields None",
 		"new_role ops")
 	hasNot(t, "page", got, "Releases own uploads", "Uploads files and sees their own None")
 	hasNot(t, "page", w.Body.String(), "<script>alert", "<dialog")
-	has(t, "page", w.Body.String(), `aria-label="Revoke Releaser from &lt;script&gt;alert(1)&lt;/script&gt;, uploads from b, Team A and Uma"`, `href="/access?revoke=g-1"`)
+	has(t, "page", w.Body.String(), `aria-label="Revoke Releaser from [U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt;, uploads from b, Team A and Uma"`, `href="/access?revoke=g-1"`)
 }
 
 func TestRevokeQuestion(t *testing.T) {
