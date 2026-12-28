@@ -1,7 +1,7 @@
 name: Checks on demand
 
-# All checks on our own runner, for when a local computer is busy. Push what you want to check to a branch check/<name>,
-# and delete the branch afterwards. There is no trigger for pull requests, so nobody else can run code on the runner.
+# All checks at once, for a change or for several together. Push what you want to check to a branch check/<name>, and
+# delete the branch afterwards.
 on:
   push:
     branches: ["check/**"]
@@ -15,15 +15,15 @@ permissions:
   contents: read
 
 jobs:
-  # The runner does one job at a time. Each one has its own result, and one that fails does not stop the others.
+  # Each target has its own result, and one that fails does not stop the others.
   make:
     name: ${{ matrix.target }}
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        target: [fmt-check tidy-check vet, lint, test, test-db, test-db-login, test-s3, test-dex, test-clamav, test-pages, image, e2e, test-compose]
+        target: [fmt-check tidy-check vet, lint, test, test-db, test-db-login, test-s3, test-dex, test-clamav, test-pages, image, e2e, test-compose, docs]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,11 +31,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: false # the runner keeps its own
+          cache: false # a branch cannot use the cache of another one
+      - name: install podman
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq podman uidmap
       - name: make
         env:
           TARGET: ${{ matrix.target }}
-          CHROME: chromium
         run: |
           free -m
           make $TARGET
