@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -54,6 +55,10 @@ var actions = []actionGroup{
 		{"service_account.disable", "Account off"},
 		{"token.create", "Token created"},
 		{"token.revoke", "Token revoked"},
+		{"local_user.create", "Local user added"},
+		{"local_user.update", "Local user changed"},
+		{"local_user.setup_code", "New setup code"},
+		{"local_user.setup", "Account set up"},
 		{"user.block", "User blocked"},
 		{"user.unblock", "User unblocked"},
 		{"session.create", "Sign-in"},
@@ -106,11 +111,15 @@ type event struct {
 			Value any    `json:"value"`
 		} `json:"answers"`
 	} `json:"compliance"`
-	Details  map[string]any `json:"details"`
-	Reason   string         `json:"reason"`
-	Request  string         `json:"correlation_id"`
-	SourceIP string         `json:"source_ip"`
-	ClientID string         `json:"client_id"`
+	Details map[string]any `json:"details"`
+	About   *struct {      // the user that the details name with an ID
+		person
+		Username string `json:"username"`
+	} `json:"about"`
+	Reason   string `json:"reason"`
+	Request  string `json:"correlation_id"`
+	SourceIP string `json:"source_ip"`
+	ClientID string `json:"client_id"`
 
 	Link string `json:"-"` // opens or closes it
 	Open bool   `json:"-"`
@@ -146,6 +155,17 @@ func (e event) What() string {
 
 func (e event) text(key string) string { s, _ := e.Details[key].(string); return s }
 
+// whom is the user that the event is about, with the ID if there is no name.
+func (e event) whom() string {
+	if e.About == nil || e.About.Name == "" {
+		return cmp.Or(e.text("user_id"), e.text("member_user_id"))
+	}
+	if e.About.Username != "" {
+		return e.About.Name + " (" + e.About.Username + ")"
+	}
+	return e.About.Name
+}
+
 // Setting is what an event is about that is not about a file.
 func (e event) Setting() string {
 	if name := e.text("role"); name != "" {
@@ -159,16 +179,19 @@ func (e event) Setting() string {
 			to = group{Name: to}.title()
 		}
 		if to == "" {
-			to = e.text("user_id")
+			to = e.whom()
 		}
 		return name + " to " + to
 	}
-	for _, key := range []string{"display_name", "group", "name", "policy_version", "form_version", "user_id"} {
+	if name, username := e.text("name"), e.text("username"); name != "" && username != "" {
+		return name + " (" + username + ")"
+	}
+	for _, key := range []string{"display_name", "group", "name", "policy_version", "form_version"} {
 		if s := e.text(key); s != "" {
 			return s
 		}
 	}
-	return ""
+	return e.whom()
 }
 
 type fact struct {
@@ -197,6 +220,9 @@ func (e event) Facts(u *ui) []fact {
 			}
 		}
 		add("Form", e.Compliance.Version, true)
+	}
+	if e.About != nil && e.text("username") == "" { // otherwise the name is there already
+		add("User", e.whom(), false)
 	}
 	keys := make([]string, 0, len(e.Details))
 	for key := range e.Details {

@@ -190,3 +190,41 @@ func TestMembers(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoveYourself(t *testing.T) {
+	const (
+		path  = "/access/groups/grp_1"
+		me    = `{"id":"mbr_1","user":{"id":"u-1","name":"Ada Example","source":"https://sso"},"group":null}`
+		mine  = `{"id":"mbr_2","user":null,"group":{"id":"grp_4","name":"research/admins","display_name":null,"kind":"directory","seen":true}}`
+		other = `{"id":"mbr_3","user":{"id":"u-9","name":"Uma","source":"https://sso"},"group":null}`
+	)
+	ada := strings.Replace(anAdmin, `"groups":[`, `"groups":[{"name":"local:team"},`, 1)
+	here := g("g-1", "admin", "local:team", "")
+	for name, tt := range map[string]struct {
+		members, grants string
+		asks            string // about this member
+	}{
+		"as a user":            {grants(other, me), grants(here), "mbr_1"},
+		"through a group":      {grants(other, mine), grants(here), "mbr_2"},
+		"both, one stays":      {grants(me, mine), grants(here), ""},
+		"no role":              {grants(me), noGrants, ""},
+		"another role":         {grants(me), grants(g("g-1", "auditor", "local:team", "")), ""},
+		"expired":              {grants(me), grants(g("g-1", "admin", "local:team", `,"expires_at":"2026-12-01T00:00:00Z"`)), ""},
+		"admin somewhere else": {grants(me), grants(here, g("g-2", "admin", "research/admins", "")), ""},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": ada, "GET /api/v1" + strings.TrimPrefix(path, "/access"): "200 " + teamGroup + `,"used_by":["grant"]}`, "GET /api/v1/groups/grp_1/members": tt.members, listGrants: tt.grants})
+		for _, id := range []string{"mbr_1", "mbr_2", "mbr_3"} {
+			page := ask(h, "GET", path+"?remove="+id).Body.String()
+			if asked := strings.Contains(page, "You lose the role Admin"); asked != (id == tt.asks) {
+				t.Errorf("%s: asked about %s: %t", name, id, asked)
+			}
+		}
+		page := ask(h, "GET", path).Body.String()
+		if link := strings.Contains(page, path+"?remove="); link != (tt.asks != "") {
+			t.Errorf("%s: a question before one is removed: %t", name, link)
+		}
+		if strings.Contains(tt.members, "mbr_3") {
+			has(t, name, page, `action="`+path+`/members/mbr_3/remove"`)
+		}
+	}
+}

@@ -116,3 +116,23 @@ func TestAuditPages(t *testing.T) {
 		t.Errorf("no rights: %d", w.Code)
 	}
 }
+
+func TestAuditNames(t *testing.T) {
+	const jane, id = `,"about":{"id":"usr_1","name":"Jane\u202e","source":"local","username":"jane"}`, `"user_id":"usr_1"`
+	list := grants(
+		ev("e-1", "2026-12-27T10:00:00Z", "grant.create", "ok", `,"details":{"role":"auditor",`+id+`}`+jane),
+		ev("e-2", "2026-12-27T09:00:00Z", "group.add_member", "ok", `,"details":{"group":"local:team","member_user_id":"usr_1"}`+jane),
+		ev("e-3", "2026-12-27T08:00:00Z", "user.block", "ok", `,"details":{`+id+`},"about":{"id":"usr_1","name":"Ada","source":"https://sso"}`),
+		ev("e-4", "2026-12-27T07:00:00Z", "user.block", "ok", `,"details":{"user_id":"usr_2"},"about":null`),
+		ev("e-5", "2026-12-27T06:00:00Z", "local_user.update", "ok", `,"details":{`+id+`,"username":"jane","name":"Jane D."}`+jane),
+	)
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: list})
+	has(t, "rows", text(ask(h, "GET", "/audit")), "Role granted Auditor to Jane[U&#43;202E] (jane)", "Member added local:team", "User blocked Ada", "User blocked usr_2", "Local user changed Jane D. (jane)")
+	for event, want := range map[string]string{"e-2": "User Jane[U&#43;202E] (jane) Group local:team Member user ID usr_1", "e-3": "User Ada User ID usr_1", "e-4": "User ID usr_2", "e-5": "Name Jane D. User ID usr_1 Username jane"} {
+		got := text(ask(h, "GET", "/audit?event="+event))
+		has(t, event, got, want)
+		if event == "e-5" {
+			hasNot(t, event, got, "User Jane")
+		}
+	}
+}
