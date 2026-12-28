@@ -57,14 +57,14 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
     install -m 644 /path/to/privkey.pem secrets/tls/tls.key
     ```
 
-    When you renew the certificate, repeat the last two commands and run `docker compose -f main.yaml exec nginx nginx -s reload`.
+    When you renew the certificate, repeat the last two commands and run `docker compose -f compose.main.yaml exec nginx nginx -s reload`.
 
-6. **Set the address** `ui.publicUrl` in `packstation.yaml`. To sign in with an identity provider, add `auth.oidc` there and remove the comments in front of `oidc-client-secret` in `main.yaml`. See [Sign-in](sign-in.md) and [Configuration](configuration.md).
+6. **Set the address** `ui.publicUrl` in `packstation.yaml`. To sign in with an identity provider, add `auth.oidc` there and remove the comments in front of `oidc-client-secret` in `compose.main.yaml`. See [Sign-in](sign-in.md) and [Configuration](configuration.md).
 
 7. **Create the first admin:**
 
     ```bash
-    docker compose -f main.yaml run --rm main init --admin-user ada
+    docker compose -f compose.main.yaml run --rm main init --admin-user ada
     ```
 
     This starts the database, creates the tables and the CA for workers, and prints a setup code. With an identity provider, use `--admin-group` and the name of a group instead.
@@ -72,7 +72,7 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
 8. **Start Packstation:**
 
     ```bash
-    docker compose -f main.yaml up -d
+    docker compose -f compose.main.yaml up -d
     ```
 
 9. **Open the address.** At `/setup`, use the setup code to choose a password and connect an authenticator app.
@@ -96,20 +96,20 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
 3. **Start everything together.** Use both files in every command from now on.
 
     ```bash
-    docker compose -f main.yaml -f worker.yaml up -d
+    docker compose -f compose.main.yaml -f compose.worker.yaml up -d
     ```
 
 4. **Check the log:**
 
     ```bash
-    docker compose -f main.yaml -f worker.yaml logs -f worker
+    docker compose -f compose.main.yaml -f compose.worker.yaml logs -f worker
     ```
 
     After about a minute, it shows `the scanner works`. Until then, the worker reports that it cannot reach ClamAV.
 
 ### Worker on another host
 
-1. In `main.yaml`, remove the comment in front of `ports`. Set an address that is only reachable for the other host. Run `docker compose -f main.yaml up -d` again.
+1. In `compose.main.yaml`, remove the comment in front of `ports`. Set an address that is only reachable for the other host. Run `docker compose -f compose.main.yaml up -d` again.
 2. Copy `deploy` to the other host, and run the next commands there in its directory `compose`.
 3. Make the image available on that host: use a registry, or copy it with `docker save` and `docker load`.
 4. Create `.env`. The URL has a name or address of the main instance. It does not have to be in a certificate:
@@ -130,8 +130,8 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
 6. Start the worker and check its log:
 
     ```bash
-    docker compose -f worker.yaml up -d
-    docker compose -f worker.yaml logs -f worker
+    docker compose -f compose.worker.yaml up -d
+    docker compose -f compose.worker.yaml logs -f worker
     ```
 
 ### More workers
@@ -222,7 +222,7 @@ Back up the database first, and the files after it. Then every file that the dat
 
 ```bash
 umask 077 # only you can read the new file
-docker compose -f main.yaml exec -T database pg_dump -Fc packstation > packstation.dump
+docker compose -f compose.main.yaml exec -T database pg_dump -Fc packstation > packstation.dump
 ```
 
 ## Restore
@@ -232,8 +232,8 @@ A restored database is out of date: users that you blocked after the backup can 
 1. **Restore the database** into an empty volume:
 
     ```bash
-    docker compose -f main.yaml up -d --wait database
-    docker compose -f main.yaml exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
+    docker compose -f compose.main.yaml up -d --wait database
+    docker compose -f compose.main.yaml exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
     ```
 
     Restore the other volumes too. Use the newest copy of the two keys.
@@ -241,7 +241,7 @@ A restored database is out of date: users that you blocked after the backup can 
 2. **Turn on restore mode** before you start `main`:
 
     ```bash
-    docker compose -f main.yaml run --rm main restored
+    docker compose -f compose.main.yaml run --rm main restored
     ```
 
     This ends all browser sessions, join tokens and setup codes, and stops releases that were not complete. The output lists the admins of the restored database.
@@ -249,13 +249,13 @@ A restored database is out of date: users that you blocked after the backup can 
 3. **Block former admins.** An admin that you removed after the backup is an admin again. Repeat for each one:
 
     ```bash
-    docker compose -f main.yaml run --rm main block-user ada@example.org
+    docker compose -f compose.main.yaml run --rm main block-user ada@example.org
     ```
 
 4. **Start Packstation:**
 
     ```bash
-    docker compose -f main.yaml up -d
+    docker compose -f compose.main.yaml up -d
     ```
 
     Everyone except admins sees that Packstation was restored. Their API requests, and those of service accounts, get `503` with `restore_mode`. Uploads, scans and releases are paused, also for admins.
@@ -293,7 +293,7 @@ Restore mode should not last longer than a week. Workers cannot renew their cert
 A dump and restore for a new server or a new major version of PostgreSQL looks like a restore, and so does `pg_upgrade`. Stop `main` before you begin. Then run this instead of step 2:
 
 ```bash
-docker compose -f main.yaml run --rm main restored --moved
+docker compose -f compose.main.yaml run --rm main restored --moved
 ```
 
 Nothing is ended, and restore mode stays off. A standby that takes over needs no command.
@@ -301,9 +301,9 @@ Nothing is ended, and restore mode stays off. A standby that takes over needs no
 ## Update
 
 1. Back up the database.
-2. Copy the new `deploy` over the old one, and keep `packstation.yaml`, `.env`, `secrets` and your changes in `main.yaml` and `nginx.conf`.
+2. Copy the new `deploy` over the old one, and keep `packstation.yaml`, `.env`, `secrets` and your changes in `compose.main.yaml` and `nginx.conf`.
 3. Set the new version of the image in `.env`.
-4. Run `docker compose -f main.yaml -f worker.yaml up -d`, or without `worker.yaml` if you do not use it on this host. `migrate` updates the tables before `main` starts.
-5. Update the workers on other hosts one by one. Copy the new `deploy` there too, set the new version in `.env`, and run `docker compose -f worker.yaml up -d`. Wait until the log shows `the scanner works` before you update the next one.
+4. Run `docker compose -f compose.main.yaml -f compose.worker.yaml up -d`, or without `compose.worker.yaml` if you do not use it on this host. `migrate` updates the tables before `main` starts.
+5. Update the workers on other hosts one by one. Copy the new `deploy` there too, set the new version in `.env`, and run `docker compose -f compose.worker.yaml up -d`. Wait until the log shows `the scanner works` before you update the next one.
 
 Always update the main instance first. A worker of the release before keeps working, but update it soon: it can miss something that a newer one reports.

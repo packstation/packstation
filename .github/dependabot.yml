@@ -41,6 +41,17 @@ updates:
       images:
         patterns: ["*"]
 
+  # It finds files with names such as compose.main.yaml, and cannot update an image behind a YAML anchor.
+  - package-ecosystem: docker-compose
+    directory: /deploy/compose
+    cooldown:
+      default-days: 7 # let a bad release get yanked before we take it
+    schedule:
+      interval: weekly
+    groups:
+      compose:
+        patterns: ["*"]
+
   - package-ecosystem: npm
     directory: /.github/release
     cooldown:

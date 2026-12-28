@@ -22,7 +22,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 
 ## Start a worker with Compose
 
-[deploy/compose/worker.yaml](../deploy/compose/worker.yaml) runs a worker, ClamAV and the updates of its signatures. See [Deployment](deployment.md#add-a-worker) for the steps.
+[deploy/compose/compose.worker.yaml](../deploy/compose/compose.worker.yaml) runs a worker, ClamAV and the updates of its signatures. See [Deployment](deployment.md#add-a-worker) for the steps.
 
 The rest of this page is for a worker without Compose.
 
@@ -53,7 +53,7 @@ A worker scans 2 files at the same time. To change this, set [`worker.parallel`]
 | 6 | 7 | 10 GB | 28 GB |
 | 8 | 9 | 12 GB | 36 GB |
 
-`MaxThreads` must be higher than `worker.parallel`, because a scan can go on in ClamAV after the worker was restarted. With Compose, set `PACKSTATION_WORKER_PARALLEL` for `worker` in `worker.yaml`, and `mem_limit` and `cpus` for `clamav`.
+`MaxThreads` must be higher than `worker.parallel`, because a scan can go on in ClamAV after the worker was restarted. With Compose, set `PACKSTATION_WORKER_PARALLEL` for `worker` in `compose.worker.yaml`, and `mem_limit` and `cpus` for `clamav`.
 
 [Add another worker](deployment.md#more-workers) instead if the host has no more memory or processors, or if scans must go on while a worker is updated or fails.
 
