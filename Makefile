@@ -5,6 +5,7 @@ LDFLAGS := -X github.com/podcd/packstation/internal/cli.Version=$(VERSION)
 DIST    := dist
 GO      ?= go
 IMAGE   ?= packstation:$(VERSION)
+ENGINE  ?= podman
 # Keep in sync with .github/workflows/ci.yml.
 GOLANGCILINT_VERSION ?= v2.16.0
 
@@ -27,7 +28,7 @@ build:
 
 ## image: build the container image
 image:
-	podman build --build-arg VERSION=$(VERSION) -t $(IMAGE) -f Containerfile .
+	$(ENGINE) build --build-arg VERSION=$(VERSION) -t $(IMAGE) -f Containerfile .
 
 ## dev: run Packstation with a new database and test users (needs podman; PORT=8080)
 dev: build
