@@ -140,6 +140,9 @@ type Uploads struct {
 	MinFreeBytes      int64 `yaml:"minFreeBytes"`      // that uploads leave on the disk (PACKSTATION_UPLOADS_MIN_FREE_BYTES)
 	// KeepFinished is how long the bytes stay in quarantine after a submission has ended (PACKSTATION_UPLOADS_KEEP_FINISHED).
 	KeepFinished time.Duration `yaml:"keepFinished"`
+	// KeepWaiting is how long a submission can wait for a scan or a person until it is cancelled; 0: for ever
+	// (PACKSTATION_UPLOADS_KEEP_WAITING).
+	KeepWaiting time.Duration `yaml:"keepWaiting"`
 }
 
 // maxFile is the largest file that the scanner can read.
@@ -197,7 +200,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			Session: Session{Idle: time.Hour, Max: 12 * time.Hour},
 		},
 		Jobs:    Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second},
-		Uploads: Uploads{MaxBytes: maxFile, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, KeepFinished: 7 * 24 * time.Hour},
+		Uploads: Uploads{MaxBytes: maxFile, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, KeepFinished: 7 * 24 * time.Hour, KeepWaiting: 30 * 24 * time.Hour},
 		UI:      UI{TimeZone: "UTC"},
 		Worker:  Worker{Parallel: 2, MaxScanTime: 21 * time.Minute},
 	}
@@ -308,6 +311,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"PACKSTATION_JOBS_PAUSE":            &cfg.Jobs.Pause,
 		"PACKSTATION_SESSION_IDLE":          &cfg.Auth.Session.Idle,
 		"PACKSTATION_UPLOADS_KEEP_FINISHED": &cfg.Uploads.KeepFinished,
+		"PACKSTATION_UPLOADS_KEEP_WAITING":  &cfg.Uploads.KeepWaiting,
 		"PACKSTATION_SESSION_MAX":           &cfg.Auth.Session.Max,
 		"PACKSTATION_WORKER_MAX_SCAN_TIME":  &cfg.Worker.MaxScanTime,
 	} {
@@ -459,8 +463,8 @@ func (c Config) CheckServe() error {
 	}
 	if u := c.Uploads; u.MaxBytes < 1 || u.MaxBytes > maxFile || u.MaxOpen < 1 || u.MaxRunning < 1 || u.MaxRunningPerUser < 1 {
 		return fmt.Errorf("uploads: maxBytes must be from 1 to %d, and maxOpen, maxRunning and maxRunningPerUser at least 1", maxFile)
-	} else if u.MaxUserBytes < u.MaxBytes || u.MaxTotalBytes != 0 && u.MaxTotalBytes < u.MaxBytes || u.MinFreeBytes < 0 || u.KeepFinished < 0 {
-		return errors.New("uploads: maxUserBytes and maxTotalBytes must be at least maxBytes, or maxTotalBytes 0 for no limit; minFreeBytes and keepFinished cannot be negative")
+	} else if u.MaxUserBytes < u.MaxBytes || u.MaxTotalBytes != 0 && u.MaxTotalBytes < u.MaxBytes || u.MinFreeBytes < 0 || u.KeepFinished < 0 || u.KeepWaiting < 0 {
+		return errors.New("uploads: maxUserBytes and maxTotalBytes must be at least maxBytes, or maxTotalBytes 0 for no limit; minFreeBytes, keepFinished and keepWaiting cannot be negative")
 	}
 	q, r := c.Storage.Quarantine, c.Storage.Release
 	if err := q.check(); err != nil {

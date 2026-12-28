@@ -96,6 +96,12 @@ var transitions = []struct {
 	{Inspecting, Cancelled, audit.User, "submission.cancel"},
 	{InspectionFailed, Cancelled, audit.User, "submission.cancel"},
 	{PendingRelease, Cancelled, audit.User, "submission.cancel"},
+
+	// waited for too long
+	{Quarantined, Cancelled, audit.System, "submission.cancel"},
+	{InspectionFailed, Cancelled, audit.System, "submission.cancel"},
+	{PendingRelease, Cancelled, audit.System, "submission.cancel"},
+	{ReleaseFailed, Cancelled, audit.System, "submission.cancel"},
 }
 
 func action(from, to State, by string) (string, bool) {

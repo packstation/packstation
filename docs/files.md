@@ -25,7 +25,7 @@ Select a file to see what happened to it: the answers given at the upload, its S
 | Release failed | `RELEASE_FAILED` | The copy failed, or the release expired before it was complete. A releaser can [retry it](release-queue.md#retry-a-failed-release). |
 | Released | `RELEASED` | The file can be [downloaded](downloads.md) |
 | Rejected | `REJECTED` | The file is not released |
-| Cancelled | `CANCELLED` | The file was withdrawn, or the upload was not complete in time |
+| Cancelled | `CANCELLED` | The file was withdrawn, the upload was not complete in time, or the file [waited for too long](#files-that-wait-for-too-long) |
 | Revoked | `REVOKED` | The file can no longer be downloaded |
 | Expired | `EXPIRED` | The time for downloads is over |
 
@@ -58,7 +58,7 @@ The verdict does not release a file. The policy decides what happens next. Its d
 
 ## Scan a file again
 
-A file in the state Scan incomplete stays there until you scan it again or withdraw it. Requires the `releaser` role.
+A file in the state Scan incomplete stays there until you scan it again or withdraw it, for [30 days at most](#files-that-wait-for-too-long). Requires the `releaser` role.
 
 Select **Scan again** on the page of the file, or in [Shipments](release-queue.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file in which malware was found.
 
@@ -69,3 +69,9 @@ If the server log says that a file in quarantine is missing, first check that it
 Open the file and select **Withdraw file**. This cannot be undone. It works in the states Uploading, Waiting for scan, Scanning, Scan incomplete and Waiting for release.
 
 With the API, call `POST /api/v1/submissions/{id}/cancel`.
+
+## Files that wait for too long
+
+If nothing happens to a file for 30 days, Packstation withdraws it, and the uploader can read why. This applies in the states Waiting for scan, Scan incomplete, Waiting for release and Release failed. Every change of the state begins a new period. After a [restore](deployment.md#restore), the period begins at the end of restore mode.
+
+An admin can change the time with [`uploads.keepWaiting`](configuration.md#uploads). With the API, `cancelled_after` of the submission is the time at which the file is withdrawn.
