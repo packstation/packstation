@@ -19,12 +19,12 @@ INSERT INTO grants (id, role, user_id, from_groups, from_users)
 SELECT 'grt_limited', 'releaser', id, '{finance}', '{}' FROM users WHERE email = 'uma@example.org';
 
 CREATE TEMP TABLE files AS
-SELECT 'sub_' || lower(state) AS id, u.id AS uploader, f.name, f.state, f.reason, now() - age::interval AS created_at
+SELECT 'sub_' || lower(replace(state, '_', '')) AS id, u.id AS uploader, f.name, f.state, f.reason, now() - age::interval AS created_at
 FROM users u, (VALUES
   ('RECEIVING', 'notes.txt', NULL, '10 minutes'),
   ('QUARANTINED', 'data set.zip', NULL, '20 minutes'),
   ('INSPECTING', 'site-export.zip', NULL, '30 minutes'),
-  ('INSPECTION_FAILED', 'driver.msi', 'A scanner did not answer', '2 hours'),
+  ('INSPECTION_FAILED', 'driver.msi', 'clamav could not scan the file.', '2 hours'),
   ('PENDING_RELEASE', 'human-genome-assembly_T2T-CHM13v2.0_research-cologne_2026-12-27_final_v3.tar.zst', NULL, '26 hours'),
   ('RELEASING', 'firmware.bin', NULL, '1 day'),
   ('RELEASED', 'measurements-january.csv', NULL, '3 days'),
@@ -42,23 +42,93 @@ FROM files;
 INSERT INTO objects (id, submission_id, digest, bytes, storage_key)
 SELECT 'obj_' || id, id, encode(sha256(id::bytea), 'hex'), 1420000000, id FROM files WHERE state NOT IN ('RECEIVING', 'CANCELLED');
 
--- More for the release queue: other uploaders, a misleading name, nobody named, many groups.
+-- More for the release queue: other uploaders, a misleading name, no audience, many groups, every result of a scan.
 INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_reason, state_changed_at) VALUES
   ('sub_more1', 'usr_tomas', '{staff}', 'driver-package-signed.exe', '{"groups": ["staff"]}', '{main}', now() - interval '28 hours', 'PENDING_RELEASE', NULL, now()),
   ('sub_more2', 'usr_james', '{finance}', U&'invoice\202Efdp.exe', '{"groups": ["finance"]}', '{main}', now() - interval '55 minutes', 'PENDING_RELEASE', NULL, now()),
   ('sub_more3', 'usr_james', '{finance,finance-leads,staff,auditors,company/departments/very-long-department-name/platform-engineering-and-operations}', 'audit-evidence.zip', '{"uploader": true, "groups": ["auditors", "finance", "finance-leads", "research", "staff"]}', '{main}', now() - interval '3 hours', 'PENDING_RELEASE', NULL, now()),
   ('sub_more4', 'usr_tomas', '{staff}', 'nightly-build-4412.tar.zst', NULL, '{main}', now() - interval '8 minutes', 'PENDING_RELEASE', NULL, now()),
-  ('sub_more5', 'usr_tomas', '{staff}', 'terrain-maps-north.tar', '{"groups": ["research"]}', '{main}', now() - interval '6 hours', 'RELEASE_FAILED', 'The copy did not match', now());
+  ('sub_more5', 'usr_tomas', '{staff}', 'terrain-maps-north.tar', '{"groups": ["research"]}', '{main}', now() - interval '6 hours', 'RELEASE_FAILED', 'The copy did not match.', now()),
+  ('sub_more6', 'usr_james', '{finance}', 'helper.exe', '{"groups": ["finance"]}', '{main}', now() - interval '2 days', 'REJECTED', 'clamav found malware. The policy does not allow the release.', now()),
+  ('sub_more7', 'usr_james', '{finance}', 'sensor-logs-2026-12.tar.gz', '{"groups": ["finance"]}', '{main}', now() - interval '4 hours', 'INSPECTION_FAILED', 'clamav could not scan the file.', now()),
+  ('sub_more8', 'usr_james', '{finance}', 'plate-scans.zip', '{"groups": ["finance"]}', '{main}', now() - interval '5 hours', 'INSPECTING', NULL, now()),
+  ('sub_more9', 'usr_james', '{finance}', 'ledger.ods', '{"groups": ["finance"]}', '{main}', now() - interval '7 hours', 'INSPECTION_FAILED', 'clamav scanned the file with signatures that are too old.', now());
 INSERT INTO objects (id, submission_id, digest, bytes, storage_key)
 SELECT 'obj_' || id, id, encode(sha256(id::bytea), 'hex'), 48210932, id FROM submissions WHERE id LIKE 'sub_more%';
 
-INSERT INTO audit_events (id, time, actor_type, actor_id, actor_name, actor_source, action, result, submission_id, old_state, new_state, reason, correlation_id)
-SELECT 'evt_' || id, created_at + interval '9 minutes', 'user', uploader, 'Uma Example', 'https://sso.example.org', 'submission.state_changed', 'ok', id, 'RECEIVING', state, reason, 'pages'
-FROM files;
-INSERT INTO audit_events (id, time, actor_type, action, result, submission_id, old_state, new_state, reason, correlation_id)
-SELECT 'evt_' || id || step, created_at + minutes * interval '1 minute', 'system', 'submission.state_changed', 'ok', id, old, new, CASE new WHEN state THEN state_reason END, 'pages'
-FROM submissions, (VALUES (1, 0, NULL, 'RECEIVING'), (2, 1, 'RECEIVING', 'QUARANTINED'), (3, 2, 'QUARANTINED', 'INSPECTING'), (4, 4, 'INSPECTING', 'EVALUATING'), (5, 4, 'EVALUATING', 'PENDING_RELEASE')) AS way (step, minutes, old, new)
-WHERE id LIKE 'sub_more%';
+-- The way of each file, one minute for each step, and the scans on it. A round is the minute when its scans started.
+CREATE TEMP TABLE ways AS
+SELECT s.id, s.created_at, s.state_reason AS reason, string_to_array(CASE
+  WHEN s.id IN ('sub_more1', 'sub_pendingrelease', 'sub_more8') THEN 'RECEIVING QUARANTINED INSPECTING INSPECTION_FAILED QUARANTINED INSPECTING'
+    || CASE s.state WHEN 'INSPECTING' THEN '' ELSE ' EVALUATING PENDING_RELEASE' END
+  WHEN s.state = 'RECEIVING' THEN 'RECEIVING'
+  WHEN s.state = 'CANCELLED' THEN 'RECEIVING CANCELLED'
+  WHEN s.state = 'QUARANTINED' THEN 'RECEIVING QUARANTINED'
+  WHEN s.state = 'INSPECTING' THEN 'RECEIVING QUARANTINED INSPECTING'
+  WHEN s.id IN ('sub_inspectionfailed', 'sub_more7') THEN 'RECEIVING QUARANTINED INSPECTING INSPECTION_FAILED'
+  WHEN s.id = 'sub_rejected' THEN 'RECEIVING QUARANTINED INSPECTING EVALUATING PENDING_RELEASE REJECTED'
+  WHEN s.state = 'RELEASING' THEN 'RECEIVING QUARANTINED INSPECTING EVALUATING PENDING_RELEASE RELEASING'
+  WHEN s.state = 'RELEASE_FAILED' THEN 'RECEIVING QUARANTINED INSPECTING EVALUATING PENDING_RELEASE RELEASING RELEASE_FAILED'
+  WHEN s.state = 'RELEASED' THEN 'RECEIVING QUARANTINED INSPECTING EVALUATING RELEASING RELEASED'
+  WHEN s.state IN ('REVOKED', 'EXPIRED') THEN 'RECEIVING QUARANTINED INSPECTING EVALUATING RELEASING RELEASED ' || s.state
+  ELSE 'RECEIVING QUARANTINED INSPECTING EVALUATING ' || s.state END, ' ') AS states
+FROM submissions s;
+
+CREATE TEMP TABLE scans (submission text, round int, scanner text, status text, error text, verdict text, finding text, gap text);
+INSERT INTO scans VALUES
+  ('sub_inspectionfailed', 1, 'clamav', 'failed', 'There was no answer in time.', NULL, NULL, NULL),
+  ('sub_inspecting', 1, 'clamav', 'waiting', 'There was no answer in time.', NULL, NULL, NULL),
+  ('sub_quarantined', 1, 'clamav', 'waiting', NULL, NULL, NULL, NULL),
+  ('sub_pendingrelease', 1, 'clamav', 'failed', 'There was no answer in time.', NULL, NULL, NULL),
+  ('sub_pendingrelease', 4, 'clamav', 'finished', NULL, 'CLEAN', NULL, NULL),
+  ('sub_more1', 1, 'clamav', 'finished', NULL, 'SUSPICIOUS', 'Heuristics.PE.PackedSection', NULL),
+  ('sub_more1', 1, 'yara', 'failed', 'The connection was lost.', NULL, NULL, NULL),
+  ('sub_more1', 4, 'clamav', 'finished', NULL, 'CLEAN', NULL, NULL),
+  ('sub_more1', 4, 'yara', 'finished', NULL, 'CLEAN', NULL, NULL),
+  ('sub_more2', 1, 'clamav', 'finished', NULL, 'SUSPICIOUS', 'Heuristics.Phishing.Email.SpoofedDomain.With.A.Very.Long.Name.And-No-Spaces-To-Break-It-Between-Lines', NULL),
+  ('sub_more3', 1, 'clamav', 'finished', NULL, 'UNKNOWN', 'Heuristics.Encrypted.Zip', 'Encrypted content'),
+  ('sub_more3', 1, 'yara', 'finished', NULL, 'CLEAN', NULL, NULL),
+  ('sub_more6', 1, 'clamav', 'finished', NULL, 'MALICIOUS', 'Win.Trojan.Sample-1024', NULL),
+  ('sub_more7', 1, 'clamav', 'failed', 'The stored file has changed.', NULL, NULL, NULL),
+  ('sub_more7', 1, 'yara', 'finished', NULL, 'CLEAN', NULL, NULL),
+  ('sub_more8', 1, 'clamav', 'failed', 'There was no answer in time.', NULL, NULL, NULL),
+  ('sub_more8', 4, 'clamav', 'running', 'The connection was lost.', NULL, NULL, NULL),
+  ('sub_more8', 4, 'yara', 'finished', NULL, 'CLEAN', NULL, NULL);
+INSERT INTO scans SELECT id, 1, 'clamav', 'finished', NULL, 'CLEAN', NULL, NULL FROM ways WHERE 'EVALUATING' = ANY (states) AND id NOT IN (SELECT submission FROM scans);
+
+INSERT INTO jobs (id, submission_id, kind, scanner, status, attempts, error, holder, taken_at, held_until, run_after, created_at)
+SELECT 'job_' || submission || round || scanner, submission, 'scan', scanner, status, CASE WHEN status = 'failed' THEN 3 ELSE 1 END, error,
+  'cmp_2', now(), now() + interval '1 day', now() + interval '1 day', created_at + round * interval '1 minute'
+FROM scans JOIN ways ON id = submission;
+INSERT INTO evidence (id, job_id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, engine_version, signature_version, signature_time, started_at, finished_at)
+SELECT 'evd_' || submission || round || scanner, 'job_' || submission || round || scanner, verdict,
+  CASE WHEN finding IS NULL THEN '[]' ELSE jsonb_build_array(jsonb_build_object('code', finding, 'summary', finding)) END,
+  CASE WHEN gap IS NULL THEN '{}' ELSE ARRAY[gap] END, o.digest, o.bytes, '1.0.0', '1.4.3', '27861',
+  w.created_at - CASE submission WHEN 'sub_more9' THEN interval '9 days' ELSE interval '5 hours' END,
+  w.created_at + (round + 1) * interval '1 minute', w.created_at + (round + 2) * interval '1 minute'
+FROM scans JOIN ways w ON w.id = submission JOIN objects o ON o.submission_id = submission WHERE verdict IS NOT NULL;
+
+INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at)
+SELECT 'evl_' || s.id, s.id, false, 1, o.digest, s.uploader_groups, '{}', s.requested_audience, s.requested_destinations,
+  CASE WHEN s.id = 'sub_more6' THEN 'DENY' WHEN s.id = 'sub_more9' THEN 'INDETERMINATE' WHEN s.state IN ('RELEASED', 'REVOKED', 'EXPIRED') THEN 'ALLOW_AUTOMATIC' ELSE 'REQUIRE_APPROVAL' END,
+  CASE WHEN s.id = 'sub_more6' THEN 'malicious' WHEN s.id = 'sub_more9' THEN 'signatures_too_old' WHEN s.id IN ('sub_more1', 'sub_more2') THEN 'suspicious' WHEN s.id = 'sub_more3' THEN 'unknown'
+    WHEN s.id IN ('sub_more4', 'sub_pendingrelease') THEN 'default' ELSE 'rule' END,
+  CASE WHEN s.id IN ('sub_more1', 'sub_more2', 'sub_more3', 'sub_more6', 'sub_more9') THEN 'clamav' END,
+  CASE WHEN s.id NOT IN ('sub_more1', 'sub_more2', 'sub_more3', 'sub_more4', 'sub_more6', 'sub_more9', 'sub_pendingrelease') THEN 'research-to-itself' END,
+  s.created_at + interval '7 days', s.created_at + interval '6 minutes'
+FROM submissions s JOIN ways w ON w.id = s.id JOIN objects o ON o.submission_id = s.id WHERE 'EVALUATING' = ANY (w.states);
+INSERT INTO evaluation_evidence (evaluation_id, evidence_id)
+SELECT 'evl_' || submission, 'evd_' || submission || round || scanner FROM scans JOIN ways ON id = submission WHERE verdict IS NOT NULL AND 'EVALUATING' = ANY (states);
+
+-- The last change is by a person if only a person can make it, and so is a new scan.
+INSERT INTO audit_events (id, time, actor_type, actor_id, actor_name, actor_source, action, result, submission_id, old_state, new_state, evaluation_id, reason, correlation_id)
+SELECT 'evt_' || w.id || n, w.created_at + (n - 1) * interval '1 minute', CASE WHEN by_person THEN 'user' ELSE 'system' END,
+  CASE WHEN by_person THEN 'usr_james' END, CASE WHEN by_person THEN 'James Okafor' END, CASE WHEN by_person THEN 'https://sso.example.org' END,
+  'submission.state_changed', 'ok', w.id, states[n - 1], states[n], CASE WHEN states[n - 1] = 'EVALUATING' THEN 'evl_' || w.id END,
+  CASE WHEN n = cardinality(states) THEN reason END, 'pages'
+FROM ways w, LATERAL generate_subscripts(states, 1) n,
+  LATERAL (SELECT states[n] = 'REVOKED' OR coalesce(states[n - 1] = 'PENDING_RELEASE' OR states[n - 1] = 'INSPECTION_FAILED', false) AS by_person) p
+ORDER BY w.created_at, w.id, n;
 
 -- More than one page of the audit log.
 INSERT INTO audit_events (id, time, actor_type, actor_id, actor_name, actor_source, action, result, reason, correlation_id)

@@ -31,7 +31,7 @@ chrome.stdio[4].setEncoding('utf8').on('data', (text) => {
     if (id) answers.get(id)(error ? Promise.reject(new Error(error.message)) : result);
     else if (method === 'Page.loadEventFired') loaded();
     else if (method === 'Runtime.exceptionThrown') problem(`script: ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text}`, here);
-    else if (method === 'Network.responseReceived' && params.response.status >= 500) problem(`status ${params.response.status}`, params.response.url);
+    else if (method === 'Network.responseReceived' && (params.response.status >= 500 || (params.response.status === 404 && !here.startsWith('/no-such-')))) problem(`status ${params.response.status}`, params.response.url);
   }
 });
 const cmd = (method, params = {}) => new Promise((resolve) => {
@@ -106,7 +106,7 @@ const walk = async (who, ...paths) => {
   while (paths.length) {
     const path = paths.shift(), k = kind(path);
     // Every file is in another state.
-    if (seen.has(path) || (kinds[k] = (kinds[k] ?? 0) + 1) > (k === '/files/ID' ? 20 : PER_KIND)) continue;
+    if (seen.has(path) || (kinds[k] = (kinds[k] ?? 0) + 1) > (k === '/files/ID' ? 30 : PER_KIND)) continue;
     seen.add(path);
     await open(path);
     paths.push(...await run(`[...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin && !a.pathname.startsWith('/sign-in')).map((a) => a.pathname + a.search)`));
@@ -156,6 +156,11 @@ await look('ada: menu', 'header'); // it covers a part of the page
 
 await signIn('rob');
 await walk('rob', '/', '/queue/retry', '/access');
+await open('/files/sub_more7');
+await run(`fetch(document.querySelector('main form').action, { method: 'POST' }).then(() => 0)`); // somebody else is faster
+await loads(() => run(`document.querySelector('main form').requestSubmit()`));
+await look('rob: a scan that has started already');
+await send('rob', '/files/sub_more9'); // scans it again
 
 await signIn('uma');
 await walk('uma', '/', '/queue/retry', '/queue/all', '/files', '/files/new', '/files/sub_receiving/upload');

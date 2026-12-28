@@ -1,0 +1,171 @@
+package ui
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+const retryFile = "POST /api/v1/submissions/sub_1/retry"
+
+// aScan is a scan that ended. end is a result, or null with an error.
+func aScan(scanner, created, status, end string) string {
+	return `{"id":"job_1","scanner":"` + scanner + `","status":"` + status + `","attempts":3,"created_at":"` + created + `",` + end + `}`
+}
+
+// found is a result. rest wins over the fields before it.
+func found(verdict, at, rest string) string {
+	return `"error":null,"evidence":{"verdict":"` + verdict + `","findings":[],"coverage_gaps":[],"engine_version":"1.4.3","signature_version":"27861","signature_time":"2026-12-28T04:06:00Z","finished_at":"` + at + `"` + rest + `}`
+}
+
+// decided is what the policy said.
+func decided(code, rule, rest string) string {
+	if rule != "null" {
+		rule = `"` + rule + `"`
+	}
+	return `,"evaluation":{"reason":{"code":"` + code + `","rule":` + rule + `},"policy_version":"policy-17","audience":{},"valid_until":"2026-12-31T09:06:00Z"` + rest + `}`
+}
+
+const (
+	first  = "2026-12-28T09:04:00Z" // a round of scans
+	second = "2026-12-28T11:00:00Z"
+)
+
+var (
+	scanned   = step("INSPECTING", "EVALUATING", "2026-12-28T09:06:00Z", "system", "")
+	waits     = step("EVALUATING", "PENDING_RELEASE", "2026-12-28T09:06:00Z", "policy", "clamav could not judge the file. The policy requires a person to release the file.")
+	failed    = step("INSPECTING", "INSPECTION_FAILED", "2026-12-28T09:06:00Z", "system", "clamav could not scan the file.")
+	again     = step("INSPECTION_FAILED", "QUARANTINED", second, "person", "")
+	noAnswer  = aScan("clamav", first, "failed", `"error":"There was no answer in time.","evidence":null`)
+	scanStart = step("QUARANTINED", "INSPECTING", "2026-12-28T11:01:00Z", "system", "")
+)
+
+func TestShowScans(t *testing.T) {
+	suspicious := `,"findings":[{"code":"Heuristics.<b>","summary":"x"}]`
+	for name, c := range map[string]struct {
+		state, evaluation string
+		history, scans    string
+		want, not         []string
+	}{
+		"nothing found": {
+			"PENDING_RELEASE", decided("default", "null", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", ""))),
+			[]string{"Nothing found 10:06 Scanner clamav Version 1.4.3, signatures 27861, 5 h old at the scan Good until 31 Dec 2026, 10:06 Needs approval 10:06, policy-17 No rule matches"},
+			[]string{"Finding", "Not scanned", "Earlier", "could not judge", "Checking policy"},
+		},
+		"no audience": {
+			"PENDING_RELEASE", decided("default", "null", `,"audience":null,"valid_until":null`), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", ""))),
+			[]string{"No audience requested"}, []string{"No rule matches", "Good until"},
+		},
+		"suspicious": {
+			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", suspicious))),
+			[]string{"Suspicious 10:06 Finding Heuristics.&lt;b&gt; Scanner", "Needs approval 10:06, policy-17 Requested"}, []string{"Nothing found", "could not judge"},
+		},
+		"two scanners": {
+			"PENDING_RELEASE", decided("rule", "all <b>", ""), grants(waits, scanned, received, started),
+			grants(aScan("yara", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", "")), aScan("clamav", first, "finished", found("UNKNOWN", "2026-12-28T09:06:00Z", `,"coverage_gaps":["Content above 2 GB"]`))),
+			[]string{"Not fully scanned 10:06 clamav Not fully scanned Content above 2 GB yara Nothing found Scanner", "Rule all &lt;b&gt;"}, nil,
+		},
+		"verdict of a newer version": {
+			"PENDING_RELEASE", decided("other", "null", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("ODD", "2026-12-28T09:06:00Z", ""))),
+			[]string{"Not fully scanned 10:06"}, []string{"Nothing found"},
+		},
+		"malware": {
+			"REJECTED", decided("malicious", "null", ""), grants(step("EVALUATING", "REJECTED", "2026-12-28T09:06:00Z", "policy", "clamav found malware."), scanned, received, started),
+			grants(aScan("clamav", first, "finished", found("MALICIOUS", "2026-12-28T09:06:00Z", `,"findings":[{"code":"Win.Sample"}]`))),
+			[]string{"Malware found 10:06 Finding Win.Sample", "Rejected by policy 10:06, policy-17"}, []string{"clamav found malware", "Good until", "Scan again"},
+		},
+		"failed": {
+			"INSPECTION_FAILED", "", grants(failed, received, started), grants(noAnswer, aScan("yara", first, "finished", found("CLEAN", "2026-12-28T09:05:00Z", ""))),
+			[]string{"Scan incomplete 10:06 clamav Failed There was no answer in time, 3 attempts yara Nothing found", "Scan again"}, []string{"could not scan the file"},
+		},
+		"result that cannot be used": {
+			"INSPECTION_FAILED", decided("signatures_too_old", "null", ""), grants(step("EVALUATING", "INSPECTION_FAILED", "2026-12-28T09:06:00Z", "policy", "clamav scanned the file with signatures that are too old."), scanned, received, started),
+			grants(aScan("clamav", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", ""))),
+			[]string{"Scan incomplete 10:06 clamav scanned the file with signatures that are too old. clamav Nothing found", "Scan again"}, nil,
+		},
+		"waiting for a new scan": {
+			"QUARANTINED", "", grants(again, failed, received, started), grants(aScan("clamav", second, "waiting", `"error":null,"evidence":null`), noAnswer),
+			[]string{"Scan incomplete 10:06 clamav Failed", "Waiting for a new scan 12:00 Requested"}, []string{"Scan again"},
+		},
+		"scanning again": {
+			"INSPECTING", "", grants(scanStart, again, failed, received, started),
+			grants(aScan("yara", second, "finished", found("CLEAN", "2026-12-28T11:02:00Z", "")), aScan("clamav", second, "running", `"error":"The connection was lost.","evidence":null`), noAnswer),
+			[]string{"Failed There was no answer in time, 3 attempts Scanning 12:01 clamav Trying again The connection was lost, 3 attempts yara Nothing found Requested"}, []string{"Waiting for a new scan", "Scan again"},
+		},
+		"scanned again": {
+			"PENDING_RELEASE", decided("default", "null", ""), grants(waits, scanned, scanStart, again, failed, received, started),
+			grants(aScan("clamav", second, "finished", found("CLEAN", "2026-12-28T11:02:00Z", "")), noAnswer),
+			[]string{"Nothing found 10:06 Scanner", "Earlier scans clamav Failed 10:04, There was no answer in time, 3 attempts Needs approval"}, []string{"Scan incomplete", "clamav, earlier"},
+		},
+		"an earlier result still counts": {
+			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started),
+			grants(aScan("clamav", second, "finished", found("CLEAN", "2026-12-28T11:02:00Z", "")), aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", suspicious)), aScan("old", first, "finished", found("UNKNOWN", "2026-12-28T09:06:00Z", ""))),
+			[]string{"Suspicious 10:06 clamav Nothing found 12:02 clamav, earlier Suspicious 10:06, Heuristics.&lt;b&gt; old Not fully scanned Scanner"}, []string{"Earlier scans"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", c.state, "a.bin", c.evaluation), itsHistory: c.history, itsScans: c.scans}
+			h, _, log := newUI(t, answers)
+			page := text(ask(h, "GET", "/files/sub_1"))
+			has(t, "page", page, c.want...)
+			hasNot(t, "page", page, c.not...)
+
+			answers["GET /api/v1/me"] = aSubmitter
+			hasNot(t, "page of the uploader", text(ask(h, "GET", "/files/sub_1")), "Version 1.4.3", "policy-17", "Good until", "Earlier scans", "Scan again")
+			if log.Len() > 0 {
+				t.Error(log)
+			}
+		})
+	}
+}
+
+func TestScanAgain(t *testing.T) {
+	file := func(state string) string { return "200 " + sub("sub_1", state, "a.bin", "") }
+	answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: file("INSPECTION_FAILED"), itsHistory: grants(failed, received, started), itsScans: grants(noAnswer), retryFile: file("QUARANTINED")}
+	h, f, _ := newUI(t, answers)
+	for back, want := range map[string]string{"": "/files/sub_1", "/queue/retry": "/queue/retry", "/queue/retry?file=a": "/queue/retry?file=a", "/queue/retryx": "/files/sub_1", "https://other.example/queue/retry": "/files/sub_1"} {
+		f.got = nil
+		w := send(h, "/files/sub_1/scan", url.Values{"back": {back}})
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != want {
+			t.Errorf("back to %q: %d to %q", back, w.Code, w.Header().Get("Location"))
+		}
+		if r := f.got[len(f.got)-1]; r.Method+" "+r.URL.Path != retryFile {
+			t.Errorf("the last request is %s %s", r.Method, r.URL.Path)
+		}
+	}
+
+	answers[retryFile] = `409 {"code":"state_conflict","message":"x"}`
+	for state, want := range map[string]string{"INSPECTING": "A new scan has already started", "CANCELLED": "Not started, the file no longer needs a scan"} {
+		answers[oneFile] = file(state)
+		w := send(h, "/files/sub_1/scan", url.Values{})
+		if has(t, state, text(w), want); w.Code != http.StatusConflict {
+			t.Errorf("%s: %d", state, w.Code)
+		}
+	}
+}
+
+func TestQueueScans(t *testing.T) {
+	from := `,"uploader_groups":[{"id":"grp_9","name":"finance"}]`
+	answers := map[string]string{
+		"GET /api/v1/me": aReleaser, counts: someCount,
+		toRelease: listOf(sub("sub_1", "PENDING_RELEASE", "a.bin", decided("suspicious", "null", "")), sub("sub_2", "PENDING_RELEASE", "b.bin", decided("unknown", "null", "")),
+			sub("sub_3", "PENDING_RELEASE", "c.bin", decided("rule", "r", "")), sub("sub_4", "PENDING_RELEASE", "d.bin", decided("other", "null", ""))),
+		retries: listOf(sub("sub_5", "INSPECTION_FAILED", "e.bin", from), sub("sub_6", "RELEASE_FAILED", "f.bin", from), sub("sub_7", "INSPECTION_FAILED", "g.bin", "")),
+	}
+	h, _, _ := newUI(t, answers)
+	has(t, "queue", text(ask(h, "GET", "/queue")), "a.bin 48.2 MB Suspicious Ada", "b.bin 48.2 MB Not fully scanned Ada", "c.bin 48.2 MB Nothing found Ada", "d.bin 48.2 MB Ada")
+
+	w := ask(h, "GET", "/queue/retry?file=")
+	has(t, "retry", text(w), "Scan again : e.bin", "Scan again : g.bin")
+	has(t, "retry", w.Body.String(), `action="/files/sub_5/scan"`, `name="back" value="/queue/retry?file="`)
+	hasNot(t, "retry", w.Body.String(), "/files/sub_6/scan")
+
+	answers["GET /api/v1/me"] = aLimited
+	page := text(ask(h, "GET", "/queue/retry"))
+	has(t, "limited", page, "Scan again : e.bin")
+	hasNot(t, "limited", page, "Scan again : g.bin")
+
+	answers["GET /api/v1/me"] = strings.Replace(aLimited, `"submissions:retry",`, "", 1)
+	hasNot(t, "without the permission", text(ask(h, "GET", "/queue/retry")), "Scan again : e.bin")
+}

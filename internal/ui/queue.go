@@ -40,6 +40,7 @@ func queueTabs() []queueTab {
 type queued struct {
 	file
 	Since string // how long it has waited
+	Again bool   // a new scan can be started
 }
 
 // Misleading reports whether the name has characters that change how other programs show it.
@@ -89,6 +90,7 @@ type queuePage struct {
 	Files         []queued
 	Older, Newest string
 	Everywhere    string // the same search in all files
+	Here          string // this page, to come back to
 }
 
 var queueFields = []string{"file", "group", "state"}
@@ -117,7 +119,7 @@ func (u *ui) showQueue(v *visit) error {
 		}
 		page.Tabs[i].Count = strconv.Itoa(n)
 	}
-	page.Tab = page.Tabs[at]
+	page.Tab, page.Here = page.Tabs[at], v.r.URL.RequestURI()
 	for _, id := range fileStates {
 		page.States = append(page.States, action{id, stateOf(id).Text})
 	}
@@ -174,6 +176,7 @@ func (u *ui) showQueue(v *visit) error {
 	}
 	for i, f := range files.Items {
 		files.Items[i].Since = lasted(u.Now().Sub(f.CreatedAt))
+		files.Items[i].Again = v.me.canScan(f.file)
 	}
 	page.Files = files.Items
 	if files.Next != nil {

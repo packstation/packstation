@@ -1,0 +1,333 @@
+package ui
+
+import (
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// scan is one scan by one scanner.
+type scan struct {
+	Scanner   string    `json:"scanner"`
+	Status    string    `json:"status"` // waiting, running, finished, failed or cancelled
+	Attempts  int       `json:"attempts"`
+	Error     string    `json:"error"` // of the last attempt
+	Result    *result   `json:"evidence"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type result struct {
+	Verdict  string `json:"verdict"`
+	Findings []struct {
+		Code string `json:"code"`
+	} `json:"findings"`
+	Gaps          []string   `json:"coverage_gaps"`
+	Engine        string     `json:"engine_version"`
+	Signatures    string     `json:"signature_version"`
+	SignatureTime *time.Time `json:"signature_time"`
+	FinishedAt    time.Time  `json:"finished_at"`
+}
+
+// evaluation is what the policy said.
+type evaluation struct {
+	Reason struct {
+		Code string `json:"code"`
+		Rule string `json:"rule"`
+	} `json:"reason"`
+	Policy     string     `json:"policy_version"`
+	Audience   *struct{}  `json:"audience"`
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
+// because says what decided. It is empty if the result of the scan did, which is shown above it.
+func (e *evaluation) because() string {
+	switch {
+	case e.Reason.Code == "rule" && e.Reason.Rule != "":
+		return "Rule " + e.Reason.Rule
+	case e.Reason.Code == "default" && e.Audience == nil:
+		return "No audience requested"
+	case e.Reason.Code == "default":
+		return "No rule matches"
+	}
+	return ""
+}
+
+// Scan is the result of the scans of a file that waits for its release. An unknown reason gives none, because
+// "Nothing found" has to be certain.
+func (f file) Scan() *condition {
+	if f.State != "PENDING_RELEASE" || f.Evaluation == nil {
+		return nil
+	}
+	verdict := map[string]string{"suspicious": "SUSPICIOUS", "unknown": "UNKNOWN", "rule": "CLEAN", "default": "CLEAN"}[f.Evaluation.Reason.Code]
+	if verdict == "" {
+		return nil
+	}
+	c := verdictOf(verdict)
+	return &c
+}
+
+func verdictOf(verdict string) condition {
+	switch verdict {
+	case "CLEAN":
+		return condition{"tick", "ok", "Nothing found"}
+	case "SUSPICIOUS":
+		return condition{"warn", "wait", "Suspicious"}
+	case "MALICIOUS":
+		return condition{"cross", "stop", "Malware found"}
+	}
+	return condition{"warn", "wait", "Not fully scanned"} // also a verdict that this version does not know
+}
+
+// weight orders results by how serious they are. No result is as light as a clean one.
+func (s scan) weight() int {
+	if s.Result == nil {
+		return 0
+	}
+	switch s.Result.Verdict {
+	case "CLEAN":
+		return 0
+	case "SUSPICIOUS":
+		return 2
+	case "MALICIOUS":
+		return 3
+	}
+	return 1
+}
+
+func (s scan) condition() condition {
+	switch {
+	case s.Result != nil:
+		return verdictOf(s.Result.Verdict)
+	case s.Status == "failed":
+		return condition{"warn", "stop", "Failed"}
+	case s.Status == "cancelled":
+		return condition{"minus", "closed", "Stopped"}
+	case s.Error != "":
+		return condition{"search", "", "Trying again"}
+	}
+	return condition{"search", "", "Scanning"}
+}
+
+func (s scan) findings() string {
+	var codes []string
+	for _, f := range s.Result.Findings {
+		codes = append(codes, visible(f.Code))
+	}
+	return some(codes)
+}
+
+func (s scan) gaps() string {
+	var gaps []string
+	for _, g := range s.Result.Gaps {
+		gaps = append(gaps, visible(g))
+	}
+	return some(gaps)
+}
+
+// more says what the result does not: what was not scanned and what was found, or why there is no result.
+func (s scan) more() string {
+	var parts []string
+	if s.Result != nil {
+		parts = append(parts, s.gaps(), s.findings())
+	} else if s.Error != "" {
+		attempts := "1 attempt"
+		if s.Attempts != 1 {
+			attempts = strconv.Itoa(s.Attempts) + " attempts"
+		}
+		parts = append(parts, strings.TrimSuffix(visible(s.Error), "."), attempts)
+	}
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), ", ")
+}
+
+// at is when the scan ended, or when it started if that is not known.
+func (s scan) at() time.Time {
+	if s.Result != nil {
+		return s.Result.FinishedAt
+	}
+	return s.CreatedAt
+}
+
+// splitScans separates the scans of the round that still runs from the ones before. All scans of a round start together.
+func splitScans(f file, scans []scan) (done, running []scan) {
+	if f.State != "QUARANTINED" && f.State != "INSPECTING" {
+		return scans, nil
+	}
+	i := slices.IndexFunc(scans, func(s scan) bool { return !s.CreatedAt.Equal(scans[0].CreatedAt) })
+	if i < 0 {
+		return nil, scans
+	}
+	return scans[i:], scans[:i]
+}
+
+// progress is what is worth showing while a file is scanned: results that are there already, and attempts that failed.
+func progress(running []scan) (rows []row) {
+	for _, s := range running {
+		if s.Result != nil || s.Error != "" {
+			state := s.condition()
+			rows = append(rows, row{Name: visible(s.Scanner), State: &state, Small: s.more()})
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b row) int { return strings.Compare(a.Name, b.Name) })
+	return rows
+}
+
+// row is a name with a state, a text or both.
+type row struct {
+	Name  string
+	State *condition
+	Text  string
+	Value string // like Text, but something to compare or to copy
+	Small string
+}
+
+type folded struct {
+	Name string
+	Rows []row
+}
+
+// showScans adds scans to a step, the newest first in all. Every result of a file counts, also those of earlier scans.
+// So an earlier one is folded only if the newest one of the same scanner is not better. named says that the heading of the
+// step is the result, and at is the time next to it.
+func (u *ui) showScans(s *stop, at time.Time, all []scan, named, full bool) {
+	byScanner := map[string][]scan{}
+	for _, c := range all {
+		byScanner[c.Scanner] = append(byScanner[c.Scanner], c)
+	}
+	line := func(name string, c scan, timed bool) row {
+		state := c.condition()
+		r := row{Name: name, State: &state, Small: c.more()}
+		if timed {
+			r.Small = join(u.at(c.at(), at), r.Small)
+		}
+		return r
+	}
+	var versions, earlier []row
+	for _, scanner := range slices.Sorted(maps.Keys(byScanner)) {
+		scans, name := byScanner[scanner], visible(scanner)
+		// A cancelled scan says nothing, so it is only shown if there is no other.
+		if others := slices.DeleteFunc(slices.Clone(scans), func(c scan) bool { return c.Status == "cancelled" }); len(others) > 0 {
+			scans = others
+		} else {
+			scans = scans[:1]
+		}
+		newest, counts := scans[0], 0 // counts: an earlier one that is more serious
+		for i, c := range scans {
+			if c.weight() > scans[counts].weight() {
+				counts = i
+			}
+		}
+		s.Rows = append(s.Rows, line(name, newest, counts > 0))
+		if counts > 0 {
+			s.Rows = append(s.Rows, line(name+", earlier", scans[counts], true))
+		}
+		for i, c := range scans {
+			if i != 0 && i != counts {
+				earlier = append(earlier, line(name, c, true))
+			}
+		}
+		if v := newest.versions(); v != "" {
+			versions = append(versions, row{Name: name, Text: v})
+		}
+	}
+	if named && len(s.Rows) == 1 && all[0].Result != nil {
+		s.Rows = all[0].details()
+	}
+	if full && versions != nil {
+		s.Folded = append(s.Folded, folded{"Scanner", versions})
+	}
+	if full && earlier != nil {
+		s.Folded = append(s.Folded, folded{"Earlier scans", earlier})
+	}
+}
+
+// details are the rows for the only scan there is.
+func (s scan) details() (rows []row) {
+	if gaps := s.gaps(); gaps != "" {
+		rows = append(rows, row{Name: "Not scanned", Text: gaps})
+	}
+	if found := s.findings(); found != "" {
+		rows = append(rows, row{Name: "Finding", Value: found})
+	}
+	return rows
+}
+
+// versions says with what a result was made.
+func (s scan) versions() string {
+	if s.Result == nil {
+		return ""
+	}
+	var parts []string
+	if s.Result.Engine != "" {
+		parts = append(parts, "Version "+visible(s.Result.Engine))
+	}
+	if s.Result.Signatures != "" {
+		parts = append(parts, "signatures "+visible(s.Result.Signatures))
+	}
+	if t := s.Result.SignatureTime; t != nil {
+		parts = append(parts, lasted(s.Result.FinishedAt.Sub(*t))+" old at the scan")
+	}
+	return strings.Join(parts, ", ")
+}
+
+func join(a, b string) string {
+	if b == "" {
+		return a
+	}
+	return a + ", " + b
+}
+
+// worst is the most serious result, or nil if there is none.
+func worst(all []scan) *condition {
+	var found *scan
+	for i, s := range all {
+		if s.Result != nil && (found == nil || s.weight() > found.weight()) {
+			found = &all[i]
+		}
+	}
+	if found == nil {
+		return nil
+	}
+	c := found.condition()
+	return &c
+}
+
+// covers reports whether a releaser with this limit can work on a file.
+func (from *uploads) covers(f file) bool {
+	return from == nil || slices.ContainsFunc(from.Users, func(p person) bool { return p.ID == f.Uploader.ID }) ||
+		slices.ContainsFunc(from.Groups, func(g group) bool {
+			return slices.ContainsFunc(f.Groups, func(of group) bool { return of.Name == g.Name })
+		})
+}
+
+// canScan reports whether this person can start a new scan of a file.
+func (m *me) canScan(f file) bool {
+	return f.State == "INSPECTION_FAILED" && m.can("submissions:retry") && m.Uploads.covers(f)
+}
+
+// scanAgain starts a new scan after one has failed.
+func (u *ui) scanAgain(v *visit) error {
+	id := url.PathEscape(v.r.PathValue("id"))
+	err := v.call(http.MethodPost, "/api/v1/submissions/"+id+"/retry", nil, nil)
+	if isRefusal(err, "state_conflict") {
+		var f file
+		if err := v.call(http.MethodGet, "/api/v1/submissions/"+id, nil, &f); err != nil {
+			return err
+		}
+		problem := "Not started, the file no longer needs a scan"
+		if f.State == "QUARANTINED" || f.State == "INSPECTING" {
+			problem = "A new scan has already started"
+		}
+		return u.drawFile(v, http.StatusConflict, false, problem)
+	}
+	if err != nil {
+		return err
+	}
+	if back := v.r.PostFormValue("back"); back == "/queue/retry" || strings.HasPrefix(back, "/queue/retry?") {
+		return v.goTo(back)
+	}
+	return v.goTo("/files/" + id)
+}

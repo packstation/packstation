@@ -81,6 +81,7 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("GET /files/{id}/upload", u.page(u.showUpload))
 	mux.HandleFunc("GET /files/{id}", u.page(u.showFile))
 	mux.HandleFunc("POST /files/{id}/withdraw", u.page(u.withdrawFile))
+	mux.HandleFunc("POST /files/{id}/scan", u.page(u.scanAgain))
 	mux.HandleFunc("GET /access", u.page(u.showAccess))
 	mux.HandleFunc("GET /access/new", u.page(u.showGrantForm))
 	mux.HandleFunc("POST /access/new", u.page(u.giveRole))

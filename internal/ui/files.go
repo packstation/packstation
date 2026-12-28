@@ -10,14 +10,15 @@ import (
 
 // file is a submission.
 type file struct {
-	ID       string   `json:"id"`
-	State    string   `json:"state"`
-	Reason   string   `json:"state_reason"`
-	Name     string   `json:"filename"`
-	Uploader user     `json:"uploader"`
-	Groups   []group  `json:"uploader_groups"`
-	Places   []string `json:"requested_destinations"`
-	Object   *struct {
+	ID         string      `json:"id"`
+	State      string      `json:"state"`
+	Reason     string      `json:"state_reason"`
+	Name       string      `json:"filename"`
+	Uploader   user        `json:"uploader"`
+	Groups     []group     `json:"uploader_groups"`
+	Places     []string    `json:"requested_destinations"`
+	Evaluation *evaluation `json:"evaluation"`
+	Object     *struct {
 		Bytes  int64 `json:"bytes"`
 		Digest struct {
 			Value string `json:"value"`
@@ -158,8 +159,11 @@ type stop struct {
 	Time    string
 	Said    string // the words of a person
 	Text    string // the words of Packstation
+	Policy  string // the version that decided
 	Answers []answered
 	Digest  string
+	Rows    []row
+	Folded  []folded
 }
 
 type answered struct{ Label, Value string } // no value: no answer
@@ -172,6 +176,7 @@ type filePage struct {
 	Places   string
 	Open     bool // the request is still to be decided
 	Can      bool // the file can be withdrawn
+	Scan     bool // a new scan can be started
 	Withdraw bool // the question
 	Problem  string
 }
@@ -191,7 +196,14 @@ func (u *ui) drawFile(v *visit, status int, ask bool, problem string) error {
 		return err
 	}
 	slices.Reverse(changes) // the API starts with the newest
-	page := filePage{file: f, Mine: f.Uploader.ID == v.me.ID, Stops: u.stops(f, changes), Problem: problem}
+	var scans []scan
+	if f.Object != nil {
+		if scans, err = all[scan](v, path+"/inspections"); err != nil {
+			return err
+		}
+	}
+	page := filePage{file: f, Mine: f.Uploader.ID == v.me.ID, Scan: v.me.canScan(f), Problem: problem}
+	page.Stops = u.stops(f, changes, scans, v.me.can("submissions:read"))
 	if !page.Mine {
 		v.in = "/queue" // only those who release files see the files of others
 	}
@@ -223,8 +235,26 @@ func (u *ui) drawFile(v *visit, status int, ask bool, problem string) error {
 }
 
 // stops turns the history into the steps that the page shows. A step that only leads to the next one is left out,
-// unless the file is there now.
-func (u *ui) stops(f file, changes []change) []stop {
+// unless the file is there now. The scans have one step, where the last ones ended. full adds what is only for those who
+// release files.
+func (u *ui) stops(f file, changes []change, scans []scan, full bool) []stop {
+	ended, asked := -1, -1 // the last scans, and the last request for an approval
+	for i, c := range changes {
+		switch c.To {
+		case "EVALUATING", "INSPECTION_FAILED":
+			ended = i
+		case "PENDING_RELEASE":
+			asked = i
+		}
+	}
+	done, running := splitScans(f, scans)
+	policy := func(s *stop) {
+		if s.Text = f.Evaluation.because(); full {
+			s.Policy = f.Evaluation.Policy
+		} else {
+			s.Text = ""
+		}
+	}
 	var stops []stop
 	var before time.Time
 	var decided string // who started the release
@@ -255,21 +285,56 @@ func (u *ui) stops(f file, changes []change) []stop {
 				}
 			} else if i < len(changes)-1 {
 				continue
+			} else {
+				s.Head.Text = "Waiting for a new scan"
+				s.Rows = progress(running)
 			}
-		case "INSPECTING", "EVALUATING", "RELEASING":
+		case "INSPECTION_FAILED":
+			if i != ended {
+				continue
+			}
+			u.showScans(&s, c.At, done, false, full)
+			if slices.ContainsFunc(done, func(s scan) bool { return s.Status == "failed" && s.CreatedAt.Equal(done[0].CreatedAt) }) {
+				s.Text = "" // the rows say it with the reason
+			}
+		case "EVALUATING":
+			if found := worst(done); i == ended && found != nil {
+				r := stop{Head: *found, Time: u.at(c.At, before)}
+				u.showScans(&r, c.At, done, true, full)
+				if e := f.Evaluation; full && f.State == "PENDING_RELEASE" && e != nil && e.ValidUntil != nil && len(r.Folded) > 0 {
+					r.Folded[0].Rows = append(r.Folded[0].Rows, row{Name: "Good until", Text: u.at(*e.ValidUntil, time.Time{})})
+				}
+				stops, before = append(stops, r), c.At
+			}
+			if i < len(changes)-1 {
+				continue
+			}
+		case "INSPECTING", "RELEASING":
 			if c.To == "RELEASING" {
 				decided = c.By
 			}
 			if i < len(changes)-1 {
 				continue
 			}
+			if c.To == "INSPECTING" {
+				s.Rows = progress(running)
+			}
 		case "PENDING_RELEASE":
+			if i != asked {
+				continue
+			}
 			s.Head = condition{"rules", "", "Needs approval"}
+			if f.Evaluation != nil {
+				policy(&s)
+			}
 		case "RELEASED", "REJECTED":
 			if c.To == "RELEASED" && decided != "" {
 				c.By = decided // the last step, the copy, is done by the system
 			}
 			s.Head.Text += map[string]string{"person": " by a person", "policy": " by policy"}[c.By]
+			if c.By == "policy" && f.Evaluation != nil {
+				policy(&s)
+			}
 		case "CANCELLED":
 			s.Head.Text = "Withdrawn"
 			if c.By != "person" {

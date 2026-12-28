@@ -296,7 +296,9 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .path { margin: 0; padding: 0 var(--space-lg); list-style: none; }
 .path > li { display: grid; grid-template-columns: 16px 14rem minmax(0, 1fr); gap: var(--space-2xs) var(--space-md); padding-block: var(--space-md); border-top: 1px solid var(--color-rule); }
 .path > li:first-child { border-top: 0; }
-.path > li > .icon { margin-top: 2px; }
+.path > li > .mark { margin-top: 2px; }
+.path details > summary { width: fit-content; min-height: 24px; color: var(--color-muted); font-size: var(--text-xs); cursor: pointer; }
+.path details[open] > summary { margin-bottom: var(--space-2xs); }
 .stop-head { display: grid; align-content: start; gap: var(--space-2xs); }
 .stop-head h3 { margin: 0; font-size: inherit; font-weight: 500; }
 .stop-head .value { color: var(--color-muted); }
@@ -312,6 +314,8 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .foot .older { margin-inline-start: auto; }
 .facts div { display: flex; gap: var(--space-xs); }
 .facts dt { color: var(--color-muted); }
+.stop-body .facts { margin: 0; }
+.facts small { display: block; padding-bottom: var(--space-2xs); color: var(--color-muted); font-size: var(--text-xs); }
 .facts { display: grid; gap: var(--space-2xs); }
 .facts dt { flex: none; width: 9.5rem; }
 .facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
