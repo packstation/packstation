@@ -39,6 +39,9 @@ if (question) {
   });
 }
 
+// The address can name a field. Firefox only scrolls there, and takes the focus away if it is set before the page has loaded.
+if (location.hash) addEventListener('load', () => document.querySelector(`input#${CSS.escape(location.hash.slice(1))}`)?.focus());
+
 for (const button of document.querySelectorAll('[data-copies]')) {
   const what = document.getElementById(button.dataset.copies), said = button.firstElementChild;
   button.addEventListener('click', async () => {
