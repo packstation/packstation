@@ -198,18 +198,22 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 	if len(u.accounts) > 0 {
 		var values []string
 		var isGroup []bool
-		var since, until []time.Time
+		var since, until, otherSince, otherUntil []time.Time
 		for _, a := range u.accounts {
 			for i, value := range append([]string{a.ID}, a.Groups...) {
-				values, isGroup, since, until = append(values, value), append(isGroup, i > 0), append(since, a.Since), append(until, a.Until)
+				values, isGroup = append(values, value), append(isGroup, i > 0)
+				since, until, otherSince, otherUntil = append(since, a.Since), append(until, a.Until), append(otherSince, a.OtherSince), append(otherUntil, a.OtherUntil)
 			}
 		}
-		args["other"], args["other_group"], args["other_since"], args["other_until"] = values, isGroup, since, until
+		args["other"], args["other_group"] = values, isGroup
+		args["since"], args["until"], args["other_since"], args["other_until"] = since, until, otherSince, otherUntil
 		where += `
 			AND NOT EXISTS (
-				SELECT FROM unnest(@other::text[], @other_group::boolean[], @other_since::timestamptz[], @other_until::timestamptz[]) o (value, is_group, since, until)
+				SELECT FROM unnest(@other::text[], @other_group::boolean[], @since::timestamptz[], @until::timestamptz[], @other_since::timestamptz[], @other_until::timestamptz[])
+					o (value, is_group, since, until, other_since, other_until)
 					LEFT JOIN service_accounts a ON a.user_id = s.uploader
-				WHERE (o.until > now() OR s.created_at >= o.since AND s.created_at < o.until) AND CASE WHEN o.is_group
+				WHERE (o.until > now() OR s.created_at >= o.since AND s.created_at < o.until)
+					AND (o.other_until > now() OR s.created_at >= o.other_since AND s.created_at < o.other_until) AND CASE WHEN o.is_group
 					THEN o.value = ANY (s.responsible_groups || coalesce(a.responsible_groups, '{}'))
 					ELSE o.value = s.uploader OR o.value = ANY (s.responsible_users || coalesce(a.responsible_users, '{}')) END)`
 	}

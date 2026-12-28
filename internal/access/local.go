@@ -319,34 +319,41 @@ func IdentifyLocal(ctx context.Context, db *pgxpool.Pool, user string, backgroun
 	return u, u.readRights(ctx, db)
 }
 
-// account is another account of the same person, and when the two were connected.
+// account is another account of the same person.
 type account struct {
-	ID           string
-	Groups       []string // all of them, those of the provider from its newest token
-	Since, Until time.Time
+	ID     string
+	Groups []string // all of them, those of the provider from its newest token
+	// When the two were connected. Two local users are connected through a user of the provider, each for its own time.
+	Since, Until           time.Time
+	OtherSince, OtherUntil time.Time
 }
 
-// counts reports whether the connection holds now, or did at the time of an upload.
+// counts reports whether the two are one person for a file: each connection has to hold now, or at the time of the
+// upload. Both do not have to hold at the same time, or changing one of them would be a way around the rule.
 func (a account) counts(upload time.Time) bool {
-	return a.Until.After(time.Now()) || !upload.Before(a.Since) && upload.Before(a.Until)
+	holds := func(since, until time.Time) bool {
+		return until.After(time.Now()) || !upload.Before(since) && upload.Before(until)
+	}
+	return holds(a.Since, a.Until) && holds(a.OtherSince, a.OtherUntil)
 }
 
 // otherAccounts returns the accounts that are or were connected with a user. A user of the provider connects all of
 // their local users with each other, too.
 func otherAccounts(ctx context.Context, db querier, user string) ([]account, error) {
 	rows, err := db.Query(ctx, `
-		WITH provider AS (
-			SELECT user_id AS id, since, coalesce(until, 'infinity') AS until FROM same_persons WHERE local_user = $1
-			UNION ALL SELECT $1, '-infinity', 'infinity'
+		WITH connection AS (
+			SELECT local_user, user_id, since, coalesce(until, '9999-01-01') AS until FROM same_persons -- Go has no infinity
+		), provider AS (
+			SELECT user_id AS id, since, until FROM connection WHERE local_user = $1
+			UNION ALL SELECT $1, '0001-01-01', '9999-01-01'
 		), other AS (
-			SELECT id, since, until FROM provider WHERE id <> $1
+			SELECT id, since, until, '0001-01-01'::timestamptz AS other_since, '9999-01-01'::timestamptz AS other_until FROM provider WHERE id <> $1
 			UNION ALL
-			SELECT s.local_user, greatest(s.since, p.since), least(coalesce(s.until, 'infinity'), p.until)
-			FROM provider p JOIN same_persons s ON s.user_id = p.id WHERE s.local_user <> $1
+			SELECT c.local_user, p.since, p.until, c.since, c.until FROM provider p JOIN connection c ON c.user_id = p.id WHERE c.local_user <> $1
 		)
 		SELECT u.id, ARRAY(SELECT unnest(u.token_groups) UNION SELECT group_name FROM group_members m WHERE m.user_id = u.id OR m.member_group = ANY (u.token_groups)),
-			o.since, least(o.until, '9999-01-01') -- Go has no infinity
-		FROM other o JOIN users u ON u.id = o.id WHERE o.since < o.until`, user)
+			o.since, o.until, o.other_since, o.other_until
+		FROM other o JOIN users u ON u.id = o.id`, user)
 	if err != nil {
 		return nil, fmt.Errorf("read other accounts: %w", err)
 	}
