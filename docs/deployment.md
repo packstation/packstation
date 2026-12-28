@@ -109,10 +109,44 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
 
 ### Worker on another host
 
-1. In `main.yaml`, remove the comment in front of `ports`. Set an address that is only reachable for the other host.
-2. Copy `deploy` to the other host, and follow the steps above with these differences:
-    - Set `PACKSTATION_WORKER_URL` to a name or address of the main instance, for example `https://packstation.internal:9443`.
-    - Use only `worker.yaml`.
+1. In `main.yaml`, remove the comment in front of `ports`. Set an address that is only reachable for the other host. Run `docker compose -f main.yaml up -d` again.
+2. Copy `deploy` to the other host, and run the next commands there in its directory `compose`.
+3. Make the image available on that host: use a registry, or copy it with `docker save` and `docker load`.
+4. Create `.env`. The URL has a name or address of the main instance. It does not have to be in a certificate:
+
+    ```bash
+    PACKSTATION_IMAGE=packstation:1.0.0
+    PACKSTATION_WORKER_URL=https://packstation.internal:9443
+    ```
+
+5. [Register the worker](workers.md#register-a-worker), and save its join token:
+
+    ```bash
+    mkdir -m 700 secrets
+    install -m 644 /dev/stdin secrets/join-token
+    ```
+
+    Paste the token, press Enter and then Ctrl+D.
+6. Start the worker and check its log:
+
+    ```bash
+    docker compose -f worker.yaml up -d
+    docker compose -f worker.yaml logs -f worker
+    ```
+
+### More workers
+
+Add workers to scan more files at the same time. Each one is registered on its own and has its own ClamAV. Repeat the steps for a [worker on another host](#worker-on-another-host).
+
+For another worker on the same host, use a second copy of `deploy`. Add a name of its own to the `.env` there:
+
+```bash
+COMPOSE_PROJECT_NAME=packstation-worker-2
+```
+
+If the main instance is on this host too, and Podman 5 runs as a normal user, set `PACKSTATION_WORKER_URL=https://host.containers.internal:9443`: a container cannot reach the address of its own host there.
+
+When a worker stops, the others do its scans. To let one worker scan more files instead, see [Files at the same time](workers.md#files-at-the-same-time).
 
 ## Limits for requests
 
@@ -266,5 +300,8 @@ Nothing is ended, and restore mode stays off. A standby that takes over needs no
 
 1. Back up the database.
 2. Copy the new `deploy` over the old one, and keep `packstation.yaml`, `.env`, `secrets` and your changes in `main.yaml` and `nginx.conf`.
-3. Set the new version of the image in `.env`, also on the hosts of your workers.
-4. Run `docker compose -f main.yaml -f worker.yaml up -d`. `migrate` updates the tables before `main` starts.
+3. Set the new version of the image in `.env`.
+4. Run `docker compose -f main.yaml -f worker.yaml up -d`, or without `worker.yaml` if you do not use it on this host. `migrate` updates the tables before `main` starts.
+5. Update the workers on other hosts one by one. Copy the new `deploy` there too, set the new version in `.env`, and run `docker compose -f worker.yaml up -d`. Wait until the log shows `the scanner works` before you update the next one.
+
+Always update the main instance first. A worker of the release before keeps working, but update it soon: it can miss something that a newer one reports.

@@ -40,6 +40,23 @@ With other settings, ClamAV calls some files clean that it has not scanned compl
 - **Signatures:** run `freshclam` at least once a day. The default policy does not accept a scan with signatures older than 48 hours.
 - **Network:** ClamAV and the worker read files from people you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. `clamd` has no password, so do not open its port to other hosts.
 
+## Files at the same time
+
+A worker scans 2 files at the same time. To change this, set [`worker.parallel`](configuration.md#worker) together with these values for its ClamAV:
+
+| `worker.parallel` | `MaxThreads` in `clamd.conf` | Memory for ClamAV | Disk for ClamAV |
+|---|---|---|---|
+| 1 | 4 | 4 GB | 16 GB |
+| 2 | 4 | 5 GB | 16 GB |
+| 3 | 4 | 6 GB | 16 GB |
+| 4 | 5 | 7 GB | 20 GB |
+| 6 | 7 | 10 GB | 28 GB |
+| 8 | 9 | 12 GB | 36 GB |
+
+`MaxThreads` must be higher than `worker.parallel`, because a scan can go on in ClamAV after the worker was restarted. With Compose, set `PACKSTATION_WORKER_PARALLEL` for `worker` in `worker.yaml`, and `mem_limit` and `cpus` for `clamav`.
+
+[Add another worker](deployment.md#more-workers) instead if the host has no more memory or processors, or if scans must go on while a worker is updated or fails.
+
 ## Start a worker
 
 [Register the worker](#register-a-worker) first. Then start it with the join token:
