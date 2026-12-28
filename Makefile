@@ -11,7 +11,7 @@ GOLANGCILINT_VERSION ?= v2.16.0
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all help build image dev token check test test-s3 test-db test-dex test-clamav test-pages cover vet fmt fmt-check tidy-check lint api-docs
+.PHONY: all help build image dev token check test test-s3 test-db test-dex test-clamav test-pages e2e cover vet fmt fmt-check tidy-check lint api-docs
 
 all: build
 
@@ -65,6 +65,10 @@ test-clamav:
 ## test-pages: check every page of the web interface in Chrome with axe-core (needs podman, Node.js and Chrome)
 test-pages: build
 	@scripts/test-pages.sh
+
+## e2e: test the container image with a worker and everything else that it needs (needs podman and 3 GB of memory)
+e2e: image
+	@GO="$(GO)" IMAGE="$(IMAGE)" scripts/e2e.sh
 
 ## cover: coverage per package, then the HTML report in the browser
 cover: test
