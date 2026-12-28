@@ -25,12 +25,12 @@ import (
 	"github.com/podcd/packstation/internal/workflow"
 )
 
-// How long an upload can be silent, how long the store and the database can take after the last byte, and how long the
-// question can take whether a file was recorded.
 var (
-	silence      = time.Minute
-	afterwork    = 30 * time.Second
-	checkTimeout = 10 * time.Second
+	silence       = time.Minute      // of the client
+	storeTimeout  = 10 * time.Minute // of the store, between two reads or after the last byte: S3 can take minutes to put a large file together
+	afterwork     = 30 * time.Second // for the store after the time for the upload is over
+	checkTimeout  = 10 * time.Second // to ask whether a file was recorded
+	deleteTimeout = 10 * time.Second // to delete the bytes of a failed upload; the cleanup can do it later
 )
 
 // Why an upload was not stored. The submission stays as it was, so the uploader can send the file again.
@@ -73,23 +73,31 @@ func (m *Submissions) Receive(ctx context.Context, user access.User, id string, 
 	case c.Length > m.MaxBytes:
 		return Submission{}, ErrTooLarge
 	}
-	in := &incoming{m: m, c: c, ends: ends, sum: sha256.New()}
+	// A client that hangs up ends the reading. After the last byte, it does not matter any more.
+	ctx = context.WithoutCancel(ctx)
+	storing, stop := context.WithDeadline(ctx, ends.Add(afterwork)) // a cancel ends it, but not what follows
+	defer stop()
+	in := &incoming{m: m, c: c, ends: ends, sum: sha256.New(), stop: stop}
 	defer in.close()
 	in.deadline(ends)
-	in.run, err = m.begin(ctx, user.ID, id, c.Length, in.cancel)
+	in.run, err = m.begin(storing, user.ID, id, c.Length, in.cancel)
+	if errors.Is(err, context.Canceled) {
+		err = workflow.ErrNotAllowed
+	}
 	if err != nil {
 		return Submission{}, err
 	}
 	stored := false
 	defer func() { m.end(in.run, stored) }()
 
-	// A client that hangs up ends the reading. After the last byte, it does not matter any more.
-	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), ends.Add(afterwork))
-	defer cancel()
 	key := storage.NewKey()
-	err = m.Store.Create(ctx, key, in)
+	in.stall = time.AfterFunc(storeTimeout, stop)
+	err = m.Store.Create(storing, key, in)
+	in.stall.Stop()
 	if in.err != nil { // what it was, and not how the store reports it
 		err = in.err
+	} else if err != nil && in.isCancelled() {
+		err = workflow.ErrNotAllowed
 	} else if errors.Is(err, syscall.ENOSPC) {
 		err = fmt.Errorf("%w: %w", ErrFull, err)
 	} else if err != nil {
@@ -108,12 +116,16 @@ func (m *Submissions) Receive(ctx context.Context, user access.User, id string, 
 				return m.Read(ctx, m.DB, user, id)
 			case unclear != nil: // the client can try again, and the cleanup decides about the bytes
 				m.Log.Warn("the bytes of an upload stay in quarantine: it is not clear whether they were recorded", "submission_id", id, "error", unclear)
-				return Submission{}, err
+				return Submission{}, fmt.Errorf("%w: it is not clear whether it was recorded: %w", ErrStore, err)
+			case errors.Is(err, context.DeadlineExceeded):
+				err = fmt.Errorf("%w: %w", ErrStore, err)
 			}
 		}
 	}
 	if err != nil {
-		if lost := m.Store.Delete(ctx, key); lost != nil {
+		deleting, cancel := context.WithTimeout(ctx, deleteTimeout)
+		defer cancel()
+		if lost := m.Store.Delete(deleting, key); lost != nil {
 			m.Log.Warn("the bytes of a failed upload stay in quarantine until the next cleanup", "submission_id", id, "error", lost)
 		}
 		return Submission{}, err
@@ -176,6 +188,9 @@ type incoming struct {
 	run  *run
 	c    Content
 	ends time.Time
+	stop func() // ends the store
+	// stall ends the store if it asks for nothing more.
+	stall *time.Timer
 
 	sum hash.Hash
 	n   int64
@@ -194,7 +209,7 @@ func (in *incoming) deadline(t time.Time) {
 	}
 }
 
-// cancel ends the upload, also while it waits for the client.
+// cancel ends the upload, also while it waits for the client, for the store, or to begin.
 func (in *incoming) cancel() {
 	in.mu.Lock()
 	defer in.mu.Unlock()
@@ -202,6 +217,7 @@ func (in *incoming) cancel() {
 		in.c.Deadline(time.Now())
 	}
 	in.cancelled = true
+	in.stop()
 }
 
 func (in *incoming) isCancelled() bool {
@@ -236,6 +252,8 @@ func (in *incoming) receive(p []byte) (int, error) {
 }
 
 func (in *incoming) Read(p []byte) (int, error) {
+	in.stall.Stop()
+	defer in.stall.Reset(storeTimeout)
 	if in.err == nil && in.isCancelled() {
 		in.err = workflow.ErrNotAllowed
 	}

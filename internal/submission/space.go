@@ -3,23 +3,23 @@ package submission
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
-var spaceTimeout = 5 * time.Second // to begin an upload, including the wait for others
+var spaceTimeout = 5 * time.Second // for the query before an upload can begin
 
 // space counts the uploads that are running and their bytes. Bytes that are stored are counted in the database.
 type space struct {
-	once sync.Once
-	turn chan struct{} // holds one element while an upload begins, also during the query
-
-	mu       sync.Mutex
-	counting bool             // the query runs: it leaves out all runs, so none that is stored meanwhile may be lost
-	runs     map[string]*run  // by submission
-	stored   map[string]int64 // bytes in quarantine of the users who are uploading
-	total    int64            // of all users
+	mu     sync.Mutex
+	runs   map[string]*run  // by submission, also those that wait for the query
+	stored map[string]int64 // bytes in quarantine by user, from the last query
+	total  int64            // of all users
+	query  *query           // the one that runs now, or nil
 }
 
 type run struct {
@@ -30,75 +30,107 @@ type run struct {
 	cancel           func()
 }
 
-// begin counts an upload, or refuses it. The error can be ErrRunning, ErrBusy, ErrFull or a *LimitError. cancel is
-// what Stop calls.
+// query counts the bytes in quarantine. All uploads that begin while it runs use its result, so that each waits
+// for one query at most, however many there are.
+type query struct {
+	over chan struct{}
+	err  error // read it when over is closed
+}
+
+// begin counts an upload, or refuses it. The error can be ErrRunning, ErrBusy, ErrFull, a *LimitError, or that of ctx.
+// cancel is what Stop calls, also while the upload waits here.
 func (m *Submissions) begin(ctx context.Context, user, submission string, length int64, cancel func()) (*run, error) {
-	ctx, stop := context.WithTimeout(ctx, spaceTimeout)
-	defer stop()
-	m.space.once.Do(func() { m.space.turn = make(chan struct{}, 1) })
-	select {
-	case m.space.turn <- struct{}{}:
-		defer func() { <-m.space.turn }()
-	case <-ctx.Done():
-		return nil, fmt.Errorf("%w: others are still waiting for the database", ErrBusy)
-	}
-	running, err := m.admit(user, submission)
+	r := &run{submission: submission, user: user, cancel: cancel}
+	q, err := m.admit(r)
 	if err != nil {
 		return nil, err
 	}
-	var stored, total int64
-	err = m.DB.QueryRow(ctx, `
-		SELECT coalesce(sum(o.bytes) FILTER (WHERE s.uploader = $1), 0)::bigint, coalesce(sum(o.bytes), 0)::bigint
-		FROM objects o JOIN submissions s ON s.id = o.submission_id WHERE o.removed_at IS NULL AND s.id <> ALL ($2)`, user, running).Scan(&stored, &total)
-
+	select {
+	case <-q.over:
+		err = q.err
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
 	m.space.mu.Lock()
 	defer m.space.mu.Unlock()
 	if err == nil {
-		m.space.stored[user], m.space.total = stored, total
+		err = m.claim(r, max(length, 0))
 	}
-	m.space.counting = false
-	for _, r := range m.space.runs {
-		if r.done {
-			m.settle(r)
-			defer m.forget(r.user) // not before the claim below
-		}
-	}
-	defer m.forget(user)
 	if err != nil {
-		return nil, fmt.Errorf("%w: count bytes in quarantine: %w", ErrBusy, err)
-	}
-	r := &run{submission: submission, user: user, cancel: cancel}
-	if err := m.claim(r, max(length, 0)); err != nil {
+		m.drop(r)
 		return nil, err
 	}
-	m.space.runs[submission] = r
 	return r, nil
 }
 
-// admit checks how many uploads are running, and returns their submissions. After that, the query has to follow.
-func (m *Submissions) admit(user, submission string) (running []string, err error) {
+// admit checks how many uploads are running and adds this one. It returns the query to wait for.
+func (m *Submissions) admit(r *run) (*query, error) {
 	m.space.mu.Lock()
 	defer m.space.mu.Unlock()
-	if m.space.runs == nil {
-		m.space.runs, m.space.stored = map[string]*run{}, map[string]int64{}
-	}
-	running, own := []string{}, int64(0)
-	for id, r := range m.space.runs {
-		running = append(running, id)
-		if r.user == user {
+	all, own := int64(0), int64(0)
+	for _, other := range m.space.runs {
+		if other.done {
+			continue
+		}
+		if all++; other.user == r.user {
 			own++
 		}
 	}
 	switch {
-	case slices.Contains(running, submission):
+	case m.space.runs[r.submission] != nil:
 		return nil, ErrRunning
 	case own >= m.MaxRunningPerUser:
 		return nil, &LimitError{"running_uploads", m.MaxRunningPerUser, own}
-	case int64(len(running)) >= m.MaxRunning:
+	case all >= m.MaxRunning:
 		return nil, fmt.Errorf("%w: uploads.maxRunning is reached", ErrBusy)
 	}
-	m.space.counting = true
-	return running, nil
+	if m.space.query == nil {
+		m.space.query = &query{over: make(chan struct{})}
+		go m.count(m.space.query, slices.AppendSeq([]string{}, maps.Keys(m.space.runs)))
+	}
+	if m.space.runs == nil {
+		m.space.runs = map[string]*run{}
+	}
+	// If the query runs already, this upload is not on its list. That does no harm: it has nothing in the database
+	// before the query is over.
+	m.space.runs[r.submission] = r
+	return m.space.query, nil
+}
+
+// count runs the query. It leaves out the uploads that were running when it began: whether it sees one that ends
+// meanwhile is not certain. Those are added here.
+func (m *Submissions) count(q *query, running []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), spaceTimeout)
+	defer cancel()
+	stored, total := map[string]int64{}, int64(0)
+	rows, err := m.DB.Query(ctx, `
+		SELECT s.uploader, sum(o.bytes)::bigint FROM objects o JOIN submissions s ON s.id = o.submission_id
+		WHERE o.removed_at IS NULL AND s.id <> ALL ($1) GROUP BY s.uploader`, running)
+	if err == nil {
+		var user string
+		var bytes int64
+		_, err = pgx.ForEachRow(rows, []any{&user, &bytes}, func() error {
+			stored[user] = bytes
+			total += bytes
+			return nil
+		})
+	}
+
+	m.space.mu.Lock()
+	defer m.space.mu.Unlock()
+	if err != nil {
+		q.err = fmt.Errorf("%w: count bytes in quarantine: %w", ErrBusy, err)
+	} else {
+		m.space.stored, m.space.total = stored, total
+	}
+	m.space.query = nil
+	m.space.tidy()
+	for _, r := range m.space.runs {
+		if r.done {
+			m.settle(r)
+		}
+	}
+	close(q.over)
 }
 
 // Stop ends the upload for a submission, if this process receives one.
@@ -161,30 +193,34 @@ func (m *Submissions) end(r *run, stored bool) {
 	m.space.mu.Lock()
 	defer m.space.mu.Unlock()
 	switch {
-	case stored && m.space.counting:
+	case stored && m.space.query != nil:
 		r.done = true
 	case stored:
 		m.settle(r)
-		m.forget(r.user)
 	default:
-		delete(m.space.runs, r.submission)
-		m.forget(r.user)
+		m.drop(r)
 	}
 }
 
 // settle needs the lock. The bytes of a stored file do not count for a running upload any more, but as stored.
 func (m *Submissions) settle(r *run) {
-	delete(m.space.runs, r.submission)
+	if m.space.stored == nil {
+		m.space.stored = map[string]int64{}
+	}
 	m.space.stored[r.user] += r.claimed
 	m.space.total += r.claimed
+	m.drop(r)
 }
 
-// forget needs the lock. It drops what is only needed while the user has a running upload.
-func (m *Submissions) forget(user string) {
-	for _, r := range m.space.runs {
-		if r.user == user {
-			return
-		}
+// drop needs the lock.
+func (m *Submissions) drop(r *run) {
+	delete(m.space.runs, r.submission)
+	m.space.tidy()
+}
+
+// tidy needs the lock. Without uploads, the result of the last query is not needed any more.
+func (s *space) tidy() {
+	if len(s.runs) == 0 {
+		s.stored, s.total = nil, 0
 	}
-	delete(m.space.stored, user)
 }

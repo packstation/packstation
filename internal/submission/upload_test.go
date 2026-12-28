@@ -22,6 +22,7 @@ import (
 	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/storage/filesystem"
+	"github.com/podcd/packstation/internal/workflow"
 )
 
 var by = audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
@@ -131,7 +132,7 @@ func TestUnclearWhetherStored(t *testing.T) {
 	began := time.Now()
 	lost := errors.New("lost")
 	content := Content{Body: strings.NewReader("x"), Length: 1, Deadline: func(time.Time) {}}
-	if s, err := m.Receive(t.Context(), user, id, content, by, func(func(pgx.Tx) error) error { return lost }); !errors.Is(err, lost) || m.stay(t) != 1 {
+	if s, err := m.Receive(t.Context(), user, id, content, by, func(func(pgx.Tx) error) error { return lost }); !errors.Is(err, lost) || !errors.Is(err, ErrStore) || m.stay(t) != 1 {
 		t.Errorf("%+v, %v, %d files: want the error, and the file stays", s, err, m.stay(t))
 	}
 	if took := time.Since(began); took > 5*time.Second {
@@ -199,7 +200,7 @@ func TestEndWhileAnotherBegins(t *testing.T) {
 	}()
 	for counting := false; !counting; time.Sleep(time.Millisecond) {
 		m.space.mu.Lock()
-		counting = m.space.counting
+		counting = m.space.query != nil
 		m.space.mu.Unlock()
 	}
 	m.end(stored, true) // the query leaves out all three
@@ -333,3 +334,209 @@ func (s slowly) Create(ctx context.Context, key string, r io.Reader) error {
 type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// waiting returns how many queries for the bytes in quarantine wait for the lock.
+func waiting(t *testing.T, m *Submissions) (n int) {
+	t.Helper()
+	if err := m.DB.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FROM objects o JOIN%'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func (m *Submissions) running() int {
+	m.space.mu.Lock()
+	defer m.space.mu.Unlock()
+	return len(m.space.runs)
+}
+
+// However many uploads begin, they wait for one query together. They count from the start, and can be cancelled.
+func TestManyUploadsBegin(t *testing.T) {
+	m, user, _ := receiving(t)
+	m.MaxUserBytes, m.MaxRunning = 5, 21
+	unlock := lockObjects(t, m)
+	var all sync.WaitGroup
+	var full atomic.Int64
+	for i := range 20 {
+		all.Go(func() {
+			owner := fmt.Sprint("usr_", i)
+			if i < 10 {
+				owner = user.ID
+			}
+			_, err := m.begin(t.Context(), owner, fmt.Sprint("sub_", i), 1, nil)
+			if limit := (*LimitError)(nil); errors.As(err, &limit) && limit.Name == "quarantine_bytes" && i < 10 {
+				full.Add(1)
+			} else if err != nil {
+				t.Errorf("%d: %v", i, err)
+			}
+		})
+	}
+	for m.running() < 20 {
+		time.Sleep(time.Millisecond)
+	}
+	began := time.Now()
+	limit := (*LimitError)(nil)
+	if _, err := m.begin(t.Context(), user.ID, "sub_more", 1, nil); !errors.As(err, &limit) || limit.Name != "running_uploads" {
+		t.Errorf("an eleventh of one user: %v", err)
+	}
+	if _, err := m.begin(t.Context(), "usr_99", "sub_19", 1, nil); !errors.Is(err, ErrRunning) {
+		t.Errorf("a second one for the same submission: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancelled := make(chan error)
+	go func() {
+		_, err := m.begin(ctx, "usr_99", "sub_99", 1, cancel)
+		cancelled <- err
+	}()
+	for m.running() < 21 {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := m.begin(t.Context(), "usr_98", "sub_98", 1, nil); !errors.Is(err, ErrBusy) {
+		t.Errorf("more than all can run: %v", err)
+	}
+	m.Stop("sub_99")
+	if err := <-cancelled; !errors.Is(err, context.Canceled) || m.running() != 20 {
+		t.Errorf("cancelled: %v, %d are counted", err, m.running())
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("the answers that need no query took %s", took)
+	}
+	if n := waiting(t, m); n != 1 {
+		t.Errorf("%d queries, want 1", n)
+	}
+	unlock()
+	all.Wait()
+	if full.Load() != 5 || m.running() != 15 {
+		t.Errorf("%d of 10 were refused, want 5; %d run, want 15", full.Load(), m.running())
+	}
+}
+
+// An upload that is stored, but whose record is still kept for the query, takes no place of another one.
+func TestStoredUploadTakesNoPlace(t *testing.T) {
+	m, user, _ := receiving(t)
+	m.MaxRunning, m.MaxRunningPerUser = 2, 2
+	stored, err := m.begin(t.Context(), user.ID, "sub_a", 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock := lockObjects(t, m)
+	answers := make(chan error)
+	begin := func(id string) { _, err := m.begin(t.Context(), user.ID, id, 1, nil); answers <- err }
+	go begin("sub_b")
+	for m.running() < 2 {
+		time.Sleep(time.Millisecond)
+	}
+	m.end(stored, true)
+	go begin("sub_c")
+	for m.running() < 3 {
+		time.Sleep(time.Millisecond)
+	}
+	unlock()
+	for range 2 {
+		if err := <-answers; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// hanging is a store that does not answer after it has read some bytes.
+type hanging struct {
+	storage.Store
+	read int64
+}
+
+func (h hanging) Create(ctx context.Context, _ string, r io.Reader) error {
+	_, _ = io.CopyN(io.Discard, r, h.read)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestCancelDuringTheQueryOrTheStore(t *testing.T) {
+	m, user, id := receiving(t)
+	content := func() Content {
+		return Content{Body: strings.NewReader("xx"), Length: 2, Deadline: func(time.Time) {}}
+	}
+	receive := func() chan error {
+		done := make(chan error)
+		go func() {
+			_, err := m.Receive(t.Context(), user, id, content(), by, nil)
+			done <- err
+		}()
+		for m.running() < 1 {
+			time.Sleep(time.Millisecond)
+		}
+		return done
+	}
+	stop := func(what string, done chan error) {
+		t.Helper()
+		began := time.Now()
+		m.Stop(id)
+		if err := <-done; !errors.Is(err, workflow.ErrNotAllowed) || time.Since(began) > time.Second || m.running() != 0 || m.stay(t) != 0 {
+			t.Errorf("%s: %v after %s, %d run, %d files", what, err, time.Since(began), m.running(), m.stay(t))
+		}
+	}
+	unlock := lockObjects(t, m)
+	stop("during the query", receive())
+	unlock()
+	good := m.Store
+	m.Store = hanging{good, 1}
+	done := receive()
+	time.Sleep(50 * time.Millisecond)
+	stop("while the store hangs", done)
+
+	// Without a cancel, the store has a time limit of its own. The time of the client does not count for it.
+	before := storeTimeout
+	storeTimeout = 200 * time.Millisecond
+	defer func() { storeTimeout = before }()
+	for _, read := range []int64{0, 1} {
+		m.Store = hanging{good, read}
+		began := time.Now()
+		if err := <-receive(); !errors.Is(err, ErrStore) || time.Since(began) > 2*time.Second {
+			t.Errorf("a store that hangs after %d bytes: %v after %s", read, err, time.Since(began))
+		}
+	}
+	m.Store = good
+	slow, wait := content(), true
+	slow.Body = readerFunc(func(p []byte) (int, error) {
+		if wait {
+			wait = false
+			time.Sleep(2 * storeTimeout)
+			return copy(p, "xx"), nil
+		}
+		return 0, io.EOF
+	})
+	if _, err := m.Receive(t.Context(), user, id, slow, by, func(f func(pgx.Tx) error) error { return pgx.BeginFunc(t.Context(), m.DB, f) }); err != nil {
+		t.Errorf("a slow client: %v", err)
+	}
+}
+
+// The time for the last change is over. That is not a mistake in Packstation, so the client can try again.
+func TestChangeTakesTooLong(t *testing.T) {
+	m, user, id := receiving(t)
+	content := Content{Body: strings.NewReader("x"), Length: 1, Deadline: func(time.Time) {}}
+	_, err := m.Receive(t.Context(), user, id, content, by, func(func(pgx.Tx) error) error { return fmt.Errorf("commit: %w", context.DeadlineExceeded) })
+	if !errors.Is(err, ErrStore) || m.stay(t) != 0 {
+		t.Errorf("%v, %d files", err, m.stay(t))
+	}
+}
+
+// The limit for all users counts what others have in quarantine, also if they upload nothing now.
+func TestStoredBytesOfOthersCount(t *testing.T) {
+	m, user, _ := receiving(t)
+	m.MaxTotalBytes = 8
+	if _, err := m.DB.Exec(t.Context(), `INSERT INTO users (id, issuer, subject, name) VALUES ('usr_2', 'i', 'bob', 'Bob');
+		INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+		VALUES ('sub_2', 'usr_2', '{}', 'f', '{main}', now(), 'RECEIVING', now())`); err != nil {
+		t.Fatal(err)
+	}
+	content := Content{Body: strings.NewReader("12345"), Length: 5, Deadline: func(time.Time) {}}
+	if _, err := m.Receive(t.Context(), access.User{ID: "usr_2", Permissions: user.Permissions}, "sub_2", content, by, func(f func(pgx.Tx) error) error { return pgx.BeginFunc(t.Context(), m.DB, f) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.begin(t.Context(), user.ID, "sub_1", 4, nil); !errors.Is(err, ErrFull) {
+		t.Errorf("one byte more than is left: %v", err)
+	}
+	if _, err := m.begin(t.Context(), user.ID, "sub_1", 3, nil); err != nil {
+		t.Errorf("exactly what is left: %v", err)
+	}
+}
