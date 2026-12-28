@@ -192,6 +192,7 @@ func TestMembersThatAreRefused(t *testing.T) {
 		{team.ID, "", Everyone, ErrNested},
 		{team.ID, "", "LOCAL:other", ErrNested},
 		{team.ID, "", "service:x", ErrNested},
+		{team.ID, "", "ldap:x", ErrNested},
 		{team.ID, "", "shown", ErrIsDisplayName},
 		{"grp_X", id, "", ErrNoGroup},
 		{"grp_everyone", id, "", ErrNotManaged},

@@ -100,7 +100,7 @@ Some identity providers send IDs instead of group names, for example Entra ID. G
 
 Search results contain `seen`. It is `false` if the group was never part of a token. In this case, check the name for a typing error.
 
-Names that start with `local:` or `service:` are reserved. If a token contains such a group, Packstation ignores it and writes a warning to the server log.
+Names that start with `local:`, `service:` or `ldap:` are reserved. If a token contains such a group, Packstation ignores it and writes a warning to the server log.
 
 Requires the `admin` role. Grants, audiences and the policy always use the name from the token, not the display name.
 
