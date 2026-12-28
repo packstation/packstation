@@ -1,32 +1,54 @@
 #!/usr/bin/env bash
 # Starts the files in deploy/compose with the container image, scans files, and checks what the containers can reach.
 # Compose comes from an image, unless COMPOSE is another command, for example "docker compose". ENGINE is podman or docker.
-# After a failure, the log is in dist/compose.log.
+# With the argument "alone", there are two workers, each a project of its own, as on other hosts. They have only the files
+# that the guide tells to copy, and reach the main instance through the published port of the host.
+# After a failure, the log is in dist/compose.log, or dist/compose-alone.log.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+root=$PWD
 
 IMAGE=${IMAGE:?set it to the image to test}
 ENGINE=${ENGINE:-podman}
+mode=${1:-together}
 COMPOSE_IMAGE=docker.io/docker/compose-bin:v5.8.1
 DEX=ghcr.io/dexidp/dex:v2.46.1
 
 name=packstation-compose-$$
 dir=$(mktemp -d)
 service=
+watcher=
+workers= # those that are projects of their own
+paused= # a container
 compose=(false) # until it is there
 log=$PWD/dist/compose.log
+[ "$mode" = together ] || log=$PWD/dist/compose-$mode.log
 mkdir -p dist
 
-c() { PACKSTATION_IMAGE=$IMAGE PACKSTATION_WORKER_URL=https://main:9443 "${compose[@]}" --progress quiet -p "$name" \
-  -f "$dir/deploy/compose/main.yaml" -f "$dir/deploy/compose/worker.yaml" -f "$dir/deploy/compose/test.yaml" "$@"; }
+files=(-f "$dir/deploy/compose/main.yaml" -f "$dir/deploy/compose/test.yaml")
+[ "$mode" = alone ] || files+=(-f "$dir/deploy/compose/worker.yaml" -f "$dir/deploy/compose/test-worker.yaml")
+c() { PACKSTATION_IMAGE=$IMAGE PACKSTATION_WORKER_URL=https://main:9443 "${compose[@]}" --progress quiet -p "$name" "${files[@]}" "$@"; }
+w() { # number of the worker, then the command. The file .env has the name of the project.
+  (cd "$dir/host-$1/deploy/compose" && "${compose[@]}" --progress quiet -f worker.yaml -f test-worker.yaml "${@:2}")
+}
 cleanup() {
   status=$?
   trap '' TERM INT
   if [ "$status" != 0 ]; then
     c logs --no-color >"$log" 2>&1 || true
     c ps -a >&2 || true
-    echo "the logs of the containers are in dist/compose.log" >&2
+    for n in $workers; do
+      w "$n" logs --no-color >>"$log" 2>&1 || true
+      w "$n" ps -a >&2 || true
+    done
+    echo "the logs of the containers are in ${log#"$root/"}" >&2
+    [ -z "${CI:-}" ] || cat "$log" >&2 # the file is gone with the runner
   fi
+  [ -z "$watcher" ] || kill "$watcher" 2>/dev/null || true
+  [ -z "$paused" ] || "$ENGINE" unpause "$paused" >/dev/null || true
+  for n in $workers; do
+    w "$n" down -v -t 1 >/dev/null 2>&1 || echo "cannot remove the containers of $name-worker-$n" >&2
+  done
   c down -v -t 1 >/dev/null 2>&1 || echo "cannot remove the containers of $name" >&2
   [ -z "$service" ] || kill "$service"
   rm -rf "$dir"
@@ -60,7 +82,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -ke
 chmod 644 secrets/local-key secrets/tls/*
 
 # For the test: other ports, an identity provider for tokens, and no downloads of signatures
-sed 's#^issuer: .*#issuer: http://dex:5556/dex#' "$OLDPWD/scripts/dex.yaml" >dex.yaml
+sed 's#^issuer: .*#issuer: http://dex:5556/dex#' "$root/scripts/dex.yaml" >dex.yaml
 port=$((20000 + $$ % 10000))
 sed -i "s/listen 443/listen $port/; s/listen \[::\]:443/listen [::]:$port/" ../nginx.conf
 chmod 755 "$dir" && chmod 644 dex.yaml
@@ -72,11 +94,14 @@ cat >>packstation.yaml <<'TEXT'
 uploads:
   minFreeBytes: 0
 TEXT
-cat >test.yaml <<TEXT
+cat >test-worker.yaml <<'TEXT'
 services:
   signatures:
     entrypoint: [sh, -c, "cp /etc/clamav/packstation.* /var/lib/clamav/ && exec sleep infinity"]
     stop_signal: SIGKILL
+TEXT
+cat >test.yaml <<TEXT
+services:
   dex:
     image: $DEX
     command: dex serve /etc/dex/config.yaml
@@ -85,15 +110,24 @@ services:
     volumes: ["./dex.yaml:/etc/dex/config.yaml:ro,z"]
 TEXT
 
-# Docker refuses to start it, and with Podman, the worker itself stops.
-c up -d worker 2>"$dir/out" || true
-sleep 1
-c logs worker >>"$dir/out" 2>&1 || true
-grep -qE 'PACKSTATION_WORKER_JOIN_TOKEN_FILE|secrets/join-token' "$dir/out" || fail "the worker does not miss its join token: $(cat "$dir/out")"
-c rm -f -s worker >/dev/null 2>&1
-[ ! -d secrets/join-token ] || rmdir secrets/join-token
-echo later >secrets/join-token
-c up -d dex clamav # ClamAV loads its signatures meanwhile
+if [ "$mode" = alone ]; then
+  # Packstation on this host, without a worker. Another port than 9443, which can be in use here.
+  host=$(ip route get 1.1.1.1 | sed -n 's/.* src \([^ ]*\).*/\1/p')
+  worker_port=$((port - 10000))
+  sed -i "s/# ports: \\[\"10.0.0.5:9443:/ports: [\"$host:$worker_port:/" main.yaml
+  grep -q "^    ports: \\[\"$host:$worker_port:9443\"\\]" main.yaml || fail "main.yaml has no port to turn on"
+  c up -d dex
+else
+  # Docker refuses to start it, and with Podman, the worker itself stops.
+  c up -d worker 2>"$dir/out" || true
+  sleep 1
+  c logs worker >>"$dir/out" 2>&1 || true
+  grep -qE 'PACKSTATION_WORKER_JOIN_TOKEN_FILE|secrets/join-token' "$dir/out" || fail "the worker does not miss its join token: $(cat "$dir/out")"
+  c rm -f -s worker >/dev/null 2>&1
+  [ ! -d secrets/join-token ] || rmdir secrets/join-token
+  echo later >secrets/join-token
+  c up -d dex clamav # ClamAV loads its signatures meanwhile
+fi
 c run --rm main init --admin-group research/admins
 c run --rm main grant --role submitter --group research
 # The signatures in the image are as old as the image.
@@ -112,8 +146,22 @@ token() { # person
     --data-urlencode 'scope=openid profile email groups audience:server:client_id:packstation' |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])'
 }
-join=$(curl -fsS -H "Authorization: Bearer $(token ada)" -H 'Content-Type: application/json' "$url/api/v1/components" \
-  -d '{"kind": "worker", "name": "scanner-1", "scanners": ["clamav"]}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["join_token"]["value"])')
+register() { # name; prints the ID and the join token
+  curl -fsS -H "Authorization: Bearer $(token ada)" -H 'Content-Type: application/json' "$url/api/v1/components" \
+    -d "{\"kind\": \"worker\", \"name\": \"$1\", \"scanners\": [\"clamav\"]}" |
+    python3 -c 'import json, sys; a = json.load(sys.stdin); print(a["id"], a["join_token"]["value"])'
+}
+scan() { # name of the part of the test, or all
+  (cd "$root" && PACKSTATION_E2E_URL=$url PACKSTATION_E2E_TOKEN=$(token uma) ${GO:-go} test -count=1 -v -run "TestScan${1:+/^$1\$}" ./test/e2e)
+}
+
+if [ "$mode" = alone ]; then
+  # shellcheck source=scripts/test-compose-alone.sh
+  . "$root/scripts/test-compose-alone.sh"
+  exit 0
+fi
+
+read -r _ join <<<"$(register scanner-1)"
 echo "$join" >secrets/join-token
 c up -d worker
 
@@ -160,5 +208,4 @@ for target in "$main 9443" "database 5432" "dex 5556" "1.1.1.1 443"; do
   ! reach $target || fail "ClamAV can reach $target"
 done
 echo "ok    ClamAV reaches neither the main instance, the database nor the internet"
-cd "$OLDPWD"
-PACKSTATION_E2E_URL=$url PACKSTATION_E2E_TOKEN=$(token uma) ${GO:-go} test -count=1 -v ./test/e2e
+scan

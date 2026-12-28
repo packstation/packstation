@@ -245,7 +245,7 @@ These settings are for `packstation worker`. It uses only them and `log`, so do 
 | `worker.dir` | `PACKSTATION_WORKER_DIR` | | Directory for the certificate. It contains a private key. |
 | `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN` | | Join token. Needed for the first start, and to join again. |
 | `worker.clamav` | `PACKSTATION_WORKER_CLAMAV` | | Address of ClamAV, for example `tcp://127.0.0.1:3310` or `unix:///run/clamav/clamd.sock` |
-| `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `2` | Files to scan at the same time, from 1 to 8 |
+| `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `2` | Files to scan at the same time, from 1 to 8. Above 3, also increase `MaxThreads` in `clamd.conf`. See [Files at the same time](workers.md#files-at-the-same-time). |
 | `worker.maxScanTime` | `PACKSTATION_WORKER_MAX_SCAN_TIME` | `21m` | How long to wait for ClamAV. Set it longer than `MaxScanTime` in `clamd.conf`, and shorter than `jobs.maxScanTime`. |
 
 ## Health checks
