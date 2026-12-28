@@ -1,13 +1,21 @@
 package ui_test
 
 import (
+	"crypto/hmac"
+	"crypto/sha1" //nolint:gosec // as in authenticator apps
+	"encoding/base32"
+	"encoding/binary"
+	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +25,7 @@ import (
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/auth/authtest"
 	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/podcd/packstation/internal/local"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/session"
 	"github.com/podcd/packstation/internal/ui"
@@ -129,5 +138,136 @@ func TestWithTheServer(t *testing.T) {
 	}
 	if _, signIn, _ = do("GET", "/access", ""); !strings.HasPrefix(signIn, "/sign-in") {
 		t.Errorf("the session goes on: %q", signIn)
+	}
+}
+
+// otp is what an authenticator app shows.
+func otp(t *testing.T, secret string, at time.Time) string {
+	t.Helper()
+	key, err := base32.StdEncoding.DecodeString(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := hmac.New(sha1.New, key)
+	_ = binary.Write(mac, binary.BigEndian, at.Unix()/30)
+	sum := mac.Sum(nil)
+	return fmt.Sprintf("%06d", binary.BigEndian.Uint32(sum[sum[19]&15:])&0x7fffffff%1e6)
+}
+
+// A local user sets up the account and signs in with the pages only, without an identity provider and through a proxy.
+func TestLocalUserWithTheServer(t *testing.T) {
+	db := dbtest.New(t)
+	source := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
+	_, setupCode, err := access.InitLocal(t.Context(), db, "jane", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.DiscardHandler)
+	now := time.Now()
+	s := httptest.NewUnstartedServer(nil)
+	s.StartTLS()
+	t.Cleanup(s.Close)
+	sessions := &session.Sessions{Store: session.Database{Pool: db}, Idle: time.Hour, Max: time.Hour, Log: log, Local: true}
+	users, err := local.New(db, sessions, []byte(strings.Repeat("k", 32)), "packstation.example", func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Config.Handler = server.Handler(server.Options{
+		DB: db, Log: log, Local: users, Proxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")},
+		Browsers: &server.Browsers{PublicURL: s.URL, Sessions: sessions},
+		Pages:    func(api http.Handler) http.Handler { return ui.Handler(api, ui.Options{Zone: time.UTC, Log: log}) },
+	})
+	client := s.Client()
+	if client.Jar, err = cookiejar.New(nil); err != nil {
+		t.Fatal(err)
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	do := func(method, path, from string, form url.Values) (int, string, string) {
+		t.Helper()
+		r, err := http.NewRequestWithContext(t.Context(), method, s.URL+path, strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, value := range map[string]string{"Accept": "text/html", "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": from, "X-Forwarded-For": "192.0.2.7"} {
+			r.Header.Set(name, value)
+		}
+		res, err := client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, res.Header.Get("Location"), string(body)
+	}
+	cookies := func() (names []string) {
+		u, _ := url.Parse(s.URL)
+		for _, c := range client.Jar.Cookies(u) {
+			names = append(names, c.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+
+	if _, to, _ := do("GET", "/access", "none", nil); to != "/sign-in/local?return_to=%2Faccess" {
+		t.Fatalf("not signed in: %s", to)
+	}
+	status, _, page := do("POST", "/setup", "same-origin", url.Values{"setup_code": {setupCode}})
+	uri := regexp.MustCompile(`name="uri" value="([^"]+)"`).FindStringSubmatch(page)
+	if status != http.StatusOK || uri == nil {
+		t.Fatalf("setup: %d %s", status, page)
+	}
+	address := html.UnescapeString(uri[1])
+	secret, err := url.Parse(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const password = "correct horse battery"
+	finish := url.Values{"setup_code": {setupCode}, "password": {password}, "code": {"0"}, "uri": {address}}
+	if status, _, page = do("POST", "/setup/finish", "same-origin", finish); status != http.StatusUnprocessableEntity || !strings.Contains(page, uri[1]) {
+		t.Errorf("wrong code: %d %s", status, page)
+	}
+	finish.Set("code", otp(t, secret.Query().Get("secret"), now))
+	if status, to, page := do("POST", "/setup/finish", "same-origin", finish); status != http.StatusSeeOther || to != "/setup/done" {
+		t.Fatalf("finish: %d %s %s", status, to, page)
+	}
+	if got := cookies(); !slices.Equal(got, []string{"__Host-packstation-known"}) {
+		t.Errorf("cookies after the setup: %v", got)
+	}
+
+	now = now.Add(time.Minute)
+	in := url.Values{"username": {"jane"}, "password": {"wrong"}, "code": {otp(t, secret.Query().Get("secret"), now)}, "return_to": {"/access"}}
+	if status, _, page = do("POST", "/sign-in/local", "same-origin", in); status != http.StatusBadRequest || !strings.Contains(page, "Not signed in") {
+		t.Errorf("wrong password: %d %s", status, page)
+	}
+	in.Set("password", password)
+	if status, _, _ = do("POST", "/sign-in/local", "cross-site", in); status != http.StatusForbidden {
+		t.Errorf("form on another site: %d", status)
+	}
+	if status, to, page := do("POST", "/sign-in/local", "same-origin", in); status != http.StatusSeeOther || to != "/access" {
+		t.Fatalf("sign in: %d %s %s", status, to, page)
+	}
+	if got := cookies(); !slices.Equal(got, []string{"__Host-packstation", "__Host-packstation-known"}) {
+		t.Errorf("cookies after the sign-in: %v", got)
+	}
+	if status, _, page = do("GET", "/access", "same-origin", nil); status != http.StatusOK || !strings.Contains(page, "jane") {
+		t.Errorf("signed in: %d %s", status, page)
+	}
+
+	// The address of the browser, and not of the proxy, is in the audit trail.
+	var refused, signedIn int
+	err = db.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE result = 'refused'), count(*) FILTER (WHERE result <> 'refused')
+		FROM audit_events WHERE action = 'session.create' AND source_ip = '192.0.2.7'`).Scan(&refused, &signedIn)
+	if err != nil || refused != 1 || signedIn != 1 {
+		t.Errorf("audit trail: %d refused, %d signed in, %v", refused, signedIn, err)
+	}
+
+	if status, _, page = do("POST", "/sign-out", "same-origin", nil); status != http.StatusOK || !strings.Contains(page, `href="/sign-in/local?return_to=%2F"`) {
+		t.Errorf("sign out: %d %s", status, page)
+	}
+	if got := cookies(); !slices.Equal(got, []string{"__Host-packstation-known"}) {
+		t.Errorf("cookies after the sign-out: %v", got)
 	}
 }

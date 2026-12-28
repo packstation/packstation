@@ -57,6 +57,8 @@
   --color-wait: #ffb547;
   --color-ok: #6fcf97;
   --color-stop: #ff7a6b;
+  --color-qr-paper: #fff; /* also on a dark page: scanners expect it */
+  --color-qr-ink: #000;
   --color-bar: #0a0a0c;
   --color-bar-ink: #f2f1ee;
   --color-bar-muted: #f2f1ee99;
@@ -330,6 +332,15 @@ legend { padding: 0; font-weight: 500; }
 .checks .check.under { margin-inline-start: calc(16px + var(--space-sm)); }
 .check .help { grid-column: 2; }
 
+/* Sign-in and setup: one narrow column in the middle */
+.single { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); justify-items: start; max-width: 32rem; margin-inline: auto; padding-block: var(--space-2xl); }
+.single form, .single > .notice { width: 100%; }
+.input[readonly] { padding-inline: 0; border-color: transparent; background: none; }
+.qr { max-width: 100%; height: auto; background: var(--color-qr-paper); fill: var(--color-qr-ink); shape-rendering: crispEdges; forced-color-adjust: none; }
+/* The gaps are no characters, so a copy of the key has none. */
+.token { padding: var(--space-md); border: 1px solid var(--color-rule); background: var(--color-sunken); user-select: all; }
+.token span { margin-inline-end: 1ch; }
+
 /* What belongs to a choice shows only with it. */
 .for-user, .for-releaser, .for-admin, .for-some { display: none; }
 .form:has([name='kind'][value='user']:checked) .for-group { display: none; }
@@ -403,6 +414,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .foot { flex-wrap: wrap; }
   .part { grid-template-columns: minmax(0, 1fr); }
   .part-end { padding-inline-start: 0; }
+  .single { padding-block: 0; }
   /* Each row becomes a block; the heads move beside their values. */
   .table, .table tbody, .table tr, .table td { display: block; width: auto; }
   .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

@@ -1,3 +1,3 @@
-{{define "content"}}<div class="blank"><h1>Signed out</h1>
-{{- with .Page}}<p>Single sign-on may still be active</p>{{end}}
-<div class="row"><a class="btn btn-primary" href="/sign-in">Sign in</a>{{with .Page}}<a class="btn" href="{{.}}">Sign out of single sign-on</a>{{end}}</div></div>{{end}}
+{{define "content"}}{{with .Page}}<div class="blank single"><h1>Signed out</h1>
+{{- if .Provider}}<p>Single sign-on may still be active</p>{{end}}
+<div class="row"><a class="btn btn-primary" href="{{.SignIn}}">Sign in</a>{{with .Provider}}<a class="btn" href="{{.}}">Sign out of single sign-on</a>{{end}}</div></div>{{end}}{{end}}

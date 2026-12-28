@@ -1,0 +1,13 @@
+{{define "content"}}{{with .Page}}<div class="single"><h1>Set up your account</h1><form class="stack" method="post" action="/setup/finish" novalidate>
+{{with .Problem}}{{template "notice" .}}{{end}}
+<div class="field"><label for="username">Username</label><input class="input" id="username" type="text" autocomplete="username" value="{{.Username}}" readonly></div>
+<div class="field"><label for="password">New password</label><input class="input" id="password" name="password" type="password" autocomplete="new-password" aria-describedby="password-help{{if .PasswordError}} password-error" aria-invalid="true" autofocus{{else}}"{{end}}><span class="help" id="password-help">12 characters or more</span>
+{{with .PasswordError}}<span class="error" id="password-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+<label class="check" hidden><input type="checkbox" data-shows="password"><span>Show the password</span></label>
+<h2>Authenticator app</h2>
+{{with qr .URI}}<svg class="qr" viewBox="0 0 {{.Side}} {{.Side}}" width="{{.Size}}" height="{{.Size}}" role="img" aria-label="QR code with the key below"><path d="{{.Path}}"/></svg>{{end}}
+<div class="field"><span>Or type this key into the app</span><p class="value token">{{range .Parts}}<span>{{.}}</span><wbr>{{end}}</p></div>
+<div class="field"><label for="code">Code from the app</label><input class="input short value" id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="16"{{if .AppError}} aria-invalid="true" aria-describedby="code-error" autofocus{{end}}>
+{{with .AppError}}<span class="error" id="code-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+<input type="hidden" name="setup_code" value="{{.Code}}" autocomplete="off"><input type="hidden" name="uri" value="{{.URI}}" autocomplete="off">
+<div class="row"><button class="btn btn-primary" type="submit">Finish</button></div></form></div>{{end}}{{end}}

@@ -16,13 +16,6 @@ type message struct {
 	Alert         bool
 }
 
-func signInAddress(back string) string {
-	if len(back) > maxReturn {
-		back = "/"
-	}
-	return "/sign-in?" + url.Values{"return_to": {back}}.Encode()
-}
-
 // back is the page to return to: this one, or for a form the page it is on.
 func (v *visit) back() string {
 	path := v.r.URL.RequestURI()
@@ -33,11 +26,7 @@ func (v *visit) back() string {
 		}
 		path = from.RequestURI()
 	}
-	// Browsers read //host and /\host as the address of another site.
-	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.Contains(path, `\`) {
-		return "/"
-	}
-	return path
+	return ownPath(path)
 }
 
 // fail answers with a page that says what went wrong and what to do about it.
@@ -59,20 +48,28 @@ func (v *visit) explain(no *refusal) error {
 	switch {
 	case no.Status == http.StatusUnauthorized:
 		if _, err := v.r.Cookie(sessionCookie); err != nil && reading {
-			return v.goTo(signInAddress(v.back()))
+			return v.goTo(v.signInAddress(v.back()))
 		}
-		m = message{Heading: "Sign in again", Text: "Your session has ended", Action: "Sign in", To: signInAddress(v.back()), Main: true}
+		m = message{Heading: "Sign in again", Text: "Your session has ended", Action: "Sign in", To: v.signInAddress(v.back()), Main: true}
 		if !reading {
 			m.Heading, m.Alert = "Not saved, your session has ended", true
 			m.Text = ""
 		}
 	case no.Code == "sign_in_failed":
 		m.Heading, m.Text = "You are not signed in", "Packstation could not accept the answer from single sign-on"
-		m.To, m.Main = signInAddress("/"), true
-	case strings.HasPrefix(v.r.URL.Path, "/sign-in") && no.Status == http.StatusForbidden:
+		m.To, m.Main = v.signInAddress("/"), true
+	case strings.HasPrefix(v.r.URL.Path, "/sign-in") && no.Code == "forbidden":
 		m = message{Heading: "Your account is blocked", Text: "Ask an administrator", Request: no.Request, Alert: true}
+	case v.r.URL.Path == "/sign-in" && no.Status == http.StatusNotFound: // there is no identity provider
+		if m, err := v.methods(); err == nil && m.Local {
+			return v.goTo(withReturn("/sign-in/local", v.r.URL.Query().Get("return_to")))
+		}
+		m = message{Heading: "There is nothing here"}
 	case strings.HasPrefix(v.r.URL.Path, "/sign-in") && no.Status == http.StatusServiceUnavailable:
-		m.Heading, m.Text, m.To = "Sign-in is not available", "Packstation can't reach single sign-on", signInAddress("/")
+		if m, err := v.methods(); err == nil && m.Local {
+			return v.drawSignIn(no.Status, m, signInForm{Down: true, Back: ownPath(v.r.URL.Query().Get("return_to"))})
+		}
+		m.Heading, m.Text, m.To = "Sign-in is not available", "Packstation can't reach single sign-on", v.signInAddress("/")
 	case no.Code == "forbidden":
 		m = message{Heading: "No access", Text: "Access comes from your groups. Ask an administrator."}
 	case no.Status == http.StatusNotFound:
@@ -131,14 +128,12 @@ func (u *ui) signOut(w http.ResponseWriter, r *http.Request) {
 		v.fail(err)
 		return
 	}
-	for _, c := range header.Values("Set-Cookie") {
-		w.Header().Add("Set-Cookie", c)
-	}
-	provider := ""
+	v.takeCookies(header)
+	page := struct{ SignIn, Provider string }{SignIn: v.signInAddress("/")}
 	if out.Provider != nil {
-		provider = *out.Provider
+		page.Provider = *out.Provider
 	}
-	if err := v.show(http.StatusOK, "signed-out", "Signed out", provider); err != nil {
+	if err := v.show(http.StatusOK, "signed-out", "Signed out", page); err != nil {
 		v.fail(err)
 	}
 }

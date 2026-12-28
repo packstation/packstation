@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -83,6 +84,12 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /access/groups/{id}/members", u.page(u.addMember))
 	mux.HandleFunc("POST /access/groups/{id}/members/{member}/remove", u.page(u.removeMember))
 	mux.HandleFunc("GET /audit", u.page(u.showAudit))
+	mux.HandleFunc("GET /sign-in/local", u.public(u.showSignIn))
+	mux.HandleFunc("POST /sign-in/local", u.public(u.signInLocal))
+	mux.HandleFunc("GET /setup", u.public(u.showSetup))
+	mux.HandleFunc("POST /setup", u.public(u.startSetup))
+	mux.HandleFunc("POST /setup/finish", u.public(u.finishSetup))
+	mux.HandleFunc("GET /setup/done", u.public(u.showSetupDone))
 	mux.HandleFunc("POST /sign-out", u.signOut)
 	mux.HandleFunc("/", u.other)
 	return mux
@@ -126,6 +133,7 @@ func (u *ui) parse() map[string]*template.Template {
 		"clock":   func(t time.Time) string { return t.In(u.Zone).Format(time.TimeOnly) },
 		"facts":   func(e event) []fact { return e.Facts(u) },
 		"visible": visible,
+		"qr":      drawCode,
 	}
 	frame := template.Must(template.New("frame.html").Funcs(funcs).ParseFS(templateFiles, "templates/*.html"))
 	pages, err := fs.Glob(templateFiles, "templates/pages/*.html")
@@ -206,6 +214,7 @@ type refusal struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Request string `json:"correlation_id"`
+	Wait    int    `json:"-"` // seconds until another try makes sense
 	Fields  []struct {
 		Field   string `json:"field"`
 		Message string `json:"message"`
@@ -285,6 +294,7 @@ func (a *answer) refusal() *refusal {
 		no = &refusal{}
 	}
 	no.Status = a.status
+	no.Wait, _ = strconv.Atoi(a.header.Get("Retry-After")) // 0 without one
 	return no
 }
 
