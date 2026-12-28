@@ -26,6 +26,7 @@ type file struct {
 		} `json:"digest"`
 	} `json:"object"`
 	Audience      *audience `json:"requested_audience"`
+	ReleaseID     *string   `json:"release_id"`
 	OwnUpload     *bool     `json:"own_upload"` // only for those who can release it
 	Authorization *struct {
 		Audience *audience  `json:"audience"`
@@ -125,10 +126,42 @@ func (u *ui) at(t, before time.Time) string {
 	return t.In(u.Zone).Format(dayFormat + ", 15:04")
 }
 
+// parcels is the head of both lists under My Parcels.
+type parcels struct {
+	Create bool // a file can be uploaded now
+	Sends  bool // has a list of own uploads
+	Sent   bool // it is the one on the page
+}
+
+const (
+	parcelsTitle = "My Parcels"
+	parcelsPath  = "/parcels" // opens one of the two lists
+)
+
+func (v *visit) parcels(sent bool) parcels {
+	return parcels{Create: v.me.can("submissions:create"), Sends: v.me.can("submissions:read-own"), Sent: sent}
+}
+
+// showParcels opens the received files, or the own uploads if nothing was received.
+func (u *ui) showParcels(v *visit) error {
+	if v.me.can("submissions:read-own") {
+		var found struct {
+			Items []release `json:"items"`
+		}
+		if err := v.call(http.MethodGet, "/api/v1/releases?downloadable=true&limit=1", nil, &found); err != nil {
+			return err
+		}
+		if len(found.Items) == 0 {
+			return v.goTo("/files")
+		}
+	}
+	return v.goTo("/downloads")
+}
+
 type filesPage struct {
+	parcels
 	Files         []file
 	Older, Newest string
-	Create        bool
 }
 
 func (u *ui) showFiles(v *visit) error {
@@ -144,14 +177,14 @@ func (u *ui) showFiles(v *visit) error {
 	if err := v.call(http.MethodGet, "/api/v1/submissions?"+q.Encode(), nil, &found); err != nil {
 		return err
 	}
-	page := filesPage{Files: found.Items, Create: v.me.can("submissions:create")}
+	page := filesPage{parcels: v.parcels(true), Files: found.Items}
 	if found.Next != nil {
 		page.Older = "/files?" + url.Values{"cursor": {*found.Next}}.Encode()
 	}
 	if cursor != "" {
 		page.Newest = "/files"
 	}
-	return v.show(http.StatusOK, "files", "My Parcels", page)
+	return v.show(http.StatusOK, "files", parcelsTitle, page)
 }
 
 // change is one entry of the history.
@@ -195,7 +228,9 @@ type filePage struct {
 	Another  bool   // but only by somebody else
 	Form     *releaseForm
 	CanTurn  bool // it can be rejected
-	Reject   *rejectForm
+	Reject   *reasonForm
+	Released *released
+	Others   bool // the file was released, but not to the uploader who asks
 	Decided  *authorized
 	Problem  string
 	Details  string
@@ -209,7 +244,7 @@ type drawing struct {
 	Withdraw bool
 	Form     *releaseForm
 	Late     bool // the form was sent, but the file has changed
-	Reject   *rejectForm
+	Reject   *reasonForm
 	Problem  string
 	Details  string
 }
@@ -220,7 +255,7 @@ func (u *ui) showFile(v *visit) error {
 	case q.Has("withdraw"):
 		d.Withdraw = true
 	case q.Has("reject"):
-		d.Reject = &rejectForm{}
+		d.Reject = &reasonForm{}
 	case q.Has("release"):
 		d.Form = u.newReleaseForm()
 	}
@@ -301,6 +336,10 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 			}
 		}
 	}
+	if page.Released, err = v.released(f); err != nil {
+		return err
+	}
+	page.Others = f.State == "RELEASED" && page.Released == nil
 	page.Audience = f.Audience.names(f, page.Mine)
 	var places []string
 	for _, p := range f.Places {
@@ -433,7 +472,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			if f.Evaluation != nil {
 				policy(&s)
 			}
-		case "RELEASED", "REJECTED":
+		case "RELEASED", "REJECTED", "REVOKED":
 			if c.To == "RELEASED" && decided.By != "" {
 				c.By, c.User = decided.By, decided.User // the last step, the copy, is done by the system
 				if c.By == "person" {

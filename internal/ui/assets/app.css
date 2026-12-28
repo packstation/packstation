@@ -241,6 +241,9 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .table .group small { font-weight: 400; }
 .w-name { width: 34%; }
 .w-act { width: 8.5rem; }
+.w-digest { width: 22%; }
+.sha summary { width: fit-content; min-height: 24px; cursor: pointer; }
+.sha .digest { display: block; padding-block: var(--space-2xs) var(--space-xs); font-size: var(--text-xs); }
 
 /* Empty, loading, failed */
 .blank { max-width: 520px; padding-block: var(--space-2xl); display: grid; gap: var(--space-sm); justify-items: start; }

@@ -43,7 +43,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if status == "429" {
 		w.Header().Set("Retry-After", "95")
 	}
-	w.WriteHeader(map[string]int{"200": 200, "201": 201, "202": 202, "204": 204, "303": 303, "400": 400, "401": 401, "403": 403, "404": 404, "409": 409, "422": 422, "429": 429, "500": 500, "503": 503}[status])
+	w.WriteHeader(map[string]int{"200": 200, "201": 201, "202": 202, "204": 204, "303": 303, "400": 400, "401": 401, "403": 403, "404": 404, "409": 409, "410": 410, "422": 422, "429": 429, "500": 500, "503": 503}[status])
 	_, _ = io.WriteString(w, body2)
 }
 
@@ -187,18 +187,18 @@ func TestAssets(t *testing.T) {
 }
 
 func TestHome(t *testing.T) {
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin})
-	if w := ask(h, "GET", "/"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/access" {
-		t.Errorf("admin: %d %v", w.Code, w.Header())
+	for who, want := range map[string]string{anAdmin: "/access", anAuditor: "/audit", aSubmitter: "/parcels", aReleaser: "/queue", aUser: "/parcels"} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": who})
+		if w := ask(h, "GET", "/"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != want {
+			t.Errorf("%s: %d to %q", who, w.Code, w.Header().Get("Location"))
+		}
 	}
-	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser})
-	w := ask(h, "GET", "/")
-	has(t, "user", text(w), "Access comes from your groups")
-	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAuditor, "GET /api/v1/events": noGrants})
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAuditor, "GET /api/v1/events": noGrants})
 	page := ask(h, "GET", "/audit").Body.String()
 	has(t, "auditor", page, `<a href="/audit" aria-current="page">Audit</a>`)
 	hasNot(t, "auditor", page, "Administration")
-	hasNot(t, "user", w.Body.String(), "Administration", "/access")
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser, myDownloads: noGrants})
+	hasNot(t, "user", ask(h, "GET", "/downloads").Body.String(), "Administration", "/access")
 }
 
 func TestAccess(t *testing.T) {

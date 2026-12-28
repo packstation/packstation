@@ -11,7 +11,7 @@ Requires the `submitter` role. See [Roles](roles.md) to grant it.
 
 **Not uploaded, the questions have changed** means that the [compliance form](compliance-form.md) was changed while you had the page open. Answer the questions that are marked as changed or new, and select **Upload** again.
 
-If the upload stops, select **Retry**. If you closed the page, open the file in **My Parcels** and select **Choose the file**. The upload starts from the beginning each time, and has to be complete within one hour.
+If the upload stops, select **Retry**. If you closed the page, open the file in **My Parcels > Sent** and select **Choose the file**. The upload starts from the beginning each time, and has to be complete within one hour.
 
 The page needs JavaScript. See [My Parcels](files.md) for what happens next.
 

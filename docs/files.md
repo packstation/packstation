@@ -1,8 +1,15 @@
 # My Parcels
 
-Open **My Parcels** to see the files you uploaded, newest first. Requires the `submitter` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+Open **My Parcels** to see your files, newest first. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
-Select a file to see what happened to it: the answers given at the upload, its SHA-256, and each decision with its reason. While Packstation scans, checks or copies a file, a mark turns beside the state, and the page updates by itself.
+- **Received** has the files that were released to you or to one of your groups. You can [download](downloads.md) them there. This does not need a role.
+- **Sent** has the files you uploaded, and their state. Requires the `submitter` role.
+
+A file that you uploaded and that was released to you is in both lists.
+
+## Files you sent
+
+Select a file to see what happened to it: the answers given at the upload, its SHA-256, and each decision with its reason. If it was released to you, you can also download it there. Releasers also see the audience and the number of downloads. While Packstation scans, checks or copies a file, a mark turns beside the state, and the page updates by itself.
 
 ## States
 

@@ -1,10 +1,27 @@
 # Downloads
 
-Downloads do not need a role. Each download checks the audience of the release: the users and groups it was [released to](release-queue.md#release-a-file), and the uploader if they are included. The roles `releaser` and `admin` show a release, but do not allow the download.
+Open **My Parcels > Received** to see the files that were released to you or to one of your groups, newest first. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser), but no role.
 
-The pages for downloads are not implemented yet. Use the API.
+- **Until** is the last day for the download. After that, or if the release is revoked, the file disappears from the list.
+- **SHA-256** identifies the content. Select it to see and copy the whole value.
 
-## Download a file
+If a file is missing, ask the person who released it whether your group is in the audience. Your groups are in the menu under your name.
+
+Each download checks the audience of the release: the users and groups it was [released to](release-queue.md#release-a-file), and the uploader if they are included. The roles `releaser` and `admin` show a release, but do not allow the download.
+
+## Check a download
+
+Compare the SHA-256 of your copy with the one on the page:
+
+| System | Command |
+|---|---|
+| Linux | `sha256sum FILE` |
+| macOS | `shasum -a 256 FILE` |
+| Windows | `Get-FileHash FILE` |
+
+If a download breaks off, delete the file and start again.
+
+## Download a file with the API
 
 Set `$token` to an access token of your identity provider or to the token of a service account.
 

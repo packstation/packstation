@@ -1,0 +1,223 @@
+package ui
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// release is a file that its audience can download, or could.
+type release struct {
+	ID           string `json:"id"`
+	Status       string `json:"status"`
+	Downloadable bool   `json:"downloadable"`
+	Name         string `json:"filename"`
+	Bytes        int64  `json:"bytes"`
+	Digest       struct {
+		Value string `json:"value"`
+	} `json:"digest"`
+	Uploader user       `json:"uploader"`
+	Ends     *time.Time `json:"expires_at"`
+	Places   []struct {
+		Name    string     `json:"name"`
+		Since   *time.Time `json:"available_at"`
+		Removed *time.Time `json:"removed_at"`
+	} `json:"destinations"`
+
+	// Only for those who release files.
+	Audience *audience `json:"audience"`
+	Count    *int      `json:"download_count"`
+}
+
+func (r release) Size() string    { return size(r.Bytes) }
+func (r release) Address() string { return "/downloads/" + url.PathEscape(r.ID) }
+
+// Short is enough of the SHA-256 to tell two files apart.
+func (r release) Short() string {
+	if d := r.Digest.Value; len(d) > 8 {
+		return d[:4] + "..." + d[len(d)-4:]
+	}
+	return r.Digest.Value
+}
+
+type downloadsPage struct {
+	parcels
+	Files         []release
+	Older, Newest string
+	NoGroups      bool   // the sign-in named none, so files for a group do not arrive
+	Problem       string // with the file somebody wanted
+}
+
+func (u *ui) showDownloads(v *visit) error { return u.drawDownloads(v, http.StatusOK, "") }
+
+func (u *ui) drawDownloads(v *visit, status int, problem string) error {
+	q := url.Values{"downloadable": {"true"}, "limit": {"50"}}
+	cursor := v.r.URL.Query().Get("cursor")
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	var found struct {
+		Items []release `json:"items"`
+		Next  *string   `json:"next_cursor"`
+	}
+	if err := v.call(http.MethodGet, "/api/v1/releases?"+q.Encode(), nil, &found); err != nil {
+		return err
+	}
+	page := downloadsPage{parcels: v.parcels(false), Files: found.Items, Problem: problem, NoGroups: v.me.GroupNames() == "" && v.me.Source != "local"}
+	if found.Next != nil {
+		page.Older = "/downloads?" + url.Values{"cursor": {*found.Next}}.Encode()
+	}
+	if cursor != "" {
+		page.Newest = "/downloads"
+	}
+	return v.show(status, "downloads", parcelsTitle, page)
+}
+
+// passing sends a file on while the API writes it, with the header of the API and nothing else. An answer without a file
+// is kept instead, for a page.
+type passing struct {
+	answer
+	to http.ResponseWriter
+}
+
+const maxRefusal = 8 << 10 // bytes kept of an answer without a file
+
+func (p *passing) passes() bool {
+	switch p.status {
+	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusRequestedRangeNotSatisfiable:
+		return true
+	}
+	return false
+}
+
+func (p *passing) WriteHeader(status int) {
+	if p.status != 0 {
+		return
+	}
+	p.status = status
+	if p.passes() {
+		maps.Copy(p.to.Header(), p.header)
+		p.to.WriteHeader(status)
+	}
+}
+
+func (p *passing) Write(b []byte) (int, error) {
+	p.WriteHeader(http.StatusOK)
+	if p.passes() {
+		return p.to.Write(b)
+	}
+	p.body.Write(b[:min(len(b), maxRefusal-p.body.Len())])
+	return len(b), nil
+}
+
+// FlushError is here because a flush of the connection itself would send a status before the header is there.
+func (p *passing) FlushError() error {
+	p.WriteHeader(http.StatusOK)
+	if p.passes() {
+		return http.NewResponseController(p.to).Flush()
+	}
+	return nil
+}
+
+// Unwrap lets the API set the deadline of the connection, so that a browser that stops reading loses its place.
+func (p *passing) Unwrap() http.ResponseWriter { return p.to }
+
+// cutShort asks the API for a file. The API ends the connection if the file is damaged. Before the first byte of a small
+// one, there is still time for a page.
+func (u *ui) cutShort(p *passing, r *http.Request) (cut bool) {
+	defer func() {
+		why := recover()
+		err, _ := why.(error)
+		switch {
+		case why == nil:
+		case errors.Is(err, http.ErrAbortHandler) && p.status == 0:
+			cut = true
+		default:
+			panic(why)
+		}
+	}()
+	u.api.ServeHTTP(p, r)
+	return false
+}
+
+// download sends the file. The browser would show a refusal of the API as it is, so that becomes a page.
+func (u *ui) download(v *visit) error {
+	path := "/api/v1/releases/" + url.PathEscape(v.r.PathValue("id"))
+	r := v.r.Clone(v.r.Context())
+	var err error
+	if r.URL, err = url.Parse(path + "/content"); err != nil {
+		return err
+	}
+	r.RequestURI = path + "/content"
+	p := &passing{answer: answer{header: http.Header{}}, to: v.w}
+	if u.cutShort(p, r) {
+		return u.drawDownloads(v, http.StatusInternalServerError, "Not downloaded, the stored file cannot be read. Tell an administrator.")
+	}
+	p.WriteHeader(http.StatusOK) // if the API has not set a status
+	if p.passes() {
+		return nil
+	}
+	no := p.refusal()
+	switch {
+	case no.Limit.Name == "running_downloads":
+		return u.drawDownloads(v, no.Status, fmt.Sprintf("Not downloaded, %d of your downloads are running", no.Limit.Max))
+	case no.Status == http.StatusServiceUnavailable:
+		return u.drawDownloads(v, no.Status, "Not downloaded, try again later")
+	case no.Status != http.StatusGone && no.Status != http.StatusForbidden:
+		return no
+	}
+	var file release
+	if err := v.call(http.MethodGet, path, nil, &file); err != nil {
+		return err
+	}
+	if no.Status == http.StatusForbidden {
+		return u.drawDownloads(v, no.Status, visible(file.Name)+" was not released to you")
+	}
+	return u.drawDownloads(v, no.Status, visible(file.Name)+" is no longer available")
+}
+
+// released is what the page of a file says about its release.
+type released struct {
+	release
+	For   string
+	Until string
+	Where []row
+	Open  bool // for a download now
+}
+
+// released reads the release of a file. It is nil if there is none that this person may see.
+func (v *visit) released(f file) (*released, error) {
+	if f.ReleaseID == nil {
+		return nil, nil
+	}
+	var r release
+	err := v.call(http.MethodGet, "/api/v1/releases/"+url.PathEscape(*f.ReleaseID), nil, &r)
+	if isRefusal(err, "not_found") {
+		return nil, nil // it went to others
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := &released{release: r, For: r.Audience.names(f, f.Uploader.ID == v.me.ID), Until: "No end", Open: r.Downloadable && !v.me.Restoring}
+	if r.Ends != nil {
+		out.Until = v.until(*r.Ends)
+	}
+	for _, p := range r.Places {
+		state := condition{"copy", "", "On its way"}
+		switch {
+		case p.Removed != nil:
+			state = condition{"tick", "ok", "Removed, " + v.at(*p.Removed, time.Time{})}
+		case p.Since != nil && r.Status == "active":
+			state = condition{"tick", "ok", "Since " + v.at(*p.Since, time.Time{})}
+		case p.Since != nil:
+			state = condition{"warn", "wait", "Still available"}
+		case r.Status != "active":
+			state = condition{"minus", "", "Never available"}
+		}
+		out.Where = append(out.Where, row{Name: place(p.Name), State: &state})
+	}
+	return out, nil
+}
