@@ -83,6 +83,9 @@ With Dex, register a client `packstation` and add the clients that call the API 
 
 Local users sign in with a username, a password and a code from an authenticator app. Use them for external partners, or to run Packstation without an identity provider. They are turned off by default.
 
+> [!NOTE]
+> There are no pages for the setup and the sign-in of local users yet. Both use the API: `POST /api/v1/setup` and `POST /api/v1/session`.
+
 If you have an identity provider, use it for everyone in it. When a person leaves, you block them there once. Local users have to be blocked in Packstation.
 
 ### Turn on local users
@@ -159,7 +162,7 @@ Send `{"blocked": true}` with `PATCH /api/v1/local-users/{id}`, or run [`packsta
 
 ### Failed sign-ins
 
-After 5 failed attempts for a username from one network, the user has to wait 5 seconds. Each further attempt doubles the time, up to 15 minutes. An IPv6 network is a `/64`. After 50 failed attempts from all networks together, the wait applies to all of them. Behind a reverse proxy, set [`trustedProxies`](configuration.md#server). Otherwise all users share one network.
+After 5 failed attempts for a username from one network, the user has to wait 5 seconds. Each further attempt doubles the time, up to 15 minutes. An IPv6 network is a `/64`. After 50 failed attempts from all networks together, the wait applies to all of them. After 100 failed attempts from one network for any usernames, it applies to all users there. Behind a reverse proxy, set [`trustedProxies`](configuration.md#server). Otherwise all users share one network.
 
 The response does not say what was wrong. The reason is in the server log and, if the username exists, in the audit events.
 

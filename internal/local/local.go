@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	maxHashing = 4               // passwords at the same time, 19 MiB each
-	hashWait   = 3 * time.Second // for one of these places
+	maxHashing     = 4               // passwords at the same time, 19 MiB each
+	maxHashingFrom = 2               // of these from one network
+	hashWait       = 3 * time.Second // for one of these places
 	// failures are answered at the next multiple of this time, so that the time does not say what was wrong.
 	failureStep = 250 * time.Millisecond
 )
@@ -60,7 +61,7 @@ type Users struct {
 	host     string // shown in the authenticator app
 	now      func() time.Time
 	attempts attempts
-	hashing  chan struct{}
+	hashing  places
 }
 
 // ReadKey reads the key for the secrets of the second factors: 32 random bytes as base64.
@@ -90,7 +91,7 @@ func New(db *pgxpool.Pool, sessions *session.Sessions, key []byte, host string, 
 		now = time.Now
 	}
 	return &Users{
-		db: db, sessions: sessions, box: box, host: host, now: now, hashing: make(chan struct{}, maxHashing),
+		db: db, sessions: sessions, box: box, host: host, now: now, hashing: newPlaces(),
 		attempts: attempts{now: now, all: map[[32]byte]*failed{}},
 	}, nil
 }
@@ -106,18 +107,6 @@ func (l *Users) open(secret []byte, user string) ([]byte, error) {
 		return nil, errors.New("the second factor cannot be decrypted: auth.local.keyFile is not the key it was stored with")
 	}
 	return plain, nil
-}
-
-// place waits for one of the few places for work with a password. The caller gives it back with done.
-func (l *Users) place(ctx context.Context) (done func(), err error) {
-	select {
-	case l.hashing <- struct{}{}:
-		return func() { <-l.hashing }, nil
-	case <-time.After(hashWait):
-		return nil, ErrBusy
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 }
 
 // nobody is a password for users who do not exist or have none, so that they take the same time.
@@ -145,7 +134,7 @@ func (l *Users) SignIn(ctx context.Context, username, password, code, old string
 }
 
 func (l *Users) signIn(ctx context.Context, username, password, code, old string, by audit.Source) (string, session.Session, error) {
-	done, err := l.place(ctx)
+	done, err := l.hashing.enter(ctx, networkOf(by.IP))
 	if err != nil {
 		return "", session.Session{}, err
 	}
@@ -263,7 +252,7 @@ func (l *Users) StartSetup(ctx context.Context, setupCode string) (Setup, error)
 // FinishSetup stores the password, if the code shows that the second factor works. The setup code is used up. The
 // error is an *InvalidError if the person can try again.
 func (l *Users) FinishSetup(ctx context.Context, setupCode, password, code string, by audit.Source) error {
-	done, err := l.place(ctx) // also while nothing is hashed: a check of the code costs little, but holds a row
+	done, err := l.hashing.enter(ctx, networkOf(by.IP)) // also while nothing is hashed: a check of the code costs little, but holds a row
 	if err != nil {
 		return err
 	}

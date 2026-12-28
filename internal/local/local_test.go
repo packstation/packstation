@@ -1,12 +1,15 @@
 package local
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -127,21 +130,83 @@ func TestAttempts(t *testing.T) {
 	}
 
 	// From many networks, more attempts are free, because a stranger could keep somebody out this way.
-	for i := range freeAttemptsAll {
+	for i := range 50 {
 		try("bob", fmt.Sprintf("10.1.%d.1", i), 0)
 	}
 	try("bob", "10.2.0.1", 5*time.Second)
 	now = now.Add(5 * time.Second)
 	try("bob", "10.2.0.1", 0)
 	a.succeeded("bob", "10.2.0.1")
-	if n := a.all[func() [32]byte { _, all := keys("bob", ""); return all }()].n; n != freeAttemptsAll {
-		t.Errorf("after a sign-in, %d attempts from other networks count, want %d", n, freeAttemptsAll)
+	if f := a.all[limits("bob", "")[1].key]; f.n != freeAttemptsAll {
+		t.Errorf("after a sign-in, %d attempts from other networks count, want %d", f.n, freeAttemptsAll)
+	}
+	try("bob", "10.2.0.1", 0) // a sign-in that worked leaves no wait
+	try("bob", "10.3.0.1", 10*time.Second)
+
+	// One password for many usernames.
+	for i := range 100 {
+		try(fmt.Sprint("user-", i), "10.4.0.1", 0)
+	}
+	try("another", "10.4.0.1", 5*time.Second)
+	try("another", "10.4.0.2", 0)
+	now = now.Add(5 * time.Second)
+	for range 3 { // colleagues who can sign in
+		try("ada", "10.4.0.1", 0)
+		a.succeeded("ada", "10.4.0.1")
+	}
+	try("eve", "10.4.0.1", 0)
+	try("ada", "10.4.0.1", 10*time.Second)
+
+	// Sign-ins that work do not keep old failed ones alive.
+	now = now.Add(time.Minute)
+	for range 3 {
+		now = now.Add(forgetAfter / 2)
+		a.begin("ada", "10.4.0.1")
+		a.succeeded("ada", "10.4.0.1")
+	}
+	if a.begin("ada", "10.4.0.1"); a.all[limits("ada", "10.4.0.1")[2].key].n != 1 {
+		t.Error("failed attempts from this network still count")
 	}
 	now = now.Add(maxWait + forgetAfter + time.Minute)
 	a.begin("last", "10.0.0.1")
-	if len(a.all) != 2 {
-		t.Errorf("%d counters were kept", len(a.all)-2)
+	if len(a.all) != 3 {
+		t.Errorf("%d counters were kept", len(a.all)-3)
 	}
+}
+
+func TestPlaces(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPlaces()
+		enter := func(network string, wait time.Duration, want error) func() {
+			t.Helper()
+			began := time.Now()
+			done, err := p.enter(t.Context(), network)
+			if took := time.Since(began); took != wait || !errors.Is(err, want) {
+				t.Errorf("%s: %v after %v, want %v after %v", network, err, took, want, wait)
+			}
+			return done
+		}
+		a1, a2 := enter("a", 0, nil), enter("a", 0, nil)
+		enter("a", hashWait, ErrBusy)
+		b, c := enter("b", 0, nil), enter("c", 0, nil)
+		enter("d", hashWait, ErrBusy)
+		go func() { time.Sleep(time.Second); a1() }()
+		d := enter("d", time.Second, nil)
+		enter("d", hashWait, ErrBusy) // gives the place of the network back
+		b()
+		b = enter("d", 0, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := p.enter(ctx, "e"); !errors.Is(err, context.Canceled) {
+			t.Errorf("after hanging up: %v", err)
+		}
+		for _, done := range []func(){a2, b, c, d} {
+			done()
+		}
+		if len(p.all) != 0 || len(p.networks) != 0 {
+			t.Errorf("%d places and %d networks are left", len(p.all), len(p.networks))
+		}
+	})
 }
 
 func TestReadKey(t *testing.T) {

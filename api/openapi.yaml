@@ -250,7 +250,7 @@ paths:
       description: |
         Only for browsers, because the answer is a session cookie. Automation uses a service account.
 
-        An unknown username, a wrong password, a wrong or used code, and a user who is blocked, not set up or for another destination get the same `400`. After 5 wrong attempts, there is a wait that doubles each time, up to 15 minutes. It is the same for usernames that do not exist.
+        An unknown username, a wrong password, a wrong or used code, and a user who is blocked, not set up or for another destination get the same `400`. After 5 wrong attempts, there is a wait that doubles each time, up to 15 minutes. It is the same for usernames that do not exist. Many failed attempts for one username from several networks, or for several usernames from one network, lead to the same wait.
 
         The answer is `404` if local users are turned off.
       x-permission: none
