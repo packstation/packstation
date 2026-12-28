@@ -1,0 +1,45 @@
+# The main instance. "play.sh run" uses this file too, with another command and without a network.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${PACKSTATION_NAME}-main
+  annotations:
+    io.podman.annotations.pids-limit/packstation: "200"
+spec:
+  restartPolicy: Always
+  containers:
+    - name: packstation
+      image: "${PACKSTATION_IMAGE}"
+      args: [serve]
+      env:
+        - {name: PACKSTATION_CONFIG, value: /etc/packstation/packstation.yaml}
+        - {name: PACKSTATION_LISTEN, value: "unix:///run/packstation/http.sock"}
+        - {name: PACKSTATION_INTERNAL_LISTEN, value: ":9443"}
+        - {name: PACKSTATION_KEYS_DIR, value: /var/lib/packstation/keys}
+        - {name: PACKSTATION_LOCAL_KEY_FILE, value: /run/secrets/local-key}
+        - {name: PACKSTATION_QUARANTINE_PATH, value: /var/lib/packstation/quarantine}
+        - {name: PACKSTATION_RELEASE_PATH, value: /var/lib/packstation/release}
+        - {name: PACKSTATION_DATABASE_URL, value: "postgres://packstation@/packstation?host=/run/postgresql"}
+        # - {name: PACKSTATION_OIDC_CLIENT_SECRET_FILE, value: /run/secrets/oidc-client-secret}
+      # Only for workers on other hosts. Use an address that the internet cannot reach.
+      # ports: [{containerPort: 9443, hostPort: 9443, hostIP: 10.0.0.5}]
+      securityContext: {runAsUser: 65532, runAsGroup: 65532, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 1Gi, cpu: "2"}}
+      volumeMounts:
+        - {name: config, mountPath: "/etc/packstation/packstation.yaml:ro,z"}
+        - {name: local-key, mountPath: "/run/secrets/local-key:ro,z"}
+        # - {name: oidc-client-secret, mountPath: "/run/secrets/oidc-client-secret:ro,z"}
+        - {name: keys, mountPath: /var/lib/packstation/keys}
+        - {name: quarantine, mountPath: /var/lib/packstation/quarantine}
+        - {name: release, mountPath: /var/lib/packstation/release}
+        - {name: database-socket, mountPath: /run/postgresql}
+        - {name: web-socket, mountPath: /run/packstation}
+  volumes:
+    - {name: config, hostPath: {path: ../compose/packstation.yaml, type: File}}
+    - {name: local-key, hostPath: {path: ../compose/secrets/local-key, type: File}}
+    # - {name: oidc-client-secret, hostPath: {path: ../compose/secrets/oidc-client-secret, type: File}}
+    - {name: keys, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-keys"}}
+    - {name: quarantine, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-quarantine"}}
+    - {name: release, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-release"}}
+    - {name: database-socket, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-database-socket"}}
+    - {name: web-socket, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-web-socket"}}

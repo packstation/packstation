@@ -1,0 +1,24 @@
+# Creates or updates the tables before every start of main. Only this container can log in as the owner of the database.
+# It has no network.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${PACKSTATION_NAME}-migrate
+  annotations:
+    io.podman.annotations.pids-limit/packstation: "100"
+spec:
+  restartPolicy: Never
+  containers:
+    - name: packstation
+      image: "${PACKSTATION_IMAGE}"
+      args: [migrate]
+      env:
+        - {name: PACKSTATION_DATABASE_URL, value: "postgres://packstation@/packstation?host=/run/postgresql"}
+        - {name: PACKSTATION_DATABASE_MIGRATION_URL, value: "postgres://packstation_owner@/packstation?host=/run/postgresql"}
+      # packstation-owner in ../compose/postgres/passwd
+      securityContext: {runAsUser: 65533, runAsGroup: 65533, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 256Mi}}
+      volumeMounts:
+        - {name: database-socket, mountPath: /run/postgresql}
+  volumes:
+    - {name: database-socket, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-database-socket"}}

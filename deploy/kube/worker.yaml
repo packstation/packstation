@@ -1,0 +1,27 @@
+# A worker. See docs/workers.md. Its pod has no ClamAV: containers in one pod share a network, and ClamAV must not have the one
+# of the worker.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${PACKSTATION_NAME}-worker
+  annotations:
+    io.podman.annotations.pids-limit/packstation: "100"
+spec:
+  restartPolicy: Always
+  containers:
+    - name: packstation
+      image: "${PACKSTATION_IMAGE}"
+      args: [worker]
+      env:
+        - {name: PACKSTATION_WORKER_URL, value: "${PACKSTATION_WORKER_URL}"}
+        - {name: PACKSTATION_WORKER_JOIN_TOKEN_FILE, value: /run/secrets/join-token}
+        - {name: PACKSTATION_WORKER_DIR, value: /var/lib/packstation/worker}
+        - {name: PACKSTATION_WORKER_CLAMAV, value: "tcp://clamav:3310"}
+      securityContext: {runAsUser: 65532, runAsGroup: 65532, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 256Mi, cpu: "1"}}
+      volumeMounts:
+        - {name: join-token, mountPath: "/run/secrets/join-token:ro,z"}
+        - {name: worker, mountPath: /var/lib/packstation/worker}
+  volumes:
+    - {name: join-token, hostPath: {path: ../compose/secrets/join-token, type: File}}
+    - {name: worker, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-worker"}}

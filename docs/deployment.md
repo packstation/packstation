@@ -1,10 +1,10 @@
 # Deployment
 
-Run Packstation, its database and a worker on one host with Compose. To run the worker on another host, see [Worker on another host](#worker-on-another-host).
+Run Packstation, its database and a worker on one host with Compose. To run the worker on another host, see [Worker on another host](#worker-on-another-host). With Podman, you can also [use podman kube play](#use-podman-kube-play) instead of Compose.
 
 ## What you need
 
-- Podman or Docker, and Compose v2. The files were tested with Podman 4.9 without root. They were not tested with Docker or with SELinux.
+- Podman or Docker, and Compose v2. Run Podman as a normal user, without root. The files were tested this way with Podman 4.9 and 5.7, and with Docker. They were not tested with SELinux.
 - 10 GB of memory with a worker, or 3 GB without.
 - 20 GB of disk space, and more for the files.
 - A host name for Packstation, and a certificate for it.
@@ -147,6 +147,63 @@ COMPOSE_PROJECT_NAME=packstation-worker-2
 If the main instance is on this host too, and Podman 5 runs as a normal user, set `PACKSTATION_WORKER_URL=https://host.containers.internal:9443`: a container cannot reach the address of its own host there.
 
 When a worker stops, the others do its scans. To let one worker scan more files instead, see [Files at the same time](workers.md#files-at-the-same-time).
+
+## Use podman kube play
+
+The files in [deploy/kube](../deploy/kube) start the same containers with `podman kube play`, without Compose. They were tested with Podman 4.9 and 5.7 without root, but not with SELinux. Settings, secrets and the versions of the images stay in `deploy/compose`, so keep both directories.
+
+1. **Prepare the host** with steps 1 to 6 of [Start Packstation](#start-packstation). Make changes for `compose.main.yaml` in `deploy/kube/main.yaml`.
+
+2. **Create the first admin.** Run this and the next commands in `deploy/kube`:
+
+    ```bash
+    ./play.sh run init --admin-user ada
+    ```
+
+3. **Start Packstation:**
+
+    ```bash
+    ./play.sh main
+    ```
+
+4. **Add a worker.** Register it and set its address with steps 1 and 2 of [Add a worker](#add-a-worker). Then start it and check its log:
+
+    ```bash
+    ./play.sh worker
+    podman logs -f packstation-worker-packstation
+    ```
+
+5. **Start the containers after a reboot:**
+
+    ```bash
+    systemctl --user enable podman-restart.service
+    sudo loginctl enable-linger "$USER"
+    ```
+
+    This starts all your containers that have the restart policy `always`. The tests stop and start the containers in the same way, but do not restart a host.
+
+For the other parts of this guide, use these commands:
+
+| Compose | `podman kube play` |
+|---|---|
+| `up -d` | `./play.sh main`, `./play.sh worker` or both |
+| `run --rm main ...` | `./play.sh run ...` |
+| `up -d --wait database` | `./play.sh database` |
+| `exec -T database ...` | `podman exec -i packstation-database-postgres ...` |
+| `exec nginx nginx -s reload` | `podman exec packstation-nginx-nginx nginx -s reload` |
+| `ports` in `compose.main.yaml` | `ports` in `main.yaml` |
+| `COMPOSE_PROJECT_NAME` in `.env` | `PACKSTATION_NAME` in `.env` |
+
+`./play.sh main` starts the database, `main` and nginx again, also when nothing has changed. Uploads and downloads that are running then stop. `./play.sh down` removes the containers and keeps the volumes.
+
+For a second instance on the same host, set another `PACKSTATION_NAME` in its `.env`. Otherwise it replaces the containers of the first one.
+
+Podman 4 ignores the limits for the number of processes in these files, and allows 2048 for each container.
+
+The two ways have different volumes. To change from one to the other, make a [backup](#backup) and [restore](#restore) it.
+
+> [!WARNING]
+> Do not start the files with `podman kube play` yourself. `play.sh` gives each pod its networks. With another network, ClamAV could reach the internet.
 
 ## Limits for requests
 
