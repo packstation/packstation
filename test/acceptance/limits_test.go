@@ -1,0 +1,290 @@
+package acceptance
+
+import (
+	"bytes"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func from(groups ...string) map[string]any { return map[string]any{"groups": groups} }
+
+// limitTo makes the group a releaser for these uploads only and returns the path of the grant.
+func limitTo(t *testing.T, group string, uploads map[string]any) string {
+	t.Helper()
+	body := map[string]any{"role": "releaser", "group": group, "uploads_from": uploads}
+	return "/api/v1/grants/" + call(t, admin, "POST", "/api/v1/grants", body).want(t, http.StatusCreated).str("id")
+}
+
+// limited returns a releaser for these uploads only.
+func limited(t *testing.T, uploads map[string]any, roles ...string) person {
+	t.Helper()
+	p := newPerson(t, roles...)
+	group := unique("leads")
+	limitTo(t, group, uploads)
+	p.groups = append(p.groups, group)
+	return p
+}
+
+func uploaderIn(t *testing.T, group string) person {
+	t.Helper()
+	p := newPerson(t, "submitter")
+	p.groups = append(p.groups, group)
+	return p
+}
+
+// sees tells whether a file exists for a person. The file, the lists and the counts must agree.
+func sees(t *testing.T, who person, id string) bool {
+	t.Helper()
+	r := call(t, who, "GET", "/api/v1/submissions/"+id, nil)
+	listed := every(t, who, "/api/v1/submissions?limit=200")
+	if is := slices.Contains(listed, id); is != (r.status == http.StatusOK) {
+		t.Errorf("%s: listed %v, but reading it gives %d", id, is, r.status)
+	}
+	if n := counted(t, who, ""); n != len(listed) {
+		t.Errorf("counted %d files, but %d are listed", n, len(listed))
+	}
+	return r.status == http.StatusOK
+}
+
+func counted(t *testing.T, who person, query string) int {
+	t.Helper()
+	counts, _ := call(t, who, "GET", "/api/v1/submissions/counts"+query, nil).want(t, http.StatusOK).at("counts").(map[string]any)
+	sum := 0.0
+	for _, n := range counts {
+		sum += n.(float64)
+	}
+	return int(sum)
+}
+
+func TestAFileOutsideTheLimitDoesNotExist(t *testing.T) {
+	finance, lab := unique("finance"), unique("lab")
+	releaser, everyones := limited(t, from(finance)), newPerson(t, "releaser")
+	inside, waiting := upload(t, uploaderIn(t, finance), content(verdictClean)), upload(t, uploaderIn(t, lab), content(verdictClean))
+	rel := released(t, uploaderIn(t, lab), everyones, content(verdictClean), audience(unique("group")))
+	reach(t, everyones, waiting, "PENDING_RELEASE")
+
+	for _, op := range operations() {
+		real := strings.NewReplacer("sub_DoesNotExist", waiting, "rel_DoesNotExist", rel).Replace(op.path)
+		if real == op.path || !isBuilt(t, op) {
+			continue
+		}
+		hidden, missing := call(t, releaser, op.method, real, map[string]any{}), call(t, releaser, op.method, op.path, map[string]any{})
+		if hidden.status != http.StatusNotFound || hidden.str("code") != missing.str("code") || hidden.str("message") != missing.str("message") {
+			t.Errorf("%s: a file outside the limit gives %d %.200s, a missing one %d %.200s", op.id, hidden.status, hidden.body, missing.status, missing.body)
+		}
+	}
+	if slices.Contains(every(t, releaser, "/api/v1/releases?limit=200"), rel) {
+		t.Error("the releases list a file outside the limit")
+	}
+	digest := reach(t, everyones, waiting, "PENDING_RELEASE").str("object.digest.value")
+	if n := len(call(t, releaser, "GET", "/api/v1/submissions?digest="+digest, nil).want(t, http.StatusOK).items()); n != 0 {
+		t.Error("the search finds a file outside the limit")
+	}
+	if sees(t, releaser, waiting) || !sees(t, releaser, inside) || !sees(t, everyones, waiting) {
+		t.Error("the limit does not decide who sees a file")
+	}
+
+	// The releaser learns nothing, but the attempt is on record.
+	events := call(t, newPerson(t, "auditor"), "GET", "/api/v1/events?result=refused&submission_id="+waiting, nil).want(t, http.StatusOK).items()
+	if !slices.ContainsFunc(events, func(e any) bool { return e.(map[string]any)["action"] == "submission.release" }) {
+		t.Errorf("the attempt to release a file outside the limit is not audited: %v", events)
+	}
+
+	reach(t, releaser, inside, "PENDING_RELEASE")
+	release(t, releaser, inside, audience("everyone")).want(t, http.StatusAccepted)
+}
+
+// Otherwise a file would change hands whenever its uploader changes teams.
+func TestALimitUsesTheGroupsAtTheUpload(t *testing.T) {
+	finance, lab := unique("finance"), unique("lab")
+	inFinance, inLab := limited(t, from(finance)), limited(t, from(lab))
+	uploader := uploaderIn(t, finance)
+	before := upload(t, uploader, content(verdictClean))
+	uploader.groups[1] = lab
+	after := upload(t, uploader, content(verdictClean))
+	if !sees(t, inFinance, before) || sees(t, inFinance, after) || sees(t, inLab, before) || !sees(t, inLab, after) {
+		t.Error("the groups at the time of the upload do not decide")
+	}
+}
+
+func TestLimitsAddUp(t *testing.T) {
+	finance, lab, other := unique("finance"), unique("lab"), unique("other")
+	named := newPerson(t, "submitter")
+	ids := map[string]string{
+		"finance": upload(t, uploaderIn(t, finance), content(verdictClean)), "lab": upload(t, uploaderIn(t, lab), content(verdictClean)),
+		"other": upload(t, uploaderIn(t, other), content(verdictClean)), "named": upload(t, named, content(verdictClean)),
+	}
+	check := func(what string, who person, want ...string) {
+		t.Helper()
+		for name, id := range ids {
+			if got := sees(t, who, id); got != slices.Contains(want, name) {
+				t.Errorf("%s: sees the file %q: %v", what, name, got)
+			}
+		}
+	}
+	releaser, group := newPerson(t), unique("leads")
+	releaser.groups = []string{group}
+	limitTo(t, group, from(finance))
+	second := limitTo(t, group, from(lab))
+	check("two grants", releaser, "finance", "lab")
+	limitTo(t, group, map[string]any{"users": []string{named.id(t)}})
+	check("a grant for a user", releaser, "finance", "lab", "named")
+	call(t, admin, "DELETE", second, nil).want(t, http.StatusNoContent)
+	check("one grant deleted", releaser, "finance", "named")
+	all := grantTo(t, "releaser", group)
+	check("a grant without a limit", releaser, "finance", "lab", "other", "named")
+	call(t, admin, "DELETE", all, nil).want(t, http.StatusNoContent)
+	check("that one deleted", releaser, "finance", "named")
+}
+
+func TestReleasableListsWhatCanBeReleased(t *testing.T) {
+	finance := unique("finance")
+	p := limited(t, from(finance), "submitter")
+	p.groups = append(p.groups, finance)
+	own, other := upload(t, p, content(verdictClean)), upload(t, uploaderIn(t, finance), content(verdictClean))
+	outside := upload(t, uploaderIn(t, unique("lab")), content(verdictClean))
+	check := func(what string, want ...string) {
+		t.Helper()
+		got := every(t, p, "/api/v1/submissions?releasable=true&limit=200")
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q (own %s, outside the limit %s)", what, got, want, own, outside)
+		}
+		if n := counted(t, p, "?releasable=true"); n != len(want) {
+			t.Errorf("%s: counted %d, want %d", what, n, len(want))
+		}
+	}
+	check("a releaser", other)
+	group := unique("break-glass")
+	p.groups = append(p.groups, group)
+	grantTo(t, "self_release", group)
+	check("with self_release", other, own)
+}
+
+// The permission to release own uploads does not extend whose uploads somebody is responsible for.
+func TestSelfReleaseStaysWithinTheLimit(t *testing.T) {
+	finance := unique("finance")
+	p := limited(t, from(finance), "submitter", "self_release")
+	id := upload(t, p, content(verdictClean))
+	reach(t, p, id, "PENDING_RELEASE")
+	release(t, p, id, audience("everyone"), "reason", "Outage").want(t, http.StatusForbidden)
+	if got := every(t, p, "/api/v1/submissions?releasable=true"); len(got) != 0 {
+		t.Errorf("%q is listed as releasable", got)
+	}
+	p.groups = append(p.groups, finance)
+	id = upload(t, p, content(verdictClean))
+	reach(t, p, id, "PENDING_RELEASE")
+	release(t, p, id, audience("everyone"), "reason", "Outage").want(t, http.StatusAccepted)
+}
+
+// A limit that has no effect would look like one that does.
+func TestALimitThatWouldNotWorkIsRefused(t *testing.T) {
+	group := unique("group")
+	for what, body := range map[string]map[string]any{
+		"admin":          {"role": "admin", "uploads_from": from(group)},
+		"auditor":        {"role": "auditor", "uploads_from": from(group)},
+		"self_release":   {"role": "self_release", "uploads_from": from(group)},
+		"empty":          {"role": "releaser", "uploads_from": map[string]any{}},
+		"empty lists":    {"role": "releaser", "uploads_from": map[string]any{"groups": []string{}, "users": []string{}}},
+		"unknown user":   {"role": "releaser", "uploads_from": map[string]any{"users": []string{"usr_DoesNotExist"}}},
+		"unknown local":  {"role": "releaser", "uploads_from": from(group, "local:"+unique("unknown"))},
+		"empty name":     {"role": "releaser", "uploads_from": from("")},
+		"reserved group": {"role": "releaser", "uploads_from": from("service:" + unique("x"))},
+	} {
+		body["group"] = unique("leads")
+		call(t, admin, "POST", "/api/v1/grants", body).want(t, http.StatusUnprocessableEntity, "invalid")
+		if p := member(body["group"].(string)); p.can(t, "submissions:read") {
+			t.Errorf("%s: the refused grant has an effect", what)
+		}
+	}
+}
+
+func TestAReleaserKnowsTheirLimit(t *testing.T) {
+	limit := func(p person) (names []string, null, missing bool) {
+		r := call(t, p, "GET", "/api/v1/me", nil).want(t, http.StatusOK)
+		there := bytes.Contains(r.body, []byte(`"uploads_from"`))
+		return r.names("uploads_from.groups"), there && r.at("uploads_from") == nil, !there
+	}
+	finance, lab := unique("finance"), unique("lab")
+	for _, role := range []string{"releaser", "admin"} {
+		if _, null, _ := limit(newPerson(t, role)); !null {
+			t.Errorf("%s: the limit is not null", role)
+		}
+	}
+	for _, role := range []string{"submitter", "auditor", "self_release"} {
+		if _, _, missing := limit(newPerson(t, role)); !missing {
+			t.Errorf("%s: there is a limit without a role that has one", role)
+		}
+	}
+	p := limited(t, from(finance))
+	limitTo(t, p.groups[0], from(lab))
+	got, _, _ := limit(p)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{finance, lab}) {
+		t.Errorf("the limit is %q, want %q", got, []string{finance, lab})
+	}
+	all := grantTo(t, "releaser", p.groups[0])
+	if _, null, _ := limit(p); !null {
+		t.Error("a grant without a limit does not cover all files")
+	}
+	call(t, admin, "DELETE", all, nil).want(t, http.StatusNoContent)
+	if got, _, _ := limit(p); len(got) != 2 {
+		t.Errorf("after the end of that grant the limit is %q", got)
+	}
+}
+
+// Otherwise it comes back unnoticed with the next releaser grant.
+func TestSelfReleaseEndsWithTheLastReleaserGrant(t *testing.T) {
+	p, group := newPerson(t), unique("group")
+	p.groups = []string{group}
+	grantTo(t, "self_release", group)
+	first, second := limitTo(t, group, from(unique("finance"))), grantTo(t, "releaser", group)
+	call(t, admin, "DELETE", first, nil).want(t, http.StatusNoContent)
+	if !p.can(t, "submissions:release-own") {
+		t.Error("self_release ended although a releaser grant is left")
+	}
+	call(t, admin, "DELETE", second, nil).want(t, http.StatusNoContent)
+	grantTo(t, "releaser", group)
+	if p.can(t, "submissions:release-own") {
+		t.Error("self_release came back with a new releaser grant")
+	}
+	// Two releaser grants and self_release.
+	path := "/api/v1/events?action=grant.delete&limit=200"
+	n := 0
+	for _, e := range call(t, newPerson(t, "auditor"), "GET", path, nil).want(t, http.StatusOK).items() {
+		if d, _ := e.(map[string]any)["details"].(map[string]any); d["group"] == group {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d deleted grants are audited, want 3", n)
+	}
+}
+
+func TestALimitIsAudited(t *testing.T) {
+	group, finance := unique("leads"), unique("finance")
+	call(t, admin, "DELETE", limitTo(t, group, from(finance)), nil).want(t, http.StatusNoContent)
+	for _, action := range []string{"grant.create", "grant.delete"} {
+		found := false
+		for _, e := range call(t, newPerson(t, "auditor"), "GET", "/api/v1/events?limit=200&action="+action, nil).want(t, http.StatusOK).items() {
+			d, _ := e.(map[string]any)["details"].(map[string]any)
+			uploads, _ := d["uploads_from"].(map[string]any)
+			groups, _ := uploads["groups"].([]any)
+			found = found || d["group"] == group && slices.Contains(groups, any(finance))
+		}
+		if !found {
+			t.Errorf("%s does not say whose uploads the grant was for", action)
+		}
+	}
+}
+
+func TestAGroupInALimitCannotBeDeleted(t *testing.T) {
+	id, name := localGroup(t)
+	grant := limitTo(t, unique("leads"), from(name))
+	call(t, admin, "DELETE", "/api/v1/groups/"+id, nil).want(t, http.StatusConflict, "in_use")
+	call(t, admin, "DELETE", grant, nil).want(t, http.StatusNoContent)
+	call(t, admin, "DELETE", "/api/v1/groups/"+id, nil).want(t, http.StatusNoContent)
+}
