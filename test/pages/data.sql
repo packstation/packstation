@@ -123,6 +123,9 @@ FROM submissions s JOIN ways w ON w.id = s.id JOIN objects o ON o.submission_id 
 INSERT INTO evaluation_evidence (evaluation_id, evidence_id)
 SELECT 'evl_' || submission, 'evd_' || submission || round || scanner FROM scans JOIN ways ON id = submission WHERE verdict IS NOT NULL AND 'EVALUATING' = ANY (states);
 
+INSERT INTO authorizations (id, evaluation_id, releaser, expires_at)
+SELECT 'aut_' || id, 'evl_' || id, 'usr_james', now() + interval '30 days' FROM submissions WHERE state IN ('RELEASING', 'RELEASE_FAILED');
+
 -- The last change is by a person if only a person can make it, and so is a new scan.
 INSERT INTO audit_events (id, time, actor_type, actor_id, actor_name, actor_source, action, result, submission_id, old_state, new_state, evaluation_id, reason, correlation_id)
 SELECT 'evt_' || w.id || n, w.created_at + (n - 1) * interval '1 minute', CASE WHEN by_person THEN 'user' ELSE 'system' END,

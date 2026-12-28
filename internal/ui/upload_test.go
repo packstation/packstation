@@ -46,7 +46,7 @@ func TestUploadNewVersion(t *testing.T) {
 		"of somebody":            {aReleaser, rejected, false},
 		"without the permission": {strings.Replace(aSubmitter, `"submissions:create",`, "", 1), rejected, false},
 	} {
-		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneFile: "200 " + c.file, itsHistory: grants(received, started), itsScans: noGrants})
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneFile: "200 " + c.file, itsHistory: grants(received, started), itsScans: noGrants, sameContent: noGrants})
 		w := ask(h, "GET", "/files/sub_1")
 		if got := strings.Contains(w.Body.String(), button); w.Code != http.StatusOK || got != c.button {
 			t.Errorf("%s: %d, button %v", name, w.Code, got)

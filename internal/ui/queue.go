@@ -40,7 +40,7 @@ func queueTabs() []queueTab {
 type queued struct {
 	file
 	Since string // how long it has waited
-	Again bool   // a new scan can be started
+	Again string // the button that starts a scan or a release again
 }
 
 // Misleading reports whether the name has characters that change how other programs show it.
@@ -96,7 +96,7 @@ type queuePage struct {
 var queueFields = []string{"file", "group", "state"}
 
 func (u *ui) showQueue(v *visit) error {
-	if !v.me.can("submissions:release") {
+	if !v.me.has("submissions:release") {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
 	page := queuePage{Tabs: queueTabs(), Search: map[string]string{}, From: v.me.Uploads.names()}
@@ -176,7 +176,7 @@ func (u *ui) showQueue(v *visit) error {
 	}
 	for i, f := range files.Items {
 		files.Items[i].Since = lasted(u.Now().Sub(f.CreatedAt))
-		files.Items[i].Again = v.me.canScan(f.file)
+		files.Items[i].Again = v.me.again(f.file)
 	}
 	page.Files = files.Items
 	if files.Next != nil {

@@ -1,0 +1,342 @@
+package ui
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const (
+	releaseIt = "POST /api/v1/submissions/sub_1/release"
+	rejectIt  = "POST /api/v1/submissions/sub_1/reject"
+	notOwn    = `,"own_upload":false`
+	askedFor  = `,"requested_audience":{"uploader":true,"users":[],"groups":[{"id":"grp_1","name":"research","display_name":"Research"}]}`
+)
+
+// evaluated is what the policy said. It stays with the file in every later state.
+func evaluated(id, code, policy string) string {
+	return `,"evaluation":{"id":"` + id + `","reason":{"code":"` + code + `","rule":null},"policy_version":"` + policy + `","audience":{"uploader":true,"users":[],"groups":[]},"valid_until":"2026-12-31T09:06:00Z"}`
+}
+
+var (
+	nothing17     = evaluated("evl_1", "default", "policy-17")
+	needsApproval = step("EVALUATING", "PENDING_RELEASE", "2026-12-28T09:06:00Z", "policy", "No rule matched. The policy requires a person to release the file.")
+	isClean       = aScan("clamav", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", ""))
+	reviewed      = step("EVALUATING", "PENDING_RELEASE", second, "policy", "The policy requires a person to release the file.")
+	newScan       = aScan("clamav", second, "waiting", `"error":null,"evidence":null`)
+)
+
+// judged is a file that waits for release, with this evaluation.
+func judged(id, code, policy, rest string) string {
+	return "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", evaluated(id, code, policy)+askedFor+notOwn+rest)
+}
+
+func releaseAnswers() map[string]string {
+	return map[string]string{
+		"GET /api/v1/me": aReleaser, oneFile: judged("evl_1", "default", "policy-17", ""), itsHistory: grants(needsApproval, scanned, received, started),
+		itsScans: grants(isClean), sameContent: noGrants,
+		releaseIt: `202 {"submission_id":"sub_1","authorization_id":"aut_1","state":"RELEASING"}`, rejectIt: "200 " + sub("sub_1", "REJECTED", "a.bin", ""),
+	}
+}
+
+// aRelease is the form as the browser sends it. change replaces fields; an empty value takes one away.
+func aRelease(change map[string]string) url.Values {
+	in := url.Values{"evaluation": {"evl_1"}, "policy": {"policy-17"}, "uploader": {"yes"}, "until": {""}, "audience": {""}}
+	for k, v := range change {
+		if in.Set(k, v); v == "" {
+			in.Del(k)
+		}
+	}
+	return in
+}
+
+func pickedGroup(name string) string {
+	return `{"group":true,"id":"` + name + `","title":"` + strings.ToUpper(name[:1]) + name[1:] + `"}`
+}
+
+func TestReleaseForm(t *testing.T) {
+	suspicious := grants(aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", "")))
+	for name, c := range map[string]struct {
+		me, file, scans string
+		page, form      string // what they have to say
+		reason          bool
+	}{
+		"nothing found":      {"", "", "", "Release Reject", "Release a.bin", false},
+		"suspicious":         {"", judged("evl_1", "suspicious", "policy-17", ""), suspicious, "Release Anyway Reject", "Suspicious a.bin", true},
+		"not fully scanned":  {"", judged("evl_1", "unknown", "policy-17", ""), grants(aScan("clamav", first, "finished", found("UNKNOWN", "2026-12-28T09:06:00Z", ""))), "Release Anyway Reject", "Not fully scanned a.bin", true},
+		"misleading name":    {"", judged("evl_1", "default", "policy-17", `,"filename":"a\u202egpj.exe"`), "", "Release File with Misleading Name Reject", "Release file with misleading name a", false},
+		"own, not allowed":   {"", judged("evl_1", "default", "policy-17", `,"own_upload":true`), "", "Someone else has to release your file Reject", "", false},
+		"own, allowed":       {strings.Replace(aReleaser, `"submissions:release"`, `"submissions:release","submissions:release-own"`, 1), judged("evl_1", "default", "policy-17", `,"own_upload":true`), "", "Release Your Own File Reject", "Release your own file a.bin", true},
+		"cannot be released": {"", strings.Replace(judged("evl_1", "default", "policy-17", ""), notOwn, "", 1), "", "Reject", "", false},
+		"the uploader":       {aSubmitter, strings.Replace(judged("evl_1", "default", "policy-17", ""), notOwn, "", 1), "", "Requested For You", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answers := releaseAnswers()
+			for k, v := range map[string]string{"GET /api/v1/me": c.me, oneFile: c.file, itsScans: c.scans} {
+				if v != "" {
+					answers[k] = v
+				}
+			}
+			h, _, log := newUI(t, answers)
+			has(t, "page", text(ask(h, "GET", "/files/sub_1")), c.page)
+			w := ask(h, "GET", "/files/sub_1?release")
+			if log.Len() > 0 {
+				t.Fatal(log)
+			}
+			if c.form == "" {
+				hasNot(t, "page", w.Body.String(), "/release", `name="evaluation"`)
+				return
+			}
+			has(t, "form", text(w), c.form, "Research", "Last day, optional", "Until the end of the day, Europe/Berlin")
+			has(t, "form", w.Body.String(), `name="evaluation" value="evl_1"`, `name="policy" value="policy-17"`, `name="audience_chosen"`, `data-title="Ada" checked`, `max="2036-12-27"`)
+			if got := strings.Contains(w.Body.String(), `<textarea class="input" id="reason"`); got != c.reason {
+				t.Errorf("asks for a reason: %v", got)
+			}
+		})
+	}
+}
+
+// sent returns the body of the last request to this address.
+func sent(t *testing.T, f *fake, to string) map[string]any {
+	t.Helper()
+	for i, r := range slices.Backward(f.got) {
+		if r.Method+" "+r.URL.Path == to {
+			var body map[string]any
+			if err := json.Unmarshal([]byte(f.bodies[i]), &body); err != nil {
+				t.Fatal(err)
+			}
+			return body
+		}
+	}
+	return nil
+}
+
+func TestReleaseFile(t *testing.T) {
+	h, f, _ := newUI(t, releaseAnswers())
+	in := aRelease(map[string]string{"until": "2026-12-31"})
+	in["audience_chosen"] = []string{pickedGroup("research"), `{"id":"usr_3","title":"Bo"}`, pickedGroup("ops")}
+	w := send(h, "/files/sub_1/release", in)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/files/sub_1" {
+		t.Fatalf("%d to %q: %s", w.Code, w.Header().Get("Location"), text(w))
+	}
+	got, err := json.Marshal(sent(t, f, releaseIt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"audience":{"groups":["research","ops"],"uploader":true,"users":["usr_3"]},"destinations":["main"],"evaluation_id":"evl_1","expires_at":"2027-01-01T00:00:00+01:00"}`
+	if string(got) != want {
+		t.Errorf("sent %s\nwant %s", got, want)
+	}
+
+	for name, c := range map[string]struct {
+		file   string
+		change map[string]string
+		want   []string
+	}{
+		"for no one":     {"", map[string]string{"uploader": ""}, []string{"Not released Name a person or group"}},
+		"day has passed": {"", map[string]string{"until": "2026-12-20"}, []string{"Not released This day has passed", "Ada"}},
+		"no day":         {"", map[string]string{"until": "soon"}, []string{"Enter a day such as 2026-12-31"}},
+		"no reason":      {judged("evl_1", "suspicious", "policy-17", ""), map[string]string{"reason": " "}, []string{"Not released Enter a reason"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answers := releaseAnswers()
+			if c.file != "" {
+				answers[oneFile] = c.file
+			}
+			h, f, _ := newUI(t, answers)
+			w := send(h, "/files/sub_1/release", aRelease(c.change))
+			if w.Code != http.StatusUnprocessableEntity {
+				t.Errorf("status %d", w.Code)
+			}
+			has(t, "page", text(w), c.want...)
+			if sent(t, f, releaseIt) != nil {
+				t.Error("sent to the API")
+			}
+		})
+	}
+}
+
+// The API refuses what the page could not know.
+func TestReleaseRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer    string
+		status    int
+		want, not []string
+	}{
+		"group blocked":      {`422 {"code":"policy_denied","message":"x","rule":"no-ops","fields":[{"field":"audience.groups[1]","message":"x"}]}`, 422, []string{"Not released, the policy blocks Ops Rule no-ops", "Research"}, nil},
+		"uploader blocked":   {`422 {"code":"policy_denied","message":"x","rule":null,"fields":[{"field":"audience.uploader","message":"x"}]}`, 422, []string{"Not released, the policy blocks the uploader"}, []string{"Rule"}},
+		"blocked":            {`422 {"code":"policy_denied","message":"x","fields":[{"field":"audience.groups[9]","message":"x"}]}`, 422, []string{"Not released, the policy does not allow it"}, nil},
+		"own upload":         {`403 {"code":"own_upload","message":"x"}`, 403, []string{"Not released, this counts as your own upload"}, nil},
+		"needs a reason":     {`422 {"code":"invalid","message":"x","fields":[{"field":"reason","message":"Enter a reason."}]}`, 422, []string{"Not released Enter a reason."}, nil},
+		"unknown user":       {`422 {"code":"invalid","message":"x","fields":[{"field":"audience.users[0]","message":"does not exist"}]}`, 422, []string{"Not released Bo: does not exist"}, nil},
+		"something else":     {`422 {"code":"invalid","message":"The request is wrong.","fields":[{"field":"destinations[0]","message":"x"}]}`, 422, []string{"Not released The request is wrong."}, nil},
+		"no longer releaser": {`403 {"code":"forbidden","message":"x"}`, 403, nil, []string{"Last day"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answers := releaseAnswers()
+			answers[releaseIt] = c.answer
+			h, _, _ := newUI(t, answers)
+			in := aRelease(nil)
+			in["audience_chosen"] = []string{pickedGroup("research"), `{"id":"usr_3","title":"Bo"}`, pickedGroup("ops")}
+			w := send(h, "/files/sub_1/release", in)
+			if w.Code != c.status {
+				t.Errorf("status %d", w.Code)
+			}
+			has(t, "page", text(w), c.want...)
+			hasNot(t, "page", text(w), c.not...)
+		})
+	}
+}
+
+func byUser(change, id, name string) string {
+	return strings.TrimSuffix(change, "}") + `,"user":{"id":"` + id + `","name":"` + name + `","source":"https://sso"}}`
+}
+
+// The file has changed between the form and the release. It does not matter whether the page or the API notices it.
+func TestReleaseTooLate(t *testing.T) {
+	sam := func(from, to string) string {
+		return byUser(step(from, to, "2026-12-28T10:00:00Z", "person", "why"), "usr_5", "Sam")
+	}
+	state := func(s string) string { return "200 " + sub("sub_1", s, "a.bin", nothing17+askedFor) }
+	for name, c := range map[string]struct {
+		file, last string
+		form       bool // is shown again
+		want       string
+	}{
+		"scanned again":       {judged("evl_2", "suspicious", "policy-17", ""), reviewed, true, "Suspicious a.bin"},
+		"policy changed":      {judged("evl_2", "default", "policy-18", ""), reviewed, true, "Not released, the policy has changed"},
+		"result too old":      {state("QUARANTINED"), step("PENDING_RELEASE", "QUARANTINED", second, "system", ""), false, "Not released, a scan result was too old The file comes back to the queue after the new scan"},
+		"scan has started":    {state("INSPECTING"), scanStart, false, "Not released, a scan result was too old"},
+		"checking":            {state("EVALUATING"), step("PENDING_RELEASE", "EVALUATING", second, "system", ""), false, "Not released, the policy has changed"},
+		"rejected by policy":  {state("REJECTED"), step("EVALUATING", "REJECTED", second, "policy", ""), false, "Not released, the policy has changed"},
+		"rejected":            {state("REJECTED"), sam("PENDING_RELEASE", "REJECTED"), false, "Not released, Sam has rejected the file"},
+		"withdrawn":           {state("CANCELLED"), step("PENDING_RELEASE", "CANCELLED", second, "person", ""), false, "Not released, the uploader has withdrawn the file"},
+		"released by another": {state("RELEASING"), sam("PENDING_RELEASE", "RELEASING"), false, "Sam released it first Your release was not sent"},
+		"released, no name":   {state("RELEASED"), step("RELEASING", "RELEASED", second, "system", ""), false, "Somebody else released it first"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answers := releaseAnswers()
+			answers[oneFile], answers[itsHistory] = c.file, grants(c.last, needsApproval, scanned, received, started)
+			if strings.Contains(c.file, "QUARANTINED") {
+				answers[itsScans] = grants(newScan, isClean)
+			}
+			h, f, _ := newUI(t, answers)
+			w := send(h, "/files/sub_1/release", aRelease(map[string]string{"until": "2026-12-31"}))
+			if w.Code != http.StatusConflict {
+				t.Errorf("status %d", w.Code)
+			}
+			has(t, "page", text(w), c.want)
+			if strings.Contains(c.file, "QUARANTINED") {
+				has(t, "steps", text(w), "Nothing found 10:06", "No rule matches Waiting for a new scan 12:00 Requested")
+			}
+			if got := strings.Contains(w.Body.String(), `name="evaluation" value="evl_2"`) && strings.Contains(w.Body.String(), `value="2026-12-31"`); got != c.form {
+				t.Errorf("form with the new evaluation and the old entries: %v", got)
+			}
+			if sent(t, f, releaseIt) != nil {
+				t.Error("sent to the API")
+			}
+		})
+	}
+
+	t.Run("a second click", func(t *testing.T) {
+		answers := releaseAnswers()
+		answers[oneFile], answers[itsHistory] = state("RELEASING"), grants(byUser(step("PENDING_RELEASE", "RELEASING", second, "person", ""), "usr_9", "Rob"), needsApproval, scanned, received, started)
+		h, _, _ := newUI(t, answers)
+		if w := send(h, "/files/sub_1/release", aRelease(nil)); w.Code != http.StatusSeeOther {
+			t.Errorf("status %d", w.Code)
+		}
+	})
+
+	t.Run("noticed by the API", func(t *testing.T) {
+		answers := releaseAnswers()
+		h, _, _ := newUI(t, answers)
+		answers[releaseIt] = `409 {"code":"evaluation_outdated","message":"x"}`
+		w := send(h, "/files/sub_1/release", aRelease(nil))
+		if w.Code != http.StatusConflict {
+			t.Errorf("status %d", w.Code)
+		}
+		has(t, "page", text(w), "Not released Try again")
+	})
+}
+
+func TestRejectFile(t *testing.T) {
+	answers := releaseAnswers()
+	h, f, _ := newUI(t, answers)
+	has(t, "question", text(ask(h, "GET", "/files/sub_1?reject")), "Reject this file? a.bin This cannot be undone Reason The uploader reads this Reject file Keep file")
+
+	w := send(h, "/files/sub_1/reject", url.Values{"reason": {" "}})
+	if w.Code != http.StatusUnprocessableEntity || sent(t, f, rejectIt) != nil {
+		t.Errorf("without a reason: %d", w.Code)
+	}
+	has(t, "without a reason", text(w), "Enter a reason")
+
+	w = send(h, "/files/sub_1/reject", url.Values{"reason": {" Wrong version "}})
+	if w.Code != http.StatusSeeOther || sent(t, f, rejectIt)["reason"] != "Wrong version" {
+		t.Errorf("reject: %d, sent %v", w.Code, sent(t, f, rejectIt))
+	}
+
+	answers[rejectIt], answers[oneFile] = `409 {"code":"state_conflict","message":"x"}`, "200 "+sub("sub_1", "RELEASED", "a.bin", "")
+	if w = send(h, "/files/sub_1/reject", url.Values{"reason": {"x"}}); w.Code != http.StatusConflict {
+		t.Errorf("too late: %d", w.Code)
+	}
+	has(t, "too late", text(w), "Not rejected, the file is no longer waiting")
+}
+
+func TestReleasing(t *testing.T) {
+	const allowed = `,"authorization":{"id":"aut_1","audience":{"uploader":false,"users":[],"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}]},"destinations":["main"],"expires_at":"2026-12-31T23:00:00Z"}`
+	answers := releaseAnswers()
+	started2 := byUser(step("PENDING_RELEASE", "RELEASING", second, "person", "Checked by hand"), "usr_5", "Sam")
+	answers[oneFile], answers[itsHistory] = "200 "+sub("sub_1", "RELEASING", "a.bin", nothing17+askedFor+allowed), grants(started2, needsApproval, scanned, received, started)
+	h, _, _ := newUI(t, answers)
+	page := text(ask(h, "GET", "/files/sub_1"))
+	has(t, "page", page, "Copying and checking the copy 12:00", "Approved by Sam For Operations Until 31 Dec 2026")
+	hasNot(t, "page", page, "Requested", "Reject")
+
+	answers[oneFile] = "200 " + sub("sub_1", "RELEASE_FAILED", "a.bin", nothing17+askedFor+allowed)
+	answers[itsHistory] = grants(step("RELEASING", "RELEASE_FAILED", second, "system", "The copy did not match."), started2, needsApproval, scanned, received, started)
+	has(t, "failed", text(ask(h, "GET", "/files/sub_1")), "The copy did not match.", "Approved by Sam For Operations", "Retry Reject")
+
+	// Another check of the policy is not another scan, so the scan stays where it was.
+	failed := step("RELEASING", "RELEASE_FAILED", second, "system", "The copy did not match.")
+	answers[oneFile] = "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", nothing17)
+	answers[itsHistory] = grants(step("EVALUATING", "PENDING_RELEASE", "2026-12-28T11:05:00Z", "policy", ""), step("RELEASE_FAILED", "EVALUATING", "2026-12-28T11:05:00Z", "system", ""), failed, started2, needsApproval, scanned, received, started)
+	steps := regexp.MustCompile("Nothing found 10:06|Release failed 12:00|Needs approval 12:05").FindAllString(text(ask(h, "GET", "/files/sub_1")), -1)
+	if len(steps) != 3 || steps[0] != "Nothing found 10:06" || steps[1] != "Release failed 12:00" {
+		t.Errorf("checked again: %q", steps)
+	}
+
+	answers[oneFile] = "200 " + sub("sub_1", "RELEASED", "a.bin", "")
+	answers[itsHistory] = grants(step("RELEASING", "RELEASED", second, "system", ""), started2, needsApproval, scanned, received, started)
+	has(t, "released", text(ask(h, "GET", "/files/sub_1")), `Released by Sam 12:00 "Checked by hand"`)
+}
+
+func TestSameContent(t *testing.T) {
+	same := func(id, state, created string) string {
+		return sub(id, state, "old.bin", `,"created_at":"`+created+`","state_changed_at":"2026-12-19T09:00:00Z"`)
+	}
+	for name, c := range map[string]struct {
+		same, want, class string
+	}{
+		"never":       {grants(same("sub_1", "PENDING_RELEASE", "2026-12-28T09:00:00Z")), "", ""},
+		"later":       {grants(same("sub_3", "RELEASED", "2026-12-29T09:00:00Z")), "", ""},
+		"released":    {grants(same("sub_2", "RELEASED", "2026-12-18T09:00:00Z")), "Uploaded once before: released on 19 Dec 2026", ""},
+		"one was bad": {grants(same("sub_2", "RELEASED", "2026-12-18T09:00:00Z"), same("sub_3", "REJECTED", "2026-12-17T09:00:00Z")), "Uploaded 2 times before: released on 19 Dec 2026 , rejected on 19 Dec 2026", ` class="t-wait"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answers := releaseAnswers()
+			answers[sameContent] = c.same
+			h, _, _ := newUI(t, answers)
+			w := ask(h, "GET", "/files/sub_1")
+			if c.want == "" {
+				hasNot(t, "page", text(w), "before")
+				return
+			}
+			has(t, "page", text(w), c.want)
+			has(t, "page", w.Body.String(), "<p"+c.class+">Uploaded", `href="/files/sub_2"`)
+		})
+	}
+}

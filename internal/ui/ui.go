@@ -81,7 +81,9 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("GET /files/{id}/upload", u.page(u.showUpload))
 	mux.HandleFunc("GET /files/{id}", u.page(u.showFile))
 	mux.HandleFunc("POST /files/{id}/withdraw", u.page(u.withdrawFile))
-	mux.HandleFunc("POST /files/{id}/scan", u.page(u.scanAgain))
+	mux.HandleFunc("POST /files/{id}/retry", u.page(u.retryFile))
+	mux.HandleFunc("POST /files/{id}/release", u.page(u.releaseFile))
+	mux.HandleFunc("POST /files/{id}/reject", u.page(u.rejectFile))
 	mux.HandleFunc("GET /access", u.page(u.showAccess))
 	mux.HandleFunc("GET /access/new", u.page(u.showGrantForm))
 	mux.HandleFunc("POST /access/new", u.page(u.giveRole))
@@ -233,9 +235,12 @@ type me struct {
 
 func (m *me) can(permission string) bool { return m.need(permission) == nil }
 
+// has also counts what is paused.
+func (m *me) has(permission string) bool { return slices.Contains(m.Permissions, permission) }
+
 // need returns the answer of the API to somebody who can't do this now.
 func (m *me) need(permission string) error {
-	if !slices.Contains(m.Permissions, permission) {
+	if !m.has(permission) {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
 	if m.Restoring && slices.Contains(paused, permission) {
@@ -283,6 +288,7 @@ type refusal struct {
 		Field   string `json:"field"`
 		Message string `json:"message"`
 	} `json:"fields"`
+	Rule  string `json:"rule"` // of the policy that does not allow a release
 	Limit struct {
 		Name string `json:"name"`
 		Max  int64  `json:"max"`
@@ -406,7 +412,7 @@ func (v *visit) places() []link {
 		return nil
 	}
 	var links []link
-	if v.me.can("submissions:release") {
+	if v.me.has("submissions:release") {
 		links = append(links, link{Name: "Release queue", Path: "/queue"})
 	}
 	if v.me.can("submissions:read-own") {

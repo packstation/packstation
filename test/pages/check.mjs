@@ -119,10 +119,13 @@ const send = async (who, path, fields = {}) => {
   await open(path);
   await loads(() => run(`{
     const form = document.querySelector('dialog form') ?? document.querySelector('main form[method=post]');
-    for (const [name, value] of Object.entries(${JSON.stringify(fields)})) form.elements[name].value = value;
+    for (const [name, value] of Object.entries(${JSON.stringify(fields)})) form.elements[name][value === true ? 'checked' : 'value'] = value;
     form.requestSubmit();
   }`));
   await look(`${who}: answer to ${path}`);
+};
+const says = async (state) => {
+  if (!await run(`document.querySelector('main header .state').textContent.includes('${state}')`)) throw new Error(`${here} is not in the state ${state}`);
 };
 const save = async (path, fields) => {
   await send('ada', path, fields);
@@ -167,6 +170,13 @@ for (const id of ['sub_more1', 'sub_more2', 'sub_more3']) {
   await look(`rob: everything unfolded in ${id}`);
 }
 
+await send('rob', '/files/sub_more2?release'); // mistakes
+await send('rob', '/files/sub_more1?reject');
+await send('rob', '/files/sub_more4?release', { uploader: true });
+await says('Releasing');
+await send('rob', '/files/sub_more1?reject', { reason: 'Wrong version' });
+await says('Rejected');
+
 await signIn('uma');
 await walk('uma', '/', '/queue/retry', '/queue/all', '/files', '/files/new', '/files/sub_receiving/upload');
 
@@ -196,7 +206,7 @@ await loads(() => run(`document.querySelector('form[action="/sign-out"] button')
 await open('/files');
 if (!await run(`location.pathname.startsWith('/sign-in')`)) problem('still signed in after signing out in restore mode', here);
 await signIn('ada');
-for (const path of ['/access', '/files', '/files/new', '/restore']) {
+for (const path of ['/access', '/files', '/files/new', '/files/sub_pendingrelease', '/restore']) {
   await open(path);
   await look(`ada: restore mode, ${path}`);
 }

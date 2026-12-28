@@ -10,13 +10,14 @@ import (
 )
 
 const (
-	aSubmitter = `200 {"id":"usr_1","name":"Ada","source":"https://sso","permissions":["submissions:create","submissions:read-own","submissions:cancel-own"]}`
-	myFiles    = "GET /api/v1/submissions?limit=50&uploader=me"
-	oneFile    = "GET /api/v1/submissions/sub_1"
-	itsHistory = "GET /api/v1/submissions/sub_1/history"
-	itsScans   = "GET /api/v1/submissions/sub_1/inspections"
-	cancelFile = "POST /api/v1/submissions/sub_1/cancel"
-	aDigest    = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+	aSubmitter  = `200 {"id":"usr_1","name":"Ada","source":"https://sso","permissions":["submissions:create","submissions:read-own","submissions:cancel-own"]}`
+	myFiles     = "GET /api/v1/submissions?limit=50&uploader=me"
+	oneFile     = "GET /api/v1/submissions/sub_1"
+	itsHistory  = "GET /api/v1/submissions/sub_1/history"
+	itsScans    = "GET /api/v1/submissions/sub_1/inspections"
+	sameContent = "GET /api/v1/submissions?digest=" + aDigest + "&limit=200"
+	cancelFile  = "POST /api/v1/submissions/sub_1/cancel"
+	aDigest     = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 )
 
 // sub is a file of Ada. More fields of the API follow in rest, and win over the ones before.
