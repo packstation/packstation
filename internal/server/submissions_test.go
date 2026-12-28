@@ -108,7 +108,7 @@ func TestCreateSubmissionInvalid(t *testing.T) {
 	call(t, h, "ada:staff", "GET", "/api/v1/me", "")
 	for name, ok := range map[string]bool{
 		"a": true, ".profile": true, "gr\u00f6\u00dfe 1.pdf": true, "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.pdf": true, "\U0001F468\u200d\U0001F4BB.txt": true, strings.Repeat("\u00e4", 255): true, "a..b": true,
-		"": false, ".": false, "..": false, "a/b": false, `a\b`: false, " a": false, "a ": false, "a\nb": false, "a\u202eb": false, "a\u200fb": false, "a\u0085": false, "\u200d": false, ".\u200d": false, "a\u2028b": false, strings.Repeat("a", 256): false,
+		"": false, ".": false, "..": false, "a/b": false, `a\b`: false, " a": false, "a ": false, "a\nb": false, "a\u202eb": false, "a\u200fb": false, "a\u0085": false, "\u200d": false, ".\u200d": false, "a\u2028b": false, strings.Repeat("a", 256): false, "a" + strings.Repeat("\u200d", 255): false,
 	} {
 		a := call(t, h, "ada:staff", "POST", submissions, `{"filename":"`+strings.NewReplacer(`\`, `\\`, "\n", `\n`).Replace(name)+`"}`)
 		if want := map[bool]int{true: 201, false: 422}[ok]; a.Code != want || ok && a.body["filename"] != name {
@@ -295,12 +295,13 @@ func TestLateUploadsAreCancelled(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	insertOld(t, db, "sub_stored", ada, "2 days", "QUARANTINED")
 	for _, want := range []int{2, 0} {
 		if n, err := files(db).CancelLate(context.WithoutCancel(t.Context())); err != nil || n != want {
 			t.Errorf("cancelled %d, %v, want %d", n, err, want)
 		}
 	}
-	for id, want := range map[string]string{fresh: "RECEIVING", "sub_intime": "RECEIVING", "sub_late1": "CANCELLED", "sub_late2": "CANCELLED"} {
+	for id, want := range map[string]string{fresh: "RECEIVING", "sub_intime": "RECEIVING", "sub_stored": "QUARANTINED", "sub_late1": "CANCELLED", "sub_late2": "CANCELLED"} {
 		a := call(t, h, "ada:staff", "GET", submissions+"/"+id, "")
 		if a.body["state"] != want || want == "CANCELLED" && a.body["state_reason"] == nil {
 			t.Errorf("%s: %s", id, a.Body)
