@@ -1,0 +1,246 @@
+// Package pki has the private CA of the main instance, the certificates of its workers and proxies, and the TLS settings
+// between them. Every key is ML-DSA-65, and the only key exchange is X25519MLKEM768. There is no fallback.
+package pki
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	// File is the name of the file with the CA.
+	File = "ca.pem"
+
+	// MainName is in the certificate of every main instance. Components check it instead of an address.
+	MainName = "packstation-main"
+
+	// Lifetime of a certificate. It is renewed once RenewBefore is left.
+	Lifetime    = 30 * 24 * time.Hour
+	RenewBefore = 10 * 24 * time.Hour
+
+	caYears = 10
+	// skew is how far the clock of the other side can be behind.
+	skew = 5 * time.Minute
+	// maxRequest is far above a certificate request with an ML-DSA-65 key, which has about 5 KB.
+	maxRequest = 16 << 10
+)
+
+// ErrKey means that a key is not ML-DSA-65.
+var ErrKey = errors.New("the key is not ML-DSA-65")
+
+// CA issues the certificates.
+type CA struct {
+	Certificate *x509.Certificate
+	key         *mldsa.PrivateKey
+}
+
+// Create makes a new CA and writes it to path. It never replaces a file: the error is then fs.ErrExist.
+func Create(path string, now time.Time) (*CA, error) {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		return nil, err
+	}
+	cert, err := sign(&x509.Certificate{
+		Subject:   pkix.Name{CommonName: "Packstation internal CA"},
+		NotBefore: now.Add(-skew), NotAfter: now.AddDate(caYears, 0, 0),
+		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
+	}, nil, key.Public(), key)
+	if err != nil {
+		return nil, err
+	}
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	// Both are in one file, so a key never meets the certificate of another CA.
+	content := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})...)
+	if err := writeNew(path, content); err != nil {
+		return nil, err
+	}
+	return &CA{Certificate: cert, key: key}, nil
+}
+
+// Load reads a CA that Create has written.
+func Load(path string) (*CA, error) {
+	content, err := readPrivate(path)
+	if err != nil {
+		return nil, err
+	}
+	ca, err := parse(content)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return ca, nil
+}
+
+func parse(content []byte) (*CA, error) {
+	certBlock, rest := pem.Decode(content)
+	keyBlock, rest := pem.Decode(rest)
+	if certBlock == nil || certBlock.Type != "CERTIFICATE" || keyBlock == nil || keyBlock.Type != "PRIVATE KEY" || len(bytes.TrimSpace(rest)) > 0 {
+		return nil, errors.New("the file must contain one certificate and its private key")
+	}
+	cert, err := x509.ParseCertificate(certBlock.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	private, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+	if err != nil {
+		return nil, errors.New("the private key cannot be read") // the reason could contain a part of the key
+	}
+	key, ok := private.(*mldsa.PrivateKey)
+	if !ok || !isMLDSA65(key.Public()) {
+		return nil, ErrKey
+	}
+	if !key.PublicKey().Equal(cert.PublicKey) {
+		return nil, errors.New("the private key does not belong to the certificate")
+	}
+	if !cert.IsCA {
+		return nil, errors.New("the certificate is not for a CA")
+	}
+	return &CA{Certificate: cert, key: key}, nil
+}
+
+// ParseRequest returns the key of a certificate request. Everything else in it is ignored, because the main instance
+// decides what a certificate says.
+func ParseRequest(der []byte) (*mldsa.PublicKey, error) {
+	if len(der) > maxRequest {
+		return nil, errors.New("the certificate request is too large")
+	}
+	r, err := x509.ParseCertificateRequest(der)
+	if err != nil {
+		return nil, err
+	}
+	if !isMLDSA65(r.PublicKey) {
+		return nil, ErrKey
+	}
+	if err := r.CheckSignature(); err != nil { // the sender has the private key
+		return nil, err
+	}
+	return r.PublicKey.(*mldsa.PublicKey), nil
+}
+
+// Identity is what a certificate says about a component.
+type Identity struct {
+	ID string // of the registration
+	// Number counts the certificates of the registration, so of two certificates the newer one has the higher number.
+	// The time of issue would not do, because a clock can go back.
+	Number int64
+	// Join is the number of the certificate from the last join. The ones before it have ended.
+	Join int64
+}
+
+func (i Identity) name() pkix.Name {
+	return pkix.Name{CommonName: i.ID, SerialNumber: fmt.Sprintf("%d.%d", i.Join, i.Number)}
+}
+
+func identity(cert *x509.Certificate) (Identity, error) {
+	i := Identity{ID: cert.Subject.CommonName}
+	join, number, _ := strings.Cut(cert.Subject.SerialNumber, ".")
+	var err1, err2 error
+	i.Join, err1 = strconv.ParseInt(join, 10, 64)
+	i.Number, err2 = strconv.ParseInt(number, 10, 64)
+	if err1 != nil || err2 != nil || i.ID == "" {
+		return Identity{}, errors.New("the certificate does not name a component")
+	}
+	return i, nil
+}
+
+// Issue makes a certificate for a component. It works only for the client side of a connection.
+func (ca *CA) Issue(i Identity, key *mldsa.PublicKey, now time.Time) (*x509.Certificate, error) {
+	return ca.issue(i.name(), nil, x509.ExtKeyUsageClientAuth, key, now)
+}
+
+func (ca *CA) issue(name pkix.Name, dns []string, use x509.ExtKeyUsage, key crypto.PublicKey, now time.Time) (*x509.Certificate, error) {
+	if !isMLDSA65(key) {
+		return nil, ErrKey
+	}
+	end := now.Add(Lifetime)
+	if end.After(ca.Certificate.NotAfter) {
+		end = ca.Certificate.NotAfter
+	}
+	if !now.Before(end) {
+		return nil, fmt.Errorf("the CA expired at %s", ca.Certificate.NotAfter.Format(time.RFC3339))
+	}
+	return sign(&x509.Certificate{
+		Subject: name, DNSNames: dns,
+		NotBefore: now.Add(-skew), NotAfter: end,
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{use}, BasicConstraintsValid: true,
+	}, ca.Certificate, key, ca.key)
+}
+
+// sign makes a certificate with a random serial number. Without a parent, it signs itself.
+func sign(template, parent *x509.Certificate, public crypto.PublicKey, by *mldsa.PrivateKey) (*x509.Certificate, error) {
+	if parent == nil {
+		parent = template
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, public, by)
+	if err != nil {
+		return nil, err
+	}
+	return x509.ParseCertificate(der)
+}
+
+// Fingerprint identifies a certificate.
+func Fingerprint(cert *x509.Certificate) [sha256.Size]byte { return sha256.Sum256(cert.Raw) }
+
+func isMLDSA65(key crypto.PublicKey) bool {
+	k, ok := key.(*mldsa.PublicKey)
+	return ok && k.Parameters() == mldsa.MLDSA65()
+}
+
+// readPrivate reads a file with a private key. It refuses one that other users can read.
+func readPrivate(path string) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // the path is from the configuration
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("%s: other users can read or change the file, run: chmod 600 %s", path, path)
+	}
+	return io.ReadAll(f)
+}
+
+// writeNew creates a file that only this user can read, and waits until it is on the disk. The file is complete or not
+// there at all.
+func writeNew(path string, content []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".new-*") // mode 0600
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	_, err = f.Write(content)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if err := os.Link(f.Name(), path); err != nil { // a rename would replace a file that is there
+		return err
+	}
+	d, err := os.Open(dir) //nolint:gosec // as above
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}

@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/policy"
 )
 
@@ -64,14 +67,14 @@ func newInitCommand() *cobra.Command {
 	cmd := hostCommand(&cobra.Command{
 		Use:   "init (--admin-group NAME | --admin-user NAME)",
 		Short: "prepare a new installation",
-		Long:  "Create the default policy and grant the admin role to a group of the identity provider, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy.",
+		Long:  "Create the default policy, and the CA for workers and proxies if keysDir is set, and grant the admin role to a group of the identity provider, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy and CA.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if group == "" && name == "" {
 			return errors.New("--admin-group or --admin-user cannot be empty")
 		}
 		var g access.Grant
-		var code string
+		var code, keys string
 		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
 			if name != "" {
 				g, code, err = access.InitLocal(ctx, tx, name, by)
@@ -81,7 +84,11 @@ func newInitCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return policy.Init(ctx, tx, by)
+			if err := policy.Init(ctx, tx, by); err != nil {
+				return err
+			}
+			keys, err = initKeys(cfg.KeysDir) // last, because it cannot be rolled back
+			return err
 		})
 		if errors.Is(err, access.ErrUsernameTaken) {
 			user, err := access.FindLocalUser(ctx, db, name)
@@ -92,6 +99,9 @@ func newInitCommand() *cobra.Command {
 		}
 		if err != nil {
 			return err
+		}
+		if keys != "" {
+			fmt.Fprintln(cmd.OutOrStdout(), keys)
 		}
 		if name != "" {
 			fmt.Fprintf(cmd.OutOrStdout(), "the local user %q (%s) is an admin now (%s)\n", name, g.User.ID, g.ID)
@@ -109,6 +119,24 @@ func newInitCommand() *cobra.Command {
 	cmd.MarkFlagsOneRequired("admin-group", "admin-user")
 	cmd.MarkFlagsMutuallyExclusive("admin-group", "admin-user")
 	return cmd
+}
+
+// initKeys creates the CA for workers and proxies, and says what it did. It keeps a CA that is there.
+func initKeys(dir string) (string, error) {
+	if dir == "" {
+		return "", nil
+	}
+	path := filepath.Join(dir, pki.File)
+	switch _, err := pki.Create(path, time.Now()); {
+	case err == nil:
+		return "created the internal CA: " + path, nil
+	case !errors.Is(err, fs.ErrExist):
+		return "", fmt.Errorf("keysDir: %w", err)
+	}
+	if _, err := pki.Load(path); err != nil {
+		return "", fmt.Errorf("keysDir: %w", err)
+	}
+	return "kept the internal CA: " + path, nil
 }
 
 func showSetupCode(cmd *cobra.Command, code string) {

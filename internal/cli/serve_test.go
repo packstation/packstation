@@ -348,6 +348,7 @@ func TestHostCommands(t *testing.T) {
 	server, owner := dbtest.Empty(t)
 	t.Setenv("PACKSTATION_DATABASE_URL", server)
 	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	t.Setenv("PACKSTATION_KEYS_DIR", filepath.Join(t.TempDir(), "keys"))
 	t.Setenv("SUDO_USER", "kim")
 	conn, err := pgx.Connect(t.Context(), owner)
 	if err != nil {
@@ -363,7 +364,8 @@ func TestHostCommands(t *testing.T) {
 		{"migrate", "schema version", true},
 		{"init", "admin-group", false},
 		{"init --admin-group grp_K5XJDQ7RZT2WNVH3MBYCPLF6GA", "this is an ID", false},
-		{"init --admin-group admins", "admins now", true},
+		// The attempt before it failed and created nothing, else this one would keep the CA.
+		{"init --admin-group admins", "created the internal CA: " + filepath.Join(os.Getenv("PACKSTATION_KEYS_DIR"), "ca.pem") + "\nmembers of the group \"admins\" are admins now", true},
 		{"init --admin-group others", "already is an admin", false},
 		{"init --admin-user jane", "already is an admin", false},
 		{"!DELETE FROM grants", "", true},
@@ -379,7 +381,7 @@ func TestHostCommands(t *testing.T) {
 		{"setup-code jane", "warning: the user is blocked", true},
 		{"setup-code nobody", `no local user "nobody"`, false},
 		{"!DELETE FROM grants", "", true},
-		{"init --admin-group admins", "admins now", true}, // nobody was an admin any more; the policy stays
+		{"init --admin-group admins", "kept the internal CA", true}, // nobody was an admin any more; the policy and the CA stay
 		{"grant --role releaser --group grp_K5XJDQ7RZT2WNVH3MBYCPLF6GA", "this is an ID", false},
 		{"grant --role releaser --group staff --for 2h", "granted releaser to staff", true},
 		{"grant --role releaser --group staff", "already granted to staff", true},
@@ -424,5 +426,26 @@ func TestHostCommands(t *testing.T) {
 	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
 	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim user.block, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
 		t.Errorf("recorded %q, %v, want %q", events, err, want)
+	}
+}
+
+func TestInitKeys(t *testing.T) {
+	if said, err := initKeys(""); said != "" || err != nil {
+		t.Errorf("without a directory: %q, %v", said, err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(path, []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := initKeys(dir); err == nil || !strings.Contains(err.Error(), "keysDir: "+path) {
+		t.Errorf("a broken CA: %v", err)
+	}
+	after, _ := os.ReadFile(path) //nolint:gosec // a file of this test
+	if string(after) != "broken" {
+		t.Error("init replaced a file")
+	}
+	if _, err := initKeys(path); err == nil || !strings.Contains(err.Error(), "keysDir") {
+		t.Errorf("a file as the directory: %v", err)
 	}
 }
