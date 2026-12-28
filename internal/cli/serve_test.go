@@ -3,6 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -15,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/podcd/packstation/internal/audit"
@@ -161,6 +165,76 @@ func TestOpenStoreChecksVersioning(t *testing.T) {
 	}
 }
 
+// The settings that decide who somebody is reach the server.
+func TestServeUsesTheSettings(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var provider *httptest.Server
+	provider = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { // one answer for both addresses
+		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": provider.URL, "jwks_uri": provider.URL, "keys": []any{jose.JSONWebKey{Key: &key.PublicKey, Algorithm: "ES256"}}})
+	}))
+	defer provider.Close()
+	addr := freeAddress(t)
+	for name, value := range map[string]string{
+		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "QUARANTINE_PATH": t.TempDir(), "RELEASE_PATH": t.TempDir(), "LISTEN": addr,
+		"OIDC_ISSUER": provider.URL, "OIDC_ALLOW_HTTP": "true", "OIDC_API_AUDIENCES": "packstation", "OIDC_USER_ID_CLAIM": "oid", "OIDC_GROUPS_CLAIM": "roles",
+		"TRUSTED_PROXIES": "127.0.0.1",
+	} {
+		t.Setenv("PACKSTATION_"+name, value)
+	}
+	for _, args := range [][]string{{"migrate"}, {"init", "--admin-group", "admins"}} {
+		if out, err := run(t, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	root := newRootCommand()
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"serve"})
+	done := make(chan error, 1)
+	go func() { done <- root.ExecuteContext(ctx) }()
+	defer func() { stop(); <-done }()
+	waitFor(t, "http://"+addr+"/readyz", http.StatusNoContent)
+
+	get := func(path string, claims map[string]any) (body string) {
+		t.Helper()
+		claims["iss"], claims["aud"], claims["exp"] = provider.URL, "packstation", time.Now().Add(time.Hour).Unix()
+		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := json.Marshal(claims)
+		signed, err := signer.Sign(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := signed.CompactSerialize()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+raw)
+		req.Header.Set("X-Forwarded-For", "203.0.113.9")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		all, _ := io.ReadAll(res.Body)
+		return string(all)
+	}
+	if body := get("/api/v1/grants", map[string]any{"oid": "eve", "groups": []string{"admins"}}); !strings.Contains(body, "forbidden") {
+		t.Errorf("another groups claim counts: %s", body)
+	}
+	if body := get("/api/v1/events?result=refused", map[string]any{"oid": "ada", "roles": []string{"admins"}}); !strings.Contains(body, `"source_ip":"203.0.113.9"`) {
+		t.Errorf("the client behind the proxy is not recorded: %s", body)
+	}
+}
+
 func TestHostCommands(t *testing.T) {
 	server, owner := dbtest.Empty(t)
 	t.Setenv("PACKSTATION_DATABASE_URL", server)
@@ -184,7 +258,9 @@ func TestHostCommands(t *testing.T) {
 		{"!DELETE FROM grants", "", true},
 		{"init --admin-group admins", "admins now", true}, // nobody was an admin any more; the policy stays
 		{"grant --role releaser --group staff --for 2h", "granted releaser to staff", true},
-		{"grant --role releaser --group staff", "already granted", false},
+		{"grant --role releaser --group staff", "already granted to staff", true},
+		{"grant --role releaser --group staff", "end before: never\nend now: never", true},
+		{"grant --role releaser --group staff --for 1h", "end before: never\nend now: 2", true},
 		{"grant --role boss --group staff", "no role", false},
 		{"grant --role auditor", "group user", false},
 		{"grant --role auditor --group g --user u", "group user", false},
@@ -211,9 +287,13 @@ func TestHostCommands(t *testing.T) {
 			t.Errorf("%s: got %q, want %q and success %v", tt.args, out, tt.want, tt.ok)
 		}
 	}
+	var lasts time.Duration
+	if err := conn.QueryRow(t.Context(), "SELECT expires_at - now() FROM grants WHERE role = 'releaser'").Scan(&lasts); err != nil || lasts < 55*time.Minute || lasts > time.Hour {
+		t.Errorf("the grant ends in %v, %v, want 1h", lasts, err)
+	}
 	var events string
 	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
-	if want := "operator kim grant.create, operator kim policy.save, operator kim grant.create, operator kim grant.create, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
+	if want := "operator kim grant.create, operator kim policy.save, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim user.block, operator kim user.unblock"; err != nil || events != want {
 		t.Errorf("recorded %q, %v, want %q", events, err, want)
 	}
 }

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/id"
 )
 
@@ -90,6 +92,9 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	if !IsRole(n.Role) || (n.Group == "") == (n.UserID == "") {
 		return Grant{}, errors.New("a grant needs a known role and either a group or a user")
 	}
+	if utf8.RuneCountInString(n.Group) > auth.MaxLength { // no token can name such a group
+		return Grant{}, fmt.Errorf("a group name has at most %d characters", auth.MaxLength)
+	}
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
@@ -123,6 +128,36 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
 	return g, audit.Record(ctx, tx, g.event("grant.create", by))
+}
+
+// ChangeEnd changes when a grant ends that AddGrant has reported as ErrGrantExists, and records it. It returns the
+// grant before and after. If it already ends then, nothing is recorded.
+func ChangeEnd(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (before, after Grant, err error) {
+	var id string
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM grants WHERE role = $1 AND coalesce(user_id, '') = $2 AND coalesce(group_name, '') = $3
+			AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR UPDATE`, n.Role, n.UserID, n.Group).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) { // removed a moment ago
+		return Grant{}, Grant{}, ErrNoGrant
+	}
+	if err == nil {
+		before, err = readGrant(ctx, tx, id)
+	}
+	if err == nil {
+		_, err = tx.Exec(ctx, "UPDATE grants SET expires_at = $2 WHERE id = $1", id, n.ExpiresAt)
+	}
+	if err == nil {
+		after, err = readGrant(ctx, tx, id)
+	}
+	if err != nil {
+		return Grant{}, Grant{}, fmt.Errorf("change the end of a grant: %w", err)
+	}
+	if before.ExpiresAt == nil && after.ExpiresAt == nil {
+		return before, after, nil
+	}
+	e := after.event("grant.update", by)
+	e.Details["expires_at_before"] = before.ExpiresAt
+	return before, after, audit.Record(ctx, tx, e)
 }
 
 // RemoveGrant deletes a grant and records it.

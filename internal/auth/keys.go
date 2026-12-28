@@ -81,6 +81,8 @@ func (k *keys) fetch(ctx context.Context) error {
 	k.err, k.next = err, time.Now().Add(k.pause)
 	if err == nil {
 		k.set, k.next = set, time.Now().Add(k.interval)
+	} else {
+		k.log.Warn("cannot fetch the keys of the identity provider", "error", err, "keys_kept", len(k.set))
 	}
 	return err
 }
@@ -117,6 +119,9 @@ func (k *keys) read(ctx context.Context) ([]jose.JSONWebKey, error) {
 		default:
 			set = append(set, key)
 		}
+	}
+	if len(set) == 0 { // a mistake at the provider: with the old keys, users can go on
+		return nil, fmt.Errorf("%s has no key that can be used", k.url)
 	}
 	return set, nil
 }

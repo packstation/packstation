@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/podcd/packstation/internal/access"
@@ -101,6 +103,9 @@ func TestSignIn(t *testing.T) {
 	expect(t, "another scheme", call(t, h, "", "GET", "/api/v1/me", "", "Authorization", "Basic YTpi"), 401, "unauthenticated")
 	me := call(t, h, "ada:staff", "GET", "/api/v1/me", "")
 	expect(t, "me", me, 200, "")
+	if got := me.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control: %q", got)
+	}
 	if me.body["name"] != "ada" || fmt.Sprint(me.body["groups"], me.body["permissions"]) != "[staff] []" {
 		t.Errorf("me: %s", me.Body)
 	}
@@ -268,6 +273,12 @@ func TestClientIP(t *testing.T) {
 		{"[2001:db8::1]:1000", []string{"2001:DB9::7"}, "2001:db9::7"},
 		{"[::ffff:10.0.0.1]:1000", []string{"::ffff:198.51.100.1"}, "198.51.100.1"},
 		{"@", nil, ""},
+		{"10.0.0.1:1000", []string{"198.51.100.1:4711"}, "198.51.100.1"},
+		{"10.0.0.1:1000", []string{"[2001:db9::7]:4711"}, "2001:db9::7"},
+		{"10.0.0.1:1000", []string{"[2001:db9::7]"}, "2001:db9::7"},
+		{"10.0.0.1:1000", []string{"1.1.1.1, [2001:db8::7]:80, 10.0.0.2:80"}, "1.1.1.1"},
+		{"10.0.0.1:1000", []string{"[2001:db9::7"}, "10.0.0.1"},
+		{"10.0.0.1:1000", []string{"[]"}, "10.0.0.1"},
 	} {
 		r := &http.Request{RemoteAddr: tt.remote, Header: http.Header{"X-Forwarded-For": tt.header}}
 		if got := clientIP(r, proxies); got != tt.want {
@@ -296,6 +307,9 @@ func TestCreateGrant(t *testing.T) {
 		{`{"role":"auditor","group":"` + strings.Repeat("x", 256) + `"}`, 422, "invalid", "group"},
 		{`{"role":"boss","group":"g"}`, 422, "invalid", "role"},
 		{`{"role":"auditor","group":"h","expires_at":"2020-01-01T00:00:00Z"}`, 422, "invalid", "expires_at"},
+		{`{"role":"auditor","group":"h","expires_at":"9999-12-31T23:00:00-05:00"}`, 422, "invalid", "expires_at"},
+		{`{"role":"auditor","group":"h","role":"auditor"}`, 400, "bad_request", ""},
+		{`{"role":"auditor","group":"h","Role":"admin"}`, 400, "bad_request", ""},
 		{`{"role":"auditor","group":7}`, 422, "invalid", "group"},
 		{`{"role":"auditor","group":"h","extra":1}`, 422, "invalid", "extra"},
 		{`{"role":"auditor","group":"h","expires_at":"soon"}`, 400, "bad_request", ""},
@@ -311,7 +325,120 @@ func TestCreateGrant(t *testing.T) {
 			t.Errorf("%s: names %v, want %s", tt.body, fields, tt.field)
 		}
 	}
+	// Times are in UTC, whatever the client or the host uses.
+	a := call(t, h, admin, "POST", "/api/v1/grants", `{"role":"auditor","group":"utc","expires_at":"2999-01-01T02:00:00+02:00"}`)
+	if at, _ := a.body["created_at"].(string); a.body["expires_at"] != "2999-01-01T00:00:00Z" || !strings.HasSuffix(at, "Z") {
+		t.Errorf("not in UTC: %s", a.Body)
+	}
+	me := call(t, h, admin, "GET", "/api/v1/me", "").body["id"]
+	if by, _ := a.body["created_by"].(map[string]any); by["id"] != me {
+		t.Errorf("created by %v, want %v", by, me)
+	}
 	expect(t, "large body", call(t, h, admin, "POST", "/api/v1/grants", strings.Repeat(" ", maxBody+1)), 413, "too_large")
+}
+
+func init() { time.Local = time.FixedZone("test", 3*60*60) }
+
+func TestRepeatedKey(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"a":1,"b":{"a":1},"c":[{"a":1},{"a":"a"}],"d":"a"}`: "",
+		`{"a":{"b":[1,2]},"a":1}`:                             "a",
+		`{"a":[[{"b":1e999,"c":{},"b":null}]]}`:               "b",
+		`{"":1,"x":[],"":2}`:                                  "",
+		`{"\u0061":1,"a":2}`:                                  "a",
+		`[["a","a"],"a","a"]`:                                 "",
+		`{"group":1,"GROUP":2}`:                               "GROUP",
+	} {
+		if key, found := repeatedKey([]byte(body)); key != want || found != (want != "" || strings.HasPrefix(body, `{"":`)) {
+			t.Errorf("%s: got %q, %v", body, key, found)
+		}
+	}
+}
+
+func TestUnknownRoutes(t *testing.T) {
+	h := Handler(Options{Log: slog.New(slog.DiscardHandler)})
+	for _, tt := range []struct {
+		method, path string
+		status       int
+		code, allow  string
+	}{
+		{"GET", "/", 404, "not_found", ""},
+		{"GET", "/api/v1/nothing", 404, "not_found", ""},
+		{"GET", "/api/v1//nothing", 404, "not_found", ""},
+		{"PUT", "/api/v1/grants", 405, "method_not_allowed", "GET, HEAD, POST"},
+		{"GET", "/api/v1/grants/grt_1", 405, "method_not_allowed", "DELETE"},
+	} {
+		a := call(t, h, "", tt.method, tt.path, "")
+		expect(t, tt.method+" "+tt.path, a, tt.status, tt.code)
+		if a.Header().Get("Allow") != tt.allow || a.body["correlation_id"] != a.Header().Get("X-Correlation-Id") {
+			t.Errorf("%s %s: %v %s", tt.method, tt.path, a.Header(), a.Body)
+		}
+	}
+	if a := call(t, h, "", "HEAD", "/healthz", ""); a.Code != http.StatusNoContent {
+		t.Errorf("HEAD: %d", a.Code)
+	}
+}
+
+// A refused attempt is recorded under the name that the change itself would have. Every new endpoint is added here.
+func TestActionsOfTheRoutes(t *testing.T) {
+	h, db := newAPI(t)
+	want := map[string]string{
+		"GET /api/v1/users": "user.list", "GET /api/v1/groups": "group.list", "GET /api/v1/events": "event.list",
+		"GET /api/v1/grants": "grant.list", "POST /api/v1/grants": "grant.create", "DELETE /api/v1/grants/{id}": "grant.delete",
+	}
+	for _, rt := range (&api{}).routes() {
+		if len(rt.needs) == 0 {
+			continue
+		}
+		method, path, _ := strings.Cut(rt.pattern, " ")
+		expect(t, rt.pattern, call(t, h, "eve", method, strings.ReplaceAll(path, "{id}", "x_1"), ""), 403, "forbidden")
+		last, err := audit.List(t.Context(), db, audit.Filter{Result: audit.Refused}, nil, 1)
+		if err != nil || len(last) != 1 || last[0].Action != want[rt.pattern] {
+			t.Errorf("%s: recorded %+v, %v, want %q", rt.pattern, last, err, want[rt.pattern])
+		}
+	}
+}
+
+func TestDatabaseDown(t *testing.T) {
+	db, err := pgxpool.New(t.Context(), "postgres://u:p@127.0.0.1:1/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	h := Handler(Options{DB: db, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)})
+	expect(t, "no connection", call(t, h, "ada", "GET", "/api/v1/me", ""), 503, "unavailable")
+	for code, want := range map[string]bool{"57P01": true, "57014": true, "53300": true, "23505": false, "42501": false} {
+		if got := databaseDown(fmt.Errorf("x: %w", &pgconn.PgError{Code: code})); got != want {
+			t.Errorf("%s: got %v", code, got)
+		}
+	}
+}
+
+func TestEventFilters(t *testing.T) {
+	h, db := newAPI(t) // it makes one event
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, e := range []audit.Event{{Action: "a.one", ReleaseID: "rel_1"}, {Action: "a.two", ReleaseID: "rel_2"}, {Action: "a.one", ReleaseID: "rel_3"}} {
+		e.Source, e.Result, e.Time = audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"}, audit.OK, start.Add(time.Duration(i)*time.Hour)
+		if err := audit.Record(t.Context(), db, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for query, want := range map[string]string{
+		"until=2026-01-01T01:00:00Z":                                   "[rel_1]",
+		"since=2026-01-01T01:00:00Z&until=2026-01-01T09:00:00Z":        "[rel_3 rel_2]",
+		"since=2026-01-01T03:00:00%2B02:00&until=2026-01-02T00:00:00Z": "[rel_3 rel_2]",
+		"action=a.one":     "[rel_3 rel_1]",
+		"release_id=rel_2": "[rel_2]",
+		"action=a.":        "[]",
+	} {
+		var got []any
+		for _, e := range call(t, h, admin, "GET", "/api/v1/events?"+query, "").items() {
+			got = append(got, e.(map[string]any)["release_id"])
+		}
+		if fmt.Sprint(got) != want {
+			t.Errorf("%s: got %v, want %s", query, got, want)
+		}
+	}
 }
 
 func TestIdempotencyKey(t *testing.T) {
@@ -341,6 +468,48 @@ func TestIdempotencyKey(t *testing.T) {
 		t.Errorf("one request made %d grants", n)
 	}
 
+	// Two that arrive before either has made its change. The lock on grants, which both need, holds them up.
+	tx, err := db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock(72258473)"); err != nil {
+		t.Fatal(err)
+	}
+	both := make(chan answer, 2)
+	for range cap(both) {
+		go func() { both <- post(admin, "k0", `{"role":"auditor","group":"both"}`) }()
+	}
+	for waiting := 0; waiting < 2; time.Sleep(10 * time.Millisecond) {
+		if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+			WHERE locktype = 'advisory' AND NOT granted AND datname = current_database()`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := <-both, <-both; a.Code != 201 || a.Body.String() != b.Body.String() {
+		t.Errorf("two at once: %s and %s", a.Body, b.Body)
+	}
+
+	// A key is kept for 24 hours.
+	me := call(t, h, admin, "GET", "/api/v1/me", "").body["id"]
+	if _, err := db.Exec(t.Context(), `INSERT INTO idempotency_keys (user_id, key, request, status, response, created_at)
+		VALUES ($1, 'day', 'x', 201, '{}', now() - interval '23 hours 50 minutes'), ($1, 'old', 'x', 201, '{}', now() - interval '24 hours 10 minutes')`, me); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "a key from today", post(admin, "day", `{"role":"auditor","group":"day"}`), 409, "idempotency_key_reused")
+	expect(t, "a key from yesterday", post(admin, "old", `{"role":"auditor","group":"day"}`), 201, "")
+
+	// The same body for another endpoint is another request.
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/other", nil)
+	r.Header.Set("Idempotency-Key", "k1")
+	err = (&api{Options{DB: db}}).once(httptest.NewRecorder(), r, caller{User: access.User{ID: me.(string)}}, []byte(body), 201, func(pgx.Tx) (any, error) { return nil, nil })
+	if p := new(problem); !errors.As(err, &p) || p.code != "idempotency_key_reused" {
+		t.Errorf("another endpoint: %v", err)
+	}
+
 	expect(t, "another body", post(admin, "k1", `{"role":"auditor","group":"h"}`), 409, "idempotency_key_reused")
 	expect(t, "the key of somebody else", post("boss:admins", "k1", `{"role":"auditor","group":"h"}`), 201, "")
 	expect(t, "an error", post(admin, "k2", `{"role":"auditor","user_id":"usr_X"}`), 422, "invalid")
@@ -349,8 +518,8 @@ func TestIdempotencyKey(t *testing.T) {
 	expect(t, "a long key", post(admin, strings.Repeat("k", 256), body), 400, "bad_request")
 
 	var n int
-	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM idempotency_keys").Scan(&n); err != nil || n != 3 {
-		t.Errorf("%d keys are kept, %v, want 3", n, err)
+	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM idempotency_keys").Scan(&n); err != nil || n != 6 {
+		t.Errorf("%d keys are kept, %v, want 6", n, err)
 	}
 }
 
@@ -388,6 +557,7 @@ func TestLists(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/api/v1/grants?limit=0", "/api/v1/grants?limit=201", "/api/v1/grants?limit=x", "/api/v1/grants?cursor=x", "/api/v1/grants?cursor=bnVsbA",
+		"/api/v1/users?q=ab&cursor=" + base64.RawURLEncoding.EncodeToString([]byte(`{"id":"usr_1","name":"a\u0000"}`)),
 		"/api/v1/users", "/api/v1/users?q=a", "/api/v1/users?q=a%00b", "/api/v1/users?q=%ff%ff", "/api/v1/events?since=yesterday",
 		"/api/v1/events?actor=usr_1", "/api/v1/events?Result=ok", "/api/v1/events?result=ok;x=1", "/api/v1/events?result=%zz", "/api/v1/events?result=",
 		"/api/v1/events?result", "/api/v1/events?result=ok&result=failed", "/api/v1/me?x=1", "/api/v1/grants?=", "/api/v1/users?q=ab&id=x",

@@ -1,10 +1,12 @@
 package access_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -178,6 +180,119 @@ func TestGrants(t *testing.T) {
 	}
 }
 
+func TestChangeEnd(t *testing.T) {
+	db := dbtest.New(t)
+	change := func(n NewGrant) (before, after Grant, err error) {
+		err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+			before, after, err = ChangeEnd(t.Context(), tx, n, operator)
+			return err
+		})
+		return before, after, err
+	}
+	soon, later, past := time.Now().Add(time.Hour).Truncate(time.Second), time.Now().Add(2*time.Hour).Truncate(time.Second), time.Now().Add(-time.Hour)
+	other, err := grant(t, db, NewGrant{Role: "auditor", Group: "other", ExpiresAt: &soon})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: "g", ExpiresAt: &past}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := change(NewGrant{Role: "auditor", Group: "g"}); !errors.Is(err, ErrNoGrant) {
+		t.Errorf("an expired grant came back: %v", err)
+	}
+	g, err := grant(t, db, NewGrant{Role: "auditor", Group: "g", ExpiresAt: &soon})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before, after, err := change(NewGrant{Role: "auditor", Group: "g", ExpiresAt: &later}); err != nil || after.ID != g.ID || !before.ExpiresAt.Equal(soon) || !after.ExpiresAt.Equal(later) {
+		t.Errorf("to a later end: %+v, %+v, %v", before, after, err)
+	}
+	for range 2 { // the second time, there is nothing to record
+		if _, after, err := change(NewGrant{Role: "auditor", Group: "g"}); err != nil || after.ExpiresAt != nil {
+			t.Errorf("without an end: %+v, %v", after, err)
+		}
+	}
+	list, err := audit.List(t.Context(), db, audit.Filter{Action: "grant.update"}, nil, 10)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("%d events, %v, want 2", len(list), err)
+	}
+	if d := list[0].Details; d["grant_id"] != g.ID || d["expires_at"] != nil || d["expires_at_before"] == nil {
+		t.Errorf("the event says %v", d)
+	}
+	all, err := ListGrants(t.Context(), db, nil, 10)
+	if err != nil || !slices.ContainsFunc(all, func(g Grant) bool { return g.ID == other.ID && g.ExpiresAt.Equal(soon) }) {
+		t.Errorf("the grant of another group changed: %+v, %v", all, err)
+	}
+}
+
+func TestLongGroupName(t *testing.T) {
+	db := dbtest.New(t)
+	name := strings.Repeat("\u00e4", 255)
+	if _, err := Init(t.Context(), db, name+"b", operator); err == nil {
+		t.Error("init accepted a group with 256 characters")
+	}
+	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: name + "b"}); err == nil {
+		t.Error("grant accepted a group with 256 characters")
+	}
+	if _, err := Init(t.Context(), db, name, operator); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestInitWhenTheLastAdminHasExpired(t *testing.T) {
+	db := dbtest.New(t)
+	past := time.Now().Add(-time.Minute)
+	if _, err := grant(t, db, NewGrant{Role: Admin, Group: "old", ExpiresAt: &past}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Init(t.Context(), db, "new", operator); err != nil {
+		t.Error(err)
+	}
+}
+
+// Both look for an admin before one of them adds one.
+func TestInitTwiceAtOnce(t *testing.T) {
+	db := dbtest.New(t)
+	errs := make(chan error, 2)
+	var hold atomic.Int32
+	for i := range cap(errs) {
+		go func() {
+			_, err := Init(t.Context(), slowCommit{db, &hold}, fmt.Sprint("admins", i), operator)
+			errs <- err
+		}()
+	}
+	if a, b := <-errs, <-errs; (a == nil) == (b == nil) {
+		t.Errorf("got %v and %v, want one admin", a, b)
+	}
+}
+
+// slowCommit keeps a transaction open until there is a second one, or for a moment.
+type slowCommit struct {
+	*pgxpool.Pool
+	open *atomic.Int32
+}
+
+type slowTx struct {
+	pgx.Tx
+	open *atomic.Int32
+}
+
+func (s slowCommit) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.Pool.Begin(ctx)
+	return slowTx{tx, s.open}, err
+}
+
+func (s slowTx) Commit(ctx context.Context) error {
+	s.open.Add(1)
+	for range 20 {
+		if s.open.Load() > 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return s.Tx.Commit(ctx)
+}
+
 func TestInit(t *testing.T) {
 	db := dbtest.New(t)
 	if _, err := Init(t.Context(), db, "admins", operator); err != nil {
@@ -264,6 +379,10 @@ func TestBlock(t *testing.T) {
 	if got, want := events(t, db), []string{"user.unblock", "user.block"}; !slices.Equal(got, want) {
 		t.Errorf("events %q, want %q", got, want)
 	}
+	list, err := audit.List(t.Context(), db, audit.Filter{}, nil, 2)
+	if err != nil || list[0].Details["user_id"] != id || list[1].Details["user_id"] != id {
+		t.Errorf("the events do not name the user: %+v, %v", list, err)
+	}
 }
 
 func TestSearch(t *testing.T) {
@@ -277,6 +396,15 @@ func TestSearch(t *testing.T) {
 			t.Errorf("%q finds %d users, %v, want %d", text, len(users), err, want)
 		}
 	}
+	identify(t, db, auth.Token{Subject: "Carl"}) // a token without the email does not remove it
+	if users, err := SearchUsers(t.Context(), db, "carl", nil, 10); err != nil || len(users) != 1 || users[0].Email == nil || *users[0].Email != "Carl@x" {
+		t.Errorf("the email of Carl: %+v, %v", users, err)
+	}
+	identify(t, db, auth.Token{Subject: "Carl", Email: "new@x"})
+	if users, err := SearchUsers(t.Context(), db, "carl", nil, 10); err != nil || len(users) != 1 || users[0].Name != "Carl" || *users[0].Email != "new@x" {
+		t.Errorf("the new email of Carl: %+v, %v", users, err)
+	}
+
 	var names []string
 	var after *Found
 	for {

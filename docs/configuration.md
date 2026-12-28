@@ -29,6 +29,8 @@ Packstation uses PostgreSQL with two database users: an owner for migrations, an
 
 See [Getting started](getting-started.md#start-packstation) for the commands that create both users.
 
+Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add it to `ignore_startup_parameters`.
+
 ## Sign-in
 
 | Setting | Variable | Default | Description |

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-jose/go-jose/v4"
@@ -20,7 +21,8 @@ import (
 const (
 	providerTimeout = 10 * time.Second
 
-	maxGroupName = 255
+	// MaxLength is how many characters a name, an ID or an email address can have. They end up in every audit event.
+	MaxLength = 255
 )
 
 // ErrUnavailable means that a token cannot be checked, because the provider does not answer.
@@ -180,8 +182,21 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 	if token.Subject == "" {
 		return Token{}, fmt.Errorf("no user ID in the claim %q", v.cfg.UserIDClaim)
 	}
+	if tooLong(token.Subject) || tooLong(token.ClientID) { // cut, they could be those of somebody else
+		return Token{}, fmt.Errorf("the user ID or the client ID has more than %d characters", MaxLength)
+	}
+	token.Name, token.Email = cut(token.Name), cut(token.Email)
 	token.Groups = groups(claims[v.cfg.GroupsClaim])
 	return token, nil
+}
+
+func tooLong(s string) bool { return utf8.RuneCountInString(s) > MaxLength }
+
+func cut(s string) string {
+	if tooLong(s) {
+		return string([]rune(s)[:MaxLength])
+	}
+	return s
 }
 
 // groups reads a list of names or a single name. Anything else counts as no groups.
@@ -193,7 +208,7 @@ func groups(claim json.RawMessage) []string {
 	} else if json.Unmarshal(claim, &all) != nil {
 		return nil
 	}
-	all = slices.DeleteFunc(all, func(g string) bool { return g == "" || len(g) > maxGroupName || strings.ContainsRune(g, 0) })
+	all = slices.DeleteFunc(all, func(g string) bool { return g == "" || tooLong(g) || strings.ContainsRune(g, 0) })
 	slices.Sort(all)
 	return slices.Compact(all)
 }

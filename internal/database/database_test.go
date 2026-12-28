@@ -111,7 +111,7 @@ func TestRightsOfTheServer(t *testing.T) {
 		"schema_migrations":   "SELECT",
 		"users":               "SELECT INSERT UPDATE(blocked_at,email,name)",
 		"groups":              "SELECT INSERT",
-		"grants":              "SELECT INSERT DELETE",
+		"grants":              "SELECT INSERT UPDATE(expires_at) DELETE",
 		"policy_versions":     "SELECT INSERT",
 		"submissions":         "SELECT INSERT UPDATE(state,state_changed_at,state_reason)",
 		"objects":             "SELECT INSERT",

@@ -41,4 +41,4 @@ packstation grant --role admin --group new-admins
 packstation grant --role admin --user usr_7Qk2mX9aLr4T --for 2h
 ```
 
-`--for` sets how long the grant is valid.
+`--for` sets how long the grant is valid. Run the command again to change the end of an existing grant. Without `--for`, the grant becomes permanent.

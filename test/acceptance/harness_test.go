@@ -108,16 +108,18 @@ var operations = sync.OnceValue(func() []operation {
 
 var built sync.Map // operation ID to bool: the instance does not change during a run
 
-// isBuilt tells an operation from the answer of the router for a route it does not have, which is plain text.
+// isBuilt tells an operation from a route that the instance does not have. Without a token, only the latter is missing.
 func isBuilt(t *testing.T, o operation) bool {
 	t.Helper()
 	if known, ok := built.Load(o.id); ok {
 		return known.(bool)
 	}
-	r := send(t, admin.token(), o.method, o.path, nil)
-	missing := r.status == http.StatusNotFound || r.status == http.StatusMethodNotAllowed
-	// Without an ID there is nothing that could be missing, except where another operation takes the path for an ID.
-	is := !missing || o.hasID && strings.HasPrefix(r.header.Get("Content-Type"), "application/json")
+	missing := func(token string) bool {
+		r := send(t, token, o.method, o.path, nil)
+		return r.status == http.StatusNotFound || r.status == http.StatusMethodNotAllowed
+	}
+	// Another operation can take the path for an ID. Then there is an answer, but nothing with this ID.
+	is := !missing("") && (o.hasID || !missing(admin.token()))
 	built.Store(o.id, is)
 	return is
 }

@@ -208,13 +208,28 @@ func clientIP(r *http.Request, proxies []netip.Prefix) string {
 		if !slices.ContainsFunc(proxies, func(p netip.Prefix) bool { return p.Contains(addr) }) {
 			break
 		}
-		next, err := netip.ParseAddr(strings.TrimSpace(hop))
-		if err != nil {
+		next, ok := parseHop(strings.TrimSpace(hop))
+		if !ok {
 			break
 		}
 		addr = next.Unmap().WithZone("")
 	}
 	return addr.String()
+}
+
+// parseHop reads an address as different proxies write it: 192.0.2.1, 192.0.2.1:80, 2001:db8::1, [2001:db8::1] or
+// [2001:db8::1]:80.
+func parseHop(s string) (netip.Addr, bool) {
+	if both, err := netip.ParseAddrPort(s); err == nil {
+		return both.Addr(), true
+	}
+	if inner, ok := strings.CutPrefix(s, "["); ok {
+		if s, ok = strings.CutSuffix(inner, "]"); !ok {
+			return netip.Addr{}, false
+		}
+	}
+	addr, err := netip.ParseAddr(s)
+	return addr, err == nil
 }
 
 // problem is an error the caller learns about.
@@ -317,7 +332,50 @@ func decode(w http.ResponseWriter, r *http.Request, v any) ([]byte, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, badRequest("There is something after the JSON object.")
 	}
+	if key, ok := repeatedKey(data); ok {
+		return nil, badRequest(fmt.Sprintf("%q is there more than once.", key))
+	}
 	return data, nil
+}
+
+// repeatedKey returns a key that an object in valid JSON has more than once. encoding/json would use the last one and
+// say nothing. It does not tell upper and lower case apart, so neither does this.
+func repeatedKey(data []byte) (string, bool) {
+	type value struct {
+		keys map[string]bool // nil: not an object
+		next bool            // a key has been read, its value comes next
+	}
+	var open []*value
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber() // else a very large number is an error
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			return "", false // the end
+		}
+		in := &value{}
+		if len(open) > 0 {
+			in = open[len(open)-1]
+		}
+		if key, ok := token.(string); ok && in.keys != nil && !in.next {
+			folded := strings.ToLower(strings.ToUpper(key))
+			if in.keys[folded] {
+				return key, true
+			}
+			in.keys[folded], in.next = true, true
+			continue
+		}
+		switch token {
+		case json.Delim('}'), json.Delim(']'):
+			open = open[:len(open)-1]
+			continue
+		case json.Delim('{'):
+			open = append(open, &value{keys: map[string]bool{}})
+		case json.Delim('['):
+			open = append(open, &value{})
+		}
+		in.next = false
+	}
 }
 
 // once makes a change in one transaction and answers with what it returns. With an Idempotency-Key, a repeat of the
