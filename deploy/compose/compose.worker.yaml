@@ -40,6 +40,7 @@ services:
     depends_on:
       signatures: {condition: service_healthy}
     networks: [scan]
+    dns: 127.0.0.1 # no name server there: with Podman, an internal network also looks up names of the internet
     volumes:
       - ../clamd.conf:/etc/clamav/clamd.conf:ro,z
       - signatures:/var/lib/clamav:ro

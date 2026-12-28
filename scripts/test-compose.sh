@@ -57,6 +57,17 @@ trap cleanup EXIT
 trap 'exit 1' TERM INT
 fail() { echo "FAIL  $*" >&2; exit 1; }
 
+outside_names() { # the containers of the updates and of ClamAV, the network of ClamAV
+  local gateway
+  gateway=$("$ENGINE" network inspect "$3" | sed -n 's/.*"gateway": "\([0-9.]*\)".*/\1/Ip' | head -1)
+  [ -n "$gateway" ] || fail "the network $3 has no gateway"
+  "$ENGINE" exec "$1" nslookup database.clamav.net >/dev/null 2>&1 || fail "the updates cannot look up the servers with the signatures"
+  # Podman has a name server at the gateway, which also answers a program that does not read resolv.conf.
+  ! "$ENGINE" exec "$2" nslookup database.clamav.net >/dev/null 2>&1 || fail "ClamAV can look up names of the internet"
+  ! "$ENGINE" exec "$2" nslookup database.clamav.net "$gateway" >/dev/null 2>&1 || fail "ClamAV can look up names of the internet at $gateway"
+  echo "ok    ClamAV cannot look up names of the internet"
+}
+
 if [ "$ENGINE" = podman ] && [ -z "${DOCKER_HOST:-}" ]; then
   setsid podman system service --time 0 "unix://$dir/podman.sock" & # Ctrl+C must not end it before the cleanup
   service=$!
@@ -216,5 +227,6 @@ for target in "$main 9443" "database 5432" "dex 5556" "1.1.1.1 443"; do
   # shellcheck disable=SC2086 # host and port
   ! reach $target || fail "ClamAV can reach $target"
 done
+outside_names "$(c ps -q signatures)" "$(c ps -q clamav)" "${name}_scan"
 echo "ok    ClamAV reaches neither the main instance, the database nor the internet"
 scan
