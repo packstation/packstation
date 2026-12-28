@@ -60,6 +60,16 @@ type rule struct {
 // namesAudience reports whether the rule is about certain audiences only.
 func (r rule) namesAudience() bool { return len(r.AudienceGroups) > 0 || r.Uploader || r.Users }
 
+// Groups returns the names of all groups in the rules.
+func (p *Policy) Groups() []string {
+	all := []string{}
+	for _, r := range p.Rules {
+		all = slices.Concat(all, r.UploaderGroups, r.AudienceGroups)
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
+}
+
 // Problem is something wrong with a document. Field is a path such as rules[0].release, or empty.
 type Problem struct {
 	Field   string `json:"field"`

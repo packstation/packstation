@@ -153,11 +153,20 @@ func TestSeen(t *testing.T) {
 
 func TestReservedNames(t *testing.T) {
 	db := dbtest.New(t)
-	if _, err := register(t, db, "local:a", ""); !errors.Is(err, ErrReserved) {
-		t.Errorf("register: %v", err)
+	for name, want := range map[string]error{
+		"service:a": ErrReserved, " local:a": ErrReserved, "LOCAL:a": ErrReserved,
+		"local:": ErrLocalName, "local:A": ErrLocalName, "local:-a": ErrLocalName, "local:a b": ErrLocalName, "local:\u00e4": ErrLocalName,
+		"local:a\n": ErrLocalName, "local:" + strings.Repeat("a", 65): ErrLocalName,
+		"local:" + strings.Repeat("a", 64): nil, "local:0a._-": nil, Everyone: ErrGroupExists,
+	} {
+		if _, err := register(t, db, name, ""); !errors.Is(err, want) {
+			t.Errorf("register %q: %v, want %v", name, err, want)
+		}
 	}
-	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: "local:a"}); !errors.Is(err, ErrReserved) {
-		t.Errorf("grant: %v", err)
+	for _, name := range []string{"service:a", "LOCAL:a", "local:unknown"} {
+		if _, err := grant(t, db, NewGrant{Role: "auditor", Group: name}); !errors.Is(err, ErrNoLocalGroup) {
+			t.Errorf("grant %q: %v", name, err)
+		}
 	}
 }
 
@@ -219,7 +228,7 @@ func TestSearchGroups(t *testing.T) {
 		}
 		all, after = append(all, page[0].Name), &page[0]
 	}
-	if slices.Sort(all); strings.Join(all, " ") != "5a5 7c2 9f1 team-x" {
+	if slices.Sort(all); strings.Join(all, " ") != "5a5 7c2 9f1 local:everyone team-x" {
 		t.Errorf("page by page: %q", all)
 	}
 	for text, want := range map[string]string{"TEAM": "7c2 team-x", "9f": "9f1", "gam": "5a5", "%": ""} {

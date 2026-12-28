@@ -11,15 +11,34 @@ CREATE TABLE users (
     UNIQUE (issuer, subject)
 );
 
--- Groups seen in a token, granted a role, or registered by an admin.
+-- Groups of the identity provider: seen in a token, granted a role, or registered by an admin. And groups of
+-- Packstation, whose names start with local:.
 CREATE TABLE groups (
     name         text PRIMARY KEY,     -- the exact value in the token. Grants, audiences and the policy use only this.
     id           text NOT NULL UNIQUE, -- for paths, because a name can contain a slash
     display_name text,                 -- for display only
     seen         boolean NOT NULL,     -- false: registered or granted a role, but never in a token
+    deleted_at   timestamptz,          -- only a group of Packstation. The row stays, so the name cannot be used again.
     created_at   timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX ON groups (lower(normalize(display_name, NFKC)));
+
+-- Every user is in this one. It has no rows in group_members.
+INSERT INTO groups (name, id, seen) VALUES ('local:everyone', 'grp_everyone', true);
+
+-- Who is in a group of Packstation. A member is a user or a group of the identity provider.
+CREATE TABLE group_members (
+    seq          bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+    id           text PRIMARY KEY,
+    group_name   text NOT NULL REFERENCES groups CHECK (starts_with(group_name, 'local:')),
+    user_id      text REFERENCES users,
+    member_group text REFERENCES groups CHECK (NOT starts_with(member_group, 'local:')),
+    CHECK ((user_id IS NULL) <> (member_group IS NULL)),
+    UNIQUE (group_name, user_id),
+    UNIQUE (group_name, member_group)
+);
+CREATE INDEX ON group_members (user_id);
+CREATE INDEX ON group_members (member_group);
 
 CREATE TABLE grants (
     id         text PRIMARY KEY,
@@ -130,6 +149,7 @@ CREATE TABLE evaluations (
     policy_version  integer NOT NULL REFERENCES policy_versions,
     digest          text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
     uploader_groups text[] NOT NULL,
+    group_members   jsonb NOT NULL, -- of the groups in the request and in the rules, as they were then
     audience        jsonb,
     destinations    text[] NOT NULL,
     outcome         text NOT NULL CHECK (outcome IN ('ALLOW_AUTOMATIC', 'REQUIRE_APPROVAL', 'DENY', 'INDETERMINATE')),
@@ -179,6 +199,7 @@ CREATE TABLE audit_events (
     actor_type     text NOT NULL CHECK (actor_type IN ('user', 'worker', 'mirror', 'system', 'operator')),
     actor_id       text,
     actor_name     text,
+    actor_source   text, -- where a user signed in
     action         text NOT NULL,
     result         text NOT NULL CHECK (result IN ('ok', 'refused', 'failed')),
     submission_id  text,
@@ -191,7 +212,8 @@ CREATE TABLE audit_events (
     reason         text,
     correlation_id text NOT NULL CHECK (correlation_id <> ''),
     source_ip      text,
-    client_id      text -- the application the token was issued to
+    client_id      text, -- the application the token was issued to
+    CHECK ((actor_type = 'user') = (actor_source IS NOT NULL))
 );
 CREATE INDEX ON audit_events (time, seq);
 CREATE INDEX ON audit_events (actor_id, time, seq);

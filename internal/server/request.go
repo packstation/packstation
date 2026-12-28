@@ -82,6 +82,9 @@ func (a *api) signedIn(rt route) http.HandlerFunc {
 			err = a.refuse(ctx, r, c)
 		}
 		if err == nil {
+			err = checkIDs(r)
+		}
+		if err == nil {
 			err = checkQuery(r, rt.query)
 		}
 		if err == nil {
@@ -100,6 +103,16 @@ func (a *api) refuse(ctx context.Context, r *http.Request, c caller) error {
 		return err
 	}
 	return &problem{status: http.StatusForbidden, code: "forbidden", message: "You do not have the permission for this."}
+}
+
+// checkIDs keeps text that cannot be an ID away from the database.
+func checkIDs(r *http.Request) error {
+	for _, name := range []string{"id", "member"} {
+		if id := r.PathValue(name); id != "" && !validID(id) {
+			return &problem{status: http.StatusNotFound, code: "not_found", message: "There is nothing with this ID."}
+		}
+	}
+	return nil
 }
 
 // checkQuery accepts only the named parameters, each at most once and with a value. A filter that is misspelled or
@@ -188,7 +201,7 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 	if err != nil {
 		return caller{}, err
 	}
-	source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name}
+	source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name, Source: user.Source}
 	source.ClientID = token.ClientID
 	return caller{User: user, source: source}, nil
 }

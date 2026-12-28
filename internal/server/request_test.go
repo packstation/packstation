@@ -28,6 +28,7 @@ import (
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/podcd/packstation/internal/policy"
 )
 
 // tokens accepts "NAME" or "NAME:GROUP" as a token.
@@ -106,7 +107,7 @@ func TestSignIn(t *testing.T) {
 	if got := me.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control: %q", got)
 	}
-	if groups, _ := me.body["groups"].([]any); me.body["name"] != "ada" || me.body["source"] != "i" || len(groups) != 1 || groups[0].(map[string]any)["name"] != "staff" || fmt.Sprint(me.body["permissions"]) != "[]" {
+	if groups, _ := me.body["groups"].([]any); me.body["name"] != "ada" || me.body["source"] != "i" || len(groups) != 2 || groups[0].(map[string]any)["name"] != "local:everyone" || groups[1].(map[string]any)["name"] != "staff" || fmt.Sprint(me.body["permissions"]) != "[]" {
 		t.Errorf("me: %s", me.Body)
 	}
 	if _, err := access.Block(t.Context(), db, "ada", true, audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}); err != nil {
@@ -414,13 +415,15 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		"GET /api/v1/users": "user.list", "GET /api/v1/groups": "group.list", "GET /api/v1/events": "event.list",
 		"GET /api/v1/grants": "grant.list", "POST /api/v1/grants": "grant.create", "DELETE /api/v1/grants/{id}": "grant.delete",
 		"POST /api/v1/groups": "group.create", "PATCH /api/v1/groups/{id}": "group.update",
+		"DELETE /api/v1/groups/{id}": "group.delete", "GET /api/v1/groups/{id}/members": "group.list_members",
+		"POST /api/v1/groups/{id}/members": "group.add_member", "DELETE /api/v1/groups/{id}/members/{member}": "group.remove_member",
 	}
 	for _, rt := range (&api{}).routes() {
 		if len(rt.needs) == 0 {
 			continue
 		}
 		method, path, _ := strings.Cut(rt.pattern, " ")
-		expect(t, rt.pattern, call(t, h, "eve", method, strings.ReplaceAll(path, "{id}", "x_1"), ""), 403, "forbidden")
+		expect(t, rt.pattern, call(t, h, "eve", method, strings.NewReplacer("{id}", "x_1", "{member}", "x_1").Replace(path), ""), 403, "forbidden")
 		last, err := audit.List(t.Context(), db, audit.Filter{Result: audit.Refused}, nil, 1)
 		if err != nil || len(last) != 1 || last[0].Action != want[rt.pattern] {
 			t.Errorf("%s: recorded %+v, %v, want %q", rt.pattern, last, err, want[rt.pattern])
@@ -508,7 +511,7 @@ func TestGroups(t *testing.T) {
 		{"POST", "", `{"name":"id/1"}`, 409, "already_exists", ""},
 		{"POST", "", `{"name":"lab"}`, 422, "invalid", "name"},
 		{"POST", "", `{"name":""}`, 422, "invalid", "name"},
-		{"POST", "", `{"name":"local:staff"}`, 422, "invalid", "name"},
+		{"POST", "", `{"name":"local:Staff"}`, 422, "invalid", "name"},
 		{"POST", "", `{"name":" Service:x"}`, 422, "invalid", "name"},
 		{"POST", "", `{"name":"id/4","display_name":"Local:staff"}`, 422, "invalid", "display_name"},
 		{"POST", "", `{"display_name":"X"}`, 422, "invalid", "name"},
@@ -534,7 +537,7 @@ func TestGroups(t *testing.T) {
 			t.Errorf("%s: names %v, want %s", tt.body, fields, tt.field)
 		}
 	}
-	if a := call(t, h, "ada:id/1", "GET", "/api/v1/me", ""); fmt.Sprint(a.body["groups"]) != "[map[display_name:Research id:"+id+" kind:directory name:id/1]]" {
+	if a := call(t, h, "ada:id/1", "GET", "/api/v1/me", ""); fmt.Sprint(a.body["groups"]) != "[map[display_name:Research id:"+id+" kind:directory name:id/1] map[display_name:<nil> id:grp_everyone kind:packstation name:local:everyone]]" {
 		t.Errorf("me: %v", a.body["groups"])
 	}
 	if a := call(t, h, admin, "PATCH", "/api/v1/groups/"+id, `{"display_name":null}`); a.Code != 200 || a.body["display_name"] != nil {
@@ -553,6 +556,115 @@ func TestGroups(t *testing.T) {
 		t.Errorf("seen: %s", got)
 	}
 	expect(t, "without the role", call(t, h, "ada", "POST", "/api/v1/groups", `{"name":"x"}`), 403, "forbidden")
+}
+
+func TestPackstationGroups(t *testing.T) {
+	h, db := newAPI(t)
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		return policy.Init(t.Context(), tx, audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	created := call(t, h, admin, "POST", "/api/v1/groups", `{"name":"local:team","display_name":"Team"}`)
+	expect(t, "create", created, 201, "")
+	team, _ := created.body["id"].(string)
+	if created.body["kind"] != "packstation" || created.body["seen"] != true {
+		t.Errorf("created %s", created.Body)
+	}
+	ada, _ := call(t, h, "ada", "GET", "/api/v1/me", "").body["id"].(string)
+	expect(t, "grant", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"auditor","group":"local:team"}`), 201, "")
+	expect(t, "before", call(t, h, "ada", "GET", "/api/v1/events", ""), 403, "forbidden")
+
+	members := "/api/v1/groups/" + team + "/members"
+	added := call(t, h, admin, "POST", members, `{"user_id":"`+ada+`"}`, "Idempotency-Key", "k")
+	expect(t, "add a user", added, 201, "")
+	again := call(t, h, admin, "POST", members, `{"user_id":"`+ada+`"}`, "Idempotency-Key", "k")
+	if expect(t, "the same request again", again, 201, ""); added.body["id"] != again.body["id"] {
+		t.Errorf("got %s and %s", added.Body, again.Body)
+	}
+	expect(t, "add a group", call(t, h, admin, "POST", members, `{"group":"finance"}`), 201, "")
+	expect(t, "a member", call(t, h, "ada", "GET", "/api/v1/events", ""), 200, "")
+	expect(t, "a member through a group", call(t, h, "eve:finance", "GET", "/api/v1/events", ""), 200, "")
+
+	first := call(t, h, admin, "GET", members+"?limit=1", "")
+	cursor, _ := first.body["next_cursor"].(string)
+	second := call(t, h, admin, "GET", members+"?limit=1&cursor="+url.QueryEscape(cursor), "")
+	if len(first.items()) != 1 || len(second.items()) != 1 || second.body["next_cursor"] != nil ||
+		first.items()[0].(map[string]any)["user"] == nil || second.items()[0].(map[string]any)["group"] == nil {
+		t.Errorf("pages: %s, then %s", first.Body, second.Body)
+	}
+
+	e := call(t, h, admin, "GET", "/api/v1/events?action=group.add_member", "").items()
+	if len(e) != 2 || e[0].(map[string]any)["actor"].(map[string]any)["source"] != "i" {
+		t.Errorf("events: %v", e)
+	}
+	if e := call(t, h, admin, "GET", "/api/v1/events?action=grant.create", "").items(); e[len(e)-1].(map[string]any)["actor"].(map[string]any)["source"] != nil {
+		t.Errorf("the event of the host: %v", e)
+	}
+
+	for _, tt := range []struct {
+		method, path, body string
+		status             int
+		code, field        string
+	}{
+		{"POST", members, `{}`, 422, "invalid", "user_id"},
+		{"POST", members, `{"user_id":"` + ada + `","group":"finance"}`, 422, "invalid", "group"},
+		{"POST", members, `{"user_id":""}`, 422, "invalid", "user_id"},
+		{"POST", members, `{"user_id":"usr_X"}`, 422, "invalid", "user_id"},
+		{"POST", members, `{"group":""}`, 422, "invalid", "group"},
+		{"POST", members, `{"group":"` + strings.Repeat("x", 256) + `"}`, 422, "invalid", "group"},
+		{"POST", members, `{"group":"local:everyone"}`, 422, "invalid", "group"},
+		{"POST", members, `{"group":"TEAM"}`, 422, "invalid", "group"},
+		{"POST", members, `{"group":"finance"}`, 409, "already_exists", ""},
+		{"POST", "/api/v1/groups/grp_X/members", `{"group":"finance"}`, 404, "not_found", ""},
+		{"POST", "/api/v1/groups/grp_everyone/members", `{"group":"finance"}`, 409, "not_managed", ""},
+		{"GET", "/api/v1/groups/grp_everyone/members", "", 409, "not_managed", ""},
+		{"GET", "/api/v1/groups/%00/members", "", 404, "not_found", ""},
+		{"GET", members + "?limit=1&cursor=x", "", 400, "bad_request", ""},
+		{"DELETE", members + "/mbr_X", "", 404, "not_found", ""},
+		{"DELETE", members + "/%ff", "", 404, "not_found", ""},
+		{"PATCH", "/api/v1/groups/grp_everyone", `{"display_name":"All"}`, 409, "not_managed", ""},
+		{"DELETE", "/api/v1/groups/grp_everyone", "", 409, "not_managed", ""},
+		{"DELETE", "/api/v1/groups/grp_X", "", 404, "not_found", ""},
+		{"DELETE", "/api/v1/groups/" + team, "", 409, "in_use", ""},
+		{"POST", "/api/v1/grants", `{"role":"releaser","group":"local:everyone"}`, 422, "invalid", "role"},
+		{"POST", "/api/v1/grants", `{"role":"releaser","group":"local:unknown"}`, 422, "invalid", "group"},
+		{"POST", "/api/v1/grants", `{"role":"submitter","group":"local:everyone"}`, 201, "", ""},
+	} {
+		a := call(t, h, admin, tt.method, tt.path, tt.body)
+		expect(t, tt.method+" "+tt.path+" "+tt.body, a, tt.status, tt.code)
+		if fields, _ := a.body["fields"].([]any); tt.field != "" && (len(fields) != 1 || fields[0].(map[string]any)["field"] != tt.field) {
+			t.Errorf("%s: names %v, want %s", tt.body, fields, tt.field)
+		}
+	}
+	for _, id := range []any{added.body["id"], second.items()[0].(map[string]any)["id"]} {
+		expect(t, "remove", call(t, h, admin, "DELETE", fmt.Sprint(members, "/", id), ""), 204, "")
+	}
+	expect(t, "not a member any more", call(t, h, "ada", "GET", "/api/v1/events", ""), 403, "forbidden")
+
+	grants := call(t, h, admin, "GET", "/api/v1/grants", "").items()
+	for _, g := range grants {
+		if g := g.(map[string]any); g["role"] == "auditor" {
+			expect(t, "remove the grant", call(t, h, admin, "DELETE", fmt.Sprint("/api/v1/grants/", g["id"]), ""), 204, "")
+		}
+	}
+	save := func(document string, replaces int) {
+		t.Helper()
+		if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+			_, err := policy.Save(t.Context(), tx, document, replaces, audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(policy.First+"rules: [{name: r, audienceGroups: [local:team], release: deny}]\n", 1)
+	a := call(t, h, admin, "DELETE", "/api/v1/groups/"+team, "")
+	if expect(t, "in the policy", a, 409, "in_use"); a.body["message"] != "This group is still used by the policy." {
+		t.Errorf("got %s", a.Body)
+	}
+	save(policy.First, 2)
+	expect(t, "delete", call(t, h, admin, "DELETE", "/api/v1/groups/"+team, ""), 204, "")
+	expect(t, "the name again", call(t, h, admin, "POST", "/api/v1/groups", `{"name":"local:team"}`), 422, "invalid")
 }
 
 func TestIdempotencyKey(t *testing.T) {

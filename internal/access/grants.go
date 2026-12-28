@@ -62,7 +62,7 @@ func scanGrant(row pgx.CollectableRow) (Grant, error) {
 	var group, groupName, displayName, user, name, source, by, byName, bySource *string
 	err := row.Scan(&g.ID, &g.Role, &group, &groupName, &displayName, &user, &name, &source, &g.ExpiresAt, &g.CreatedAt, &by, &byName, &bySource)
 	if group != nil {
-		g.Group = &Group{ID: *group, Name: *groupName, DisplayName: displayName, Kind: directory}
+		g.Group = &Group{ID: *group, Name: *groupName, DisplayName: displayName, Kind: kind(*groupName)}
 	}
 	if user != nil {
 		g.User = &Person{*user, *name, *source}
@@ -119,6 +119,12 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	if n.Group != "" {
 		if err := lockGroups(ctx, tx); err != nil {
 			return Grant{}, fmt.Errorf("add grant: %w", err)
+		}
+		if n.Group == Everyone && n.Role != "submitter" {
+			return Grant{}, ErrEveryone
+		}
+		if err := knownIfLocal(ctx, tx, n.Group); err != nil {
+			return Grant{}, err
 		}
 		if _, err := insertGroup(ctx, tx, n.Group, "", false); err != nil && !errors.Is(err, ErrGroupExists) {
 			return Grant{}, fmt.Errorf("add grant: %w", err)

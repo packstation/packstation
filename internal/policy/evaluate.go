@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/workflow"
 )
 
@@ -33,10 +35,12 @@ type Evidence struct {
 type Input struct {
 	Evidence       []Evidence
 	Uploader       string   // user ID
-	UploaderGroups []string // at the time of the upload
-	Audience       *workflow.Audience
-	Destinations   []string
-	At             time.Time
+	UploaderGroups []string // at the time of the upload, those of Packstation included
+	// Members are those of the groups of Packstation that the request or the policy names, see Policy.Groups.
+	Members      map[string]access.MemberList
+	Audience     *workflow.Audience
+	Destinations []string
+	At           time.Time
 }
 
 // Reasons for an outcome.
@@ -177,7 +181,32 @@ func (r rule) denies(in Input) bool {
 	a, _ := in.audience()
 	return r.appliesTo(in.UploaderGroups) &&
 		(r.Destinations == nil || len(in.Destinations) == 0 || overlap(r.Destinations, in.Destinations)) &&
-		(!r.namesAudience() || r.Uploader && a.Uploader || r.Users && len(a.Users) > 0 || overlap(r.AudienceGroups, a.Groups))
+		(!r.namesAudience() || r.Uploader && a.Uploader || r.Users && len(a.Users) > 0 || in.sharesMembers(r.AudienceGroups, a.Groups))
+}
+
+// sharesMembers reports whether a group of the rule and a requested one are the same or have a member in common, as far
+// as Packstation knows. Otherwise a denied group could be reached through another one.
+func (in Input) sharesMembers(ofRule, requested []string) bool {
+	return slices.ContainsFunc(ofRule, func(a string) bool {
+		return slices.ContainsFunc(requested, func(b string) bool {
+			if a == b {
+				return true
+			}
+			x, knownX := in.members(a)
+			y, knownY := in.members(b)
+			return !knownX || !knownY || overlap(x.Users, y.Users) || overlap(x.Groups, y.Groups)
+		})
+	})
+}
+
+// members returns who is in a group. A group of the identity provider counts as its own member. It is not known for
+// local:everyone, or if the caller left out a group of Packstation by mistake; then a deny rule applies.
+func (in Input) members(group string) (access.MemberList, bool) {
+	if !strings.HasPrefix(group, "local:") {
+		return access.MemberList{Groups: []string{group}}, true
+	}
+	m, known := in.Members[group]
+	return m, known
 }
 
 // covers reports whether everything in the request is in the rule.

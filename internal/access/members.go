@@ -1,0 +1,242 @@
+package access
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/id"
+)
+
+// Member is a user or a group of the identity provider in a group of Packstation.
+type Member struct {
+	ID    string  `json:"id"`
+	User  *Person `json:"user"`
+	Group *Group  `json:"group"`
+	Seq   int64   `json:"-"` // the order in which they were added
+}
+
+const selectMembers = `
+	SELECT m.id, m.seq, u.id, u.name, u.issuer, g.id, g.name, g.display_name
+	FROM group_members m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN groups g ON g.name = m.member_group`
+
+func scanMember(row pgx.CollectableRow) (Member, error) {
+	var m Member
+	var user, name, source, group, groupName, displayName *string
+	err := row.Scan(&m.ID, &m.Seq, &user, &name, &source, &group, &groupName, &displayName)
+	if user != nil {
+		m.User = &Person{*user, *name, *source}
+	}
+	if group != nil {
+		m.Group = &Group{ID: *group, Name: *groupName, DisplayName: displayName, Kind: kind(*groupName)}
+	}
+	return m, err
+}
+
+// managed returns a group whose members are stored here.
+func managed(ctx context.Context, db querier, group string) (Group, error) {
+	g, err := readGroup(ctx, db, group)
+	if err == nil && (g.Name == Everyone || !strings.HasPrefix(g.Name, local)) {
+		err = ErrNotManaged
+	}
+	return g, err
+}
+
+// ListMembers returns the members of a group in the order in which they were added. after is the Seq of the last one of
+// the page before.
+func ListMembers(ctx context.Context, db *pgxpool.Pool, group string, after int64, limit int) ([]Member, error) {
+	g, err := managed(ctx, db, group)
+	if err != nil {
+		return nil, fmt.Errorf("list members: %w", err)
+	}
+	rows, err := db.Query(ctx, selectMembers+" WHERE m.group_name = $1 AND m.seq > $2 ORDER BY m.seq LIMIT $3", g.Name, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list members: %w", err)
+	}
+	return pgx.CollectRows(rows, scanMember)
+}
+
+func (m Member) details(group string) map[string]any {
+	if m.User != nil {
+		return map[string]any{"group": group, "member_user_id": m.User.ID}
+	}
+	return map[string]any{"group": group, "member_group": m.Group.Name}
+}
+
+// AddMember puts a user or a group of the identity provider, named by its exact value, into a group and records it.
+func AddMember(ctx context.Context, tx pgx.Tx, group, user, memberGroup string, by audit.Source) (Member, error) {
+	if (user == "") == (memberGroup == "") {
+		return Member{}, errors.New("a member is either a user or a group")
+	}
+	if err := lockGroups(ctx, tx); err != nil {
+		return Member{}, fmt.Errorf("add member: %w", err)
+	}
+	g, err := managed(ctx, tx, group)
+	if err != nil {
+		return Member{}, fmt.Errorf("add member: %w", err)
+	}
+	if user != "" {
+		var known bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM users WHERE id = $1)", user).Scan(&known); err != nil {
+			return Member{}, fmt.Errorf("add member: %w", err)
+		}
+		if !known {
+			return Member{}, ErrUnknownUser
+		}
+	} else {
+		if auth.Reserved(memberGroup) {
+			return Member{}, ErrNested
+		}
+		if _, err := insertGroup(ctx, tx, memberGroup, "", false); err != nil && !errors.Is(err, ErrGroupExists) {
+			return Member{}, fmt.Errorf("add member: %w", err)
+		}
+	}
+	member := id.New("mbr")
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO group_members (id, group_name, user_id, member_group) VALUES ($1, $2, nullif($3, ''), nullif($4, ''))
+		ON CONFLICT DO NOTHING`, member, g.Name, user, memberGroup)
+	if err != nil {
+		return Member{}, fmt.Errorf("add member: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return Member{}, ErrMemberExists
+	}
+	m, err := readMember(ctx, tx, g, member)
+	if err != nil {
+		return Member{}, fmt.Errorf("add member: %w", err)
+	}
+	return m, audit.Record(ctx, tx, audit.Event{Source: by, Action: "group.add_member", Result: audit.OK, Details: m.details(g.Name)})
+}
+
+func readMember(ctx context.Context, tx pgx.Tx, g Group, member string) (Member, error) {
+	rows, err := tx.Query(ctx, selectMembers+" WHERE m.group_name = $1 AND m.id = $2", g.Name, member)
+	if err != nil {
+		return Member{}, err
+	}
+	m, err := pgx.CollectExactlyOneRow(rows, scanMember)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Member{}, ErrNoMember
+	}
+	return m, err
+}
+
+// RemoveMember takes a member out of a group and records it.
+func RemoveMember(ctx context.Context, tx pgx.Tx, group, member string, by audit.Source) error {
+	if err := lockGroups(ctx, tx); err != nil {
+		return fmt.Errorf("remove member: %w", err)
+	}
+	g, err := managed(ctx, tx, group)
+	if err != nil {
+		return fmt.Errorf("remove member: %w", err)
+	}
+	m, err := readMember(ctx, tx, g, member)
+	if err != nil {
+		return fmt.Errorf("remove member: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM group_members WHERE id = $1", m.ID); err != nil {
+		return fmt.Errorf("remove member: %w", err)
+	}
+	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "group.remove_member", Result: audit.OK, Details: m.details(g.Name)})
+}
+
+// InUseError says what still names a group.
+type InUseError struct{ By []string }
+
+func (e *InUseError) Error() string {
+	return "the group is still used by " + strings.Join(e.By, " and ")
+}
+
+// DeleteGroup deletes a group of Packstation with its members and records it. The name stays reserved. inPolicy lists
+// the groups that the policy in force names. The error is an *InUseError if something still names the group.
+func DeleteGroup(ctx context.Context, tx pgx.Tx, group string, inPolicy []string, by audit.Source) error {
+	// In the order of AddGrant. A grant for the group must not be added or extended in the meantime.
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
+		return fmt.Errorf("delete group: %w", err)
+	}
+	if err := lockGroups(ctx, tx); err != nil {
+		return fmt.Errorf("delete group: %w", err)
+	}
+	g, err := managed(ctx, tx, group)
+	if err != nil {
+		return fmt.Errorf("delete group: %w", err)
+	}
+	var granted, released bool
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM grants WHERE group_name = $1 AND (expires_at IS NULL OR expires_at > clock_timestamp())),
+			EXISTS (
+				SELECT FROM authorizations a JOIN evaluations e ON e.id = a.evaluation_id JOIN submissions s ON s.id = e.submission_id
+				LEFT JOIN releases r ON r.authorization_id = a.id
+				WHERE e.audience->'groups' ? $1 AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp())
+					AND (r.status = 'active' OR s.state IN ('RELEASING', 'RELEASE_FAILED')))`, g.Name).Scan(&granted, &released)
+	if err != nil {
+		return fmt.Errorf("delete group: %w", err)
+	}
+	var used InUseError
+	for _, u := range []struct {
+		is   bool
+		what string
+	}{{granted, "a grant"}, {slices.Contains(inPolicy, g.Name), "the policy"}, {released, "a release"}} {
+		if u.is {
+			used.By = append(used.By, u.what)
+		}
+	}
+	if used.By != nil {
+		return &used
+	}
+	members, err := Members(ctx, tx, []string{g.Name})
+	if err != nil {
+		return fmt.Errorf("delete group: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM group_members WHERE group_name = $1", g.Name); err != nil {
+		return fmt.Errorf("delete group: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE groups SET deleted_at = now(), display_name = NULL WHERE name = $1", g.Name); err != nil {
+		return fmt.Errorf("delete group: %w", err)
+	}
+	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "group.delete", Result: audit.OK, Details: map[string]any{
+		"group": g.Name, "member_user_ids": members[g.Name].Users, "member_groups": members[g.Name].Groups,
+	}})
+}
+
+// MemberList names who is in a group of Packstation.
+type MemberList struct {
+	Users  []string `json:"users"`  // IDs
+	Groups []string `json:"groups"` // of the identity provider
+}
+
+// Members returns the members of those groups that are groups of Packstation, also if there are none. Everyone and the
+// groups of the identity provider are missing: their members are not known.
+func Members(ctx context.Context, db querier, groups []string) (map[string]MemberList, error) {
+	all := map[string]MemberList{}
+	for _, g := range groups {
+		if strings.HasPrefix(g, local) && g != Everyone {
+			all[g] = MemberList{Users: []string{}, Groups: []string{}}
+		}
+	}
+	rows, err := db.Query(ctx, "SELECT group_name, coalesce(user_id, ''), coalesce(member_group, '') FROM group_members WHERE group_name = ANY ($1) ORDER BY seq", groups)
+	if err != nil {
+		return nil, fmt.Errorf("read members: %w", err)
+	}
+	var name, user, group string
+	_, err = pgx.ForEachRow(rows, []any{&name, &user, &group}, func() error {
+		m := all[name]
+		if user != "" {
+			m.Users = append(m.Users, user)
+		} else {
+			m.Groups = append(m.Groups, group)
+		}
+		all[name] = m
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read members: %w", err)
+	}
+	return all, nil
+}
