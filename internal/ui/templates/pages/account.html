@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access/accounts">{{template "icon" "back"}}Service accounts</a>
 <div class="page-head"><div><h1>{{visible .Name}}</h1>{{with .Description}}<p class="muted">{{visible .}}</p>{{end}}</div>
-{{if .Disabled}}<form method="post" action="{{.Address}}/on"><button class="btn" type="submit">Turn on</button></form>{{else}}<a class="btn btn-stop" id="off" href="{{.Address}}?off">Turn off</a>{{end}}</div>
+{{if not .Alone}}{{if .Disabled}}<form method="post" action="{{.Address}}/on"><button class="btn" type="submit">Turn on</button></form>{{else}}<a class="btn btn-stop" id="off" href="{{.Address}}?off">Turn off</a>{{end}}{{end}}</div>
 {{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>Blocked by a command on the host</strong><p>Its tokens do not work</p></div></div>
 {{else if .Disabled}}<div class="notice gap-under">{{template "icon" "minus"}}<div><strong>Turned off</strong><p>Its tokens do not work</p></div></div>
 {{else if .Unused}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>{{.Unused}}</strong></div></div>{{end}}
@@ -20,7 +20,7 @@
 <p>{{with .LastUsed}}Last used {{moment .}}{{else}}Never used{{end}}</p><div class="row"><button class="btn btn-stop" type="submit">Revoke</button><a class="btn" href="{{$.Page.Address}}" data-close autofocus>Keep</a></div></form></dialog>{{end}}
 {{if .Off}}<dialog open id="question" aria-labelledby="question-h" data-from="off"><form class="stack" method="post" action="{{.Address}}/off"><h2 id="question-h">Turn off {{visible .Name}}?</h2>
 <p>All its tokens stop working</p><div class="row"><button class="btn btn-stop" type="submit">Turn off</button><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></form></dialog>{{end}}
-<div class="split"><section class="stack" aria-labelledby="tokens"><div class="row between"><h2 id="tokens">Tokens</h2>{{if not .Disabled}}<a class="btn btn-primary" id="new" href="{{.Address}}?new">New token</a>{{end}}</div>
+{{if not .Alone}}<div class="split"><section class="stack" aria-labelledby="tokens"><div class="row between"><h2 id="tokens">Tokens</h2>{{if not .Disabled}}<a class="btn btn-primary" id="new" href="{{.Address}}?new">New token</a>{{end}}</div>
 {{if .Tokens}}<table class="table"><caption class="vh">Tokens</caption><thead><tr><th scope="col">Name</th><th scope="col">Works at</th><th scope="col">Last day</th><th scope="col">Last used</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead><tbody>
 {{range .Tokens}}<tr id="{{.ID}}"><td><span class="name">{{visible .Name}}</span></td>
 <td data-label="Works at"><span>{{.Place}}{{with .From}}<small class="value">{{.}}</small>{{end}}</span></td>
@@ -30,4 +30,4 @@
 {{end}}</tbody></table>{{else}}<p class="muted">None yet</p>{{end}}</section>
 <section class="panel" aria-labelledby="about"><h2 id="about">Account</h2><dl class="facts"><div><dt>Responsible</dt><dd>{{.ResponsibleNames}}</dd></div>
 <div><dt>Role</dt>{{range .Uses}}<dd><a href="{{.Link}}">{{.Text}}</a></dd>{{else}}<dd class="muted">None</dd>{{end}}</div></dl>
-<div class="row"><a class="btn" href="/access/new?user={{.ID}}">Give a role</a></div></section></div>{{end}}{{end}}
+<div class="row"><a class="btn" href="{{.Address}}/edit">Edit</a><a class="btn" href="/access/new?user={{.ID}}">Give a role</a></div></section></div>{{end}}{{end}}{{end}}
