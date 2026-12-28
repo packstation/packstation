@@ -181,7 +181,7 @@ func TestSetup(t *testing.T) {
 	if got := f.bodies[len(f.bodies)-1]; got != `{"setup_code":"K7QF-2M9X"}` {
 		t.Errorf("sent %s", got)
 	}
-	has(t, "second step", page, `value="jane" readonly`, "<span>JBSW</span><wbr><span>Y3DP</span>", `name="setup_code" value="K7QF-2M9X"`, `autocomplete="new-password"`, `<svg class="qr" viewBox="0 0 `)
+	has(t, "second step", page, `value="jane" readonly`, "<span>JBSW</span><wbr><span>Y3DP</span>", `name="setup_code" value="K7QF-2M9X"`, `autocomplete="new-password"`, `<svg class="qr" viewBox="0 0 `, `data-copies="key" hidden>`)
 	code := regexp.MustCompile(`<path d="(M[^"]+)"/></svg>`).FindStringSubmatch(page)
 	if want, err := drawCode(aURI); err != nil || code == nil || code[1] != want.Path || want.Size%want.Side != 0 || want.Size > widest {
 		t.Errorf("QR code: %v %v", want, err)
