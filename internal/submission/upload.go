@@ -29,6 +29,7 @@ var (
 	silence       = time.Minute      // of the client
 	storeTimeout  = 10 * time.Minute // of the store, between two reads or after the last byte: S3 can take minutes to put a large file together
 	afterwork     = 30 * time.Second // for the store after the time for the upload is over
+	cancelTime    = 10 * time.Second // for the store after a cancel, to finish what it has begun
 	checkTimeout  = 10 * time.Second // to ask whether a file was recorded
 	deleteTimeout = 10 * time.Second // to delete the bytes of a failed upload; the cleanup can do it later
 )
@@ -81,14 +82,17 @@ func (m *Submissions) Receive(ctx context.Context, user access.User, id string, 
 	defer in.close()
 	in.deadline(ends)
 	in.run, err = m.begin(storing, user.ID, id, c.Length, in.cancel)
-	if errors.Is(err, context.Canceled) {
-		err = workflow.ErrNotAllowed
-	}
 	if err != nil {
+		if in.isCancelled() {
+			err = workflow.ErrNotAllowed
+		}
 		return Submission{}, err
 	}
 	stored := false
 	defer func() { m.end(in.run, stored) }()
+	if !in.startStoring() {
+		return Submission{}, workflow.ErrNotAllowed
+	}
 
 	key := storage.NewKey()
 	in.stall = time.AfterFunc(storeTimeout, stop)
@@ -198,6 +202,7 @@ type incoming struct {
 
 	mu        sync.Mutex // for what a timer or another request can do
 	cancelled bool
+	storing   bool
 	closed    bool // the request can be over, so its connection must not be touched any more
 }
 
@@ -209,15 +214,31 @@ func (in *incoming) deadline(t time.Time) {
 	}
 }
 
-// cancel ends the upload, also while it waits for the client, for the store, or to begin.
+// cancel ends the upload, also while it waits for the client or to begin. The store gets cancelTime: if a request to it
+// broke off, the server could still finish it, after the file was deleted.
 func (in *incoming) cancel() {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if !in.closed {
 		in.c.Deadline(time.Now())
 	}
+	if in.cancelled {
+		return
+	}
 	in.cancelled = true
-	in.stop()
+	if in.storing {
+		time.AfterFunc(cancelTime, in.stop)
+	} else {
+		in.stop()
+	}
+}
+
+// startStoring returns false if the upload was cancelled before the store got it.
+func (in *incoming) startStoring() bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.storing = !in.cancelled
+	return in.storing
 }
 
 func (in *incoming) isCancelled() bool {

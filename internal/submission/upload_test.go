@@ -467,22 +467,25 @@ func TestCancelDuringTheQueryOrTheStore(t *testing.T) {
 		}
 		return done
 	}
-	stop := func(what string, done chan error) {
+	stop := func(what string, done chan error, least time.Duration) {
 		t.Helper()
 		began := time.Now()
 		m.Stop(id)
-		if err := <-done; !errors.Is(err, workflow.ErrNotAllowed) || time.Since(began) > time.Second || m.running() != 0 || m.stay(t) != 0 {
+		if err := <-done; !errors.Is(err, workflow.ErrNotAllowed) || time.Since(began) < least || time.Since(began) > least+time.Second || m.running() != 0 || m.stay(t) != 0 {
 			t.Errorf("%s: %v after %s, %d run, %d files", what, err, time.Since(began), m.running(), m.stay(t))
 		}
 	}
 	unlock := lockObjects(t, m)
-	stop("during the query", receive())
+	stop("during the query", receive(), 0)
 	unlock()
 	good := m.Store
 	m.Store = hanging{good, 1}
 	done := receive()
 	time.Sleep(50 * time.Millisecond)
-	stop("while the store hangs", done)
+	finish := cancelTime
+	cancelTime = 300 * time.Millisecond
+	defer func() { cancelTime = finish }()
+	stop("while the store hangs", done, cancelTime)
 
 	// Without a cancel, the store has a time limit of its own. The time of the client does not count for it.
 	before := storeTimeout
@@ -538,5 +541,60 @@ func TestStoredBytesOfOthersCount(t *testing.T) {
 	}
 	if _, err := m.begin(t.Context(), user.ID, "sub_1", 3, nil); err != nil {
 		t.Errorf("exactly what is left: %v", err)
+	}
+}
+
+// remote is a store on another server. It finishes a request also if the client breaks it off.
+type remote struct {
+	storage.Store
+	sent chan struct{}
+}
+
+func (s remote) Create(ctx context.Context, key string, r io.Reader) error {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	s.sent <- struct{}{}
+	late := make(chan error, 1)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		late <- s.Store.Create(context.WithoutCancel(ctx), key, strings.NewReader(string(data)))
+	}()
+	select {
+	case err := <-late:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestCancelLeavesNoFile(t *testing.T) {
+	m, user, id := receiving(t)
+	s := remote{m.Store, make(chan struct{})}
+	m.Store = s
+	done := make(chan error)
+	go func() {
+		content := Content{Body: strings.NewReader("x"), Length: 1, Deadline: func(time.Time) {}}
+		_, err := m.Receive(t.Context(), user, id, content, by, func(func(pgx.Tx) error) error { return workflow.ErrNotAllowed }) // as the database says after a cancel
+		done <- err
+	}()
+	<-s.sent
+	m.Stop(id)
+	if err := <-done; !errors.Is(err, workflow.ErrNotAllowed) || m.running() != 0 {
+		t.Errorf("%v, %d run", err, m.running())
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := m.stay(t); n != 0 {
+		t.Errorf("%d files stay", n)
+	}
+}
+
+// A cancel between the query and the store: the store gets nothing.
+func TestCancelBeforeTheStore(t *testing.T) {
+	in := &incoming{c: Content{Deadline: func(time.Time) {}}, stop: func() {}}
+	in.cancel()
+	if in.startStoring() {
+		t.Error("the store begins after a cancel")
 	}
 }

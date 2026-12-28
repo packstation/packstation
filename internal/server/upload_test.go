@@ -714,3 +714,41 @@ func TestUploadOverHTTP2(t *testing.T) {
 		t.Errorf("%s %d %s, %d files in the store", a.Proto, a.StatusCode, got, len(u.store.keys()))
 	}
 }
+
+// A cancel hits the connection after the last byte. The next requests on it are of others, if there is a proxy.
+func TestConnectionAfterACancel(t *testing.T) {
+	u := newContent(t)
+	s := httptest.NewServer(u.plain)
+	defer s.Close()
+	tr := &http.Transport{MaxConnsPerHost: 1}
+	defer tr.CloseIdleConnections()
+	send := func(who, method, path, body string) int {
+		t.Helper()
+		r, err := http.NewRequestWithContext(t.Context(), method, s.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer "+who)
+		a, err := tr.RoundTrip(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, a.Body)
+		_ = a.Body.Close()
+		return a.StatusCode
+	}
+	id := create(t, u, "ada:staff", "x")
+	u.store.complete = func() {
+		time.Sleep(20 * time.Millisecond)
+		expect(t, "cancel", call(t, u.plain, "ada:staff", "POST", submissions+"/"+id+"/cancel", ""), 200, "")
+		time.Sleep(20 * time.Millisecond)
+	}
+	if code := send("ada:staff", "PUT", contentOf(id), "x"); code != 409 {
+		t.Errorf("the cancelled upload: %d", code)
+	}
+	for range 3 {
+		if code := send("eve:staff", "GET", submissions, ""); code != 200 {
+			t.Errorf("a request after it: %d", code)
+		}
+	}
+}

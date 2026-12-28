@@ -40,6 +40,11 @@ func checkContent(h http.Header) error {
 }
 
 func (a *api) uploadContent(w http.ResponseWriter, r *http.Request, c caller) error {
+	if r.ProtoMajor == 1 {
+		// A cancel or a time limit can hit the connection after the last byte, when the HTTP server waits for the next
+		// request on it. That would fail every later request, also of other users behind the same proxy.
+		w.Header().Set("Connection", "close")
+	}
 	if err := checkContent(r.Header); err != nil {
 		return err
 	}

@@ -3,9 +3,11 @@ package ui
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -226,5 +228,24 @@ func TestRemoveYourself(t *testing.T) {
 		if strings.Contains(tt.members, "mbr_3") {
 			has(t, name, page, `action="`+path+`/members/mbr_3/remove"`)
 		}
+	}
+}
+
+// deadlines is an answer on a connection with a time limit.
+type deadlines struct {
+	*httptest.ResponseRecorder
+	last *time.Time
+}
+
+func (d *deadlines) SetReadDeadline(t time.Time) error { d.last = &t; return nil }
+
+// The time limit is for sending the form. If it ended later, it would hit the next requests on the connection.
+func TestFormEndsTheTimeLimit(t *testing.T) {
+	w := &deadlines{ResponseRecorder: httptest.NewRecorder()}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader("a=b"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	f, err := (&visit{w: w, r: r}).form()
+	if err != nil || f.Get("a") != "b" || w.last == nil || !w.last.IsZero() {
+		t.Errorf("%v, %v, the limit is %v", f, err, w.last)
 	}
 }
