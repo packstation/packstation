@@ -217,6 +217,7 @@ CREATE INDEX ON objects (submission_id) INCLUDE (bytes) WHERE removed_at IS NULL
 CREATE TABLE jobs (
     id            text PRIMARY KEY,
     submission_id text NOT NULL REFERENCES submissions,
+    uploader      text NOT NULL REFERENCES users, -- of the submission, to share the scans between uploaders
     kind          text NOT NULL CHECK (kind IN ('scan', 'release')),
     scanner       text CHECK ((kind = 'scan') = (scanner IS NOT NULL)),
     status        text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'running', 'finished', 'failed', 'cancelled')),
@@ -231,7 +232,9 @@ CREATE TABLE jobs (
     CHECK (status <> 'running' OR (holder IS NOT NULL AND taken_at IS NOT NULL AND held_until IS NOT NULL))
 );
 CREATE INDEX ON jobs (submission_id);
-CREATE INDEX ON jobs (created_at, id) WHERE status = 'waiting';
+CREATE INDEX ON jobs (created_at, id) WHERE status = 'waiting' AND kind = 'release';
+CREATE INDEX ON jobs (scanner, uploader, created_at, id) WHERE status = 'waiting' AND kind = 'scan';
+CREATE INDEX ON jobs (scanner, uploader, taken_at) WHERE kind = 'scan'; -- whose turn it is
 CREATE INDEX ON jobs (held_until) WHERE status = 'running';
 -- The same work is never waiting twice.
 CREATE UNIQUE INDEX ON jobs (submission_id, kind, coalesce(scanner, '')) WHERE status IN ('waiting', 'running');

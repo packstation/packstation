@@ -65,8 +65,13 @@ func move(t *testing.T, tx pgx.Tx, sub string, to workflow.State, by audit.Sourc
 // stored makes a submission that waits for its scans.
 func stored(t *testing.T, db *pgxpool.Pool, scanners ...string) (sub string) {
 	t.Helper()
+	return storedBy(t, db, user, scanners...)
+}
+
+func storedBy(t *testing.T, db *pgxpool.Pool, uploader audit.Source, scanners ...string) (sub string) {
+	t.Helper()
 	in(t, db, func(tx pgx.Tx) (err error) {
-		if sub, err = workflow.Create(t.Context(), tx, workflow.Submission{Source: user, Filename: "f", Destinations: []string{"main"}}); err != nil {
+		if sub, err = workflow.Create(t.Context(), tx, workflow.Submission{Source: uploader, Filename: "f", Destinations: []string{"main"}}); err != nil {
 			return err
 		}
 		if err := AddScans(t.Context(), tx, sub, scanners); err != nil {
@@ -162,6 +167,150 @@ func TestScans(t *testing.T) {
 	}
 	if got := value[string](t, db, "SELECT string_agg(actor_type || ' ' || action, ', ' ORDER BY seq) FROM audit_events WHERE submission_id = $1", first); got != "user submission.create, system submission.store, worker submission.inspect, system submission.evaluate" {
 		t.Errorf("recorded %s", got)
+	}
+}
+
+// person adds a user who can upload.
+func person(t *testing.T, db *pgxpool.Pool, id string) audit.Source {
+	t.Helper()
+	exec(t, db, "INSERT INTO users (id, issuer, subject, name) VALUES ($1, 'i', $1, $1)", id)
+	by := user
+	by.Actor.ID = id
+	return by
+}
+
+// next takes a clamav scan and checks whose file it is.
+func next(t *testing.T, q *Queue, db *pgxpool.Pool, uploader audit.Source) Job {
+	t.Helper()
+	j := take(t, q, "w1", clamav...)
+	if got := value[string](t, db, "SELECT uploader FROM submissions WHERE id = $1", j.Submission); got != uploader.Actor.ID {
+		t.Errorf("the turn of %s, want %s", got, uploader.Actor.ID)
+	}
+	return j
+}
+
+func end(t *testing.T, db *pgxpool.Pool, j Job) {
+	t.Helper()
+	if _, err := finish(t.Context(), db, j.Hold); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestOneScanAtATime(t *testing.T) {
+	q, db := setup(t)
+	second := person(t, db, "usr_2")
+	first := stored(t, db, clamav...)
+	for range 9 {
+		stored(t, db, clamav...)
+	}
+	running := next(t, q, db, user)
+	if running.Submission != first {
+		t.Error("the oldest file of the uploader is not the first one")
+	}
+	storedBy(t, db, second, clamav...)
+	storedBy(t, db, second, clamav...)
+	end(t, db, running)
+	for _, whose := range []audit.Source{second, user, second, user, user} {
+		end(t, db, next(t, q, db, whose))
+	}
+}
+
+func TestTwoScansAtATime(t *testing.T) {
+	q, db := setup(t)
+	second := person(t, db, "usr_2")
+	for range 4 {
+		stored(t, db, clamav...)
+	}
+	for range 3 {
+		storedBy(t, db, second, clamav...)
+	}
+	a, b := next(t, q, db, user), next(t, q, db, second)
+	end(t, db, b)
+	b = next(t, q, db, second) // the last scan of the other one started earlier, but still runs
+	end(t, db, a)
+	a = next(t, q, db, user)
+	end(t, db, b)
+	end(t, db, next(t, q, db, second))
+	end(t, db, next(t, q, db, user)) // both, because nobody else waits
+	end(t, db, a)
+}
+
+// A failed scan and one that was given back count as a turn, and do not hold up the other files of their uploader.
+func TestTurnsWithPauses(t *testing.T) {
+	q, db := setup(t)
+	second, third := person(t, db, "usr_2"), person(t, db, "usr_3")
+	for _, by := range []audit.Source{user, user, user, second, second, second, third, third, third} {
+		storedBy(t, db, by, clamav...)
+	}
+	for round := range 3 {
+		if _, err := q.Fail(t.Context(), next(t, q, db, user).Hold, "x", worker("w1")); err != nil {
+			t.Error(err)
+		}
+		j := next(t, q, db, second)
+		if err := q.Return(t.Context(), j.Hold, worker("w1")); err != nil {
+			t.Error(err)
+		}
+		exec(t, db, "UPDATE jobs SET run_after = now() + interval '1 hour' WHERE id = $1", j.Job)
+		if round < 2 {
+			end(t, db, next(t, q, db, third))
+		}
+	}
+	end(t, db, next(t, q, db, third)) // the first two have only files that pause
+	empty(t, q, clamav...)
+	later(t, db, 2*time.Hour)
+	for _, whose := range []audit.Source{user, second, user, second, user, second} {
+		end(t, db, next(t, q, db, whose))
+	}
+}
+
+// A file that is locked, for example because its uploader withdraws it at that moment, does not hold up anything.
+func TestLockedFiles(t *testing.T) {
+	q, db := setup(t)
+	second := person(t, db, "usr_2")
+	one, two := stored(t, db, clamav...), stored(t, db, clamav...)
+	storedBy(t, db, second, clamav...)
+	in(t, db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), "SELECT FROM submissions WHERE id = $1 FOR UPDATE", one); err != nil {
+			return err
+		}
+		j := next(t, q, db, user)
+		if j.Submission != two {
+			t.Error("the other file of the same uploader was not found")
+		}
+		end(t, db, j)
+		end(t, db, next(t, q, db, second))
+		storedBy(t, db, second, clamav...)
+		end(t, db, next(t, q, db, second)) // not their turn, but the only file of the other one is locked
+		empty(t, q, clamav...)
+		return nil
+	})
+	end(t, db, next(t, q, db, user))
+}
+
+// Each scanner has its own turns: a worker for one of them does not care how busy another one is.
+func TestTurnsOfAScanner(t *testing.T) {
+	q, db := setup(t)
+	second := person(t, db, "usr_2")
+	stored(t, db, both...)
+	stored(t, db, both...)
+	storedBy(t, db, second, both...)
+	take(t, q, "w2", "second")
+	next(t, q, db, user)
+	next(t, q, db, second)
+	next(t, q, db, user)
+	if j := take(t, q, "w1", both...); value[string](t, db, "SELECT uploader FROM submissions WHERE id = $1", j.Submission) != "usr_2" {
+		t.Error("the running scans of all scanners that were asked for did not count")
+	}
+}
+
+func TestReleasesTakeNoTurns(t *testing.T) {
+	q, db := setup(t)
+	second := person(t, db, "usr_2")
+	want := []string{releasing(t, db), releasing(t, db), releasingBy(t, db, second)}
+	for _, sub := range want {
+		if j, err := q.TakeRelease(t.Context(), "main-1"); err != nil || j.Submission != sub {
+			t.Errorf("got %+v, %v, want %s", j, err, sub)
+		}
 	}
 }
 
@@ -349,7 +498,12 @@ func TestCancelledWhileScanning(t *testing.T) {
 // releasing makes a submission that waits for its copy. How it got there is not the point here.
 func releasing(t *testing.T, db *pgxpool.Pool) (sub string) {
 	t.Helper()
-	sub = stored(t, db)
+	return releasingBy(t, db, user)
+}
+
+func releasingBy(t *testing.T, db *pgxpool.Pool, uploader audit.Source) (sub string) {
+	t.Helper()
+	sub = storedBy(t, db, uploader)
 	exec(t, db, "UPDATE submissions SET state = 'PENDING_RELEASE' WHERE id = $1", sub)
 	in(t, db, func(tx pgx.Tx) error {
 		if err := AddRelease(t.Context(), tx, sub); err != nil {
@@ -479,8 +633,9 @@ func TestManyWorkers(t *testing.T) {
 	c.Attempts, c.Pause = 1000, 0
 	q := New(db, c)
 	const files = 40
-	for range files {
-		stored(t, db, both...)
+	people := []audit.Source{user, person(t, db, "usr_2"), person(t, db, "usr_3")}
+	for n := range files {
+		storedBy(t, db, people[n%len(people)], both...)
 	}
 	var mu sync.Mutex
 	holding, finished := map[string]string{}, map[string]int{}

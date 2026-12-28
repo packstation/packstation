@@ -107,7 +107,7 @@ func TestPreview(t *testing.T) {
 		for i, v := range verdicts {
 			scanner := []string{"clamav", "second"}[i]
 			e := fmt.Sprintf("evd_%s_%d", id, i)
-			run("INSERT INTO jobs (id, submission_id, kind, scanner) VALUES ($1, $2, 'scan', $3)", "job_"+e, id, scanner)
+			run("INSERT INTO jobs (id, submission_id, uploader, kind, scanner) SELECT $1, id, uploader, 'scan', $3 FROM submissions WHERE id = $2", "job_"+e, id, scanner)
 			run(`INSERT INTO evidence (id, job_id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, signature_time, started_at, finished_at)
 				VALUES ($1, $2, $3, '[]', '{}', $4, 1, '1', $5, $5, $5)`, e, "job_"+e, v, strings.Repeat("a", 64), at.Add(-age))
 			evidence = append(evidence, e)
@@ -157,7 +157,7 @@ func TestPreviewKnowsTheMembers(t *testing.T) {
 			SELECT 'sub_' || g, 'usr_1', '{}', 'f', jsonb_build_object('uploader', false, 'users', '[]'::jsonb, 'groups', jsonb_build_array(g)), '{main}', now(), 'PENDING_RELEASE', now()
 			FROM unnest(ARRAY['local:b', 'local:c', 'research']) g`,
 		"INSERT INTO policy_versions (version, document) VALUES (1, '')",
-		"INSERT INTO jobs (id, submission_id, kind, scanner) SELECT 'job_' || id, id, 'scan', 'clamav' FROM submissions",
+		"INSERT INTO jobs (id, submission_id, uploader, kind, scanner) SELECT 'job_' || id, id, uploader, 'scan', 'clamav' FROM submissions",
 		`INSERT INTO evidence (id, job_id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, signature_time, started_at, finished_at)
 			SELECT 'evd_' || id, 'job_' || id, 'CLEAN', '[]', '{}', repeat('a', 64), 1, '1', now(), now(), now() FROM submissions`,
 		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
