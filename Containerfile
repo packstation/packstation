@@ -17,7 +17,8 @@ RUN mkdir -p /out/data/keys /out/data/quarantine /out/data/release /out/data/wor
 # No shell and no package manager; runs as a non-root user.
 FROM gcr.io/distroless/static-debian12:nonroot
 LABEL org.opencontainers.image.source="https://github.com/podcd/packstation" \
-      org.opencontainers.image.description="Packstation, a secure file gateway"
+      org.opencontainers.image.description="Packstation, a secure file gateway" \
+      org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/packstation /usr/local/bin/packstation
 # For volumes: a new volume on one of these directories belongs to the user as well.
 COPY --from=build --chown=nonroot:nonroot /out/data /var/lib/packstation
