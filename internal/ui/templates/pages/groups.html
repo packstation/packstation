@@ -1,0 +1,25 @@
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Access</h1><a class="btn" id="add" href="{{.AddLink}}">Add a group</a></div>
+{{template "tabs" "groups"}}
+{{with .Add}}<dialog open id="question" aria-labelledby="question-h" data-from="add"><form class="stack kinds" method="post" action="/access/groups" novalidate>
+<h2 id="question-h">Add a group</h2>
+<div class="checks" role="radiogroup" aria-labelledby="question-h"><label class="check"><input type="radio" name="kind" value="local"{{if not .Directory}} checked{{end}}><span>Packstation group</span><span class="help">You choose the members</span></label><label class="check"><input type="radio" name="kind" value="directory"{{if .Directory}} checked{{end}}><span>Directory group</span><span class="help">Single sign-on decides who is in it</span></label></div>
+<div class="field"><label for="name"><span class="if-local">Name</span><span class="if-directory">Value from single sign-on</span></label>
+<input class="input value" id="name" name="name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="255" value="{{.Name}}" aria-describedby="name-help{{if .NameError}} name-error{{end}}"{{if .NameError}} aria-invalid="true"{{end}}{{if or .NameError (not .DisplayError)}} autofocus{{end}}>
+<span class="help" id="name-help"><span class="if-local">Packstation adds local: in front. The name cannot be changed later.</span><span class="if-directory">Has to match exactly. It cannot be changed or deleted later.</span></span>
+{{with .NameError}}<span class="error" id="name-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+<div class="field"><label for="display">Display name, optional</label><input class="input" id="display" name="display_name" type="text" autocomplete="off" maxlength="255" value="{{.DisplayName}}"{{if .DisplayError}} aria-invalid="true" aria-describedby="display-error" autofocus{{end}}>
+{{with .DisplayError}}<span class="error" id="display-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+<div class="row"><button class="btn btn-primary" type="submit">Add</button><a class="btn" href="{{$.Page.Back}}" data-close>Back</a></div>
+</form></dialog>{{end}}
+{{with .Naming}}{{template "naming" .}}{{end}}
+<form class="filters" role="search" action="/access/groups"><div class="field"><label for="q">Name or value</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><div class="row"><button class="btn btn-primary" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/groups">Clear</a>{{end}}</div></form>
+{{if .Parts}}<table class="table"><caption class="vh">Groups</caption>
+<thead><tr><th scope="col" class="w-name">Display name</th><th scope="col">Value</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead>
+{{range .Parts}}<tbody><tr class="group"><th colspan="3" scope="rowgroup">{{.Name}}<small>{{.What}}</small></th></tr>
+{{range .Groups}}<tr id="{{.ID}}"><td>{{if .Named}}<span class="name">{{.Title}}</span>{{else}}<span class="muted">No name</span>{{end}}</td>
+<td data-label="Value"><span><span class="value">{{visible .Name}}</span>{{if and (not .Seen) (not .Local)}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}</span></td>
+<td class="end">{{if .Everyone}}{{else if .Local}}<a class="btn" href="/access/groups/{{.ID}}" aria-label="Open {{.Title}}">Open</a>{{else if .Named}}<a class="btn" href="{{$.Page.NameLink .}}" aria-label="Rename {{.Title}}">Rename</a>{{else}}<a class="btn" href="{{$.Page.NameLink .}}" aria-label="Name {{.Title}}">Name</a>{{end}}</td></tr>
+{{end}}</tbody>
+{{end}}</table>
+{{if .More}}<p class="help gap-over">There are more. Search for a name.</p>{{end}}
+{{else}}<div class="blank"><h2>Nothing found</h2></div>{{end}}{{end}}{{end}}

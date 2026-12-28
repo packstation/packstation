@@ -31,8 +31,8 @@ if (question) {
   question.showModal();
   question.querySelector('[data-close]').addEventListener('click', (e) => { e.preventDefault(); question.close(); });
   question.addEventListener('close', () => {
-    history.replaceState(null, '', location.pathname); // so a reload does not ask again
-    row?.querySelector('.btn')?.focus();
+    history.replaceState(null, '', question.querySelector('[data-close]').href); // so a reload does not ask again
+    (row?.matches('.btn') ? row : row?.querySelector('.btn'))?.focus();
   });
 }
 
@@ -99,6 +99,8 @@ function startPicker(picker) {
     li.append(option.firstElementChild, value); addRemove(li); picked.append(li);
     asked++; box.value = ''; box.removeAttribute('aria-invalid'); picker.querySelector('.error')?.remove(); open(false); tidy();
     said.textContent = `${li.dataset.title} added`; (one ? li.querySelector('button') : box).focus();
+    const form = picker.closest('form');
+    if ('atOnce' in form.dataset) form.requestSubmit();
   };
 
   box.addEventListener('input', () => { clearTimeout(timer); asked++; timer = setTimeout(search, 150); });
@@ -125,6 +127,8 @@ const kinds = document.querySelectorAll('[name=kind]');
 const tick = () => {
   const chosen = document.querySelector(`.for-${[...kinds].find((k) => k.checked).value} .picked li`);
   document.querySelectorAll('[name=own]').forEach((own) => { own.checked = !!chosen && 'own' in chosen.dataset; });
+  // A last day in this form does not change the right that exists.
+  document.querySelectorAll('[data-given]').forEach((note) => { note.hidden = !(chosen && 'own' in chosen.dataset); note.textContent = note.hidden ? '' : `Already given, ${chosen.dataset.own}`; });
 };
 if (kinds.length) {
   kinds.forEach((k) => k.addEventListener('change', tick));

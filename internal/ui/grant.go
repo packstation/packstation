@@ -81,10 +81,10 @@ type uploadsLimits struct {
 }
 
 func (u *ui) giveRole(v *visit) error {
-	if err := v.r.ParseForm(); err != nil {
-		return &refusal{Status: http.StatusBadRequest, Code: "bad_request", Message: "The form is too large or cannot be read."}
+	in, err := v.form()
+	if err != nil {
+		return err
 	}
-	in := v.r.PostForm
 	f := u.newGrantForm()
 	f.User, f.Role, f.Until = in.Get("kind") == "user", in.Get("role"), in.Get("until")
 	f.Limited = f.Role == "releaser" && in.Get("limit") == "some"
@@ -148,7 +148,10 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) er
 	if err != nil {
 		return err
 	}
-	own := ownUploads(grants, holder)
+	own := ""
+	if g := ownUploads(grants, holder); g != nil {
+		own = g.ID
+	}
 	giveOwn := f.Own && own == "" && holder.Source != service // they cannot have it
 	// Only somebody who has seen the tick can take it out.
 	revokeOwn := !f.Own && (f.Role == "releaser" || f.Role == "admin") && own != "" && own == holder.Own

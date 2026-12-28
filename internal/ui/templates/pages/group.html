@@ -1,0 +1,15 @@
+{{define "content"}}{{with .Page}}<a class="back" href="/access/groups">{{template "icon" "back"}}Groups</a>
+<div class="page-head"><div><h1>{{.Title}}</h1>{{if .Named}}<p class="value muted">{{visible .Name}}</p>{{end}}</div><div class="row"><a class="btn" id="rename" href="{{.Address}}?rename">{{if .Named}}Rename{{else}}Name{{end}}</a><a class="btn btn-stop" id="delete" href="{{.Address}}?delete">Delete</a></div></div>
+{{with .Naming}}{{template "naming" .}}{{end}}
+{{if .Delete}}<dialog open id="question" aria-labelledby="question-h" data-from="delete">{{if or .InUse .UsedBy}}<div class="stack"><h2 id="question-h">This group is still in use</h2>
+<p>{{if .InUse}}{{.InUse}}{{else}}Remove it from everything under "Used in" first{{end}}</p><div class="row"><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></div>
+{{else}}<form class="stack" method="post" action="{{.Address}}/delete"><h2 id="question-h">Delete {{.Title}}?</h2><p>The name <span class="value">{{visible .Name}}</span> cannot be used again</p>
+<div class="row"><button class="btn btn-stop" type="submit">Delete</button><a class="btn" href="{{.Address}}" data-close autofocus>Keep</a></div></form>{{end}}</dialog>{{end}}
+<div class="split"><section class="stack" aria-labelledby="members"><h2 id="members">Members</h2>
+<form class="adding" method="post" action="{{.Address}}/members" data-at-once novalidate>{{template "picker" .Add}}
+<p class="help">New members can also download files already released to this group</p><button class="btn" type="submit">Add</button></form>
+{{if .Members}}<table class="table"><caption class="vh">Members</caption><thead class="vh"><tr><th scope="col">Member</th><th scope="col" class="w-act">Action</th></tr></thead><tbody>
+{{range .Members}}<tr>{{with .User}}<td><span class="name">{{visible .Name}}</span>{{template "mark" .}}{{with .Email}}<small>{{visible .}}</small>{{end}}</td>{{end}}{{with .Group}}<td><span class="name">{{.Title}}</span><small>Directory group</small>{{if .Named}}<small class="value">{{visible .Name}}</small>{{end}}</td>{{end}}
+<td class="end"><form method="post" action="{{$.Page.Address}}/members/{{.ID}}/remove"><button class="btn" type="submit" aria-label="Remove {{with .User}}{{visible .Name}}{{with .Email}}, {{visible .}}{{end}}{{end}}{{with .Group}}{{.Title}}{{end}}">Remove</button></form></td></tr>
+{{end}}</tbody></table>{{else}}<p class="muted">None</p>{{end}}</section>
+<section class="panel" aria-labelledby="uses"><h2 id="uses">Used in</h2>{{if .Uses}}<ul class="stack">{{range .Uses}}<li>{{if .Link}}<a href="{{.Link}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}</li>{{end}}</ul>{{else}}<p class="muted">Nothing</p>{{end}}</section></div>{{end}}{{end}}

@@ -10,7 +10,7 @@
 </div></fieldset>
 <fieldset class="part"{{if .RoleError}} aria-describedby="role-error"{{end}}><legend>Role</legend><div class="part-body">
   <div class="checks" id="role">{{range .Roles}}<label class="check"><input type="radio" name="role" value="{{.ID}}"{{if eq .ID $.Page.Role}} checked{{end}}><span>{{.Name}}</span><span class="help">{{.What}}</span></label>
-  {{if or (eq .ID "releaser") (eq .ID "admin")}}<label class="check under for-{{.ID}}"><input type="checkbox" name="own" value="{{.ID}}"{{if and $.Page.Own (eq .ID $.Page.Role)}} checked{{end}}><span class="state t-wait">{{template "icon" "warn"}}Release own uploads too</span><span class="help">No second person looks</span></label>
+  {{if or (eq .ID "releaser") (eq .ID "admin")}}<label class="check under for-{{.ID}}"><input type="checkbox" name="own" value="{{.ID}}"{{if and $.Page.Own (eq .ID $.Page.Role)}} checked{{end}}><span class="state t-wait">{{template "icon" "warn"}}Release own uploads too</span><span class="help">No second review</span><span class="help" data-given hidden></span></label>
   {{end}}{{end}}</div>
   {{with .RoleError}}<span class="error" id="role-error">{{template "icon" "alert"}}{{.}}</span>{{end}}
 </div></fieldset>
@@ -22,14 +22,3 @@
   {{with .UntilError}}<span class="error" id="until-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
 <div class="row part-end"><button class="btn btn-primary" type="submit">{{if .Again}}Try again{{else}}Give role{{end}}</button><a class="btn" href="/access">Back</a></div>
 </form></div>{{end}}{{end}}
-
-{{define "picker"}}<div class="field picker" data-in="{{.Finds}}"{{if .One}} data-single{{end}}><label for="{{.Name}}">{{.Label}}</label>
-<input class="input" id="{{.Name}}" name="{{.Name}}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="255" value="{{.Text}}"{{if .Error}} aria-invalid="true" aria-describedby="{{.Name}}-error"{{end}}>
-<ul class="picked" aria-label="{{.Label}}, chosen">{{$name := .Name}}{{range .Chosen}}<li data-title="{{.Title}}"{{if .Own}} data-own{{end}}{{if eq .Source "service"}} data-service{{end}}>{{template "entry" .}}<input type="hidden" name="{{$name}}_chosen" value="{{.Value}}"></li>{{end}}</ul>
-{{with .Error}}<span class="error" id="{{$.Name}}-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{end}}
-
-{{define "entry"}}<div>{{if .Exact}}<span class="typed">{{.Title}}</span>{{else}}{{.Title}}{{end}}{{with .Mark}} <span class="tag">{{.}}</span>{{end}}
-{{- with .Kind}}<small>{{.}}</small>{{end}}{{if .Name}}<small class="value">{{.Name}}</small>{{end}}{{with .Email}}<small>{{.}}</small>{{end}}{{if .Unseen}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}</div>{{end}}
-
-{{define "options"}}{{range .}}<li role="option" aria-selected="false" data-value="{{.Value}}" data-title="{{.Title}}"{{if .Own}} data-own{{end}}{{if eq .Source "service"}} data-service{{end}}>{{template "entry" .}}</li>
-{{end}}{{end}}

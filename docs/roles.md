@@ -74,7 +74,11 @@ Members of `finance-leads` can only view and release files that a member of `fin
 
 ## Display names for groups
 
-Some identity providers send IDs instead of group names, for example Entra ID. Give these groups a display name, so that users can find them:
+Some identity providers send IDs instead of group names, for example Entra ID. Give these groups a display name, so that users can find them.
+
+**In the browser,** open **Administration > Access > Groups** and select **Name** or **Rename** next to the group. An empty display name removes it. **Add a group > Directory group** adds a group that Packstation does not know yet.
+
+**With the API:**
 
 1. **Search for the group.** `q` is a part of its name with at least 2 characters.
 
@@ -100,6 +104,10 @@ Requires the `admin` role. Grants, audiences and the policy always use the name 
 ## Packstation groups
 
 If you cannot change the groups of your identity provider, create a group in Packstation. Its name starts with `local:`.
+
+**In the browser,** open **Administration > Access > Groups**, select **Add a group**, and then add the members. The page also shows where the group is used.
+
+**With the API:**
 
 1. **Create the group.** The response contains its `id`.
 
