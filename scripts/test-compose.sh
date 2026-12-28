@@ -122,6 +122,20 @@ c stop -t 10 nginx main
 c start main nginx
 ready
 echo "ok    main starts at the first try, also after a stop"
+
+if [ "$ENGINE" = podman ]; then
+  # After a restart of the host, podman-restart.service starts what has the policy "always", and knows no order.
+  always() { podman ps -a -q --filter "label=com.docker.compose.project=$name" --filter "label=com.docker.compose.service=$1" --filter restart-policy=always; }
+  c stop -t 10 nginx main database
+  for s in nginx main database; do
+    [ -n "$(always "$s")" ] || fail "podman-restart.service does not start $s"
+    podman start "$(always "$s")" >/dev/null
+    sleep 1
+  done
+  [ -z "$(always migrate)" ] || fail "podman-restart.service starts migrate"
+  answers
+  echo "ok    the containers start after a restart of the host, in any order"
+fi
 if [ "$mode" = alone ]; then
   # shellcheck source=scripts/test-compose-alone.sh
   . "$root/scripts/test-compose-alone.sh"
