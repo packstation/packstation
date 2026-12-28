@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/database/dbtest"
 	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/queue"
 	"github.com/podcd/packstation/internal/release"
@@ -328,6 +329,23 @@ func TestRightsAtTheEndOfAnUpload(t *testing.T) {
 		t.Errorf("event of the refusal: %q, %v", event, err)
 	}
 	if len(u.store.keys()) != 0 || u.objects(t) != 0 {
+		t.Errorf("%d files in the store, %d records", len(u.store.keys()), u.objects(t))
+	}
+}
+
+// The upload began while the token was valid, and that is enough. A new request with it is refused.
+func TestTokenExpiresDuringAnUpload(t *testing.T) {
+	u := newContent(t)
+	account := newAccount(t, u, "build")
+	_, token := newToken(t, u, account, "")
+	expect(t, "role of the account", call(t, u, admin, "POST", "/api/v1/grants", `{"role":"submitter","user_id":"`+account+`"}`), 201, "")
+	id := create(t, u, token, "a.pdf")
+	u.store.complete = func() {
+		dbtest.AsOwner(t, u.db, "UPDATE service_tokens SET expires_at = clock_timestamp()")
+		expect(t, "a new request", call(t, u, token, "GET", "/api/v1/me", ""), 401, "unauthenticated")
+	}
+	expect(t, "upload", call(t, u, token, "PUT", contentOf(id), "x"), 200, "")
+	if len(u.store.keys()) != 1 || u.objects(t) != 1 {
 		t.Errorf("%d files in the store, %d records", len(u.store.keys()), u.objects(t))
 	}
 }

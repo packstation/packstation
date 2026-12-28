@@ -180,9 +180,19 @@ func (u User) Refresh(ctx context.Context, tx pgx.Tx) (User, error) {
 	return u, err
 }
 
-// NewestGroups replaces the groups of the token by those of the newest token of this user, if both name any. This is only
-// for something that goes on long after the request, where the token of the request says too little. Refresh has to follow.
-func (u User) NewestGroups(ctx context.Context, tx pgx.Tx) (User, error) {
+// Later checks the sign-in again for something that goes on long after the request. An expired token of a service account is
+// ErrBlocked. The groups of the identity provider become those of the newest token, if both name any. Refresh has to
+// follow.
+func (u User) Later(ctx context.Context, tx pgx.Tx) (User, error) {
+	if u.token != "" {
+		var expired bool
+		if err := tx.QueryRow(ctx, "SELECT expires_at <= clock_timestamp() FROM service_tokens WHERE id = $1", u.token).Scan(&expired); err != nil {
+			return u, fmt.Errorf("check token: %w", err)
+		}
+		if expired {
+			return u, ErrBlocked
+		}
+	}
 	if u.Directory == nil {
 		return u, nil
 	}

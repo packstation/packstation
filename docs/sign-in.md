@@ -210,7 +210,7 @@ Create a service account for automation, such as a CI job that uploads files. It
       -d '{"name": "nightly", "networks": ["10.20.0.0/16"]}' | jq
     ```
 
-    A token is valid for 90 days. Set `expires_at` for another end, at most 365 days from now. With `networks`, it only works from these addresses. Behind a reverse proxy, this requires [`trustedProxies`](configuration.md#server).
+    A token is valid for 90 days. Set `expires_at` for another end, at most 365 days from now. An upload that is running at that time is finished, a running download is cut. With `networks`, it only works from these addresses. Behind a reverse proxy, this requires [`trustedProxies`](configuration.md#server).
 
 3. **[Grant a role](roles.md#grant-a-role-to-a-service-account)**, for example `submitter`.
 4. **Use the token** as `Authorization: Bearer pks_...`.
