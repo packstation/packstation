@@ -16,6 +16,7 @@ import (
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/local"
+	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/submission"
 )
 
@@ -35,6 +36,8 @@ type Options struct {
 	Browsers *Browsers
 	// Local is nil if local users are turned off. It needs Browsers.
 	Local *local.Users
+	// CA is nil if there is no internal port, so no component can join.
+	CA *pki.CA
 	// Submissions are the uploaded files.
 	Submissions *submission.Submissions
 	// Ready reports whether the database and the stores can be reached.
@@ -104,6 +107,12 @@ func (a *api) routes() []route {
 		{pattern: "GET /api/v1/service-accounts/{id}/tokens", action: "token.list", query: []string{"limit", "cursor"}, handler: a.listTokens, needs: []access.Permission{access.RBACManage}},
 		{pattern: "POST /api/v1/service-accounts/{id}/tokens", action: "token.create", handler: a.createToken, needs: []access.Permission{access.RBACManage}},
 		{pattern: "DELETE /api/v1/service-accounts/{id}/tokens/{token}", action: "token.revoke", handler: a.revokeToken, needs: []access.Permission{access.RBACManage}},
+
+		{pattern: "GET /api/v1/components", action: "component.list", query: []string{"limit", "cursor"}, handler: a.listComponents, needs: []access.Permission{access.ComponentsManage}},
+		{pattern: "POST /api/v1/components", action: "component.create", handler: a.createComponent, needs: []access.Permission{access.ComponentsManage}},
+		{pattern: "GET /api/v1/components/{id}", action: "component.read", handler: a.readComponent, needs: []access.Permission{access.ComponentsManage}},
+		{pattern: "DELETE /api/v1/components/{id}", action: "component.delete", handler: a.removeComponent, needs: []access.Permission{access.ComponentsManage}},
+		{pattern: "POST /api/v1/components/{id}/join-token", action: "component.token", handler: a.createJoinToken, needs: []access.Permission{access.ComponentsManage}},
 
 		{pattern: "POST /api/v1/submissions", action: "submission.create", handler: a.createSubmission, needs: []access.Permission{access.SubmissionsCreate}},
 		{

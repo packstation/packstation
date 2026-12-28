@@ -41,6 +41,8 @@ Packstation issues the certificates of its workers and proxies itself, with a pr
 
 `ca.pem` contains the private key. Include it in your backup, and keep it readable only for the user that runs Packstation (mode `0600`). Packstation refuses the file otherwise.
 
+If `keysDir` is set and the file is missing or unusable, Packstation does not start. Without `keysDir`, you cannot register workers.
+
 ## Database
 
 Packstation uses PostgreSQL with two database users: an owner for migrations, and a runtime user without permission to change audit events. The server does not start if its user has that permission.

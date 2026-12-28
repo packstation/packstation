@@ -66,6 +66,9 @@ var actions = []actionGroup{
 	}},
 	{"Setup", []action{
 		{"policy.save", "Policy saved"},
+		{"component.create", "Component added"},
+		{"component.token", "New join token"},
+		{"component.delete", "Component removed"},
 	}},
 }
 

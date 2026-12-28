@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/local"
+	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/queue"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/session"
@@ -57,6 +59,12 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		return err
 	}
 	defer db.Close()
+	var ca *pki.CA
+	if cfg.KeysDir != "" {
+		if ca, err = pki.Load(filepath.Join(cfg.KeysDir, pki.File)); err != nil {
+			return fmt.Errorf("keysDir: %w", err)
+		}
+	}
 	quarantine, err := openStore(starting, "quarantine", cfg.Storage.Quarantine, log)
 	if err != nil {
 		return err
@@ -74,6 +82,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	if err != nil {
 		return err
 	}
+	defer func() { _ = ln.Close() }() // if the start fails below
 	var background sync.WaitGroup
 	defer background.Wait()
 	backgroundCtx, stop := context.WithCancel(ctx)
@@ -95,7 +104,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		Issuer: cfg.Auth.OIDC.Issuer, Audiences: cfg.Auth.OIDC.APIAudiences,
 		UserIDClaim: cfg.Auth.OIDC.UserIDClaim, GroupsClaim: cfg.Auth.OIDC.GroupsClaim, AllowHTTP: cfg.Auth.OIDC.AllowHTTP, Log: log,
 	})
-	options := server.Options{DB: db, Tokens: tokens, Submissions: submissions, Ready: ready, Proxies: proxies, Log: log}
+	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Ready: ready, Proxies: proxies, Log: log}
 	if !cfg.HasProvider() {
 		options.Tokens = noProvider{}
 	}

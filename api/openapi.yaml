@@ -49,6 +49,8 @@ tags:
     description: Users for automation, with tokens from Packstation
   - name: Local users
     description: People who sign in with a password and a second factor in Packstation, not at the identity provider
+  - name: Components
+    description: Workers that scan files, with a certificate from Packstation
   - name: Events
     description: The audit trail
   - name: Health
@@ -1092,6 +1094,158 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/components:
+    get:
+      tags: [Components]
+      operationId: listComponents
+      summary: List components
+      description: Newest first. Removed components are not in the list.
+      x-permission: components:manage
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of components
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/Component"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+    post:
+      tags: [Components]
+      operationId: createComponent
+      summary: Register a component
+      description: |
+        The answer contains a join token, which the component uses to get its first certificate. It works once, within an hour.
+
+        `internal_port_off` means that `keysDir` is not set in the configuration.
+
+        This request does not take an `Idempotency-Key`, because the token is not stored. If you lose the answer, find the component in the list and create a new join token.
+      x-permission: components:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, name, scanners]
+              additionalProperties: false
+              properties:
+                kind: {$ref: "#/components/schemas/ComponentKind"}
+                name: {$ref: "#/components/schemas/ComponentName"}
+                scanners:
+                  type: array
+                  description: |
+                    The scanners whose jobs the worker gets, as `scanners.required` in the policy names them. A name that the policy does not have is allowed.
+
+                    To change them, remove the component and register it again.
+                  minItems: 1
+                  maxItems: 20
+                  uniqueItems: true
+                  items: {$ref: "#/components/schemas/ScannerName"}
+      responses:
+        "201":
+          description: The new component, with a join token
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Component"
+                  - type: object
+                    required: [join_token]
+                    properties:
+                      join_token: {$ref: "#/components/schemas/JoinToken"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/components/{id}:
+    get:
+      tags: [Components]
+      operationId: getComponent
+      summary: Read a component
+      description: The answer is `404` after the component was removed.
+      x-permission: components:manage
+      parameters:
+        - $ref: "#/components/parameters/ComponentId"
+      responses:
+        "200":
+          description: The component
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Component"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+    delete:
+      tags: [Components]
+      operationId: removeComponent
+      summary: Remove a component
+      description: Its next request is refused, also on an open connection. Removing a component twice is not an error.
+      x-permission: components:manage
+      parameters:
+        - $ref: "#/components/parameters/ComponentId"
+      responses:
+        "204":
+          description: The component is removed
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/components/{id}/join-token:
+    post:
+      tags: [Components]
+      operationId: createJoinToken
+      summary: Create a new join token
+      description: |
+        For a component whose join token or certificate has expired. An earlier join token stops working.
+
+        The current certificate works until the component joins again. Joining ends all earlier certificates.
+
+        This request does not take an `Idempotency-Key`, because the token is not stored.
+      x-permission: components:manage
+      parameters:
+        - $ref: "#/components/parameters/ComponentId"
+      responses:
+        "201":
+          description: The new join token
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JoinToken"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/submissions:
     post:
       tags: [Submissions]
@@ -1902,6 +2056,11 @@ components:
       required: true
       description: User ID of the local user
       schema: {$ref: "#/components/schemas/UserId"}
+    ComponentId:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: "#/components/schemas/ComponentId"}
     ServiceAccountId:
       name: id
       in: path
@@ -2348,6 +2507,44 @@ components:
         revoked_at: {type: [string, "null"], format: date-time}
         last_used_at: {type: [string, "null"], format: date-time, description: Exact to about a minute}
         last_used_from: {type: [string, "null"], description: Address of the last request, examples: [192.0.2.10]}
+
+    ComponentId: {type: string, pattern: "^cmp_[A-Za-z0-9]+$", examples: [cmp_7Tn2cX9bLq4D]}
+    ComponentKind: {type: string, enum: [worker]}
+    ComponentName:
+      type: string
+      pattern: "^[a-z0-9][a-z0-9._-]{0,63}$"
+      description: "1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`. No other registered component can have the name. After a removal, it can be used again."
+      examples: [scan-1]
+    ScannerName: {type: string, pattern: "^[a-z0-9][a-z0-9._-]{0,63}$", examples: [clamav]}
+    Component:
+      type: object
+      required: [id, kind, name, scanners, state, created_at, join_token_expires_at, joined_at, certificate_expires_at, last_used_at, last_used_from]
+      properties:
+        id: {$ref: "#/components/schemas/ComponentId"}
+        kind: {$ref: "#/components/schemas/ComponentKind"}
+        name: {$ref: "#/components/schemas/ComponentName"}
+        scanners:
+          type: array
+          items: {$ref: "#/components/schemas/ScannerName"}
+        state:
+          type: string
+          enum: [waiting, joined, expired]
+          description: |
+            - `waiting`: it has not joined yet
+            - `joined`: it has a valid certificate
+            - `expired`: its certificate has expired. Create a new join token.
+        created_at: {type: string, format: date-time}
+        join_token_expires_at: {type: [string, "null"], format: date-time, description: "`null` if there is no join token that can be used"}
+        joined_at: {type: [string, "null"], format: date-time, description: When it joined the last time}
+        certificate_expires_at: {type: [string, "null"], format: date-time, description: The component renews its certificate 10 days earlier}
+        last_used_at: {type: [string, "null"], format: date-time, description: "Time of the last request, exact to about a minute"}
+        last_used_from: {type: [string, "null"], description: Address of the last request, examples: [192.0.2.10]}
+    JoinToken:
+      type: object
+      required: [value, expires_at]
+      properties:
+        value: {type: string, pattern: "^pkj_[A-Za-z0-9_-]{86}$", description: The token itself. It is not shown again.}
+        expires_at: {type: string, format: date-time}
 
     Session:
       type: object
@@ -3152,6 +3349,7 @@ components:
             - upload_in_progress
             - already_exists
             - in_use
+            - internal_port_off
             - not_managed
             - policy_outdated
             - form_outdated

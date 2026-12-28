@@ -8,7 +8,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO {{user}};
 GRANT INSERT ON
     users, groups, group_members, grants, policy_versions, submissions, objects, jobs, evidence, evaluations,
     evaluation_evidence, authorizations, releases, audit_events, audit_export, idempotency_keys,
-    sessions, service_accounts, service_tokens, local_users, same_persons
+    sessions, service_accounts, service_tokens, local_users, same_persons, components, join_tokens
 TO {{user}};
 
 GRANT UPDATE (name, email, token_groups, token_at, blocked_at, blocked_by) ON users TO {{user}};
@@ -23,5 +23,7 @@ GRANT UPDATE (setup_hash, setup_expires_at, setup_secret, password, secret, setu
 GRANT UPDATE (until) ON same_persons TO {{user}};
 GRANT UPDATE (description, responsible_groups, responsible_users, disabled_at) ON service_accounts TO {{user}};
 GRANT UPDATE (revoked_at, used_at, used_from) ON service_tokens TO {{user}};
+GRANT UPDATE (removed_at) ON components TO {{user}};
+GRANT UPDATE (replaced_at) ON join_tokens TO {{user}};
 
 GRANT DELETE ON grants, group_members, audit_export, idempotency_keys, sessions TO {{user}};

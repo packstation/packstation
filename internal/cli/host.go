@@ -19,6 +19,7 @@ import (
 
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/component"
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/pki"
@@ -87,7 +88,11 @@ func newInitCommand() *cobra.Command {
 			if err := policy.Init(ctx, tx, by); err != nil {
 				return err
 			}
-			keys, err = initKeys(cfg.KeysDir) // last, because it cannot be rolled back
+			registered, err := component.Any(ctx, tx)
+			if err != nil {
+				return err
+			}
+			keys, err = initKeys(cfg.KeysDir, registered) // last, because it cannot be rolled back
 			return err
 		})
 		if errors.Is(err, access.ErrUsernameTaken) {
@@ -122,11 +127,14 @@ func newInitCommand() *cobra.Command {
 }
 
 // initKeys creates the CA for workers and proxies, and says what it did. It keeps a CA that is there.
-func initKeys(dir string) (string, error) {
+func initKeys(dir string, registered bool) (string, error) {
 	if dir == "" {
 		return "", nil
 	}
 	path := filepath.Join(dir, pki.File)
+	if _, err := os.Stat(path); registered && errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%s is missing, but components are registered: restore it from your backup, a new CA would lock them out", path)
+	}
 	switch _, err := pki.Create(path, time.Now()); {
 	case err == nil:
 		return "created the internal CA: " + path, nil
