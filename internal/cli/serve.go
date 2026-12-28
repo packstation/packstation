@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"sync"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/storage/filesystem"
 	"github.com/podcd/packstation/internal/storage/s3"
+	"github.com/podcd/packstation/internal/ui"
 )
 
 const startTimeout = 30 * time.Second
@@ -32,6 +34,10 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		return err
 	}
 	proxies, err := cfg.Proxies()
+	if err != nil {
+		return err
+	}
+	zone, err := time.LoadLocation(cfg.UI.TimeZone)
 	if err != nil {
 		return err
 	}
@@ -87,9 +93,11 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		log.Warn("tokens and files are sent unencrypted: set tls.certFile and tls.keyFile, or trustedProxies if a reverse proxy has TLS")
 	}
 	log.Info("listening", "address", ln.Addr().String(), "tls", secure != nil, "version", Version)
-	return server.Run(ctx, ln, secure, server.Handler(server.Options{
-		DB: db, Tokens: tokens, Browsers: browsers(cfg, tokens, db, log), Ready: ready, Proxies: proxies, Log: log,
-	}), log)
+	o := server.Options{DB: db, Tokens: tokens, Browsers: browsers(cfg, tokens, db, log), Ready: ready, Proxies: proxies, Log: log}
+	if o.Browsers != nil {
+		o.Pages = func(api http.Handler) http.Handler { return ui.Handler(api, ui.Options{Zone: zone, Log: log}) }
+	}
+	return server.Run(ctx, ln, secure, server.Handler(o), log)
 }
 
 // browsers returns the sign-in with a browser, or nil if it is not configured.

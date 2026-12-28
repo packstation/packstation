@@ -20,4 +20,4 @@ if [ -z "${PACKSTATION_TEST_DATABASE_URL:-}" ]; then
   done
   export PACKSTATION_TEST_DATABASE_URL="postgres://postgres:only-for-tests@$(podman port "$id" 5432/tcp)/postgres?sslmode=disable"
 fi
-${GO:-go} test -count=1 "$@" ${PKG:-./internal/database/ ./internal/audit/ ./internal/workflow/ ./internal/access/ ./internal/policy/ ./internal/queue/ ./internal/server/ ./internal/cli/ ./test/acceptance/}
+${GO:-go} test -count=1 "$@" ${PKG:-./internal/database/ ./internal/audit/ ./internal/workflow/ ./internal/access/ ./internal/policy/ ./internal/queue/ ./internal/server/ ./internal/ui/ ./internal/cli/ ./test/acceptance/}

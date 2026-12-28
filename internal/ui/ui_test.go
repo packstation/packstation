@@ -1,0 +1,376 @@
+package ui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fake answers like the API: a status and a body for each request, 404 for all others.
+type fake struct {
+	t       *testing.T
+	answers map[string]string // "GET /path": "200 {json}"
+	got     []*http.Request
+	bodies  []string
+}
+
+func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	f.got, f.bodies = append(f.got, r), append(f.bodies, string(body))
+	a, ok := f.answers[r.Method+" "+r.URL.RequestURI()]
+	if !ok {
+		a, ok = f.answers[r.Method+" "+r.URL.Path]
+	}
+	if !ok {
+		a = `404 {"code":"not_found","message":"no such address","correlation_id":"req-1"}`
+	}
+	status, body2, _ := strings.Cut(a, " ")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(map[string]int{"200": 200, "201": 201, "204": 204, "303": 303, "400": 400, "401": 401, "403": 403, "404": 404, "409": 409, "422": 422, "500": 500, "503": 503}[status])
+	_, _ = io.WriteString(w, body2)
+}
+
+const (
+	anAdmin  = `200 {"id":"u-1","name":"Ada Example","groups":[{"name":"local:everyone"},{"name":"research/admins","display_name":"Research admins"}],"permissions":["rbac:manage"]}`
+	aUser    = `200 {"id":"u-2","name":"Uma","groups":[{"name":"local:everyone"}],"permissions":["submissions:create"]}`
+	noGrants = `200 {"items":[],"next_cursor":null}`
+	refused  = `{"code":"forbidden","message":"no","correlation_id":"req-1"}`
+	noOne    = `{"code":"unauthenticated","message":"sign in","correlation_id":"req-1"}`
+)
+
+func grants(items ...string) string {
+	return `200 {"items":[` + strings.Join(items, ",") + `],"next_cursor":null}`
+}
+
+// g is a grant to a group. More fields of the API follow in rest.
+func g(id, role, group, rest string) string {
+	return `{"id":"` + id + `","role":"` + role + `","group":{"name":"` + group + `"},"created_at":"2026-12-01T10:00:00Z"` + rest + `}`
+}
+
+var testNow = time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+func newUI(t *testing.T, answers map[string]string) (http.Handler, *fake, *bytes.Buffer) {
+	t.Helper()
+	zone, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := &bytes.Buffer{}
+	f := &fake{t: t, answers: answers}
+	return Handler(f, Options{Zone: zone, Log: slog.New(slog.NewTextHandler(log, nil)), Now: func() time.Time { return testNow }}), f, log
+}
+
+func ask(h http.Handler, method, path string, headers ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequestWithContext(context.Background(), method, path, http.NoBody)
+	r.Header.Set("Accept", "text/html,*/*")
+	for pair := range slices.Chunk(headers, 2) {
+		r.Header.Set(pair[0], pair[1])
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+var tags = regexp.MustCompile(`(?s)<svg.*?</svg>|<[^>]*>`)
+
+// text is what a person reads on the page.
+func text(w *httptest.ResponseRecorder) string {
+	_, body, _ := strings.Cut(w.Body.String(), "<main")
+	return strings.Join(strings.Fields(tags.ReplaceAllString("<main"+body, " ")), " ")
+}
+
+func has(t *testing.T, what, got string, want ...string) {
+	t.Helper()
+	for _, s := range want {
+		if !strings.Contains(got, s) {
+			t.Errorf("%s: %q is missing in\n%s", what, s, got)
+		}
+	}
+}
+
+func hasNot(t *testing.T, what, got string, not ...string) {
+	t.Helper()
+	for _, s := range not {
+		if strings.Contains(got, s) {
+			t.Errorf("%s: %q should not be in\n%s", what, s, got)
+		}
+	}
+}
+
+func TestFrame(t *testing.T) {
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/grants": noGrants})
+	w := ask(h, "GET", "/access", "Cookie", "a=b", "X-Forwarded-For", "192.0.2.1", "Sec-Fetch-Site", "same-origin")
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d %s", w.Code, w.Body)
+	}
+	for name, want := range map[string]string{
+		"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+		"Referrer-Policy": "same-origin", "Content-Security-Policy": contentPolicy,
+	} {
+		if got := w.Header().Get(name); got != want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	page := w.Body.String()
+	has(t, "frame", page, `<title>Access, Packstation</title>`, "Ada Example", "Groups: Research admins", `<a href="/access" aria-current="page">Access</a>`)
+	hasNot(t, "frame", page, "<style", "style=", "onclick", "javascript:", "http://", "https://", "Everyone who signs in</strong>")
+	for _, script := range regexp.MustCompile(`(?s)<script.*?</script>`).FindAllString(page, -1) {
+		if !strings.Contains(script, "></script>") {
+			t.Errorf("the policy blocks this script: %s", script)
+		}
+	}
+	for _, r := range f.got {
+		if r.Header.Get("Cookie") != "a=b" || r.Header.Get("X-Forwarded-For") != "192.0.2.1" || r.Header.Get("Sec-Fetch-Site") != "same-origin" || r.RemoteAddr == "" {
+			t.Errorf("%s: the API does not see who asks: %v", r.URL, r.Header)
+		}
+	}
+	for _, address := range regexp.MustCompile(`/assets/[^"]+`).FindAllString(page, -1) {
+		if a := ask(h, "GET", address); a.Code != http.StatusOK || !strings.Contains(a.Header().Get("Cache-Control"), "immutable") {
+			t.Errorf("%s: %d %v", address, a.Code, a.Header())
+		}
+	}
+}
+
+// Every file that a style sheet or page names exists, and nothing comes from another host.
+func TestAssets(t *testing.T) {
+	h, _, _ := newUI(t, nil)
+	files, err := fs.Sub(assetFiles, "assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css, err := fs.ReadFile(files, "app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/assets/" + fingerprint(files) + "/"
+	urls := regexp.MustCompile(`url\(['"]?([^'")]+)`).FindAllSubmatch(css, -1)
+	if len(urls) == 0 {
+		t.Error("no fonts in the style sheet")
+	}
+	for _, u := range urls {
+		if w := ask(h, "GET", base+string(u[1])); w.Code != http.StatusOK {
+			t.Errorf("%s: %d", u[1], w.Code)
+		}
+	}
+	declared := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(--[\w-]+):`).FindAllSubmatch(css, -1) {
+		declared[string(m[1])] = true
+	}
+	for _, m := range regexp.MustCompile(`var\((--[\w-]+)`).FindAllSubmatch(css, -1) {
+		if !declared[string(m[1])] {
+			t.Errorf("%s has no value", m[1])
+		}
+	}
+	for _, path := range []string{base, base + "fonts/", base + "../ui.go", "/assets/old/app.css"} {
+		if w := ask(h, "GET", path); w.Code == http.StatusOK {
+			t.Errorf("%s: %d", path, w.Code)
+		}
+	}
+}
+
+func TestHome(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin})
+	if w := ask(h, "GET", "/"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/access" {
+		t.Errorf("admin: %d %v", w.Code, w.Header())
+	}
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser})
+	w := ask(h, "GET", "/")
+	has(t, "user", text(w), "Access comes from your groups")
+	hasNot(t, "user", w.Body.String(), "Administration", "/access")
+}
+
+func TestAccess(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{
+		"GET /api/v1/me": anAdmin,
+		"GET /api/v1/grants?limit=200": `200 {"next_cursor":"c&2","items":[` + strings.Join([]string{
+			g("g-1", "admin", "ops", `,"expires_at":"2026-12-31T23:00:00Z","created_by":{"id":"u-1","name":"Ada Example","source":"https://sso"}`),
+			g("g-2", "releaser", "late", `,"expires_at":"2026-12-01T09:30:00Z"`),
+			`{"id":"g-3","role":"releaser","user":{"id":"u-9","name":"<script>alert(1)</script>","source":"local"},"created_at":"2026-12-01T10:00:00Z","uploads_from":{"groups":[{"name":"b"},{"name":"a","display_name":"Team A"}],"users":[{"id":"u-5","name":"Uma","source":"https://sso"}]}}`,
+		}, ",") + `]}`,
+		"GET /api/v1/grants?cursor=c%262&limit=200": grants(
+			`{"id":"g-4","role":"auditor","group":{"name":"0f-ee","display_name":"Auditors"},"created_at":"2026-12-01T23:30:00Z"}`,
+			g("g-5", "new_role", "ops", "")),
+	})
+	w := ask(h, "GET", "/access")
+	got := text(w)
+	has(t, "page", got,
+		"Everything except releasing own uploads ops 31 Dec 2026 Ada Example 1 Dec 2026 Revoke",
+		"late Expired, 1 Dec 2026, 10:30 CET On the host",
+		"&lt;script&gt;alert(1)&lt;/script&gt; Local User Uploads from b, Team A and Uma No end",
+		"Auditors 0f-ee No end On the host 2 Dec 2026",
+		"Everyone who signs in Off Allow",
+		"Changes the compliance fields None",
+		"new_role ops")
+	hasNot(t, "page", got, "Releases own uploads", "Uploads files and sees their own None")
+	hasNot(t, "page", w.Body.String(), "<script>alert", "<dialog")
+	has(t, "page", w.Body.String(), `aria-label="Revoke Releaser from &lt;script&gt;alert(1)&lt;/script&gt;, uploads from b, Team A and Uma"`, `href="/access?revoke=g-1"`)
+}
+
+func TestRevokeQuestion(t *testing.T) {
+	me, mine := "research/admins", `,"expires_at":null`
+	over := `,"expires_at":"2026-12-01T00:00:00Z"`
+	const last, lose, own = "This is the last admin", "You lose this role too", "The role Own uploads is revoked too"
+	for name, tt := range map[string]struct {
+		grants []string
+		want   []string
+	}{
+		"last admin":                         {[]string{g("x", "admin", me, mine)}, []string{last}},
+		"other admin has expired":            {[]string{g("x", "admin", "ops", ""), g("y", "admin", "b", over)}, []string{last}},
+		"other admin is a service account":   {[]string{g("x", "admin", "ops", ""), `{"id":"y","role":"admin","user":{"id":"u-9","name":"CI","source":"service"},"created_at":"2026-12-01T10:00:00Z"}`}, []string{last}},
+		"other admin is a user":              {[]string{g("x", "admin", "ops", ""), `{"id":"y","role":"admin","user":{"id":"u-9","name":"Eve","source":"local"},"created_at":"2026-12-01T10:00:00Z"}`}, nil},
+		"my role":                            {[]string{g("x", "admin", me, mine), g("y", "admin", "ops", "")}, []string{lose}},
+		"my role, but I have it twice":       {[]string{g("x", "auditor", me, mine), g("y", "auditor", "local:everyone", "")}, nil},
+		"somebody else's role":               {[]string{g("x", "releaser", "ops", ""), g("y", "admin", me, "")}, nil},
+		"own uploads":                        {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "ops", "")}, []string{own}},
+		"own uploads of another group":       {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "b", "")}, nil},
+		"own uploads, is admin as well":      {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "ops", ""), g("z", "admin", "ops", "")}, nil},
+		"own uploads, was admin as well":     {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "ops", ""), g("z", "admin", "ops", over)}, []string{own}},
+		"own uploads that have expired":      {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "ops", over)}, nil},
+		"own uploads themselves":             {[]string{g("x", "self_release", "ops", ""), g("y", "releaser", "ops", "")}, nil},
+		"expired role has no effect anymore": {[]string{g("x", "admin", me, over), g("y", "self_release", me, "")}, nil},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/grants": grants(tt.grants...)})
+		_, page, ok := strings.Cut(ask(h, "GET", "/access?revoke=x").Body.String(), "<dialog open")
+		if !ok {
+			t.Errorf("%s: no question", name)
+			continue
+		}
+		has(t, name, page, append(tt.want, `action="/access/grants/x/revoke"`, `href="/access#x"`)...)
+		for _, s := range []string{last, lose, own} {
+			if strings.Contains(page, s) && !strings.Contains(strings.Join(tt.want, "|"), s) {
+				t.Errorf("%s: says %q", name, s)
+			}
+		}
+	}
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/grants": noGrants})
+	if w := ask(h, "GET", "/access?revoke=gone"); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "<dialog") {
+		t.Errorf("gone: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestChanges(t *testing.T) {
+	const revoke, remove, allow, create = "/access/grants/g-1/revoke", "DELETE /api/v1/grants/g-1", "/access/everyone", "POST /api/v1/grants"
+	for name, tt := range map[string]struct {
+		path, api, answer string
+		status            int
+		want              string
+	}{
+		"revoke":                {revoke, remove, "204", 303, ""},
+		"revoked meanwhile":     {revoke, remove, `404 {"code":"not_found"}`, 303, ""},
+		"revoke without rights": {revoke, remove, "403 " + refused, 403, "No access"},
+		"revoke fails":          {revoke, remove, `500 {"code":"internal","correlation_id":"req-1"}`, 500, "This did not work Request req-1 Back"},
+		"session ended":         {revoke, remove, "401 " + noOne, 401, "Not saved, your session has ended"},
+		"allow":                 {allow, create, `201 {"id":"g-2"}`, 303, ""},
+		"allowed meanwhile":     {allow, create, `409 {"code":"already_exists"}`, 303, ""},
+		"allow refused":         {allow, create, `422 {"code":"invalid","message":"<b>Not</b> possible"}`, 422, "Nothing was changed &lt;b&gt;Not&lt;/b&gt; possible"},
+	} {
+		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, tt.api: tt.answer})
+		w := ask(h, "POST", tt.path, "Origin", "https://p", "Sec-Fetch-Site", "same-origin")
+		if w.Code != tt.status || (tt.status == 303 && w.Header().Get("Location") != "/access") {
+			t.Errorf("%s: %d %v", name, w.Code, w.Header())
+		}
+		has(t, name, text(w), tt.want)
+		last := len(f.got) - 1
+		if f.got[last].Header.Get("Origin") != "https://p" || f.got[last].Header.Get("Sec-Fetch-Site") != "same-origin" {
+			t.Errorf("%s: the API cannot see where the request comes from", name)
+		}
+		if tt.path == allow && f.bodies[last] != `{"group":"local:everyone","role":"submitter"}` {
+			t.Errorf("%s: sent %s", name, f.bodies[last])
+		}
+	}
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin})
+	for _, path := range []string{revoke, allow, "/sign-out"} {
+		if ask(h, "GET", path); f.got[len(f.got)-1].Method != http.MethodGet {
+			t.Errorf("GET %s changes something", path)
+		}
+	}
+	if ask(h, "POST", "/access/grants/..%2Fusers%2Fu-1/revoke"); f.got[len(f.got)-1].URL.EscapedPath() != "/api/v1/grants/..%2Fusers%2Fu-1" {
+		t.Errorf("an ID leads to %s", f.got[len(f.got)-1].URL)
+	}
+}
+
+func TestFailures(t *testing.T) {
+	session := []string{"Cookie", sessionCookie + "=x"}
+	for name, tt := range map[string]struct {
+		path    string
+		headers []string
+		answers map[string]string
+		status  int
+		want    string
+	}{
+		"session ended":      {"/access?revoke=x", session, map[string]string{"GET /api/v1/me": "401 " + noOne}, 401, "Sign in again Your session has ended Sign in"},
+		"no rights":          {"/access", session, map[string]string{"GET /api/v1/me": aUser, "GET /api/v1/grants": "403 " + refused}, 403, "No access"},
+		"blocked":            {"/access", session, map[string]string{"GET /api/v1/me": "403 " + refused}, 403, "No access"},
+		"database down":      {"/access", session, map[string]string{"GET /api/v1/me": `503 {"code":"unavailable","correlation_id":"req-1"}`}, 503, "This page could not be loaded Something Packstation needs is not available Request req-1 Try again"},
+		"mistake in the API": {"/access", session, map[string]string{"GET /api/v1/me": "500 oops"}, 500, "This page could not be loaded Try again"},
+		"unreadable answer":  {"/access", session, map[string]string{"GET /api/v1/me": "200 oops"}, 500, "This page could not be loaded"},
+		"no such page":       {"/nothing", nil, nil, 404, "There is nothing here"},
+		"sign-in refused":    {"/sign-in/callback?code=x", nil, map[string]string{"GET /sign-in/callback": `400 {"code":"sign_in_failed","correlation_id":"req-1"}`}, 400, "You are not signed in Packstation could not accept the answer from single sign-on Request req-1 Try again"},
+		"sign-in blocked":    {"/sign-in/callback?code=x", nil, map[string]string{"GET /sign-in/callback": "403 " + refused}, 403, "Your account is blocked Ask an administrator"},
+		"provider down":      {"/sign-in", nil, map[string]string{"GET /sign-in": `503 {"code":"unavailable","correlation_id":"req-1"}`}, 503, "Sign-in is not available"},
+	} {
+		h, _, _ := newUI(t, tt.answers)
+		w := ask(h, "GET", tt.path, tt.headers...)
+		if w.Code != tt.status || w.Header().Get("Content-Security-Policy") == "" || w.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+			t.Errorf("%s: %d %v", name, w.Code, w.Header())
+		}
+		has(t, name, text(w), tt.want)
+	}
+
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin})
+	if w := ask(h, "GET", "/nothing"); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "Ada Example") {
+		t.Errorf("no menu on the page of an unknown address: %d %s", w.Code, w.Body)
+	}
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": "401 " + noOne})
+	if w := ask(h, "GET", "/access?revoke=x"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/sign-in?return_to=%2Faccess%3Frevoke%3Dx" {
+		t.Errorf("not signed in: %d %v", w.Code, w.Header())
+	}
+	if w := ask(h, "GET", "/access?x="+strings.Repeat("y", maxReturn)); w.Header().Get("Location") != "/sign-in?return_to=%2F" {
+		t.Errorf("long address: %v", w.Header())
+	}
+	w := ask(h, "POST", "http://p/access/everyone", append(session, "Referer", "http://p/access?a=b")...)
+	has(t, "form", w.Body.String(), `href="/sign-in?return_to=%2Faccess%3Fa%3Db"`)
+	for _, from := range []string{"http://evil/access", "http://p//evil/x", `http://p/?\evil`, "http://p", "://"} {
+		w = ask(h, "POST", "http://p/access/everyone", append(session, "Referer", from)...)
+		has(t, "form on "+from, w.Body.String(), `href="/sign-in?return_to=%2F"`)
+	}
+}
+
+func TestProgramsGetTheAnswerOfTheAPI(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{"GET /sign-in": "303 {}"})
+	for _, tt := range [][2]string{{"/api/v1/nothing", "text/html"}, {"/nothing", "application/json"}, {"/healthz", "text/html"}, {"/readyz", "text/html"}} {
+		w := ask(h, "GET", tt[0], "Accept", tt[1])
+		var body map[string]string
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["code"] != "not_found" {
+			t.Errorf("%s: %s", tt, w.Body)
+		}
+	}
+	if w := ask(h, "GET", "/sign-in"); w.Code != http.StatusSeeOther {
+		t.Errorf("sign-in: %d", w.Code)
+	}
+}
+
+func TestSignOut(t *testing.T) {
+	const path = "DELETE /api/v1/session"
+	h, _, _ := newUI(t, map[string]string{path: `200 {"provider_sign_out_url":"https://sso/logout?a=b&c=d"}`})
+	w := ask(h, "POST", "/sign-out")
+	has(t, "sign out", w.Body.String(), "Single sign-on may still be active", `href="https://sso/logout?a=b&amp;c=d"`)
+	h, _, _ = newUI(t, map[string]string{path: `200 {"provider_sign_out_url":null}`})
+	hasNot(t, "provider without sign-out", text(ask(h, "POST", "/sign-out")), "ingle sign-on")
+	h, _, _ = newUI(t, map[string]string{path: "401 " + noOne})
+	has(t, "session had ended", text(ask(h, "POST", "/sign-out")), "Signed out")
+	h, _, _ = newUI(t, map[string]string{path: `503 {"code":"unavailable"}`})
+	if w := ask(h, "POST", "/sign-out"); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("database down: %d %s", w.Code, text(w))
+	}
+}

@@ -1,0 +1,40 @@
+{{- define "frame.html" -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}{{if ne .Title "Packstation"}}, Packstation{{end}}</title>
+<link rel="icon" href="{{asset "logo.svg"}}">
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "theme.js"}}"></script>
+<script src="{{asset "app.js"}}" defer></script>
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  {{if .Me}}<a class="brand" href="/">{{template "logo"}}</a>
+  {{with .Admin}}<nav class="nav" aria-label="Main"><a href="{{(index . 0).Path}}"{{if $.InAdmin}} aria-current="true"{{end}}>Administration</a></nav>{{end}}
+  <details class="menu"><summary>{{.Me.Name}}{{template "icon" "down"}}</summary><div class="menu-list">
+    <p class="menu-who"><strong>{{.Me.Name}}</strong>{{with .Me.GroupNames}}<span>Groups: {{.}}</span>{{end}}</p>
+    {{with .Admin}}<nav class="nav" aria-label="All pages"><p class="nav-head">Administration</p>{{template "links" .}}</nav>{{end}}
+    <fieldset class="menu-look" hidden><legend>Appearance</legend><div class="choice">
+      <label><input type="radio" name="theme" value="" checked><span>System</span></label><label><input type="radio" name="theme" value="light"><span>Light</span></label><label><input type="radio" name="theme" value="dark"><span>Dark</span></label></div></fieldset>
+    <form method="post" action="/sign-out"><button class="menu-row" type="submit">{{template "icon" "out"}}Sign out</button></form>
+  </div></details>{{else}}<span class="brand">{{template "logo"}}</span>{{end}}
+</div></header>
+{{if .InAdmin}}<div class="wrap admin"><nav class="side" aria-label="Administration">{{template "links" .Admin}}</nav><main>{{template "content" .}}</main></div>
+{{- else}}<main class="wrap">{{template "content" .}}</main>{{end}}
+</body>
+</html>
+{{end}}
+
+{{define "links"}}{{range .}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}{{end}}
+
+{{define "logo"}}<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M2 4h24v6h-4V8H6v16h16v-2h4v6H2z"/><path class="package" d="M20 12h8v8h-8z"/></svg><span>Packstation</span>{{end}}
+
+{{define "icon"}}<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+{{- if eq . "down"}}<path d="m4 6 4 4 4-4"/>
+{{- else if eq . "out"}}<path d="M8.5 2.25H2.25v11.5H8.5M6 8h8M11 4.8 14.2 8 11 11.2"/>
+{{- else if eq . "warn"}}<path d="M8 2.2 14.4 13.4H1.6ZM8 6.2v3.6M8 10.9v1.1"/>
+{{- else if eq . "clock"}}<circle cx="8" cy="8" r="5.75"/><path d="M8 4.8V8l2.3 1.6"/>
+{{- end}}</svg>{{end}}

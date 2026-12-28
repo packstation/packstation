@@ -49,7 +49,7 @@ Users open `/sign-in` and sign in at the provider. The browser then has a sessio
 5. **Use a host name only for Packstation.** Browsers send cookies to all ports of a host, so another service there would receive the session cookie.
 6. **Check the tokens of this client.** Its access tokens need the audience of Packstation and the groups, and its ID tokens need the claim in `auth.oidc.userIdClaim`.
 
-If a sign-in fails, the browser shows only `sign_in_failed`. The log contains the reason.
+If a sign-in fails, the page shows a request ID. Search the server log for it to find the reason.
 
 **Refresh tokens.** When the access token expires, Packstation uses a refresh token to get a new one with the current groups of the user. If the provider refuses, for example because the user was removed, the session ends. If the provider gives no refresh token, the user has to sign in again. Most providers need the scope `offline_access`. If yours does not know it, change `auth.oidc.scopes`. During an outage of the provider, the session is kept.
 

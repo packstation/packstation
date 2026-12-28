@@ -1,0 +1,361 @@
+// Package ui draws the pages that people open in a browser.
+//
+// A page never reads the database. It calls the API in the same process with the session of the person, so it shows and
+// changes only what the API permits, and everything is checked and recorded in one place.
+package ui
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+)
+
+//go:embed assets
+var assetFiles embed.FS
+
+//go:embed templates
+var templateFiles embed.FS
+
+const (
+	maxForm       = 64 << 10
+	maxReturn     = 1024 // that sign-in accepts
+	sessionCookie = "__Host-packstation"
+)
+
+// A page loads nothing from elsewhere, and text in it can never run as a script.
+const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; " +
+	"connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+// Options is what the pages need besides the API.
+type Options struct {
+	Zone *time.Location // of the times and dates on pages
+	Log  *slog.Logger
+	Now  func() time.Time // nil: the clock
+}
+
+type ui struct {
+	Options
+	api       http.Handler
+	assets    string // the address of the embedded files. It changes with them, so browsers can keep them.
+	templates map[string]*template.Template
+}
+
+// Handler answers requests for pages and passes all others on to api.
+func Handler(api http.Handler, o Options) http.Handler {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	u := &ui{Options: o, api: api}
+	files, err := fs.Sub(assetFiles, "assets")
+	if err != nil {
+		panic(err)
+	}
+	u.assets = "/assets/" + fingerprint(files) + "/"
+	u.templates = u.parse()
+
+	mux := http.NewServeMux()
+	mux.Handle("GET "+u.assets, forever(http.StripPrefix(u.assets, http.FileServerFS(files))))
+	mux.HandleFunc("GET /{$}", u.page(u.home))
+	mux.HandleFunc("GET /access", u.page(u.showAccess))
+	mux.HandleFunc("POST /access/grants/{id}/revoke", u.page(u.revokeRole))
+	mux.HandleFunc("POST /access/everyone", u.page(u.allowEveryone))
+	mux.HandleFunc("POST /sign-out", u.signOut)
+	mux.HandleFunc("/", u.other)
+	return mux
+}
+
+func fingerprint(files fs.FS) string {
+	sum := sha256.New()
+	err := fs.WalkDir(files, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(files, path)
+		fmt.Fprintf(sum, "%s %d\n", path, len(data))
+		sum.Write(data)
+		return err
+	})
+	if err != nil {
+		panic(err) // the files are part of the binary
+	}
+	return hex.EncodeToString(sum.Sum(nil))[:12]
+}
+
+func forever(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") { // no lists of files
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// parse reads the templates. Each page is a file that fills the frame.
+func (u *ui) parse() map[string]*template.Template {
+	funcs := template.FuncMap{
+		"asset": func(name string) string { return u.assets + name },
+		"day":   u.day,
+		"until": u.end,
+	}
+	frame := template.Must(template.New("frame.html").Funcs(funcs).ParseFS(templateFiles, "templates/frame.html"))
+	pages, err := fs.Glob(templateFiles, "templates/pages/*.html")
+	if err != nil {
+		panic(err)
+	}
+	all := map[string]*template.Template{}
+	for _, path := range pages {
+		name := strings.TrimSuffix(path[strings.LastIndex(path, "/")+1:], ".html")
+		all[name] = template.Must(template.Must(frame.Clone()).ParseFS(templateFiles, path))
+	}
+	return all
+}
+
+const dayFormat = "2 Jan 2006"
+
+func (u *ui) day(t time.Time) string { return t.In(u.Zone).Format(dayFormat) }
+
+// end writes when something ends. A day counts as a whole, so the end of 31 December is midnight on 1 January.
+func (u *ui) end(t time.Time) string {
+	t = t.In(u.Zone)
+	before := t.Add(-time.Nanosecond)
+	if y, m, d := t.Date(); t.Equal(time.Date(y, m, d, 0, 0, 0, 0, u.Zone)) {
+		return before.Format(dayFormat)
+	}
+	return t.Format(dayFormat + ", 15:04 MST")
+}
+
+// visit is one request for a page.
+type visit struct {
+	*ui
+	w  http.ResponseWriter
+	r  *http.Request
+	me *me // nil until it is known who asks
+}
+
+// me is the person who asks for a page.
+type me struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Groups      []group  `json:"groups"`
+	Permissions []string `json:"permissions"`
+}
+
+func (m *me) can(permission string) bool { return slices.Contains(m.Permissions, permission) }
+
+// GroupNames is what the menu shows.
+func (m *me) GroupNames() string {
+	var names []string
+	for _, g := range m.Groups {
+		if g.Name != everyone {
+			names = append(names, g.title())
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// page answers with a page for a person who is signed in.
+func (u *ui) page(show func(*visit) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		v := &visit{ui: u, w: w, r: r}
+		r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+		var who me
+		err := v.call(http.MethodGet, "/api/v1/me", nil, &who)
+		if err == nil {
+			v.me = &who
+			err = show(v)
+		}
+		if err != nil {
+			v.fail(err)
+		}
+	}
+}
+
+// refusal is an error that the API has answered with.
+type refusal struct {
+	Status  int    `json:"-"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Request string `json:"correlation_id"`
+}
+
+func (e *refusal) Error() string { return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Message) }
+
+func isRefusal(err error, code string) bool {
+	var no *refusal
+	return errors.As(err, &no) && no.Code == code
+}
+
+// call sends a request to the API as the person who asks for the page, and reads the answer into out.
+func (v *visit) call(method, path string, in, out any) error {
+	_, err := v.send(method, path, in, out)
+	return err
+}
+
+func (v *visit) send(method, path string, in, out any) (http.Header, error) {
+	var body io.Reader = http.NoBody
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(data)
+	}
+	r, err := http.NewRequestWithContext(v.r.Context(), method, path, body)
+	if err != nil {
+		return nil, err
+	}
+	// Who asks, from where, and what the browser says about the page that caused it.
+	for _, name := range []string{"Cookie", "Authorization", "Origin", "Sec-Fetch-Site", "X-Forwarded-For", "X-Packstation-Background"} {
+		if values := v.r.Header.Values(name); len(values) > 0 {
+			r.Header[http.CanonicalHeaderKey(name)] = values
+		}
+	}
+	r.Host, r.RemoteAddr = v.r.Host, v.r.RemoteAddr
+	a := &answer{header: http.Header{}}
+	v.api.ServeHTTP(a, r)
+	if a.status >= http.StatusBadRequest {
+		return nil, a.refusal()
+	}
+	if out == nil {
+		return a.header, nil
+	}
+	if err := json.Unmarshal(a.body.Bytes(), out); err != nil {
+		return nil, fmt.Errorf("%s %s: %w", method, path, err)
+	}
+	return a.header, nil
+}
+
+// answer keeps what the API answers.
+type answer struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (a *answer) Header() http.Header { return a.header }
+
+func (a *answer) WriteHeader(status int) {
+	if a.status == 0 {
+		a.status = status
+	}
+}
+
+func (a *answer) Write(p []byte) (int, error) {
+	a.WriteHeader(http.StatusOK)
+	return a.body.Write(p)
+}
+
+func (a *answer) refusal() *refusal {
+	no := &refusal{}
+	if json.Unmarshal(a.body.Bytes(), no) != nil {
+		no = &refusal{}
+	}
+	no.Status = a.status
+	return no
+}
+
+// all reads every page of a list.
+func all[T any](v *visit, path string) ([]T, error) {
+	var items []T
+	next := ""
+	for {
+		q := url.Values{"limit": {"200"}}
+		if next != "" {
+			q.Set("cursor", next)
+		}
+		var page struct {
+			Items []T     `json:"items"`
+			Next  *string `json:"next_cursor"`
+		}
+		if err := v.call(http.MethodGet, path+"?"+q.Encode(), nil, &page); err != nil {
+			return nil, err
+		}
+		items = append(items, page.Items...)
+		if page.Next == nil {
+			return items, nil
+		}
+		next = *page.Next
+	}
+}
+
+// link is one entry of the navigation.
+type link struct {
+	Name, Path string
+	Current    bool
+}
+
+// administration lists the pages that this person may open.
+func (v *visit) administration() []link {
+	if v.me == nil {
+		return nil
+	}
+	var links []link
+	if v.me.can("rbac:manage") {
+		links = append(links, link{Name: "Access", Path: "/access"})
+	}
+	for i, l := range links {
+		links[i].Current = v.r.URL.Path == l.Path || strings.HasPrefix(v.r.URL.Path, l.Path+"/")
+	}
+	return links
+}
+
+// view is what every template gets.
+type view struct {
+	Title string
+	Me    *me
+	Admin []link
+	Page  any
+}
+
+// InAdmin reports whether this page has the panel of the administration beside it.
+func (v view) InAdmin() bool {
+	return slices.ContainsFunc(v.Admin, func(l link) bool { return l.Current })
+}
+
+func (v *visit) show(status int, page, title string, data any) error {
+	var body bytes.Buffer // so that a mistake in a template does not end in half a page
+	err := v.templates[page].ExecuteTemplate(&body, "frame.html", view{Title: title, Me: v.me, Admin: v.administration(), Page: data})
+	if err != nil {
+		return fmt.Errorf("draw page %s: %w", page, err)
+	}
+	h := v.w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", contentPolicy)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin") // without one, browsers would send no Origin with a form
+	h.Set("Cache-Control", "no-store")
+	v.w.WriteHeader(status)
+	_, _ = v.w.Write(body.Bytes())
+	return nil
+}
+
+func (v *visit) goTo(path string) error {
+	v.w.Header().Set("Cache-Control", "no-store")
+	v.w.Header().Set("Location", path)
+	v.w.WriteHeader(http.StatusSeeOther)
+	return nil
+}
+
+// home opens the first page that this person has.
+func (u *ui) home(v *visit) error {
+	if links := v.administration(); len(links) > 0 {
+		return v.goTo(links[0].Path)
+	}
+	return v.show(http.StatusOK, "message", "Packstation", message{Heading: "Nothing here for you yet", Text: "Access comes from your groups. Ask an administrator."})
+}

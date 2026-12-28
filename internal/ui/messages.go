@@ -1,0 +1,141 @@
+package ui
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// message is a page with one thing to say.
+type message struct {
+	Heading, Text string
+	Request       string // to find it in the log
+	Action, To    string // the button and where it leads
+	Main          bool   // the button is what the person came for
+	Alert         bool
+}
+
+func signInAddress(back string) string {
+	if len(back) > maxReturn {
+		back = "/"
+	}
+	return "/sign-in?" + url.Values{"return_to": {back}}.Encode()
+}
+
+// back is the page to return to: this one, or for a form the page it is on.
+func (v *visit) back() string {
+	path := v.r.URL.RequestURI()
+	if v.r.Method != http.MethodGet {
+		from, err := url.Parse(v.r.Referer())
+		if err != nil || from.Host != v.r.Host {
+			return "/"
+		}
+		path = from.RequestURI()
+	}
+	// Browsers read //host and /\host as the address of another site.
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.Contains(path, `\`) {
+		return "/"
+	}
+	return path
+}
+
+// fail answers with a page that says what went wrong and what to do about it.
+func (v *visit) fail(err error) {
+	var no *refusal
+	if !errors.As(err, &no) {
+		v.Log.Error("page failed", "path", v.r.URL.Path, "correlation_id", v.w.Header().Get("X-Correlation-Id"), "error", err)
+		no = &refusal{Status: http.StatusInternalServerError, Request: v.w.Header().Get("X-Correlation-Id")}
+	}
+	if err := v.explain(no); err != nil {
+		v.Log.Error("page failed", "path", v.r.URL.Path, "error", err)
+		http.Error(v.w, "Packstation could not show this page.", http.StatusInternalServerError)
+	}
+}
+
+func (v *visit) explain(no *refusal) error {
+	reading := v.r.Method == http.MethodGet
+	m := message{Request: no.Request, Action: "Try again", To: v.back(), Alert: true}
+	switch {
+	case no.Status == http.StatusUnauthorized:
+		if _, err := v.r.Cookie(sessionCookie); err != nil && reading {
+			return v.goTo(signInAddress(v.back()))
+		}
+		m = message{Heading: "Sign in again", Text: "Your session has ended", Action: "Sign in", To: signInAddress(v.back()), Main: true}
+		if !reading {
+			m.Heading, m.Alert = "Not saved, your session has ended", true
+			m.Text = ""
+		}
+	case no.Code == "sign_in_failed":
+		m.Heading, m.Text = "You are not signed in", "Packstation could not accept the answer from single sign-on"
+		m.To, m.Main = signInAddress("/"), true
+	case strings.HasPrefix(v.r.URL.Path, "/sign-in") && no.Status == http.StatusForbidden:
+		m = message{Heading: "Your account is blocked", Text: "Ask an administrator", Request: no.Request, Alert: true}
+	case strings.HasPrefix(v.r.URL.Path, "/sign-in") && no.Status == http.StatusServiceUnavailable:
+		m.Heading, m.Text, m.To = "Sign-in is not available", "Packstation can't reach single sign-on", signInAddress("/")
+	case no.Code == "forbidden":
+		m = message{Heading: "No access", Text: "Access comes from your groups. Ask an administrator."}
+	case no.Status == http.StatusNotFound:
+		m = message{Heading: "There is nothing here", Action: "Start page", To: "/"}
+	case no.Status >= http.StatusInternalServerError:
+		m.Heading = "This page could not be loaded"
+		if !reading { // nobody knows how far it got
+			m.Heading, m.Action = "This did not work", "Back"
+		}
+		if no.Status == http.StatusServiceUnavailable {
+			m.Text = "Something Packstation needs is not available"
+		}
+	default:
+		m.Heading, m.Text, m.Action = "Nothing was changed", no.Message, "Back"
+	}
+	return v.show(no.Status, "message", m.Heading, m)
+}
+
+// other passes a request on to the API. A person who opens an address of the API that fails, such as the sign-in, gets
+// a page. Programs get the answer of the API.
+func (u *ui) other(w http.ResponseWriter, r *http.Request) {
+	forPrograms := strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/healthz" || r.URL.Path == "/readyz"
+	if forPrograms || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		u.api.ServeHTTP(w, r)
+		return
+	}
+	a := &answer{header: w.Header()} // the cookies of the sign-in are part of the answer, also if it fails
+	u.api.ServeHTTP(a, r)
+	a.WriteHeader(http.StatusOK) // if the API has not set a status
+	if a.status >= http.StatusBadRequest {
+		w.Header().Del("Content-Type")
+		w.Header().Del("WWW-Authenticate")
+		v := &visit{ui: u, w: w, r: r}
+		var who me
+		if !strings.HasPrefix(r.URL.Path, "/sign-in") && v.call(http.MethodGet, "/api/v1/me", nil, &who) == nil {
+			v.me = &who // the page keeps its menu
+		}
+		v.fail(a.refusal())
+		return
+	}
+	w.WriteHeader(a.status)
+	_, _ = w.Write(a.body.Bytes())
+}
+
+// signOut ends the session. Somebody whose session has ended already sees the same page.
+func (u *ui) signOut(w http.ResponseWriter, r *http.Request) {
+	v := &visit{ui: u, w: w, r: r}
+	var out struct {
+		Provider *string `json:"provider_sign_out_url"`
+	}
+	header, err := v.send(http.MethodDelete, "/api/v1/session", nil, &out)
+	if err != nil && !isRefusal(err, "unauthenticated") {
+		v.fail(err)
+		return
+	}
+	for _, c := range header.Values("Set-Cookie") {
+		w.Header().Add("Set-Cookie", c)
+	}
+	provider := ""
+	if out.Provider != nil {
+		provider = *out.Provider
+	}
+	if err := v.show(http.StatusOK, "signed-out", "Signed out", provider); err != nil {
+		v.fail(err)
+	}
+}
