@@ -3,7 +3,9 @@ package database
 import (
 	"errors"
 	"net/netip"
+	"net/url"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -11,8 +13,8 @@ import (
 
 // Secure reports how the connection to another host is protected. The warning says what is missing. Without an sslmode,
 // PostgreSQL clients go on unencrypted if the server does not offer encryption, and nobody notices. So this is an error.
-func Secure(url string) (warning string, err error) {
-	cfg, err := pgx.ParseConfig(url)
+func Secure(connection string) (warning string, err error) {
+	cfg, err := pgx.ParseConfig(connection)
 	if err != nil {
 		return "", err // without the password
 	}
@@ -32,7 +34,7 @@ func Secure(url string) (warning string, err error) {
 	switch {
 	case !remote:
 		return "", nil
-	case !strings.Contains(url, "sslmode") && os.Getenv("PGSSLMODE") == "":
+	case plain && !namesMode(connection) && os.Getenv("PGSSLMODE") == "":
 		return "", errors.New("the database is on another host, so add sslmode to its URL: verify-full encrypts and checks the server, require only encrypts, disable does neither")
 	case plain:
 		return "the connection to the database can be unencrypted: use sslmode=verify-full", nil
@@ -40,6 +42,21 @@ func Secure(url string) (warning string, err error) {
 		return "the name or the certificate of the database is not checked: use sslmode=verify-full", nil
 	}
 	return "", nil
+}
+
+// quoted is what can contain spaces in the form key=value: a value in quotes, or a character after a backslash.
+var (
+	quoted  = regexp.MustCompile(`(?s)'(\\.|[^'\\])*'|\\.`)
+	modeKey = regexp.MustCompile(`(^|\s)sslmode\s*=`)
+)
+
+// namesMode reports whether the connection string has the parameter sslmode, as a URL or as key=value.
+func namesMode(s string) bool {
+	if strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://") {
+		u, err := url.Parse(s)
+		return err == nil && u.Query().Has("sslmode")
+	}
+	return modeKey.MatchString(quoted.ReplaceAllString(s, "x"))
 }
 
 // local reports whether nothing leaves this computer: a Unix socket or a loopback address.
