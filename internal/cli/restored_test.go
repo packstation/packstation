@@ -108,15 +108,21 @@ func TestRestored(t *testing.T) {
 
 	refused("run packstation restored first", "serve")
 	refused("run packstation restored first", "block-user", "ada")
-	must("restore mode is on\nended: 0 sessions, 0 join tokens, 0 setup codes\nlook at exported audit events since: 2", "restored")
+	must("restore mode is on\nended: 0 sessions, 0 join tokens, 0 setup codes, 0 unfinished releases\nlook at exported audit events since: 2", "restored")
 	must("policy: policy-1001 is now policy-2001", "restored") // twice does no harm
 	must("  \"group admins\"\n", "restored")
 	refused("no user", "block-user", "ada") // the other commands work again
 
-	// An upload that ran out of time waits until restore mode is over, without a restart.
+	// An upload that ran out of time and a copy of a released file wait until restore mode is over, without a restart.
 	for _, sql := range []string{
 		"INSERT INTO users (id, issuer, subject) VALUES ('usr_1', 'i', 'ada')",
 		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_1', 'usr_1', '{}', 'f', '{main}', now() - interval '3 days', 'RECEIVING', now() - interval '3 days')",
+		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_2', 'usr_1', '{}', 'f', '{main}', now(), 'RELEASING', now())",
+		"INSERT INTO objects (id, submission_id, storage_key, digest, bytes) VALUES ('obj_2', 'sub_2', repeat('a', 32), repeat('a', 64), 1)",
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
+			SELECT 'evl_2', 'sub_2', false, max(version), repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'rule', now() FROM policy_versions`,
+		"INSERT INTO authorizations (id, evaluation_id, policy_rule) VALUES ('aut_2', 'evl_2', 'r')",
+		"INSERT INTO jobs (id, submission_id, uploader, kind, authorization_id) VALUES ('job_2', 'sub_2', 'usr_1', 'release', 'aut_2')",
 	} {
 		exec(sql)
 	}
@@ -128,9 +134,14 @@ func TestRestored(t *testing.T) {
 	if strings.Contains(logs.String(), "cancelled") {
 		t.Errorf("an upload was cancelled in restore mode:\n%s", logs)
 	}
+	const copied = "cannot copy a file to the release store" // there are no bytes to copy
+	if strings.Contains(logs.String(), copied) {
+		t.Errorf("a file was copied in restore mode:\n%s", logs)
+	}
 	exec("UPDATE instance SET finished_at = now()")
 	says(logs, "restore mode is over")
 	says(logs, "not complete in time")
+	says(logs, copied)
 }
 
 func TestMovedDatabase(t *testing.T) {

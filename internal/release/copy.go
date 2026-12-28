@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/id"
 	"github.com/podcd/packstation/internal/queue"
 	"github.com/podcd/packstation/internal/storage"
@@ -129,7 +130,8 @@ func (m *Releases) copy(ctx context.Context, j queue.Job, asked time.Time) (ok b
 		}
 		return true
 	}
-	if ctx.Err() != nil { // the server stops, which is not the fault of this file
+	if ctx.Err() != nil || errors.Is(err, database.ErrRestoring) || errors.Is(err, database.ErrRestored) {
+		// The server stops or restore mode is on, which is not the fault of this file.
 		if err := m.Queue.Return(ending, j.Hold, by); err != nil && !errors.Is(err, queue.ErrNotHeld) {
 			log.Error("cannot give back an interrupted copy", "error", err)
 		}
@@ -227,9 +229,13 @@ func (c *checked) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// record ends the job and creates the release. Before this, nobody can download the copy.
+// record ends the job and creates the release. Before this, nobody can download the copy. In restore mode, that
+// has to wait: a release can have been requested at the moment when the mode began.
 func (m *Releases) record(ctx context.Context, j queue.Job, key string, by audit.Source) error {
 	return pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
+		if err := database.Available(ctx, tx); err != nil {
+			return err
+		}
 		if _, err := queue.Finish(ctx, tx, j.Hold, by); err != nil {
 			return err
 		}

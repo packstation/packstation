@@ -3397,7 +3397,7 @@ components:
             - A user was blocked or unblocked: `user_id`
             - A policy was saved: `policy_version`
             - A compliance form was saved: `form_version`
-            - The database was restored: `newest_event_at`, the time of the last event before it; the numbers of ended `sessions`, `join_tokens` and `setup_codes`; `previous_policy_version` and `policy_version`
+            - The database was restored: `newest_event_at`, the time of the last event before it; the numbers of ended `sessions`, `join_tokens`, `setup_codes` and `unfinished_releases`; `previous_policy_version` and `policy_version`
             - Restore mode was turned off: `restored_at`
           examples: [{grant_id: grt_1Xa7dJ4pQe8Z, role: releaser, group: research, expires_at: null}]
         reason: {type: [string, "null"]}

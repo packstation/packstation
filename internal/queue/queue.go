@@ -322,6 +322,29 @@ func (q *Queue) GiveUp(ctx context.Context, h Hold, message string, by audit.Sou
 	return err
 }
 
+// StopReleases ends all releases whose file is not copied yet, also those that a server works on now. Their submissions
+// move to ReleaseFailed for this reason. It returns how many there were.
+func StopReleases(ctx context.Context, tx pgx.Tx, reason, correlationID string) (int, error) {
+	fail := func(err error) (int, error) { return 0, fmt.Errorf("stop releases: %w", err) }
+	rows, err := tx.Query(ctx, "SELECT id FROM submissions WHERE state = $1 ORDER BY id FOR UPDATE", workflow.Releasing)
+	if err != nil {
+		return fail(err)
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE jobs SET status = 'failed', error = $2 WHERE submission_id = ANY ($1) AND kind = 'release' AND status IN ('waiting', 'running')", all, reason); err != nil {
+		return fail(err)
+	}
+	for _, submission := range all {
+		if err := workflow.Move(ctx, tx, workflow.Step{Source: system(correlationID), Submission: submission, To: workflow.ReleaseFailed, Reason: reason}); err != nil {
+			return fail(err)
+		}
+	}
+	return len(all), nil
+}
+
 // Return gives a job back that was interrupted, for example because the holder is stopped. The attempt does not count.
 // After maxReturns, it is a failed attempt.
 //

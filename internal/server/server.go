@@ -129,7 +129,7 @@ func (a *api) routes() []route {
 		{pattern: "GET /api/v1/submissions/{id}/history", action: "submission.read_history", query: []string{"limit", "cursor"}, handler: a.listHistory, needs: seeSubmissions},
 		{pattern: "GET /api/v1/submissions/{id}/inspections", action: "submission.read_inspections", query: []string{"limit", "cursor"}, handler: a.listInspections, needs: seeSubmissions},
 		{pattern: "POST /api/v1/submissions/{id}/retry", action: "submission.retry", handler: a.retrySubmission, needs: []access.Permission{access.SubmissionsRetry}, paused: true},
-		{pattern: "POST /api/v1/submissions/{id}/release", action: "submission.release", handler: a.releaseSubmission, needs: []access.Permission{access.SubmissionsRelease}},
+		{pattern: "POST /api/v1/submissions/{id}/release", action: "submission.release", handler: a.releaseSubmission, needs: []access.Permission{access.SubmissionsRelease}, paused: true},
 		{pattern: "POST /api/v1/submissions/{id}/reject", action: "submission.reject", handler: a.rejectSubmission, needs: []access.Permission{access.SubmissionsReject}},
 		{pattern: "PUT /api/v1/submissions/{id}/content", action: "submission.store", handler: a.uploadContent, needs: []access.Permission{access.SubmissionsCreate}, paused: true},
 		{pattern: "POST /api/v1/submissions/{id}/cancel", action: "submission.cancel", handler: a.cancelSubmission, needs: []access.Permission{access.SubmissionsCancelOwn}},

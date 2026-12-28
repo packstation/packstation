@@ -244,7 +244,7 @@ A restored database is out of date: users that you blocked after the backup can 
     docker compose -f main.yaml run --rm main restored
     ```
 
-    This ends all browser sessions, join tokens and setup codes. The output lists the admins of the restored database.
+    This ends all browser sessions, join tokens and setup codes, and stops releases that were not complete. The output lists the admins of the restored database.
 
 3. **Block former admins.** An admin that you removed after the backup is an admin again. Repeat for each one:
 
@@ -258,17 +258,19 @@ A restored database is out of date: users that you blocked after the backup can 
     docker compose -f main.yaml up -d
     ```
 
-    Everyone except admins sees that Packstation was restored. Their API requests, and those of service accounts, get `503` with `restore_mode`. Uploads and scans are paused, also for admins.
+    Everyone except admins sees that Packstation was restored. Their API requests, and those of service accounts, get `503` with `restore_mode`. Uploads, scans and releases are paused, also for admins.
 
 5. **Find the lost changes** in the exported events. `since` is the time from step 2:
 
     ```bash
     jq -c --arg since 2026-12-28T18:00:00Z 'select(.time[:19] >= $since[:19] and .result == "ok" and (.action |
       IN("user.block", "grant.delete", "grant.update", "group.delete", "group.remove_member", "token.revoke", "service_account.update",
-        "service_account.disable", "local_user.update", "local_user.setup_code", "component.delete", "policy.save"))) | {time, action, details}' events.jsonl
+        "service_account.disable", "local_user.update", "local_user.setup_code", "component.delete", "policy.save", "submission.reject", "submission.cancel"))) | {time, action, submission_id, details}' events.jsonl
     ```
 
-    Repeat each change in the browser or with the API. For `local_user.setup_code`, create a new setup code, because the old password works again.
+    Repeat each change in the browser or with the API. For `local_user.setup_code`, create a new setup code, because the old password works again. For `submission.cancel`, reject the file, because an admin cannot cancel it.
+
+    Files whose release was stopped are in the release queue under **Needs a retry**. Packstation evaluates them again when you retry them after step 6. Reject those that should not be released.
 
     Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers.
 
@@ -279,7 +281,7 @@ A restored database is out of date: users that you blocked after the backup can 
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' https://packstation.example.org/api/v1/restore/finish -d "{\"restored_at\": $at}"
     ```
 
-    Packstation continues without a restart. Files that were uploaded after the backup have to be uploaded again. Packstation deletes the old copies from quarantine, unless there are more than 100. Then it logs an error, and you have to delete them.
+    Packstation continues without a restart. Files that were uploaded after the backup have to be uploaded again, and files that were released after it need a new release. Packstation deletes the old copies from quarantine and the release store, unless one of them has more than 100. Then it logs an error, and you have to delete them.
 
 Restore mode should not last longer than a week. Workers cannot renew their certificates meanwhile, and have to join again if one expires.
 

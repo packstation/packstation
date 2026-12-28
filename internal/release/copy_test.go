@@ -24,9 +24,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/database/dbtest"
 	"github.com/podcd/packstation/internal/inspection"
 	"github.com/podcd/packstation/internal/queue"
+	"github.com/podcd/packstation/internal/restore"
 	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/storage/filesystem"
 	"github.com/podcd/packstation/internal/workflow"
@@ -865,6 +867,78 @@ func TestOnlyTheHolderRecords(t *testing.T) {
 	if e.state(submission) != "RELEASING" || len(e.files()) != 0 {
 		t.Errorf("state %s, %d files", e.state(submission), len(e.files()))
 	}
+}
+
+// In a database from a backup, every file that was released later has no record.
+func TestCleanInRestoreMode(t *testing.T) {
+	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})
+	if err := e.Store.Create(t.Context(), storage.NewKey(), strings.NewReader("newer")); err != nil {
+		t.Fatal(err)
+	}
+	e.age()
+	e.exec("UPDATE instance SET restored_at = clock_timestamp()")
+	if err := e.Clean(t.Context()); !errors.Is(err, database.ErrRestoring) || len(e.files()) != 1 {
+		t.Errorf("in restore mode: %v, %d files", err, len(e.files()))
+	}
+	e.exec("UPDATE instance SET finished_at = clock_timestamp()")
+	e.clean()
+	if n := len(e.files()); n != 0 {
+		t.Errorf("after it: %d files", n)
+	}
+}
+
+// The database is restored while a file is copied. The copy does not complete the release, also not after restore mode.
+func TestRestoreDuringACopy(t *testing.T) {
+	for _, finished := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restore mode is over: %t", finished), func(t *testing.T) {
+			e := setup(t, queue.Config{Hold: time.Minute, Attempts: 3})
+			submission, _ := e.file()
+			m := *e.Releases
+			m.Store = &faulty{Store: e.Store, create: func(ctx context.Context, key string, r io.Reader) error {
+				err := e.Store.Create(ctx, key, r)
+				if err := pgx.BeginFunc(ctx, e.DB, func(tx pgx.Tx) error {
+					_, err := restore.Begin(ctx, tx, audit.Source{Actor: audit.Actor{Type: audit.Operator, Name: "root"}, CorrelationID: "c"})
+					return err
+				}); err != nil {
+					t.Error(err)
+				}
+				if finished {
+					e.exec("UPDATE instance SET finished_at = clock_timestamp()")
+				}
+				return err
+			}}
+			if _, err := m.attempt(t.Context(), "main-test"); err != nil {
+				t.Fatal(err)
+			}
+			got := e.value("SELECT concat_ws(' ', s.state, j.status, (SELECT count(*) FROM releases), s.state_reason) FROM submissions s JOIN jobs j ON j.submission_id = s.id AND j.kind = 'release' WHERE s.id = $1", submission)
+			if got != "RELEASE_FAILED failed 0 The database was restored." || len(e.files()) != 0 {
+				t.Errorf("%s, %d files", got, len(e.files()))
+			}
+		})
+	}
+}
+
+// A release was requested when restore mode began, so its job is still there. It is copied after the mode, and that costs
+// it no attempt.
+func TestRestoreModeDuringACopy(t *testing.T) {
+	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})
+	submission, _ := e.file()
+	m := *e.Releases
+	m.Store = &faulty{Store: e.Store, create: func(ctx context.Context, key string, r io.Reader) error {
+		err := e.Store.Create(ctx, key, r)
+		e.exec("UPDATE instance SET restored_at = clock_timestamp()")
+		return err
+	}}
+	if ok, err := m.attempt(t.Context(), "main-test"); !ok || err != nil { // the stores work
+		t.Fatalf("the attempt returned %t, %v", ok, err)
+	}
+	got := e.value("SELECT concat_ws(' ', s.state, j.status, j.attempts - j.returned, (SELECT count(*) FROM releases)) FROM submissions s JOIN jobs j ON j.submission_id = s.id AND j.kind = 'release' WHERE s.id = $1", submission)
+	if got != "RELEASING waiting 0 0" || len(e.files()) != 0 {
+		t.Errorf("in restore mode: %s, %d files", got, len(e.files()))
+	}
+	e.exec("UPDATE instance SET finished_at = clock_timestamp()")
+	e.attempt(true)
+	e.released(submission)
 }
 
 func TestExpiryDuringACopy(t *testing.T) {
