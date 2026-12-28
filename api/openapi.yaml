@@ -2672,7 +2672,7 @@ components:
           oneOf:
             - $ref: "#/components/schemas/User"
             - type: "null"
-        reason: {type: [string, "null"], description: "Why, for people. It never names the policy rule."}
+        reason: {type: [string, "null"], description: "Why, for people. It never names the policy rule. With `RELEASING` and `RELEASED` in `to`, it is `null` without `submissions:read`."}
 
     FoundUser:
       type: object
@@ -2770,7 +2770,7 @@ components:
         state: {$ref: "#/components/schemas/State"}
         state_reason:
           type: [string, "null"]
-          description: Why the submission is in this state, for people. For example the reason of a rejection, or what failed. It never names the policy rule.
+          description: Why the submission is in this state, for people. For example the reason of a rejection, or what failed. It never names the policy rule. In `RELEASING` and `RELEASED`, it is `null` without `submissions:read`.
         filename: {type: string}
         uploader:
           type: object

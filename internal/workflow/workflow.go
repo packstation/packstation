@@ -39,6 +39,10 @@ var States = []State{
 	Rejected, Cancelled, Revoked, Expired,
 }
 
+// ReasonHidden reports whether the reason for this state is only for users who can read all submissions of the uploader. The
+// reason of a release can say something about a scan result or about other people.
+func (s State) ReasonHidden() bool { return s == Releasing || s == Released }
+
 // WhereOpen is a condition for submissions that somebody or something still has to work on. An index has the same one.
 const WhereOpen = "state NOT IN ('RELEASED', 'REJECTED', 'CANCELLED', 'REVOKED', 'EXPIRED')"
 
@@ -141,7 +145,7 @@ type Step struct {
 	Source       audit.Source
 	Submission   string
 	To           State
-	Reason       string // shown to everyone who can read the submission, so it must not name a policy rule
+	Reason       string // shown to everyone who can read the submission, so it must not name a policy rule; see ReasonHidden
 	EvaluationID string // the evaluation that decided, if one did
 }
 

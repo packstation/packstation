@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/submission"
 	"github.com/podcd/packstation/internal/workflow"
 )
@@ -283,6 +284,45 @@ func TestHistory(t *testing.T) {
 	if got := show(call(t, h, "ada:staff", "GET", submissions+"/"+id+"/history?limit=3&cursor="+next, "")); len(first.items()) != 3 || got != "<nil>>RECEIVING person <nil> <nil> false" {
 		t.Errorf("second page: %s", got)
 	}
+}
+
+// The reason of a release can name people or a finding, so the uploader must not see it.
+func TestReasonOfAReleaseIsHidden(t *testing.T) {
+	h, db := newUploads(t)
+	const secret = "the finding is known"
+	step := func(id string, to workflow.State, actor, reason string) {
+		t.Helper()
+		by := audit.Source{Actor: audit.Actor{Type: actor}, CorrelationID: "c"}
+		if actor == "user" {
+			by.Actor.ID, by.Actor.Source = "usr_bob", "i"
+		}
+		if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+			return workflow.Move(t.Context(), tx, workflow.Step{Source: by, Submission: id, To: to, Reason: reason})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := create(t, h, "ada:staff", "a.pdf")
+	move(t, db, id, workflow.Quarantined, workflow.Inspecting, workflow.Evaluating, workflow.PendingRelease)
+	look := func(when string, hidden bool) {
+		t.Helper()
+		for who, sees := range map[string]bool{"ada:staff": !hidden, "bob:leads": true, "ada:leads": true} {
+			for _, path := range []string{"", "/history"} {
+				if a := call(t, h, who, "GET", submissions+"/"+id+path, ""); a.Code != 200 || strings.Contains(a.Body.String(), secret) != sees {
+					t.Errorf("%s, %s%s: %d %s", when, who, path, a.Code, a.Body)
+				}
+			}
+			if a := call(t, h, who, "GET", submissions, ""); strings.Contains(a.Body.String(), secret) != sees {
+				t.Errorf("%s, list of %s: %s", when, who, a.Body)
+			}
+		}
+	}
+	step(id, workflow.Releasing, "user", secret)
+	look("releasing", true)
+	step(id, workflow.Released, "system", secret)
+	look("released", true)
+	step(id, workflow.Revoked, "user", secret) // the uploader has to know why
+	look("revoked", false)
 }
 
 func TestLateUploadsAreCancelled(t *testing.T) {

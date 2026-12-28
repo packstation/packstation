@@ -357,6 +357,8 @@ func (m *Submissions) scan(row pgx.CollectableRow) (Submission, error) {
 	s.Uploader.Person = *access.NewPerson(person[0], person[1], person[2], person[3])
 	if full {
 		s.Uploader.Email = &email
+	} else if s.State.ReasonHidden() {
+		s.StateReason = nil
 	}
 	if object != nil {
 		s.Object = &Object{*object, Digest{"sha256", digest}, bytes}
@@ -491,7 +493,8 @@ type HistoryPosition struct {
 // Position returns where a page that ends with this change stops.
 func (c StateChange) Position() HistoryPosition { return HistoryPosition{c.seq} }
 
-// History returns the changes of state, newest first. full says whether user sees who made them.
+// History returns the changes of state, newest first. full says whether the caller sees who made them, and why a file was
+// released.
 func (m *Submissions) History(ctx context.Context, id string, full bool, after *HistoryPosition, limit int) ([]StateChange, error) {
 	var before *int64
 	if after != nil {
@@ -512,6 +515,8 @@ func (m *Submissions) History(ctx context.Context, id string, full bool, after *
 		if full {
 			who := access.NewPerson(p[0], p[1], p[2], p[3])
 			c.User = &who
+		} else if c.To.ReasonHidden() {
+			c.Reason = nil
 		}
 		return c, err
 	})
