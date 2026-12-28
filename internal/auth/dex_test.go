@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -26,7 +27,7 @@ func TestDex(t *testing.T) {
 		}
 		req.SetBasicAuth(client, client+"-secret")
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		res, err := http.DefaultClient.Do(req) //nolint:gosec // as above
+		res, err := (&http.Client{Timeout: 10 * time.Second}).Do(req) //nolint:gosec // as above
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,10 +53,15 @@ func TestDex(t *testing.T) {
 	if age := time.Since(got.IssuedAt); age < -time.Second || age > time.Minute {
 		t.Errorf("person: issued at %v", got.IssuedAt)
 	}
-	got.IssuedAt = time.Time{}
+	if got.Expires.Before(time.Now()) {
+		t.Errorf("person: expires at %v", got.Expires)
+	}
+	got.IssuedAt, got.Expires = time.Time{}, time.Time{}
 	if got.Subject == "" || !reflect.DeepEqual(got, want) {
 		t.Errorf("person: got %+v, want %+v", got, want)
 	}
+
+	t.Run("browser", func(t *testing.T) { testDexBrowser(t, v) })
 
 	// A program has no name and no groups, so it gets its rights by user ID.
 	program := url.Values{"grant_type": {"client_credentials"}, "scope": {"openid" + forPackstation}}
@@ -71,5 +77,50 @@ func TestDex(t *testing.T) {
 	program.Set("scope", "openid")
 	if got, err := v.Verify(t.Context(), token("ci", program)); err == nil {
 		t.Errorf("a token for another audience is accepted: %+v", got)
+	}
+}
+
+// testDexBrowser goes the way of a browser. The person is one that Dex has for tests, who signs in without a password.
+func testDexBrowser(t *testing.T, v *Verifier) {
+	const redirect = "https://packstation.example/sign-in/callback"
+	b := v.Browser("ui", "ui-secret", redirect, []string{"openid", "profile", "email", "groups", "offline_access", "audience:server:client_id:packstation"})
+	at := Attempt{State: "state", Nonce: "nonce", Verifier: strings.Repeat("v", 43)}
+	page, err := b.URL(t.Context(), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back *url.URL
+	browser := http.Client{Timeout: 10 * time.Second, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
+		if strings.HasPrefix(r.URL.String(), redirect) {
+			back = r.URL
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, page+"&connector_id=mock", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := browser.Do(r) //nolint:gosec // the address comes from the test script
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if back == nil || back.Query().Get("state") != at.State {
+		t.Fatalf("Dex did not send the browser back, but to %v", back)
+	}
+	g, err := b.Finish(t.Context(), back.Query().Get("code"), at)
+	if err != nil || g.Token.Name != "Kilgore Trout" || !reflect.DeepEqual(g.Token.Groups, []string{"authors"}) || g.Refresh == "" {
+		t.Fatalf("got %+v, %v", g, err)
+	}
+	next, err := b.Refresh(t.Context(), g.Refresh)
+	if err != nil || next.Token.Subject != g.Token.Subject || next.Refresh == "" {
+		t.Errorf("refresh: %+v, %v", next, err)
+	}
+	if _, err := b.Refresh(t.Context(), "wrong"); !errors.Is(err, ErrRefused) {
+		t.Errorf("a wrong refresh token: %v", err)
+	}
+	if _, err := v.Browser("ui", "wrong", redirect, nil).Refresh(t.Context(), next.Refresh); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("a wrong secret: %v", err)
 	}
 }

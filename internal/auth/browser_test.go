@@ -1,0 +1,138 @@
+package auth_test
+
+import (
+	"errors"
+	"log/slog"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/auth/authtest"
+)
+
+func browser(p *authtest.Provider, allowHTTP bool) *auth.Browser {
+	v := auth.New(auth.Config{Issuer: p.URL, Audiences: []string{"packstation"}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: allowHTTP, Log: slog.New(slog.DiscardHandler)})
+	return v.Browser(authtest.ClientID, authtest.Secret, authtest.Redirect, []string{"openid", "groups"})
+}
+
+var attempt = auth.Attempt{State: "s", Nonce: "n", Verifier: strings.Repeat("v", 43)}
+
+func TestSignInAndRefresh(t *testing.T) {
+	p := authtest.New(t)
+	b := browser(p, true)
+	if got := b.SignOutURL(); got != "" {
+		t.Errorf("sign-out before the provider has answered: %s", got)
+	}
+	page, err := b.URL(t.Context(), attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(page)
+	if q := u.Query(); q.Get("scope") != "openid groups" || strings.Contains(page, attempt.Verifier) || strings.Contains(page, authtest.Secret) {
+		t.Errorf("page: %s", page)
+	}
+	code, _ := p.SignIn(t, page)
+	g, err := b.Finish(t.Context(), code, attempt)
+	if err != nil || g.Token.Subject != "ada" || g.Token.Name != "Ada" || g.Refresh == "" || g.Token.Expires.IsZero() {
+		t.Fatalf("got %+v, %v", g, err)
+	}
+	if _, err := b.Finish(t.Context(), code, attempt); !errors.Is(err, auth.ErrRefused) {
+		t.Errorf("a code used twice: %v", err)
+	}
+	p.Set(func() { p.Access["groups"] = []string{"others"} })
+	next, err := b.Refresh(t.Context(), g.Refresh)
+	if err != nil || next.Token.Groups[0] != "others" || next.Refresh == g.Refresh {
+		t.Errorf("refresh: %+v, %v", next, err)
+	}
+	if _, err := b.Refresh(t.Context(), g.Refresh); !errors.Is(err, auth.ErrRefused) {
+		t.Errorf("an old refresh token: %v", err)
+	}
+	p.Set(func() { p.NoRefresh = true })
+	if same, err := b.Refresh(t.Context(), next.Refresh); err != nil || same.Refresh != next.Refresh {
+		t.Errorf("without a new refresh token, the old one stays: %+v, %v", same, err)
+	}
+	if got := b.SignOutURL(); got != p.URL+"/logout?client_id=ui" {
+		t.Errorf("sign-out: %s", got)
+	}
+}
+
+// Each of these is a token or an answer that does not belong to this sign-in.
+func TestSignInRefused(t *testing.T) {
+	for name, tt := range map[string]struct {
+		change func(*authtest.Provider)
+		want   error
+		text   string
+	}{
+		"ID token for another application": {func(p *authtest.Provider) { p.ID["aud"] = "other" }, auth.ErrRefused, "is for"},
+		"ID token of another sign-in":      {func(p *authtest.Provider) { p.ID["nonce"] = "other" }, auth.ErrRefused, "another sign-in"},
+		"ID token without nonce":           {func(p *authtest.Provider) { delete(p.ID, "nonce"); p.ID["nonce"] = nil }, auth.ErrRefused, "another sign-in"},
+		"ID token of another person":       {func(p *authtest.Provider) { p.ID["sub"] = "eve" }, auth.ErrRefused, "same user ID"},
+		"ID token of another issuer":       {func(p *authtest.Provider) { p.ID["iss"] = "https://other" }, auth.ErrRefused, "ID token"},
+		"ID token has expired":             {func(p *authtest.Provider) { p.ID["exp"] = 1 }, auth.ErrRefused, "expired"},
+		"access token for another API":     {func(p *authtest.Provider) { p.Access["aud"] = "other" }, auth.ErrRefused, "issued for"},
+		"access token of another issuer":   {func(p *authtest.Provider) { p.Access["iss"] = "https://other" }, auth.ErrRefused, "access token"},
+		"the provider refuses":             {func(p *authtest.Provider) { p.Refuse = "invalid_grant" }, auth.ErrRefused, "description of the provider"},
+		"the secret is wrong":              {func(p *authtest.Provider) { p.Refuse = "invalid_client" }, auth.ErrUnavailable, "invalid_client"},
+		"the provider fails":               {func(p *authtest.Provider) { p.Down = true }, auth.ErrUnavailable, "502"},
+		"the provider has gone":            {func(p *authtest.Provider) { p.Close() }, auth.ErrUnavailable, "refused"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := authtest.New(t)
+			b := browser(p, true)
+			page, err := b.URL(t.Context(), attempt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, _ := p.SignIn(t, page)
+			if name == "the provider has gone" {
+				tt.change(p)
+			} else {
+				p.Set(func() { tt.change(p) })
+			}
+			_, err = b.Finish(t.Context(), code, attempt)
+			if !errors.Is(err, tt.want) || !strings.Contains(err.Error(), tt.text) || errors.Is(err, auth.ErrRefused) == errors.Is(err, auth.ErrUnavailable) {
+				t.Errorf("got %v, want %v with %q", err, tt.want, tt.text)
+			}
+			if strings.Contains(err.Error(), authtest.Secret) || strings.Contains(err.Error(), code) {
+				t.Errorf("the error shows a secret: %v", err)
+			}
+		})
+	}
+}
+
+func TestAddressesOfTheProvider(t *testing.T) {
+	for _, address := range []string{"", "javascript:alert(1)", "ftp://sso/x", "/authorize"} {
+		for _, name := range []string{"authorization_endpoint", "token_endpoint", "end_session_endpoint"} {
+			p := authtest.New(t)
+			p.Discovery = authtest.Claims{name: address}
+			b := browser(p, true)
+			page, err := b.URL(t.Context(), attempt)
+			if name == "end_session_endpoint" {
+				if got := b.SignOutURL(); err != nil || got != "" {
+					t.Errorf("sign-out at %q: %s, %v", address, got, err)
+				}
+			} else if !errors.Is(err, auth.ErrUnavailable) {
+				t.Errorf("%s %q: %s, %v", name, address, page, err)
+			}
+		}
+	}
+	if _, err := browser(authtest.New(t), false).URL(t.Context(), attempt); !errors.Is(err, auth.ErrUnavailable) {
+		t.Errorf("http without allowHttp: %v", err)
+	}
+}
+
+func TestSecretInTheForm(t *testing.T) {
+	p := authtest.New(t)
+	p.Discovery = authtest.Claims{"token_endpoint_auth_methods_supported": []string{"client_secret_post"}}
+	b := browser(p, true)
+	page, err := b.URL(t.Context(), attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := p.SignIn(t, page)
+	// The stand-in takes the secret only from the header, so it shows that the header is not used.
+	if _, err := b.Finish(t.Context(), code, attempt); err == nil || !strings.Contains(err.Error(), "invalid_client") {
+		t.Errorf("got %v", err)
+	}
+}

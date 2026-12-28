@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // for ui.timeZone: a container may have no time zones
 
 	"go.yaml.in/yaml/v3"
 )
@@ -33,6 +34,14 @@ type Config struct {
 	// from (PACKSTATION_TRUSTED_PROXIES).
 	TrustedProxies []string `yaml:"trustedProxies"`
 	Jobs           Jobs     `yaml:"jobs"`
+	UI             UI       `yaml:"ui"`
+}
+
+// UI is what people see in the browser.
+type UI struct {
+	// PublicURL is the address that people open, such as https://packstation.example.org (PACKSTATION_UI_PUBLIC_URL).
+	PublicURL string `yaml:"publicUrl"`
+	TimeZone  string `yaml:"timeZone"` // of times and dates on pages (PACKSTATION_UI_TIME_ZONE)
 }
 
 // TLS is the certificate of the public API. Without it, the API is plain HTTP.
@@ -51,7 +60,14 @@ type Jobs struct {
 
 // Auth says who can sign in.
 type Auth struct {
-	OIDC OIDC `yaml:"oidc"`
+	OIDC    OIDC    `yaml:"oidc"`
+	Session Session `yaml:"session"`
+}
+
+// Session says how long a browser stays signed in.
+type Session struct {
+	Idle time.Duration `yaml:"idle"` // without a request (PACKSTATION_SESSION_IDLE)
+	Max  time.Duration `yaml:"max"`  // in total (PACKSTATION_SESSION_MAX)
 }
 
 // OIDC is the identity provider.
@@ -64,6 +80,12 @@ type OIDC struct {
 	// AllowHTTP permits an http:// issuer. Whoever can change the traffic can then sign in as anybody
 	// (PACKSTATION_OIDC_ALLOW_HTTP).
 	AllowHTTP bool `yaml:"allowHttp"`
+
+	// ClientID is the application for sign-in with a browser. Without it, there is none (PACKSTATION_OIDC_CLIENT_ID).
+	ClientID     string `yaml:"clientId"`
+	ClientSecret string `yaml:"clientSecret"` // (PACKSTATION_OIDC_CLIENT_SECRET)
+	// Scopes are requested when a person signs in (PACKSTATION_OIDC_SCOPES).
+	Scopes []string `yaml:"scopes"`
 }
 
 // Log configures the log output.
@@ -113,8 +135,12 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 	// Loopback by default: without TLS, tokens and files would cross the network unencrypted.
 	cfg := Config{
 		Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
-		Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}},
+		Auth: Auth{
+			OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: []string{"openid", "profile", "email", "offline_access"}},
+			Session{Idle: time.Hour, Max: 12 * time.Hour},
+		},
 		Jobs: Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second},
+		UI:   UI{TimeZone: "UTC"},
 	}
 	if path != "" {
 		data, err := os.ReadFile(path) // #nosec G304 -- the operator names the file
@@ -137,6 +163,10 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"OIDC_ISSUER":              &cfg.Auth.OIDC.Issuer,
 		"OIDC_USER_ID_CLAIM":       &cfg.Auth.OIDC.UserIDClaim,
 		"OIDC_GROUPS_CLAIM":        &cfg.Auth.OIDC.GroupsClaim,
+		"OIDC_CLIENT_ID":           &cfg.Auth.OIDC.ClientID,
+		"OIDC_CLIENT_SECRET":       &cfg.Auth.OIDC.ClientSecret,
+		"UI_PUBLIC_URL":            &cfg.UI.PublicURL,
+		"UI_TIME_ZONE":             &cfg.UI.TimeZone,
 		"QUARANTINE_PATH":          &cfg.Storage.Quarantine.Path,
 		"QUARANTINE_S3_ENDPOINT":   &cfg.Storage.Quarantine.S3.Endpoint,
 		"QUARANTINE_S3_REGION":     &cfg.Storage.Quarantine.S3.Region,
@@ -156,6 +186,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 	}
 	for name, field := range map[string]*[]string{
 		"PACKSTATION_OIDC_API_AUDIENCES": &cfg.Auth.OIDC.APIAudiences,
+		"PACKSTATION_OIDC_SCOPES":        &cfg.Auth.OIDC.Scopes,
 		"PACKSTATION_TRUSTED_PROXIES":    &cfg.TrustedProxies,
 	} {
 		if v, ok := env(name); ok {
@@ -184,6 +215,8 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"PACKSTATION_JOBS_HOLD":          &cfg.Jobs.Hold,
 		"PACKSTATION_JOBS_MAX_SCAN_TIME": &cfg.Jobs.MaxScanTime,
 		"PACKSTATION_JOBS_PAUSE":         &cfg.Jobs.Pause,
+		"PACKSTATION_SESSION_IDLE":       &cfg.Auth.Session.Idle,
+		"PACKSTATION_SESSION_MAX":        &cfg.Auth.Session.Max,
 	} {
 		if v, ok := env(name); ok {
 			d, err := time.ParseDuration(v)
@@ -229,6 +262,19 @@ func (c Config) CheckServe() error {
 	if err := c.Auth.OIDC.check(); err != nil {
 		return fmt.Errorf("auth.oidc: %w", err)
 	}
+	if err := c.UI.check(); err != nil {
+		return fmt.Errorf("ui: %w", err)
+	}
+	if o := c.Auth.OIDC; o.ClientID != "" && c.UI.PublicURL == "" {
+		return errors.New("auth.oidc.clientId: sign-in with a browser also needs ui.publicUrl")
+	} else if o.ClientID == "" && o.ClientSecret != "" {
+		return errors.New("auth.oidc.clientSecret is set, but not clientId")
+	} else if o.ClientID != "" && !slices.Contains(o.Scopes, "openid") {
+		return errors.New("auth.oidc.scopes must contain openid")
+	}
+	if s := c.Auth.Session; s.Idle < 5*time.Minute || s.Max < s.Idle {
+		return errors.New("auth.session: idle must be at least 5m, and max at least as long as idle")
+	}
 	if _, err := c.Proxies(); err != nil {
 		return err
 	}
@@ -256,6 +302,21 @@ func (c Config) CheckServe() error {
 	}
 	if q.Path == "" && r.Path == "" && q.S3.Bucket == r.S3.Bucket && host(q.S3.Endpoint) == host(r.S3.Endpoint) {
 		return errors.New("storage: quarantine and release need separate buckets")
+	}
+	return nil
+}
+
+func (u UI) check() error {
+	if _, err := time.LoadLocation(u.TimeZone); err != nil || u.TimeZone == "" || u.TimeZone == "Local" {
+		return fmt.Errorf("timeZone: %q is not a time zone such as Europe/Berlin", u.TimeZone)
+	}
+	if u.PublicURL == "" {
+		return nil
+	}
+	// Only over HTTPS do browsers accept the session cookie.
+	p, err := url.Parse(u.PublicURL)
+	if err != nil || p.Host == "" || p.Scheme != "https" || p.Scheme+"://"+p.Host != u.PublicURL {
+		return fmt.Errorf("publicUrl: %q is not an address such as https://packstation.example.org, without a path or a slash at the end", u.PublicURL)
 	}
 	return nil
 }

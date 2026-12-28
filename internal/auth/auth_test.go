@@ -155,6 +155,10 @@ func TestVerify(t *testing.T) {
 			continue
 		}
 		tt.want.Issuer = p.URL
+		if left := time.Until(got.Expires); left < 59*time.Minute || left > time.Hour {
+			t.Errorf("%s: expires at %v", name, got.Expires)
+		}
+		got.Expires = time.Time{}
 		if err != nil || !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: got %+v, %v, want %+v", name, got, err, tt.want)
 		}
@@ -298,6 +302,13 @@ func TestTheFirstCallerLeaves(t *testing.T) {
 	}
 	if _, err := v.Verify(ctx, p.token(t, nil)); err != nil {
 		t.Errorf("the keys: %v", err)
+	}
+}
+
+func TestPagesOnlyWithHTTPS(t *testing.T) {
+	b := New(Config{}).Browser("ui", "", "", nil)
+	if b.usable("http://sso.example.org/authorize") || !b.usable("https://sso.example.org/authorize") {
+		t.Error("the browser may only be sent to an https address")
 	}
 }
 

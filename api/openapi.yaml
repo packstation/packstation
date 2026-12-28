@@ -8,6 +8,8 @@ info:
     **Sign-in.** Send an access token from your identity provider: `Authorization: Bearer <token>`.
     `x-permission` on each operation names the permission it needs.
 
+    **Browser.** Open `/sign-in` to sign in at the identity provider. The browser gets a session cookie, which works in place of a token. If a request has an `Authorization` header, the cookie is ignored. A change with the cookie must come from Packstation's own pages: the browser has to send `Sec-Fetch-Site` or `Origin`, otherwise the answer is `403` with `cross_site`. A session ends after a time without requests. Send `X-Packstation-Background: true` with a request that a page makes by itself, so that it does not count.
+
     **Lists** return `items` and `next_cursor`. To get the next page, repeat the request with `cursor` set to that value. The last page has `next_cursor: null`.
 
     **Query parameters** that are unknown, empty or repeated get `400`, so a misspelled filter is not ignored.
@@ -25,7 +27,10 @@ servers:
   - url: /
 security:
   - token: []
+  - session: []
 tags:
+  - name: Sign-in
+    description: Sign in and out with a browser
   - name: You
     description: Who you are, and whom you can release to
   - name: Submissions
@@ -74,6 +79,113 @@ paths:
           description: Not ready. Logs and metrics name the part that failed.
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+
+  /sign-in:
+    get:
+      tags: [Sign-in]
+      operationId: signIn
+      summary: Start to sign in with a browser
+      description: Sends the browser to the identity provider. A cookie that is valid for 10 minutes connects the way back with this browser. The answer is `404` if sign-in with a browser is not configured.
+      x-permission: none
+      security: []
+      parameters:
+        - name: return_to
+          in: query
+          description: Where to go afterwards, a path on this instance such as `/downloads?q=report`. Without it, `/`.
+          schema: {type: string, minLength: 1, maxLength: 2048, pattern: "^/"}
+      responses:
+        "303":
+          description: To the identity provider
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Location: {required: true, schema: {type: string}}
+            Set-Cookie: {required: true, schema: {type: string}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /sign-in/callback:
+    get:
+      tags: [Sign-in]
+      operationId: finishSignIn
+      summary: Return from the identity provider
+      description: Only the identity provider sends browsers here. Register this address there as redirect URI. Parameters that are not listed are ignored.
+      x-permission: none
+      security: []
+      parameters:
+        - {name: state, in: query, schema: {type: string}}
+        - {name: code, in: query, schema: {type: string}}
+        - {name: error, in: query, description: Why the identity provider refused, schema: {type: string}}
+        - {name: iss, in: query, description: The issuer. It must be the configured one., schema: {type: string}}
+      responses:
+        "303":
+          description: Signed in, to the address in `return_to`
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Location: {required: true, schema: {type: string}}
+            Set-Cookie:
+              required: true
+              description: The session cookie `__Host-packstation`
+              schema: {type: string}
+        "400":
+          description: "`sign_in_failed`: the identity provider refused, more than 10 minutes have passed, or a different browser started. Start again at `/sign-in`."
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/session:
+    get:
+      tags: [Sign-in]
+      operationId: getSession
+      summary: Read when your session ends
+      description: Only for a browser session. With a token, the answer is `404`.
+      x-permission: none
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The session
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Session"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+    delete:
+      tags: [Sign-in]
+      operationId: signOut
+      summary: Sign out
+      description: Ends the session and removes the cookie. You may still be signed in at the identity provider. This works while the identity provider is down, too. With a token, the answer is `404`.
+      x-permission: none
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Signed out
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Set-Cookie: {required: true, description: Removes the session cookie, schema: {type: string}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [provider_sign_out_url]
+                properties:
+                  provider_sign_out_url:
+                    type: [string, "null"]
+                    format: uri
+                    description: Where to sign out at the identity provider. `null` if it has no such page.
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
 
   /api/v1/me:
     get:
@@ -1166,6 +1278,10 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-packstation
 
   parameters:
     SubmissionId:
@@ -1277,7 +1393,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Unauthenticated:
-      description: "`unauthenticated`: the token is missing, expired or not accepted"
+      description: "`unauthenticated`: there is no valid token and no valid session"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
         WWW-Authenticate:
@@ -1287,7 +1403,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Forbidden:
-      description: "`forbidden`: you can see it, but may not do this. `own_upload`: you cannot release your own upload."
+      description: "`forbidden`: you can see it, but may not do this. `own_upload`: you cannot release your own upload. `cross_site`: a change with a session cookie that did not come from Packstation's own pages."
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -1465,6 +1581,14 @@ components:
 
         Show it next to the name if there can be more than one source. The name comes from the token and can be any text.
       examples: ["https://sso.example.org"]
+
+    Session:
+      type: object
+      required: [created_at, idle_until, ends_at]
+      properties:
+        created_at: {type: string, format: date-time}
+        idle_until: {type: string, format: date-time, description: "The session ends at this time if there are no more requests. It is exact to about a minute."}
+        ends_at: {type: string, format: date-time, description: The session ends at this time at the latest}
 
     Me:
       type: object
@@ -2220,6 +2344,8 @@ components:
           enum:
             - bad_request
             - unauthenticated
+            - sign_in_failed
+            - cross_site
             - forbidden
             - own_upload
             - not_found

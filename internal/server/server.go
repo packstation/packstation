@@ -29,6 +29,8 @@ type Options struct {
 	Tokens interface {
 		Verify(ctx context.Context, raw string) (auth.Token, error)
 	}
+	// Browsers is nil if people cannot sign in with a browser.
+	Browsers *Browsers
 	// Ready reports whether the database and the stores can be reached.
 	Ready func(context.Context) error
 	// Proxies are the reverse proxies whose X-Forwarded-For names the client.
@@ -54,6 +56,11 @@ func (a *api) routes() []route {
 	return []route{
 		{pattern: "GET /healthz", public: health},
 		{pattern: "GET /readyz", public: a.readiness},
+
+		{pattern: "GET /sign-in", query: []string{"return_to"}, public: a.answer(a.signIn)},
+		{pattern: "GET " + callbackPath, public: a.answer(a.finishSignIn)},
+		{pattern: "GET /api/v1/session", action: "session.read", handler: a.readSession},
+		{pattern: "DELETE /api/v1/session", public: a.answer(a.signOut)},
 
 		{pattern: "GET /api/v1/me", action: "user.read", handler: a.me},
 		{pattern: "GET /api/v1/users", action: "user.list", query: []string{"q", "limit", "cursor"}, handler: a.searchUsers, needs: []access.Permission{access.SubmissionsRelease, access.AuditRead, access.RBACManage}},
@@ -89,7 +96,16 @@ func Handler(o Options) http.Handler {
 			mux.HandleFunc(r.pattern, a.signedIn(r))
 		}
 	}
-	return withCorrelationID(a.known(mux))
+	return withCorrelationID(a.sameSite(a.known(mux)))
+}
+
+// answer lets a public handler return its error.
+func (a *api) answer(h func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := h(w, r); err != nil {
+			a.fail(w, r, err)
+		}
+	}
 }
 
 // known answers a request for which there is no route with an error in the format of all others.

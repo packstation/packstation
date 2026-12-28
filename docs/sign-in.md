@@ -24,6 +24,39 @@ See [Configuration](configuration.md#sign-in) for all settings.
 > [!NOTE]
 > For Entra ID, set `auth.oidc.userIdClaim` to `oid`. Its `sub` claim is different in every application.
 
+## Sign-in with a browser
+
+Users open `/sign-in` and sign in at the provider. The browser then has a session cookie, and the tokens stay on the server.
+
+1. **Set up HTTPS** in Packstation or in a reverse proxy. Browsers do not accept the cookie over plain HTTP. See [TLS](configuration.md#tls).
+2. **Register a client** for the authorization code flow at the provider, with this redirect URI:
+
+    ```text
+    https://packstation.example.org/sign-in/callback
+    ```
+
+3. **Set the client ID and the public address:**
+
+    ```yaml
+    auth:
+      oidc:
+        clientId: packstation-ui
+    ui:
+      publicUrl: https://packstation.example.org
+    ```
+
+4. **Set the client secret** in `PACKSTATION_OIDC_CLIENT_SECRET`.
+5. **Check the tokens of this client.** Its access tokens need the audience of Packstation and the groups, and its ID tokens need the claim in `auth.oidc.userIdClaim`.
+
+If a sign-in fails, the browser shows only `sign_in_failed`. The log contains the reason.
+
+**Refresh tokens.** When the access token expires, Packstation uses a refresh token to get a new one with the current groups of the user. If the provider refuses, for example because the user was removed, the session ends. If the provider gives no refresh token, the user has to sign in again. Most providers need the scope `offline_access`. If yours does not know it, change `auth.oidc.scopes`.
+
+**Sign-out** ends the session in Packstation. The user can still be signed in at the provider.
+
+> [!NOTE]
+> With Dex, add `groups` and `audience:server:client_id:packstation` to `auth.oidc.scopes`. If users sign in with passwords that Dex stores itself, use PostgreSQL as the storage of Dex. With SQLite, Dex [stops responding](https://github.com/dexidp/dex/issues/4209) when a token is refreshed.
+
 ## LDAP
 
 Packstation does not connect to LDAP directly. Use a provider that supports it, such as Keycloak or [Dex](https://dexidp.io/docs/connectors/ldap/). If you only need LDAP, Dex is the smaller option.
@@ -36,14 +69,14 @@ Service accounts, such as a CI job that uploads files, use a client ID and secre
 
 ## Block a user
 
-To revoke access before the token expires, run on the host:
+To revoke access at once, also for a valid token or a browser session, run on the host:
 
 ```bash
 packstation block-user ada@example.org
 ```
 
-The user can be an email address, a Packstation user ID, or the user ID of the provider. A Packstation user ID always takes precedence. If an email address or provider ID matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to restore access.
+The user can be an email address, a Packstation user ID, or the user ID of the provider. A Packstation user ID always takes precedence. If an email address or provider ID matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to restore access. In a browser, the user has to sign in again.
 
 ## Provider outage
 
-Valid tokens keep working during an outage. If Packstation is restarted while the provider is down, API requests return `503` until the provider is back.
+Valid tokens keep working during an outage. A browser session works until its access token expires. After that, requests return `503` until the provider is back. If Packstation is restarted while the provider is down, API requests return `503` until the provider is back.

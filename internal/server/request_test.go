@@ -79,6 +79,9 @@ func call(t *testing.T, h http.Handler, token, method, path, body string, header
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
 	for pair := range slices.Chunk(headers, 2) {
+		if pair[0] == "Host" {
+			r.Host = pair[1]
+		}
 		r.Header.Add(pair[0], pair[1])
 	}
 	a := answer{ResponseRecorder: httptest.NewRecorder()}

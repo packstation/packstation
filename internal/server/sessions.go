@@ -1,0 +1,260 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/oauth2"
+
+	"github.com/podcd/packstation/internal/access"
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/session"
+)
+
+const (
+	// Browsers accept a name that starts with __Host- only from this host over HTTPS, and never from a subdomain.
+	sessionCookie = "__Host-packstation"
+	attemptCookie = "__Host-packstation-sign-in-" // and the start of the state, so several tabs can sign in at once
+	attemptTime   = 10 * time.Minute
+	callbackPath  = "/sign-in/callback"
+	maxReturn     = 2048
+)
+
+// Browsers is the sign-in with a browser.
+type Browsers struct {
+	PublicURL string // scheme and host that people open, without a path
+	Provider  *auth.Browser
+	Sessions  *session.Sessions
+}
+
+// CallbackURL returns the address that has to be registered at the identity provider.
+func CallbackURL(publicURL string) string { return publicURL + callbackPath }
+
+func cookie(name, value string, age time.Duration) *http.Cookie {
+	c := &http.Cookie{Name: name, Value: value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(age.Seconds())}
+	if age == 0 {
+		c.MaxAge = -1 // remove it
+	}
+	return c
+}
+
+func notConfigured() error {
+	return &problem{status: http.StatusNotFound, code: "not_found", message: "Sign-in with a browser is not configured."}
+}
+
+func signInFailed() error {
+	return &problem{status: http.StatusBadRequest, code: "sign_in_failed", message: "The sign-in did not work. Start again."}
+}
+
+// signIn sends the browser to the identity provider.
+func (a *api) signIn(w http.ResponseWriter, r *http.Request) error {
+	if a.Browsers == nil {
+		return notConfigured()
+	}
+	if err := checkQuery(r, []string{"return_to"}); err != nil {
+		return err
+	}
+	back := "/"
+	if q := r.URL.Query(); q.Has("return_to") {
+		if back = localPath(q.Get("return_to")); back == "" {
+			return badRequest("return_to must be a path on this instance, such as /downloads.")
+		}
+	}
+	at := auth.Attempt{State: rand.Text(), Nonce: rand.Text(), Verifier: oauth2.GenerateVerifier()}
+	to, err := a.Browsers.Provider.URL(r.Context(), at)
+	if err != nil {
+		a.Log.Error("nobody can sign in", "error", err)
+		return unavailable()
+	}
+	// None of this is a secret from the person, and stored here, everybody could fill the database.
+	value := strings.Join([]string{at.State, at.Nonce, at.Verifier, base64.RawURLEncoding.EncodeToString([]byte(back))}, ".")
+	http.SetCookie(w, cookie(attemptName(at.State), value, attemptTime))
+	seeOther(w, to)
+	return nil
+}
+
+// localPath returns the path in a form that cannot leave this instance, or nothing.
+func localPath(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.Contains(s, `\`) {
+		return ""
+	}
+	if s = u.String(); len(s) > maxReturn { // encoded, it can be longer
+		return ""
+	}
+	return s
+}
+
+func attemptName(state string) string { return attemptCookie + state[:min(8, len(state))] }
+
+func seeOther(w http.ResponseWriter, to string) {
+	w.Header().Set("Location", to) // http.Redirect would change the path
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+// finishSignIn is where the identity provider sends the browser afterwards.
+func (a *api) finishSignIn(w http.ResponseWriter, r *http.Request) error {
+	if a.Browsers == nil {
+		return notConfigured()
+	}
+	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
+	refuse := func(reason string, more ...any) error {
+		a.refusedSignIn(source, reason, more...)
+		return signInFailed()
+	}
+	q := r.URL.Query()
+	at, back, ok := attempt(r, q.Get("state"))
+	if !ok {
+		return refuse("no sign-in was started in this browser, or it took too long")
+	}
+	http.SetCookie(w, cookie(attemptName(at.State), "", 0)) // it is for one try
+	switch {
+	case q.Has("iss") && q.Get("iss") != a.Browsers.Sessions.Issuer:
+		return refuse("the answer is from another identity provider", "issuer", short(q.Get("iss")))
+	case q.Has("error"):
+		return refuse("refused by the identity provider", "error", short(q.Get("error")), "description", short(q.Get("error_description")))
+	case q.Get("code") == "":
+		return refuse("no code from the identity provider")
+	}
+	// The code works once. If the browser hangs up now, the person would have to start again.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
+	defer cancel()
+	grant, err := a.Browsers.Provider.Finish(ctx, q.Get("code"), at)
+	if errors.Is(err, auth.ErrRefused) {
+		return refuse(err.Error())
+	}
+	if err != nil {
+		a.Log.Error("sign-in failed", "error", err, "correlation_id", source.CorrelationID)
+		return unavailable()
+	}
+	user, err := access.Identify(ctx, a.DB, grant.Token)
+	var id string
+	if err == nil {
+		source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name, Source: user.Source}
+		source.ClientID = grant.Token.ClientID
+		id, err = a.Browsers.Sessions.Start(ctx, user.ID, grant, sessionID(r), source)
+	}
+	if errors.Is(err, access.ErrBlocked) {
+		a.refusedSignIn(source, "blocked", "user_id", user.ID)
+		return &problem{status: http.StatusForbidden, code: "forbidden", message: "Your account is blocked in Packstation."}
+	}
+	if err != nil {
+		return err
+	}
+	// The browser forgets the cookie at the latest when the session ends.
+	http.SetCookie(w, cookie(sessionCookie, id, a.Browsers.Sessions.Max))
+	seeOther(w, a.Browsers.PublicURL+back)
+	return nil
+}
+
+// attempt reads what signIn stored in the browser.
+func attempt(r *http.Request, state string) (at auth.Attempt, back string, ok bool) {
+	c, err := r.Cookie(attemptName(state))
+	if err != nil {
+		return auth.Attempt{}, "", false
+	}
+	parts := strings.Split(c.Value, ".")
+	if len(parts) != 4 || parts[0] != state || state == "" {
+		return auth.Attempt{}, "", false
+	}
+	path, err := base64.RawURLEncoding.DecodeString(parts[3])
+	back = localPath(string(path))
+	return auth.Attempt{State: state, Nonce: parts[1], Verifier: parts[2]}, back, err == nil && back != ""
+}
+
+// short keeps a line of the log readable. The text comes from the address, so it can be anything.
+func short(s string) string {
+	const longest = 200
+	if utf8.RuneCountInString(s) > longest {
+		return string([]rune(s)[:longest])
+	}
+	return s
+}
+
+func sessionID(r *http.Request) string {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+// withSession reports whether the cookie says who sends a request. An Authorization header always takes precedence,
+// also a wrong one.
+func (a *api) withSession(r *http.Request) bool {
+	return a.Browsers != nil && len(r.Header.Values("Authorization")) == 0 && sessionID(r) != ""
+}
+
+// sameSite refuses a change that a page of another site has caused: the browser would send the cookie with it.
+func (a *api) sameSite(next http.Handler) http.Handler {
+	protection := http.NewCrossOriginProtection()
+	fromOutside := func(r *http.Request) bool {
+		safe := r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
+		if !safe && r.Header.Get("Sec-Fetch-Site") == "" && a.withSession(r) {
+			// An older browser. The library would accept a request without Origin, and one that fits the Host header.
+			return r.Header.Get("Origin") != a.Browsers.PublicURL
+		}
+		return protection.Check(r) != nil
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fromOutside(r) {
+			a.Log.Warn("refused a change that did not come from a page of Packstation", "origin", short(r.Header.Get("Origin")), "sec_fetch_site", short(r.Header.Get("Sec-Fetch-Site")), "correlation_id", correlationID(r))
+			a.fail(w, r, &problem{status: http.StatusForbidden, code: "cross_site", message: "This change did not come from a page of Packstation."})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *api) readSession(w http.ResponseWriter, _ *http.Request, c caller) error {
+	if c.session == nil {
+		return noSession()
+	}
+	idle, latest := a.Browsers.Sessions.Ends(*c.session)
+	write(w, http.StatusOK, struct {
+		Created time.Time `json:"created_at"`
+		Idle    time.Time `json:"idle_until"`
+		Latest  time.Time `json:"ends_at"`
+	}{c.session.Created, idle, latest})
+	return nil
+}
+
+func noSession() error {
+	return &problem{status: http.StatusNotFound, code: "not_found", message: "You use a token, so there is no session."}
+}
+
+// signOut does not check who calls as other endpoints do: that could need the identity provider.
+func (a *api) signOut(w http.ResponseWriter, r *http.Request) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
+	defer cancel()
+	if !a.withSession(r) {
+		if _, err := a.identify(ctx, r); err != nil {
+			return err
+		}
+		return noSession()
+	}
+	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
+	err := a.Browsers.Sessions.End(ctx, sessionID(r), source)
+	if errors.Is(err, session.ErrEnded) {
+		return a.unauthenticated(source, err.Error())
+	}
+	if err != nil {
+		return err
+	}
+	var provider *string
+	if s := a.Browsers.Provider.SignOutURL(); s != "" {
+		provider = &s
+	}
+	http.SetCookie(w, cookie(sessionCookie, "", 0))
+	write(w, http.StatusOK, map[string]*string{"provider_sign_out_url": provider})
+	return nil
+}
