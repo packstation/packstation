@@ -286,8 +286,8 @@ func (m *me) late(f file, last change, form *releaseForm) (problem, details stri
 	return who + " released it first", "Your release was not sent", mine
 }
 
-// rejectForm is the question before a file is rejected.
-type rejectForm struct{ Reason, Error string }
+// reasonForm is a question that needs a reason, before a file is rejected or a release revoked.
+type reasonForm struct{ Reason, Error string }
 
 func (u *ui) rejectFile(v *visit) error {
 	in, err := v.form()
@@ -295,7 +295,7 @@ func (u *ui) rejectFile(v *visit) error {
 		return err
 	}
 	id := url.PathEscape(v.r.PathValue("id"))
-	f := &rejectForm{Reason: strings.TrimSpace(in.Get("reason"))}
+	f := &reasonForm{Reason: strings.TrimSpace(in.Get("reason"))}
 	if f.Reason == "" {
 		f.Error = "Enter a reason"
 		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Reject: f})

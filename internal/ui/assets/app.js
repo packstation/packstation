@@ -22,12 +22,13 @@ if (menu) {
   document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) menu.open = false; });
 }
 
+document.querySelectorAll('[data-copies]').forEach((b) => { b.hidden = false; }); // before a dialog looks where the focus goes
+
 // A question that the server has put on the page becomes a dialog over it.
 const question = document.getElementById('question');
 if (question) {
   const row = document.getElementById(question.dataset.from);
   question.removeAttribute('open');
-  question.querySelectorAll('[data-copies]').forEach((b) => { b.hidden = false; }); // before the dialog looks where the focus goes
   row?.scrollIntoView({ block: 'center' });
   question.showModal();
   question.querySelector('[data-close]').addEventListener('click', (e) => { e.preventDefault(); question.close(); });

@@ -85,6 +85,9 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /files/{id}/retry", u.page(u.retryFile))
 	mux.HandleFunc("POST /files/{id}/release", u.page(u.releaseFile))
 	mux.HandleFunc("POST /files/{id}/reject", u.page(u.rejectFile))
+	mux.HandleFunc("GET "+parcelsPath, u.page(u.showParcels))
+	mux.HandleFunc("GET /downloads", u.page(u.showDownloads))
+	mux.HandleFunc("GET /downloads/{id}", u.page(u.download))
 	mux.HandleFunc("GET /access", u.page(u.showAccess))
 	mux.HandleFunc("GET /access/new", u.page(u.showGrantForm))
 	mux.HandleFunc("POST /access/new", u.page(u.giveRole))
@@ -232,6 +235,7 @@ type visit struct {
 type me struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
+	Source      string   `json:"source"`
 	Groups      []group  `json:"groups"`
 	Permissions []string `json:"permissions"`
 	Uploads     *uploads `json:"uploads_from"` // nil: of everyone, for those who release files
@@ -423,19 +427,23 @@ func (v *visit) places() []link {
 	if v.me.has("submissions:release") {
 		links = append(links, link{Name: "Shipments", Path: "/queue"})
 	}
-	if v.me.can("submissions:read-own") {
-		links = append(links, link{Name: "My Parcels", Path: "/files"})
-	}
-	return v.mark(links)
+	links = v.mark(links)
+	// Everyone has it: what somebody can download depends on the releases, not on a role.
+	return append(links, link{Name: parcelsTitle, Path: parcelsPath, Current: v.under("/downloads") || v.under("/files")})
 }
 
-func (v *visit) mark(links []link) []link {
+// under reports whether the page belongs to this path in the menu.
+func (v *visit) under(path string) bool {
 	at := v.in
 	if at == "" {
 		at = v.r.URL.Path
 	}
+	return at == path || strings.HasPrefix(at, path+"/")
+}
+
+func (v *visit) mark(links []link) []link {
 	for i, l := range links {
-		links[i].Current = at == l.Path || strings.HasPrefix(at, l.Path+"/")
+		links[i].Current = v.under(l.Path)
 	}
 	return links
 }
@@ -512,10 +520,11 @@ func (v *visit) goTo(path string) error {
 	return nil
 }
 
-// home opens the first page that this person has.
+// home opens the first page that this person has. Everyone has My Parcels, so it comes last for those who cannot upload.
 func (u *ui) home(v *visit) error {
-	if links := append(v.places(), v.administration()...); len(links) > 0 {
-		return v.goTo(links[0].Path)
+	links := v.places()
+	if len(links) == 1 && !v.me.can("submissions:read-own") {
+		links = append(v.administration(), links...)
 	}
-	return v.show(http.StatusOK, "message", "Packstation", message{Heading: "Nothing here for you yet", Text: "Access comes from your groups. Ask an administrator."})
+	return v.goTo(links[0].Path)
 }

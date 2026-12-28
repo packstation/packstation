@@ -24,6 +24,11 @@
 {{- if .Release}}<a class="btn{{if not .Risk}} btn-primary{{end}}" href="{{.Address}}?release#release">{{if .Risk}}{{.Go}}{{else}}Release{{end}}</a>{{end}}
 {{- if .CanTurn}}<a class="btn btn-stop" id="reject" href="{{.Address}}?reject">Reject</a>{{end}}
 {{- if .Can}}{{if .Upload}}<a class="btn btn-primary" href="{{.Address}}/upload">Choose the file</a>{{end}}<a class="btn btn-stop" id="withdraw" href="{{.Address}}?withdraw">Withdraw file</a>{{end}}</div>{{end}}</section>
+{{else if .Released}}<div class="rule t-{{.Condition.Tone}}"></div><section class="request" aria-label="Release">{{with .Released}}<dl class="facts">{{with .For}}<div><dt>For</dt><dd>{{.}}</dd></div>{{end}}<div><dt>Until</dt><dd>{{.Until}}</dd></div>
+{{- with .Count}}<div><dt>Downloads</dt><dd class="value">{{.}}</dd></div>{{end}}</dl>
+{{template "rows" .Where}}
+{{if .Open}}<div class="row"><a class="btn btn-primary" href="{{.Address}}">{{template "icon" "download"}}Download</a></div>{{end}}{{end}}</section>
+{{else if .Others}}<div class="rule t-ok"></div><section class="request"><h2>Not released to you</h2></section>
 {{else if .Replace}}<div class="rule t-stop"></div><div class="request"><div class="row"><a class="btn btn-primary" href="/files/new?from={{.ID}}">Upload a new version</a></div></div>{{end}}</div>{{end}}{{end}}
 
 {{define "rows"}}<dl class="facts">{{range $row := .}}<div><dt>{{.Name}}</dt><dd>{{with .State}}{{template "state" .}}{{end}}{{.Text}}{{with .Value}}<span class="value">{{.}}</span>{{end}}{{with .Small}}<small>{{.}}</small>{{end}}{{with .More}}<details><summary>{{len .}} more</summary><ul{{if $row.Value}} class="value"{{end}}>{{range .}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</dd></div>{{end}}</dl>{{end}}

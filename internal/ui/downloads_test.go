@@ -1,0 +1,340 @@
+package ui
+
+import (
+	"errors"
+	"io"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	myDownloads = "GET /api/v1/releases?downloadable=true&limit=50"
+	oneRelease  = "GET /api/v1/releases/rel_1"
+	itsContent  = "GET /api/v1/releases/rel_1/content"
+	forOps      = `,"audience":{"uploader":true,"users":[],"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}]},"reason":"Checked by hand","download_count":`
+	onMain      = `,"destinations":[{"name":"main","available_at":"2026-12-28T11:00:00Z","removed_at":null}]`
+)
+
+var (
+	itsRelease = nothing17 + `,"release_id":"rel_1"`
+	aRevoker   = strings.Replace(aReleaser, `"submissions:release"`, `"submissions:release","releases:read","releases:revoke"`, 1)
+	hasStarted = byUser(step("PENDING_RELEASE", "RELEASING", second, "person", "Checked by hand"), "usr_5", "Sam")
+	isReleased = step("RELEASING", "RELEASED", second, "system", "")
+)
+
+// rel is a release of a file of Ada. rest wins over the fields before it.
+func rel(status, rest string) string {
+	return `{"id":"rel_1","submission_id":"sub_1","status":"` + status + `","downloadable":true,"filename":"a.bin","digest":{"algorithm":"sha256","value":"` + aDigest + `"},"bytes":48210932,"uploader":{"id":"usr_1","name":"Ada","source":"https://sso"},"released_at":"2026-12-28T11:00:00Z","expires_at":null` + onMain + rest + `}`
+}
+
+func TestDownloads(t *testing.T) {
+	const nothing = "Your sign-in named no groups. If that is wrong, ask an administrator."
+	for name, c := range map[string]struct {
+		me, releases string
+		want, not    []string
+	}{
+		"of others":   {aUser, grants(rel("active", "")), []string{"a.bin 48.2 MB Ada 9f86...0a08 9f86 d081", "No end Download : a.bin"}, []string{"Nothing released", "Older"}},
+		"own":         {strings.Replace(aUser, "u-2", "usr_1", 1), grants(rel("active", `,"expires_at":"2026-12-31T23:00:00Z","filename":"b\u202egpj.exe"`)), []string{"b[U&#43;202E]gpj.exe 48.2 MB You", "31 Dec 2026 Download"}, nil},
+		"more":        {aUser, `200 {"items":[` + rel("active", "") + `],"next_cursor":"c2"}`, []string{"Older files"}, []string{"Newest files"}},
+		"none":        {anAdmin, noGrants, []string{"Nothing released to you"}, []string{nothing}},
+		"no groups":   {anAuditor, noGrants, []string{"Nothing released to you " + nothing}, nil},
+		"local user":  {strings.Replace(anAuditor, `"name"`, `"source":"local","name"`, 1), noGrants, []string{"Nothing released to you"}, []string{nothing}},
+		"restoring":   {restoringAdmin, grants(rel("active", "")), []string{"a.bin 48.2 MB"}, []string{"Download : a.bin"}},
+		"wrong place": {aUser, "400 {}", []string{"This page"}, []string{"Nothing released"}},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, myDownloads: c.releases})
+		page := text(ask(h, "GET", "/downloads"))
+		has(t, name, page, c.want...)
+		hasNot(t, name, page, c.not...)
+	}
+
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser, "GET /api/v1/releases?cursor=c2&downloadable=true&limit=50": grants(rel("active", ""))})
+	has(t, "next page", ask(h, "GET", "/downloads?cursor=c2").Body.String(), `href="/downloads/rel_1"`, `href="/downloads">Newest files`, `id="sha-rel_1"`, `data-copies="sha-rel_1"`)
+}
+
+func TestDownload(t *testing.T) {
+	answers := map[string]string{"GET /api/v1/me": aUser, myDownloads: noGrants, oneRelease: "200 " + rel("revoked", "")}
+	h, f, _ := newUI(t, answers)
+	if ask(h, "GET", "/downloads/..%2Fx"); f.got[len(f.got)-1].URL.EscapedPath() != "/api/v1/releases/..%2Fx/content" {
+		t.Errorf("an ID leads to %s", f.got[len(f.got)-1].URL)
+	}
+	for answer, want := range map[string]struct {
+		status int
+		text   string
+	}{
+		"410 ": {410, "a.bin is no longer available Nothing released to you"},
+		"403 ": {403, "a.bin was not released to you"},
+		"404 ": {404, "There is nothing here"},
+		"500 ": {500, "This page could not be loaded"},
+		"503 ": {503, "Not downloaded, try again later Nothing released to you"},
+		`429 {"code":"limit_reached","limit":{"name":"running_downloads","max":100,"used":100}}`: {429, "Not downloaded, 100 of your downloads are running Nothing released to you"},
+		"404 " + strings.Repeat("x", 2*maxRefusal):                                               {404, "There is nothing here"},
+	} {
+		answers[itsContent] = answer
+		w := ask(h, "GET", "/downloads/rel_1")
+		if w.Code != want.status {
+			t.Errorf("%s: status %d", answer, w.Code)
+		}
+		has(t, answer, text(w), want.text)
+		if w.Header().Get("Content-Type") != "text/html; charset=utf-8" || w.Header().Get("Content-Security-Policy") != contentPolicy {
+			t.Errorf("%s: header %v", answer, w.Header())
+		}
+	}
+}
+
+// My Parcels opens what was received. If that is nothing, it opens the own uploads of those who have them.
+func TestParcels(t *testing.T) {
+	const first = "GET /api/v1/releases?downloadable=true&limit=1"
+	for name, c := range map[string]struct{ me, releases, want string }{
+		"received":         {aSubmitter, grants(rel("active", "")), "/downloads"},
+		"only sent":        {aSubmitter, noGrants, "/files"},
+		"cannot upload":    {anAuditor, "", "/downloads"}, // without a question to the API
+		"while restoring":  {restoringAdmin, grants(rel("active", "")), "/downloads"},
+		"API does not say": {aSubmitter, "503 {}", ""},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, first: c.releases, myDownloads: grants(rel("active", ""))})
+		if w := ask(h, "GET", "/parcels"); w.Header().Get("Location") != c.want || (c.want == "") != (w.Code == http.StatusServiceUnavailable) {
+			t.Errorf("%s: %d to %q", name, w.Code, w.Header().Get("Location"))
+		}
+		if page := ask(h, "GET", "/downloads").Body.String(); c.me == aSubmitter {
+			has(t, name, page, `<a href="/parcels" aria-current="page">My Parcels</a>`, `<a href="/downloads" aria-current="page">Received</a><a href="/files">Sent</a>`, `href="/files/new"`)
+		} else if c.me == anAuditor {
+			hasNot(t, name, page, "Sent", `href="/files`)
+		}
+	}
+}
+
+// content is an API with one release. Every address below /api/v1/releases/ is its file.
+func content(send http.HandlerFunc) http.Handler {
+	api := http.NewServeMux()
+	api.HandleFunc("GET /api/v1/me", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, strings.TrimPrefix(aUser, "200 "))
+	})
+	api.HandleFunc("GET /api/v1/releases", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"items":[]}`) })
+	api.HandleFunc("GET /api/v1/releases/{id}/content", send)
+	return Handler(api, Options{Zone: time.UTC, Log: slog.New(slog.DiscardHandler)})
+}
+
+// The browser gets what the API sends, also for a part of the file or one it already has.
+func TestDownloadPassesOn(t *testing.T) {
+	h := content(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="a.bin"`)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("ETag", `"v1"`)
+		if r.PathValue("id") == "empty" {
+			w.Header().Set("Content-Length", "0")
+			_ = http.NewResponseController(w).Flush()
+			return
+		}
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader("0123456789"))
+	})
+	s := httptest.NewServer(h)
+	defer s.Close()
+	for name, c := range map[string]struct {
+		method, id string
+		header     []string
+		status     int
+		body       string
+	}{
+		"whole":            {"GET", "rel_1", nil, 200, "0123456789"},
+		"part":             {"GET", "rel_1", []string{"Range", "bytes=2-4"}, 206, "234"},
+		"rest of the same": {"GET", "rel_1", []string{"Range", "bytes=7-", "If-Range", `"v1"`}, 206, "789"},
+		"rest of another":  {"GET", "rel_1", []string{"Range", "bytes=7-", "If-Range", `"v0"`}, 200, "0123456789"},
+		"already there":    {"GET", "rel_1", []string{"If-None-Match", `"v1"`}, 304, ""},
+		"behind the end":   {"GET", "rel_1", []string{"Range", "bytes=20-"}, 416, "invalid range: failed to overlap\n"},
+		"only the header":  {"HEAD", "rel_1", nil, 200, ""},
+		"empty":            {"GET", "empty", nil, 200, ""},
+	} {
+		get := func(path string) (int, http.Header, string) {
+			t.Helper()
+			r, err := http.NewRequestWithContext(t.Context(), c.method, s.URL+path, http.NoBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for pair := range slices.Chunk(c.header, 2) {
+				r.Header.Set(pair[0], pair[1])
+			}
+			res, err := s.Client().Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close() //nolint:errcheck // it was only read
+			body, err := io.ReadAll(res.Body)
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			res.Header.Del("Date")
+			return res.StatusCode, res.Header, string(body)
+		}
+		status, header, body := get("/downloads/" + c.id)
+		_, want, _ := get("/api/v1/releases/" + c.id + "/content")
+		if status != c.status || body != c.body {
+			t.Errorf("%s: %d %q", name, status, body)
+		}
+		if !maps.EqualFunc(header, want, slices.Equal) || header.Get("Content-Disposition") == "" {
+			t.Errorf("%s: the header is\n%v, not that of the API\n%v", name, header, want)
+		}
+	}
+}
+
+// counter is a browser that keeps nothing.
+type counter struct {
+	header http.Header
+	bytes  int
+}
+
+func (c *counter) Header() http.Header         { return c.header }
+func (c *counter) WriteHeader(int)             {}
+func (c *counter) Write(b []byte) (int, error) { c.bytes += len(b); return len(b), nil }
+
+func TestDownloadKeepsNothing(t *testing.T) {
+	part := make([]byte, 32<<10)
+	for _, status := range []int{http.StatusOK, http.StatusNotFound} {
+		h := content(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			for range 8 << 10 { // 256 MB
+				_, _ = w.Write(part)
+			}
+		})
+		to := &counter{header: http.Header{}}
+		r := httptest.NewRequestWithContext(t.Context(), "GET", "/downloads/rel_1", http.NoBody)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		h.ServeHTTP(to, r)
+		runtime.ReadMemStats(&after)
+		if used := after.TotalAlloc - before.TotalAlloc; (to.bytes == 256<<20) != (status == http.StatusOK) || used > 1<<20 {
+			t.Errorf("%d: %d bytes sent, %d bytes of memory used", status, to.bytes, used)
+		}
+	}
+}
+
+// A download that ends early gives its place back, and never looks complete.
+func TestDownloadEndsEarly(t *testing.T) {
+	const size = 1 << 30 // more than the connection takes without a reader
+	for name, stop := range map[string]func(*http.Response){
+		"the browser leaves":        func(res *http.Response) { _ = res.Body.Close() },
+		"the browser stops reading": func(*http.Response) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			place := make(chan error, 1)
+			s := httptest.NewServer(content(func(w http.ResponseWriter, _ *http.Request) {
+				var err error
+				defer func() { place <- err }()
+				w.Header().Set("Content-Length", strconv.Itoa(size))
+				part := make([]byte, 32<<10)
+				for range size / len(part) {
+					if err = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+						return
+					}
+					if _, err := w.Write(part); err != nil {
+						panic(http.ErrAbortHandler)
+					}
+				}
+				err = errors.New("everything was sent")
+			}))
+			defer s.Close()
+			r, err := http.NewRequestWithContext(t.Context(), "GET", s.URL+"/downloads/rel_1", http.NoBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := s.Client().Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close() //nolint:errcheck // it was only read
+			stop(res)
+			select {
+			case err := <-place:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("the download still has its place")
+			}
+			if _, err := io.Copy(io.Discard, res.Body); err == nil {
+				t.Error("the download looks complete")
+			}
+		})
+	}
+}
+
+// The API ends the connection if the stored file is damaged. A page can say so as long as nothing was sent.
+func TestDamagedDownload(t *testing.T) {
+	h := content(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", "10")
+		if r.PathValue("id") == "large" {
+			_, _ = io.WriteString(w, "01234")
+		}
+		panic(http.ErrAbortHandler)
+	})
+	w := ask(h, "GET", "/downloads/small")
+	has(t, "nothing sent", text(w), "Not downloaded, the stored file cannot be read. Tell an administrator.")
+	if w.Code != http.StatusInternalServerError || w.Header().Get("Content-Length") != "" || w.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Errorf("nothing sent: %d %v", w.Code, w.Header())
+	}
+	defer func() {
+		why := recover()
+		if err, _ := why.(error); !errors.Is(err, http.ErrAbortHandler) {
+			t.Errorf("a part was sent: %v", why)
+		}
+	}()
+	ask(h, "GET", "/downloads/large")
+	t.Error("a part was sent, and the connection goes on")
+}
+
+func TestReleasedFile(t *testing.T) {
+	const removed = `,"destinations":[{"name":"main","available_at":"2026-12-28T11:00:00Z","removed_at":"2026-12-28T11:30:00Z"},{"name":"lab","available_at":"2026-12-28T11:00:00Z","removed_at":null},{"name":"far","available_at":null,"removed_at":null}]`
+	revoked := byUser(step("RELEASED", "REVOKED", "2026-12-28T11:30:00Z", "person", "Wrong version"), "usr_9", "Rob")
+	for name, c := range map[string]struct {
+		me, state, release, last string
+		want, not                []string
+	}{
+		"released": {aRevoker, "RELEASED", "200 " + rel("active", forOps+"6"), "",
+			[]string{`Released by Sam 12:00 "Checked by hand" For Ada (uploader) and Operations Until No end Downloads 6 Main Since 28 Dec 2026, 12:00 Download`}, []string{"Requested", "Copying"}},
+		"restoring": {strings.Replace(aRevoker, `"permissions"`, `"restoring":true,"permissions"`, 1), "RELEASED", "200 " + rel("active", forOps+"6"), "",
+			[]string{"Downloads 6 Main Since 28 Dec 2026, 12:00"}, []string{"12:00 Download"}},
+		"to others": {aRevoker, "RELEASED", "200 " + rel("active", forOps+`0,"downloadable":false`), "",
+			[]string{"Downloads 0 Main Since 28 Dec 2026, 12:00"}, []string{"12:00 Download"}},
+		"on its way": {aRevoker, "RELEASED", "200 " + rel("active", `,"downloadable":false,"destinations":[{"name":"lab","available_at":null,"removed_at":null}]`), "",
+			[]string{"lab On its way"}, nil},
+		"revoked": {aRevoker, "REVOKED", "200 " + rel("revoked", forOps+`1,"downloadable":false`+removed), revoked,
+			[]string{`Revoked by you 12:30 "Wrong version" For`, "Main Removed, 28 Dec 2026, 12:30 lab Still available far Never available"}, []string{"12:30 Download"}},
+		"expired": {aRevoker, "EXPIRED", "200 " + rel("expired", forOps+`1,"downloadable":false,"expires_at":"2026-12-28T11:30:00Z"`+removed), step("RELEASED", "EXPIRED", "2026-12-28T11:30:00Z", "system", ""),
+			[]string{"Expired 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET"}, nil},
+		"the uploader": {aSubmitter, "RELEASED", "200 " + rel("active", ""), "",
+			[]string{"Released by a person 12:00 Until No end Main Since 28 Dec 2026, 12:00 Download"}, []string{"For ", "Reason", "Downloads", "Revoke"}},
+		"not for the uploader": {aSubmitter, "RELEASED", `404 {"code":"not_found","message":"x"}`, "",
+			[]string{"Not released to you"}, []string{"Download", "Until"}},
+		"revoked, not for the uploader": {aSubmitter, "REVOKED", `404 {"code":"not_found","message":"x"}`, revoked,
+			nil, []string{"Not released to you"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			history := grants(isReleased, hasStarted, needsApproval, scanned, received, started)
+			if c.last != "" {
+				history = grants(c.last, isReleased, hasStarted, needsApproval, scanned, received, started)
+			}
+			if c.me == aSubmitter { // the API does not name people to the uploader
+				history = strings.ReplaceAll(regexp.MustCompile(`,"user":\{[^}]*\}`).ReplaceAllString(history, ""), `"Checked by hand"`, "null")
+			}
+			h, _, log := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneFile: "200 " + sub("sub_1", c.state, "a.bin", itsRelease), itsHistory: history, itsScans: grants(isClean), sameContent: noGrants, oneRelease: c.release})
+			_, page, _ := strings.Cut(text(ask(h, "GET", "/files/sub_1")), "SHA-256")
+			has(t, "page", page, c.want...)
+			hasNot(t, "page", page, c.not...)
+			if log.Len() > 0 {
+				t.Error(log)
+			}
+		})
+	}
+}

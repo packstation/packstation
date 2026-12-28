@@ -109,7 +109,8 @@ const walk = async (who, ...paths) => {
     if (seen.has(path) || (kinds[k] = (kinds[k] ?? 0) + 1) > (k === '/files/ID' ? 30 : PER_KIND)) continue;
     seen.add(path);
     await open(path);
-    paths.push(...await run(`[...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin && !a.pathname.startsWith('/sign-in')).map((a) => a.pathname + a.search)`));
+    // A download is a file and not a page.
+    paths.push(...await run(`[...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin && !a.pathname.startsWith('/sign-in') && !a.pathname.startsWith('/downloads/')).map((a) => a.pathname + a.search)`));
     await look(`${who}: ${path}`);
   }
 };
@@ -190,7 +191,7 @@ await run(`new Promise((done) => {
 })`);
 if (!await run(`document.querySelectorAll('main .notice li').length`)) problem('does not name the mistakes', here);
 await look('uma: mistakes in /files/new');
-await walk('uma', '/', '/queue/retry', '/queue/all', '/files', '/files/new', '/files/sub_receiving/upload');
+await walk('uma', '/', '/queue/retry', '/queue/all', '/parcels', '/downloads', '/files', '/files/new', '/files/sub_receiving/upload');
 
 await cmd('Network.clearBrowserCookies');
 await walk('signed out', '/sign-in/local', '/setup', '/setup/done');
