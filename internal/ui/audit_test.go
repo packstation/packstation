@@ -44,6 +44,33 @@ func TestAudit(t *testing.T) {
 	}
 }
 
+func TestAuditOpensFile(t *testing.T) {
+	list := grants(
+		ev("e-1", "2026-12-27T10:00:00Z", "submission.store", "ok", `,"filename":"a.bin","submission_id":"sub_1"`),
+		ev("e-2", "2026-12-27T09:00:00Z", "group.create", "ok", `,"details":{"group":"local:team"}`),
+	)
+	reads := strings.Replace(anAdmin, `"audit:read"`, `"audit:read","submissions:read"`, 1)
+	for name, c := range map[string]struct {
+		me, page, events string
+		link             bool
+	}{
+		"event of a file":     {reads, "event=e-1", list, true},
+		"one file":            {reads, "submission=sub_1", list, true},
+		"event of a group":    {reads, "event=e-2", list, false},
+		"closed event":        {reads, "", list, false},
+		"file without events": {reads, "submission=sub_1", noGrants, false},
+		"auditor":             {anAuditor, "event=e-1", list, false},
+		"auditor, one file":   {anAuditor, "submission=sub_1", list, false},
+		"limited releaser":    {strings.Replace(aLimited, `"submissions:read"`, `"submissions:read","audit:read"`, 1), "event=e-1", list, false},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, events: c.events})
+		w := ask(h, "GET", "/audit?"+c.page)
+		if got := strings.Count(w.Body.String(), `href="/files/sub_1">Show file</a>`); w.Code != http.StatusOK || (got == 1) != c.link || got > 1 {
+			t.Errorf("%s: %d, %d links", name, w.Code, got)
+		}
+	}
+}
+
 func TestAuditResult(t *testing.T) {
 	for _, tt := range [][3]string{
 		{"submission.fail_inspection", "failed", "Scan failed"}, {"submission.fail_inspection", "ok", "Scan failed"}, {"submission.fail_inspection", "refused", "Scan failed, refused"},

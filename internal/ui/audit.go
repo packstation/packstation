@@ -209,6 +209,9 @@ type fact struct {
 	ID          bool // something to copy, not to read
 }
 
+// File is the page of the file that the event is about.
+func (e event) File() string { return file{ID: e.SubmissionID}.Address() }
+
 // Facts is what an opened event shows besides its row.
 func (e event) Facts(u *ui) []fact {
 	var facts []fact
@@ -332,6 +335,8 @@ type auditPage struct {
 	Searching           bool              // so there is something to clear
 	File                string            // the page shows the events of this file only
 	OneFile             bool
+	Opens               bool   // this person can open the page of every file
+	Address             string // of the page of the one file
 	Results             []action
 	People              []user // several people match the name
 	MorePeople          bool
@@ -344,7 +349,7 @@ var auditFields = []string{"file", "actor", "action", "result", "since", "until"
 
 func (u *ui) showAudit(v *visit) error {
 	in := v.r.URL.Query()
-	page := auditPage{Actions: actions, Results: []action{{"ok", "Done"}, {"refused", "Refused"}, {"failed", "Failed"}}, Search: map[string]string{}, OneFile: in.Get("submission") != "", Zone: u.Zone.String()}
+	page := auditPage{Actions: actions, Results: []action{{"ok", "Done"}, {"refused", "Refused"}, {"failed", "Failed"}}, Search: map[string]string{}, OneFile: in.Get("submission") != "", Opens: v.me.can("submissions:read") && v.me.Uploads == nil, Zone: u.Zone.String()}
 	for _, name := range auditFields {
 		page.Search[name] = strings.TrimSpace(in.Get(name))
 		page.Searching = page.Searching || page.Search[name] != ""
@@ -386,7 +391,7 @@ func (u *ui) showAudit(v *visit) error {
 	}
 	for _, e := range found.Items {
 		if page.OneFile && page.File == "" {
-			page.File = e.Filename
+			page.File, page.Address = e.Filename, e.File()
 		}
 		e.Open = e.ID == in.Get("event")
 		opened := e.ID
