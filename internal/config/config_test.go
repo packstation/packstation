@@ -29,9 +29,9 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "environment wins over the file",
-			file: "listen: :9000\nlog:\n  level: debug\n",
-			env:  map[string]string{"PACKSTATION_LISTEN": ":9001", "PACKSTATION_LOG_LEVEL": "warn", "PACKSTATION_LOG_FORMAT": "json"},
-			want: Config{Listen: ":9001", Log: Log{Level: slog.LevelWarn, Format: "json"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}, Jobs: jobs},
+			file: "listen: :9000\ntls: {certFile: /c, keyFile: /k}\nlog:\n  level: debug\n",
+			env:  map[string]string{"PACKSTATION_TLS_CERT_FILE": "/c2", "PACKSTATION_TLS_KEY_FILE": "/k2", "PACKSTATION_LISTEN": ":9001", "PACKSTATION_LOG_LEVEL": "warn", "PACKSTATION_LOG_FORMAT": "json"},
+			want: Config{Listen: ":9001", TLS: TLS{CertFile: "/c2", KeyFile: "/k2"}, Log: Log{Level: slog.LevelWarn, Format: "json"}, Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}}, Jobs: jobs},
 		},
 		{
 			name: "database and storage",
@@ -163,6 +163,8 @@ func TestCheckServe(t *testing.T) {
 		"no attempts":          func(c *Config) { c.Jobs.Attempts = 0 },
 		"negative pause":       func(c *Config) { c.Jobs.Pause = -1 },
 		"IPv4 and IPv6 mixed":  func(c *Config) { c.TrustedProxies = []string{"::ffff:0.0.0.0/90"} },
+		"certificate, no key":  func(c *Config) { c.TLS.CertFile = "/c" },
+		"key, no certificate":  func(c *Config) { c.TLS.KeyFile = "/k" },
 		"proxy by name":        func(c *Config) { c.TrustedProxies = []string{"proxy.example.org"} },
 	} {
 		c := good
@@ -171,6 +173,7 @@ func TestCheckServe(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+	good.TLS = TLS{CertFile: "/c", KeyFile: "/k"}
 	good.TrustedProxies = []string{"10.0.0.0/8", "192.168.1.5", "2001:db8::/32", "::ffff:10.1.0.0/112", "::ffff:10.2.0.1"}
 	if err := good.CheckServe(); err != nil {
 		t.Error(err)

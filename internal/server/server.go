@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"log/slog"
 	"net"
@@ -137,17 +138,26 @@ func (a *api) readiness(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Run serves handler on ln until ctx ends, then lets open requests finish.
-func Run(ctx context.Context, ln net.Listener, handler http.Handler, log *slog.Logger) error {
+// Run serves handler on ln until ctx ends, then lets open requests finish. Without secure, it is plain HTTP.
+func Run(ctx context.Context, ln net.Listener, secure *tls.Config, handler http.Handler, log *slog.Logger) error {
 	srv := &http.Server{
-		Handler: handler,
+		Handler: handler, TLSConfig: secure,
 		// No ReadTimeout: a large upload may take long. Slow headers and idle connections are cut.
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		// How much of an upload can be on its way at once. The default of 1 MB makes uploads slow over longer distances:
+		// with 20 ms there and back, 50 MB/s at most.
+		HTTP2:    &http.HTTP2Config{MaxReceiveBufferPerConnection: 4 << 20, MaxReceiveBufferPerStream: 4 << 20},
+		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
 	failed := make(chan error, 1)
-	go func() { failed <- srv.Serve(ln) }()
+	go func() {
+		if secure != nil {
+			failed <- srv.ServeTLS(ln, "", "")
+		} else {
+			failed <- srv.Serve(ln)
+		}
+	}()
 
 	select {
 	case err := <-failed:

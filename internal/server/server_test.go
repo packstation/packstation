@@ -19,7 +19,7 @@ func TestRunServesHealthAndStops(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	log := slog.New(slog.DiscardHandler)
-	go func() { done <- Run(ctx, ln, Handler(Options{Log: log}), log) }()
+	go func() { done <- Run(ctx, ln, nil, Handler(Options{Log: log}), log) }()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+ln.Addr().String()+"/healthz", nil)
 	if err != nil {

@@ -6,9 +6,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -237,6 +241,90 @@ func TestServeUsesTheSettings(t *testing.T) {
 	}
 	if body := get("/api/v1/events?result=refused", map[string]any{"oid": "ada", "roles": []string{"admins"}}); !strings.Contains(body, `"source_ip":"203.0.113.9"`) {
 		t.Errorf("the client behind the proxy is not recorded: %s", body)
+	}
+}
+
+func TestServeWithTLS(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
+	cert, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile, keyFile := filepath.Join(t.TempDir(), "cert.pem"), filepath.Join(t.TempDir(), "key.pem")
+	for name, block := range map[string]*pem.Block{certFile: {Type: "CERTIFICATE", Bytes: cert}, keyFile: {Type: "PRIVATE KEY", Bytes: secret}} {
+		if err := os.WriteFile(name, pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, value := range map[string]string{
+		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "QUARANTINE_PATH": t.TempDir(), "RELEASE_PATH": t.TempDir(),
+		"OIDC_ISSUER": "https://127.0.0.1:1", "OIDC_API_AUDIENCES": "packstation", "TLS_KEY_FILE": keyFile,
+	} {
+		t.Setenv("PACKSTATION_"+name, value)
+	}
+	if out, err := run(t, "migrate"); err != nil {
+		t.Fatalf("migrate: %v\n%s", err, out)
+	}
+	t.Setenv("PACKSTATION_TLS_CERT_FILE", certFile+"x")
+	if _, err := run(t, "serve"); err == nil || !strings.Contains(err.Error(), "tls: open ") {
+		t.Errorf("without the file: %v", err)
+	}
+
+	_, port, _ := net.SplitHostPort(freeAddress(t))
+	for _, tt := range []struct {
+		name, certFile, keyFile, listen, proxies string
+		warns                                    bool
+	}{
+		{"TLS on every address", certFile, keyFile, ":" + port, "", false},
+		{"no TLS on every address", "", "", ":" + port, "", true},
+		{"no TLS behind a proxy", "", "", ":" + port, "10.0.0.1", false},
+		{"no TLS on this computer only", "", "", "127.0.0.1:" + port, "", false},
+	} {
+		t.Setenv("PACKSTATION_TLS_CERT_FILE", tt.certFile)
+		t.Setenv("PACKSTATION_TLS_KEY_FILE", tt.keyFile)
+		t.Setenv("PACKSTATION_LISTEN", tt.listen)
+		t.Setenv("PACKSTATION_TRUSTED_PROXIES", tt.proxies)
+		ctx, stop := context.WithCancel(t.Context())
+		var logs bytes.Buffer
+		root := newRootCommand()
+		root.SetOut(io.Discard)
+		root.SetErr(&logs)
+		root.SetArgs([]string{"serve"})
+		done := make(chan error, 1)
+		go func() { done <- root.ExecuteContext(ctx) }()
+
+		roots := x509.NewCertPool()
+		roots.AppendCertsFromPEM(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}))
+		client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
+		scheme := map[bool]string{true: "https", false: "http"}[tt.certFile != ""]
+		ready := false
+		for end := time.Now().Add(20 * time.Second); !ready && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, scheme+"://127.0.0.1:"+port+"/readyz", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res, err := client.Do(req); err == nil {
+				ready = res.StatusCode == http.StatusNoContent
+				_ = res.Body.Close()
+			}
+		}
+		client.CloseIdleConnections()
+		stop()
+		if err := <-done; err != nil || !ready {
+			t.Errorf("%s: ready %v, %v", tt.name, ready, err)
+		}
+		if got := strings.Contains(logs.String(), "sent unencrypted"); got != tt.warns {
+			t.Errorf("%s: warned %v, want %v", tt.name, got, tt.warns)
+		}
 	}
 }
 
