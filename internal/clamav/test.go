@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"slices"
 	"strings"
@@ -16,9 +17,12 @@ import (
 
 const testTime = 5 * time.Minute // normally it takes a few seconds
 
-var largeSize int64 = MaxFile // 64 random bytes come on top
+var (
+	largeSize int64 = MaxFile   // 64 random bytes come on top
+	farSize   int64 = 101 << 20 // more than the default of PCREMaxFileSize
+)
 
-// Test scans three files whose results are known. It fails if the daemon does not scan, or if its settings would make
+// Test scans five files whose results are known. It fails if the daemon does not scan, or if its settings would make
 // it call a file clean that it has not seen completely.
 func (e *Engine) Test(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, testTime)
@@ -31,7 +35,7 @@ func (e *Engine) Test(ctx context.Context) error {
 		return fmt.Errorf("ClamAV does not find the test virus (%s): check its signatures", r.Verdict)
 	}
 
-	// Both files have random content. ClamAV remembers clean files, also from before a change of its settings.
+	// These files have random content. ClamAV remembers clean files, also from before a change of its settings.
 	r, err = e.scanZip(ctx, func(z *zip.Writer) error {
 		w, err := z.CreateHeader(&zip.FileHeader{Name: "encrypted", Flags: 1}) // marked as encrypted, which is enough
 		if err != nil {
@@ -45,6 +49,39 @@ func (e *Engine) Test(ctx context.Context) error {
 	}
 	if r.Verdict != Unknown || !strings.HasPrefix(r.Finding, encrypted) {
 		return fmt.Errorf("ClamAV does not report encrypted files (%s): set AlertEncrypted to yes", r.Verdict)
+	}
+
+	r, err = e.scanZip(ctx, func(z *zip.Writer) error {
+		w, err := z.CreateRaw(&zip.FileHeader{Name: "lzma", Method: 14, CompressedSize64: 64, UncompressedSize64: 64})
+		if err != nil {
+			return err
+		}
+		_, err = io.CopyN(w, rand.Reader, 64)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("test with an archive that ClamAV cannot open: %w", err)
+	}
+	if r.Verdict != Unknown || !strings.HasPrefix(r.Finding, notScanned) {
+		return fmt.Errorf("ClamAV does not report archives that it cannot open (%s): copy packstation.ldb to its signatures and restart it", r.Verdict)
+	}
+
+	var far bytes.Buffer
+	z := zip.NewWriter(&far)
+	virus := testVirus()
+	w, err := z.CreateRaw(&zip.FileHeader{Name: rand.Text(), CRC32: crc32.ChecksumIEEE(virus), CompressedSize64: uint64(len(virus)), UncompressedSize64: uint64(len(virus))})
+	if err == nil {
+		_, err = w.Write(virus)
+	}
+	if err = errors.Join(err, z.Close()); err != nil {
+		return err
+	}
+	r, err = e.Scan(ctx, io.MultiReader(io.LimitReader(zeros{}, farSize), &far), 0)
+	if err != nil {
+		return fmt.Errorf("test with a virus at the end of a large file: %w", err)
+	}
+	if r.Verdict != Malicious {
+		return fmt.Errorf("ClamAV does not find a virus at the end of a large file (%s): set PCREMaxFileSize to 2047M", r.Verdict)
 	}
 
 	r, err = e.scanZip(ctx, func(z *zip.Writer) error { // about 2 MB

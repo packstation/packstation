@@ -47,6 +47,14 @@ func (e *InputError) Error() string { return "read file: " + e.Err.Error() }
 // Unwrap returns the reason.
 func (e *InputError) Unwrap() error { return e.Err }
 
+// ConnectionError means that the daemon could not be reached, or that it has gone before it had an answer.
+type ConnectionError struct{ Err error }
+
+func (e *ConnectionError) Error() string { return "clamav: " + e.Err.Error() }
+
+// Unwrap returns the reason.
+func (e *ConnectionError) Unwrap() error { return e.Err }
+
 // Engine is a ClamAV daemon.
 type Engine struct{ network, address string }
 
@@ -91,9 +99,12 @@ func (e *Engine) Version(ctx context.Context) (Version, error) {
 	if signatures == "" {
 		return Version{}, errors.New("clamav: the daemon has no signatures")
 	}
-	t, err := time.Parse(time.ANSIC, at) // it does not name the time zone
+	t, err := time.Parse(time.ANSIC, at) // it is the local time of the daemon, without the time zone
 	if err != nil {
 		return Version{}, fmt.Errorf("clamav: unexpected answer %q", answer)
+	}
+	if time.Until(t) > 24*time.Hour { // they would count as new for too long
+		return Version{}, fmt.Errorf("clamav: the signatures are from the future (%s): check the clocks", at)
 	}
 	return Version{number, signatures, t}, nil
 }
@@ -140,7 +151,7 @@ func meaning(answer string) (Result, error) {
 	case name == limits+"MaxScanTime": // a busy computer can be the reason, so another attempt can work
 		return Result{}, ErrScanTime
 	// The daemon reports these like a detection, although it means that it did not see everything.
-	case strings.HasPrefix(name, "Heuristics.Limits."), strings.HasPrefix(name, encrypted):
+	case strings.HasPrefix(name, "Heuristics.Limits."), strings.HasPrefix(name, encrypted), strings.HasPrefix(name, notScanned):
 		return Result{Unknown, name, gap(name)}, nil
 	case strings.HasPrefix(name, "Heuristics."):
 		return Result{Verdict: Suspicious, Finding: name}, nil
@@ -151,6 +162,8 @@ func meaning(answer string) (Result, error) {
 const (
 	limits    = "Heuristics.Limits.Exceeded."
 	encrypted = "Heuristics.Encrypted."
+	// Our own signatures, in deploy/packstation.ldb. The daemon says nothing about these files itself.
+	notScanned = "Heuristics.Packstation.NotScanned."
 )
 
 func gap(name string) string {
@@ -165,6 +178,9 @@ func gap(name string) string {
 	if strings.HasPrefix(name, encrypted) {
 		return "Encrypted content"
 	}
+	if strings.HasPrefix(name, notScanned) {
+		return "An archive that ClamAV cannot open completely"
+	}
 	return "A part of the file"
 }
 
@@ -172,15 +188,15 @@ func gap(name string) string {
 func (e *Engine) ask(ctx context.Context, command string, file io.Reader) (string, error) {
 	conn, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, e.network, e.address)
 	if err != nil {
-		return "", fmt.Errorf("clamav: %w", err)
+		return "", &ConnectionError{err}
 	}
 	defer conn.Close() //nolint:errcheck // everything was read, or there is an error already
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 	because := func(err error) error {
 		if ctx.Err() != nil {
-			err = context.Cause(ctx)
+			return fmt.Errorf("clamav: %w", context.Cause(ctx))
 		}
-		return fmt.Errorf("clamav: %w", err)
+		return &ConnectionError{err}
 	}
 
 	_, err = io.WriteString(conn, "z"+command+"\x00")

@@ -1,10 +1,12 @@
 package clamav_test
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -98,26 +100,27 @@ func TestNew(t *testing.T) {
 
 func TestVerdicts(t *testing.T) {
 	for answer, want := range map[string]clamav.Result{
-		"stream: OK\x00":                                            {Verdict: "CLEAN"},
-		"stream: Eicar-Test-Signature FOUND\x00":                    {Verdict: "MALICIOUS", Finding: "Eicar-Test-Signature"},
-		"stream: Win.Heuristics.Encrypted.Zip FOUND\x00":            {Verdict: "MALICIOUS", Finding: "Win.Heuristics.Encrypted.Zip"},
-		"stream: Heuristics.Encrypted.Zip FOUND\x00":                {Verdict: "UNKNOWN", Finding: "Heuristics.Encrypted.Zip", Gap: "Encrypted content"},
-		"stream: Heuristics.Limits.Exceeded.MaxFiles FOUND\x00":     {Verdict: "UNKNOWN", Finding: "Heuristics.Limits.Exceeded.MaxFiles", Gap: "Too many files in the archive"},
-		"stream: Heuristics.Limits.Exceeded.MaxScanSize FOUND\x00":  {Verdict: "UNKNOWN", Finding: "Heuristics.Limits.Exceeded.MaxScanSize", Gap: "Content above 2 GB"},
-		"stream: Heuristics.Limits.Exceeded.MaxFileSize FOUND\x00":  {Verdict: "UNKNOWN", Finding: "Heuristics.Limits.Exceeded.MaxFileSize", Gap: "Content above 2 GB"},
-		"stream: Heuristics.Limits.Exceeded.MaxRecursion FOUND\x00": {Verdict: "UNKNOWN", Finding: "Heuristics.Limits.Exceeded.MaxRecursion", Gap: "Archives nested too deeply"},
-		"stream: Heuristics.Limits.Exceeded.Other FOUND\x00":        {Verdict: "UNKNOWN", Finding: "Heuristics.Limits.Exceeded.Other", Gap: "A part of the file"},
-		"stream: Heuristics.Limits.Exceeded.MaxScanTime FOUND\x00":  {}, // another attempt can work
-		"stream: Heuristics.Phishing.Email.SSL-Spoof FOUND\x00":     {Verdict: "SUSPICIOUS", Finding: "Heuristics.Phishing.Email.SSL-Spoof"},
-		"stream: OK FOUND\x00":                                      {Verdict: "MALICIOUS", Finding: "OK"},
-		"stream: OK":                                                {}, // cut off
-		"stream: OK\n\x00":                                          {},
-		"stream: ok\x00":                                            {},
-		"OK\x00":                                                    {},
-		"stream:  FOUND\x00":                                        {},
-		"stream: Eicar-Test-Signature\x00":                          {},
-		"INSTREAM size limit exceeded. ERROR\x00":                   {},
-		"stream: Can't allocate memory ERROR\x00":                   {},
+		"stream: OK\x00":                                                    {Verdict: "CLEAN"},
+		"stream: Eicar-Test-Signature FOUND\x00":                            {Verdict: "MALICIOUS", Finding: "Eicar-Test-Signature"},
+		"stream: Win.Heuristics.Encrypted.Zip FOUND\x00":                    {Verdict: "MALICIOUS", Finding: "Win.Heuristics.Encrypted.Zip"},
+		"stream: Heuristics.Encrypted.Zip FOUND\x00":                        {Verdict: "UNKNOWN", Finding: "Heuristics.Encrypted.Zip", Gap: "Encrypted content"},
+		"stream: Heuristics.Limits.Exceeded.MaxFiles FOUND\x00":             {Verdict: "UNKNOWN", Finding: "Heuristics.Limits.Exceeded.MaxFiles", Gap: "Too many files in the archive"},
+		"stream: Heuristics.Limits.Exceeded.MaxScanSize FOUND\x00":          {Verdict: "UNKNOWN", Finding: "Heuristics.Limits.Exceeded.MaxScanSize", Gap: "Content above 2 GB"},
+		"stream: Heuristics.Limits.Exceeded.MaxFileSize FOUND\x00":          {Verdict: "UNKNOWN", Finding: "Heuristics.Limits.Exceeded.MaxFileSize", Gap: "Content above 2 GB"},
+		"stream: Heuristics.Limits.Exceeded.MaxRecursion FOUND\x00":         {Verdict: "UNKNOWN", Finding: "Heuristics.Limits.Exceeded.MaxRecursion", Gap: "Archives nested too deeply"},
+		"stream: Heuristics.Limits.Exceeded.Other FOUND\x00":                {Verdict: "UNKNOWN", Finding: "Heuristics.Limits.Exceeded.Other", Gap: "A part of the file"},
+		"stream: Heuristics.Limits.Exceeded.MaxScanTime FOUND\x00":          {}, // another attempt can work
+		"stream: Heuristics.Packstation.NotScanned.7z.UNOFFICIAL FOUND\x00": {Verdict: "UNKNOWN", Finding: "Heuristics.Packstation.NotScanned.7z.UNOFFICIAL", Gap: "An archive that ClamAV cannot open completely"},
+		"stream: Heuristics.Phishing.Email.SSL-Spoof FOUND\x00":             {Verdict: "SUSPICIOUS", Finding: "Heuristics.Phishing.Email.SSL-Spoof"},
+		"stream: OK FOUND\x00":                                              {Verdict: "MALICIOUS", Finding: "OK"},
+		"stream: OK":                                                        {}, // cut off
+		"stream: OK\n\x00":                                                  {},
+		"stream: ok\x00":                                                    {},
+		"OK\x00":                                                            {},
+		"stream:  FOUND\x00":                                                {},
+		"stream: Eicar-Test-Signature\x00":                                  {},
+		"INSTREAM size limit exceeded. ERROR\x00":                           {},
+		"stream: Can't allocate memory ERROR\x00":                           {},
 		"\x00": {},
 		"":     {},
 		"stream: " + strings.Repeat("a", 1<<20) + " FOUND\x00": {}, // longer than any name
@@ -205,14 +208,23 @@ func TestADaemonThatDoesNotAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeoutCause(t.Context(), 100*time.Millisecond, tooLong)
 	defer cancel()
 	start := time.Now()
-	if r, err := e.Scan(ctx, strings.NewReader("file"), 0); !errors.Is(err, tooLong) || r.Verdict != "" {
+	broken := (*clamav.ConnectionError)(nil)
+	if r, err := e.Scan(ctx, strings.NewReader("file"), 0); !errors.Is(err, tooLong) || errors.As(err, &broken) || r.Verdict != "" {
 		t.Errorf("%+v, %v", r, err)
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("it took %s", d)
 	}
-	if _, err := engine(t, "unix://"+filepath.Join(t.TempDir(), "none")).Scan(t.Context(), strings.NewReader(""), 0); err == nil {
-		t.Error("no error without a daemon")
+	if _, err := engine(t, "unix://"+filepath.Join(t.TempDir(), "none")).Scan(t.Context(), strings.NewReader(""), 0); !errors.As(err, &broken) {
+		t.Errorf("without a daemon: %v", err)
+	}
+	for name, answer := range map[string]string{"nothing": "", "a part": "stream: O"} {
+		if _, err := answers(t, answer).Scan(t.Context(), strings.NewReader("file"), 0); !errors.As(err, &broken) {
+			t.Errorf("it has gone after %s: %v", name, err)
+		}
+	}
+	if _, err := answers(t, "stream: Can't allocate memory ERROR\x00").Scan(t.Context(), strings.NewReader("file"), 0); err == nil || errors.As(err, &broken) {
+		t.Errorf("an answer is not a lost connection: %v", err)
 	}
 }
 
@@ -231,7 +243,11 @@ func TestVersion(t *testing.T) {
 	if v, err := version("ClamAV 1.5.5/28210/Tue Dec  1 06:26:32 2026\x00"); err != nil || v.SignatureTime.Day() != 1 {
 		t.Errorf("one digit: %+v, %v", v, err)
 	}
-	for _, answer := range []string{"ClamAV 1.5.5\x00", "ClamAV 1.5.5/28210\x00", "ClamAV 1.5.5/28210/yesterday\x00", "UNKNOWN COMMAND\x00", "x/1/Sun Dec 13 06:26:32 2026\x00", ""} {
+	// The daemon says its local time.
+	if _, err := version("ClamAV 1.5.5/28210/" + time.Now().UTC().Add(14*time.Hour).Format(time.ANSIC) + "\x00"); err != nil {
+		t.Errorf("another time zone: %v", err)
+	}
+	for _, answer := range []string{"ClamAV 1.5.5\x00", "ClamAV 1.5.5/28210\x00", "ClamAV 1.5.5/28210/yesterday\x00", "ClamAV 1.5.5/28210/" + time.Now().UTC().Add(25*time.Hour).Format(time.ANSIC) + "\x00", "UNKNOWN COMMAND\x00", "x/1/Sun Dec 13 06:26:32 2026\x00", ""} {
 		if v, err := version(answer); err == nil {
 			t.Errorf("%q: %+v", answer, v)
 		}
@@ -254,28 +270,40 @@ func TestAFileAboveTheLimitIsNotSent(t *testing.T) {
 	}
 }
 
+// smaller makes the files of the self-test smaller.
+func smaller(t *testing.T, large, far int64) {
+	t.Helper()
+	l, f := *clamav.LargeSize, *clamav.FarSize
+	*clamav.LargeSize, *clamav.FarSize = large, far
+	t.Cleanup(func() { *clamav.LargeSize, *clamav.FarSize = l, f })
+}
+
 // Each wrong setting makes the daemon call one of the files clean.
 func TestTest(t *testing.T) {
-	if *clamav.LargeSize != clamav.MaxFile {
-		t.Errorf("the large file has %d bytes", *clamav.LargeSize)
+	if *clamav.LargeSize != clamav.MaxFile || *clamav.FarSize <= 100<<20 {
+		t.Errorf("the large files have %d and %d bytes", *clamav.LargeSize, *clamav.FarSize)
 	}
-	*clamav.LargeSize = 1 << 20
-	t.Cleanup(func() { *clamav.LargeSize = clamav.MaxFile })
+	smaller(t, 1<<20, 3<<20)
 	const virus, enc, size = "Eicar-Test-Signature", "Heuristics.Encrypted.Zip", "Heuristics.Limits.Exceeded.MaxScanSize"
+	const closed = "Heuristics.Packstation.NotScanned.Zip-Method.UNOFFICIAL"
 	for name, tt := range map[string]struct {
-		answers [3]string
+		answers [5]string
 		want    string // "": the daemon works
 	}{
-		"right":                 {[3]string{virus, enc, size}, ""},
-		"other size limit":      {[3]string{virus, enc, "Heuristics.Limits.Exceeded.MaxFileSize"}, ""},
-		"no signatures":         {[3]string{"", enc, size}, "does not find the test virus (CLEAN)"},
-		"all is suspicious":     {[3]string{"Heuristics.X", enc, size}, "does not find the test virus (SUSPICIOUS)"},
-		"no AlertEncrypted":     {[3]string{virus, "", size}, "set AlertEncrypted to yes"},
-		"encrypted as a virus":  {[3]string{virus, virus, size}, "set AlertEncrypted to yes"},
-		"encrypted as a limit":  {[3]string{virus, size, size}, "set AlertEncrypted to yes"},
-		"no AlertExceedsMax":    {[3]string{virus, enc, ""}, "set AlertExceedsMax to yes, and StreamMaxLength, MaxFileSize and MaxScanSize to 2047M"},
-		"large as another gap":  {[3]string{virus, enc, enc}, "set AlertExceedsMax to yes"},
-		"MaxScanTime too short": {[3]string{virus, enc, "Heuristics.Limits.Exceeded.MaxScanTime"}, "MaxScanTime"},
+		"right":                 {[5]string{virus, enc, closed, virus, size}, ""},
+		"other size limit":      {[5]string{virus, enc, closed, virus, "Heuristics.Limits.Exceeded.MaxFileSize"}, ""},
+		"no signatures":         {[5]string{"", enc, closed, virus, size}, "does not find the test virus (CLEAN)"},
+		"all is suspicious":     {[5]string{"Heuristics.X", enc, closed, virus, size}, "does not find the test virus (SUSPICIOUS)"},
+		"no AlertEncrypted":     {[5]string{virus, "", closed, virus, size}, "set AlertEncrypted to yes"},
+		"encrypted as a virus":  {[5]string{virus, virus, closed, virus, size}, "set AlertEncrypted to yes"},
+		"encrypted as a limit":  {[5]string{virus, size, closed, virus, size}, "set AlertEncrypted to yes"},
+		"no AlertExceedsMax":    {[5]string{virus, enc, closed, virus, ""}, "set AlertExceedsMax to yes, and StreamMaxLength, MaxFileSize and MaxScanSize to 2047M"},
+		"large as another gap":  {[5]string{virus, enc, closed, virus, enc}, "set AlertExceedsMax to yes"},
+		"MaxScanTime too short": {[5]string{virus, enc, closed, virus, "Heuristics.Limits.Exceeded.MaxScanTime"}, "MaxScanTime"},
+		"no packstation.ldb":    {[5]string{virus, enc, "", virus, size}, "copy packstation.ldb"},
+		"only encrypted":        {[5]string{virus, enc, enc, virus, size}, "copy packstation.ldb"},
+		"no PCREMaxFileSize":    {[5]string{virus, enc, closed, "", size}, "set PCREMaxFileSize to 2047M"},
+		"the end is a gap":      {[5]string{virus, enc, closed, closed, size}, "set PCREMaxFileSize to 2047M"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -289,6 +317,9 @@ func TestTest(t *testing.T) {
 				if i == 0 && string(file) != virusFile {
 					t.Errorf("the test virus is %q", file)
 				}
+				if i == 3 && (len(file) < 3<<20 || !strings.HasSuffix(string(file[3<<20:]), "\x00\x00") || !bytes.Contains(file[3<<20:], []byte(virusFile))) {
+					t.Errorf("the virus is not at the end of %d bytes", len(file))
+				}
 				if i > 0 {
 					z, err := zip.NewReader(bytes.NewReader(file), int64(len(file)))
 					if err != nil || len(z.File) != 1 {
@@ -296,7 +327,7 @@ func TestTest(t *testing.T) {
 						return
 					}
 					f := z.File[0]
-					if i == 1 && f.Flags&1 == 0 || i == 2 && f.UncompressedSize64 <= 1<<20 || i == 2 && len(file) > 10<<10 {
+					if i == 1 && f.Flags&1 == 0 || i == 2 && f.Method != 14 || i == 4 && f.UncompressedSize64 <= 1<<20 || i == 4 && len(file) > 10<<10 {
 						t.Errorf("archive %d has %+v", i, f)
 					}
 				}
@@ -318,26 +349,27 @@ func TestTest(t *testing.T) {
 
 // The daemon remembers clean files. If the test sent the same archives again, it would not notice a changed setting.
 func TestTestIsNeverTheSame(t *testing.T) {
-	*clamav.LargeSize = 1 << 10
-	t.Cleanup(func() { *clamav.LargeSize = clamav.MaxFile })
-	seen := make(chan string, 6)
-	names := []string{"Eicar-Test-Signature", "Heuristics.Encrypted.Zip", "Heuristics.Limits.Exceeded.MaxScanSize"}
+	smaller(t, 1<<10, 1<<10)
+	seen := make(chan string, 10)
+	names := []string{"Eicar-Test-Signature", "Heuristics.Encrypted.Zip", "Heuristics.Packstation.NotScanned.X", "Eicar-Test-Signature", "Heuristics.Limits.Exceeded.MaxScanSize"}
 	e := daemon(t, func(_ string, conn net.Conn, r *bufio.Reader) {
 		file, _ := received(r)
 		seen <- string(file)
-		_, _ = io.WriteString(conn, "stream: "+names[(len(seen)-1)%3]+" FOUND\x00")
+		_, _ = io.WriteString(conn, "stream: "+names[(len(seen)-1)%5]+" FOUND\x00")
 	})
 	for range 2 {
 		if err := e.Test(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	files := make([]string, 6)
+	files := make([]string, 10)
 	for i := range files {
 		files[i] = <-seen
 	}
-	if files[1] == files[4] || files[2] == files[5] {
-		t.Error("an archive is the same as before")
+	for i := 1; i < 5; i++ {
+		if files[i] == files[i+5] {
+			t.Errorf("file %d is the same as before", i)
+		}
 	}
 }
 
@@ -354,6 +386,7 @@ func TestRealDaemon(t *testing.T) {
 	if v, err := e.Version(t.Context()); err != nil || v.Engine == "" || v.SignatureTime.Year() < 2026 {
 		t.Fatalf("%+v, %v", v, err)
 	}
+	smaller(t, clamav.MaxFile, 15<<20) // the daemon refuses a larger one here
 	if err := e.Test(t.Context()); err != nil {
 		t.Errorf("the test of the daemon: %v", err)
 	}
@@ -378,6 +411,7 @@ func TestRealDaemon(t *testing.T) {
 			}
 		})
 	}
+	t.Run("archives", func(t *testing.T) { archives(t, e) })
 	if got, err := e.Scan(t.Context(), filler(limit+1), 0); err == nil || !errors.Is(err, clamav.ErrStreamSize) {
 		t.Errorf("above the limit: %+v, %v", got, err)
 	}
@@ -400,4 +434,104 @@ func zipped(t *testing.T, encrypted bool, content io.Reader) io.Reader {
 		t.Fatal(err)
 	}
 	return &b
+}
+
+// archives has the beginning of each kind of archive that ClamAV does not open completely, or not always.
+func archives(t *testing.T, e *clamav.Engine) {
+	random := func(n int) string {
+		b := make([]byte, n)
+		_, _ = rand.Read(b)
+		return string(b)
+	}
+	at := func(offset int, magic string) string { return strings.Repeat("\x00", offset) + magic }
+	part := func(method uint16) string {
+		return "PK\x03\x04\x14\x00\x00\x00" + string([]byte{byte(method), byte(method >> 8)}) + random(16) + "\x01\x00\x00\x00b"
+	}
+	streamed := func(entries ...string) string { // the sizes follow after the content
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		for _, name := range entries {
+			w, err := z.Create(name)
+			if err == nil {
+				_, err = io.WriteString(w, random(100))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	tarred := func(name, content string) string {
+		var b bytes.Buffer
+		w := tar.NewWriter(&b)
+		err := w.WriteHeader(&tar.Header{Name: name, Size: int64(len(content)), Mode: 0o600})
+		if err == nil {
+			_, err = io.WriteString(w, content)
+		}
+		if err = errors.Join(err, w.Close()); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	const bzip2 = "BZh91AY&SY"
+	for name, content := range map[string]string{
+		"7z": "7z\xbc\xaf\x27\x1c", "7z in a program": random(3000) + "7z\xbc\xaf\x27\x1c",
+		"ARJ": "\x60\xea\x28\x00\x1e\x0b\x01\x00\x10\x00\x02", "ARJ in a program": random(3000) + "\x60\xea\x28\x00\x1e\x0b\x01\x00\x10\x00\x02",
+		"ACE": random(7) + "**ACE**", "deb": "!<arch>\ndebian-binary", "RPM": "\xed\xab\xee\xdb\x03\x00",
+		"zstd": "\x28\xb5\x2f\xfd", "zstd after a frame to skip": "\x50\x2a\x4d\x18", "lz4": "\x04\x22\x4d\x18", "old lz4": "\x02\x21\x4c\x18",
+		"lzop": "\x89LZO\x00\x0d\x0a\x1a\x0a", "lzip": "LZIP\x01", "lzma": "\x5d\x00\x00\x80\x00", "compress": "\x1f\x9d\x90",
+		"two bzip2 streams": bzip2 + random(100) + bzip2, "zip with LZMA": part(14), "zip with PPMd": part(98), "zip with zstd": part(93), "zip with xz": part(95),
+		"zip64":                          "PK\x03\x04\x2d\x00\x00\x00\x08\x00" + random(8) + "\xff\xff\xff\xff\xff\xff\xff\xff",
+		"streamed zip behind other data": random(100) + streamed("a"),
+		"SquashFS":                       "hsqs", "ext4": at(1080, "\x53\xef\x01\x00\x01\x00"), "FAT16": at(54, "FAT16   "), "FAT32": at(82, "FAT32   "), "NTFS": at(3, "NTFS    "), "XFS": "XFSB", "btrfs": at(65600, "_BHRfS_M"),
+		"qcow2": "QFI\xfb", "VMDK": "KDMV", "VHDX": "vhdxfile", "VHD": "conectix", "VDI": at(64, "\x7f\x10\xda\xbe"),
+	} {
+		content += random(200)
+		for where, file := range map[string]string{"alone": content, "in a zip": read(t, zipped(t, false, strings.NewReader(content))), "in a tar": tarred("a", content)} {
+			r, err := e.Scan(t.Context(), strings.NewReader(file), 0)
+			if err != nil || r.Verdict != clamav.Unknown || !strings.HasPrefix(r.Finding, "Heuristics.Packstation.NotScanned.") || r.Gap == "" {
+				t.Errorf("%s, %s: %+v, %v", name, where, r, err)
+			}
+		}
+	}
+	document := streamed("a.xml", "b.xml")
+	for name, file := range map[string]string{
+		"document": document, "tar": tarred("a.docx", document), "zip": read(t, zipped(t, false, strings.NewReader(document))),
+		"one bzip2 stream": bzip2 + random(100), "random data": random(10 << 20), // all short patterns are in it somewhere
+	} {
+		if r, err := e.Scan(t.Context(), strings.NewReader(file), 0); err != nil || r.Verdict != clamav.Clean {
+			t.Errorf("%s: %+v, %v", name, r, err)
+		}
+	}
+	// A gap must not hide what was found.
+	var both bytes.Buffer
+	z := zip.NewWriter(&both)
+	w, err := z.CreateRaw(&zip.FileHeader{Name: "a", Method: 14, CompressedSize64: 50, UncompressedSize64: 50})
+	if err == nil {
+		_, err = io.WriteString(w, random(50))
+	}
+	if err == nil {
+		w, err = z.Create("b")
+	}
+	if err == nil {
+		_, err = io.WriteString(w, virusFile)
+	}
+	if err = errors.Join(err, z.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.Scan(t.Context(), &both, 0); err != nil || r.Verdict != clamav.Malicious {
+		t.Errorf("a virus next to a gap: %+v, %v", r, err)
+	}
+}
+
+func read(t *testing.T, r io.Reader) string {
+	t.Helper()
+	b, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

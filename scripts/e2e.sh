@@ -64,7 +64,7 @@ start s3 --network "$name-data" --memory 512m --tmpfs /data:size=300m -e ROOT_AC
 # ClamAV unpacks up to 2 GB. In a read-only container, Podman keeps /tmp in memory, so it uses another directory, which
 # belongs to this user in the image.
 start clamav --network "$name-scan" "${locked[@]}" --user clamav --memory 3g -v /var/log/clamav -e TMPDIR=/var/log/clamav \
-  -v "$PWD/deploy/clamd.conf:/etc/clamav/clamd.conf:ro,z" --entrypoint clamd "$CLAMAV" --config-file=/etc/clamav/clamd.conf
+  -v "$PWD/deploy/clamd.conf:/etc/clamav/clamd.conf:ro,z" -v "$PWD/deploy/packstation.ldb:/var/lib/clamav/packstation.ldb:ro,z" --entrypoint clamd "$CLAMAV" --config-file=/etc/clamav/clamd.conf
 
 # Over TCP: while the image sets itself up, the server listens on its socket only.
 wait_for db podman exec "$name-db" pg_isready -q -h 127.0.0.1 -U postgres
