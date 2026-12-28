@@ -1,0 +1,103 @@
+# Monitoring
+
+Packstation and its workers show metrics for Prometheus on a port of their own. It is off by default.
+
+## Turn on metrics
+
+1. **Set the address** in the configuration of Packstation, and of each worker:
+
+    ```yaml
+    metrics:
+      listen: 10.0.0.5:9090
+    ```
+
+    In a container, use `:9090`.
+
+2. **Add the addresses to Prometheus,** in `prometheus.yml`:
+
+    ```yaml
+    scrape_configs:
+      - job_name: packstation
+        static_configs:
+          - targets: [10.0.0.5:9090]
+      - job_name: packstation-worker
+        static_configs:
+          - targets: [10.0.0.6:9090]
+    ```
+
+3. **Check the result:**
+
+    ```bash
+    curl -s http://10.0.0.5:9090/metrics
+    ```
+
+> [!WARNING]
+> The port has no sign-in and no TLS. Open it only to Prometheus, on an internal network.
+
+The metrics contain no names of users, files, groups or workers, no IDs and no addresses. The values are read at most once in 10 seconds.
+
+## Packstation
+
+| Metric | Labels | Description |
+|---|---|---|
+| `packstation_dependency_up` | `dependency`: `database`, `quarantine`, `release` | `1`, or `0` if it did not respond within 5 seconds. Without the database, the metrics that come from it are missing. The log has the reason. |
+| `packstation_jobs` | `kind`, `scanner`, `status`: `waiting`, `running` | Length of the queue. `kind` is `scan` or `release`. |
+| `packstation_job_oldest_waiting_seconds` | `kind`, `scanner` | Age of the oldest waiting job |
+| `packstation_job_failed_attempts_total` | `kind`, `scanner` | Failed attempts since the start, also those that were repeated |
+| `packstation_submissions` | `state` | Open submissions. See [Your files](files.md#states) for the states. |
+| `packstation_workers` | `state`: `waiting`, `in_contact`, `no_contact`, `expired` | Registered workers. See [Workers](workers.md#states). |
+| `packstation_certificate_remaining_seconds` | `certificate`: `tls`, `ca`, `worker` | Time until the certificate expires. `ca` is the CA for workers, and `worker` is the worker certificate that expires first. |
+| `packstation_audit_export_oldest_seconds` | | Age of the oldest [audit event](audit-events.md#export-events) that is not exported yet |
+| `packstation_self_release_grants` | | Grants of the role `self_release`, with which users can release their own uploads |
+
+If a reverse proxy has TLS, there is no `tls`. Monitor the certificate of the proxy instead.
+
+## Worker
+
+| Metric | Labels | Description |
+|---|---|---|
+| `packstation_scanner_up` | `scanner` | `1` if the scanner works, otherwise `0`. The log has the reason. |
+| `packstation_signature_age_seconds` | `scanner` | Age of the signatures |
+| `packstation_scans_total` | `scanner`, `verdict` | Scanned files since the start |
+| `packstation_scan_duration_seconds` | `scanner` | Histogram of the scan times |
+| `packstation_certificate_remaining_seconds` | `certificate`: `worker` | Time until the certificate of this worker expires |
+
+## Alerts
+
+These rules are a start. Save them as a file, and add it to `rule_files` in `prometheus.yml`:
+
+```yaml
+groups:
+  - name: packstation
+    rules:
+      - alert: PackstationDown
+        expr: up{job=~"packstation|packstation-worker"} == 0
+        for: 5m
+        annotations: {summary: "Packstation or a worker does not run"}
+      - alert: PackstationDependencyDown
+        expr: packstation_dependency_up == 0
+        for: 5m
+        annotations: {summary: "Packstation cannot reach {{ $labels.dependency }}"}
+      - alert: PackstationJobsWait
+        expr: packstation_job_oldest_waiting_seconds > 3600
+        annotations: {summary: "A {{ $labels.kind }} job has waited for more than an hour"}
+      - alert: PackstationAttemptsFail
+        expr: increase(packstation_job_failed_attempts_total[1h]) > 10
+        annotations: {summary: "Many {{ $labels.kind }} jobs fail"}
+      - alert: PackstationWorkerNoContact
+        expr: packstation_workers{state=~"no_contact|expired"} > 0
+        annotations: {summary: "A worker is down, cannot reach Packstation, or its scanner does not work"}
+      - alert: PackstationSignaturesOld
+        expr: packstation_signature_age_seconds > 36 * 3600
+        annotations: {summary: "The signatures of {{ $labels.scanner }} are not updated"}
+      - alert: PackstationCertificateExpires
+        expr: packstation_certificate_remaining_seconds < 7 * 86400
+        annotations: {summary: "The certificate {{ $labels.certificate }} expires in less than 7 days"}
+      - alert: PackstationAuditNotExported
+        expr: packstation_audit_export_oldest_seconds > 600
+        annotations: {summary: "Audit events are not exported"}
+```
+
+- **Signatures:** the default policy does not accept a scan with signatures older than 48 hours. If you change `maxSignatureAge`, change the alert too.
+- **Certificates:** a worker renews its certificate 10 days before the end, so an alert means that this does not work. See [Replace the CA](workers.md#replace-the-ca) for the CA.
+- **Own uploads:** if this must never be possible, also alert on `packstation_self_release_grants > 0`.

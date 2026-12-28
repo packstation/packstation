@@ -80,6 +80,13 @@ func TestLoad(t *testing.T) {
 				Worker: Worker{URL: "https://b:9443", Dir: "/d2", JoinToken: "t2", ClamAV: "unix:///c", Parallel: 4, MaxScanTime: 31 * time.Minute},
 			},
 		},
+		{
+			name: "metrics",
+			file: "metrics: {listen: \"10.0.0.1:9090\"}\n",
+			env:  map[string]string{"PACKSTATION_METRICS_LISTEN": "10.0.0.2:9090"},
+			want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker, Metrics: Metrics{Listen: "10.0.0.2:9090"}},
+		},
+		{name: "metrics without a port", file: "metrics: {listen: localhost}\n", wantErr: "metrics.listen"},
 		{name: "a time without a unit", env: map[string]string{"PACKSTATION_JOBS_HOLD": "60"}, wantErr: "PACKSTATION_JOBS_HOLD"},
 		{name: "no number", env: map[string]string{"PACKSTATION_JOBS_ATTEMPTS": "x"}, wantErr: "PACKSTATION_JOBS_ATTEMPTS"},
 		{name: "no number of bytes", env: map[string]string{"PACKSTATION_UPLOADS_MAX_BYTES": "2 GB"}, wantErr: "PACKSTATION_UPLOADS_MAX_BYTES"},

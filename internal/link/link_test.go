@@ -3,6 +3,7 @@ package link
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -152,6 +153,9 @@ func TestRenewalDuringARequest(t *testing.T) {
 	var next []byte
 	if err := l.Call(t.Context(), http.MethodPost, "/who", nil, &next); err != nil || !bytes.Equal(next, l.current().Certificate) || bytes.Equal(next, old) {
 		t.Errorf("the next request does not show the new certificate (%v)", err)
+	}
+	if leaf, err := x509.ParseCertificate(next); err != nil || !l.Expires().Equal(leaf.NotAfter) {
+		t.Errorf("it expires on %v (%v)", l.Expires(), err)
 	}
 	m.waits <- struct{}{}
 	if err := <-done; err != nil || !bytes.Equal(long, old) {

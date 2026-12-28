@@ -4,15 +4,19 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/podcd/packstation/internal/clamav"
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/link"
+	"github.com/podcd/packstation/internal/metrics"
+	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/worker"
 )
 
@@ -44,6 +48,13 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("worker.clamav: %w", err)
 	}
+	var measured net.Listener
+	if cfg.Metrics.Listen != "" {
+		if measured, err = (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Metrics.Listen); err != nil {
+			return fmt.Errorf("metrics.listen: %w", err)
+		}
+		defer func() { _ = measured.Close() }() // if the start fails below
+	}
 	starting, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
 	main, err := link.Open(starting, link.Options{URL: c.URL, Dir: c.Dir, Token: c.JoinToken, Log: log})
@@ -58,6 +69,17 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	var renewing sync.WaitGroup
 	defer renewing.Wait()
 	renewing.Go(func() { main.Run(ctx) })
-	(&worker.Worker{Main: main, Engine: engine, Parallel: int(c.Parallel), ScanTime: c.MaxScanTime, Version: Version, Log: log}).Run(ctx)
-	return nil
+	w := &worker.Worker{Main: main, Engine: engine, Parallel: int(c.Parallel), ScanTime: c.MaxScanTime, Version: Version, Log: log}
+	if measured == nil {
+		w.Run(ctx)
+		return nil
+	}
+	log.Info("listening for metrics", "address", measured.Addr().String())
+	show := func(_ context.Context, p *metrics.Page) {
+		metrics.Certificates(p, map[string]time.Time{"worker": main.Expires()})
+		w.Metrics(p)
+	}
+	return together(ctx,
+		func(ctx context.Context) error { w.Run(ctx); return nil },
+		func(ctx context.Context) error { return server.Run(ctx, measured, nil, metrics.Handler(show), log) })
 }

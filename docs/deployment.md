@@ -201,6 +201,7 @@ If a host has no access to the internet, copy `daily.cvd`, `main.cvd` and `bytec
 - [ ] The first admin has signed in, and a second admin exists.
 - [ ] A test upload has the result `CLEAN`, and the [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/) is rejected.
 - [ ] [Audit events](audit-events.md) are exported to another system.
+- [ ] You get an alert when files wait or a worker is down. See [Monitoring](monitoring.md).
 - [ ] The [upload limits](configuration.md#uploads) fit your disk.
 - [ ] You have restored a backup once.
 

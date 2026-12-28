@@ -42,9 +42,15 @@ type Config struct {
 	// Internal is the port for workers. It needs KeysDir.
 	Internal Internal `yaml:"internal"`
 	// KeysDir is the directory for the private CA, which packstation init creates (PACKSTATION_KEYS_DIR).
-	KeysDir string `yaml:"keysDir"`
-	UI      UI     `yaml:"ui"`
-	Worker  Worker `yaml:"worker"`
+	KeysDir string  `yaml:"keysDir"`
+	UI      UI      `yaml:"ui"`
+	Worker  Worker  `yaml:"worker"`
+	Metrics Metrics `yaml:"metrics"`
+}
+
+// Metrics is the port for Prometheus, of the main instance and of a worker. It has no sign-in.
+type Metrics struct {
+	Listen string `yaml:"listen"` // empty: there is none (PACKSTATION_METRICS_LISTEN)
 }
 
 // Worker is only for packstation worker.
@@ -213,6 +219,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"LOG_FORMAT":               &cfg.Log.Format,
 		"KEYS_DIR":                 &cfg.KeysDir,
 		"INTERNAL_LISTEN":          &cfg.Internal.Listen,
+		"METRICS_LISTEN":           &cfg.Metrics.Listen,
 		"DATABASE_URL":             &cfg.Database.URL,
 		"DATABASE_MIGRATION_URL":   &cfg.Database.MigrationURL,
 		"OIDC_ISSUER":              &cfg.Auth.OIDC.Issuer,
@@ -377,6 +384,11 @@ func (c Config) validate() error {
 		}
 	} else if _, _, err := net.SplitHostPort(c.Listen); err != nil {
 		return fmt.Errorf("listen: %w", err)
+	}
+	if c.Metrics.Listen != "" {
+		if _, _, err := net.SplitHostPort(c.Metrics.Listen); err != nil {
+			return fmt.Errorf("metrics.listen: %w", err)
+		}
 	}
 	if c.Log.Format != "text" && c.Log.Format != "json" {
 		return fmt.Errorf("log.format: %q is not text or json", c.Log.Format)

@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/component"
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/database/dbtest"
 	"github.com/podcd/packstation/internal/pki"
@@ -224,11 +225,11 @@ func TestServeUsesTheSettings(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": provider.URL, "jwks_uri": provider.URL, "authorization_endpoint": provider.URL + "/authorize", "token_endpoint": provider.URL, "keys": []any{jose.JSONWebKey{Key: &key.PublicKey, Algorithm: "ES256"}}})
 	}))
 	defer provider.Close()
-	addr, workers := freeAddress(t), freeAddress(t)
+	addr, workers, metrics := freeAddress(t), freeAddress(t), freeAddress(t)
 	for name, value := range map[string]string{
 		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "QUARANTINE_PATH": t.TempDir(), "RELEASE_PATH": t.TempDir(), "LISTEN": addr,
 		"OIDC_ISSUER": provider.URL, "OIDC_ALLOW_HTTP": "true", "OIDC_API_AUDIENCES": "packstation", "OIDC_USER_ID_CLAIM": "oid", "OIDC_GROUPS_CLAIM": "roles",
-		"KEYS_DIR": t.TempDir(), "INTERNAL_LISTEN": workers, "TRUSTED_PROXIES": "127.0.0.1", "UI_PUBLIC_URL": "https://p.example", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "OIDC_SCOPES": "openid,roles",
+		"KEYS_DIR": t.TempDir(), "INTERNAL_LISTEN": workers, "METRICS_LISTEN": metrics, "TRUSTED_PROXIES": "127.0.0.1", "UI_PUBLIC_URL": "https://p.example", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "OIDC_SCOPES": "openid,roles",
 	} {
 		t.Setenv("PACKSTATION_"+name, value)
 	}
@@ -237,20 +238,37 @@ func TestServeUsesTheSettings(t *testing.T) {
 			t.Fatalf("%v: %v\n%s", args, err, out)
 		}
 	}
+	// A worker has disappeared during a scan. It counts as a failed attempt once the server runs.
+	conn, err := pgx.Connect(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	for _, sql := range []string{
+		"INSERT INTO users (id, issuer, subject) VALUES ('usr_1', 'i', 's')",
+		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_1', 'usr_1', '{}', 'f', '{main}', now(), 'INSPECTING', now())",
+		"INSERT INTO jobs (id, submission_id, uploader, kind, scanner, status, attempts, holder, taken_at, held_until) VALUES ('job_1', 'sub_1', 'usr_1', 'scan', 'clamav', 'running', 1, 'w', now(), now())",
+	} {
+		if _, err := conn.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
 	keys := os.Getenv("PACKSTATION_KEYS_DIR")
 	t.Setenv("PACKSTATION_KEYS_DIR", t.TempDir())
 	if _, err := run(t, "serve"); err == nil || !strings.Contains(err.Error(), "keysDir: ") {
 		t.Errorf("serve without the CA: %v", err)
 	}
 	t.Setenv("PACKSTATION_KEYS_DIR", keys)
-	taken, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", workers)
-	if err != nil {
-		t.Fatal(err)
+	for name, address := range map[string]string{"internal.listen: ": workers, "metrics.listen: ": metrics} {
+		taken, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run(t, "serve"); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("serve with a port that is taken: %v", err)
+		}
+		_ = taken.Close()
 	}
-	if _, err := run(t, "serve"); err == nil || !strings.Contains(err.Error(), "internal.listen: ") {
-		t.Errorf("serve with a port that is taken: %v", err)
-	}
-	_ = taken.Close()
 	ctx, stop := context.WithCancel(t.Context())
 	root := newRootCommand()
 	root.SetOut(io.Discard)
@@ -334,8 +352,71 @@ func TestServeUsesTheSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	workerMetrics(t, conn, ca, workers, metrics)
 	if q := to.Query(); to.Path != "/authorize" || q.Get("client_id") != "ui" || q.Get("redirect_uri") != "https://p.example/sign-in/callback" || q.Get("scope") != "openid roles" || strings.Contains(to.String(), "geheim") {
 		t.Errorf("sign-in with a browser: %s", to)
+	}
+}
+
+func read(t *testing.T, url string) string {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err.Error()
+	}
+	defer func() { _ = res.Body.Close() }()
+	all, _ := io.ReadAll(res.Body)
+	return string(all)
+}
+
+// workerMetrics starts a worker without a scanner, and reads the metrics of both.
+func workerMetrics(t *testing.T, conn *pgx.Conn, ca *pki.CA, workers, main string) {
+	t.Helper()
+	var token component.Token
+	err := pgx.BeginFunc(t.Context(), conn, func(tx pgx.Tx) (err error) {
+		_, token, err = component.AddWorker(t.Context(), tx, "w1", []string{"clamav"}, pki.Fingerprint(ca.Certificate), audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := freeAddress(t)
+	for name, value := range map[string]string{"WORKER_URL": "https://" + workers, "WORKER_DIR": t.TempDir(), "WORKER_JOIN_TOKEN": token.Value, "WORKER_CLAMAV": "tcp://" + freeAddress(t), "METRICS_LISTEN": address} {
+		t.Setenv("PACKSTATION_"+name, value)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	root := newRootCommand()
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"worker"})
+	done := make(chan error, 1)
+	go func() { done <- root.ExecuteContext(ctx) }()
+	waitFor(t, "http://"+address+"/metrics", http.StatusOK)
+	own := read(t, "http://"+address+"/metrics")
+	stop()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	for _, want := range []string{`packstation_certificate_remaining_seconds{certificate="worker"} `, `packstation_scans_total{scanner="clamav",verdict="CLEAN"} 0`} {
+		if !strings.Contains(own, "\n"+want) {
+			t.Errorf("the worker does not have %s:\n%s", want, own)
+		}
+	}
+	all := read(t, "http://"+main+"/metrics")
+	for _, want := range []string{
+		`packstation_dependency_up{dependency="database"} 1`, `packstation_dependency_up{dependency="quarantine"} 1`, `packstation_dependency_up{dependency="release"} 1`,
+		`packstation_certificate_remaining_seconds{certificate="ca"} `, `packstation_certificate_remaining_seconds{certificate="worker"} `, `packstation_workers{state="in_contact"} 1`,
+		`packstation_job_failed_attempts_total{kind="scan",scanner="clamav"} 1`,
+	} {
+		if !strings.Contains(all, "\n"+want) {
+			t.Errorf("the main instance does not have %s:\n%s", want, all)
+		}
+	}
+	if n := status(t, "http://"+main+"/readyz"); n != http.StatusNotFound {
+		t.Errorf("the port for metrics answers /readyz with %d", n)
 	}
 }
 
@@ -375,6 +456,8 @@ func TestServeWithTLS(t *testing.T) {
 	}
 
 	_, port, _ := net.SplitHostPort(freeAddress(t))
+	metrics := freeAddress(t)
+	t.Setenv("PACKSTATION_METRICS_LISTEN", metrics)
 	for _, tt := range []struct {
 		name, certFile, keyFile, listen, proxies string
 		warns                                    bool
@@ -413,6 +496,10 @@ func TestServeWithTLS(t *testing.T) {
 			}
 		}
 		client.CloseIdleConnections()
+		page := read(t, "http://"+metrics+"/metrics")
+		if got := strings.Contains(page, `packstation_certificate_remaining_seconds{certificate="tls"} 3`); got != (tt.certFile != "") || !strings.Contains(page, "packstation_workers") {
+			t.Errorf("%s: the metrics are\n%s", tt.name, page)
+		}
 		stop()
 		if err := <-done; err != nil || !ready {
 			t.Errorf("%s: ready %v, %v", tt.name, ready, err)
@@ -631,8 +718,8 @@ func TestOnePortEndsTheOther(t *testing.T) {
 			return errors.New("it still runs")
 		}
 	}
-	for _, both := range [][2]func(context.Context) error{{fails, runs}, {runs, fails}} {
-		if err := together(t.Context(), both[0], both[1]); err == nil || err.Error() != lost.Error() {
+	for _, all := range [][]func(context.Context) error{{fails}, {fails, runs}, {runs, fails}, {runs, runs, fails}} {
+		if err := together(t.Context(), all...); err == nil || err.Error() != lost.Error() {
 			t.Errorf("got %v", err)
 		}
 	}

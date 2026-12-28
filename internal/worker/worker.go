@@ -13,9 +13,11 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/podcd/packstation/internal/link"
+	"github.com/podcd/packstation/internal/metrics"
 	"github.com/podcd/packstation/internal/scanner"
 )
 
@@ -56,6 +58,16 @@ type Worker struct {
 	resume   time.Time
 
 	engine, main trouble
+
+	state atomic.Pointer[engineState] // without mu, which is held while the scanner is tested. Nil before the first question.
+	scans metrics.Counter
+	times metrics.Histogram
+}
+
+// engineState is what the scanner has said last.
+type engineState struct {
+	works bool
+	since time.Time // of the signatures. Zero: it does not say.
 }
 
 // Run works until ctx ends.
@@ -116,10 +128,11 @@ func (w *Worker) next(ctx context.Context) bool {
 
 // ready says what the scanner works with. It is tested first after a start, with other signatures, and each time it
 // could not be reached or had an error.
-func (w *Worker) ready(ctx context.Context) (scanner.Version, error) {
+func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	version, err := w.Engine.Version(ctx)
+	defer func() { w.state.Store(&engineState{err == nil, version.SignatureTime}) }()
+	version, err = w.Engine.Version(ctx)
 	if err != nil {
 		w.tested, w.testErr = "", nil
 		return version, err
@@ -186,6 +199,7 @@ func (w *Worker) do(ctx context.Context, j job, version scanner.Version) {
 	extending.Go(func() { w.extend(ctx, path, j.Until, log, end) })
 
 	result, err := w.scan(stopping, ctx, path, j)
+	took := time.Since(start)
 	if err == nil {
 		err = w.send(ctx, path, j, version, result, log)
 	}
@@ -197,6 +211,8 @@ func (w *Worker) do(ctx context.Context, j job, version scanner.Version) {
 	switch {
 	case err == nil:
 		w.works()
+		w.scans.Add(metrics.Labels("scanner", w.Engine.Name(), "verdict", result.Verdict), 1)
+		w.times.Observe(took.Seconds())
 		log.Info("file scanned", "verdict", result.Verdict, "finding", strings.Join(result.Findings, ", "), "seconds", int(time.Since(start).Seconds()))
 	case errors.Is(err, errLost) || hasCode(err, "not_held"):
 		log.Info("the job has ended without this worker, for example because the file was cancelled")
@@ -347,6 +363,27 @@ func (w *Worker) send(ctx context.Context, path string, j job, version scanner.V
 		log.Warn("cannot send the result, trying again", "error", err)
 		sleep(ctx, pause)
 	}
+}
+
+// Metrics puts the values of this worker on a page.
+func (w *Worker) Metrics(p *metrics.Page) {
+	name := metrics.Labels("scanner", w.Engine.Name())
+	state := w.state.Load()
+	if state != nil {
+		up := metrics.Sample{Labels: name}
+		if state.works {
+			up.Value = 1
+		}
+		p.Gauge("packstation_scanner_up", "Whether the scanner works. Without it, the worker takes no jobs.", up)
+	}
+	if state != nil && !state.since.IsZero() {
+		p.Gauge("packstation_signature_age_seconds", "Age of the signatures.", metrics.Sample{Labels: name, Value: metrics.Seconds(time.Since(state.since))})
+	}
+	for _, verdict := range []string{scanner.Clean, scanner.Malicious, scanner.Suspicious, scanner.Unknown} {
+		w.scans.Add(metrics.Labels("scanner", w.Engine.Name(), "verdict", verdict), 0)
+	}
+	p.Counter("packstation_scans_total", "Files that were scanned.", &w.scans)
+	p.Histogram("packstation_scan_duration_seconds", "How long a scan takes, with the time to read the file.", &w.times, "scanner", w.Engine.Name())
 }
 
 var digits = regexp.MustCompile(`[0-9]+`)

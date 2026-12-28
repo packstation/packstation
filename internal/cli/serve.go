@@ -23,6 +23,7 @@ import (
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/local"
+	"github.com/podcd/packstation/internal/metrics"
 	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/queue"
 	"github.com/podcd/packstation/internal/release"
@@ -108,12 +109,26 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		}
 		defer func() { _ = internal.Close() }()
 	}
+	var measured net.Listener
+	if cfg.Metrics.Listen != "" {
+		if measured, err = lc.Listen(ctx, "tcp", cfg.Metrics.Listen); err != nil {
+			return fmt.Errorf("metrics.listen: %w", err)
+		}
+		defer func() { _ = measured.Close() }()
+	}
 	var background sync.WaitGroup
 	defer background.Wait()
 	backgroundCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	background.Go(func() { audit.Export(backgroundCtx, db, events, log) })
-	scans := queue.Config{Hold: cfg.Jobs.Hold, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: cfg.Jobs.Pause}
+	values := &metrics.Main{
+		DB: db, Stores: map[string]metrics.Check{"quarantine": quarantine.Check, "release": released.Check},
+		Certificates: map[string]func() time.Time{}, Failed: &metrics.Counter{}, Log: log,
+	}
+	scans := queue.Config{
+		Hold: cfg.Jobs.Hold, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: cfg.Jobs.Pause,
+		Failed: func(kind, scanner string) { values.Failed.Add(metrics.Labels("kind", kind, "scanner", scanner), 1) },
+	}
 	jobs := queue.New(db, scans)
 
 	u := cfg.Uploads
@@ -178,21 +193,33 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 			return ui.Handler(api, ui.Options{Zone: zone, MaxBytes: u.MaxBytes, Workers: ca != nil, Log: log})
 		}
 	}
-	if ca == nil {
-		return server.Run(ctx, ln, secure, server.Handler(options), log)
-	}
-	reserved, err := database.Reserve(ctx, db, server.InternalConns)
-	if err != nil {
-		return err
-	}
-	defer reserved.Close()
-	background.Go(func() { watchCA(backgroundCtx, ca, log) })
-	log.Info("listening for workers", "address", internal.Addr().String())
-	return together(ctx,
-		func(ctx context.Context) error { return server.Run(ctx, ln, secure, server.Handler(options), log) },
-		func(ctx context.Context) error {
+	ports := []func(context.Context) error{func(ctx context.Context) error { return server.Run(ctx, ln, secure, server.Handler(options), log) }}
+	if ca != nil {
+		reserved, err := database.Reserve(ctx, db, server.InternalConns)
+		if err != nil {
+			return err
+		}
+		defer reserved.Close()
+		background.Go(func() { watchCA(backgroundCtx, ca, log) })
+		log.Info("listening for workers", "address", internal.Addr().String())
+		ports = append(ports, func(ctx context.Context) error {
 			return server.Run(ctx, internal, ca.ServerTLS(time.Now, log), server.InternalHandler(server.InternalOptions{DB: reserved, CA: ca, Jobs: scans, Store: quarantine, Log: log}), log)
 		})
+		values.Certificates["ca"] = func() time.Time { return ca.Certificate.NotAfter }
+	}
+	if secure != nil {
+		values.Certificates["tls"] = func() time.Time {
+			current, _ := secure.GetCertificate(nil) // it never fails, and a renewed one is there at once
+			return current.Leaf.NotAfter
+		}
+	}
+	if measured != nil {
+		log.Info("listening for metrics", "address", measured.Addr().String())
+		ports = append(ports, func(ctx context.Context) error {
+			return server.Run(ctx, measured, nil, metrics.Handler(values.Write), log)
+		})
+	}
+	return together(ctx, ports...)
 }
 
 // listenOn opens a Unix socket. After a crash, the old one is still there.
@@ -220,18 +247,20 @@ func listenOn(ctx context.Context, path string) (net.Listener, error) {
 	return ln, nil
 }
 
-// together runs both until ctx ends, or one of them does: one port does not stay open without the other.
-func together(ctx context.Context, a, b func(context.Context) error) error {
+// together runs all until ctx ends, or one of them does: one port does not stay open without the others.
+func together(ctx context.Context, all ...func(context.Context) error) error {
 	ctx, end := context.WithCancel(ctx)
 	defer end()
-	ended := make(chan error, 1)
-	go func() {
-		defer end()
-		ended <- b(ctx)
-	}()
-	err := a(ctx)
-	end()
-	return errors.Join(err, <-ended)
+	errs := make([]error, len(all))
+	var running sync.WaitGroup
+	for i, run := range all {
+		running.Go(func() {
+			defer end()
+			errs[i] = run(ctx)
+		})
+	}
+	running.Wait()
+	return errors.Join(errs...)
 }
 
 // watchCA says once an hour why no worker can connect any more. The server only logs a TLS error for each connection.

@@ -1,0 +1,174 @@
+package metrics
+
+import (
+	"context"
+	"log/slog"
+	"maps"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/workflow"
+)
+
+// Check reports whether something can be reached.
+type Check func(context.Context) error
+
+// Main has the values of the main instance.
+type Main struct {
+	DB           *pgxpool.Pool
+	Stores       map[string]Check
+	Certificates map[string]func() time.Time // when they end. The ones of workers are in the database.
+	Failed       *Counter                    // attempts, with the labels kind and scanner
+	Log          *slog.Logger
+}
+
+// Write puts all values on a page. If the database cannot be reached, those from the database are left out.
+func (m *Main) Write(ctx context.Context, p *Page) {
+	up := map[string]bool{}
+	var mu sync.Mutex
+	var all sync.WaitGroup
+	check := func(name string, f Check) {
+		all.Go(func() {
+			err := f(ctx)
+			if err != nil {
+				m.Log.Warn("cannot read all metrics", "dependency", name, "error", err)
+			}
+			mu.Lock()
+			up[name] = err == nil
+			mu.Unlock()
+		})
+	}
+	var v values
+	check("database", func(ctx context.Context) (err error) { v, err = read(ctx, m.DB); return err })
+	for name, f := range m.Stores {
+		check(name, f)
+	}
+	all.Wait()
+
+	certificates := map[string]time.Time{}
+	for name, end := range m.Certificates {
+		certificates[name] = end()
+	}
+	if v.workersEnd != nil {
+		certificates["worker"] = *v.workersEnd
+	}
+	Certificates(p, certificates)
+	reached := map[string]float64{}
+	for name, ok := range up {
+		reached[name] = 0
+		if ok {
+			reached[name] = 1
+		}
+	}
+	p.Gauge("packstation_dependency_up", "Whether the database and the stores can be reached.", by("dependency", reached)...)
+	if up["database"] {
+		p.Gauge("packstation_jobs", "Jobs that are waiting or running.", v.jobs...)
+		p.Gauge("packstation_job_oldest_waiting_seconds", "Age of the oldest job that is waiting.", v.oldest...)
+		p.Gauge("packstation_submissions", "Open submissions.", v.submissions...)
+		p.Gauge("packstation_workers", "Registered workers.", v.workers...)
+		p.Gauge("packstation_audit_export_oldest_seconds", "Age of the oldest audit event that is not exported.", Sample{Value: v.export})
+		p.Gauge("packstation_self_release_grants", "Grants of the role self_release, which allows the release of own uploads.", Sample{Value: v.selfRelease})
+	}
+	for _, labels := range v.kinds {
+		m.Failed.Add(labels, 0)
+	}
+	p.Counter("packstation_job_failed_attempts_total", "Attempts of jobs that have failed.", m.Failed)
+}
+
+// Certificates adds the time that is left on each certificate.
+func Certificates(p *Page, ends map[string]time.Time) {
+	left := map[string]float64{}
+	for name, end := range ends {
+		left[name] = Seconds(time.Until(end))
+	}
+	p.Gauge("packstation_certificate_remaining_seconds", "Time until a certificate expires. For the workers of a main instance, the first one.", by("certificate", left)...)
+}
+
+// Seconds is a time in full seconds.
+func Seconds(d time.Duration) float64 { return math.Round(d.Seconds()) }
+
+func by(label string, values map[string]float64) (all []Sample) {
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		all = append(all, Sample{Labels(label, name), values[name]})
+	}
+	return all
+}
+
+type values struct {
+	workersEnd   *time.Time // when the first certificate of a worker expires
+	jobs, oldest []Sample
+	kinds        []string // labels of the jobs, without the status
+	submissions  []Sample
+	workers      []Sample
+	export       float64
+	selfRelease  float64
+}
+
+// read asks for everything in one go.
+func read(ctx context.Context, db *pgxpool.Pool) (v values, err error) {
+	var b pgx.Batch
+	// A scanner of a worker is there without a job too, and one that no worker has as soon as a job waits for it.
+	b.Queue(`
+		WITH open AS (
+			SELECT kind, scanner, count(*) FILTER (WHERE status = 'waiting') AS waiting, count(*) FILTER (WHERE status = 'running') AS running,
+				min(created_at) FILTER (WHERE status = 'waiting') AS oldest
+			FROM jobs WHERE status IN ('waiting', 'running') GROUP BY kind, scanner
+		), known AS (
+			SELECT DISTINCT 'scan' AS kind, unnest(scanners) AS scanner FROM components WHERE removed_at IS NULL
+		)
+		SELECT kind, coalesce(scanner, ''), coalesce(waiting, 0)::float8, coalesce(running, 0)::float8, ` + age("oldest") + `
+		FROM open FULL JOIN known USING (kind, scanner) ORDER BY kind, scanner`).Query(func(rows pgx.Rows) error {
+		var kind, scanner string
+		var waiting, running, oldest float64
+		_, err := pgx.ForEachRow(rows, []any{&kind, &scanner, &waiting, &running, &oldest}, func() error {
+			labels := Labels("kind", kind, "scanner", scanner)
+			v.jobs = append(v.jobs, Sample{Labels("kind", kind, "scanner", scanner, "status", "waiting"), waiting}, Sample{Labels("kind", kind, "scanner", scanner, "status", "running"), running})
+			v.oldest = append(v.oldest, Sample{labels, oldest})
+			v.kinds = append(v.kinds, labels)
+			return nil
+		})
+		return err
+	})
+	b.Queue("SELECT state, count(*)::float8 FROM submissions WHERE " + workflow.WhereOpen + " GROUP BY state").Query(func(rows pgx.Rows) error {
+		count, err := counts(rows)
+		for _, s := range workflow.States[:slices.Index(workflow.States, workflow.Released)] { // the open ones
+			v.submissions = append(v.submissions, Sample{Labels("state", string(s)), count[string(s)]})
+		}
+		return err
+	})
+	// The pages call a worker silent after the same time.
+	b.Queue(`
+		SELECT CASE WHEN joined_at IS NULL THEN 'waiting' WHEN certificate_expires_at <= clock_timestamp() THEN 'expired'
+			WHEN coalesce(used_at, joined_at) < clock_timestamp() - interval '10 minutes' THEN 'no_contact' ELSE 'in_contact' END, count(*)::float8
+		FROM components WHERE kind = 'worker' AND removed_at IS NULL GROUP BY 1`).Query(func(rows pgx.Rows) error {
+		count, err := counts(rows)
+		for _, state := range []string{"waiting", "in_contact", "no_contact", "expired"} {
+			v.workers = append(v.workers, Sample{Labels("state", state), count[state]})
+		}
+		return err
+	})
+	b.Queue("SELECT min(certificate_expires_at) FROM components WHERE kind = 'worker' AND removed_at IS NULL").QueryRow(func(row pgx.Row) error { return row.Scan(&v.workersEnd) })
+	b.Queue("SELECT " + age("(SELECT time FROM audit_events WHERE seq = (SELECT min(seq) FROM audit_export))")).QueryRow(func(row pgx.Row) error { return row.Scan(&v.export) })
+	b.Queue("SELECT count(*)::float8 FROM grants WHERE role = 'self_release' AND (expires_at IS NULL OR expires_at > clock_timestamp())").QueryRow(func(row pgx.Row) error { return row.Scan(&v.selfRelease) })
+	err = db.SendBatch(ctx, &b).Close() // it fills v
+	return v, err
+}
+
+// age is SQL for the age of a time in full seconds, 0 without one.
+func age(time string) string {
+	return strings.ReplaceAll("coalesce(greatest(round(extract(epoch FROM clock_timestamp() - AT)), 0), 0)::float8", "AT", time)
+}
+
+func counts(rows pgx.Rows) (map[string]float64, error) {
+	all := map[string]float64{}
+	var name string
+	var n float64
+	_, err := pgx.ForEachRow(rows, []any{&name, &n}, func() error { all[name] = n; return nil })
+	return all, err
+}

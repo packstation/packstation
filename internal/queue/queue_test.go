@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -757,4 +758,53 @@ func TestManyWorkers(t *testing.T) {
 	if n := value[int](t, db, "SELECT count(*) FROM audit_events WHERE action = 'submission.evaluate'"); n != files {
 		t.Errorf("%d evaluations, want %d", n, files)
 	}
+}
+
+// Each attempt that counts is reported once, however it ends. An interrupted one does not count until there are too many.
+func TestReportsFailedAttempts(t *testing.T) {
+	q, db := setup(t)
+	var failed []string
+	q.cfg.Pause = 0
+	q.cfg.Failed = func(kind, scanner string) { failed = append(failed, kind+" "+scanner) }
+	want := func(what string, all ...string) {
+		t.Helper()
+		if !slices.Equal(failed, all) {
+			t.Errorf("%s: got %q, want %q", what, failed, all)
+		}
+		failed = nil
+	}
+	stored(t, db, "clamav")
+
+	j := take(t, q, "w", "clamav")
+	if err := q.Return(t.Context(), j.Hold, worker("w")); err != nil {
+		t.Fatal(err)
+	}
+	want("returned")
+	j = take(t, q, "w", "clamav")
+	for range 2 { // the second time, the job is not held any more
+		_, _ = q.Fail(t.Context(), j.Hold, "no", worker("w"))
+	}
+	want("failed", "scan clamav")
+	take(t, q, "w", "clamav")
+	later(t, db, cfg.Hold)
+	expire(t, q, 1)
+	want("no answer", "scan clamav")
+
+	exec(t, db, "UPDATE jobs SET returned = 10, attempts = attempts + 9, run_after = now()")
+	j = take(t, q, "w", "clamav")
+	if err := q.Return(t.Context(), j.Hold, worker("w")); err != nil {
+		t.Fatal(err)
+	}
+	want("returned too often", "scan clamav")
+	state(t, db, j.Submission, workflow.InspectionFailed)
+
+	releasing(t, db)
+	r, err := q.TakeRelease(t.Context(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Fail(t.Context(), r.Hold, "no", audit.Source{CorrelationID: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	want("release", "release ")
 }
