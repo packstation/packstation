@@ -33,19 +33,24 @@ These settings support it:
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `listen` | `PACKSTATION_LISTEN` | `127.0.0.1:8080` | Address of the API. Use `:8443` to listen on all addresses. |
+| `listen` | `PACKSTATION_LISTEN` | `127.0.0.1:8080` | Address of the API. Use `:8443` to listen on all addresses, or `unix:///run/packstation/http.sock` for a reverse proxy on the same host. |
 | `log.level` | `PACKSTATION_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `log.format` | `PACKSTATION_LOG_FORMAT` | `text` | `text` or `json` |
 | `trustedProxies` | `PACKSTATION_TRUSTED_PROXIES` | | Addresses or networks of your reverse proxies, for example `10.0.0.5` or `10.0.0.0/24` |
 
 In a variable that takes a list, separate the entries with commas.
 
+Over a Unix socket, Packstation takes the address of the client from the last entry of `X-Forwarded-For`. If the header is missing or invalid, the address is unknown.
+
+> [!WARNING]
+> Whoever can open the socket can claim any address. Only the user and the group of Packstation can open it (mode `0660`), so add only the proxy to this group.
+
 ## TLS
 
 Without TLS, Packstation serves plain HTTP, so tokens and files are sent unencrypted. In production, use one of these options:
 
 - **TLS in Packstation:** set both files.
-- **TLS in a reverse proxy:** add the proxy to `trustedProxies`. Otherwise audit events contain the IP address of the proxy instead of the client. If the proxy supports it, turn on the key exchange `X25519MLKEM768`.
+- **TLS in a reverse proxy:** add the proxy to `trustedProxies`. Otherwise audit events contain the IP address of the proxy instead of the client. See [Use your own reverse proxy](deployment.md#use-your-own-reverse-proxy). If the proxy supports it, turn on the key exchange `X25519MLKEM768`.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|

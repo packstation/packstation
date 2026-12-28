@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -88,7 +90,11 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	}
 
 	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", cfg.Listen)
+	listen := func() (net.Listener, error) { return lc.Listen(ctx, "tcp", cfg.Listen) }
+	if path := cfg.Socket(); path != "" {
+		listen = func() (net.Listener, error) { return listenOn(ctx, path) }
+	}
+	ln, err := listen()
 	if err != nil {
 		return err
 	}
@@ -153,7 +159,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		}
 	}()
 
-	if addr, ok := ln.Addr().(*net.TCPAddr); secure == nil && len(proxies) == 0 && (!ok || !addr.IP.IsLoopback()) {
+	if addr, ok := ln.Addr().(*net.TCPAddr); secure == nil && len(proxies) == 0 && ok && !addr.IP.IsLoopback() {
 		log.Warn("tokens and files are sent unencrypted: set tls.certFile and tls.keyFile, or trustedProxies if a reverse proxy has TLS")
 	}
 	log.Info("listening", "address", ln.Addr().String(), "tls", secure != nil, "version", Version)
@@ -177,6 +183,31 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		func(ctx context.Context) error {
 			return server.Run(ctx, internal, ca.ServerTLS(time.Now, log), server.InternalHandler(server.InternalOptions{DB: reserved, CA: ca, Jobs: scans, Store: quarantine, Log: log}), log)
 		})
+}
+
+// listenOn opens a Unix socket. After a crash, the old one is still there.
+func listenOn(ctx context.Context, path string) (net.Listener, error) {
+	var d net.Dialer
+	if conn, err := d.DialContext(ctx, "unix", path); err == nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("listen: %s is in use", path)
+	}
+	if info, err := os.Lstat(path); err == nil && info.Mode().Type() == fs.ModeSocket {
+		if err := os.Remove(path); err != nil {
+			return nil, fmt.Errorf("listen: %w", err)
+		}
+	}
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "unix", path)
+	if err != nil {
+		return nil, err
+	}
+	// The proxy runs as another user, in the group of this one. Whoever connects can claim to be any client.
+	if err := os.Chmod(path, 0o660); err != nil { // #nosec G302
+		_ = ln.Close()
+		return nil, fmt.Errorf("listen: %w", err)
+	}
+	return ln, nil
 }
 
 // together runs both until ctx ends, or one of them does: one port does not stay open without the other.

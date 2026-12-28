@@ -287,20 +287,19 @@ func (a *api) token(ctx context.Context, r *http.Request) (auth.Token, *session.
 }
 
 // clientIP returns the address a request came from. X-Forwarded-For counts only as far as named proxies wrote it:
-// everything before that can be made up by the client.
+// everything before that can be made up by the client. Over a Unix socket, only a proxy connects.
 func clientIP(r *http.Request, proxies []netip.Prefix) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return ""
+	var addr netip.Addr
+	if _, socket := r.Context().Value(http.LocalAddrContextKey).(*net.UnixAddr); !socket {
+		both, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil {
+			return ""
+		}
+		addr = both.Addr().Unmap().WithZone("")
 	}
-	addr, err := netip.ParseAddr(host)
-	if err != nil {
-		return ""
-	}
-	addr = addr.Unmap().WithZone("")
 	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for _, hop := range slices.Backward(hops) {
-		if !slices.ContainsFunc(proxies, func(p netip.Prefix) bool { return p.Contains(addr) }) {
+		if addr.IsValid() && !slices.ContainsFunc(proxies, func(p netip.Prefix) bool { return p.Contains(addr) }) {
 			break
 		}
 		next, ok := parseHop(strings.TrimSpace(hop))
@@ -308,6 +307,9 @@ func clientIP(r *http.Request, proxies []netip.Prefix) string {
 			break
 		}
 		addr = next.Unmap().WithZone("")
+	}
+	if !addr.IsValid() { // the proxy sent no usable header
+		return ""
 	}
 	return addr.String()
 }

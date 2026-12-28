@@ -85,6 +85,8 @@ func TestLoad(t *testing.T) {
 		{name: "no number of bytes", env: map[string]string{"PACKSTATION_UPLOADS_MAX_BYTES": "2 GB"}, wantErr: "PACKSTATION_UPLOADS_MAX_BYTES"},
 		{name: "bad switch in the environment", env: map[string]string{"PACKSTATION_RELEASE_S3_ALLOW_HTTP": "maybe"}, wantErr: "PACKSTATION_RELEASE_S3_ALLOW_HTTP"},
 		{name: "misspelled field", file: "lissten: :9000\n", wantErr: "lissten"},
+		{name: "socket without a path", file: "listen: unix://\n", wantErr: "listen"},
+		{name: "socket with a relative path", file: "listen: unix:http.sock\n", wantErr: "listen"},
 		{name: "bad address", file: "listen: nonsense\n", wantErr: "listen"},
 		{name: "bad level in the file", file: "log:\n  level: loud\n", wantErr: "loud"},
 		{name: "bad level in the environment", env: map[string]string{"PACKSTATION_LOG_LEVEL": "loud"}, wantErr: "PACKSTATION_LOG_LEVEL"},

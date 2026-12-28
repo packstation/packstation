@@ -151,6 +151,36 @@ func TestMigrateAndServe(t *testing.T) {
 	}
 }
 
+func TestListenOn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "http.sock")
+	first, err := listenOn(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o660 {
+		t.Errorf("only the group of the server can connect: %v, %v", info, err)
+	}
+	if ln, err := listenOn(t.Context(), path); err == nil {
+		_ = ln.Close()
+		t.Error("two servers on one socket")
+	}
+	first.(*net.UnixListener).SetUnlinkOnClose(false) // as after a crash
+	_ = first.Close()
+	second, err := listenOn(t.Context(), path)
+	if err != nil {
+		t.Fatalf("after a crash: %v", err)
+	}
+	_ = second.Close()
+
+	if err := os.WriteFile(path, []byte("no socket"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ln, err := listenOn(t.Context(), path); err == nil {
+		_ = ln.Close()
+		t.Error("another file is replaced")
+	}
+}
+
 func TestOpenStoreChecksVersioning(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
