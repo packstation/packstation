@@ -11,4 +11,4 @@
 {{- with .Digest}}<p class="muted">SHA-256</p><p class="value digest">{{range fours .}}<span>{{.}}</span><wbr>{{end}}</p>{{end}}</div></li>
 {{end}}</ol></section>
 {{if .Open}}<div class="rule t-wait"></div><section class="request" aria-labelledby="asked"><h2 id="asked">Requested</h2><dl class="facts"><div><dt>For</dt><dd>{{with .Audience}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</dd></div><div><dt>Download from</dt><dd>{{.Places}}</dd></div></dl>
-{{if .Can}}<div class="row"><a class="btn btn-stop" id="withdraw" href="{{.Address}}?withdraw">Withdraw file</a></div>{{end}}</section>{{end}}</div>{{end}}{{end}}
+{{if .Can}}<div class="row">{{if .Upload}}<a class="btn btn-primary" href="{{.Address}}/upload">Choose the file</a>{{end}}<a class="btn btn-stop" id="withdraw" href="{{.Address}}?withdraw">Withdraw file</a></div>{{end}}</section>{{end}}</div>{{end}}{{end}}

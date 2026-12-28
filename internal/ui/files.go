@@ -34,6 +34,10 @@ type file struct {
 			Value any    `json:"value"`
 		} `json:"answers"`
 	} `json:"compliance"`
+	Upload *struct {
+		Path      string    `json:"path"`
+		ExpiresAt time.Time `json:"expires_at"`
+	} `json:"upload"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -102,6 +106,7 @@ func (u *ui) at(t, before time.Time) string {
 type filesPage struct {
 	Files         []file
 	Older, Newest string
+	Create        bool
 }
 
 func (u *ui) showFiles(v *visit) error {
@@ -117,7 +122,7 @@ func (u *ui) showFiles(v *visit) error {
 	if err := v.call(http.MethodGet, "/api/v1/submissions?"+q.Encode(), nil, &found); err != nil {
 		return err
 	}
-	page := filesPage{Files: found.Items}
+	page := filesPage{Files: found.Items, Create: v.me.can("submissions:create")}
 	if found.Next != nil {
 		page.Older = "/files?" + url.Values{"cursor": {*found.Next}}.Encode()
 	}

@@ -42,10 +42,11 @@ const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; 
 
 // Options is what the pages need besides the API.
 type Options struct {
-	Zone    *time.Location // of the times and dates on pages
-	Workers bool           // workers can join
-	Log     *slog.Logger
-	Now     func() time.Time // nil: the clock
+	Zone     *time.Location // of the times and dates on pages
+	MaxBytes int64          // of the largest file that can be uploaded
+	Workers  bool           // workers can join
+	Log      *slog.Logger
+	Now      func() time.Time // nil: the clock
 }
 
 type ui struct {
@@ -72,6 +73,9 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.Handle("GET "+u.assets, forever(http.StripPrefix(u.assets, http.FileServerFS(files))))
 	mux.HandleFunc("GET /{$}", u.page(u.home))
 	mux.HandleFunc("GET /files", u.page(u.showFiles))
+	mux.HandleFunc("GET /files/new", u.page(u.showUploadForm))
+	mux.HandleFunc("POST /files/new", u.page(u.createFile))
+	mux.HandleFunc("GET /files/{id}/upload", u.page(u.showUpload))
 	mux.HandleFunc("GET /files/{id}", u.page(u.showFile))
 	mux.HandleFunc("POST /files/{id}/withdraw", u.page(u.withdrawFile))
 	mux.HandleFunc("GET /access", u.page(u.showAccess))
@@ -259,6 +263,11 @@ type refusal struct {
 		Field   string `json:"field"`
 		Message string `json:"message"`
 	} `json:"fields"`
+	Limit struct {
+		Name string `json:"name"`
+		Max  int64  `json:"max"`
+		Used int64  `json:"used"`
+	} `json:"limit"`
 }
 
 func (e *refusal) Error() string { return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Message) }

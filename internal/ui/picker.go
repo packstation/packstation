@@ -43,7 +43,7 @@ func (e entry) Name() string {
 type picker struct {
 	Name   string // of the text field. What was chosen is sent as <Name>_chosen.
 	Label  string
-	Finds  string // groups, users, provider: users of single sign-on, all, people: all without service accounts, or members: whoever can be in a group of Packstation
+	Finds  string // groups, audience: groups that can get a file, users, provider: users of single sign-on, all, people: all without service accounts, or members: whoever can be in a group of Packstation
 	One    bool
 	Help   string
 	Text   string
@@ -52,7 +52,7 @@ type picker struct {
 }
 
 func (p *picker) mixed() bool {
-	return !slices.Contains([]string{"groups", "users", "provider"}, p.Finds)
+	return !slices.Contains([]string{"groups", "audience", "users", "provider"}, p.Finds)
 }
 
 // readPicker reads what was chosen. Text that was typed but not chosen counts if it names exactly one entry.
@@ -60,7 +60,7 @@ func (v *visit) readPicker(p *picker) error {
 	p.Text = strings.TrimSpace(v.r.PostForm.Get(p.Name))
 	for _, s := range v.r.PostForm[p.Name+"_chosen"] {
 		var e entry
-		if err := json.Unmarshal([]byte(s), &e); err == nil && e.ID != "" && (p.mixed() || e.Group == (p.Finds == "groups")) {
+		if err := json.Unmarshal([]byte(s), &e); err == nil && e.ID != "" && (p.mixed() || e.Group == (p.Finds == "groups" || p.Finds == "audience")) {
 			p.Chosen = append(p.Chosen, e)
 		}
 	}
@@ -111,7 +111,7 @@ func (v *visit) find(what, text string) ([]entry, error) {
 			}
 			for _, g := range groups.Items {
 				// Everyone has a row of their own on the page of the roles, and groups of Packstation cannot be members.
-				if g.Name == everyone || what == "members" && strings.HasPrefix(g.Name, localGroup) {
+				if g.Name == everyone && what != "audience" || what == "members" && strings.HasPrefix(g.Name, localGroup) {
 					continue
 				}
 				e := entry{Group: true, ID: g.Name, Title: g.title(), Unseen: !g.Seen}
@@ -124,7 +124,7 @@ func (v *visit) find(what, text string) ([]entry, error) {
 				found = append(found, e)
 			}
 		}
-		if what != "groups" {
+		if what != "groups" && what != "audience" {
 			var users struct {
 				Items []user `json:"items"`
 			}
@@ -161,7 +161,7 @@ func (v *visit) find(what, text string) ([]entry, error) {
 func (u *ui) showFound(v *visit) error {
 	q := v.r.URL.Query()
 	what := q.Get("in")
-	if !slices.Contains([]string{"groups", "users", "provider", "all", "people", "members"}, what) {
+	if !slices.Contains([]string{"groups", "audience", "users", "provider", "all", "people", "members"}, what) {
 		what = "all"
 	}
 	found, err := v.find(what, strings.TrimSpace(q.Get("q")))
@@ -175,12 +175,14 @@ func (u *ui) showFound(v *visit) error {
 			found = append(found, last)
 		}
 	}
-	grants, err := v.grants()
-	if err != nil {
-		return err
-	}
-	for i := range found {
-		u.markOwn(&found[i], grants)
+	if what != "audience" { // who uploads cannot read the grants, and does not need them
+		grants, err := v.grants()
+		if err != nil {
+			return err
+		}
+		for i := range found {
+			u.markOwn(&found[i], grants)
+		}
 	}
 	return v.write(http.StatusOK, "grant", "options", found)
 }

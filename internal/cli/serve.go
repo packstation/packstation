@@ -141,7 +141,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	log.Info("listening", "address", ln.Addr().String(), "tls", secure != nil, "version", Version)
 	if options.Browsers != nil {
 		options.Pages = func(api http.Handler) http.Handler {
-			return ui.Handler(api, ui.Options{Zone: zone, Workers: ca != nil, Log: log})
+			return ui.Handler(api, ui.Options{Zone: zone, MaxBytes: u.MaxBytes, Workers: ca != nil, Log: log})
 		}
 	}
 	return server.Run(ctx, ln, secure, server.Handler(options), log)
