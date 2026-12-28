@@ -24,10 +24,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/component"
+	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/pki"
 )
 
@@ -35,7 +37,9 @@ import (
 type port struct {
 	*testing.T
 	public http.Handler
-	db     *pgxpool.Pool // as its owner
+	db     *pgxpool.Pool // as its owner, for the tests
+	users  *pgxpool.Pool // of the public port
+	own    *pgxpool.Pool // of the internal port
 	ca     *pki.CA
 	url    string
 	log    *lockedBuffer
@@ -65,8 +69,13 @@ func (p *port) later(d time.Duration) { p.ahead.Add(int64(d)) }
 func newPort(t *testing.T) *port {
 	t.Helper()
 	p := &port{T: t, log: &lockedBuffer{}}
-	p.public, p.db, p.ca = newComponentAPI(t)
-	h := InternalHandler(InternalOptions{DB: p.db, CA: p.ca, Log: slog.New(slog.NewTextHandler(p.log, nil)), Now: p.now})
+	p.public, p.users, p.db, p.ca = newPublicPort(t)
+	var err error
+	if p.own, err = database.Reserve(t.Context(), p.users, InternalConns); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.own.Close)
+	h := InternalHandler(InternalOptions{DB: p.own, CA: p.ca, Log: slog.New(slog.NewTextHandler(p.log, nil)), Now: p.now})
 	s := httptest.NewUnstartedServer(checkAgainst(t, loadFile(t, "../../api/internal.yaml"), h))
 	s.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
 	s.TLS = p.ca.ServerTLS(p.now, slog.New(slog.DiscardHandler))
@@ -425,9 +434,16 @@ func (p *port) hold(change string) (release func()) {
 	}
 }
 
+// waiting counts the statements that wait for a lock. It has a connection of its own, as the user of the server: others
+// do not see what its statements wait for.
 func (p *port) waiting() (n int) {
 	p.Helper()
-	if err := p.db.QueryRow(p.Context(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n); err != nil {
+	conn, err := pgx.ConnectConfig(p.Context(), p.users.Config().ConnConfig)
+	if err != nil {
+		p.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(p.Context())) }()
+	if err := conn.QueryRow(p.Context(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n); err != nil {
 		p.Fatal(err)
 	}
 	return n
@@ -446,14 +462,14 @@ func TestManyJoins(t *testing.T) {
 	for _, b := range bodies[1:] {
 		answers = append(answers, p.post(t.Context(), nil, "/internal/v1/join", b))
 	}
-	p.eventually("four joins", func() bool { return p.waiting() >= maxJoins })
+	p.eventually("the first joins", func() bool { return p.waiting() >= maxJoins })
 	ctx, hangUp := context.WithCancel(t.Context())
 	gone := p.post(ctx, nil, "/internal/v1/join", bodies[0])
 	time.Sleep(200 * time.Millisecond)
 	if n := p.waiting(); n != maxJoins {
 		t.Errorf("%d joins use the database, not %d", n, maxJoins)
 	}
-	if n := p.db.Stat().AcquiredConns(); n > maxJoins+1 {
+	if n := p.own.Stat().AcquiredConns(); n > maxJoins {
 		t.Errorf("%d connections are in use", n)
 	}
 	hangUp()
@@ -464,6 +480,34 @@ func TestManyJoins(t *testing.T) {
 		expect(t, fmt.Sprint("join ", i+1), <-a, 201, "")
 	}
 	expect(t, "the one that hung up did not use its token", <-p.post(t.Context(), nil, "/internal/v1/join", bodies[0]), 201, "")
+}
+
+// The components wait for something in the database with every connection they have. Users do not notice.
+func TestUsersDoNotWaitForComponents(t *testing.T) {
+	p := newPort(t)
+	var workers []*worker
+	for i := range InternalConns + 2 {
+		w := p.joined(fmt.Sprint("scan-", i))
+		w.use("before", w.cert, "")
+		workers = append(workers, w)
+	}
+	release := p.hold("")
+	var renewals []<-chan answer
+	for _, w := range workers {
+		renewals = append(renewals, p.post(t.Context(), w.cert, "/internal/v1/renew", fmt.Sprintf(`{"certificate_request":%q}`, w.request(w.key))))
+	}
+	p.eventually("all connections in use", func() bool { return p.waiting() == InternalConns })
+	start := time.Now()
+	for range 20 {
+		expect(t, "a user", call(t, p.public, admin, "GET", components, ""), 200, "")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("20 requests of a user took %s", d)
+	}
+	release()
+	for i, r := range renewals {
+		expect(t, fmt.Sprint("renewal ", i), <-r, 201, "")
+	}
 }
 
 func TestWrongTokensDoNotKeepOthersOut(t *testing.T) {
@@ -477,16 +521,18 @@ func TestWrongTokensDoNotKeepOthersOut(t *testing.T) {
 		t.Errorf("%d lines in the log, not %d", n, maxLines)
 	}
 	expect(t, "the right token", p.join(token, key), 201, "")
-	expect(t, "the same token again", p.join(token, key), 403, "join_refused")
-	if !strings.Contains(p.log.String(), "it was used before") {
-		t.Error("the refusal of a known token is not in the log")
+	for range maxLines + 5 {
+		expect(t, "the same token again", p.join(token, key), 403, "join_refused")
+	}
+	if n := strings.Count(p.log.String(), "it was used before"); n != maxLines {
+		t.Errorf("%d refusals of a known token are in the log, not %d", n, maxLines)
 	}
 }
 
 func TestFewLines(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		out := &lockedBuffer{}
-		f := fewLines{log: slog.New(slog.NewTextHandler(out, nil))}
+		f := fewLines{log: slog.New(slog.NewTextHandler(out, nil)), of: "known"}
 		lines := func(want int, last string) {
 			t.Helper()
 			all := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -499,7 +545,7 @@ func TestFewLines(t *testing.T) {
 		}
 		lines(60, "refused")
 		time.Sleep(time.Minute + time.Second)
-		lines(61, "left_out=40")
+		lines(61, "components=known left_out=40")
 		for range 60 {
 			f.warn("refused")
 		}
@@ -629,7 +675,7 @@ func TestFirstUseAtTheSameTime(t *testing.T) {
 		state := &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert.Leaf}, VerifiedChains: [][]*x509.Certificate{{cert.Leaf, p.ca.Certificate}}}
 		identity, leaf, err := pki.Component(state, p.now())
 		if err == nil {
-			_, err = component.Identify(t.Context(), p.db, component.Shown{Identity: identity, Certificate: leaf}, p.now(), audit.Source{CorrelationID: "c"})
+			_, err = component.Identify(t.Context(), p.own, component.Shown{Identity: identity, Certificate: leaf}, p.now(), audit.Source{CorrelationID: "c"})
 		}
 		if err != nil {
 			t.Errorf("%s: %v", what, err)
@@ -709,7 +755,7 @@ func TestCertificateAfterARestore(t *testing.T) {
 func TestInternalPortWithoutDatabase(t *testing.T) {
 	p := newPort(t)
 	w := p.joined("scan-1")
-	p.db.Close()
+	p.own.Close()
 	a := w.send(w.cert, "POST", "/internal/v1/renew", "{}")
 	if !slices.Contains([]int{500, 503}, a.Code) {
 		t.Errorf("answered %d: %s", a.Code, a.Body)

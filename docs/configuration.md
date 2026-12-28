@@ -63,6 +63,8 @@ To encrypt the connection and check the certificate of the server, add `sslmode=
 postgres://packstation:PASSWORD@db.example.org/packstation?sslmode=verify-full&sslrootcert=/etc/packstation/db-ca.pem
 ```
 
+Each instance opens up to 16 connections, and 4 more for workers if `internal.listen` is set. Make sure `max_connections` in PostgreSQL allows them. To change the 16, add `pool_max_conns` to `database.url`. The 4 for workers are separate, so that workers never slow down users.
+
 Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add it to `ignore_startup_parameters`.
 
 ## Sign-in

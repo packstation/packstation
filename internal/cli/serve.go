@@ -154,12 +154,17 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	if ca == nil {
 		return server.Run(ctx, ln, secure, server.Handler(options), log)
 	}
+	reserved, err := database.Reserve(ctx, db, server.InternalConns)
+	if err != nil {
+		return err
+	}
+	defer reserved.Close()
 	background.Go(func() { watchCA(backgroundCtx, ca, log) })
 	log.Info("listening for workers", "address", internal.Addr().String())
 	return together(ctx,
 		func(ctx context.Context) error { return server.Run(ctx, ln, secure, server.Handler(options), log) },
 		func(ctx context.Context) error {
-			return server.Run(ctx, internal, ca.ServerTLS(time.Now, log), server.InternalHandler(server.InternalOptions{DB: db, CA: ca, Log: log}), log)
+			return server.Run(ctx, internal, ca.ServerTLS(time.Now, log), server.InternalHandler(server.InternalOptions{DB: reserved, CA: ca, Log: log}), log)
 		})
 }
 

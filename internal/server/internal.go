@@ -20,13 +20,17 @@ import (
 // maxCertificateBody is for the requests with a certificate request, which has about 7 KB as base64.
 const maxCertificateBody = 32 << 10
 
-// maxJoins is how many components can join at the same time. The others wait before they take a connection to the
-// database, which users need too.
-const maxJoins = 4
+// InternalConns is how many connections to the database the internal port needs. It has them for itself, so that no
+// component can keep users waiting.
+const InternalConns = 4
+
+// maxJoins is how many components can join at the same time. The others wait before they take a connection, because
+// anybody who reaches the port can try to join. The rest is for components that have joined.
+const maxJoins = 2
 
 // InternalOptions are what the internal port needs.
 type InternalOptions struct {
-	DB  *pgxpool.Pool
+	DB  *pgxpool.Pool // with InternalConns connections, not the pool of the public port
 	CA  *pki.CA
 	Log *slog.Logger
 	Now func() time.Time // for certificates. Nil: the clock.
@@ -34,11 +38,12 @@ type InternalOptions struct {
 
 // internal is the port for workers and proxies. It has no endpoint for users, and the public port has none of these.
 type internal struct {
-	api     // for the answers
-	now     func() time.Time
-	joins   chan struct{} // one place for each join that is running
-	running sync.Map      // the certificates with a request to a route that takes one at a time
-	unknown fewLines
+	api        // for the answers
+	now        func() time.Time
+	joins      chan struct{} // one place for each join that is running
+	running    sync.Map      // the certificates with a request to a route that takes one at a time
+	strangers  fewLines      // refusals of somebody who is not a component
+	components fewLines      // refusals of components, so that the others cannot hide them
 }
 
 // peer is the component that sent a request.
@@ -70,7 +75,7 @@ func InternalHandler(o InternalOptions) http.Handler {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	a := &internal{api: api{Options{DB: o.DB, CA: o.CA, Log: o.Log}}, now: o.Now, joins: make(chan struct{}, maxJoins), unknown: fewLines{log: o.Log}}
+	a := &internal{api: api{Options{DB: o.DB, CA: o.CA, Log: o.Log}}, now: o.Now, joins: make(chan struct{}, maxJoins), strangers: fewLines{log: o.Log, of: "unknown"}, components: fewLines{log: o.Log, of: "known"}}
 	mux := http.NewServeMux()
 	for _, r := range a.routes() {
 		mux.HandleFunc(r.pattern, a.answer(func(w http.ResponseWriter, req *http.Request) error {
@@ -130,13 +135,13 @@ func (a *internal) certified(w http.ResponseWriter, r *http.Request, rt internal
 	return rt.handler(w, r, p)
 }
 
-// refusedComponent logs who was refused. Without an ID it can be anybody who reaches the port, so only some are logged.
+// refusedComponent logs who was refused. Without an ID it can be anybody who reaches the port.
 func (a *internal) refusedComponent(source audit.Source, reason error, id string) {
-	warn := a.Log.Warn
+	log := &a.components
 	if id == "" {
-		warn = a.unknown.warn
+		log = &a.strangers
 	}
-	warn("component refused", "reason", reason, "component_id", id, "source_ip", source.IP, "correlation_id", source.CorrelationID)
+	log.warn("component refused", "reason", reason, "component_id", id, "source_ip", source.IP, "correlation_id", source.CorrelationID)
 }
 
 // maxLines is how many lines fewLines writes in a minute.
@@ -145,6 +150,7 @@ const maxLines = 60
 // fewLines is a log for what somebody can cause without limit. What it leaves out, it counts.
 type fewLines struct {
 	log *slog.Logger
+	of  string // whose refusals these are
 	mu  sync.Mutex
 	n   int // in this minute
 }
@@ -164,7 +170,7 @@ func (f *fewLines) count() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.n > maxLines {
-		f.log.Warn("more components were refused in the last minute than the log shows", "left_out", f.n-maxLines)
+		f.log.Warn("more refusals in the last minute than the log shows", "components", f.of, "left_out", f.n-maxLines)
 	}
 	f.n = 0
 }

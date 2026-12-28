@@ -1,11 +1,14 @@
 package database_test
 
 import (
+	"context"
 	"errors"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -28,6 +31,53 @@ func wantError(t *testing.T, err error, text string) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), text) {
 		t.Errorf("got error %v, want one that mentions %q", err, text)
+	}
+}
+
+func TestConnections(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	if _, _, err := database.Migrate(t.Context(), owner, server); err != nil {
+		t.Fatal(err)
+	}
+	for parameter, want := range map[string]int32{"": 16, "pool_max_conns=3&pool_min_conns=2": 3} {
+		u, err := url.Parse(server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u.RawQuery != "" && parameter != "" {
+			parameter = "&" + parameter
+		}
+		u.RawQuery += parameter
+		db, err := database.Open(t.Context(), u.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if got := db.Config().MaxConns; got != want {
+			t.Errorf("%q: %d connections, not %d", parameter, got, want)
+		}
+		reserved, err := database.Reserve(t.Context(), db, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reserved.Close()
+		held, err := reserved.Acquire(t.Context()) // the only one
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		if err := reserved.Ping(ctx); err == nil {
+			t.Errorf("%q: the reserved pool has more than one connection", parameter)
+		}
+		cancel()
+		var limit string
+		if err := held.QueryRow(t.Context(), "SHOW statement_timeout").Scan(&limit); err != nil || limit != "10s" {
+			t.Errorf("%q: the time limit is %q, %v", parameter, limit, err)
+		}
+		held.Release()
+		if err := db.Ping(t.Context()); err != nil {
+			t.Error(err)
+		}
 	}
 }
 
