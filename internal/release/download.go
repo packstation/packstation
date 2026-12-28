@@ -48,15 +48,15 @@ func (m *Releases) StartDownload(ctx context.Context, tx pgx.Tx, user access.Use
 	return c, audit.Record(ctx, tx, audit.Event{Source: by, Action: download, Result: audit.OK, SubmissionID: c.Submission, ReleaseID: id, Digest: c.Digest, Details: map[string]any{"step": "start"}})
 }
 
-// StillAllowed checks a running download by the same rules as at its start, but with the groups of the newest token: the
-// identity provider can have removed the user from one since then. The error is also access.ErrBlocked,
+// StillAllowed checks a running download by the same rules as at its start, but as the user would sign in
+// now: a token of a service account can have expired, and the identity provider can have changed the groups. The error is also access.ErrBlocked,
 // database.ErrRestoring or database.ErrRestored if the download must end. With any other error, that is not known.
 func (m *Releases) StillAllowed(ctx context.Context, user access.User, id string) error {
 	return pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
 		if err := access.Recheck(ctx, tx, user); err != nil {
 			return err
 		}
-		user, err := user.NewestGroups(ctx, tx)
+		user, err := user.Later(ctx, tx)
 		if err == nil {
 			_, err = m.now(ctx, tx, user, id)
 		}

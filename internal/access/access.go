@@ -276,7 +276,8 @@ func lockUser(ctx context.Context, tx pgx.Tx, user string, shared bool) error {
 
 // Recheck reports in the transaction of a change whether the user may still make it: between Identify and the change,
 // the user can take as long as they like to send the request. needs lists permissions, one of which is enough. Until
-// the transaction ends, the user cannot be blocked.
+// the transaction ends, the user cannot be blocked. A token that has expired since then does not matter: the request
+// began in time.
 func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error {
 	if err := lockUser(ctx, tx, u.ID, true); err != nil {
 		return fmt.Errorf("check user: %w", err)
@@ -294,7 +295,7 @@ func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error 
 		}
 	}
 	if !blocked && u.token != "" {
-		if err := tx.QueryRow(ctx, "SELECT revoked_at IS NOT NULL OR expires_at <= clock_timestamp() FROM service_tokens WHERE id = $1", u.token).Scan(&blocked); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM service_tokens WHERE id = $1", u.token).Scan(&blocked); err != nil {
 			return fmt.Errorf("check user: %w", err)
 		}
 	}
