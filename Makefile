@@ -74,7 +74,7 @@ test-pages: build
 e2e: image
 	@GO="$(GO)" IMAGE="$(IMAGE)" scripts/e2e.sh
 
-## test-compose: start the files in deploy/compose with the image and check them (needs podman and 4 GB of memory)
+## test-compose: start the files in deploy/compose with the image and check them (needs podman and 2 GB of memory)
 test-compose: image
 	@GO="$(GO)" IMAGE="$(IMAGE)" scripts/test-compose.sh
 
