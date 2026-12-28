@@ -2115,7 +2115,7 @@ components:
       examples: [Wrong version of the dataset]
     GroupName:
       type: string
-      description: Group name as the identity provider sends it. Names are compared exactly, upper and lower case included.
+      description: Group name as the identity provider sends it. Names are compared exactly, upper and lower case included. The ID of a group is not accepted.
       minLength: 1
       maxLength: 255
       examples: [research]

@@ -30,6 +30,8 @@ var (
 	ErrIsDisplayName = errors.New("this is the display name of a group, not its name in the token")
 	// ErrReserved means that only Packstation itself uses such a name.
 	ErrReserved = errors.New("a name that starts with local: or service: cannot come from the identity provider")
+	// ErrIsID means that an ID was given instead of a name.
+	ErrIsID = errors.New("this is an ID, not the name of a group")
 	// ErrLocalName means that a group of Packstation cannot have this name.
 	ErrLocalName = errors.New("after local: use 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and start with a letter or digit")
 	// ErrNoLocalGroup means that there is no group of Packstation with this name.
@@ -166,6 +168,8 @@ func insertGroup(ctx context.Context, tx pgx.Tx, name, displayName string, seen 
 		return Group{}, ErrNameUsed
 	case exists:
 		return Group{}, ErrGroupExists
+	case !seen && id.Is(name): // it would be a group without members, and nothing would tell. In a token, it is a name.
+		return Group{}, ErrIsID
 	case isDisplayName:
 		return Group{}, ErrIsDisplayName
 	}

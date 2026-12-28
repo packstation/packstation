@@ -124,6 +124,7 @@ func TestServiceAccountInvalid(t *testing.T) {
 		{"POST", "", `{"name":"a","responsible":{"groups":["g","local:everyone"]}}`, 422, "invalid", "responsible.groups[1]"},
 		{"POST", "", `{"name":"a","responsible":{"groups":["local:none"]}}`, 422, "invalid", "responsible.groups[0]"},
 		{"POST", "", `{"name":"a","responsible":{"groups":["service:x"]}}`, 422, "invalid", "responsible.groups[0]"},
+		{"POST", "", `{"name":"a","responsible":{"groups":["grp_K5XJDQ7RZT2WNVH3MBYCPLF6GA"]}}`, 422, "invalid", "responsible.groups[0]"},
 		{"POST", "", `{"name":"a","responsible":{"groups":[""]}}`, 422, "invalid", "responsible.groups[0]"},
 		{"POST", "", `{"name":"a","responsible":{"groups":[` + many + `]}}`, 422, "invalid", "responsible.groups"},
 		{"POST", "", `{"name":"a","responsible":{"users":[` + many + `]}}`, 422, "invalid", "responsible.users"},

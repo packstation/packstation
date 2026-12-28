@@ -170,6 +170,27 @@ func TestReservedNames(t *testing.T) {
 	}
 }
 
+// An ID in the place of a name would become a group without members. A group that is called so in a token is fine.
+func TestAnIDIsNoName(t *testing.T) {
+	db := dbtest.New(t)
+	const name = "grp_K5XJDQ7RZT2WNVH3MBYCPLF6GA"
+	if _, err := register(t, db, name, ""); !errors.Is(err, ErrIsID) {
+		t.Errorf("register: %v", err)
+	}
+	if _, err := Init(t.Context(), db, name, operator); !errors.Is(err, ErrIsID) {
+		t.Errorf("first admins: %v", err)
+	}
+	for _, n := range []NewGrant{{Role: "auditor", Group: name}, {Role: "releaser", Group: "team", Limit: &Limit{Groups: []string{name}}}} {
+		if _, err := grant(t, db, n); !errors.Is(err, ErrIsID) {
+			t.Errorf("grant %+v: %v", n, err)
+		}
+	}
+	identify(t, db, auth.Token{Subject: "ada", Groups: []string{name}})
+	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: name}); err != nil {
+		t.Errorf("after it was in a token: %v", err)
+	}
+}
+
 func TestGrantRegistersTheGroup(t *testing.T) {
 	db := dbtest.New(t)
 	g, err := grant(t, db, NewGrant{Role: "auditor", Group: "later"})
