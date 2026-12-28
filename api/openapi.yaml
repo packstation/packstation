@@ -1514,7 +1514,10 @@ paths:
       description: |
         Authorizes the release and starts copying the file. The submission is `RELEASING` until the copy is verified, then `RELEASED` with a `release_id`.
 
-        `evaluation_id` is the submission's current evaluation, the one you looked at. If a newer one has replaced it, nothing is released and you get `evaluation_outdated`: read the submission again and decide again.
+        `evaluation_id` is the submission's current evaluation, the one you looked at. In two cases nothing is released and you get `evaluation_outdated`:
+
+        - A newer evaluation has replaced it. Read the submission again and decide again.
+        - A scan result is too old. The submission is then `QUARANTINED` and is scanned again.
 
         Policy checks the audience and destinations you send. If it denies them, you get `policy_denied` and the submission stays `PENDING_RELEASE`.
 
@@ -1572,7 +1575,10 @@ paths:
       tags: [Submissions]
       operationId: retrySubmission
       summary: Retry a failed inspection or release
-      description: Works in `INSPECTION_FAILED` and `RELEASE_FAILED`.
+      description: |
+        Works in `INSPECTION_FAILED` and `RELEASE_FAILED`.
+
+        A failed release continues with the same audience, destinations and expiry. If the policy has changed since then, a scan result is too old, or the expiry has passed, you get `evaluation_outdated` and nothing is released: the submission is evaluated or scanned again.
       x-permission: submissions:retry
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1761,7 +1767,7 @@ paths:
       tags: [Releases]
       operationId: revokeRelease
       summary: Revoke
-      description: Final. New downloads are refused at once.
+      description: Final. New downloads are refused at once. If the release was already revoked or has expired, you get `state_conflict`.
       x-permission: releases:revoke
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
