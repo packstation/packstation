@@ -204,6 +204,9 @@ func TestLocalUserIsSeparate(t *testing.T) {
 	if u := identify(t, db, auth.Token{Subject: "jane"}); u.ID != theirs.ID || u.Can(SubmissionsCreate) && !u.Can(AuditRead) {
 		t.Errorf("user of the provider: %+v", u)
 	}
+	if _, err := IdentifyLocal(t.Context(), db, mine, 1, false); !errors.Is(err, ErrBlocked) {
+		t.Errorf("session from before the setup: %v", err)
+	}
 	// Both fit, so a command on the host changes neither.
 	if found, err := Block(t.Context(), db, "jane", true, operator); err != nil || len(found) != 2 || found[0].Source == found[1].Source {
 		t.Errorf("block jane: %+v, %v", found, err)

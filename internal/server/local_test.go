@@ -209,7 +209,7 @@ func TestLocalSignInRefused(t *testing.T) {
 	} {
 		expect(t, name, call(t, s, "", "POST", sessions, body), 422, "invalid")
 	}
-	for name, headers := range map[string][]string{"other site": {"Sec-Fetch-Site", "cross-site"}, "subdomain": {"Sec-Fetch-Site", "same-site"}, "older browser": {"Origin", "https://evil.example"}} {
+	for name, headers := range map[string][]string{"other site": {"Sec-Fetch-Site", "cross-site"}, "subdomain": {"Sec-Fetch-Site", "same-site"}, "older browser": {"Origin", "https://evil.example"}, "without TLS": {"Origin", "http://packstation.example", "Host", "packstation.example"}} {
 		for path, body := range map[string]string{sessions: credentials("jane", password, right), setup: `{"setup_code":"x"}`, finish: `{"setup_code":"x","password":"x","code":"x"}`} {
 			expect(t, name+" "+path, call(t, s, "", "POST", path, body, headers...), 403, "cross_site")
 		}
@@ -551,6 +551,7 @@ func TestLocalUsersWithoutProvider(t *testing.T) {
 	if a := call(t, s, "", "GET", "/sign-in", ""); a.Code != 404 && a.Code != 303 {
 		t.Errorf("/sign-in: %d %s", a.Code, a.Body)
 	}
+	expect(t, "sign out", j.call(t, s, "DELETE", sessions, "Sec-Fetch-Site", "same-origin"), 200, "")
 }
 
 func TestManageLocalUsers(t *testing.T) {
@@ -635,4 +636,50 @@ func TestManageLocalUsers(t *testing.T) {
 		}
 	}
 	expect(t, "other source", call(t, s, admin, "GET", "/api/v1/users?q=jane&source=x", ""), 400, "bad_request")
+}
+
+// A block or a new setup code ends the sessions for good. They do not come back when the user can sign in again.
+func TestLocalSessionsDoNotComeBack(t *testing.T) {
+	s := newLocalSite(t)
+	id, code := newLocalUser(t, s, "jane", "")
+	secret := setUp(t, s, code)
+	signIn := func(j jar) {
+		t.Helper()
+		s.now = s.now.Add(30 * time.Second)
+		expect(t, "sign in", j.send(t, s, "POST", sessions, credentials("jane", password, otp(t, secret, s.now))), 201, "")
+		expect(t, "me", j.call(t, s, "GET", "/api/v1/me"), 200, "")
+	}
+	blocked, renewed := jar{}, jar{}
+	signIn(blocked)
+	for _, on := range []string{"true", "false"} {
+		expect(t, "blocked: "+on, call(t, s, admin, "PATCH", localUsers+"/"+id, `{"blocked":`+on+`}`), 200, "")
+	}
+	expect(t, "after the block", blocked.call(t, s, "GET", "/api/v1/me"), 401, "unauthenticated")
+
+	signIn(renewed)
+	next := call(t, s, admin, "POST", localUsers+"/"+id+"/setup-code", "")
+	expect(t, "new code", next, 201, "")
+	secret = setUp(t, s, text(next, "setup_code"))
+	expect(t, "after the new setup", renewed.call(t, s, "GET", "/api/v1/me"), 401, "unauthenticated")
+	signIn(jar{})
+}
+
+// Requests that a page sends by itself do not count as use.
+func TestBackgroundIsNoUse(t *testing.T) {
+	s := newLocalSite(t)
+	_, code := newLocalUser(t, s, "jane", "")
+	secret := setUp(t, s, code)
+	s.now = s.now.Add(30 * time.Second)
+	j := jar{}
+	expect(t, "sign in", j.send(t, s, "POST", sessions, credentials("jane", password, otp(t, secret, s.now))), 201, "")
+	if _, err := s.db.Exec(t.Context(), "UPDATE local_users SET used_at = NULL"); err != nil {
+		t.Fatal(err)
+	}
+	for _, background := range []string{"true", "false"} {
+		expect(t, "me", j.call(t, s, "GET", "/api/v1/me", "X-Packstation-Background", background), 200, "")
+		var used bool
+		if err := s.db.QueryRow(t.Context(), "SELECT used_at IS NOT NULL FROM local_users").Scan(&used); err != nil || used == (background == "true") {
+			t.Errorf("background %s: used %v, %v", background, used, err)
+		}
+	}
 }
