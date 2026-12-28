@@ -235,9 +235,17 @@ Packstation scans files and copies released files in jobs. A failed job is retri
 | `jobs.attempts` | `PACKSTATION_JOBS_ATTEMPTS` | `3` | Attempts before a job fails, from 1 to 10 |
 | `jobs.pause` | `PACKSTATION_JOBS_PAUSE` | `30s` | Pause after the first failed attempt. Each further pause is four times as long, up to one hour. |
 
+## Metrics
+
+| Setting | Variable | Default | Description |
+|---|---|---|---|
+| `metrics.listen` | `PACKSTATION_METRICS_LISTEN` | | Address of the port for Prometheus, for example `10.0.0.5:9090`. Without it, there are no metrics. |
+
+The port has no sign-in, so open it only on an internal network. See [Monitoring](monitoring.md).
+
 ## Worker
 
-These settings are for `packstation worker`. It uses only them and `log`, so do not give it the settings of the server. See [Workers](workers.md).
+These settings are for `packstation worker`. It uses only them, `log` and `metrics`, so do not give it the settings of the server. See [Workers](workers.md).
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|

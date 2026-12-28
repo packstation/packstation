@@ -1,0 +1,179 @@
+package metrics
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/podcd/packstation/internal/database/dbtest"
+)
+
+func exec(t *testing.T, db *pgxpool.Pool, sql string) {
+	t.Helper()
+	if _, err := db.Exec(t.Context(), sql); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func fine(context.Context) error { return nil }
+
+// lines returns the values without the comments.
+func lines(t *testing.T, m *Main) string {
+	t.Helper()
+	var p Page
+	m.Write(t.Context(), &p)
+	return regexp.MustCompile(`(?m)^#.*\n`).ReplaceAllString(p.text.String(), "")
+}
+
+func TestNewInstallation(t *testing.T) {
+	m := &Main{DB: dbtest.New(t), Stores: map[string]Check{"quarantine": fine, "release": fine}, Failed: &Counter{}, Log: slog.New(slog.DiscardHandler)}
+	want := `packstation_dependency_up{dependency="database"} 1
+packstation_dependency_up{dependency="quarantine"} 1
+packstation_dependency_up{dependency="release"} 1
+packstation_submissions{state="RECEIVING"} 0
+packstation_submissions{state="QUARANTINED"} 0
+packstation_submissions{state="INSPECTING"} 0
+packstation_submissions{state="INSPECTION_FAILED"} 0
+packstation_submissions{state="EVALUATING"} 0
+packstation_submissions{state="PENDING_RELEASE"} 0
+packstation_submissions{state="RELEASING"} 0
+packstation_submissions{state="RELEASE_FAILED"} 0
+packstation_workers{state="waiting"} 0
+packstation_workers{state="in_contact"} 0
+packstation_workers{state="no_contact"} 0
+packstation_workers{state="expired"} 0
+packstation_audit_export_oldest_seconds 0
+packstation_self_release_grants 0
+`
+	if got := lines(t, m); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestValues(t *testing.T) {
+	db := dbtest.New(t)
+	for _, sql := range []string{
+		`INSERT INTO users (id, issuer, subject, name, email) VALUES ('usr_secret', 'https://secret', 'secret', 'Secret', 'secret@example.org')`,
+		`INSERT INTO groups (name, id, seen) VALUES ('secret-group', 'grp_secret', true)`,
+		// Two are in force: one without an end, one of a user. The others have ended or are for another role.
+		`INSERT INTO grants (id, role, group_name, user_id, expires_at) VALUES ('1', 'self_release', 'secret-group', NULL, NULL),
+			('2', 'self_release', NULL, 'usr_secret', now() + interval '1 day'), ('3', 'self_release', NULL, 'usr_secret', now() - interval '1 day'), ('4', 'admin', NULL, 'usr_secret', NULL)`,
+		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+			SELECT 'sub_secret' || n, 'usr_secret', '{}', 'secret.txt', '{main}', now(), CASE WHEN n = 1 THEN 'INSPECTING' WHEN n < 4 THEN 'PENDING_RELEASE' ELSE 'REJECTED' END, now()
+			FROM generate_series(1, 5) n`,
+		"INSERT INTO policy_versions (version, document) VALUES (1, 'secret')",
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
+			VALUES ('evl_secret', 'sub_secret2', false, 1, repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'rule', now())`,
+		"INSERT INTO authorizations (id, evaluation_id, policy_rule) VALUES ('aut_secret', 'evl_secret', 'secret')",
+		`INSERT INTO jobs (id, submission_id, uploader, kind, scanner, authorization_id, status, created_at, holder, taken_at, held_until) VALUES
+			('job_1', 'sub_secret1', 'usr_secret', 'scan', 'clamav', NULL, 'waiting', now() - interval '100 seconds', NULL, NULL, NULL),
+			('job_2', 'sub_secret2', 'usr_secret', 'scan', 'clamav', NULL, 'waiting', now() - interval '50 seconds', NULL, NULL, NULL),
+			('job_3', 'sub_secret3', 'usr_secret', 'scan', 'clamav', NULL, 'running', now() - interval '900 seconds', 'cmp_secret', now(), now()),
+			('job_4', 'sub_secret4', 'usr_secret', 'scan', 'clamav', NULL, 'finished', now() - interval '900 seconds', NULL, NULL, NULL),
+			('job_5', 'sub_secret1', 'usr_secret', 'scan', 'nobody', NULL, 'waiting', now() - interval '30 seconds', NULL, NULL, NULL),
+			('job_6', 'sub_secret2', 'usr_secret', 'release', NULL, 'aut_secret', 'waiting', now() - interval '20 seconds', NULL, NULL, NULL)`,
+		`INSERT INTO components (id, kind, name, scanners, created_at, removed_at, joined_at, certificate_expires_at, used_at, used_from) VALUES
+			('cmp_secret1', 'worker', 'secret-new', '{clamav}', now(), NULL, NULL, NULL, NULL, NULL),
+			('cmp_secret2', 'worker', 'secret-good', '{clamav,other}', now(), NULL, now() - interval '1 day', now() + interval '1 day', now() - interval '9 minutes', '10.9.8.7'),
+			('cmp_secret3', 'worker', 'secret-silent', '{clamav}', now(), NULL, now() - interval '1 day', now() + interval '2 days', now() - interval '11 minutes', '10.9.8.7'),
+			('cmp_secret4', 'worker', 'secret-never', '{clamav}', now(), NULL, now() - interval '11 minutes', now() + interval '2 days', NULL, NULL),
+			('cmp_secret5', 'worker', 'secret-started', '{clamav}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),
+			('cmp_secret6', 'worker', 'secret-removed', '{gone}', now(), now(), now(), now() + interval '1 hour', now(), NULL)`,
+		`INSERT INTO audit_events (id, time, actor_type, action, result, correlation_id) VALUES
+			('evt_1', now() - interval '1 hour', 'system', 'a', 'ok', 'c'), ('evt_2', now() - interval '40 seconds', 'system', 'a', 'ok', 'c'), ('evt_3', now(), 'system', 'a', 'ok', 'c')`,
+		`INSERT INTO audit_export SELECT seq FROM audit_events WHERE id <> 'evt_1'`,
+	} {
+		exec(t, db, sql)
+	}
+	failed := &Counter{}
+	failed.Add(Labels("kind", "scan", "scanner", "clamav"), 2)
+	m := &Main{
+		DB: db, Stores: map[string]Check{"quarantine": fine}, Failed: failed, Log: slog.New(slog.DiscardHandler),
+		Certificates: map[string]func() time.Time{"ca": func() time.Time { return time.Now().Add(-time.Hour) }, "tls": func() time.Time { return time.Now().Add(time.Hour) }},
+	}
+	want := `packstation_certificate_remaining_seconds{certificate="ca"} -3600
+packstation_certificate_remaining_seconds{certificate="tls"} 3600
+packstation_certificate_remaining_seconds{certificate="worker"} 86400
+packstation_dependency_up{dependency="database"} 1
+packstation_dependency_up{dependency="quarantine"} 1
+packstation_jobs{kind="release",status="waiting"} 1
+packstation_jobs{kind="release",status="running"} 0
+packstation_jobs{kind="scan",scanner="clamav",status="waiting"} 2
+packstation_jobs{kind="scan",scanner="clamav",status="running"} 1
+packstation_jobs{kind="scan",scanner="nobody",status="waiting"} 1
+packstation_jobs{kind="scan",scanner="nobody",status="running"} 0
+packstation_jobs{kind="scan",scanner="other",status="waiting"} 0
+packstation_jobs{kind="scan",scanner="other",status="running"} 0
+packstation_job_oldest_waiting_seconds{kind="release"} 20
+packstation_job_oldest_waiting_seconds{kind="scan",scanner="clamav"} 100
+packstation_job_oldest_waiting_seconds{kind="scan",scanner="nobody"} 30
+packstation_job_oldest_waiting_seconds{kind="scan",scanner="other"} 0
+packstation_submissions{state="RECEIVING"} 0
+packstation_submissions{state="QUARANTINED"} 0
+packstation_submissions{state="INSPECTING"} 1
+packstation_submissions{state="INSPECTION_FAILED"} 0
+packstation_submissions{state="EVALUATING"} 0
+packstation_submissions{state="PENDING_RELEASE"} 2
+packstation_submissions{state="RELEASING"} 0
+packstation_submissions{state="RELEASE_FAILED"} 0
+packstation_workers{state="waiting"} 1
+packstation_workers{state="in_contact"} 2
+packstation_workers{state="no_contact"} 2
+packstation_workers{state="expired"} 0
+packstation_audit_export_oldest_seconds 40
+packstation_self_release_grants 2
+packstation_job_failed_attempts_total{kind="release"} 0
+packstation_job_failed_attempts_total{kind="scan",scanner="clamav"} 2
+packstation_job_failed_attempts_total{kind="scan",scanner="nobody"} 0
+packstation_job_failed_attempts_total{kind="scan",scanner="other"} 0
+`
+	got := lines(t, m)
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	for _, private := range []string{"secret", "Secret", "10.9.8.7", "job_1", "evt_"} {
+		if strings.Contains(got, private) {
+			t.Errorf("the metrics contain %q", private)
+		}
+	}
+
+	exec(t, db, "UPDATE components SET certificate_expires_at = now() - interval '5 seconds' WHERE id = 'cmp_secret3'")
+	for _, want := range []string{`{state="expired"} 1`, `{state="no_contact"} 1`, `{certificate="worker"} -5`} {
+		if got := lines(t, m); !strings.Contains(got, want+"\n") {
+			t.Errorf("no %s after a certificate has expired:\n%s", want, got)
+		}
+	}
+}
+
+// Whatever is down, the rest is still there.
+func TestDown(t *testing.T) {
+	db := dbtest.New(t)
+	var log bytes.Buffer
+	failed := &Counter{}
+	failed.Add("", 1)
+	m := &Main{
+		DB: db, Failed: failed, Log: slog.New(slog.NewTextHandler(&log, nil)),
+		Stores:       map[string]Check{"quarantine": func(context.Context) error { return errors.New("no disk") }, "release": fine},
+		Certificates: map[string]func() time.Time{"tls": func() time.Time { return time.Now().Add(time.Hour) }},
+	}
+	db.Close()
+	want := `packstation_certificate_remaining_seconds{certificate="tls"} 3600
+packstation_dependency_up{dependency="database"} 0
+packstation_dependency_up{dependency="quarantine"} 0
+packstation_dependency_up{dependency="release"} 1
+packstation_job_failed_attempts_total 1
+`
+	if got := lines(t, m); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if s := log.String(); strings.Count(s, "level=WARN") != 2 || !strings.Contains(s, "no disk") || !strings.Contains(s, "dependency=database") {
+		t.Errorf("the log is\n%s", s)
+	}
+}

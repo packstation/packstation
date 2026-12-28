@@ -139,6 +139,9 @@ func (l *Link) Name() string { return l.current().Name }
 // Scanners returns the scanners that the component is registered for.
 func (l *Link) Scanners() []string { return slices.Clone(l.current().Scanners) }
 
+// Expires returns when the certificate ends.
+func (l *Link) Expires() time.Time { return l.current().cert.Leaf.NotAfter }
+
 func (l *Link) current() *state {
 	l.mu.Lock()
 	defer l.mu.Unlock()

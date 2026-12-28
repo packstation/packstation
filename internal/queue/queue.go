@@ -42,6 +42,8 @@ type Config struct {
 	MaxScanTime time.Duration // for one attempt, however often it is extended
 	Attempts    int
 	Pause       time.Duration // after the first failed attempt; four times as long after each further one, up to an hour
+	// Failed is called for each attempt that has failed, for the metrics. The scanner is empty for a release. It can be nil.
+	Failed func(kind, scanner string)
 }
 
 // Queue is the queue in the database.
@@ -382,8 +384,14 @@ func (q *Queue) fail(ctx context.Context, tx pgx.Tx, condition string, args []an
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrNotHeld
 	}
-	if err != nil || !final {
+	if err != nil {
 		return false, err
+	}
+	if q.cfg.Failed != nil {
+		q.cfg.Failed(kind, scanner) // before the end of the transaction. If that fails, the attempt counts twice.
+	}
+	if !final {
+		return false, nil
 	}
 	step := workflow.Step{Source: system(correlationID), Submission: submission, To: workflow.InspectionFailed, Reason: scanner + " could not scan the file."}
 	if kind == Release {
