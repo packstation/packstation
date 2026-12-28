@@ -316,12 +316,7 @@ type token struct {
 func (t token) Active() bool { return t.State == "active" }
 
 // Place is where the token works.
-func (t token) Place() string {
-	if t.Destination == "main" {
-		return "Main"
-	}
-	return visible(t.Destination)
-}
+func (t token) Place() string { return place(t.Destination) }
 
 func (t token) From() string { return strings.Join(t.Networks, ", ") }
 
@@ -395,12 +390,25 @@ func (u *ui) drawAccount(v *visit, status int, page accountPage) error {
 			page.Revoke = &t
 		}
 	}
+	if page.Uses, err = v.usesOf(page.ID); err != nil {
+		return err
+	}
+	if !page.Disabled && !page.Blocked {
+		page.Unused = u.unused(page.account)
+	}
+	page.Zone = u.Zone.String()
+	return v.show(status, "account", visible(page.Name), page)
+}
+
+// usesOf lists the roles that a user has now, with the group they come from.
+func (v *visit) usesOf(id string) ([]use, error) {
 	var access struct {
 		Grants []grant `json:"grants"`
 	}
-	if err := v.call(http.MethodGet, "/api/v1/users/"+url.PathEscape(page.ID)+"/access", nil, &access); err != nil {
-		return err
+	if err := v.call(http.MethodGet, "/api/v1/users/"+url.PathEscape(id)+"/access", nil, &access); err != nil {
+		return nil, err
 	}
+	var uses []use
 	for _, r := range roles() {
 		for _, g := range access.Grants {
 			if g.Role != r.ID {
@@ -410,14 +418,10 @@ func (u *ui) drawAccount(v *visit, status int, page accountPage) error {
 			if g.Group != nil {
 				text += ", through " + g.Group.title()
 			}
-			page.Uses = append(page.Uses, use{text, "/access#" + g.ID})
+			uses = append(uses, use{text, "/access#" + g.ID})
 		}
 	}
-	if !page.Disabled && !page.Blocked {
-		page.Unused = u.unused(page.account)
-	}
-	page.Zone = u.Zone.String()
-	return v.show(status, "account", visible(page.Name), page)
+	return uses, nil
 }
 
 func (u *ui) createToken(v *visit) error {

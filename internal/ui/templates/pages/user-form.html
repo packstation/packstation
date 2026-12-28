@@ -1,0 +1,17 @@
+{{define "content"}}{{with .Page}}{{$back := "/access/users"}}{{if .Of}}{{$back = .Of.Address}}{{end}}<div class="narrow"><a class="back" href="{{$back}}">{{template "icon" "back"}}{{if .Of}}{{visible .Of.Name}}{{else}}Users{{end}}</a>
+<div class="page-head"><h1>{{if .Of}}Edit {{visible .Of.Name}}{{else}}Create a local user{{end}}</h1></div>
+<form class="form" method="post" action="{{if .Of}}{{.Of.Address}}/edit{{else}}/access/users/new{{end}}" novalidate>
+{{with .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not saved</strong><ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul></div></div>{{end}}
+{{if not .Of}}<div class="part"><label for="username">Username</label><div class="field"><input class="input value" id="username" name="username" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" value="{{.Username}}" aria-describedby="username-help{{if .UsernameError}} username-error" aria-invalid="true{{end}}"><span class="help" id="username-help">Small letters, digits, dot, underscore and hyphen. It cannot be changed later.</span>
+{{with .UsernameError}}<span class="error" id="username-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
+{{end}}<div class="part"><label for="name">Name</label><div class="field"><input class="input" id="name" name="name" type="text" autocomplete="off" maxlength="255" value="{{.Name}}"{{if .NameError}} aria-invalid="true" aria-describedby="name-error"{{end}}>
+{{with .NameError}}<span class="error" id="name-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
+<div class="part"><label for="email">Email, optional</label><div class="field"><input class="input" id="email" name="email" type="email" autocomplete="off" maxlength="255" value="{{.Email}}"{{if .EmailError}} aria-invalid="true" aria-describedby="email-error"{{end}}>
+{{with .EmailError}}<span class="error" id="email-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
+{{if .AskSame}}<fieldset class="part"{{if .SameError}} aria-describedby="same-error"{{end}}><legend>Other account</legend><div class="part-body">
+  <div class="checks"><label class="check"><input type="radio" name="same" id="alone" value="no"{{if eq .Same "no"}} checked{{end}}><span>None</span></label><label class="check"><input type="radio" name="same" value="yes"{{if eq .Same "yes"}} checked{{end}}><span>Same person as a user of single sign-on</span><span class="help">Neither account can then release what the other uploads</span></label></div>
+  <div class="for-same">{{template "picker" .Person}}</div>
+  {{with .SameError}}<span class="error" id="same-error">{{template "icon" "alert"}}{{.}}</span>{{end}}
+</div></fieldset>
+{{end}}<div class="row part-end"><button class="btn btn-primary" type="submit">{{if .Of}}Save{{else}}Create{{end}}</button><a class="btn" href="{{$back}}">Back</a></div>
+</form></div>{{end}}{{end}}

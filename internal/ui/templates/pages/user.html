@@ -1,0 +1,21 @@
+{{define "content"}}{{with .Page}}<a class="back" href="/access/users">{{template "icon" "back"}}Users</a>
+<div class="page-head"><div><h1>{{visible .Name}}{{template "mark" .}}</h1><p class="value muted">{{.Username}}</p></div>
+{{if .Alone}}{{else if not .Blocked}}<div class="row">{{if .Codes}}<a class="btn" id="code" href="{{.Address}}?code">New setup code</a>{{end}}<a class="btn btn-stop" id="block" href="{{.Address}}?block">Block</a></div>
+{{else if .BlockedBy}}<form method="post" action="{{.Address}}/unblock"><button class="btn" type="submit">Unblock</button></form>{{end}}</div>
+{{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>Blocked{{with .BlockedAt}} on {{day .}}{{end}} by {{with .BlockedBy}}{{visible .Name}}{{template "mark" .}}{{else}}a command on the host{{end}}</strong></div></div>
+{{else if .Waiting}}<div class="notice gap-under{{if .Expired}} t-wait{{end}}">{{template "icon" "clock"}}<div><strong>Not set up yet</strong>{{with .SetupEnds}}<p>The setup code {{if $.Page.Expired}}expired on{{else}}works until{{end}} {{until .}}</p>{{end}}</div></div>{{end}}
+{{if .Renew}}<dialog open id="question" aria-labelledby="question-h" data-from="code"><form class="stack" method="post" action="{{.Address}}/code"><h2 id="question-h">New setup code?</h2>
+{{if .Waiting}}<p>The old code stops working</p>{{else}}<p>{{if .Self}}Your password and authenticator app stop working, and you are signed out{{else}}The password and the authenticator app stop working at once, and all sessions end{{end}}</p>{{end}}
+<div class="row"><button class="btn{{if .Waiting}} btn-primary{{else}} btn-stop{{end}}" type="submit">Create the code</button><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></form></dialog>{{end}}
+{{if .Block}}<dialog open id="question" aria-labelledby="question-h" data-from="block"><form class="stack" method="post" action="{{.Address}}/block"><h2 id="question-h">{{if .Self}}Block yourself?{{else}}Block {{visible .Name}}?{{end}}</h2>
+<p>{{if .Self}}You are signed out, and only another admin can unblock you{{else}}All sessions end at once{{end}}</p>
+<div class="row"><button class="btn btn-stop" type="submit">Block</button><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></form></dialog>{{end}}
+{{with .Shown}}<dialog open id="question" aria-labelledby="question-h" data-from="code" data-secret><div class="stack"><h2 id="question-h">Setup code for {{visible $.Page.Name}}</h2>
+<div class="field"><p class="value token" id="secret">{{.}}</p><span class="help">Pass it on with the username <span class="value">{{$.Page.Username}}</span>. Works once{{with $.Page.SetupEnds}}, until {{until .}}{{end}}. Not shown again.</span></div>
+<div class="row"><button class="btn btn-primary" type="button" data-copies="secret" autofocus hidden><span aria-live="polite">Copy</span></button><a class="btn" href="{{$.Page.Address}}" data-close>Close</a></div></div></dialog>{{end}}
+{{if not .Alone}}<div class="stack"><dl class="facts">{{with .Email}}<div><dt>Email</dt><dd>{{visible .}}</dd></div>{{end}}
+{{with .SamePerson}}<div><dt>Same person as</dt><dd>{{visible .Name}}</dd></div>{{end}}
+<div><dt>Signs in at</dt><dd>{{.Place}}</dd></div>
+<div><dt>Role</dt><dd>{{range .Uses}}<a class="line" href="{{.Link}}">{{.Text}}</a>{{else}}<span class="muted">None</span>{{end}}</dd></div>
+<div><dt>Last used</dt><dd>{{with .LastUsed}}{{moment .}}{{else}}<span class="muted">Never</span>{{end}}</dd></div></dl>
+<div class="row"><a class="btn" href="{{.Address}}/edit">Edit</a><a class="btn" href="/access/new?user={{.ID}}">Give a role</a></div></div>{{end}}{{end}}{{end}}

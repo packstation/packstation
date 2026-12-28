@@ -1,0 +1,17 @@
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Access</h1>{{if .Methods.Local}}<a class="btn btn-primary" href="/access/users/new">Create a local user</a>{{end}}</div>
+{{template "tabs" "users"}}
+<form class="filters" role="search" action="/access/users"><div class="field"><label for="q">Name, username or email</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><div class="row"><button class="btn btn-primary" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/users">Clear</a>{{end}}</div></form>
+{{if and .Asked (not .Local) (not .Provider)}}<div class="blank"><h2>Nothing found</h2></div>
+{{else}}<table class="table rows"><caption class="vh">Users</caption>
+<thead><tr><th scope="col" class="w-file">Name</th><th scope="col">Email or username</th><th scope="col">State</th><th scope="col" class="w-mid">Last used</th></tr></thead>
+{{if or .Local (not .Asked)}}<tbody><tr class="group"><th colspan="4" scope="rowgroup">Local users{{if not .Methods.Local}}<small>Turned off in the configuration. They cannot sign in.</small>{{end}}</th></tr>
+{{range .Local}}<tr><td><a class="row-link" href="{{.Address}}"><span class="name">{{visible .Name}}</span></a></td>
+<td data-label="Username"><span class="value">{{.Username}}</span></td>
+<td{{if .Condition}} data-label="State"{{end}}>{{with .Condition}}<span class="state{{with .Tone}} t-{{.}}{{end}}">{{template "icon" .Icon}}{{.Text}}</span>{{end}}</td>
+<td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td></tr>
+{{else}}<tr><td colspan="4" class="muted">None yet</td></tr>
+{{end}}</tbody>{{end}}
+{{if or .Provider (and .Methods.Provider (not .Asked))}}<tbody><tr class="group"><th colspan="4" scope="rowgroup">Single sign-on</th></tr>
+{{range .Provider}}<tr><td><span class="name">{{visible .Name}}</span></td><td{{if .Email}} data-label="Email"{{end}}><span>{{visible .Email}}</span></td><td></td><td></td></tr>
+{{else}}<tr><td colspan="4" class="muted">Search to see them</td></tr>
+{{end}}</tbody>{{end}}</table>{{end}}{{end}}{{end}}

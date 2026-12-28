@@ -1,0 +1,205 @@
+package ui
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+const (
+	listLocal   = "GET /api/v1/local-users"
+	addLocal    = "POST /api/v1/local-users"
+	janeLocal   = "GET /api/v1/local-users/usr_7"
+	changeJane  = "PATCH /api/v1/local-users/usr_7"
+	janeAccess  = "GET /api/v1/users/usr_7/access"
+	janePath    = "/access/users/usr_7"
+	signInWays  = "GET /api/v1/sign-in-methods"
+	noLocal     = `200 {"provider":true,"local":false}`
+	janeCan     = `200 {"user":{"id":"usr_7","name":"Jane","source":"local"},"grants":[]}`
+	oneCode     = "K7QF-2M9X-PL4T-W3HD-6RVB-NC5S-JYGA"
+	aProviderID = `{"group":false,"id":"u-1","title":"Ada","source":"https://sso"}`
+)
+
+// loc is a local user who has set up the account. More fields of the API follow in rest.
+func loc(id, name, username, rest string) string {
+	return `{"id":"` + id + `","name":"` + name + `","source":"local","username":"` + username + `","email":null,"destination":"main","same_person":null,"state":"ready","setup_code_expires_at":null,
+		"blocked":false,"blocked_at":null,"blocked_by":null,"created_at":"2026-12-01T10:00:00Z","last_used_at":"2026-12-28T10:05:00Z"` + rest + `}`
+}
+
+const waiting = `,"last_used_at":null,"state":"not_set_up","setup_code_expires_at":"2026-12-31T13:40:00Z"`
+
+func TestShowUsers(t *testing.T) {
+	answers := map[string]string{
+		"GET /api/v1/me": anAdmin, signInWays: bothWays,
+		listLocal: grants(loc("usr_7", "Jane\u202e", "jane", ""), loc("usr_8", "Bo", "bo", waiting), loc("usr_9", "Cy", "cy", `,"state":"not_set_up","setup_code_expires_at":"2026-12-28T11:59:00Z"`), loc("usr_6", "Al", "al", `,"blocked":true`)),
+		findUsers + "?q=ja&limit=200": grants(`{"id":"usr_7","name":"Jane","source":"local","username":"jane","email":null}`, `{"id":"u-3","name":"Jade <b>","source":"https://sso","email":"jade@example.org"}`,
+			`{"id":"usr_1","name":"ja-build","source":"service","email":null}`),
+		findUsers + "?q=zz&limit=200": noGrants,
+	}
+	h, _, _ := newUI(t, answers)
+	w := ask(h, "GET", "/access/users")
+	has(t, "list", text(w), "Local users Al al Blocked 11:05 Bo bo Not set up yet Never Cy cy Setup code expired 11:05 Jane[U&#43;202E] jane 11:05 Single sign-on Search to see them")
+	has(t, "list", w.Body.String(), `href="/access/users/usr_7"`, `href="/access/users/new"`, `aria-current="page">Users</a>`)
+	w = ask(h, "GET", "/access/users?q=+ja+")
+	has(t, "search", text(w), "Clear", "Local users Jane[U&#43;202E] jane 11:05 Single sign-on Jade &lt;b&gt; jade@example.org")
+	hasNot(t, "search", w.Body.String(), "ja-build", ">Bo<")
+	has(t, "nothing", text(ask(h, "GET", "/access/users?q=zz")), "Nothing found")
+	has(t, "too short", text(ask(h, "GET", "/access/users?q=z")), "Bo bo")
+
+	answers[signInWays], answers[listLocal] = onlyLocal, noGrants
+	h, _, _ = newUI(t, answers)
+	w = ask(h, "GET", "/access/users")
+	has(t, "none", text(w), "Local users None yet")
+	hasNot(t, "none", text(w), "Single sign-on")
+	answers[signInWays] = noLocal
+	h, _, _ = newUI(t, answers)
+	w = ask(h, "GET", "/access/users")
+	has(t, "turned off", text(w), "They cannot sign in")
+	hasNot(t, "turned off", text(w), "Create a local user")
+	if w := ask(h, "GET", "/access/users/new"); w.Code != http.StatusNotFound {
+		t.Errorf("form while turned off: %d", w.Code)
+	}
+
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser, signInWays: bothWays, listLocal: "403 " + refused})
+	for _, path := range []string{"/access/users", "/access/users/new"} {
+		if w := ask(h, "GET", path); w.Code != http.StatusForbidden {
+			t.Errorf("%s: %d", path, w.Code)
+		}
+	}
+}
+
+func TestCreateUser(t *testing.T) {
+	created := "201 " + strings.TrimSuffix(loc("usr_7", "Jane", "jane", waiting), "}") + `,"setup_code":"` + oneCode + `"}`
+	shown := "Setup code for Jane " + oneCode + " Pass it on with the username jane . Works once, until 31 Dec 2026, 14:40 CET. Not shown again."
+	for name, tt := range map[string]struct {
+		ways, form, answer, sent string
+		status                   int
+		says                     string
+	}{
+		"alone":         {bothWays, "username=+jane+&name=Jane&same=no&same_person_chosen=" + aProviderID, created, `{"name":"Jane","username":"jane"}`, 200, shown},
+		"same person":   {bothWays, "username=jane&name=Jane&email=j@example.org&same=yes&same_person_chosen=" + aProviderID, created, `{"email":"j@example.org","name":"Jane","same_person":"u-1","username":"jane"}`, 200, shown},
+		"typed":         {bothWays, "username=jane&name=Jane&same=yes&same_person=ada", created, `{"name":"Jane","same_person":"u-1","username":"jane"}`, 200, shown},
+		"no provider":   {onlyLocal, "username=jane&name=Jane", created, `{"name":"Jane","username":"jane"}`, 200, shown},
+		"empty":         {bothWays, "", "", "", 422, "Enter a username Enter a name Choose if there is another account"},
+		"nobody chosen": {bothWays, "username=jane&name=Jane&same=yes", "", "", 422, "Choose a user"},
+		"taken":         {bothWays, "username=jane&name=Jane&same=no", `409 {"code":"already_exists"}`, `{"name":"Jane","username":"jane"}`, 409, "This username is taken or was used before"},
+		"bad username":  {bothWays, "username=J&name=Jane&same=no", fmt.Sprintf(invalid, "username", "Use a-z."), `{"name":"Jane","username":"J"}`, 422, "Use a-z."},
+		"bad email":     {bothWays, "username=jane&name=Jane&same=no&email=x", fmt.Sprintf(invalid, "email", "Not an address."), `{"email":"x","name":"Jane","username":"jane"}`, 422, "Not an address."},
+		"no such user":  {bothWays, "username=jane&name=Jane&same=yes&same_person_chosen=" + aProviderID, fmt.Sprintf(invalid, "same_person", "No such user."), `{"name":"Jane","same_person":"u-1","username":"jane"}`, 422, "No such user."},
+		"no rights":     {bothWays, "username=jane&name=Jane&same=no", "403 " + refused, `{"name":"Jane","username":"jane"}`, 403, "No access"},
+	} {
+		h, f, log := newUI(t, map[string]string{
+			"GET /api/v1/me": anAdmin, signInWays: tt.ways, addLocal: tt.answer, janeAccess: janeCan,
+			findUsers + "?limit=200&q=ada&source=provider": `200 {"items":[{"id":"u-1","name":"Ada","source":"https://sso"}]}`,
+		})
+		w := send(h, "/access/users/new", values(t, tt.form))
+		if w.Code != tt.status {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+		if got := strings.TrimPrefix(f.changes(), addLocal); got != tt.sent {
+			t.Errorf("%s: sent %q", name, got)
+		}
+		has(t, name, text(w), tt.says)
+		if strings.Contains(log.String(), oneCode) || w.Code == http.StatusOK && w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: the code is kept: %v %s", name, w.Header(), log)
+		}
+	}
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: onlyLocal})
+	hasNot(t, "form without a provider", ask(h, "GET", "/access/users/new").Body.String(), "Other account")
+}
+
+func TestShowUser(t *testing.T) {
+	page := func(rest, ways, query string) (string, string) {
+		t.Helper()
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: ways, janeLocal: "200 " + loc("usr_7", "Jane\u202e", "jane", rest),
+			janeAccess: `200 {"grants":[` + g("g-1", "submitter", "local:everyone", "") + `,{"id":"g-2","role":"auditor","user":{"id":"usr_7","name":"Jane"}}]}`})
+		w := ask(h, "GET", janePath+query)
+		return text(w), w.Body.String()
+	}
+	says, body := page(`,"email":"j@example.org","same_person":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "")
+	has(t, "user", says, "Jane[U&#43;202E] Local jane New setup code Block Email j@example.org Same person as Ada Signs in at Main Role Submitter, through Everyone who signs in Auditor Last used 11:05 Edit Give a role")
+	has(t, "user", body, `href="/access#g-2"`, `href="/access/new?user=usr_7"`)
+	hasNot(t, "user", body, "<dialog", "notice")
+
+	says, _ = page(waiting, bothWays, "?code")
+	has(t, "waiting", says, "Not set up yet The setup code works until 31 Dec 2026, 14:40 CET", "The old code stops working")
+	says, _ = page(`,"state":"not_set_up","setup_code_expires_at":"2026-12-20T13:40:00Z"`, bothWays, "")
+	has(t, "expired", says, "The setup code expired on 20 Dec 2026, 14:40 CET")
+	says, _ = page("", bothWays, "?code")
+	has(t, "new code", says, "New setup code? The password and the authenticator app stop working at once, and all sessions end")
+	says, _ = page("", bothWays, "?block")
+	has(t, "block", says, "Block Jane[U&#43;202E]? All sessions end at once")
+	_, body = page("", noLocal, "?code")
+	hasNot(t, "turned off", body, "<dialog", "New setup code")
+	has(t, "turned off", body, "?block")
+
+	says, body = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_by":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "?block&code")
+	has(t, "blocked", says, "Blocked on 4 Dec 2026 by Ada", "Unblock")
+	hasNot(t, "blocked", body, "<dialog", "New setup code", "Not set up yet")
+	says, _ = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z"`, bothWays, "")
+	has(t, "blocked on the host", says, "Blocked on 4 Dec 2026 by a command on the host")
+	hasNot(t, "blocked on the host", says, "Unblock")
+}
+
+func TestOwnAccount(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{
+		"GET /api/v1/me": `200 {"id":"usr_7","name":"Jane","source":"local","permissions":["rbac:manage"]}`, signInWays: bothWays, janeLocal: "200 " + loc("usr_7", "Jane", "jane", ""), janeAccess: janeCan,
+	})
+	has(t, "block", text(ask(h, "GET", janePath+"?block")), "Block yourself? You are signed out, and only another admin can unblock you")
+	has(t, "code", text(ask(h, "GET", janePath+"?code")), "Your password and authenticator app stop working, and you are signed out")
+}
+
+func TestChangeUser(t *testing.T) {
+	same := `,"email":"j@example.org","same_person":{"id":"u-1","name":"Ada","source":"https://sso"}`
+	answers := map[string]string{"GET /api/v1/me": anAdmin, signInWays: noLocal, janeLocal: "200 " + loc("usr_7", "Jane", "jane", same), changeJane: "200 " + loc("usr_7", "Jane", "jane", "")}
+	h, _, _ := newUI(t, answers)
+	page := ask(h, "GET", janePath+"/edit").Body.String()
+	has(t, "form", page, "<h1>Edit Jane</h1>", `value="j@example.org"`, `value="yes" checked`, `<li data-title="Ada">`, ">Save</button>")
+	hasNot(t, "form", page, `name="username"`)
+	for name, tt := range map[string]struct{ ways, user, form, sent string }{
+		"all":              {bothWays, same, "name=J&email=k@example.org&same=yes&same_person_chosen=" + aProviderID, `{"email":"k@example.org","name":"J","same_person":"u-1"}`},
+		"nothing left":     {bothWays, same, "name=J&same=no&same_person_chosen=" + aProviderID, `{"email":null,"name":"J","same_person":null}`},
+		"provider is gone": {onlyLocal, same, "name=J&same=yes&same_person_chosen=" + aProviderID, `{"email":null,"name":"J","same_person":"u-1"}`},
+		"never had one":    {onlyLocal, "", "name=J", `{"email":null,"name":"J","same_person":null}`},
+		"no name":          {bothWays, same, "same=no", ""},
+	} {
+		answers[signInWays], answers[janeLocal] = tt.ways, "200 "+loc("usr_7", "Jane", "jane", tt.user)
+		h, f, _ := newUI(t, answers)
+		w := send(h, janePath+"/edit", values(t, tt.form))
+		if got := strings.TrimPrefix(f.changes(), changeJane); got != tt.sent || tt.sent != "" && w.Header().Get("Location") != janePath {
+			t.Errorf("%s: %d, sent %q", name, w.Code, got)
+		}
+	}
+
+	h, f, _ := newUI(t, answers)
+	for _, action := range []string{"/block", "/unblock"} {
+		if w := send(h, janePath+action, url.Values{}); w.Header().Get("Location") != janePath {
+			t.Errorf("%s: %d %v", action, w.Code, w.Header())
+		}
+	}
+	if got, want := f.changes(), changeJane+`{"blocked":true}`+"\n"+changeJane+`{"blocked":false}`; got != want {
+		t.Errorf("got %s", got)
+	}
+}
+
+// The code is only in this answer. A page that cannot be drawn must not take it away.
+func TestSetupCode(t *testing.T) {
+	const renew = "POST /api/v1/local-users/usr_7/setup-code"
+	for name, broken := range map[string]string{"fine": "", "roles": janeAccess, "ways to sign in": signInWays} {
+		answers := map[string]string{"GET /api/v1/me": anAdmin, signInWays: bothWays, janeAccess: janeCan, janeLocal: "200 " + loc("usr_7", "Jane", "jane", ""), renew: `201 {"setup_code":"` + oneCode + `","expires_at":"2026-12-31T13:40:00Z"}`}
+		if broken != "" {
+			answers[broken] = `500 {"code":"internal"}`
+		}
+		h, _, log := newUI(t, answers)
+		w := send(h, janePath+"/code", nil)
+		if w.Code != http.StatusOK {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+		has(t, name, w.Body.String(), oneCode, "data-secret", "Not set up yet", "31 Dec 2026, 14:40")
+		if strings.Contains(w.Body.String(), "Give a role") != (broken == "") || strings.Contains(log.String(), oneCode) {
+			t.Errorf("%s: %s %s", name, text(w), log)
+		}
+	}
+}

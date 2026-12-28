@@ -14,7 +14,7 @@
 {{with .NetworksError}}<span class="error" id="networks-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
 <div class="row"><button class="btn btn-primary" type="submit">Create</button><a class="btn" href="{{$.Page.Address}}" data-close>Back</a></div></form></dialog>{{end}}
 {{with .Shown}}<dialog open id="question" aria-labelledby="question-h" data-from="new" data-secret><div class="stack"><h2 id="question-h">Token {{visible .Name}}</h2>
-<div class="field"><p class="value token" id="secret">{{.Value}}</p><span class="help">Not shown again</span></div>
+<div class="field"><p class="value token whole" id="secret">{{.Value}}</p><span class="help">Not shown again</span></div>
 <div class="row"><button class="btn btn-primary" type="button" data-copies="secret" autofocus hidden><span aria-live="polite">Copy</span></button><a class="btn" href="{{$.Page.Address}}" data-close>Close</a></div></div></dialog>{{end}}
 {{with .Revoke}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}"><form class="stack" method="post" action="{{$.Page.Address}}/tokens/{{.ID}}/revoke"><h2 id="question-h">Revoke token {{visible .Name}}?</h2>
 <p>{{with .LastUsed}}Last used {{moment .}}{{else}}Never used{{end}}</p><div class="row"><button class="btn btn-stop" type="submit">Revoke</button><a class="btn" href="{{$.Page.Address}}" data-close autofocus>Keep</a></div></form></dialog>{{end}}

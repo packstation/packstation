@@ -1,0 +1,341 @@
+package ui
+
+import (
+	"cmp"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// localUser is a user who signs in with a password of Packstation.
+type localUser struct {
+	user
+	Username    string     `json:"username"`
+	Destination string     `json:"destination"`
+	SamePerson  *person    `json:"same_person"`
+	State       string     `json:"state"`
+	SetupEnds   *time.Time `json:"setup_code_expires_at"`
+	Blocked     bool       `json:"blocked"`
+	BlockedAt   *time.Time `json:"blocked_at"`
+	BlockedBy   *person    `json:"blocked_by"` // nil: a command on the host
+	LastUsed    *time.Time `json:"last_used_at"`
+}
+
+func (l localUser) Address() string { return "/access/users/" + url.PathEscape(l.ID) }
+
+func (l localUser) Waiting() bool { return l.State == "not_set_up" }
+
+// Place is where the user can sign in.
+func (l localUser) Place() string { return place(l.Destination) }
+
+func place(destination string) string {
+	if destination == "main" {
+		return "Main"
+	}
+	return visible(destination)
+}
+
+func (u *ui) setupEnded(l localUser) bool { return l.SetupEnds != nil && !l.SetupEnds.After(u.Now()) }
+
+func (u *ui) conditionOf(l localUser) *condition {
+	switch {
+	case l.Blocked:
+		return &condition{"slash", "stop", "Blocked"}
+	case l.Waiting() && u.setupEnded(l):
+		return &condition{"warn", "wait", "Setup code expired"}
+	case l.Waiting():
+		return &condition{"clock", "", "Not set up yet"}
+	}
+	return nil
+}
+
+type userRow struct {
+	localUser
+	Condition *condition
+}
+
+type usersPage struct {
+	Search   string
+	Methods  methods
+	Local    []userRow
+	Provider []user // only those who match, because there can be very many
+	Asked    bool   // the search is long enough for the API
+}
+
+func (u *ui) showUsers(v *visit) error {
+	page := usersPage{Search: strings.TrimSpace(v.r.URL.Query().Get("q"))}
+	page.Asked = utf8.RuneCountInString(page.Search) >= 2
+	locals, err := all[localUser](v, "/api/v1/local-users")
+	if err != nil {
+		return err
+	}
+	if page.Methods, err = v.methods(); err != nil {
+		return err
+	}
+	if page.Asked {
+		found, err := all[user](v, "/api/v1/users?"+url.Values{"q": {page.Search}}.Encode())
+		if err != nil {
+			return err
+		}
+		matches := map[string]bool{}
+		for _, p := range found {
+			switch p.Source {
+			case "local":
+				matches[p.ID] = true
+			case service: // they have a page of their own
+			default:
+				page.Provider = append(page.Provider, p)
+			}
+		}
+		locals = slices.DeleteFunc(locals, func(l localUser) bool { return !matches[l.ID] })
+	}
+	slices.SortStableFunc(locals, func(a, b localUser) int { return byName(a.user, b.user) })
+	slices.SortStableFunc(page.Provider, byName)
+	for _, l := range locals {
+		page.Local = append(page.Local, userRow{l, u.conditionOf(l)})
+	}
+	return v.show(http.StatusOK, "users", "Users", page)
+}
+
+func byName(a, b user) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) }
+
+// userForm creates or changes a local user.
+type userForm struct {
+	Of                      *localUser // the one that changes
+	Username, UsernameError string
+	Name, NameError         string
+	Email, EmailError       string
+	AskSame                 bool   // there can be another account
+	Same                    string // no or yes
+	SameError               string
+	Person                  picker
+}
+
+func (f *userForm) Mistakes() []Mistake {
+	var all []Mistake
+	for _, m := range []Mistake{{"username", f.UsernameError}, {"name", f.NameError}, {"email", f.EmailError}, {"alone", f.SameError}, {f.Person.Name, f.Person.Error}} {
+		if m.Text != "" {
+			all = append(all, m)
+		}
+	}
+	return all
+}
+
+func (v *visit) newUserForm(of *localUser) (*userForm, error) {
+	m, err := v.methods()
+	if err != nil {
+		return nil, err
+	}
+	if of == nil && !m.Local {
+		return nil, &refusal{Status: http.StatusNotFound, Code: "not_found"}
+	}
+	return &userForm{
+		Of: of, AskSame: m.Provider || of != nil && of.SamePerson != nil,
+		Person: picker{Name: "same_person", Label: "User", Finds: "provider", One: true},
+	}, nil
+}
+
+func (f *userForm) title() string {
+	if f.Of == nil {
+		return "Create a local user"
+	}
+	return "Edit " + visible(f.Of.Name)
+}
+
+func (u *ui) showUserForm(v *visit) error {
+	if !v.me.can("rbac:manage") {
+		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
+	}
+	f, err := v.newUserForm(nil)
+	if err != nil {
+		return err
+	}
+	return v.show(http.StatusOK, "user-form", f.title(), f)
+}
+
+func (v *visit) readLocalUser() (localUser, error) {
+	var l localUser
+	err := v.call(http.MethodGet, "/api/v1/local-users/"+url.PathEscape(v.r.PathValue("id")), nil, &l)
+	return l, err
+}
+
+func (u *ui) showUserChange(v *visit) error {
+	l, err := v.readLocalUser()
+	if err != nil {
+		return err
+	}
+	f, err := v.newUserForm(&l)
+	if err != nil {
+		return err
+	}
+	f.Name, f.Email, f.Same = l.Name, l.Email, "no"
+	if p := l.SamePerson; p != nil {
+		f.Same, f.Person.Chosen = "yes", []entry{{ID: p.ID, Title: visible(p.Name), Source: p.Source}}
+	}
+	return v.show(http.StatusOK, "user-form", f.title(), f)
+}
+
+func (u *ui) createUser(v *visit) error { return u.saveUser(v, nil) }
+
+func (u *ui) changeUser(v *visit) error {
+	l, err := v.readLocalUser()
+	if err != nil {
+		return err
+	}
+	return u.saveUser(v, &l)
+}
+
+func (u *ui) saveUser(v *visit, of *localUser) error {
+	in, err := v.form()
+	if err != nil {
+		return err
+	}
+	f, err := v.newUserForm(of)
+	if err != nil {
+		return err
+	}
+	f.Name, f.Email, f.Same = strings.TrimSpace(in.Get("name")), strings.TrimSpace(in.Get("email")), in.Get("same")
+	if err := v.readPicker(&f.Person); err != nil {
+		return err
+	}
+	if of == nil {
+		if f.Username = strings.TrimSpace(in.Get("username")); f.Username == "" {
+			f.UsernameError = "Enter a username"
+		}
+	}
+	if f.Name == "" {
+		f.NameError = "Enter a name"
+	}
+	switch {
+	case !f.AskSame, f.Same == "no":
+		f.Person.Error = ""
+	case f.Same != "yes":
+		f.SameError, f.Person.Error = "Choose if there is another account", ""
+	case len(f.Person.Chosen) == 0:
+		f.Person.Error = cmp.Or(f.Person.Error, "Choose a user")
+	}
+	again := func(status int) error { return v.show(status, "user-form", f.title(), f) }
+	if len(f.Mistakes()) > 0 {
+		return again(http.StatusUnprocessableEntity)
+	}
+
+	request := map[string]any{"name": f.Name}
+	method, path := http.MethodPost, "/api/v1/local-users"
+	if of == nil {
+		request["username"] = f.Username
+	} else {
+		method, path = http.MethodPatch, path+"/"+url.PathEscape(of.ID)
+		request["email"], request["same_person"] = nil, nil // takes them away
+	}
+	if f.Email != "" {
+		request["email"] = f.Email
+	}
+	if f.AskSame && f.Same == "yes" {
+		request["same_person"] = f.Person.Chosen[0].ID
+	}
+	var saved struct {
+		localUser
+		SetupCode string `json:"setup_code"`
+	}
+	err = v.call(method, path, request, &saved)
+	switch {
+	case err == nil && of == nil:
+		return u.showCode(v, saved.localUser, saved.SetupCode)
+	case err == nil:
+		return v.goTo(saved.Address())
+	case isRefusal(err, "already_exists"):
+		f.UsernameError = "This username is taken or was used before"
+		return again(http.StatusConflict)
+	}
+	for name, text := range invalidFields(err) {
+		switch name {
+		case "username":
+			f.UsernameError = text
+		case "name":
+			f.NameError = text
+		case "email":
+			f.EmailError = text
+		case "same_person":
+			f.Person.Error = text
+		}
+	}
+	if len(f.Mistakes()) == 0 {
+		return err
+	}
+	return again(http.StatusUnprocessableEntity)
+}
+
+type userPage struct {
+	localUser
+	Expired bool // the setup code
+	Uses    []use
+	Codes   bool // setup codes can be created
+	Shown   string
+	Alone   bool // nothing else could be read
+	Renew   bool // the questions
+	Block   bool
+	Self    bool
+}
+
+func (u *ui) showUser(v *visit) error {
+	l, err := v.readLocalUser()
+	if err != nil {
+		return err
+	}
+	q := v.r.URL.Query()
+	return u.drawUser(v, userPage{localUser: l, Renew: q.Has("code") && !l.Blocked, Block: q.Has("block") && !l.Blocked})
+}
+
+func (u *ui) drawUser(v *visit, page userPage) error {
+	m, err := v.methods()
+	if err != nil {
+		return err
+	}
+	if page.Uses, err = v.usesOf(page.ID); err != nil {
+		return err
+	}
+	page.Codes, page.Renew, page.Self = m.Local, page.Renew && m.Local, page.ID == v.me.ID
+	page.Expired = u.setupEnded(page.localUser)
+	return v.show(http.StatusOK, "user", visible(page.Name), page)
+}
+
+// showCode shows the page of a user with a new setup code.
+func (u *ui) showCode(v *visit, l localUser, code string) error {
+	page := userPage{localUser: l, Shown: code}
+	// This is the only answer with the code, so it has to come even if the rest of the page does not.
+	if err := u.drawUser(v, page); err != nil {
+		u.Log.Warn("page after a new setup code", "error", err)
+		page.Alone = true
+		return v.show(http.StatusOK, "user", visible(l.Name), page)
+	}
+	return nil
+}
+
+func (u *ui) renewCode(v *visit) error {
+	l, err := v.readLocalUser()
+	if err != nil {
+		return err
+	}
+	var created struct {
+		SetupCode string     `json:"setup_code"`
+		ExpiresAt *time.Time `json:"expires_at"`
+	}
+	if err := v.call(http.MethodPost, "/api/v1/local-users/"+url.PathEscape(l.ID)+"/setup-code", nil, &created); err != nil {
+		return err
+	}
+	l.State, l.SetupEnds = "not_set_up", created.ExpiresAt
+	return u.showCode(v, l, created.SetupCode)
+}
+
+func (u *ui) blockUser(blocked bool) func(*visit) error {
+	return func(v *visit) error {
+		address := "/" + url.PathEscape(v.r.PathValue("id"))
+		if err := v.call(http.MethodPatch, "/api/v1/local-users"+address, map[string]bool{"blocked": blocked}, nil); err != nil {
+			return err
+		}
+		return v.goTo("/access/users" + address)
+	}
+}
