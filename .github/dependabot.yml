@@ -29,3 +29,24 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # The base images in Containerfile.
+  - package-ecosystem: docker
+    directory: /
+    cooldown:
+      default-days: 7 # let a bad release get yanked before we take it
+    schedule:
+      interval: weekly
+    groups:
+      images:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /.github/release
+    cooldown:
+      default-days: 7 # let a bad release get yanked before we take it
+    schedule:
+      interval: monthly
+    groups:
+      release:
+        patterns: ["*"]
