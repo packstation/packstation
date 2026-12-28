@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -78,7 +79,7 @@ func List(ctx context.Context, db *pgxpool.Pool, f Filter, after *Position, limi
 	if after != nil {
 		add("(e.time, e.seq) < ($%d, $%d)", after.Time, after.Seq)
 	}
-	sql := "SELECT " + columns + " FROM audit_events e"
+	sql := "SELECT " + shown + " FROM audit_events e"
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -87,9 +88,38 @@ func List(ctx context.Context, db *pgxpool.Pool, f Filter, after *Position, limi
 	if err != nil {
 		return nil, fmt.Errorf("list audit events: %w", err)
 	}
-	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (e Event, err error) { return e, row.Scan(e.targets()...) })
+	events, err := pgx.CollectRows(rows, scanShown)
 	if err != nil {
 		return nil, fmt.Errorf("list audit events: %w", err)
 	}
 	return events, nil
+}
+
+// Read returns one event, or ErrNoEvent.
+func Read(ctx context.Context, db *pgxpool.Pool, id string) (Event, error) {
+	rows, err := db.Query(ctx, "SELECT "+shown+" FROM audit_events e WHERE e.id = $1", id)
+	if err != nil {
+		return Event{}, fmt.Errorf("read audit event: %w", err)
+	}
+	e, err := pgx.CollectExactlyOneRow(rows, scanShown)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Event{}, ErrNoEvent
+	}
+	if err != nil {
+		return Event{}, fmt.Errorf("read audit event: %w", err)
+	}
+	return e, nil
+}
+
+// ErrNoEvent means that there is no event with this ID.
+var ErrNoEvent = errors.New("no such event")
+
+// shown selects an event e for scanShown.
+const shown = columns + `,
+	(SELECT jsonb_build_object('id', u.id, 'name', u.name, 'source', u.issuer, 'username', CASE WHEN u.issuer = 'local' THEN u.subject END)
+		FROM users u WHERE u.id = coalesce(e.details ->> 'member_user_id', e.details ->> 'user_id'))`
+
+func scanShown(row pgx.CollectableRow) (Event, error) {
+	e := Event{shown: true}
+	return e, row.Scan(append(e.targets(), &e.about)...)
 }

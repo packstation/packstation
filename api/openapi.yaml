@@ -1859,6 +1859,30 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/events/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {$ref: "#/components/schemas/EventId"}
+    get:
+      tags: [Events]
+      operationId: getEvent
+      summary: Read an event
+      x-permission: audit:read
+      responses:
+        "200":
+          description: The event
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Event"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
 components:
   securitySchemes:
     token:
@@ -3021,7 +3045,7 @@ components:
 
     Event:
       type: object
-      required: [id, time, actor, action, result, submission_id, release_id, digest, filename, old_state, new_state, evaluation_id, compliance, details, reason, correlation_id, source_ip, client_id]
+      required: [id, time, actor, action, result, submission_id, release_id, digest, filename, old_state, new_state, evaluation_id, compliance, about, details, reason, correlation_id, source_ip, client_id]
       properties:
         id: {$ref: "#/components/schemas/EventId"}
         time: {type: string, format: date-time}
@@ -3071,6 +3095,11 @@ components:
           description: The answers, on the event of a new submission; `null` on every other event
           oneOf:
             - $ref: "#/components/schemas/Compliance"
+            - type: "null"
+        about:
+          description: "The user that `user_id` or `member_user_id` in `details` names, with the current name. Not part of exported events."
+          oneOf:
+            - $ref: "#/components/schemas/User"
             - type: "null"
         details:
           type: [object, "null"]

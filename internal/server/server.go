@@ -106,6 +106,7 @@ func (a *api) routes() []route {
 			pattern: "GET /api/v1/events", action: "event.list", handler: a.listEvents, needs: []access.Permission{access.AuditRead},
 			query: []string{"since", "until", "actor_id", "action", "result", "filename", "digest", "submission_id", "release_id", "limit", "cursor"},
 		},
+		{pattern: "GET /api/v1/events/{id}", action: "event.read", handler: a.readEvent, needs: []access.Permission{access.AuditRead}},
 	}
 }
 
