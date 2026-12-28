@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -314,11 +315,35 @@ func (u UI) check() error {
 		return nil
 	}
 	// Only over HTTPS do browsers accept the session cookie.
-	p, err := url.Parse(u.PublicURL)
-	if err != nil || p.Host == "" || p.Scheme != "https" || p.Scheme+"://"+p.Host != u.PublicURL {
-		return fmt.Errorf("publicUrl: %q is not an address such as https://packstation.example.org, without a path or a slash at the end", u.PublicURL)
+	if !asBrowsersSendIt(u.PublicURL) {
+		return fmt.Errorf("publicUrl: %q is not an address such as https://packstation.example.org or https://packstation.example.org:8443. "+
+			"Use lower case, xn-- for umlauts, and no port 443, path or slash at the end", u.PublicURL)
 	}
 	return nil
+}
+
+var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`)
+
+// asBrowsersSendIt reports whether an https address looks exactly like the Origin header of a page there.
+func asBrowsersSendIt(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Is6() {
+		host = "[" + ip.String() + "]"
+	} else if !hostName.MatchString(host) {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 || n == 443 {
+			return false
+		}
+		host += ":" + strconv.FormatUint(n, 10)
+	}
+	return address == "https://"+host
 }
 
 func (o OIDC) check() error {

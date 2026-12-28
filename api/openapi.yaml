@@ -92,7 +92,7 @@ paths:
         - name: return_to
           in: query
           description: Where to go afterwards, a path on this instance such as `/downloads?q=report`. Without it, `/`.
-          schema: {type: string, minLength: 1, maxLength: 2048, pattern: "^/"}
+          schema: {type: string, minLength: 1, maxLength: 1024, pattern: "^/"}
       responses:
         "303":
           description: To the identity provider

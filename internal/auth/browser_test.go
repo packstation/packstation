@@ -3,9 +3,13 @@ package auth_test
 import (
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/auth/authtest"
@@ -75,6 +79,12 @@ func TestSignInRefused(t *testing.T) {
 		"the provider refuses":             {func(p *authtest.Provider) { p.Refuse = "invalid_grant" }, auth.ErrRefused, "description of the provider"},
 		"the secret is wrong":              {func(p *authtest.Provider) { p.Refuse = "invalid_client" }, auth.ErrUnavailable, "invalid_client"},
 		"the provider fails":               {func(p *authtest.Provider) { p.Down = true }, auth.ErrUnavailable, "502"},
+		"the page of a firewall":           {func(p *authtest.Provider) { p.Page = 403 }, auth.ErrUnavailable, "403"},
+		"the provider is busy":             {func(p *authtest.Provider) { p.Refuse = "temporarily_unavailable" }, auth.ErrUnavailable, "temporarily"},
+		"the provider has a problem":       {func(p *authtest.Provider) { p.Refuse = "server_error" }, auth.ErrUnavailable, "server_error"},
+		"a wrong scope":                    {func(p *authtest.Provider) { p.Refuse = "invalid_scope" }, auth.ErrUnavailable, "invalid_scope"},
+		"the client may not do this":       {func(p *authtest.Provider) { p.Refuse = "unsupported_grant_type" }, auth.ErrUnavailable, "unsupported"},
+		"another error":                    {func(p *authtest.Provider) { p.Refuse = "interaction_required" }, auth.ErrRefused, "interaction_required"},
 		"the provider has gone":            {func(p *authtest.Provider) { p.Close() }, auth.ErrUnavailable, "refused"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -134,5 +144,101 @@ func TestSecretInTheForm(t *testing.T) {
 	// The stand-in takes the secret only from the header, so it shows that the header is not used.
 	if _, err := b.Finish(t.Context(), code, attempt); err == nil || !strings.Contains(err.Error(), "invalid_client") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// Everybody can make up a code. That must not keep the provider busy, or stop the refresh for people who are signed in.
+func TestManySignInsAtOnce(t *testing.T) {
+	p := authtest.New(t)
+	b := browser(p, true)
+	page, err := b.URL(t.Context(), attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := p.SignIn(t, page)
+	g, err := b.Finish(t.Context(), code, attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var now, busy atomic.Int32
+	free := make(chan struct{})
+	p.Set(func() {
+		p.Hold = func(r *http.Request) {
+			if r.FormValue("grant_type") == "authorization_code" {
+				now.Add(1)
+				<-free
+			}
+		}
+	})
+	var all sync.WaitGroup
+	for range 40 {
+		all.Go(func() {
+			if _, err := b.Finish(t.Context(), "invented", attempt); errors.Is(err, auth.ErrUnavailable) && strings.Contains(err.Error(), "too many") {
+				if busy.Add(1) == 40-16 {
+					close(free)
+				}
+			}
+		})
+	}
+	for now.Load() < 16 {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := b.Refresh(t.Context(), g.Refresh); err != nil {
+		t.Errorf("refresh during the flood: %v", err)
+	}
+	all.Wait()
+	if now.Load() != 16 || busy.Load() != 24 {
+		t.Errorf("%d requests to the provider, %d refused", now.Load(), busy.Load())
+	}
+	p.Set(func() { p.Hold = nil })
+	code, _ = p.SignIn(t, page)
+	if _, err := b.Finish(t.Context(), code, attempt); err != nil {
+		t.Errorf("after the flood: %v", err)
+	}
+}
+
+func TestSignOutWhileConnecting(t *testing.T) {
+	p := authtest.New(t)
+	b := browser(p, true)
+	asked, free := make(chan struct{}), make(chan struct{})
+	p.Set(func() { p.Hold = func(*http.Request) { close(asked); <-free } })
+	done, got := make(chan struct{}), make(chan string, 1)
+	go func() { _, _ = b.URL(t.Context(), attempt); close(done) }()
+	<-asked
+	go func() { got <- b.SignOutURL() }()
+	select {
+	case page := <-got:
+		if page != "" {
+			t.Errorf("page %s before the provider has answered", page)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("sign-out waits for the provider")
+	}
+	p.Set(func() { p.Hold = nil })
+	close(free)
+	<-done
+}
+
+// A stranger can use up the fetch of the keys with a token that has an unknown key ID.
+func TestNewKeyOfTheProvider(t *testing.T) {
+	p := authtest.New(t)
+	b := browser(p, true)
+	page, err := b.URL(t.Context(), attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := p.SignIn(t, page)
+	g, err := b.Finish(t.Context(), code, attempt) // fetches the keys
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Set(func() { p.NewKey(t) })
+	next, err := b.Refresh(t.Context(), g.Refresh)
+	if !errors.Is(err, auth.ErrUnavailable) || errors.Is(err, auth.ErrRefused) || next.Refresh == "" || next.Refresh == g.Refresh {
+		t.Errorf("refresh: %+v, %v", next, err)
+	}
+	code, _ = p.SignIn(t, page)
+	if _, err := b.Finish(t.Context(), code, attempt); !errors.Is(err, auth.ErrUnavailable) || errors.Is(err, auth.ErrRefused) {
+		t.Errorf("sign-in: %v", err)
 	}
 }

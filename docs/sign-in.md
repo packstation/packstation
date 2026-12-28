@@ -46,16 +46,30 @@ Users open `/sign-in` and sign in at the provider. The browser then has a sessio
     ```
 
 4. **Set the client secret** in `PACKSTATION_OIDC_CLIENT_SECRET`.
-5. **Check the tokens of this client.** Its access tokens need the audience of Packstation and the groups, and its ID tokens need the claim in `auth.oidc.userIdClaim`.
+5. **Use a host name only for Packstation.** Browsers send cookies to all ports of a host, so another service there would receive the session cookie.
+6. **Check the tokens of this client.** Its access tokens need the audience of Packstation and the groups, and its ID tokens need the claim in `auth.oidc.userIdClaim`.
 
 If a sign-in fails, the browser shows only `sign_in_failed`. The log contains the reason.
 
-**Refresh tokens.** When the access token expires, Packstation uses a refresh token to get a new one with the current groups of the user. If the provider refuses, for example because the user was removed, the session ends. If the provider gives no refresh token, the user has to sign in again. Most providers need the scope `offline_access`. If yours does not know it, change `auth.oidc.scopes`.
+**Refresh tokens.** When the access token expires, Packstation uses a refresh token to get a new one with the current groups of the user. If the provider refuses, for example because the user was removed, the session ends. If the provider gives no refresh token, the user has to sign in again. Most providers need the scope `offline_access`. If yours does not know it, change `auth.oidc.scopes`. During an outage of the provider, the session is kept.
 
 **Sign-out** ends the session in Packstation. The user can still be signed in at the provider.
 
-> [!NOTE]
-> With Dex, add `groups` and `audience:server:client_id:packstation` to `auth.oidc.scopes`. If users sign in with passwords that Dex stores itself, use PostgreSQL as the storage of Dex. With SQLite, Dex [stops responding](https://github.com/dexidp/dex/issues/4209) when a token is refreshed.
+### Notes for some providers
+
+**Dex**
+
+- Add `groups` and `audience:server:client_id:packstation` to `auth.oidc.scopes`.
+- Dex keeps one refresh token for each user and client. If a user signs in with a second browser, the session in the first one ends when its access token expires. Its lifetime is `expiry.idTokens` in Dex, 24 hours by default. With a short lifetime, these users have to sign in again more often.
+- If users sign in with passwords that Dex stores itself, use PostgreSQL as the storage of Dex. With SQLite, Dex [stops responding](https://github.com/dexidp/dex/issues/4209) when a token is refreshed.
+
+**Keycloak**
+
+- Remove `offline_access` from `auth.oidc.scopes`. With it, Keycloak issues an offline token, which [stays valid after the user signs out](https://www.keycloak.org/docs/latest/server_admin/index.html#offline-access) at Keycloak.
+
+**Entra ID**
+
+- Add a scope of your own API to `auth.oidc.scopes`, for example `api://packstation/access`. The access token is then for Packstation. See [Scopes](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc).
 
 ## LDAP
 

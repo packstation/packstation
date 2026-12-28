@@ -60,7 +60,6 @@ CREATE TABLE grants (
 CREATE INDEX ON grants (group_name);
 CREATE INDEX ON grants (user_id);
 
--- Successful answers to requests with an Idempotency-Key, to answer a repeat the same way. Kept for 24 hours.
 -- Browsers that are signed in.
 CREATE TABLE sessions (
     id_hash          bytea PRIMARY KEY, -- SHA-256 of the ID, which only the browser has
@@ -75,6 +74,7 @@ CREATE TABLE sessions (
 );
 CREATE INDEX ON sessions (user_id);
 
+-- Successful answers to requests with an Idempotency-Key, to answer a repeat the same way. Kept for 24 hours.
 CREATE TABLE idempotency_keys (
     user_id    text NOT NULL REFERENCES users,
     key        text NOT NULL,

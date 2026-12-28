@@ -33,18 +33,22 @@ type Claims = map[string]any
 // its fields only with Set.
 type Provider struct {
 	*httptest.Server
-	Down      bool          // it answers every request with 502
-	Access    Claims        // changes to access tokens
-	ID        Claims        // changes to ID tokens
-	Lifetime  time.Duration // of access tokens
-	NoRefresh bool          // it gives no refresh tokens
-	Refuse    string        // it answers requests for a token with this error
-	Delay     time.Duration // before it answers a request for a token
-	Discovery Claims        // changes to its own description
-	Asked     int           // requests for a token
+	Down      bool                // it answers every request with 502
+	Access    Claims              // changes to access tokens
+	ID        Claims              // changes to ID tokens
+	Lifetime  time.Duration       // of access tokens
+	NoRefresh bool                // it gives no refresh tokens
+	Refuse    string              // it answers requests for a token with this error
+	Delay     time.Duration       // before it answers a request for a token
+	Discovery Claims              // changes to its own description
+	Asked     int                 // requests for a token
+	Page      int                 // it answers requests for a token with this status and a page
+	KeysDown  bool                // it answers requests for its keys with 502
+	Hold      func(*http.Request) // called before it answers
 
 	mu      sync.Mutex
 	key     *ecdsa.PrivateKey
+	keyID   string
 	codes   map[string]url.Values
 	refresh map[string]bool
 }
@@ -52,14 +56,21 @@ type Provider struct {
 // New starts a provider for a user ada in the group staff.
 func New(t *testing.T) *Provider {
 	t.Helper()
+	p := &Provider{codes: map[string]url.Values{}, refresh: map[string]bool{}, Lifetime: time.Hour, Access: Claims{}, ID: Claims{}}
+	p.NewKey(t)
+	p.Server = httptest.NewServer(http.HandlerFunc(p.serve))
+	t.Cleanup(p.Close)
+	return p
+}
+
+// NewKey gives the provider another key to sign with. Call it in Set.
+func (p *Provider) NewKey(t *testing.T) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &Provider{key: key, codes: map[string]url.Values{}, refresh: map[string]bool{}, Lifetime: time.Hour, Access: Claims{}, ID: Claims{}}
-	p.Server = httptest.NewServer(http.HandlerFunc(p.serve))
-	t.Cleanup(p.Close)
-	return p
+	p.key, p.keyID = key, rand.Text()
 }
 
 // Set changes the provider.
@@ -88,13 +99,25 @@ func (p *Provider) SignIn(t *testing.T, page string) (code, state string) {
 
 func (p *Provider) serve(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
+	hold := p.Hold
+	p.mu.Unlock()
+	if hold != nil {
+		hold(r)
+	}
+	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.Page != 0 && r.URL.Path == "/token" {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(p.Page)
+		_, _ = w.Write([]byte("<h1>Blocked</h1>"))
+		return
+	}
 	status, body := http.StatusOK, any(nil)
 	switch {
-	case p.Down:
+	case p.Down, p.KeysDown && r.URL.Path == "/keys":
 		status = http.StatusBadGateway
 	case r.URL.Path == "/keys":
-		body = jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &p.key.PublicKey, KeyID: "1", Algorithm: "ES256", Use: "sig"}}}
+		body = jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &p.key.PublicKey, KeyID: p.keyID, Algorithm: "ES256", Use: "sig"}}}
 	case r.URL.Path == "/token":
 		p.Asked++
 		time.Sleep(p.Delay)
@@ -152,7 +175,7 @@ func (p *Provider) token(r *http.Request) (int, any) {
 }
 
 func (p *Provider) sign(c Claims) string {
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: p.key, KeyID: "1"}}, nil)
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: p.key, KeyID: p.keyID}}, nil)
 	if err != nil {
 		panic(err)
 	}

@@ -71,7 +71,7 @@ See [Sign-in](sign-in.md) for how to set up the provider.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `ui.publicUrl` | `PACKSTATION_UI_PUBLIC_URL` | | Address that users open, for example `https://packstation.example.org`. Required with `auth.oidc.clientId`. It must use HTTPS. |
+| `ui.publicUrl` | `PACKSTATION_UI_PUBLIC_URL` | | Address that users open, for example `https://packstation.example.org`. Required with `auth.oidc.clientId`. Use HTTPS, lower case, and no port 443 or slash at the end. |
 | `ui.timeZone` | `PACKSTATION_UI_TIME_ZONE` | `UTC` | Time zone for times and dates on pages, for example `Europe/Berlin` |
 
 ## Storage

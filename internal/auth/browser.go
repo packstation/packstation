@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -24,10 +25,19 @@ type pages struct {
 	AuthMethods []string `json:"token_endpoint_auth_methods_supported"`
 }
 
+const (
+	maxFinishing = 16              // sign-ins that ask the provider at the same time
+	finishWait   = 3 * time.Second // for one of these places
+)
+
 // Browser signs people in with a browser: the authorization code flow with PKCE.
 type Browser struct {
 	tokens *Verifier
 	client oauth2.Config
+
+	// Everybody can start a request to the provider with an invented code. Too many, and it could stop answering
+	// Packstation, also for the people who are signed in.
+	finishing chan struct{}
 }
 
 // Grant is what the provider gives for a sign-in.
@@ -42,7 +52,10 @@ type Attempt struct{ State, Nonce, Verifier string }
 // Browser returns the sign-in for an application that is registered at the provider. redirect is where the provider
 // sends the browser afterwards.
 func (v *Verifier) Browser(clientID, secret, redirect string, scopes []string) *Browser {
-	return &Browser{v, oauth2.Config{ClientID: clientID, ClientSecret: secret, RedirectURL: redirect, Scopes: scopes}}
+	return &Browser{
+		tokens: v, client: oauth2.Config{ClientID: clientID, ClientSecret: secret, RedirectURL: redirect, Scopes: scopes},
+		finishing: make(chan struct{}, maxFinishing),
+	}
 }
 
 func (b *Browser) connect(ctx context.Context) (context.Context, *oauth2.Config, error) {
@@ -64,9 +77,10 @@ func (b *Browser) connect(ctx context.Context) (context.Context, *oauth2.Config,
 
 // known returns the addresses without asking the provider. They are empty until it has answered once.
 func (v *Verifier) known() pages {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.pages
+	if p := v.pages.Load(); p != nil {
+		return *p
+	}
+	return pages{}
 }
 
 func (b *Browser) usable(address string) bool {
@@ -99,6 +113,12 @@ func (b *Browser) SignOutURL() string {
 
 // Finish trades the code that the browser brought back for the tokens of the person.
 func (b *Browser) Finish(ctx context.Context, code string, a Attempt) (Grant, error) {
+	select {
+	case b.finishing <- struct{}{}:
+		defer func() { <-b.finishing }()
+	case <-time.After(finishWait):
+		return Grant{}, fmt.Errorf("%w: too many sign-ins at the same time", ErrUnavailable)
+	}
 	ctx, c, err := b.connect(ctx)
 	if err != nil {
 		return Grant{}, err
@@ -113,11 +133,8 @@ func (b *Browser) Finish(ctx context.Context, code string, a Attempt) (Grant, er
 	}
 	raw, _ := answer.Extra("id_token").(string)
 	id, err := b.tokens.signed(ctx, raw)
-	if errors.Is(err, ErrUnavailable) {
-		return Grant{}, err
-	}
 	if err != nil {
-		return Grant{}, fmt.Errorf("%w: ID token: %w", ErrRefused, err)
+		return Grant{}, badToken("ID token", err)
 	}
 	var claims map[string]json.RawMessage
 	if err := id.Claims(&claims); err != nil {
@@ -135,7 +152,8 @@ func (b *Browser) Finish(ctx context.Context, code string, a Attempt) (Grant, er
 }
 
 // Refresh returns new tokens, with the groups the person has now. The error is ErrRefused if the provider does not
-// want to continue, and ErrUnavailable if it may do so later.
+// want to continue, and ErrUnavailable if it may do so later. Even then, the grant can have a new refresh token, which
+// replaces the old one.
 func (b *Browser) Refresh(ctx context.Context, refresh string) (Grant, error) {
 	ctx, c, err := b.connect(ctx)
 	if err != nil {
@@ -151,10 +169,22 @@ func (b *Browser) Refresh(ctx context.Context, refresh string) (Grant, error) {
 
 func (b *Browser) grant(ctx context.Context, answer *oauth2.Token) (Grant, error) {
 	t, err := b.tokens.Verify(ctx, answer.AccessToken)
-	if err != nil && !errors.Is(err, ErrUnavailable) {
-		err = fmt.Errorf("%w: access token: %w", ErrRefused, err)
+	if err != nil {
+		err = badToken("access token", err)
 	}
 	return Grant{t, answer.RefreshToken}, err
+}
+
+// badToken is the error for a token that came from the provider itself. An unknown key does not count against it: the
+// provider may have changed its key a moment ago.
+func badToken(name string, err error) error {
+	switch {
+	case errors.Is(err, ErrUnavailable):
+		return err
+	case errors.Is(err, errUnknownKey):
+		return fmt.Errorf("%w: %s: %w", ErrUnavailable, name, err)
+	}
+	return fmt.Errorf("%w: %s: %w", ErrRefused, name, err)
 }
 
 // refusal tells an answer that is final from a problem that may pass. An answer that is neither a token nor an error
@@ -169,7 +199,9 @@ func refusal(err, strange error) error {
 	}
 	kind := ErrUnavailable
 	switch {
-	case r.ErrorCode == "invalid_client", r.ErrorCode == "unauthorized_client": // a mistake in the configuration
+	case r.ErrorCode == "": // not from the provider, for example the page of a proxy
+	case slices.Contains([]string{"invalid_client", "unauthorized_client", "invalid_scope", "unsupported_grant_type"}, r.ErrorCode): // a mistake in the configuration
+	case r.ErrorCode == "temporarily_unavailable", r.ErrorCode == "server_error":
 	case r.ErrorCode == "invalid_grant", slices.Contains([]int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden}, r.Response.StatusCode):
 		kind = ErrRefused
 	}

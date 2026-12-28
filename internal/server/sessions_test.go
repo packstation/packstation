@@ -152,12 +152,12 @@ func TestReturnTo(t *testing.T) {
 	s := newSite(t)
 	for _, to := range []string{
 		"", "downloads", "https://evil.example", "//evil.example", "///evil.example", `/\evil.example`, `\\evil.example`, "javascript:alert(1)", "https:/downloads",
-		"/a\nb", "/" + strings.Repeat("a", 2048), "/" + strings.Repeat("ä", 700), "/%zz",
+		"/a\nb", "/" + strings.Repeat("a", 1024), "/" + strings.Repeat("ä", 350), "/%zz", "/%2F\u0085/evil.example", "/%2F/evil.example\u0085",
 	} {
 		expect(t, to, jar{}.call(t, s, "GET", "/sign-in?return_to="+url.QueryEscape(to)), http.StatusBadRequest, "bad_request")
 	}
 	expect(t, "misspelled", jar{}.call(t, s, "GET", "/sign-in?returnto=/a"), http.StatusBadRequest, "bad_request")
-	for _, to := range []string{"/", "/downloads", "/a//b/../c", "/@evil.example", "/" + strings.Repeat("a", 2000)} {
+	for _, to := range []string{"/", "/downloads", "/a//b/../c", "/@evil.example", "/" + strings.Repeat("a", 1000)} {
 		j := jar{}
 		a := j.call(t, s, "GET", j.start(t, s, "/sign-in?return_to="+url.QueryEscape(to)))
 		u, err := url.Parse(a.Header().Get("Location"))
@@ -230,6 +230,26 @@ func TestSeveralTabsSignIn(t *testing.T) {
 	if n := s.count(t); n != 1 {
 		t.Errorf("%d sessions, want only the newest one of this browser", n)
 	}
+}
+
+func TestManyStartedSignIns(t *testing.T) {
+	s := newSite(t)
+	j := signedInBrowser(t, s)
+	var last string
+	for i := range 12 {
+		last = j.start(t, s, "/sign-in?return_to=/"+strings.Repeat("a", 1023))
+		size := 0
+		for name, value := range j {
+			size += len(name+"="+value) + len("; ")
+		}
+		if size > 8000 || len(j) > 1+maxAttempts {
+			t.Fatalf("after %d: %d cookies with %d bytes", i+1, len(j), size)
+		}
+	}
+	if j[sessionCookie] == "" {
+		t.Error("the browser lost its session")
+	}
+	expect(t, "the newest one works", j.call(t, s, "GET", last), http.StatusSeeOther, "")
 }
 
 func TestProviderDown(t *testing.T) {
@@ -368,6 +388,35 @@ func TestRefreshEndsTheSession(t *testing.T) {
 	expect(t, "before", j.call(t, s, "GET", "/api/v1/me"), http.StatusOK, "")
 	s.now = s.now.Add(61 * time.Minute)
 	expect(t, "without a refresh token", j.call(t, s, "GET", "/api/v1/me"), http.StatusUnauthorized, "unauthenticated")
+}
+
+// The provider has accepted the old refresh token, so only the new one works afterwards.
+func TestSessionSurvivesAnOutage(t *testing.T) {
+	for name, tt := range map[string]struct{ broken, repaired func(*authtest.Provider) }{
+		"the page of a firewall": {func(p *authtest.Provider) { p.Page = http.StatusForbidden }, func(p *authtest.Provider) { p.Page = 0 }},
+		"new key, and no answer for the keys": {
+			func(p *authtest.Provider) { p.NewKey(t); p.KeysDown = true },
+			func(p *authtest.Provider) { p.KeysDown = false },
+		},
+	} {
+		s := newSite(t)
+		j := signedInBrowser(t, s)
+		s.provider.Set(func() { tt.broken(s.provider) })
+		s.now = s.now.Add(61 * time.Minute)
+		for range 2 {
+			expect(t, name, j.call(t, s, "GET", "/api/v1/me"), http.StatusServiceUnavailable, "unavailable")
+		}
+		s.provider.Set(func() { tt.repaired(s.provider); s.provider.Lifetime = 3 * time.Hour })
+		// The keys are not fetched again at once.
+		var last answer
+		for range 30 {
+			if last = j.call(t, s, "GET", "/api/v1/me"); last.Code != http.StatusServiceUnavailable {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		expect(t, name+", afterwards", last, http.StatusOK, "")
+	}
 }
 
 func TestSessionLimits(t *testing.T) {

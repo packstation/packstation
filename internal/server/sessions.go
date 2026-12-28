@@ -25,7 +25,8 @@ const (
 	attemptCookie = "__Host-packstation-sign-in-" // and the start of the state, so several tabs can sign in at once
 	attemptTime   = 10 * time.Minute
 	callbackPath  = "/sign-in/callback"
-	maxReturn     = 2048
+	maxAttempts   = 5 // cookies at the same time; proxies often accept only 8 KB of them
+	maxReturn     = 1024
 )
 
 // Browsers is the sign-in with a browser.
@@ -76,18 +77,38 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request) error {
 	}
 	// None of this is a secret from the person, and stored here, everybody could fill the database.
 	value := strings.Join([]string{at.State, at.Nonce, at.Verifier, base64.RawURLEncoding.EncodeToString([]byte(back))}, ".")
+	forgetAttempts(w, r)
 	http.SetCookie(w, cookie(attemptName(at.State), value, attemptTime))
 	seeOther(w, to)
 	return nil
 }
 
+// forgetAttempts removes the sign-ins that a browser has started and not finished, if there are too many of them.
+func forgetAttempts(w http.ResponseWriter, r *http.Request) {
+	var old []string
+	for _, c := range r.Cookies() {
+		if strings.HasPrefix(c.Name, attemptCookie) {
+			old = append(old, c.Name)
+		}
+	}
+	if len(old) < maxAttempts {
+		return
+	}
+	for _, name := range old {
+		http.SetCookie(w, cookie(name, "", 0))
+	}
+}
+
 // localPath returns the path in a form that cannot leave this instance, or nothing.
 func localPath(s string) string {
+	local := func(s string) bool {
+		return strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") && !strings.Contains(s, `\`)
+	}
 	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.Contains(s, `\`) {
+	if err != nil || u.Scheme != "" || u.Host != "" || !local(s) {
 		return ""
 	}
-	if s = u.String(); len(s) > maxReturn { // encoded, it can be longer
+	if s = u.String(); len(s) > maxReturn || !local(s) { // encoded, it can be longer, and %2F can become a slash
 		return ""
 	}
 	return s

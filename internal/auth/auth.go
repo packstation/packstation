@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -75,8 +76,9 @@ type Verifier struct {
 
 	mu     sync.Mutex
 	keys   *keys // nil until the provider has answered
-	pages  pages // set together with keys
 	failed time.Time
+
+	pages atomic.Pointer[pages] // set together with keys; reading them does not wait for the provider
 }
 
 // New returns a Verifier. It does not connect.
@@ -126,7 +128,7 @@ func (v *Verifier) connect(ctx context.Context) (*keys, error) {
 		v.failed = time.Now()
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	v.pages = claims.pages
+	v.pages.Store(&claims.pages)
 	v.keys = &keys{url: claims.URL, http: v.http, log: v.cfg.Log, interval: v.interval, pause: v.pause}
 	return v.keys, nil
 }
@@ -155,7 +157,7 @@ func (v *Verifier) signed(ctx context.Context, raw string) (*oidc.IDToken, error
 	}
 	// The callers check the audience, because there can be several.
 	t, err := oidc.NewVerifier(v.cfg.Issuer, s, &oidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: algs}).Verify(ctx, raw)
-	if errors.Is(s.err, ErrUnavailable) {
+	if errors.Is(s.err, ErrUnavailable) || errors.Is(s.err, errUnknownKey) {
 		return nil, s.err
 	}
 	return t, err

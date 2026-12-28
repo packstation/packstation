@@ -22,6 +22,7 @@ import (
 const (
 	seenStep       = time.Minute // how exactly the last request is stored
 	refreshTimeout = 10 * time.Second
+	storeTimeout   = 5 * time.Second
 )
 
 // ErrEnded means that there is no such session, or not any longer.
@@ -148,8 +149,8 @@ func (m *Sessions) remove(ctx context.Context, s Session) error {
 	return ErrEnded
 }
 
-func (m *Sessions) renew(ctx context.Context, id string) (Session, error) {
-	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+func (m *Sessions) renew(all context.Context, id string) (Session, error) {
+	ctx, cancel := context.WithTimeout(all, refreshTimeout)
 	defer cancel()
 	s, err := m.read(ctx, id) // again: an earlier request may have stored a new token
 	if err != nil || m.now().Before(s.Token.Expires) {
@@ -160,6 +161,9 @@ func (m *Sessions) renew(ctx context.Context, id string) (Session, error) {
 		return Session{}, m.remove(ctx, s)
 	}
 	g, err := m.Refresher.Refresh(ctx, refresh)
+	// The old refresh token may be used up now. The new one has to be stored, also if the provider took all the time.
+	ctx, cancel = context.WithTimeout(all, storeTimeout)
+	defer cancel()
 	if err == nil && (g.Token.Issuer != s.Token.Issuer || g.Token.Subject != s.Token.Subject) {
 		err = fmt.Errorf("%w: the new token is for somebody else", auth.ErrRefused)
 	}
@@ -168,6 +172,12 @@ func (m *Sessions) renew(ctx context.Context, id string) (Session, error) {
 		return Session{}, m.remove(ctx, s)
 	}
 	if err != nil {
+		if g.Refresh != "" { // the new access token cannot be checked now; the next request tries again
+			s.seal(id, g.Refresh)
+			if lost := m.Store.Refresh(ctx, s); lost != nil {
+				return Session{}, lost
+			}
+		}
 		return Session{}, err
 	}
 	s.Token = g.Token

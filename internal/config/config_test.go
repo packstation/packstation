@@ -200,3 +200,20 @@ func TestCheckServe(t *testing.T) {
 		t.Errorf("got %v, %v, want %s", got, err, want)
 	}
 }
+
+// Browsers without Sec-Fetch-Site are recognized by their Origin header, so the address has to be the same.
+func TestPublicURL(t *testing.T) {
+	for address, want := range map[string]bool{
+		"https://packstation.example.org": true, "https://p.example.org:8443": true, "https://p": true, "https://xn--mnchen-3ya.example": true, "https://10.0.0.5": true,
+		"https://[2001:db8::1]:8443": true, "https://a_b.example.org": true,
+		"https://Packstation.example.org": false, "HTTPS://p.example.org": false, "https://p.example.org:443": false, "https://:443": false, "https://:8443": false,
+		"https://p.example.org:": false, "https://p.example.org:08443": false, "https://p.example.org:0": false, "https://p.example.org:70000": false,
+		"https://m\u00fcnchen.example": false, "https://a;b": false, "https://a,b": false, "https://p.example.org.": false, "https://[2001:DB8::1]": false, "https://[2001:db8:0::1]": false,
+		"https://ada@p.example.org": false, "https://p.example.org?": false, "https://p.example.org#": false, "https://": false, "p.example.org": false,
+	} {
+		err := UI{TimeZone: "UTC", PublicURL: address}.check()
+		if (err == nil) != want {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+}
