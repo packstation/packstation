@@ -13,6 +13,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make test-db` | Runs the tests that need PostgreSQL, in a container | yes |
 | `make test-s3` | Runs the storage tests against an S3 server in a container | yes |
 | `make test-dex` | Tests the sign-in with a real identity provider in a container | yes |
+| `make test-pages` | Checks every page of the web interface in Chrome with [axe-core](https://github.com/dequelabs/axe-core). Also needs Node.js and Chrome. | yes |
 | `make lint` | Runs golangci-lint | |
 | `make image` | Builds the container image | yes |
 
