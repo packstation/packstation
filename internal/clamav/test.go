@@ -22,7 +22,7 @@ var (
 	farSize   int64 = 101 << 20 // more than the default of PCREMaxFileSize
 )
 
-// Test scans five files whose results are known. It fails if the daemon does not scan, or if its settings would make
+// Test scans six files whose results are known. It fails if the daemon does not scan, or if its settings would make
 // it call a file clean that it has not seen completely.
 func (e *Engine) Test(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, testTime)
@@ -66,6 +66,22 @@ func (e *Engine) Test(ctx context.Context) error {
 		return fmt.Errorf("ClamAV does not report archives that it cannot open (%s): copy packstation.ldb to its signatures and restart it", r.Verdict)
 	}
 
+	// It begins like a tar, and a ZIP follows.
+	r, err = e.scanZipAfter(ctx, slices.Concat(make([]byte, 257), []byte("ustar\x00")), func(z *zip.Writer) error {
+		w, err := z.Create("streamed") // the size follows after the content
+		if err != nil {
+			return err
+		}
+		_, err = io.CopyN(w, rand.Reader, 64)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("test with an archive behind other data: %w", err)
+	}
+	if r.Verdict != Unknown || !strings.HasPrefix(r.Finding, notScannedRule) {
+		return fmt.Errorf("ClamAV does not report archives behind other data (%s): copy packstation.yar to its signatures and restart it", r.Verdict)
+	}
+
 	var far bytes.Buffer
 	z := zip.NewWriter(&far)
 	virus := testVirus()
@@ -107,13 +123,18 @@ func (e *Engine) Test(ctx context.Context) error {
 
 // scanZip sends an archive while it is written.
 func (e *Engine) scanZip(ctx context.Context, fill func(*zip.Writer) error) (Result, error) {
+	return e.scanZipAfter(ctx, nil, fill)
+}
+
+// scanZipAfter puts other data in front of the archive.
+func (e *Engine) scanZipAfter(ctx context.Context, data []byte, fill func(*zip.Writer) error) (Result, error) {
 	r, w := io.Pipe()
 	defer r.Close() //nolint:errcheck // ends the writer if the scan has ended first
 	go func() {
 		z := zip.NewWriter(w)
 		_ = w.CloseWithError(errors.Join(fill(z), z.Close()))
 	}()
-	return e.Scan(ctx, r, 0)
+	return e.Scan(ctx, io.MultiReader(bytes.NewReader(data), r), 0)
 }
 
 type zeros struct{}

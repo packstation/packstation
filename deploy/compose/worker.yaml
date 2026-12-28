@@ -55,14 +55,15 @@ services:
     entrypoint:
       - sh
       - -c
-      - cp /etc/clamav/packstation.ldb /var/lib/clamav/ && exec freshclam --daemon --foreground --stdout --config-file=/etc/clamav/freshclam.conf
+      - cp /etc/clamav/packstation.* /var/lib/clamav/ && exec freshclam --daemon --foreground --stdout --config-file=/etc/clamav/freshclam.conf
     healthcheck:
-      test: [CMD, test, -s, /var/lib/clamav/packstation.ldb]
+      test: [CMD, test, -s, /var/lib/clamav/packstation.ldb, -a, -s, /var/lib/clamav/packstation.yar]
       interval: 5s
     networks: [updates]
     volumes:
       - ../freshclam.conf:/etc/clamav/freshclam.conf:ro,z
       - ../packstation.ldb:/etc/clamav/packstation.ldb:ro,z
+      - ../packstation.yar:/etc/clamav/packstation.yar:ro,z
       - signatures:/var/lib/clamav # the first start copies the signatures of the image into it
     mem_limit: 2g
     cpus: 1

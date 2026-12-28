@@ -151,7 +151,7 @@ func meaning(answer string) (Result, error) {
 	case name == limits+"MaxScanTime": // a busy computer can be the reason, so another attempt can work
 		return Result{}, ErrScanTime
 	// The daemon reports these like a detection, although it means that it did not see everything.
-	case strings.HasPrefix(name, "Heuristics.Limits."), strings.HasPrefix(name, encrypted), strings.HasPrefix(name, notScanned):
+	case strings.HasPrefix(name, "Heuristics.Limits."), strings.HasPrefix(name, encrypted), strings.HasPrefix(name, notScanned), strings.HasPrefix(name, notScannedRule):
 		return Result{Unknown, name, gap(name)}, nil
 	case strings.HasPrefix(name, "Heuristics."):
 		return Result{Verdict: Suspicious, Finding: name}, nil
@@ -162,8 +162,9 @@ func meaning(answer string) (Result, error) {
 const (
 	limits    = "Heuristics.Limits.Exceeded."
 	encrypted = "Heuristics.Encrypted."
-	// Our own signatures, in deploy/packstation.ldb. The daemon says nothing about these files itself.
-	notScanned = "Heuristics.Packstation.NotScanned."
+	// Our own signatures, in deploy/packstation.ldb and packstation.yar. The daemon says nothing about these files itself.
+	notScanned     = "Heuristics.Packstation.NotScanned."
+	notScannedRule = "YARA.Packstation_NotScanned_"
 )
 
 func gap(name string) string {
@@ -178,7 +179,7 @@ func gap(name string) string {
 	if strings.HasPrefix(name, encrypted) {
 		return "Encrypted content"
 	}
-	if strings.HasPrefix(name, notScanned) {
+	if strings.HasPrefix(name, notScanned) || strings.HasPrefix(name, notScannedRule) {
 		return "An archive that ClamAV cannot open completely"
 	}
 	return "A part of the file"

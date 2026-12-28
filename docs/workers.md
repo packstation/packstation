@@ -29,7 +29,7 @@ The rest of this page is for a worker without Compose.
 ## Set up ClamAV
 
 1. Use the settings in [deploy/clamd.conf](../deploy/clamd.conf).
-2. Copy [deploy/packstation.ldb](../deploy/packstation.ldb) to the directory with the signatures, for example `/var/lib/clamav`. With this file, ClamAV reports [archives that it cannot open](#archives-that-clamav-cannot-open).
+2. Copy [deploy/packstation.ldb](../deploy/packstation.ldb) and [deploy/packstation.yar](../deploy/packstation.yar) to the directory with the signatures, for example `/var/lib/clamav`. With these files, ClamAV reports [archives that it cannot open](#archives-that-clamav-cannot-open).
 3. Set `TZ=UTC` in the environment of `clamd`. It reports the time of its signatures as local time.
 4. Empty the temporary directory each time before `clamd` starts. After a crash, old files stay there.
 
@@ -78,22 +78,24 @@ Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. 
 
 ### Archives that ClamAV cannot open
 
-ClamAV calls these files clean without a look at their content. `deploy/packstation.ldb` makes them `UNKNOWN`, also inside other archives. If ClamAV finds a virus in one of them, the file is `MALICIOUS`.
+ClamAV calls these files clean without a look at their content. `deploy/packstation.ldb` and `deploy/packstation.yar` make them `UNKNOWN`, also inside other archives. If ClamAV finds a virus in the same file, the result is `MALICIOUS` or `UNKNOWN`, because ClamAV can stop at the first match.
 
 | Kind | Formats |
 |---|---|
 | Archives | 7z, ARJ, ACE, WIM. ClamAV opens some 7z and ARJ files, but does not say when it fails. |
 | Packages | `.deb` and other `ar` archives, `.rpm` |
 | Compressed files | zstd, LZ4, lzop, lzip, `.lzma`, `.Z`, bzip2 files with several parts, for example from `pbzip2` |
-| ZIP | ZIP files with LZMA, PPMd, XZ or zstd, ZIP64 files, and streamed ZIP files behind other data |
+| ZIP | ZIP files with LZMA, PPMd, XZ or zstd, ZIP64 files, streamed ZIP files behind other data, and ZIP files whose entries and directory do not agree |
 | Disks | SquashFS, ext, FAT, NTFS, XFS and Btrfs file systems, and qcow2, VMDK, VHD, VHDX and VDI images |
 
-ClamAV treats every format that it does not know as normal data. Brotli files, for example, have no mark that a signature can find, so they are `CLEAN`.
+ClamAV treats every format that it does not know as normal data. Brotli files, for example, have no mark that a signature can find, so they are `CLEAN`. The same is true for a streamed ZIP file with other data in front of it and more data behind it, if the file begins like a tar, ISO, OLE, cab, cpio, RAR or ZIP file. It looks like a normal archive with a ZIP file inside.
 
-Two kinds of normal files are `UNKNOWN` because of this:
+Some normal files are `UNKNOWN` because of this:
 
 - Bootable ISO images. They contain a FAT or SquashFS image.
 - Self-extracting programs that contain one of these formats.
+- ZIP files that a program wrote with ZIP64 sizes although they are small, for example `.npz` files from NumPy.
+- Archives with broken ZIP files inside, for example the source code of Go with its tests.
 
 In HTML and script files above 500 MB, ClamAV does not find code that is written in an unusual way to hide it.
 

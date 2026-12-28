@@ -9,7 +9,7 @@ id=
 trap '[ -z "$id" ] || podman rm -f -v -t 1 "$id" >/dev/null' EXIT
 trap 'exit 1' TERM INT
 id=$(podman run -d -p 127.0.0.1::3310 --memory 2g -v "$PWD/scripts/clamd.conf:/etc/clamav/clamd.conf:ro,z" \
-  -v "$PWD/deploy/packstation.ldb:/var/lib/clamav/packstation.ldb:ro,z" -v "$PWD/scripts/test.ndb:/var/lib/clamav/test.ndb:ro,z" \
+  -v "$PWD/deploy/packstation.ldb:/var/lib/clamav/packstation.ldb:ro,z" -v "$PWD/deploy/packstation.yar:/var/lib/clamav/packstation.yar:ro,z" -v "$PWD/scripts/test.ndb:/var/lib/clamav/test.ndb:ro,z" \
   --entrypoint clamd "$SERVER" --config-file=/etc/clamav/clamd.conf)
 address=$(podman port "$id" 3310/tcp)
 tries=0
