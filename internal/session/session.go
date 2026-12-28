@@ -1,0 +1,229 @@
+// Package session keeps browsers signed in.
+package session
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/auth"
+)
+
+const (
+	seenStep       = time.Minute // how exactly the last request is stored
+	refreshTimeout = 10 * time.Second
+	storeTimeout   = 5 * time.Second
+)
+
+// ErrEnded means that there is no such session, or not any longer.
+var ErrEnded = errors.New("the session has ended")
+
+// Session is a signed-in browser.
+type Session struct {
+	UserID, UserName string
+	Token            auth.Token // without name and email
+	Created, Seen    time.Time
+
+	hash    []byte // of the ID
+	refresh []byte // encrypted, nil if there is none
+}
+
+// Store keeps sessions. A session that does not exist is ErrEnded.
+type Store interface {
+	// Add stores a new session, removes the one with the hash old, if there is one, and records the sign-in. Sessions
+	// that were created or seen last before the two times are removed.
+	Add(ctx context.Context, s Session, old []byte, created, seen time.Time, by audit.Source) error
+	Read(ctx context.Context, hash []byte) (Session, error)
+	// Refresh stores the token and the refresh token of s.
+	Refresh(ctx context.Context, s Session) error
+	Seen(ctx context.Context, hash []byte, at time.Time) error
+	// Remove removes a session. With by, it records that the person has signed out.
+	Remove(ctx context.Context, hash []byte, by *audit.Source) error
+}
+
+// Sessions decides how long a browser stays signed in.
+type Sessions struct {
+	Store     Store
+	Idle, Max time.Duration
+	Issuer    string // sessions of another one have ended
+	// Refresher returns new tokens for a refresh token.
+	Refresher interface {
+		Refresh(ctx context.Context, refresh string) (auth.Grant, error)
+	}
+	Log *slog.Logger
+	Now func() time.Time // for tests; nil: the clock
+
+	refreshing singleflight.Group
+}
+
+func (m *Sessions) now() time.Time {
+	if m.Now != nil {
+		return m.Now()
+	}
+	return time.Now()
+}
+
+// Start signs a browser in and returns the ID for its cookie. old is the ID the browser had before.
+func (m *Sessions) Start(ctx context.Context, userID string, g auth.Grant, old string, by audit.Source) (string, error) {
+	id, now := rand.Text(), m.now()
+	s := Session{UserID: userID, Token: g.Token, Created: now, Seen: now, hash: hash(id)}
+	if s.Token.IssuedAt.IsZero() { // else every request would look like one with a newer token
+		s.Token.IssuedAt = now
+	}
+	s.seal(id, g.Refresh)
+	return id, m.Store.Add(ctx, s, hash(old), now.Add(-m.Max), now.Add(-m.Idle), by)
+}
+
+// Ends returns when the session ends without another request, and when it ends at the latest.
+func (m *Sessions) Ends(s Session) (idle, latest time.Time) {
+	idle, latest = s.Seen.Add(m.Idle), s.Created.Add(m.Max)
+	if idle.After(latest) {
+		idle = latest
+	}
+	return idle, latest
+}
+
+// Open returns the session with this ID and a token that is valid now. The error is auth.ErrUnavailable if that needs
+// the provider and it does not answer. background marks a request that the person did not make.
+func (m *Sessions) Open(ctx context.Context, id string, background bool) (Session, error) {
+	s, err := m.read(ctx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	if !m.now().Before(s.Token.Expires) {
+		// Most providers accept a refresh token only once, so requests at the same time share one answer.
+		// It has to be stored, also if the first of them hangs up.
+		result, err, _ := m.refreshing.Do(string(s.hash), func() (any, error) {
+			return m.renew(context.WithoutCancel(ctx), id)
+		})
+		if err != nil {
+			return Session{}, err
+		}
+		s = result.(Session)
+	}
+	if now := m.now(); !background && now.Sub(s.Seen) >= seenStep {
+		if err := m.Store.Seen(ctx, s.hash, now); err != nil {
+			return Session{}, err
+		}
+		s.Seen = now
+	}
+	return s, nil
+}
+
+// End signs a browser out. It does not need the provider.
+func (m *Sessions) End(ctx context.Context, id string, by audit.Source) error {
+	s, err := m.read(ctx, id)
+	if err != nil {
+		return err
+	}
+	by.Actor = audit.Actor{Type: audit.User, ID: s.UserID, Name: s.UserName, Source: s.Token.Issuer}
+	by.ClientID = s.Token.ClientID
+	return m.Store.Remove(ctx, s.hash, &by)
+}
+
+func (m *Sessions) read(ctx context.Context, id string) (Session, error) {
+	s, err := m.Store.Read(ctx, hash(id))
+	if err != nil {
+		return Session{}, err
+	}
+	if idle, _ := m.Ends(s); !m.now().Before(idle) || s.Token.Issuer != m.Issuer {
+		return Session{}, m.remove(ctx, s)
+	}
+	return s, nil
+}
+
+func (m *Sessions) remove(ctx context.Context, s Session) error {
+	if err := m.Store.Remove(ctx, s.hash, nil); err != nil {
+		return err
+	}
+	return ErrEnded
+}
+
+func (m *Sessions) renew(all context.Context, id string) (Session, error) {
+	ctx, cancel := context.WithTimeout(all, refreshTimeout)
+	defer cancel()
+	s, err := m.read(ctx, id) // again: an earlier request may have stored a new token
+	if err != nil || m.now().Before(s.Token.Expires) {
+		return s, err
+	}
+	refresh := s.open(id)
+	if refresh == "" {
+		return Session{}, m.remove(ctx, s)
+	}
+	g, err := m.Refresher.Refresh(ctx, refresh)
+	// The old refresh token may be used up now. The new one has to be stored, also if the provider took all the time.
+	ctx, cancel = context.WithTimeout(all, storeTimeout)
+	defer cancel()
+	if err == nil && (g.Token.Issuer != s.Token.Issuer || g.Token.Subject != s.Token.Subject) {
+		err = fmt.Errorf("%w: the new token is for somebody else", auth.ErrRefused)
+	}
+	if errors.Is(err, auth.ErrRefused) {
+		m.Log.Info("session ended by the identity provider", "user_id", s.UserID, "reason", err)
+		return Session{}, m.remove(ctx, s)
+	}
+	if err != nil {
+		if g.Refresh != "" { // the new access token cannot be checked now; the next request tries again
+			s.seal(id, g.Refresh)
+			if lost := m.Store.Refresh(ctx, s); lost != nil {
+				return Session{}, lost
+			}
+		}
+		return Session{}, err
+	}
+	s.Token = g.Token
+	if s.Token.IssuedAt.IsZero() {
+		s.Token.IssuedAt = m.now()
+	}
+	s.seal(id, g.Refresh)
+	return s, m.Store.Refresh(ctx, s)
+}
+
+func hash(id string) []byte {
+	if id == "" {
+		return nil
+	}
+	sum := sha256.Sum256([]byte(id))
+	return sum[:]
+}
+
+// seal encrypts the refresh token. Only the browser has the ID, so a copy of the database is not enough to read it.
+func (s *Session) seal(id, refresh string) {
+	s.refresh = nil
+	if refresh != "" {
+		s.refresh = box(id).Seal(nil, nil, []byte(refresh), nil) //nolint:gosec // it makes the nonce itself
+	}
+}
+
+func (s *Session) open(id string) string {
+	refresh, err := box(id).Open(nil, nil, s.refresh, nil)
+	if err != nil {
+		return ""
+	}
+	return string(refresh)
+}
+
+func box(id string) cipher.AEAD {
+	key, err := hkdf.Key(sha256.New, []byte(id), nil, "packstation refresh token", 32)
+	if err != nil {
+		panic(err) // only for a wrong length
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		panic(err)
+	}
+	aead, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		panic(err)
+	}
+	return aead
+}

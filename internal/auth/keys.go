@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,6 +16,9 @@ import (
 )
 
 const maxProviderAnswer = 1 << 20
+
+// errUnknownKey can also mean that the provider has a new key that was not fetched yet.
+var errUnknownKey = errors.New("not signed with a key of the provider")
 
 // keys are the public keys of the provider. They are fetched again when a token names one that is not there, but not
 // for every such token: everybody can send one.
@@ -48,7 +52,16 @@ func (k *keys) verify(ctx context.Context, raw string) ([]byte, error) {
 	if payload, ok := k.try(token); ok {
 		return payload, nil
 	}
-	return nil, errors.New("not signed with a key of the provider")
+	if k.has(token.Signatures[0].Header.KeyID) {
+		return nil, errors.New("the signature is wrong")
+	}
+	return nil, errUnknownKey
+}
+
+func (k *keys) has(id string) bool {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	return id != "" && slices.ContainsFunc(k.set, func(key jose.JSONWebKey) bool { return key.KeyID == id })
 }
 
 func (k *keys) try(token *jose.JSONWebSignature) ([]byte, bool) {

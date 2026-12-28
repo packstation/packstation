@@ -58,9 +58,21 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.oidc.apiAudiences` | `PACKSTATION_OIDC_API_AUDIENCES` | | A token must be issued for one of these audiences (`aud`) |
 | `auth.oidc.userIdClaim` | `PACKSTATION_OIDC_USER_ID_CLAIM` | `sub` | Claim with the permanent ID of the user. For Entra ID, use `oid`. |
 | `auth.oidc.groupsClaim` | `PACKSTATION_OIDC_GROUPS_CLAIM` | `groups` | Claim with the groups of the user |
+| `auth.oidc.clientId` | `PACKSTATION_OIDC_CLIENT_ID` | | Client for sign-in with a browser. Without it, only tokens are accepted. |
+| `auth.oidc.clientSecret` | `PACKSTATION_OIDC_CLIENT_SECRET` | | Secret of this client. Use the variable. |
+| `auth.oidc.scopes` | `PACKSTATION_OIDC_SCOPES` | `openid`, `profile`, `email`, `offline_access` | Scopes to request when a user signs in with a browser |
+| `auth.session.idle` | `PACKSTATION_SESSION_IDLE` | `1h` | A browser session ends after this time without a request. At least `5m`. |
+| `auth.session.max` | `PACKSTATION_SESSION_MAX` | `12h` | A browser session ends after this time |
 | `auth.oidc.allowHttp` | `PACKSTATION_OIDC_ALLOW_HTTP` | `false` | Allows `http://` for the issuer and its keys. Use it only for tests. |
 
 See [Sign-in](sign-in.md) for how to set up the provider.
+
+## Browser
+
+| Setting | Variable | Default | Description |
+|---|---|---|---|
+| `ui.publicUrl` | `PACKSTATION_UI_PUBLIC_URL` | | Address that users open, for example `https://packstation.example.org`. Required with `auth.oidc.clientId`. Use HTTPS, lower case, and no port 443 or slash at the end. |
+| `ui.timeZone` | `PACKSTATION_UI_TIME_ZONE` | `UTC` | Time zone for times and dates on pages, for example `Europe/Berlin` |
 
 ## Storage
 

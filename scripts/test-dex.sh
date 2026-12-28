@@ -12,6 +12,9 @@ config=$(mktemp)
 id=
 trap '[ -z "$id" ] || podman rm -f -v -t 1 "$id" >/dev/null; rm -f "$config"' EXIT
 sed "s#^issuer: .*#issuer: $PACKSTATION_TEST_OIDC_ISSUER#" scripts/dex.yaml >"$config"
+# A person for the test of the browser. With the passwords in the file, Dex hangs when a token is refreshed, unless it
+# uses PostgreSQL: https://github.com/dexidp/dex/issues/4209
+echo 'connectors: [{type: mockCallback, id: mock, name: Mock}]' >>"$config"
 chmod 644 "$config" # Dex runs as another user
 
 id=$(podman run -d -p "127.0.0.1:$port:5556" --memory 256m -v "$config:/etc/dex/config.yaml:ro,z" "$SERVER" dex serve /etc/dex/config.yaml)

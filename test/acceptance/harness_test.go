@@ -27,11 +27,13 @@ import (
 )
 
 const (
-	apiAudience = "packstation"
-	adminGroup  = "acceptance-admins"
-	clientID    = "acceptance-client" // the application that asked for the tokens
-	maxUpload   = 1 << 20
-	patience    = 15 * time.Second // for work that runs in the background
+	apiAudience  = "packstation"
+	adminGroup   = "acceptance-admins"
+	clientID     = "acceptance-client"           // the application that asked for the tokens
+	publicURL    = "https://packstation.example" // not where the instance runs: what depends on it must come from the configuration
+	clientSecret = "acceptance-secret"           // #nosec G101 -- only for the stand-in provider
+	maxUpload    = 1 << 20
+	patience     = 15 * time.Second // for work that runs in the background
 )
 
 // What the stand-in scanner reports for a file that starts with this word.
@@ -69,7 +71,7 @@ func run(m *testing.M) int {
 		return fail(err)
 	}
 	defer idp.server.Close()
-	url, stop, err := launch(options{issuer: idp.server.URL, apiAudience: apiAudience, adminGroup: adminGroup, maxUpload: maxUpload})
+	url, stop, err := launch(options{issuer: idp.server.URL, apiAudience: apiAudience, adminGroup: adminGroup, maxUpload: maxUpload, publicURL: publicURL, clientID: clientID, clientSecret: clientSecret})
 	if err != nil {
 		return fail(err)
 	}
@@ -82,6 +84,7 @@ type operation struct {
 	id, method, path string // path has IDs that do not exist
 	permissions      []string
 	hasID, public    bool
+	session          bool // only for a browser session, not for a token
 }
 
 var operations = sync.OnceValue(func() []operation {
@@ -89,6 +92,7 @@ var operations = sync.OnceValue(func() []operation {
 	for path, item := range contract.Paths.Map() {
 		for method, op := range item.Operations() {
 			o := operation{id: op.OperationID, method: method, path: path, public: op.Security != nil && len(*op.Security) == 0}
+			o.session = op.Security != nil && len(*op.Security) == 1 && len((*op.Security)[0]) == 1 && (*op.Security)[0]["session"] != nil
 			if needs, _ := op.Extensions["x-permission"].(string); needs != "none" {
 				o.permissions = strings.Split(needs, " or ")
 			}
@@ -119,7 +123,7 @@ func isBuilt(t *testing.T, o operation) bool {
 		return r.status == http.StatusNotFound || r.status == http.StatusMethodNotAllowed
 	}
 	// Another operation can take the path for an ID. Then there is an answer, but nothing with this ID.
-	is := !missing("") && (o.hasID || !missing(admin.token()))
+	is := !missing("") && (o.hasID || o.session || !missing(admin.token()))
 	built.Store(o.id, is)
 	return is
 }
@@ -131,6 +135,9 @@ func notBuilt(t *testing.T, id string) {
 	}
 	t.Skipf("%s is not built yet", id)
 }
+
+// client shows redirects instead of following them.
+var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 type reply struct {
 	status int
@@ -169,10 +176,11 @@ func send(t *testing.T, token, method, path string, body any, headers ...string)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	for i := 0; i < len(headers); i += 2 {
-		req.Header.Set(headers[i], headers[i+1])
+	for pair := range slices.Chunk(headers, 2) {
+		req.Header.Set(pair[0], pair[1])
 	}
-	res, err := http.DefaultClient.Do(req)
+	req.Host = req.Header.Get("Host") // empty: the address of the instance
+	res, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

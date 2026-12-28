@@ -157,7 +157,7 @@ func end(g access.Grant) string {
 
 func newBlockCommand(block bool) *cobra.Command {
 	c := &cobra.Command{Use: "block-user USER", Short: "refuse every request of a user", Args: cobra.ExactArgs(1)}
-	c.Long = "Refuse every request of a user from now on, also with a token that is still valid.\nUSER is a user ID, or the exact email address or subject of the user."
+	c.Long = "Refuse every request of a user from now on, also with a token that is still valid, and end the sessions of their browsers.\nUSER is a user ID, or the exact email address or subject of the user."
 	done := "blocked"
 	if !block {
 		c.Use, c.Short, done = "unblock-user USER", "allow a blocked user again", "unblocked"

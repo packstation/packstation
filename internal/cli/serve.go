@@ -11,12 +11,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/config"
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/queue"
 	"github.com/podcd/packstation/internal/server"
+	"github.com/podcd/packstation/internal/session"
 	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/storage/filesystem"
 	"github.com/podcd/packstation/internal/storage/s3"
@@ -84,7 +87,25 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		log.Warn("tokens and files are sent unencrypted: set tls.certFile and tls.keyFile, or trustedProxies if a reverse proxy has TLS")
 	}
 	log.Info("listening", "address", ln.Addr().String(), "tls", secure != nil, "version", Version)
-	return server.Run(ctx, ln, secure, server.Handler(server.Options{DB: db, Tokens: tokens, Ready: ready, Proxies: proxies, Log: log}), log)
+	return server.Run(ctx, ln, secure, server.Handler(server.Options{
+		DB: db, Tokens: tokens, Browsers: browsers(cfg, tokens, db, log), Ready: ready, Proxies: proxies, Log: log,
+	}), log)
+}
+
+// browsers returns the sign-in with a browser, or nil if it is not configured.
+func browsers(cfg config.Config, tokens *auth.Verifier, db *pgxpool.Pool, log *slog.Logger) *server.Browsers {
+	o := cfg.Auth.OIDC
+	if o.ClientID == "" {
+		return nil
+	}
+	provider := tokens.Browser(o.ClientID, o.ClientSecret, server.CallbackURL(cfg.UI.PublicURL), o.Scopes)
+	return &server.Browsers{
+		PublicURL: cfg.UI.PublicURL, Provider: provider,
+		Sessions: &session.Sessions{
+			Store: session.Database{Pool: db}, Idle: cfg.Auth.Session.Idle, Max: cfg.Auth.Session.Max,
+			Issuer: o.Issuer, Refresher: provider, Log: log,
+		},
+	}
 }
 
 func openStore(ctx context.Context, name string, cfg config.Store, log *slog.Logger) (storage.Store, error) {

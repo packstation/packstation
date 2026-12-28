@@ -178,14 +178,14 @@ func TestServeUsesTheSettings(t *testing.T) {
 	}
 	var provider *httptest.Server
 	provider = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { // one answer for both addresses
-		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": provider.URL, "jwks_uri": provider.URL, "keys": []any{jose.JSONWebKey{Key: &key.PublicKey, Algorithm: "ES256"}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": provider.URL, "jwks_uri": provider.URL, "authorization_endpoint": provider.URL + "/authorize", "token_endpoint": provider.URL, "keys": []any{jose.JSONWebKey{Key: &key.PublicKey, Algorithm: "ES256"}}})
 	}))
 	defer provider.Close()
 	addr := freeAddress(t)
 	for name, value := range map[string]string{
 		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "QUARANTINE_PATH": t.TempDir(), "RELEASE_PATH": t.TempDir(), "LISTEN": addr,
 		"OIDC_ISSUER": provider.URL, "OIDC_ALLOW_HTTP": "true", "OIDC_API_AUDIENCES": "packstation", "OIDC_USER_ID_CLAIM": "oid", "OIDC_GROUPS_CLAIM": "roles",
-		"TRUSTED_PROXIES": "127.0.0.1",
+		"TRUSTED_PROXIES": "127.0.0.1", "UI_PUBLIC_URL": "https://p.example", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "OIDC_SCOPES": "openid,roles",
 	} {
 		t.Setenv("PACKSTATION_"+name, value)
 	}
@@ -241,6 +241,22 @@ func TestServeUsesTheSettings(t *testing.T) {
 	}
 	if body := get("/api/v1/events?result=refused", map[string]any{"oid": "ada", "roles": []string{"admins"}}); !strings.Contains(body, `"source_ip":"203.0.113.9"`) {
 		t.Errorf("the client behind the proxy is not recorded: %s", body)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/sign-in", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	to, err := res.Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := to.Query(); to.Path != "/authorize" || q.Get("client_id") != "ui" || q.Get("redirect_uri") != "https://p.example/sign-in/callback" || q.Get("scope") != "openid roles" || strings.Contains(to.String(), "geheim") {
+		t.Errorf("sign-in with a browser: %s", to)
 	}
 }
 

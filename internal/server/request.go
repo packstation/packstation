@@ -29,6 +29,7 @@ import (
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/session"
 )
 
 const (
@@ -46,8 +47,9 @@ type handler func(w http.ResponseWriter, r *http.Request, c caller) error
 // caller is who sent a request.
 type caller struct {
 	access.User
-	source audit.Source
-	route  route
+	source  audit.Source
+	route   route
+	session *session.Session // nil: the caller has sent a token
 }
 
 type correlationKey struct{}
@@ -124,8 +126,11 @@ func checkQuery(r *http.Request, names []string) error {
 	}
 	for name, values := range query {
 		longest := maxParameter
-		if name == "cursor" {
+		switch name {
+		case "cursor":
 			longest = maxCursor
+		case "return_to":
+			longest = maxReturn
 		}
 		switch n := utf8.RuneCountInString(values[0]); {
 		case !slices.Contains(names, name):
@@ -176,23 +181,27 @@ func validID(id string) bool { return idPattern.MatchString(id) }
 // unauthenticated logs why somebody is refused. The log is the place for this, not the audit trail: anybody can cause
 // as many of these as they like.
 func (a *api) unauthenticated(source audit.Source, reason string, more ...any) error {
+	a.refusedSignIn(source, reason, more...)
+	return &problem{status: http.StatusUnauthorized, code: "unauthenticated", message: "You are not signed in. The token or the session is missing, expired or not accepted."}
+}
+
+func (a *api) refusedSignIn(source audit.Source, reason string, more ...any) {
 	a.Log.Warn("sign-in refused", append([]any{"reason", reason, "source_ip", source.IP, "correlation_id", source.CorrelationID}, more...)...)
-	return &problem{status: http.StatusUnauthorized, code: "unauthenticated", message: "The token is missing, expired or not accepted."}
 }
 
 func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
-	scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !strings.EqualFold(scheme, "Bearer") || raw == "" {
-		return caller{}, a.unauthenticated(source, "no token")
-	}
-	token, err := a.Tokens.Verify(ctx, strings.TrimSpace(raw))
+	token, open, err := a.token(ctx, r)
 	if errors.Is(err, auth.ErrUnavailable) {
 		a.Log.Error("tokens cannot be checked", "error", err)
 		return caller{}, unavailable()
 	}
 	if err != nil {
-		return caller{}, a.unauthenticated(source, err.Error())
+		var no refusedToken
+		if errors.As(err, &no) {
+			return caller{}, a.unauthenticated(source, err.Error())
+		}
+		return caller{}, err
 	}
 	user, err := access.Identify(ctx, a.DB, token)
 	if errors.Is(err, access.ErrBlocked) {
@@ -203,7 +212,30 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 	}
 	source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name, Source: user.Source}
 	source.ClientID = token.ClientID
-	return caller{User: user, source: source}, nil
+	return caller{User: user, source: source, session: open}, nil
+}
+
+// refusedToken says why a token or a session is not accepted.
+type refusedToken struct{ error }
+
+// token returns what is known about the caller from the token in the request, or from the session of the browser.
+func (a *api) token(ctx context.Context, r *http.Request) (auth.Token, *session.Session, error) {
+	if a.withSession(r) {
+		s, err := a.Browsers.Sessions.Open(ctx, sessionID(r), r.Header.Get("X-Packstation-Background") == "true")
+		if errors.Is(err, session.ErrEnded) {
+			err = refusedToken{err}
+		}
+		return s.Token, &s, err
+	}
+	scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") || raw == "" {
+		return auth.Token{}, nil, refusedToken{errors.New("no token")}
+	}
+	t, err := a.Tokens.Verify(ctx, strings.TrimSpace(raw))
+	if err != nil && !errors.Is(err, auth.ErrUnavailable) {
+		err = refusedToken{err}
+	}
+	return t, nil, err
 }
 
 // clientIP returns the address a request came from. X-Forwarded-For counts only as far as named proxies wrote it:

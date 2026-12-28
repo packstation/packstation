@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -61,6 +62,7 @@ type Token struct {
 	Groups   []string
 	ClientID string    // the application it was issued to, empty if the provider does not say
 	IssuedAt time.Time // zero if the provider does not say
+	Expires  time.Time
 }
 
 // Verifier checks tokens of one provider. It reads the keys of the provider when the first token arrives and keeps
@@ -75,6 +77,8 @@ type Verifier struct {
 	mu     sync.Mutex
 	keys   *keys // nil until the provider has answered
 	failed time.Time
+
+	pages atomic.Pointer[pages] // set together with keys; reading them does not wait for the provider
 }
 
 // New returns a Verifier. It does not connect.
@@ -115,6 +119,7 @@ func (v *Verifier) connect(ctx context.Context) (*keys, error) {
 	p, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), v.http), v.cfg.Issuer)
 	var claims struct {
 		URL string `json:"jwks_uri"`
+		pages
 	}
 	if err == nil {
 		err = p.Claims(&claims)
@@ -123,6 +128,7 @@ func (v *Verifier) connect(ctx context.Context) (*keys, error) {
 		v.failed = time.Now()
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
+	v.pages.Store(&claims.pages)
 	v.keys = &keys{url: claims.URL, http: v.http, log: v.cfg.Log, interval: v.interval, pause: v.pause}
 	return v.keys, nil
 }
@@ -138,23 +144,29 @@ func (s *signature) VerifySignature(ctx context.Context, raw string) (payload []
 	return payload, s.err
 }
 
-// Verify checks a token. The error says why a token is refused, for the log. It is ErrUnavailable if the token may be
-// fine, but cannot be checked.
-func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
+// signed checks signature, issuer and expiry of a token.
+func (v *Verifier) signed(ctx context.Context, raw string) (*oidc.IDToken, error) {
 	k, err := v.connect(ctx)
 	if err != nil {
-		return Token{}, err
+		return nil, err
 	}
 	s := &signature{keys: k}
 	var algs []string
 	for _, a := range algorithms {
 		algs = append(algs, string(a))
 	}
-	// It checks signature, issuer and expiry. The audience is checked below, because there can be several.
+	// The callers check the audience, because there can be several.
 	t, err := oidc.NewVerifier(v.cfg.Issuer, s, &oidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: algs}).Verify(ctx, raw)
-	if errors.Is(s.err, ErrUnavailable) {
-		return Token{}, s.err
+	if errors.Is(s.err, ErrUnavailable) || errors.Is(s.err, errUnknownKey) {
+		return nil, s.err
 	}
+	return t, err
+}
+
+// Verify checks a token. The error says why a token is refused, for the log. It is ErrUnavailable if the token may be
+// fine, but cannot be checked.
+func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
+	t, err := v.signed(ctx, raw)
 	if err != nil {
 		return Token{}, err
 	}
@@ -165,13 +177,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 	if err := t.Claims(&claims); err != nil {
 		return Token{}, err
 	}
-	text := func(name string) string {
-		var s string
-		if json.Unmarshal(claims[name], &s) != nil || strings.ContainsRune(s, 0) { // the database cannot store a zero
-			return ""
-		}
-		return s
-	}
+	text := func(name string) string { return text(claims, name) }
 	first := func(names ...string) string {
 		for _, name := range names {
 			if s := text(name); s != "" {
@@ -186,7 +192,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 	}
 	token := Token{
 		Issuer: t.Issuer, Subject: text(v.cfg.UserIDClaim), Name: first("name", "preferred_username"), Email: text("email"),
-		ClientID: first("client_id", "azp", "cid", "appid"), IssuedAt: t.IssuedAt,
+		ClientID: first("client_id", "azp", "cid", "appid"), IssuedAt: t.IssuedAt, Expires: t.Expiry,
 	}
 	if token.Subject == "" {
 		return Token{}, fmt.Errorf("no user ID in the claim %q", v.cfg.UserIDClaim)
@@ -203,6 +209,14 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 		return reserved
 	})
 	return token, nil
+}
+
+func text(claims map[string]json.RawMessage, name string) string {
+	var s string
+	if json.Unmarshal(claims[name], &s) != nil || strings.ContainsRune(s, 0) { // the database cannot store a zero
+		return ""
+	}
+	return s
 }
 
 func tooLong(s string) bool { return utf8.RuneCountInString(s) > MaxLength }

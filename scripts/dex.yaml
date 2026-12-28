@@ -4,6 +4,7 @@ issuer: http://127.0.0.1:5556/dex
 storage: {type: memory}
 web: {http: 0.0.0.0:5556}
 oauth2:
+  skipApprovalScreen: true
   passwordConnector: local
   grantTypes: [authorization_code, refresh_token, password, client_credentials]
 enablePasswordDB: true
@@ -28,6 +29,7 @@ staticPasswords:
     hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
 staticClients:
   # Tokens for Packstation carry this ID as audience. trustedPeers are the clients that may ask for such a token.
-  - {id: packstation, name: Packstation, public: true, trustedPeers: [cli, ci], redirectURIs: ["http://127.0.0.1/callback"]}
+  - {id: packstation, name: Packstation, public: true, trustedPeers: [cli, ci, ui], redirectURIs: ["http://127.0.0.1/callback"]}
   - {id: cli, name: Command line, secret: cli-secret, redirectURIs: ["http://127.0.0.1/callback"]}
+  - {id: ui, name: Packstation in the browser, secret: ui-secret, redirectURIs: ["https://packstation.example/sign-in/callback"]}
   - {id: ci, name: Build server, secret: ci-secret}

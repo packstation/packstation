@@ -125,6 +125,7 @@ func TestRightsOfTheServer(t *testing.T) {
 		"audit_events":        "SELECT INSERT",
 		"audit_export":        "SELECT INSERT DELETE",
 		"idempotency_keys":    "SELECT INSERT DELETE",
+		"sessions":            "SELECT INSERT UPDATE(client_id,refresh_token,seen_at,token_at,token_expires_at,token_groups) DELETE",
 	}
 	rows, err := dbtest.New(t).Query(t.Context(), `
 		SELECT relname::text, concat_ws(' ',

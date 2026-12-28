@@ -60,6 +60,20 @@ CREATE TABLE grants (
 CREATE INDEX ON grants (group_name);
 CREATE INDEX ON grants (user_id);
 
+-- Browsers that are signed in.
+CREATE TABLE sessions (
+    id_hash          bytea PRIMARY KEY, -- SHA-256 of the ID, which only the browser has
+    user_id          text NOT NULL REFERENCES users,
+    client_id        text NOT NULL,
+    token_groups     text[] NOT NULL,
+    token_at         timestamptz NOT NULL,
+    token_expires_at timestamptz NOT NULL,
+    refresh_token    bytea, -- encrypted with a key made from the ID. Null: the provider gave none.
+    created_at       timestamptz NOT NULL,
+    seen_at          timestamptz NOT NULL -- last request, exact to a minute
+);
+CREATE INDEX ON sessions (user_id);
+
 -- Successful answers to requests with an Idempotency-Key, to answer a repeat the same way. Kept for 24 hours.
 CREATE TABLE idempotency_keys (
     user_id    text NOT NULL REFERENCES users,

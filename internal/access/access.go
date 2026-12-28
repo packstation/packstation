@@ -276,6 +276,11 @@ func Block(ctx context.Context, db *pgxpool.Pool, who string, block bool, by aud
 		if _, err := tx.Exec(ctx, "UPDATE users SET blocked_at = CASE WHEN $2 THEN coalesce(blocked_at, now()) END WHERE id = $1", found[0].ID, block); err != nil {
 			return audit.Event{}, err
 		}
+		if block { // unblocked later, the user has to sign in again
+			if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = $1", found[0].ID); err != nil {
+				return audit.Event{}, err
+			}
+		}
 		return audit.Event{Source: by, Action: action, Result: audit.OK, Details: map[string]any{"user_id": found[0].ID}}, nil
 	})
 	if err != nil && !errors.Is(err, errNotOne) {
