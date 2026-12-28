@@ -12,7 +12,7 @@ Run Packstation locally, with PostgreSQL and an identity provider in containers.
 
 Run the commands in the root of the repository. To skip the setup and only try Packstation out, run `make dev` instead. See [Development](development.md#run-a-local-instance).
 
-1. **Start PostgreSQL and an identity provider.** Packstation signs users in through an OpenID Connect provider. This guide uses [Dex](https://dexidp.io) with one test user from `scripts/dex.yaml`.
+1. **Start PostgreSQL and an identity provider.** Packstation signs users in through an OpenID Connect provider. This guide uses [Dex](https://dexidp.io) with the test users in `scripts/dex.yaml`.
 
     ```bash
     podman run -d --name packstation-db -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=postgres docker.io/library/postgres:17-alpine
@@ -69,7 +69,7 @@ Run the commands in the root of the repository. To skip the setup and only try P
 
     The last command prints the version of the schema.
 
-6. **Grant the admin role** to a group of the identity provider. The test user is in `research/admins`.
+6. **Grant the admin role** to a group of the identity provider. The test user `ada` is in `research/admins`.
 
     ```bash
     dist/packstation init --admin-group research/admins
@@ -93,7 +93,7 @@ Run the commands in the root of the repository. To skip the setup and only try P
 
     You should see `204 No Content`. If you see `503`, the database or one of the directories cannot be reached. The log says which one.
 
-9. **Sign in** as the test user and request your profile.
+9. **Sign in** as the test user `ada` and request your profile.
 
     ```bash
     token=$(curl -s -u cli:cli-secret http://127.0.0.1:5556/dex/token \
