@@ -43,6 +43,7 @@ Workers connect to a port of their own, which has no pages and no API for users.
 Set both or neither. Without them, you cannot register [workers](workers.md). If `ca.pem` is missing or unusable, Packstation does not start.
 
 - `ca.pem` contains the private key. Include it in your backup, and keep it readable only for the user that runs Packstation (mode `0600`). Packstation refuses the file otherwise.
+- If it is stolen or lost, [replace the CA](workers.md#replace-the-ca). It ends after 10 years.
 - Do not open the port to the internet.
 - A load balancer in front of it must pass the TLS connection through. The port accepts only TLS 1.3 with the key exchange `X25519MLKEM768`, and only certificates from this CA.
 

@@ -40,6 +40,20 @@ Use this also if a worker lost its certificate, for example after a new installa
 
 To join again, set the new token and restart the worker.
 
+## Replace the CA
+
+If `ca.pem` was stolen or lost, create a new CA. Run this on the host as the user that runs Packstation:
+
+```bash
+packstation ca replace
+```
+
+1. Restart `packstation serve`. Until then, it uses the old CA.
+2. Create a new join token for each worker. The command prints their names.
+3. Set the token and restart the worker.
+
+All certificates and join tokens from before stop working. If you still have `ca.pem` in a backup and it was not stolen, restore it instead.
+
 ## Remove a worker
 
 Select **Remove**, or send `DELETE /api/v1/components/{id}`. Packstation refuses the next request of the worker. If no other worker in contact has one of its scanners, the browser shows a warning.
