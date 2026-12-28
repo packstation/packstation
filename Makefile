@@ -12,7 +12,7 @@ GOLANGCILINT_VERSION ?= v2.16.0
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-clamav test-pages test-compose test-compose-alone test-kube test-restore test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve
+.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-clamav test-pages test-compose test-compose-alone test-kube test-vm test-restore test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve
 
 all: build
 
@@ -86,6 +86,11 @@ test-compose-alone: image
 ## test-kube: start the files in deploy/kube with podman kube play and check them (needs podman and 2 GB of memory)
 test-kube: image
 	@GO="$(GO)" IMAGE="$(IMAGE)" scripts/test-kube.sh
+
+## test-vm: follow the guide in a virtual machine with Fedora and SELinux, and restart it (needs KVM, QEMU, podman, jq and 6 GB of memory; MODE=compose or kube)
+MODE ?= compose kube
+test-vm: image
+	@for mode in $(MODE); do GO="$(GO)" IMAGE="$(IMAGE)" scripts/test-vm.sh $$mode || exit 1; done
 
 ## test-restore: restore a backup with the container image, as the guide tells (needs podman, jq and 1 GB of memory)
 test-restore: image
