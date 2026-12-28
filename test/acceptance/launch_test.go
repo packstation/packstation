@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -19,11 +20,14 @@ import (
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/database/dbtest"
+	"github.com/podcd/packstation/internal/inspection"
 	localusers "github.com/podcd/packstation/internal/local"
 	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/policy"
+	"github.com/podcd/packstation/internal/queue"
 	"github.com/podcd/packstation/internal/server"
 	"github.com/podcd/packstation/internal/session"
+	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/storage/filesystem"
 	"github.com/podcd/packstation/internal/submission"
 )
@@ -105,11 +109,71 @@ func launch(o options) (url string, stop func(), err error) {
 		Submissions: files,
 		Browsers:    &server.Browsers{PublicURL: o.publicURL, Provider: provider, Sessions: sessions},
 	}))
+	jobs := queue.New(db, queue.Config{Hold: time.Minute, MaxScanTime: time.Hour, Attempts: 3})
+	scans, stopScans := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		scan(scans, &inspection.Inspections{DB: db, Queue: jobs}, quarantine, log)
+	}()
 	return srv.URL, func() {
 		srv.Close()
+		stopScans()
+		<-done
 		db.Close()
 		if err := errors.Join(quarantine.Close(), os.RemoveAll(dir), drop()); err != nil {
 			fmt.Fprintln(os.Stderr, "acceptance:", err)
 		}
 	}, nil
+}
+
+// scan is the stand-in scanner. It keeps the job of a file that starts with verdictNone and goes on with the next one.
+func scan(ctx context.Context, i *inspection.Inspections, files storage.Store, log *slog.Logger) {
+	by := audit.Source{Actor: audit.Actor{Type: audit.Worker, ID: "cmp_acceptance", Name: "stand-in"}, CorrelationID: "acceptance"}
+	for ctx.Err() == nil {
+		j, err := i.Queue.TakeScan(ctx, []string{"clamav"}, by)
+		if err == nil {
+			err = report(ctx, i, files, j.Hold, by)
+		}
+		if err != nil {
+			if !errors.Is(err, queue.ErrEmpty) && !errors.Is(err, queue.ErrNotHeld) && ctx.Err() == nil {
+				log.Error("the stand-in scanner failed", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}
+}
+
+func report(ctx context.Context, i *inspection.Inspections, files storage.Store, h queue.Hold, by audit.Source) error {
+	o, err := i.Queue.Object(ctx, h)
+	if err != nil {
+		return err
+	}
+	f, err := files.Open(ctx, o.Key)
+	if err != nil {
+		return err
+	}
+	defer f.Close() //nolint:errcheck // it was only read
+	start := make([]byte, 20)
+	n, err := io.ReadFull(f, start)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return err
+	}
+	verdict, _, _ := strings.Cut(string(start[:n]), " ")
+	now := time.Now()
+	r := inspection.Report{Verdict: verdict, Digest: o.Digest, Bytes: o.Bytes, AdapterVersion: "1", EngineVersion: "1", SignatureVersion: "1", SignatureTime: &now}
+	switch verdict {
+	case verdictNone:
+		return nil
+	case verdictMalicious, verdictSuspicious:
+		r.Findings = []inspection.Finding{{Code: "Stand-In." + verdict}}
+	case verdictUnknown:
+		r.CoverageGaps = []string{"everything"}
+	default:
+		r.Verdict = verdictClean
+	}
+	return i.Submit(ctx, h, r, by)
 }

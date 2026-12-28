@@ -11,7 +11,7 @@ Select a file to see what happened to it: the answers given at the upload, its S
 | Uploading | `RECEIVING` | The file is not complete yet |
 | Waiting for scan | `QUARANTINED` | The file is complete |
 | Scanning | `INSPECTING` | Scanners check the file |
-| Scan incomplete | `INSPECTION_FAILED` | A scanner failed |
+| Scan incomplete | `INSPECTION_FAILED` | A scanner failed, or its result cannot be used. A releaser can [scan the file again](#scan-a-file-again). |
 | Checking policy | `EVALUATING` | The policy decides what happens next |
 | Waiting for release | `PENDING_RELEASE` | A releaser has to decide |
 | Releasing | `RELEASING` | The file is copied to where it can be downloaded |
@@ -21,6 +21,31 @@ Select a file to see what happened to it: the answers given at the upload, its S
 | Cancelled | `CANCELLED` | The file was withdrawn, or the upload was not complete in time |
 | Revoked | `REVOKED` | The file can no longer be downloaded |
 | Expired | `EXPIRED` | The time for downloads is over |
+
+## Scan results
+
+With the API, read the scans of a file, newest first:
+
+```bash
+curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/submissions/$id/inspections | jq
+```
+
+| `verdict` | Meaning |
+|---|---|
+| `CLEAN` | Scanned completely, nothing found |
+| `SUSPICIOUS` | Only a heuristic matched |
+| `UNKNOWN` | The scanner could not check the whole file, for example an encrypted archive |
+| `MALICIOUS` | Malware found |
+
+The verdict does not release a file. The policy decides what happens next. Its decision is in `evaluation` of `GET /api/v1/submissions/{id}`.
+
+## Scan a file again
+
+A file in the state Scan incomplete stays there until you scan it again or withdraw it. Requires the `releaser` role.
+
+With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file in which malware was found.
+
+If the server log says that a file in quarantine is missing, first check that its volume is mounted and that the [storage settings](configuration.md#storage) are right.
 
 ## Withdraw a file
 

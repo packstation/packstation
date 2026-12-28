@@ -152,15 +152,7 @@ func (m *Submissions) stored(ctx context.Context, tx pgx.Tx, user access.User, s
 	if err != nil {
 		return Submission{}, fmt.Errorf("store file: %w", err)
 	}
-	inForce, err := policy.Current(ctx, tx)
-	if err != nil {
-		return Submission{}, err
-	}
-	p, err := policy.Parse(inForce.Document)
-	if err != nil {
-		return Submission{}, err
-	}
-	if err := queue.AddScans(ctx, tx, submission, p.Scanners.Required); err != nil {
+	if err := addScans(ctx, tx, submission); err != nil {
 		return Submission{}, err
 	}
 	by.Actor = audit.Actor{Type: audit.System}
@@ -168,6 +160,19 @@ func (m *Submissions) stored(ctx context.Context, tx pgx.Tx, user access.User, s
 		return Submission{}, err
 	}
 	return m.Read(ctx, tx, user, submission)
+}
+
+// addScans adds a job for each scanner that the policy in force requires.
+func addScans(ctx context.Context, tx pgx.Tx, submission string) error {
+	inForce, err := policy.Current(ctx, tx)
+	if err != nil {
+		return err
+	}
+	p, err := policy.Parse(inForce.Document)
+	if err != nil {
+		return err
+	}
+	return queue.AddScans(ctx, tx, submission, p.Scanners.Required)
 }
 
 // wasStored reports whether the database has the object. With an error, that is not known: a file without a record is
