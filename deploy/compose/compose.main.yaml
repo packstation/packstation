@@ -1,5 +1,5 @@
 # The main instance with its database and nginx. See docs/deployment.md. Set PACKSTATION_IMAGE, for example in a file .env next to
-# this one. Secrets are files in the directory secrets.
+# this one. Secrets are files in the directory secrets. They are volumes, because files under "secrets:" get no label for SELinux.
 name: packstation
 
 x-locked: &locked
@@ -42,9 +42,6 @@ services:
       PACKSTATION_RELEASE_PATH: /var/lib/packstation/release
       PACKSTATION_DATABASE_URL: *database-url
       # PACKSTATION_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-secret
-    secrets:
-      - local-key
-      # - oidc-client-secret
     depends_on:
       migrate: {condition: service_completed_successfully}
     # Only for workers on other hosts. Use an address that the internet cannot reach.
@@ -52,6 +49,8 @@ services:
     networks: [public, main]
     volumes:
       - ./packstation.yaml:/etc/packstation/packstation.yaml:ro,z
+      - ./secrets/local-key:/run/secrets/local-key:ro,z
+      # - ./secrets/oidc-client-secret:/run/secrets/oidc-client-secret:ro,z
       - keys:/var/lib/packstation/keys
       - quarantine:/var/lib/packstation/quarantine
       - release:/var/lib/packstation/release
@@ -107,10 +106,6 @@ services:
     mem_limit: 1g
     cpus: 2
     pids_limit: 200
-
-secrets:
-  local-key: {file: ./secrets/local-key}
-  # oidc-client-secret: {file: ./secrets/oidc-client-secret}
 
 networks:
   public: # for the identity provider, and for workers on other hosts
