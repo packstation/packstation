@@ -179,7 +179,7 @@ func TestRightsOfTheServer(t *testing.T) {
 		"evaluations":         "SELECT INSERT",
 		"evaluation_evidence": "SELECT INSERT",
 		"authorizations":      "SELECT INSERT",
-		"releases":            "SELECT INSERT UPDATE(downloads,status,status_changed_at)",
+		"releases":            "SELECT INSERT UPDATE(downloads,removed_at,status,status_changed_at)",
 		"audit_events":        "SELECT INSERT",
 		"audit_export":        "SELECT INSERT DELETE",
 		"idempotency_keys":    "SELECT INSERT DELETE",

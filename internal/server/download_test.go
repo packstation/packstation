@@ -24,6 +24,7 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 
+	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/database/dbtest"
 	"github.com/podcd/packstation/internal/storage"
@@ -1122,5 +1123,190 @@ func TestStalledDownload(t *testing.T) {
 				t.Errorf("slow client: %d bytes in %s, %s", n, took, s.ended(id))
 			}
 		})
+	}
+}
+
+func TestRevoke(t *testing.T) {
+	s := newScanning(t)
+	id, submission := s.publish("a", "data", toStaff, "")
+	path := releases + "/" + id + "/revoke"
+	s.grant("releaser", "finance-leads", `,"uploads_from":{"groups":["finance"]}`)
+	for _, who := range []string{"kim:other", "kim:finance-leads"} {
+		expect(t, who, call(t, s, who, "POST", path, `{"reason":"No"}`), 404, "not_found")
+		expect(t, who+" without a release", call(t, s, who, "POST", releases+"/rel_none/revoke", `{"reason":"No"}`), 404, "not_found")
+	}
+	for _, who := range []string{"eve:staff", "eve:staff,finance-leads"} { // they can read it
+		expect(t, who, call(t, s, who, "POST", path, `{"reason":"No"}`), 403, "forbidden")
+	}
+	if n := s.value("SELECT count(*) FROM audit_events WHERE action = 'release.revoke' AND result = 'refused'"); n != "5" { // one without a release has no permission at all
+		t.Errorf("%s refused attempts are recorded, want 5", n)
+	}
+	for _, body := range []string{`{}`, `{"reason":" "}`, `{"reason":"` + strings.Repeat("a", 2001) + `"}`} {
+		if a := call(t, s, "bob:leads", "POST", path, body); a.Code != 422 || fieldsOf(a) != "reason" {
+			t.Errorf("%.40s: %d %s", body, a.Code, a.Body)
+		}
+	}
+	expect(t, "ID of the submission", call(t, s, "bob:leads", "POST", releases+"/"+submission+"/revoke", `{"reason":"No"}`), 404, "not_found")
+	expect(t, "before", call(t, s, "eve:staff", "GET", download(id), ""), 200, "")
+
+	a := call(t, s, "bob:leads", "POST", path, `{"reason":"Wrong version"}`, "Idempotency-Key", "k")
+	expect(t, "revoke", a, 200, "")
+	if a.body["status"] != "revoked" || a.body["id"] != id || a.body["destinations"].([]any)[0].(map[string]any)["removed_at"] == nil {
+		t.Errorf("revoked: %s", a.Body)
+	}
+	if again := call(t, s, "bob:leads", "POST", path, `{"reason":"Wrong version"}`, "Idempotency-Key", "k"); again.Code != 200 || again.Body.String() != a.Body.String() {
+		t.Errorf("repeated: %d %s", again.Code, again.Body)
+	}
+	expect(t, "again", call(t, s, "bob:leads", "POST", path, `{"reason":"No"}`), 409, "state_conflict")
+	expect(t, "after", call(t, s, "eve:staff", "GET", download(id), ""), 410, "release_inactive")
+	if got := s.read("ada:staff", submission); got["state"] != "REVOKED" || got["state_reason"] != "Wrong version" {
+		t.Errorf("for the uploader: %v", got)
+	}
+	expect(t, "release", s.release("bob:leads", submission, toStaff, ""), 409, "state_conflict")
+	expect(t, "retry", call(t, s, "bob:leads", "POST", submissions+"/"+submission+"/retry", ""), 409, "state_conflict")
+}
+
+// A release outside the audience looks like one that does not exist, whatever the request.
+func TestHiddenRelease(t *testing.T) {
+	s := newScanning(t)
+	active, _ := s.publish("a", "data", toStaff, "")
+	revoked, _ := s.publish("b", "data", toStaff, "")
+	expect(t, "revoke", call(t, s, "bob:leads", "POST", releases+"/"+revoked+"/revoke", `{"reason":"No"}`), 200, "")
+	s.grant("releaser", "finance-leads", `,"uploads_from":{"groups":["finance"]}`)
+	seen := func(a answer) string {
+		header := a.Header().Clone()
+		header.Del("X-Correlation-Id")
+		return strings.ReplaceAll(fmt.Sprint(a.Code, header, a.Body), a.Header().Get("X-Correlation-Id"), "")
+	}
+	for _, who := range []string{"kim:other", "kim:finance-leads", "kim:"} {
+		for _, request := range []struct{ method, path, body string }{
+			{"GET", "", ""}, {"GET", "/content", ""}, {"HEAD", "/content", ""}, {"GET", "/content?x=1", ""},
+			{"POST", "/revoke", `{"reason":"x"}`}, {"POST", "/revoke", "{}"}, {"POST", "/revoke", "nonsense"},
+		} {
+			missing := call(t, s.plain, who, request.method, releases+"/rel_none"+request.path, request.body)
+			for _, id := range []string{active, revoked} {
+				if a := call(t, s.plain, who, request.method, releases+"/"+id+request.path, request.body); seen(a) != seen(missing) || a.Code < 400 {
+					t.Errorf("%s, %v: %s, but if it is missing: %s", who, request, seen(a), seen(missing))
+				}
+			}
+		}
+	}
+}
+
+// waits waits until n transactions wait for a lock of this kind.
+func (s scanning) waits(kind string, n int) {
+	s.Helper()
+	for end := time.Now().Add(20 * time.Second); s.value("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = $1", kind) != fmt.Sprint(n); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			s.Fatalf("there are not %d transactions that wait", n)
+		}
+	}
+}
+
+// A revoke waits for the downloads that are just starting, and those that come after it wait for the revoke. So the
+// audit trail has every start before the revoke, and many downloads cannot keep it waiting.
+func TestRevokeWhileDownloadsStart(t *testing.T) {
+	s := newScanning(t)
+	id, _ := s.publish("a", "data", toStaff, "")
+	s.user("eve:staff")
+	tx, err := s.db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(t.Context()))                                                                             //nolint:errcheck // only if the test has failed
+	if _, err := tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock_shared(hashtextextended('release ' || $1, 0))", id); err != nil { // as a download does
+		t.Fatal(err)
+	}
+	revoked, later := make(chan answer, 1), make(chan answer, 1)
+	go func() {
+		revoked <- call(t, s.plain, "bob:leads", "POST", releases+"/"+id+"/revoke", `{"reason":"No"}`)
+	}()
+	s.waits("advisory", 1)
+	go func() { later <- call(t, s.plain, "eve:staff", "GET", download(id), "") }()
+	s.waits("advisory", 2)
+	by := audit.Source{Actor: audit.Actor{Type: audit.Operator, Name: "root"}, CorrelationID: "c"}
+	if err := audit.Record(t.Context(), tx, audit.Event{Source: by, Action: "release.download", Result: audit.OK, ReleaseID: id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "revoke", <-revoked, 200, "")
+	expect(t, "the later download", <-later, 410, "release_inactive")
+	if got := s.value("SELECT string_agg(action, ', ' ORDER BY seq) FROM audit_events WHERE release_id = $1 AND action IN ('release.download', 'release.revoke')", id); got != "release.download, release.revoke" {
+		t.Errorf("events: %s", got)
+	}
+}
+
+// The right to revoke ends while the revoke waits.
+func TestRevokeWithoutTheRight(t *testing.T) {
+	s := newScanning(t)
+	id, submission := s.publish("a", "data", toStaff, "")
+	tx, err := s.db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck // only if the test has failed
+	if _, err := tx.Exec(t.Context(), "SELECT FROM submissions WHERE id = $1 FOR UPDATE", submission); err != nil {
+		t.Fatal(err)
+	}
+	revoked := make(chan answer, 1)
+	go func() {
+		revoked <- call(t, s.plain, "bob:leads", "POST", releases+"/"+id+"/revoke", `{"reason":"No"}`)
+	}()
+	s.waits("transactionid", 1)
+	s.exec("DELETE FROM grants WHERE group_name = 'leads'")
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if a, status := <-revoked, s.value("SELECT status FROM releases WHERE id = $1", id); a.Code < 400 || status != "active" {
+		t.Errorf("%d %s, the release is %s", a.Code, a.Body, status)
+	}
+}
+
+// A download that runs when the release is revoked goes on until its next check, also if the file is deleted meanwhile.
+func TestRevokeDuringADownload(t *testing.T) {
+	s := newScanning(t)
+	s.files.MaxBytes, s.files.MaxUserBytes = 32<<20, 64<<20 // more than any connection takes at once
+	random := letters(32 << 20)
+	id, _ := s.publish("a", string(random), toStaff, "")
+	server := httptest.NewServer(s.plain)
+	defer server.Close()
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+download(id), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("Authorization", "Bearer eve:staff")
+	a, err := server.Client().Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Body.Close() //nolint:errcheck // it was only read
+	got := make([]byte, 100)
+	if _, err := io.ReadFull(a.Body, got); err != nil {
+		t.Fatal(err)
+	}
+
+	expect(t, "revoke", call(t, s, "bob:leads", "POST", releases+"/"+id+"/revoke", `{"reason":"Wrong version"}`), 200, "")
+	s.releases.KeepEnded = 0
+	if err := s.releases.Clean(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.releases.Store.Open(t.Context(), s.value("SELECT storage_key FROM releases WHERE removed_at IS NOT NULL")); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("the file is still there: %v", err)
+	}
+	if n := s.value("SELECT downloads FROM releases"); n != "0" {
+		t.Fatal("the download was over before the file was deleted")
+	}
+	expect(t, "a new one", call(t, s, "eve:staff", "GET", download(id), ""), 410, "release_inactive")
+
+	rest, err := io.ReadAll(a.Body)
+	if got = append(got, rest...); err != nil || !bytes.Equal(got, random) {
+		t.Errorf("%d of %d bytes, right: %t, %v", len(got), len(random), bytes.HasPrefix(random, got), err)
+	}
+	for end := time.Now().Add(10 * time.Second); s.value("SELECT downloads FROM releases") != "1" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+	if n := s.value("SELECT downloads FROM releases"); n != "1" {
+		t.Errorf("%s downloads, events: %s", n, s.downloads(id))
 	}
 }

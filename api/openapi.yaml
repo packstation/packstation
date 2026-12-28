@@ -1834,7 +1834,7 @@ paths:
       tags: [Releases]
       operationId: revokeRelease
       summary: Revoke
-      description: Final. New downloads are refused at once. If the release was already revoked or has expired, you get `state_conflict`.
+      description: Final. New downloads are refused at once, and running ones end within a minute. If the release was already revoked or has expired, you get `state_conflict`.
       x-permission: releases:revoke
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"

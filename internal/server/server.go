@@ -148,6 +148,7 @@ func (a *api) routes() []route {
 		{pattern: "GET /api/v1/releases/{id}", action: "release.read", handler: a.readRelease},
 		{pattern: "GET /api/v1/releases/{id}/content", action: "release.download", handler: a.download, paused: true},
 		{pattern: "HEAD /api/v1/releases/{id}/content", action: "release.download", handler: a.checkDownload, paused: true},
+		{pattern: "POST /api/v1/releases/{id}/revoke", action: "release.revoke", handler: a.revokeRelease, needs: []access.Permission{access.ReleasesRevoke}},
 
 		{pattern: "GET /api/v1/restore", action: "instance.read", handler: a.readRestore, needs: []access.Permission{access.RBACManage}},
 		{pattern: "POST /api/v1/restore/finish", action: "instance.finish_restore", handler: a.finishRestore, needs: []access.Permission{access.RBACManage}},

@@ -83,6 +83,27 @@ If the policy has changed, the scan results are too old or the last day has pass
 
 If the server log says `these are not the bytes that were uploaded`, the bytes in quarantine have changed. Do not retry. Reject the file and find out what changed them.
 
+## Revoke a release
+
+Requires a reason, which the uploader can read. `$release` is the `release_id` of the submission:
+
+```bash
+curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/api/v1/releases/$release/revoke -d '{"reason": "Wrong version"}' | jq
+```
+
+New downloads are refused at once, and running downloads end within a minute. This cannot be undone: to share the file again, upload it again.
+
+If you cannot sign in, run the command on the host. It takes the ID of the release or of the submission:
+
+```bash
+packstation revoke rel_... --reason "Wrong version"
+```
+
+A release with `expires_at` ends by itself at that time. Its state changes to `EXPIRED` within about a minute, but downloads are refused from the exact time.
+
+Packstation deletes the file of a revoked or expired release after [`uploads.keepFinished`](configuration.md#uploads). The record of the release and its history stay.
+
 ## Search
 
 - **Filename or full SHA-256:** a part of the filename, or all 64 characters of the SHA-256. Spaces in the SHA-256 are ignored.

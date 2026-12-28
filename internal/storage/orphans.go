@@ -67,3 +67,30 @@ func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, s Store, name, records
 	}
 	return n, tooMany
 }
+
+// RemoveOld deletes the bytes of records that need them no longer. old is a query for the IDs and keys of these records,
+// with the seconds to keep them as $1, and mark a statement that records the end of the bytes for the ID $1.
+func RemoveOld(ctx context.Context, db *pgxpool.Pool, s Store, name string, keep time.Duration, old, mark string) (n int, err error) {
+	rows, err := db.Query(ctx, old, keep.Seconds())
+	if err != nil {
+		return 0, fmt.Errorf("find old files in %s: %w", name, err)
+	}
+	files, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ ID, Key string }])
+	if err != nil {
+		return 0, fmt.Errorf("find old files in %s: %w", name, err)
+	}
+	var failed error
+	for _, f := range files {
+		// The mark comes last. After a crash in between, the bytes are removed again, which does no harm.
+		err := s.Delete(ctx, f.Key)
+		if err == nil {
+			_, err = db.Exec(ctx, mark, f.ID)
+		}
+		if err != nil {
+			failed = fmt.Errorf("remove old files in %s: %w", name, err) // the others can still work
+			continue
+		}
+		n++
+	}
+	return n, failed
+}

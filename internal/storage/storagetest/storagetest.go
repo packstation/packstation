@@ -124,6 +124,32 @@ func Run(t *testing.T, open func(t *testing.T) storage.Store) {
 		}
 	})
 
+	// Whether the reader gets the rest depends on the server. What it must never get is a shorter or another file without
+	// an error.
+	t.Run("does not cut an object that is deleted while it is read", func(t *testing.T) {
+		s, key, want := open(t), storage.NewKey(), data(2*part) // more than a connection takes at once
+		create(t, s, key, want)
+		r, err := s.Open(t.Context(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close() //nolint:errcheck // it was only read
+		got := make([]byte, 100)
+		if _, err := io.ReadFull(r, got); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Delete(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+		missing(t, s, key)
+		rest, err := io.ReadAll(r)
+		got = append(got, rest...)
+		if !bytes.HasPrefix(want, got) || err == nil && len(got) != len(want) {
+			t.Errorf("%d of %d bytes, right: %t, error: %v", len(got), len(want), bytes.HasPrefix(want, got), err)
+		}
+		t.Logf("%d of %d bytes, error: %v", len(got), len(want), err)
+	})
+
 	t.Run("lists every object with its creation time", func(t *testing.T) {
 		s, want := open(t), map[string]bool{}
 		start := time.Now()

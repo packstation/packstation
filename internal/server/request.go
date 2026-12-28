@@ -52,6 +52,7 @@ type caller struct {
 	route   route
 	session *session.Session // nil: the caller has sent a token
 	upload  string           // the submission they want to change, once it is known that they can
+	release string           // the release they want to change, if it exists
 }
 
 type correlationKey struct{}
@@ -104,15 +105,23 @@ func (a *api) signedIn(rt route) http.HandlerFunc {
 }
 
 // refuse records an attempt without the permission and returns the answer to it: forbidden, or not found if it is about
-// a submission that the caller cannot see.
+// a submission or a release that the caller cannot see.
 func (a *api) refuse(ctx context.Context, r *http.Request, c caller) error {
-	err := audit.Record(ctx, a.DB, audit.Event{Source: c.source, Action: c.route.action, Result: audit.Refused, SubmissionID: c.upload, Details: refusedDetails(r)})
+	err := audit.Record(ctx, a.DB, audit.Event{Source: c.source, Action: c.route.action, Result: audit.Refused, SubmissionID: c.upload, ReleaseID: c.release, Details: refusedDetails(r)})
 	if err != nil {
 		return err
 	}
-	if id := r.PathValue("id"); validID(id) && strings.HasPrefix(r.Pattern[strings.Index(r.Pattern, " ")+1:], "/api/v1/submissions/{id}") {
-		if _, err := a.visible(r.WithContext(ctx), c); err != nil {
-			return err // not found: whoever cannot see a submission gets the same answer whether there is one or not
+	// Whoever cannot see a submission or a release gets the same answer whether there is one or not.
+	if id, path := r.PathValue("id"), r.Pattern[strings.Index(r.Pattern, " ")+1:]; validID(id) {
+		switch {
+		case strings.HasPrefix(path, "/api/v1/submissions/{id}"):
+			_, err = a.visible(r.WithContext(ctx), c)
+		case strings.HasPrefix(path, "/api/v1/releases/{id}"):
+			_, err = a.Releases.Read(ctx, a.DB, c.User, id)
+			err = noDownload(err)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return &problem{status: http.StatusForbidden, code: "forbidden", message: "You do not have the permission for this."}

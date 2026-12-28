@@ -93,6 +93,48 @@ func (a *api) refuseDownload(r *http.Request, c caller, file release.Content, er
 	return noDownload(err)
 }
 
+func (a *api) revokeRelease(w http.ResponseWriter, r *http.Request, c caller) error {
+	id := r.PathValue("id")
+	found, submission, err := release.Find(r.Context(), a.DB, id)
+	if err == nil && found != id { // the ID of a submission
+		err = release.ErrNotFound
+	}
+	if err != nil {
+		return noDownload(err)
+	}
+	file, err := access.ReadFile(r.Context(), a.DB, submission)
+	if err != nil {
+		return err
+	}
+	c.upload, c.release = submission, id
+	if !c.CanOn(file, access.ReleasesRevoke) {
+		return a.refuse(r.Context(), r, c)
+	}
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	body, err := decode(w, r, &in)
+	if err != nil {
+		return err
+	}
+	if wrong := checkReason(&in.Reason); wrong != nil {
+		return invalid(wrong...)
+	}
+	return a.once(w, r, c, body, http.StatusOK, func(tx pgx.Tx) (any, error) {
+		if err := c.lock(r.Context(), tx, access.ReleasesRevoke); err != nil {
+			return nil, err
+		}
+		err := release.Revoke(r.Context(), tx, submission, in.Reason, c.source)
+		if errors.Is(err, release.ErrInactive) {
+			return nil, stateConflict("The release was already revoked or has expired.")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return a.Releases.Read(r.Context(), tx, c.User, id)
+	})
+}
+
 // places are for the downloads that run at the same time. One user cannot take all of them.
 type places struct {
 	mu  sync.Mutex

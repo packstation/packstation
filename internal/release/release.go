@@ -27,6 +27,7 @@ type Releases struct {
 	Queue      *queue.Queue
 	Quarantine storage.Store // only to read
 	Store      storage.Store // the released files; no other code writes to it
+	KeepEnded  time.Duration // how long the bytes stay after a release was revoked or has expired
 	Log        *slog.Logger
 }
 
@@ -149,26 +150,31 @@ func again(ctx context.Context, tx pgx.Tx, id, correlationID string) error {
 	return inspection.Evaluate(ctx, tx, id, correlationID)
 }
 
+// ended selects the released files that nobody can download any more.
+const ended = "SELECT id, storage_key FROM releases WHERE status <> 'active' AND removed_at IS NULL AND status_changed_at < clock_timestamp() - make_interval(secs => $1)"
+
 // copying is true while files are copied. The clock of a store can be wrong, so that a new copy looks like an old one.
 const copying = "EXISTS (SELECT FROM jobs WHERE kind = 'release' AND status = 'running')"
 
 // orphans selects what storage.RemoveOrphans needs to know about released files. It is read after the files were listed,
 // so each of them that is still being copied has a running job.
-const orphans = "SELECT key, false FROM unnest($1::text[]) key LEFT JOIN releases r ON r.storage_key = key WHERE r.id IS NULL AND NOT " + copying
+const orphans = "SELECT key, r.id IS NOT NULL FROM unnest($1::text[]) key LEFT JOIN releases r ON r.storage_key = key WHERE r.id IS NULL AND NOT " + copying + " OR r.removed_at IS NOT NULL"
 
-// Clean removes what failed copies have left behind. While other files are copied, it leaves that for the next time.
+// Clean removes the bytes of releases that have ended, and what failed copies have left behind. While other files are
+// copied, it leaves the second part for the next time.
 func (m *Releases) Clean(ctx context.Context) error {
-	lost, err1 := storage.RemoveOrphans(ctx, m.DB, m.Store, "the release store", orphans)
+	old, err1 := storage.RemoveOld(ctx, m.DB, m.Store, "the release store", m.KeepEnded, ended, "UPDATE releases SET removed_at = clock_timestamp() WHERE id = $1")
+	lost, err2 := storage.RemoveOrphans(ctx, m.DB, m.Store, "the release store", orphans)
 	var busy bool
 	var unfinished int
-	err2 := m.DB.QueryRow(ctx, "SELECT "+copying).Scan(&busy)
-	if err2 == nil && !busy {
-		unfinished, err2 = m.Store.RemoveUnfinished(ctx, time.Now().Add(-storage.OrphanAge))
+	err3 := m.DB.QueryRow(ctx, "SELECT "+copying).Scan(&busy)
+	if err3 == nil && !busy {
+		unfinished, err3 = m.Store.RemoveUnfinished(ctx, time.Now().Add(-storage.OrphanAge))
 	}
-	if lost+unfinished > 0 {
-		m.Log.Info("release store cleaned", "without_a_record", lost, "incomplete_copies", unfinished)
+	if old+lost+unfinished > 0 {
+		m.Log.Info("release store cleaned", "ended_releases", old, "without_a_record", lost, "incomplete_copies", unfinished)
 	}
-	return errors.Join(err1, err2)
+	return errors.Join(err1, err2, err3)
 }
 
 // Retry copies a file again after the copy has failed, with the same authorization. If that does not hold any more,

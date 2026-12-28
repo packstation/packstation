@@ -327,6 +327,7 @@ CREATE TABLE authorizations (
     CHECK ((releaser IS NULL) <> (policy_rule IS NULL))
 );
 CREATE INDEX ON authorizations (evaluation_id);
+CREATE INDEX ON authorizations (expires_at) WHERE expires_at IS NOT NULL;
 ALTER TABLE jobs ADD FOREIGN KEY (authorization_id) REFERENCES authorizations;
 
 CREATE TABLE releases (
@@ -337,7 +338,8 @@ CREATE TABLE releases (
     released_at       timestamptz NOT NULL DEFAULT now(),
     status            text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked', 'expired')),
     status_changed_at timestamptz NOT NULL DEFAULT now(),
-    downloads         bigint NOT NULL DEFAULT 0 -- complete ones
+    downloads         bigint NOT NULL DEFAULT 0, -- complete ones
+    removed_at        timestamptz                -- when the bytes were deleted, some time after the end of the release
 );
 CREATE INDEX ON releases (released_at, id);
 
