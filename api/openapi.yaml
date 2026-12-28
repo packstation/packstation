@@ -298,11 +298,14 @@ paths:
     get:
       tags: [You]
       operationId: searchGroups
-      summary: Search groups for an audience
-      description: Searches the names and display names of all groups that were part of a token, were granted a role, or were registered.
+      summary: Search or list groups
+      description: Searches the names and display names of all groups that were part of a token, were granted a role, or were registered. Without `q`, it lists all of them, which needs `rbac:manage`.
       x-permission: submissions:create or submissions:release or rbac:manage
       parameters:
-        - $ref: "#/components/parameters/Search"
+        - name: q
+          in: query
+          description: Part of the name, at least two characters
+          schema: {type: string, minLength: 2, maxLength: 255}
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -356,6 +359,29 @@ paths:
         default: {$ref: "#/components/responses/Failed"}
 
   /api/v1/groups/{id}:
+    get:
+      tags: [Grants]
+      operationId: getGroup
+      summary: Get a group
+      x-permission: rbac:manage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/GroupId"}
+      responses:
+        "200":
+          description: The group
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GroupDetails"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
     patch:
       tags: [Grants]
       operationId: updateGroup
@@ -389,7 +415,7 @@ paths:
       tags: [Grants]
       operationId: deleteGroup
       summary: Delete a Packstation group
-      description: "`in_use` if a grant, the policy in force or an active release names the group. The name cannot be used again."
+      description: "`in_use` if a grant, the policy in force, an active release or a service account names the group. The name cannot be used again."
       x-permission: rbac:manage
       parameters:
         - name: id
@@ -1762,6 +1788,16 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Group"
             - type: "null"
+    GroupDetails:
+      allOf:
+        - $ref: "#/components/schemas/KnownGroup"
+        - type: object
+          properties:
+            used_by:
+              type: array
+              uniqueItems: true
+              items: {type: string, enum: [grant, policy, release, service_account]}
+              description: What names the group and prevents its deletion. Not set for a group that cannot be deleted at all, such as `local:everyone` or a group of the identity provider.
     KnownGroup:
       allOf:
         - $ref: "#/components/schemas/Group"

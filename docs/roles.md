@@ -82,7 +82,7 @@ Some identity providers send IDs instead of group names, for example Entra ID. G
     curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/groups?q=5f0c' | jq
     ```
 
-    Packstation adds a group when it is first used in a token or a grant. To add it earlier, send its `name` with `POST /api/v1/groups`.
+    To list all groups, leave out `q`. Packstation adds a group when it is first used in a token or a grant. To add it earlier, send its `name` with `POST /api/v1/groups`.
 
 2. **Set the display name** with the `id` of the group.
 
@@ -117,7 +117,7 @@ If you cannot change the groups of your identity provider, create a group in Pac
 
 3. **Grant a role** to `local:finance-releasers`, as for any other group.
 
-A Packstation group cannot contain another one and has at most 1000 members. For more users, add a group of your identity provider. You can delete it if no grant, service account, active release or policy names it.
+A Packstation group cannot contain another one and has at most 1000 members. For more users, add a group of your identity provider. You can delete it if no grant, service account, active release or policy names it. `GET /api/v1/groups/{id}` lists these in `used_by`.
 
 ### Default role
 

@@ -44,10 +44,13 @@ func scanMember(row pgx.CollectableRow) (Member, error) {
 	return m, err
 }
 
+// Managed reports whether the members of the group are stored here. Only such a group can be deleted.
+func (g Group) Managed() bool { return g.Name != Everyone && strings.HasPrefix(g.Name, local) }
+
 // managed returns a group whose members are stored here.
 func managed(ctx context.Context, db querier, group string) (Group, error) {
 	g, err := readGroup(ctx, db, group)
-	if err == nil && (g.Name == Everyone || !strings.HasPrefix(g.Name, local)) {
+	if err == nil && !g.Managed() {
 		err = ErrNotManaged
 	}
 	return g, err
@@ -157,11 +160,38 @@ func RemoveMember(ctx context.Context, tx pgx.Tx, group, member string, by audit
 	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "group.remove_member", Result: audit.OK, Details: m.details(g.Name)})
 }
 
-// InUseError says what still names a group.
+// InUseError says what still names a group, see UsedBy.
 type InUseError struct{ By []string }
 
 func (e *InUseError) Error() string {
 	return "the group is still used by " + strings.Join(e.By, " and ")
+}
+
+// UsedBy returns what names a group and keeps it from being deleted: grant, policy, release and service_account, or
+// nothing. inPolicy lists the groups that the policy in force names.
+func UsedBy(ctx context.Context, tx pgx.Tx, g Group, inPolicy []string) ([]string, error) {
+	var granted, released, responsible bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM grants WHERE (group_name = $1 OR $1 = ANY (from_groups)) AND (expires_at IS NULL OR expires_at > clock_timestamp())),
+			EXISTS (
+				SELECT FROM authorizations a JOIN evaluations e ON e.id = a.evaluation_id JOIN submissions s ON s.id = e.submission_id
+				LEFT JOIN releases r ON r.authorization_id = a.id
+				WHERE e.audience->'groups' ? $1 AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp())
+					AND (r.status = 'active' OR s.state IN ('RELEASING', 'RELEASE_FAILED'))),
+			EXISTS (SELECT FROM service_accounts WHERE $1 = ANY (responsible_groups))`, g.Name).Scan(&granted, &released, &responsible)
+	if err != nil {
+		return nil, fmt.Errorf("find uses of a group: %w", err)
+	}
+	by := []string{}
+	for _, u := range []struct {
+		is   bool
+		what string
+	}{{granted, "grant"}, {slices.Contains(inPolicy, g.Name), "policy"}, {released, "release"}, {responsible, "service_account"}} {
+		if u.is {
+			by = append(by, u.what)
+		}
+	}
+	return by, nil
 }
 
 // DeleteGroup deletes a group of Packstation with its members and records it. The name stays reserved. inPolicy lists
@@ -178,29 +208,12 @@ func DeleteGroup(ctx context.Context, tx pgx.Tx, group string, inPolicy []string
 	if err != nil {
 		return fmt.Errorf("delete group: %w", err)
 	}
-	var granted, released, responsible bool
-	err = tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT FROM grants WHERE (group_name = $1 OR $1 = ANY (from_groups)) AND (expires_at IS NULL OR expires_at > clock_timestamp())),
-			EXISTS (
-				SELECT FROM authorizations a JOIN evaluations e ON e.id = a.evaluation_id JOIN submissions s ON s.id = e.submission_id
-				LEFT JOIN releases r ON r.authorization_id = a.id
-				WHERE e.audience->'groups' ? $1 AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp())
-					AND (r.status = 'active' OR s.state IN ('RELEASING', 'RELEASE_FAILED'))),
-			EXISTS (SELECT FROM service_accounts WHERE $1 = ANY (responsible_groups))`, g.Name).Scan(&granted, &released, &responsible)
+	used, err := UsedBy(ctx, tx, g, inPolicy)
 	if err != nil {
 		return fmt.Errorf("delete group: %w", err)
 	}
-	var used InUseError
-	for _, u := range []struct {
-		is   bool
-		what string
-	}{{granted, "a grant"}, {slices.Contains(inPolicy, g.Name), "the policy"}, {released, "a release"}, {responsible, "a service account"}} {
-		if u.is {
-			used.By = append(used.By, u.what)
-		}
-	}
-	if used.By != nil {
-		return &used
+	if len(used) > 0 {
+		return &InUseError{used}
 	}
 	members, err := Members(ctx, tx, []string{g.Name})
 	if err != nil {

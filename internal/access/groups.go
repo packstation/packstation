@@ -84,6 +84,15 @@ func scanGroup(row pgx.CollectableRow) (Group, error) {
 	return g, err
 }
 
+// ReadGroup returns the group with this ID.
+func ReadGroup(ctx context.Context, db *pgxpool.Pool, group string) (Group, error) {
+	g, err := readGroup(ctx, db, group)
+	if err != nil {
+		return g, fmt.Errorf("read group: %w", err)
+	}
+	return g, nil
+}
+
 // readGroup needs the lock if the group is to be changed.
 func readGroup(ctx context.Context, tx querier, group string) (Group, error) {
 	rows, err := tx.Query(ctx, "SELECT "+columns+" FROM groups g WHERE g.id = $1 AND g.deleted_at IS NULL", group)
@@ -296,8 +305,8 @@ func Groups(ctx context.Context, db querier, names []string) ([]Group, error) {
 	return groups, err
 }
 
-// SearchGroups returns groups whose name or display name contains text, sorted by what is displayed. after is the last
-// one of the page before.
+// SearchGroups returns groups whose name or display name contains text, or all if text is empty. They are sorted by what
+// is displayed. after is the last one of the page before.
 func SearchGroups(ctx context.Context, db *pgxpool.Pool, text string, after *Group, limit int) ([]Group, error) {
 	if after == nil {
 		after = &Group{}

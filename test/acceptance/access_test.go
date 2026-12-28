@@ -96,6 +96,9 @@ func TestARoleAllowsOnlyWhatItLists(t *testing.T) {
 			if len(op.permissions) == 0 || !isBuilt(t, op) {
 				continue
 			}
+			if op.id == "searchGroups" {
+				op.path += "?q=ab" // the list without a search needs more
+			}
 			for _, p := range op.permissions {
 				if !slices.Contains(roles["admin"], p) && p != "submissions:release-own" {
 					t.Errorf("%s needs %s, which no role in this test has: add it", op.id, p)
