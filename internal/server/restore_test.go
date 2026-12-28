@@ -45,6 +45,7 @@ func TestPausedRoutes(t *testing.T) {
 		"POST /api/v1/submissions/{id}/release": true,
 		"GET /api/v1/releases/{id}/content":     true,
 		"HEAD /api/v1/releases/{id}/content":    true,
+		"POST /api/v1/releases/confirm":         true,
 		"POST /api/v1/releases/{id}/confirm":    true,
 		"POST /api/v1/releases/{id}/revoke":     false, // an admin repeats it
 	}

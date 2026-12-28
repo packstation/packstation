@@ -452,7 +452,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		"DELETE /api/v1/service-accounts/{id}/tokens/{token}": "token.revoke",
 		"GET /api/v1/components":                              "component.list", "POST /api/v1/components": "component.create", "GET /api/v1/components/{id}": "component.read",
 		"DELETE /api/v1/components/{id}": "component.delete", "POST /api/v1/components/{id}/join-token": "component.token",
-		"POST /api/v1/releases/{id}/confirm": "release.confirm", "POST /api/v1/releases/{id}/revoke": "release.revoke",
+		"POST /api/v1/releases/confirm": "release.confirm", "POST /api/v1/releases/{id}/confirm": "release.confirm", "POST /api/v1/releases/{id}/revoke": "release.revoke",
 	}
 	for _, rt := range (&api{}).routes() {
 		if len(rt.needs) == 0 {
@@ -633,7 +633,7 @@ func TestUserAccess(t *testing.T) {
 		r := r.(map[string]any)
 		names = append(names, fmt.Sprint(r["name"], " ", len(r["permissions"].([]any))))
 	}
-	if got := strings.Join(names, ", "); got != "submitter 3, releaser 6, auditor 1, security_officer 1, admin 14, self_release 1" {
+	if got := strings.Join(names, ", "); got != "submitter 3, releaser 6, auditor 1, security_officer 1, admin 15, self_release 1" {
 		t.Errorf("roles: %s", got)
 	}
 }

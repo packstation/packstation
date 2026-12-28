@@ -141,13 +141,9 @@ func (a *api) confirmRelease(w http.ResponseWriter, r *http.Request, c caller) e
 		}
 		reason = *in.Reason
 	}
-	looked := a.Releases.Look(r.Context(), c.release)
+	confirmation := release.Confirmation{Submission: c.upload, Release: c.release, Reason: reason, Looked: a.Releases.Look(r.Context(), c.release)}
 	err = a.once(w, r, c, body, http.StatusOK, func(tx pgx.Tx) (any, error) {
-		err := a.Releases.Confirm(r.Context(), tx, c.User, c.upload, c.release, reason, looked, c.source)
-		if noStore := (*release.StoreError)(nil); errors.As(err, &noStore) {
-			a.Log.Error("cannot look for a released file", "release_id", c.release, "error", err)
-			return nil, unavailable()
-		}
+		err := a.Releases.Confirm(r.Context(), tx, c.User, confirmation, c.source)
 		switch {
 		case errors.Is(err, release.ErrNotPaused):
 			return nil, stateConflict("The release does not wait for a confirmation.")
@@ -156,7 +152,7 @@ func (a *api) confirmRelease(w http.ResponseWriter, r *http.Request, c caller) e
 		case errors.Is(err, release.ErrOwnReason):
 			return nil, invalid(field{"reason", "Required when you confirm the release of your own upload."})
 		case err != nil:
-			return nil, err
+			return nil, a.notConfirmed(c.release, err)
 		}
 		return a.Releases.Read(r.Context(), tx, c.User, c.release)
 	})
@@ -164,6 +160,65 @@ func (a *api) confirmRelease(w http.ResponseWriter, r *http.Request, c caller) e
 		return a.refuseOwnUpload(r, c)
 	}
 	return err
+}
+
+// notConfirmed is the answer if a release cannot be confirmed for a reason that is not its own.
+func (a *api) notConfirmed(id string, err error) error {
+	if errors.Is(err, release.ErrOtherRestore) {
+		return stateConflict("The database was restored again. Look at the paused releases again.")
+	}
+	if noStore := (*release.StoreError)(nil); errors.As(err, &noStore) {
+		a.Log.Error("cannot look for a released file", "release_id", id, "error", err)
+		return unavailable()
+	}
+	return err
+}
+
+// confirmReleases does the same for all paused releases, each in its own transaction. If it stops, what is done stays done,
+// and another request goes on with the rest.
+func (a *api) confirmReleases(w http.ResponseWriter, r *http.Request, c caller) error {
+	if len(r.Header.Values("Idempotency-Key")) > 0 {
+		return badRequest("This request does not take an Idempotency-Key. Repeat it to confirm the releases that are left.")
+	}
+	var in struct {
+		Reason     string    `json:"reason"`
+		RestoredAt time.Time `json:"restored_at"`
+	}
+	if _, err := decode(w, r, &in); err != nil {
+		return err
+	}
+	wrong := checkReason(&in.Reason)
+	if in.RestoredAt.IsZero() {
+		wrong = append(wrong, field{"restored_at", "This is required."})
+	}
+	if wrong != nil {
+		return invalid(wrong...)
+	}
+	all, err := a.Releases.Paused(r.Context(), c.User, in.RestoredAt)
+	if err != nil {
+		return a.notConfirmed("", err)
+	}
+	var done struct {
+		Confirmed int `json:"confirmed"`
+		Missing   int `json:"missing"`
+		Own       int `json:"own"`
+	}
+	for _, p := range all {
+		confirmation := release.Confirmation{Submission: p.Submission, Release: p.ID, Reason: in.Reason, RestoredAt: &in.RestoredAt, Looked: a.Releases.Look(r.Context(), p.ID)}
+		err := a.change(r, c, func(tx pgx.Tx) error { return a.Releases.Confirm(r.Context(), tx, c.User, confirmation, c.source) })
+		switch {
+		case err == nil:
+			done.Confirmed++
+		case errors.Is(err, release.ErrFileMissing):
+			done.Missing++
+		case errors.Is(err, release.ErrOwnUpload):
+			done.Own++
+		case !errors.Is(err, release.ErrNotPaused): // somebody else was faster, or it has expired
+			return a.notConfirmed(p.ID, err)
+		}
+	}
+	write(w, http.StatusOK, done)
+	return nil
 }
 
 func (a *api) revokeRelease(w http.ResponseWriter, r *http.Request, c caller) error {

@@ -33,6 +33,7 @@ const (
 	SubmissionsRetry      Permission = "submissions:retry"
 	ReleasesRead          Permission = "releases:read"
 	ReleasesRevoke        Permission = "releases:revoke"
+	ReleasesConfirmAll    Permission = "releases:confirm-all"
 	AuditRead             Permission = "audit:read"
 	RBACManage            Permission = "rbac:manage"
 	PolicyManage          Permission = "policy:manage"
@@ -54,7 +55,7 @@ var roles = map[string][]Permission{
 	"self_release":     {SubmissionsReleaseOwn},
 	Admin: {
 		SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn, SubmissionsRead, SubmissionsRelease, SubmissionsReject,
-		SubmissionsRetry, ReleasesRead, ReleasesRevoke, AuditRead, RBACManage, PolicyManage, ComponentsManage, ComplianceManage,
+		SubmissionsRetry, ReleasesRead, ReleasesRevoke, ReleasesConfirmAll, AuditRead, RBACManage, PolicyManage, ComponentsManage, ComplianceManage,
 	},
 }
 
@@ -245,7 +246,9 @@ func (u *User) readGrants(ctx context.Context, db querier) error {
 	if u.Source == Service {
 		// Else somebody could upload a file and release it alone, with an account that they are responsible for. A file
 		// that needs no person is a case for the policy.
-		u.Permissions = slices.DeleteFunc(u.Permissions, func(p Permission) bool { return p == SubmissionsRelease || p == SubmissionsReleaseOwn })
+		u.Permissions = slices.DeleteFunc(u.Permissions, func(p Permission) bool {
+			return p == SubmissionsRelease || p == SubmissionsReleaseOwn || p == ReleasesConfirmAll
+		})
 	}
 	slices.Sort(u.Permissions)
 	u.Permissions = slices.Compact(u.Permissions)
