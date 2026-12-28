@@ -16,6 +16,6 @@
 {{if not .Alone}}<div class="stack"><dl class="facts">{{with .Email}}<div><dt>Email</dt><dd>{{visible .}}</dd></div>{{end}}
 {{with .SamePerson}}<div><dt>Same person as</dt><dd>{{visible .Name}}</dd></div>{{end}}
 <div><dt>Signs in at</dt><dd>{{.Place}}</dd></div>
-<div><dt>Role</dt><dd>{{range .Uses}}<a class="line" href="{{.Link}}">{{.Text}}</a>{{else}}<span class="muted">None</span>{{end}}</dd></div>
+{{template "access" .Access}}
 <div><dt>Last used</dt><dd>{{with .LastUsed}}{{moment .}}{{else}}<span class="muted">Never</span>{{end}}</dd></div></dl>
 <div class="row"><a class="btn" href="{{.Address}}/edit">Edit</a><a class="btn" href="/access/new?user={{.ID}}">Give a role</a></div></div>{{end}}{{end}}{{end}}
