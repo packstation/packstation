@@ -20,8 +20,9 @@ func TestRestoreModeForOthers(t *testing.T) {
 			t.Errorf("%s: %d", method, w.Code)
 		}
 		has(t, method, text(w), "Packstation was restored from a backup It is being checked. Try again later. Try again")
-		hasNot(t, method, w.Body.String(), "End restore mode", "req-1")
+		hasNot(t, method, w.Body.String(), "End restore mode", "req-1", "/sign-out")
 	}
+	has(t, "with a session", ask(h, "GET", "/files", "Cookie", sessionCookie+"=x").Body.String(), `action="/sign-out"`)
 }
 
 func TestRestoreModeForAdmins(t *testing.T) {

@@ -192,6 +192,9 @@ restoring = true;
 await open('/files');
 if (await run(`!!document.querySelector('.topbar')`)) problem('works in restore mode', here);
 await look('uma: restore mode');
+await loads(() => run(`document.querySelector('form[action="/sign-out"] button').click()`));
+await open('/files');
+if (!await run(`location.pathname.startsWith('/sign-in')`)) problem('still signed in after signing out in restore mode', here);
 await signIn('ada');
 for (const path of ['/access', '/files', '/files/new', '/restore']) {
   await open(path);
