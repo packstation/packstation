@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +64,12 @@ func newMain(t *testing.T) (*mainInstance, *Link) {
 			return
 		}
 		switch r.URL.Path {
+		case "/large":
+			_, _ = w.Write(bytes.Repeat([]byte("x"), 2*maxAnswer))
+			return
+		case "/none":
+			w.WriteHeader(http.StatusNoContent)
+			return
 		case "/wait":
 			m.waits <- struct{}{}
 			<-m.waits
@@ -203,6 +210,9 @@ func TestDamagedFile(t *testing.T) {
 		content, _ := json.Marshal(s)
 		return string(content)
 	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
 	otherMain, _ := newMain(t)
 	otherFile, err := load(filepath.Join(otherMain.dir, File))
 	if err != nil {
@@ -230,6 +240,52 @@ func TestDamagedFile(t *testing.T) {
 	if _, err := load(file); err == nil || !strings.Contains(err.Error(), "chmod 600") {
 		t.Errorf("a file that others can read: %v", err)
 	}
+}
+
+func TestGet(t *testing.T) {
+	m, l := newMain(t)
+	content, err := l.Get(t.Context(), "/large")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := io.Copy(io.Discard, content); err != nil || n != 2*maxAnswer {
+		t.Errorf("%d bytes, %v", n, err)
+	}
+	_ = content.Close()
+	lost := `409 {"code":"not_held","message":"No.","correlation_id":"C1"}`
+	m.answer.Store(&lost)
+	if _, err := l.Get(t.Context(), "/large"); err == nil || err.Error() != "No. (not_held, correlation ID C1)" {
+		t.Errorf("refused: %v", err)
+	}
+}
+
+func TestAnswerWithoutContent(t *testing.T) {
+	_, l := newMain(t)
+	out := "unchanged"
+	if err := l.Call(t.Context(), http.MethodPost, "/none", nil, &out); err != nil || out != "unchanged" {
+		t.Errorf("%q, %v", out, err)
+	}
+	if err := l.Call(t.Context(), http.MethodPost, "/none", nil, nil); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestOneProcessForEachDirectory(t *testing.T) {
+	m, l := newMain(t)
+	again := func() (*Link, error) {
+		return Open(t.Context(), Options{URL: m.URL, Dir: m.dir, Log: slog.New(slog.DiscardHandler)})
+	}
+	if _, err := again(); err == nil || !strings.Contains(err.Error(), m.dir) || !strings.Contains(err.Error(), "another process uses this directory") {
+		t.Errorf("while it is in use: %v", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := again()
+	if err != nil {
+		t.Fatalf("after that: %v", err)
+	}
+	_ = next.Close()
 }
 
 func TestURL(t *testing.T) {

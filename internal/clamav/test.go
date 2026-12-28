@@ -1,0 +1,91 @@
+package clamav
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/flate"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+)
+
+const testTime = 5 * time.Minute // normally it takes a few seconds
+
+var largeSize int64 = MaxFile // 64 random bytes come on top
+
+// Test scans three files whose results are known. It fails if the daemon does not scan, or if its settings would make
+// it call a file clean that it has not seen completely.
+func (e *Engine) Test(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, testTime)
+	defer cancel()
+	r, err := e.Scan(ctx, bytes.NewReader(testVirus()), 0)
+	if err != nil {
+		return fmt.Errorf("test virus: %w", err)
+	}
+	if r.Verdict != Malicious {
+		return fmt.Errorf("ClamAV does not find the test virus (%s): check its signatures", r.Verdict)
+	}
+
+	// Both files have random content. ClamAV remembers clean files, also from before a change of its settings.
+	r, err = e.scanZip(ctx, func(z *zip.Writer) error {
+		w, err := z.CreateHeader(&zip.FileHeader{Name: "encrypted", Flags: 1}) // marked as encrypted, which is enough
+		if err != nil {
+			return err
+		}
+		_, err = io.CopyN(w, rand.Reader, 64)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("test with an encrypted file: %w", err)
+	}
+	if r.Verdict != Unknown || !strings.HasPrefix(r.Finding, encrypted) {
+		return fmt.Errorf("ClamAV does not report encrypted files (%s): set AlertEncrypted to yes", r.Verdict)
+	}
+
+	r, err = e.scanZip(ctx, func(z *zip.Writer) error { // about 2 MB
+		z.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) { return flate.NewWriter(w, flate.BestSpeed) })
+		w, err := z.Create("large")
+		if err != nil {
+			return err
+		}
+		if _, err := io.CopyN(w, rand.Reader, 64); err != nil {
+			return err
+		}
+		_, err = io.CopyN(w, zeros{}, largeSize)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("test with a large file in an archive: %w", err)
+	}
+	if r.Verdict != Unknown || r.Gap != tooLarge {
+		return fmt.Errorf("ClamAV does not report files that are too large (%s): set AlertExceedsMax to yes, and StreamMaxLength, MaxFileSize and MaxScanSize to 2047M", r.Verdict)
+	}
+	return nil
+}
+
+// scanZip sends an archive while it is written.
+func (e *Engine) scanZip(ctx context.Context, fill func(*zip.Writer) error) (Result, error) {
+	r, w := io.Pipe()
+	defer r.Close() //nolint:errcheck // ends the writer if the scan has ended first
+	go func() {
+		z := zip.NewWriter(w)
+		_ = w.CloseWithError(errors.Join(fill(z), z.Close()))
+	}()
+	return e.Scan(ctx, r, 0)
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+// testVirus returns the EICAR test file. It is backwards here, so that virus scanners leave this program alone.
+func testVirus() []byte {
+	b := []byte(`*H+H$!ELIF-TSET-SURIVITNA-DRADNATS-RACIE$}7)CC7)^P(45XZP\4[PA@%P!O5X`)
+	slices.Reverse(b)
+	return b
+}

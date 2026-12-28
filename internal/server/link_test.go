@@ -19,7 +19,11 @@ import (
 )
 
 func (p *port) open(dir, token string) (*link.Link, error) {
-	return link.Open(p.Context(), link.Options{URL: p.url, Dir: dir, Token: token, Log: slog.New(slog.NewTextHandler(p.log, nil)), Now: p.now})
+	l, err := link.Open(p.Context(), link.Options{URL: p.url, Dir: dir, Token: token, Log: slog.New(slog.NewTextHandler(p.log, nil)), Now: p.now})
+	if err != nil {
+		return nil, err
+	}
+	return l, l.Close() // for the next one with this directory. The link can still be used.
 }
 
 func (p *port) mustOpen(dir, token string) *link.Link {

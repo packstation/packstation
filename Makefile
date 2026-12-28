@@ -11,7 +11,7 @@ GOLANGCILINT_VERSION ?= v2.16.0
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all help build image dev token check test test-s3 test-db test-dex test-pages cover vet fmt fmt-check tidy-check lint api-docs
+.PHONY: all help build image dev token check test test-s3 test-db test-dex test-clamav test-pages cover vet fmt fmt-check tidy-check lint api-docs
 
 all: build
 
@@ -39,7 +39,7 @@ token:
 
 ## check: the code checks and tests of CI, several at a time (needs podman)
 check:
-	@$(MAKE) --no-print-directory -j4 -Otarget fmt-check tidy-check vet lint test test-db test-s3 test-dex
+	@$(MAKE) --no-print-directory -j4 -Otarget fmt-check tidy-check vet lint test test-db test-s3 test-dex test-clamav
 	@echo "all checks passed"
 
 ## test: unit tests with the race detector and coverage
@@ -57,6 +57,10 @@ test-db:
 ## test-dex: sign-in with a real identity provider in a container (needs podman)
 test-dex:
 	@GO="$(GO)" scripts/test-dex.sh $(RACE)
+
+## test-clamav: scan files with a real ClamAV daemon in a container (needs podman and 1.5 GB of memory)
+test-clamav:
+	@GO="$(GO)" scripts/test-clamav.sh
 
 ## test-pages: check every page of the web interface in Chrome with axe-core (needs podman, Node.js and Chrome)
 test-pages: build

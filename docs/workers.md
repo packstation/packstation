@@ -1,9 +1,8 @@
 # Workers
 
-A worker scans the files in quarantine. Register each worker before it joins. Requires the `admin` role and the [internal port](configuration.md#internal-port).
+A worker scans the files in quarantine with ClamAV. Without a worker, files stay in quarantine.
 
-> [!NOTE]
-> The worker is not available yet. You can register workers and create join tokens, but nothing can use them.
+You need the `admin` role, the [internal port](configuration.md#internal-port) and a ClamAV daemon (`clamd`). The worker and ClamAV can run on another host than Packstation.
 
 ## Register a worker
 
@@ -21,6 +20,47 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 - The name and the scanners cannot be changed. Remove the worker and register it again.
 - A join token works once and for one hour.
 
+## Set up ClamAV
+
+Use the settings in [deploy/clamd.conf](../deploy/clamd.conf). With other settings, ClamAV calls some files clean that it has not scanned completely.
+
+- **Memory:** ClamAV needs about 1 GB, and twice as much for a short time when it loads new signatures.
+- **Disk:** ClamAV stores each file in its temporary directory while it scans it. Plan 4 GB for each file that is scanned at the same time.
+- **Signatures:** run `freshclam` at least once a day. The default policy does not accept a scan with signatures older than 48 hours.
+- **Network:** ClamAV and the worker read files from people you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. `clamd` has no password, so do not open its port to other hosts.
+
+## Start a worker
+
+[Register the worker](#register-a-worker) first. Then start it with the join token:
+
+```bash
+export PACKSTATION_WORKER_URL=https://packstation.internal:9443
+export PACKSTATION_WORKER_DIR=/var/lib/packstation-worker
+export PACKSTATION_WORKER_CLAMAV=tcp://127.0.0.1:3310
+export PACKSTATION_WORKER_JOIN_TOKEN=... # from the registration
+packstation worker
+```
+
+The worker joins and stores its certificate in the directory. Every worker needs a directory of its own. The join token is not needed after that, but it can stay in the settings.
+
+Before it takes files, the worker tests ClamAV with three small files. The log shows `the scanner works`, or which setting of ClamAV is wrong. The worker repeats the test each time ClamAV was not reachable. Until ClamAV works, the worker takes no files and shows as **No contact** after 10 minutes.
+
+See [Configuration](configuration.md#worker) for all settings.
+
+## Results
+
+| ClamAV | Result |
+|---|---|
+| Nothing found | `CLEAN` |
+| A virus or other malware | `MALICIOUS` |
+| Something that only looks dangerous, for example a link that hides its real address | `SUSPICIOUS` |
+| Encrypted content, or more than ClamAV can read | `UNKNOWN`, with the part that was not scanned |
+| An error, or the scan took too long | None. The scan is repeated, see [Jobs](configuration.md#jobs). |
+
+ClamAV reads at most 2 GB of an archive after unpacking it. A larger one is `UNKNOWN`. The policy decides what happens to each result, see [Your files](files.md#states).
+
+Scanning 2 GB takes several minutes. On a slow computer, increase these three times together: `MaxScanTime` in `clamd.conf`, then `worker.maxScanTime` and `jobs.maxScanTime`, each longer than the one before.
+
 ## States
 
 | Browser | `state` in the API | Meaning |
@@ -28,7 +68,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 | Waiting to join | `waiting` | The join token has not been used yet |
 | Join token expired | `waiting`, `join_token_expires_at` is `null` | Create a new join token |
 | Joined | `joined` | The worker has a valid certificate and is in contact |
-| No contact | `joined` | The last request is more than 10 minutes old. The worker is down or cannot reach Packstation. |
+| No contact | `joined` | The last request is more than 10 minutes old. The worker is down, cannot reach Packstation, or its scanner does not work. |
 | Certificate not renewed | `joined` | The certificate ends in less than 7 days. A worker renews it 10 days before the end. |
 | Certificate expired | `expired` | Create a new join token |
 
