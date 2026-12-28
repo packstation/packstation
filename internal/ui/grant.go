@@ -1,0 +1,224 @@
+package ui
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+)
+
+// grantForm is the page that gives a role.
+type grantForm struct {
+	Roles            []role
+	User             bool // the role is for a user and not for a group
+	Groups, Users    picker
+	Role             string
+	Own              bool // can release own uploads too
+	Limited          bool
+	From             picker
+	Until            string
+	Zone             string
+	RoleError        string
+	UntilError       string
+	Problem, Details string // what the API says about the whole form
+	Again            bool   // the role is saved and only the rest is missing
+}
+
+// Mistake is one line of the summary, with a link to the field.
+type Mistake struct{ Field, Text string }
+
+func (f *grantForm) who() *picker {
+	if f.User {
+		return &f.Users
+	}
+	return &f.Groups
+}
+
+// Mistakes lists what is wrong, in the order of the fields.
+func (f *grantForm) Mistakes() []Mistake {
+	var all []Mistake
+	for _, m := range []Mistake{{f.who().Name, f.who().Error}, {"role", f.RoleError}, {f.From.Name, f.From.Error}, {"until", f.UntilError}} {
+		if m.Text != "" {
+			all = append(all, m)
+		}
+	}
+	return all
+}
+
+func (u *ui) newGrantForm() *grantForm {
+	f := &grantForm{
+		Groups: picker{Name: "group", Label: "Group", Finds: "groups", One: true},
+		Users:  picker{Name: "user", Label: "User", Finds: "users", One: true},
+		From:   picker{Name: "from", Label: "Groups or users", Finds: "all"},
+		Zone:   u.Zone.String(),
+	}
+	for _, id := range []string{"submitter", "releaser", "auditor", "security_officer", "admin"} {
+		all := roles()
+		f.Roles = append(f.Roles, all[slices.IndexFunc(all, func(r role) bool { return r.ID == id })])
+	}
+	return f
+}
+
+func (u *ui) showGrantForm(v *visit) error {
+	if !v.me.can("rbac:manage") {
+		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
+	}
+	return v.show(http.StatusOK, "grant", "Give a role", u.newGrantForm())
+}
+
+type grantRequest struct {
+	Role      string         `json:"role"`
+	Group     string         `json:"group,omitempty"`
+	UserID    string         `json:"user_id,omitempty"`
+	ExpiresAt *time.Time     `json:"expires_at"`
+	Uploads   *uploadsLimits `json:"uploads_from,omitempty"`
+}
+
+type uploadsLimits struct {
+	Groups []string `json:"groups"`
+	Users  []string `json:"users"`
+}
+
+func (u *ui) giveRole(v *visit) error {
+	if err := v.r.ParseForm(); err != nil {
+		return &refusal{Status: http.StatusBadRequest, Code: "bad_request", Message: "The form is too large or cannot be read."}
+	}
+	in := v.r.PostForm
+	f := u.newGrantForm()
+	f.User, f.Role, f.Until = in.Get("kind") == "user", in.Get("role"), in.Get("until")
+	f.Limited = f.Role == "releaser" && in.Get("limit") == "some"
+	f.Own = slices.Contains(in["own"], f.Role) && (f.Role == "releaser" || f.Role == "admin")
+	for _, p := range []*picker{&f.Groups, &f.Users, &f.From} {
+		if p == f.who() || p == &f.From && f.Limited {
+			if err := v.readPicker(p); err != nil {
+				return err
+			}
+		}
+	}
+
+	who := f.who()
+	if len(who.Chosen) == 0 && who.Error == "" {
+		who.Error = "Choose a " + strings.ToLower(who.Label)
+	}
+	if !slices.ContainsFunc(f.Roles, func(r role) bool { return r.ID == f.Role }) {
+		f.RoleError = "Choose a role"
+	}
+	if f.Limited && len(f.From.Chosen) == 0 && f.From.Error == "" {
+		f.From.Error = "Name a group or a user"
+	}
+	request := grantRequest{Role: f.Role}
+	if f.Until != "" {
+		day, err := time.ParseInLocation(time.DateOnly, f.Until, u.Zone)
+		end := day.AddDate(0, 0, 1) // the last day counts as a whole
+		switch {
+		case err != nil:
+			f.UntilError = "Enter a day such as 2026-12-31"
+		case !end.After(u.Now()):
+			f.UntilError = "This day has passed"
+		}
+		request.ExpiresAt = &end
+	}
+	if len(f.Mistakes()) > 0 {
+		return v.show(http.StatusUnprocessableEntity, "grant", "Give a role", f)
+	}
+
+	holder := who.Chosen[0]
+	if holder.Group {
+		request.Group = holder.ID
+	} else {
+		request.UserID = holder.ID
+	}
+	if f.Limited {
+		request.Uploads = &uploadsLimits{Groups: []string{}, Users: []string{}}
+		for _, e := range f.From.Chosen {
+			if e.Group {
+				request.Uploads.Groups = append(request.Uploads.Groups, e.ID)
+			} else {
+				request.Uploads.Users = append(request.Uploads.Users, e.ID)
+			}
+		}
+	}
+	return u.save(v, f, request, holder)
+}
+
+// save gives the role, and then gives or revokes the right to release own uploads.
+func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) error {
+	grants, err := v.grants()
+	if err != nil {
+		return err
+	}
+	own := ownUploads(grants, holder)
+	giveOwn := f.Own && own == "" && holder.Source != service // they cannot have it
+	// Only somebody who has seen the tick can take it out.
+	revokeOwn := !f.Own && (f.Role == "releaser" || f.Role == "admin") && own != "" && own == holder.Own
+
+	var saved struct {
+		ID string `json:"id"`
+	}
+	err = v.call(http.MethodPost, "/api/v1/grants", request, &saved)
+	already := isRefusal(err, "already_exists")
+	if err != nil && (!already || !giveOwn && !revokeOwn) {
+		name := roles()[slices.IndexFunc(roles(), func(r role) bool { return r.ID == f.Role })].Name
+		return u.notGiven(v, f, err, holder.Title+" already has the role "+name)
+	}
+
+	switch {
+	case giveOwn:
+		request.Role, request.Uploads = "self_release", nil
+		err = v.call(http.MethodPost, "/api/v1/grants", request, nil)
+		if isRefusal(err, "already_exists") {
+			err = nil
+		}
+	case revokeOwn:
+		err = v.call(http.MethodDelete, "/api/v1/grants/"+own, nil, nil)
+		if isRefusal(err, "not_found") {
+			err = nil
+		}
+	default:
+		err = nil
+	}
+	if err != nil {
+		var no *refusal
+		if !errors.As(err, &no) || no.Status == http.StatusUnauthorized {
+			return err
+		}
+		f.Again, f.Problem, f.Details = true, "The role is saved, but the change for own uploads is not", no.Message
+		return v.show(no.Status, "grant", "Give a role", f)
+	}
+	if saved.ID == "" {
+		return v.goTo("/access")
+	}
+	return v.goTo("/access#" + saved.ID)
+}
+
+// notGiven shows the form again with what the API has against it.
+func (u *ui) notGiven(v *visit, f *grantForm, err error, already string) error {
+	var no *refusal
+	if !errors.As(err, &no) {
+		return err
+	}
+	switch no.Code {
+	case "already_exists":
+		f.Problem, f.Details = "Not saved", already
+	case "invalid":
+		for _, wrong := range no.Fields {
+			switch name, _, _ := strings.Cut(wrong.Field, "["); {
+			case name == "group" || name == "user_id":
+				f.who().Error = wrong.Message
+			case strings.HasPrefix(name, "uploads_from"):
+				f.From.Error = wrong.Message
+			case name == "expires_at":
+				f.UntilError = wrong.Message
+			case name == "role":
+				f.RoleError = wrong.Message
+			}
+		}
+		if len(f.Mistakes()) == 0 {
+			f.Problem, f.Details = "Not saved", no.Message
+		}
+	default:
+		return err
+	}
+	return v.show(no.Status, "grant", "Give a role", f)
+}

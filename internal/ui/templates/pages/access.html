@@ -1,4 +1,4 @@
-{{define "content"}}<div class="page-head"><h1>Access</h1></div>
+{{define "content"}}<div class="page-head"><h1>Access</h1><a class="btn btn-primary" href="/access/new">Give a role</a></div>
 {{with .Page.Revoke}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}"><form class="stack" method="post" action="/access/grants/{{.ID}}/revoke">
 <h2 id="question-h">Revoke this role?</h2>
 <p><strong class="name">{{.Name}}</strong>{{template "mark" .User}}{{with .Value}}<br><span class="value">{{.}}</span>{{end}}<br>{{.RoleName}}{{with .From}}, uploads from {{.}}{{end}}{{with .ExpiresAt}}<br>{{if $.Page.Revoke.Expired}}Expired{{else}}Until{{end}} {{until .}}{{end}}</p>

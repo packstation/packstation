@@ -16,14 +16,21 @@ Downloads do not need a role. They depend on the users and groups a file was rel
 > [!WARNING]
 > `self_release` lets a user release a file without a second review. It is not granted by default and not part of `admin`. Use it for emergencies, with an expiry date. If you delete the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too.
 
-## View and revoke roles in the browser
+## Manage roles in the browser
 
 Open **Administration > Access**. The page lists all grants by role. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
+- **Give a role** creates a grant for a group or a user.
 - **Revoke** deletes a grant. It has no effect on the other grants of the group or user.
 - **Allow** next to "Everyone who signs in" grants the `submitter` role to [every user](#default-role).
 
-Grant all other roles with the API.
+In the form of **Give a role**:
+
+- **Group** finds groups by name or display name. For a group that Packstation does not know yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
+- **User** finds users who have signed in at least once, and service accounts.
+- **Release own uploads too** is available for `releaser` and `admin`. It grants `self_release` as a second grant with the same expiry. Clearing the check box of a group or user that has `self_release` revokes it.
+- **Uploads from** [limits a releaser](#limit-a-releaser) to the files of certain groups or users.
+- **Last day** is the last day on which the grant is valid, in the zone of `ui.timeZone`.
 
 ## Grant a role to a group
 
