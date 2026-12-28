@@ -27,13 +27,15 @@ import (
 )
 
 const (
-	apiAudience  = "packstation"
-	adminGroup   = "acceptance-admins"
-	clientID     = "acceptance-client"           // the application that asked for the tokens
-	publicURL    = "https://packstation.example" // not where the instance runs: what depends on it must come from the configuration
-	clientSecret = "acceptance-secret"           // #nosec G101 -- only for the stand-in provider
-	maxUpload    = 1 << 20
-	patience     = 15 * time.Second // for work that runs in the background
+	apiAudience   = "packstation"
+	adminGroup    = "acceptance-admins"
+	clientID      = "acceptance-client"           // the application that asked for the tokens
+	publicURL     = "https://packstation.example" // not where the instance runs: what depends on it must come from the configuration
+	clientSecret  = "acceptance-secret"           // #nosec G101 -- only for the stand-in provider
+	maxUpload     = 1 << 20
+	maxOpen       = 20               // submissions of one user
+	maxQuarantine = 4 * maxUpload    // bytes of one user
+	patience      = 15 * time.Second // for work that runs in the background
 )
 
 // What the stand-in scanner reports for a file that starts with this word.
@@ -71,7 +73,7 @@ func run(m *testing.M) int {
 		return fail(err)
 	}
 	defer idp.server.Close()
-	url, stop, err := launch(options{issuer: idp.server.URL, apiAudience: apiAudience, adminGroup: adminGroup, maxUpload: maxUpload, publicURL: publicURL, clientID: clientID, clientSecret: clientSecret})
+	url, stop, err := launch(options{issuer: idp.server.URL, apiAudience: apiAudience, adminGroup: adminGroup, maxUpload: maxUpload, maxOpen: maxOpen, maxQuarantine: maxQuarantine, publicURL: publicURL, clientID: clientID, clientSecret: clientSecret})
 	if err != nil {
 		return fail(err)
 	}
@@ -206,6 +208,16 @@ func call(t *testing.T, p person, method, path string, body any, headers ...stri
 	r := send(t, p.token(), method, path, body, headers...)
 	r.checkContract(t, method, path)
 	return r
+}
+
+// needs skips the test while one of these operations is not built. call does this itself.
+func needs(t *testing.T, ids ...string) {
+	t.Helper()
+	for _, op := range operations() {
+		if slices.Contains(ids, op.id) && !isBuilt(t, op) {
+			notBuilt(t, op.id)
+		}
+	}
 }
 
 func (r reply) checkContract(t *testing.T, method, path string) {

@@ -31,6 +31,9 @@ type options struct {
 	adminGroup  string // holds the admin role from the start, as after `packstation init`
 	maxUpload   int64  // upload limit in bytes
 
+	maxOpen       int   // open submissions of one user
+	maxQuarantine int64 // bytes of one user in quarantine
+
 	publicURL              string // where browsers reach the instance; the tests talk to the address that launch returns
 	clientID, clientSecret string // for the sign-in with a browser
 }
