@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,12 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	proxies, err := cfg.Proxies()
 	if err != nil {
 		return err
+	}
+	var secure *tls.Config
+	if cfg.TLS.CertFile != "" {
+		if secure, err = server.TLS(cfg.TLS.CertFile, cfg.TLS.KeyFile, log); err != nil {
+			return err
+		}
 	}
 	starting, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
@@ -73,8 +80,11 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		}
 	}()
 
-	log.Info("listening", "address", ln.Addr().String(), "version", Version)
-	return server.Run(ctx, ln, server.Handler(server.Options{DB: db, Tokens: tokens, Ready: ready, Proxies: proxies, Log: log}), log)
+	if addr, ok := ln.Addr().(*net.TCPAddr); secure == nil && len(proxies) == 0 && (!ok || !addr.IP.IsLoopback()) {
+		log.Warn("tokens and files are sent unencrypted: set tls.certFile and tls.keyFile, or trustedProxies if a reverse proxy has TLS")
+	}
+	log.Info("listening", "address", ln.Addr().String(), "tls", secure != nil, "version", Version)
+	return server.Run(ctx, ln, secure, server.Handler(server.Options{DB: db, Tokens: tokens, Ready: ready, Proxies: proxies, Log: log}), log)
 }
 
 func openStore(ctx context.Context, name string, cfg config.Store, log *slog.Logger) (storage.Store, error) {

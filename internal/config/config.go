@@ -24,6 +24,7 @@ import (
 type Config struct {
 	// Listen is the address of the public API (PACKSTATION_LISTEN).
 	Listen   string   `yaml:"listen"`
+	TLS      TLS      `yaml:"tls"`
 	Log      Log      `yaml:"log"`
 	Database Database `yaml:"database"`
 	Storage  Storage  `yaml:"storage"`
@@ -32,6 +33,12 @@ type Config struct {
 	// from (PACKSTATION_TRUSTED_PROXIES).
 	TrustedProxies []string `yaml:"trustedProxies"`
 	Jobs           Jobs     `yaml:"jobs"`
+}
+
+// TLS is the certificate of the public API. Without it, the API is plain HTTP.
+type TLS struct {
+	CertFile string `yaml:"certFile"` // with the certificates of the issuers (PACKSTATION_TLS_CERT_FILE)
+	KeyFile  string `yaml:"keyFile"`  // (PACKSTATION_TLS_KEY_FILE)
 }
 
 // Jobs says how long and how often scans and release copies are tried.
@@ -103,7 +110,7 @@ type S3 struct {
 
 // Load reads the file at path, applies the environment and checks the result. An empty path means defaults only.
 func Load(path string, env func(string) (string, bool)) (Config, error) {
-	// Loopback by default: the API has no TLS of its own yet.
+	// Loopback by default: without TLS, tokens and files would cross the network unencrypted.
 	cfg := Config{
 		Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
 		Auth: Auth{OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}},
@@ -122,6 +129,8 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 	}
 	for name, field := range map[string]*string{
 		"LISTEN":                   &cfg.Listen,
+		"TLS_CERT_FILE":            &cfg.TLS.CertFile,
+		"TLS_KEY_FILE":             &cfg.TLS.KeyFile,
 		"LOG_FORMAT":               &cfg.Log.Format,
 		"DATABASE_URL":             &cfg.Database.URL,
 		"DATABASE_MIGRATION_URL":   &cfg.Database.MigrationURL,
@@ -213,6 +222,9 @@ func (c Config) validate() error {
 func (c Config) CheckServe() error {
 	if c.Database.URL == "" {
 		return errors.New("database.url is not set")
+	}
+	if (c.TLS.CertFile == "") != (c.TLS.KeyFile == "") {
+		return errors.New("tls: set certFile and keyFile, or neither")
 	}
 	if err := c.Auth.OIDC.check(); err != nil {
 		return fmt.Errorf("auth.oidc: %w", err)

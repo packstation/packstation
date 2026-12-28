@@ -8,15 +8,28 @@ Every setting also has an environment variable, which overrides the file. Use th
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `listen` | `PACKSTATION_LISTEN` | `127.0.0.1:8080` | Address of the API |
+| `listen` | `PACKSTATION_LISTEN` | `127.0.0.1:8080` | Address of the API. Use `:8443` to listen on all addresses. |
 | `log.level` | `PACKSTATION_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `log.format` | `PACKSTATION_LOG_FORMAT` | `text` | `text` or `json` |
 | `trustedProxies` | `PACKSTATION_TRUSTED_PROXIES` | | Addresses or networks of your reverse proxies, for example `10.0.0.5` or `10.0.0.0/24` |
 
 In a variable that takes a list, separate the entries with commas.
 
-> [!WARNING]
-> Packstation serves plain HTTP. In production, run it behind a reverse proxy with TLS and add the proxy to `trustedProxies`. Otherwise audit events contain the IP address of the proxy instead of the client.
+## TLS
+
+Without TLS, Packstation serves plain HTTP, so tokens and files are sent unencrypted. In production, use one of these options:
+
+- **TLS in Packstation:** set both files.
+- **TLS in a reverse proxy:** add the proxy to `trustedProxies`. Otherwise audit events contain the IP address of the proxy instead of the client. If the proxy supports it, turn on the key exchange `X25519MLKEM768`.
+
+| Setting | Variable | Default | Description |
+|---|---|---|---|
+| `tls.certFile` | `PACKSTATION_TLS_CERT_FILE` | | PEM file with the certificate, followed by the intermediate certificates |
+| `tls.keyFile` | `PACKSTATION_TLS_KEY_FILE` | | PEM file with the private key |
+
+Packstation does not request certificates. Use certbot or your internal CA. A renewed certificate is used within 10 seconds, without a restart. If the new files cannot be used, Packstation logs an error and keeps the old certificate.
+
+TLS 1.2 and 1.3 are supported.
 
 ## Database
 
@@ -28,6 +41,12 @@ Packstation uses PostgreSQL with two database users: an owner for migrations, an
 | `database.migrationUrl` | `PACKSTATION_DATABASE_MIGRATION_URL` | | URL for the owner. Only `packstation migrate` uses it. |
 
 See [Getting started](getting-started.md#start-packstation) for the commands that create both users.
+
+To encrypt the connection and check the certificate of the server, add `sslmode=verify-full` to both URLs. If the certificate is from an internal CA, also add `sslrootcert` with the path of the CA file:
+
+```text
+postgres://packstation:PASSWORD@db.example.org/packstation?sslmode=verify-full&sslrootcert=/etc/packstation/db-ca.pem
+```
 
 Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add it to `ignore_startup_parameters`.
 
