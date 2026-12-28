@@ -82,6 +82,7 @@ func TestShowSignIn(t *testing.T) {
 	w := ask(h, "GET", "/sign-in/local?return_to=%2Faudit")
 	has(t, "both", w.Body.String(), `href="/sign-in?return_to=%2Faudit"`, `name="return_to" value="/audit"`, `autocomplete="username"`, `autocomplete="current-password"`, `autocomplete="one-time-code"`)
 	hasNot(t, "both", w.Body.String(), "autofocus", `role="alert"`)
+	has(t, "steps", w.Body.String(), `data-at="1"`, `<div class="field" data-step="1"><label for="username">`, `<div class="field" data-step="1"><label for="password">`, `<div class="field" data-step="2"><label for="code">`)
 	if got := w.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control: %q", got)
 	}

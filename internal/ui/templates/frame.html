@@ -10,9 +10,9 @@
 <script src="{{asset "theme.js"}}"></script>
 <script src="{{asset "app.js"}}" defer></script>
 </head>
-<body>
-<header class="topbar"><div class="wrap">
-  {{if .Me}}<a class="brand" href="/">{{template "logo"}}</a>
+<body{{if not .Me}} class="front"{{end}}>
+{{if .Me}}<header class="topbar"><div class="wrap">
+  <a class="brand" href="/">{{template "logo"}}</a>
   {{if or .Main .Admin}}<nav class="nav" aria-label="Main">{{template "links" .Main}}{{with .Admin}}{{if $.OnePage}}{{template "links" .}}{{else}}<a href="{{(index . 0).Path}}"{{if $.InAdmin}} aria-current="true"{{end}}>Administration</a>{{end}}{{end}}</nav>{{end}}
   <details class="menu"><summary>{{visible .Me.Name}}{{template "icon" "down"}}</summary><div class="menu-list">
     <p class="menu-who"><strong>{{visible .Me.Name}}</strong>{{with .Me.GroupNames}}<span>Groups: {{.}}</span>{{end}}</p>
@@ -20,10 +20,11 @@
     <fieldset class="menu-look" hidden><legend>Appearance</legend><div class="choice">
       <label><input type="radio" name="theme" value="" checked><span>System</span></label><label><input type="radio" name="theme" value="light"><span>Light</span></label><label><input type="radio" name="theme" value="dark"><span>Dark</span></label></div></fieldset>
     <form method="post" action="/sign-out"><button class="menu-row" type="submit">{{template "icon" "out"}}Sign out</button></form>
-  </div></details>{{else}}<span class="brand">{{template "logo"}}</span>{{end}}
+  </div></details>
 </div></header>
+{{- else}}<header><span class="brand">{{template "logo"}}</span></header>{{end}}
 {{if .InAdmin}}<div class="wrap admin"><nav class="side" aria-label="Administration">{{template "links" .Admin}}</nav><main>{{template "content" .}}</main></div>
-{{- else}}<main class="wrap">{{template "content" .}}</main>{{end}}
+{{- else}}<main{{if .Me}} class="wrap"{{end}}>{{template "content" .}}</main>{{end}}
 </body>
 </html>
 {{end}}

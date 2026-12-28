@@ -394,8 +394,16 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .checks .check.under { margin-inline-start: calc(16px + var(--space-sm)); }
 .check .help { grid-column: 2; }
 
-/* Sign-in and setup: one narrow column in the middle */
-.single { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); justify-items: start; max-width: 32rem; margin-inline: auto; padding-block: var(--space-2xl); }
+/* Signed out: a panel with the form, and the name beside it */
+.front { display: grid; grid-template-columns: minmax(0, 32rem) minmax(0, 24rem); gap: var(--space-2xl); place-content: center; align-items: center; padding: var(--space-xl) var(--gutter); background: var(--color-sunken); }
+.front main { grid-area: 1 / 1; padding: var(--space-xl); border: 1px solid var(--color-rule); border-radius: var(--radius); background: var(--color-paper-2); }
+.front header { grid-area: 1 / 2; }
+.front .brand { gap: var(--space-md); font-size: 2.25rem; letter-spacing: -0.02em; }
+.front .logo { width: 64px; height: 64px; }
+.front .btn, .front .row { width: 100%; }
+.single { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); justify-items: start; padding-block: 0; }
+/* The code comes after the password. Without scripts, both stand on one page. */
+@media (scripting: enabled) { [data-at='1'] [data-step='2'], [data-at='2'] [data-step='1'] { display: none; } }
 .single form, .single > .notice { width: 100%; }
 .input[readonly] { padding-inline: 0; border-color: transparent; background: none; }
 .qr { max-width: 100%; height: auto; background: var(--color-qr-paper); fill: var(--color-qr-ink); shape-rendering: crispEdges; forced-color-adjust: none; }
@@ -455,6 +463,17 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 @media (max-width: 40rem) {
   .side { display: none; }
 }
+@media (max-width: 60rem) {
+  .front { grid-template-columns: minmax(0, 32rem); gap: var(--space-lg); }
+  .front main, .front header { grid-area: auto; }
+  .front .brand { gap: var(--space-sm); font-size: var(--text-xl); }
+  .front .logo { width: 32px; height: 32px; }
+}
+@media (max-width: 40rem) {
+  .front { grid-template-columns: minmax(0, 1fr); align-content: start; padding: var(--space-md) 0 0; gap: var(--space-md); }
+  .front header { padding-inline: var(--gutter); }
+  .front main { padding: var(--space-lg) var(--gutter) var(--space-xl); border-inline: 0; border-radius: 0; }
+}
 @media (max-width: 60rem) { .split { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 60rem) {
   .topbar .wrap > .nav { display: none; }
@@ -487,7 +506,6 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .part-picker .picker > label { margin-bottom: var(--space-2xs); }
   .part-end { padding-inline-start: 0; }
   .transfer > :nth-child(n+4) { grid-column: 1 / -1; justify-self: start; }
-  .single { padding-block: 0; }
   /* Each row becomes a block; the heads move beside their values. */
   .table, .table tbody, .table tr, .table td { display: block; width: auto; }
   .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
