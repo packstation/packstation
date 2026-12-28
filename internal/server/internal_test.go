@@ -534,7 +534,8 @@ func TestUsersDoNotWaitForComponents(t *testing.T) {
 	for range 20 {
 		expect(t, "a user", call(t, p.public, admin, "GET", components, ""), 200, "")
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	// If they waited for a connection, that would be until the components give up, after signInTimeout.
+	if d := time.Since(start); d > signInTimeout/2 {
 		t.Errorf("20 requests of a user took %s", d)
 	}
 	release()
