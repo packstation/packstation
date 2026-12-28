@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -395,6 +396,83 @@ func TestBlock(t *testing.T) {
 	if err != nil || list[0].Details["user_id"] != id || list[1].Details["user_id"] != id {
 		t.Errorf("the events do not name the user: %+v, %v", list, err)
 	}
+}
+
+// A user who makes changes all the time is blocked at once, and so is everything else that ends their rights. The block
+// still waits for a change that runs.
+func TestBlockDuringChanges(t *testing.T) {
+	db := dbtest.New(t)
+	var user LocalUser
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
+		user, _, err = AddLocalUser(t.Context(), tx, NewLocalUser{Username: "ada", Destination: Main}, operator)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	local := func(ctx context.Context, f func(tx pgx.Tx) error) error { return pgx.BeginFunc(ctx, db, f) }
+	ends := map[string]func(context.Context) error{
+		"on the host": func(ctx context.Context) error { _, err := Block(ctx, db, user.ID, true, operator); return err },
+		"with the API": func(ctx context.Context) error {
+			return local(ctx, func(tx pgx.Tx) error {
+				yes := true
+				_, err := ChangeLocalUser(ctx, tx, user.ID, LocalUserChange{Blocked: &yes}, operator)
+				return err
+			})
+		},
+		"new setup code": func(ctx context.Context) error {
+			return local(ctx, func(tx pgx.Tx) error { _, _, err := NewSetupCode(ctx, tx, user.ID, operator); return err })
+		},
+	}
+
+	// The change of a user, up to the point where the rights are checked.
+	change := func(ctx context.Context, meanwhile func()) error {
+		return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+			if err := Recheck(ctx, tx, User{ID: user.ID, Source: "https://sso"}); err != nil && !errors.Is(err, ErrBlocked) {
+				return err
+			}
+			meanwhile()
+			return nil
+		})
+	}
+	for name, end := range ends {
+		if err := change(t.Context(), func() {
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			if err := end(ctx); err == nil {
+				t.Errorf("%s: it did not wait for the change that runs", name)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var all sync.WaitGroup
+	for range 12 { // of 16 connections
+		all.Go(func() {
+			for ctx.Err() == nil {
+				if err := change(ctx, func() {}); err != nil && ctx.Err() == nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	time.Sleep(200 * time.Millisecond)
+	for range 5 {
+		for name, end := range ends {
+			begin := time.Now()
+			if err := end(t.Context()); err != nil || time.Since(begin) > time.Second {
+				t.Errorf("%s: after %s: %v", name, time.Since(begin), err)
+			}
+		}
+		if t.Failed() {
+			break
+		}
+	}
+	stop()
+	all.Wait()
 }
 
 func TestSearch(t *testing.T) {

@@ -255,14 +255,36 @@ func (u *User) readGrants(ctx context.Context, db querier) error {
 // ErrNotPermitted means that the user does not have the permission any more.
 var ErrNotPermitted = errors.New("the user does not have the permission")
 
+// lockUser waits until no change of this user runs any more, and then lets nobody start one until tx ends. Everything
+// that blocks or unblocks a user needs it, and so does a new setup code.
+//
+// It is shared for the changes themselves, so that those of one user do not wait for each other. A shared lock on the row
+// would not do: each new one is given at once, and a user who makes changes all the time could not be blocked. Here, new
+// ones wait behind a block.
+//
+// The order of the locks: Recheck for the caller, then lockUser for somebody else or grantsLock and groupsLock, then rows.
+// Two admins who block each other at the same time still wait for each other. The database ends one of the two, and it
+// runs again.
+func lockUser(ctx context.Context, tx pgx.Tx, user string, shared bool) error {
+	lock := "pg_advisory_xact_lock"
+	if shared {
+		lock += "_shared"
+	}
+	_, err := tx.Exec(ctx, "SELECT "+lock+"(hashtextextended($1, 0))", "user "+user)
+	return err
+}
+
 // Recheck reports in the transaction of a change whether the user may still make it: between Identify and the change,
 // the user can take as long as they like to send the request. needs lists permissions, one of which is enough. Until
 // the transaction ends, the user cannot be blocked.
 func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error {
+	if err := lockUser(ctx, tx, u.ID, true); err != nil {
+		return fmt.Errorf("check user: %w", err)
+	}
 	var blocked bool
 	if err := tx.QueryRow(ctx, `
 		SELECT blocked_at IS NOT NULL OR EXISTS (SELECT FROM service_accounts WHERE user_id = $1 AND disabled_at IS NOT NULL)
-		FROM users WHERE id = $1 FOR SHARE`, u.ID).Scan(&blocked); err != nil {
+		FROM users WHERE id = $1`, u.ID).Scan(&blocked); err != nil {
 		return fmt.Errorf("check user: %w", err)
 	}
 	if !blocked && u.Source == Local {
@@ -339,6 +361,9 @@ func Block(ctx context.Context, db *pgxpool.Pool, who string, block bool, by aud
 		}
 		if len(found) != 1 {
 			return audit.Event{}, errNotOne
+		}
+		if err := lockUser(ctx, tx, found[0].ID, false); err != nil {
+			return audit.Event{}, err
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE users SET blocked_by = NULL,

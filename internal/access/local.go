@@ -230,6 +230,9 @@ func ChangeLocalUser(ctx context.Context, tx pgx.Tx, user string, c LocalUserCha
 
 // lockLocalUser lets one transaction at a time change a local user, a block on the host included.
 func lockLocalUser(ctx context.Context, tx pgx.Tx, user string) error {
+	if err := lockUser(ctx, tx, user, false); err != nil {
+		return fmt.Errorf("change local user: %w", err)
+	}
 	tag, err := tx.Exec(ctx, "SELECT FROM users WHERE id = $1 AND issuer = $2 FOR UPDATE", user, Local)
 	if err != nil {
 		return fmt.Errorf("change local user: %w", err)
