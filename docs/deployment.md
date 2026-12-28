@@ -271,7 +271,7 @@ A restored database is out of date: users that you blocked after the backup can 
 
     Repeat each change in the browser or with the API. For `local_user.setup_code`, create a new setup code, because the old password works again. For `submission.cancel`, reject the file, because an admin cannot cancel it.
 
-    Files whose release was stopped are in the release queue under **Needs a retry**. Packstation evaluates them again when you retry them after step 6. Reject those that should not be released.
+    Files whose release was stopped are in **Shipments** under **Needs a retry**. Packstation evaluates them again when you retry them after step 6. Reject those that should not be released.
 
     Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers.
 

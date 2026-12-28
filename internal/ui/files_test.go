@@ -58,7 +58,7 @@ func TestShowFiles(t *testing.T) {
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/files")
 	has(t, "list", text(w), "data[U&#43;202E].zip 48.2 MB Waiting for scan 28 Dec 2026, 10:00", "&lt;b&gt;.csv 48.2 MB Released", "c.bin 48.2 MB Rejected Not for this group", "d.bin Uploading 28 Dec", "SOMETHING_NEW")
-	has(t, "list", w.Body.String(), `href="/files/sub_1"`, `<td></td><td class="out" data-label="State"><span class="state t-ok">`, `href="/files?cursor=n%2B1">Older files`, `<a href="/files" aria-current="page">Your files</a>`)
+	has(t, "list", w.Body.String(), `href="/files/sub_1"`, `<td></td><td class="out" data-label="State"><span class="state t-ok">`, `href="/files?cursor=n%2B1">Older files`, `<a href="/files" aria-current="page">My Parcels</a>`)
 	hasNot(t, "list", w.Body.String(), "Newest files", "Administration")
 
 	w = ask(h, "GET", "/files?cursor=n%2B1")

@@ -1,4 +1,4 @@
-{{define "content"}}{{with .Page}}<div class="narrow centred" id="upload"><a class="back" href="/files">{{template "icon" "back"}}Your files</a>
+{{define "content"}}{{with .Page}}<div class="narrow centred" id="upload"><a class="back" href="/files">{{template "icon" "back"}}My Parcels</a>
 <div class="page-head"><h1>Upload a file</h1></div>
 <noscript><div class="notice t-stop gap-under">{{template "icon" "alert"}}<div><strong>Uploads need JavaScript</strong></div></div></noscript>
 <div class="transfer stopped" data-to="{{.Upload.Path}}" data-file="{{.Address}}" data-name="{{.Name}}">
@@ -12,7 +12,7 @@
 <template data-answer="too_large">{{template "refused" "stop"}}<strong>Not uploaded, the file is too large</strong><p>Up to {{.Max}}</p><a class="btn" href="/files/new">Choose another file</a></div></div></template>
 <template data-answer="state_conflict">{{template "refused" "stop"}}<strong>Not uploaded, this took more than an hour</strong><a class="btn" href="/files/new">Start again</a></div></div></template>
 <template data-answer="upload_in_progress">{{template "refused" "wait"}}<strong>Another upload of this file is still running</strong><button class="btn" type="button" data-again>Retry</button></div></div></template>
-<template data-answer="quarantine_bytes">{{template "refused" "wait"}}<strong>Not uploaded, you use <span data-used></span> of <span data-max></span></strong><p>A file counts until it is deleted, some days after the decision</p><a class="btn" href="/files">Show your files</a></div></div></template>
+<template data-answer="quarantine_bytes">{{template "refused" "wait"}}<strong>Not uploaded, you use <span data-used></span> of <span data-max></span></strong><p>A file counts until it is deleted, some days after the decision</p><a class="btn" href="/files">My Parcels</a></div></div></template>
 <template data-answer="running_uploads">{{template "refused" "wait"}}<strong>Not uploaded</strong><p data-message></p><button class="btn" type="button" data-again>Retry</button></div></div></template>
 <template data-answer="storage_full">{{template "refused" "stop"}}<strong>Not uploaded, Packstation is full</strong><p>Tell an administrator</p><p class="value">Request <span data-request></span></p><button class="btn" type="button" data-again>Retry</button></div></div></template>
 <template data-answer="restore_mode">{{template "refused" "wait"}}<strong>Not uploaded, Packstation was restored from a backup</strong><p>It is being checked. Try again later.</p><button class="btn" type="button" data-again>Retry</button></div></div></template>

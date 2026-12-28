@@ -73,7 +73,7 @@ Members of `finance-leads` can only view and release files that a member of `fin
 - The groups of the uploader at the time of the upload count.
 - With several grants, a user can work on the files of all of them.
 - Only `releaser` can be limited. Admins always view all files.
-- The [release queue](release-queue.md) shows the limit next to its title.
+- [Shipments](release-queue.md) shows the limit next to its title.
 
 ## Display names for groups
 

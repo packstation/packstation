@@ -421,10 +421,10 @@ func (v *visit) places() []link {
 	}
 	var links []link
 	if v.me.has("submissions:release") {
-		links = append(links, link{Name: "Release queue", Path: "/queue"})
+		links = append(links, link{Name: "Shipments", Path: "/queue"})
 	}
 	if v.me.can("submissions:read-own") {
-		links = append(links, link{Name: "Your files", Path: "/files"})
+		links = append(links, link{Name: "My Parcels", Path: "/files"})
 	}
 	return v.mark(links)
 }

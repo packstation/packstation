@@ -91,7 +91,7 @@ See [Configuration](configuration.md#worker) for all settings.
 | Encrypted content, more than ClamAV can read, or an archive that it cannot open | `UNKNOWN`, with the part that was not scanned |
 | An error, or the scan took too long | None. The scan is repeated, see [Jobs](configuration.md#jobs). |
 
-ClamAV reads at most 2 GB of an archive after unpacking it. A larger one is `UNKNOWN`. The policy decides what happens to each result, see [Your files](files.md#states).
+ClamAV reads at most 2 GB of an archive after unpacking it. A larger one is `UNKNOWN`. The policy decides what happens to each result, see [My Parcels](files.md#states).
 
 Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. On a slow computer, increase these three times together: `MaxScanTime` in `clamd.conf`, then `worker.maxScanTime` and `jobs.maxScanTime`, each longer than the one before.
 

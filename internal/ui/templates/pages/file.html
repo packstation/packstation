@@ -1,4 +1,4 @@
-{{define "content"}}{{with .Page}}<a class="back" href="{{if .Mine}}/files{{else}}/queue{{end}}">{{template "icon" "back"}}{{if .Mine}}Your files{{else}}Release queue{{end}}</a>
+{{define "content"}}{{with .Page}}<a class="back" href="{{if .Mine}}/files{{else}}/queue{{end}}">{{template "icon" "back"}}{{if .Mine}}My Parcels{{else}}Shipments{{end}}</a>
 <header class="title" data-live="{{.Address}}"><h1><bdi>{{visible .Name}}</bdi></h1><dl class="meta"><div><dt class="vh">State</dt><dd>{{template "state" .Condition}}</dd></div>
 {{if not .Mine}}<div><dt>By</dt><dd>{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}, {{.}}{{end}}</dd></div>
 {{with .Uploader.Email}}<div><dt class="vh">Email of the uploader</dt><dd><a href="mailto:{{.}}">{{visible .}}</a></dd></div>{{end}}{{end}}{{with .Size}}<div><dt>Size</dt><dd class="value">{{.}}</dd></div>{{end}}</dl></header>

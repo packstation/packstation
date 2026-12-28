@@ -3,7 +3,7 @@
 Packstation is a secure file gateway. Uploaded files are quarantined, scanned, and released by policy or approval before they can be downloaded.
 
 > [!WARNING]
-> Packstation is in early development. Sign-in, roles, audit events, uploads to quarantine, scans with ClamAV and releases work. Downloads work only through the API. The web interface shows your files, the release queue, users, groups, roles, workers and audit events.
+> Packstation is in early development. Sign-in, roles, audit events, uploads to quarantine, scans with ClamAV and releases work. Downloads work only through the API. The web interface shows My Parcels, Shipments, users, groups, roles, workers and audit events.
 
 ## How it works
 
@@ -25,8 +25,8 @@ Read it at [packstation.github.io/packstation](https://packstation.github.io/pac
 - [Roles](docs/roles.md): roles and how to grant them.
 - [Uploads](docs/uploads.md): upload files in the browser or with the API.
 - [Compliance form](docs/compliance-form.md): ask questions about each upload.
-- [Your files](docs/files.md): follow and withdraw uploads.
-- [Release queue](docs/release-queue.md): find the files that wait for a decision.
+- [My Parcels](docs/files.md): follow and withdraw uploads.
+- [Shipments](docs/release-queue.md): find the files that wait for a decision.
 - [Workers](docs/workers.md): scan files with ClamAV.
 - [Audit events](docs/audit-events.md): search and export events.
 - [Monitoring](docs/monitoring.md): metrics for Prometheus, and alerts.
