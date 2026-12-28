@@ -1,0 +1,83 @@
+# A worker with ClamAV. See docs/workers.md. The join token is in the file secrets/join-token. Set these variables, for
+# example in a file .env next to this one:
+#   PACKSTATION_IMAGE       the image of Packstation, the same version as on the main instance
+#   PACKSTATION_WORKER_URL  https://<host of the main instance>:9443
+name: packstation-worker
+
+x-locked: &locked
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  worker:
+    <<: *locked
+    image: ${PACKSTATION_IMAGE:?}
+    command: worker
+    environment:
+      PACKSTATION_WORKER_URL: ${PACKSTATION_WORKER_URL:?}
+      PACKSTATION_WORKER_JOIN_TOKEN_FILE: /run/secrets/join-token
+      PACKSTATION_WORKER_DIR: /var/lib/packstation/worker
+      PACKSTATION_WORKER_CLAMAV: tcp://clamav:3310
+    secrets: [join-token]
+    networks: [main, scan]
+    volumes: ["worker:/var/lib/packstation/worker"]
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 100
+
+  # It reads files from people you may not trust, so it reaches nothing but the worker.
+  clamav:
+    <<: *locked
+    image: &clamav docker.io/clamav/clamav:1.5.5@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
+    user: clamav
+    # After a crash, old files are left. When the disk is full, ClamAV can call an archive clean that it could not unpack.
+    entrypoint: [sh, -c, "rm -rf /var/log/clamav/* && exec clamd --config-file=/etc/clamav/clamd.conf"]
+    environment:
+      TMPDIR: /var/log/clamav # belongs to this user in the image. With Podman, /tmp would be in memory.
+      TZ: UTC
+    depends_on:
+      signatures: {condition: service_healthy}
+    networks: [scan]
+    volumes:
+      - ../clamd.conf:/etc/clamav/clamd.conf:ro,z
+      - signatures:/var/lib/clamav:ro
+      - scanning:/var/log/clamav # the files while they are scanned, up to 16 GB
+    mem_limit: 5g
+    cpus: 2
+    pids_limit: 100
+
+  signatures:
+    <<: *locked
+    image: *clamav
+    user: clamav
+    entrypoint:
+      - sh
+      - -c
+      - cp /etc/clamav/packstation.ldb /var/lib/clamav/ && exec freshclam --daemon --foreground --stdout --config-file=/etc/clamav/freshclam.conf
+    healthcheck:
+      test: [CMD, test, -s, /var/lib/clamav/packstation.ldb]
+      interval: 5s
+    networks: [updates]
+    volumes:
+      - ../freshclam.conf:/etc/clamav/freshclam.conf:ro,z
+      - ../packstation.ldb:/etc/clamav/packstation.ldb:ro,z
+      - signatures:/var/lib/clamav # the first start copies the signatures of the image into it
+    mem_limit: 2g
+    cpus: 1
+    pids_limit: 20
+
+secrets:
+  join-token: {file: ./secrets/join-token}
+
+networks:
+  main: # to the main instance; together with main.yaml, it has no way to the internet
+  updates: # to the servers with the signatures
+  scan:
+    internal: true
+
+volumes:
+  worker:
+  signatures:
+  scanning:

@@ -1,0 +1,14 @@
+# Settings of the main instance. See docs/configuration.md. main.yaml sets the addresses, directories and the database.
+# Do not write secrets into this file.
+ui:
+  publicUrl: https://packstation.example.org
+  timeZone: UTC
+
+auth:
+  local:
+    enabled: true
+  # To sign in with an identity provider, see docs/sign-in.md and the comments in main.yaml.
+  # oidc:
+  #   issuer: https://sso.example.org
+  #   apiAudiences: [packstation]
+  #   clientId: packstation

@@ -20,6 +20,12 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 - The name and the scanners cannot be changed. Remove the worker and register it again.
 - A join token works once and for one hour.
 
+## Start a worker with Compose
+
+[deploy/compose/worker.yaml](../deploy/compose/worker.yaml) runs a worker, ClamAV and the updates of its signatures. See [Deployment](deployment.md#add-a-worker) for the steps.
+
+The rest of this page is for a worker without Compose.
+
 ## Set up ClamAV
 
 1. Use the settings in [deploy/clamd.conf](../deploy/clamd.conf).

@@ -17,6 +17,7 @@ Every step is recorded as an audit event.
 ## Documentation
 
 - [Getting started](docs/getting-started.md): run Packstation locally.
+- [Deployment](docs/deployment.md): run Packstation on a server with Compose.
 - [Configuration](docs/configuration.md): all settings.
 - [Sign-in](docs/sign-in.md): connect your identity provider, or create local users.
 - [Roles](docs/roles.md): roles and how to grant them.

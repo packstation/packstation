@@ -80,7 +80,7 @@ wait_for dex curl -fs "$dex/.well-known/openid-configuration"
 cat >"$dir/main" <<TEXT
 PACKSTATION_LISTEN=:8080
 PACKSTATION_INTERNAL_LISTEN=:9443
-PACKSTATION_KEYS_DIR=/keys
+PACKSTATION_KEYS_DIR=/var/lib/packstation/keys
 PACKSTATION_DATABASE_URL=postgres://packstation:e2e@db/packstation?sslmode=disable
 PACKSTATION_OIDC_ISSUER=$issuer
 PACKSTATION_OIDC_ALLOW_HTTP=true
@@ -97,7 +97,7 @@ PACKSTATION_${s}_S3_SECRET_KEY=e2e-secret
 PACKSTATION_${s}_S3_ALLOW_HTTP=true
 TEXT
 done
-main=("${locked[@]}" --memory 512m --env-file "$dir/main" --mount "type=volume,src=$name-keys,dst=/keys,U=true")
+main=("${locked[@]}" --memory 512m --env-file "$dir/main" -v "$name-keys:/var/lib/packstation")
 once() { podman run --rm --network "$name-data" "${main[@]}" "$@"; }
 once -e PACKSTATION_DATABASE_MIGRATION_URL='postgres://packstation_owner:e2e@db/packstation?sslmode=disable' "$IMAGE" migrate
 once "$IMAGE" init --admin-group research/admins
@@ -118,11 +118,11 @@ join=$(curl -fsS -H "Authorization: Bearer $(token ada)" -H 'Content-Type: appli
   -d '{"kind": "worker", "name": "scanner-1", "scanners": ["clamav"]}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["join_token"]["value"])')
 cat >"$dir/worker" <<TEXT
 PACKSTATION_WORKER_URL=https://main:9443
-PACKSTATION_WORKER_DIR=/worker
+PACKSTATION_WORKER_DIR=/var/lib/packstation
 PACKSTATION_WORKER_JOIN_TOKEN=$join
 PACKSTATION_WORKER_CLAMAV=tcp://clamav:3310
 TEXT
-start worker --network "$name-scan" "${locked[@]}" --memory 256m --env-file "$dir/worker" --mount "type=volume,src=$name-worker,dst=/worker,U=true" "$IMAGE" worker
+start worker --network "$name-scan" "${locked[@]}" --memory 256m --env-file "$dir/worker" -v "$name-worker:/var/lib/packstation" "$IMAGE" worker
 
 # ClamAV reads files from attackers. It is in the same network as the worker, and has tools to try this with.
 reach() { podman exec "$name-clamav" nc -z -w 2 "$1" "$2" >/dev/null 2>&1; }
