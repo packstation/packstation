@@ -278,7 +278,7 @@ func TestDeleteGroup(t *testing.T) {
 			t.Errorf("%s: %v, want %q", what, err, want)
 		}
 	}
-	inUse("policy", "the policy", "a", "local:team")
+	inUse("policy", "policy", "a", "local:team")
 	g, err := grant(t, db, NewGrant{Role: "auditor", Group: "local:team"})
 	if err != nil {
 		t.Fatal(err)
@@ -286,10 +286,10 @@ func TestDeleteGroup(t *testing.T) {
 	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: "local:other"}); err != nil {
 		t.Fatal(err)
 	}
-	inUse("grant", "a grant", "a")
-	inUse("grant and policy", "a grant, the policy", "local:team")
+	inUse("grant", "grant", "a")
+	inUse("grant and policy", "grant, policy", "local:team")
 	run("UPDATE grants SET expires_at = now() + interval '1 hour' WHERE id = $1", g.ID)
-	inUse("grant with an end", "a grant")
+	inUse("grant with an end", "grant")
 	run("UPDATE grants SET expires_at = now() - interval '1 hour' WHERE id = $1", g.ID)
 
 	// A release, from the approval to its end.
@@ -299,12 +299,12 @@ func TestDeleteGroup(t *testing.T) {
 	run(`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, evaluated_at)
 		VALUES ('evl_1', 'sub_1', true, 1, repeat('a', 64), '{}', '{}', '{"uploader": false, "users": [], "groups": ["x", "local:team"]}', '{main}', 'REQUIRE_APPROVAL', 'default', now())`)
 	run("INSERT INTO authorizations (id, evaluation_id, releaser) VALUES ('aut_1', 'evl_1', $1)", id)
-	inUse("releasing", "a release")
+	inUse("releasing", "release")
 	run("UPDATE submissions SET state = 'RELEASE_FAILED'")
-	inUse("a release that can be tried again", "a release")
+	inUse("a release that can be tried again", "release")
 	run("INSERT INTO releases (id, submission_id, authorization_id, storage_key) VALUES ('rel_1', 'sub_1', 'aut_1', 'k')")
 	run("UPDATE submissions SET state = 'RELEASED'")
-	inUse("released", "a release")
+	inUse("released", "release")
 	run("UPDATE releases SET status = 'revoked'")
 
 	if err := deleteGroup(t, db, team.ID, "a"); err != nil {

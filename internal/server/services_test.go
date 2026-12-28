@@ -325,6 +325,9 @@ func TestResponsibleGroupIsInUse(t *testing.T) {
 	if !strings.Contains(string(who), `"kind":"packstation"`) || !strings.Contains(string(who), `"kind":"directory"`) {
 		t.Errorf("responsible: %s", who)
 	}
+	if by := call(t, h, admin, "GET", "/api/v1/groups/"+group, "").body["used_by"]; fmt.Sprint(by) != "[service_account]" {
+		t.Errorf("used by %v", by)
+	}
 	used := call(t, h, admin, "DELETE", "/api/v1/groups/"+group, "")
 	if expect(t, "in use", used, 409, "in_use"); !strings.Contains(used.Body.String(), "a service account") {
 		t.Errorf("answer: %s", used.Body)

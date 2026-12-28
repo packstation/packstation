@@ -417,7 +417,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 	want := map[string]string{
 		"GET /api/v1/users": "user.list", "GET /api/v1/users/{id}/access": "user.read_access", "GET /api/v1/groups": "group.list", "GET /api/v1/events": "event.list",
 		"GET /api/v1/grants": "grant.list", "POST /api/v1/grants": "grant.create", "DELETE /api/v1/grants/{id}": "grant.delete",
-		"POST /api/v1/groups": "group.create", "PATCH /api/v1/groups/{id}": "group.update",
+		"POST /api/v1/groups": "group.create", "GET /api/v1/groups/{id}": "group.read", "PATCH /api/v1/groups/{id}": "group.update",
 		"DELETE /api/v1/groups/{id}": "group.delete", "GET /api/v1/groups/{id}/members": "group.list_members",
 		"POST /api/v1/groups/{id}/members": "group.add_member", "DELETE /api/v1/groups/{id}/members/{member}": "group.remove_member",
 		"GET /api/v1/service-accounts": "service_account.list", "POST /api/v1/service-accounts": "service_account.create",
@@ -771,12 +771,22 @@ func TestPackstationGroups(t *testing.T) {
 		}
 	}
 	save(policy.First+"rules: [{name: r, audienceGroups: [local:team], release: deny}]\n", 1)
+	usedBy := func(what, id, want string) {
+		t.Helper()
+		a := call(t, h, admin, "GET", "/api/v1/groups/"+id, "")
+		if got, _ := json.Marshal(a.body["used_by"]); a.Code != 200 || string(got) != want {
+			t.Errorf("%s: %d %s, want %s", what, a.Code, a.Body, want)
+		}
+	}
+	usedBy("in the policy", team, `["policy"]`)
 	a := call(t, h, admin, "DELETE", "/api/v1/groups/"+team, "")
 	if expect(t, "in the policy", a, 409, "in_use"); a.body["message"] != "This group is still used by the policy." {
 		t.Errorf("got %s", a.Body)
 	}
 	save(policy.First, 2)
+	usedBy("not in use", team, `[]`)
 	expect(t, "delete", call(t, h, admin, "DELETE", "/api/v1/groups/"+team, ""), 204, "")
+	expect(t, "read a deleted group", call(t, h, admin, "GET", "/api/v1/groups/"+team, ""), 404, "not_found")
 	expect(t, "the name again", call(t, h, admin, "POST", "/api/v1/groups", `{"name":"local:team"}`), 422, "invalid")
 }
 

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,10 +16,17 @@ import (
 	"github.com/podcd/packstation/internal/policy"
 )
 
-func (a *api) searchGroups(w http.ResponseWriter, r *http.Request, _ caller) error {
-	text, err := searchText(r)
-	if err != nil {
-		return err
+func (a *api) searchGroups(w http.ResponseWriter, r *http.Request, c caller) error {
+	text := "" // all groups
+	if r.URL.Query().Has("q") {
+		var err error
+		if text, err = searchText(r); err != nil {
+			return err
+		}
+	} else if !c.Can(access.RBACManage) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
+		defer cancel()
+		return a.refuse(ctx, r, c)
 	}
 	limit, after, err := paging[access.Group](r)
 	if err != nil {
@@ -32,6 +40,44 @@ func (a *api) searchGroups(w http.ResponseWriter, r *http.Request, _ caller) err
 		return access.Group{Name: last.Name, DisplayName: last.DisplayName}
 	})
 	return nil
+}
+
+func (a *api) readGroup(w http.ResponseWriter, r *http.Request, _ caller) error {
+	g, err := access.ReadGroup(r.Context(), a.DB, r.PathValue("id"))
+	if err != nil {
+		return groupProblem(err, "name")
+	}
+	answer := struct {
+		access.Group
+		UsedBy []string `json:"used_by,omitzero"` // left out for a group that cannot be deleted at all
+	}{Group: g}
+	if g.Managed() {
+		err := pgx.BeginFunc(r.Context(), a.DB, func(tx pgx.Tx) error {
+			inPolicy, err := groupsInPolicy(r.Context(), tx)
+			if err != nil {
+				return err
+			}
+			answer.UsedBy, err = access.UsedBy(r.Context(), tx, g, inPolicy)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
+	write(w, http.StatusOK, answer)
+	return nil
+}
+
+func groupsInPolicy(ctx context.Context, tx pgx.Tx) ([]string, error) {
+	inForce, err := policy.Current(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := policy.Parse(inForce.Document)
+	if err != nil {
+		return nil, err
+	}
+	return p.Groups(), nil
 }
 
 func (a *api) createGroup(w http.ResponseWriter, r *http.Request, c caller) error {
@@ -89,15 +135,11 @@ func (a *api) updateGroup(w http.ResponseWriter, r *http.Request, c caller) erro
 
 func (a *api) deleteGroup(w http.ResponseWriter, r *http.Request, c caller) error {
 	err := a.change(r, c, func(tx pgx.Tx) error {
-		inForce, err := policy.Current(r.Context(), tx)
+		inPolicy, err := groupsInPolicy(r.Context(), tx)
 		if err != nil {
 			return err
 		}
-		p, err := policy.Parse(inForce.Document)
-		if err != nil {
-			return err
-		}
-		return access.DeleteGroup(r.Context(), tx, r.PathValue("id"), p.Groups(), c.source)
+		return access.DeleteGroup(r.Context(), tx, r.PathValue("id"), inPolicy, c.source)
 	})
 	if err != nil {
 		return groupProblem(err, "name")
@@ -176,7 +218,12 @@ func readDisplayName(s *string) (string, []field) {
 // groupProblem explains what is wrong with a group. nameField is the field of the request that has the name.
 func groupProblem(err error, nameField string) error {
 	if used := (*access.InUseError)(nil); errors.As(err, &used) {
-		return &problem{status: http.StatusConflict, code: "in_use", message: "This group is still used by " + strings.Join(used.By, " and ") + "."}
+		names := map[string]string{"grant": "a grant", "policy": "the policy", "release": "a release", "service_account": "a service account"}
+		var by []string
+		for _, what := range used.By {
+			by = append(by, names[what])
+		}
+		return &problem{status: http.StatusConflict, code: "in_use", message: "This group is still used by " + strings.Join(by, " and ") + "."}
 	}
 	switch {
 	case errors.Is(err, access.ErrNoGroup):
