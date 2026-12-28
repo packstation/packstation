@@ -45,7 +45,27 @@ func (u *ui) showUploadForm(v *visit) error {
 	if !v.me.can("submissions:create") {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
-	return v.show(http.StatusOK, "upload-new", uploadTitle, u.newUploadForm())
+	f := u.newUploadForm()
+	if id := v.r.URL.Query().Get("from"); id != "" {
+		var old file
+		if err := v.call(http.MethodGet, "/api/v1/submissions/"+url.PathEscape(id), nil, &old); err != nil {
+			return err
+		}
+		f.request(old)
+	}
+	return v.show(http.StatusOK, "upload-new", uploadTitle, f)
+}
+
+// request fills the form with what was asked for with an earlier file.
+func (f *uploadForm) request(from file) {
+	a := from.Audience
+	if a == nil {
+		return
+	}
+	f.Self = a.Uploader
+	for _, g := range a.Groups {
+		f.Groups.Chosen = append(f.Groups.Chosen, entry{Group: true, ID: g.Name, Title: g.title()})
+	}
 }
 
 func (u *ui) createFile(v *visit) error {

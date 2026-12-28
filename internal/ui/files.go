@@ -177,6 +177,7 @@ type filePage struct {
 	Open     bool // the request is still to be decided
 	Can      bool // the file can be withdrawn
 	Scan     bool // a new scan can be started
+	Replace  bool // the upload form can start with what was asked for
 	Withdraw bool // the question
 	Problem  string
 }
@@ -210,6 +211,8 @@ func (u *ui) drawFile(v *visit, status int, ask bool, problem string) error {
 	page.Open = f.open() || f.State == "EVALUATING" || f.State == "RELEASING" || f.State == "RELEASE_FAILED"
 	page.Can = page.Mine && f.open() && v.me.can("submissions:cancel-own")
 	page.Withdraw = ask && page.Can
+	page.Replace = page.Mine && f.State == "REJECTED" && v.me.can("submissions:create") &&
+		(f.Audience == nil || len(f.Audience.Users) == 0) // the form offers groups only
 
 	var names []string
 	if a := f.Audience; a != nil {

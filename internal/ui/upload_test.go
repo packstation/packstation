@@ -31,6 +31,43 @@ func TestUploadForm(t *testing.T) {
 	}
 }
 
+func TestUploadNewVersion(t *testing.T) {
+	const toGroup = `,"requested_audience":{"uploader":false,"users":[],"groups":[{"id":"grp_1","name":"research","display_name":"Research"}]}`
+	const button = `href="/files/new?from=sub_1">Upload a new version`
+	rejected := sub("sub_1", "REJECTED", "data.zip", toGroup)
+	for name, c := range map[string]struct {
+		me, file string
+		button   bool
+	}{
+		"rejected":               {aSubmitter, rejected, true},
+		"no audience":            {aSubmitter, sub("sub_1", "REJECTED", "data.zip", `,"requested_audience":null`), true},
+		"audience with a user":   {aSubmitter, sub("sub_1", "REJECTED", "data.zip", ""), false},
+		"waiting":                {aSubmitter, sub("sub_1", "PENDING_RELEASE", "data.zip", toGroup), false},
+		"of somebody":            {aReleaser, rejected, false},
+		"without the permission": {strings.Replace(aSubmitter, `"submissions:create",`, "", 1), rejected, false},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneFile: "200 " + c.file, itsHistory: grants(received, started), itsScans: noGrants})
+		w := ask(h, "GET", "/files/sub_1")
+		if got := strings.Contains(w.Body.String(), button); w.Code != http.StatusOK || got != c.button {
+			t.Errorf("%s: %d, button %v", name, w.Code, got)
+		}
+	}
+
+	answers := map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + rejected}
+	h, _, _ := newUI(t, answers)
+	w := ask(h, "GET", "/files/new?from=sub_1")
+	has(t, "form", w.Body.String(), `name="self"><span>Me`, `name="groups_chosen"`, `data-title="Research"`, `name="filename" autocomplete="off">`)
+	hasNot(t, "form", w.Body.String(), "data.zip")
+	answers[oneFile] = "200 " + sub("sub_1", "REJECTED", "data.zip", `,"requested_audience":null`)
+	w = ask(h, "GET", "/files/new?from=sub_1")
+	has(t, "no audience", w.Body.String(), `name="self" checked`)
+	hasNot(t, "no audience", w.Body.String(), "groups_chosen")
+	answers[oneFile] = `404 {"code":"not_found","message":"x"}`
+	if w := ask(h, "GET", "/files/new?from=sub_1"); w.Code != http.StatusNotFound {
+		t.Errorf("unknown file: %d", w.Code)
+	}
+}
+
 func TestCreateFile(t *testing.T) {
 	const file = "filename=data.zip&size=1000"
 	for name, c := range map[string]struct {

@@ -14,6 +14,7 @@
 {{end}}</ol></section>
 {{if .Open}}<div class="rule t-wait"></div><section class="request" aria-labelledby="asked"><h2 id="asked">Requested</h2><dl class="facts"><div><dt>For</dt><dd>{{with .Audience}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</dd></div><div><dt>Download from</dt><dd>{{.Places}}</dd></div></dl>
 {{if or .Can .Scan}}<div class="row">{{if .Scan}}<form method="post" action="{{.Address}}/scan"><button class="btn btn-primary" type="submit">Scan again</button></form>{{end}}
-{{- if .Can}}{{if .Upload}}<a class="btn btn-primary" href="{{.Address}}/upload">Choose the file</a>{{end}}<a class="btn btn-stop" id="withdraw" href="{{.Address}}?withdraw">Withdraw file</a>{{end}}</div>{{end}}</section>{{end}}</div>{{end}}{{end}}
+{{- if .Can}}{{if .Upload}}<a class="btn btn-primary" href="{{.Address}}/upload">Choose the file</a>{{end}}<a class="btn btn-stop" id="withdraw" href="{{.Address}}?withdraw">Withdraw file</a>{{end}}</div>{{end}}</section>
+{{else if .Replace}}<div class="rule t-stop"></div><div class="request"><div class="row"><a class="btn btn-primary" href="/files/new?from={{.ID}}">Upload a new version</a></div></div>{{end}}</div>{{end}}{{end}}
 
 {{define "rows"}}<dl class="facts">{{range $row := .}}<div><dt>{{.Name}}</dt><dd>{{with .State}}{{template "state" .}}{{end}}{{.Text}}{{with .Value}}<span class="value">{{.}}</span>{{end}}{{with .Small}}<small>{{.}}</small>{{end}}{{with .More}}<details><summary>{{len .}} more</summary><ul{{if $row.Value}} class="value"{{end}}>{{range .}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</dd></div>{{end}}</dl>{{end}}
