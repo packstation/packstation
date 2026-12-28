@@ -728,14 +728,19 @@ func TestTheHoldOfACopy(t *testing.T) {
 		submission, _ := e.file()
 		store, started, _ := blocking(e.Store)
 		m := *e.Releases
-		m.Store, m.Queue = store, queue.New(e.DB, queue.Config{Hold: hold, Attempts: 3})
+		const long = 6 * time.Second // to see that the copy does not go on until the end of it
+		m.Store, m.Queue = store, queue.New(e.DB, queue.Config{Hold: long, Attempts: 3})
+		begin := time.Now()
 		done := make(chan struct{})
 		go func() { defer close(done); _, _ = m.attempt(t.Context(), "main-slow") }()
 		<-started
 		e.expire()
 		e.attempt(true) // by another server
 		select {
-		case <-done: // the first one has noticed it
+		case <-done: // the first one has noticed it, when it wanted to extend the job
+			if took := time.Since(begin); took > long*3/4 {
+				t.Errorf("the copy went on for %s without the job", took)
+			}
 		case <-time.After(20 * time.Second):
 			t.Fatal("the copy goes on without the job")
 		}
@@ -845,6 +850,33 @@ func TestFailedExtensions(t *testing.T) {
 			}
 			e.released(submission)
 		})
+	}
+}
+
+// The answer to an extension is late, and after it the database does not answer. The time of the job counts from when the
+// extension was asked for, because somebody else can have the job after that.
+func TestSlowExtension(t *testing.T) {
+	const hold = 3 * time.Second
+	e := setup(t, queue.Config{Hold: hold, Attempts: 2})
+	submission, _ := e.file()
+	dbtest.AsOwner(t, e.DB, `CREATE SEQUENCE extensions; GRANT USAGE ON SEQUENCE extensions TO PUBLIC;
+		CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN CASE nextval('extensions') WHEN 1 THEN NULL; WHEN 2 THEN PERFORM pg_sleep(1.5); ELSE RAISE 'refused'; END CASE; RETURN NULL; END $$;
+		CREATE TRIGGER slow BEFORE UPDATE OF held_until ON jobs FOR EACH STATEMENT EXECUTE FUNCTION slow()`) // the first one takes the job
+	var stopped time.Time
+	m := *e.Releases
+	m.Store = &faulty{Store: e.Store, create: func(ctx context.Context, _ string, _ io.Reader) error {
+		<-ctx.Done()
+		stopped = time.Now()
+		return ctx.Err()
+	}}
+	begin := time.Now()
+	if _, err := m.attempt(t.Context(), "main-test"); err != nil {
+		t.Fatal(err)
+	}
+	// Asked for after a third of the first hold, so the job ends one hold later. From the answer, it would be 1.5 s more.
+	if took := stopped.Sub(begin); took < hold || took > hold/3+hold+750*time.Millisecond || e.state(submission) != "RELEASING" {
+		skipIfClockSet(t, begin)
+		t.Errorf("the copy stopped after %s, state %s", took, e.state(submission))
 	}
 }
 

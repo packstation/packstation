@@ -734,6 +734,34 @@ func TestRetryARelease(t *testing.T) {
 			t.Errorf("released to %s", got)
 		}
 	})
+	// A rule has released the file. Then a group of the identity provider joins a group that needs an approval, and nobody
+	// knows if the uploader is in it, because their token did not name the groups. The policy itself is the same.
+	t.Run("a person has to decide now", func(t *testing.T) {
+		s := newScanning(t)
+		call(t, s, "ada:staff", "GET", "/api/v1/me", "") // now the group staff is known
+		group := text(call(t, s, admin, "POST", "/api/v1/groups", `{"name":"local:watched"}`), "id")
+		s.policy(strings.Replace(byHand, "default:", `rules:
+  - {name: ask, uploaderGroups: ["local:watched"], audienceGroups: [staff], destinations: [main], release: approval}
+  - {name: fast, audienceGroups: [staff], destinations: [main], release: automatic}
+default:`, 1))
+		kim := text(call(t, s, "kim:external", "GET", "/api/v1/me", ""), "id")
+		expect(t, "role", call(t, s, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":"submitter","user_id":%q}`, kim)), 201, "")
+		id := text(call(t, s, "kim", "POST", submissions, `{"filename":"a","requested_audience":{"groups":["staff"]}}`), "id")
+		expect(t, "upload", call(t, s, "kim", "PUT", contentOf(id), "data"), 200, "")
+		key := s.value("SELECT storage_key FROM objects WHERE submission_id = $1", id)
+		s.store.put(key, []byte("evil"), time.Now())
+		s.scan("CLEAN")
+		s.copied(id, "RELEASE_FAILED")
+		s.store.put(key, []byte("data"), time.Now())
+
+		expect(t, "member", call(t, s, admin, "POST", "/api/v1/groups/"+group+"/members", `{"group":"external"}`), 201, "")
+		expect(t, "retry", retry(s, id), 409, "evaluation_outdated")
+		if s.state(id) != "PENDING_RELEASE" || s.value("SELECT reason_code FROM evaluations WHERE id = $1", s.evaluation(id)) != "uploader_groups_unknown" {
+			t.Errorf("state %s", s.state(id))
+		}
+		expect(t, "release", s.release("bob:leads", id, toStaff, ""), 202, "")
+		s.copied(id, "RELEASED")
+	})
 	t.Run("expiry has passed", func(t *testing.T) {
 		s := newScanning(t)
 		id, _ := failed(s, fmt.Sprintf(`,"expires_at":%q`, time.Now().Add(time.Hour).Format(time.RFC3339Nano)))
