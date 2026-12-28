@@ -2,7 +2,7 @@
 # example in a file .env next to this one:
 #   PACKSTATION_IMAGE       the image of Packstation. Update the main instance first, and then the workers.
 #   PACKSTATION_WORKER_URL  https://<host of the main instance>:9443
-name: packstation-worker
+name: packstation # as in compose.main.yaml, so that both files together are one project
 
 x-locked: &locked
   read_only: true
