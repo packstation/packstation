@@ -1,0 +1,172 @@
+// Opens every page that a link leads to, as an administrator, a releaser, a submitter and signed out, and the answers to
+// forms. Fails if axe-core finds a violation, if something is cut off or if a page scrolls sideways. scripts/test-pages.sh
+// starts it.
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+
+const { CHROME, PROFILE, URL: base, AXE } = process.env; // PROFILE is an empty folder
+const LOOKS = ['light', 'dark'].flatMap((theme) => [[theme, 1280, 900], [theme, 320, 640]]);
+const PER_KIND = 2; // pages that differ only in an ID
+const AT_LEAST = 60; // pages. Fewer mean that the check has lost its way.
+
+// --- Chrome, driven through a pipe
+
+const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-pipe', '--ignore-certificate-errors', '--hide-scrollbars',
+  '--no-first-run', '--disable-background-networking', '--disable-gpu', `--user-data-dir=${PROFILE}`, 'about:blank'],
+{ stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+process.on('exit', () => chrome.kill());
+chrome.on('exit', (code) => { console.error(`Chrome has stopped (${code})`); process.exit(1); });
+chrome.on('error', (e) => { console.error(`Chrome does not start: ${e.message}`); process.exit(1); });
+
+const answers = new Map();
+let session, loaded = () => {}, last = 0, rest = '';
+const problems = new Map(); // what: where
+const problem = (what, where) => problems.set(what, [...problems.get(what) ?? [], where]);
+let here = '';
+
+chrome.stdio[4].setEncoding('utf8').on('data', (text) => {
+  const parts = (rest + text).split('\0');
+  rest = parts.pop();
+  for (const { id, method, params, result, error } of parts.map((p) => JSON.parse(p))) {
+    if (id) answers.get(id)(error ? Promise.reject(new Error(error.message)) : result);
+    else if (method === 'Page.loadEventFired') loaded();
+    else if (method === 'Runtime.exceptionThrown') problem(`script: ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text}`, here);
+    else if (method === 'Network.responseReceived' && params.response.status >= 500) problem(`status ${params.response.status}`, params.response.url);
+  }
+});
+const cmd = (method, params = {}) => new Promise((resolve) => {
+  answers.set(++last, resolve);
+  chrome.stdio[3].write(`${JSON.stringify({ id: last, method, params, sessionId: session })}\0`);
+});
+const run = async (expression) => {
+  const { result, exceptionDetails: e } = await cmd('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (e) throw new Error(`${here}: ${e.exception?.description ?? e.text}`);
+  return result.value;
+};
+const loads = async (start) => { // runs start and waits for the page that it opens
+  let timer;
+  const done = new Promise((resolve, reject) => {
+    loaded = resolve;
+    timer = setTimeout(() => reject(new Error(`no new page after ${here}`)), 15000);
+  });
+  await start();
+  await done;
+  clearTimeout(timer);
+};
+const open = (path) => {
+  here = path;
+  return loads(async () => {
+    const { errorText } = await cmd('Page.navigate', { url: base + path });
+    if (errorText) throw new Error(`${path}: ${errorText}`);
+  });
+};
+
+const page = (await cmd('Target.getTargets')).targetInfos.find((t) => t.type === 'page');
+session = (await cmd('Target.attachToTarget', { targetId: page.targetId, flatten: true })).sessionId;
+for (const domain of ['Page', 'Runtime', 'Network']) await cmd(`${domain}.enable`);
+
+// --- The checks
+
+const axe = readFileSync(AXE, 'utf8');
+let pages = 0;
+
+const cutOff = () => {
+  const root = document.querySelector('dialog:modal') ?? document.body;
+  const found = document.documentElement.scrollWidth > innerWidth ? ['the page scrolls sideways'] : [];
+  for (const e of root.querySelectorAll('*')) {
+    const box = e.getBoundingClientRect(), style = getComputedStyle(e);
+    if (!e.getClientRects().length || e.closest('svg, .vh, thead') || style.visibility === 'hidden') continue;
+    const inside = !e.matches('input, select') && style.display !== 'inline' && e.scrollWidth > e.clientWidth + 1;
+    if (inside || box.right > innerWidth + 1 || box.left < -1) found.push(`cut off: ${e.localName}.${e.className} "${e.textContent.trim().slice(0, 40)}"`);
+  }
+  return found;
+};
+const violations = async () => (await axe.run(document, {
+  resultTypes: ['violations'],
+  runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'],
+})).violations.flatMap((v) => v.nodes.map((n) => `axe ${v.id}: ${n.target.join(' ')}: ${n.failureSummary.split('\n').slice(1).join(' ').trim()}`));
+
+const look = async (name) => {
+  pages++;
+  await run(`${axe}; 0`);
+  for (const [theme, width, height] of LOOKS) {
+    await cmd('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    for (const what of [...await run(`(${cutOff})()`), ...await run(`(${violations})()`)]) problem(what, `${name} (${theme}, ${width} px)`);
+  }
+  await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+};
+
+const kind = (path) => {
+  const url = new URL(path, base);
+  return url.pathname.replace(/\/[a-z]{3}_\w+/g, '/ID') + [...url.searchParams.keys()].sort().map((k) => `?${k}`).join('');
+};
+const walk = async (who, ...paths) => {
+  const seen = new Set(), kinds = {};
+  while (paths.length) {
+    const path = paths.shift(), k = kind(path);
+    // Every file is in another state.
+    if (seen.has(path) || (kinds[k] = (kinds[k] ?? 0) + 1) > (k === '/files/ID' ? 20 : PER_KIND)) continue;
+    seen.add(path);
+    await open(path);
+    paths.push(...await run(`[...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin && !a.pathname.startsWith('/sign-in')).map((a) => a.pathname + a.search)`));
+    await look(`${who}: ${path}`);
+  }
+};
+
+// Sends the form of a page, or of the question on it, and looks at the answer.
+const send = async (who, path, fields = {}) => {
+  await open(path);
+  await loads(() => run(`{
+    const form = document.querySelector('dialog form') ?? document.querySelector('main form[method=post]');
+    for (const [name, value] of Object.entries(${JSON.stringify(fields)})) form.elements[name].value = value;
+    form.requestSubmit();
+  }`));
+  await look(`${who}: answer to ${path}`);
+};
+const save = async (path, fields) => {
+  await send('ada', path, fields);
+  if (await run(`!!document.querySelector('main .notice.t-stop')`)) throw new Error(`${path} refuses ${JSON.stringify(fields)}`);
+};
+const signIn = async (name) => {
+  await cmd('Network.clearBrowserCookies');
+  await open('/');
+  await loads(() => run(`[...document.querySelectorAll('main a')].find((a) => a.pathname === '/sign-in').click()`));
+  await loads(() => run(`{
+    document.querySelector('[name=login]').value = '${name}@example.org';
+    document.querySelector('[name=password]').value = 'password';
+    document.querySelector('form').submit();
+  }`));
+  if (!await run(`location.origin === '${base}'`)) throw new Error(`${name} is not signed in`);
+};
+
+// --- The way through
+
+await signIn('ada');
+for (const path of ['/access/new', '/access/groups?add', '/access/users/new', '/access/accounts/new', '/workers/new']) await send('ada', path); // mistakes
+await save('/access/groups?add', { name: 'night-shift', display_name: 'Night shift' });
+await save('/workers/new', { name: 'scan-5', scanners: 'clamav' }); // shows the join token
+await save('/access/users/new', { username: 'lena', name: 'Lena Local', same: 'no' }); // shows the setup code
+const code = await run(`document.getElementById('secret').textContent`);
+await save('/access/accounts/new', { name: 'build-server', responsible: 'research' });
+await walk('ada', '/', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/workers', '/access/users?q=nobody', '/no-such-page');
+await open('/access');
+await run(`document.querySelector('.menu').open = true`);
+await look('ada: menu');
+
+await signIn('rob');
+await walk('rob', '/', '/access');
+
+await signIn('uma');
+await walk('uma', '/', '/files', '/files/new', '/files/sub_receiving/upload');
+
+await cmd('Network.clearBrowserCookies');
+await walk('signed out', '/sign-in/local', '/setup', '/setup/done');
+await send('signed out', '/sign-in/local', { username: 'lena', password: 'wrong' });
+await send('signed out', '/setup', { setup_code: 'wrong' });
+await send('signed out', '/setup', { setup_code: code }); // asks for the password and the app
+
+for (const [what, where] of [...problems].sort()) console.log(`${what}\n  ${where.length} times, for example ${where[0]}\n`);
+console.log(`${pages} pages, ${pages * LOOKS.length} looks, ${problems.size} problems`);
+if (pages < AT_LEAST) console.log(`Expected at least ${AT_LEAST} pages`);
+process.exit(problems.size || pages < AT_LEAST ? 1 : 0);
