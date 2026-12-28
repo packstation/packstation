@@ -32,6 +32,7 @@ func TestAnAutomaticRuleCoversOnlyWhatItLists(t *testing.T) {
 // settle waits until a file is out of inspection and checks where it went.
 func settle(t *testing.T, id, want string) {
 	t.Helper()
+	need(t, "listInspections")
 	state := ""
 	eventually(t, id+" is decided", func() bool {
 		state = call(t, admin, "GET", "/api/v1/submissions/"+id, nil).want(t, http.StatusOK).str("state")

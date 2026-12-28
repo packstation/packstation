@@ -328,6 +328,9 @@ func eventually(t *testing.T, what string, check func() bool) {
 // reach waits until a submission is in the state and returns it.
 func reach(t *testing.T, as person, id, state string) reply {
 	t.Helper()
+	if !slices.Contains([]string{"RECEIVING", "QUARANTINED", "CANCELLED"}, state) {
+		need(t, "listInspections") // a scan has to end first
+	}
 	var r reply
 	eventually(t, id+" is "+state, func() bool {
 		r = call(t, as, "GET", "/api/v1/submissions/"+id, nil).want(t, http.StatusOK)
