@@ -62,6 +62,7 @@ type usersPage struct {
 	Methods  methods
 	Local    []userRow
 	Provider []user // only those who match, because there can be very many
+	More     bool   // and not all of these
 	Asked    bool   // the search is long enough for the API
 }
 
@@ -76,21 +77,24 @@ func (u *ui) showUsers(v *visit) error {
 		return err
 	}
 	if page.Asked {
-		found, err := all[user](v, "/api/v1/users?"+url.Values{"q": {page.Search}}.Encode())
+		search := func(source string) string {
+			return "/api/v1/users?" + url.Values{"q": {page.Search}, "source": {source}}.Encode()
+		}
+		found, err := all[user](v, search("local"))
 		if err != nil {
 			return err
 		}
-		matches := map[string]bool{}
-		for _, p := range found {
-			switch p.Source {
-			case "local":
-				matches[p.ID] = true
-			case service: // they have a page of their own
-			default:
-				page.Provider = append(page.Provider, p)
-			}
+		locals = slices.DeleteFunc(locals, func(l localUser) bool {
+			return !slices.ContainsFunc(found, func(p user) bool { return p.ID == l.ID })
+		})
+		var first struct {
+			Items []user  `json:"items"`
+			Next  *string `json:"next_cursor"`
 		}
-		locals = slices.DeleteFunc(locals, func(l localUser) bool { return !matches[l.ID] })
+		if err := v.call(http.MethodGet, search("provider")+"&limit=200", nil, &first); err != nil {
+			return err
+		}
+		page.Provider, page.More = first.Items, first.Next != nil
 	}
 	slices.SortStableFunc(locals, func(a, b localUser) int { return byName(a.user, b.user) })
 	slices.SortStableFunc(page.Provider, byName)

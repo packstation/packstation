@@ -34,17 +34,25 @@ func TestShowUsers(t *testing.T) {
 	answers := map[string]string{
 		"GET /api/v1/me": anAdmin, signInWays: bothWays,
 		listLocal: grants(loc("usr_7", "Jane\u202e", "jane", ""), loc("usr_8", "Bo", "bo", waiting), loc("usr_9", "Cy", "cy", `,"state":"not_set_up","setup_code_expires_at":"2026-12-28T11:59:00Z"`), loc("usr_6", "Al", "al", `,"blocked":true`)),
-		findUsers + "?q=ja&limit=200": grants(`{"id":"usr_7","name":"Jane","source":"local","username":"jane","email":null}`, `{"id":"u-3","name":"Jade <b>","source":"https://sso","email":"jade@example.org"}`,
-			`{"id":"usr_1","name":"ja-build","source":"service","email":null}`),
-		findUsers + "?q=zz&limit=200": noGrants,
+		findUsers + "?q=ja&source=local&limit=200":    grants(`{"id":"usr_7","name":"Jane","source":"local","username":"jane","email":null}`),
+		findUsers + "?q=ja&source=provider&limit=200": grants(`{"id":"u-3","name":"Jade <b>","source":"https://sso","email":"jade@example.org"}`),
+		findUsers + "?q=an&source=local&limit=200":    noGrants,
+		findUsers + "?q=an&source=provider&limit=200": `200 {"items":[{"id":"u-4","name":"Ann","source":"https://sso","email":null}],"next_cursor":"more"}`,
+		findUsers + "?q=zz&source=local&limit=200":    noGrants,
+		findUsers + "?q=zz&source=provider&limit=200": noGrants,
 	}
-	h, _, _ := newUI(t, answers)
+	h, f, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/users")
 	has(t, "list", text(w), "Local users Al al Blocked 11:05 Bo bo Not set up yet Never Cy cy Setup code expired 11:05 Jane[U&#43;202E] jane 11:05 Single sign-on Search to see them")
 	has(t, "list", w.Body.String(), `href="/access/users/usr_7"`, `href="/access/users/new"`, `aria-current="page">Users</a>`)
 	w = ask(h, "GET", "/access/users?q=+ja+")
 	has(t, "search", text(w), "Clear", "Local users Jane[U&#43;202E] jane 11:05 Single sign-on Jade &lt;b&gt; jade@example.org")
-	hasNot(t, "search", w.Body.String(), "ja-build", ">Bo<")
+	hasNot(t, "search", w.Body.String(), ">Bo<", "There are more")
+	f.got = nil
+	has(t, "too many", text(ask(h, "GET", "/access/users?q=an")), "Ann", "There are more. Enter more of the name.")
+	if len(f.got) != 5 { // me, local users, ways to sign in, and one search for each source
+		t.Errorf("too many: %d requests", len(f.got))
+	}
 	has(t, "nothing", text(ask(h, "GET", "/access/users?q=zz")), "Nothing found")
 	has(t, "too short", text(ask(h, "GET", "/access/users?q=z")), "Bo bo")
 
