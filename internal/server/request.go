@@ -404,7 +404,11 @@ func writeJSON(w http.ResponseWriter, status int, data []byte) {
 
 // decode reads a JSON object into v and returns its bytes.
 func decode(w http.ResponseWriter, r *http.Request, v any) ([]byte, error) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	return decodeUpTo(maxBody, w, r, v)
+}
+
+func decodeUpTo(longest int64, w http.ResponseWriter, r *http.Request, v any) ([]byte, error) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, longest))
 	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
 		return nil, &problem{status: http.StatusRequestEntityTooLarge, code: "too_large", message: fmt.Sprintf("The request is larger than %d bytes.", tooLarge.Limit)}
 	}

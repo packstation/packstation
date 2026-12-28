@@ -100,6 +100,9 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		if options.Local, err = local.New(db, options.Browsers.Sessions, key, address.Hostname(), nil); err != nil {
 			return err
 		}
+		if err := options.Local.CheckKey(starting); err != nil {
+			log.Error("local users cannot sign in", "error", err)
+		}
 	}
 	go func() { // not needed to start, but a mistake in the configuration shows at once
 		if !cfg.HasProvider() {

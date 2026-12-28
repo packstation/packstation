@@ -229,13 +229,14 @@ paths:
               additionalProperties: false
               properties:
                 setup_code: {$ref: "#/components/schemas/SetupCodeValue"}
-                password: {type: string, minLength: 12, maxLength: 128, description: "Any characters. Common passwords and those that contain the username are refused."}
+                password: {type: string, minLength: 12, maxLength: 128, description: "Any characters, counted after Unicode normalization (NFC). Common passwords are refused, and so are those that contain a username of 3 or more characters."}
                 code: {$ref: "#/components/schemas/SecondFactorCode"}
       responses:
         "204":
           description: The user can sign in now
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Set-Cookie: {required: true, description: "The cookie `__Host-packstation-known`, see `POST /api/v1/session`", schema: {type: string}}
         "400": {$ref: "#/components/responses/SignInFailed"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -252,6 +253,8 @@ paths:
 
         An unknown username, a wrong password, a wrong or used code, and a user who is blocked, not set up or for another destination get the same `400`. After 5 wrong attempts, there is a wait that doubles each time, up to 15 minutes. It is the same for usernames that do not exist. Many failed attempts for one username from several networks, or for several usernames from one network, lead to the same wait.
 
+        A sign-in and a finished setup also set the cookie `__Host-packstation-known`, which is valid for one year. A browser that sends it for the same username has its own count of failed attempts. Those of others do not make it wait. A cookie that is not valid or for another user has no effect. Do not remove it when the user signs out.
+
         The answer is `404` if local users are turned off.
       x-permission: none
       security: []
@@ -265,14 +268,14 @@ paths:
               additionalProperties: false
               properties:
                 username: {type: string, minLength: 1, maxLength: 255, examples: [jane]}
-                password: {type: string, minLength: 1, maxLength: 255}
+                password: {type: string, minLength: 1, maxLength: 255, description: Counted in characters after Unicode normalization (NFC)}
                 code: {type: string, minLength: 1, maxLength: 16, description: The 6 digits of the authenticator app. Spaces are ignored., examples: ["492039"]}
       responses:
         "201":
           description: Signed in. A session that the browser had before has ended.
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
-            Set-Cookie: {required: true, description: The session cookie `__Host-packstation`, schema: {type: string}}
+            Set-Cookie: {required: true, description: "The session cookie `__Host-packstation`, and `__Host-packstation-known` in a second header", schema: {type: string}}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Session"}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -33,12 +35,15 @@ var (
 	ErrBusy = errors.New("too many sign-ins at the same time")
 	// ErrSetupCode means that a setup code is unknown, used or too old, or that the user is blocked.
 	ErrSetupCode = errors.New("the setup code is not valid")
+
+	errOtherKey = errors.New("the second factor cannot be decrypted: auth.local.keyFile is not the key it was stored with")
 )
 
 // RefusedError is a failed sign-in. The reason is only for the log and the audit trail.
 type RefusedError struct {
 	UserID, Name string // empty if there is no such user
 	Reason       string
+	Broken       bool // the mistake is in the configuration, not in what the person typed
 }
 
 func (e *RefusedError) Error() string { return e.Reason }
@@ -58,6 +63,7 @@ type Users struct {
 	db       *pgxpool.Pool
 	sessions *session.Sessions
 	box      cipher.AEAD
+	knownKey []byte
 	host     string // shown in the authenticator app
 	now      func() time.Time
 	attempts attempts
@@ -77,9 +83,9 @@ func ReadKey(path string) ([]byte, error) {
 	return key, nil
 }
 
-// New returns the sign-in for local users. key is from ReadKey, and host names this instance. now is for tests.
-func New(db *pgxpool.Pool, sessions *session.Sessions, key []byte, host string, now func() time.Time) (*Users, error) {
-	block, err := aes.NewCipher(key)
+// New returns the sign-in for local users. secret is from ReadKey, and host names this instance. now is for tests.
+func New(db *pgxpool.Pool, sessions *session.Sessions, secret []byte, host string, now func() time.Time) (*Users, error) {
+	block, err := aes.NewCipher(secret)
 	if err != nil {
 		return nil, err
 	}
@@ -87,12 +93,16 @@ func New(db *pgxpool.Pool, sessions *session.Sessions, key []byte, host string, 
 	if err != nil {
 		return nil, err
 	}
+	knownKey, err := hkdf.Key(sha256.New, secret, nil, "packstation known browser", sha256.Size)
+	if err != nil {
+		return nil, err
+	}
 	if now == nil {
 		now = time.Now
 	}
 	return &Users{
-		db: db, sessions: sessions, box: box, host: host, now: now, hashing: newPlaces(),
-		attempts: attempts{now: now, all: map[[32]byte]*failed{}},
+		db: db, sessions: sessions, box: box, knownKey: knownKey, host: host, now: now, hashing: newPlaces(),
+		attempts: attempts{now: now, all: map[key]*failed{}},
 	}, nil
 }
 
@@ -104,7 +114,7 @@ func (l *Users) seal(secret []byte, user string) []byte {
 func (l *Users) open(secret []byte, user string) ([]byte, error) {
 	plain, err := l.box.Open(nil, nil, secret, []byte(user))
 	if err != nil {
-		return nil, errors.New("the second factor cannot be decrypted: auth.local.keyFile is not the key it was stored with")
+		return nil, errOtherKey
 	}
 	return plain, nil
 }
@@ -112,14 +122,37 @@ func (l *Users) open(secret []byte, user string) ([]byte, error) {
 // nobody is a password for users who do not exist or have none, so that they take the same time.
 var nobody = sync.OnceValue(func() string { return hashPassword("nobody") })
 
-// SignIn checks the username, the password and the code, and starts a session. old is the ID of the session that the
-// browser had before. The error is a *RefusedError, a *WaitError or ErrBusy if the person cannot sign in.
-func (l *Users) SignIn(ctx context.Context, username, password, code, old string, by audit.Source) (string, session.Session, error) {
-	if wait := l.attempts.waiting(username, by.IP); wait > 0 {
+// CheckKey reports whether the secrets were stored with another key. It tries the one that was used last: older ones can
+// be from a key that was lost.
+func (l *Users) CheckKey(ctx context.Context) error {
+	var user string
+	var secret []byte
+	err := l.db.QueryRow(ctx, "SELECT user_id, secret FROM local_users WHERE secret IS NOT NULL ORDER BY used_at DESC NULLS LAST LIMIT 1").Scan(&user, &secret)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err == nil {
+		_, err = l.open(secret, user)
+	}
+	return err
+}
+
+// Attempt is what a browser sends to sign in.
+type Attempt struct {
+	Username, Password, Code string
+	Known                    string // from Known, or anything
+	Session                  string // the ID of the session that the browser had before
+}
+
+// SignIn checks the username, the password and the code, and starts a session. The error is a *RefusedError, a
+// *WaitError or ErrBusy if the person cannot sign in.
+func (l *Users) SignIn(ctx context.Context, try Attempt, by audit.Source) (string, session.Session, error) {
+	limits := l.limits(try.Username, by.IP, try.Known)
+	if wait := l.attempts.waiting(limits); wait > 0 {
 		return "", session.Session{}, &WaitError{wait}
 	}
 	began := time.Now()
-	id, s, err := l.signIn(ctx, username, password, code, old, by)
+	id, s, err := l.signIn(ctx, try, limits, by)
 	if no := (*RefusedError)(nil); errors.As(err, &no) {
 		if no.UserID != "" { // for others there is only the log, or a stranger could fill the audit trail
 			by.Actor = audit.Actor{Type: audit.User, ID: no.UserID, Name: no.Name, Source: access.Local}
@@ -133,20 +166,26 @@ func (l *Users) SignIn(ctx context.Context, username, password, code, old string
 	return id, s, err
 }
 
-func (l *Users) signIn(ctx context.Context, username, password, code, old string, by audit.Source) (string, session.Session, error) {
+func (l *Users) signIn(ctx context.Context, try Attempt, limits []limit, by audit.Source) (id string, s session.Session, err error) {
 	done, err := l.hashing.enter(ctx, networkOf(by.IP))
 	if err != nil {
 		return "", session.Session{}, err
 	}
 	free := sync.OnceFunc(done)
 	defer free()
-	if wait := l.attempts.begin(username, by.IP); wait > 0 {
+	if wait := l.attempts.begin(limits); wait > 0 {
 		return "", session.Session{}, &WaitError{wait}
 	}
+	defer func() {
+		if no := (*RefusedError)(nil); err != nil && !errors.As(err, &no) {
+			l.attempts.undo(limits) // the person did nothing wrong
+		}
+	}()
 	var user, name, destination, stored string
 	var secret []byte
 	var used int64
 	var blocked bool
+	username := try.Username
 	if !access.ValidUsername(username) {
 		username = "" // nobody has this one, and the text may be a password that was typed into the wrong field
 	}
@@ -161,13 +200,13 @@ func (l *Users) signIn(ctx context.Context, username, password, code, old string
 	if !ready {
 		stored = nobody()
 	}
-	same, err := samePassword(password, stored)
+	same, err := samePassword(try.Password, stored)
 	free()
 	if err != nil {
 		return "", session.Session{}, fmt.Errorf("sign in: %w", err)
 	}
 	refuse := func(reason string) (string, session.Session, error) {
-		return "", session.Session{}, &RefusedError{user, name, reason}
+		return "", session.Session{}, &RefusedError{UserID: user, Name: name, Reason: reason}
 	}
 	switch {
 	case user == "":
@@ -181,19 +220,19 @@ func (l *Users) signIn(ctx context.Context, username, password, code, old string
 	case destination != access.Main:
 		return refuse("the user is for another destination")
 	}
-	if secret, err = l.open(secret, user); err != nil {
-		return "", session.Session{}, err
+	if secret, err = l.open(secret, user); err != nil { // another answer would say that the password is right
+		return "", session.Session{}, &RefusedError{UserID: user, Name: name, Reason: err.Error(), Broken: true}
 	}
-	step, ok := matchCode(secret, code, used, l.now())
+	step, ok := matchCode(secret, try.Code, used, l.now())
 	if !ok {
 		return refuse("wrong or used code")
 	}
 	by.Actor = audit.Actor{Type: audit.User, ID: user, Name: name, Source: access.Local}
-	id, s, err := l.sessions.StartLocal(ctx, user, old, func(ctx context.Context, tx pgx.Tx) error {
+	id, s, err = l.sessions.StartLocal(ctx, user, try.Session, func(ctx context.Context, tx pgx.Tx) error {
 		// Again, because another request may have used the code, or an admin may have made a new setup code.
 		tag, err := tx.Exec(ctx, "UPDATE local_users SET used_step = $2, used_at = clock_timestamp() WHERE user_id = $1 AND used_step < $2 AND password = $3", user, step, stored)
 		if err == nil && tag.RowsAffected() == 0 {
-			err = &RefusedError{user, name, "the code or the password was replaced or used by another request"}
+			err = &RefusedError{UserID: user, Name: name, Reason: "the code or the password was replaced or used by another request"}
 		}
 		return err
 	}, by)
@@ -203,7 +242,7 @@ func (l *Users) signIn(ctx context.Context, username, password, code, old string
 	if err != nil {
 		return "", session.Session{}, err
 	}
-	l.attempts.succeeded(username, by.IP)
+	l.attempts.succeeded(limits)
 	return id, s, nil
 }
 
@@ -251,10 +290,10 @@ func (l *Users) StartSetup(ctx context.Context, setupCode string) (Setup, error)
 
 // FinishSetup stores the password, if the code shows that the second factor works. The setup code is used up. The
 // error is an *InvalidError if the person can try again.
-func (l *Users) FinishSetup(ctx context.Context, setupCode, password, code string, by audit.Source) error {
+func (l *Users) FinishSetup(ctx context.Context, setupCode, password, code string, by audit.Source) (username string, err error) {
 	done, err := l.hashing.enter(ctx, networkOf(by.IP)) // also while nothing is hashed: a check of the code costs little, but holds a row
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer done()
 	err = pgx.BeginFunc(ctx, l.db, func(tx pgx.Tx) error {
@@ -281,11 +320,12 @@ func (l *Users) FinishSetup(ctx context.Context, setupCode, password, code strin
 			WHERE user_id = $1`, p.user, hashPassword(password), step); err != nil {
 			return err
 		}
+		username = p.username
 		by.Actor = audit.Actor{Type: audit.User, ID: p.user, Name: p.name, Source: access.Local}
 		return audit.Record(ctx, tx, audit.Event{Source: by, Action: "local_user.setup", Result: audit.OK, Details: map[string]any{"user_id": p.user, "username": p.username}})
 	})
 	if err != nil {
-		return fmt.Errorf("finish setup: %w", err)
+		return "", fmt.Errorf("finish setup: %w", err)
 	}
-	return nil
+	return username, nil
 }

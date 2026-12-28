@@ -111,6 +111,8 @@ If you have an identity provider, use it for everyone in it. When a person leave
 
     To run without an identity provider, leave out `auth.oidc`.
 
+    Packstation also needs its own certificate in [`tls`](configuration.md#server), or `trustedProxies` if a reverse proxy handles HTTPS. Otherwise it does not start: all users would share the address of the proxy, and failed sign-ins of one user would block the others.
+
 4. **Back up the key,** but not together with the database. If you lose it, all local users need a new setup code.
 
 ### Create a local user
@@ -128,7 +130,7 @@ The response contains a `setup_code`. Give it to the user in person or by phone.
 1. `POST /api/v1/setup` with the setup code returns a new secret for the app.
 2. `POST /api/v1/setup/finish` stores the password, if the code of the app is right.
 
-A password needs 12 to 128 characters. Common passwords and those that contain the username are refused.
+A password needs 12 to 128 characters. Common passwords are refused, and so are those that contain a username of 3 or more characters.
 
 A new user has no role. [Grant one](roles.md), or add the user to a [group of Packstation](roles.md#packstation-groups). A username cannot be changed or used again.
 
@@ -140,7 +142,7 @@ Run this on the host instead of `packstation init --admin-group`:
 packstation init --admin-user jane
 ```
 
-It prints the setup code.
+It prints the user ID and the setup code.
 
 ### Lost phone or forgotten password
 
@@ -150,7 +152,7 @@ Create a new setup code with `POST /api/v1/local-users/{id}/setup-code`. If no a
 packstation setup-code jane
 ```
 
-The old password and app stop working at once, and all sessions of the user end.
+The old password and app stop working at once. All sessions of the user end, and so do requests that are still running.
 
 ### Connect the accounts of one person
 
@@ -162,7 +164,13 @@ Send `{"blocked": true}` with `PATCH /api/v1/local-users/{id}`, or run [`packsta
 
 ### Failed sign-ins
 
-After 5 failed attempts for a username from one network, the user has to wait 5 seconds. Each further attempt doubles the time, up to 15 minutes. An IPv6 network is a `/64`. After 50 failed attempts from all networks together, the wait applies to all of them. After 100 failed attempts from one network for any usernames, it applies to all users there. Behind a reverse proxy, set [`trustedProxies`](configuration.md#server). Otherwise all users share one network.
+After 5 failed attempts for a username from one network, the user has to wait 5 seconds. Each further attempt doubles the time, up to 15 minutes. An IPv6 network is a `/64`. After 50 failed attempts from all networks together, the wait applies to all of them. After 100 failed attempts from one network for any usernames, it applies to all users there.
+
+Failed attempts are forgotten after one hour without another one. For a username with 5 or more attempts from all networks together, it takes 24 hours. A restart of Packstation also resets them.
+
+**Known browsers.** After a sign-in or a finished setup, Packstation stores the cookie `__Host-packstation-known` in the browser for one year. Failed attempts from other browsers do not affect a browser with this cookie. It has its own 5 attempts before it has to wait. The cookie does not replace the password or the code.
+
+If a user is locked out on a new device because someone else keeps guessing, create a [new setup code](#lost-phone-or-forgotten-password). After the setup, the device is known.
 
 The response does not say what was wrong. The reason is in the server log and, if the username exists, in the audit events.
 
@@ -211,4 +219,6 @@ The user can be an email address, a Packstation user ID, a username, or the user
 
 ## Provider outage
 
-Valid tokens keep working during an outage. A browser session works until its access token expires. After that, requests return `503` until the provider is back. Local users can still sign in. If Packstation is restarted while the provider is down, API requests return `503` until the provider is back.
+Valid tokens keep working during an outage. A browser session works until its access token expires. After that, requests return `503` until the provider is back. If Packstation is restarted during the outage, tokens of the provider return `503`, too.
+
+Local users and service accounts do not need the provider. Local users can sign in, and their sessions keep working, also after a restart.

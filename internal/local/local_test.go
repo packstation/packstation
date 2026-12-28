@@ -86,13 +86,13 @@ func TestCodes(t *testing.T) {
 
 func TestAttempts(t *testing.T) {
 	now := time.Unix(1e9, 0)
-	a := attempts{now: func() time.Time { return now }, all: map[[32]byte]*failed{}}
+	a := attempts{now: func() time.Time { return now }, all: map[key]*failed{}}
 	try := func(name, ip string, want time.Duration) {
 		t.Helper()
-		if got := a.waiting(name, ip); got != want {
+		if got := a.waiting(limits(name, ip)); got != want {
 			t.Errorf("%s from %s has to wait %v, want %v", name, ip, got, want)
 		}
-		if got := a.begin(name, ip); got != want {
+		if got := a.begin(limits(name, ip)); got != want {
 			t.Errorf("%s from %s: begin says %v, want %v", name, ip, got, want)
 		}
 	}
@@ -124,7 +124,7 @@ func TestAttempts(t *testing.T) {
 		try("kim", "10.0.0.3", 0)
 	}
 	try("kim", "10.0.0.3", 0)
-	a.succeeded("kim", "10.0.0.3")
+	a.succeeded(limits("kim", "10.0.0.3"))
 	for range 5 {
 		try("kim", "10.0.0.3", 0)
 	}
@@ -136,7 +136,7 @@ func TestAttempts(t *testing.T) {
 	try("bob", "10.2.0.1", 5*time.Second)
 	now = now.Add(5 * time.Second)
 	try("bob", "10.2.0.1", 0)
-	a.succeeded("bob", "10.2.0.1")
+	a.succeeded(limits("bob", "10.2.0.1"))
 	if f := a.all[limits("bob", "")[1].key]; f.n != freeAttemptsAll {
 		t.Errorf("after a sign-in, %d attempts from other networks count, want %d", f.n, freeAttemptsAll)
 	}
@@ -152,7 +152,7 @@ func TestAttempts(t *testing.T) {
 	now = now.Add(5 * time.Second)
 	for range 3 { // colleagues who can sign in
 		try("ada", "10.4.0.1", 0)
-		a.succeeded("ada", "10.4.0.1")
+		a.succeeded(limits("ada", "10.4.0.1"))
 	}
 	try("eve", "10.4.0.1", 0)
 	try("ada", "10.4.0.1", 10*time.Second)
@@ -161,16 +161,68 @@ func TestAttempts(t *testing.T) {
 	now = now.Add(time.Minute)
 	for range 3 {
 		now = now.Add(forgetAfter / 2)
-		a.begin("ada", "10.4.0.1")
-		a.succeeded("ada", "10.4.0.1")
+		a.begin(limits("ada", "10.4.0.1"))
+		a.succeeded(limits("ada", "10.4.0.1"))
 	}
-	if a.begin("ada", "10.4.0.1"); a.all[limits("ada", "10.4.0.1")[2].key].n != 1 {
+	if a.begin(limits("ada", "10.4.0.1")); a.all[limits("ada", "10.4.0.1")[2].key].n != 1 {
 		t.Error("failed attempts from this network still count")
 	}
-	now = now.Add(maxWait + forgetAfter + time.Minute)
-	a.begin("last", "10.0.0.1")
+
+	// A server that could not check an attempt takes it back.
+	for range 20 {
+		try("lea", "10.5.0.1", 0)
+		a.undo(limits("lea", "10.5.0.1"))
+	}
+	for range 5 {
+		try("lea", "10.5.0.1", 0)
+	}
+	a.undo(limits("lea", "10.5.0.1"))
+	try("lea", "10.5.0.1", 0)
+
+	// A few passwords an hour lead to a wait, too.
+	for i := range 50 {
+		if i%10 == 0 {
+			now = now.Add(forgetAfter + time.Second)
+		}
+		try("slow", fmt.Sprintf("10.6.%d.1", i%10), 0)
+	}
+	try("slow", "10.7.0.1", 5*time.Second)
+	now = now.Add(forgetNameAfter)
+	try("slow", "10.7.0.1", 0)
+	if n := a.all[limits("slow", "")[1].key].n; n != 51 {
+		t.Errorf("%d attempts for a username count within 24 hours, want 51", n)
+	}
+	now = now.Add(forgetNameAfter + time.Hour)
+	a.begin(limits("last", "10.0.0.1"))
 	if len(a.all) != 3 {
 		t.Errorf("%d counters were kept", len(a.all)-3)
+	}
+}
+
+func TestKnownBrowser(t *testing.T) {
+	users := func(key string) *Users {
+		l, err := New(nil, nil, []byte(strings.Repeat(key, 32)), "h", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	l := users("k")
+	known := l.Known("jane")
+	own := l.limits("jane", "10.0.0.1", known)
+	if len(own) != 1 || own[0].free != freeAttempts || own[0].key != l.limits("jane", "10.0.0.2", known)[0].key || own[0].key == l.limits("jane", "10.0.0.1", l.Known("jane"))[0].key {
+		t.Errorf("a known browser counts for %v", own)
+	}
+	flipped := []byte(known)
+	flipped[0] ^= 1
+	for name, all := range map[string][]limit{
+		"none": l.limits("jane", "10.0.0.1", ""), "for another user": l.limits("eve", "10.0.0.1", known), "too short": l.limits("jane", "10.0.0.1", known[:20]),
+		"changed": l.limits("jane", "10.0.0.1", string(flipped)), "changed at the end": l.limits("jane", "10.0.0.1", known[:62]+"AA"), "longer": l.limits("jane", "10.0.0.1", known+"AAAA"),
+		"of another key": users("q").limits("jane", "10.0.0.1", known), "text": l.limits("jane", "10.0.0.1", "%"),
+	} {
+		if len(all) != 3 {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }
 

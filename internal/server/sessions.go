@@ -24,6 +24,8 @@ const (
 	sessionCookie = "__Host-packstation"
 	attemptCookie = "__Host-packstation-sign-in-" // and the start of the state, so several tabs can sign in at once
 	attemptTime   = 10 * time.Minute
+	knownCookie   = "__Host-packstation-known" // a local user has signed in with this browser before
+	knownTime     = 365 * 24 * time.Hour
 	callbackPath  = "/sign-in/callback"
 	maxAttempts   = 5 // cookies at the same time; proxies often accept only 8 KB of them
 	maxReturn     = 1024
@@ -201,8 +203,10 @@ func short(s string) string {
 	return s
 }
 
-func sessionID(r *http.Request) string {
-	c, err := r.Cookie(sessionCookie)
+func sessionID(r *http.Request) string { return cookieValue(r, sessionCookie) }
+
+func cookieValue(r *http.Request, name string) string {
+	c, err := r.Cookie(name)
 	if err != nil {
 		return ""
 	}

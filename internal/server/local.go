@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/audit"
@@ -21,9 +22,10 @@ import (
 )
 
 const (
-	maxTyped     = 255 // characters of a username or password at the sign-in
-	maxCode      = 16
-	maxSetupCode = 64
+	maxTyped      = 255 // characters of a username or password at the sign-in
+	maxCode       = 16
+	maxSetupCode  = 64
+	maxPublicBody = 8 << 10 // whoever sends it is not known yet, and all fields fit in
 )
 
 func localOff() error {
@@ -43,10 +45,11 @@ type typedField struct {
 	longest     int
 }
 
-// typed returns the fields that are empty or too long.
+// typed returns the fields that are empty or too long. Some keyboards send an accent as a character of its own, so they
+// are counted in the same form as in a new password.
 func typed(fields ...typedField) (wrong []field) {
 	for _, f := range fields {
-		if n := utf8.RuneCountInString(f.value); n < 1 || n > f.longest {
+		if n := utf8.RuneCountInString(norm.NFC.String(f.value)); n < 1 || n > f.longest {
 			wrong = append(wrong, field{f.name, fmt.Sprintf("Use 1 to %d characters.", f.longest)})
 		}
 	}
@@ -64,7 +67,7 @@ func (a *api) signInLocal(w http.ResponseWriter, r *http.Request) error {
 		Password string `json:"password"`
 		Code     string `json:"code"`
 	}
-	if _, err := decode(w, r, &in); err != nil {
+	if _, err := decodeUpTo(maxPublicBody, w, r, &in); err != nil {
 		return err
 	}
 	if wrong := typed(typedField{"username", in.Username, maxTyped}, typedField{"password", in.Password, maxTyped}, typedField{"code", in.Code, maxCode}); wrong != nil {
@@ -73,11 +76,14 @@ func (a *api) signInLocal(w http.ResponseWriter, r *http.Request) error {
 	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout) // who hangs up must not get around the record of a failure
 	defer cancel()
-	id, s, err := a.Local.SignIn(ctx, in.Username, in.Password, in.Code, sessionID(r), source)
+	id, s, err := a.Local.SignIn(ctx, local.Attempt{Username: in.Username, Password: in.Password, Code: in.Code, Known: cookieValue(r, knownCookie), Session: sessionID(r)}, source)
 	if no := (*local.RefusedError)(nil); errors.As(err, &no) {
-		if no.UserID == "" {
+		switch {
+		case no.Broken:
+			a.Log.Error("sign-in failed", "error", no, "user_id", no.UserID, "correlation_id", source.CorrelationID)
+		case no.UserID == "":
 			a.refusedSignIn(source, no.Reason)
-		} else {
+		default:
 			a.refusedSignIn(source, no.Reason, "user_id", no.UserID)
 		}
 		return signInFailed()
@@ -86,6 +92,7 @@ func (a *api) signInLocal(w http.ResponseWriter, r *http.Request) error {
 		return a.localProblem(w, source, err)
 	}
 	http.SetCookie(w, cookie(sessionCookie, id, a.Browsers.Sessions.Max))
+	http.SetCookie(w, cookie(knownCookie, a.Local.Known(in.Username), knownTime))
 	a.writeSession(w, http.StatusCreated, s)
 	return nil
 }
@@ -117,7 +124,7 @@ func (a *api) startSetup(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		SetupCode string `json:"setup_code"`
 	}
-	if _, err := decode(w, r, &in); err != nil {
+	if _, err := decodeUpTo(maxPublicBody, w, r, &in); err != nil {
 		return err
 	}
 	if wrong := typed(typedField{"setup_code", in.SetupCode, maxSetupCode}); wrong != nil {
@@ -140,16 +147,18 @@ func (a *api) finishSetup(w http.ResponseWriter, r *http.Request) error {
 		Password  string `json:"password"`
 		Code      string `json:"code"`
 	}
-	if _, err := decode(w, r, &in); err != nil {
+	if _, err := decodeUpTo(maxPublicBody, w, r, &in); err != nil {
 		return err
 	}
 	if wrong := typed(typedField{"setup_code", in.SetupCode, maxSetupCode}, typedField{"code", in.Code, maxCode}); wrong != nil {
 		return invalid(wrong...)
 	}
 	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
-	if err := a.Local.FinishSetup(r.Context(), in.SetupCode, in.Password, in.Code, source); err != nil {
+	username, err := a.Local.FinishSetup(r.Context(), in.SetupCode, in.Password, in.Code, source)
+	if err != nil {
 		return a.localProblem(w, source, err)
 	}
+	http.SetCookie(w, cookie(knownCookie, a.Local.Known(username), knownTime))
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

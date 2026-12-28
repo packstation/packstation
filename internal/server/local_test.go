@@ -2,12 +2,17 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // as in authenticator apps
 	"encoding/base32"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/local"
+	"github.com/podcd/packstation/internal/session"
 )
 
 const (
@@ -65,8 +72,19 @@ func setUp(t *testing.T, s *site, setupCode string) (secret string) {
 	a := call(t, s, "", "POST", setup, fmt.Sprintf(`{"setup_code":%q}`, setupCode))
 	expect(t, "setup", a, 200, "")
 	secret = text(a, "secret")
-	expect(t, "finish", call(t, s, "", "POST", finish, fmt.Sprintf(`{"setup_code":%q,"password":%q,"code":%q}`, setupCode, password, otp(t, secret, s.now))), 204, "")
+	setUpKnown(t, s, setupCode, secret)
 	return secret
+}
+
+// setUpKnown finishes the setup in a browser and returns its cookies.
+func setUpKnown(t *testing.T, s *site, setupCode, secret string) jar {
+	t.Helper()
+	j := jar{}
+	expect(t, "finish", j.send(t, s, "POST", finish, fmt.Sprintf(`{"setup_code":%q,"password":%q,"code":%q}`, setupCode, password, otp(t, secret, s.now))), 204, "")
+	if len(j) != 1 || j[knownCookie] == "" {
+		t.Errorf("cookies after the setup: %v", j)
+	}
+	return j
 }
 
 func credentials(username, password, code string) string {
@@ -105,7 +123,7 @@ func TestLocalUserSignsIn(t *testing.T) {
 	j := jar{}
 	in := j.send(t, s, "POST", sessions, credentials("jane", password, otp(t, secret, s.now)), "Sec-Fetch-Site", "same-origin")
 	expect(t, "sign in", in, 201, "")
-	if len(j) != 1 || len(j[sessionCookie]) < 26 || in.body["ends_at"] == nil || strings.Contains(in.Body.String(), j[sessionCookie]) {
+	if len(j) != 2 || len(j[sessionCookie]) < 26 || j[knownCookie] == "" || in.body["ends_at"] == nil || strings.Contains(in.Body.String(), j[sessionCookie]) {
 		t.Fatalf("cookies %v, body %s", j, in.Body)
 	}
 	me := j.call(t, s, "GET", "/api/v1/me")
@@ -123,7 +141,7 @@ func TestLocalUserSignsIn(t *testing.T) {
 		t.Errorf("after the sign-in: %s", user.Body)
 	}
 	out := j.call(t, s, "DELETE", sessions, "Sec-Fetch-Site", "same-origin")
-	if url, there := out.body["provider_sign_out_url"]; out.Code != 200 || !there || url != nil || len(j) != 0 || s.count(t) != 0 {
+	if url, there := out.body["provider_sign_out_url"]; out.Code != 200 || !there || url != nil || len(j) != 1 || j[knownCookie] == "" || s.count(t) != 0 {
 		t.Errorf("sign out: %d %s, %v", out.Code, out.Body, j)
 	}
 	if got, want := localEvents(t, s), "user Jane Doe local local_user.setup ok, user Jane Doe local session.create refused, user Jane Doe local session.create ok, user Jane Doe local session.create refused, user Jane Doe local session.create ok, user Jane Doe local session.end ok"; got != want {
@@ -242,6 +260,193 @@ func TestLocalSignInLimit(t *testing.T) {
 	if good != [4]int{201, 400, 400, 400} {
 		t.Errorf("one code at the same time: %v", good)
 	}
+}
+
+// Whoever knows a username can guess all day. That must not keep its owner out.
+func TestKnownBrowser(t *testing.T) {
+	s := newLocalSite(t)
+	s.options.Proxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")} // where the tests seem to come from
+	s.Handler = checkContract(t, Handler(s.options))
+	id, code := newLocalUser(t, s, "jane", "")
+	secret := text(call(t, s, "", "POST", setup, fmt.Sprintf(`{"setup_code":%q}`, code)), "secret")
+	browser := setUpKnown(t, s, code, secret)
+	_, code = newLocalUser(t, s, "eve", "")
+	foreign := setUpKnown(t, s, code, text(call(t, s, "", "POST", setup, fmt.Sprintf(`{"setup_code":%q}`, code)), "secret"))
+	attack := func() {
+		var wg sync.WaitGroup
+		for i := range 50 {
+			wg.Go(func() {
+				from := fmt.Sprintf("2001:db8:0:%x::1", i)
+				for call(t, s, "", "POST", sessions, credentials("jane", "wrong horse battery", "000000"), "X-Forwarded-For", from).Code == http.StatusServiceUnavailable {
+					continue // too many at the same time
+				}
+			})
+		}
+		wg.Wait()
+	}
+	attack()
+	s.now = s.now.Add(time.Second)
+	right := func() string { return credentials("jane", password, otp(t, secret, s.now)) }
+	from := []string{"X-Forwarded-For", "203.0.113.1"}
+	expect(t, "unknown browser", call(t, s, "", "POST", sessions, right(), from...), 429, "too_many_attempts")
+	expect(t, "browser of somebody else", foreign.send(t, s, "POST", sessions, right(), from...), 429, "too_many_attempts")
+	for i := range 5 {
+		expect(t, fmt.Sprint("wrong password ", i), browser.send(t, s, "POST", sessions, credentials("jane", "wrong horse battery", "000000"), from...), 400, "sign_in_failed")
+	}
+	expect(t, "known, too many", browser.send(t, s, "POST", sessions, right(), from...), 429, "too_many_attempts")
+	s.now = s.now.Add(30 * time.Second)
+	expect(t, "known", browser.send(t, s, "POST", sessions, right(), from...), 201, "")
+	expect(t, "me", browser.call(t, s, "GET", "/api/v1/me"), 200, "")
+
+	// A new device needs a new setup code.
+	s.now = s.now.Add(5 * time.Minute)
+	attack()
+	next := call(t, s, admin, "POST", localUsers+"/"+id+"/setup-code", "")
+	secret = text(call(t, s, "", "POST", setup, fmt.Sprintf(`{"setup_code":%q}`, text(next, "setup_code"))), "secret")
+	device := setUpKnown(t, s, text(next, "setup_code"), secret)
+	s.now = s.now.Add(30 * time.Second)
+	expect(t, "new device", device.send(t, s, "POST", sessions, right(), from...), 201, "")
+}
+
+// whenRead is a request body that does something before it is read.
+type whenRead struct {
+	io.Reader
+	do func()
+}
+
+func (b *whenRead) Read(p []byte) (int, error) {
+	if b.do != nil {
+		b.do()
+		b.do = nil
+	}
+	return b.Reader.Read(p)
+}
+
+// localAdmin returns a local user with the admin role who is signed in.
+func localAdmin(t *testing.T, s *site, username string) (id string, j jar) {
+	t.Helper()
+	id, code := newLocalUser(t, s, username, "")
+	secret := setUp(t, s, code)
+	expect(t, "grant", call(t, s, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":"admin","user_id":%q}`, id)), 201, "")
+	s.now = s.now.Add(30 * time.Second)
+	j = jar{}
+	expect(t, "sign in", j.send(t, s, "POST", sessions, credentials(username, password, otp(t, secret, s.now))), 201, "")
+	return id, j
+}
+
+func TestSetupCodeStopsOpenRequests(t *testing.T) {
+	for _, finished := range []bool{false, true} {
+		s := newLocalSite(t)
+		id, j := localAdmin(t, s, "jane")
+		eve, _ := newLocalUser(t, s, "eve", "")
+		body := &whenRead{strings.NewReader(fmt.Sprintf(`{"role":"admin","user_id":%q}`, eve)), func() {
+			next := call(t, s, admin, "POST", localUsers+"/"+id+"/setup-code", "")
+			expect(t, "new setup code", next, 201, "")
+			if finished {
+				setUp(t, s, text(next, "setup_code"))
+			}
+		}}
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/grants", body)
+		r.Header.Set("Cookie", sessionCookie+"="+j[sessionCookie])
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("with the setup finished %v: %d %s", finished, w.Code, w.Body)
+		}
+	}
+}
+
+// An admin who changes their own account twice at once: each request has a lock that the other one needs.
+func TestChangesOfTheOwnAccountAtOnce(t *testing.T) {
+	s := newLocalSite(t)
+	id, j := localAdmin(t, s, "jane")
+	for round := range 3 {
+		var wg sync.WaitGroup
+		for i := range 2 {
+			wg.Go(func() {
+				name := fmt.Sprintf(`{"name":"Jane %d%d"}`, round, i)
+				headers := []string{"Cookie", sessionCookie + "=" + j[sessionCookie], "Sec-Fetch-Site", "same-origin"}
+				expect(t, name, call(t, s, "", "PATCH", localUsers+"/"+id, name, headers...), 200, "")
+			})
+		}
+		wg.Wait()
+	}
+}
+
+func TestPasswordOfDecomposedCharacters(t *testing.T) {
+	s := newLocalSite(t)
+	_, code := newLocalUser(t, s, "jane", "")
+	secret := text(call(t, s, "", "POST", setup, fmt.Sprintf(`{"setup_code":%q}`, code)), "secret")
+	long := strings.Repeat("e\u0302\u0301", 128) // 384 code points, which are 128 characters
+	expect(t, "finish", call(t, s, "", "POST", finish, fmt.Sprintf(`{"setup_code":%q,"password":"%s","code":%q}`, code, long, otp(t, secret, s.now))), 204, "")
+	s.now = s.now.Add(30 * time.Second)
+	expect(t, "sign in", call(t, s, "", "POST", sessions, fmt.Sprintf(`{"username":"jane","password":"%s","code":%q}`, long, otp(t, secret, s.now))), 201, "")
+	expect(t, "too long", call(t, s, "", "POST", sessions, credentials("jane", strings.Repeat("\u00e4", 256), "000000")), 422, "invalid")
+}
+
+func TestOtherKey(t *testing.T) {
+	s := newLocalSite(t)
+	if err := s.options.Local.CheckKey(t.Context()); err != nil {
+		t.Errorf("without a user: %v", err)
+	}
+	_, code := newLocalUser(t, s, "jane", "")
+	secret := setUp(t, s, code)
+	if err := s.options.Local.CheckKey(t.Context()); err != nil {
+		t.Errorf("the right key: %v", err)
+	}
+	users, err := local.New(s.db, s.sessions, []byte(strings.Repeat("q", 32)), "packstation.example", func() time.Time { return s.now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := users.CheckKey(t.Context()); err == nil || !strings.Contains(err.Error(), "auth.local.keyFile") {
+		t.Errorf("another key: %v", err)
+	}
+	s.options.Local = users
+	s.Handler = checkContract(t, Handler(s.options))
+	s.now = s.now.Add(30 * time.Second)
+	var answers []string
+	for _, p := range []string{"wrong horse battery", password} {
+		if strings.Contains(s.log.String(), "level=ERROR") {
+			t.Errorf("an error for a wrong password: %s", s.log)
+		}
+		a := call(t, s, "", "POST", sessions, credentials("jane", p, otp(t, secret, s.now)))
+		delete(a.body, "correlation_id")
+		answers = append(answers, fmt.Sprint(a.Code, a.body))
+	}
+	if answers[0] != answers[1] || !strings.Contains(s.log.String(), "level=ERROR") || !strings.Contains(s.log.String(), "auth.local.keyFile") {
+		t.Errorf("answers %q, log %s", answers, s.log)
+	}
+}
+
+// brokenStore cannot start a session.
+type brokenStore struct{ session.Store }
+
+func (brokenStore) Add(context.Context, session.Session, []byte, time.Time, time.Time, session.Claim, audit.Source) error {
+	return errors.New("the database is away")
+}
+
+func TestErrorsAreNoFailedAttempts(t *testing.T) {
+	s := newLocalSite(t)
+	_, code := newLocalUser(t, s, "jane", "")
+	secret := setUp(t, s, code)
+	s.now = s.now.Add(30 * time.Second)
+	works := s.sessions.Store
+	s.sessions.Store = brokenStore{works}
+	for range 6 {
+		expect(t, "without a database", call(t, s, "", "POST", sessions, credentials("jane", password, otp(t, secret, s.now))), 500, "internal")
+	}
+	s.sessions.Store = works
+	expect(t, "with it", call(t, s, "", "POST", sessions, credentials("jane", password, otp(t, secret, s.now))), 201, "")
+}
+
+func TestPublicRequestsAreSmall(t *testing.T) {
+	s := newLocalSite(t)
+	for _, path := range []string{sessions, setup, finish} {
+		expect(t, path, call(t, s, "", "POST", path, `{"x":"`+strings.Repeat("x", 8<<10)+`"}`), 413, "too_large")
+	}
+	longest := strings.Repeat(`\ud83d\ude00`, 255)
+	expect(t, "the longest", call(t, s, "", "POST", sessions, `{"username":"`+longest+`","password":"`+longest+`","code":"`+strings.Repeat(`\u0031`, 16)+`"}`), 400, "sign_in_failed")
 }
 
 func TestSetupCode(t *testing.T) {
