@@ -281,6 +281,9 @@ func (m *me) late(f file, last change, form *releaseForm) (problem, details stri
 		}
 		return "Not released, " + who + " has rejected the file", "", false
 	case "CANCELLED":
+		if last.By != "person" {
+			return "Not released, the file was cancelled", last.Reason, false
+		}
 		return "Not released, the uploader has withdrawn the file", "", false
 	}
 	return who + " released it first", "Your release was not sent", mine
