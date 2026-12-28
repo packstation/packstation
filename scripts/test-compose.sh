@@ -152,7 +152,7 @@ echo "$join" >secrets/join-token
 c up -d worker
 
 check_addresses
-for s in nginx main migrate database worker clamav signatures; do check_locked "$s"; done
+for s in nginx main migrate database worker gate clamav signatures; do check_locked "$s"; done
 
 # Only migrate can log in as the owner.
 ! c run --rm -T --no-deps -e PACKSTATION_DATABASE_MIGRATION_URL='postgres://packstation_owner@/packstation?host=/run/postgresql' main migrate 2>"$dir/out" ||
@@ -160,15 +160,26 @@ for s in nginx main migrate database worker clamav signatures; do check_locked "
 grep -q 'Peer authentication failed for user "packstation_owner"' "$dir/out" || fail "main as the owner: $(cat "$dir/out")"
 echo "ok    main cannot log in as the owner of the database"
 
-# What can be reached. The first line of each part must work, or the others say nothing.
-reach() { c exec -T clamav nc -z -w 2 "$1" "$2" >/dev/null 2>&1; }
+# What can be reached. Each part also has targets that it must reach, or the others say nothing.
+clamav_image=$("$ENGINE" inspect "$(c ps -q clamav)" --format '{{.Image}}')
+inside() { "$ENGINE" run --rm --network "container:$(c ps -q "$1")" --entrypoint "$2" "$clamav_image" "${@:3}"; }
 main=$("$ENGINE" inspect "$(c ps -q main)" --format "{{(index .NetworkSettings.Networks \"${name}_main\").IPAddress}}")
-[ -n "$main" ] || fail "main has no address for the worker"
-c exec -T clamav nc -z -w 2 127.0.0.1 3310 || fail "ClamAV does not answer itself"
-for target in "$main 9443" "database 5432" "dex 5556" "1.1.1.1 443"; do
-  # shellcheck disable=SC2086 # host and port
-  ! reach $target || fail "ClamAV can reach $target"
-done
-outside_names "$(c ps -q signatures)" "$(c ps -q clamav)" "${name}_scan"
-echo "ok    ClamAV reaches neither the main instance, the database nor the internet"
+main_public=$("$ENGINE" inspect "$(c ps -q main)" --format "{{(index .NetworkSettings.Networks \"${name}_public\").IPAddress}}")
+[ -n "$main" ] && [ -n "$main_public" ] || fail "main has no address"
+targets=(127.0.0.1:3310 clamav:3310 gate:9443 main:9443 "$main:9443" "$main_public:9443" "$main:8080" database:5432 dex:5556 1.1.1.1:443)
+found=$(reached clamav "${targets[@]}")
+[ "$found" = "127.0.0.1:3310 clamav:3310" ] || fail "ClamAV reaches $found"
+found=$(reached worker "${targets[@]}")
+[ "$found" = "clamav:3310 gate:9443" ] || fail "the worker reaches $found"
+found=$(reached gate main:9443)
+[ "$found" = main:9443 ] || fail "the gate does not reach main"
+outside_names "${name}_scan" "${name}_gate"
+gate_buffers
+slow_clients
+echo "ok    ClamAV reaches nothing, and the worker only the gate and ClamAV"
 scan
+
+c up -d --force-recreate --no-deps main
+answers
+scan clean
+echo "ok    the worker goes on with a new container of main"

@@ -1,0 +1,22 @@
+# The only way from the worker to the main instance. The worker still checks the certificate.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${PACKSTATION_NAME}-gate
+  annotations:
+    io.podman.annotations.pids-limit/packstation: "50"
+spec:
+  restartPolicy: Always
+  # The buffers of the network count for the memory: 64 connections on each side, with at most 3 MB each, are 384 MB.
+  securityContext:
+    sysctls:
+      - {name: net.ipv4.tcp_rmem, value: "4096 131072 2097152"}
+      - {name: net.ipv4.tcp_wmem, value: "4096 16384 1048576"}
+  containers:
+    - name: packstation
+      image: "${PACKSTATION_IMAGE}"
+      args: [gate]
+      env:
+        - {name: PACKSTATION_WORKER_URL, value: "${PACKSTATION_WORKER_URL}"}
+      securityContext: {runAsUser: 65532, runAsGroup: 65532, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 512Mi, cpu: "1"}}

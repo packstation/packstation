@@ -8,12 +8,15 @@ metadata:
     io.podman.annotations.pids-limit/packstation: "100"
 spec:
   restartPolicy: Always
+  # No name server there, so it only finds the other containers.
+  dnsPolicy: None
+  dnsConfig: {nameservers: [127.0.0.1]}
   containers:
     - name: packstation
       image: "${PACKSTATION_IMAGE}"
       args: [worker]
       env:
-        - {name: PACKSTATION_WORKER_URL, value: "${PACKSTATION_WORKER_URL}"}
+        - {name: PACKSTATION_WORKER_URL, value: "https://gate:9443"}
         - {name: PACKSTATION_WORKER_JOIN_TOKEN_FILE, value: /run/secrets/join-token}
         - {name: PACKSTATION_WORKER_DIR, value: /var/lib/packstation/worker}
         - {name: PACKSTATION_WORKER_CLAMAV, value: "tcp://clamav:3310"}

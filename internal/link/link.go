@@ -4,6 +4,7 @@ package link
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/mldsa"
 	"crypto/rand"
@@ -15,6 +16,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -71,16 +73,25 @@ type Link struct {
 	tr    *http.Transport // its connections show the certificate in state, or the one before for a while
 }
 
+// Host returns the host and the port in the URL of the main instance.
+func Host(rawURL string) (string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" {
+		return "", errors.New("the URL of the main instance must look like https://packstation.internal:9443")
+	}
+	return net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), "443")), nil
+}
+
 // Open reads the certificate from the disk. Without one, or with a new token, it joins first.
 func Open(ctx context.Context, o Options) (*Link, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	u, err := url.Parse(o.URL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" {
-		return nil, errors.New("the URL of the main instance must look like https://packstation.internal:9443")
+	host, err := Host(o.URL)
+	if err != nil {
+		return nil, err
 	}
-	l := &Link{url: "https://" + u.Host, file: filepath.Join(o.Dir, File), log: o.Log, now: o.Now}
+	l := &Link{url: "https://" + host, file: filepath.Join(o.Dir, File), log: o.Log, now: o.Now}
 	if l.dir, err = lock(o.Dir); err != nil {
 		return nil, err
 	}

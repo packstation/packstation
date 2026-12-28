@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/packstation/packstation/internal/component"
+	"github.com/packstation/packstation/internal/gate"
 	"github.com/packstation/packstation/internal/pki"
 )
 
@@ -290,6 +292,64 @@ func TestOneProcessForEachDirectory(t *testing.T) {
 		t.Fatalf("after that: %v", err)
 	}
 	_ = next.Close()
+}
+
+// Through a gate, the name in the URL is another one than that of the main instance.
+func TestGate(t *testing.T) {
+	m, _ := newMain(t)
+	other, _ := newMain(t)
+	file, err := load(filepath.Join(m.dir, File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := x509.ParseCertificate(file.CA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := pki.Fingerprint(ca)
+	token := component.TokenPrefix + base64.RawURLEncoding.EncodeToString(append(f[:], make([]byte, 32)...))
+	for name, test := range map[string]struct {
+		main *mainInstance
+		want string
+	}{"to the main instance": {m, ""}, "to another server": {other, "another CA"}} {
+		t.Run(name, func(t *testing.T) {
+			l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err := Host(test.main.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := context.WithCancel(t.Context())
+			var running sync.WaitGroup
+			defer running.Wait()
+			defer stop()
+			running.Go(func() {
+				if err := gate.Run(ctx, l, target, slog.New(slog.DiscardHandler)); err != nil {
+					t.Error(err)
+				}
+			})
+			_, port, _ := net.SplitHostPort(l.Addr().String())
+			worker, err := Open(ctx, Options{URL: "https://localhost:" + port, Dir: t.TempDir(), Token: token, Log: slog.New(slog.DiscardHandler)})
+			if test.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = worker.Close()
+			} else if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("the worker says %v", err)
+			}
+		})
+	}
+}
+
+func TestHost(t *testing.T) {
+	for url, want := range map[string]string{"https://a:9443": "a:9443", "https://a:9443/": "a:9443", "https://a": "a:443", "https://[::1]:9443": "[::1]:9443", "https://[::1]": "[::1]:443", "http://a:9443": "", "https://a/x": ""} {
+		if got, err := Host(url); got != want || (err == nil) != (want != "") {
+			t.Errorf("%s: %q, %v", url, got, err)
+		}
+	}
 }
 
 func TestURL(t *testing.T) {

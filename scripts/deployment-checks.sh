@@ -2,6 +2,7 @@
 # What both ways to deploy have in common. The caller has these functions:
 #   container SERVICE   prints the ID or name of its container
 #   sql QUERY           runs it in the database, and prints the result
+#   inside SERVICE COMMAND...   runs a command of the ClamAV image in the network of a service. Other images have no nc.
 fail() { echo "FAIL  $*" >&2; exit 1; }
 
 # The rest of what the guide tells to prepare, in the directory with packstation.yaml. For the test: other ports, an
@@ -84,18 +85,62 @@ if not any(o.startswith("no-new-privileges") for o in h["SecurityOpt"]): problem
 if user.split(":")[0] in ("", "0", "root"): problems.append("runs as root")
 if h["Memory"] <= 0 or not h["PidsLimit"] or h["PidsLimit"] < 0: problems.append("has no limits")
 if any((h["PortBindings"] or {}).values()): problems.append("has an open port")
-if s in ("main", "worker") and any("BEGIN" in e or os.environ["JOIN"] in e for e in c["Config"]["Env"]): problems.append("has a secret in a variable")
+if s in ("main", "worker", "gate") and any("BEGIN" in e or os.environ["JOIN"] in e for e in c["Config"]["Env"]): problems.append("has a secret in a variable")
+if s == "gate" and c["Mounts"]: problems.append("has files")
 sys.exit(f"{s} " + ", ".join(problems) if problems else 0)' || fail "see above"
   echo "ok    $1 is locked"
 }
 
-outside_names() { # the containers of the updates and of ClamAV, the network of ClamAV
-  local gateway
-  gateway=$("$ENGINE" network inspect "$3" | sed -n 's/.*"gateway": "\([0-9.]*\)".*/\1/Ip' | head -1)
-  [ -n "$gateway" ] || fail "the network $3 has no gateway"
-  "$ENGINE" exec "$1" nslookup database.clamav.net >/dev/null 2>&1 || fail "the updates cannot look up the servers with the signatures"
-  # Podman has a name server at the gateway, which also answers a program that does not read resolv.conf.
-  ! "$ENGINE" exec "$2" nslookup database.clamav.net >/dev/null 2>&1 || fail "ClamAV can look up names of the internet"
-  ! "$ENGINE" exec "$2" nslookup database.clamav.net "$gateway" >/dev/null 2>&1 || fail "ClamAV can look up names of the internet at $gateway"
-  echo "ok    ClamAV cannot look up names of the internet"
+reached() { # service, then host:port of all targets; prints those that answer
+  # shellcheck disable=SC2016 # the shell in the container has the variables
+  inside "$1" sh -c 'for t; do (nc -z -w 3 "${t%:*}" "${t##*:}" 2>/dev/null && echo "$t") & done; wait' sh "${@:2}" | sort | paste -sd' ' -
+}
+
+gate_buffers() { # the sizes from the deployment files, or slow clients can fill the memory of the gate
+  local found; found=$(inside gate cat /proc/sys/net/ipv4/tcp_rmem /proc/sys/net/ipv4/tcp_wmem | tr '\t\n' '  ')
+  [ "$found" = "4096 131072 2097152 4096 16384 1048576 " ] || fail "the network buffers of the gate have the sizes $found"
+}
+
+# When both sides send and do not read, the buffers of the gate are full in both directions, and they count for its memory.
+# This starts another gate with the limits of the real one, because the main instance does not send enough.
+slow_clients() (
+  net=$name-slow
+  # shellcheck disable=SC2329 # the trap calls it
+  end() { "$ENGINE" rm -f "$net-main" "$net-gate" && "$ENGINE" network rm "$net"; }
+  trap 'end >/dev/null 2>&1 || true' EXIT
+  read -r memory image < <("$ENGINE" inspect "$(container gate)" --format '{{.HostConfig.Memory}} {{.Config.Image}}')
+  options=()
+  for buffer in tcp_rmem tcp_wmem; do
+    options+=(--sysctl "net.ipv4.$buffer=$(inside gate cat "/proc/sys/net/ipv4/$buffer" | tr '\t' ' ')")
+  done
+  "$ENGINE" network create --internal "$net" >/dev/null
+  "$ENGINE" run -d --name "$net-main" --network "$net" --network-alias main --entrypoint nc "$clamav_image" -lk -p 9443 -e cat /dev/zero >/dev/null
+  "$ENGINE" run -d --name "$net-gate" --network "$net" --network-alias gate --memory "$memory" --memory-swap "$memory" "${options[@]}" \
+    -e PACKSTATION_WORKER_URL=https://main:9443 "$image" gate >/dev/null
+  sleep 1
+  # All at once, which needs the most memory. nc as main drops some of them, so a client connects again until all are open.
+  # shellcheck disable=SC2016 # the shell in the container has the variables
+  open=$("$ENGINE" run --rm --network "$net" --entrypoint sh "$clamav_image" -c '
+    open() { netstat -tn | grep -c ":9443 *ESTABLISHED"; }
+    i=0; while [ $i -lt 64 ]; do while :; do nc gate 9443 -e cat /dev/zero 2>/dev/null; sleep 1; done & i=$((i + 1)); done
+    i=0; while [ $i -lt 20 ] && [ "$(open)" -lt 64 ]; do sleep 1; i=$((i + 1)); done
+    sleep 5; open') || true # without an open connection, grep fails
+  state=$("$ENGINE" inspect "$net-gate" --format '{{.State.Running}} {{.State.ExitCode}}')
+  [ "$state $open" = "true 0 64" ] || fail "slow clients stop a gate with $((memory >> 20)) MB and ${options[*]}: running $state, $open connections"
+  echo "ok    clients that do not read cannot stop the gate"
+)
+
+outside_names() { # the networks of ClamAV and of the worker
+  local gateway network service
+  inside signatures nslookup database.clamav.net >/dev/null 2>&1 || fail "the updates cannot look up the servers with the signatures"
+  for service in clamav worker; do
+    ! inside "$service" nslookup database.clamav.net >/dev/null 2>&1 || fail "$service can look up names of the internet"
+    # Podman has a name server at the gateway, which also answers a program that does not read resolv.conf.
+    for network; do
+      gateway=$("$ENGINE" network inspect "$network" | sed -n 's/.*"gateway": "\([0-9.]*\)".*/\1/Ip' | head -1)
+      [ -n "$gateway" ] || fail "the network $network has no gateway"
+      ! inside "$service" nslookup database.clamav.net "$gateway" >/dev/null 2>&1 || fail "$service can look up names of the internet at $gateway"
+    done
+  done
+  echo "ok    ClamAV and the worker cannot look up names of the internet"
 }
