@@ -2286,7 +2286,7 @@ components:
           examples:
             outdated: {$ref: "#/components/examples/ErrorEvaluationOutdated"}
     Invalid:
-      description: "`invalid`: `fields` names each problem. `digest_mismatch`: the bytes differ from the expected SHA-256. `policy_denied`: `fields` names each blocked group or destination, and `rule` the policy rule."
+      description: "`invalid`: `fields` names each problem. `digest_mismatch`: the bytes differ from the expected SHA-256. `policy_denied`: `rule` is the policy rule, and `fields` names each denied part as you sent it: `audience.groups[0]`, `audience.users[0]` or `audience.uploader`. It names only `audience` if the policy denies the combination and none of its parts."
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -2331,7 +2331,7 @@ components:
       description: Send as `cursor` to get the next page; `null` on the last page
     Reason:
       type: string
-      description: Why, for the audit trail. Text with only spaces is `invalid`.
+      description: Why, for the audit trail. Line breaks are allowed. Text without a visible character, or with a hidden one, is `invalid`.
       minLength: 1
       maxLength: 2000
       examples: [Wrong version of the dataset]
@@ -2417,7 +2417,7 @@ components:
         - `EVALUATING`: policy is being applied
         - `PENDING_RELEASE`: waits for a person to release or reject it
         - `RELEASING`: being copied to the release store
-        - `RELEASE_FAILED`: the copy failed
+        - `RELEASE_FAILED`: the copy failed, or `expires_at` passed before it was complete
         - `RELEASED`: its audience can download it
         - `REJECTED`, `CANCELLED`, `REVOKED`, `EXPIRED`: final
       enum:
@@ -3152,7 +3152,7 @@ components:
           uniqueItems: true
           default: [main]
           items: {$ref: "#/components/schemas/DestinationName"}
-        expires_at: {type: [string, "null"], format: date-time, description: Downloads end at this time. `null` means never. A time in the past is `invalid`.}
+        expires_at: {type: [string, "null"], format: date-time, description: "Downloads end at this time, at most 10 years from now. `null` means never. A time in the past is `invalid`. If the file is not copied by then, the release fails."}
         reason:
           description: Required when you release your own upload, and when the `reason.code` of the evaluation is `suspicious` or `unknown`
           oneOf:
@@ -3286,7 +3286,7 @@ components:
           oneOf:
             - $ref: "#/components/schemas/UploadsFromRequest"
             - type: "null"
-        expires_at: {type: [string, "null"], format: date-time, description: The grant ends at this time. `null` means never. A time in the past is `invalid`.}
+        expires_at: {type: [string, "null"], format: date-time, description: "The grant ends at this time, at most 10 years from now. `null` means never. A time in the past is `invalid`."}
 
     Grant:
       type: object

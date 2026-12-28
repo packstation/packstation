@@ -112,6 +112,7 @@ func TestPreview(t *testing.T) {
 				VALUES ($1, $2, $3, '[]', '{}', $4, 1, '1', $5, $5, $5)`, e, "job_"+e, v, strings.Repeat("a", 64), at.Add(-age))
 			evidence = append(evidence, e)
 		}
+		evaluate("evl_before_"+id, id, false, at.Add(time.Hour)) // by a clock that was ahead
 		evaluate("evl_"+id, id, false, at.Add(-age), evidence...)
 	}
 	research := `{"uploader": false, "users": [], "groups": ["research"]}`
@@ -124,8 +125,7 @@ func TestPreview(t *testing.T) {
 	add("released", "RELEASED", research, time.Hour, "CLEAN")
 	add("rejected", "REJECTED", research, time.Hour, "CLEAN")
 	add("inspecting", "INSPECTING", research, time.Hour)
-	// Neither an older evaluation nor one of a release attempt counts.
-	evaluate("evl_before", "automatic", false, at.Add(-9*time.Hour))
+	// The one of a release attempt does not count.
 	evaluate("evl_attempt", "automatic", true, at)
 
 	p := parse(t, head+`rules:

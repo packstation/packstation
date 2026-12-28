@@ -345,6 +345,7 @@ type problem struct {
 	code, message string
 	fields        []field
 	limit         *limit
+	rule          **string // which rule of the policy it was; nil: the problem is another one
 }
 
 // limit says which limit was reached.
@@ -403,12 +404,13 @@ func (a *api) fail(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	}
 	write(w, p.status, struct {
-		Code          string  `json:"code"`
-		Message       string  `json:"message"`
-		Fields        []field `json:"fields,omitempty"`
-		Limit         *limit  `json:"limit,omitempty"`
-		CorrelationID string  `json:"correlation_id"`
-	}{p.code, p.message, p.fields, p.limit, correlationID(r)})
+		Code          string   `json:"code"`
+		Message       string   `json:"message"`
+		Fields        []field  `json:"fields,omitempty"`
+		Limit         *limit   `json:"limit,omitempty"`
+		Rule          **string `json:"rule,omitempty"`
+		CorrelationID string   `json:"correlation_id"`
+	}{p.code, p.message, p.fields, p.limit, p.rule, correlationID(r)})
 }
 
 func databaseDown(err error) bool {
@@ -481,6 +483,8 @@ func fieldPath(p jsontext.Pointer) string {
 
 // once makes a change in one transaction and answers with what it returns. With an Idempotency-Key, a repeat of the
 // same request gets the same answer and changes nothing.
+//
+// If change returns a *problem as its result, and not as its error, the caller gets it and the change is kept.
 func (a *api) once(w http.ResponseWriter, r *http.Request, c caller, body []byte, status int, change func(pgx.Tx) (any, error)) error {
 	keys := r.Header.Values("Idempotency-Key")
 	if len(keys) > 1 || len(keys) == 1 && (keys[0] == "" || len(keys[0]) > 255 || !utf8.ValidString(keys[0])) {
@@ -492,6 +496,7 @@ func (a *api) once(w http.ResponseWriter, r *http.Request, c caller, body []byte
 	request := sum.Sum(nil)
 
 	var answer []byte
+	var refused *problem
 	err := a.change(r, c, func(tx pgx.Tx) error {
 		if len(keys) == 1 {
 			// A repeat waits here until the first request is done. The space keeps ID and key apart.
@@ -515,6 +520,9 @@ func (a *api) once(w http.ResponseWriter, r *http.Request, c caller, body []byte
 		if err != nil {
 			return err // nothing is kept, so the key can be used again
 		}
+		if refused, _ = result.(*problem); refused != nil {
+			return nil //nolint:nilerr // the change is kept
+		}
 		if answer, err = json.Marshal(result); err != nil {
 			return err
 		}
@@ -526,6 +534,9 @@ func (a *api) once(w http.ResponseWriter, r *http.Request, c caller, body []byte
 	})
 	if err != nil {
 		return err
+	}
+	if refused != nil {
+		return refused
 	}
 	writeJSON(w, status, answer)
 	return nil

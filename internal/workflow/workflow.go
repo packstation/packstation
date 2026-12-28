@@ -83,7 +83,7 @@ var transitions = []struct {
 	{Releasing, ReleaseFailed, audit.System, "submission.fail_release"},
 	{ReleaseFailed, Releasing, audit.User, "submission.retry"},
 	{ReleaseFailed, Rejected, audit.User, "submission.reject"},
-	{ReleaseFailed, Evaluating, audit.System, "submission.evaluate"},       // policy changed
+	{ReleaseFailed, Evaluating, audit.System, "submission.evaluate"},       // policy changed, or the release would have ended
 	{ReleaseFailed, Quarantined, audit.System, "submission.inspect_again"}, // evidence too old
 
 	{Released, Revoked, audit.User, "release.revoke"},
@@ -146,8 +146,9 @@ type Step struct {
 	Source       audit.Source
 	Submission   string
 	To           State
-	Reason       string // shown to everyone who can read the submission, so it must not name a policy rule; see ReasonHidden
-	EvaluationID string // the evaluation that decided, if one did
+	Reason       string         // shown to everyone who can read the submission, so it must not name a policy rule; see ReasonHidden
+	EvaluationID string         // the evaluation that decided, if one did
+	Details      map[string]any // what else the audit trail has to say
 }
 
 // Move changes the state of a submission and records it. Jobs that are open and no longer needed are cancelled. Everything that belongs to the change, such as new jobs or
@@ -169,7 +170,7 @@ func Move(ctx context.Context, tx pgx.Tx, s Step) error {
 
 	e := audit.Event{
 		Source: s.Source, Action: name, Result: audit.OK, SubmissionID: s.Submission, OldState: string(from),
-		NewState: string(s.To), EvaluationID: s.EvaluationID, Reason: s.Reason,
+		NewState: string(s.To), EvaluationID: s.EvaluationID, Reason: s.Reason, Details: s.Details,
 	}
 	err = tx.QueryRow(ctx, `
 		UPDATE submissions SET state = $2, state_reason = nullif($3, ''), state_changed_at = clock_timestamp()

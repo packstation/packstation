@@ -495,6 +495,19 @@ func TestCancelledWhileScanning(t *testing.T) {
 	state(t, db, sub, workflow.Cancelled)
 }
 
+// authorize stores an authorization with the evaluation that it needs.
+func authorize(t *testing.T, db *pgxpool.Pool, sub string) (authorization string) {
+	t.Helper()
+	if _, err := db.Exec(t.Context(), "INSERT INTO policy_versions (version, document) VALUES (1, '') ON CONFLICT DO NOTHING"); err != nil {
+		t.Fatal(err)
+	}
+	authorization = "aut_" + sub
+	exec(t, db, `INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
+		VALUES ('evl_' || $1::text, $1, true, 1, repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'default', now())`, sub)
+	exec(t, db, "INSERT INTO authorizations (id, evaluation_id, policy_rule) VALUES ($1, 'evl_' || $2::text, 'r')", authorization, sub)
+	return authorization
+}
+
 // releasing makes a submission that waits for its copy. How it got there is not the point here.
 func releasing(t *testing.T, db *pgxpool.Pool) (sub string) {
 	t.Helper()
@@ -506,12 +519,37 @@ func releasingBy(t *testing.T, db *pgxpool.Pool, uploader audit.Source) (sub str
 	sub = storedBy(t, db, uploader)
 	exec(t, db, "UPDATE submissions SET state = 'PENDING_RELEASE' WHERE id = $1", sub)
 	in(t, db, func(tx pgx.Tx) error {
-		if err := AddRelease(t.Context(), tx, sub); err != nil {
+		if err := AddRelease(t.Context(), tx, sub, authorize(t, db, sub)); err != nil {
 			return err
 		}
 		return move(t, tx, sub, workflow.Releasing, user)
 	})
 	return sub
+}
+
+func TestGiveUp(t *testing.T) {
+	q, db := setup(t)
+	sub := releasing(t, db)
+	j, err := q.TakeRelease(t.Context(), "main-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := j.Hold
+	other.Attempt++
+	if err := q.GiveUp(t.Context(), other, "Too late.", user); !errors.Is(err, ErrNotHeld) {
+		t.Errorf("without the job: %v", err)
+	}
+	if err := q.GiveUp(t.Context(), j.Hold, "Too late.", user); err != nil {
+		t.Fatal(err)
+	}
+	state(t, db, sub, workflow.ReleaseFailed)
+	if got := value[string](t, db, "SELECT concat_ws(' ', j.status, j.attempts, j.error, s.state_reason) FROM jobs j JOIN submissions s ON s.id = j.submission_id"); got != "failed 1 Too late. Too late." {
+		t.Errorf("job and submission: %s", got)
+	}
+	later(t, db, 24*time.Hour)
+	if _, err := q.TakeRelease(t.Context(), "main-1"); !errors.Is(err, ErrEmpty) {
+		t.Errorf("afterwards: %v", err)
+	}
 }
 
 func TestRelease(t *testing.T) {
@@ -588,7 +626,7 @@ func TestKilledAtEachStep(t *testing.T) {
 				if _, err := lock(t.Context(), tx, j.Job); err != nil {
 					return err
 				}
-				_, err := q.fail(t.Context(), tx, held, []any{j.Job, j.Holder, j.Attempt}, "x", "c")
+				_, err := q.fail(t.Context(), tx, held, []any{j.Job, j.Holder, j.Attempt}, cfg.Attempts, "x", "", "c")
 				return err
 			})
 			return 1

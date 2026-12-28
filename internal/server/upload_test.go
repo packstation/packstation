@@ -28,6 +28,8 @@ import (
 
 	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/policy"
+	"github.com/podcd/packstation/internal/queue"
+	"github.com/podcd/packstation/internal/release"
 	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/submission"
 	"github.com/podcd/packstation/internal/workflow"
@@ -120,6 +122,9 @@ type uploads struct {
 	store *memory
 	files *submission.Submissions
 	log   *bytes.Buffer
+
+	releases *release.Releases
+	released *memory // the release store
 }
 
 func newContent(t *testing.T) *uploads {
@@ -131,7 +136,9 @@ func newContent(t *testing.T) *uploads {
 	u := &uploads{db: db, store: &memory{}, files: files(db), log: &bytes.Buffer{}}
 	log := slog.New(slog.NewTextHandler(u.log, nil))
 	u.files.Store, u.files.Log = u.store, log
-	u.plain = Handler(Options{DB: db, Submissions: u.files, Tokens: tokens{}, Log: log})
+	u.released = &memory{}
+	u.releases = &release.Releases{DB: db, Queue: queue.New(db, queue.Config{Hold: time.Minute, Attempts: 2}), Quarantine: u.store, Store: u.released, Log: slog.New(slog.DiscardHandler)}
+	u.plain = Handler(Options{DB: db, Submissions: u.files, Releases: u.releases, Tokens: tokens{}, Log: log})
 	u.Handler = checkContract(t, u.plain)
 	return u
 }

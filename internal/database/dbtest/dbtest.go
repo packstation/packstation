@@ -33,6 +33,21 @@ func New(t *testing.T) *pgxpool.Pool {
 	return db
 }
 
+// AsOwner runs a statement in a database of New as its owner, who can do what the server cannot.
+func AsOwner(t *testing.T, db *pgxpool.Pool, sql string, args ...any) {
+	t.Helper()
+	cfg := db.Config().ConnConfig
+	cfg.User += "_owner"
+	conn, err := pgx.ConnectConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := conn.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
 // Empty makes a new database and returns the URLs for the user the server runs with and for its owner. It uses the
 // server that `make test-db` starts, or any other one whose superuser is in PACKSTATION_TEST_DATABASE_URL.
 func Empty(t *testing.T) (server, owner string) {

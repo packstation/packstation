@@ -174,6 +174,19 @@ func ReadFile(ctx context.Context, db querier, submission string) (File, error) 
 	return f, nil
 }
 
+// LockFile locks a submission for the rest of the transaction, and then reads again what the rights for it depend on: the
+// file and the user. Until then, somebody else could have changed both.
+func LockFile(ctx context.Context, tx pgx.Tx, u User, submission string) (User, File, error) {
+	if _, err := tx.Exec(ctx, "SELECT FROM submissions WHERE id = $1 FOR UPDATE", submission); err != nil {
+		return u, File{}, fmt.Errorf("lock submission: %w", err)
+	}
+	if err := u.readRights(ctx, tx); err != nil {
+		return u, File{}, err
+	}
+	f, err := ReadFile(ctx, tx, submission)
+	return u, f, err
+}
+
 // OwnUpload reports whether a release needs submissions:release-own: the user has uploaded the file, also with another
 // account of theirs, or is responsible for the service account that did. If a token did not name the groups, a group that
 // it could have named counts too: otherwise leaving out the claim would be a way around the rule. It is only known for a

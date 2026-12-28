@@ -63,6 +63,16 @@ func notThere(audience, kind string, i int) field {
 	return field{fmt.Sprintf("%s.%s[%d]", audience, kind, i), "There is no such " + what + "."}
 }
 
+// unknown names the users or groups that do not exist, by their place in the audience as it was sent.
+func (a audience) unknown(name string, no *submission.AudienceError) (wrong []field) {
+	for i, value := range map[string][]string{"users": a.Users, "groups": a.Groups}[no.Kind] {
+		if value == no.Value {
+			wrong = append(wrong, notThere(name, no.Kind, i))
+		}
+	}
+	return wrong
+}
+
 // checkFilename accepts what is safe to show and to save. The two joiners are invisible, but Persian and other names,
 // and many emoji, need them.
 func checkFilename(name string) []field {
@@ -85,33 +95,41 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 	}
 	wrong := checkFilename(in.Filename)
 	n := submission.New{Filename: in.Filename, Destinations: []string{access.Main}}
+	var sent audience // check removes what is there twice
 	if in.Audience != nil {
+		sent = *in.Audience
 		wrong = append(wrong, in.Audience.check("requested_audience")...)
 		n.Audience = (*workflow.Audience)(in.Audience)
 	}
-	if in.Destinations != nil && len(in.Destinations) == 0 {
-		wrong = append(wrong, field{"requested_destinations", "Name at least one destination."})
-	}
-	for i, d := range in.Destinations {
-		if d != access.Main {
-			wrong = append(wrong, field{fmt.Sprintf("requested_destinations[%d]", i), "There is no such destination."})
-		} else if i > 0 {
-			wrong = append(wrong, field{fmt.Sprintf("requested_destinations[%d]", i), "This destination is there more than once."})
-		}
-	}
+	wrong = append(wrong, checkDestinations("requested_destinations", in.Destinations)...)
 	if len(wrong) > 0 {
 		return invalid(wrong...)
 	}
 	return a.once(w, r, c, body, http.StatusCreated, func(tx pgx.Tx) (any, error) {
 		s, err := a.Submissions.Create(r.Context(), tx, c.User, n, c.source)
 		if no := (*submission.AudienceError)(nil); errors.As(err, &no) {
-			return nil, invalid(notThere("requested_audience", no.Kind, no.Index))
+			return nil, invalid(sent.unknown("requested_audience", no)...)
 		}
 		if full := (*submission.LimitError)(nil); errors.As(err, &full) {
 			return nil, limitReached(full, fmt.Sprintf("You can have %d open submissions. Wait until some are finished, or cancel one.", full.Max))
 		}
 		return s, err
 	})
+}
+
+// checkDestinations accepts nil: then it is the main instance.
+func checkDestinations(name string, destinations []string) (wrong []field) {
+	if destinations != nil && len(destinations) == 0 {
+		return []field{{name, "Name at least one destination."}}
+	}
+	for i, d := range destinations {
+		if d != access.Main {
+			wrong = append(wrong, field{fmt.Sprintf("%s[%d]", name, i), "There is no such destination."})
+		} else if i > 0 {
+			wrong = append(wrong, field{fmt.Sprintf("%s[%d]", name, i), "This destination is there more than once."})
+		}
+	}
+	return wrong
 }
 
 func limitReached(e *submission.LimitError, message string) error {
@@ -265,12 +283,21 @@ func (a *api) cancelSubmission(w http.ResponseWriter, r *http.Request, c caller)
 	err := a.once(w, r, c, nil, http.StatusOK, func(tx pgx.Tx) (any, error) {
 		s, err := a.Submissions.Cancel(r.Context(), tx, c.User, c.upload, c.source)
 		if errors.Is(err, workflow.ErrNotAllowed) {
-			return nil, &problem{status: http.StatusConflict, code: "state_conflict", message: "The submission can no longer be cancelled."}
+			return nil, stateConflict("The submission can no longer be cancelled.")
 		}
 		return s, err
 	})
 	if err == nil {
 		a.Submissions.Stop(c.upload)
+	}
+	return err
+}
+
+// lock locks the submission and checks the permission for it again: it can have ended while the request was sent.
+func (c caller) lock(ctx context.Context, tx pgx.Tx, p access.Permission) error {
+	user, f, err := access.LockFile(ctx, tx, c.User, c.upload)
+	if err == nil && !user.CanOn(f, p) {
+		err = access.ErrNotPermitted
 	}
 	return err
 }
@@ -281,10 +308,26 @@ func (a *api) retrySubmission(w http.ResponseWriter, r *http.Request, c caller) 
 	}
 	c.upload = r.PathValue("id")
 	return a.once(w, r, c, nil, http.StatusOK, func(tx pgx.Tx) (any, error) {
-		s, err := a.Submissions.Retry(r.Context(), tx, c.User, c.upload, c.source)
+		if err := c.lock(r.Context(), tx, access.SubmissionsRetry); err != nil {
+			return nil, err
+		}
+		refused, err := a.Releases.Retry(r.Context(), tx, c.upload, c.source)
+		if refused != nil && err == nil {
+			return outdated(), nil
+		}
+		var s submission.Submission
+		if errors.Is(err, workflow.ErrNotAllowed) { // it is no failed release
+			s, err = a.Submissions.Retry(r.Context(), tx, c.User, c.upload, c.source)
+		} else if err == nil {
+			s, err = a.Submissions.Read(r.Context(), tx, c.User, c.upload)
+		}
 		if errors.Is(err, workflow.ErrNotAllowed) {
-			return nil, &problem{status: http.StatusConflict, code: "state_conflict", message: "Only a failed inspection can be retried."}
+			return nil, stateConflict("Only a failed inspection or release can be retried.")
 		}
 		return s, err
 	})
+}
+
+func stateConflict(message string) *problem {
+	return &problem{status: http.StatusConflict, code: "state_conflict", message: message}
 }

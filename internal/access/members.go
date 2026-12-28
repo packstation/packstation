@@ -207,6 +207,10 @@ func DeleteGroup(ctx context.Context, tx pgx.Tx, group string, inPolicy []string
 	if err != nil {
 		return fmt.Errorf("delete group: %w", err)
 	}
+	// This waits for a release to the group that is just authorized, and the next one waits for us.
+	if _, err := tx.Exec(ctx, "SELECT FROM groups WHERE name = $1 FOR UPDATE", g.Name); err != nil {
+		return fmt.Errorf("delete group: %w", err)
+	}
 	used, err := UsedBy(ctx, tx, g, inPolicy)
 	if err != nil {
 		return fmt.Errorf("delete group: %w", err)

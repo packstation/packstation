@@ -232,9 +232,11 @@ CREATE INDEX ON objects (submission_id) INCLUDE (bytes) WHERE removed_at IS NULL
 CREATE TABLE jobs (
     id            text PRIMARY KEY,
     submission_id text NOT NULL REFERENCES submissions,
+    seq           bigint GENERATED ALWAYS AS IDENTITY, -- order of the jobs of a submission; a clock can step back
     uploader      text NOT NULL REFERENCES users, -- of the submission, to share the scans between uploaders
     kind          text NOT NULL CHECK (kind IN ('scan', 'release')),
     scanner       text CHECK ((kind = 'scan') = (scanner IS NOT NULL)),
+    authorization_id text CHECK ((kind = 'release') = (authorization_id IS NOT NULL)), -- what a release job carries out
     status        text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'running', 'finished', 'failed', 'cancelled')),
     attempts      integer NOT NULL DEFAULT 0, -- started ones; together with the holder it says who may finish the job
     returned      integer NOT NULL DEFAULT 0, -- attempts whose holder gave the job back. They do not count as failed.
@@ -276,6 +278,7 @@ CREATE TABLE evidence (
 CREATE TABLE evaluations (
     id              text PRIMARY KEY,
     submission_id   text NOT NULL REFERENCES submissions,
+    seq             bigint GENERATED ALWAYS AS IDENTITY, -- order of the evaluations of a submission, as in jobs
     for_release     boolean NOT NULL, -- true: checked the audience of a release request, never the current evaluation
     policy_version  integer NOT NULL REFERENCES policy_versions,
     digest          text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
@@ -291,7 +294,7 @@ CREATE TABLE evaluations (
     valid_until     timestamptz,
     evaluated_at    timestamptz NOT NULL
 );
-CREATE INDEX ON evaluations (submission_id, evaluated_at);
+CREATE INDEX ON evaluations (submission_id, seq);
 
 -- The evidence set of an evaluation.
 CREATE TABLE evaluation_evidence (
@@ -311,6 +314,8 @@ CREATE TABLE authorizations (
     created_at    timestamptz NOT NULL DEFAULT now(),
     CHECK ((releaser IS NULL) <> (policy_rule IS NULL))
 );
+CREATE INDEX ON authorizations (evaluation_id);
+ALTER TABLE jobs ADD FOREIGN KEY (authorization_id) REFERENCES authorizations;
 
 CREATE TABLE releases (
     id                text PRIMARY KEY,

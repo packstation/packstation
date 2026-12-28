@@ -29,6 +29,7 @@ import (
 	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/database/dbtest"
 	"github.com/podcd/packstation/internal/policy"
+	"github.com/podcd/packstation/internal/release"
 	"github.com/podcd/packstation/internal/submission"
 )
 
@@ -62,7 +63,7 @@ func newAPIWithoutContract(t *testing.T) (http.Handler, *pgxpool.Pool) {
 	if _, err := access.Init(t.Context(), db, "admins", audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}); err != nil {
 		t.Fatal(err)
 	}
-	h := Handler(Options{DB: db, Submissions: files(db), Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}})
+	h := Handler(Options{DB: db, Submissions: files(db), Releases: &release.Releases{DB: db}, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}})
 	return h, db
 }
 
@@ -330,7 +331,7 @@ func TestCreateGrant(t *testing.T) {
 	}{
 		{`{"role":"auditor","group":"g"}`, 201, "", ""},
 		{`{"role":"auditor","group":"g"}`, 409, "already_exists", ""},
-		{`{"role":"auditor","user_id":"` + robot + `","expires_at":"2999-01-01T00:00:00Z"}`, 201, "", ""},
+		{`{"role":"auditor","user_id":"` + robot + `","expires_at":"` + time.Now().AddDate(9, 0, 0).Format(time.RFC3339) + `"}`, 201, "", ""},
 		{`{"role":"auditor","user_id":"usr_X"}`, 422, "invalid", "user_id"},
 		{`{"role":"auditor","user_id":""}`, 422, "invalid", "user_id"},
 		{`{"role":"auditor","group":"g","user_id":"` + robot + `"}`, 422, "invalid", "user_id"},
@@ -358,8 +359,9 @@ func TestCreateGrant(t *testing.T) {
 		}
 	}
 	// Times are in UTC, whatever the client or the host uses.
-	a := call(t, h, admin, "POST", "/api/v1/grants", `{"role":"auditor","group":"utc","expires_at":"2999-01-01T02:00:00+02:00"}`)
-	if at, _ := a.body["created_at"].(string); a.body["expires_at"] != "2999-01-01T00:00:00Z" || !strings.HasSuffix(at, "Z") {
+	end := time.Now().AddDate(1, 0, 0).Truncate(time.Second)
+	a := call(t, h, admin, "POST", "/api/v1/grants", `{"role":"auditor","group":"utc","expires_at":"`+end.In(time.FixedZone("", 7200)).Format(time.RFC3339)+`"}`)
+	if at, _ := a.body["created_at"].(string); a.body["expires_at"] != end.UTC().Format(time.RFC3339) || !strings.HasSuffix(at, "Z") {
 		t.Errorf("not in UTC: %s", a.Body)
 	}
 	me := call(t, h, admin, "GET", "/api/v1/me", "").body["id"]
@@ -434,7 +436,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 	h, db := newAPI(t)
 	want := map[string]string{
 		"GET /api/v1/users": "user.list", "GET /api/v1/users/{id}/access": "user.read_access", "GET /api/v1/groups": "group.list", "POST /api/v1/submissions": "submission.create", "GET /api/v1/submissions": "submission.list", "GET /api/v1/submissions/counts": "submission.count",
-		"GET /api/v1/submissions/{id}": "submission.read", "GET /api/v1/submissions/{id}/history": "submission.read_history", "GET /api/v1/submissions/{id}/inspections": "submission.read_inspections", "POST /api/v1/submissions/{id}/retry": "submission.retry", "POST /api/v1/submissions/{id}/cancel": "submission.cancel", "PUT /api/v1/submissions/{id}/content": "submission.store",
+		"GET /api/v1/submissions/{id}": "submission.read", "GET /api/v1/submissions/{id}/history": "submission.read_history", "GET /api/v1/submissions/{id}/inspections": "submission.read_inspections", "POST /api/v1/submissions/{id}/retry": "submission.retry", "POST /api/v1/submissions/{id}/cancel": "submission.cancel", "POST /api/v1/submissions/{id}/release": "submission.release", "POST /api/v1/submissions/{id}/reject": "submission.reject", "PUT /api/v1/submissions/{id}/content": "submission.store",
 		"GET /api/v1/events": "event.list", "GET /api/v1/events/{id}": "event.read",
 		"GET /api/v1/restore": "instance.read", "POST /api/v1/restore/finish": "instance.finish_restore",
 		"GET /api/v1/grants": "grant.list", "POST /api/v1/grants": "grant.create", "DELETE /api/v1/grants/{id}": "grant.delete",

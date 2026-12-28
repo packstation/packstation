@@ -366,6 +366,8 @@ func TestWrongResults(t *testing.T) {
 		"control character":        {"engine_version", map[string]any{"engine_version": "a\u0007"}},
 		"long version":             {"signature_version", map[string]any{"signature_version": strings.Repeat("a", 101)}},
 		"from the future":          {"signature_time", map[string]any{"signature_time": time.Now().Add(25 * time.Hour).Format(time.RFC3339)}},
+		"below the year 0 in UTC":  {"signature_time", map[string]any{"signature_time": "0000-01-01T00:00:00+10:00"}},
+		"above 9999 in UTC":        {"signature_time", map[string]any{"signature_time": "9999-12-31T23:59:59-10:00"}},
 	} {
 		a := w.send(w.cert, "POST", path+"/result", report(content, tt.change))
 		expect(t, name, a, 422, "invalid")

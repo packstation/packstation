@@ -98,12 +98,12 @@ func TestEvaluation(t *testing.T) {
 		t.Errorf("in the list: %s", got)
 	}
 	call(t, s, "cleo", "GET", "/api/v1/me", "")
-	// The check of a release request is not the current evaluation, and a newer one is.
+	// A newer evaluation is the current one, also if the clock was set back. The check of a release request is not.
 	for _, sql := range []string{
-		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
-			SELECT 'evl_release', submission_id, true, 1, digest, '{}', '{}', '{}', 'DENY', 'default', evaluated_at + interval '2 hours' FROM evaluations`,
 		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, evaluated_at)
-			SELECT 'evl_newer', submission_id, false, 1, digest, '{}', '{}', jsonb_build_object('uploader', true, 'users', ARRAY(SELECT id FROM users WHERE name = 'cleo'), 'groups', '{}'::text[]), '{main}', 'DENY', 'rule', NULL, 'secret-rule', evaluated_at + interval '1 hour' FROM evaluations WHERE NOT for_release`,
+			SELECT 'evl_newer', submission_id, false, 1, digest, '{}', '{}', jsonb_build_object('uploader', true, 'users', ARRAY(SELECT id FROM users WHERE name = 'cleo'), 'groups', '{}'::text[]), '{main}', 'DENY', 'rule', NULL, 'secret-rule', evaluated_at - interval '1 hour' FROM evaluations WHERE NOT for_release`,
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
+			SELECT 'evl_release', submission_id, true, 1, digest, '{}', '{}', '{}', 'DENY', 'default', evaluated_at + interval '2 hours' FROM evaluations WHERE id <> 'evl_newer'`,
 	} {
 		if _, err := s.db.Exec(t.Context(), sql); err != nil {
 			t.Fatal(err)
@@ -162,6 +162,7 @@ func TestRetry(t *testing.T) {
 
 func TestListInspections(t *testing.T) {
 	s := newScanning(t)
+	s.policy(byHand)
 	id := s.stored()
 	path := submissions + "/" + id + "/inspections"
 	waiting := call(t, s, "ada:staff", "GET", path, "")
@@ -174,9 +175,7 @@ func TestListInspections(t *testing.T) {
 	expect(t, "retry", call(t, s, "bob:leads", "POST", submissions+"/"+id+"/retry", ""), 200, "")
 	s.scan("SUSPICIOUS", inspection.Finding{Code: "Heuristics.Phishing", Summary: "a link"})
 
-	if _, err := s.db.Exec(t.Context(), "INSERT INTO jobs (id, submission_id, uploader, kind) SELECT 'job_release', id, uploader, 'release' FROM submissions WHERE id = $1", id); err != nil { // not a scan
-		t.Fatal(err)
-	}
+	expect(t, "release", s.release("bob:leads", id, toStaff, `,"reason":"A known link"`), 202, "") // its job is not a scan
 
 	all := call(t, s, "ada:staff", "GET", path, "")
 	if got := names(all, "status"); got != "finished failed" {
