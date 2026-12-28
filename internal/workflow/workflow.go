@@ -105,7 +105,7 @@ type Audience struct {
 // Submission is what an uploader asks for.
 type Submission struct {
 	Source         audit.Source // the uploader
-	UploaderGroups []string     // from the token of this request
+	UploaderGroups []string     // all groups of the uploader now
 	Filename       string
 	Audience       *Audience // nil if none was requested
 	Destinations   []string

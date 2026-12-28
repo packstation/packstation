@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/podcd/packstation/internal/audit"
-	"github.com/podcd/packstation/internal/auth"
 	"github.com/podcd/packstation/internal/id"
 )
 
@@ -37,6 +35,7 @@ type Grant struct {
 	Role      string     `json:"role"`
 	Group     *Group     `json:"group"`
 	User      *Person    `json:"user"`
+	Uploads   *Uploads   `json:"uploads_from"` // nil: all uploads
 	ExpiresAt *time.Time `json:"expires_at"`
 	CreatedAt time.Time  `json:"created_at"`
 	CreatedBy *Person    `json:"created_by"` // nil: a command on the host
@@ -47,20 +46,23 @@ type NewGrant struct {
 	Role      string
 	Group     string
 	UserID    string
+	Limit     *Limit // nil for all uploads; only for the releaser role
 	ExpiresAt *time.Time
 }
 
 // grantsLock is the advisory lock that lets one transaction at a time add grants. The number has no meaning.
 const grantsLock = 7225_8473
 
-const selectGrants = `
-	SELECT g.id, g.role, r.id, r.name, r.display_name, u.id, u.name, u.issuer, g.expires_at, g.created_at, c.id, c.name, c.issuer
+var selectGrants = `
+	SELECT g.id, g.role, r.id, r.name, r.display_name, u.id, u.name, u.issuer, ` + fmt.Sprintf(selectUploads, "g.from_groups", "g.from_users") + `,
+		g.expires_at, g.created_at, c.id, c.name, c.issuer
 	FROM grants g LEFT JOIN groups r ON r.name = g.group_name LEFT JOIN users u ON u.id = g.user_id LEFT JOIN users c ON c.id = g.created_by`
 
 func scanGrant(row pgx.CollectableRow) (Grant, error) {
 	var g Grant
 	var group, groupName, displayName, user, name, source, by, byName, bySource *string
-	err := row.Scan(&g.ID, &g.Role, &group, &groupName, &displayName, &user, &name, &source, &g.ExpiresAt, &g.CreatedAt, &by, &byName, &bySource)
+	err := row.Scan(&g.ID, &g.Role, &group, &groupName, &displayName, &user, &name, &source, &g.Uploads, &g.ExpiresAt, &g.CreatedAt, &by, &byName, &bySource)
+	g.Uploads.setKinds()
 	if group != nil {
 		g.Group = &Group{ID: *group, Name: *groupName, DisplayName: displayName, Kind: kind(*groupName)}
 	}
@@ -88,6 +90,16 @@ func (g Grant) event(action string, by audit.Source) audit.Event {
 	} else {
 		details["group"] = g.Group.Name
 	}
+	if g.Uploads != nil {
+		limit := Limit{Groups: []string{}, Users: []string{}}
+		for _, from := range g.Uploads.Groups {
+			limit.Groups = append(limit.Groups, from.Name)
+		}
+		for _, from := range g.Uploads.Users {
+			limit.Users = append(limit.Users, from.ID)
+		}
+		details["uploads_from"] = limit
+	}
 	return audit.Event{Source: by, Action: action, Result: audit.OK, Details: details}
 }
 
@@ -96,17 +108,13 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	if !IsRole(n.Role) || (n.Group == "") == (n.UserID == "") {
 		return Grant{}, errors.New("a grant needs a known role and either a group or a user")
 	}
-	if utf8.RuneCountInString(n.Group) > auth.MaxLength { // no token can name such a group
-		return Grant{}, fmt.Errorf("a group name has at most %d characters", auth.MaxLength)
-	}
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
+	fromGroups, fromUsers := n.Limit.columns()
 	var known, exists bool
-	err := tx.QueryRow(ctx, `
-		SELECT $2 = '' OR EXISTS (SELECT FROM users WHERE id = $2),
-			EXISTS (SELECT FROM grants WHERE role = $1 AND coalesce(user_id, '') = $2 AND coalesce(group_name, '') = $3
-				AND (expires_at IS NULL OR expires_at > clock_timestamp()))`, n.Role, n.UserID, n.Group).Scan(&known, &exists)
+	err := tx.QueryRow(ctx, "SELECT $2 = '' OR EXISTS (SELECT FROM users WHERE id = $2), EXISTS (SELECT FROM grants WHERE "+sameGrant+")",
+		n.Role, n.UserID, n.Group, fromGroups, fromUsers).Scan(&known, &exists)
 	if err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
@@ -116,19 +124,19 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	if exists {
 		return Grant{}, ErrGrantExists
 	}
+	if err := lockGroups(ctx, tx); err != nil {
+		return Grant{}, fmt.Errorf("add grant: %w", err)
+	}
+	if n.Group == Everyone && n.Role != "submitter" {
+		return Grant{}, ErrEveryone
+	}
 	if n.Group != "" {
-		if err := lockGroups(ctx, tx); err != nil {
+		if err := nameGroup(ctx, tx, n.Group); err != nil {
 			return Grant{}, fmt.Errorf("add grant: %w", err)
 		}
-		if n.Group == Everyone && n.Role != "submitter" {
-			return Grant{}, ErrEveryone
-		}
-		if err := knownIfLocal(ctx, tx, n.Group); err != nil {
-			return Grant{}, err
-		}
-		if _, err := insertGroup(ctx, tx, n.Group, "", false); err != nil && !errors.Is(err, ErrGroupExists) {
-			return Grant{}, fmt.Errorf("add grant: %w", err)
-		}
+	}
+	if err := n.Limit.check(ctx, tx, n.Role); err != nil {
+		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
 	createdBy := ""
 	if by.Actor.Type == audit.User {
@@ -136,8 +144,8 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	}
 	grant := id.New("grt")
 	_, err = tx.Exec(ctx, `
-		INSERT INTO grants (id, role, group_name, user_id, expires_at, created_by)
-		VALUES ($1, $2, nullif($3, ''), nullif($4, ''), $5, nullif($6, ''))`, grant, n.Role, n.Group, n.UserID, n.ExpiresAt, createdBy)
+		INSERT INTO grants (id, role, group_name, user_id, expires_at, created_by, from_groups, from_users)
+		VALUES ($1, $2, nullif($3, ''), nullif($4, ''), $5, nullif($6, ''), $7, $8)`, grant, n.Role, n.Group, n.UserID, n.ExpiresAt, createdBy, fromGroups, fromUsers)
 	if err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
@@ -148,13 +156,17 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	return g, audit.Record(ctx, tx, g.event("grant.create", by))
 }
 
+// sameGrant finds a grant that is in force, by role, user, group and limit.
+const sameGrant = `role = $1 AND coalesce(user_id, '') = $2 AND coalesce(group_name, '') = $3
+	AND from_groups IS NOT DISTINCT FROM $4::text[] AND from_users IS NOT DISTINCT FROM $5::text[]
+	AND (expires_at IS NULL OR expires_at > clock_timestamp())`
+
 // ChangeEnd changes when a grant ends that AddGrant has reported as ErrGrantExists, and records it. It returns the
 // grant before and after. If it already ends then, nothing is recorded.
 func ChangeEnd(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (before, after Grant, err error) {
 	var id string
-	err = tx.QueryRow(ctx, `
-		SELECT id FROM grants WHERE role = $1 AND coalesce(user_id, '') = $2 AND coalesce(group_name, '') = $3
-			AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR UPDATE`, n.Role, n.UserID, n.Group).Scan(&id)
+	fromGroups, fromUsers := n.Limit.columns()
+	err = tx.QueryRow(ctx, "SELECT id FROM grants WHERE "+sameGrant+" FOR UPDATE", n.Role, n.UserID, n.Group, fromGroups, fromUsers).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) { // removed a moment ago
 		return Grant{}, Grant{}, ErrNoGrant
 	}
@@ -178,27 +190,55 @@ func ChangeEnd(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (bef
 	return before, after, audit.Record(ctx, tx, e)
 }
 
-// RemoveGrant deletes a grant and records it.
+// RemoveGrant deletes a grant and records it. With the last grant that lets a group or user release, their self_release
+// grant goes too: otherwise it would have an effect again after a later releaser grant.
 func RemoveGrant(ctx context.Context, db interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 }, id string, by audit.Source,
 ) error {
-	return audit.Change(ctx, db, func(tx pgx.Tx) (audit.Event, error) {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		// Of two that remove one releasing grant each, the second must see that it removes the last one.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
+			return fmt.Errorf("remove grant: %w", err)
+		}
 		g, err := readGrant(ctx, tx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return audit.Event{}, ErrNoGrant
+			return ErrNoGrant
 		}
 		if err != nil {
-			return audit.Event{}, fmt.Errorf("remove grant: %w", err)
+			return fmt.Errorf("remove grant: %w", err)
 		}
-		tag, err := tx.Exec(ctx, "DELETE FROM grants WHERE id = $1", id)
+		rows, err := tx.Query(ctx, `
+			SELECT s.id FROM grants g JOIN grants s ON s.role = 'self_release' AND s.id <> g.id
+				AND (s.group_name = g.group_name OR s.user_id = g.user_id) AND (s.expires_at IS NULL OR s.expires_at > clock_timestamp())
+			WHERE g.id = $1 AND g.role = ANY ($2) AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp())
+				AND NOT EXISTS (SELECT FROM grants o WHERE o.id <> g.id AND o.role = ANY ($2)
+					AND (o.group_name = g.group_name OR o.user_id = g.user_id) AND (o.expires_at IS NULL OR o.expires_at > clock_timestamp()))`,
+			id, []string{"releaser", Admin})
 		if err != nil {
-			return audit.Event{}, fmt.Errorf("remove grant: %w", err)
+			return fmt.Errorf("remove grant: %w", err)
 		}
-		if tag.RowsAffected() == 0 { // somebody else was faster
-			return audit.Event{}, ErrNoGrant
+		useless, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return fmt.Errorf("remove grant: %w", err)
 		}
-		return g.event("grant.delete", by), nil
+		removed := []Grant{g}
+		for _, id := range useless {
+			s, err := readGrant(ctx, tx, id)
+			if err != nil {
+				return fmt.Errorf("remove grant: %w", err)
+			}
+			removed = append(removed, s)
+		}
+		for _, g := range removed {
+			if _, err := tx.Exec(ctx, "DELETE FROM grants WHERE id = $1", g.ID); err != nil {
+				return fmt.Errorf("remove grant: %w", err)
+			}
+			if err := audit.Record(ctx, tx, g.event("grant.delete", by)); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

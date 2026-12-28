@@ -68,6 +68,7 @@ type User struct {
 	Directory   []string // groups in the token of this request
 	Groups      []string // all groups: those and the ones of Packstation
 	Permissions []Permission
+	Uploads     *Limit // whose uploads the permissions of a releaser are for; nil: all
 }
 
 // Can reports whether the user has at least one of the permissions.
@@ -130,31 +131,40 @@ func (u *User) readRights(ctx context.Context, db querier) (err error) {
 	u.Groups = slices.Concat(u.Directory, local, []string{Everyone})
 	slices.Sort(u.Groups)
 	u.Groups = slices.Compact(u.Groups)
-	u.Permissions, err = permissions(ctx, db, u.ID, u.Groups)
-	return err
+	return u.readGrants(ctx, db)
 }
 
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-func permissions(ctx context.Context, db querier, user string, groups []string) ([]Permission, error) {
+func (u *User) readGrants(ctx context.Context, db querier) error {
 	rows, err := db.Query(ctx, `
-		SELECT DISTINCT role FROM grants
-		WHERE (group_name = ANY ($1) OR user_id = $2) AND (expires_at IS NULL OR expires_at > clock_timestamp())`, groups, user)
+		SELECT role, from_groups, from_users FROM grants
+		WHERE (group_name = ANY ($1) OR user_id = $2) AND (expires_at IS NULL OR expires_at > clock_timestamp())`, u.Groups, u.ID)
 	if err != nil {
-		return nil, fmt.Errorf("read grants: %w", err)
+		return fmt.Errorf("read grants: %w", err)
 	}
-	granted, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	u.Permissions, u.Uploads = nil, &Limit{}
+	var role string
+	var fromGroups, fromUsers []string
+	_, err = pgx.ForEachRow(rows, []any{&role, &fromGroups, &fromUsers}, func() error {
+		u.Permissions = append(u.Permissions, roles[role]...)
+		switch {
+		case role != "releaser" && role != Admin || u.Uploads == nil:
+		case fromGroups == nil && fromUsers == nil:
+			u.Uploads = nil
+		default:
+			u.Uploads.Groups, u.Uploads.Users = append(u.Uploads.Groups, fromGroups...), append(u.Uploads.Users, fromUsers...)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("read grants: %w", err)
+		return fmt.Errorf("read grants: %w", err)
 	}
-	var all []Permission
-	for _, role := range granted {
-		all = append(all, roles[role]...)
-	}
-	slices.Sort(all)
-	return slices.Compact(all), nil
+	slices.Sort(u.Permissions)
+	u.Permissions = slices.Compact(u.Permissions)
+	return nil
 }
 
 // ErrNotPermitted means that the user does not have the permission any more.

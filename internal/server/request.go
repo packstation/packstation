@@ -252,6 +252,14 @@ type problem struct {
 	status        int
 	code, message string
 	fields        []field
+	limit         *limit
+}
+
+// limit says which limit was reached.
+type limit struct {
+	Name string `json:"name"`
+	Max  int64  `json:"max"`
+	Used int64  `json:"used"`
 }
 
 type field struct {
@@ -293,8 +301,9 @@ func (a *api) fail(w http.ResponseWriter, r *http.Request, err error) {
 		Code          string  `json:"code"`
 		Message       string  `json:"message"`
 		Fields        []field `json:"fields,omitempty"`
+		Limit         *limit  `json:"limit,omitempty"`
 		CorrelationID string  `json:"correlation_id"`
-	}{p.code, p.message, p.fields, correlationID(r)})
+	}{p.code, p.message, p.fields, p.limit, correlationID(r)})
 }
 
 func databaseDown(err error) bool {

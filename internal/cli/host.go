@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/user"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -88,11 +90,12 @@ func newInitCommand() *cobra.Command {
 
 func newGrantCommand() *cobra.Command {
 	var n access.NewGrant
+	var from access.Limit
 	var lasts time.Duration
 	cmd := hostCommand(&cobra.Command{
 		Use:   "grant --role ROLE (--group NAME | --user ID)",
 		Short: "give a role to a group or a user",
-		Long:  "Give a role to a group or a user, for example after a mistake left nobody with the admin role.\nIf the role is already granted, the command changes when the grant ends.",
+		Long:  "Give a role to a group or a user, for example after a mistake left nobody with the admin role.\nIf the role is already granted, the command changes when the grant ends. A grant with a different limit is a different grant.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if !access.IsRole(n.Role) {
@@ -107,6 +110,9 @@ func newGrantCommand() *cobra.Command {
 		if lasts > 0 {
 			end := time.Now().Add(lasts)
 			n.ExpiresAt = &end
+		}
+		if len(from.Groups)+len(from.Users) > 0 {
+			n.Limit = &from
 		}
 		var g, before access.Grant
 		var exists bool
@@ -125,11 +131,16 @@ func newGrantCommand() *cobra.Command {
 			return nil
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "granted %s to %s (%s)\nend: %s\n", n.Role, n.Group+n.UserID, g.ID, end(g))
+		if n.Limit != nil {
+			fmt.Fprintf(cmd.OutOrStdout(), "only for uploads of: %s\n", strings.Join(slices.Concat(from.Groups, from.Users), ", "))
+		}
 		return nil
 	})
 	cmd.Flags().StringVar(&n.Role, "role", "", "submitter, releaser, auditor, security_officer, admin or self_release")
 	cmd.Flags().StringVar(&n.Group, "group", "", "group, exactly as the identity provider names it")
 	cmd.Flags().StringVar(&n.UserID, "user", "", "user ID, such as usr_7Qk2mX9aLr4T")
+	cmd.Flags().StringArrayVar(&from.Groups, "uploads-from-group", nil, "limit a releaser to uploads of this group, can be repeated (default: all uploads)")
+	cmd.Flags().StringArrayVar(&from.Users, "uploads-from-user", nil, "limit a releaser to uploads of this user ID, can be repeated")
 	cmd.Flags().DurationVar(&lasts, "for", 0, "end the grant after this time, such as 2h (default: never)")
 	_ = cmd.MarkFlagRequired("role")
 	cmd.MarkFlagsOneRequired("group", "user")

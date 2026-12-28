@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -202,6 +203,11 @@ func groupProblem(err error, nameField string) error {
 		return invalid(field{"user_id", "There is no such user. A user must have used Packstation once."})
 	case errors.Is(err, access.ErrMemberExists):
 		return &problem{status: http.StatusConflict, code: "already_exists", message: "This is already a member of the group."}
+	case errors.Is(err, access.ErrTooManyMembers):
+		return &problem{
+			status: http.StatusConflict, code: "limit_reached", limit: &limit{"group_members", access.MaxMembers, access.MaxMembers},
+			message: fmt.Sprintf("A group can have %d members. Add a group of the identity provider instead of single users.", access.MaxMembers),
+		}
 	case errors.Is(err, access.ErrNoMember):
 		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such member."}
 	case errors.Is(err, access.ErrNotManaged):

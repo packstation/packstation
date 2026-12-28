@@ -558,6 +558,62 @@ func TestGroups(t *testing.T) {
 	expect(t, "without the role", call(t, h, "ada", "POST", "/api/v1/groups", `{"name":"x"}`), 403, "forbidden")
 }
 
+func TestLimitedReleaser(t *testing.T) {
+	h, _ := newAPI(t)
+	ada, _ := call(t, h, "ada", "GET", "/api/v1/me", "").body["id"].(string)
+	uploads := func(token string) string {
+		t.Helper()
+		me := call(t, h, token, "GET", "/api/v1/me", "")
+		from, there := me.body["uploads_from"]
+		if !there {
+			return "missing"
+		}
+		text, _ := json.Marshal(from)
+		return string(text)
+	}
+	if got := uploads("rob:leads") + " " + uploads(admin); got != "missing null" {
+		t.Errorf("before the grant: %s", got)
+	}
+	created := call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"leads","uploads_from":{"users":["`+ada+`"],"groups":["finance"]}}`)
+	expect(t, "create", created, 201, "")
+	listed := call(t, h, admin, "GET", "/api/v1/grants?limit=1", "")
+	from, _ := json.Marshal(created.body["uploads_from"])
+	if again, _ := json.Marshal(listed.items()[0].(map[string]any)["uploads_from"]); !strings.Contains(string(from), `"name":"finance"`) || !strings.Contains(string(from), `"name":"ada"`) || string(again) != string(from) || uploads("rob:leads") != string(from) {
+		t.Errorf("created %s, listed %s, me %s", from, again, uploads("rob:leads"))
+	}
+	if got := uploads("root:leads"); got == "null" {
+		t.Error("a user of the group has no limit")
+	}
+	event := call(t, h, admin, "GET", "/api/v1/events?action=grant.create", "").items()[0].(map[string]any)["details"].(map[string]any)
+	if got := fmt.Sprint(event["uploads_from"]); got != "map[groups:[finance] users:["+ada+"]]" {
+		t.Errorf("event: %s", got)
+	}
+	expect(t, "without a limit, it is another grant", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"leads","uploads_from":null}`), 201, "")
+	if got := uploads("rob:leads"); got != "null" {
+		t.Errorf("with both grants: %s", got)
+	}
+	for _, tt := range []struct {
+		body, field string
+	}{
+		{`{"role":"auditor","group":"x","uploads_from":{"groups":["finance"]}}`, "uploads_from"},
+		{`{"role":"admin","group":"x","uploads_from":{"groups":["finance"]}}`, "uploads_from"},
+		{`{"role":"releaser","group":"x","uploads_from":{}}`, "uploads_from"},
+		{`{"role":"releaser","group":"x","uploads_from":{"groups":[],"users":[]}}`, "uploads_from"},
+		{`{"role":"releaser","group":"x","uploads_from":{"groups":["a",""]}}`, "uploads_from.groups[1]"},
+		{`{"role":"releaser","group":"x","uploads_from":{"groups":["a","local:unknown"]}}`, "uploads_from.groups[1]"},
+		{`{"role":"releaser","group":"x","uploads_from":{"users":["usr_X"]}}`, "uploads_from.users[0]"},
+		{`{"role":"releaser","group":"x","uploads_from":{"group":["a"]}}`, "uploads_from.group"},
+		{`{"role":"releaser","group":"local:unknown","uploads_from":{"groups":["a"]}}`, "group"},
+	} {
+		a := call(t, h, admin, "POST", "/api/v1/grants", tt.body)
+		expect(t, tt.body, a, 422, "invalid")
+		if fields, _ := a.body["fields"].([]any); len(fields) != 1 || fields[0].(map[string]any)["field"] != tt.field {
+			t.Errorf("%s: names %v, want %s", tt.body, fields, tt.field)
+		}
+	}
+	expect(t, "the same limit in another order", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"leads","uploads_from":{"groups":["finance","finance"],"users":["`+ada+`"]}}`), 409, "already_exists")
+}
+
 func TestPackstationGroups(t *testing.T) {
 	h, db := newAPI(t)
 	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
@@ -636,6 +692,16 @@ func TestPackstationGroups(t *testing.T) {
 		if fields, _ := a.body["fields"].([]any); tt.field != "" && (len(fields) != 1 || fields[0].(map[string]any)["field"] != tt.field) {
 			t.Errorf("%s: names %v, want %s", tt.body, fields, tt.field)
 		}
+	}
+	if _, err := db.Exec(t.Context(), "INSERT INTO groups (id, name, seen) SELECT 'grp_' || n, 'g' || n, true FROM generate_series(1, 998) n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(t.Context(), "INSERT INTO group_members (id, group_name, member_group) SELECT 'mbr_' || n, 'local:team', 'g' || n FROM generate_series(1, 998) n"); err != nil {
+		t.Fatal(err)
+	}
+	full := call(t, h, admin, "POST", members, `{"group":"one-more"}`)
+	if expect(t, "too many members", full, 409, "limit_reached"); fmt.Sprint(full.body["limit"]) != "map[max:1000 name:group_members used:1000]" {
+		t.Errorf("got %s", full.Body)
 	}
 	for _, id := range []any{added.body["id"], second.items()[0].(map[string]any)["id"]} {
 		expect(t, "remove", call(t, h, admin, "DELETE", fmt.Sprint(members, "/", id), ""), 204, "")

@@ -38,6 +38,8 @@ var (
 	ErrNameUsed = errors.New("a deleted group had this name, and it cannot be used again")
 	// ErrEveryone means that a role was meant for the group with every user.
 	ErrEveryone = errors.New("the group local:everyone can only get the submitter role")
+	// ErrTooManyMembers means that the group has MaxMembers members.
+	ErrTooManyMembers = errors.New("the group cannot have more members")
 	// ErrNotManaged means that Packstation does not decide who is in the group, or that it cannot be changed.
 	ErrNotManaged = errors.New("this group cannot be changed here")
 	// ErrNested means that a group of Packstation should become a member of another one.

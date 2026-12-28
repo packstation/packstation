@@ -5,7 +5,7 @@ Roles are granted to groups of the identity provider or to single users. New use
 | Role | Permissions |
 |---|---|
 | `submitter` | Upload files and view your own uploads |
-| `releaser` | View all files. Release, reject and revoke files of other users. |
+| `releaser` | View all files. Release, reject and revoke files of other users. Can be [limited](#limit-a-releaser) to certain uploaders. |
 | `auditor` | Read audit events |
 | `security_officer` | Edit the compliance form |
 | `admin` | All of the above, and manage roles, policy and components |
@@ -14,7 +14,7 @@ Roles are granted to groups of the identity provider or to single users. New use
 Downloads do not need a role. They depend on the users and groups a file was released to.
 
 > [!WARNING]
-> `self_release` lets a user release a file without a second review. It is not granted by default and not part of `admin`. Use it for emergencies, with an expiry date.
+> `self_release` lets a user release a file without a second review. It is not granted by default and not part of `admin`. Use it for emergencies, with an expiry date. If you delete the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too.
 
 ## Grant a role to a group
 
@@ -26,6 +26,22 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 ```
 
 Group names are case-sensitive and must match the token. The grant applies from the next request. Set `expires_at` for a temporary grant.
+
+## Limit a releaser
+
+By default, a releaser can view and release the files of all users. Set `uploads_from` to limit a grant to the files of certain groups or users:
+
+```bash
+curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/api/v1/grants \
+  -d '{"role": "releaser", "group": "finance-leads", "uploads_from": {"groups": ["finance"]}}' | jq
+```
+
+Members of `finance-leads` can only view and release files that a member of `finance` uploaded. For all other files, they get `404`.
+
+- The groups of the uploader at the time of the upload count.
+- With several grants, a user can work on the files of all of them.
+- Only `releaser` can be limited. Admins always view all files.
 
 ## Display names for groups
 
@@ -72,7 +88,7 @@ If you cannot change the groups of your identity provider, create a group in Pac
 
 3. **Grant a role** to `local:finance-releasers`, as for any other group.
 
-A Packstation group cannot contain another one. You can delete it if no grant, active release or policy names it.
+A Packstation group cannot contain another one and has at most 1000 members. For more users, add a group of your identity provider. You can delete it if no grant, active release or policy names it.
 
 ### Default role
 
@@ -90,6 +106,7 @@ Use this if no admin can sign in. The command uses the configuration of the serv
 ```bash
 packstation grant --role admin --group new-admins
 packstation grant --role admin --user usr_7Qk2mX9aLr4T --for 2h
+packstation grant --role releaser --group finance-leads --uploads-from-group finance
 ```
 
 `--for` sets how long the grant is valid. Run the command again to change the end of an existing grant. Without `--for`, the grant becomes permanent.
