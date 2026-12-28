@@ -1,0 +1,431 @@
+package ui
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// action is a kind of event and what the page calls it.
+type action struct{ ID, Name string }
+
+type actionGroup struct {
+	Name    string
+	Actions []action
+}
+
+// actions lists what can happen today. An action that is missing here is shown with its ID.
+var actions = []actionGroup{
+	{"Files", []action{
+		{"submission.create", "Upload started"},
+		{"submission.store", "Upload"},
+		{"submission.inspect", "Scan started"},
+		{"submission.fail_inspection", "Scan failed"},
+		{"submission.inspect_again", "New scan"},
+		{"submission.evaluate", "Policy check"},
+		{"submission.hold", "Needs a person"},
+		{"submission.release", "Release"},
+		{"submission.fail_release", "Release failed"},
+		{"submission.reject", "Reject"},
+		{"submission.retry", "Retry"},
+		{"submission.cancel", "Cancel"},
+	}},
+	{"Releases", []action{
+		{"release.create", "Available"},
+		{"release.revoke", "Revoke"},
+		{"release.expire", "Expired"},
+	}},
+	{"Access", []action{
+		{"grant.create", "Role granted"},
+		{"grant.update", "Role changed"},
+		{"grant.delete", "Role revoked"},
+		{"group.create", "Group added"},
+		{"group.update", "Group renamed"},
+		{"group.delete", "Group deleted"},
+		{"group.add_member", "Member added"},
+		{"group.remove_member", "Member removed"},
+		{"service_account.create", "Account added"},
+		{"service_account.update", "Account changed"},
+		{"service_account.disable", "Account off"},
+		{"token.create", "Token created"},
+		{"token.revoke", "Token revoked"},
+		{"user.block", "User blocked"},
+		{"user.unblock", "User unblocked"},
+		{"session.create", "Sign-in"},
+		{"session.end", "Sign-out"},
+	}},
+	{"Setup", []action{
+		{"policy.save", "Policy saved"},
+	}},
+}
+
+func actionName(id string) string {
+	for _, g := range actions {
+		for _, a := range g.Actions {
+			if a.ID == id {
+				return a.Name
+			}
+		}
+	}
+	return id
+}
+
+var stateNames = map[string]string{
+	"RECEIVING": "Uploading", "QUARANTINED": "Waiting for scan", "INSPECTING": "Scanning", "INSPECTION_FAILED": "Scan failed",
+	"EVALUATING": "Checking policy", "PENDING_RELEASE": "Waiting for release", "RELEASING": "Releasing", "RELEASE_FAILED": "Release failed",
+	"RELEASED": "Released", "REJECTED": "Rejected", "CANCELLED": "Cancelled", "REVOKED": "Revoked", "EXPIRED": "Expired",
+}
+
+type event struct {
+	ID    string    `json:"id"`
+	Time  time.Time `json:"time"`
+	Actor struct {
+		Type   string `json:"type"`
+		Name   string `json:"name"`
+		Source string `json:"source"`
+	} `json:"actor"`
+	Action       string `json:"action"`
+	Result       string `json:"result"`
+	SubmissionID string `json:"submission_id"`
+	ReleaseID    string `json:"release_id"`
+	Digest       struct {
+		Value string `json:"value"`
+	} `json:"digest"`
+	Filename   string `json:"filename"`
+	OldState   string `json:"old_state"`
+	NewState   string `json:"new_state"`
+	Compliance *struct {
+		Version string `json:"form_version"`
+		Answers []struct {
+			Label string `json:"label"`
+			Value any    `json:"value"`
+		} `json:"answers"`
+	} `json:"compliance"`
+	Details  map[string]any `json:"details"`
+	Reason   string         `json:"reason"`
+	Request  string         `json:"correlation_id"`
+	SourceIP string         `json:"source_ip"`
+	ClientID string         `json:"client_id"`
+
+	Link string `json:"-"` // opens or closes it
+	Open bool   `json:"-"`
+}
+
+// Who is the name of the actor.
+func (e event) Who() string {
+	switch {
+	case e.Actor.Name != "":
+		return visible(e.Actor.Name)
+	case e.Actor.Type == "system":
+		return "Packstation"
+	}
+	return "Unknown"
+}
+
+// Kind tells actors that are no users apart, whatever they are called.
+func (e event) Kind() string {
+	if e.Actor.Type == "user" {
+		return person{Source: e.Actor.Source}.Mark()
+	}
+	return map[string]string{"operator": "On the host", "worker": "Worker", "proxy": "Proxy"}[e.Actor.Type]
+}
+
+// What is the action, with its result unless that is a success or part of the name.
+func (e event) What() string {
+	name := actionName(e.Action)
+	if e.Result == "ok" || strings.HasSuffix(name, " "+e.Result) {
+		return name
+	}
+	return name + ", " + e.Result
+}
+
+func (e event) text(key string) string { s, _ := e.Details[key].(string); return s }
+
+// Setting is what an event is about that is not about a file.
+func (e event) Setting() string {
+	if name := e.text("role"); name != "" {
+		for _, r := range roles() {
+			if r.ID == name {
+				name = r.Name
+			}
+		}
+		to := e.text("group")
+		if to == everyone {
+			to = group{Name: to}.title()
+		}
+		if to == "" {
+			to = e.text("user_id")
+		}
+		return name + " to " + to
+	}
+	for _, key := range []string{"display_name", "group", "name", "policy_version", "form_version", "user_id"} {
+		if s := e.text(key); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+type fact struct {
+	Name, Value string
+	ID          bool // something to copy, not to read
+}
+
+// Facts is what an opened event shows besides its row.
+func (e event) Facts(u *ui) []fact {
+	var facts []fact
+	add := func(name, value string, id bool) {
+		if value != "" {
+			facts = append(facts, fact{name, value, id})
+		}
+	}
+	switch from, to := stateNames[e.OldState], stateNames[e.NewState]; {
+	case from != "" && to != "":
+		add("State", from+", then "+to, false)
+	case to != "":
+		add("State", to, false)
+	}
+	if e.Compliance != nil {
+		for _, a := range e.Compliance.Answers {
+			if a.Value != nil {
+				add(a.Label, u.detail(a.Value), false)
+			}
+		}
+		add("Form", e.Compliance.Version, true)
+	}
+	keys := make([]string, 0, len(e.Details))
+	for key := range e.Details {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		value := u.detail(e.Details[key])
+		if key == "expires_at" && e.Details[key] == nil {
+			value = "No end"
+		}
+		name := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSuffix(key, "_at"), "_id", " ID"), "_", " ")
+		add(strings.ToUpper(name[:1])+name[1:], value, strings.HasSuffix(key, "_id") || strings.HasSuffix(key, "_version"))
+	}
+	add("Submission", e.SubmissionID, true)
+	add("Release", e.ReleaseID, true)
+	add("Address", e.SourceIP, true)
+	add("Client", e.ClientID, true)
+	add("Event", e.ID, true)
+	add("Request", e.Request, true)
+	return facts
+}
+
+// detail writes a value from the API in words.
+func (u *ui) detail(v any) string {
+	switch v := v.(type) {
+	case nil:
+		return ""
+	case bool:
+		if v {
+			return "Yes"
+		}
+		return "No"
+	case string:
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			return u.until(t)
+		}
+		return v
+	case []any:
+		var all []string
+		for _, one := range v {
+			all = append(all, u.detail(one))
+		}
+		return strings.Join(all, ", ")
+	case map[string]any:
+		var all []string
+		for _, one := range v {
+			if s := u.detail(one); s != "" {
+				all = append(all, s)
+			}
+		}
+		slices.Sort(all)
+		return strings.Join(all, ", ")
+	}
+	return fmt.Sprint(v)
+}
+
+// visible writes characters that have no picture as [U+202E]. Some turn the text around, so that a program looks like a
+// document.
+func visible(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			fmt.Fprintf(&b, "[U+%04X]", r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+var sha256Pattern = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+
+type user struct {
+	person
+	Email string `json:"email"`
+
+	Link string `json:"-"`
+}
+
+type auditDay struct {
+	Name   string
+	Events []event
+}
+
+type auditPage struct {
+	Actions             []actionGroup
+	Search              map[string]string // what is in the fields
+	Searching           bool              // so there is something to clear
+	File                string            // the page shows the events of this file only
+	OneFile             bool
+	Results             []action
+	People              []user // several people match the name
+	MorePeople          bool
+	Days                []auditDay
+	Older, Newest, Zone string
+}
+
+// The fields of the search. The rest of the address says which part of the result is shown.
+var auditFields = []string{"file", "actor", "action", "result", "since", "until"}
+
+func (u *ui) showAudit(v *visit) error {
+	in := v.r.URL.Query()
+	page := auditPage{Actions: actions, Results: []action{{"ok", "Done"}, {"refused", "Refused"}, {"failed", "Failed"}}, Search: map[string]string{}, OneFile: in.Get("submission") != "", Zone: u.Zone.String()}
+	for _, name := range auditFields {
+		page.Search[name] = strings.TrimSpace(in.Get(name))
+		page.Searching = page.Searching || page.Search[name] != ""
+	}
+	if a := page.Search["action"]; a != "" && actionName(a) == a { // a link to an action without a name still shows what it filters by
+		page.Actions = append(slices.Clone(actions), actionGroup{"Other", []action{{a, a}}})
+	}
+	q := url.Values{"limit": {"50"}}
+	set := func(name, value string) {
+		if value != "" {
+			q.Set(name, value)
+		}
+	}
+	set("action", page.Search["action"])
+	set("result", page.Search["result"])
+	set("submission_id", in.Get("submission"))
+	set("cursor", in.Get("cursor"))
+	if file := page.Search["file"]; sha256Pattern.MatchString(strings.ReplaceAll(file, " ", "")) {
+		set("digest", strings.ToLower(strings.ReplaceAll(file, " ", "")))
+	} else {
+		set("filename", file)
+	}
+	set("since", u.startOf(page.Search["since"], 0))
+	set("until", u.startOf(page.Search["until"], 1)) // the last day counts as a whole
+
+	if name := page.Search["actor"]; name != "" {
+		id, err := v.findActor(&page, name, in)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			return v.show(http.StatusOK, "audit", "Audit", page)
+		}
+		set("actor_id", id)
+	}
+
+	var found struct {
+		Items []event `json:"items"`
+		Next  *string `json:"next_cursor"`
+	}
+	if err := v.call(http.MethodGet, "/api/v1/events?"+q.Encode(), nil, &found); err != nil {
+		return err
+	}
+	for _, e := range found.Items {
+		if page.OneFile && page.File == "" {
+			page.File = e.Filename
+		}
+		e.Open = e.ID == in.Get("event")
+		opened := e.ID
+		if e.Open {
+			opened = ""
+		}
+		e.Link = auditLink(in, "event", opened) + "#" + e.ID
+		day := u.day(e.Time)
+		if n := len(page.Days); n == 0 || page.Days[n-1].Name != day {
+			page.Days = append(page.Days, auditDay{Name: day})
+		}
+		last := &page.Days[len(page.Days)-1]
+		last.Events = append(last.Events, e)
+	}
+	in.Del("event")
+	if found.Next != nil {
+		page.Older = auditLink(in, "cursor", *found.Next)
+	}
+	if in.Get("cursor") != "" {
+		page.Newest = auditLink(in, "cursor", "")
+	}
+	return v.show(http.StatusOK, "audit", "Audit", page)
+}
+
+// startOf returns the start of a day from a date field, some days later. Anything else goes to the API as it is, which
+// then says what is wrong with it.
+func (u *ui) startOf(date string, later int) string {
+	t, err := time.ParseInLocation(time.DateOnly, date, u.Zone)
+	if err != nil {
+		return date
+	}
+	return t.AddDate(0, 0, later).Format(time.RFC3339)
+}
+
+// findActor returns the ID of the user with this name. If several match, the page asks which one is meant.
+func (v *visit) findActor(page *auditPage, name string, in url.Values) (string, error) {
+	if id := in.Get("actor_id"); id != "" && in.Get("actor_name") == name {
+		page.Search["actor_id"] = id
+		return id, nil
+	}
+	var found struct {
+		Items []user  `json:"items"`
+		Next  *string `json:"next_cursor"`
+	}
+	if err := v.call(http.MethodGet, "/api/v1/users?"+url.Values{"q": {name}, "limit": {"20"}}.Encode(), nil, &found); err != nil {
+		return "", err
+	}
+	if len(found.Items) == 1 {
+		return found.Items[0].ID, nil
+	}
+	for _, p := range found.Items {
+		one := url.Values{}
+		for _, field := range auditFields {
+			if s := page.Search[field]; s != "" {
+				one.Set(field, s)
+			}
+		}
+		one.Set("actor", strings.TrimSpace(p.Name))
+		one.Set("actor_name", strings.TrimSpace(p.Name))
+		p.Link = auditLink(one, "actor_id", p.ID)
+		page.People = append(page.People, p)
+	}
+	page.MorePeople = found.Next != nil
+	return "", nil
+}
+
+// auditLink is the address of this page with one value changed. An empty value is left out.
+func auditLink(in url.Values, name, value string) string {
+	q := url.Values{}
+	for k, values := range in {
+		if k != name && len(values) > 0 && values[0] != "" {
+			q.Set(k, values[0])
+		}
+	}
+	if value != "" {
+		q.Set(name, value)
+	}
+	if len(q) == 0 {
+		return "/audit"
+	}
+	return "/audit?" + q.Encode()
+}

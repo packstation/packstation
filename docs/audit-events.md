@@ -6,7 +6,11 @@ Events are stored in the database and are read-only in the API and UI. A databas
 
 ## Search events
 
-Requires the `auditor` or `admin` role. Filter by user, action, filename or time:
+Requires the `auditor` or `admin` role.
+
+**In the browser,** open **Audit**. Admins find it under **Administration**. Select the time of an event to view its details, for example the request ID and IP address. For the history of a file, select **All events of this file**. Times are in the zone set in [`ui.timeZone`](configuration.md#browser).
+
+**With the API,** filter by user, action, filename or time:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/events?filename=report' | jq

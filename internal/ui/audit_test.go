@@ -1,0 +1,118 @@
+package ui
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+const events = "GET /api/v1/events"
+
+// ev is an event at a time in UTC. More fields of the API follow in rest.
+func ev(id, at, action, result, rest string) string {
+	return `{"id":"` + id + `","time":"` + at + `","action":"` + action + `","result":"` + result + `","correlation_id":"req-9"` + rest + `}`
+}
+
+func TestAudit(t *testing.T) {
+	list := grants(
+		ev("e-1", "2026-12-27T23:30:05Z", "submission.release", "refused", `,"actor":{"type":"user","id":"u-1","name":"Ada\u202e","source":"https://sso"},"filename":"<b>gnp.\u202eexe","submission_id":"s-1","reason":"\u202eNo <i>permission</i>"`),
+		ev("e-2", "2026-12-27T22:59:59Z", "submission.store", "failed", `,"actor":{"type":"user","id":"u-2","name":"CI","source":"service"},"submission_id":"s-1","old_state":"RECEIVING","new_state":"QUARANTINED","digest":{"algorithm":"sha256","value":"ab12"},"compliance":{"form_version":"form-4","answers":[{"label":"Personal data","value":false},{"label":"Ticket","value":null}]}`),
+		ev("e-3", "2026-12-27T10:00:00Z", "grant.create", "ok", `,"actor":{"type":"operator","id":null,"name":"root","source":null},"details":{"role":"self_release","group":"ops","expires_at":null,"grant_id":"g-1"}`),
+		ev("e-4", "2026-12-27T09:00:00Z", "grant.create", "ok", `,"actor":{"type":"system","id":null,"name":null,"source":null},"details":{"role":"submitter","group":"local:everyone","expires_at":"2026-12-31T23:00:00Z"}`),
+		ev("e-5", "2026-12-27T08:00:00Z", "group.list", "refused", `,"actor":{"type":"user","id":"u-1","name":"Ada","source":"https://sso"}`),
+	)
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: list})
+	w := ask(h, "GET", "/audit")
+	has(t, "rows", text(w), "Times in Europe/Berlin", "28 Dec 2026 00:30:05 Ada[U&#43;202E] Release, refused &lt;b&gt;gnp.[U&#43;202E]exe [U&#43;202E]No &lt;i&gt;permission&lt;/i&gt;",
+		"27 Dec 2026 23:59:59 CI Service account Upload, failed", "root On the host Role granted Own uploads to ops", "Packstation Role granted Submitter to Everyone who signs in", "group.list, refused")
+	hasNot(t, "rows", text(w), "Request", "Older events", "Newest events", "Clear")
+	hasNot(t, "rows", w.Body.String(), "\u202e", "<i>permission")
+
+	got := text(ask(h, "GET", "/audit?event=e-2&result=failed"))
+	has(t, "file", got, "State Uploading, then Waiting for scan", "Personal data No", "Form form-4", "SHA-256 ab12", "Submission s-1", "Event e-2 Request req-9", "All events of this file", "Clear")
+	hasNot(t, "file", got, "Ticket")
+	has(t, "role without end", text(ask(h, "GET", "/audit?event=e-3")), "Expires No end", "Grant ID g-1")
+	has(t, "role with an end", text(ask(h, "GET", "/audit?event=e-4")), "Expires 31 Dec 2026")
+
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: list})
+	got = text(ask(h, "GET", "/audit?submission=s-1&event=e-1"))
+	has(t, "one file", got, "[U&#43;202E]exe All files")
+	hasNot(t, "one file", got, "All events of this file", "File or setting")
+	if q := f.got[len(f.got)-1].URL.Query(); q.Get("submission_id") != "s-1" {
+		t.Errorf("asked for %v", q)
+	}
+}
+
+func TestAuditResult(t *testing.T) {
+	for _, tt := range [][3]string{
+		{"submission.fail_inspection", "failed", "Scan failed"}, {"submission.fail_inspection", "ok", "Scan failed"}, {"submission.fail_inspection", "refused", "Scan failed, refused"},
+		{"submission.store", "failed", "Upload, failed"}, {"submission.store", "ok", "Upload"},
+	} {
+		if got := (event{Action: tt[0], Result: tt[1]}).What(); got != tt[2] {
+			t.Errorf("%s %s: %q", tt[0], tt[1], got)
+		}
+	}
+}
+
+func TestAuditSearch(t *testing.T) {
+	digest := strings.Repeat("AB12 ", 16)
+	for name, tt := range map[string]struct{ page, api string }{
+		"nothing":           {"", ""},
+		"fields":            {"file=+a%26b+&action=grant.create&result=ok&cursor=c%3D", "action=grant.create&cursor=c%3D&filename=a%26b&result=ok"},
+		"digest in groups":  {"file=" + url.QueryEscape(digest), "digest=" + strings.Repeat("ab12", 16)},
+		"whole days":        {"since=2026-12-01&until=2026-12-31", "since=2026-12-01T00%3A00%3A00%2B01%3A00&until=2027-01-01T00%3A00%3A00%2B01%3A00"},
+		"summer time":       {"until=2026-10-24", "until=2026-10-25T00%3A00%3A00%2B02%3A00"},
+		"no date":           {"since=soon", "since=soon"},
+		"one person":        {"actor=ada", "actor_id=u-1"},
+		"chosen person":     {"actor=Eve&actor_id=u-7&actor_name=Eve", "actor_id=u-7"},
+		"name changed then": {"actor=ada&actor_id=u-7&actor_name=Eve", "actor_id=u-1"},
+	} {
+		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: noGrants, "GET /api/v1/users?limit=20&q=ada": `200 {"items":[{"id":"u-1","name":"Ada"}],"next_cursor":null}`})
+		w := ask(h, "GET", "/audit?"+tt.page)
+		want, err := url.ParseQuery(tt.api)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want.Set("limit", "50")
+		if got := f.got[len(f.got)-1].URL; w.Code != http.StatusOK || got.Path != "/api/v1/events" || got.RawQuery != want.Encode() {
+			t.Errorf("%s: %d, asked for %s", name, w.Code, got)
+		}
+		has(t, name, text(w), "Nothing found")
+	}
+}
+
+func TestAuditPerson(t *testing.T) {
+	const search = "GET /api/v1/users?limit=20&q=ada"
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, search: `200 {"items":[{"id":"u-1","name":"Ada","email":"ada@example.org\u200b","source":"https://sso"},{"id":"u-2","name":"Adam & Co","email":null,"source":"service"}],"next_cursor":"x"}`})
+	w := ask(h, "GET", "/audit?actor=ada&result=ok&cursor=c&event=e-1")
+	has(t, "several", text(w), "Several people match Ada ada@example.org[U&#43;200B] Adam &amp; Co Service account There are more")
+	has(t, "several", w.Body.String(), `href="/audit?actor=Adam&#43;%26&#43;Co&amp;actor_id=u-2&amp;actor_name=Adam&#43;%26&#43;Co&amp;result=ok"`)
+	if f.got[len(f.got)-1].URL.Path == "/api/v1/events" {
+		t.Error("shows events before it is known whose")
+	}
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, search: noGrants})
+	has(t, "nobody", text(ask(h, "GET", "/audit?actor=ada")), "Nothing found")
+
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: noGrants})
+	has(t, "the choice stays", ask(h, "GET", "/audit?actor=Eve&actor_id=u-7&actor_name=Eve").Body.String(), `name="actor_id" value="u-7"`, `name="actor_name" value="Eve"`)
+}
+
+func TestAuditPages(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: `200 {"items":[` + ev("e-1", "2026-12-27T10:00:00Z", "future.thing", "ok", `,"actor":{"type":"user","name":"Ada"}`) + `],"next_cursor":"n+1"}`})
+	page := ask(h, "GET", "/audit?result=ok&cursor=c&event=e-1").Body.String()
+	has(t, "links", page, `href="/audit?cursor=n%2B1&amp;result=ok">Older events`, `href="/audit?result=ok">Newest events`, `href="/audit?cursor=c&amp;result=ok#e-1" aria-expanded="true"`)
+	page = ask(h, "GET", "/audit?action=future.thing").Body.String()
+	has(t, "unknown action", page, `<option value="future.thing" selected>future.thing</option>`)
+
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: `400 {"code":"bad_request","message":"since must be a time."}`})
+	w := ask(h, "GET", "/audit?since=soon")
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("wrong date: %d", w.Code)
+	}
+	has(t, "wrong date", text(w), "This page does not work with these values since must be a time. Start again")
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser, events: "403 " + refused})
+	if w := ask(h, "GET", "/audit"); w.Code != http.StatusForbidden {
+		t.Errorf("no rights: %d", w.Code)
+	}
+}
