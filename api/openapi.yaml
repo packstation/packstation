@@ -2152,7 +2152,7 @@ components:
         user:
           description: "`null` if the member is a group"
           oneOf:
-            - $ref: "#/components/schemas/User"
+            - $ref: "#/components/schemas/FoundUser"
             - type: "null"
         group:
           description: "`null` if the member is a user"

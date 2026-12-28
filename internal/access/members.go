@@ -17,25 +17,26 @@ import (
 
 // Member is a user or a group of the identity provider in a group of Packstation.
 type Member struct {
-	ID    string  `json:"id"`
-	User  *Person `json:"user"`
-	Group *Group  `json:"group"`
-	Seq   int64   `json:"-"` // the order in which they were added
+	ID    string `json:"id"`
+	User  *Found `json:"user"`
+	Group *Group `json:"group"`
+	Seq   int64  `json:"-"` // the order in which they were added
 }
 
 // MaxMembers is how many members a group can have. Every evaluation reads and stores those of all groups in the policy.
 // A large group belongs in the identity provider, and can be one member here.
 const MaxMembers = 1000
 
-var selectMembers = `
-	SELECT m.id, m.seq, ` + PersonColumns("u") + `, g.id, g.name, g.display_name
-	FROM group_members m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN groups g ON g.name = m.member_group`
+const selectMembers = `
+	SELECT m.id, m.seq, CASE WHEN u.id IS NOT NULL THEN jsonb_build_object('id', u.id, 'name', u.name, 'source', u.issuer, 'email', u.email,
+			'username', CASE WHEN u.issuer = 'local' THEN u.subject END, 'destination', l.destination) END,
+		g.id, g.name, g.display_name
+	FROM group_members m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN local_users l ON l.user_id = u.id LEFT JOIN groups g ON g.name = m.member_group`
 
 func scanMember(row pgx.CollectableRow) (Member, error) {
 	var m Member
-	var user, name, source, username, group, groupName, displayName *string
-	err := row.Scan(&m.ID, &m.Seq, &user, &name, &source, &username, &group, &groupName, &displayName)
-	m.User = NewPerson(user, name, source, username)
+	var group, groupName, displayName *string
+	err := row.Scan(&m.ID, &m.Seq, &m.User, &group, &groupName, &displayName)
 	if group != nil {
 		m.Group = &Group{ID: *group, Name: *groupName, DisplayName: displayName, Kind: kind(*groupName)}
 	}

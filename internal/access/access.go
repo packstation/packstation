@@ -253,7 +253,7 @@ func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error 
 	return nil
 }
 
-// Found is a user in the result of a search.
+// Found is a user in a list from which one is chosen. The email address tells users with the same name apart.
 type Found struct {
 	ID     string  `json:"id"`
 	Name   string  `json:"name"`
