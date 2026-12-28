@@ -567,7 +567,7 @@ func (m *Submissions) CancelLate(ctx context.Context) (n int, err error) {
 func (m *Submissions) Run(ctx context.Context) {
 	var both sync.WaitGroup
 	both.Go(func() {
-		every(ctx, sweepInterval, m.Log, "cannot cancel late uploads", func(ctx context.Context) error {
+		Every(ctx, sweepInterval, m.Log, "cannot cancel late uploads", func(ctx context.Context) error {
 			n, err := m.CancelLate(ctx)
 			if n > 0 {
 				m.Log.Info("submissions cancelled, their uploads were not complete in time", "submissions", n)
@@ -575,6 +575,6 @@ func (m *Submissions) Run(ctx context.Context) {
 			return err
 		})
 	})
-	both.Go(func() { every(ctx, cleanInterval, m.Log, "cannot clean the quarantine", m.Clean) })
+	both.Go(func() { Every(ctx, CleanInterval, m.Log, "cannot clean the quarantine", m.Clean) })
 	both.Wait()
 }
