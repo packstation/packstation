@@ -434,7 +434,13 @@ func TestOnlyTheScannedBytesAreReleased(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := *e.Releases
-			m.Quarantine, m.Store = &faulty{Store: e.Quarantine, open: tt.from}, &faulty{Store: e.Store, open: tt.to}
+			stored := false
+			create := func(ctx context.Context, key string, r io.Reader) error {
+				err := e.Store.Create(ctx, key, r)
+				stored = err == nil
+				return err
+			}
+			m.Quarantine, m.Store = &faulty{Store: e.Quarantine, open: tt.from}, &faulty{Store: e.Store, open: tt.to, create: create}
 			e := env{t, &m, e.from, e.to}
 			submission, key := e.file()
 			if tt.missing {
@@ -448,6 +454,9 @@ func TestOnlyTheScannedBytesAreReleased(t *testing.T) {
 			}
 			if got := e.value("SELECT error FROM jobs WHERE submission_id = $1 AND kind = 'release'", submission); got != tt.message {
 				t.Errorf("message: %s", got)
+			}
+			if stored != (tt.to != nil) {
+				t.Errorf("wrong bytes from quarantine are in the release store: %t", stored)
 			}
 			if left := e.files(); len(left) != 0 {
 				t.Errorf("left behind: %v", left)

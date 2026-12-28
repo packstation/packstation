@@ -168,7 +168,7 @@ func (a *api) listSubmissions(w http.ResponseWriter, r *http.Request, c caller) 
 	if err != nil {
 		return err
 	}
-	if f.Releasable, err = releasable(r); err != nil {
+	if f.Releasable, err = flag(r, "releasable"); err != nil {
 		return err
 	}
 	all, err := a.Submissions.List(r.Context(), c.User, f, after, limit+1)
@@ -179,19 +179,19 @@ func (a *api) listSubmissions(w http.ResponseWriter, r *http.Request, c caller) 
 	return nil
 }
 
-func releasable(r *http.Request) (bool, error) {
-	switch value := r.URL.Query().Get("releasable"); value {
+func flag(r *http.Request, name string) (bool, error) {
+	switch value := r.URL.Query().Get(name); value {
 	case "", "false":
 		return false, nil
 	case "true":
 		return true, nil
 	default:
-		return false, badRequest("releasable must be true or false, not " + strconv.Quote(value) + ".")
+		return false, badRequest(name + " must be true or false, not " + strconv.Quote(value) + ".")
 	}
 }
 
 func (a *api) countSubmissions(w http.ResponseWriter, r *http.Request, c caller) error {
-	only, err := releasable(r)
+	only, err := flag(r, "releasable")
 	if err != nil {
 		return err
 	}

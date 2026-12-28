@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -421,68 +420,92 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 
 // addNames fills in the groups and people. It looks each of them up once for all submissions.
 func addNames(ctx context.Context, db querier, all []Submission) error {
-	names, ids := map[string]bool{}, map[string]bool{}
+	var groups []string
+	var audiences []*workflow.Audience
 	for _, s := range all {
-		for _, g := range s.groups {
-			names[g] = true
-		}
-		for _, a := range s.audiences() {
-			for _, g := range a.Groups {
-				names[g] = true
-			}
-			for _, u := range a.Users {
-				ids[u] = true
-			}
-		}
+		groups, audiences = append(groups, s.groups...), append(audiences, s.audiences()...)
 	}
-	groups, people := map[string]access.Group{}, map[string]access.Person{}
-	if len(names) > 0 {
-		found, err := access.Groups(ctx, db, slices.Collect(maps.Keys(names)))
-		if err != nil {
-			return err
-		}
-		for _, g := range found {
-			groups[g.Name] = g
-		}
-	}
-	if len(ids) > 0 {
-		found, err := access.People(ctx, db, slices.Collect(maps.Keys(ids)))
-		if err != nil {
-			return err
-		}
-		for _, p := range found {
-			people[p.ID] = p
-		}
+	n, err := lookUp(ctx, db, groups, audiences)
+	if err != nil {
+		return err
 	}
 	for i := range all {
 		s := &all[i]
-		s.UploaderGroups = pick(s.groups, groups)
-		named := func(a *workflow.Audience) *Audience {
-			if a == nil {
-				return nil
-			}
-			return &Audience{a.Uploader, pick(a.Users, people), pick(a.Groups, groups)}
-		}
-		s.Audience = named(s.audience)
+		s.UploaderGroups = pick(s.groups, n.groups)
+		s.Audience = n.audience(s.audience)
 		if s.Evaluation != nil {
-			s.Evaluation.Audience = named(s.Evaluation.audience)
+			s.Evaluation.Audience = n.audience(s.Evaluation.audience)
 		}
 		if s.Authorization != nil && *s.Authorization != nil {
-			(*s.Authorization).Audience = named((*s.Authorization).audience)
+			(*s.Authorization).Audience = n.audience((*s.Authorization).audience)
 		}
 	}
 	return nil
 }
 
-func (s Submission) audiences() (all []workflow.Audience) {
-	if s.audience != nil {
-		all = append(all, *s.audience)
+// Named returns audiences with the names to show, in the same order. nil stays nil.
+func Named(ctx context.Context, db querier, all []*workflow.Audience) ([]*Audience, error) {
+	n, err := lookUp(ctx, db, nil, all)
+	if err != nil {
+		return nil, err
 	}
-	if s.Evaluation != nil && s.Evaluation.audience != nil {
-		all = append(all, *s.Evaluation.audience)
+	named := make([]*Audience, len(all))
+	for i, a := range all {
+		named[i] = n.audience(a)
+	}
+	return named, nil
+}
+
+type names struct {
+	groups map[string]access.Group
+	people map[string]access.Person
+}
+
+func lookUp(ctx context.Context, db querier, groups []string, audiences []*workflow.Audience) (names, error) {
+	n := names{map[string]access.Group{}, map[string]access.Person{}}
+	var ids []string
+	groups = slices.Clone(groups)
+	for _, a := range audiences {
+		if a != nil {
+			groups, ids = append(groups, a.Groups...), append(ids, a.Users...)
+		}
+	}
+	unique := func(s []string) []string { slices.Sort(s); return slices.Compact(s) }
+	if len(groups) > 0 {
+		found, err := access.Groups(ctx, db, unique(groups))
+		if err != nil {
+			return n, err
+		}
+		for _, g := range found {
+			n.groups[g.Name] = g
+		}
+	}
+	if len(ids) > 0 {
+		found, err := access.People(ctx, db, unique(ids))
+		if err != nil {
+			return n, err
+		}
+		for _, p := range found {
+			n.people[p.ID] = p
+		}
+	}
+	return n, nil
+}
+
+func (n names) audience(a *workflow.Audience) *Audience {
+	if a == nil {
+		return nil
+	}
+	return &Audience{a.Uploader, pick(a.Users, n.people), pick(a.Groups, n.groups)}
+}
+
+func (s Submission) audiences() []*workflow.Audience {
+	all := []*workflow.Audience{s.audience}
+	if s.Evaluation != nil {
+		all = append(all, s.Evaluation.audience)
 	}
 	if s.Authorization != nil && *s.Authorization != nil {
-		all = append(all, *(*s.Authorization).audience)
+		all = append(all, (*s.Authorization).audience)
 	}
 	return all
 }

@@ -320,6 +320,7 @@ CREATE TABLE authorizations (
     evaluation_id text NOT NULL REFERENCES evaluations, -- names the submission, audience and destinations
     releaser      text REFERENCES users,
     policy_rule   text,
+    own_upload    boolean NOT NULL DEFAULT false, -- whether it was an own upload of the releaser
     reason        text,
     expires_at    timestamptz,
     created_at    timestamptz NOT NULL DEFAULT now(),
@@ -335,8 +336,10 @@ CREATE TABLE releases (
     storage_key       text NOT NULL UNIQUE,
     released_at       timestamptz NOT NULL DEFAULT now(),
     status            text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked', 'expired')),
-    status_changed_at timestamptz NOT NULL DEFAULT now()
+    status_changed_at timestamptz NOT NULL DEFAULT now(),
+    downloads         bigint NOT NULL DEFAULT 0 -- complete ones
 );
+CREATE INDEX ON releases (released_at, id);
 
 -- No foreign keys: a refused attempt can name something that does not exist. An event about a release also names its
 -- submission, which has the filename.

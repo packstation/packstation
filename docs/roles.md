@@ -11,7 +11,7 @@ Roles are granted to groups of the identity provider or to single users. New use
 | `admin` | All of the above, and manage roles, policy and components |
 | `self_release` | Release your own uploads, including those of your [other accounts](sign-in.md#connect-the-accounts-of-one-person) and of service accounts you are responsible for. Requires `releaser`. |
 
-Downloads do not need a role. They depend on the users and groups a file was released to.
+Downloads do not need a role. They depend on the users and groups a file was released to. See [Downloads](downloads.md).
 
 > [!WARNING]
 > `self_release` lets a user release a file without a second review. It is not granted by default and not part of `admin`. Use it for emergencies, with an expiry date. If you delete the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too.

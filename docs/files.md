@@ -16,7 +16,7 @@ Select a file to see what happened to it: the answers given at the upload, its S
 | Waiting for release | `PENDING_RELEASE` | A releaser has to decide |
 | Releasing | `RELEASING` | The file is copied to where it can be downloaded |
 | Release failed | `RELEASE_FAILED` | The copy failed, or the release expired before it was complete. A releaser can [retry it](release-queue.md#retry-a-failed-release). |
-| Released | `RELEASED` | The file can be downloaded |
+| Released | `RELEASED` | The file can be [downloaded](downloads.md) |
 | Rejected | `REJECTED` | The file is not released |
 | Cancelled | `CANCELLED` | The file was withdrawn, or the upload was not complete in time |
 | Revoked | `REVOKED` | The file can no longer be downloaded |

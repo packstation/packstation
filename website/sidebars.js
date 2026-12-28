@@ -6,7 +6,7 @@ export default {
   docs: [
     { type: 'doc', id: 'README', label: 'Overview' },
     section('Set up', ['getting-started', 'deployment', 'configuration', 'sign-in', 'workers']),
-    section('Use', ['uploads', 'files', 'release-queue']),
+    section('Use', ['uploads', 'files', 'release-queue', 'downloads']),
     section('Administer', ['roles', 'compliance-form', 'audit-events', 'monitoring', 'security']),
     section('Develop', ['api', 'development']),
   ],

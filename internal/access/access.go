@@ -294,7 +294,7 @@ func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error 
 		}
 	}
 	if !blocked && u.token != "" {
-		if err := tx.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM service_tokens WHERE id = $1", u.token).Scan(&blocked); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT revoked_at IS NOT NULL OR expires_at <= clock_timestamp() FROM service_tokens WHERE id = $1", u.token).Scan(&blocked); err != nil {
 			return fmt.Errorf("check user: %w", err)
 		}
 	}

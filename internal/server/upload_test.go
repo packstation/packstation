@@ -92,11 +92,14 @@ func (m *memory) Delete(_ context.Context, key string) error {
 
 func (m *memory) List(context.Context) iter.Seq2[storage.Object, error] {
 	m.mu.Lock()
-	keys := maps.Clone(m.objects)
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	created := map[string]time.Time{}
+	for key := range m.objects {
+		created[key] = m.created[key]
+	}
 	return func(yield func(storage.Object, error) bool) {
-		for key := range keys {
-			if !yield(storage.Object{Key: key, Created: m.created[key]}, nil) {
+		for key, at := range created {
+			if !yield(storage.Object{Key: key, Created: at}, nil) {
 				return
 			}
 		}
