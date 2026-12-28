@@ -67,6 +67,7 @@ type Submissions struct {
 	MaxUserBytes      int64         // in quarantine, of one user
 	MaxTotalBytes     int64         // in quarantine; 0: no limit
 	KeepFinished      time.Duration // how long the bytes stay after a submission has ended
+	KeepWaiting       time.Duration // how long a submission can wait until it is cancelled; 0: for ever
 	// Free returns how much space the disk has. It is nil if nobody knows.
 	Free         func() (int64, error)
 	MinFreeBytes int64 // that uploads leave on the disk
@@ -99,6 +100,7 @@ type Submission struct {
 	ReleaseID      *string         `json:"release_id"`
 	CreatedAt      time.Time       `json:"created_at"`
 	StateChangedAt time.Time       `json:"state_changed_at"`
+	CancelledAfter *time.Time      `json:"cancelled_after"` // null if it does not wait
 
 	groups   []string
 	audience *workflow.Audience
@@ -336,8 +338,9 @@ func (m *Submissions) Count(ctx context.Context, user access.User, releasable bo
 
 // read returns the submissions that fit a condition and that user can see.
 func (m *Submissions) read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs, condition string) ([]Submission, error) {
+	args["keep_waiting"] = m.KeepWaiting.Seconds()
 	rows, err := db.Query(ctx, `
-		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.created_at, s.state_changed_at,
+		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.created_at, s.state_changed_at, `+waitsUntil+`,
 			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), r.id,
 			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until,
 			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id), `+access.ResponsibleColumns+`,
@@ -374,7 +377,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	var file access.File
 	var authorization *string
 	var z Authorization
-	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt,
+	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt, &s.CancelledAfter,
 		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID,
 		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers,
 		&authorization, &z.audience, &z.Destinations, &z.ExpiresAt)
@@ -632,10 +635,10 @@ func (m *Submissions) CancelLate(ctx context.Context) (n int, err error) {
 	}
 }
 
-// Run cancels late uploads and cleans the quarantine until ctx ends.
+// Run cancels late uploads and submissions that wait for too long, and cleans the quarantine, until ctx ends.
 func (m *Submissions) Run(ctx context.Context) {
-	var both sync.WaitGroup
-	both.Go(func() {
+	var all sync.WaitGroup
+	all.Go(func() {
 		Every(ctx, sweepInterval, m.Log, "cannot cancel late uploads", func(ctx context.Context) error {
 			n, err := m.CancelLate(ctx)
 			if n > 0 {
@@ -644,6 +647,15 @@ func (m *Submissions) Run(ctx context.Context) {
 			return err
 		})
 	})
-	both.Go(func() { Every(ctx, CleanInterval, m.Log, "cannot clean the quarantine", m.Clean) })
-	both.Wait()
+	all.Go(func() {
+		Every(ctx, sweepInterval, m.Log, "cannot cancel submissions that wait for too long", func(ctx context.Context) error {
+			n, err := m.CancelWaiting(ctx)
+			if n > 0 {
+				m.Log.Info("submissions cancelled, they waited for too long", "submissions", n)
+			}
+			return err
+		})
+	})
+	all.Go(func() { Every(ctx, CleanInterval, m.Log, "cannot clean the quarantine", m.Clean) })
+	all.Wait()
 }

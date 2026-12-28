@@ -42,6 +42,7 @@ func TestRestored(t *testing.T) {
 	t.Setenv("PACKSTATION_OIDC_API_AUDIENCES", "packstation")
 	addr := freeAddress(t)
 	t.Setenv("PACKSTATION_LISTEN", addr)
+	t.Setenv("PACKSTATION_UPLOADS_KEEP_WAITING", "1ms")
 	must := func(want string, args ...string) {
 		t.Helper()
 		if out, err := run(t, args...); err != nil || !strings.Contains(out, want) {
@@ -113,11 +114,12 @@ func TestRestored(t *testing.T) {
 	must("  \"group admins\"\n", "restored")
 	refused("no user", "block-user", "ada") // the other commands work again
 
-	// An upload that ran out of time and a copy of a released file wait until restore mode is over, without a restart.
+	// An upload that ran out of time, a file that waited for too long and a copy of a released file wait until restore mode is over, without a restart.
 	for _, sql := range []string{
 		"INSERT INTO users (id, issuer, subject) VALUES ('usr_1', 'i', 'ada')",
 		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_1', 'usr_1', '{}', 'f', '{main}', now() - interval '3 days', 'RECEIVING', now() - interval '3 days')",
 		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_2', 'usr_1', '{}', 'f', '{main}', now(), 'RELEASING', now())",
+		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_3', 'usr_1', '{}', 'f', '{main}', now(), 'PENDING_RELEASE', now())",
 		"INSERT INTO objects (id, submission_id, storage_key, digest, bytes) VALUES ('obj_2', 'sub_2', repeat('a', 32), repeat('a', 64), 1)",
 		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
 			SELECT 'evl_2', 'sub_2', false, max(version), repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'rule', now() FROM policy_versions`,
@@ -141,6 +143,7 @@ func TestRestored(t *testing.T) {
 	exec("UPDATE instance SET finished_at = now()")
 	says(logs, "restore mode is over")
 	says(logs, "not complete in time")
+	says(logs, "waited for too long")
 	says(logs, copied)
 }
 
