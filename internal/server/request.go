@@ -148,13 +148,22 @@ func checkQuery(r *http.Request, names []string) error {
 
 // change makes a change in one transaction. It checks the rights of the caller again: since the first check, they may
 // have taken a long time to send the rest of the request.
+//
+// f can run twice: the database ends one of two transactions that wait for each other, such as those of an admin who
+// changes their own account in two tabs.
 func (a *api) change(r *http.Request, c caller, f func(tx pgx.Tx) error) error {
-	err := pgx.BeginFunc(r.Context(), a.DB, func(tx pgx.Tx) error {
-		if err := access.Recheck(r.Context(), tx, c.User, c.route.needs...); err != nil {
-			return err
-		}
-		return f(tx)
-	})
+	run := func() error {
+		return pgx.BeginFunc(r.Context(), a.DB, func(tx pgx.Tx) error {
+			if err := access.Recheck(r.Context(), tx, c.User, c.route.needs...); err != nil {
+				return err
+			}
+			return f(tx)
+		})
+	}
+	err := run()
+	if pg := (*pgconn.PgError)(nil); errors.As(err, &pg) && pg.Code == "40P01" { // deadlock_detected
+		err = run()
+	}
 	if errors.Is(err, access.ErrBlocked) {
 		return a.unauthenticated(c.source, "blocked", "user_id", c.ID)
 	}
@@ -208,7 +217,7 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 	}
 	var user access.User
 	if open != nil && open.Token.Issuer == access.Local {
-		user, err = access.IdentifyLocal(ctx, a.DB, open.UserID, background(r))
+		user, err = access.IdentifyLocal(ctx, a.DB, open.UserID, open.Setups, background(r))
 	} else {
 		user, err = access.Identify(ctx, a.DB, token)
 	}

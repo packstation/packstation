@@ -19,7 +19,7 @@ GRANT UPDATE (status, attempts, error, holder, taken_at, held_until, run_after) 
 GRANT UPDATE (status, status_changed_at) ON releases TO {{user}};
 GRANT UPDATE (client_id, token_groups, token_at, token_expires_at, refresh_token, seen_at) ON sessions TO {{user}};
 
-GRANT UPDATE (setup_hash, setup_expires_at, setup_secret, password, secret, used_step, used_at) ON local_users TO {{user}};
+GRANT UPDATE (setup_hash, setup_expires_at, setup_secret, password, secret, setups, used_step, used_at) ON local_users TO {{user}};
 GRANT UPDATE (until) ON same_persons TO {{user}};
 GRANT UPDATE (description, responsible_groups, responsible_users, disabled_at) ON service_accounts TO {{user}};
 GRANT UPDATE (revoked_at, used_at, used_from) ON service_tokens TO {{user}};

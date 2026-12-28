@@ -30,7 +30,7 @@ func localUser(t *testing.T, db *pgxpool.Pool, username, same string) string {
 
 func identifyLocal(t *testing.T, db *pgxpool.Pool, user string) User {
 	t.Helper()
-	u, err := IdentifyLocal(t.Context(), db, user, false)
+	u, err := IdentifyLocal(t.Context(), db, user, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestLocalUserIsSeparate(t *testing.T) {
 	if _, err := Block(t.Context(), db, mine, true, operator); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := IdentifyLocal(t.Context(), db, mine, false); !errors.Is(err, ErrBlocked) {
+	if _, err := IdentifyLocal(t.Context(), db, mine, 0, false); !errors.Is(err, ErrBlocked) {
 		t.Errorf("blocked: %v", err)
 	}
 	identify(t, db, auth.Token{Subject: "jane"})

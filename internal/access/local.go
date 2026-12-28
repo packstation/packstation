@@ -251,7 +251,7 @@ func NewSetupCode(ctx context.Context, tx pgx.Tx, user string, by audit.Source) 
 		return LocalUser{}, "", err
 	}
 	code, hash := newSetupCode()
-	_, err = tx.Exec(ctx, "UPDATE local_users SET setup_hash = $2, setup_expires_at = $3, setup_secret = NULL, password = NULL, secret = NULL WHERE user_id = $1", user, hash, time.Now().Add(setupTime))
+	_, err = tx.Exec(ctx, "UPDATE local_users SET setup_hash = $2, setup_expires_at = $3, setup_secret = NULL, password = NULL, secret = NULL, setups = setups + 1 WHERE user_id = $1", user, hash, time.Now().Add(setupTime))
 	if err == nil {
 		err = endSessions(ctx, tx, user)
 	}
@@ -297,14 +297,14 @@ func SetupHash(code string) []byte {
 	return sum[:]
 }
 
-// IdentifyLocal returns a local user who has a session, with the permissions they have right now. background marks a
-// request that the person did not make.
-func IdentifyLocal(ctx context.Context, db *pgxpool.Pool, user string, background bool) (User, error) {
-	u := User{ID: user, Source: Local}
+// IdentifyLocal returns a local user who has a session, with the permissions they have right now. setups is from the
+// session. background marks a request that the person did not make.
+func IdentifyLocal(ctx context.Context, db *pgxpool.Pool, user string, setups int, background bool) (User, error) {
+	u := User{ID: user, Source: Local, setups: setups}
 	var blocked, used bool
 	err := db.QueryRow(ctx, `
-		SELECT u.name, u.subject, u.blocked_at IS NOT NULL OR l.password IS NULL, coalesce(l.used_at > clock_timestamp() - make_interval(secs => $2), false)
-		FROM users u JOIN local_users l ON l.user_id = u.id WHERE u.id = $1`, user, usedStep.Seconds()).Scan(&u.Name, &u.Username, &blocked, &used)
+		SELECT u.name, u.subject, u.blocked_at IS NOT NULL OR l.password IS NULL OR l.setups <> $3, coalesce(l.used_at > clock_timestamp() - make_interval(secs => $2), false)
+		FROM users u JOIN local_users l ON l.user_id = u.id WHERE u.id = $1`, user, usedStep.Seconds(), setups).Scan(&u.Name, &u.Username, &blocked, &used)
 	if err != nil {
 		return User{}, fmt.Errorf("identify local user: %w", err)
 	}
@@ -338,7 +338,7 @@ func (a account) counts(upload time.Time) bool {
 }
 
 // otherAccounts returns the accounts that are or were connected with a user. A user of the provider connects all of
-// their local users with each other, too.
+// their local users with each other, too. A local user never connects two users of the provider.
 func otherAccounts(ctx context.Context, db querier, user string) ([]account, error) {
 	rows, err := db.Query(ctx, `
 		WITH connection AS (

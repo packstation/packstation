@@ -96,6 +96,7 @@ CREATE TABLE local_users (
     setup_secret     bytea,                -- the second factor that is being set up
     password         text,                 -- Argon2id, with its parameters and salt. Null: not set up.
     secret           bytea,                -- of the second factor. Both are encrypted with a key that is not in the database.
+    setups           integer NOT NULL DEFAULT 0, -- how often there was a new setup code. It ends the requests from before, too.
     used_step        bigint NOT NULL DEFAULT 0, -- time step of the newest code that was used, so that each works once
     used_at          timestamptz,          -- last request, exact to a minute
     CHECK ((password IS NULL) = (secret IS NULL)),

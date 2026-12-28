@@ -35,6 +35,7 @@ type Session struct {
 	UserID, UserName string
 	Token            auth.Token // without name and email
 	Created, Seen    time.Time
+	Setups           int // of a local user, to notice a new setup code while a request is running
 
 	hash    []byte // of the ID
 	refresh []byte // encrypted, nil if there is none
