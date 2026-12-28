@@ -1,0 +1,10 @@
+{{define "content"}}{{with .Page}}<div class="narrow"><a class="back" href="/workers">{{template "icon" "back"}}Workers</a>
+<div class="page-head"><h1>Add a worker</h1></div>
+<form class="form" method="post" action="/workers/new" novalidate>
+{{with .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not saved</strong><ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul></div></div>{{end}}
+<div class="part"><label for="name">Name</label><div class="field"><input class="input value" id="name" name="name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" value="{{.Name}}" aria-describedby="name-help{{if .NameError}} name-error" aria-invalid="true{{end}}"><span class="help" id="name-help">Lowercase letters, digits, dot, underscore and hyphen</span>
+{{with .NameError}}<span class="error" id="name-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
+<div class="part"><label for="scanners">Scanners</label><div class="field"><input class="input value" id="scanners" name="scanners" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="1400" value="{{.Scanners}}" aria-describedby="scanners-help{{if .ScannersError}} scanners-error" aria-invalid="true{{end}}"><span class="help" id="scanners-help">As in the policy, separated by commas. Cannot be changed later.</span>
+{{with .ScannersError}}<span class="error" id="scanners-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
+<div class="row part-end"><button class="btn btn-primary" type="submit">Get join token</button><a class="btn" href="/workers">Back</a></div>
+</form></div>{{end}}{{end}}

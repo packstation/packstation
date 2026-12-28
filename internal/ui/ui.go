@@ -42,9 +42,10 @@ const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; 
 
 // Options is what the pages need besides the API.
 type Options struct {
-	Zone *time.Location // of the times and dates on pages
-	Log  *slog.Logger
-	Now  func() time.Time // nil: the clock
+	Zone    *time.Location // of the times and dates on pages
+	Workers bool           // workers can join
+	Log     *slog.Logger
+	Now     func() time.Time // nil: the clock
 }
 
 type ui struct {
@@ -106,6 +107,11 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /access/accounts/{id}/tokens", u.page(u.createToken))
 	mux.HandleFunc("POST /access/accounts/{id}/tokens/{token}/revoke", u.page(u.revokeToken))
 	mux.HandleFunc("GET /audit", u.page(u.showAudit))
+	mux.HandleFunc("GET /workers", u.page(u.showWorkers))
+	mux.HandleFunc("GET /workers/new", u.page(u.showWorkerForm))
+	mux.HandleFunc("POST /workers/new", u.page(u.addWorker))
+	mux.HandleFunc("POST /workers/{id}/token", u.page(u.renewJoinToken))
+	mux.HandleFunc("POST /workers/{id}/remove", u.page(u.removeWorker))
 	mux.HandleFunc("GET /sign-in/local", u.public(u.showSignIn))
 	mux.HandleFunc("POST /sign-in/local", u.public(u.signInLocal))
 	mux.HandleFunc("GET /setup", u.public(u.showSetup))
@@ -391,6 +397,9 @@ func (v *visit) administration() []link {
 	}
 	if v.me.can("audit:read") {
 		links = append(links, link{Name: "Audit", Path: "/audit"})
+	}
+	if v.me.can("components:manage") {
+		links = append(links, link{Name: "Workers", Path: "/workers"})
 	}
 	return v.mark(links)
 }
