@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [fmt-check tidy-check vet, lint, test, test-db, test-db-login, test-s3, test-dex, test-clamav, test-pages, image, e2e, test-compose, docs]
+        target: [fmt-check tidy-check vet, lint, test, test-db, test-db-login, test-s3, test-dex, test-clamav, test-pages, image, e2e, test-compose, test-restore, docs]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

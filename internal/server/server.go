@@ -60,6 +60,8 @@ type route struct {
 	query   []string // the parameters it takes; any other one is refused
 	handler handler
 	public  http.HandlerFunc // instead of handler, for an endpoint without sign-in
+	// paused endpoints do not work in restore mode. The others work for admins only.
+	paused bool
 }
 
 // routes lists the endpoints of the public API. Each one is described in api/openapi.yaml.
@@ -114,7 +116,7 @@ func (a *api) routes() []route {
 		{pattern: "DELETE /api/v1/components/{id}", action: "component.delete", handler: a.removeComponent, needs: []access.Permission{access.ComponentsManage}},
 		{pattern: "POST /api/v1/components/{id}/join-token", action: "component.token", handler: a.createJoinToken, needs: []access.Permission{access.ComponentsManage}},
 
-		{pattern: "POST /api/v1/submissions", action: "submission.create", handler: a.createSubmission, needs: []access.Permission{access.SubmissionsCreate}},
+		{pattern: "POST /api/v1/submissions", action: "submission.create", handler: a.createSubmission, needs: []access.Permission{access.SubmissionsCreate}, paused: true},
 		{
 			pattern: "GET /api/v1/submissions", action: "submission.list", handler: a.listSubmissions, needs: seeSubmissions,
 			query: []string{"state", "uploader", "filename", "digest", "uploader_group", "requested_destination", "releasable", "order", "limit", "cursor"},
@@ -123,9 +125,12 @@ func (a *api) routes() []route {
 		{pattern: "GET /api/v1/submissions/{id}", action: "submission.read", handler: a.readSubmission, needs: seeSubmissions},
 		{pattern: "GET /api/v1/submissions/{id}/history", action: "submission.read_history", query: []string{"limit", "cursor"}, handler: a.listHistory, needs: seeSubmissions},
 		{pattern: "GET /api/v1/submissions/{id}/inspections", action: "submission.read_inspections", query: []string{"limit", "cursor"}, handler: a.listInspections, needs: seeSubmissions},
-		{pattern: "POST /api/v1/submissions/{id}/retry", action: "submission.retry", handler: a.retrySubmission, needs: []access.Permission{access.SubmissionsRetry}},
-		{pattern: "PUT /api/v1/submissions/{id}/content", action: "submission.store", handler: a.uploadContent, needs: []access.Permission{access.SubmissionsCreate}},
+		{pattern: "POST /api/v1/submissions/{id}/retry", action: "submission.retry", handler: a.retrySubmission, needs: []access.Permission{access.SubmissionsRetry}, paused: true},
+		{pattern: "PUT /api/v1/submissions/{id}/content", action: "submission.store", handler: a.uploadContent, needs: []access.Permission{access.SubmissionsCreate}, paused: true},
 		{pattern: "POST /api/v1/submissions/{id}/cancel", action: "submission.cancel", handler: a.cancelSubmission, needs: []access.Permission{access.SubmissionsCancelOwn}},
+
+		{pattern: "GET /api/v1/restore", action: "instance.read", handler: a.readRestore, needs: []access.Permission{access.RBACManage}},
+		{pattern: "POST /api/v1/restore/finish", action: "instance.finish_restore", handler: a.finishRestore, needs: []access.Permission{access.RBACManage}},
 
 		{
 			pattern: "GET /api/v1/events", action: "event.list", handler: a.listEvents, needs: []access.Permission{access.AuditRead},

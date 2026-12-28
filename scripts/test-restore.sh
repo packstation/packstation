@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Restores a backup of the database with the container image, in the order that docs/deployment.md tells. The pods are
+# started with podman kube play, and have names and ports of their own.
+# After a failure, the logs are in dist/restore.log.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+IMAGE=${IMAGE:?set it to the image to test}
+command -v jq >/dev/null || { echo "jq is missing: the guide needs it to compare the audit events" >&2; exit 1; }
+POSTGRES=docker.io/library/postgres:17.11-alpine
+DEX=ghcr.io/dexidp/dex:v2.46.1
+
+name=packstation-restore-$$
+dir=$(mktemp -d)
+mkdir -p dist
+
+cleanup() {
+  status=$?
+  trap '' TERM INT
+  if [ "$status" != 0 ]; then
+    for c in db dex main; do echo "--- $c"; podman logs "$name-$c-$c" 2>&1 || true; done >dist/restore.log
+    echo "the logs of the containers are in dist/restore.log" >&2
+  fi
+  podman pod rm -f -t 1 --ignore "$name-main" "$name-dex" "$name-db" >/dev/null
+  podman volume rm -f "$name-database" "$name-data" >/dev/null
+  podman network rm -f "$name" >/dev/null
+  rm -rf "$dir"
+}
+trap cleanup EXIT
+trap 'exit 1' TERM INT
+fail() { echo "FAIL  $*" >&2; exit 1; }
+wait_for() { # pod, command
+  local c=$1 tries=0
+  shift
+  until "$@" >/dev/null 2>&1; do
+    [ $((tries += 1)) -le 120 ] || fail "$c does not start"
+    sleep 0.5
+  done
+}
+
+podman network create "$name" >/dev/null
+issuer=http://$name-dex:5556/dex
+sed "s#^issuer: .*#issuer: $issuer#" scripts/dex.yaml >"$dir/dex.yaml"
+chmod 755 "$dir" && chmod 644 "$dir/dex.yaml" # Dex runs as another user
+
+cat >"$dir/db.yaml" <<TEXT
+apiVersion: v1
+kind: Pod
+metadata: {name: $name-db}
+spec:
+  containers:
+    - name: db
+      image: $POSTGRES
+      args: [postgres, -c, fsync=off]
+      env: [{name: POSTGRES_PASSWORD, value: test}]
+      resources: {limits: {memory: 512Mi}}
+      volumeMounts: [{name: database, mountPath: /var/lib/postgresql/data}]
+  volumes: [{name: database, persistentVolumeClaim: {claimName: $name-database}}]
+TEXT
+cat >"$dir/dex-pod.yaml" <<TEXT
+apiVersion: v1
+kind: Pod
+metadata: {name: $name-dex}
+spec:
+  containers:
+    - name: dex
+      image: $DEX
+      args: [dex, serve, /etc/dex/config.yaml]
+      resources: {limits: {memory: 256Mi}}
+      volumeMounts: [{name: config, mountPath: /etc/dex/config.yaml, readOnly: true}]
+  volumes: [{name: config, hostPath: {path: $dir/dex.yaml, type: File}}]
+TEXT
+database="@$name-db/packstation?sslmode=disable"
+cat >"$dir/env" <<TEXT
+PACKSTATION_LISTEN=:8080
+PACKSTATION_QUARANTINE_PATH=/var/lib/packstation/quarantine
+PACKSTATION_RELEASE_PATH=/var/lib/packstation/release
+PACKSTATION_UPLOADS_MIN_FREE_BYTES=0
+PACKSTATION_DATABASE_URL=postgres://packstation:test$database
+PACKSTATION_OIDC_ISSUER=$issuer
+PACKSTATION_OIDC_ALLOW_HTTP=true
+PACKSTATION_OIDC_API_AUDIENCES=packstation
+TEXT
+cat >"$dir/main.yaml" <<TEXT
+apiVersion: v1
+kind: Pod
+metadata: {name: $name-main}
+spec:
+  restartPolicy: Never
+  containers:
+    - name: main
+      image: $IMAGE
+      imagePullPolicy: Never
+      args: [serve]
+      env:
+$(sed -E 's/^([^=]+)=(.*)$/        - {name: \1, value: "\2"}/' "$dir/env")
+      securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 512Mi}}
+      volumeMounts: [{name: data, mountPath: /var/lib/packstation}]
+  volumes: [{name: data, persistentVolumeClaim: {claimName: $name-data}}]
+TEXT
+
+play() { podman kube play --quiet --network "$name" "$@" >/dev/null; }
+once() { podman run --rm --network "$name" --env-file "$dir/env" "$@"; }
+sql() { podman exec -i "$name-db-db" psql -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres "$@"; }
+start_db() {
+  play "$dir/db.yaml"
+  # Over TCP: while the image sets itself up, the server listens on its socket only.
+  wait_for db podman exec "$name-db-db" pg_isready -q -h 127.0.0.1 -U postgres
+  sql <<'SQL'
+CREATE ROLE packstation_owner LOGIN PASSWORD 'test';
+CREATE ROLE packstation LOGIN PASSWORD 'test';
+CREATE DATABASE packstation OWNER packstation_owner;
+SQL
+}
+start_main() {
+  play --publish 127.0.0.1::8080 "$dir/main.yaml"
+  url=http://$(podman port "$name-main-main" 8080/tcp)
+  wait_for main curl -fs "$url/readyz"
+}
+token() { # person
+  curl -fsS -u cli:cli-secret "$dex/token" -d grant_type=password -d "username=$1@example.org" -d password=password \
+    --data-urlencode 'scope=openid profile email groups audience:server:client_id:packstation' |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])'
+}
+api() { # person, path, more arguments for curl
+  curl -sS -H "Authorization: Bearer $(token "$1")" -H 'Content-Type: application/json' "$url/api/v1/$2" "${@:3}"
+}
+field() { python3 -c 'import json, sys; print(json.load(sys.stdin).get(sys.argv[1]))' "$1"; }
+answers() { # what, person, code
+  local got
+  got=$(api "$2" me | field code)
+  [ "$got" = "$3" ] || fail "$1: $2 gets $got, not $3"
+}
+
+play --publish 127.0.0.1::5556 "$dir/dex-pod.yaml"
+start_db
+dex=http://$(podman port "$name-dex-dex" 5556/tcp)/dex
+wait_for dex curl -fs "$dex/.well-known/openid-configuration"
+once -e PACKSTATION_DATABASE_MIGRATION_URL="postgres://packstation_owner:test$database" "$IMAGE" migrate
+once "$IMAGE" init --admin-group research/admins
+start_main
+answers "before the backup" uma None
+
+# The backup, and what happens after it
+events() { sleep 1.5; podman logs "$name-main-main" 2>/dev/null; } # the export looks for new events once a second
+events >"$dir/before.jsonl"
+podman exec "$name-db-db" pg_dump -Fc -h 127.0.0.1 -U postgres packstation >"$dir/packstation.dump"
+once "$IMAGE" block-user uma@example.org
+answers "after the backup" uma unauthenticated
+# "restored" names a time one minute too early, to be safe. Without the events from before the backup, the guide must find
+# exactly what was lost.
+events | tail -n +"$(($(wc -l <"$dir/before.jsonl") + 1))" >"$dir/events.jsonl"
+
+# The database is lost
+podman kube down "$dir/main.yaml" >/dev/null
+podman kube down --force "$dir/db.yaml" >/dev/null
+! podman volume exists "$name-database" || fail "the volume of the database is still there"
+start_db
+podman exec -i "$name-db-db" pg_restore --exit-on-error -h 127.0.0.1 -U postgres -d packstation <"$dir/packstation.dump"
+once -e PACKSTATION_DATABASE_MIGRATION_URL="postgres://packstation_owner:test$database" "$IMAGE" migrate
+! once -v "$name-data:/var/lib/packstation" "$IMAGE" serve >"$dir/out" 2>&1 || fail "main starts with a restored database"
+grep -q 'run packstation restored first' "$dir/out" || fail "main with a restored database: $(cat "$dir/out")"
+echo "ok    main does not start with a restored database"
+
+once "$IMAGE" restored >"$dir/out"
+grep -q '"group research/admins"' "$dir/out" || fail "the admins are not listed: $(cat "$dir/out")"
+start_main
+answers "in restore mode" uma restore_mode
+answers "in restore mode" ada None
+
+# The command from the guide finds what was lost.
+since=$(sed -n 's/^look at exported audit events since: //p' "$dir/out")
+sed -n '/^ *jq -c --arg since/,/events.jsonl/p' docs/deployment.md | sed "s/--arg since [^ ]*/--arg since $since/" >"$dir/compare.sh"
+found=$(cd "$dir" && bash compare.sh | python3 -c 'import json, sys; print(*(json.loads(line)["action"] for line in sys.stdin))')
+[ "$found" = user.block ] || fail "the guide finds these lost changes: $found"
+echo "ok    the audit events show what was lost"
+
+at=$(api ada restore | field restored_at)
+[ "$(api ada restore/finish -d "{\"restored_at\": \"$at\"}" | field restoring)" = False ] || fail "restore mode does not end"
+answers "after restore mode" uma None
+echo "ok    everybody can work after restore mode"
+
+# Moved without a loss
+podman kube down "$dir/main.yaml" >/dev/null
+sql -c 'ALTER DATABASE packstation RENAME TO before' -c 'CREATE DATABASE packstation OWNER packstation_owner TEMPLATE before'
+once "$IMAGE" restored --moved
+start_main
+answers "after the move" uma None
+echo "ok    a moved database works"

@@ -23,7 +23,7 @@ type Version struct {
 	Number   int
 	Document string // as it was saved, comments included
 	SavedAt  time.Time
-	SavedBy  *access.Person // nil: the first policy of the installation
+	SavedBy  *access.Person // nil: the first policy of the installation, or the same one again after a restore
 }
 
 // Name is how the API and the audit trail call the version.
@@ -59,7 +59,7 @@ func Save(ctx context.Context, tx pgx.Tx, document string, replaces int, by audi
 	if by.Actor.Type == audit.User {
 		createdBy = by.Actor.ID
 	}
-	// Versions have no gaps, so of two saves that replace the same one, the second finds its number taken.
+	// A save adds the next number, so of two saves that replace the same one, the second finds its number taken.
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO policy_versions (version, document, created_by)
 		SELECT $1::integer + 1, $2, nullif($3, '') WHERE $1 = (SELECT coalesce(max(version), 0) FROM policy_versions)
@@ -85,6 +85,23 @@ func Init(ctx context.Context, tx pgx.Tx, by audit.Source) error {
 		return err
 	}
 	return nil
+}
+
+// Skip puts the policy in force once more, under a number that is n higher, so that none in between is ever given out. It
+// returns the names of both versions, or nothing if there is no policy.
+func Skip(ctx context.Context, tx pgx.Tx, n int) (before, after string, err error) {
+	var from, to Version
+	err = tx.QueryRow(ctx, `
+		INSERT INTO policy_versions (version, document)
+		SELECT version + $1, document FROM policy_versions ORDER BY version DESC LIMIT 1
+		RETURNING version - $1, version`, n).Scan(&from.Number, &to.Number)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("skip policy versions: %w", err)
+	}
+	return from.Name(), to.Name(), nil
 }
 
 // Preview says how many of the files that wait for a release would get each outcome at the given time. It changes

@@ -86,6 +86,7 @@ type User struct {
 	Groups      []string // all groups: those and the ones of Packstation
 	Permissions []Permission
 	Uploads     *Limit // whose uploads the permissions of a releaser are for; nil: all
+	Restoring   bool   // restore mode is on, so only admins can work
 
 	token  string // ID of the token of a service account
 	setups int    // of a local user: how many setup codes there were when the request began
@@ -217,16 +218,17 @@ type querier interface {
 }
 
 func (u *User) readGrants(ctx context.Context, db querier) error {
+	// The mode comes with the grants, or every request would need one more query.
 	rows, err := db.Query(ctx, `
-		SELECT role, from_groups, from_users FROM grants
-		WHERE (group_name = ANY ($1) OR user_id = $2) AND (expires_at IS NULL OR expires_at > clock_timestamp())`, u.Groups, u.ID)
+		SELECT i.restoring, coalesce(g.role, ''), g.from_groups, g.from_users FROM instance i LEFT JOIN grants g
+		ON (g.group_name = ANY ($1) OR g.user_id = $2) AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp())`, u.Groups, u.ID)
 	if err != nil {
 		return fmt.Errorf("read grants: %w", err)
 	}
-	u.Permissions, u.Uploads = nil, &Limit{}
+	u.Permissions, u.Uploads, u.Restoring = nil, &Limit{}, true
 	var role string
 	var fromGroups, fromUsers []string
-	_, err = pgx.ForEachRow(rows, []any{&role, &fromGroups, &fromUsers}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&u.Restoring, &role, &fromGroups, &fromUsers}, func() error {
 		u.Permissions = append(u.Permissions, roles[role]...)
 		switch {
 		case role != "releaser" && role != Admin || u.Uploads == nil:

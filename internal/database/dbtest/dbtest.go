@@ -52,6 +52,36 @@ func Empty(t *testing.T) (server, owner string) {
 	return server, owner
 }
 
+// Backup copies the database of a URL from Empty, and returns what puts the copy in its place. Both end all connections to
+// it. The restored database has the same address and another identity, as after pg_restore.
+func Backup(t *testing.T, server string) (restore func()) {
+	t.Helper()
+	admin := os.Getenv("PACKSTATION_TEST_DATABASE_URL")
+	u, err := url.Parse(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := strings.TrimPrefix(u.Path, "/")
+	backup := name + "_backup"
+	run := func(statements ...string) {
+		t.Helper()
+		alone := []string{"ALTER DATABASE " + name + " ALLOW_CONNECTIONS false", "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = '" + name + "'"}
+		if err := exec(context.WithoutCancel(t.Context()), admin, append(alone, statements...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("CREATE DATABASE "+backup+" TEMPLATE "+name+" OWNER "+name+"_owner", "ALTER DATABASE "+name+" ALLOW_CONNECTIONS true")
+	t.Cleanup(func() {
+		if err := exec(context.WithoutCancel(t.Context()), admin, "DROP DATABASE IF EXISTS "+backup+" WITH (FORCE)"); err != nil {
+			t.Error(err)
+		}
+	})
+	return func() {
+		t.Helper()
+		run("DROP DATABASE "+name, "ALTER DATABASE "+backup+" RENAME TO "+name)
+	}
+}
+
 // ErrNoServer means that no server is set for the tests.
 var ErrNoServer = errors.New("PACKSTATION_TEST_DATABASE_URL is not set; run make test-db")
 

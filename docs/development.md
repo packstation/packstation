@@ -17,6 +17,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make test-clamav` | Scans files with a real ClamAV in a container | yes |
 | `make e2e` | Tests the container image together with a worker, ClamAV, PostgreSQL, an S3 server and an identity provider. After a failure, the logs are in `dist/e2e`. | yes |
 | `make test-compose` | Starts the files in `deploy/compose`, scans files and checks what the containers can reach | yes |
+| `make test-restore` | Restores a backup of the database as [the guide](deployment.md#restore) tells, with `podman kube play`. Also needs `jq`. | yes |
 | `make test-pages` | Checks every page of the web interface in Chrome with [axe-core](https://github.com/dequelabs/axe-core). Also needs Node.js and Chrome. | yes |
 | `make lint` | Runs golangci-lint | |
 | `make image` | Builds the container image | yes |

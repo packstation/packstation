@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/workflow"
 )
 
@@ -87,6 +88,10 @@ func (m *Submissions) removeOrphans(ctx context.Context) (n int, err error) {
 		return nil
 	}); err != nil {
 		return 0, fmt.Errorf("find files without a record: %w", err)
+	}
+	// In a database from a backup, every newer file looks like one without a record.
+	if err := database.Available(ctx, m.DB); err != nil {
+		return 0, fmt.Errorf("remove files without a record: %w", err)
 	}
 	var tooMany error
 	if len(orphans) > maxOrphans {

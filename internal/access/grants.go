@@ -283,6 +283,18 @@ func ListGrants(ctx context.Context, db *pgxpool.Pool, after *Grant, limit int) 
 	return pgx.CollectRows(rows, scanGrant)
 }
 
+// Admins names the groups and the users that have the admin role now.
+func Admins(ctx context.Context, tx pgx.Tx) ([]string, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT coalesce('group ' || g.group_name, concat_ws(' ', 'user', u.id, u.name, CASE WHEN u.blocked_at IS NOT NULL THEN '(blocked)' END))
+		FROM grants g LEFT JOIN users u ON u.id = g.user_id
+		WHERE g.role = $1 AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp()) ORDER BY 1`, Admin)
+	if err != nil {
+		return nil, fmt.Errorf("list admins: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // Init gives the admin role to a group. It fails if somebody can already be an admin.
 func Init(ctx context.Context, db interface {
 	Begin(ctx context.Context) (pgx.Tx, error)

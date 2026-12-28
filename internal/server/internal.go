@@ -15,6 +15,7 @@ import (
 
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/component"
+	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/inspection"
 	"github.com/podcd/packstation/internal/pki"
 	"github.com/podcd/packstation/internal/queue"
@@ -106,6 +107,10 @@ func InternalHandler(o InternalOptions) http.Handler {
 	mux := http.NewServeMux()
 	for _, r := range a.routes() {
 		mux.HandleFunc(r.pattern, a.answer(func(w http.ResponseWriter, req *http.Request) error {
+			// Before anything else: a removed component is registered again after a restore, and a used join token is unused.
+			if err := database.Available(req.Context(), a.DB); err != nil {
+				return err
+			}
 			if r.joining != nil {
 				return r.joining(w, req)
 			}

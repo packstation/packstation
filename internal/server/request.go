@@ -29,6 +29,7 @@ import (
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/auth"
+	"github.com/podcd/packstation/internal/database"
 	"github.com/podcd/packstation/internal/session"
 )
 
@@ -81,6 +82,9 @@ func (a *api) signedIn(rt route) http.HandlerFunc {
 		defer cancel()
 		c, err := a.identify(ctx, r)
 		c.route = rt
+		if err == nil && c.Restoring && (rt.paused || c.Source == access.Service || !c.Can(access.RBACManage)) {
+			err = database.ErrRestoring
+		}
 		if err == nil && len(rt.needs) > 0 && !c.Can(rt.needs...) {
 			err = a.refuse(ctx, r, c)
 		}
@@ -363,8 +367,18 @@ func unavailable() error {
 	return &problem{status: http.StatusServiceUnavailable, code: "unavailable", message: "Something Packstation needs is not available. Try again later."}
 }
 
+const restoreMode = "restore_mode"
+
+// restoring says nothing about rights: a user who had lost them before the restore could have them again.
+func restoring() error {
+	return &problem{status: http.StatusServiceUnavailable, code: restoreMode, message: "Packstation was restored from a backup and is being checked. Try again later."}
+}
+
 // fail answers with an error. What the caller cannot do anything about goes to the log only.
 func (a *api) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, database.ErrRestoring) || errors.Is(err, database.ErrRestored) { // the log says so once
+		err = restoring()
+	}
 	var p *problem
 	if !errors.As(err, &p) {
 		p = &problem{status: http.StatusInternalServerError, code: "internal", message: "Packstation could not process the request."}
@@ -375,6 +389,9 @@ func (a *api) fail(w http.ResponseWriter, r *http.Request, err error) {
 		if !gone {
 			a.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "correlation_id", correlationID(r), "error", err)
 		}
+	}
+	if p.code == restoreMode {
+		w.Header().Set("Retry-After", "60")
 	}
 	if p.status == http.StatusUnauthorized {
 		w.Header().Set("WWW-Authenticate", "Bearer")

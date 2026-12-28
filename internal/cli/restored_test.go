@@ -1,0 +1,153 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/podcd/packstation/internal/database/dbtest"
+)
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// The database of a running instance is replaced with its backup. Then with the commands an operator uses.
+func TestRestored(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	t.Setenv("PACKSTATION_QUARANTINE_PATH", t.TempDir())
+	t.Setenv("PACKSTATION_RELEASE_PATH", t.TempDir())
+	t.Setenv("PACKSTATION_OIDC_ISSUER", "https://127.0.0.1:1")
+	t.Setenv("PACKSTATION_OIDC_API_AUDIENCES", "packstation")
+	addr := freeAddress(t)
+	t.Setenv("PACKSTATION_LISTEN", addr)
+	must := func(want string, args ...string) {
+		t.Helper()
+		if out, err := run(t, args...); err != nil || !strings.Contains(out, want) {
+			t.Fatalf("%s: %v\n%s", args, err, out)
+		}
+	}
+	refused := func(want string, args ...string) {
+		t.Helper()
+		if out, err := run(t, args...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: %v\n%s", args, err, out)
+		}
+	}
+	exec := func(sql string) {
+		t.Helper()
+		conn, err := pgx.Connect(t.Context(), owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+		if _, err := conn.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	must("schema version", "migrate")
+	must("are admins now", "init", "--admin-group", "admins")
+	refused("was not moved", "restored", "--moved")
+	restore := dbtest.Backup(t, server)
+
+	serving := func() (logs *lockedBuffer, stop func()) {
+		ctx, end := context.WithCancel(t.Context())
+		logs = &lockedBuffer{}
+		root := newRootCommand()
+		root.SetOut(&bytes.Buffer{})
+		root.SetErr(logs)
+		root.SetArgs([]string{"serve"})
+		done := make(chan error, 1)
+		go func() { done <- root.ExecuteContext(ctx) }()
+		return logs, func() {
+			t.Helper()
+			end()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	says := func(logs *lockedBuffer, want string) {
+		t.Helper()
+		for range 200 {
+			if strings.Contains(logs.String(), want) {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("the log does not say %q:\n%s", want, logs)
+	}
+	const ready = "/readyz"
+	logs, stop := serving()
+	waitFor(t, "http://"+addr+ready, http.StatusNoContent)
+	restore()
+	waitFor(t, "http://"+addr+ready, http.StatusServiceUnavailable)
+	waitFor(t, "http://"+addr+"/healthz", http.StatusNoContent)
+	says(logs, "are paused")
+	stop()
+
+	refused("run packstation restored first", "serve")
+	refused("run packstation restored first", "block-user", "ada")
+	must("restore mode is on\nended: 0 sessions, 0 join tokens, 0 setup codes\nlook at exported audit events since: 2", "restored")
+	must("policy: policy-1001 is now policy-2001", "restored") // twice does no harm
+	must("  \"group admins\"\n", "restored")
+	refused("no user", "block-user", "ada") // the other commands work again
+
+	// An upload that ran out of time waits until restore mode is over, without a restart.
+	for _, sql := range []string{
+		"INSERT INTO users (id, issuer, subject) VALUES ('usr_1', 'i', 'ada')",
+		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_1', 'usr_1', '{}', 'f', '{main}', now() - interval '3 days', 'RECEIVING', now() - interval '3 days')",
+	} {
+		exec(sql)
+	}
+	logs, stop = serving()
+	defer stop()
+	waitFor(t, "http://"+addr+ready, http.StatusNoContent) // or a reverse proxy would keep the admin out
+	says(logs, "are paused")
+	time.Sleep(time.Second) // work that is not paused begins at once
+	if strings.Contains(logs.String(), "cancelled") {
+		t.Errorf("an upload was cancelled in restore mode:\n%s", logs)
+	}
+	exec("UPDATE instance SET finished_at = now()")
+	says(logs, "restore mode is over")
+	says(logs, "not complete in time")
+}
+
+func TestMovedDatabase(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	if out, err := run(t, "migrate"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	dbtest.Backup(t, server)()
+	if _, err := run(t, "init", "--admin-group", "admins"); err == nil || !strings.Contains(err.Error(), "restored first") {
+		t.Errorf("before: %v", err)
+	}
+	if out, err := run(t, "restored", "--moved"); err != nil || !strings.Contains(out, "at its new place") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if _, err := run(t, "init", "--admin-group", "admins"); err != nil {
+		t.Errorf("after: %v", err)
+	}
+}

@@ -27,7 +27,8 @@ func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
 		Groups      []access.Group      `json:"groups"`
 		Permissions []access.Permission `json:"permissions"`
 		Uploads     any                 `json:"uploads_from,omitempty"`
-	}{c.ID, c.Name, c.Source, c.Username, append([]access.Group{}, groups...), append([]access.Permission{}, c.Permissions...), uploadsFrom(c.User, uploads)})
+		Restoring   bool                `json:"restoring"`
+	}{c.ID, c.Name, c.Source, c.Username, append([]access.Group{}, groups...), append([]access.Permission{}, c.Permissions...), uploadsFrom(c.User, uploads), c.Restoring})
 	return nil
 }
 
