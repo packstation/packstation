@@ -19,6 +19,7 @@ import (
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/audit"
 	"github.com/podcd/packstation/internal/database"
+	"github.com/podcd/packstation/internal/policy"
 	"github.com/podcd/packstation/internal/storage"
 	"github.com/podcd/packstation/internal/workflow"
 )
@@ -91,7 +92,7 @@ type Submission struct {
 	Destinations   []string       `json:"requested_destinations"`
 	Compliance     Compliance     `json:"compliance"`
 	Upload         *Upload        `json:"upload"`
-	Evaluation     *struct{}      `json:"evaluation"` // always null until files are scanned
+	Evaluation     *Evaluation    `json:"evaluation"`
 	ReleaseID      *string        `json:"release_id"`
 	CreatedAt      time.Time      `json:"created_at"`
 	StateChangedAt time.Time      `json:"state_changed_at"`
@@ -124,6 +125,29 @@ type Audience struct {
 	Uploader bool            `json:"uploader"`
 	Users    []access.Person `json:"users"`
 	Groups   []access.Group  `json:"groups"`
+}
+
+// Evaluation is what the policy said about a submission.
+type Evaluation struct {
+	ID            string         `json:"id"`
+	Outcome       policy.Outcome `json:"outcome"`
+	Reason        Reason         `json:"reason"`
+	PolicyVersion string         `json:"policy_version,omitempty"` // left out if the caller must not see it
+	Evidence      []string       `json:"evidence_ids"`
+	Audience      *Audience      `json:"audience"`
+	Destinations  []string       `json:"destinations"`
+	EvaluatedAt   time.Time      `json:"evaluated_at"`
+	ValidUntil    *time.Time     `json:"valid_until"`
+
+	audience *workflow.Audience
+}
+
+// Reason is what decided an evaluation.
+type Reason struct {
+	Code    string   `json:"code"`
+	Scanner *string  `json:"scanner"`
+	Rule    **string `json:"rule,omitempty"` // left out if the caller must not see it, null if no rule decided
+	Message string   `json:"message"`
 }
 
 // Compliance has the answers of the uploader. The first form has no questions.
@@ -297,8 +321,11 @@ func (m *Submissions) Count(ctx context.Context, user access.User, releasable bo
 func (m *Submissions) read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs, condition string) ([]Submission, error) {
 	rows, err := db.Query(ctx, `
 		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.created_at, s.state_changed_at,
-			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), r.id
+			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), r.id,
+			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until,
+			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id)
 		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN releases r ON r.submission_id = s.id
+			LEFT JOIN LATERAL (SELECT * FROM evaluations WHERE submission_id = s.id AND NOT for_release ORDER BY evaluated_at DESC, id DESC LIMIT 1) v ON true
 		WHERE `+user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)+" AND "+condition, args)
 	if err != nil {
 		return nil, fmt.Errorf("read submissions: %w", err)
@@ -317,8 +344,13 @@ func (m *Submissions) scan(row pgx.CollectableRow) (Submission, error) {
 	var digest string
 	var bytes int64
 	var full bool
+	var v Evaluation
+	var evaluation, outcome, code, rule *string // null without an evaluation
+	var version *int
+	var at *time.Time
 	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt,
-		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID)
+		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID,
+		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.Evidence)
 	if err != nil {
 		return s, err
 	}
@@ -328,6 +360,18 @@ func (m *Submissions) scan(row pgx.CollectableRow) (Submission, error) {
 	}
 	if object != nil {
 		s.Object = &Object{*object, Digest{"sha256", digest}, bytes}
+	}
+	if evaluation != nil {
+		v.ID, v.Outcome, v.Reason.Code, v.EvaluatedAt = *evaluation, policy.Outcome(*outcome), *code, *at
+		d := policy.Decision{Outcome: v.Outcome, Code: v.Reason.Code}
+		if v.Reason.Scanner != nil {
+			d.Scanner = *v.Reason.Scanner
+		}
+		v.Reason.Message = d.Message()
+		if full {
+			v.Reason.Rule, v.PolicyVersion = &rule, fmt.Sprintf("policy-%d", *version)
+		}
+		s.Evaluation = &v
 	}
 	if s.State == workflow.Receiving {
 		s.Upload = &Upload{"/api/v1/submissions/" + s.ID + "/content", m.MaxBytes, s.CreatedAt.Add(UploadTime)}
@@ -342,11 +386,11 @@ func addNames(ctx context.Context, db querier, all []Submission) error {
 		for _, g := range s.groups {
 			names[g] = true
 		}
-		if s.audience != nil {
-			for _, g := range s.audience.Groups {
+		for _, a := range s.audiences() {
+			for _, g := range a.Groups {
 				names[g] = true
 			}
-			for _, u := range s.audience.Users {
+			for _, u := range a.Users {
 				ids[u] = true
 			}
 		}
@@ -373,11 +417,28 @@ func addNames(ctx context.Context, db querier, all []Submission) error {
 	for i := range all {
 		s := &all[i]
 		s.UploaderGroups = pick(s.groups, groups)
-		if s.audience != nil {
-			s.Audience = &Audience{s.audience.Uploader, pick(s.audience.Users, people), pick(s.audience.Groups, groups)}
+		named := func(a *workflow.Audience) *Audience {
+			if a == nil {
+				return nil
+			}
+			return &Audience{a.Uploader, pick(a.Users, people), pick(a.Groups, groups)}
+		}
+		s.Audience = named(s.audience)
+		if s.Evaluation != nil {
+			s.Evaluation.Audience = named(s.Evaluation.audience)
 		}
 	}
 	return nil
+}
+
+func (s Submission) audiences() (all []workflow.Audience) {
+	if s.audience != nil {
+		all = append(all, *s.audience)
+	}
+	if s.Evaluation != nil && s.Evaluation.audience != nil {
+		all = append(all, *s.Evaluation.audience)
+	}
+	return all
 }
 
 func pick[T any](keys []string, from map[string]T) []T {
@@ -393,6 +454,18 @@ func pick[T any](keys []string, from map[string]T) []T {
 // Cancel ends a submission. Whether user may do this is checked by the caller. The error can be workflow.ErrNotAllowed.
 func (m *Submissions) Cancel(ctx context.Context, tx pgx.Tx, user access.User, id string, by audit.Source) (Submission, error) {
 	if err := workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Cancelled}); err != nil {
+		return Submission{}, err
+	}
+	return m.Read(ctx, tx, user, id)
+}
+
+// Retry scans a file again after its inspection has failed. The old results stay, and still count. Whether user may do
+// this is checked by the caller. The error can be workflow.ErrNotAllowed.
+func (m *Submissions) Retry(ctx context.Context, tx pgx.Tx, user access.User, id string, by audit.Source) (Submission, error) {
+	if err := workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Quarantined}); err != nil {
+		return Submission{}, err
+	}
+	if err := addScans(ctx, tx, id); err != nil {
 		return Submission{}, err
 	}
 	return m.Read(ctx, tx, user, id)

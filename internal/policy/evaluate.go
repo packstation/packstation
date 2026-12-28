@@ -120,8 +120,9 @@ func (p *Policy) Evaluate(in Input) Decision {
 		return false
 	}
 	// Only CLEAN counts as clean: a verdict that this version does not know is an unknown one.
-	if person(unknown, p.Unknown, func(v string) bool { return v != "CLEAN" && v != "SUSPICIOUS" }) ||
-		person(suspicious, p.Suspicious, func(v string) bool { return v == "SUSPICIOUS" }) {
+	// With the same setting for both, the reason is the suspicious one: it is the more serious.
+	if person(suspicious, p.Suspicious, func(v string) bool { return v == "SUSPICIOUS" }) ||
+		person(unknown, p.Unknown, func(v string) bool { return v != "CLEAN" && v != "SUSPICIOUS" }) {
 		return d
 	}
 
@@ -225,9 +226,9 @@ func (d Decision) TooOld() bool { return d.Code == evidenceTooOld }
 func (d Decision) Message() string {
 	then := map[Outcome]string{
 		AllowAutomatic: "The policy releases the file.", RequireApproval: "The policy requires a person to release the file.",
-		Deny: "The policy does not allow the release.", Indeterminate: "The file cannot be released.",
-	}[d.Outcome]
-	return map[string]string{
+		Deny: "The policy does not allow the release.",
+	}[d.Outcome] // nothing for Indeterminate: the reason says it all
+	return strings.TrimSpace(map[string]string{
 		malicious:        fmt.Sprintf("%s found malware.", d.Scanner),
 		evidenceMissing:  fmt.Sprintf("The result of %s is missing.", d.Scanner),
 		evidenceTooOld:   fmt.Sprintf("The result of %s is too old.", d.Scanner),
@@ -236,5 +237,5 @@ func (d Decision) Message() string {
 		suspicious:       fmt.Sprintf("%s found something suspicious.", d.Scanner),
 		byRule:           "A rule matched.",
 		byDefault:        "No rule matched.",
-	}[d.Code] + " " + then
+	}[d.Code] + " " + then)
 }

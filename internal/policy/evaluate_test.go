@@ -80,8 +80,10 @@ func TestTheOrder(t *testing.T) {
 		{"4 suspicious", head + autoStaff, []Evidence{scan("clamav", "SUSPICIOUS")}, "DENY suspicious clamav"},
 		{"4 reviewed", review, []Evidence{scan("clamav", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious clamav"},
 		{"4 reviewed, not automatic", review + autoStaff, []Evidence{scan("clamav", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious clamav"},
-		{"4 after a reviewed unknown", strings.Replace(review, "suspicious: review", "suspicious: deny", 1), []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY suspicious extra"},
-		{"3 and 4 reviewed", review, []Evidence{scan("clamav", "SUSPICIOUS"), scan("extra", "UNKNOWN")}, "REQUIRE_APPROVAL unknown extra"},
+		{"3 and 4, both deny", head, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY suspicious extra"},
+		{"3 and 4, both review", review, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious extra"},
+		{"3 and 4, only suspicious denies", strings.Replace(review, "suspicious: review", "suspicious: deny", 1), []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY suspicious extra"},
+		{"3 and 4, only unknown denies", strings.Replace(review, "unknown: review", "unknown: deny", 1), []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY unknown clamav"},
 
 		{"5 a deny rule after an automatic one", head + autoStaff + "  # the same document\n", []Evidence{scan("clamav", "CLEAN")}, "ALLOW_AUTOMATIC rule staff"},
 		{"5 deny comes first", head + strings.Replace(autoStaff, "}]", "}, {name: no, release: deny}]", 1), []Evidence{scan("clamav", "CLEAN")}, "DENY rule no"},
@@ -229,5 +231,16 @@ func TestValidUntil(t *testing.T) {
 	in.At = *d.ValidUntil
 	if d := p.Evaluate(in); d.Code != evidenceTooOld {
 		t.Errorf("at that time: %+v", d)
+	}
+}
+
+func TestMessage(t *testing.T) {
+	for want, d := range map[string]Decision{
+		"clamav scanned the file with signatures that are too old.":    {Outcome: Indeterminate, Code: signaturesTooOld, Scanner: "clamav"},
+		"clamav found malware. The policy does not allow the release.": {Outcome: Deny, Code: malicious, Scanner: "clamav"},
+	} {
+		if got := d.Message(); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
 	}
 }

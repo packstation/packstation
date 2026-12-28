@@ -14,6 +14,7 @@ import (
 
 	"github.com/podcd/packstation/internal/access"
 	"github.com/podcd/packstation/internal/audit"
+	"github.com/podcd/packstation/internal/inspection"
 	"github.com/podcd/packstation/internal/submission"
 	"github.com/podcd/packstation/internal/workflow"
 )
@@ -192,15 +193,37 @@ func (a *api) readSubmission(w http.ResponseWriter, r *http.Request, c caller) e
 	return nil
 }
 
+// visible returns the submission in the path if the caller can see it.
+func (a *api) visible(r *http.Request, c caller) (access.File, error) {
+	f, err := access.ReadFile(r.Context(), a.DB, r.PathValue("id"))
+	if errors.Is(err, access.ErrNoFile) || err == nil && !c.CanOn(f, seeSubmissions...) {
+		return f, noSubmission()
+	}
+	return f, err
+}
+
+func (a *api) listInspections(w http.ResponseWriter, r *http.Request, c caller) error {
+	limit, after, err := paging[inspection.Position](r)
+	if err != nil {
+		return err
+	}
+	if _, err := a.visible(r, c); err != nil {
+		return err
+	}
+	all, err := inspection.List(r.Context(), a.DB, r.PathValue("id"), after, limit+1)
+	if err != nil {
+		return err
+	}
+	writePage(w, all, limit, inspection.Inspection.Position)
+	return nil
+}
+
 func (a *api) listHistory(w http.ResponseWriter, r *http.Request, c caller) error {
 	limit, after, err := paging[submission.HistoryPosition](r)
 	if err != nil {
 		return err
 	}
-	f, err := access.ReadFile(r.Context(), a.DB, r.PathValue("id"))
-	if errors.Is(err, access.ErrNoFile) || err == nil && !c.CanOn(f, seeSubmissions...) {
-		return noSubmission()
-	}
+	f, err := a.visible(r, c)
 	if err != nil {
 		return err
 	}
@@ -250,4 +273,18 @@ func (a *api) cancelSubmission(w http.ResponseWriter, r *http.Request, c caller)
 		a.Submissions.Stop(c.upload)
 	}
 	return err
+}
+
+func (a *api) retrySubmission(w http.ResponseWriter, r *http.Request, c caller) error {
+	if err := a.mayChange(r, c, func(f access.File) bool { return c.CanOn(f, access.SubmissionsRetry) }); err != nil {
+		return err
+	}
+	c.upload = r.PathValue("id")
+	return a.once(w, r, c, nil, http.StatusOK, func(tx pgx.Tx) (any, error) {
+		s, err := a.Submissions.Retry(r.Context(), tx, c.User, c.upload, c.source)
+		if errors.Is(err, workflow.ErrNotAllowed) {
+			return nil, &problem{status: http.StatusConflict, code: "state_conflict", message: "Only a failed inspection can be retried."}
+		}
+		return s, err
+	})
 }
