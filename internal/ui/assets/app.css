@@ -621,6 +621,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .gap-under:has(+ .note), .gap-under:has(+ .gap-under), .gap-under:has(+ .split), .gap-under:has(+ .editor), .gap-under:has(+ .renames) { margin-bottom: var(--space-lg); }
   /* Below 16px, phones zoom the page when a field gets focus. */
   .input { font-size: var(--text-md); }
+  .find-line .more .field.date { flex-basis: 10.625rem; }
   .facts div { display: block; }
   .facts.facts dt { width: auto; }
   .foot { flex-wrap: wrap; }
@@ -648,7 +649,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 @media (max-width: 45rem), (min-width: 64.01rem) { .tablet-only { display: none; } }
 @media (max-width: 40rem) {
   .find-line .field, .find-line .field.short-one, .find-line .more .field { flex: 1 1 100%; }
-  .find-line .more .field.date { flex: 1 1 8.5rem; }
+  .find-line .more .field.date { flex-grow: 1; }
   .find-line > .btn { flex: 1; }
   .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filters.filters .field.field.field { width: auto; }
