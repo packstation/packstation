@@ -24,8 +24,8 @@ func TestAudit(t *testing.T) {
 	)
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: list})
 	w := ask(h, "GET", "/audit")
-	has(t, "rows", text(w), "Times in Europe/Berlin", "28 Dec 2026 00:30:05 Ada[U&#43;202E] Release, refused &lt;b&gt;gnp.[U&#43;202E]exe [U&#43;202E]No &lt;i&gt;permission&lt;/i&gt;",
-		"27 Dec 2026 23:59:59 CI Service account Upload, failed", "root On the host Role granted Own uploads to ops", "Packstation Role granted Submitter to Everyone who signs in", "group.list, refused")
+	has(t, "rows", text(w), "28 Dec 2026 Times in Europe/Berlin 00:30:05 Ada[U&#43;202E] Release, refused &lt;b&gt;gnp.[U&#43;202E]exe [U&#43;202E]No &lt;i&gt;permission&lt;/i&gt;",
+		"27 Dec 2026 23:59:59 CI Service account Upload, failed", "root On the host Role granted Own uploads to ops", "Packstation Role granted Submitter to Everyone who signs in", "Groups opened, refused", "More filters Action")
 	hasNot(t, "rows", text(w), "Request", "Older events", "Newest events", "Clear")
 	hasNot(t, "rows", w.Body.String(), "\u202e", "<i>permission")
 
@@ -69,6 +69,24 @@ func TestAuditOpensFile(t *testing.T) {
 			t.Errorf("%s: %d, %d links", name, w.Code, got)
 		}
 	}
+}
+
+// The name of a file leads to its page for those who can open every file. The other filters are open while one is set.
+func TestAuditRow(t *testing.T) {
+	list := grants(ev("e-1", "2026-12-27T10:00:00Z", "submission.reject", "ok", `,"filename":"a.bin","submission_id":"sub_1","reason":"Wrong file"`))
+	for who, link := range map[string]bool{strings.Replace(anAdmin, `"audit:read"`, `"audit:read","submissions:read"`, 1): true, anAuditor: false} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": who, events: list})
+		w := ask(h, "GET", "/audit?result=ok&since=2026-12-01")
+		has(t, "row", text(w), "More filters (2)", "Reject a.bin Wrong file")
+		has(t, "row", w.Body.String(), `<details class="more" open>`)
+		if got := strings.Contains(w.Body.String(), `<a class="fn above" href="/files/sub_1">`); got != link {
+			t.Errorf("link to the file: %t, want %t", got, link)
+		}
+		hasNot(t, "without a filter", ask(h, "GET", "/audit?file=a").Body.String(), `class="more" open`)
+		has(t, "one file", text(ask(h, "GET", "/audit?submission=sub_1")), "Reject Wrong file")
+	}
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAuditor, events: noGrants})
+	has(t, "a lookup", ask(h, "GET", "/audit?action=component.list").Body.String(), `<option value="component.list" selected>Workers opened</option>`)
 }
 
 func TestAuditResult(t *testing.T) {

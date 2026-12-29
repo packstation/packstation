@@ -1,4 +1,4 @@
-{{define "content"}}{{with .Page}}<div class="narrow"><a class="back" href="/access">{{template "icon" "back"}}Access</a>
+{{define "content"}}{{with .Page}}<div class="narrow"><a class="back" href="/access">{{template "icon" "back"}}Roles</a>
 <div class="page-head"><h1>Assign Role</h1></div>
 <form class="form" method="post" action="/access/new" novalidate>
 {{with .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not saved</strong><ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul></div></div>

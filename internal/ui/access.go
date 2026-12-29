@@ -83,6 +83,17 @@ func (g grant) Name() string {
 	return g.Group.title()
 }
 
+// Address is the page of the group or user, empty for everyone.
+func (g grant) Address() string {
+	switch {
+	case g.User != nil:
+		return userAddress(g.User.ID)
+	case g.Group.Name == everyone || g.Group.ID == "":
+		return ""
+	}
+	return "/access/groups/" + url.PathEscape(g.Group.ID)
+}
+
 // Value is what the token contains, if the page shows another name.
 func (g grant) Value() string {
 	if g.Group != nil && g.Group.DisplayName != nil && g.Group.Name != everyone {
@@ -129,7 +140,7 @@ type role struct {
 func roles() []role {
 	return []role{
 		{ID: "self_release", Name: "Own uploads", What: "Releases own uploads without a second review", Risk: true},
-		{ID: "admin", Name: "Admin", What: "Everything except releasing own uploads"},
+		{ID: "admin", Name: "Admin", What: "Everything, including releasing files, except own uploads"},
 		{ID: "releaser", Name: "Releaser", What: "Sees files, releases, rejects and revokes"},
 		{ID: "submitter", Name: "Submitter", What: "Uploads files and sees their own", ForEveryone: true},
 		{ID: "auditor", Name: "Auditor", What: "Reads the audit trail"},
@@ -140,6 +151,7 @@ func roles() []role {
 // revocation is the question before a role is revoked.
 type revocation struct {
 	grant
+	Back                        string // the page that asks
 	LastAdmin, Mine, OwnUploads bool
 }
 
@@ -187,12 +199,12 @@ func (u *ui) showAccess(v *visit) error {
 			page.Revoke = v.revocation(grants[at], grants)
 		}
 	}
-	return v.show(http.StatusOK, "access", "Access", page)
+	return v.show(http.StatusOK, "access", "Roles", page)
 }
 
 // revocation says what else changes when g is revoked.
 func (v *visit) revocation(g grant, grants []grant) *revocation {
-	r := &revocation{grant: g}
+	r := &revocation{grant: g, Back: "/access"}
 	if g.Expired {
 		return r // it has no effect any more
 	}
@@ -208,9 +220,16 @@ func (v *visit) revocation(g grant, grants []grant) *revocation {
 }
 
 func (u *ui) revokeRole(v *visit) error {
-	err := v.call(http.MethodDelete, "/api/v1/grants/"+url.PathEscape(v.r.PathValue("id")), nil, nil)
+	in, err := v.form()
+	if err != nil {
+		return err
+	}
+	err = v.call(http.MethodDelete, "/api/v1/grants/"+url.PathEscape(v.r.PathValue("id")), nil, nil)
 	if err != nil && !isRefusal(err, "not_found") { // somebody else was faster
 		return err
+	}
+	if id := in.Get("user"); id != "" { // the question was on their page
+		return v.goTo(userAddress(id))
 	}
 	return v.goTo("/access")
 }

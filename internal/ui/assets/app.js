@@ -12,9 +12,8 @@ for (const look of looks) {
   });
 }
 
-// The menu closes like any other menu.
-const menu = document.querySelector('.menu');
-if (menu) {
+// The menus close like any other menu.
+for (const menu of document.querySelectorAll('.menu, .pick')) {
   menu.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); }
   });
@@ -33,7 +32,10 @@ if (question) {
   question.showModal();
   question.querySelector('[data-close]').addEventListener('click', (e) => { e.preventDefault(); question.close(); });
   // A reload must neither ask for a new secret nor show this one again.
-  if ('secret' in question.dataset) history.replaceState(null, '', question.querySelector('[data-close]').href);
+  if ('secret' in question.dataset) {
+    history.replaceState(null, '', question.querySelector('[data-close]').href);
+    question.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.preventDefault(); }); // only its button closes it, also in browsers without closedby
+  }
   question.addEventListener('close', () => {
     history.replaceState(null, '', question.querySelector('[data-close]').href); // so a reload does not ask again
     (row?.matches('.btn') ? row : row?.querySelector('.btn'))?.focus();
@@ -141,12 +143,13 @@ for (const box of document.querySelectorAll('[data-shows]')) {
 // A search box shows what matches while somebody types. The server draws the options, see /access/find.
 function startPicker(picker) {
   const box = picker.querySelector('input'), picked = picker.querySelector('.picked'), one = 'single' in picker.dataset;
-  const find = document.createElement('div'), list = document.createElement('ul'), said = document.createElement('span');
+  const typing = document.activeElement === box, find = document.createElement('div'), list = document.createElement('ul'), said = document.createElement('span');
   find.className = 'find'; list.className = 'options'; said.className = 'vh';
   list.id = `${box.id}-options`; list.hidden = true;
   list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', `${picker.querySelector('label').textContent}, found`); said.setAttribute('role', 'status');
   for (const [k, v] of Object.entries({ role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': list.id })) box.setAttribute(k, v);
   box.replaceWith(find); find.append(box, list); picker.append(said);
+  if (typing) box.focus(); // it was taken off the page for a moment
 
   const active = () => list.querySelector('[aria-selected=true]');
   const mark = (option) => {

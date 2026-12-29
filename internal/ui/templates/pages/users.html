@@ -1,6 +1,6 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Access</h1>{{if .Methods.Local}}<a class="btn btn-primary" href="/access/users/new">Create a local user</a>{{end}}</div>
-{{template "tabs" "users"}}
-<form class="filters" role="search" action="/access/users"><div class="field"><label for="q">Name, username or email</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><div class="row"><button class="btn btn-primary" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/users">Clear</a>{{end}}</div></form>
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Users</h1>{{if .Methods.Local}}<a class="btn btn-primary" id="add" href="/access/users/new">Add a local user</a>{{end}}</div>
+{{with .Add}}{{template "ask-user" .}}{{end}}
+<form class="find-line" role="search" action="/access/users"><div class="field"><label for="q">Name, username or email</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><button class="btn" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/users">Clear</a>{{end}}</form>
 {{if and .Asked (not .Local) (not .Provider)}}<div class="blank"><h2>Nothing found</h2></div>
 {{else}}<table class="table rows"><caption class="vh">Users</caption>
 <thead><tr><th scope="col" class="w-file">Name</th><th scope="col">Email or username</th><th scope="col">State</th><th scope="col" class="w-mid">Last used</th></tr></thead>

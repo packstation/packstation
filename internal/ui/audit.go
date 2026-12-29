@@ -30,7 +30,7 @@ var actions = []actionGroup{
 		{"submission.fail_inspection", "Scan failed"},
 		{"submission.inspect_again", "New scan"},
 		{"submission.evaluate", "Policy check"},
-		{"submission.hold", "Needs a person"},
+		{"submission.hold", "Waiting for release"},
 		{"submission.release", "Release"},
 		{"submission.release_again", "Release again"},
 		{"submission.fail_release", "Release failed"},
@@ -46,7 +46,7 @@ var actions = []actionGroup{
 		{"release.confirm", "Confirmed after a restore"},
 		{"release.file_missing", "File missing"},
 	}},
-	{"Access", []action{
+	{"User Management", []action{
 		{"grant.create", "Role granted"},
 		{"grant.update", "Role changed"},
 		{"grant.delete", "Role revoked"},
@@ -69,7 +69,7 @@ var actions = []actionGroup{
 		{"session.create", "Sign-in"},
 		{"session.end", "Sign-out"},
 	}},
-	{"Setup", []action{
+	{"System", []action{
 		{"policy.save", "Policy saved"},
 		{"form.save", "Form saved"},
 		{"component.create", "Worker added"},
@@ -81,6 +81,17 @@ var actions = []actionGroup{
 	}},
 }
 
+// lookups are what somebody only looked at. They are events if they were refused.
+var lookups = map[string]string{
+	"submission.list": "Files opened", "submission.read": "File opened", "submission.read_history": "File opened", "submission.read_inspections": "File opened",
+	"release.list": "Releases opened", "release.read": "Release opened",
+	"user.list": "Users opened", "user.read_access": "User opened", "local_user.list": "Users opened", "local_user.read": "User opened",
+	"group.list": "Groups opened", "group.read": "Group opened", "group.list_members": "Group opened", "grant.list": "Roles opened",
+	"service_account.list": "Service accounts opened", "service_account.read": "Service account opened", "token.list": "Service account opened",
+	"component.list": "Workers opened", "component.read": "Worker opened", "form.read": "Compliance form opened",
+	"event.list": "Audit opened", "event.read": "Event opened", "instance.read": "Restore mode opened",
+}
+
 func actionName(id string) string {
 	for _, g := range actions {
 		for _, a := range g.Actions {
@@ -89,7 +100,7 @@ func actionName(id string) string {
 			}
 		}
 	}
-	return id
+	return cmp.Or(lookups[id], id)
 }
 
 var stateNames = map[string]string{
@@ -344,6 +355,7 @@ type auditPage struct {
 	Actions             []actionGroup
 	Search              map[string]string // what is in the fields
 	Searching           bool              // so there is something to clear
+	Filters             int               // how many of those behind More filters are set
 	File                string            // the page shows the events of this file only
 	OneFile             bool
 	Opens               bool   // this person can open the page of every file
@@ -365,8 +377,16 @@ func (u *ui) showAudit(v *visit) error {
 		page.Search[name] = strings.TrimSpace(in.Get(name))
 		page.Searching = page.Searching || page.Search[name] != ""
 	}
-	if a := page.Search["action"]; a != "" && actionName(a) == a { // a link to an action without a name still shows what it filters by
-		page.Actions = append(slices.Clone(actions), actionGroup{"Other", []action{{a, a}}})
+	listed := func(g actionGroup) bool {
+		return slices.ContainsFunc(g.Actions, func(a action) bool { return a.ID == page.Search["action"] })
+	}
+	if a := page.Search["action"]; a != "" && !slices.ContainsFunc(actions, listed) { // a link to it still shows what it filters by
+		page.Actions = append(slices.Clone(actions), actionGroup{"Other", []action{{a, actionName(a)}}})
+	}
+	for _, name := range []string{"action", "result", "since", "until"} {
+		if page.Search[name] != "" {
+			page.Filters++
+		}
 	}
 	q := url.Values{"limit": {"50"}}
 	set := func(name, value string) {

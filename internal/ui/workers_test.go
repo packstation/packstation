@@ -68,7 +68,8 @@ func TestWorkersCannotJoin(t *testing.T) {
 	f := &fake{t: t, answers: map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "a", "clamav", pending))}}
 	h := Handler(f, Options{Zone: testNow.Location()})
 	page := ask(h, "GET", "/workers?token=cmp_1")
-	has(t, "off", text(page), "Workers cannot join Set internal.listen and keysDir in the configuration", "Remove")
+	has(t, "off", text(page), "Workers cannot join Set internal.listen and keysDir in the configuration")
+	has(t, "off", page.Body.String(), `aria-label="Remove a"`)
 	hasNot(t, "off", page.Body.String(), "/workers/new", "New join token", "<dialog")
 	f.answers[listWorkers] = noGrants
 	hasNot(t, "off and none", text(ask(h, "GET", "/workers")), "without a worker")
@@ -109,7 +110,7 @@ func TestWorkerQuestions(t *testing.T) {
 
 func TestAddWorker(t *testing.T) {
 	const added = `201 {"id":"cmp_1","name":"scanner-1","state":"waiting","join_token":{"value":"` + joinValue + `","expires_at":"2026-12-28T13:00:00Z"}}`
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator})
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: noGrants})
 	has(t, "form", ask(h, "GET", "/workers/new").Body.String(), `action="/workers/new"`, `value="clamav"`)
 
 	for name, tt := range map[string]struct {
@@ -119,7 +120,7 @@ func TestAddWorker(t *testing.T) {
 	}{
 		"one":         {"name=+scanner-1+&scanners=clamav", added, `{"kind":"worker","name":"scanner-1","scanners":["clamav"]}`, 200, "Join token for scanner-1 " + joinValue + " Works once, until 28 Dec 2026, 14:00 CET. Not shown again."},
 		"more":        {"name=a&scanners=clamav,+yara,,clamav,", added, `{"kind":"worker","name":"a","scanners":["clamav","yara"]}`, 200, joinValue},
-		"empty":       {"scanners=+,", "", "", 422, "Not saved Enter a name Enter a scanner"},
+		"empty":       {"scanners=+,", "", "", 422, "Add a worker Name Enter a name Scanners As in the policy, separated by commas. Cannot be changed later. Enter a scanner"},
 		"taken":       {"name=a&scanners=clamav", `409 {"code":"already_exists"}`, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 409, "This name is taken"},
 		"bad name":    {"name=A&scanners=clamav", fmt.Sprintf(invalid, "name", "Use a-z."), `{"kind":"worker","name":"A","scanners":["clamav"]}`, 422, "Use a-z."},
 		"bad scanner": {"name=a&scanners=clamav,Clam+AV", fmt.Sprintf(invalid, "scanners[1]", "Use a-z."), `{"kind":"worker","name":"a","scanners":["clamav","Clam AV"]}`, 422, "Not a scanner name: &#34;Clam AV&#34;"},

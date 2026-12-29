@@ -1,9 +1,10 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access/accounts">{{template "icon" "back"}}Service accounts</a>
 <div class="page-head"><div><h1>{{visible .Name}}</h1>{{with .Description}}<p class="muted">{{visible .}}</p>{{end}}</div>
-{{if not .Alone}}{{if .Disabled}}<form method="post" action="{{.Address}}/on"><button class="btn" type="submit">Turn on</button></form>{{else}}<a class="btn btn-stop" id="off" href="{{.Address}}?off">Turn off</a>{{end}}{{end}}</div>
+{{if not .Alone}}<div class="row"><a class="btn" href="/access/new?user={{.ID}}">Assign Role</a><a class="btn" id="edit" href="{{.Address}}/edit">Edit</a>{{if .Disabled}}<form method="post" action="{{.Address}}/on"><button class="btn" type="submit">Turn on</button></form>{{else}}<a class="btn btn-stop" id="off" href="{{.Address}}?off">Turn off</a>{{end}}</div>{{end}}</div>
 {{if .Block.Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .Block}}</strong><p>Its tokens do not work</p>{{if .Block.BlockedBy}}<form method="post" action="/access/users/{{.ID}}/unblock"><button class="btn" type="submit">Unblock</button></form>{{end}}</div></div>
 {{else if .Disabled}}<div class="notice gap-under">{{template "icon" "minus"}}<div><strong>Turned off</strong><p>Its tokens do not work</p></div></div>
 {{else if .Unused}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>{{.Unused}}</strong></div></div>{{end}}
+{{if .NoRole}}<div class="gap-under">{{template "no-role"}}</div>{{end}}{{with .Edit}}{{template "ask-account" .}}{{end}}
 {{with .New}}<dialog open id="question" aria-labelledby="question-h" data-from="new"><form class="stack" method="post" action="{{$.Page.Address}}/tokens" novalidate><h2 id="question-h">New token</h2>
 {{with .Problem}}<div class="notice t-stop" role="alert">{{template "icon" "alert"}}<div><strong>Not created</strong><p>{{.}}</p></div></div>{{end}}
 <div class="field"><label for="name">Name</label><input class="input" id="name" name="name" type="text" autocomplete="off" maxlength="64" value="{{.Name}}"{{if .NameError}} aria-invalid="true" aria-describedby="name-error"{{end}}{{if or .NameError (not (or .UntilError .NetworksError))}} autofocus{{end}}>
@@ -13,21 +14,20 @@
 <div class="field"><label for="networks">Only from these networks, optional</label><input class="input value" id="networks" name="networks" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="10.20.0.0/16" maxlength="2000" value="{{.Networks}}"{{if .NetworksError}} aria-invalid="true" aria-describedby="networks-error" autofocus{{end}}>
 {{with .NetworksError}}<span class="error" id="networks-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
 <div class="row"><button class="btn btn-primary" type="submit">Create</button><a class="btn" href="{{$.Page.Address}}" data-close>Back</a></div></form></dialog>{{end}}
-{{with .Shown}}<dialog open id="question" aria-labelledby="question-h" data-from="new" data-secret><div class="stack"><h2 id="question-h">Token {{visible .Name}}</h2>
+{{with .Shown}}<dialog open id="question" aria-labelledby="question-h" data-from="new" data-secret closedby="none"><div class="stack"><h2 id="question-h">Token {{visible .Name}}</h2>
 <div class="field"><p class="value token whole" id="secret">{{.Value}}</p><span class="help">Not shown again</span></div>
 <div class="row"><button class="btn btn-primary" type="button" data-copies="secret" autofocus hidden><span aria-live="polite">Copy</span></button><a class="btn" href="{{$.Page.Address}}" data-close>Close</a></div></div></dialog>{{end}}
 {{with .Revoke}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}"><form class="stack" method="post" action="{{$.Page.Address}}/tokens/{{.ID}}/revoke"><h2 id="question-h">Revoke token {{visible .Name}}?</h2>
 <p>{{with .LastUsed}}Last used {{moment .}}{{else}}Never used{{end}}</p><div class="row"><button class="btn btn-stop" type="submit">Revoke</button><a class="btn" href="{{$.Page.Address}}" data-close autofocus>Keep</a></div></form></dialog>{{end}}
 {{if .Off}}<dialog open id="question" aria-labelledby="question-h" data-from="off"><form class="stack" method="post" action="{{.Address}}/off"><h2 id="question-h">Turn off {{visible .Name}}?</h2>
 <p>All its tokens stop working</p><div class="row"><button class="btn btn-stop" type="submit">Turn off</button><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></form></dialog>{{end}}
-{{if not .Alone}}<div class="split"><section class="stack" aria-labelledby="tokens"><div class="row between"><h2 id="tokens">Tokens</h2>{{if not .Disabled}}<a class="btn btn-primary" id="new" href="{{.Address}}?new">New token</a>{{end}}</div>
+{{if not .Alone}}<div class="split"><section class="sub" aria-labelledby="tokens"><div class="row between"><h2 id="tokens">Tokens</h2>{{if not .Disabled}}<a class="btn btn-primary" id="new" href="{{.Address}}?new">New token</a>{{end}}</div>
 {{if .Tokens}}<table class="table"><caption class="vh">Tokens</caption><thead><tr><th scope="col">Name</th><th scope="col">Works at</th><th scope="col">Last day</th><th scope="col">Last used</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead><tbody>
 {{range .Tokens}}<tr id="{{.ID}}"><td><span class="name">{{visible .Name}}</span></td>
 <td data-label="Works at"><span>{{.Place}}{{with .From}}<small class="value">{{.}}</small>{{end}}</span></td>
 <td data-label="Last day">{{if not .Active}}<span class="state t-closed">{{template "icon" "clock"}}Expired, {{until .ExpiresAt}}</span>{{else if .Soon}}<span class="state t-wait">{{template "icon" "clock"}}{{until .ExpiresAt}}</span>{{else}}<span>{{until .ExpiresAt}}</span>{{end}}</td>
 <td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td>
-<td class="end">{{if .Active}}<a class="btn" href="{{$.Page.Address}}?revoke={{.ID}}" aria-label="Revoke token {{visible .Name}}">Revoke</a>{{end}}</td></tr>
+<td class="end">{{if .Active}}<a class="btn away" href="{{$.Page.Address}}?revoke={{.ID}}" aria-label="Revoke token {{visible .Name}}" title="Revoke token {{visible .Name}}">{{template "icon" "bin"}}</a>{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="muted">None yet</p>{{end}}</section>
-<section class="panel" aria-labelledby="about"><h2 id="about">Account</h2><dl class="facts"><div><dt>Responsible</dt><dd>{{.ResponsibleNames}}</dd></div>
-<div><dt>Role</dt>{{range .Uses}}<dd><a href="{{.Link}}">{{.Text}}</a></dd>{{else}}<dd class="muted">None</dd>{{end}}</div></dl>
-<div class="row"><a class="btn" href="{{.Address}}/edit">Edit</a><a class="btn" href="/access/new?user={{.ID}}">Assign Role</a></div></section></div>{{end}}{{end}}{{end}}
+<section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts"><div><dt>Responsible</dt><dd>{{.ResponsibleNames}}</dd></div>
+<div><dt>Role</dt>{{range .Uses}}<dd><a href="{{.Link}}">{{.Text}}</a></dd>{{else}}<dd class="muted">None</dd>{{end}}</div></dl></section></div>{{end}}{{end}}{{end}}

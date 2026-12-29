@@ -130,7 +130,7 @@ If you have an identity provider, use it for everyone in it. When a person leave
 
 Requires the `admin` role.
 
-**In the browser,** open **Administration > Access > Users** and select **Create a local user**.
+**In the browser,** open **Administration > Users** and select **Add a local user**.
 
 **With the API:**
 
@@ -165,7 +165,7 @@ It prints the user ID and the setup code. [Set up the account](#create-a-local-u
 
 ### Lost phone or forgotten password
 
-Open the user in **Administration > Access > Users** and select **New setup code**, or use `POST /api/v1/local-users/{id}/setup-code`. If no admin can sign in, run on the host:
+Open the user in **Administration > Users** and select **New setup code**, or use `POST /api/v1/local-users/{id}/setup-code`. If no admin can sign in, run on the host:
 
 ```bash
 packstation setup-code jane
@@ -193,7 +193,7 @@ The sign-in page shows how long the user has to wait, but not what was wrong. Th
 
 Create a service account for automation, such as a CI job that uploads files. It uses the API with tokens from Packstation. Requires the `admin` role.
 
-**In the browser,** open **Administration > Access > Service accounts** and select **Create a service account**. On the page of the account, select **New token** and **Assign Role**. **Edit** changes the description and who is responsible. The list shows accounts without a valid token, tokens that end within 14 days, and accounts that were not used for 90 days.
+**In the browser,** open **Administration > Service accounts** and select **Add a service account**. On the page of the account, select **New token** and **Assign Role**. **Edit** changes the description and who is responsible. The list shows accounts without a valid token, tokens that end within 14 days, and accounts that were not used for 90 days.
 
 **With the API:**
 
@@ -230,7 +230,7 @@ If a token is refused, the response is always the same `401`. The log contains t
 
 A block works at once for every kind of user, also with a valid token or an open browser session. Changes that are still running are refused. Requires the `admin` role.
 
-**In the browser,** search for the user in **Administration > Access > Users**, open them and select **Block**. **Unblock** is in the same place. For a service account, select **Turn off** on its page instead.
+**In the browser,** search for the user in **Administration > Users**, open them and select **Block**. **Unblock** is in the same place. For a service account, select **Turn off** on its page instead.
 
 **With the API,** send `{"blocked": true}` or `{"blocked": false}`:
 

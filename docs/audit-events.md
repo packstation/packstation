@@ -8,7 +8,7 @@ Events are stored in the database and are read-only in the API and UI. A databas
 
 Requires the `auditor` or `admin` role.
 
-**In the browser,** open **Audit**. Admins find it under **Administration**. Select the time of an event to view its details, for example the request ID and IP address. For the history of a file, select **All events of this file**. **Show file** opens the page of the file. Requires the `admin` role, or the `releaser` role without a [limit](roles.md#limit-a-releaser). Times are in the zone set in [`ui.timeZone`](configuration.md#browser).
+**In the browser,** open **Audit**. Admins find it under **Administration**. Select the time of an event to view its details, for example the request ID and IP address. For the history of a file, select **All events of this file**. The name of a file and **Show file** open its page. Both require the `admin` role, or the `releaser` role without a [limit](roles.md#limit-a-releaser). Times are in the zone set in [`ui.timeZone`](configuration.md#browser).
 
 **With the API,** filter by user, action, filename or time:
 

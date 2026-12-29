@@ -100,7 +100,7 @@ func TestCreateAccount(t *testing.T) {
 	}{
 		"both":        {"name=+ci+&description=Nightly&responsible_chosen=" + opsEntry + "&responsible_chosen=" + adaEntry, "201 " + acc("usr_9", "ci", ""), `{"description":"Nightly","name":"ci","responsible":{"groups":["ops"],"users":["u-1"]}}`, 303, ""},
 		"by name":     {"name=ci&responsible=ada", "201 " + acc("usr_9", "ci", ""), `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 303, ""},
-		"empty":       {"", "", "", 422, "Enter a name Name a user or a group"},
+		"empty":       {"", "", "", 422, "Add a service account Name Cannot be changed later Enter a name Used for, optional Responsible"},
 		"a service":   {"name=ci&responsible=robot", "", "", 422, "Not found: &#34;robot&#34;"},
 		"taken":       {"name=ci&responsible_chosen=" + adaEntry, `409 {"code":"already_exists"}`, `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 409, "This name is taken"},
 		"bad name":    {"name=CI&responsible_chosen=" + adaEntry, fmt.Sprintf(invalid, "name", "Use a-z."), `{"name":"CI","responsible":{"groups":[],"users":["u-1"]}}`, 422, "Use a-z."},
@@ -108,7 +108,7 @@ func TestCreateAccount(t *testing.T) {
 		"no rights":   {"name=ci&responsible_chosen=" + adaEntry, "403 " + refused, `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 403, "No access"},
 	} {
 		h, f, _ := newUI(t, map[string]string{
-			"GET /api/v1/me": anAdmin, create: tt.answer, listGroups: noGrants, findUsers + "?limit=200&q=ada": `200 {"items":[{"id":"u-1","name":"Ada"}]}`,
+			"GET /api/v1/me": anAdmin, listAccounts: noGrants, create: tt.answer, listGroups: noGrants, findUsers + "?limit=200&q=ada": `200 {"items":[{"id":"u-1","name":"Ada"}]}`,
 			findUsers + "?limit=200&q=robot": `200 {"items":[{"id":"usr_5","name":"robot","source":"service"}]}`,
 		})
 		w := send(h, "/access/accounts/new", values(t, tt.form))
@@ -122,6 +122,31 @@ func TestCreateAccount(t *testing.T) {
 	}
 }
 
+// The first role is a request of its own. If it fails, the account is there all the same, and the page says so.
+func TestFirstRole(t *testing.T) {
+	const create, give = "POST /api/v1/service-accounts", "POST /api/v1/grants"
+	for name, tt := range map[string]struct{ role, answer, sent, page string }{
+		"given":     {"submitter", "201 {}", `POST {"role":"submitter","user_id":"usr_1","expires_at":null}`, accountPath},
+		"not given": {"submitter", "403 " + refused, `POST {"role":"submitter","user_id":"usr_1","expires_at":null}`, accountPath + "?no-role"},
+		"none":      {"", "", "", accountPath},
+	} {
+		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listAccounts: noGrants, create: "201 " + acc("usr_1", "ci", ""), give: tt.answer, oneAccount: "200 " + acc("usr_1", "ci", ""), listIssued: noGrants, itsAccess: noRoles})
+		w := send(h, "/access/accounts/new", values(t, "name=ci&role="+tt.role+"&responsible_chosen="+adaEntry))
+		if _, sent, _ := strings.Cut(f.changes(), "\n"); sent != tt.sent || w.Header().Get("Location") != tt.page {
+			t.Errorf("%s: sent %q, goes to %q", name, sent, w.Header().Get("Location"))
+		}
+		page := text(ask(h, "GET", tt.page))
+		if strings.Contains(page, "The role is not assigned") != (name == "not given") {
+			t.Errorf("%s: %s", name, page)
+		}
+	}
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listAccounts: noGrants})
+	has(t, "unknown", text(send(h, "/access/accounts/new", values(t, "name=ci&role=self_release&responsible_chosen="+adaEntry))), "Choose a role")
+	if f.changes() != "" {
+		t.Errorf("unknown: sent %s", f.changes())
+	}
+}
+
 func TestShowAccount(t *testing.T) {
 	answers := map[string]string{
 		"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", ""),
@@ -131,7 +156,7 @@ func TestShowAccount(t *testing.T) {
 	}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", accountPath)
-	has(t, "account", text(w), "nightly Main 10.0.0.0/8, 192.0.2.1/32 3 Jan 2027 11:05 Revoke spare Main 28 Mar 2027 Never Revoke ended Main Expired, 1 Dec 2026 Never Account", "ops and Ada[U&#43;202E]", "Submitter, through local:team Auditor")
+	has(t, "account", text(w), "nightly Main 10.0.0.0/8, 192.0.2.1/32 3 Jan 2027 11:05 spare Main 28 Mar 2027 Never ended Main Expired, 1 Dec 2026 Never About", "ops and Ada[U&#43;202E]", "Submitter, through local:team Auditor")
 	has(t, "account", w.Body.String(), `<span class="state t-wait">`, `href="/access#g-1"`, `href="/access/new?user=usr_1"`, `href="/access/accounts/usr_1?revoke=tok_1"`)
 	hasNot(t, "account", w.Body.String(), "long gone", "taken back", "revoke=tok_3", "<dialog", "Not used")
 	has(t, "revoke", text(ask(h, "GET", accountPath+"?revoke=tok_1")), "Revoke token nightly? Last used 11:05")
@@ -225,10 +250,10 @@ func TestGiveRoleToThisUser(t *testing.T) {
 func TestEditAccount(t *testing.T) {
 	const patch = "PATCH /api/v1/service-accounts/usr_1"
 	saved := "200 " + acc("usr_1", "ci", "")
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", `,"description":"Nightly"`)})
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", `,"description":"Nightly"`), listIssued: noGrants, itsAccess: noRoles})
 	page := ask(h, "GET", accountPath+"/edit").Body.String()
-	has(t, "form", page, "<h1>Edit ci</h1>", `action="/access/accounts/usr_1/edit"`, `value="Nightly"`, `<li data-title="ops">`, `<li data-title="Ada[U&#43;202E]">`, "replace the tokens too", ">Save</button>")
-	hasNot(t, "form", page, `name="name"`, "Create")
+	has(t, "form", page, `<h2 id="question-h">Edit ci</h2>`, `data-from="edit"`, `action="/access/accounts/usr_1/edit"`, `value="Nightly"`, `<li data-title="ops">`, `<li data-title="Ada[U&#43;202E]">`, "replace the tokens too", ">Save</button>")
+	hasNot(t, "form", page, `name="name"`, `name="role"`)
 
 	for name, tt := range map[string]struct {
 		form, answer, sent string
@@ -238,10 +263,10 @@ func TestEditAccount(t *testing.T) {
 		"both":          {"description=New&responsible_chosen=" + adaEntry, saved, `{"description":"New","responsible":{"groups":[],"users":["u-1"]}}`, 303, ""},
 		"no text":       {"description=&responsible_chosen=" + opsEntry, saved, `{"description":null,"responsible":{"groups":["ops"],"users":[]}}`, 303, ""},
 		"not renamed":   {"name=other&responsible_chosen=" + opsEntry, saved, `{"description":null,"responsible":{"groups":["ops"],"users":[]}}`, 303, ""},
-		"nobody":        {"description=New", saved, "", 422, "Edit ci Not saved Name a user or a group"},
+		"nobody":        {"description=New", saved, "", 422, "Edit ci Used for, optional Responsible Users or groups. They cannot release what this account uploads. If you change them, replace the tokens too. Name a user or a group Save Back"},
 		"a user is out": {"responsible_chosen=" + adaEntry, fmt.Sprintf(invalid, "responsible.users[0]", "No such user."), `{"description":null,"responsible":{"groups":[],"users":["u-1"]}}`, 422, "No such user."},
 	} {
-		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", ""), patch: tt.answer})
+		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", ""), listIssued: noGrants, itsAccess: noRoles, patch: tt.answer})
 		w := send(h, accountPath+"/edit", values(t, tt.form))
 		if w.Code != tt.status || tt.status == 303 && w.Header().Get("Location") != accountPath {
 			t.Errorf("%s: %d %v", name, w.Code, w.Header())

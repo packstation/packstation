@@ -252,7 +252,15 @@ type member struct {
 	User  *user       `json:"user"`
 	Group *knownGroup `json:"group"`
 
-	Asks bool `json:"-"` // removing it takes the admin role from the person who looks at the page
+	Own bool `json:"-"` // removing it takes the admin role from the person who looks at the page
+}
+
+// Name is what the page calls the member.
+func (m member) Name() string {
+	if m.User != nil {
+		return visible(m.User.Name)
+	}
+	return m.Group.Title()
 }
 
 // is reports whether m belongs to this group through the member.
@@ -312,6 +320,9 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 		return err
 	}
 	v.markOwn(&page, grants)
+	if at := slices.IndexFunc(page.Members, func(m member) bool { return m.ID == v.r.URL.Query().Get("remove") }); at >= 0 {
+		page.Remove = &page.Members[at]
+	}
 	for _, g := range grants {
 		at := slices.IndexFunc(roles(), func(r role) bool { return r.ID == g.Role })
 		if at < 0 || g.Expired {
@@ -359,10 +370,7 @@ func (v *visit) markOwn(page *groupPage, grants []grant) {
 	if !here || own < 0 {
 		return
 	}
-	m := &page.Members[own]
-	if m.Asks = true; v.r.URL.Query().Get("remove") == m.ID {
-		page.Remove = m
-	}
+	page.Members[own].Own = true
 }
 
 func (u *ui) addMember(v *visit) error {

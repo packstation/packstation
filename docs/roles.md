@@ -18,10 +18,10 @@ Downloads do not need a role. They depend on the users and groups a file was rel
 
 ## Manage roles in the browser
 
-Open **Administration > Access**. The page lists all grants by role. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+Open **Administration > Roles**. The page lists all grants by role. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
 - **Assign Role** creates a grant for a group or a user.
-- **Revoke** deletes a grant. It has no effect on the other grants of the group or user.
+- The bin next to a grant revokes it, after a question. It has no effect on the other grants of the group or user.
 - **Allow** next to "Everyone who signs in" grants the `submitter` role to [every user](#default-role).
 
 In the form of **Assign Role**:
@@ -45,7 +45,7 @@ Group names are case-sensitive and must match the token. The grant applies from 
 
 ## Check the access of a user
 
-**In the browser,** open **Administration > Access > Users**, search for the user and select the name.
+**In the browser,** open **Administration > Users**, search for the user and select the name.
 
 **With the API,** use the `id` from the user search:
 
@@ -97,7 +97,7 @@ Members of `finance-leads` can only view and release files that a member of `fin
 
 Some identity providers send IDs instead of group names, for example Entra ID. Give these groups a display name, so that users can find them.
 
-**In the browser,** open **Administration > Access > Groups** and select **Name** or **Rename** next to the group. An empty display name removes it. **Add a group > Directory group** adds a group that Packstation does not know yet.
+**In the browser,** open **Administration > Groups** and select **Name** or **Rename** next to the group. An empty display name removes it. **Add a group > Directory group** adds a group that Packstation does not know yet.
 
 **With the API:**
 
@@ -126,7 +126,7 @@ Requires the `admin` role. Grants, audiences and the policy always use the name 
 
 If you cannot change the groups of your identity provider, create a group in Packstation. Its name starts with `local:`.
 
-**In the browser,** open **Administration > Access > Groups**, select **Add a group**, and then add the members. The page also shows where the group is used.
+**In the browser,** open **Administration > Groups**, select **Add a group**, and then add the members. The page also shows where the group is used.
 
 **With the API:**
 

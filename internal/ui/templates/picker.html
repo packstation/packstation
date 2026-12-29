@@ -1,5 +1,5 @@
 {{define "picker"}}<div class="field picker" data-in="{{.Finds}}"{{if .One}} data-single{{end}}><label for="{{.Name}}">{{.Label}}</label>
-<input class="input" id="{{.Name}}" name="{{.Name}}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="255" value="{{.Text}}"{{if .Error}} aria-invalid="true"{{end}}{{if or .Error .Help}} aria-describedby="{{if .Help}}{{.Name}}-help {{end}}{{if .Error}}{{.Name}}-error{{end}}"{{end}}>
+<input class="input" id="{{.Name}}" name="{{.Name}}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="255" value="{{.Text}}"{{if .Error}} aria-invalid="true" autofocus{{end}}{{if or .Error .Help}} aria-describedby="{{if .Help}}{{.Name}}-help {{end}}{{if .Error}}{{.Name}}-error{{end}}"{{end}}>
 <ul class="picked" aria-label="{{.Label}}, chosen">{{$name := .Name}}{{range .Chosen}}<li data-title="{{.Title}}"{{if .Own}} data-own="{{.OwnEnd}}"{{end}}{{if eq .Source "service"}} data-service{{end}}>{{template "entry" .}}<input type="hidden" name="{{$name}}_chosen" value="{{.Value}}"></li>{{end}}</ul>
 {{with .Help}}<span class="help" id="{{$.Name}}-help">{{.}}</span>{{end}}{{with .Error}}<span class="error" id="{{$.Name}}-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{end}}
 

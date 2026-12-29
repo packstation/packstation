@@ -107,7 +107,14 @@ type accountRow struct {
 	Condition *condition
 }
 
-func (u *ui) showAccounts(v *visit) error {
+type accountsPage struct {
+	Rows []accountRow
+	Add  *accountForm
+}
+
+func (u *ui) showAccounts(v *visit) error { return u.drawAccounts(v, http.StatusOK, accountsPage{}) }
+
+func (u *ui) drawAccounts(v *visit, status int, page accountsPage) error {
 	accounts, err := all[account](v, "/api/v1/service-accounts")
 	if err != nil {
 		return err
@@ -118,11 +125,10 @@ func (u *ui) showAccounts(v *visit) error {
 			return err
 		}
 	}
-	rows := make([]accountRow, 0, len(accounts))
 	for _, a := range accounts {
-		rows = append(rows, accountRow{a, list(held[a.ID]), u.condition(a)})
+		page.Rows = append(page.Rows, accountRow{a, list(held[a.ID]), u.condition(a)})
 	}
-	return v.show(http.StatusOK, "accounts", "Service accounts", rows)
+	return v.show(status, "accounts", "Service accounts", page)
 }
 
 // rolesOfUsers returns the names of the roles that users have of their own or through a group of Packstation, by ID.
@@ -170,12 +176,13 @@ type accountForm struct {
 	Name, NameError               string
 	Description, DescriptionError string
 	Responsible                   picker
+	firstRole
 }
 
 // Mistakes lists what is wrong, in the order of the fields.
 func (f *accountForm) Mistakes() []Mistake {
 	var all []Mistake
-	for _, m := range []Mistake{{"name", f.NameError}, {"description", f.DescriptionError}, {f.Responsible.Name, f.Responsible.Error}} {
+	for _, m := range []Mistake{{"name", f.NameError}, {"description", f.DescriptionError}, {f.Responsible.Name, f.Responsible.Error}, {"role", f.RoleError}} {
 		if m.Text != "" {
 			all = append(all, m)
 		}
@@ -184,17 +191,14 @@ func (f *accountForm) Mistakes() []Mistake {
 }
 
 func newAccountForm() *accountForm {
-	return &accountForm{Responsible: picker{
+	return &accountForm{firstRole: firstRole{Roles: assignable()}, Responsible: picker{
 		Name: "responsible", Label: "Responsible", Finds: "people",
 		Help: "Users or groups. They cannot release what this account uploads, as with their own uploads.",
 	}}
 }
 
 func (u *ui) showAccountForm(v *visit) error {
-	if !v.me.can("rbac:manage") {
-		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
-	}
-	return v.show(http.StatusOK, "account-form", "Create a service account", newAccountForm())
+	return u.drawAccounts(v, http.StatusOK, accountsPage{Add: newAccountForm()})
 }
 
 func changeAccountForm(a *account) *accountForm {
@@ -216,7 +220,7 @@ func (u *ui) showAccountChange(v *visit) error {
 	for _, p := range a.Responsible.Users {
 		f.Responsible.Chosen = append(f.Responsible.Chosen, entry{ID: p.ID, Title: visible(p.Name), Source: p.Source})
 	}
-	return v.show(http.StatusOK, "account-form", "Edit "+visible(a.Name), f)
+	return u.drawAccount(v, http.StatusOK, accountPage{account: a, Edit: f})
 }
 
 func (u *ui) createAccount(v *visit) error {
@@ -226,7 +230,8 @@ func (u *ui) createAccount(v *visit) error {
 	}
 	f := newAccountForm()
 	f.Name = strings.TrimSpace(in.Get("name"))
-	return v.saveAccount(f, "Create a service account")
+	f.read(in)
+	return u.saveAccount(v, f)
 }
 
 func (u *ui) changeAccount(v *visit) error {
@@ -237,10 +242,10 @@ func (u *ui) changeAccount(v *visit) error {
 	if err != nil {
 		return err
 	}
-	return v.saveAccount(changeAccountForm(&a), "Edit "+visible(a.Name))
+	return u.saveAccount(v, changeAccountForm(&a))
 }
 
-func (v *visit) saveAccount(f *accountForm, title string) error {
+func (u *ui) saveAccount(v *visit, f *accountForm) error {
 	f.Description = strings.TrimSpace(v.r.PostForm.Get("description"))
 	if err := v.readPicker(&f.Responsible); err != nil {
 		return err
@@ -251,7 +256,12 @@ func (v *visit) saveAccount(f *accountForm, title string) error {
 	if len(f.Responsible.Chosen) == 0 && f.Responsible.Error == "" {
 		f.Responsible.Error = "Name a user or a group"
 	}
-	again := func(status int) error { return v.show(status, "account-form", title, f) }
+	again := func(status int) error {
+		if f.Of == nil {
+			return u.drawAccounts(v, status, accountsPage{Add: f})
+		}
+		return u.drawAccount(v, status, accountPage{account: *f.Of, Edit: f})
+	}
 	if len(f.Mistakes()) > 0 {
 		return again(http.StatusUnprocessableEntity)
 	}
@@ -278,6 +288,9 @@ func (v *visit) saveAccount(f *accountForm, title string) error {
 	var saved account
 	err := v.call(method, path, request, &saved)
 	if err == nil {
+		if f.Of == nil && !u.giveFirst(v, f.firstRole, saved.ID) {
+			return v.goTo(saved.Address() + "?no-role")
+		}
 		return v.goTo(saved.Address())
 	}
 	if isRefusal(err, "already_exists") {
@@ -347,6 +360,8 @@ type accountPage struct {
 	Tokens []token
 	Uses   []use // the roles
 	Block  blocking
+	Edit   *accountForm
+	NoRole bool // the account was just added, but the role was not
 	New    *tokenForm
 	Shown  *secret
 	Alone  bool // nothing else could be read
@@ -367,7 +382,7 @@ func (u *ui) showAccount(v *visit) error {
 		return err
 	}
 	q := v.r.URL.Query()
-	page := accountPage{account: a, Off: q.Has("off") && !a.Disabled}
+	page := accountPage{account: a, Off: q.Has("off") && !a.Disabled, NoRole: q.Has("no-role")}
 	if q.Has("new") && !a.Disabled {
 		page.New = u.newTokenForm()
 	}

@@ -1,7 +1,8 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Workers</h1>{{if not (or .Off .Alone)}}<a class="btn btn-primary" href="/workers/new">Add a worker</a>{{end}}</div>
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Workers</h1>{{if not (or .Off .Alone)}}<a class="btn btn-primary" id="add" href="/workers/new">Add a worker</a>{{end}}</div>
 {{if .Alone}}{{else if .Off}}<div class="notice t-stop gap-under">{{template "icon" "alert"}}<div><strong>Workers cannot join</strong><p>Set <span class="value">internal.listen</span> and <span class="value">keysDir</span> in the configuration</p></div></div>
 {{else if not .Rows}}<div class="notice t-stop gap-under">{{template "icon" "alert"}}<div><strong>No file is scanned without a worker</strong></div></div>{{end}}
-{{with .Shown}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}" data-secret><div class="stack"><h2 id="question-h">Join token for {{visible .Name}}</h2>
+{{with .Add}}{{template "ask-worker" .}}{{end}}
+{{with .Shown}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}" data-secret closedby="none"><div class="stack"><h2 id="question-h">Join token for {{visible .Name}}</h2>
 <div class="field"><p class="value token whole" id="secret">{{.Value}}</p><span class="help">Works once, until {{until .End}}. Not shown again.</span></div>
 <div class="row"><button class="btn btn-primary" type="button" data-copies="secret" autofocus hidden><span aria-live="polite">Copy</span></button><a class="btn" href="/workers" data-close>Close</a></div></div></dialog>{{end}}
 {{with .Renew}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}"><form class="stack" method="post" action="/workers/{{.ID}}/token"><h2 id="question-h">New join token for {{visible .Name}}?</h2>
@@ -16,5 +17,5 @@
 <td data-label="Scanners"><span>{{visible .ScannerNames}}</span></td>
 <td data-label="State"><span>{{template "state" .Condition}}{{range .Notes}}<small>{{.}}</small>{{end}}</span></td>
 {{if .Contact}}<td data-label="Last contact"><span><span class="value">{{.LastContact}}</span>{{with .UsedFrom}}<small class="value">{{visible .}}</small>{{end}}</span></td>{{else}}<td></td>{{end}}
-<td class="end"><div class="row ends">{{if $.Page.Off}}{{else if .TokenEnd}}<a class="btn" href="/workers?token={{.ID}}" aria-label="New join token for {{visible .Name}}">New join token</a>{{else}}<form method="post" action="/workers/{{.ID}}/token"><button class="btn" type="submit" aria-label="New join token for {{visible .Name}}">New join token</button></form>{{end}}<a class="btn" href="/workers?remove={{.ID}}" aria-label="Remove {{visible .Name}}">Remove</a></div></td></tr>
+<td class="end"><div class="row ends">{{if $.Page.Off}}{{else if .TokenEnd}}<a class="btn" href="/workers?token={{.ID}}" aria-label="New join token for {{visible .Name}}">New join token</a>{{else}}<form method="post" action="/workers/{{.ID}}/token"><button class="btn" type="submit" aria-label="New join token for {{visible .Name}}">New join token</button></form>{{end}}<a class="btn away" href="/workers?remove={{.ID}}" aria-label="Remove {{visible .Name}}" title="Remove {{visible .Name}}">{{template "icon" "bin"}}</a></div></td></tr>
 {{end}}</tbody></table>{{end}}{{end}}{{end}}

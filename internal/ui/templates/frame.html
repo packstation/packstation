@@ -13,10 +13,10 @@
 <body{{if not .Me}} class="front"{{end}}>
 {{if .Me}}<header class="topbar"><div class="wrap">
   <a class="brand" href="/">{{template "logo"}}</a>
-  {{if or .Main .Admin}}<nav class="nav" aria-label="Main">{{template "links" .Main}}{{with .Admin}}{{if $.OnePage}}{{template "links" .}}{{else}}<a href="{{(index . 0).Path}}"{{if $.InAdmin}} aria-current="true"{{end}}>Administration</a>{{end}}{{end}}</nav>{{end}}
+  {{if or .Main .Admin}}<nav class="nav" aria-label="Main">{{template "links" .Main}}{{with .Admin}}{{template "to-admin" $}}{{end}}</nav>{{end}}
   <details class="menu"><summary>{{visible .Me.Name}}{{template "icon" "down"}}</summary><div class="menu-list">
     <p class="menu-who"><strong>{{visible .Me.Name}}</strong>{{with .Me.GroupNames}}<span>Groups: {{.}}</span>{{end}}</p>
-    {{if or .Main .Admin}}<nav class="nav" aria-label="All pages">{{template "links" .Main}}{{with .Admin}}{{if not $.OnePage}}<p class="nav-head">Administration</p>{{end}}{{template "links" .}}{{end}}</nav>{{end}}
+    {{if or .Main .Admin}}<nav class="nav" aria-label="All pages">{{template "links" .Main}}{{with .Admin}}{{template "to-admin" $}}{{end}}</nav>{{end}}
     <fieldset class="menu-look" hidden><legend>Appearance</legend><div class="choice">
       <label><input type="radio" name="theme" value="" checked><span>System</span></label><label><input type="radio" name="theme" value="light"><span>Light</span></label><label><input type="radio" name="theme" value="dark"><span>Dark</span></label></div></fieldset>
     <form method="post" action="/sign-out"><button class="menu-row" type="submit">{{template "icon" "out"}}Sign out</button></form>
@@ -25,13 +25,17 @@
 {{- with .EndRestore}}
 <section class="restoring t-wait" aria-label="Restore mode"><div class="wrap"><p>{{template "icon" "alert"}}<strong>Restore mode, only admins can work</strong></p><a class="btn" href="{{.}}">End restore mode</a></div></section>{{end}}
 {{- else}}<header><span class="brand">{{template "logo"}}</span></header>{{end}}
-{{if .InAdmin}}<div class="wrap admin"><nav class="side" aria-label="Administration">{{template "links" .Admin}}</nav><main>{{template "content" .}}</main></div>
+{{if .InAdmin}}<div class="wrap admin"><nav class="side" aria-label="Administration">{{template "sections" .Admin}}</nav><details class="pick"><summary>{{.Here}}{{template "icon" "down"}}</summary><nav aria-label="Administration">{{template "sections" .Admin}}</nav></details><main>{{template "content" .}}</main></div>
 {{- else}}<main{{if .Me}} class="wrap"{{end}}>{{template "content" .}}</main>{{end}}
 </body>
 </html>
 {{end}}
 
 {{define "links"}}{{range .}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}{{end}}
+
+{{define "sections"}}{{range .}}<div role="group" aria-label="{{.Name}}"><p class="nav-head">{{.Name}}</p>{{template "links" .Links}}</div>{{end}}{{end}}
+
+{{define "to-admin"}}{{$first := index (index .Admin 0).Links 0}}{{if .OnePage}}{{template "links" (index .Admin 0).Links}}{{else}}<a href="{{$first.Path}}"{{if .InAdmin}} aria-current="true"{{end}}>Administration</a>{{end}}{{end}}
 
 {{define "logo"}}<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M2 4h24v6h-4V8H6v16h16v-2h4v6H2z"/><path class="package" d="M20 12h8v8h-8z"/></svg><span>Packstation</span>{{end}}
 
@@ -53,6 +57,8 @@
 {{- else if eq . "search"}}<circle cx="7" cy="7" r="4.4"/><path d="m10.3 10.3 3.7 3.7"/>
 {{- else if eq . "rules"}}<path d="M2 4h9M2 8h6M2 12h4M8.6 11.4l1.9 1.9 3.7-4.2"/>
 {{- else if eq . "person"}}<circle cx="8" cy="5" r="2.6"/><path d="M2.8 13.8c.4-3 2.4-4.6 5.2-4.6s4.8 1.6 5.2 4.6"/>
+{{- else if eq . "group"}}<path d="M5.6 3.4a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4ZM1.4 13c.3-2.5 1.9-3.8 4.2-3.8S9.5 10.5 9.8 13M10.4 3.6a2.1 2.1 0 0 1 0 4.1M11.3 9.3c1.9.2 3 1.5 3.3 3.7"/>
+{{- else if eq . "bin"}}<path d="M2.75 4.25h10.5M6.25 4V2.5h3.5V4M4.25 4.5l.6 9h6.3l.6-9M6.8 7v4M9.2 7v4"/>
 {{- else if eq . "copy"}}<rect x="2.25" y="2.25" width="8" height="8"/><path d="M13.75 5.75v8h-8"/>
 {{- else if eq . "cross"}}<rect x="2.25" y="2.25" width="11.5" height="11.5"/><path d="m5.6 5.6 4.8 4.8m0-4.8-4.8 4.8"/>
 {{- else if eq . "form"}}<rect x="2.75" y="2.25" width="10.5" height="11.5"/><path d="M5.4 5.6h5.2M5.4 8h5.2M5.4 10.4h3"/>
@@ -67,12 +73,9 @@
 {{define "parcels"}}<div class="page-head"><h1>My Parcels</h1>{{if .Create}}<a class="btn btn-primary" href="/files/new">Upload a file</a>{{end}}</div>
 {{if .Sends}}<nav class="tabs" aria-label="My Parcels"><a href="/downloads"{{if not .Sent}} aria-current="page"{{end}}>Received</a><a href="/files"{{if .Sent}} aria-current="page"{{end}}>Sent</a></nav>{{end}}{{end}}
 
-{{define "tabs"}}<nav class="tabs" aria-label="Access"><a href="/access"{{if eq . "roles"}} aria-current="page"{{end}}>Roles</a><a href="/access/groups"{{if eq . "groups"}} aria-current="page"{{end}}>Groups</a><a href="/access/users"{{if eq . "users"}} aria-current="page"{{end}}>Users</a><a href="/access/accounts"{{if eq . "accounts"}} aria-current="page"{{end}}>Service accounts</a></nav>{{end}}
-
-{{define "access"}}<div><dt>Role</dt><dd>{{range .Uses}}<a class="line" href="{{.Link}}">{{.Text}}</a>{{else}}<span class="muted">None</span>{{end}}</dd></div>
-{{with .Names}}<div><dt>Groups</dt><dd>{{range .}}<span class="line">{{.}}</span>{{end}}{{with $.GroupsAt}}<small class="help">Single sign-on groups as of {{until .}}</small>{{end}}</dd></div>{{end}}{{end}}
-
 {{define "blocked"}}Blocked{{with .BlockedAt}} on {{day .}}{{end}} by {{with .BlockedBy}}{{visible .Name}}{{template "mark" .}}{{else}}a command on the host{{end}}{{end}}
+
+{{define "block-or-not"}}{{if not .Blocked}}<a class="btn btn-stop" id="block" href="{{.Address}}?block">Block</a>{{else if .BlockedBy}}<form method="post" action="{{.Address}}/unblock"><button class="btn" type="submit">Unblock</button></form>{{end}}{{end}}
 
 {{define "ask-block"}}<dialog open id="question" aria-labelledby="question-h" data-from="block"><form class="stack" method="post" action="{{.Address}}/block"><h2 id="question-h">{{if .Self}}Block yourself?{{else}}Block {{visible .Name}}?{{end}}</h2>
 <p>{{if .Self}}You are signed out, and only another admin can unblock you{{else}}All sessions end at once{{end}}</p>

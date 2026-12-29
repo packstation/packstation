@@ -66,7 +66,7 @@ func TestShowUsers(t *testing.T) {
 	h, _, _ = newUI(t, answers)
 	w = ask(h, "GET", "/access/users")
 	has(t, "turned off", text(w), "They cannot sign in")
-	hasNot(t, "turned off", text(w), "Create a local user")
+	hasNot(t, "turned off", text(w), "Add a local user")
 	if w := ask(h, "GET", "/access/users/new"); w.Code != http.StatusNotFound {
 		t.Errorf("form while turned off: %d", w.Code)
 	}
@@ -91,7 +91,7 @@ func TestCreateUser(t *testing.T) {
 		"same person":   {bothWays, "username=jane&name=Jane&email=j@example.org&same=yes&same_person_chosen=" + aProviderID, created, `{"email":"j@example.org","name":"Jane","same_person":"u-1","username":"jane"}`, 200, shown},
 		"typed":         {bothWays, "username=jane&name=Jane&same=yes&same_person=ada", created, `{"name":"Jane","same_person":"u-1","username":"jane"}`, 200, shown},
 		"no provider":   {onlyLocal, "username=jane&name=Jane", created, `{"name":"Jane","username":"jane"}`, 200, shown},
-		"empty":         {bothWays, "", "", "", 422, "Enter a username Enter a name Choose if there is another account"},
+		"empty":         {bothWays, "", "", "", 422, "Add a local user Name Enter a name Username Cannot be changed later Enter a username Email, optional Other account"},
 		"nobody chosen": {bothWays, "username=jane&name=Jane&same=yes", "", "", 422, "Choose a user"},
 		"taken":         {bothWays, "username=jane&name=Jane&same=no", `409 {"code":"already_exists"}`, `{"name":"Jane","username":"jane"}`, 409, "This username is taken or was used before"},
 		"bad username":  {bothWays, "username=J&name=Jane&same=no", fmt.Sprintf(invalid, "username", "Use a-z."), `{"name":"Jane","username":"J"}`, 422, "Use a-z."},
@@ -100,7 +100,7 @@ func TestCreateUser(t *testing.T) {
 		"no rights":     {bothWays, "username=jane&name=Jane&same=no", "403 " + refused, `{"name":"Jane","username":"jane"}`, 403, "No access"},
 	} {
 		h, f, log := newUI(t, map[string]string{
-			"GET /api/v1/me": anAdmin, signInWays: tt.ways, addLocal: tt.answer, janeAccess: janeCan,
+			"GET /api/v1/me": anAdmin, listLocal: noGrants, signInWays: tt.ways, addLocal: tt.answer, janeAccess: janeCan,
 			findUsers + "?limit=200&q=ada&source=provider": `200 {"items":[{"id":"u-1","name":"Ada","source":"https://sso"}]}`,
 		})
 		w := send(h, "/access/users/new", values(t, tt.form))
@@ -115,8 +115,14 @@ func TestCreateUser(t *testing.T) {
 			t.Errorf("%s: the code is kept: %v %s", name, w.Header(), log)
 		}
 	}
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: onlyLocal})
-	hasNot(t, "form without a provider", ask(h, "GET", "/access/users/new").Body.String(), "Other account")
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listLocal: noGrants, signInWays: onlyLocal})
+	page := ask(h, "GET", "/access/users/new").Body.String()
+	has(t, "form without a provider", page, `<option value="">None yet</option><option value="submitter">`, `data-from="add"`)
+	hasNot(t, "form without a provider", page, "Other account", "self_release")
+
+	// The code must come even if the role does not.
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: onlyLocal, addLocal: created, janeAccess: janeCan, "POST /api/v1/grants": "403 " + refused})
+	has(t, "without the role", text(send(h, "/access/users/new", values(t, "username=jane&name=Jane&role=auditor"))), shown+" The role is not assigned")
 }
 
 func TestShowUser(t *testing.T) {
@@ -128,8 +134,9 @@ func TestShowUser(t *testing.T) {
 		return text(w), w.Body.String()
 	}
 	says, body := page(`,"email":"j@example.org","same_person":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "")
-	has(t, "user", says, "Jane[U&#43;202E] Local jane New setup code Block Email j@example.org Same person as Ada Role Submitter, through Everyone who signs in Auditor Groups Team Last used 11:05 Edit Assign Role")
-	has(t, "user", body, `href="/access#g-2"`, `href="/access/new?user=usr_7"`)
+	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone who signs in No end Auditor Given to this user No end About Email j@example.org Same person as Ada Groups Team Last used 11:05 Show in Audit")
+	has(t, "user", body, `href="/access/users/usr_7?revoke=g-2" aria-label="Revoke Auditor from Jane"`, `href="/access/new?user=usr_7"`, `href="/access/users/u-1"`, `actor_id=usr_7`)
+	hasNot(t, "a role through a group", body, "revoke=g-1")
 	hasNot(t, "user", body, "<dialog", "notice")
 
 	says, _ = page(waiting, bothWays, "?code")
@@ -152,6 +159,22 @@ func TestShowUser(t *testing.T) {
 	hasNot(t, "blocked on the host", says, "Unblock")
 }
 
+// A role can be revoked on the page of its user, after a question. One that comes from a group cannot.
+func TestRevokeOnUserPage(t *testing.T) {
+	const own, asGroup = `{"id":"g-2","role":"admin","user":{"id":"usr_7","name":"Jane","source":"local"},"created_at":"2026-12-01T10:00:00Z"}`, `{"id":"g-1","role":"auditor","group":{"id":"grp_1","name":"ops"},"created_at":"2026-12-01T10:00:00Z"}`
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: bothWays, janeLocal: "200 " + loc("usr_7", "Jane", "jane", ""), listGrants: grants(own, asGroup), "DELETE /api/v1/grants/g-2": "204",
+		janeAccess: `200 {"user":{"id":"usr_7","name":"Jane","source":"local"},"grants":[` + own + `,` + asGroup + `]}`})
+	page := ask(h, "GET", janePath+"?revoke=g-2").Body.String()
+	has(t, "question", page, "Revoke this role?", "This is the last admin", `action="/access/grants/g-2/revoke"`, `name="user" value="usr_7"`, `href="`+janePath+`#g-2" data-close autofocus>Keep`)
+	hasNot(t, "through a group", ask(h, "GET", janePath+"?revoke=g-1").Body.String(), "<dialog")
+	if w := send(h, "/access/grants/g-2/revoke", values(t, "user=usr_7")); w.Header().Get("Location") != janePath {
+		t.Errorf("goes to %q", w.Header().Get("Location"))
+	}
+	if w := send(h, "/access/grants/g-2/revoke", values(t, "user=//evil.example")); w.Header().Get("Location") != "/access/users/%2F%2Fevil.example" {
+		t.Errorf("leaves the site: %q", w.Header().Get("Location"))
+	}
+}
+
 func TestOwnAccount(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{
 		"GET /api/v1/me": `200 {"id":"usr_7","name":"Jane","source":"local","permissions":["rbac:manage"]}`, signInWays: bothWays, janeLocal: "200 " + loc("usr_7", "Jane", "jane", ""), janeAccess: janeCan,
@@ -162,11 +185,11 @@ func TestOwnAccount(t *testing.T) {
 
 func TestChangeUser(t *testing.T) {
 	same := `,"email":"j@example.org","same_person":{"id":"u-1","name":"Ada","source":"https://sso"}`
-	answers := map[string]string{"GET /api/v1/me": anAdmin, signInWays: noLocal, janeLocal: "200 " + loc("usr_7", "Jane", "jane", same), changeJane: "200 " + loc("usr_7", "Jane", "jane", "")}
+	answers := map[string]string{"GET /api/v1/me": anAdmin, signInWays: noLocal, janeLocal: "200 " + loc("usr_7", "Jane", "jane", same), changeJane: "200 " + loc("usr_7", "Jane", "jane", ""), janeAccess: janeCan}
 	h, _, _ := newUI(t, answers)
 	page := ask(h, "GET", janePath+"/edit").Body.String()
-	has(t, "form", page, "<h1>Edit Jane</h1>", `value="j@example.org"`, `value="yes" checked`, `<li data-title="Ada">`, ">Save</button>")
-	hasNot(t, "form", page, `name="username"`)
+	has(t, "form", page, `<h2 id="question-h">Edit Jane</h2>`, `data-from="edit"`, `value="j@example.org"`, `value="yes" checked`, `<li data-title="Ada">`, ">Save</button>")
+	hasNot(t, "form", page, `name="username"`, `name="role"`)
 	for name, tt := range map[string]struct{ ways, user, form, sent string }{
 		"all":              {bothWays, same, "name=J&email=k@example.org&same=yes&same_person_chosen=" + aProviderID, `{"email":"k@example.org","name":"J","same_person":"u-1"}`},
 		"nothing left":     {bothWays, same, "name=J&same=no&same_person_chosen=" + aProviderID, `{"email":null,"name":"J","same_person":null}`},
@@ -223,8 +246,8 @@ func TestShowOtherUser(t *testing.T) {
 	}
 	says := page(`200 {"user":{"id":"u-3","name":"Jade\u202e","source":"https://sso"},"blocked":false,"groups_as_of":"2026-12-28T09:05:00Z",
 		"groups":[{"name":"research"},{"name":"local:everyone"},{"name":"finance","display_name":"Finance"}],
-		"grants":[{"id":"g-1","role":"releaser","group":{"name":"finance","display_name":"Finance"},"expires_at":"2026-12-31T23:00:00Z","uploads_from":{"groups":[{"name":"research"}],"users":[{"id":"u-1","name":"Ada"}]}},` + g("g-2", "submitter", "local:everyone", "") + `]}`)
-	has(t, "user", says, "Jade[U&#43;202E] Block Role Releaser, uploads from research and Ada, through Finance, until 31 Dec 2026 Submitter, through Everyone who signs in Groups Finance research Single sign-on groups as of 28 Dec 2026, 10:05 CET Assign Role")
+		"grants":[{"id":"g-1","role":"releaser","group":{"id":"grp_3","name":"finance","display_name":"Finance"},"expires_at":"2026-12-31T23:00:00Z","uploads_from":{"groups":[{"name":"research"}],"users":[{"id":"u-1","name":"Ada"}]}},` + g("g-2", "submitter", "local:everyone", "") + `]}`)
+	has(t, "user", says, "Jade[U&#43;202E] Assign Role Block Roles Roles Role From Last day Action Releaser Uploads from research and Ada Group Finance 31 Dec 2026 Submitter Everyone who signs in No end About Groups Finance research Single sign-on groups as of 28 Dec 2026, 10:05 CET")
 	hasNot(t, "user", says, "Blocked", "Edit", "setup code", "Block Jade")
 
 	const jade = `200 {"user":{"id":"u-3","name":"Jade","source":"https://sso"},"groups":[{"name":"local:everyone"}],"grants":[],"groups_as_of":null,"blocked":`
@@ -232,9 +255,9 @@ func TestShowOtherUser(t *testing.T) {
 	has(t, "own account", page(strings.Replace(jade, "u-3", "u-1", 1)+`false}`, "?block"), "Block yourself? You are signed out")
 	const since = `true,"blocked_at":"2026-12-04T10:00:00Z"`
 	says = page(jade+since+`}`, "?block")
-	has(t, "blocked on the host", says, "Jade Blocked on 4 Dec 2026 by a command on the host Role None Assign Role")
+	has(t, "blocked on the host", says, "Jade Assign Role Blocked on 4 Dec 2026 by a command on the host Roles None")
 	hasNot(t, "blocked on the host", says, "Unblock", "Block Jade")
-	has(t, "blocked", page(jade+since+`,"blocked_by":{"id":"usr_9","name":"Root","source":"local"}}`), "Jade Unblock Blocked on 4 Dec 2026 by Root Local Role None")
+	has(t, "blocked", page(jade+since+`,"blocked_by":{"id":"usr_9","name":"Root","source":"local"}}`), "Jade Assign Role Unblock Blocked on 4 Dec 2026 by Root Local Roles None")
 
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, its: `200 {"user":{"id":"u-3","name":"ci","source":"service"},"groups":[],"grants":[]}`})
 	if w := ask(h, "GET", path); w.Header().Get("Location") != "/access/accounts/u-3" {
