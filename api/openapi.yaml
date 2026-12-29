@@ -1914,7 +1914,7 @@ paths:
                 properties:
                   confirmed: {type: integer, minimum: 0}
                   missing: {type: integer, minimum: 0, description: The file is not in the release store. The release can only be revoked.}
-                  own: {type: integer, minimum: 0, description: "Your own uploads, if you do not have `submissions:release-own`"}
+                  own: {type: integer, minimum: 0, description: "Files that count as your own uploads, if you do not have `submissions:release-own`"}
               example: {confirmed: 12, missing: 1, own: 0}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
@@ -2511,7 +2511,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Forbidden:
-      description: "`forbidden`: you can see it, but may not do this. `own_upload`: you cannot release your own upload. `cross_site`: a change with a session cookie that did not come from Packstation's own pages."
+      description: "`forbidden`: you can see it, but may not do this. `own_upload`: the file counts as your own upload, see `own_upload_reason` of the submission. `cross_site`: a change with a session cookie that did not come from Packstation's own pages."
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -3194,6 +3194,14 @@ components:
             - $ref: "#/components/schemas/Authorization"
             - type: "null"
         own_upload: {type: boolean, description: "Whether this counts as your own upload: you need `submissions:release-own` to release it. Also `true` if another account of yours uploaded it, or a service account you are responsible for, or could be responsible for if your token has no groups claim. Only with `submissions:release` for this file."}
+        own_upload_reason:
+          type: string
+          description: |
+            Why `own_upload` is `true`, otherwise left out. More values can be added, so handle unknown ones like `account`.
+
+            - `account`: it was uploaded with your account, another account of yours or a service account you are responsible for.
+            - `source_not_in_use`: the uploader, or a user or group responsible for the service account, belongs to an identity provider that isn't configured any more. Such a file counts as an own upload of every user.
+          examples: [account, source_not_in_use]
         release_id:
           description: The newest release, also if it has ended; `null` until the file is released
           oneOf:
@@ -3639,7 +3647,7 @@ components:
             - $ref: "#/components/schemas/User"
             - type: "null"
         policy_rule: {type: [string, "null"], description: The rule that released it; `null` if a person did. Only with `releases:read`.}
-        self_release: {type: boolean, description: Whether the uploader released it. Only with `releases:read`.}
+        self_release: {type: boolean, description: Whether it counted as an own upload of the releaser. Only with `releases:read`.}
         reason: {type: [string, "null"], description: Only with `releases:read`}
         compliance:
           description: The answers of the releaser, or `null` if a policy rule released the file. Requires `releases:read`. Only returned for a single release, not in lists.

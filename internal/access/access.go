@@ -111,7 +111,7 @@ func (u User) Can(any ...Permission) bool {
 var ErrBlocked = errors.New("the user is blocked")
 
 // Identify returns the user a token belongs to, with the permissions they have right now. It remembers new users
-// and groups, so that a release can name them. Two tokens belong to the same user if issuer and subject are equal.
+// and groups, so that a release can name them. Two tokens belong to the same user if issuer, claim and subject are equal.
 // background marks a request that the person did not make.
 func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bool) (User, error) {
 	u := User{Source: t.Issuer, Directory: t.Groups}
@@ -122,15 +122,16 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 	read := func() error {
 		return db.QueryRow(ctx, `
 			SELECT id, coalesce(name, ''), coalesce(email, ''), blocked_at IS NOT NULL, token_at, token_groups,
-				coalesce(used_at > clock_timestamp() - make_interval(secs => $3), false)
-			FROM users WHERE issuer = $1 AND subject = $2`,
-			t.Issuer, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used)
+				coalesce(used_at > clock_timestamp() - make_interval(secs => $4), false)
+			FROM users WHERE issuer = $1 AND claim = $2 AND subject = $3`,
+			t.Issuer, t.Claim, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used)
 	}
 	err := read()
 	if errors.Is(err, pgx.ErrNoRows) {
 		_, err = db.Exec(ctx, `
-			INSERT INTO users (id, issuer, subject, name, email) VALUES ($1, $2, $3, $4, nullif($5, ''))
-			ON CONFLICT (issuer, subject) DO NOTHING`, id.New("usr"), t.Issuer, t.Subject, cmp.Or(t.Name, t.Subject), t.Email)
+			WITH source AS (INSERT INTO sources (issuer, prefix, claim) VALUES ($2, '', $3) ON CONFLICT DO NOTHING)
+			INSERT INTO users (id, issuer, claim, subject, name, email) VALUES ($1, $2, $3, $4, $5, nullif($6, ''))
+			ON CONFLICT (issuer, claim, subject) DO NOTHING`, id.New("usr"), t.Issuer, t.Claim, t.Subject, cmp.Or(t.Name, t.Subject), t.Email)
 		if err == nil {
 			err = read() // another request may have been faster
 		}

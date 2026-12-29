@@ -39,13 +39,13 @@ func (d Database) Add(ctx context.Context, s Session, old []byte, created, seen 
 	return wrap("start session", err)
 }
 
-// Read implements Store.
+// Read implements Store. A session has ended if the source of the user is not in use any more.
 func (d Database) Read(ctx context.Context, hash []byte) (Session, error) {
 	s := Session{hash: hash}
 	err := d.Pool.QueryRow(ctx, `
-		SELECT u.id, coalesce(u.name, ''), u.issuer, u.subject, s.client_id, s.token_groups, s.token_at, s.token_expires_at, s.refresh_token, s.created_at, s.seen_at, coalesce(l.setups, 0)
-		FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN local_users l ON l.user_id = u.id WHERE s.id_hash = $1`, hash).
-		Scan(&s.UserID, &s.UserName, &s.Token.Issuer, &s.Token.Subject, &s.Token.ClientID, &s.Token.Groups, &s.Token.IssuedAt, &s.Token.Expires, &s.refresh, &s.Created, &s.Seen, &s.Setups)
+		SELECT w.id, coalesce(w.name, ''), w.issuer, w.claim, w.subject, s.client_id, s.token_groups, s.token_at, s.token_expires_at, s.refresh_token, s.created_at, s.seen_at, coalesce(l.setups, 0)
+		FROM sessions s JOIN users w ON w.id = s.user_id LEFT JOIN local_users l ON l.user_id = w.id WHERE s.id_hash = $1 AND `+access.UserInUse, hash).
+		Scan(&s.UserID, &s.UserName, &s.Token.Issuer, &s.Token.Claim, &s.Token.Subject, &s.Token.ClientID, &s.Token.Groups, &s.Token.IssuedAt, &s.Token.Expires, &s.refresh, &s.Created, &s.Seen, &s.Setups)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrEnded
 	}

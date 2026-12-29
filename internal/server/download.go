@@ -125,7 +125,7 @@ func (a *api) confirmRelease(w http.ResponseWriter, r *http.Request, c caller) e
 		return err
 	}
 	if !c.CanRelease(file) {
-		return a.refuseOwnUpload(r, c)
+		return a.refuseOwnUpload(r, c, file)
 	}
 	var in struct {
 		Reason *string `json:"reason"`
@@ -157,7 +157,7 @@ func (a *api) confirmRelease(w http.ResponseWriter, r *http.Request, c caller) e
 		return a.Releases.Read(r.Context(), tx, c.User, c.release)
 	})
 	if errors.Is(err, release.ErrOwnUpload) { // since the check above
-		return a.refuseOwnUpload(r, c)
+		return a.refuseOwnUpload(r, c, file)
 	}
 	return err
 }

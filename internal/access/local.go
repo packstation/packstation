@@ -119,7 +119,7 @@ func AddLocalUser(ctx context.Context, tx pgx.Tx, n NewLocalUser, by audit.Sourc
 		return LocalUser{}, "", errors.New("a username has 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and starts with a letter or digit")
 	}
 	user := id.New("usr")
-	tag, err := tx.Exec(ctx, "INSERT INTO users (id, issuer, subject, name, email) VALUES ($1, $2, $3, $4, nullif($5, '')) ON CONFLICT (issuer, subject) DO NOTHING",
+	tag, err := tx.Exec(ctx, "INSERT INTO users (id, issuer, subject, name, email) VALUES ($1, $2, $3, $4, nullif($5, '')) ON CONFLICT (issuer, claim, subject) DO NOTHING",
 		user, Local, n.Username, cmp.Or(n.Name, n.Username), n.Email)
 	if err != nil {
 		return LocalUser{}, "", fmt.Errorf("add local user: %w", err)

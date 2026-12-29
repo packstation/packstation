@@ -41,6 +41,7 @@ The metrics contain no names of users, files, groups or workers, no IDs and no a
 | Metric | Labels | Description |
 |---|---|---|
 | `packstation_dependency_up` | `dependency`: `database`, `quarantine`, `release` | `1`, or `0` if it did not respond within 5 seconds. Without the database, the metrics that come from it are missing. The log has the reason. |
+| `packstation_identity_provider_up` | `provider`: `default` | `0` if users of the identity provider can't sign in because the database was used with another issuer. The log names both issuers. Doesn't check the connection. |
 | `packstation_jobs` | `kind`, `scanner`, `status`: `waiting`, `running` | Length of the queue. `kind` is `scan` or `release`. |
 | `packstation_job_oldest_waiting_seconds` | `kind`, `scanner` | Age of the oldest waiting job |
 | `packstation_job_failed_attempts_total` | `kind`, `scanner` | Failed attempts since the start, also those that were repeated |

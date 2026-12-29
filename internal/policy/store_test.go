@@ -88,6 +88,7 @@ func TestPreview(t *testing.T) {
 		}
 	}
 	at := time.Now()
+	run("INSERT INTO sources (issuer, prefix, claim) VALUES ('i', '', '')")
 	run("INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 'ada', 'Ada')")
 	run("INSERT INTO policy_versions (version, document) VALUES (1, $1)", First)
 	evaluate := func(id, sub string, forRelease bool, when time.Time, evidence ...string) {
@@ -158,6 +159,12 @@ func TestPreview(t *testing.T) {
 	got, err = parse(t, strings.Replace(head, "default: approval", "default: deny", 1)).Preview(t.Context(), db, at)
 	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 6, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("deny everything: got %v, %v, want %v", got, err, want)
+	}
+	// Nothing is automatic for files of a provider that is not in use.
+	run("UPDATE sources SET claim = NULL")
+	got, err = p.Preview(t.Context(), db, at)
+	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 3, Deny: 3, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
+		t.Errorf("not in use: got %v, %v, want %v", got, err, want)
 	}
 	if v, err := Current(t.Context(), db); err != nil || v.Number != 1 {
 		t.Errorf("a preview saved something: %+v, %v", v, err)

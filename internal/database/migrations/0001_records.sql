@@ -14,10 +14,18 @@ CREATE TABLE instance (
 INSERT INTO instance (cluster_id, database_id, table_id)
 SELECT system_identifier, (SELECT oid FROM pg_database WHERE datname = current_database()), 'instance'::regclass FROM pg_control_system();
 
+-- Identity providers that somebody has signed in with. The start of the server writes which one is configured now.
+CREATE TABLE sources (
+    issuer text PRIMARY KEY,
+    prefix text NOT NULL UNIQUE, -- of the names of its groups. It never belongs to another provider.
+    claim  text                  -- the user ID claim that is configured now, null if the source is not in use
+);
+
 CREATE TABLE users (
     id         text PRIMARY KEY,
     issuer     text NOT NULL,
-    subject    text NOT NULL, -- the user ID claim
+    claim      text NOT NULL DEFAULT '', -- the name of the user ID claim. Another claim is another user.
+    subject    text NOT NULL, -- the value of the user ID claim
     name       text,          -- name and email are for display only: they can change or be reused
     email      text,
     token_groups text[],      -- in the newest token that named them, null if none did. Rights come only from the token of a request.
@@ -26,7 +34,7 @@ CREATE TABLE users (
     blocked_by text REFERENCES users, -- null: a command on the host, and only there it can be undone
     used_at    timestamptz,   -- last request, exact to a minute. Without an index: it is written often and the list is read rarely.
     created_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (issuer, subject)
+    UNIQUE (issuer, claim, subject)
 );
 
 -- Groups of the identity provider: seen in a token, granted a role, or registered by an admin. And groups of

@@ -59,6 +59,7 @@ func setup(t *testing.T, cfg queue.Config) env {
 	cfg.MaxScanTime = time.Hour
 	e := env{t, &Releases{DB: db, Queue: queue.New(db, cfg), Log: slog.New(slog.DiscardHandler)}, t.TempDir(), t.TempDir()}
 	e.Quarantine, e.Store = open(t, e.from), open(t, e.to)
+	e.exec("INSERT INTO sources (issuer, prefix, claim) VALUES ('i', '', '')")
 	e.exec("INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 's', 'Ada')")
 	e.exec("INSERT INTO policy_versions (version, document) VALUES (1, $1)", automatic)
 	return e

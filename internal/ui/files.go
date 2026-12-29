@@ -31,6 +31,7 @@ type file struct {
 	ReleasedTo    *audience  `json:"released_to"`         // of that release, only for own uploads
 	AgainUntil    *time.Time `json:"release_again_until"` // of an expired file that can still be released again
 	OwnUpload     *bool      `json:"own_upload"`          // only for those who can release it
+	OwnReason     string     `json:"own_upload_reason"`   // empty if it is not
 	Authorization *struct {
 		Audience *audience `json:"audience"`
 		Ends     time.Time `json:"expires_at"`
@@ -311,6 +312,7 @@ type drawing struct {
 	Reject   *reasonForm
 	Revoke   *reasonForm
 	Confirm  *reasonForm
+	Own      bool // not confirmed, because it counts as an own upload
 	Lost     bool // the storage does not have the released file
 	Problem  string
 	Details  string
@@ -355,6 +357,9 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	page := filePage{file: f, Mine: f.Uploader.ID == v.me.ID, Again: v.me.again(f, u.Now()), Problem: d.Problem, Details: d.Details}
 	if d.Problem == notWaiting && f.State == "RELEASED" { // the copy was faster
 		page.Problem = "Not rejected, the file is already released"
+	}
+	if d.Own {
+		page.Problem = "Not confirmed, " + f.whyNot("confirm this release")
 	}
 	page.Open = f.open() || f.State == "EVALUATING" || f.State == "RELEASING" || f.State == "RELEASE_FAILED"
 	if page.Earlier, err = v.earlierReleases(f, page.Open); err != nil {

@@ -25,6 +25,7 @@ type Main struct {
 	Stores       map[string]Check
 	Certificates map[string]func() time.Time // when they end. The ones of workers are in the database.
 	Failed       *Counter                    // attempts, with the labels kind and scanner
+	ProviderUp   *bool                       // whether the identity provider is in use, nil if there is none
 	Log          *slog.Logger
 }
 
@@ -77,6 +78,13 @@ func (m *Main) Write(ctx context.Context, p *Page) {
 	}
 	for _, labels := range v.kinds {
 		m.Failed.Add(labels, 0)
+	}
+	if m.ProviderUp != nil {
+		up := Sample{Labels: Labels("provider", "default")} // the label is for several providers later
+		if *m.ProviderUp {
+			up.Value = 1
+		}
+		p.Gauge("packstation_identity_provider_up", "Whether the identity provider is in use. It is not if the database was used with another issuer.", up)
 	}
 	p.Counter("packstation_job_failed_attempts_total", "Attempts of jobs that have failed.", m.Failed)
 }

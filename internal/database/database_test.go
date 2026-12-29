@@ -160,6 +160,7 @@ func TestRightsOfTheServer(t *testing.T) {
 	want := map[string]string{
 		"schema_migrations":      "SELECT",
 		"instance":               "SELECT UPDATE(cluster_id,database_id,finished_at,restored_at,table_id)",
+		"sources":                "SELECT INSERT UPDATE(claim)",
 		"users":                  "SELECT INSERT UPDATE(blocked_at,blocked_by,email,name,token_at,token_groups,used_at)",
 		"groups":                 "SELECT INSERT UPDATE(deleted_at,display_name,seen)",
 		"group_members":          "SELECT INSERT DELETE",
@@ -230,6 +231,13 @@ func TestStatementsHaveALimit(t *testing.T) {
 	var limit string
 	if err := dbtest.New(t).QueryRow(t.Context(), "SHOW statement_timeout").Scan(&limit); err != nil || limit != "10s" {
 		t.Errorf("got %q, %v", limit, err)
+	}
+}
+
+func TestStatementsAreNotCompiled(t *testing.T) {
+	var jit string
+	if err := dbtest.New(t).QueryRow(t.Context(), "SHOW jit").Scan(&jit); err != nil || jit != "off" {
+		t.Errorf("got %q, %v", jit, err)
 	}
 }
 

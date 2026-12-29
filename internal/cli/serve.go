@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/config"
@@ -74,6 +75,11 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		return err
 	}
 	defer db.Close()
+	// Before the first job: which files can be released depends on it.
+	providerUp, err := useProvider(starting, db, &cfg, log)
+	if err != nil {
+		return err
+	}
 	var ca *pki.CA
 	if cfg.KeysDir != "" {
 		if ca, err = pki.Load(filepath.Join(cfg.KeysDir, pki.File)); err != nil {
@@ -123,7 +129,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	background.Go(func() { audit.Export(backgroundCtx, db, events, log) })
 	values := &metrics.Main{
 		DB: db, Stores: map[string]metrics.Check{"quarantine": quarantine.Check, "release": released.Check},
-		Certificates: map[string]func() time.Time{}, Failed: &metrics.Counter{}, Log: log,
+		Certificates: map[string]func() time.Time{}, Failed: &metrics.Counter{}, ProviderUp: providerUp, Log: log,
 	}
 	scans := queue.Config{
 		Hold: cfg.Jobs.Hold, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: cfg.Jobs.Pause,
@@ -275,6 +281,22 @@ func watchCA(ctx context.Context, ca *pki.CA, log *slog.Logger) {
 		case <-tick.C:
 		}
 	}
+}
+
+// useProvider records which identity provider is in use. If the database belongs to another one, cfg has none afterwards:
+// everybody else can still work. up is nil if none is configured.
+func useProvider(ctx context.Context, db *pgxpool.Pool, cfg *config.Config, log *slog.Logger) (up *bool, err error) {
+	if !cfg.HasProvider() {
+		return nil, access.UseProvider(ctx, db, nil)
+	}
+	err = access.UseProvider(ctx, db, &access.Provider{Issuer: cfg.Auth.OIDC.Issuer, Claim: cfg.Auth.OIDC.UserIDClaim})
+	if other := (*access.SourceError)(nil); errors.As(err, &other) {
+		log.Error("nobody can sign in with the identity provider, because this database was used with another issuer. Local users and service accounts still work.",
+			"setting", "auth.oidc.issuer", "expected", other.Expected, "configured", other.Configured)
+		cfg.Auth.OIDC = config.OIDC{}
+		return new(false), nil
+	}
+	return new(true), err
 }
 
 // noProvider refuses all access tokens: there is nobody who could have issued them.

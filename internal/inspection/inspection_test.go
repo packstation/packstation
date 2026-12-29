@@ -39,6 +39,7 @@ func setup(t *testing.T, scanners, rules string) env {
 	t.Helper()
 	db := dbtest.New(t)
 	e := env{t, &inspection.Inspections{DB: db, Queue: queue.New(db, queue.Config{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 0})}}
+	e.exec("INSERT INTO sources (issuer, prefix, claim) VALUES ('i', '', '')")
 	e.exec("INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 's', 'Ada')")
 	e.policy(document(scanners) + rules)
 	return e

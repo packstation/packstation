@@ -95,7 +95,7 @@ func TestValues(t *testing.T) {
 	failed := &Counter{}
 	failed.Add(Labels("kind", "scan", "scanner", "clamav"), 2)
 	m := &Main{
-		DB: db, Stores: map[string]Check{"quarantine": fine}, Failed: failed, Log: slog.New(slog.DiscardHandler),
+		DB: db, Stores: map[string]Check{"quarantine": fine}, Failed: failed, ProviderUp: new(false), Log: slog.New(slog.DiscardHandler),
 		Certificates: map[string]func() time.Time{"ca": func() time.Time { return time.Now().Add(-time.Hour) }, "tls": func() time.Time { return time.Now().Add(time.Hour) }},
 	}
 	want := `packstation_certificate_remaining_seconds{certificate="ca"} -3600
@@ -129,6 +129,7 @@ packstation_workers{state="no_contact"} 2
 packstation_workers{state="expired"} 0
 packstation_audit_export_oldest_seconds 40
 packstation_self_release_grants 2
+packstation_identity_provider_up{provider="default"} 0
 packstation_job_failed_attempts_total{kind="release"} 0
 packstation_job_failed_attempts_total{kind="scan",scanner="clamav"} 2
 packstation_job_failed_attempts_total{kind="scan",scanner="nobody"} 0

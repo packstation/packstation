@@ -19,6 +19,7 @@ func TestNext(t *testing.T) {
 		{"automatic", Decision{Outcome: AllowAutomatic}, History{}, Release, ""},
 		{"automatic after a scan that was too old", Decision{Outcome: AllowAutomatic}, History{Repeated: true}, Release, ""},
 		{"automatic, before a restore", Decision{Outcome: AllowAutomatic}, History{Restored: true}, Wait, "older than the last restore"},
+		{"automatic, from a provider that is not in use", Decision{Outcome: AllowAutomatic}, History{Away: true}, Wait, "not in use any more"},
 		{"automatic, released before", Decision{Outcome: AllowAutomatic}, History{Released: true}, Wait, "released before"},
 		{"automatic, a person has decided", Decision{Outcome: AllowAutomatic}, History{Decided: true}, Wait, "A person has decided"},
 		{"approval", Decision{Outcome: RequireApproval}, History{Released: true, Decided: true}, Wait, ""},
