@@ -1,0 +1,15 @@
+# Settings of Central Packstation. See docs/configuration.md. The files in deploy set the addresses, directories and the database.
+# Do not write secrets into this file. Save them in secrets/central, which is /etc/packstation/secrets in the container.
+ui:
+  publicUrl: https://packstation.example.org
+  timeZone: UTC
+
+auth:
+  local:
+    enabled: true
+  # To sign in with an identity provider, see docs/sign-in.md.
+  # oidc:
+  #   issuer: https://sso.example.org
+  #   apiAudiences: [packstation]
+  #   clientId: packstation
+  #   clientSecretFile: /etc/packstation/secrets/oidc-client-secret

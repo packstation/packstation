@@ -1,7 +1,5 @@
-# A worker with ClamAV. See docs/workers.md. The join token is in the file secrets/join-token. Set these variables, for
-# example in a file .env next to this one:
-#   PACKSTATION_IMAGE       the image of Packstation. Update Central Packstation first, and then the workers.
-#   PACKSTATION_WORKER_URL  https://<host of Central Packstation>:9443, for the gate
+# A worker with ClamAV. See docs/workers.md. Do not change this file: an update replaces it. Your settings are in the directory
+# site, see deploy/example.
 name: packstation # as in compose.central.yaml, so that both files together are one project
 
 x-locked: &locked
@@ -13,18 +11,18 @@ x-locked: &locked
 services:
   worker:
     <<: *locked
-    image: ${PACKSTATION_IMAGE:?}
+    image: ${PACKSTATION_IMAGE:?set it in site/.env}
     command: worker
     environment:
       PACKSTATION_WORKER_URL: https://gate:9443
-      PACKSTATION_WORKER_JOIN_TOKEN_FILE: /run/secrets/join-token
+      PACKSTATION_WORKER_JOIN_TOKEN_FILE: /etc/packstation/secrets/join-token
       PACKSTATION_WORKER_DIR: /var/lib/packstation/worker
       PACKSTATION_WORKER_CLAMAV: tcp://clamav:3310
     depends_on: [gate]
     networks: [gate, scan]
     dns: 127.0.0.1 # no name server there, so it only finds the other containers
     volumes:
-      - ./secrets/join-token:/run/secrets/join-token:ro,z
+      - ../../site/secrets/worker:/etc/packstation/secrets:ro,z
       - worker:/var/lib/packstation/worker
     mem_limit: 256m
     cpus: 1
@@ -33,10 +31,10 @@ services:
   # The only way from the worker to Central Packstation. The worker still checks the certificate.
   gate:
     <<: *locked
-    image: ${PACKSTATION_IMAGE:?}
+    image: ${PACKSTATION_IMAGE:?set it in site/.env}
     command: gate
     environment:
-      PACKSTATION_WORKER_URL: ${PACKSTATION_WORKER_URL:?}
+      PACKSTATION_CENTRAL_URL: ${PACKSTATION_CENTRAL_URL:?set it in site/.env}
     networks: [gate, central]
     # The buffers of the network count for the limit: 64 connections on each side, with at most 3 MB each, are 384 MB.
     mem_limit: 512m

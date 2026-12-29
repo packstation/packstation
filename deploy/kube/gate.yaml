@@ -17,6 +17,6 @@ spec:
       image: "${PACKSTATION_IMAGE}"
       args: [gate]
       env:
-        - {name: PACKSTATION_WORKER_URL, value: "${PACKSTATION_WORKER_URL}"}
+        - {name: PACKSTATION_CENTRAL_URL, value: "${PACKSTATION_CENTRAL_URL}"}
       securityContext: {runAsUser: 65532, runAsGroup: 65532, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
       resources: {limits: {memory: 512Mi, cpu: "1"}}

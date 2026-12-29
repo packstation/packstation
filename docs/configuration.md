@@ -65,19 +65,10 @@ TLS 1.2 and 1.3 are supported.
 
 Packstation trusts the public CAs in its image. If your identity provider or S3 server has a certificate from a private CA, for example the CA of your company, add this CA. Otherwise the connection fails with `certificate signed by unknown authority`.
 
-1. **Save the CA certificate** as a PEM file in a directory of its own, for example `deploy/compose/ca/company-ca.crt`. All users need read permission for the directory and the file. It is not a secret.
-2. **Mount the directory and set `SSL_CERT_DIR`.** For Compose, add these two entries to the service `central` in `compose.central.yaml`:
+1. **Save the CA certificate** as a PEM file. With Compose and `podman kube play`, use the directory `site/ca`, for example `site/ca/company-ca.crt`. All users need read permission for the file. It is not a secret.
+2. **Restart Packstation.** It reads the certificates only at the start, so restart it after every change in the directory.
 
-    ```yaml
-    environment:
-      SSL_CERT_DIR: /etc/packstation/ca
-    volumes:
-      - ./ca:/etc/packstation/ca:ro,z
-    ```
-
-    For `podman kube play`, add the same variable and volume to `kube/central.yaml`.
-
-3. **Restart Packstation.** It reads the certificates only at the start, so restart it after every change in the directory.
+Without these files, use a directory of its own and set the environment variable `SSL_CERT_DIR` to its path.
 
 The public CAs stay trusted, unless you also set `SSL_CERT_FILE`.
 

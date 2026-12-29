@@ -73,13 +73,20 @@ sql() { vm "podman exec $(container database) psql -At packstation -c $(printf %
 
 # The files of the guide, with the changes for a test
 cp -R deploy "$dir/deploy"
-cd "$dir/deploy/compose"
+cd "$dir"
 prepare http://dex:5556/dex
 ssh_port=$((port - 10000)) dex_port=$((port + 10000)) dex=http://127.0.0.1:$((port + 10000))/dex
-sed -i 's#- cp /etc/clamav/packstation\.\* .*#- "rm -f /var/lib/clamav/main* \&\& cp /etc/clamav/packstation.* /var/lib/clamav/ \&\& exec sleep infinity"#' compose.worker.yaml ../kube/signatures.yaml
-[ "$(grep -l 'sleep infinity' compose.worker.yaml ../kube/signatures.yaml | wc -l)" = 2 ] || fail "the updates still download signatures"
+sed -i 's#- cp /etc/clamav/packstation\.\* .*#- "rm -f /var/lib/clamav/main* \&\& cp /etc/clamav/packstation.* /var/lib/clamav/ \&\& exec sleep infinity"#' ../deploy/kube/signatures.yaml
+grep -q 'sleep infinity' ../deploy/kube/signatures.yaml || fail "signatures.yaml still downloads"
 [[ $IMAGE = */* ]] || IMAGE=localhost/$IMAGE
-printf '%s\n' "PACKSTATION_IMAGE=$IMAGE" PACKSTATION_WORKER_URL=https://central:9443 >.env
+setting PACKSTATION_IMAGE "$IMAGE"
+cat >compose.yaml <<TEXT
+services:
+  nginx:
+    volumes: ["../../site/nginx.conf:/etc/nginx/conf.d/default.conf:ro,z"]
+TEXT
+cp -r . ../site-worker # the same with a worker, for later
+(cd ../site-worker && parts central worker && no_downloads "$only_new" >>compose.yaml)
 cd "$root"
 
 # The machine
@@ -112,7 +119,7 @@ vm 'cloud-init status --wait' </dev/null >"$dir/log" || fail "cloud-init: $(cat 
 echo "ok    the machine runs: $(vm '. /etc/os-release; echo "$PRETTY_NAME, $(podman --version), kernel $(uname -r)"' </dev/null)"
 
 # The guide, as a normal user
-tar -C "$dir" -c deploy | vm tar -x
+tar -C "$dir" -c deploy site | vm tar -x
 podman save "$IMAGE" 2>/dev/null | vm 'podman load -q' >/dev/null
 # shellcheck disable=SC2016 # for the shell in the machine
 vm 'systemctl --user enable podman-restart.service && sudo loginctl enable-linger "$USER"' </dev/null 2>/dev/null
@@ -121,13 +128,13 @@ if [ "$mode" = compose ]; then
   podman cp "$id:/docker-compose" "$dir/docker-compose"
   podman rm "$id" >/dev/null
   vm 'cat >docker-compose && chmod 755 docker-compose && systemctl --user enable --now podman.socket' <"$dir/docker-compose" 2>/dev/null
-  c() { vm "cd deploy/compose && DOCKER_HOST=unix://\$XDG_RUNTIME_DIR/podman/podman.sock ~/docker-compose --progress quiet -f compose.central.yaml $*" </dev/null; }
+  c() { vm "cd site && DOCKER_HOST=unix://\$XDG_RUNTIME_DIR/podman/podman.sock ~/docker-compose --progress quiet $*" </dev/null; }
   run() { c run --rm central "$@"; }
   start_central() { c up -d; }
-  start_worker() { c -f compose.worker.yaml up -d; }
+  start_worker() { tar -C "$dir/site-worker" -c .env compose.yaml | vm tar -x -C site; c up -d; }
   network=packstation_public
 else
-  play() { vm "cd deploy/kube && ./play.sh $*" </dev/null; }
+  play() { vm "cd site && ../deploy/kube/play.sh $*" </dev/null; }
   run() { play run "$@"; }
   start_central() { play central; }
   start_worker() { play worker; }
@@ -138,7 +145,7 @@ run grant --role submitter --group research
 run grant --role releaser --group research/releasers
 start_central
 # The identity provider is a part of the test, and has to come back too.
-vm "podman run -d --name dex --restart always --network $network:alias=dex -p $dex_port:5556 -v ~/deploy/compose/dex.yaml:/etc/dex/config.yaml:ro,Z $DEX dex serve /etc/dex/config.yaml" </dev/null >/dev/null
+vm "podman run -d --name dex --restart always --network $network:alias=dex -p $dex_port:5556 -v ~/site/dex.yaml:/etc/dex/config.yaml:ro,Z $DEX dex serve /etc/dex/config.yaml" </dev/null >/dev/null
 # shellcheck disable=SC2317,SC2329 # wait_for calls it
 serves() { curl -fs -m 5 --fail-early "$url/readyz" "$dex/.well-known/openid-configuration" >/dev/null; }
 api() { # person, path, options of curl
@@ -148,11 +155,24 @@ api() { # person, path, options of curl
 # shellcheck disable=SC2317,SC2329 # wait_for calls it
 signed_in() { api uma /me >/dev/null 2>&1; }
 wait_for 120 "Central Packstation is ready" serves
+# shellcheck disable=SC2016 # for the shell in the machine
+open_on() { vm 'for a in 127.0.0.1 $(hostname -I); do ! timeout 2 bash -c "</dev/tcp/$a/9443" 2>/dev/null || echo "$a"; done | paste -sd" "' </dev/null; }
+address=$(vm 'ip -4 route get 1.1.1.1' </dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p')
+[ -z "$(open_on)" ] || fail "without a setting, port 9443 is open on $(open_on)"
+if [ "$mode" = compose ]; then
+  vm 'cat >>site/compose.yaml' <<<"  central: {ports: [\"$address:9443:9443\"]}"
+else
+  vm 'cat >>site/.env' <<<"PLAY_CENTRAL_OPTIONS=--publish $address:9443:9443"
+fi
+start_central
+wait_for 120 "Central Packstation is ready again" serves
+[ "$(open_on)" = "$address" ] || fail "port 9443 is open on $(open_on), not only on $address"
+echo "ok    port 9443 is closed, and with the setting open only on one address"
 wait_for 180 "people can sign in" signed_in
 allow_old_signatures >/dev/null
 read -r _ join <<<"$(register scanner-1)"
 [ -n "$join" ] || fail "there is no join token"
-vm 'install -T -m 644 /dev/stdin deploy/compose/secrets/join-token' <<<"$join"
+vm 'install -T -m 644 /dev/stdin site/secrets/worker/join-token' <<<"$join"
 start_worker
 echo "ok    Packstation is started as in the guide"
 

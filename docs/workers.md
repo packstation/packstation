@@ -53,7 +53,19 @@ A worker scans 2 files at the same time. To change this, set [`worker.parallel`]
 | 6 | 7 | 10 GB | 28 GB |
 | 8 | 9 | 12 GB | 36 GB |
 
-`MaxThreads` must be higher than `worker.parallel`, because a scan can keep running in ClamAV after the worker was restarted. With Compose, set `PACKSTATION_WORKER_PARALLEL` for `worker` in `compose.worker.yaml`, and `mem_limit` and `cpus` for `clamav`. With `podman kube play`, the same settings are in `worker.yaml` and `clamav.yaml`.
+`MaxThreads` must be higher than `worker.parallel`, because a scan can keep running in ClamAV after the worker was restarted. With Compose, change both in `site/compose.yaml`, and mount your own copy of `clamd.conf` for more than 3 files:
+
+```yaml
+services:
+  worker:
+    environment: {PACKSTATION_WORKER_PARALLEL: 4}
+  clamav:
+    mem_limit: 7g
+    cpus: 4
+    volumes: ["../../site/clamd.conf:/etc/clamav/clamd.conf:ro,z"]
+```
+
+With `podman kube play`, change the same settings in [your copies of worker.yaml and clamav.yaml](deployment.md#use-podman-kube-play).
 
 [Add another worker](deployment.md#more-workers) instead if the host has no more memory or processors, or if scans must continue while a worker is updated or fails.
 

@@ -8,10 +8,11 @@
 
 # secrets never belong in Git
 *.env
+!/deploy/example/.env
 *.key
 *.pem
 
-/deploy/compose/secrets/
+/site/
 
 # files from docs/getting-started.md
 /packstation.yaml

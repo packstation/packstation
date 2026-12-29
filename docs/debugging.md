@@ -6,7 +6,7 @@ Start with the log and the health checks. If they aren't enough, open a shell ne
 
 | Check | Shows |
 |---|---|
-| `docker compose -f compose.central.yaml logs --tail 50 central` | The log. With `podman kube play`: `podman logs --tail 50 packstation-central-packstation` |
+| `docker compose logs --tail 50 central` | The log. With `podman kube play`: `podman logs --tail 50 packstation-central-packstation` |
 | `curl -i https://packstation.example.org/readyz` | `204` when Packstation can reach the database and both stores, otherwise `503`. See [Configuration](configuration.md#health-checks). |
 | [Metrics](monitoring.md) | The length of the queue, failed jobs, workers without contact, certificates that expire soon |
 
