@@ -52,12 +52,17 @@ func TestShowFiles(t *testing.T) {
 			sub("sub_3", "REJECTED", "c.bin", `,"state_reason":"Not for this group"`),
 			sub("sub_4", "RECEIVING", "d.bin", `,"object":null`),
 			sub("sub_5", "SOMETHING_NEW", "e.bin", ""),
+			sub("sub_6", "RELEASED", "f.bin", `,"released_to":{"uploader":false,"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}],"other_people":1}`),
+			sub("sub_7", "EXPIRED", "g.bin", `,"released_to":{"uploader":true,"groups":[`+strings.Repeat(`{"id":"g","name":"a"},`, 3)+`{"id":"e","name":"local:everyone"}],"other_people":2}`),
+			sub("sub_8", "RELEASE_FAILED", "h.bin", ""),
+			sub("sub_9", "REJECTED", "i.bin", `,"requested_audience":null`),
 		}, ",") + `],"next_cursor":"n+1"}`,
 		"GET /api/v1/submissions?cursor=n%2B1&limit=50&uploader=me": `200 {"items":[` + sub("sub_9", "EXPIRED", "old.bin", "") + `],"next_cursor":null}`,
 	}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/files")
-	has(t, "list", text(w), "data[U&#43;202E].zip 48.2 MB Waiting for scan 28 Dec 2026, 10:00", "&lt;b&gt;.csv 48.2 MB Released", "c.bin 48.2 MB Rejected Not for this group", "d.bin Uploading 28 Dec", "SOMETHING_NEW")
+	has(t, "list", text(w), "data[U&#43;202E].zip 48.2 MB Waiting for scan You, Research and Bo 28 Dec 2026, 10:00", "&lt;b&gt;.csv 48.2 MB Released", "c.bin 48.2 MB Not for this group Rejected You, Research and Bo 28", "d.bin Uploading You", "SOMETHING_NEW",
+		"f.bin 48.2 MB Released Operations and 1 other person 28", "g.bin 48.2 MB Expired Everyone who signs in, You, a and 4 more 28", "h.bin 48.2 MB Release failed 28", "i.bin 48.2 MB Rejected 28")
 	has(t, "list", w.Body.String(), `href="/files/sub_1"`, `<td></td><td class="out" data-label="State"><span class="state t-ok">`, `href="/files?cursor=n%2B1">Older files`, `<a href="/parcels" aria-current="page">My Parcels</a>`, `<a href="/downloads">Received</a><a href="/files" aria-current="page">Sent</a>`, `href="/files/new"`)
 	hasNot(t, "list", w.Body.String(), "Newest files", "Administration")
 

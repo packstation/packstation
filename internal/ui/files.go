@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,6 +28,7 @@ type file struct {
 	} `json:"object"`
 	Audience      *audience  `json:"requested_audience"`
 	ReleaseID     *string    `json:"release_id"`          // the newest one
+	ReleasedTo    *audience  `json:"released_to"`         // of that release, only for own uploads
 	AgainUntil    *time.Time `json:"release_again_until"` // of an expired file that can still be released again
 	OwnUpload     *bool      `json:"own_upload"`          // only for those who can release it
 	Authorization *struct {
@@ -52,6 +54,53 @@ type audience struct {
 	Uploader bool     `json:"uploader"`
 	Users    []person `json:"users"`
 	Groups   []group  `json:"groups"`
+	Others   int      `json:"other_people"` // users without a name, for the uploader
+}
+
+// short names an audience in a table, everyone first, so that a long list does not hide it.
+func (a *audience) short(uploader string) string {
+	if a == nil {
+		return ""
+	}
+	var names []string
+	if a.Uploader {
+		names = append(names, uploader)
+	}
+	for _, g := range a.Groups {
+		if g.Name == everyone {
+			names = slices.Insert(names, 0, g.title())
+		} else {
+			names = append(names, g.title())
+		}
+	}
+	for _, p := range a.Users {
+		names = append(names, visible(p.Name))
+	}
+	if len(names) > 3 && len(names)+a.Others > 4 {
+		names = append(names[:3:3], strconv.Itoa(len(names)-3+a.Others)+" more")
+	} else if a.Others > 0 {
+		names = append(names, a.others())
+	}
+	return list(names)
+}
+
+func (a *audience) others() string {
+	if a.Others == 1 {
+		return "1 other person"
+	}
+	return strconv.Itoa(a.Others) + " other people"
+}
+
+// For names who got the uploader's own file, or who should get it. It is empty while a release is under way, because
+// the releaser can have chosen others than the uploader asked for.
+func (f file) For() string {
+	switch {
+	case f.State == "RELEASING" || f.State == "RELEASE_FAILED":
+		return ""
+	case f.ReleasedTo != nil:
+		return f.ReleasedTo.short("You")
+	}
+	return f.Audience.short("You")
 }
 
 func (f file) Address() string { return "/files/" + url.PathEscape(f.ID) }
@@ -236,7 +285,8 @@ type filePage struct {
 	Next     []row // whether an expired file can be released again
 	Earlier  []row // releases before the one that the page shows
 	Confirm  *reasonForm
-	Others   bool // the file was released, but not to the uploader who asks
+	Others   bool   // the file was released, but not to the uploader who asks
+	GoneTo   string // who got it then
 	Decided  *authorized
 	Problem  string
 	Details  string
@@ -379,7 +429,10 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 		}
 	}
 	page.Next = u.next(f)
-	page.Others = f.State == "RELEASED" && page.Released == nil
+	if f.Out() && page.Released == nil {
+		page.GoneTo = f.ReleasedTo.names(f, page.Mine)
+		page.Others = f.State == "RELEASED" || page.GoneTo != ""
+	}
 	page.Audience = f.Audience.names(f, page.Mine)
 	var places []string
 	for _, p := range f.Places {
@@ -405,6 +458,9 @@ func (a *audience) names(f file, mine bool) string {
 	}
 	for _, p := range a.Users {
 		names = append(names, visible(p.Name))
+	}
+	if a.Others > 0 {
+		names = append(names, a.others())
 	}
 	return list(names)
 }
