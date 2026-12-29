@@ -53,6 +53,12 @@ func (a *api) listReleases(w http.ResponseWriter, r *http.Request, c caller) err
 	if f.Releasable, err = flag(r, "releasable"); err != nil {
 		return err
 	}
+	if f.Received, err = flag(r, "received"); err != nil {
+		return err
+	}
+	if f.Current, err = choice(r, "current"); err != nil {
+		return err
+	}
 	all, err := a.Releases.List(r.Context(), c.User, f, after, limit+1)
 	if err != nil {
 		return err

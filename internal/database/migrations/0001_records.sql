@@ -436,6 +436,37 @@ CREATE INDEX ON releases (released_at, id);
 CREATE INDEX ON releases (submission_id, seq);
 CREATE UNIQUE INDEX ON releases (submission_id) WHERE status NOT IN ('revoked', 'expired'); -- one that has expired can be followed by another
 
+-- An index for the list of what somebody received: each release once for everybody in its audience. The audience is in
+-- evaluations, and reading it for every release takes too long. It never decides about a download.
+CREATE TABLE release_recipients (
+    recipient   text NOT NULL,        -- user: with the ID of a user, or group: with the name of a group
+    released_at timestamptz NOT NULL,
+    release_id  text NOT NULL REFERENCES releases,
+    destination text NOT NULL,
+    status      text NOT NULL,        -- of the release
+    ends_at     timestamptz NOT NULL, -- when it was revoked, or else when it expires
+    filename    text NOT NULL,
+    PRIMARY KEY (recipient, released_at, release_id) INCLUDE (destination, status, ends_at, filename)
+);
+-- Nearly all are expired. The list shows the others first, and finds them here. By the end, it finds the current ones.
+CREATE INDEX ON release_recipients (recipient, status, released_at, release_id) INCLUDE (ends_at, destination, filename) WHERE status <> 'expired';
+CREATE INDEX ON release_recipients (recipient, ends_at) INCLUDE (released_at, release_id, status);
+-- It has the rights of the owner, so that only this function can write to the table.
+CREATE FUNCTION list_release() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    INSERT INTO release_recipients (recipient, released_at, release_id, destination, status, ends_at, filename)
+    SELECT DISTINCT who, NEW.released_at, NEW.id, v.destinations[1], NEW.status, CASE NEW.status WHEN 'revoked' THEN NEW.status_changed_at ELSE z.expires_at END, s.filename
+    FROM authorizations z JOIN evaluations v ON v.id = z.evaluation_id JOIN submissions s ON s.id = NEW.submission_id, LATERAL (
+        SELECT 'user:' || s.uploader AS who WHERE v.audience->'uploader' = 'true'
+        UNION ALL SELECT 'user:' || jsonb_array_elements_text(v.audience->'users') WHERE jsonb_typeof(v.audience->'users') = 'array'
+        UNION ALL SELECT 'group:' || jsonb_array_elements_text(v.audience->'groups') WHERE jsonb_typeof(v.audience->'groups') = 'array'
+    ) a
+    WHERE z.id = NEW.authorization_id
+    ON CONFLICT (recipient, released_at, release_id) DO UPDATE SET status = excluded.status, ends_at = excluded.ends_at;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER list_release AFTER INSERT OR UPDATE OF status, status_changed_at ON releases FOR EACH ROW EXECUTE FUNCTION list_release();
+
 -- No foreign keys: a refused attempt can name something that does not exist. An event about a release also names its
 -- submission, which has the filename.
 CREATE TABLE audit_events (

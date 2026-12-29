@@ -29,7 +29,9 @@ const (
 	// UploadTime is how long after its creation the bytes of a submission have to be complete.
 	UploadTime = time.Hour
 	// MaxAudience is how many users, and how many groups, can be named.
-	MaxAudience   = 100
+	MaxAudience = 100
+	// CurrentTime is how long after its end a submission or a release is still current.
+	CurrentTime   = 30 * 24 * time.Hour
 	sweepInterval = time.Minute
 )
 
@@ -314,6 +316,7 @@ type Filter struct {
 	UploadedBy    string // part of the name of the uploader or of one of their groups
 	Destination   string
 	Releasable    bool
+	Current       *bool // whether it has not ended, or not long ago: see CurrentTime
 	OldestFirst   bool
 }
 
@@ -354,6 +357,10 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 	}
 	if f.Releasable {
 		where = append(where, user.WhereReleasable(args))
+	}
+	if f.Current != nil {
+		args["current_time"] = CurrentTime.Seconds()
+		add("("+workflow.WhereAvailable+" OR s.state_changed_at > clock_timestamp() - make_interval(secs => @current_time)) = @current", "current", *f.Current)
 	}
 	order, next := "DESC", "<"
 	if f.OldestFirst {

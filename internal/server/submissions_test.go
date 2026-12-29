@@ -195,7 +195,7 @@ func TestListSubmissions(t *testing.T) {
 			t.Errorf("%s %s: %d [%s], want [%s]", tt.who, tt.query, a.Code, got, tt.want)
 		}
 	}
-	for _, query := range []string{"state=released", "state=RELEASED&state=x", "order=up", "releasable=yes", "digest=x", "uploader=me&uploader=me", "limit=0", "cursor=x", "sort=x"} {
+	for _, query := range []string{"state=released", "state=RELEASED&state=x", "order=up", "releasable=yes", "digest=x", "uploader=me&uploader=me", "limit=0", "cursor=x", "sort=x", "current=1", "current=true&current=true"} {
 		expect(t, query, call(t, h, admin, "GET", submissions+"?"+query, ""), 400, "bad_request")
 	}
 	if a := call(t, h, admin, "GET", submissions+"/"+a2, ""); a.body["upload"] != nil || a.body["state_reason"] != "because" || fmt.Sprint(a.body["object"]) != "map[bytes:5 digest:map[algorithm:sha256 value:"+digest+"] id:obj_1]" {
@@ -243,6 +243,35 @@ func TestListSubmissions(t *testing.T) {
 		expect(t, "counts with "+query, call(t, h, admin, "GET", submissions+"/counts?"+query, ""), 400, "bad_request")
 	}
 	expect(t, "without a role", call(t, h, "zoe", "GET", submissions, ""), 403, "forbidden")
+}
+
+// Those that have not ended are always current, the others for 30 days.
+func TestCurrentSubmissions(t *testing.T) {
+	h, db := newUploads(t)
+	call(t, h, "ada:staff", "GET", "/api/v1/me", "")
+	for i, state := range workflow.States {
+		for age, days := range map[string]string{"new": "29 days 23 hours", "old": "30 days 1 minute"} {
+			dbtest.AsOwner(t, db, fmt.Sprintf(`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+				SELECT 'sub_%s%d', id, '{staff}', '%s %s', '{central}', now() - interval '1 year', '%s', now() - interval '%s' FROM users WHERE name = 'ada'`, age, i, age, state, state, days))
+		}
+	}
+	var old []string
+	for _, query := range []string{"", "current=true", "current=false"} {
+		a := call(t, h, "ada:staff", "GET", submissions+"?limit=200&"+query, "")
+		var got []string
+		for _, i := range a.items() {
+			got = append(got, i.(map[string]any)["filename"].(string))
+		}
+		slices.Sort(got)
+		if query == "current=false" {
+			old = got
+		} else if want := map[string]int{"": 26, "current=true": 22}[query]; len(got) != want {
+			t.Errorf("%q: %d %v, want %d", query, a.Code, got, want)
+		}
+	}
+	if got := strings.Join(old, ", "); got != "old CANCELLED, old EXPIRED, old REJECTED, old REVOKED" {
+		t.Errorf("not current: %s", got)
+	}
 }
 
 func TestSubmissionsUploadedBy(t *testing.T) {
