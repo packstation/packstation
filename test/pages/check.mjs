@@ -66,6 +66,7 @@ const open = (path) => {
 const page = (await cmd('Target.getTargets')).targetInfos.find((t) => t.type === 'page');
 session = (await cmd('Target.attachToTarget', { targetId: page.targetId, flatten: true })).sessionId;
 for (const domain of ['Page', 'Runtime', 'Network']) await cmd(`${domain}.enable`);
+await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }); // without it, a page gets no focus event
 
 // --- The checks
 
@@ -182,7 +183,7 @@ const signIn = async (name) => {
 const keys = async (...list) => {
   for (const key of list) {
     const text = key === 'Enter' ? '\r' : key.length === 1 ? key : undefined;
-    for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode: { Enter: 13, Backspace: 8 }[key], ...(type === 'keyDown' && { text }) });
+    for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode: { Enter: 13, Backspace: 8, ArrowDown: 40 }[key], ...(type === 'keyDown' && { text }) });
   }
 };
 const until = (what) => run(`new Promise((done, fail) => {
@@ -203,7 +204,7 @@ const typesOn = async (path, box, first, rest, right) => {
   await run(`{ document.querySelector('[name=kind][value=${box}]')?.click(); document.getElementById('${box}').focus(); }`);
   const before = await chosen();
   await keys(...first);
-  await until(marked);
+  await until(`${list}.children.length`);
   await run(`{
     const send = fetch;
     window.held = [];
@@ -215,6 +216,8 @@ const typesOn = async (path, box, first, rest, right) => {
   await until('held.length');
   await keys('Enter');
   if (await wrong('while the search is running')) return;
+  await keys('ArrowDown', 'Enter');
+  if (await wrong('after an arrow key')) return;
   // The answer for a text that is no longer there comes last.
   await keys('q');
   await until(`held.at(-1).url.endsWith('q')`);
@@ -226,6 +229,51 @@ const typesOn = async (path, box, first, rest, right) => {
   await until(`${marked}?.dataset.title === ${JSON.stringify(right)}`);
   await keys('Enter');
   if (await chosen() !== [before, right].filter(Boolean).join(', ')) problem(`Enter does not choose "${right}"`, `${path}, ${box}`);
+};
+
+// Enter chooses the only option. Of several, and of a name that is not known, it chooses none. Then the list stays open,
+// the form is not sent, and the arrow key chooses.
+const enters = async (path, box, text, options, sure = false) => { // options: 1, or more
+  await open(path);
+  const list = `document.getElementById('${box}-options')`, picked = `document.querySelectorAll('[name=${box}_chosen]:not([type=checkbox]:not(:checked))')`; // an own group has a checkbox
+  await run(`{ window.stays = true; document.querySelector('[name=kind][value=${box}]')?.click(); document.getElementById('${box}').focus(); }`);
+  const before = await run(`${picked}.length`), more = async () => await run(`${picked}.length`) - before;
+  await keys(...text);
+  await until(`!${list}.hidden && [...${list}.children].every((o) => o.textContent.toLowerCase().includes('${text}'))`);
+  const found = await run(`${list}.children.length`), what = `${path}, ${box}: "${text}"`;
+  if (options === 1 ? found !== 1 : found < 2) problem(`the search finds ${found}`, what);
+  await keys('Enter');
+  const taken = await more();
+  if (taken !== (sure ? 1 : 0)) problem(`Enter chooses ${taken} of ${found}`, what);
+  if (sure) return;
+  await run(`new Promise((done) => { setTimeout(done, 300); })`); // Enter has searched again
+  if (!await run(`window.stays && !${list}.hidden`)) problem('Enter closes the list or sends the form', what);
+  await keys('ArrowDown', 'Enter');
+  if (await more() - taken !== 1) problem('the arrow key and Enter do not choose', what);
+};
+
+// Somebody with many own groups gets them offered as soon as the empty box has the focus. Nobody in the test data has that
+// many, so the box is started again as one that offers them. Of several, Enter chooses none here too.
+const offers = async (path, box) => {
+  await open(path);
+  await run(`fetch(location.href).then((answer) => answer.text()).then((html) => {
+    const fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('${box}').closest('.picker');
+    fresh.dataset.offers = '';
+    document.getElementById('${box}').closest('.picker').replaceWith(fresh);
+    startPicker(fresh);
+    window.stays = true;
+    document.getElementById('${box}').focus();
+  })`);
+  const list = `document.getElementById('${box}-options')`, picker = `${list}.closest('.picker')`;
+  const opened = async (when) => {
+    await run(`new Promise((done) => { setTimeout(done, 300); })`);
+    const now = await run(`({ stays: !!window.stays, open: !${list}.hidden, options: ${list}.children.length, marked: ${list}.querySelectorAll('[aria-selected=true]').length, chosen: ${picker}.querySelectorAll('.picked li').length, says: ${picker}.querySelector('[role=status]').textContent })`);
+    if (!now.stays || !now.open || now.options < 2 || now.marked || now.chosen || now.says !== `${now.options} found`) problem(`an empty box does not offer the groups ${when}`, `${path}, ${box}: ${JSON.stringify(now)}`);
+  };
+  await until(`${list}.children.length`);
+  await opened('with the focus');
+  await keys('Enter');
+  await opened('after Enter');
 };
 
 // --- The way through
@@ -241,6 +289,13 @@ await typesOn('/access/new', 'user', 'rob', 'ert', 'Robert Klein');
 await typesOn('/access/new', 'group', 'research', '/admins', 'research/admins');
 await typesOn('/files/new', 'groups', 'fi', 'nance', 'finance');
 await typesOn('/files/sub_pendingrelease?release', 'audience', 'rob', 'ert', 'Robert Klein');
+await enters('/access/new', 'user', 'example', 3);
+await enters('/access/new', 'user', 'robert', 1, true);
+await enters('/access/new', 'group', 'nobody-has-seen-it', 1); // "Use exactly ..."
+await enters('/files/new', 'groups', 'res', 2);
+await enters('/files/new', 'groups', 'staf', 1, true);
+await enters('/files/sub_pendingrelease?release', 'audience', 'example', 3);
+await offers('/files/new', 'groups');
 await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
 await open('/policy/edit');
 const write = (from, to) => run(`(() => { const e = document.getElementById('document'); e.value = e.value.replace(${JSON.stringify(from)}, ${JSON.stringify(to)}); })()`);
