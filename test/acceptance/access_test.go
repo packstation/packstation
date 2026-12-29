@@ -96,7 +96,7 @@ func TestARoleAllowsOnlyWhatItLists(t *testing.T) {
 			if len(op.permissions) == 0 || !isBuilt(t, op) {
 				continue
 			}
-			if op.id == "searchGroups" {
+			if op.id == "searchGroups" || op.id == "searchUsers" {
 				op.path += "?q=ab" // the list without a search needs more
 			}
 			for _, p := range op.permissions {

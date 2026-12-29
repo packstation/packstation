@@ -144,7 +144,7 @@ func TestNewestToken(t *testing.T) {
 
 	// Without a time in the token, it is about now.
 	for _, groups := range [][]string{{"x"}, {"y"}} {
-		u, err := Identify(t.Context(), db, auth.Token{Issuer: "https://sso", Subject: "no-time", Groups: groups})
+		u, err := Identify(t.Context(), db, auth.Token{Issuer: "https://sso", Subject: "no-time", Groups: groups}, false)
 		if err != nil {
 			t.Fatal(err)
 		}

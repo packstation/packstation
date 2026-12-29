@@ -14,7 +14,6 @@ import (
 
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/auth"
-	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/id"
 )
 
@@ -112,16 +111,19 @@ var ErrBlocked = errors.New("the user is blocked")
 
 // Identify returns the user a token belongs to, with the permissions they have right now. It remembers new users
 // and groups, so that a release can name them. Two tokens belong to the same user if issuer and subject are equal.
-func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token) (User, error) {
+// background marks a request that the person did not make.
+func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bool) (User, error) {
 	u := User{Source: t.Issuer, Directory: t.Groups}
 	var email string
-	var blocked bool
+	var blocked, used bool
 	var tokenAt *time.Time
 	var tokenGroups []string
 	read := func() error {
 		return db.QueryRow(ctx, `
-			SELECT id, coalesce(name, ''), coalesce(email, ''), blocked_at IS NOT NULL, token_at, token_groups FROM users WHERE issuer = $1 AND subject = $2`,
-			t.Issuer, t.Subject).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups)
+			SELECT id, coalesce(name, ''), coalesce(email, ''), blocked_at IS NOT NULL, token_at, token_groups,
+				coalesce(used_at > clock_timestamp() - make_interval(secs => $3), false)
+			FROM users WHERE issuer = $1 AND subject = $2`,
+			t.Issuer, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used)
 	}
 	err := read()
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -137,6 +139,11 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token) (User, error)
 	}
 	if blocked {
 		return u, ErrBlocked
+	}
+	if !used && !background {
+		if _, err := db.Exec(ctx, markUsed, u.ID); err != nil {
+			return User{}, fmt.Errorf("identify user: %w", err)
+		}
 	}
 	// A token without a name or an email says nothing about them: not every token of a user has to carry them.
 	if name, mail := cmp.Or(t.Name, u.Name), cmp.Or(t.Email, email); name != u.Name || mail != email {
@@ -158,6 +165,8 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token) (User, error)
 	return u, u.readRights(ctx, db)
 }
 
+const markUsed = "UPDATE users SET used_at = clock_timestamp() WHERE id = $1"
+
 // issuedAt returns when a token was issued. If the token does not say, it is about now, in steps, so that not every
 // request changes it.
 func issuedAt(t auth.Token, now time.Time) time.Time {
@@ -170,22 +179,48 @@ func issuedAt(t auth.Token, now time.Time) time.Time {
 	return t.IssuedAt
 }
 
-// readRights works out the groups and the permissions as they are now. Nothing else decides who is in a group.
+// readGroups works out the groups of users as they are now. Nothing else decides who is in a group.
+func readGroups(ctx context.Context, db querier, users ...*User) error {
+	var ids, directory []string
+	for _, u := range users {
+		ids, directory = append(ids, u.ID), append(directory, u.Directory...)
+	}
+	rows, err := db.Query(ctx, "SELECT group_name, user_id, member_group FROM group_members WHERE user_id = ANY ($1) OR member_group = ANY ($2)", ids, directory)
+	if err != nil {
+		return fmt.Errorf("read groups: %w", err)
+	}
+	ofUser, ofGroup := map[string][]string{}, map[string][]string{}
+	var name string
+	var user, group *string
+	if _, err := pgx.ForEachRow(rows, []any{&name, &user, &group}, func() error {
+		if user != nil {
+			ofUser[*user] = append(ofUser[*user], name)
+		} else {
+			ofGroup[*group] = append(ofGroup[*group], name)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("read groups: %w", err)
+	}
+	for _, u := range users {
+		u.Groups = slices.Concat(u.Directory, ofUser[u.ID])
+		for _, d := range u.Directory {
+			u.Groups = append(u.Groups, ofGroup[d]...)
+		}
+		if u.Source != Service {
+			u.Groups = append(u.Groups, Everyone)
+		}
+		slices.Sort(u.Groups)
+		u.Groups = slices.Compact(u.Groups)
+	}
+	return nil
+}
+
+// readRights works out the groups and the permissions as they are now.
 func (u *User) readRights(ctx context.Context, db querier) (err error) {
-	rows, err := db.Query(ctx, "SELECT group_name FROM group_members WHERE user_id = $1 OR member_group = ANY ($2)", u.ID, u.Directory)
-	if err != nil {
-		return fmt.Errorf("read groups: %w", err)
+	if err := readGroups(ctx, db, u); err != nil {
+		return err
 	}
-	local, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return fmt.Errorf("read groups: %w", err)
-	}
-	u.Groups = slices.Concat(u.Directory, local)
-	if u.Source != Service {
-		u.Groups = append(u.Groups, Everyone)
-	}
-	slices.Sort(u.Groups)
-	u.Groups = slices.Compact(u.Groups)
 	if err := u.readGrants(ctx, db); err != nil {
 		return err
 	}
@@ -309,33 +344,6 @@ func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error 
 		return ErrNotPermitted
 	}
 	return nil
-}
-
-// Found is a user in a list from which one is chosen. The email address tells users with the same name apart.
-type Found struct {
-	ID     string  `json:"id"`
-	Name   string  `json:"name"`
-	Source string  `json:"source"`
-	Email  *string `json:"email"`
-	// Username and Destination are only for local users.
-	Username    *string `json:"username,omitempty"`
-	Destination *string `json:"destination,omitempty"`
-}
-
-// SearchUsers returns users whose name contains text, sorted by name. after is the last one of the page before.
-func SearchUsers(ctx context.Context, db *pgxpool.Pool, text, source string, after *Found, limit int) ([]Found, error) {
-	if after == nil {
-		after = &Found{}
-	}
-	rows, err := db.Query(ctx, `
-		SELECT id, name, issuer, email, CASE WHEN issuer = 'local' THEN subject END, l.destination FROM users LEFT JOIN local_users l ON l.user_id = users.id
-		WHERE (name ILIKE $1 OR issuer = 'local' AND subject ILIKE $1) AND (name, id) > ($2, $3)
-			AND ($5 = '' OR $5 = CASE WHEN issuer IN ('local', 'service') THEN issuer ELSE 'provider' END)
-		ORDER BY name, id LIMIT $4`, database.Contains(text), after.Name, after.ID, limit, source)
-	if err != nil {
-		return nil, fmt.Errorf("search users: %w", err)
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Found])
 }
 
 // ErrHostBlock means that a command on the host has blocked the user. Only the host can undo that.

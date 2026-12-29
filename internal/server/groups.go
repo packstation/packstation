@@ -17,16 +17,9 @@ import (
 )
 
 func (a *api) searchGroups(w http.ResponseWriter, r *http.Request, c caller) error {
-	text := "" // all groups
-	if r.URL.Query().Has("q") {
-		var err error
-		if text, err = searchText(r); err != nil {
-			return err
-		}
-	} else if !c.Can(access.RBACManage) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
-		defer cancel()
-		return a.refuse(ctx, r, c)
+	text, err := a.searchText(r, c)
+	if err != nil {
+		return err
 	}
 	limit, after, err := paging[access.Group](r)
 	if err != nil {
@@ -36,9 +29,18 @@ func (a *api) searchGroups(w http.ResponseWriter, r *http.Request, c caller) err
 	if err != nil {
 		return err
 	}
-	writePage(w, groups, limit, func(last access.Group) access.Group {
+	position := func(last access.Group) access.Group {
 		return access.Group{Name: last.Name, DisplayName: last.DisplayName}
-	})
+	}
+	if !c.Can(access.RBACManage) {
+		writePage(w, groups, limit, position)
+		return nil
+	}
+	described, err := access.DescribeGroups(r.Context(), a.DB, groups)
+	if err != nil {
+		return err
+	}
+	writePage(w, described, limit, func(last access.ListedGroup) access.Group { return position(last.Group) })
 	return nil
 }
 
@@ -47,10 +49,14 @@ func (a *api) readGroup(w http.ResponseWriter, r *http.Request, _ caller) error 
 	if err != nil {
 		return groupProblem(err, "name")
 	}
+	described, err := access.DescribeGroups(r.Context(), a.DB, []access.Group{g})
+	if err != nil {
+		return err
+	}
 	answer := struct {
-		access.Group
+		access.ListedGroup
 		UsedBy []string `json:"used_by,omitzero"` // left out for a group that cannot be deleted at all
-	}{Group: g}
+	}{ListedGroup: described[0]}
 	if g.Managed() {
 		err := pgx.BeginFunc(r.Context(), a.DB, func(tx pgx.Tx) error {
 			inPolicy, err := groupsInPolicy(r.Context(), tx)

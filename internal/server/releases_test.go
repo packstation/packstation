@@ -577,7 +577,7 @@ func TestGroupDeletedDuringARelease(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bob, err := access.Identify(t.Context(), s.db, token)
+		bob, err := access.Identify(t.Context(), s.db, token, false)
 		if err != nil {
 			t.Fatal(err)
 		}

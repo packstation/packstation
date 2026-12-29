@@ -394,7 +394,9 @@ func IdentifyService(ctx context.Context, db *pgxpool.Pool, value, ip string) (U
 		}
 	}
 	if !used {
-		if _, err := db.Exec(ctx, "UPDATE service_tokens SET used_at = clock_timestamp(), used_from = nullif($2, '') WHERE id = $1", token, ip); err != nil {
+		if _, err := db.Exec(ctx, `
+			WITH token AS (UPDATE service_tokens SET used_at = clock_timestamp(), used_from = nullif($2, '') WHERE id = $1 RETURNING user_id)
+			UPDATE users SET used_at = clock_timestamp() FROM token WHERE id = token.user_id`, token, ip); err != nil {
 			return User{}, "", fmt.Errorf("identify service account: %w", err)
 		}
 	}

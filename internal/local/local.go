@@ -127,7 +127,7 @@ var nobody = sync.OnceValue(func() string { return hashPassword("nobody") })
 func (l *Users) CheckKey(ctx context.Context) error {
 	var user string
 	var secret []byte
-	err := l.db.QueryRow(ctx, "SELECT user_id, secret FROM local_users WHERE secret IS NOT NULL ORDER BY used_at DESC NULLS LAST LIMIT 1").Scan(&user, &secret)
+	err := l.db.QueryRow(ctx, "SELECT user_id, secret FROM local_users l JOIN users u ON u.id = l.user_id WHERE secret IS NOT NULL ORDER BY used_at DESC NULLS LAST LIMIT 1").Scan(&user, &secret)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -230,7 +230,7 @@ func (l *Users) signIn(ctx context.Context, try Attempt, limits []limit, by audi
 	by.Actor = audit.Actor{Type: audit.User, ID: user, Name: name, Source: access.Local}
 	id, s, err = l.sessions.StartLocal(ctx, user, try.Session, func(ctx context.Context, tx pgx.Tx) error {
 		// Again, because another request may have used the code, or an admin may have made a new setup code.
-		tag, err := tx.Exec(ctx, "UPDATE local_users SET used_step = $2, used_at = clock_timestamp() WHERE user_id = $1 AND used_step < $2 AND password = $3", user, step, stored)
+		tag, err := tx.Exec(ctx, "UPDATE local_users SET used_step = $2 WHERE user_id = $1 AND used_step < $2 AND password = $3", user, step, stored)
 		if err == nil && tag.RowsAffected() == 0 {
 			err = &RefusedError{UserID: user, Name: name, Reason: "the code or the password was replaced or used by another request"}
 		}

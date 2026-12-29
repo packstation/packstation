@@ -58,7 +58,7 @@ type LocalUser struct {
 
 var selectLocalUsers = `
 	SELECT u.id, u.name, u.issuer, u.subject, u.email, l.destination, CASE WHEN l.password IS NULL THEN 'not_set_up' ELSE 'ready' END, l.setup_expires_at,
-		u.blocked_at, u.created_at, l.used_at, ` + PersonColumns("p") + `, ` + PersonColumns("b") + `
+		u.blocked_at, u.created_at, u.used_at, ` + PersonColumns("p") + `, ` + PersonColumns("b") + `
 	FROM local_users l JOIN users u ON u.id = l.user_id LEFT JOIN users b ON b.id = u.blocked_by
 		LEFT JOIN same_persons s ON s.local_user = u.id AND s.until IS NULL LEFT JOIN users p ON p.id = s.user_id`
 
@@ -288,7 +288,7 @@ func IdentifyLocal(ctx context.Context, db *pgxpool.Pool, user string, setups in
 	u := User{ID: user, Source: Local, setups: setups}
 	var blocked, used bool
 	err := db.QueryRow(ctx, `
-		SELECT u.name, u.subject, u.blocked_at IS NOT NULL OR l.password IS NULL OR l.setups <> $3, coalesce(l.used_at > clock_timestamp() - make_interval(secs => $2), false)
+		SELECT u.name, u.subject, u.blocked_at IS NOT NULL OR l.password IS NULL OR l.setups <> $3, coalesce(u.used_at > clock_timestamp() - make_interval(secs => $2), false)
 		FROM users u JOIN local_users l ON l.user_id = u.id WHERE u.id = $1`, user, usedStep.Seconds(), setups).Scan(&u.Name, &u.Username, &blocked, &used)
 	if err != nil {
 		return User{}, fmt.Errorf("identify local user: %w", err)
@@ -297,7 +297,7 @@ func IdentifyLocal(ctx context.Context, db *pgxpool.Pool, user string, setups in
 		return u, ErrBlocked
 	}
 	if !used && !background {
-		if _, err := db.Exec(ctx, "UPDATE local_users SET used_at = clock_timestamp() WHERE user_id = $1", user); err != nil {
+		if _, err := db.Exec(ctx, markUsed, user); err != nil {
 			return User{}, fmt.Errorf("identify local user: %w", err)
 		}
 	}
@@ -322,24 +322,47 @@ func (a account) counts(upload time.Time) bool {
 	return holds(a.Since, a.Until) && holds(a.OtherSince, a.OtherUntil)
 }
 
-// otherAccounts returns the accounts that are or were connected with a user. A user of the provider connects all of
-// their local users with each other, too. A local user never connects two users of the provider.
+// connections selects the accounts (id) that are or were connected with each of the users $1 (one), and when. A user of the
+// provider connects all of their local users with each other, too. A local user never connects two users of the provider.
+const connections = `
+	WITH connection AS NOT MATERIALIZED (
+		SELECT local_user, user_id, since, coalesce(until, '9999-01-01') AS until FROM same_persons -- Go has no infinity
+	), provider AS (
+		SELECT local_user AS one, user_id AS id, since, until FROM connection WHERE local_user = ANY ($1)
+		UNION ALL SELECT one, one, '0001-01-01', '9999-01-01' FROM unnest($1::text[]) one
+	), other AS (
+		SELECT one, id, since, until, '0001-01-01'::timestamptz AS other_since, '9999-01-01'::timestamptz AS other_until FROM provider WHERE id <> one
+		UNION ALL
+		SELECT p.one, c.local_user, p.since, p.until, c.since, c.until FROM provider p JOIN connection c ON c.user_id = p.id WHERE c.local_user <> p.one
+	)`
+
+// connected returns the accounts that are connected now with each of these users.
+func connected(ctx context.Context, db querier, users []string) (map[string][]Person, error) {
+	rows, err := db.Query(ctx, connections+`
+		SELECT o.one, `+PersonColumns("u")+` FROM other o JOIN users u ON u.id = o.id
+		WHERE o.until > clock_timestamp() AND o.other_until > clock_timestamp() ORDER BY u.created_at, u.id`, users)
+	if err != nil {
+		return nil, fmt.Errorf("read connected accounts: %w", err)
+	}
+	all := map[string][]Person{}
+	var one string
+	var p Person
+	if _, err := pgx.ForEachRow(rows, []any{&one, &p.ID, &p.Name, &p.Source, &p.Username}, func() error {
+		all[one] = append(all[one], p)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read connected accounts: %w", err)
+	}
+	return all, nil
+}
+
+// otherAccounts returns the accounts that are or were connected with a user.
 func otherAccounts(ctx context.Context, db querier, user string) ([]account, error) {
-	rows, err := db.Query(ctx, `
-		WITH connection AS (
-			SELECT local_user, user_id, since, coalesce(until, '9999-01-01') AS until FROM same_persons -- Go has no infinity
-		), provider AS (
-			SELECT user_id AS id, since, until FROM connection WHERE local_user = $1
-			UNION ALL SELECT $1, '0001-01-01', '9999-01-01'
-		), other AS (
-			SELECT id, since, until, '0001-01-01'::timestamptz AS other_since, '9999-01-01'::timestamptz AS other_until FROM provider WHERE id <> $1
-			UNION ALL
-			SELECT c.local_user, p.since, p.until, c.since, c.until FROM provider p JOIN connection c ON c.user_id = p.id WHERE c.local_user <> $1
-		)
+	rows, err := db.Query(ctx, connections+`
 		SELECT u.id, ARRAY(SELECT unnest(u.token_groups) UNION SELECT group_name FROM group_members m WHERE m.user_id = u.id OR m.member_group = ANY (u.token_groups)) ||
 				CASE WHEN u.token_groups IS NULL AND u.issuer NOT IN ('local', 'service') THEN `+missingGroups+` END,
 			o.since, o.until, o.other_since, o.other_until
-		FROM other o JOIN users u ON u.id = o.id`, user)
+		FROM other o JOIN users u ON u.id = o.id`, []string{user})
 	if err != nil {
 		return nil, fmt.Errorf("read other accounts: %w", err)
 	}

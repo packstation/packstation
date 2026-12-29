@@ -25,7 +25,7 @@ var operator = audit.Source{Actor: audit.Actor{Type: audit.Operator, Name: "root
 func identify(t *testing.T, db *pgxpool.Pool, token auth.Token) User {
 	t.Helper()
 	token.Issuer = "https://sso"
-	u, err := Identify(t.Context(), db, token)
+	u, err := Identify(t.Context(), db, token, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestIdentify(t *testing.T) {
 	if u := identify(t, db, auth.Token{Subject: "robot"}); u.Name != "robot" || len(u.Permissions) != 0 {
 		t.Errorf("a program without a name: %+v", u)
 	}
-	other, err := Identify(t.Context(), db, auth.Token{Issuer: "https://other", Subject: "ada"})
+	other, err := Identify(t.Context(), db, auth.Token{Issuer: "https://other", Subject: "ada"}, false)
 	if err != nil || other.ID == first.ID {
 		t.Errorf("the same subject at another provider: %+v, %v", other, err)
 	}
@@ -86,7 +86,7 @@ func TestIdentify(t *testing.T) {
 		ids := make(chan string, 4)
 		for range cap(ids) {
 			go func() {
-				u, err := Identify(t.Context(), db, auth.Token{Issuer: "https://sso", Subject: fmt.Sprint("new", round), Groups: []string{"new"}})
+				u, err := Identify(t.Context(), db, auth.Token{Issuer: "https://sso", Subject: fmt.Sprint("new", round), Groups: []string{"new"}}, false)
 				if err != nil {
 					t.Error(err)
 				}
@@ -332,7 +332,7 @@ func TestBlockByIDIsNeverUnclear(t *testing.T) {
 	if found, err := Block(t.Context(), db, eve.ID, true, operator); err != nil || len(found) != 1 || found[0].ID != eve.ID {
 		t.Fatalf("got %+v, %v", found, err)
 	}
-	if _, err := Identify(t.Context(), db, auth.Token{Issuer: "https://sso", Subject: "eve"}); !errors.Is(err, ErrBlocked) {
+	if _, err := Identify(t.Context(), db, auth.Token{Issuer: "https://sso", Subject: "eve"}, false); !errors.Is(err, ErrBlocked) {
 		t.Errorf("got %v", err)
 	}
 }
@@ -346,7 +346,7 @@ func TestSameNewGroupsAtOnce(t *testing.T) {
 		errs := make(chan error, 6)
 		for i := range cap(errs) {
 			go func() {
-				_, err := Identify(t.Context(), db, auth.Token{Issuer: "https://sso", Subject: fmt.Sprint(i), Groups: [][]string{a, b}[i%2]})
+				_, err := Identify(t.Context(), db, auth.Token{Issuer: "https://sso", Subject: fmt.Sprint(i), Groups: [][]string{a, b}[i%2]}, false)
 				errs <- err
 			}()
 		}
@@ -370,23 +370,23 @@ func TestBlock(t *testing.T) {
 		}
 	}
 	for _, token := range []auth.Token{ada, twin} {
-		if _, err := Identify(t.Context(), db, token); err != nil {
+		if _, err := Identify(t.Context(), db, token, false); err != nil {
 			t.Errorf("an unclear name blocked %s: %v", token.Subject, err)
 		}
 	}
 	if found, err := Block(t.Context(), db, "ada", true, operator); err != nil || len(found) != 1 || found[0].ID != id {
 		t.Fatalf("got %v, %v", found, err)
 	}
-	if _, err := Identify(t.Context(), db, ada); !errors.Is(err, ErrBlocked) {
+	if _, err := Identify(t.Context(), db, ada, false); !errors.Is(err, ErrBlocked) {
 		t.Errorf("a blocked user: %v", err)
 	}
-	if _, err := Identify(t.Context(), db, twin); err != nil {
+	if _, err := Identify(t.Context(), db, twin, false); err != nil {
 		t.Errorf("somebody else is blocked too: %v", err)
 	}
 	if _, err := Block(t.Context(), db, id, false, operator); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Identify(t.Context(), db, ada); err != nil {
+	if _, err := Identify(t.Context(), db, ada, false); err != nil {
 		t.Errorf("after unblocking: %v", err)
 	}
 	if got, want := events(t, db), []string{"user.unblock", "user.block"}; !slices.Equal(got, want) {
@@ -481,24 +481,24 @@ func TestSearch(t *testing.T) {
 		identify(t, db, auth.Token{Subject: name, Name: name, Email: name + "@x", Groups: []string{"team " + name}})
 	}
 	for text, want := range map[string]int{"abe": 2, "BE": 3, "0%": 1, "_": 1, `\`: 0, "x": 0, "a%l": 0} {
-		users, err := SearchUsers(t.Context(), db, text, "", nil, 10)
+		users, err := SearchUsers(t.Context(), db, UserFilter{Text: text}, nil, 10)
 		if err != nil || len(users) != want {
 			t.Errorf("%q finds %d users, %v, want %d", text, len(users), err, want)
 		}
 	}
 	identify(t, db, auth.Token{Subject: "Carl"}) // a token without the email does not remove it
-	if users, err := SearchUsers(t.Context(), db, "carl", "", nil, 10); err != nil || len(users) != 1 || users[0].Email == nil || *users[0].Email != "Carl@x" || users[0].Source != "https://sso" {
+	if users, err := SearchUsers(t.Context(), db, UserFilter{Text: "carl"}, nil, 10); err != nil || len(users) != 1 || users[0].Email == nil || *users[0].Email != "Carl@x" || users[0].Source != "https://sso" {
 		t.Errorf("the email of Carl: %+v, %v", users, err)
 	}
 	identify(t, db, auth.Token{Subject: "Carl", Email: "new@x"})
-	if users, err := SearchUsers(t.Context(), db, "carl", "", nil, 10); err != nil || len(users) != 1 || users[0].Name != "Carl" || *users[0].Email != "new@x" {
+	if users, err := SearchUsers(t.Context(), db, UserFilter{Text: "carl"}, nil, 10); err != nil || len(users) != 1 || users[0].Name != "Carl" || *users[0].Email != "new@x" {
 		t.Errorf("the new email of Carl: %+v, %v", users, err)
 	}
 
 	var all []string
-	var after *Found
+	var after *UserPosition
 	for {
-		page, err := SearchUsers(t.Context(), db, "e", "", after, 2)
+		page, err := SearchUsers(t.Context(), db, UserFilter{Text: "e"}, after, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -508,7 +508,7 @@ func TestSearch(t *testing.T) {
 		if len(page) < 2 {
 			break
 		}
-		after = &page[1]
+		after = &UserPosition{ID: page[1].ID, Name: page[1].Name}
 	}
 	if slices.Sort(all); strings.Join(all, " ") != "Abe_100% Bea abel" {
 		t.Errorf("page by page: %q", all)

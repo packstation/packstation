@@ -86,6 +86,9 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 	}
 	write(w, http.StatusOK, struct {
 		User        access.Person       `json:"user"`
+		Email       *string             `json:"email"`
+		UsedAt      *time.Time          `json:"last_used_at"`
+		Accounts    []access.Person     `json:"other_accounts"`
 		Blocked     bool                `json:"blocked"`
 		BlockedAt   *time.Time          `json:"blocked_at"`
 		BlockedBy   *access.Person      `json:"blocked_by"`
@@ -96,8 +99,8 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 		Uploads     any                 `json:"uploads_from,omitempty"`
 		Grants      []access.Grant      `json:"grants"`
 	}{
-		o.User, o.BlockedAt != nil, o.BlockedAt, o.BlockedBy, o.Disabled, append([]access.Group{}, o.Groups...), o.GroupsAt, append([]access.Permission{}, o.Rights.Permissions...),
-		uploadsFrom(o.Rights, o.Uploads), append([]access.Grant{}, o.Grants...),
+		o.User, o.Email, o.UsedAt, o.Accounts, o.BlockedAt != nil, o.BlockedAt, o.BlockedBy, o.Disabled, append([]access.Group{}, o.Groups...), o.GroupsAt, append([]access.Permission{}, o.Rights.Permissions...),
+		uploadsFrom(o.Rights, o.Uploads), o.Grants,
 	})
 	return nil
 }
@@ -107,7 +110,14 @@ func listRoles(w http.ResponseWriter, _ *http.Request, _ caller) error {
 	return nil
 }
 
-func searchText(r *http.Request) (string, error) {
+// searchText returns the search text, or "" to list everything. Only an admin may do that.
+func (a *api) searchText(r *http.Request, c caller) (string, error) {
+	if !r.URL.Query().Has("q") {
+		if c.Can(access.RBACManage) {
+			return "", nil
+		}
+		return "", a.refuseLater(r, c)
+	}
 	q := r.URL.Query().Get("q")
 	if n := utf8.RuneCountInString(q); n < 2 || n > 255 {
 		return "", badRequest("q must have 2 to 255 characters.")
@@ -115,23 +125,44 @@ func searchText(r *http.Request) (string, error) {
 	return q, nil
 }
 
-func (a *api) searchUsers(w http.ResponseWriter, r *http.Request, _ caller) error {
-	text, err := searchText(r)
+func (a *api) searchUsers(w http.ResponseWriter, r *http.Request, c caller) error {
+	query := r.URL.Query()
+	text, err := a.searchText(r, c)
 	if err != nil {
 		return err
 	}
-	source := r.URL.Query().Get("source")
-	if !slices.Contains([]string{"", "provider", "local", "service"}, source) {
-		return badRequest("source must be provider, local or service.")
+	f := access.UserFilter{Text: text, Source: query.Get("source")}
+	if !slices.Contains([]string{"", access.SourceProvider, access.SourcePeople, access.Local, access.Service}, f.Source) {
+		return badRequest("source must be provider, people, local or service.")
 	}
-	limit, after, err := paging[access.Found](r)
+	limit, after, err := paging[access.UserPosition](r)
 	if err != nil {
 		return err
 	}
-	users, err := access.SearchUsers(r.Context(), a.DB, text, source, after, limit+1)
+	if query.Has("group") {
+		if !c.Can(access.RBACManage) {
+			return a.refuseLater(r, c)
+		}
+		g, err := access.ReadGroup(r.Context(), a.DB, query.Get("group"))
+		if err != nil {
+			return groupProblem(err, "group")
+		}
+		f.Group = g.Name
+	}
+	if !c.Can(access.RBACManage) {
+		users, err := access.SearchUsers(r.Context(), a.DB, f, after, limit+1)
+		if err != nil {
+			return err
+		}
+		writePage(w, users, limit, func(last access.Found) access.UserPosition { return access.UserPosition{ID: last.ID, Name: last.Name} })
+		return nil
+	}
+	users, err := access.ListUsers(r.Context(), a.DB, f, after, limit+1)
 	if err != nil {
 		return err
 	}
-	writePage(w, users, limit, func(last access.Found) access.Found { return access.Found{ID: last.ID, Name: last.Name} })
+	writePage(w, users, limit, func(last access.ListedUser) access.UserPosition {
+		return access.UserPosition{ID: last.ID, Name: last.Name, UsedAt: last.UsedAt}
+	})
 	return nil
 }

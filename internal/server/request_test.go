@@ -234,7 +234,7 @@ func TestRightsLostDuringTheRequest(t *testing.T) {
 
 	// The same for a change without a body. The caller is one from before the block.
 	a := &api{Options{DB: db, Log: slog.New(slog.DiscardHandler)}}
-	user, err := access.Identify(t.Context(), db, auth.Token{Issuer: "i", Subject: "root", Groups: []string{"admins"}})
+	user, err := access.Identify(t.Context(), db, auth.Token{Issuer: "i", Subject: "root", Groups: []string{"admins"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,6 +638,50 @@ func TestUserAccess(t *testing.T) {
 	}
 }
 
+// Only an admin gets the whole list, the filter by group, and what the lists say about roles and use.
+func TestListsForAdmins(t *testing.T) {
+	h, _ := newAPI(t)
+	call(t, h, "ada:staff", "GET", "/api/v1/me", "")
+	for _, role := range []string{"releaser", "auditor", "submitter"} {
+		expect(t, role, call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":%q,"group":%q}`, role, role)), 201, "")
+	}
+	staff, _ := call(t, h, admin, "GET", "/api/v1/groups?q=staff", "").items()[0].(map[string]any)["id"].(string)
+	for _, tt := range []struct {
+		path   string
+		others []string // who can search there
+		keys   []string
+	}{
+		{"/api/v1/users?q=ada", []string{"bob:releaser", "bob:auditor"}, []string{"blocked", "last_used_at", "groups_as_of", "grants", "other_accounts"}},
+		{"/api/v1/groups?q=staff", []string{"bob:releaser", "bob:submitter"}, []string{"member_count", "grants"}},
+	} {
+		for _, who := range append(tt.others, admin) {
+			a := call(t, h, who, "GET", tt.path, "")
+			expect(t, who+" "+tt.path, a, 200, "")
+			for _, key := range tt.keys {
+				if _, there := a.items()[0].(map[string]any)[key]; there != (who == admin) {
+					t.Errorf("%s, %s: %s is there: %v", who, tt.path, key, there)
+				}
+			}
+		}
+	}
+	expect(t, "groups for an auditor", call(t, h, "bob:auditor", "GET", "/api/v1/groups?q=staff", ""), 403, "forbidden")
+	for _, path := range []string{"/api/v1/users", "/api/v1/users?group=" + staff, "/api/v1/users?q=ada&group=" + staff} {
+		for _, who := range []string{"bob:releaser", "bob:auditor", "bob:submitter"} {
+			expect(t, who+" "+path, call(t, h, who, "GET", path, ""), 403, "forbidden")
+		}
+		if a := call(t, h, admin, "GET", path, ""); a.Code != 200 || strings.Contains(path, "group") && len(a.items()) != 1 {
+			t.Errorf("%s: %d %s", path, a.Code, a.Body)
+		}
+	}
+	for who, status := range map[string]int{admin: 404, "bob:releaser": 403, "bob:auditor": 403} { // without the permission, nobody can try IDs
+		expect(t, who+", a group that does not exist", call(t, h, who, "GET", "/api/v1/users?q=ada&group=grp_X", ""), status, map[int]string{403: "forbidden", 404: "not_found"}[status])
+	}
+	expect(t, "an empty group", call(t, h, admin, "GET", "/api/v1/users?group=", ""), 400, "bad_request")
+	if a := call(t, h, admin, "GET", "/api/v1/groups/"+staff, ""); a.Code != 200 || fmt.Sprint(a.body["member_count"], a.body["grants"]) != "<nil> []" {
+		t.Errorf("one group: %d %s", a.Code, a.Body)
+	}
+}
+
 func TestLimitedReleaser(t *testing.T) {
 	h, _ := newAPI(t)
 	ada, _ := call(t, h, "ada", "GET", "/api/v1/me", "").body["id"].(string)
@@ -916,7 +960,7 @@ func TestLists(t *testing.T) {
 		expect(t, "member", call(t, h, fmt.Sprintf("member%d:team %d", i, i), "GET", "/api/v1/me", ""), 200, "")
 	}
 	for path, want := range map[string]int{
-		"/api/v1/grants?": 6, "/api/v1/events?": 6, "/api/v1/users?q=member": 5, "/api/v1/groups?q=TEAM": 5, "/api/v1/events?action=grant.create&since=2020-01-01T00:00:00Z": 6,
+		"/api/v1/grants?": 6, "/api/v1/events?": 6, "/api/v1/users?q=member": 5, "/api/v1/users?": 6, "/api/v1/users?source=people": 6, "/api/v1/groups?": 7, "/api/v1/groups?q=TEAM": 5, "/api/v1/events?action=grant.create&since=2020-01-01T00:00:00Z": 6,
 	} {
 		seen := map[string]bool{}
 		for cursor, pages := "", 1; ; pages++ {
@@ -944,7 +988,7 @@ func TestLists(t *testing.T) {
 	for _, path := range []string{
 		"/api/v1/grants?limit=0", "/api/v1/grants?limit=201", "/api/v1/grants?limit=x", "/api/v1/grants?cursor=x", "/api/v1/grants?cursor=bnVsbA",
 		"/api/v1/users?q=ab&cursor=" + base64.RawURLEncoding.EncodeToString([]byte(`{"id":"usr_1","name":"a\u0000"}`)),
-		"/api/v1/users", "/api/v1/users?q=a", "/api/v1/users?q=a%00b", "/api/v1/users?q=%ff%ff", "/api/v1/events?since=yesterday",
+		"/api/v1/users?q=", "/api/v1/users?source=person", "/api/v1/users?q=a", "/api/v1/users?q=a%00b", "/api/v1/users?q=%ff%ff", "/api/v1/events?since=yesterday",
 		"/api/v1/events?actor=usr_1", "/api/v1/events?Result=ok", "/api/v1/events?result=ok;x=1", "/api/v1/events?result=%zz", "/api/v1/events?result=",
 		"/api/v1/events?result", "/api/v1/events?result=ok&result=failed", "/api/v1/me?x=1", "/api/v1/grants?=", "/api/v1/users?q=ab&id=x",
 		"/api/v1/events?filename=" + strings.Repeat("%25", 256), "/api/v1/events?action=" + strings.Repeat("a", 256), "/api/v1/grants?cursor=" + strings.Repeat("a", maxCursor+1),
