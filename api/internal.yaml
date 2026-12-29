@@ -88,9 +88,9 @@ paths:
       operationId: takeJob
       summary: Take a scan
       description: |
-        Name the scanners that work at the moment. You hold the job until `held_until`, and nobody else gets it before that.
+        Say for each scanner whether it works and how old its signatures are. You get a scan only for a scanner that works and whose signatures are new enough for the policy. You hold the job until `held_until`, and nobody else gets it before that.
 
-        Ask at least once a minute, also without work: this is how Central Packstation knows that the worker is running.
+        Ask at least once a minute, also without work or without a scanner that works: this is how Central Packstation knows that the worker is running.
       x-components: [worker]
       requestBody:
         required: true
@@ -101,7 +101,18 @@ paths:
               required: [scanners]
               additionalProperties: false
               properties:
-                scanners: {type: array, minItems: 1, items: {type: string}, description: The worker must be registered for each of them}
+                scanners:
+                  type: array
+                  minItems: 1
+                  description: The worker must be registered for each of them
+                  items:
+                    type: object
+                    required: [name]
+                    additionalProperties: false
+                    properties:
+                      name: {type: string}
+                      works: {type: boolean, default: false}
+                      signature_time: {type: [string, "null"], format: date-time, description: "Without it, you get a scan only if the policy has no limit for the age of the signatures"}
       responses:
         "200":
           description: The job
@@ -121,7 +132,7 @@ paths:
                   bytes: {type: integer, format: int64, minimum: 0}
                   held_until: {type: string, format: date-time}
         "204":
-          description: There is no scan to do
+          description: There is no scan to do for a scanner that is ready
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
         default: {$ref: "#/components/responses/Failed"}

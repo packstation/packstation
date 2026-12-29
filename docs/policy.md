@@ -24,7 +24,7 @@ expireAfter: 24h
 |---|---|
 | `scanners.required` | Scanners that must have scanned the file. The names must match those of your [workers](workers.md). |
 | `scanners.maxEvidenceAge` | Maximum age of a scan result. After that, the file is scanned again before a release. |
-| `scanners.maxSignatureAge` | For each required scanner, the maximum age of its signatures at the time of the scan, or `ignore`. |
+| `scanners.maxSignatureAge` | For each required scanner, the maximum age of its signatures at the time of the scan, or `ignore`. While the signatures are older, files wait. |
 | `suspicious` | For files with the result Suspicious: `deny`, or `review` to let a releaser decide |
 | `unknown` | The same for files that were not fully scanned |
 | `rules` | Optional, see [Rules](#rules) |
@@ -134,6 +134,6 @@ Active releases and copies in progress don't change. To end a release, [revoke i
 
 If the new policy doesn't require a scanner anymore, files stop waiting for it. A scan that is already running isn't cancelled, and its result still counts. If it fails and was the last attempt, the file moves to `INSPECTION_FAILED` and you have to retry it.
 
-If `maxSignatureAge` is too short, files move to `INSPECTION_FAILED` after the new scan. They stay there after you correct the policy. Select **Scan again** for each file, or call `POST /api/v1/submissions/{id}/retry`.
+If the signatures of a scanner are older than the new `maxSignatureAge`, files wait for their scan. It starts after an update of the signatures, or after you allow older ones.
 
 If you change only comments or the layout, the files aren't evaluated again.

@@ -32,7 +32,8 @@ type fake struct {
 	jobs    []job
 	content []byte
 	calls   []string // without the ones that extend a job or got none
-	asked   int
+	asked   int      // with a scanner that works
+	said    string   // about the scanner, in the last question for a job
 	tests   int
 
 	get     func(ctx context.Context) (io.ReadCloser, error)
@@ -55,11 +56,16 @@ func (f *fake) Call(ctx context.Context, method, path string, in, out any) error
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if path == "/internal/v1/jobs" {
-		f.asked++
-		if s := fmt.Sprint(in); method != http.MethodPost || s != "map[scanners:["+f.Name()+"]]" {
-			f.calls = append(f.calls, "asks for "+s)
+		body, _ := json.Marshal(in)
+		f.said = string(body)
+		works := strings.Contains(f.said, `"works":true`)
+		if works {
+			f.asked++
 		}
-		if len(f.jobs) > 0 {
+		if method != http.MethodPost || !strings.Contains(f.said, `"name":"`+f.Name()+`"`) {
+			f.calls = append(f.calls, "asks for "+f.said)
+		}
+		if len(f.jobs) > 0 && works {
 			*out.(*job) = f.jobs[0]
 			f.jobs = f.jobs[1:]
 		}
@@ -98,7 +104,9 @@ func (f *fake) Version(context.Context) (scanner.Version, error) {
 		v.SignatureTime = time.Time{}
 	}
 	if f.version != nil {
-		return v, f.version()
+		if err := f.version(); err != nil {
+			return scanner.Version{}, err
+		}
 	}
 	return v, nil
 }
@@ -306,7 +314,7 @@ func TestFailures(t *testing.T) {
 	}
 }
 
-// A worker that does not know whether its scanner works does not even ask for a job.
+// Without a scanner, a worker says so and gets no job: Central Packstation knows that the worker itself is there.
 func TestNoJobsWithoutAScanner(t *testing.T) {
 	fast(t)
 	var broken, wrong atomic.Bool
@@ -325,27 +333,32 @@ func TestNoJobsWithoutAScanner(t *testing.T) {
 		}
 		return nil
 	}
+	says := func(what string) func() bool {
+		return func() bool {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return f.said == `{"scanners":[{"name":"clamav",`+what+`}]}`
+		}
+	}
+	const dated = `"signature_time":"2026-12-13T06:26:32Z",`
 	f.addJob("job_1", time.Hour)
 	log, stop := start(t, f, func(w *Worker) { w.Parallel = 3 })
-	time.Sleep(50 * time.Millisecond)
-	if asked, tests, _ := f.count(); asked != 0 || tests != 0 {
-		t.Errorf("without a scanner: %d questions, %d tests", asked, tests)
+	until(t, "a question without a scanner", says(`"works":false`))
+	if _, tests, n := f.count(); tests != 0 || n != 0 {
+		t.Errorf("without a scanner: %d tests, %d scans", tests, n)
 	}
 	broken.Store(false)
+	until(t, "a question with wrong settings", says(dated+`"works":false`))
 	time.Sleep(120 * time.Millisecond)
-	if asked, tests, _ := f.count(); asked != 0 || tests < 1 || tests > 4 {
-		t.Errorf("with wrong settings: %d questions, %d tests", asked, tests)
+	if _, tests, n := f.count(); tests < 1 || tests > 4 || n != 0 {
+		t.Errorf("with wrong settings: %d tests, %d scans", tests, n)
 	}
 	wrong.Store(false)
 	until(t, "a scan", func() bool { _, _, n := f.count(); return n == 1 })
+	until(t, "a question with a scanner", says(dated+`"works":true`))
 	_, before, _ := f.count()
 	broken.Store(true)
-	time.Sleep(30 * time.Millisecond)
-	asked, _, _ := f.count()
-	time.Sleep(30 * time.Millisecond)
-	if again, _, _ := f.count(); again != asked {
-		t.Error("it asks for jobs while the scanner is gone")
-	}
+	until(t, "a question after the scanner has gone", says(`"works":false`))
 	broken.Store(false)
 	until(t, "another test", func() bool { _, tests, _ := f.count(); return tests == before+1 })
 	stop()

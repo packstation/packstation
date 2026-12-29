@@ -109,13 +109,12 @@ func (p *Policy) Evaluate(in Input) Decision {
 		}
 	}
 	for _, s := range p.Scanners.Required {
-		limit, enforced := p.signatureLimit(s)
 		switch e := newest(s); {
 		case e == nil:
 			return decide(Indeterminate, evidenceMissing, s, "")
 		case !in.At.Before(e.FinishedAt.Add(p.Scanners.MaxEvidenceAge)):
 			return decide(Indeterminate, evidenceTooOld, s, "")
-		case enforced && (e.SignatureTime == nil || e.FinishedAt.Sub(*e.SignatureTime) > limit):
+		case p.ScannerState(s, true, e.SignatureTime, e.FinishedAt) != ScannerReady:
 			return decide(Indeterminate, signaturesTooOld, s, "")
 		}
 	}
@@ -285,6 +284,33 @@ func (r rule) covers(in Input) bool {
 		(!empty || r.Release != automatic)
 }
 
+// ScannerState says whether a scan can start.
+type ScannerState string
+
+// The states of a scanner.
+const (
+	ScannerReady      ScannerState = "ready"
+	ScannerNotReady   ScannerState = "not_ready"          // it is loading, down, or failed its test
+	SignaturesTooOld  ScannerState = "signatures_too_old" // for the policy
+	SignaturesUndated ScannerState = "signatures_undated" // it does not say how old they are, and the policy has a limit
+)
+
+// ScannerState says whether a scan that starts at this time could count, from what a worker says about its scanner. No
+// signatures are too old for a scanner that the policy does not require.
+func (p *Policy) ScannerState(scanner string, works bool, signatures *time.Time, at time.Time) ScannerState {
+	limit, enforced := p.signatureLimit(scanner)
+	enforced = enforced && slices.Contains(p.Scanners.Required, scanner)
+	switch {
+	case !works:
+		return ScannerNotReady
+	case enforced && signatures == nil:
+		return SignaturesUndated
+	case enforced && at.Sub(*signatures) > limit:
+		return SignaturesTooOld
+	}
+	return ScannerReady
+}
+
 // TooOld reports whether a new scan can lead to another outcome, because only the age of a result decided.
 func (d Decision) TooOld() bool { return d.Code == evidenceTooOld }
 
@@ -335,10 +361,10 @@ func (d Decision) Next(h History) (next Next, reason string) {
 	case Deny:
 		return Reject, ""
 	}
-	// A result is missing if the policy asks for another scanner than at the time of the scan. Signatures that were new enough
-	// then can be too old for another policy. Without a change, another scan at once would have the same ones, and a second
-	// scan in a row would not help either.
-	if (d.TooOld() || d.Code == evidenceMissing || d.Code == signaturesTooOld) && h.Changed || (d.TooOld() || d.Code == evidenceMissing) && !h.Repeated {
+	// A result is missing if the policy asks for another scanner than at the time of the scan. Signatures can become too old
+	// during a scan; the next one starts only with newer ones. Without a change of the policy, a second new scan in a row
+	// would not help.
+	if (d.TooOld() || d.Code == evidenceMissing || d.Code == signaturesTooOld) && (h.Changed || !h.Repeated) {
 		return ScanAgain, ""
 	}
 	return Fail, ""

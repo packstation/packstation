@@ -28,7 +28,7 @@ func TestNext(t *testing.T) {
 		{"too old again", Decision{Outcome: Indeterminate, Code: evidenceTooOld}, History{Repeated: true}, Fail, ""},
 		{"missing", Decision{Outcome: Indeterminate, Code: evidenceMissing}, History{}, ScanAgain, ""},
 		{"missing again", Decision{Outcome: Indeterminate, Code: evidenceMissing}, History{Repeated: true}, Fail, ""},
-		{"old signatures", Decision{Outcome: Indeterminate, Code: signaturesTooOld}, History{}, Fail, ""},
+		{"old signatures", Decision{Outcome: Indeterminate, Code: signaturesTooOld}, History{}, ScanAgain, ""},
 		{"old signatures for a new policy", Decision{Outcome: Indeterminate, Code: signaturesTooOld}, History{Changed: true}, ScanAgain, ""},
 		{"and again", Decision{Outcome: Indeterminate, Code: signaturesTooOld}, History{Repeated: true}, Fail, ""},
 		{"missing for the next policy", Decision{Outcome: Indeterminate, Code: evidenceMissing}, History{Changed: true, Repeated: true}, ScanAgain, ""},
