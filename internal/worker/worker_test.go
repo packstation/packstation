@@ -452,7 +452,7 @@ func TestCheckEveryHour(t *testing.T) {
 	}
 	f.check, f.test = fails, fails
 	log, stop := start(t, f, nil)
-	until(t, "three checks", func() bool { return f.checks.Load() == 3 })
+	until(t, "three checks", func() bool { return f.checks.Load() >= 3 })
 	if asked, tests, _ := f.count(); tests != 1 || asked < 8 {
 		t.Errorf("%d tests, %d questions", tests, asked)
 	}
@@ -474,6 +474,34 @@ func TestCheckEveryHour(t *testing.T) {
 	if n := strings.Count(log.String(), "takes no jobs\" error=\"the last rule is missing"); n != 1 {
 		t.Errorf("%d lines in %s", n, log)
 	}
+}
+
+// The same without a running worker, so nothing here depends on how long something takes.
+func TestReady(t *testing.T) {
+	var broken error
+	fails := func() error { return broken }
+	f := &fake{check: fails, test: fails}
+	w := &Worker{Engine: f, Log: slog.New(slog.DiscardHandler)}
+	step := func(what string, want error, checks, tests int) {
+		t.Helper()
+		_, err := w.ready(t.Context())
+		if _, n, _ := f.count(); !errors.Is(err, want) || int(f.checks.Load()) != checks || n != tests {
+			t.Errorf("%s: %v with %d checks and %d tests, want %v with %d and %d", what, err, f.checks.Load(), n, want, checks, tests)
+		}
+	}
+	step("the start", nil, 0, 1)
+	step("soon after it", nil, 0, 1)
+	w.checked = time.Now().Add(-again)
+	step("an hour later", nil, 1, 1)
+	step("soon after the check", nil, 1, 1)
+	w.checked, broken = time.Now().Add(-again), errors.New("the last rule is missing")
+	step("a check that fails", broken, 2, 1)
+	was := broken
+	broken = nil
+	step("soon after that", was, 2, 1)
+	w.nextTest = time.Now()
+	step("the full test", nil, 2, 2)
+	step("it works again", nil, 2, 2)
 }
 
 // The scanner goes on with a file that it has received, so the worker takes no other job until it has an answer.

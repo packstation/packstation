@@ -90,6 +90,7 @@ func TestValues(t *testing.T) {
 			('cmp_secret5', 'worker', 'secret-started', '{clamav}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),
 			('cmp_secret6', 'worker', 'secret-removed', '{gone}', now(), now(), now(), now() + interval '1 hour', now(), NULL),
 			('cmp_secret7', 'worker', 'secret-old', '{clamav}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),
+			('cmp_secretS', 'substation', 'secret-substation', '{}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),
 			('cmp_secret8', 'worker', 'secret-undated', '{clamav}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),
 			('cmp_secret9', 'worker', 'secret-down', '{clamav,other}', now(), NULL, now(), now() + interval '2 days', NULL, NULL)`,
 		// Another worker has said nothing yet. Nobody asks how old the signatures of "other" are.

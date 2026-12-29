@@ -113,7 +113,7 @@ groups:
       - alert: PackstationScannerNotReady
         expr: packstation_workers{state=~"not_ready|signatures_.*"} > 0
         for: 15m
-        annotations: {summary: "A worker gets no scans, because its scanner does not work or its signatures are too old"}
+        annotations: {summary: "A scanner of a worker gets no scans, because it does not work or its signatures are too old"}
       - alert: PackstationSignaturesOld
         expr: packstation_signature_age_seconds > 36 * 3600
         annotations: {summary: "The signatures of {{ $labels.scanner }} are not updated"}

@@ -300,25 +300,26 @@ func TestTest(t *testing.T) {
 		answers [8]string
 		want    string // "": the daemon works
 	}{
-		"right":                      {[8]string{virus, enc, closed, behind, disk, lzma, virus, size}, ""},
-		"other size limit":           {[8]string{virus, enc, closed, behind, disk, lzma, virus, "Heuristics.Limits.Exceeded.MaxFileSize"}, ""},
-		"no signatures":              {[8]string{"", enc, closed, behind, disk, lzma, virus, size}, "does not find the test virus (CLEAN)"},
-		"all is suspicious":          {[8]string{"Heuristics.X", enc, closed, behind, disk, lzma, virus, size}, "does not find the test virus (SUSPICIOUS)"},
-		"no AlertEncrypted":          {[8]string{virus, "", closed, behind, disk, lzma, virus, size}, "set AlertEncrypted to yes"},
-		"encrypted as a virus":       {[8]string{virus, virus, closed, behind, disk, lzma, virus, size}, "set AlertEncrypted to yes"},
-		"encrypted as a limit":       {[8]string{virus, size, closed, behind, disk, lzma, virus, size}, "set AlertEncrypted to yes"},
-		"no AlertExceedsMax":         {[8]string{virus, enc, closed, behind, disk, lzma, virus, ""}, "set AlertExceedsMax to yes, and StreamMaxLength, MaxFileSize and MaxScanSize to 2047M"},
-		"large as another gap":       {[8]string{virus, enc, closed, behind, disk, lzma, virus, enc}, "set AlertExceedsMax to yes"},
-		"MaxScanTime too short":      {[8]string{virus, enc, closed, behind, disk, lzma, virus, "Heuristics.Limits.Exceeded.MaxScanTime"}, "MaxScanTime"},
-		"no packstation.ldb":         {[8]string{virus, enc, "", behind, disk, lzma, virus, size}, "copy packstation.ldb"},
-		"only encrypted":             {[8]string{virus, enc, enc, behind, disk, lzma, virus, size}, "copy packstation.ldb"},
-		"no packstation.yar":         {[8]string{virus, enc, closed, "", disk, lzma, virus, size}, "copy packstation.yar"},
-		"only packstation.ldb":       {[8]string{virus, enc, closed, closed, disk, lzma, virus, size}, "copy packstation.yar"},
-		"no PCREMaxFileSize":         {[8]string{virus, enc, closed, behind, disk, lzma, "", size}, "set PCREMaxFileSize to 2047M"},
-		"the end is a gap":           {[8]string{virus, enc, closed, behind, disk, lzma, closed, size}, "set PCREMaxFileSize to 2047M"},
-		"packstation.ldb is cut":     {[8]string{virus, enc, closed, behind, "", lzma, virus, size}, "does not have all rules of packstation.ldb (CLEAN)"},
-		"packstation.yar is cut":     {[8]string{virus, enc, closed, behind, disk, "", virus, size}, "does not have all rules of packstation.yar (CLEAN)"},
-		"another rule than the last": {[8]string{virus, enc, closed, behind, disk, behind, virus, size}, "does not have all rules of packstation.yar"},
+		"right":                       {[8]string{virus, enc, closed, behind, disk, lzma, virus, size}, ""},
+		"other size limit":            {[8]string{virus, enc, closed, behind, disk, lzma, virus, "Heuristics.Limits.Exceeded.MaxFileSize"}, ""},
+		"no signatures":               {[8]string{"", enc, closed, behind, disk, lzma, virus, size}, "does not find the test virus (CLEAN)"},
+		"all is suspicious":           {[8]string{"Heuristics.X", enc, closed, behind, disk, lzma, virus, size}, "does not find the test virus (SUSPICIOUS)"},
+		"no AlertEncrypted":           {[8]string{virus, "", closed, behind, disk, lzma, virus, size}, "set AlertEncrypted to yes"},
+		"encrypted as a virus":        {[8]string{virus, virus, closed, behind, disk, lzma, virus, size}, "set AlertEncrypted to yes"},
+		"encrypted as a limit":        {[8]string{virus, size, closed, behind, disk, lzma, virus, size}, "set AlertEncrypted to yes"},
+		"no AlertExceedsMax":          {[8]string{virus, enc, closed, behind, disk, lzma, virus, ""}, "set AlertExceedsMax to yes, and StreamMaxLength, MaxFileSize and MaxScanSize to 2047M"},
+		"large as another gap":        {[8]string{virus, enc, closed, behind, disk, lzma, virus, enc}, "set AlertExceedsMax to yes"},
+		"MaxScanTime too short":       {[8]string{virus, enc, closed, behind, disk, lzma, virus, "Heuristics.Limits.Exceeded.MaxScanTime"}, "MaxScanTime"},
+		"no packstation.ldb":          {[8]string{virus, enc, "", behind, disk, lzma, virus, size}, "copy packstation.ldb"},
+		"only encrypted":              {[8]string{virus, enc, enc, behind, disk, lzma, virus, size}, "copy packstation.ldb"},
+		"no packstation.yar":          {[8]string{virus, enc, closed, "", disk, lzma, virus, size}, "copy packstation.yar"},
+		"only packstation.ldb":        {[8]string{virus, enc, closed, closed, disk, lzma, virus, size}, "copy packstation.yar"},
+		"no PCREMaxFileSize":          {[8]string{virus, enc, closed, behind, disk, lzma, "", size}, "set PCREMaxFileSize to 2047M"},
+		"the end is a gap":            {[8]string{virus, enc, closed, behind, disk, lzma, closed, size}, "set PCREMaxFileSize to 2047M"},
+		"packstation.ldb is cut":      {[8]string{virus, enc, closed, behind, "", lzma, virus, size}, "does not have all rules of packstation.ldb (CLEAN)"},
+		"packstation.yar is cut":      {[8]string{virus, enc, closed, behind, disk, "", virus, size}, "does not have all rules of packstation.yar (CLEAN)"},
+		"another rule than the last":  {[8]string{virus, enc, closed, behind, disk, behind, virus, size}, "does not have all rules of packstation.yar"},
+		"a signature before the last": {[8]string{virus, enc, closed, behind, closed, lzma, virus, size}, "does not have all rules of packstation.ldb (UNKNOWN)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -371,7 +372,7 @@ func TestTheLastRules(t *testing.T) {
 		"packstation.ldb": {`(?m)^([^#;\s][^;]*);`, clamav.LastSignature},
 		"packstation.yar": {`(?m)^rule (\w+)`, strings.TrimPrefix(clamav.LastRule, "YARA.")},
 	} {
-		content, err := os.ReadFile("../../deploy/" + file)
+		content, err := os.ReadFile("../../deploy/" + file) // #nosec G304 -- one of the two names above
 		if err != nil {
 			t.Fatal(err)
 		}
