@@ -186,7 +186,7 @@ function startPicker(picker) {
   };
   const open = (yes) => { list.hidden = !yes; box.setAttribute('aria-expanded', String(yes)); if (!yes) mark(null); };
 
-  let asked = 0, timer;
+  let asked = 0, timer, old = false; // the list belongs to the text before
   const search = async () => {
     clearTimeout(timer); // Enter does not wait for it
     const mine = ++asked, q = box.value.trim();
@@ -204,11 +204,13 @@ function startPicker(picker) {
     const chosen = [...picked.querySelectorAll('input')].map((i) => i.value);
     [...list.children].forEach((o, i) => { o.id = `${list.id}-${i}`; if (chosen.includes(o.dataset.value)) o.remove(); });
     open(list.children.length > 0);
-    // With an unknown name in the list, only a full match is marked: Enter must not choose another group by accident.
-    // Nor one of two people with the same name.
-    const called = (title) => [...list.children].filter((o) => !o.querySelector('.typed') && o.dataset.title.toLowerCase() === title.toLowerCase());
-    const same = called(q), first = same[0] ?? (list.querySelector('.typed') ? null : list.firstElementChild);
-    mark(!q || first && called(first.dataset.title).length > 1 ? null : first);
+    old = false;
+    // Enter chooses what is marked: the only option, or a full name that nobody else has. Of several, it chooses none.
+    // A name that is not known is never marked.
+    const all = [...list.children], known = all.filter((o) => !o.querySelector('.typed')), same = known.filter((o) => o.dataset.title.toLowerCase() === q.toLowerCase());
+    const sure = same.length === 1 ? same : all.length === 1 ? known : [];
+    mark(q ? sure[0] : null);
+    if (all.length > 1) said.textContent = `${all.length} found`; // often none is marked, and then nothing else is read out
   };
 
   const tidy = () => { box.hidden = one && picked.children.length > 0; picker.dispatchEvent(new Event('picked', { bubbles: true })); };
@@ -236,7 +238,7 @@ function startPicker(picker) {
 
   box.addEventListener('input', () => {
     clearTimeout(timer); asked++;
-    mark(null); // the list still belongs to the text before, and Enter must not choose from it
+    old = true; mark(null); said.textContent = ''; // Enter must not choose from the old list
     timer = setTimeout(search, 150);
   });
   box.addEventListener('blur', () => { asked++; open(false); });
@@ -250,7 +252,7 @@ function startPicker(picker) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (list.hidden) search();
-      else mark(all[at < 0 ? (e.key === 'ArrowDown' ? 0 : all.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]);
+      else if (!old) mark(all[at < 0 ? (e.key === 'ArrowDown' ? 0 : all.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]);
     }
   });
   [...picked.children].forEach(addRemove);
