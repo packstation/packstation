@@ -42,6 +42,8 @@ Set `$token` to an access token of your identity provider or to the token of a s
 
 Send the file itself as the body. Packstation rejects forms, so do not use `-F` or `-d`.
 
+To see the state of the file, use `GET /api/v1/submissions/{id}`. After the release, `released_to` shows who can download it: you, groups, and the number of other users.
+
 ## If an upload with the API fails
 
 Send the whole file again to the same submission. You have one hour after you created it. After that, Packstation cancels the submission and you create a new one.

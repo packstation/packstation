@@ -38,19 +38,20 @@ var Statuses = []string{Active, Paused, Revoked, Expired}
 
 // Info is a release as it is shown.
 type Info struct {
-	ID           string            `json:"id"`
-	Submission   string            `json:"submission_id"`
-	Status       string            `json:"status"`
-	Downloadable bool              `json:"downloadable"`
-	Confirmable  bool              `json:"confirmable"`
-	Filename     string            `json:"filename"`
-	Digest       submission.Digest `json:"digest"`
-	Bytes        int64             `json:"bytes"`
-	Uploader     access.Person     `json:"uploader"`
-	Destinations []Destination     `json:"destinations"`
-	ReleasedAt   time.Time         `json:"released_at"`
-	ExpiresAt    time.Time         `json:"expires_at"`
-	*Decision                      // nil without releases:read
+	ID           string                 `json:"id"`
+	Submission   string                 `json:"submission_id"`
+	Status       string                 `json:"status"`
+	Downloadable bool                   `json:"downloadable"`
+	Confirmable  bool                   `json:"confirmable"`
+	Filename     string                 `json:"filename"`
+	Digest       submission.Digest      `json:"digest"`
+	Bytes        int64                  `json:"bytes"`
+	Uploader     access.Person          `json:"uploader"`
+	Destinations []Destination          `json:"destinations"`
+	ReleasedAt   time.Time              `json:"released_at"`
+	ExpiresAt    time.Time              `json:"expires_at"`
+	*Decision                           // nil without releases:read
+	ReleasedTo   *submission.ReleasedTo `json:"released_to,omitempty"` // only for the uploader
 
 	audience *workflow.Audience
 }
@@ -194,7 +195,7 @@ func read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs,
 	if err != nil {
 		return nil, fmt.Errorf("read releases: %w", err)
 	}
-	all, err := pgx.CollectRows(rows, scan)
+	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Info, error) { return scan(row, user) })
 	if err != nil {
 		return nil, fmt.Errorf("read releases: %w", err)
 	}
@@ -210,11 +211,14 @@ func read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs,
 		if all[i].Decision != nil {
 			all[i].Audience = named[i]
 		}
+		if all[i].Uploader.ID == user.ID {
+			all[i].ReleasedTo = named[i].For(user.ID)
+		}
 	}
 	return all, nil
 }
 
-func scan(row pgx.CollectableRow) (i Info, err error) {
+func scan(row pgx.CollectableRow, user access.User) (i Info, err error) {
 	var changed time.Time
 	var member, full bool
 	var uploader, releaser [4]*string
@@ -243,7 +247,10 @@ func scan(row pgx.CollectableRow) (i Info, err error) {
 	}
 	if full {
 		d.PolicyVersion, d.ReleasedBy = fmt.Sprintf("policy-%d", version), access.NewPerson(releaser[0], releaser[1], releaser[2], releaser[3])
-		i.Decision, i.audience = &d, &audience
+		i.Decision = &d
+	}
+	if full || i.Uploader.ID == user.ID {
+		i.audience = &audience
 	}
 	return i, nil
 }

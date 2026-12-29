@@ -98,6 +98,7 @@ type Submission struct {
 	Authorization  **Authorization `json:"authorization,omitempty"`
 	OwnUpload      *bool           `json:"own_upload,omitempty"` // left out if the caller cannot release the file
 	ReleaseID      *string         `json:"release_id"`
+	ReleasedTo     **ReleasedTo    `json:"released_to,omitempty"` // of the newest release. Left out if the caller is not the uploader, null without a release.
 	ReleaseAgain   *time.Time      `json:"release_again_until"`
 	CreatedAt      time.Time       `json:"created_at"`
 	StateChangedAt time.Time       `json:"state_changed_at"`
@@ -105,6 +106,7 @@ type Submission struct {
 
 	groups   []string
 	audience *workflow.Audience
+	released *workflow.Audience // only for the uploader
 }
 
 // Uploader is who created a submission.
@@ -131,6 +133,29 @@ type Audience struct {
 	Uploader bool            `json:"uploader"`
 	Users    []access.Person `json:"users"`
 	Groups   []access.Group  `json:"groups"`
+}
+
+// ReleasedTo is what an uploader sees of an Audience. They cannot search users, so it does not name any.
+type ReleasedTo struct {
+	Uploader    bool           `json:"uploader"`
+	Groups      []access.Group `json:"groups"`
+	OtherPeople int            `json:"other_people"`
+}
+
+// For returns what the uploader sees. nil stays nil.
+func (a *Audience) For(uploader string) *ReleasedTo {
+	if a == nil {
+		return nil
+	}
+	to := &ReleasedTo{Uploader: a.Uploader, Groups: a.Groups}
+	for _, u := range a.Users {
+		if u.ID == uploader {
+			to.Uploader = true
+		} else {
+			to.OtherPeople++
+		}
+	}
+	return to
 }
 
 // Evaluation is what the policy said about a submission.
@@ -342,14 +367,16 @@ func (m *Submissions) Count(ctx context.Context, user access.User, releasable bo
 func (m *Submissions) read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs, condition string) ([]Submission, error) {
 	args["keep"] = m.KeepFinished.Seconds()
 	args["keep_waiting"] = m.KeepWaiting.Seconds()
+	args["me"] = user.ID
 	rows, err := db.Query(ctx, `
 		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.created_at, s.state_changed_at, `+waitsUntil+`,
 			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), r.id,
+			(SELECT e.audience FROM authorizations a JOIN evaluations e ON e.id = a.evaluation_id WHERE a.id = r.authorization_id AND s.uploader = @me),
 			CASE WHEN s.state = 'EXPIRED' AND o.removed_at IS NULL AND s.state_changed_at > clock_timestamp() - make_interval(secs => @keep) THEN s.state_changed_at + make_interval(secs => @keep) END,
 			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until, v.expire_after,
 			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id), `+access.ResponsibleColumns+`,
 			z.id, z.audience, z.destinations, z.expires_at
-		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN service_accounts a ON a.user_id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN LATERAL (SELECT id FROM releases WHERE submission_id = s.id ORDER BY seq DESC LIMIT 1) r ON true
+		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN service_accounts a ON a.user_id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN LATERAL (SELECT id, authorization_id FROM releases WHERE submission_id = s.id ORDER BY seq DESC LIMIT 1) r ON true
 			LEFT JOIN LATERAL `+policy.CurrentEvaluation("s.id")+` v ON true
 			LEFT JOIN LATERAL (
 				SELECT a.id, e.audience, e.destinations, a.expires_at
@@ -382,7 +409,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	var authorization *string
 	var z Authorization
 	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt, &s.CancelledAfter,
-		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID, &s.ReleaseAgain,
+		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID, &s.released, &s.ReleaseAgain,
 		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.ExpireAfter, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers,
 		&authorization, &z.audience, &z.Destinations, &z.ExpiresAt)
 	if err != nil {
@@ -398,6 +425,9 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 		s.Authorization = &used
 	} else if s.State.ReasonHidden() {
 		s.StateReason = nil
+	}
+	if s.Uploader.ID == user.ID {
+		s.ReleasedTo = new(*ReleasedTo)
 	}
 	file.Uploader, file.UploaderGroups, file.CreatedAt = s.Uploader.ID, s.groups, s.CreatedAt
 	if user.CanOn(file, access.SubmissionsRelease) {
@@ -442,6 +472,9 @@ func addNames(ctx context.Context, db querier, all []Submission) error {
 		s := &all[i]
 		s.UploaderGroups = pick(s.groups, n.groups)
 		s.Audience = n.audience(s.audience)
+		if s.ReleasedTo != nil {
+			*s.ReleasedTo = n.audience(s.released).For(s.Uploader.ID)
+		}
 		if s.Evaluation != nil {
 			s.Evaluation.Audience = n.audience(s.Evaluation.audience)
 		}
@@ -509,7 +542,7 @@ func (n names) audience(a *workflow.Audience) *Audience {
 }
 
 func (s Submission) audiences() []*workflow.Audience {
-	all := []*workflow.Audience{s.audience}
+	all := []*workflow.Audience{s.audience, s.released}
 	if s.Evaluation != nil {
 		all = append(all, s.Evaluation.audience)
 	}
