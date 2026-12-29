@@ -100,6 +100,10 @@ func TestNameGroup(t *testing.T) {
 			t.Errorf("%v: %d %v, sent %s", tt, w.Code, w.Header(), f.changes())
 		}
 	}
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/groups/grp_0": `200 {"id":"grp_0","name":"local:everyone"}`})
+	if w := post(h, "/access/groups/grp_0/name", "display_name", "All"); w.Header().Get("Location") != "/access/groups" || f.changes() != "" {
+		t.Errorf("everyone: %d %v, sent %s", w.Code, w.Header(), f.changes())
+	}
 	for _, id := range []string{"grp_1", "grp_2"} {
 		answers["PATCH /api/v1/groups/"+id] = fmt.Sprintf(invalid, "display_name", "Another group has this name.")
 		h, _, _ := newUI(t, answers)
