@@ -1,5 +1,6 @@
 {{define "content"}}{{with .Page}}{{template "parcels" .}}
 {{with .Problem}}<div class="notice t-wait gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong></div></div>{{end}}
+{{template "search" .}}
 {{if .Files}}<table class="table"><caption class="vh">Files released to you, newest first</caption>
 <thead><tr><th scope="col" class="w-file">File</th><th scope="col">Uploaded by</th><th scope="col" class="w-day">Released</th><th scope="col" class="w-digest wide-only">SHA-256</th><th scope="col">Until</th><th scope="col" class="w-act"><span class="vh">Download</span></th></tr></thead><tbody>
 {{range .Files}}<tr><td><span class="fn"><bdi>{{visible .Name}}</bdi></span><small class="value">{{.Size}}</small><div class="tablet-only">{{template "sha" (.Sum "SHA-256")}}</div></td>
@@ -10,7 +11,8 @@
 <td class="end">{{if not $.Me.Restoring}}<a class="btn" href="{{.Address}}">{{template "icon" "download"}}Download<span class="vh">: {{visible .Name}}</span></a>{{end}}</td></tr>
 {{end}}</tbody></table>
 <details class="help gap-over"><summary>Compare the SHA-256</summary><p>Linux: <span class="value">sha256sum FILE</span></p><p>macOS: <span class="value">shasum -a 256 FILE</span></p><p>Windows: <span class="value">Get-FileHash FILE</span></p></details>
+{{else if .Search}}<div class="blank"><h2>Nothing found</h2></div>
 {{else}}<div class="blank"><h2>Nothing released to you</h2>{{if .NoGroups}}<p>Your sign-in named no groups. If that is wrong, ask an administrator.</p>{{end}}</div>{{end}}
-{{if or .Older .Newest}}<p class="foot">{{if .Newest}}<a class="btn" href="{{.Newest}}">Newest files</a>{{end}}{{if .Older}}<a class="btn older" href="{{.Older}}">Older files</a>{{end}}</p>{{end}}{{end}}{{end}}
+{{template "turn" .}}{{end}}{{end}}
 
 {{define "sha"}}<details class="sha"><summary>{{with .Label}}{{.}} {{end}}<span class="value">{{.Short}}</span></summary><span class="value digest" id="{{.ID}}">{{range fours .Value}}<span>{{.}}</span><wbr>{{end}}</span><button class="btn" type="button" data-copies="{{.ID}}" hidden><span aria-live="polite">Copy</span></button></details>{{end}}

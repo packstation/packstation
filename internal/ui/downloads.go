@@ -64,34 +64,26 @@ func (r release) Sum(label string) sum {
 
 type downloadsPage struct {
 	parcels
-	Files         []release
-	Older, Newest string
-	NoGroups      bool   // the sign-in named none, so files for a group do not arrive
-	Problem       string // with the file somebody wanted
+	listing
+	Files    []release
+	NoGroups bool   // the sign-in named none, so files for a group do not arrive
+	Problem  string // with the file somebody wanted
 }
 
 func (u *ui) showDownloads(v *visit) error { return u.drawDownloads(v, http.StatusOK, "") }
 
 func (u *ui) drawDownloads(v *visit, status int, problem string) error {
-	q := url.Values{"downloadable": {"true"}, "limit": {"50"}}
-	cursor := v.r.URL.Query().Get("cursor")
-	if cursor != "" {
-		q.Set("cursor", cursor)
-	}
+	page := downloadsPage{parcels: v.parcels(false), listing: v.list("/downloads", "Filename", ""), Problem: problem, NoGroups: v.me.GroupNames() == "" && v.me.Source.ID != "local"}
+	page.First, page.More = "Newest files", "Older files"
 	var found struct {
 		Items []release `json:"items"`
 		Next  *string   `json:"next_cursor"`
 	}
-	if err := v.call(http.MethodGet, "/api/v1/releases?"+q.Encode(), nil, &found); err != nil {
+	if err := v.call(http.MethodGet, "/api/v1/releases?"+page.ask(url.Values{"downloadable": {"true"}}, "filename", 1).Encode(), nil, &found); err != nil {
 		return err
 	}
-	page := downloadsPage{parcels: v.parcels(false), Files: found.Items, Problem: problem, NoGroups: v.me.GroupNames() == "" && v.me.Source.ID != "local"}
-	if found.Next != nil {
-		page.Older = "/downloads?" + url.Values{"cursor": {*found.Next}}.Encode()
-	}
-	if cursor != "" {
-		page.Newest = "/downloads"
-	}
+	page.Files = found.Items
+	page.answered(len(page.Files), found.Next)
 	return v.show(status, "downloads", parcelsTitle, page)
 }
 

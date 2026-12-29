@@ -127,7 +127,7 @@ func TestOrderOfMembers(t *testing.T) {
 	}
 }
 
-// The API searches the own uploads and the members of a directory group.
+// The API searches the own uploads, the received files and the members of a directory group.
 func TestListsOfTheAPI(t *testing.T) {
 	file := sub("sub_%[1]d", "RELEASED", "f-%03[1]d.bin", "")
 	next := func(list, cursor string) string {
@@ -146,6 +146,21 @@ func TestListsOfTheAPI(t *testing.T) {
 	hasNot(t, "one letter is enough", ask(h, "GET", "/files?q=f").Body.String(), "Enter at least", "minlength")
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, myFiles: many(shortList, file)})
 	hasNot(t, "short", ask(h, "GET", "/files").Body.String(), `role="search"`)
+
+	one := rel("active", `,"id":"rel_%[1]d","filename":"r-%03[1]d.bin"`)
+	const received = "GET /api/v1/releases?downloadable=true&filename="
+	h, _, _ = newUI(t, map[string]string{
+		"GET /api/v1/me": anAuditor, myDownloads: next(many(3, one), "n"), received + "r&limit=50": next(many(2, one), "m"),
+		"GET /api/v1/releases?cursor=m&downloadable=true&filename=r&limit=50": many(1, one), received + "zz&limit=50": noGrants,
+	})
+	has(t, "received", ask(h, "GET", "/downloads").Body.String(), `<label for="q">Filename</label>`, `href="/downloads?cursor=n">Older files`)
+	has(t, "search", ask(h, "GET", "/downloads?q=r").Body.String(), "r-002.bin", `href="/downloads?cursor=m&amp;q=r">Older files`)
+	has(t, "older", ask(h, "GET", "/downloads?q=r&cursor=m").Body.String(), "r-001.bin", `href="/downloads?q=r">Newest files`)
+	in = ask(h, "GET", "/downloads?q=zz").Body.String()
+	has(t, "nothing", in, "Nothing found", "Clear")
+	hasNot(t, "nothing", in, "Nothing released to you", "named no groups")
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser, myDownloads: many(shortList, one)})
+	hasNot(t, "short", ask(h, "GET", "/downloads").Body.String(), `role="search"`)
 
 	h, _, _ = newUI(t, map[string]string{
 		"GET /api/v1/me": anAdmin, "GET /api/v1/groups/grp_2": "200 " + opsGroup, listGrants: noGrants,
