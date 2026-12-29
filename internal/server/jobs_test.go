@@ -474,6 +474,15 @@ func TestWaitingForAScanner(t *testing.T) {
 	waits("it has no contact", true)
 	last("9 minutes")
 	waits("it has contact again", false)
+	ends := func(in string) {
+		t.Helper()
+		if _, err := p.db.Exec(t.Context(), "UPDATE components SET certificate_expires_at = now() + $2::text::interval WHERE id = $1", other.id, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ends("-1 second")
+	waits("its certificate has expired", true)
+	ends("1 hour")
 	path, _ := other.take(200)
 	says(other, signed(49*time.Hour))
 	waits("a scan is running", false)
@@ -486,6 +495,15 @@ func TestWaitingForAScanner(t *testing.T) {
 	path, _ = other.take(200)
 	expect(t, "the result", other.send(other.cert, "POST", path+"/result", report(content, nil)), 204, "")
 	waits("after the scan", false)
+	for _, sql := range []string{
+		"INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) SELECT 'aut_1', id, 'r', now() + interval '1 day' FROM evaluations WHERE submission_id = $1",
+		"INSERT INTO jobs (id, submission_id, uploader, kind, authorization_id) VALUES ('job_copy', $1, 'usr_file', 'release', 'aut_1')",
+	} {
+		if _, err := p.db.Exec(t.Context(), sql, sub); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waits("a release waits", false)
 	for _, s := range call(t, p.public, admin, "GET", submissions, "").items() {
 		if _, there := s.(map[string]any)["waiting_for_scanner"]; there {
 			t.Error("it is in the list")
@@ -527,11 +545,19 @@ func TestWorkerWithOneScannerReady(t *testing.T) {
 	sub := p.file([]byte("x"), "clamav", "second")
 	asks(tooOld, tooOld, "")
 	p.untouched(sub)
+	waits := func(what string) {
+		t.Helper()
+		if s := call(t, p.public, admin, "GET", submissions+"/"+sub, ""); s.body["waiting_for_scanner"] != true {
+			t.Errorf("%s: %v", what, s.body["waiting_for_scanner"])
+		}
+	}
+	if _, err := p.db.Exec(t.Context(), "UPDATE components SET said = jsonb_set(said, '{second,signature_time}', to_jsonb(now()))"); err != nil {
+		t.Fatal(err)
+	}
+	waits("both scans wait, and one scanner is ready")
 	asks(tooOld, 0, "second")
 	asks(tooOld, 0, "") // only the scan for the other one is left
-	if s := call(t, p.public, admin, "GET", submissions+"/"+sub, ""); s.body["waiting_for_scanner"] != true {
-		t.Errorf("one scan runs, and the other one waits: %v", s.body["waiting_for_scanner"])
-	}
+	waits("one scan runs, and the other one waits")
 	asks(0, tooOld, "clamav")
 	p.file([]byte("y"), "clamav", "second")
 	asks(0, tooOld, "clamav")
