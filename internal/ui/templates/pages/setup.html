@@ -1,4 +1,4 @@
 {{define "content"}}{{with .Page}}<div class="single"><h1>Set up your account</h1><form class="stack" method="post" action="/setup" novalidate>
 {{with .Problem}}{{template "notice" .}}{{end}}
-<div class="field"><label for="setup-code">Setup code</label><input class="input value" id="setup-code" name="setup_code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" value="{{.Code}}" autofocus></div>
+<div class="field"><label for="setup-code">Setup code</label><input class="input value" id="setup-code" name="setup_code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" value="{{.Code}}"{{if .Empty}} aria-invalid="true" aria-describedby="setup-code-error"{{end}} autofocus>{{if .Empty}}<span class="error" id="setup-code-error">{{template "icon" "alert"}}Enter the setup code</span>{{end}}</div>
 <div class="row"><button class="btn btn-primary" type="submit">Continue</button></div></form></div>{{end}}{{end}}

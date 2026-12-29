@@ -60,7 +60,7 @@
 <div class="same-file"><p class="fn"><bdi>{{visible .Name}}</bdi></p>{{with .Object}}<p class="value digest">{{range fours .Digest.Value}}<span>{{.}}</span><wbr>{{end}}</p>{{end}}</div>
 {{with .Form}}<input type="hidden" name="evaluation" value="{{.Evaluation}}"><input type="hidden" name="policy" value="{{.Policy}}"><input type="hidden" name="after" value="{{.After}}">
 {{with .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not released</strong><ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul></div></div>
-{{else}}{{if .Refused}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>{{.Refused}}</strong>{{with .Details}}<p>{{.}}</p>{{end}}</div></div>{{end}}{{end}}
+{{else}}{{if .Refused}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus{{with .Blocks}} data-blocks="{{.}}"{{end}}>{{template "icon" "alert"}}<div><strong>{{.Refused}}</strong>{{with .Details}}<p>{{.}}</p>{{end}}</div></div>{{end}}{{end}}
 <div class="columns"><fieldset><legend>Who</legend><div class="stack">
   <label class="check"><input type="checkbox" name="uploader" value="yes" data-title="{{if $.Mine}}You{{else}}{{$.Uploader.Full}}{{end}}"{{if .Uploader}} checked{{end}}><span>{{if $.Mine}}You{{else}}{{visible $.Uploader.Name}}{{template "mark" $.Uploader}}{{end}}</span><span class="help">Uploader</span></label>
   {{template "picker" .People}}</div></fieldset>

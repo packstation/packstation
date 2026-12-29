@@ -405,7 +405,16 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	}
 	if d.Late {
 		var mine bool
-		page.Problem, page.Details, mine = v.me.late(f, changes[len(changes)-1], d.Form, u.Now())
+		last := changes[len(changes)-1]
+		if f.State == "RELEASED" { // the server has made the last step, after somebody started the release
+			for _, c := range slices.Backward(changes) {
+				if c.To == "RELEASING" {
+					last = c
+					break
+				}
+			}
+		}
+		page.Problem, page.Details, mine = v.me.late(f, last, d.Form, u.Now())
 		if mine {
 			return v.goTo(f.Address())
 		}

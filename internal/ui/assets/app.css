@@ -300,6 +300,9 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .why { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); margin-block: var(--space-md) var(--space-lg); }
 .why p { margin: 0; }
 
+/* After Assign Role, the address names the new row. */
+.table:not(.rows) tr:target { background: var(--color-paper-3); box-shadow: calc(-1 * var(--space-xs)) 0 var(--color-paper-3), var(--space-xs) 0 var(--color-paper-3); scroll-margin-top: 8rem; }
+
 /* Events. The time is a link that covers the row. */
 .fn { display: block; min-width: 0; font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }
 .table.rows tbody tr { position: relative; }
