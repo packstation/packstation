@@ -9,6 +9,7 @@ import (
 
 	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/policy"
 )
 
 func (a *api) listComponents(w http.ResponseWriter, r *http.Request, _ caller) error {
@@ -18,6 +19,9 @@ func (a *api) listComponents(w http.ResponseWriter, r *http.Request, _ caller) e
 	}
 	components, err := component.List(r.Context(), a.DB, after, limit+1)
 	if err != nil {
+		return err
+	}
+	if _, err := policy.ShowScanners(r.Context(), a.DB, components); err != nil {
 		return err
 	}
 	writePage(w, components, limit, func(last component.Component) component.Component {
@@ -31,7 +35,11 @@ func (a *api) readComponent(w http.ResponseWriter, r *http.Request, _ caller) er
 	if err != nil {
 		return componentProblem(err)
 	}
-	write(w, http.StatusOK, c)
+	shown := []component.Component{c}
+	if _, err := policy.ShowScanners(r.Context(), a.DB, shown); err != nil {
+		return err
+	}
+	write(w, http.StatusOK, shown[0])
 	return nil
 }
 
@@ -80,7 +88,12 @@ func (a *api) createComponent(w http.ResponseWriter, r *http.Request, c caller) 
 		Token component.Token `json:"join_token"`
 	}
 	err := a.change(r, c, func(tx pgx.Tx) (err error) {
-		created.Component, created.Token, err = component.AddWorker(r.Context(), tx, in.Name, in.Scanners, pki.Fingerprint(a.CA.Certificate), c.source)
+		var added [1]component.Component
+		added[0], created.Token, err = component.AddWorker(r.Context(), tx, in.Name, in.Scanners, pki.Fingerprint(a.CA.Certificate), c.source)
+		if err == nil {
+			_, err = policy.ShowScanners(r.Context(), tx, added[:])
+		}
+		created.Component = added[0]
 		return err
 	})
 	if err != nil {

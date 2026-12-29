@@ -29,7 +29,7 @@ GRANT UPDATE (used, strangers, until) ON directory_attempts TO {{user}};
 GRANT UPDATE (looked_at, state, password_changed_at) ON directory_users TO {{user}};
 GRANT UPDATE (description, responsible_groups, responsible_users, disabled_at, confirmed_at, move_confirmed_at) ON service_accounts TO {{user}};
 GRANT UPDATE (revoked_at, used_at, used_from) ON service_tokens TO {{user}};
-GRANT UPDATE (removed_at, joined_at, certificates, certificate_expires_at, refused_at, used_at, used_from) ON components TO {{user}};
+GRANT UPDATE (removed_at, joined_at, certificates, certificate_expires_at, refused_at, used_at, used_from, said) ON components TO {{user}};
 GRANT UPDATE (used_at, replaced_at) ON join_tokens TO {{user}};
 
 GRANT DELETE ON sources, grants, group_members, audit_export, idempotency_keys, sessions, directory_users TO {{user}};

@@ -13,7 +13,7 @@ Select a file to see its history: the answers given at the upload, its SHA-256, 
 
 **For** shows the audience you requested. After the release, it shows who can download the file: you, groups, and the number of other people. Releasers also see the names of these people, and the number of downloads.
 
-While Packstation scans, checks or copies a file, a spinner is shown next to the state, and the page updates by itself.
+While Packstation scans, checks or copies a file, a spinner is shown next to the state, and the page updates automatically.
 
 ## States
 

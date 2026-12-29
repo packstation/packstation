@@ -3031,7 +3031,7 @@ components:
     ScannerName: {type: string, pattern: "^[a-z0-9][a-z0-9._-]{0,63}$", examples: [clamav]}
     Component:
       type: object
-      required: [id, kind, name, scanners, state, created_at, join_token_expires_at, joined_at, certificate_expires_at, last_used_at, last_used_from]
+      required: [id, kind, name, scanners, state, created_at, join_token_expires_at, joined_at, certificate_expires_at, last_used_at, last_used_from, scanner_states]
       properties:
         id: {$ref: "#/components/schemas/ComponentId"}
         kind: {$ref: "#/components/schemas/ComponentKind"}
@@ -3052,6 +3052,26 @@ components:
         certificate_expires_at: {type: [string, "null"], format: date-time, description: The component renews its certificate 10 days earlier}
         last_used_at: {type: [string, "null"], format: date-time, description: "Time of the last request, exact to about a minute"}
         last_used_from: {type: [string, "null"], description: Address of the last request, examples: [192.0.2.10]}
+        scanner_states:
+          type: array
+          description: What the worker said about each of its scanners in its last request for a scan. It gets scans only for scanners that are `ready`.
+          items: {$ref: "#/components/schemas/ScannerState"}
+    ScannerState:
+      type: object
+      required: [scanner, state, signature_time]
+      properties:
+        scanner: {$ref: "#/components/schemas/ScannerName"}
+        state:
+          type: string
+          enum: [ready, not_ready, signatures_too_old, signatures_undated]
+          description: |
+            - `ready`: it can scan files
+            - `not_ready`: it is loading, down or failed its test, or the worker has not asked for a scan yet. The log of the worker has the reason.
+            - `signatures_too_old`: the signatures are older than `maxSignatureAge` in the policy
+            - `signatures_undated`: it does not report the age of its signatures, and the policy has a limit for it
+
+            The states follow a change of the policy at once.
+        signature_time: {type: [string, "null"], format: date-time, description: "When the signatures were made. `null` if it is not known."}
     JoinToken:
       type: object
       required: [value, expires_at]
@@ -3422,6 +3442,7 @@ components:
         created_at: {type: string, format: date-time}
         state_changed_at: {type: string, format: date-time}
         cancelled_after: {type: [string, "null"], format: date-time, description: "When the submission is cancelled if nothing happens until then. Every change of the state begins a new period. Only in `QUARANTINED`, `INSPECTION_FAILED`, `PENDING_RELEASE` and `RELEASE_FAILED`. `null` in every other state, in restore mode, and if `uploads.keepWaiting` is 0."}
+        waiting_for_scanner: {type: boolean, description: "Whether a scan of the file waits and no scanner is ready for it. The scan starts automatically when a scanner is ready. Only returned for a single submission, not in lists."}
 
     FormVersion: {type: string, pattern: "^form-[0-9]+$", examples: [form-4]}
 

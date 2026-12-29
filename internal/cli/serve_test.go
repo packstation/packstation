@@ -658,7 +658,7 @@ func workerMetrics(t *testing.T, conn *pgx.Conn, ca *pki.CA, workers, central st
 	all := read(t, "http://"+central+"/metrics")
 	for _, want := range []string{
 		`packstation_dependency_up{dependency="database"} 1`, `packstation_dependency_up{dependency="quarantine"} 1`, `packstation_dependency_up{dependency="release"} 1`,
-		`packstation_certificate_remaining_seconds{certificate="ca"} `, `packstation_certificate_remaining_seconds{certificate="worker"} `, `packstation_workers{state="in_contact"} 1`,
+		`packstation_certificate_remaining_seconds{certificate="ca"} `, `packstation_certificate_remaining_seconds{certificate="worker"} `, `packstation_workers{state="not_ready"} 1`,
 		`packstation_job_failed_attempts_total{kind="scan",scanner="clamav"} 1`, `packstation_identity_provider_up{provider="default"} 1`,
 	} {
 		if !strings.Contains(all, "\n"+want) {

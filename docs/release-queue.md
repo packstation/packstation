@@ -111,7 +111,7 @@ packstation revoke rel_... --reason "Wrong version"
 
 ## When a release ends
 
-Every release ends by itself. Its state changes to `EXPIRED` within about a minute, but downloads are refused from the exact time.
+Every release ends automatically. Its state changes to `EXPIRED` within about a minute, but downloads are refused from the exact time.
 
 The default is `expireAfter` in the [policy](policy.md), 24 hours in a new installation. It can be from `1h` to `87600h` (10 years), but Packstation isn't an archive: [keep the original](backup.md#backup) somewhere else. A releaser can choose another end for a release. An automatic release always has the default. A new policy does not change the end of a release that has already started.
 

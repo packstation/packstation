@@ -104,7 +104,8 @@ type Submission struct {
 	ReleaseAgain   *time.Time      `json:"release_again_until"`
 	CreatedAt      time.Time       `json:"created_at"`
 	StateChangedAt time.Time       `json:"state_changed_at"`
-	CancelledAfter *time.Time      `json:"cancelled_after"` // null if it does not wait
+	CancelledAfter *time.Time      `json:"cancelled_after"`               // null if it does not wait
+	NoScanner      *bool           `json:"waiting_for_scanner,omitempty"` // left out in a list
 
 	groups   []string
 	audience *workflow.Audience
@@ -295,6 +296,11 @@ func (m *Submissions) Read(ctx context.Context, db querier, user access.User, id
 		}
 		(*z).Compliance = &answers
 	}
+	waits, err := policy.WaitsForScanner(ctx, db, id)
+	if err != nil {
+		return Submission{}, err
+	}
+	all[0].NoScanner = &waits
 	return all[0], nil
 }
 

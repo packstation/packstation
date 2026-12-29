@@ -46,9 +46,12 @@ packstation_submissions{state="PENDING_RELEASE"} 0
 packstation_submissions{state="RELEASING"} 0
 packstation_submissions{state="RELEASE_FAILED"} 0
 packstation_workers{state="waiting"} 0
-packstation_workers{state="in_contact"} 0
-packstation_workers{state="no_contact"} 0
 packstation_workers{state="expired"} 0
+packstation_workers{state="no_contact"} 0
+packstation_workers{state="not_ready"} 0
+packstation_workers{state="signatures_undated"} 0
+packstation_workers{state="signatures_too_old"} 0
+packstation_workers{state="ready"} 0
 packstation_audit_export_oldest_seconds 0
 packstation_self_release_grants 0
 `
@@ -68,7 +71,7 @@ func TestValues(t *testing.T) {
 		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
 			SELECT 'sub_secret' || n, 'usr_secret', '{}', 'secret.txt', '{central}', now(), CASE WHEN n = 1 THEN 'INSPECTING' WHEN n < 4 THEN 'PENDING_RELEASE' ELSE 'REJECTED' END, now()
 			FROM generate_series(1, 5) n`,
-		"INSERT INTO policy_versions (version, document) VALUES (1, 'secret')",
+		"INSERT INTO policy_versions (version, document) VALUES (1, E'scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\\nsuspicious: deny\\nunknown: deny\\ndefault: approval\\nexpireAfter: 24h')",
 		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
 			VALUES ('evl_secret', 'sub_secret2', false, 1, repeat('a', 64), '{}', '{}', '{central}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400)`,
 		"INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_secret', 'evl_secret', 'secret', now() + interval '1 day')",
@@ -85,7 +88,15 @@ func TestValues(t *testing.T) {
 			('cmp_secret3', 'worker', 'secret-silent', '{clamav}', now(), NULL, now() - interval '1 day', now() + interval '2 days', now() - interval '11 minutes', '10.9.8.7'),
 			('cmp_secret4', 'worker', 'secret-never', '{clamav}', now(), NULL, now() - interval '11 minutes', now() + interval '2 days', NULL, NULL),
 			('cmp_secret5', 'worker', 'secret-started', '{clamav}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),
-			('cmp_secret6', 'worker', 'secret-removed', '{gone}', now(), now(), now(), now() + interval '1 hour', now(), NULL)`,
+			('cmp_secret6', 'worker', 'secret-removed', '{gone}', now(), now(), now(), now() + interval '1 hour', now(), NULL),
+			('cmp_secret7', 'worker', 'secret-old', '{clamav}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),
+			('cmp_secret8', 'worker', 'secret-undated', '{clamav}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),
+			('cmp_secret9', 'worker', 'secret-down', '{clamav,other}', now(), NULL, now(), now() + interval '2 days', NULL, NULL)`,
+		// Another worker has said nothing yet. Nobody asks how old the signatures of "other" are.
+		`UPDATE components SET said = jsonb_build_object('clamav', jsonb_build_object('works', true, 'signature_time', now()), 'other', jsonb_build_object('works', true)) WHERE id IN ('cmp_secret2', 'cmp_secret3')`,
+		`UPDATE components SET said = jsonb_build_object('clamav', jsonb_build_object('works', true, 'signature_time', now() - interval '49 hours')) WHERE id = 'cmp_secret7'`,
+		`UPDATE components SET said = '{"clamav": {"works": true}}' WHERE id = 'cmp_secret8'`,
+		`UPDATE components SET said = '{"other": {"works": true}}' WHERE id = 'cmp_secret9'`,
 		`INSERT INTO audit_events (id, time, actor_type, action, result, correlation_id) VALUES
 			('evt_1', now() - interval '1 hour', 'system', 'a', 'ok', 'c'), ('evt_2', now() - interval '40 seconds', 'system', 'a', 'ok', 'c'), ('evt_3', now(), 'system', 'a', 'ok', 'c')`,
 		`INSERT INTO audit_export SELECT seq FROM audit_events WHERE id <> 'evt_1'`,
@@ -124,9 +135,12 @@ packstation_submissions{state="PENDING_RELEASE"} 2
 packstation_submissions{state="RELEASING"} 0
 packstation_submissions{state="RELEASE_FAILED"} 0
 packstation_workers{state="waiting"} 1
-packstation_workers{state="in_contact"} 2
-packstation_workers{state="no_contact"} 2
 packstation_workers{state="expired"} 0
+packstation_workers{state="no_contact"} 2
+packstation_workers{state="not_ready"} 2
+packstation_workers{state="signatures_undated"} 1
+packstation_workers{state="signatures_too_old"} 1
+packstation_workers{state="ready"} 1
 packstation_audit_export_oldest_seconds 40
 packstation_self_release_grants 2
 packstation_identity_provider_up{provider="default"} 0

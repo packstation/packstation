@@ -56,7 +56,7 @@ func (p *port) file(content []byte, scanners ...string) (submission string) {
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, "INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ($1, $1, $2, $3, $4)", submission, hex.EncodeToString(sum[:]), len(content), key); err != nil {
+		if _, err = tx.Exec(ctx, "INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ($5, $1, $2, $3, $4)", submission, hex.EncodeToString(sum[:]), len(content), key, "obj_"+strings.TrimPrefix(submission, "sub_")); err != nil {
 			return err
 		}
 		if err = queue.AddScans(ctx, tx, submission, scanners); err != nil {
@@ -390,6 +390,106 @@ func TestThePolicyDecidesWhichSignaturesAreTooOld(t *testing.T) {
 	w.takeWith("clamav", day, 200)
 }
 
+// shows checks what the API says about the scanners of a worker, alone and in the list.
+func (w *worker) shows(state string, signatures any) {
+	w.Helper()
+	want := fmt.Sprintf("[map[scanner:clamav signature_time:%v state:%s]]", signatures, state)
+	if got := fmt.Sprint(call(w.T, w.public, admin, "GET", components+"/"+w.id, "").body["scanner_states"]); got != want {
+		w.Errorf("the worker shows %s, not %s", got, want)
+	}
+	for _, c := range call(w.T, w.public, admin, "GET", components, "").items() {
+		if c := c.(map[string]any); c["id"] == w.id && fmt.Sprint(c["scanner_states"]) != want {
+			w.Errorf("the list shows %v, not %s", c["scanner_states"], want)
+		}
+	}
+}
+
+func TestStatesOfAScanner(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("scan-1")
+	now, day := signed(0), signed(24*time.Hour)
+	w.shows("not_ready", nil)
+	w.takeWith("clamav", `"works":true,"signature_time":"`+now+`"`, 204)
+	w.shows("ready", now)
+	row := func() (version string) {
+		if err := p.db.QueryRow(t.Context(), "SELECT xmin::text FROM components WHERE id = $1", w.id).Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		return version
+	}
+	before := row()
+	w.takeWith("clamav", `"works":true,"signature_time":"`+now+`"`, 204)
+	if row() != before {
+		t.Error("the same answer is written again")
+	}
+	w.takeWith("clamav", `"works":false,"signature_time":"`+now+`"`, 204)
+	w.shows("not_ready", now)
+	w.takeWith("clamav", `"works":true`, 204)
+	w.shows("signatures_undated", nil)
+	w.takeWith("clamav", `"works":true,"signature_time":"`+day+`"`, 204)
+	w.shows("ready", day)
+	p.policy("required: [clamav], maxSignatureAge: {clamav: 12h}")
+	w.shows("signatures_too_old", day)
+	p.policy("required: [clamav], maxSignatureAge: {clamav: ignore}")
+	w.shows("ready", day)
+	created := call(t, p.public, admin, "POST", components, `{"kind":"worker","name":"scan-2","scanners":["clamav"]}`)
+	if got := fmt.Sprint(created.body["scanner_states"]); got != "[map[scanner:clamav signature_time:<nil> state:not_ready]]" {
+		t.Errorf("a new worker shows %s", got)
+	}
+}
+
+func TestWaitingForAScanner(t *testing.T) {
+	p := newPort(t)
+	content := []byte("x")
+	sub := p.file(content, "clamav")
+	waits := func(what string, want bool) {
+		t.Helper()
+		if got := call(t, p.public, admin, "GET", submissions+"/"+sub, "").body["waiting_for_scanner"]; got != want {
+			t.Errorf("%s: %v", what, got)
+		}
+	}
+	says := func(w *worker, what string) {
+		t.Helper()
+		if _, err := p.db.Exec(t.Context(), "UPDATE components SET said = $2::text::jsonb WHERE id = $1", w.id, `{"clamav":{"works":true,"signature_time":"`+what+`"}}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waits("without a worker", true)
+	w, other := p.joined("scan-1"), p.joined("scan-2")
+	waits("nobody has asked", true)
+	says(w, signed(49*time.Hour))
+	waits("old signatures", true)
+	says(other, signed(0))
+	waits("another worker is ready", false)
+	last := func(ago string) {
+		t.Helper()
+		if _, err := p.db.Exec(t.Context(), "UPDATE components SET used_at = now() - $2::text::interval WHERE id = $1", other.id, ago); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last("11 minutes")
+	waits("it has no contact", true)
+	last("9 minutes")
+	waits("it has contact again", false)
+	path, _ := other.take(200)
+	says(other, signed(49*time.Hour))
+	waits("a scan is running", false)
+	expect(t, "return", other.send(other.cert, "POST", path+"/return", ""), 204, "")
+	p.state(sub, "INSPECTING")
+	waits("the scan was interrupted", true)
+	if _, err := p.db.Exec(t.Context(), "UPDATE jobs SET run_after = now()"); err != nil {
+		t.Fatal(err)
+	}
+	path, _ = other.take(200)
+	expect(t, "the result", other.send(other.cert, "POST", path+"/result", report(content, nil)), 204, "")
+	waits("after the scan", false)
+	for _, s := range call(t, p.public, admin, "GET", submissions, "").items() {
+		if _, there := s.(map[string]any)["waiting_for_scanner"]; there {
+			t.Error("it is in the list")
+		}
+	}
+}
+
 func TestSignaturesThatAreTooOldAfterTheScan(t *testing.T) {
 	p := newPort(t)
 	w := p.joined("scan-1")
@@ -404,6 +504,35 @@ func TestSignaturesThatAreTooOldAfterTheScan(t *testing.T) {
 	expect(t, "the second result", w.send(w.cert, "POST", path+"/result", report(content, old)), 204, "")
 	p.state(sub, "INSPECTION_FAILED")
 	w.take(204)
+}
+
+func TestWorkerWithOneScannerReady(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("scan-1")
+	if _, err := p.db.Exec(t.Context(), "UPDATE components SET scanners = '{clamav,second}' WHERE id = $1", w.id); err != nil {
+		t.Fatal(err)
+	}
+	p.policy("required: [clamav, second], maxSignatureAge: {clamav: 48h, second: 48h}")
+	asks := func(clamav, second time.Duration, want string) {
+		t.Helper()
+		a := w.send(w.cert, "POST", jobs, fmt.Sprintf(`{"scanners":[{"name":"clamav","works":true,"signature_time":%q},{"name":"second","works":true,"signature_time":%q}]}`, signed(clamav), signed(second)))
+		if got := text(a, "scanner"); got != want {
+			t.Errorf("signatures of %v and %v: %d, a scan for %q, not %q", clamav, second, a.Code, got, want)
+		}
+	}
+	const tooOld = 49 * time.Hour
+	sub := p.file([]byte("x"), "clamav", "second")
+	asks(tooOld, tooOld, "")
+	p.untouched(sub)
+	asks(tooOld, 0, "second")
+	asks(tooOld, 0, "") // only the scan for the other one is left
+	if s := call(t, p.public, admin, "GET", submissions+"/"+sub, ""); s.body["waiting_for_scanner"] != true {
+		t.Errorf("one scan runs, and the other one waits: %v", s.body["waiting_for_scanner"])
+	}
+	asks(0, tooOld, "clamav")
+	p.file([]byte("y"), "clamav", "second")
+	asks(0, tooOld, "clamav")
+	asks(0, tooOld, "")
 }
 
 func TestScannerOfAnotherWorker(t *testing.T) {

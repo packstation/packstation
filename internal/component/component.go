@@ -58,6 +58,36 @@ type Component struct {
 	CertificateEnd *time.Time `json:"certificate_expires_at"`
 	UsedAt         *time.Time `json:"last_used_at"`
 	UsedFrom       *string    `json:"last_used_from"`
+
+	Said map[string]Said `json:"-"` // by scanner. One that is missing has not been asked about yet.
+	// Shown is for the policy in force, which decides what is too old: the package policy fills it in.
+	Shown []Scanner `json:"scanner_states" db:"-"`
+}
+
+// Said is what a worker has said about one of its scanners.
+type Said struct {
+	Works      bool       `json:"works"`
+	Signatures *time.Time `json:"signature_time"`
+}
+
+// Scanner is a scanner of a worker as it is shown.
+type Scanner struct {
+	Name       string     `json:"scanner"`
+	State      string     `json:"state"`
+	Signatures *time.Time `json:"signature_time"`
+}
+
+// silence is after how much time without a request a worker counts as gone. It asks for jobs all the time, and says at
+// least once a minute that it still scans. The pages use the same time.
+const silence = 10 * time.Minute
+
+// InContact reports whether a worker has a certificate and has used it lately.
+func (c Component) InContact(now time.Time) bool {
+	last := c.JoinedAt
+	if c.UsedAt != nil {
+		last = c.UsedAt
+	}
+	return c.State == "joined" && last != nil && now.Sub(*last) <= silence
 }
 
 // Token lets a component get its first certificate, once. The database has only a hash of it.
@@ -71,7 +101,7 @@ const selectComponents = `
 		CASE WHEN c.joined_at IS NULL THEN 'waiting' WHEN c.certificate_expires_at <= clock_timestamp() THEN 'expired' ELSE 'joined' END,
 		c.created_at,
 		(SELECT t.expires_at FROM join_tokens t WHERE t.component_id = c.id AND t.used_at IS NULL AND t.replaced_at IS NULL AND t.expires_at > clock_timestamp()),
-		c.joined_at, c.certificate_expires_at, c.used_at, c.used_from
+		c.joined_at, c.certificate_expires_at, c.used_at, c.used_from, c.said
 	FROM components c WHERE c.removed_at IS NULL`
 
 // List returns the registered components, newest first. after is the last one of the page before.
@@ -88,11 +118,30 @@ func List(ctx context.Context, db *pgxpool.Pool, after *Component, limit int) ([
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Component])
 }
 
-// Read returns a registered component. For one that was removed, the error is ErrNone.
-func Read(ctx context.Context, db interface {
+// Reader is a database or a transaction.
+type Reader interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-}, component string,
-) (Component, error) {
+}
+
+// All returns every registered component.
+func All(ctx context.Context, db Reader) ([]Component, error) {
+	rows, err := db.Query(ctx, selectComponents)
+	if err != nil {
+		return nil, fmt.Errorf("read components: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Component])
+}
+
+// Say stores what a worker says about its scanners. It asks every few seconds, so only a change is written.
+func Say(ctx context.Context, db *pgxpool.Pool, component string, said map[string]Said) error {
+	if _, err := db.Exec(ctx, "UPDATE components SET said = $2 WHERE id = $1 AND said <> $2", component, said); err != nil {
+		return fmt.Errorf("store the scanners of a worker: %w", err)
+	}
+	return nil
+}
+
+// Read returns a registered component. For one that was removed, the error is ErrNone.
+func Read(ctx context.Context, db Reader, component string) (Component, error) {
 	rows, err := db.Query(ctx, selectComponents+" AND c.id = $1", component)
 	if err != nil {
 		return Component{}, fmt.Errorf("read component: %w", err)
