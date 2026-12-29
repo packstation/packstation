@@ -83,6 +83,26 @@ func AddScans(ctx context.Context, tx pgx.Tx, submission string, scanners []stri
 	return nil
 }
 
+// Postpone lets the scans of a submission wait until no other scan is waiting. After a change of the policy, thousands of
+// files can need a scan at once, and nobody waits for them as for a new upload.
+func Postpone(ctx context.Context, tx pgx.Tx, submission string) error {
+	_, err := postpone(ctx, tx, submission, true)
+	return err
+}
+
+// Hurry ends that, because somebody waits for the file now. It reports whether there was anything to end.
+func Hurry(ctx context.Context, tx pgx.Tx, submission string) (bool, error) {
+	return postpone(ctx, tx, submission, false)
+}
+
+func postpone(ctx context.Context, tx pgx.Tx, submission string, later bool) (bool, error) {
+	tag, err := tx.Exec(ctx, "UPDATE jobs SET later = $2 WHERE submission_id = $1 AND kind = 'scan' AND status IN ('waiting', 'running') AND later <> $2", submission, later)
+	if err != nil {
+		return false, fmt.Errorf("change the order of scans: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // AddRelease adds the job that copies a file for an authorization. It goes into the transaction that moves the submission
 // to Releasing.
 func AddRelease(ctx context.Context, tx pgx.Tx, submission, authorization string) error {
@@ -99,7 +119,7 @@ func add(ctx context.Context, tx pgx.Tx, submission, kind, scanner, authorizatio
 }
 
 // TakeScan gives a waiting scan for one of the scanners to a worker. Uploaders take turns, so that nobody can block the
-// others with many files. The first scan of a submission moves it to Inspecting. The error is ErrEmpty if there is
+// others with many files. A scan that was postponed comes after all others. The first scan of a submission moves it to Inspecting. The error is ErrEmpty if there is
 // nothing to do.
 func (q *Queue) TakeScan(ctx context.Context, scanners []string, worker audit.Source) (Job, error) {
 	return q.take(ctx, Scan, scanners, worker.Actor.ID, worker)
@@ -110,21 +130,21 @@ func (q *Queue) TakeRelease(ctx context.Context, holder string) (Job, error) {
 	return q.take(ctx, Release, nil, holder, audit.Source{})
 }
 
-// turns lists who can get the next scan, with one row for each scanner. First comes the uploader with the fewest running
-// scans, then the one whose last scan started longest ago, then the one with the oldest file. Only the scanners in $1
-// count. An uploader whose files all pause is left out. The recursion reads one row for each uploader and not all of
-// their waiting jobs.
+// turns lists who can get the next scan, with one row for each scanner, among the scans that are postponed ($2) or the
+// others. First comes the uploader with the fewest running scans, then the one whose last scan started longest ago, then
+// the one with the oldest file. Only the scanners in $1 count. An uploader whose files all pause is left out. The
+// recursion reads one row for each uploader and not all of their waiting jobs.
 const turns = `
 	WITH RECURSIVE waiting AS (
-		SELECT scanner, (SELECT min(uploader) FROM jobs j WHERE status = 'waiting' AND kind = 'scan' AND j.scanner = s.scanner) AS uploader
+		SELECT scanner, (SELECT min(uploader) FROM jobs j WHERE status = 'waiting' AND kind = 'scan' AND j.scanner = s.scanner AND later = $2) AS uploader
 		FROM unnest($1::text[]) s (scanner)
 		UNION ALL
-		SELECT scanner, (SELECT min(uploader) FROM jobs j WHERE status = 'waiting' AND kind = 'scan' AND j.scanner = w.scanner AND j.uploader > w.uploader)
+		SELECT scanner, (SELECT min(uploader) FROM jobs j WHERE status = 'waiting' AND kind = 'scan' AND j.scanner = w.scanner AND later = $2 AND j.uploader > w.uploader)
 		FROM waiting w WHERE uploader IS NOT NULL
 	)
 	SELECT w.scanner, w.uploader FROM waiting w
 	CROSS JOIN LATERAL (
-		SELECT created_at, id FROM jobs WHERE status = 'waiting' AND kind = 'scan' AND scanner = w.scanner AND uploader = w.uploader
+		SELECT created_at, id FROM jobs WHERE status = 'waiting' AND kind = 'scan' AND scanner = w.scanner AND later = $2 AND uploader = w.uploader
 			AND run_after <= clock_timestamp()
 		ORDER BY created_at, id LIMIT 1) oldest
 	LEFT JOIN (
@@ -156,15 +176,17 @@ func lockNext(ctx context.Context, tx pgx.Tx, kind string, scanners []string, j 
 		return state, err
 	}
 	type turn struct{ Scanner, Uploader string }
-	rows, _ := tx.Query(ctx, turns, scanners)
-	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[turn])
-	if err != nil {
-		return "", err
-	}
-	for _, t := range all {
-		err = lock("j.kind = 'scan' AND j.scanner = $1 AND j.uploader = $2", t.Scanner, t.Uploader)
-		if !errors.Is(err, pgx.ErrNoRows) { // otherwise all of these are locked or were just taken
-			return state, err
+	for _, later := range []bool{false, true} {
+		rows, _ := tx.Query(ctx, turns, scanners, later)
+		all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[turn])
+		if err != nil {
+			return "", err
+		}
+		for _, t := range all {
+			err = lock("j.kind = 'scan' AND j.scanner = $1 AND j.uploader = $2 AND j.later = $3", t.Scanner, t.Uploader, later)
+			if !errors.Is(err, pgx.ErrNoRows) { // otherwise all of these are locked or were just taken
+				return state, err
+			}
 		}
 	}
 	return "", ErrEmpty

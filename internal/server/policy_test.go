@@ -1,9 +1,15 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/policy"
 )
 
 const policyPath = "/api/v1/policy"
@@ -64,7 +70,7 @@ func TestPreviewPolicy(t *testing.T) {
 		{"automatic", fast, "automatic 2, approval 2, deny 0, indeterminate 0, again 0"},
 		{"deny", strings.Replace(byHand, "approval", "deny", 1), "automatic 0, approval 0, deny 4, indeterminate 0, again 0"},
 		{"another scanner", other, "automatic 0, approval 0, deny 0, indeterminate 4, again 4"},
-		{"new signatures", strings.Replace(byHand, "{clamav: 48h}", "{clamav: 1ns}", 1), "automatic 0, approval 0, deny 0, indeterminate 4, again 0"},
+		{"new signatures", strings.Replace(byHand, "{clamav: 48h}", "{clamav: 1ns}", 1), "automatic 0, approval 0, deny 0, indeterminate 4, again 4"},
 	} {
 		if got := preview(tt.document); got != tt.want {
 			t.Errorf("%s: %s, want %s", tt.name, got, tt.want)
@@ -109,4 +115,280 @@ func TestPreviewOfADocumentThatIsNotAPolicy(t *testing.T) {
 		}
 	}
 	expect(t, "too large", call(t, s, admin, "POST", policyPath+"/preview", strings.Repeat("#", maxBody+1)), 413, "too_large")
+}
+
+// save saves a policy in place of the one in force.
+func (s scanning) save(document string) answer {
+	s.Helper()
+	now := text(call(s.T, s, admin, "GET", policyPath, ""), "version")
+	return call(s.T, s, admin, "PUT", policyPath+"?replaces="+now, document)
+}
+
+func (s scanning) apply(want int) {
+	s.Helper()
+	if n, err := s.releases.ApplyPolicy(s.Context()); err != nil || n != want {
+		s.Errorf("%d files evaluated, %v, want %d", n, err, want)
+	}
+}
+
+func progress(a answer) string {
+	return fmt.Sprint(a.Code, " ", a.body["version"], " ", a.body["files_to_evaluate"], " ", a.body["files_to_scan"])
+}
+
+const (
+	fastPolicy = byHand + "rules: [{name: fast, audienceGroups: [staff], users: true, uploader: true, destinations: [main], release: automatic}]\n"
+	toOne      = `{"uploader":true}`
+)
+
+func TestSavePolicy(t *testing.T) {
+	s := newScanning(t)
+	expect(t, "first", s.save(byHand), 200, "")
+	first, commented, ada := s.waiting("CLEAN"), s.waiting("CLEAN"), "ada:staff"
+	failed := s.waiting("CLEAN")
+	expect(t, "release", s.release("bob:leads", failed, toOne, ""), 202, "")
+	s.exec("UPDATE jobs SET status = 'failed' WHERE kind = 'release'")
+	s.exec("UPDATE submissions SET state = 'RELEASE_FAILED' WHERE id = $1", failed)
+	published, _ := s.publish("released", "data", toStaff, "")
+	s.exec("UPDATE submissions SET state_changed_at = '2026-01-01T00:00:00Z' WHERE id IN ($1, $2)", first, failed)
+	version := s.value("SELECT max(version) FROM policy_versions")
+
+	for _, tt := range []struct {
+		what, who, query, document string
+		status                     int
+		code                       string
+	}{
+		{"no version", admin, "", byHand, 400, "bad_request"},
+		{"a wrong version", admin, "?replaces=4", byHand, 400, "bad_request"},
+		{"a huge version", admin, "?replaces=policy-99999999999999999999", byHand, 400, "bad_request"},
+		{"an old version", admin, "?replaces=" + "policy-1", fastPolicy, 409, "policy_outdated"},
+		{"a later version", admin, "?replaces=policy-99", fastPolicy, 409, "policy_outdated"},
+		{"not a policy", admin, "?replaces=policy-" + version, "default: automatic\n", 422, "invalid"},
+		{"a wrong group", admin, "?replaces=policy-" + version, byHand + "rules: [{name: r, audienceGroups: ['local:none'], release: deny}]\n", 422, "invalid"},
+		{"a releaser", "bob:leads", "?replaces=policy-" + version, fastPolicy, 403, "forbidden"},
+	} {
+		expect(t, tt.what, call(t, s, tt.who, "PUT", policyPath+tt.query, tt.document), tt.status, tt.code)
+	}
+	for _, kind := range []string{"application/x-www-form-urlencoded", "Multipart/Form-Data; boundary=x"} {
+		expect(t, kind, call(t, s, admin, "PUT", policyPath+"?replaces=policy-"+version, fastPolicy, "Content-Type", kind), 400, "bad_request")
+	}
+	if now := s.value("SELECT max(version) FROM policy_versions"); now != version {
+		t.Fatalf("version %s after the refusals, want %s", now, version)
+	}
+
+	if a := s.save(byHand + "# why\n"); progress(a) != "200 policy-3 0 0" {
+		t.Errorf("only a comment: %s", a.Body)
+	}
+	s.apply(0)
+	expect(t, "release after the comment", s.release("bob:leads", commented, toStaff, ""), 202, "")
+
+	a := s.save(byHand + "rules: [{name: ask, audienceGroups: [staff], users: true, destinations: [main], release: approval}]\n")
+	if by := a.body["saved_by"].(map[string]any); progress(a) != "200 policy-4 2 0" || by["name"] != "root" {
+		t.Errorf("other settings: %s", a.Body)
+	}
+	expect(t, "before the evaluation", s.release("bob:leads", first, toStaff, ""), 409, "evaluation_outdated")
+	if a := call(t, s, admin, "GET", policyPath, ""); progress(a) != "200 policy-4 1 0" {
+		t.Errorf("one is left: %s", a.Body)
+	}
+	s.apply(1)
+	s.apply(0)
+	if got := s.state(first) + " " + s.state(failed) + " " + s.status(published); got != "PENDING_RELEASE PENDING_RELEASE active RELEASED" {
+		t.Errorf("after the evaluation: %s", got)
+	}
+	// It waits as before, so its time goes on. The other one has a new state.
+	if f := s.read(ada, first); f["state_changed_at"] != "2026-01-01T00:00:00Z" {
+		t.Errorf("state_changed_at: %v", f["state_changed_at"])
+	}
+	if f := s.read(ada, failed); f["state_changed_at"] == "2026-01-01T00:00:00Z" {
+		t.Error("the time of a new state is an old one")
+	}
+	if n := s.value("SELECT count(*) FROM audit_events WHERE submission_id = $1 AND action = 'submission.hold' AND time > now() - interval '1 hour'", first); n != "2" {
+		t.Errorf("%s events, want one for each evaluation", n)
+	}
+
+	if a := s.save(strings.Replace(byHand, "approval", "deny", 1)); progress(a) != "200 policy-5 2 0" {
+		t.Errorf("deny: %s", a.Body)
+	}
+	s.apply(2)
+	if got := s.state(first) + " " + s.state(failed) + " " + s.status(published); got != "REJECTED REJECTED active RELEASED" {
+		t.Errorf("after a policy that denies: %s", got)
+	}
+}
+
+// Two required results: the new scans come after those of new uploads, unless somebody waits for one.
+func TestNewScansAfterASave(t *testing.T) {
+	s := newScanning(t)
+	expect(t, "first", s.save(byHand), 200, "")
+	one, two, three := s.waiting("CLEAN"), s.waiting("CLEAN"), s.waiting("CLEAN")
+	seen := s.evaluation(three)
+	dbtest.AsOwner(t, s.db, "UPDATE evidence SET signature_time = finished_at - interval '10 hours'")
+	if a := s.save(strings.Replace(byHand, "{clamav: 48h}", "{clamav: 1h}", 1)); progress(a) != "200 policy-3 3 0" {
+		t.Errorf("save: %s", a.Body)
+	}
+	s.apply(3)
+	if a := call(t, s, admin, "GET", policyPath, ""); progress(a) != "200 policy-3 0 3" {
+		t.Errorf("after the evaluation: %s", a.Body)
+	}
+	fresh := s.stored()
+	expect(t, "retry", s.retry("bob:leads", two), 200, "")
+	if got := s.value("SELECT concat_ws(' ', action, result, actor_name, old_state) FROM audit_events WHERE submission_id = $1 ORDER BY seq DESC LIMIT 1", two); got != "submission.retry ok bob" {
+		t.Errorf("event: %s", got)
+	}
+	expect(t, "retry twice", s.retry("bob:leads", two), 409, "state_conflict")
+	expect(t, "retry a new upload", s.retry("bob:leads", fresh), 409, "state_conflict")
+	a := call(t, s, "bob:leads", "POST", submissions+"/"+three+"/release", fmt.Sprintf(`{"evaluation_id":%q,"audience":%s,"reason":"Now"}`, seen, toStaff))
+	expect(t, "release", a, 409, "evaluation_outdated")
+	if got := s.value("SELECT string_agg(submission_id, ' ') FROM jobs WHERE later AND status = 'waiting'"); got != one {
+		t.Errorf("still postponed: %s, want %s", got, one)
+	}
+	for range 3 {
+		s.scan("CLEAN")
+	}
+	if got := s.state(one) + " " + s.state(two) + " " + s.state(three) + " " + s.state(fresh); got != "QUARANTINED PENDING_RELEASE PENDING_RELEASE PENDING_RELEASE" {
+		t.Errorf("after three scans: %s", got)
+	}
+	s.scan("CLEAN")
+	if a := call(t, s, admin, "GET", policyPath, ""); progress(a) != "200 policy-3 0 0" || s.state(one) != "PENDING_RELEASE" {
+		t.Errorf("at the end: %s, %s", a.Body, s.state(one))
+	}
+}
+
+// Files are evaluated while a save takes the automatic release away. After its answer, the old policy releases nothing.
+func TestNoReleaseByTheOldPolicyAfterASave(t *testing.T) {
+	s := newScanning(t)
+	for round := range 4 {
+		expect(t, "automatic", s.save(fmt.Sprintf("%s# %d\n", fastPolicy, round)), 200, "")
+		s.apply(s.outdated())
+		for range 6 {
+			s.stored()
+		}
+		var all sync.WaitGroup
+		for range 6 {
+			all.Go(func() { s.scan("CLEAN") })
+		}
+		expect(t, "by hand", s.save(fmt.Sprintf("%s# %d\n", byHand, round)), 200, "")
+		byRule := func() string { return s.value("SELECT count(*) FROM authorizations WHERE policy_rule IS NOT NULL") }
+		after := byRule()
+		all.Wait()
+		if n, err := s.releases.ApplyPolicy(t.Context()); err != nil {
+			t.Errorf("%d, %v", n, err)
+		}
+		if got := byRule(); got != after {
+			t.Errorf("%s releases by a rule, and %s when the save had answered", got, after)
+		}
+		s.exec("UPDATE submissions SET state = 'CANCELLED' WHERE state IN ('PENDING_RELEASE', 'RELEASING')")
+		s.exec("UPDATE jobs SET status = 'cancelled' WHERE status IN ('waiting', 'running')")
+	}
+}
+
+func (s scanning) outdated() (n int) {
+	s.Helper()
+	p, err := policy.ReadProgress(s.Context(), s.db)
+	if err != nil {
+		s.Fatal(err)
+	}
+	return p.Evaluate
+}
+
+// A policy never names a group that is deleted at the same moment.
+func TestSaveWhileAGroupIsDeleted(t *testing.T) {
+	s := newScanning(t)
+	for i := range 8 {
+		g := call(t, s, admin, "POST", "/api/v1/groups", fmt.Sprintf(`{"name":"local:g%d"}`, i))
+		expect(t, "group", g, 201, "")
+		now := text(call(t, s, admin, "GET", policyPath, ""), "version")
+		var saved, deleted answer
+		var both sync.WaitGroup
+		both.Go(func() {
+			saved = call(t, s.plain, admin, "PUT", policyPath+"?replaces="+now, fmt.Sprintf("%srules: [{name: r, audienceGroups: ['local:g%d'], release: deny}]\n", byHand, i))
+		})
+		both.Go(func() { deleted = call(t, s.plain, admin, "DELETE", "/api/v1/groups/"+text(g, "id"), "") })
+		both.Wait()
+		if (saved.Code == 200) == (deleted.Code == 204) || saved.Code != 200 && saved.Code != 422 || deleted.Code != 204 && deleted.Code != 409 {
+			t.Errorf("save %d %s, delete %d %s", saved.Code, saved.Body, deleted.Code, deleted.Body)
+		}
+	}
+}
+
+func TestSaveWhileThePolicyIsInUse(t *testing.T) {
+	s := newScanning(t)
+	tx, err := s.db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := policy.InForce(t.Context(), tx); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "save", s.save(fastPolicy), 503, "unavailable")
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "afterwards", s.save(fastPolicy), 200, "")
+}
+
+// One more scan can only help if the scanner has newer signatures by now. If not, the file does not go round in circles.
+func TestSignaturesStayTooOld(t *testing.T) {
+	s := newScanning(t)
+	id := s.waiting("CLEAN")
+	expect(t, "save", s.save(strings.Replace(byHand, "{clamav: 48h}", "{clamav: 1ns}", 1)), 200, "")
+	s.apply(1)
+	if got := s.state(id); got != "QUARANTINED" {
+		t.Errorf("after the save: %s", got)
+	}
+	s.scan("CLEAN")
+	if got := s.state(id); got != "INSPECTION_FAILED" {
+		t.Errorf("after the new scan: %s", got)
+	}
+}
+
+// The server evaluates the files on its own, also one whose copy fails only after the save.
+func TestPolicyIsApplied(t *testing.T) {
+	s := newScanning(t)
+	waits, copying := s.waiting("CLEAN"), s.waiting("CLEAN")
+	expect(t, "release", s.release("bob:leads", copying, toStaff, ""), 202, "")
+	s.exec("UPDATE jobs SET run_after = now() + interval '1 hour' WHERE kind = 'release'")
+
+	ctx, stop := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	running.Go(func() { s.releases.Run(ctx) })
+	defer running.Wait()
+	defer stop()
+	expect(t, "save", s.save(strings.Replace(byHand, "approval", "deny", 1)), 200, "")
+	for end := time.Now().Add(20 * time.Second); s.state(waits) == "PENDING_RELEASE" && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	}
+	stop()
+	running.Wait()
+	if got := s.state(waits) + " " + s.state(copying); got != "REJECTED RELEASING" {
+		t.Errorf("after the save: %s", got)
+	}
+	s.exec("UPDATE jobs SET status = 'failed' WHERE kind = 'release'")
+	s.exec("UPDATE submissions SET state = 'RELEASE_FAILED' WHERE id = $1", copying)
+	s.apply(1)
+	if got := s.state(copying); got != "REJECTED" {
+		t.Errorf("after the copy has failed: %s", got)
+	}
+}
+
+// The policy that a restore brings back can be another one than a file was evaluated with.
+func TestRestoreBeforeThePolicyIsApplied(t *testing.T) {
+	s := newScanning(t)
+	expect(t, "save", s.save(byHand), 200, "")
+	id := s.waiting("CLEAN")
+	expect(t, "save", s.save(strings.Replace(byHand, "suspicious: review", "suspicious: deny", 1)), 200, "")
+	s.finish(s.restore())
+	expect(t, "release", s.release("bob:leads", id, toStaff, ""), 409, "evaluation_outdated")
+	expect(t, "release after another look", s.release("bob:leads", id, toStaff, ""), 202, "")
+}
+
+// A rule releases what was uploaded after a restore, but not what the restore brought back.
+func TestSaveAfterARestore(t *testing.T) {
+	s := newScanning(t)
+	old := s.waiting("CLEAN")
+	s.finish(s.restore())
+	fresh := s.waiting("CLEAN")
+	expect(t, "save", s.save(fastPolicy), 200, "")
+	s.apply(2)
+	if got := s.state(old) + " " + s.state(fresh); got != "PENDING_RELEASE RELEASING" {
+		t.Errorf("after the save: %s", got)
+	}
 }

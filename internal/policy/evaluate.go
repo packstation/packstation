@@ -268,9 +268,10 @@ type History struct {
 	Released bool // there was a release
 	Decided  bool // a person has released it before, even if the copy failed. They can have chosen fewer people than were requested.
 	Repeated bool // the last evaluation already asked for another scan
+	Changed  bool // the last evaluation was made with other settings of the policy
 }
 
-// ReadHistory is the SQL for the fields of a History, of a submission s and its current evaluation c, which can be missing.
+// ReadHistory is the SQL for the fields of a History except the last one, of a submission s and its current evaluation c, which can be missing.
 const ReadHistory = `s.before_restore, EXISTS (SELECT FROM releases WHERE submission_id = s.id),
 	EXISTS (SELECT FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = s.id AND a.releaser IS NOT NULL),
 	coalesce(c.outcome = 'INDETERMINATE', false)`
@@ -293,8 +294,9 @@ func (d Decision) Next(h History) (next Next, reason string) {
 	case Deny:
 		return Reject, ""
 	}
-	// A result is missing if the policy asks for another scanner than at the time of the scan.
-	if (d.TooOld() || d.Code == evidenceMissing) && !h.Repeated {
+	// A result is missing if the policy asks for another scanner than at the time of the scan. Signatures that were new enough
+	// then can be too old for another policy. Without a change, another scan at once would have the same ones.
+	if (d.TooOld() || d.Code == evidenceMissing || d.Code == signaturesTooOld && h.Changed) && !h.Repeated {
 		return ScanAgain, ""
 	}
 	return Fail, ""

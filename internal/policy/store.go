@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/access"
@@ -18,12 +20,24 @@ import (
 	"github.com/packstation/packstation/internal/workflow"
 )
 
-// ErrOutdated means that another version is in force than the one to replace.
-var ErrOutdated = errors.New("another version of the policy is in force")
+var (
+	// ErrOutdated means that another version is in force than the one to replace.
+	ErrOutdated = errors.New("another version of the policy is in force")
+	// ErrBusy means that evaluations with the policy in force did not end in time. Nothing was saved.
+	ErrBusy = errors.New("the policy is in use")
+)
+
+// policyLock is the advisory lock on the policy in force. Whoever decides with it shares the lock until the decision is
+// saved, and a save needs it alone. So nothing is decided by the old policy after a save. The number has no meaning.
+const policyLock = 7225_8475
+
+// saveWait is how long a save waits for the lock. Meanwhile, new evaluations wait too.
+var saveWait = "5s"
 
 // Version is a saved policy. It never changes.
 type Version struct {
 	Number   int
+	Settings int    // the number of the first version with the same settings: only comments or the layout differ
 	Document string // as it was saved, comments included
 	SavedAt  time.Time
 	SavedBy  *access.Person // nil: the first policy of the installation, or the same one again after a restore
@@ -36,14 +50,23 @@ type rower interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// Current returns the policy in force.
+// InForce returns the policy in force, and no other one comes into force before the transaction ends. A lock on a
+// submission comes first.
+func InForce(ctx context.Context, tx pgx.Tx) (Version, error) {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", policyLock); err != nil {
+		return Version{}, fmt.Errorf("lock policy: %w", err)
+	}
+	return Current(ctx, tx)
+}
+
+// Current returns the policy in force at this moment.
 func Current(ctx context.Context, db rower) (Version, error) {
 	var v Version
 	var by, name, source, username *string
 	err := db.QueryRow(ctx, `
-		SELECT p.version, p.document, p.created_at, `+access.PersonColumns("u")+`
+		SELECT p.version, coalesce(p.same_as, p.version), p.document, p.created_at, `+access.PersonColumns("u")+`
 		FROM policy_versions p LEFT JOIN users u ON u.id = p.created_by ORDER BY p.version DESC LIMIT 1`).
-		Scan(&v.Number, &v.Document, &v.SavedAt, &by, &name, &source, &username)
+		Scan(&v.Number, &v.Settings, &v.Document, &v.SavedAt, &by, &name, &source, &username)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, errors.New("there is no policy: run packstation init")
 	}
@@ -54,21 +77,50 @@ func Current(ctx context.Context, db rower) (Version, error) {
 	return v, nil
 }
 
-// Save puts a document in force in place of the version replaces, and records it. The error is an *InvalidError if
-// the document is not a policy, and ErrOutdated if another version is in force. For the first policy, replaces is 0.
+// Save puts a document in force in place of the version replaces, and records it. If this document is in force already,
+// nothing changes, whatever replaces says: the answer to an earlier request can have been lost. The error is an
+// *InvalidError if Check refuses the document, ErrOutdated if another version is in force, or ErrBusy.
+//
+// It does not evaluate the files that wait, see WhereOutdated.
 func Save(ctx context.Context, tx pgx.Tx, document string, replaces int, by audit.Source) (Version, error) {
-	if _, err := Parse(document); err != nil {
+	_, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+saveWait+"'")
+	if err == nil {
+		_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", policyLock)
+	}
+	if pg := (*pgconn.PgError)(nil); errors.As(err, &pg) && pg.Code == "55P03" { // lock_not_available
+		return Version{}, ErrBusy
+	}
+	if err == nil {
+		_, err = tx.Exec(ctx, "SET LOCAL lock_timeout TO DEFAULT")
+	}
+	if err != nil {
+		return Version{}, fmt.Errorf("lock policy: %w", err)
+	}
+	p, err := Check(ctx, tx, document)
+	if err != nil {
 		return Version{}, err
 	}
+	now, err := Current(ctx, tx)
+	if err != nil || now.Document == document {
+		return now, err
+	}
+	var sameAs *int
+	if before, err := Parse(now.Document); err == nil && reflect.DeepEqual(before, p) {
+		sameAs = &now.Settings
+	}
+	return add(ctx, tx, document, replaces, sameAs, by)
+}
+
+func add(ctx context.Context, tx pgx.Tx, document string, replaces int, sameAs *int, by audit.Source) (Version, error) {
 	createdBy := ""
 	if by.Actor.Type == audit.User {
 		createdBy = by.Actor.ID
 	}
 	// A save adds the next number, so of two saves that replace the same one, the second finds its number taken.
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO policy_versions (version, document, created_by)
-		SELECT $1::integer + 1, $2, nullif($3, '') WHERE $1 = (SELECT coalesce(max(version), 0) FROM policy_versions)
-		ON CONFLICT (version) DO NOTHING`, replaces, document, createdBy)
+		INSERT INTO policy_versions (version, document, created_by, same_as)
+		SELECT $1::integer + 1, $2, nullif($3, ''), $4 WHERE $1 = (SELECT coalesce(max(version), 0) FROM policy_versions)
+		ON CONFLICT (version) DO NOTHING`, replaces, document, createdBy, sameAs)
 	if err != nil {
 		return Version{}, fmt.Errorf("save policy: %w", err)
 	}
@@ -126,7 +178,7 @@ func Check(ctx context.Context, db rower, document string) (*Policy, error) {
 
 // Init saves the first policy, unless there is one already.
 func Init(ctx context.Context, tx pgx.Tx, by audit.Source) error {
-	if _, err := Save(ctx, tx, First, 0, by); !errors.Is(err, ErrOutdated) {
+	if _, err := add(ctx, tx, First, 0, nil, by); !errors.Is(err, ErrOutdated) {
 		return err
 	}
 	return nil
@@ -137,8 +189,8 @@ func Init(ctx context.Context, tx pgx.Tx, by audit.Source) error {
 func Skip(ctx context.Context, tx pgx.Tx, n int) (before, after string, err error) {
 	var from, to Version
 	err = tx.QueryRow(ctx, `
-		INSERT INTO policy_versions (version, document)
-		SELECT version + $1, document FROM policy_versions ORDER BY version DESC LIMIT 1
+		INSERT INTO policy_versions (version, document, same_as)
+		SELECT version + $1, document, coalesce(same_as, version) FROM policy_versions ORDER BY version DESC LIMIT 1
 		RETURNING version - $1, version`, n).Scan(&from.Number, &to.Number)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", nil
@@ -154,6 +206,33 @@ func Skip(ctx context.Context, tx pgx.Tx, n int) (before, after string, err erro
 // back.
 func CurrentEvaluation(submission string) string {
 	return "(SELECT * FROM evaluations WHERE submission_id = " + submission + " AND NOT for_release ORDER BY seq DESC LIMIT 1)"
+}
+
+// Settings is the SQL for the number of the first version with the same settings as this one.
+func Settings(version string) string {
+	return "(SELECT coalesce(same_as, version) FROM policy_versions WHERE version = " + version + ")"
+}
+
+// WhereOutdated is the SQL condition for a submission s that waits for a release and was not evaluated with the settings in
+// force yet. Until then, nobody can release it, see release.Release.
+var WhereOutdated = "s.state IN ('" + string(workflow.PendingRelease) + "', '" + string(workflow.ReleaseFailed) + "') AND (SELECT " + Settings("e.policy_version") +
+	" FROM " + CurrentEvaluation("s.id") + " e) <> " + Settings("(SELECT max(version) FROM policy_versions)")
+
+// Progress says how many files the policy in force has not reached yet.
+type Progress struct {
+	Evaluate int `json:"files_to_evaluate"`
+	Scan     int `json:"files_to_scan"` // it needs new results of them
+}
+
+// ReadProgress returns the progress after the last save.
+func ReadProgress(ctx context.Context, db rower) (p Progress, err error) {
+	err = db.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM submissions s WHERE `+WhereOutdated+`),
+			(SELECT count(DISTINCT submission_id) FROM jobs WHERE later AND status IN ('waiting', 'running'))`).Scan(&p.Evaluate, &p.Scan)
+	if err != nil {
+		return p, fmt.Errorf("read progress of the policy: %w", err)
+	}
+	return p, nil
 }
 
 // Preview is what would happen to the files that wait for a release.
@@ -220,6 +299,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*
 		}
 		if submission != last {
 			done()
+			h.Changed = true // a file waits only if the settings of its last evaluation did not find its signatures too old
 			last, in, history = submission, next, h
 		}
 		if evidence != nil {

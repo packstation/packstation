@@ -438,7 +438,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		"GET /api/v1/users": "user.list", "GET /api/v1/users/{id}/access": "user.read_access", "PATCH /api/v1/users/{id}": "user.block", "GET /api/v1/groups": "group.list", "POST /api/v1/submissions": "submission.create", "GET /api/v1/submissions": "submission.list", "GET /api/v1/submissions/counts": "submission.count",
 		"GET /api/v1/submissions/{id}": "submission.read", "GET /api/v1/submissions/{id}/history": "submission.read_history", "GET /api/v1/submissions/{id}/inspections": "submission.read_inspections", "POST /api/v1/submissions/{id}/retry": "submission.retry", "POST /api/v1/submissions/{id}/cancel": "submission.cancel", "POST /api/v1/submissions/{id}/release": "submission.release", "POST /api/v1/submissions/{id}/reject": "submission.reject", "PUT /api/v1/submissions/{id}/content": "submission.store",
 		"GET /api/v1/compliance-form": "form.read", "PUT /api/v1/compliance-form": "form.save", "GET /api/v1/approval-form": "form.read", "PUT /api/v1/approval-form": "form.save",
-		"GET /api/v1/policy": "policy.read", "POST /api/v1/policy/preview": "policy.preview",
+		"GET /api/v1/policy": "policy.read", "PUT /api/v1/policy": "policy.save", "POST /api/v1/policy/preview": "policy.preview",
 		"GET /api/v1/events": "event.list", "GET /api/v1/events/{id}": "event.read",
 		"GET /api/v1/restore": "instance.read", "POST /api/v1/restore/finish": "instance.finish_restore",
 		"GET /api/v1/grants": "grant.list", "POST /api/v1/grants": "grant.create", "DELETE /api/v1/grants/{id}": "grant.delete",

@@ -20,6 +20,7 @@ import (
 	"github.com/packstation/packstation/internal/compliance"
 	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/queue"
 	"github.com/packstation/packstation/internal/storage"
 	"github.com/packstation/packstation/internal/workflow"
 )
@@ -594,9 +595,19 @@ func (m *Submissions) Reject(ctx context.Context, tx pgx.Tx, user access.User, i
 	return m.Read(ctx, tx, user, id)
 }
 
-// Retry scans a file again after its inspection has failed or its release has expired. The old results stay, and still count. Whether user may do
-// this is checked by the caller. The error can be workflow.ErrNotAllowed.
+// Retry scans a file again after its inspection has failed or its release has expired. The old results stay, and still count.
+// If its scan was postponed, it comes sooner. Whether user may do this is checked by the caller. The error can be workflow.ErrNotAllowed.
 func (m *Submissions) Retry(ctx context.Context, tx pgx.Tx, user access.User, id string, by audit.Source) (Submission, error) {
+	hurried, err := queue.Hurry(ctx, tx, id)
+	if err != nil {
+		return Submission{}, err
+	}
+	if hurried {
+		if err := audit.Record(ctx, tx, audit.Event{Source: by, Action: "submission.retry", Result: audit.OK, SubmissionID: id}); err != nil {
+			return Submission{}, err
+		}
+		return m.Read(ctx, tx, user, id)
+	}
 	if err := workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Quarantined}); err != nil {
 		return Submission{}, err
 	}

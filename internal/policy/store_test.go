@@ -31,10 +31,12 @@ func TestSave(t *testing.T) {
 	if _, err := Current(t.Context(), db); err == nil {
 		t.Error("a policy in an empty database")
 	}
-	if _, err := save(t, db, First, 1, operator); !errors.Is(err, ErrOutdated) {
-		t.Errorf("replacing a version that does not exist: %v", err)
+	for range 2 { // the second time, there is one
+		if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return Init(t.Context(), tx, operator) }); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if v, err := save(t, db, First, 0, operator); err != nil || v.Name() != "policy-1" || v.SavedBy != nil {
+	if v, err := Current(t.Context(), db); err != nil || v.Name() != "policy-1" || v.SavedBy != nil || v.Document != First {
 		t.Fatalf("first policy: %+v, %v", v, err)
 	}
 	if _, err := db.Exec(t.Context(), "INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 'ada', 'Ada')"); err != nil {
@@ -58,7 +60,7 @@ func TestSave(t *testing.T) {
 	for number := 2; number < 12; number++ { // of two saves at once, one is refused
 		errs := make(chan error, 2)
 		for i := range 2 {
-			go func() { _, err := save(t, db, fmt.Sprintf("%s# %d\n", head, i), number, ada); errs <- err }()
+			go func() { _, err := save(t, db, fmt.Sprintf("%s# %d %d\n", head, number, i), number, ada); errs <- err }()
 		}
 		if a, b := <-errs, <-errs; (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), ErrOutdated) {
 			t.Fatalf("two at once: %v and %v", a, b)
@@ -87,9 +89,7 @@ func TestPreview(t *testing.T) {
 	}
 	at := time.Now()
 	run("INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 'ada', 'Ada')")
-	if _, err := save(t, db, First, 0, operator); err != nil {
-		t.Fatal(err)
-	}
+	run("INSERT INTO policy_versions (version, document) VALUES (1, $1)", First)
 	evaluate := func(id, sub string, forRelease bool, when time.Time, evidence ...string) {
 		t.Helper()
 		run(`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
@@ -196,5 +196,86 @@ func TestPreviewOfNothing(t *testing.T) {
 	db := dbtest.New(t)
 	if got, err := parse(t, First).Preview(t.Context(), db, now); err != nil || len(got.Outcomes) != 4 || got.Outcomes[Deny] != 0 || got.ScanAgain != 0 {
 		t.Errorf("got %v, %v", got, err)
+	}
+}
+
+func TestSaveOfTheSame(t *testing.T) {
+	db := dbtest.New(t)
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return Init(t.Context(), tx, operator) }); err != nil {
+		t.Fatal(err)
+	}
+	events := func() (n int) {
+		if err := db.QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE action = 'policy.save'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	strict := strings.Replace(head, "approval", "deny", 1)
+	steps := []struct {
+		name, document             string
+		replaces, number, settings int
+	}{
+		{"other settings", strict, 1, 2, 2},
+		{"the same document", strict, 2, 2, 2},
+		{"again, the answer was lost", strict, 1, 2, 2},
+		{"a comment", strict + "# why\n", 2, 3, 2},
+		{"another comment", "# why\n" + strict, 3, 4, 2},
+		{"the settings of the first one", First, 4, 5, 5},
+	}
+	before := events()
+	for _, s := range steps {
+		if v, err := save(t, db, s.document, s.replaces, operator); err != nil || v.Number != s.number || v.Settings != s.settings || v.Document != s.document {
+			t.Errorf("%s: %+v, %v", s.name, v, err)
+		}
+	}
+	if n := events() - before; n != 4 {
+		t.Errorf("%d events for 4 new versions", n)
+	}
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { _, _, err := Skip(t.Context(), tx, 100); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := Current(t.Context(), db); err != nil || v.Number != 105 || v.Settings != 5 {
+		t.Errorf("after a restore: %+v, %v", v, err)
+	}
+}
+
+// A save waits for the decisions that are being made with the policy in force, but not for ever.
+func TestSaveWaitsForDecisions(t *testing.T) {
+	defer func(d string) { saveWait = d }(saveWait)
+	saveWait = "300ms"
+	db := dbtest.New(t)
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return Init(t.Context(), tx, operator) }); err != nil {
+		t.Fatal(err)
+	}
+	decision, err := db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := InForce(t.Context(), decision); err != nil || v.Number != 1 {
+		t.Fatalf("%+v, %v", v, err)
+	}
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { _, err := InForce(t.Context(), tx); return err }); err != nil {
+		t.Errorf("another decision at the same time: %v", err)
+	}
+	start := time.Now()
+	if _, err := save(t, db, head, 1, operator); !errors.Is(err, ErrBusy) || time.Since(start) > 20*time.Second {
+		t.Errorf("during a decision: %v after %v", err, time.Since(start))
+	}
+	saveWait = "10s"
+	saved := make(chan error)
+	go func() { _, err := save(t, db, head, 1, operator); saved <- err }()
+	select {
+	case err := <-saved:
+		t.Errorf("the save did not wait: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := decision.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-saved; err != nil {
+		t.Errorf("after the decision: %v", err)
+	}
+	if v, err := Current(t.Context(), db); err != nil || v.Number != 2 {
+		t.Errorf("in force: %+v, %v", v, err)
 	}
 }

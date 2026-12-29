@@ -3,6 +3,7 @@ package release
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -109,6 +110,9 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 		return s, nil, err
 	}
 	if state != workflow.PendingRelease && state != workflow.Expired {
+		if hurried, err := queue.Hurry(ctx, tx, id); err != nil || hurried {
+			return s, ErrOutdated, err
+		}
 		return s, nil, workflow.ErrNotAllowed
 	}
 	if _, newest, err := workflow.ReleaseEvent(ctx, tx, id); err != nil {
@@ -117,8 +121,8 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 		return s, nil, ErrOtherRelease
 	}
 	var seen string
-	var version int
-	err = tx.QueryRow(ctx, "SELECT id, policy_version FROM "+policy.CurrentEvaluation("$1")+" e", id).Scan(&seen, &version)
+	var settings int
+	err = tx.QueryRow(ctx, "SELECT id, "+policy.Settings("e.policy_version")+" FROM "+policy.CurrentEvaluation("$1")+" e", id).Scan(&seen, &settings)
 	if err != nil {
 		return s, nil, fmt.Errorf("release: %w", err)
 	}
@@ -143,7 +147,7 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 	}
 	details := map[string]any{"audience": r.Audience, "destinations": r.Destinations, "own_upload": own}
 	switch {
-	case e.PolicyVersion != version:
+	case e.Settings != settings:
 		return s, ErrOutdated, again(ctx, tx, id, by.CorrelationID)
 	case e.TooOld():
 		return s, ErrOutdated, e.Rescan(ctx, tx, id, by.CorrelationID)
@@ -200,13 +204,82 @@ func (m *Releases) Current(ctx context.Context, tx pgx.Tx, id, correlationID str
 	return state, nil
 }
 
-// again evaluates a submission that waits, or whose release has failed or expired, once more.
+// again evaluates a submission that waits, or whose release has failed or expired, once more. If it waits as before, the
+// time of its state stays: otherwise a policy that changes every week would keep a file for ever that nobody decides on.
 func again(ctx context.Context, tx pgx.Tx, id, correlationID string) error {
+	fail := func(err error) error { return fmt.Errorf("evaluate again: %w", err) }
+	var before workflow.State
+	var since time.Time
+	if err := tx.QueryRow(ctx, "SELECT state, state_changed_at FROM submissions WHERE id = $1 FOR UPDATE", id).Scan(&before, &since); err != nil {
+		return fail(err)
+	}
 	system := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: correlationID}
 	if err := workflow.Move(ctx, tx, workflow.Step{Source: system, Submission: id, To: workflow.Evaluating}); err != nil {
 		return err
 	}
-	return inspection.Evaluate(ctx, tx, id, correlationID)
+	if err := inspection.Evaluate(ctx, tx, id, correlationID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE submissions SET state_changed_at = $3 WHERE id = $1 AND state = $2", id, before, since); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// ApplyPolicy evaluates the files that wait for a release and were not evaluated with the policy in force yet. It returns
+// how many there were. One that cannot be evaluated does not stop the others.
+func (m *Releases) ApplyPolicy(ctx context.Context) (n int, err error) {
+	rows, err := m.DB.Query(ctx, "SELECT s.id FROM submissions s WHERE "+policy.WhereOutdated+" ORDER BY s.created_at, s.id")
+	if err != nil {
+		return 0, fmt.Errorf("apply policy: %w", err)
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("apply policy: %w", err)
+	}
+	for _, id := range all {
+		if ctx.Err() != nil {
+			break
+		}
+		var still bool // somebody can have decided about it in the meantime
+		one := pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "SELECT FROM submissions WHERE id = $1 FOR UPDATE", id); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, "SELECT "+policy.WhereOutdated+" FROM submissions s WHERE s.id = $1", id).Scan(&still); err != nil || !still {
+				return err
+			}
+			if err := again(ctx, tx, id, rand.Text()); err != nil {
+				return err
+			}
+			return queue.Postpone(ctx, tx, id)
+		})
+		if one != nil {
+			err = fmt.Errorf("apply policy to %s: %w", id, one)
+		} else if still {
+			n++
+		}
+	}
+	return n, err
+}
+
+// followPolicy calls ApplyPolicy soon after a save. It also does so once a minute, because the copy of a file can fail that
+// was authorized before the save.
+func (m *Releases) followPolicy(ctx context.Context) {
+	var applied int
+	var at time.Time
+	submission.Every(ctx, pollPolicy, m.Log, "cannot evaluate all files with the new policy", func(ctx context.Context) error {
+		v, err := policy.Current(ctx, m.DB)
+		if err != nil || v.Number == applied && time.Since(at) < applyInterval {
+			return err
+		}
+		n, err := m.ApplyPolicy(ctx)
+		applied, at = v.Number, time.Now()
+		if n > 0 {
+			m.Log.Info("files were evaluated with the new policy", "policy_version", v.Name(), "files", n)
+		}
+		return err
+	})
 }
 
 // ended selects the released files that nobody can download any more, and markEnded records that one of them is removed.
@@ -241,7 +314,8 @@ func (m *Releases) Clean(ctx context.Context) error {
 }
 
 // Retry copies a file again after the copy has failed, with the same authorization. If that does not hold any more,
-// refused is ErrOutdated, as for Release. The caller has locked the submission and checked the rights.
+// refused is ErrOutdated, as for Release. That is always so for a file from before a restore: the release can have been
+// revoked after the backup. The caller has locked the submission and checked the rights.
 func (m *Releases) Retry(ctx context.Context, tx pgx.Tx, id string, by audit.Source) (refused, err error) {
 	state, err := m.Current(ctx, tx, id, by.CorrelationID)
 	if err != nil {
@@ -252,13 +326,13 @@ func (m *Releases) Retry(ctx context.Context, tx pgx.Tx, id string, by audit.Sou
 	}
 	var r inspection.Request
 	var authorization, evaluation string
-	var version int
+	var settings int
 	var byRule, over bool
 	err = tx.QueryRow(ctx, `
-		SELECT a.id, v.id, v.policy_version, v.audience, v.destinations, a.policy_rule IS NOT NULL, a.expires_at <= clock_timestamp()
-		FROM jobs j JOIN authorizations a ON a.id = j.authorization_id JOIN evaluations v ON v.id = a.evaluation_id
+		SELECT a.id, v.id, `+policy.Settings("v.policy_version")+`, v.audience, v.destinations, a.policy_rule IS NOT NULL, a.expires_at <= clock_timestamp() OR s.before_restore
+		FROM jobs j JOIN authorizations a ON a.id = j.authorization_id JOIN evaluations v ON v.id = a.evaluation_id JOIN submissions s ON s.id = j.submission_id
 		WHERE j.submission_id = $1 ORDER BY j.seq DESC LIMIT 1`, id).
-		Scan(&authorization, &evaluation, &version, &r.Audience, &r.Destinations, &byRule, &over)
+		Scan(&authorization, &evaluation, &settings, &r.Audience, &r.Destinations, &byRule, &over)
 	if err != nil {
 		return nil, fmt.Errorf("retry release: %w", err)
 	}
@@ -269,9 +343,9 @@ func (m *Releases) Retry(ctx context.Context, tx pgx.Tx, id string, by audit.Sou
 	switch {
 	case err != nil:
 		return nil, err
-	case e.PolicyVersion == version && e.TooOld():
+	case e.Settings == settings && e.TooOld():
 		return ErrOutdated, e.Rescan(ctx, tx, id, by.CorrelationID)
-	case e.PolicyVersion != version || e.Outcome != policy.AllowAutomatic && (byRule || e.Outcome != policy.RequireApproval):
+	case e.Settings != settings || e.Outcome != policy.AllowAutomatic && (byRule || e.Outcome != policy.RequireApproval):
 		return ErrOutdated, again(ctx, tx, id, by.CorrelationID)
 	}
 	if err := queue.AddRelease(ctx, tx, id, authorization); err != nil {
