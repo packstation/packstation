@@ -180,7 +180,7 @@ func TestRightsOfTheServer(t *testing.T) {
 		"join_tokens":            "SELECT INSERT UPDATE(replaced_at,used_at)",
 		"submissions":            "SELECT INSERT UPDATE(before_restore,state,state_changed_at,state_reason)",
 		"objects":                "SELECT INSERT UPDATE(removed_at)",
-		"jobs":                   "SELECT INSERT UPDATE(attempts,error,held_until,holder,later,returned,run_after,status,taken_at)",
+		"jobs":                   "SELECT INSERT UPDATE(attempts,error,held_until,holder,later,returned,run_after,status,stops,taken_at)",
 		"evidence":               "SELECT INSERT",
 		"evaluations":            "SELECT INSERT",
 		"evaluation_evidence":    "SELECT INSERT",

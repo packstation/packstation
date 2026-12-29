@@ -1902,7 +1902,9 @@ paths:
       description: |
         Works in `INSPECTION_FAILED` and `RELEASE_FAILED`, and in `EXPIRED` until `release_again_until`. After that time, you get `file_removed`.
 
-        After a policy change, waiting files that need a new scan are scanned after all other files. For such a file, this moves the scan ahead of them. The state doesn't change.
+        After a policy change, waiting files that need a new scan are scanned after all other files. For such a file, this moves the scan ahead of them. The state doesn't change. This has no effect if three files of the uploader have stopped the scanner within the last day.
+
+        If the scanner stopped while it scanned the file, the new scan can start after a pause, at most 20 minutes after the last time. If this was the third time, it has one attempt. `next_attempt_at` of the inspection has the time.
 
         An expired file is scanned again. Then it waits for a person, also if a policy rule would release it, or the policy rejects it.
 
@@ -3894,7 +3896,7 @@ components:
     Inspection:
       type: object
       description: One scan by one scanner
-      required: [id, scanner, status, attempts, error, evidence, created_at]
+      required: [id, scanner, status, attempts, error, evidence, created_at, next_attempt_at]
       properties:
         id: {$ref: "#/components/schemas/InspectionId"}
         scanner: {type: string, examples: [clamav]}
@@ -3910,6 +3912,7 @@ components:
             - $ref: "#/components/schemas/Evidence"
             - type: "null"
         created_at: {type: string, format: date-time}
+        next_attempt_at: {type: [string, "null"], format: date-time, description: "A waiting scan doesn't start before this time, for example after a failed attempt. `null` if there is no such time."}
 
     Evidence:
       type: object

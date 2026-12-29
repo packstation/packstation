@@ -163,11 +163,12 @@ func (e *Engine) ask(ctx context.Context, command string, file io.Reader) (strin
 	}
 	defer conn.Close() //nolint:errcheck // everything was read, or there is an error already
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
+	sent := false
 	because := func(err error) error {
 		if ctx.Err() != nil {
 			return fmt.Errorf("clamav: %w", context.Cause(ctx))
 		}
-		return &scanner.ConnectionError{Err: fmt.Errorf("clamav: %w", err)}
+		return &scanner.ConnectionError{Err: fmt.Errorf("clamav: %w", err), Sent: sent}
 	}
 
 	_, err = io.WriteString(conn, "z"+command+"\x00")
@@ -177,6 +178,7 @@ func (e *Engine) ask(ctx context.Context, command string, file io.Reader) (strin
 			return "", in // closing the connection now is what tells the daemon that the file is not complete
 		}
 	}
+	sent = err == nil // the daemon starts a scan only when it has the end of the file
 	// The daemon can refuse a file before all of it was sent. Then sending fails, and the answer says why.
 	answer, readErr := bufio.NewReader(io.LimitReader(conn, maxAnswer)).ReadString(0)
 	answer, complete := strings.CutSuffix(answer, "\x00")

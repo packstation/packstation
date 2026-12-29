@@ -555,17 +555,23 @@ func (waiting) Close() error               { return nil }
 
 // When one file ends the scanner, the scans of all other files end as well.
 func TestInterruptedScan(t *testing.T) {
+	for name, sent := range map[string]bool{"null": false, `{"scanner_stopped":true}`: true} {
+		t.Run(name, func(t *testing.T) { interrupted(t, sent, name) })
+	}
+}
+
+func interrupted(t *testing.T, sent bool, body string) {
 	fast(t)
 	f := &fake{content: []byte("a file")}
 	f.scan = func(context.Context, io.Reader) (scanner.Result, error) {
-		return scanner.Result{}, &scanner.ConnectionError{Err: errors.New("the answer is not complete")}
+		return scanner.Result{}, &scanner.ConnectionError{Err: errors.New("the answer is not complete"), Sent: sent}
 	}
 	f.addJob("job_1", time.Hour)
 	var worker *Worker
 	log, stop := start(t, f, func(w *Worker) { worker = w })
 	until(t, "another test", func() bool { _, tests, _ := f.count(); return tests == 2 })
 	stop()
-	if len(f.calls) != 1 || f.calls[0] != "job_1/attempts/2/return null" || !strings.Contains(log.String(), "level=ERROR") {
+	if len(f.calls) != 1 || f.calls[0] != "job_1/attempts/2/return "+body || !strings.Contains(log.String(), "level=ERROR") {
 		t.Errorf("it reports %q and logs %s", f.calls, log)
 	}
 	if worker.pause != 0 {

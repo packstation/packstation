@@ -247,7 +247,11 @@ func (w *Worker) do(ctx context.Context, j job, version scanner.Version) {
 		// Another file can be the reason: when it ends the daemon, all scans end. Until the daemon is back, this worker
 		// takes no jobs.
 		log.Error("scan interrupted", "error", err)
-		w.end(ctx, path+"/return", nil, log)
+		var body any
+		if broken.Sent {
+			body = map[string]bool{"scanner_stopped": true}
+		}
+		w.end(ctx, path+"/return", body, log)
 	default:
 		if !errors.As(err, &slow) && !errors.Is(err, errTime) && !errors.Is(err, errContent) {
 			w.slower()

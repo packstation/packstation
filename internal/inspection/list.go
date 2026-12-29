@@ -13,13 +13,14 @@ import (
 
 // Inspection is one scan by one scanner, with its result if it has finished.
 type Inspection struct {
-	ID        string    `json:"id"`
-	Scanner   string    `json:"scanner"`
-	Status    string    `json:"status"`
-	Attempts  int       `json:"attempts"`
-	Error     *string   `json:"error"` // of the last failed attempt
-	Evidence  *Evidence `json:"evidence"`
-	CreatedAt time.Time `json:"created_at"`
+	ID            string     `json:"id"`
+	Scanner       string     `json:"scanner"`
+	Status        string     `json:"status"`
+	Attempts      int        `json:"attempts"`
+	Error         *string    `json:"error"` // of the last failed attempt
+	Evidence      *Evidence  `json:"evidence"`
+	CreatedAt     time.Time  `json:"created_at"`
+	NextAttemptAt *time.Time `json:"next_attempt_at"` // nil if it does not have to wait
 }
 
 // Evidence is the result of a scan, as it is stored.
@@ -56,7 +57,7 @@ func List(ctx context.Context, db *pgxpool.Pool, id string, after *Position, lim
 		args["time"], args["id"] = after.Time, after.ID
 	}
 	rows, err := db.Query(ctx, `
-		SELECT j.id, j.scanner, j.status, j.attempts - j.returned, j.error, j.created_at,
+		SELECT j.id, j.scanner, j.status, j.attempts - j.returned, j.error, j.created_at, CASE WHEN j.status = 'waiting' AND j.run_after > clock_timestamp() THEN j.run_after END,
 			v.id, coalesce(v.verdict, ''), v.findings, v.coverage_gaps, coalesce(v.digest, ''), coalesce(v.bytes, 0), coalesce(v.adapter_version, ''),
 			v.engine_version, v.signature_version, v.signature_time, coalesce(v.started_at, j.created_at), coalesce(v.finished_at, j.created_at)
 		FROM jobs j LEFT JOIN evidence v ON v.job_id = j.id
@@ -68,7 +69,7 @@ func List(ctx context.Context, db *pgxpool.Pool, id string, after *Position, lim
 	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (i Inspection, err error) {
 		var evidence *string
 		e := Evidence{Digest: submission.Digest{Algorithm: "sha256"}}
-		err = row.Scan(&i.ID, &i.Scanner, &i.Status, &i.Attempts, &i.Error, &i.CreatedAt,
+		err = row.Scan(&i.ID, &i.Scanner, &i.Status, &i.Attempts, &i.Error, &i.CreatedAt, &i.NextAttemptAt,
 			&evidence, &e.Verdict, &e.Findings, &e.CoverageGaps, &e.Digest.Value, &e.Bytes, &e.AdapterVersion,
 			&e.EngineVersion, &e.SignatureVersion, &e.SignatureTime, &e.StartedAt, &e.FinishedAt)
 		if evidence != nil {

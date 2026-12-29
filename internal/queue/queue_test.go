@@ -817,6 +817,418 @@ func TestReportsFailedAttempts(t *testing.T) {
 	want("release", "release ")
 }
 
+// stop takes the only job that waits and says that the scanner has stopped.
+func stop(t *testing.T, q *Queue, db *pgxpool.Pool, sub string) (final bool) {
+	t.Helper()
+	exec(t, db, "UPDATE jobs SET run_after = now() WHERE submission_id = $1 AND status = 'waiting'", sub)
+	j := take(t, q, "w", clamav...)
+	got, final, err := q.Stopped(t.Context(), j.Hold, worker("w"))
+	if err != nil || got != sub {
+		t.Fatalf("stopped: %q, %v, want %q", got, err, sub)
+	}
+	if _, _, err := q.Stopped(t.Context(), j.Hold, worker("w")); !errors.Is(err, ErrNotHeld) {
+		t.Errorf("the same again: %v", err)
+	}
+	return final
+}
+
+func seconds(t *testing.T, db *pgxpool.Pool, sub string) float64 {
+	t.Helper()
+	return value[float64](t, db, "SELECT extract(epoch FROM run_after - clock_timestamp())::float8 FROM jobs WHERE submission_id = $1 ORDER BY seq DESC LIMIT 1", sub)
+}
+
+// The first time that the scanner stops can be because of another file. After that the file is alone, and it is over after two
+// more times. Interruptions and failed attempts between them change nothing.
+func TestStopped(t *testing.T) {
+	q, db := setup(t)
+	var failed int
+	q.cfg.Failed = func(string, string) { failed++ }
+	sub := stored(t, db, clamav...)
+	for i, pause := range []float64{60, 300} {
+		if stop(t, q, db, sub) {
+			t.Fatalf("over after %d", i+1)
+		}
+		if s := seconds(t, db, sub); s < pause*0.7 || s > pause*1.3 {
+			t.Errorf("pause %d is %.0f s", i+1, s)
+		}
+		if n := value[int](t, db, "SELECT attempts - returned FROM jobs"); n != i {
+			t.Errorf("%d attempts count after %d stops", n, i+1)
+		}
+		exec(t, db, "UPDATE jobs SET run_after = now()")
+		if err := q.Return(t.Context(), take(t, q, "w", clamav...).Hold, worker("w")); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			exec(t, db, "UPDATE jobs SET run_after = now()")
+			if final, err := q.Fail(t.Context(), take(t, q, "w", clamav...).Hold, "no", worker("w")); err != nil || final {
+				t.Fatal(final, err)
+			}
+		}
+		if n := value[int](t, db, "SELECT stops FROM jobs"); n != i+1 {
+			t.Errorf("%d stops, want %d", n, i+1)
+		}
+	}
+	state(t, db, sub, workflow.Inspecting)
+	if !stop(t, q, db, sub) {
+		t.Error("not over after the third time")
+	}
+	if n := value[int](t, db, "SELECT stops FROM jobs"); n != 3 {
+		t.Errorf("%d stops at the end", n)
+	}
+	state(t, db, sub, workflow.InspectionFailed)
+	if got := value[string](t, db, "SELECT reason FROM audit_events WHERE submission_id = $1 AND new_state = 'INSPECTION_FAILED'", sub); got != "The scanner stopped while it scanned this file." {
+		t.Errorf("the reason is %q", got)
+	}
+	if failed != 2 {
+		t.Errorf("%d attempts reported, want the failed one and the last one", failed)
+	}
+}
+
+func TestScannedAlone(t *testing.T) {
+	q, db := setup(t)
+	hit := stored(t, db, clamav...)
+	stop(t, q, db, hit)
+	other := person(t, db, "usr_2")
+	storedBy(t, db, other, "second")
+	normal := take(t, q, "w1", both...) // before the pause of the other file has ended, and for another scanner
+	exec(t, db, "UPDATE jobs SET run_after = now()")
+	next := storedBy(t, db, other, clamav...)
+	nothing := func(when, name string) {
+		t.Helper()
+		if j, err := q.TakeScan(t.Context(), both, worker(name)); !errors.Is(err, ErrEmpty) {
+			t.Errorf("%s: %s took %+v, %v", when, name, j, err)
+		}
+	}
+	nothing("while it is busy", "w1")
+	if _, err := finish(t.Context(), db, normal.Hold); err != nil {
+		t.Fatal(err)
+	}
+	alone := take(t, q, "w1", both...)
+	if alone.Submission != hit {
+		t.Fatalf("took %s, want %s", alone.Submission, hit)
+	}
+	nothing("while it scans a file alone", "w1")
+	if j := take(t, q, "w2", both...); j.Submission != next {
+		t.Errorf("another worker took %s, want %s", j.Submission, next)
+	}
+	// A worker that was restarted does not know the job any more. That ends with the hold.
+	last := storedBy(t, db, other, clamav...)
+	later(t, db, cfg.Hold)
+	if j := take(t, q, "w1", both...); j.Submission != last {
+		t.Errorf("after the hold, it took %s, want %s", j.Submission, last)
+	}
+	expire(t, q, 2)
+	if n := value[int](t, db, "SELECT stops FROM jobs WHERE id = $1", alone.Job); n != 1 {
+		t.Errorf("no answer in time: %d stops", n)
+	}
+}
+
+// Both questions of a worker with two places come at the same time. One of the files has to be scanned alone.
+func TestAloneAtTheSameTime(t *testing.T) {
+	q, db := setup(t)
+	exec(t, db, "INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('w1', 'worker', 'w1', '{clamav}', now())")
+	for i := range 30 {
+		hit, normal := stored(t, db, clamav...), storedBy(t, db, person(t, db, fmt.Sprintf("usr_a%d", i)), clamav...)
+		exec(t, db, "UPDATE jobs SET stops = 1 WHERE submission_id = $1", hit)
+		var got [2]string
+		var asking sync.WaitGroup
+		for n := range got {
+			asking.Go(func() {
+				j, err := q.TakeScan(t.Context(), clamav, worker("w1"))
+				if err != nil && !errors.Is(err, ErrEmpty) {
+					t.Error(err)
+				}
+				got[n] = j.Submission
+			})
+		}
+		asking.Wait()
+		if got[0] != "" && got[1] != "" {
+			t.Fatalf("round %d: both files at once, %s and %s", i, hit, normal)
+		}
+		exec(t, db, "UPDATE jobs SET status = 'cancelled'")
+	}
+}
+
+// Whoever scans such a file again gets one try, 20 minutes after the last stop at the earliest.
+func TestRetryAfterStops(t *testing.T) {
+	q, db := setup(t)
+	sub := stored(t, db, clamav...)
+	stop(t, q, db, sub)
+	stop(t, q, db, sub)
+	again := func() {
+		t.Helper()
+		in(t, db, func(tx pgx.Tx) error {
+			if err := move(t, tx, sub, workflow.Quarantined, user); err != nil {
+				return err
+			}
+			return AddScans(t.Context(), tx, sub, []string{"second", "clamav"}) // the other scanner has not stopped
+		})
+		exec(t, db, "UPDATE jobs SET status = 'cancelled' WHERE scanner = 'second' AND status = 'waiting' AND stops = 0 AND run_after <= clock_timestamp()")
+	}
+	for i := range 3 {
+		if !stop(t, q, db, sub) {
+			t.Fatalf("not over, retry %d", i)
+		}
+		state(t, db, sub, workflow.InspectionFailed)
+		again()
+		if s := seconds(t, db, sub); s < 1190 || s > 1200 {
+			t.Errorf("retry %d starts in %.0f s", i+1, s)
+		}
+	}
+	// A scan that has worked ends this.
+	exec(t, db, "UPDATE jobs SET run_after = now()")
+	if _, err := finish(t.Context(), db, take(t, q, "w", clamav...).Hold); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, db, "UPDATE submissions SET state = 'INSPECTION_FAILED'")
+	dbtest.AsOwner(t, db, "UPDATE jobs SET created_at = now() + interval '1 minute' WHERE stops = 3") // the clock has stepped back since
+	again()
+	if n := value[int](t, db, "SELECT stops FROM jobs WHERE scanner = 'clamav' ORDER BY seq DESC LIMIT 1"); n != 0 || seconds(t, db, sub) > 0 {
+		t.Errorf("after a scan that has worked: %d stops", n)
+	}
+}
+
+func TestManyFilesThatStopTheScanner(t *testing.T) {
+	q, db := setup(t)
+	bad := func() {
+		t.Helper()
+		sub := stored(t, db, clamav...)
+		exec(t, db, "UPDATE jobs SET stops = 2, later = false WHERE submission_id = $1", sub)
+		if !stop(t, q, db, sub) {
+			t.Fatal("not over")
+		}
+	}
+	waits := func(sub string) bool {
+		t.Helper()
+		return value[bool](t, db, "SELECT later FROM jobs WHERE submission_id = $1", sub)
+	}
+	bad()
+	bad()
+	// Another one was only in the scanner at the same time: alone, its scan has worked.
+	innocent := stored(t, db, clamav...)
+	stop(t, q, db, innocent)
+	exec(t, db, "UPDATE jobs SET status = 'finished' WHERE submission_id = $1", innocent)
+	// The same file again is no other file.
+	exec(t, db, "INSERT INTO jobs (id, submission_id, uploader, kind, scanner, status, stops, taken_at) SELECT 'job_again', submission_id, uploader, kind, scanner, status, stops, taken_at FROM jobs LIMIT 1")
+	if sub := stored(t, db, clamav...); waits(sub) {
+		t.Error("postponed after two files")
+	}
+	exec(t, db, "UPDATE jobs SET status = 'cancelled' WHERE status = 'waiting'")
+	bad()
+	mine, theirs := stored(t, db, clamav...), storedBy(t, db, person(t, db, "usr_2"), clamav...)
+	if !waits(mine) || waits(theirs) {
+		t.Errorf("after three files: %v, of another uploader: %v", waits(mine), waits(theirs))
+	}
+	in(t, db, func(tx pgx.Tx) error {
+		if err := Postpone(t.Context(), tx, theirs); err != nil {
+			return err
+		}
+		if hurried, err := Hurry(t.Context(), tx, theirs); err != nil || !hurried {
+			t.Errorf("hurry a file of another uploader: %v, %v", hurried, err)
+		}
+		if hurried, err := Hurry(t.Context(), tx, mine); err != nil || hurried {
+			t.Errorf("hurry: %v, %v", hurried, err)
+		}
+		return nil
+	})
+	later(t, db, 24*time.Hour)
+	in(t, db, func(tx pgx.Tx) error {
+		if hurried, err := Hurry(t.Context(), tx, mine); err != nil || !hurried {
+			t.Errorf("hurry a day later: %v, %v", hurried, err)
+		}
+		return nil
+	})
+	if sub := stored(t, db, clamav...); waits(sub) {
+		t.Error("still postponed a day later")
+	}
+}
+
+// Whoever cancels a file at the right moment does not hide that it has stopped the scanner.
+func TestStopOfACancelledScan(t *testing.T) {
+	q, db := setup(t)
+	stops := func(sub string) string {
+		t.Helper()
+		return value[string](t, db, "SELECT status || ' ' || stops FROM jobs WHERE submission_id = $1", sub)
+	}
+	cancel := func(sub string) {
+		t.Helper()
+		in(t, db, func(tx pgx.Tx) error { return move(t, tx, sub, workflow.Cancelled, user) })
+	}
+	stopped := func(h Hold) {
+		t.Helper()
+		if _, final, err := q.Stopped(t.Context(), h, worker(h.Holder)); !errors.Is(err, ErrNotHeld) || final {
+			t.Errorf("a stop after the end: %v, %v", final, err)
+		}
+	}
+	postponed := func() bool {
+		t.Helper()
+		sub := stored(t, db, clamav...)
+		is := value[bool](t, db, "SELECT later FROM jobs WHERE submission_id = $1", sub)
+		cancel(sub)
+		return is
+	}
+
+	during := stored(t, db, clamav...)
+	hold := take(t, q, "w", clamav...).Hold
+	cancel(during)
+	stopped(Hold{hold.Job, "other", hold.Attempt})
+	stopped(Hold{hold.Job, hold.Holder, hold.Attempt + 1})
+	if got := stops(during); got != "cancelled 0" {
+		t.Errorf("a stop of somebody else: %s", got)
+	}
+	stopped(hold)
+	if got := stops(during); got != "cancelled 1" {
+		t.Errorf("cancelled during the scan: %s", got)
+	}
+	for range 5 {
+		stopped(hold)
+	}
+	if got := stops(during); got != "cancelled 3" {
+		t.Errorf("the same report again and again: %s", got)
+	}
+
+	finished := stored(t, db, clamav...)
+	hold = take(t, q, "w", clamav...).Hold
+	if _, err := finish(t.Context(), db, hold); err != nil {
+		t.Fatal(err)
+	}
+	stopped(hold)
+	if got := stops(finished); got != "finished 0" {
+		t.Errorf("after the result: %s", got)
+	}
+
+	after := stored(t, db, clamav...)
+	stop(t, q, db, after)
+	if postponed() {
+		t.Error("postponed after one cancelled file and one that was not alone")
+	}
+	cancel(after)
+	if postponed() {
+		t.Error("postponed after two files")
+	}
+	last := stored(t, db, clamav...)
+	waiting := stored(t, db, clamav...)
+	hold = take(t, q, "w", clamav...).Hold
+	cancel(last)
+	stopped(hold)
+	if !postponed() || !value[bool](t, db, "SELECT later FROM jobs WHERE submission_id = $1", waiting) {
+		t.Error("not postponed after three cancelled files")
+	}
+}
+
+// The files that wait already are postponed too. This does not wait for one that somebody else changes.
+func TestPostponeWaitingFiles(t *testing.T) {
+	q, db := setup(t)
+	bad := []string{stored(t, db, clamav...), stored(t, db, clamav...), stored(t, db, clamav...)}
+	mine, locked := stored(t, db, both...), stored(t, db, clamav...)
+	theirs := storedBy(t, db, person(t, db, "usr_2"), clamav...)
+	second := func(sub string) {
+		t.Helper()
+		exec(t, db, "UPDATE jobs SET stops = 1, later = false WHERE submission_id = $1", sub)
+		exec(t, db, "UPDATE jobs SET run_after = now() + interval '1 hour' WHERE submission_id NOT IN ($1, $2)", sub, locked)
+		if stop(t, q, db, sub) {
+			t.Fatal("over after the second time")
+		}
+	}
+	waits := func() string {
+		t.Helper()
+		return value[string](t, db, "SELECT string_agg(CASE submission_id WHEN $1 THEN 'mine' WHEN $2 THEN 'locked' ELSE 'theirs' END, ' ' ORDER BY seq) FROM jobs WHERE later AND submission_id IN ($1, $2, $3)", mine, locked, theirs)
+	}
+	second(bad[0])
+	second(bad[1])
+	if n := value[int](t, db, "SELECT count(*) FROM jobs WHERE later"); n != 0 {
+		t.Errorf("%d scans are postponed after two files", n)
+	}
+	tx, err := db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck // ends the lock
+	if _, err := tx.Exec(t.Context(), "SELECT FROM jobs WHERE submission_id = $1 FOR UPDATE", locked); err != nil {
+		t.Fatal(err)
+	}
+	second(bad[2])
+	if got := waits(); got != "mine mine" {
+		t.Errorf("postponed: %s", got)
+	}
+}
+
+// Others upload all the time, so the turn never comes to a file that has to be alone at the moment when a worker is free.
+func TestAloneComesFirstAfterAWhile(t *testing.T) {
+	q, db := setup(t)
+	hit := stored(t, db, clamav...)
+	stop(t, q, db, hit)
+	other := person(t, db, "usr_2")
+	exec(t, db, "INSERT INTO jobs (id, submission_id, uploader, kind, scanner, status, taken_at) SELECT 'job_last', submission_id, uploader, kind, scanner, 'finished', now() FROM jobs") // the turn of the other one
+	due := func(ago string) {
+		t.Helper()
+		exec(t, db, "UPDATE jobs SET run_after = now() - $2::interval WHERE submission_id = $1 AND status = 'waiting'", hit, ago)
+	}
+	nothing := func(when string) {
+		t.Helper()
+		if j, err := q.TakeScan(t.Context(), clamav, worker("w1")); !errors.Is(err, ErrEmpty) {
+			t.Errorf("%s: took %+v, %v", when, j, err)
+		}
+	}
+	due("4 minutes")
+	first := storedBy(t, db, other, clamav...)
+	busy := take(t, q, "w1", clamav...)
+	if busy.Submission != first {
+		t.Fatalf("took %s before its time, want %s", busy.Submission, first)
+	}
+	exec(t, db, "UPDATE jobs SET taken_at = now() WHERE id = 'job_last'")
+	third := person(t, db, "usr_3")
+	waiting := storedBy(t, db, third, clamav...)
+	due("6 minutes")
+	if j, err := q.TakeScan(t.Context(), []string{"second"}, worker("w2")); !errors.Is(err, ErrEmpty) {
+		t.Errorf("a worker with another scanner: %+v, %v", j, err)
+	}
+	nothing("while it is busy")
+	exec(t, db, "UPDATE jobs SET later = true WHERE submission_id = $1", hit)
+	if j := take(t, q, "w1", clamav...); j.Submission != waiting {
+		t.Errorf("took %s, want the one that is not postponed", j.Submission)
+	} else if _, err := finish(t.Context(), db, j.Hold); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, db, "UPDATE jobs SET later = false")
+	if _, err := finish(t.Context(), db, busy.Hold); err != nil {
+		t.Fatal(err)
+	}
+	storedBy(t, db, person(t, db, "usr_4"), clamav...)
+	if j := take(t, q, "w1", clamav...); j.Submission != hit {
+		t.Errorf("took %s, want %s", j.Submission, hit)
+	}
+	nothing("while it scans the file")
+}
+
+// It does not matter why the last scan has ended.
+func TestStopsStayAfterOtherEnds(t *testing.T) {
+	for stops, want := range map[int]int{0: 0, 1: 1, 2: 2, 3: 2} {
+		q, db := setup(t)
+		sub := stored(t, db, both...)
+		exec(t, db, "UPDATE jobs SET stops = $1, run_after = now() + interval '9 minutes' WHERE scanner = 'clamav'", stops)
+		if err := q.GiveUp(t.Context(), take(t, q, "w", "second").Hold, "no", worker("w")); err != nil {
+			t.Fatal(err)
+		}
+		state(t, db, sub, workflow.InspectionFailed)
+		in(t, db, func(tx pgx.Tx) error {
+			if err := move(t, tx, sub, workflow.Quarantined, user); err != nil {
+				return err
+			}
+			return AddScans(t.Context(), tx, sub, []string{"second", "clamav"})
+		})
+		if got := value[int](t, db, "SELECT stops FROM jobs WHERE scanner = 'clamav' ORDER BY seq DESC LIMIT 1"); got != want {
+			t.Errorf("after %d stops: %d", stops, got)
+		}
+		if s := seconds(t, db, sub); stops > 0 && (s < 530 || s > 540) || stops == 0 && s > 0 {
+			t.Errorf("after %d stops: starts in %.0f s", stops, s)
+		}
+		if n := value[int](t, db, "SELECT stops FROM jobs WHERE scanner = 'second' ORDER BY seq DESC LIMIT 1"); n != 0 {
+			t.Errorf("the other scanner: %d stops", n)
+		}
+	}
+}
+
 // Scans after a change of the policy come after all others, whoever uploaded the files, and take turns among themselves.
 func TestPostponedScans(t *testing.T) {
 	q, db := setup(t)
