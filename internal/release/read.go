@@ -12,6 +12,7 @@ import (
 
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/compliance"
+	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/submission"
 	"github.com/packstation/packstation/internal/workflow"
 )
@@ -107,6 +108,7 @@ type querier interface {
 // Filter selects releases.
 type Filter struct {
 	Submission   string // its releases
+	Filename     string // a part of it
 	Statuses     []string
 	Downloadable bool
 	Releasable   bool // of files that the user may release
@@ -123,6 +125,10 @@ func (f Filter) where(user access.User, args pgx.NamedArgs) string {
 	if f.Submission != "" {
 		args["submission"] = f.Submission
 		where += " AND r.submission_id = @submission"
+	}
+	if f.Filename != "" {
+		args["filename"] = database.Contains(f.Filename)
+		where += " AND s.filename ILIKE @filename"
 	}
 	if len(f.Statuses) > 0 {
 		args["statuses"] = f.Statuses

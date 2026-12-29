@@ -159,7 +159,7 @@ func (a *api) routes() []route {
 		{pattern: "PUT /api/v1/submissions/{id}/content", action: "submission.store", handler: a.uploadContent, needs: []access.Permission{access.SubmissionsCreate}, ownLimit: true, paused: true},
 		{pattern: "POST /api/v1/submissions/{id}/cancel", action: "submission.cancel", handler: a.cancelSubmission, needs: []access.Permission{access.SubmissionsCancelOwn}},
 
-		{pattern: "GET /api/v1/releases", action: "release.list", query: []string{"submission_id", "status", "downloadable", "releasable", "limit", "cursor"}, handler: a.listReleases},
+		{pattern: "GET /api/v1/releases", action: "release.list", query: []string{"submission_id", "filename", "status", "downloadable", "releasable", "limit", "cursor"}, handler: a.listReleases},
 		{pattern: "GET /api/v1/releases/{id}", action: "release.read", handler: a.readRelease},
 		{pattern: "GET /api/v1/releases/{id}/content", action: "release.download", handler: a.download, ownLimit: true, paused: true},
 		{pattern: "HEAD /api/v1/releases/{id}/content", action: "release.download", handler: a.checkDownload, paused: true},

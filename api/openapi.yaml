@@ -1825,6 +1825,10 @@ paths:
           in: query
           description: Only the releases of this submission. There can be several, because an expired one can be followed by another.
           schema: {$ref: "#/components/schemas/SubmissionId"}
+        - name: filename
+          in: query
+          description: Only files whose name contains this text, in upper or lower case
+          schema: {type: string, minLength: 1, maxLength: 255}
         - name: status
           in: query
           description: Only these statuses. Repeat the parameter for several.

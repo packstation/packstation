@@ -32,6 +32,8 @@ Set `$token` to an access token of your identity provider or to the token of a s
       'https://packstation.example.org/api/v1/releases?downloadable=true' | jq
     ```
 
+    To search, add `filename` with a part of the filename.
+
 2. **Download one.** `$id` is the `id` of the release:
 
     ```bash
