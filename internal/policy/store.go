@@ -185,12 +185,14 @@ func Init(ctx context.Context, tx pgx.Tx, by audit.Source) error {
 }
 
 // Skip puts the policy in force once more, under a number that is n higher, so that none in between is ever given out. It
-// returns the names of both versions, or nothing if there is no policy.
+// returns the names of both versions, or nothing if there is no policy. The new one counts as other settings, so every file
+// that waits is evaluated again, and an ID of an evaluation from before a restore does not release it: a decision that
+// came after the backup, such as a reject, can be lost.
 func Skip(ctx context.Context, tx pgx.Tx, n int) (before, after string, err error) {
 	var from, to Version
 	err = tx.QueryRow(ctx, `
-		INSERT INTO policy_versions (version, document, same_as)
-		SELECT version + $1, document, coalesce(same_as, version) FROM policy_versions ORDER BY version DESC LIMIT 1
+		INSERT INTO policy_versions (version, document)
+		SELECT version + $1, document FROM policy_versions ORDER BY version DESC LIMIT 1
 		RETURNING version - $1, version`, n).Scan(&from.Number, &to.Number)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", nil
@@ -233,6 +235,17 @@ func ReadProgress(ctx context.Context, db rower) (p Progress, err error) {
 		return p, fmt.Errorf("read progress of the policy: %w", err)
 	}
 	return p, nil
+}
+
+// WithoutWorker returns the required scanners that no registered worker has. Files wait for them.
+func (p *Policy) WithoutWorker(ctx context.Context, db rower) (missing []string, err error) {
+	err = db.QueryRow(ctx, `
+		SELECT ARRAY(SELECT scanner FROM unnest($1::text[]) WITH ORDINALITY r (scanner, n)
+			WHERE NOT EXISTS (SELECT FROM components WHERE removed_at IS NULL AND scanner = ANY (scanners)) ORDER BY n)`, p.Scanners.Required).Scan(&missing)
+	if err != nil {
+		return nil, fmt.Errorf("find scanners without a worker: %w", err)
+	}
+	return missing, nil
 }
 
 // Preview is what would happen to the files that wait for a release.

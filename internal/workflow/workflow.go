@@ -70,6 +70,7 @@ var transitions = []struct {
 	{Receiving, Quarantined, audit.System, "submission.store"},
 	{Receiving, Cancelled, audit.System, "submission.cancel"}, // not uploaded in time
 	{Quarantined, Inspecting, audit.Worker, "submission.inspect"},
+	{Quarantined, Evaluating, audit.System, "submission.evaluate"}, // the policy does not require the missing scans any more
 	{Inspecting, Evaluating, audit.System, "submission.evaluate"},
 	{Inspecting, InspectionFailed, audit.System, "submission.fail_inspection"},
 	{InspectionFailed, Quarantined, audit.User, "submission.retry"},

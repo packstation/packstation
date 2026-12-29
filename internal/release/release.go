@@ -226,13 +226,64 @@ func again(ctx context.Context, tx pgx.Tx, id, correlationID string) error {
 	return nil
 }
 
-// ApplyPolicy evaluates the files that wait for a release and were not evaluated with the policy in force yet. It returns
-// how many there were. One that cannot be evaluated does not stop the others.
-func (m *Releases) ApplyPolicy(ctx context.Context) (n int, err error) {
-	rows, err := m.DB.Query(ctx, "SELECT s.id FROM submissions s WHERE "+policy.WhereOutdated+" ORDER BY s.created_at, s.id")
-	if err != nil {
-		return 0, fmt.Errorf("apply policy: %w", err)
+// ApplyPolicy evaluates the files that wait for a release and were not evaluated with the policy in force yet. Before that,
+// it ends the wait for scanners that the policy does not require any more. It returns how many files it evaluated.
+func (m *Releases) ApplyPolicy(ctx context.Context) (int, error) {
+	freed, err1 := m.dropScans(ctx)
+	evaluated, err2 := m.each(ctx, "SELECT s.id FROM submissions s WHERE "+policy.WhereOutdated+" ORDER BY s.created_at, s.id", nil, func(tx pgx.Tx, id string) (still bool, err error) {
+		if err := tx.QueryRow(ctx, "SELECT "+policy.WhereOutdated+" FROM submissions s WHERE s.id = $1", id).Scan(&still); err != nil || !still {
+			return false, err
+		}
+		if err := again(ctx, tx, id, rand.Text()); err != nil {
+			return false, err
+		}
+		return true, queue.Postpone(ctx, tx, id)
+	})
+	return freed + evaluated, errors.Join(err1, err2)
+}
+
+// dropScans cancels the waiting scans that the policy in force does not require. Otherwise a file would wait for ever for a
+// scanner that no worker has, also after the policy was corrected. A file without open scans is evaluated.
+func (m *Releases) dropScans(ctx context.Context) (int, error) {
+	required := func(v policy.Version, err error) ([]string, error) {
+		if err != nil {
+			return nil, err
+		}
+		p, err := policy.Parse(v.Document)
+		if err != nil {
+			return nil, err
+		}
+		return p.Scanners.Required, nil
 	}
+	now, err := required(policy.Current(ctx, m.DB))
+	if err != nil {
+		return 0, err
+	}
+	return m.each(ctx, "SELECT DISTINCT submission_id FROM jobs WHERE "+queue.Unneeded("$1"), []any{now}, func(tx pgx.Tx, id string) (bool, error) {
+		now, err := required(policy.InForce(ctx, tx))
+		if err != nil {
+			return false, err
+		}
+		last, postponed, err := queue.Drop(ctx, tx, id, now)
+		if err != nil || !last {
+			return false, err
+		}
+		correlationID := rand.Text()
+		system := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: correlationID}
+		if err := workflow.Move(ctx, tx, workflow.Step{Source: system, Submission: id, To: workflow.Evaluating}); err != nil {
+			return false, err
+		}
+		if err := inspection.Evaluate(ctx, tx, id, correlationID); err != nil || !postponed {
+			return true, err
+		}
+		return true, queue.Postpone(ctx, tx, id)
+	})
+}
+
+// each calls work for the submissions that the query finds, each locked and in its own transaction. It returns how many
+// were done. work checks again, because the submission can have changed since the query. An error does not stop the others.
+func (m *Releases) each(ctx context.Context, query string, args []any, work func(tx pgx.Tx, id string) (done bool, err error)) (n int, err error) {
+	rows, _ := m.DB.Query(ctx, query, args...)
 	all, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return 0, fmt.Errorf("apply policy: %w", err)
@@ -241,22 +292,17 @@ func (m *Releases) ApplyPolicy(ctx context.Context) (n int, err error) {
 		if ctx.Err() != nil {
 			break
 		}
-		var still bool // somebody can have decided about it in the meantime
-		one := pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
+		var done bool
+		one := pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) (err error) {
 			if _, err := tx.Exec(ctx, "SELECT FROM submissions WHERE id = $1 FOR UPDATE", id); err != nil {
 				return err
 			}
-			if err := tx.QueryRow(ctx, "SELECT "+policy.WhereOutdated+" FROM submissions s WHERE s.id = $1", id).Scan(&still); err != nil || !still {
-				return err
-			}
-			if err := again(ctx, tx, id, rand.Text()); err != nil {
-				return err
-			}
-			return queue.Postpone(ctx, tx, id)
+			done, err = work(tx, id)
+			return err
 		})
 		if one != nil {
 			err = fmt.Errorf("apply policy to %s: %w", id, one)
-		} else if still {
+		} else if done {
 			n++
 		}
 	}

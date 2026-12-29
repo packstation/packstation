@@ -2,14 +2,18 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/inspection"
 	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/queue"
 )
 
 const policyPath = "/api/v1/policy"
@@ -369,15 +373,61 @@ func TestPolicyIsApplied(t *testing.T) {
 	}
 }
 
-// The policy that a restore brings back can be another one than a file was evaluated with.
-func TestRestoreBeforeThePolicyIsApplied(t *testing.T) {
+// A file was rejected after the backup, and the restore has lost that. A script that still has the evaluation from before
+// must not release the file. Whoever reads the file after the restore can.
+func TestOldEvaluationAfterARestore(t *testing.T) {
 	s := newScanning(t)
+	expect(t, "save", s.save(fastPolicy), 200, "")
+	first, second, stale, failed := s.stored(), s.stored(), s.stored(), s.stored()
 	expect(t, "save", s.save(byHand), 200, "")
-	id := s.waiting("CLEAN")
-	expect(t, "save", s.save(strings.Replace(byHand, "suspicious: review", "suspicious: deny", 1)), 200, "")
+	for range 4 {
+		s.scan("CLEAN")
+	}
+	expect(t, "release", s.release("bob:leads", failed, toStaff, ""), 202, "")
+	expect(t, "save", s.save(fastPolicy+"# the policy at the backup\n"), 200, "")
+	dbtest.AsOwner(t, s.db, "UPDATE evaluations SET policy_version = (SELECT max(version) FROM policy_versions)") // as if it was applied
+	dbtest.AsOwner(t, s.db, "UPDATE evidence SET finished_at = finished_at - interval '100 hours', started_at = started_at - interval '100 hours' WHERE job_id IN (SELECT id FROM jobs WHERE submission_id = $1)", stale)
+	seen := map[string]string{first: s.evaluation(first), second: s.evaluation(second)}
 	s.finish(s.restore())
-	expect(t, "release", s.release("bob:leads", id, toStaff, ""), 409, "evaluation_outdated")
-	expect(t, "release after another look", s.release("bob:leads", id, toStaff, ""), 202, "")
+
+	with := func(id string) answer {
+		return call(t, s, "bob:leads", "POST", submissions+"/"+id+"/release", fmt.Sprintf(`{"evaluation_id":%q,"audience":%s,"reason":"Now"}`, seen[id], toStaff))
+	}
+	expect(t, "before the background task", with(first), 409, "evaluation_outdated")
+	s.apply(3)
+	s.apply(0)
+	expect(t, "again", with(first), 409, "evaluation_outdated")
+	expect(t, "after the background task", with(second), 409, "evaluation_outdated")
+	if got := s.states(first, second, stale, failed); got != "PENDING_RELEASE PENDING_RELEASE QUARANTINED PENDING_RELEASE" {
+		t.Errorf("after the restore: %s", got)
+	}
+	expect(t, "retry", s.retry("bob:leads", failed), 409, "state_conflict")
+	s.scan("CLEAN")
+	if got := s.state(stale); got != "PENDING_RELEASE" {
+		t.Errorf("an old result, after the new scan: %s", got)
+	}
+	for _, id := range []string{first, second, stale, failed} {
+		expect(t, "release after another look", s.release("bob:leads", id, toStaff, ""), 202, "")
+	}
+}
+
+// Signatures that are too old for a policy fail the inspection. The next policy does not bring such a file back.
+func TestInspectionFailedStays(t *testing.T) {
+	s := newScanning(t)
+	id := s.waiting("CLEAN")
+	expect(t, "too short", s.save(strings.Replace(byHand, "{clamav: 48h}", "{clamav: 1ns}", 1)), 200, "")
+	s.apply(1)
+	s.scan("CLEAN")
+	expect(t, "corrected", s.save(byHand), 200, "")
+	s.apply(0)
+	if got := s.state(id); got != "INSPECTION_FAILED" {
+		t.Errorf("after the correction: %s", got)
+	}
+	expect(t, "retry", s.retry("bob:leads", id), 200, "")
+	s.scan("CLEAN")
+	if got := s.state(id); got != "PENDING_RELEASE" {
+		t.Errorf("after the retry: %s", got)
+	}
 }
 
 // A rule releases what was uploaded after a restore, but not what the restore brought back.
@@ -390,5 +440,221 @@ func TestSaveAfterARestore(t *testing.T) {
 	s.apply(2)
 	if got := s.state(old) + " " + s.state(fresh); got != "PENDING_RELEASE RELEASING" {
 		t.Errorf("after the save: %s", got)
+	}
+}
+
+// both requires the scanner of the tests and one that no worker has.
+var both = strings.NewReplacer("[clamav]", "[clamav, clamv]", "{clamav: 48h}", "{clamav: 48h, clamv: 48h}").Replace(byHand)
+
+func (s scanning) states(ids ...string) string {
+	s.Helper()
+	var all []string
+	for _, id := range ids {
+		all = append(all, s.state(id))
+	}
+	return strings.Join(all, " ")
+}
+
+// The name of a scanner is wrong in a policy. Once it is corrected, no file waits for it any more.
+func TestMistypedScanner(t *testing.T) {
+	s := newScanning(t)
+	expect(t, "first", s.save(byHand), 200, "")
+	old := s.waiting("CLEAN")
+	back := s.waiting("CLEAN")
+	expect(t, "mistake", s.save(both), 200, "")
+	s.apply(2)
+	fresh, last := s.stored(), s.stored()
+	expect(t, "sooner", s.retry("bob:leads", back), 200, "")
+	for range 2 {
+		s.scan("CLEAN")
+	}
+	if got := s.states(old, back, fresh, last); strings.Count(got, "INSPECTING") != 2 || strings.Count(got, "QUARANTINED") != 2 {
+		t.Fatalf("with the mistake: %s", got)
+	}
+	s.apply(0)
+	expect(t, "correction", s.save(byHand), 200, "")
+	s.apply(2)
+	s.apply(0)
+	if n := s.value("SELECT count(*) FROM jobs WHERE scanner = 'clamv' AND status <> 'cancelled'"); n != "0" {
+		t.Errorf("%s scans still wait for the wrong name", n)
+	}
+	if got := s.states(old, back, fresh, last); strings.Count(got, "PENDING_RELEASE") != 2 || strings.Count(got, "QUARANTINED") != 2 {
+		t.Errorf("after the correction: %s", got)
+	}
+	for range 2 {
+		s.scan("CLEAN")
+	}
+	if got := s.states(old, back, fresh, last); strings.Count(got, "PENDING_RELEASE") != 4 {
+		t.Errorf("after the other scans: %s", got)
+	}
+}
+
+// Only the wrong name was required, so there is nothing else to wait for: the results from before still count, with all
+// other rules.
+func TestOnlyAMistypedScanner(t *testing.T) {
+	s := newScanning(t)
+	only := strings.ReplaceAll(byHand, "clamav", "clamv")
+	expect(t, "first", s.save(byHand), 200, "")
+	restored := s.waiting("CLEAN")
+	s.finish(s.restore())
+	good, stale := s.waiting("CLEAN"), s.waiting("CLEAN")
+	dbtest.AsOwner(t, s.db, "UPDATE evidence SET finished_at = finished_at - interval '100 hours', started_at = started_at - interval '100 hours' WHERE job_id IN (SELECT id FROM jobs WHERE submission_id = $1)", stale)
+	expect(t, "mistake", s.save(only), 200, "")
+	s.apply(3)
+	fresh := s.stored()
+	if got := s.states(restored, good, stale, fresh); got != "QUARANTINED QUARANTINED QUARANTINED QUARANTINED" {
+		t.Fatalf("with the mistake: %s", got)
+	}
+	expect(t, "correction", s.save(fastPolicy), 200, "")
+	s.apply(4)
+	if got := s.states(restored, good, stale, fresh); got != "PENDING_RELEASE RELEASING QUARANTINED QUARANTINED" {
+		t.Errorf("after the correction: %s", got)
+	}
+	if got := s.value("SELECT string_agg(submission_id || ' ' || scanner, ', ') FROM jobs WHERE later AND status = 'waiting'"); got != stale+" clamav" {
+		t.Errorf("postponed: %s, want only the scan of %s", got, stale)
+	}
+	for range 2 {
+		s.scan("CLEAN")
+	}
+	if got := s.states(stale, fresh); got != "RELEASING RELEASING" {
+		t.Errorf("after the scans: %s", got)
+	}
+}
+
+// Workers take and finish scans for a scanner while a policy drops it. No file is lost, and none has a scan left.
+func TestDropAScannerDuringScans(t *testing.T) {
+	s := newScanning(t)
+	expect(t, "two scanners", s.save(both), 200, "")
+	var ids []string
+	for range 12 {
+		ids = append(ids, s.stored())
+		s.scan("CLEAN")
+	}
+	expect(t, "one scanner", s.save(byHand), 200, "")
+	by := audit.Source{Actor: audit.Actor{Type: audit.Worker, ID: "cmp_2", Name: "scan-2"}, CorrelationID: "scan"}
+	var all sync.WaitGroup
+	for range 3 {
+		all.Go(func() {
+			for {
+				j, err := s.inspections.Queue.TakeScan(t.Context(), []string{"clamv"}, by)
+				if errors.Is(err, queue.ErrEmpty) {
+					return
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				o, err := s.inspections.Queue.Object(t.Context(), j.Hold)
+				now := time.Now()
+				if err == nil {
+					err = s.inspections.Submit(t.Context(), j.Hold, inspection.Report{Verdict: "CLEAN", Digest: o.Digest, Bytes: o.Bytes, AdapterVersion: "1", SignatureTime: &now}, by)
+				}
+				if err != nil {
+					t.Errorf("a scan that has begun must be able to end: %v", err)
+				}
+			}
+		})
+	}
+	all.Go(func() {
+		if _, err := s.releases.ApplyPolicy(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+	all.Wait()
+	s.apply(0)
+	if got := s.states(ids...); strings.Count(got, "PENDING_RELEASE") != 12 {
+		t.Errorf("states: %s", got)
+	}
+	t.Log(s.value("SELECT string_agg(status || ' ' || n, ', ') FROM (SELECT status, count(*) n FROM jobs WHERE scanner = 'clamv' GROUP BY status) x"))
+}
+
+// A scan that has begun when its scanner is dropped is not cancelled. A result counts, and an attempt that fails is not
+// repeated, unless it was the last one: then the inspection has failed.
+func TestDropAScannerWhileItScans(t *testing.T) {
+	for name, tt := range map[string]struct {
+		failures      int // before the policy drops the scanner
+		verdict, want string
+	}{
+		"clean":                {0, "CLEAN", "PENDING_RELEASE"},
+		"malware":              {0, "MALICIOUS", "REJECTED"},
+		"failed":               {0, "", "PENDING_RELEASE"},
+		"failed the last time": {1, "", "INSPECTION_FAILED"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScanning(t)
+			by := audit.Source{Actor: audit.Actor{Type: audit.Worker, ID: "cmp_2", Name: "scan-2"}, CorrelationID: "scan"}
+			take := func() queue.Job {
+				t.Helper()
+				s.exec("UPDATE jobs SET run_after = now()")
+				j, err := s.inspections.Queue.TakeScan(t.Context(), []string{"clamv"}, by)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return j
+			}
+			fail := func(j queue.Job) {
+				t.Helper()
+				if _, err := s.inspections.Queue.Fail(t.Context(), j.Hold, "the scan took too long", by); err != nil {
+					t.Fatal(err)
+				}
+			}
+			expect(t, "two scanners", s.save(both), 200, "")
+			id := s.stored()
+			s.scan("CLEAN")
+			for range tt.failures {
+				fail(take())
+			}
+			j := take()
+			expect(t, "one scanner", s.save(byHand), 200, "")
+			s.apply(0)
+			if got := s.value("SELECT status FROM jobs WHERE id = $1", j.Job); got != "running" || s.state(id) != "INSPECTING" {
+				t.Fatalf("the scan is %s, the file %s", got, s.state(id))
+			}
+			if tt.verdict == "" {
+				fail(j)
+				if _, err := s.releases.ApplyPolicy(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				o, err := s.inspections.Queue.Object(t.Context(), j.Hold)
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now()
+				if err := s.inspections.Submit(t.Context(), j.Hold, inspection.Report{Verdict: tt.verdict, Digest: o.Digest, Bytes: o.Bytes, AdapterVersion: "1", SignatureTime: &now}, by); err != nil {
+					t.Fatalf("result: %v", err)
+				}
+			}
+			if got := s.state(id); got != tt.want {
+				t.Errorf("at the end: %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestScannersWithoutWorker(t *testing.T) {
+	s := newScanning(t)
+	missing := func(a answer) string {
+		s.Helper()
+		expect(t, "answer", a, 200, "")
+		return fmt.Sprint(a.body["scanners_without_worker"])
+	}
+	read := func() string { return missing(call(t, s, admin, "GET", policyPath, "")) }
+	if got := read(); got != "[clamav]" {
+		t.Errorf("without a worker: %s", got)
+	}
+	dbtest.AsOwner(t, s.db, "INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_1', 'worker', 'clamv', '{clamav,other}', now())")
+	if got := read(); got != "[]" {
+		t.Errorf("with a worker: %s", got)
+	}
+	if got := missing(call(t, s, admin, "POST", policyPath+"/preview", both)); got != "[clamv]" {
+		t.Errorf("preview: %s", got)
+	}
+	if got := missing(s.save(both)); got != "[clamv]" {
+		t.Errorf("save: %s", got)
+	}
+	dbtest.AsOwner(t, s.db, "UPDATE components SET removed_at = now()")
+	if got := read(); got != "[clamav clamv]" {
+		t.Errorf("after the worker was removed: %s", got)
 	}
 }

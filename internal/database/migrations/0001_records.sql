@@ -189,7 +189,7 @@ CREATE UNIQUE INDEX ON join_tokens (component_id) WHERE used_at IS NULL AND repl
 CREATE TABLE policy_versions (
     version    integer PRIMARY KEY CHECK (version > 0),
     document   text NOT NULL,
-    same_as    integer REFERENCES policy_versions, -- the first version with the same settings, if only comments or the layout differ
+    same_as    integer REFERENCES policy_versions, -- the first version with the same settings, if only comments or the layout differ. Not after a restore.
     created_at timestamptz NOT NULL DEFAULT now(),
     created_by text REFERENCES users -- null: the first policy of a new installation, or the same one again after a restore
 );

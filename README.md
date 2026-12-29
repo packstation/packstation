@@ -24,6 +24,7 @@ Read it at [packstation.github.io/packstation](https://packstation.github.io/pac
 - [Sign-in](docs/sign-in.md): connect your identity provider, or create local users.
 - [Roles](docs/roles.md): roles and how to grant them.
 - [Uploads](docs/uploads.md): upload files in the browser or with the API.
+- [Policy](docs/policy.md): decide which files are released, rejected or need an approval.
 - [Parcel Form](docs/compliance-form.md): ask questions about each upload and each release.
 - [My Parcels](docs/files.md): download files, and follow and withdraw uploads.
 - [Downloads](docs/downloads.md): check a download, and download with the API.

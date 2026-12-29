@@ -22,7 +22,7 @@ expireAfter: 24h
 
 | Setting | Description |
 |---|---|
-| `scanners.required` | Scanners that must have scanned the file. Check the names: files wait for a scanner even if no [worker](workers.md) has it. |
+| `scanners.required` | Scanners that must have scanned the file. The names must match those of your [workers](workers.md). |
 | `scanners.maxEvidenceAge` | Maximum age of a scan result. After that, the file is scanned again before a release. |
 | `scanners.maxSignatureAge` | For each required scanner, the maximum age of its signatures at the time of the scan, or `ignore`. |
 | `suspicious` | For files with the result Suspicious: `deny`, or `review` to let a releaser decide |
@@ -101,6 +101,8 @@ Use the group names from the token of your identity provider, or `local:NAME` fo
 | `422 invalid` | Fix the problems in `fields`. The current policy stays in force. |
 | `503 unavailable` | Nothing was saved. Try again. |
 
+If `scanners_without_worker` in the response isn't empty, no worker has these scanners, and new uploads wait for them. Check the names, or [add a worker](workers.md).
+
 ## Waiting files after a change
 
 Packstation evaluates the waiting files and the failed releases in the background. 10,000 files take about two minutes. `GET /api/v1/policy` shows the progress:
@@ -109,5 +111,9 @@ Packstation evaluates the waiting files and the failed releases in the backgroun
 - `files_to_scan`: files that need a new scan, for example because you added a scanner. New uploads are scanned first. To scan a file sooner, call `POST /api/v1/submissions/{id}/retry`.
 
 Active releases and copies in progress don't change. To end a release, [revoke it](release-queue.md#revoke-a-release).
+
+If the new policy doesn't require a scanner anymore, files stop waiting for it. A scan that is already running isn't cancelled, and its result still counts. If it fails and was the last attempt, the file moves to `INSPECTION_FAILED` and you have to retry it.
+
+If `maxSignatureAge` is too short, files move to `INSPECTION_FAILED` after the new scan. They stay there after you correct the policy. Select **Scan again** for each file, or call `POST /api/v1/submissions/{id}/retry`.
 
 If you change only comments or the layout, the files aren't evaluated again.

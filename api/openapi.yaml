@@ -2004,6 +2004,8 @@ paths:
 
         Files in `PENDING_RELEASE` and `RELEASE_FAILED` are evaluated with the new policy in the background. It can reject them for good, so preview it first. `files_to_evaluate` and `files_to_scan` show the progress. Until a file is evaluated, it can't be released. If only comments or the layout have changed, the files aren't evaluated again.
 
+        Scans that are waiting for a scanner that the new policy doesn't require are cancelled.
+
         `503` with `unavailable` means that running evaluations didn't finish within 5 seconds. Nothing is saved.
       x-permission: policy:manage
       parameters:
@@ -3654,11 +3656,15 @@ components:
 
     Policy:
       type: object
-      required: [version, document, saved_at, saved_by, files_to_evaluate, files_to_scan]
+      required: [version, document, saved_at, saved_by, files_to_evaluate, files_to_scan, scanners_without_worker]
       properties:
         version: {$ref: "#/components/schemas/PolicyVersion"}
         files_to_evaluate: {type: integer, minimum: 0, description: Waiting files that this policy hasn't evaluated yet}
         files_to_scan: {type: integer, minimum: 0, description: Files that are scanned again because the policy has changed. New uploads are scanned first.}
+        scanners_without_worker:
+          type: array
+          description: Required scanners that no registered worker has. Files wait for these scanners until you add a worker or change the policy.
+          items: {type: string}
         document: {type: string, description: "The YAML document as it was saved, comments included"}
         saved_at: {type: string, format: date-time}
         saved_by:
@@ -3669,7 +3675,7 @@ components:
 
     PolicyPreview:
       type: object
-      required: [outcomes, scan_again]
+      required: [outcomes, scan_again, scanners_without_worker]
       properties:
         outcomes:
           type: object
@@ -3681,6 +3687,10 @@ components:
             DENY: {type: integer, minimum: 0, description: Rejected for good}
             INDETERMINATE: {type: integer, minimum: 0, description: "Can't be released yet. The files in `scan_again` are scanned again, the others move to `INSPECTION_FAILED`."}
         scan_again: {type: integer, minimum: 0, description: "Files in `INDETERMINATE` that are scanned again, because a scan result or its signatures are too old, or a required scanner hasn't scanned them"}
+        scanners_without_worker:
+          type: array
+          description: Required scanners that no registered worker has. Files wait for these scanners until you add a worker or change the policy.
+          items: {type: string}
 
     Role:
       type: string

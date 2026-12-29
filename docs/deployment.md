@@ -340,7 +340,7 @@ A restored database is out of date: users that you blocked after the backup can 
 
     For `release.revoke`, revoke the release again. All other releases stay paused until step 7, so they can wait.
 
-    Files whose release was stopped are in **Shipments** under **Needs a retry**. Packstation evaluates them again when you retry them after step 6. Reject those that should not be released.
+    Files whose release was stopped are in **Shipments** under **Needs a retry**. After step 6, Packstation evaluates them again, and they wait for a new decision. Reject those that should not be released.
 
     Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers.
 
@@ -357,7 +357,7 @@ A restored database is out of date: users that you blocked after the backup can 
 
     Decisions from after the backup are lost: a file that was rejected waits for a release again, and one that was released again and then revoked is only expired. No such file is released without a person. Before the first release, compare with the events from step 5, and reject these files again.
 
-    Files that wait for a release are evaluated again at the first release request. With the API, this request returns `409 evaluation_outdated` once. Read the file again and repeat the request.
+    After step 6, Packstation evaluates all waiting files again in the background. A release request with an `evaluation_id` from before that returns `409 evaluation_outdated`. Check the file again before you repeat the request: it can have been rejected after the backup.
 
     The audit event `instance.finish_restore` says how many releases are paused, and how many of them have lost their file: `paused_releases` and `missing_files`. For each lost file there is an event `release.file_missing`. If many are missing, check first that the right volume is in use. `missing_files` is `null` if the storage did not answer.
 
