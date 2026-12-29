@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,6 +32,7 @@ const (
 	placeWait   = 2 * time.Second  // for other passwords that are checked
 	longest     = 45 * time.Second // the whole sign-in. The password has a shorter limit, see attempts.Attempt.
 	recordTime  = 5 * time.Second
+	ownPolicy   = 2 // attempts of a user whose lockout policy is not the one of the domain
 )
 
 // The reasons in the metric. Without an answer, the directory may have counted the attempt.
@@ -92,6 +94,7 @@ type Users struct {
 	names    attempts.Names
 	entries  attempts.Entries
 	events   *events
+	searched sync.Map      // names of groups that takeOver has not found, until a restart. With many, it needs more than one sign-in.
 	step     time.Duration // failureStep, shorter in tests
 }
 
@@ -221,6 +224,11 @@ func (s *Users) signIn(ctx context.Context, try Attempt, by audit.Source, rules 
 		return s.refuse(ctx, by, refusal{reason: reason})
 	}
 
+	// The rules of the domain say nothing about this user. So there is one attempt for strangers and one more for a known browser.
+	// The waiting time stays the one of the domain, or it would show that this username exists.
+	if u.OwnPolicy {
+		rules.Attempts = min(rules.Attempts, ownPolicy)
+	}
 	changed, no, err := s.check(ctx, u.ID, try.Password, known, rules)
 	if err != nil {
 		return r, err
@@ -372,11 +380,12 @@ func (s *Users) takeOver(ctx context.Context, by audit.Source) error {
 			return err
 		}
 		for _, name := range groups {
-			if s.OwnGroups {
-				break
+			if _, done := s.searched.Load(name); done || s.OwnGroups {
+				continue
 			}
 			_, err := s.Directory.ReadGroup(ctx, strings.TrimPrefix(name, s.Provider.Prefix))
 			if errors.Is(err, directory.ErrNotFound) {
+				s.searched.Store(name, true)
 				continue
 			}
 			if err == nil || errors.Is(err, directory.ErrAmbiguous) {

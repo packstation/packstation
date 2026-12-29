@@ -51,6 +51,7 @@ type memory struct {
 	slow                     time.Duration // before the answer to a password
 	during, reading          func()        // when a password is checked, and when the user is read after it
 	searching                func()        // when an old group is searched
+	searched                 []string      // the IDs of these groups
 }
 
 func (m *memory) Place(ctx context.Context) (func(), error) {
@@ -124,6 +125,7 @@ func (m *memory) ReadForSignIn(_ context.Context, id string) (directory.User, []
 }
 
 func (m *memory) ReadGroup(_ context.Context, id string) (directory.Group, error) {
+	m.searched = append(m.searched, id)
 	if m.searching != nil {
 		m.searching()
 	}
@@ -517,6 +519,49 @@ func TestServersWithTwoDates(t *testing.T) {
 	}
 }
 
+// Another policy than the one of the domain can lock this user earlier.
+func TestUserWithAPolicyOfTheirOwn(t *testing.T) {
+	begin := func(attempts int) (*place, string) {
+		p := newPlace(t)
+		p.Domain.Configured.Attempts = attempts
+		known := p.want("jane", "jane", right, "", "192.0.2.1", "ok").Known
+		p.dir.users["jane"].OwnPolicy, p.dir.sent = true, nil
+		return p, known
+	}
+	none, wait := attempts.ErrNoneLeft.Error(), "wait: "
+	sent := func(p *place, want int) {
+		t.Helper()
+		if len(p.dir.sent) != want {
+			t.Errorf("%d passwords were sent, want %d", len(p.dir.sent), want)
+		}
+	}
+
+	p, known := begin(5)
+	for name, reason := range map[string]string{"jane": wrongPassword, "nobody": notThere} {
+		p.want("the first one of a stranger, "+name, name, "x", "", "198.51.100.1", reason)
+	}
+	for name, reason := range map[string]string{"jane": none, "nobody": notThere} {
+		p.want("the same waiting time for both, "+name, name, "x", "", "198.51.100.1", wait+reason)
+	}
+	sent(p, 1)
+	p.want("the known browser", "jane", right, known, "192.0.2.1", "ok")
+	p.want("wrong in the known browser", "jane", "x", known, "192.0.2.1", wrongPassword)
+	p.want("nothing is left", "jane", right, known, "192.0.2.1", none)
+	sent(p, 3)
+
+	p, known = begin(5)
+	p.want("the known browser first", "jane", "x", known, "192.0.2.1", wrongPassword)
+	p.want("one for a stranger", "jane", "x", "", "198.51.100.1", wrongPassword)
+	p.want("no more for a stranger", "jane", right, "", "198.51.100.1", wait+none)
+	p.want("no more for the known browser", "jane", right, known, "192.0.2.1", none)
+	sent(p, 2)
+
+	p, known = begin(1)
+	p.want("the domain allows less", "jane", "x", "", "198.51.100.1", wait+wrongPassword)
+	p.want("the domain allows less", "jane", right, known, "192.0.2.1", wait+none)
+	sent(p, 1)
+}
+
 // What somebody types wrong in a browser that is known is not shown to strangers.
 func TestMistakesInAKnownBrowser(t *testing.T) {
 	p := newPlace(t)
@@ -737,6 +782,37 @@ func TestSignInAfterAnotherDirectory(t *testing.T) {
 		dbtest.AsOwner(t, p.db, "INSERT INTO groups (name, id, seen, directory) VALUES ('ldap:late', 'grp_late', true, 'd1')")
 	})
 	p.want("a group is added during the search", "jane", right, "", "192.0.2.1", "ok")
+
+	// The time was not enough for all groups. The next sign-in goes on with the rest.
+	p = replaced(t)
+	dbtest.AsOwner(t, p.db, "INSERT INTO groups (name, id, seen, directory) VALUES ('ldap:g0', 'grp_0', true, 'd1'), ('ldap:g3', 'grp_3', true, 'd1')")
+	p.dir.searching = func() {
+		p.dir.group = nil
+		if len(p.dir.searched) == 2 {
+			p.dir.group = directory.ErrNoAnswer
+		}
+	}
+	p.want("too many groups for one sign-in", "jane", right, "", "192.0.2.1", "unavailable")
+	p.want("the rest", "jane", right, "", "192.0.2.1", "ok")
+	if want := []string{"g0", "g1", "g1", "g3"}; !slices.Equal(p.dir.searched, want) {
+		t.Errorf("searched %q, want %q", p.dir.searched, want)
+	}
+
+	// A restart forgets what was not found: the directory can have the group by now.
+	p = replaced(t)
+	dbtest.AsOwner(t, p.db, "INSERT INTO groups (name, id, seen, directory) VALUES ('ldap:g3', 'grp_3', true, 'd1')")
+	p.dir.searching = func() {
+		if len(p.dir.searched) == 2 {
+			p.dir.group = directory.ErrNoAnswer
+		}
+	}
+	p.want("only the first group", "jane", right, "", "192.0.2.1", "unavailable")
+	p.dir.group, p.dir.groups = nil, []string{"g1"}
+	p.start("d2", nil)
+	p.want("it has the group now", "jane", right, "", "192.0.2.1", "unavailable")
+	if !strings.Contains(p.log.String(), "packstation move-sign-in") {
+		t.Errorf("log: %s", p.log)
+	}
 
 	p = replaced(t)
 	p.OwnGroups, p.dir.group = true, directory.ErrNoAnswer
