@@ -393,6 +393,8 @@ html:has(.release) { scroll-padding-block: var(--space-md) 9rem; }
 .part-picker .picker > label { font-weight: 500; font-size: var(--text-md); line-height: 1.25rem; }
 .part-picker .picker > :not(label) { grid-column: 2; }
 .line { display: block; }
+a.line { width: fit-content; padding-block: 2px; } /* 24px for a finger */
+.line > a { display: inline-block; padding-block: 2px; }
 .table small + .line { margin-top: var(--space-2xs); }
 .gap-over { margin-top: var(--space-lg); }
 .adding { display: grid; gap: var(--space-2xs); }
