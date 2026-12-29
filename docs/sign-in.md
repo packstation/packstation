@@ -296,6 +296,9 @@ If a token is refused, the response is always the same `401`. The log shows the 
 
 **Responsible users** cannot release files of the account without the role `self_release`, because these count as their own uploads. This also applies to users who were responsible at the time of the upload. When you change who is responsible, replace the tokens too. Otherwise a user who set up a token could still upload with it and release the file.
 
+> [!IMPORTANT]
+> Make every user who has access to a token responsible for the account. A `releaser` who has the token but isn't responsible can upload a file with it and release the same file without a second review.
+
 **Clients of the identity provider.** A job can also use a client ID and secret of your provider. Its tokens usually have no groups, so grant the role to its user ID.
 
 ## Block a user
