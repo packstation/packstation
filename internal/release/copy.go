@@ -103,8 +103,10 @@ func (m *Releases) copy(ctx context.Context, j queue.Job, asked time.Time) (ok b
 	key := storage.NewKey()
 	log := m.Log.With("submission_id", j.Submission, "job_id", j.Job, "attempt", j.Attempt, "correlation_id", by.CorrelationID)
 
-	working, stop := context.WithTimeout(ctx, copyTime)
-	defer stop()
+	limited, cancelLimit := context.WithTimeout(ctx, copyTime)
+	defer cancelLimit()
+	working, stop := context.WithCancelCause(limited)
+	defer stop(nil)
 	go m.keep(working, j.Hold, asked, stop)
 	err := m.copyFile(working, j.Hold, key)
 	if err == nil {
@@ -113,6 +115,9 @@ func (m *Releases) copy(ctx context.Context, j queue.Job, asked time.Time) (ok b
 	if err == nil {
 		log.Info("file released")
 		return true
+	}
+	if lost := context.Cause(working); errors.Is(lost, queue.ErrNotHeld) {
+		err = lost // and not the "context canceled" of the storage
 	}
 
 	ending, cancel := context.WithTimeout(context.WithoutCancel(ctx), afterwork)
@@ -169,7 +174,7 @@ func message(err error) string {
 //
 // It never compares the time of the database with that of this server, because one of them can be wrong. It counts from
 // before each request, so a slow answer can only end the copy too early.
-func (m *Releases) keep(ctx context.Context, h queue.Hold, asked time.Time, stop func()) {
+func (m *Releases) keep(ctx context.Context, h queue.Hold, asked time.Time, stop context.CancelCauseFunc) {
 	hold := m.Queue.HoldTime()
 	for {
 		end := asked.Add(hold)
@@ -186,7 +191,7 @@ func (m *Releases) keep(ctx context.Context, h queue.Hold, asked time.Time, stop
 		case err == nil:
 			asked = now
 		case errors.Is(err, queue.ErrNotHeld) || !time.Now().Before(end):
-			stop()
+			stop(err)
 			return
 		}
 	}
