@@ -179,6 +179,7 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.oidc.groupsClaim` | `PACKSTATION_OIDC_GROUPS_CLAIM` | `groups` | Claim with the groups of the user |
 | `auth.oidc.clientId` | `PACKSTATION_OIDC_CLIENT_ID` | | Client for sign-in with a browser. Without it, only tokens are accepted. |
 | `auth.oidc.clientSecret` | `PACKSTATION_OIDC_CLIENT_SECRET` | | Secret of this client |
+| `auth.oidc.clientSecretFile` | `PACKSTATION_OIDC_CLIENT_SECRET_FILE` | | File with this secret. Can be used instead of `clientSecret`. |
 | `auth.oidc.scopes` | `PACKSTATION_OIDC_SCOPES` | `openid`, `profile`, `email`, `offline_access` | Scopes to request when a user signs in with a browser |
 | `auth.oidc.name` | `PACKSTATION_OIDC_NAME` | `single sign-on` | Name on the sign-in page. With several providers, also shown next to users. |
 | `auth.oidc.groupPrefix` | `PACKSTATION_OIDC_GROUP_PREFIX` | | Text in front of the names of its groups, for example `partner:`. Up to 64 characters from `a-z`, `0-9` and `-`, then a colon. `local:`, `service:` and `ldap:` are reserved. |
@@ -194,12 +195,7 @@ Set up an identity provider, local users, or both. See [Sign-in](sign-in.md).
 
 ### Additional identity providers
 
-`auth.additionalProviders` is a list. Each entry has the settings of `auth.oidc` and these:
-
-| Setting | Description |
-|---|---|
-| `id` | Required. Part of the redirect URI. Up to 64 characters from `a-z`, `0-9` and `-`, but not `default`. |
-| `clientSecretFile` | File with the client secret. Can be used instead of `clientSecret`. |
+`auth.additionalProviders` is a list. Each entry has the settings of `auth.oidc` and an `id`. The `id` is required and is a part of the redirect URI. It can have up to 64 characters from `a-z`, `0-9` and `-`, but it can't be `default`.
 
 There are no variables for the list. `auth.oidc` has to be set too. See [Several identity providers](sign-in.md#several-identity-providers) for an example.
 

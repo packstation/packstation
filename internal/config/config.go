@@ -118,9 +118,8 @@ type Session struct {
 
 // AdditionalProvider is an identity provider with an address of its own for the way back from it.
 type AdditionalProvider struct {
-	ID               string `yaml:"id"` // in the redirect URI. Nothing in the database depends on it.
-	ClientSecretFile string `yaml:"clientSecretFile"`
-	OIDC             `yaml:",inline"`
+	ID   string `yaml:"id"` // in the redirect URI. Nothing in the database depends on it.
+	OIDC `yaml:",inline"`
 }
 
 // OIDC is an identity provider.
@@ -135,8 +134,9 @@ type OIDC struct {
 	AllowHTTP bool `yaml:"allowHttp"`
 
 	// ClientID is the application for sign-in with a browser. Without it, there is none (PACKSTATION_OIDC_CLIENT_ID).
-	ClientID     string `yaml:"clientId"`
-	ClientSecret string `yaml:"clientSecret"` // (PACKSTATION_OIDC_CLIENT_SECRET)
+	ClientID         string `yaml:"clientId"`
+	ClientSecret     string `yaml:"clientSecret"`     // (PACKSTATION_OIDC_CLIENT_SECRET)
+	ClientSecretFile string `yaml:"clientSecretFile"` // (PACKSTATION_OIDC_CLIENT_SECRET_FILE)
 	// Scopes are requested when a person signs in (PACKSTATION_OIDC_SCOPES).
 	Scopes []string `yaml:"scopes"`
 
@@ -236,6 +236,12 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		dec.KnownFields(true) // a misspelled setting is an error, not a silent default
 		if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
 			return Config{}, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	_, value := env("PACKSTATION_OIDC_CLIENT_SECRET")
+	if _, file := env("PACKSTATION_OIDC_CLIENT_SECRET_FILE"); !value && !file {
+		if err := cfg.Auth.OIDC.readSecret(); err != nil {
+			return Config{}, fmt.Errorf("auth.oidc: %w", err)
 		}
 	}
 	for i := range cfg.Auth.AdditionalProviders {
@@ -402,6 +408,10 @@ func (p *AdditionalProvider) complete() error {
 	if p.Scopes == nil {
 		p.Scopes = defaultScopes()
 	}
+	return p.readSecret()
+}
+
+func (p *OIDC) readSecret() error {
 	if p.ClientSecretFile == "" {
 		return nil
 	}
