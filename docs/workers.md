@@ -28,7 +28,7 @@ packstation init --admin-user ada --worker scanner-1
 
 ## Start a worker with Compose
 
-[deploy/compose/compose.worker.yaml](../deploy/compose/compose.worker.yaml) runs a worker, ClamAV and the updates of its signatures. See [Deployment](deployment.md#add-a-worker) for the steps.
+[deploy/compose/compose.worker.yaml](../deploy/compose/compose.worker.yaml) runs a worker, ClamAV and the updates of its signatures. See [Compose](compose.md#add-a-worker) for the steps.
 
 The rest of this page is for a worker without Compose.
 
@@ -74,7 +74,7 @@ services:
 
 Without these files, set [`worker.parallel`](configuration.md#worker), and `MaxThreads` in `clamd.conf` to at least one more, but not below 4. A scan can keep running in ClamAV after the worker was restarted.
 
-[Add another worker](deployment.md#more-workers) instead if the host has no more memory or processors, or if scans must continue while a worker is updated or fails.
+[Add another worker](compose.md#more-workers) instead if the host has no more memory or processors, or if scans must continue while a worker is updated or fails.
 
 ## Start a worker
 

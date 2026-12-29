@@ -105,6 +105,7 @@ services:
 TEXT
 
 if [ "$mode" = alone ]; then
+  parts central
   # Packstation on this host, without a worker. Another port than 9443, which can be in use here.
   host=$(ip route get 1.1.1.1 | sed -n 's/.* src \([^ ]*\).*/\1/p')
   worker_port=$((port - 10000))

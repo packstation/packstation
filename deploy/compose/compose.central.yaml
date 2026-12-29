@@ -1,4 +1,4 @@
-# Central Packstation with its database and nginx. See docs/deployment.md. Do not change this file: an update replaces it. Your
+# Central Packstation with its database and nginx. See docs/compose.md. Do not change this file: an update replaces it. Your
 # settings are in the directory site, see deploy/example. Secrets are volumes, because files under "secrets:" get no label for SELinux.
 name: packstation
 
