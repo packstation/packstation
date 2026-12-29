@@ -1,4 +1,4 @@
-// Package link connects a component to the internal port of the main instance. It joins with a token, keeps the
+// Package link connects a component to the internal port of Central Packstation. It joins with a token, keeps the
 // certificate on the disk and renews it.
 package link
 
@@ -40,7 +40,7 @@ var (
 	firstRetry = time.Minute // after a failed renewal. It doubles up to checkEvery.
 )
 
-// Options say where the main instance is.
+// Options say where Central Packstation is.
 type Options struct {
 	URL   string // of the internal port, for example https://packstation.internal:9443
 	Dir   string // for the certificate and its key
@@ -49,7 +49,7 @@ type Options struct {
 	Now   func() time.Time // nil: the clock
 }
 
-// Error is an answer of the main instance that is not a success.
+// Error is an answer of Central Packstation that is not a success.
 type Error struct {
 	Status        int    `json:"-"`
 	Code          string `json:"code"`
@@ -73,11 +73,11 @@ type Link struct {
 	tr    *http.Transport // its connections show the certificate in state, or the one before for a while
 }
 
-// Host returns the host and the port in the URL of the main instance.
+// Host returns the host and the port in the URL of Central Packstation.
 func Host(rawURL string) (string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" {
-		return "", errors.New("the URL of the main instance must look like https://packstation.internal:9443")
+		return "", errors.New("the URL of Central Packstation must look like https://packstation.internal:9443")
 	}
 	return net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), "443")), nil
 }
@@ -177,7 +177,7 @@ func (l *Link) transport(c *tls.Config) *http.Transport {
 }
 
 // Call sends a request with a body as JSON, and reads the answer into out. Both can be nil. An answer without content
-// (204) leaves out as it is. The error is an *Error if the main instance has answered.
+// (204) leaves out as it is. The error is an *Error if Central Packstation has answered.
 func (l *Link) Call(ctx context.Context, method, path string, in, out any) error {
 	return l.call(ctx, l.connections(), method, path, in, out)
 }
@@ -210,7 +210,7 @@ func (l *Link) call(ctx context.Context, tr *http.Transport, method, path string
 		return err
 	}
 	if err := json.Unmarshal(content, out); err != nil {
-		return fmt.Errorf("the answer of the main instance: %w", err)
+		return fmt.Errorf("the answer of Central Packstation: %w", err)
 	}
 	return nil
 }
@@ -243,7 +243,7 @@ func (l *Link) do(ctx context.Context, tr *http.Transport, method, path string, 
 	}
 	e := &Error{}
 	if json.Unmarshal(content, e) != nil || e.Code == "" {
-		return nil, fmt.Errorf("the main instance answers with status %d", a.StatusCode)
+		return nil, fmt.Errorf("status %d from Central Packstation", a.StatusCode)
 	}
 	e.Status = a.StatusCode
 	return nil, e

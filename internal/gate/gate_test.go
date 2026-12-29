@@ -106,8 +106,8 @@ func TestLargeBodies(t *testing.T) {
 	const size = 64 << 20
 	sent := make([]byte, size)
 	_, _ = rand.NewChaCha8([32]byte{}).Read(sent)
-	main := listen(t, "127.0.0.1:0")
-	go serve(main, func(c *net.TCPConn) {
+	central := listen(t, "127.0.0.1:0")
+	go serve(central, func(c *net.TCPConn) {
 		got, err := io.ReadAll(c)
 		if err != nil {
 			t.Error(err)
@@ -115,7 +115,7 @@ func TestLargeBodies(t *testing.T) {
 		sum := sha256.Sum256(got)
 		_, _ = c.Write(append(sum[:], got...))
 	})
-	address, _, _ := start(t, main.Addr().String())
+	address, _, _ := start(t, central.Addr().String())
 	c := dial(t, address)
 	if _, err := c.Write(sent); err != nil {
 		t.Fatal(err)
@@ -133,16 +133,16 @@ func TestLargeBodies(t *testing.T) {
 	}
 }
 
-// main answers and closes for writing first. What the client still sends arrives.
-func TestMainClosesFirst(t *testing.T) {
-	main, got := listen(t, "127.0.0.1:0"), make(chan string, 1)
-	go serve(main, func(c *net.TCPConn) {
+// central answers and closes for writing first. What the client still sends arrives.
+func TestCentralClosesFirst(t *testing.T) {
+	central, got := listen(t, "127.0.0.1:0"), make(chan string, 1)
+	go serve(central, func(c *net.TCPConn) {
 		_, _ = io.WriteString(c, "bye")
 		_ = c.CloseWrite()
 		rest, _ := io.ReadAll(c)
 		got <- string(rest)
 	})
-	address, _, _ := start(t, main.Addr().String())
+	address, _, _ := start(t, central.Addr().String())
 	c := dial(t, address)
 	if answer, err := io.ReadAll(c); err != nil || string(answer) != "bye" {
 		t.Fatalf("got %q, %v", answer, err)
@@ -152,43 +152,43 @@ func TestMainClosesFirst(t *testing.T) {
 	select {
 	case rest := <-got:
 		if rest != "the rest" {
-			t.Errorf("main got %q", rest)
+			t.Errorf("central got %q", rest)
 		}
 	case <-time.After(5 * time.Second):
-		t.Error("main got nothing")
+		t.Error("central got nothing")
 	}
 }
 
-func TestMainAway(t *testing.T) {
-	main := listen(t, "127.0.0.1:0")
-	target := main.Addr().String()
-	_ = main.Close()
+func TestCentralAway(t *testing.T) {
+	central := listen(t, "127.0.0.1:0")
+	target := central.Addr().String()
+	_ = central.Close()
 	address, log, _ := start(t, target)
 	for round := range 2 {
 		for range 3 {
 			if got := greeting(t, address); got != "" {
-				t.Errorf("without main, the client gets %q", got)
+				t.Errorf("without central, the client gets %q", got)
 			}
 		}
 		if n := strings.Count(log.String(), "refused"); n != round+1 {
-			t.Errorf("%d lines about main after it went away %d times:\n%s", n, round+1, log)
+			t.Errorf("%d lines about central after it went away %d times:\n%s", n, round+1, log)
 		}
-		main = listen(t, target)
-		go serve(main, says("main"))
+		central = listen(t, target)
+		go serve(central, says("central"))
 		for range 2 {
-			if got := greeting(t, address); got != "main" {
-				t.Errorf("main is back, and the client gets %q", got)
+			if got := greeting(t, address); got != "central" {
+				t.Errorf("central is back, and the client gets %q", got)
 			}
 		}
 		if n := strings.Count(log.String(), "reachable again"); n != round+1 {
-			t.Errorf("%d lines that main is back after %d times:\n%s", n, round+1, log)
+			t.Errorf("%d lines that central is back after %d times:\n%s", n, round+1, log)
 		}
-		_ = main.Close()
+		_ = central.Close()
 	}
 }
 
 // The name is looked up for each connection.
-func TestMainMoves(t *testing.T) {
+func TestCentralMoves(t *testing.T) {
 	first, second := listen(t, "127.0.0.1:0"), listen(t, "127.0.0.2:0")
 	go serve(first, says("first"))
 	go serve(second, says("second"))
@@ -213,9 +213,9 @@ func TestMainMoves(t *testing.T) {
 }
 
 func TestLimit(t *testing.T) {
-	main := listen(t, "127.0.0.1:0")
+	central := listen(t, "127.0.0.1:0")
 	var open, most atomic.Int32
-	go serve(main, func(c *net.TCPConn) {
+	go serve(central, func(c *net.TCPConn) {
 		n := open.Add(1)
 		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
 		}
@@ -223,7 +223,7 @@ func TestLimit(t *testing.T) {
 		_, _ = io.Copy(io.Discard, c)
 		open.Add(-1)
 	})
-	address, _, _ := start(t, main.Addr().String())
+	address, _, _ := start(t, central.Addr().String())
 	served := func(c net.Conn, wait time.Duration) bool {
 		_ = c.SetReadDeadline(time.Now().Add(wait))
 		_, err := io.ReadFull(c, make([]byte, 1))
@@ -246,17 +246,17 @@ func TestLimit(t *testing.T) {
 		t.Error("the next connection is not served after one has ended")
 	}
 	if n := most.Load(); n != MaxConnections {
-		t.Errorf("main had %d connections at once", n)
+		t.Errorf("central had %d connections at once", n)
 	}
 }
 
 func TestStopWithOpenConnections(t *testing.T) {
-	main := listen(t, "127.0.0.1:0")
-	go serve(main, func(c *net.TCPConn) {
+	central := listen(t, "127.0.0.1:0")
+	go serve(central, func(c *net.TCPConn) {
 		_, _ = io.WriteString(c, "x")
 		_, _ = io.Copy(io.Discard, c)
 	})
-	address, _, stop := start(t, main.Addr().String())
+	address, _, stop := start(t, central.Addr().String())
 	c := dial(t, address)
 	if _, err := io.ReadFull(c, make([]byte, 1)); err != nil {
 		t.Fatal(err)

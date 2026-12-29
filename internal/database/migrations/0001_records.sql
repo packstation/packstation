@@ -133,7 +133,7 @@ CREATE TABLE idempotency_keys (
 );
 CREATE INDEX ON idempotency_keys (created_at);
 
--- People who sign in with a password, on the main instance only. Their issuer is "local", and the subject is their username.
+-- People who sign in with a password, on Central Packstation only. Their issuer is "local", and the subject is their username.
 CREATE TABLE local_users (
     user_id          text PRIMARY KEY REFERENCES users,
     setup_hash       bytea UNIQUE,         -- SHA-256 of the setup code. Null: it was used.

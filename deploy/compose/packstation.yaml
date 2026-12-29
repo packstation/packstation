@@ -1,4 +1,4 @@
-# Settings of the main instance. See docs/configuration.md. compose.main.yaml sets the addresses, directories and the database.
+# Settings of Central Packstation. See docs/configuration.md. compose.main.yaml sets the addresses, directories and the database.
 # Do not write secrets into this file.
 ui:
   publicUrl: https://packstation.example.org

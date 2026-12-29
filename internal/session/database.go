@@ -13,7 +13,7 @@ import (
 	"github.com/packstation/packstation/internal/audit"
 )
 
-// Database is the Store of a main instance.
+// Database is the Store of Central Packstation.
 type Database struct{ Pool *pgxpool.Pool }
 
 // Add implements Store. The error is access.ErrBlocked if the user was blocked meanwhile, and access.ErrNoSource if the

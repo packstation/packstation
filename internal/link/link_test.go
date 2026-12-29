@@ -25,8 +25,8 @@ import (
 	"github.com/packstation/packstation/internal/pki"
 )
 
-// mainInstance issues certificates for every request, or gives another answer.
-type mainInstance struct {
+// centralPackstation issues certificates for every request, or gives another answer.
+type centralPackstation struct {
 	*httptest.Server
 	answer atomic.Pointer[string]
 	renews atomic.Int32
@@ -35,13 +35,13 @@ type mainInstance struct {
 	waits  chan struct{}
 }
 
-func newMain(t *testing.T) (*mainInstance, *Link) {
+func newCentral(t *testing.T) (*centralPackstation, *Link) {
 	t.Helper()
 	ca, err := pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &mainInstance{dir: t.TempDir(), waits: make(chan struct{})}
+	m := &centralPackstation{dir: t.TempDir(), waits: make(chan struct{})}
 	issue := func(request []byte) []byte {
 		key, err := pki.ParseRequest(request)
 		if err != nil {
@@ -110,7 +110,7 @@ func tokenFor(ca *pki.CA) string {
 }
 
 func TestRunRetries(t *testing.T) {
-	m, l := newMain(t)
+	m, l := newCentral(t)
 	every, first := checkEvery, firstRetry
 	checkEvery, firstRetry = 40*time.Millisecond, 10*time.Millisecond
 	defer func() { checkEvery, firstRetry = every, first }()
@@ -143,7 +143,7 @@ func TestRunRetries(t *testing.T) {
 
 // A long request keeps its connection. The next one shows the new certificate anyway, because the old one ends soon.
 func TestRenewalDuringARequest(t *testing.T) {
-	m, l := newMain(t)
+	m, l := newCentral(t)
 	old := l.current().Certificate
 	var long []byte
 	done := make(chan error)
@@ -166,7 +166,7 @@ func TestRenewalDuringARequest(t *testing.T) {
 }
 
 func TestBadAnswerKeepsTheCertificate(t *testing.T) {
-	m, l := newMain(t)
+	m, l := newCentral(t)
 	file := filepath.Join(m.dir, File)
 	before, err := os.ReadFile(file) //nolint:gosec // from the test
 	if err != nil {
@@ -177,7 +177,7 @@ func TestBadAnswerKeepsTheCertificate(t *testing.T) {
 	for answer, want := range map[string]string{
 		"502 <html>":                 "status 502",
 		`307 {"certificate":"eA=="}`: "status 307",
-		"201 {":                      "the answer of the main instance",
+		"201 {":                      "the answer of Central Packstation",
 		"201 {}":                     "the certificate",
 		"201 " + string(other):       "does not belong",
 		`403 {"code":"certificate_replaced","message":"M","correlation_id":"C"}`: "certificate_replaced",
@@ -204,7 +204,7 @@ func TestBadAnswerKeepsTheCertificate(t *testing.T) {
 }
 
 func TestDamagedFile(t *testing.T) {
-	m, l := newMain(t)
+	m, l := newCentral(t)
 	file := filepath.Join(m.dir, File)
 	good, err := os.ReadFile(file) //nolint:gosec // from the test
 	if err != nil {
@@ -219,8 +219,8 @@ func TestDamagedFile(t *testing.T) {
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	otherMain, _ := newMain(t)
-	otherFile, err := load(filepath.Join(otherMain.dir, File))
+	otherCentral, _ := newCentral(t)
+	otherFile, err := load(filepath.Join(otherCentral.dir, File))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestDamagedFile(t *testing.T) {
 }
 
 func TestGet(t *testing.T) {
-	m, l := newMain(t)
+	m, l := newCentral(t)
 	content, err := l.Get(t.Context(), "/large")
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func TestGet(t *testing.T) {
 }
 
 func TestAnswerWithoutContent(t *testing.T) {
-	_, l := newMain(t)
+	_, l := newCentral(t)
 	out := "unchanged"
 	if err := l.Call(t.Context(), http.MethodPost, "/none", nil, &out); err != nil || out != "unchanged" {
 		t.Errorf("%q, %v", out, err)
@@ -277,7 +277,7 @@ func TestAnswerWithoutContent(t *testing.T) {
 }
 
 func TestOneProcessForEachDirectory(t *testing.T) {
-	m, l := newMain(t)
+	m, l := newCentral(t)
 	again := func() (*Link, error) {
 		return Open(t.Context(), Options{URL: m.URL, Dir: m.dir, Log: slog.New(slog.DiscardHandler)})
 	}
@@ -294,10 +294,10 @@ func TestOneProcessForEachDirectory(t *testing.T) {
 	_ = next.Close()
 }
 
-// Through a gate, the name in the URL is another one than that of the main instance.
+// Through a gate, the name in the URL is another one than that of Central Packstation.
 func TestGate(t *testing.T) {
-	m, _ := newMain(t)
-	other, _ := newMain(t)
+	m, _ := newCentral(t)
+	other, _ := newCentral(t)
 	file, err := load(filepath.Join(m.dir, File))
 	if err != nil {
 		t.Fatal(err)
@@ -309,15 +309,15 @@ func TestGate(t *testing.T) {
 	f := pki.Fingerprint(ca)
 	token := component.TokenPrefix + base64.RawURLEncoding.EncodeToString(append(f[:], make([]byte, 32)...))
 	for name, test := range map[string]struct {
-		main *mainInstance
-		want string
-	}{"to the main instance": {m, ""}, "to another server": {other, "another CA"}} {
+		central *centralPackstation
+		want    string
+	}{"to Central Packstation": {m, ""}, "to another server": {other, "another CA"}} {
 		t.Run(name, func(t *testing.T) {
 			l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
 			}
-			target, err := Host(test.main.URL)
+			target, err := Host(test.central.URL)
 			if err != nil {
 				t.Fatal(err)
 			}

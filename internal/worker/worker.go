@@ -1,4 +1,4 @@
-// Package worker takes scans from the main instance, has a scanner look at the files, and reports what it says.
+// Package worker takes scans from Central Packstation, has a scanner look at the files, and reports what it says.
 package worker
 
 import (
@@ -27,8 +27,8 @@ var (
 	testPause = time.Minute     // from one test of the scanner to the next. A test costs as much as a large file.
 )
 
-// Main is the main instance.
-type Main interface {
+// Central is Central Packstation.
+type Central interface {
 	Call(ctx context.Context, method, path string, in, out any) error
 	Get(ctx context.Context, path string) (io.ReadCloser, error)
 }
@@ -43,7 +43,7 @@ type Engine interface {
 
 // Worker scans files.
 type Worker struct {
-	Main     Main
+	Central  Central
 	Engine   Engine
 	Parallel int           // how many files at the same time
 	ScanTime time.Duration // for one file
@@ -57,7 +57,7 @@ type Worker struct {
 	pause    time.Duration // after failures that are not about one file. It is for all jobs.
 	resume   time.Time
 
-	engine, main trouble
+	engine, central trouble
 
 	state atomic.Pointer[engineState] // without mu, which is held while the scanner is tested. Nil before the first question.
 	scans metrics.Counter
@@ -115,11 +115,11 @@ func (w *Worker) next(ctx context.Context) bool {
 		return false
 	}
 	var j job
-	err = w.Main.Call(ctx, http.MethodPost, "/internal/v1/jobs", map[string]any{"scanners": []string{w.Engine.Name()}}, &j)
+	err = w.Central.Call(ctx, http.MethodPost, "/internal/v1/jobs", map[string]any{"scanners": []string{w.Engine.Name()}}, &j)
 	if ctx.Err() != nil {
 		return false
 	}
-	if w.main.report(w.Log, "cannot get jobs from the main instance", err); err != nil || j.ID == "" {
+	if w.central.report(w.Log, "cannot get jobs from Central Packstation", err); err != nil || j.ID == "" {
 		return false
 	}
 	w.do(ctx, j, version)
@@ -217,7 +217,7 @@ func (w *Worker) do(ctx context.Context, j job, version scanner.Version) {
 	case errors.Is(err, errLost) || hasCode(err, "not_held"):
 		log.Info("the job has ended without this worker, for example because the file was cancelled")
 	case stopping.Err() != nil:
-		// Otherwise the file waits until the main instance notices that this worker is gone.
+		// Otherwise the file waits until Central Packstation notices that this worker is gone.
 		w.end(ctx, path+"/return", nil, log)
 	case errors.As(err, &broken):
 		// Another file can be the reason: when it ends the daemon, all scans end. Until the daemon is back, this worker
@@ -237,8 +237,8 @@ func (w *Worker) do(ctx context.Context, j job, version scanner.Version) {
 func (w *Worker) end(ctx context.Context, path string, body any, log *slog.Logger) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := w.Main.Call(ctx, http.MethodPost, path, body, nil); err != nil && !hasCode(err, "not_held") {
-		log.Warn("cannot tell the main instance that the scan has ended", "error", err)
+	if err := w.Central.Call(ctx, http.MethodPost, path, body, nil); err != nil && !hasCode(err, "not_held") {
+		log.Warn("cannot tell Central Packstation that the scan has ended", "error", err)
 	}
 }
 
@@ -269,7 +269,7 @@ func message(err error) string {
 
 // extend keeps the job until ctx ends.
 func (w *Worker) extend(ctx context.Context, path string, until time.Time, log *slog.Logger, end context.CancelCauseFunc) {
-	var main trouble
+	var central trouble
 	for {
 		// At least once a minute, in case the clocks are not the same.
 		sleep(ctx, min(max(time.Until(until)/3, time.Second), time.Minute))
@@ -279,7 +279,7 @@ func (w *Worker) extend(ctx context.Context, path string, until time.Time, log *
 		var answer struct {
 			Until time.Time `json:"held_until"`
 		}
-		err := w.Main.Call(ctx, http.MethodPost, path+"/extend", nil, &answer)
+		err := w.Central.Call(ctx, http.MethodPost, path+"/extend", nil, &answer)
 		switch {
 		case ctx.Err() != nil:
 			return
@@ -289,7 +289,7 @@ func (w *Worker) extend(ctx context.Context, path string, until time.Time, log *
 		case err == nil:
 			until = answer.Until
 		}
-		main.report(log, "cannot extend the job", err)
+		central.report(log, "cannot extend the job", err)
 	}
 }
 
@@ -301,7 +301,7 @@ func (w *Worker) scan(ctx, holding context.Context, path string, j job) (scanner
 	reading, stop := context.WithCancel(ctx)
 	defer stop()
 	defer context.AfterFunc(holding, stop)()
-	content, err := w.Main.Get(reading, path+"/file")
+	content, err := w.Central.Get(reading, path+"/file")
 	if err != nil {
 		return scanner.Result{}, &scanner.InputError{Err: err}
 	}
@@ -335,7 +335,7 @@ func (c *counter) Write(p []byte) (int, error) { *c += counter(len(p)); return l
 
 const maxName = 200
 
-// send tries until the main instance has answered: the scan can have taken long.
+// send tries until Central Packstation has answered: the scan can have taken long.
 func (w *Worker) send(ctx context.Context, path string, j job, version scanner.Version, r scanner.Result, log *slog.Logger) error {
 	body := map[string]any{
 		"verdict": r.Verdict, "digest": j.Digest, "bytes": j.Bytes, "adapter_version": w.Version,
@@ -355,7 +355,7 @@ func (w *Worker) send(ctx context.Context, path string, j job, version scanner.V
 		body["coverage_gaps"] = r.Gaps
 	}
 	for {
-		err := w.Main.Call(ctx, http.MethodPost, path+"/result", body, nil)
+		err := w.Central.Call(ctx, http.MethodPost, path+"/result", body, nil)
 		answer := (*link.Error)(nil)
 		if err == nil || ctx.Err() != nil || errors.As(err, &answer) && answer.Status < 500 && answer.Status != http.StatusTooManyRequests {
 			return err

@@ -624,7 +624,7 @@ func read(t *testing.T, url string) string {
 }
 
 // workerMetrics starts a worker without a scanner, and reads the metrics of both.
-func workerMetrics(t *testing.T, conn *pgx.Conn, ca *pki.CA, workers, main string) {
+func workerMetrics(t *testing.T, conn *pgx.Conn, ca *pki.CA, workers, central string) {
 	t.Helper()
 	var token component.Token
 	err := pgx.BeginFunc(t.Context(), conn, func(tx pgx.Tx) (err error) {
@@ -655,17 +655,17 @@ func workerMetrics(t *testing.T, conn *pgx.Conn, ca *pki.CA, workers, main strin
 			t.Errorf("the worker does not have %s:\n%s", want, own)
 		}
 	}
-	all := read(t, "http://"+main+"/metrics")
+	all := read(t, "http://"+central+"/metrics")
 	for _, want := range []string{
 		`packstation_dependency_up{dependency="database"} 1`, `packstation_dependency_up{dependency="quarantine"} 1`, `packstation_dependency_up{dependency="release"} 1`,
 		`packstation_certificate_remaining_seconds{certificate="ca"} `, `packstation_certificate_remaining_seconds{certificate="worker"} `, `packstation_workers{state="in_contact"} 1`,
 		`packstation_job_failed_attempts_total{kind="scan",scanner="clamav"} 1`, `packstation_identity_provider_up{provider="default"} 1`,
 	} {
 		if !strings.Contains(all, "\n"+want) {
-			t.Errorf("the main instance does not have %s:\n%s", want, all)
+			t.Errorf("Central Packstation does not have %s:\n%s", want, all)
 		}
 	}
-	if n := status(t, "http://"+main+"/readyz"); n != http.StatusNotFound {
+	if n := status(t, "http://"+central+"/readyz"); n != http.StatusNotFound {
 		t.Errorf("the port for metrics answers /readyz with %d", n)
 	}
 }

@@ -19,8 +19,8 @@ import (
 // Check reports whether something can be reached.
 type Check func(context.Context) error
 
-// Main has the values of the main instance.
-type Main struct {
+// Central has the values of Central Packstation.
+type Central struct {
 	DB           *pgxpool.Pool
 	Stores       map[string]Check
 	Certificates map[string]func() time.Time // when they end. The ones of workers are in the database.
@@ -30,7 +30,7 @@ type Main struct {
 }
 
 // Write puts all values on a page. If the database cannot be reached, those from the database are left out.
-func (m *Main) Write(ctx context.Context, p *Page) {
+func (m *Central) Write(ctx context.Context, p *Page) {
 	up := map[string]bool{}
 	var mu sync.Mutex
 	var all sync.WaitGroup
@@ -84,7 +84,7 @@ func Certificates(p *Page, ends map[string]time.Time) {
 	for name, end := range ends {
 		left[name] = Seconds(time.Until(end))
 	}
-	p.Gauge("packstation_certificate_remaining_seconds", "Time until a certificate expires. For the workers of a main instance, the first one.", by("certificate", left)...)
+	p.Gauge("packstation_certificate_remaining_seconds", "Time until a certificate expires. For the workers of Central Packstation, the first one.", by("certificate", left)...)
 }
 
 // Seconds is a time in full seconds.

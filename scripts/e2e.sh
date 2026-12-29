@@ -46,7 +46,7 @@ wait_for() { # container, command
   done
 }
 
-# The worker and ClamAV reach the main instance and each other, but neither the database, the files nor the internet.
+# The worker and ClamAV reach Central Packstation and each other, but neither the database, the files nor the internet.
 podman network create "$name-data" >/dev/null
 podman network create --internal "$name-scan" >/dev/null
 
@@ -128,7 +128,7 @@ start worker --network "$name-scan" "${locked[@]}" --memory 256m --env-file "$di
 # ClamAV reads files from attackers. It is in the same network as the worker, and has tools to try this with.
 reach() { podman exec "$name-clamav" nc -z -w 2 "$1" "$2" >/dev/null 2>&1; }
 db=$(podman inspect "$name-db" --format "{{(index .NetworkSettings.Networks \"$name-data\").IPAddress}}")
-reach main 9443 || { echo "ClamAV cannot reach the main instance, so the next checks say nothing" >&2; exit 1; }
+reach main 9443 || { echo "ClamAV cannot reach Central Packstation, so the next checks say nothing" >&2; exit 1; }
 for target in "db 5432" "$db 5432" "1.1.1.1 443"; do
   # shellcheck disable=SC2086 # host and port
   ! reach $target || { echo "ClamAV can reach $target" >&2; exit 1; }

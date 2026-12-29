@@ -135,14 +135,14 @@ Central Packstation is the server with the web interface and the API. Its contai
 1. In `compose.main.yaml`, remove the comment in front of `ports`. Use an address that only the other host can reach. Run `docker compose -f compose.main.yaml up -d` again.
 2. Copy `deploy` to the other host, and run the next commands there in its directory `compose`.
 3. Make the image available on that host: use a registry, or copy it with `docker save` and `docker load`.
-4. Create `.env`. The URL uses a host name or IP address of the main instance. The certificate doesn't need to include it:
+4. Create `.env`. The URL uses a host name or IP address of Central Packstation. The certificate doesn't need to include it:
 
     ```bash
     PACKSTATION_IMAGE=packstation:1.0.0
     PACKSTATION_WORKER_URL=https://packstation.internal:9443
     ```
 
-    The container `gate` connects to this address. The worker reaches the main instance only through it.
+    The container `gate` connects to this address. The worker reaches Central Packstation only through it.
 
 5. [Register the worker](workers.md#register-a-worker), and save its join token:
 
@@ -169,12 +169,12 @@ For another worker on the same host, use a second copy of `deploy`. Give it its 
 COMPOSE_PROJECT_NAME=packstation-worker-2
 ```
 
-If the main instance is on this host too, and Podman 5 runs as a normal user, set `PACKSTATION_WORKER_URL=https://host.containers.internal:9443`: a container cannot reach the address of its own host there.
+If Central Packstation is on this host too, and Podman 5 runs as a normal user, set `PACKSTATION_WORKER_URL=https://host.containers.internal:9443`: a container cannot reach the address of its own host there.
 
 When a worker stops, the others take over its scans. To let one worker scan more files instead, see [Files at the same time](workers.md#files-at-the-same-time).
 
 > [!NOTE]
-> The main instance doesn't support multiple replicas yet, so run only one. Rate limits and session refresh still rely on in-memory state. Replica support is planned.
+> Central Packstation doesn't support multiple replicas yet, so run only one. Rate limits and session refresh still rely on in-memory state. Replica support is planned.
 
 ## Use podman kube play
 
@@ -406,4 +406,4 @@ This doesn't invalidate or stop anything, and restore mode stays off. You don't 
 4. Run `docker compose -f compose.main.yaml -f compose.worker.yaml up -d`, or without `compose.worker.yaml` if you do not use it on this host. `migrate` updates the tables before `main` starts.
 5. Update the workers on other hosts one by one. Copy the new `deploy` there too, set the new version in `.env`, and run `docker compose -f compose.worker.yaml up -d`. Wait until the log shows `the scanner works` before you update the next one.
 
-Always update the main instance first. A worker from the previous release keeps working, but update it soon: it can miss things that a newer worker reports.
+Always update Central Packstation first. A worker from the previous release keeps working, but update it soon: it can miss things that a newer worker reports.

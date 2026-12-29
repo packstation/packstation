@@ -41,7 +41,7 @@ func (l localUser) Waiting() bool { return l.State == "not_set_up" }
 
 func place(destination string) string {
 	if destination == "main" {
-		return "Main"
+		return "Central Packstation"
 	}
 	return visible(destination)
 }

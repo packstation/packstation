@@ -1,4 +1,4 @@
-// Package component has the workers and proxies that are registered with the main instance.
+// Package component has the workers and proxies that are registered with Central Packstation.
 package component
 
 import (
@@ -203,7 +203,7 @@ func lock(ctx context.Context, tx pgx.Tx, component string) (Component, error) {
 	return Read(ctx, tx, component)
 }
 
-// addToken creates a join token. It has the fingerprint of the CA, so the component can tell the real main instance from
+// addToken creates a join token. It has the fingerprint of the CA, so the component can tell the real Central Packstation from
 // another one before it sends the token.
 func addToken(ctx context.Context, tx pgx.Tx, component string, ca [sha256.Size]byte) (Token, error) {
 	content := make([]byte, 2*sha256.Size)

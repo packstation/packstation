@@ -1,4 +1,4 @@
-// Package pki has the private CA of the main instance, the certificates of its workers and proxies, and the TLS settings
+// Package pki has the private CA of Central Packstation, the certificates of its workers and proxies, and the TLS settings
 // between them. Every key is ML-DSA-65, and the only key exchange is X25519MLKEM768. There is no fallback.
 package pki
 
@@ -25,7 +25,7 @@ const (
 	// File is the name of the file with the CA.
 	File = "ca.pem"
 
-	// MainName is in the certificate of every main instance. Components check it instead of an address.
+	// MainName is in the certificate of every Central Packstation. Components check it instead of an address.
 	MainName = "packstation-main"
 
 	// Lifetime of a certificate. It is renewed once RenewBefore is left.
@@ -124,7 +124,7 @@ func parse(content []byte) (*CA, error) {
 	return &CA{Certificate: cert, key: key}, nil
 }
 
-// ParseRequest returns the key of a certificate request. Everything else in it is ignored, because the main instance
+// ParseRequest returns the key of a certificate request. Everything else in it is ignored, because Central Packstation
 // decides what a certificate says.
 func ParseRequest(der []byte) (*mldsa.PublicKey, error) {
 	if len(der) > maxRequest {

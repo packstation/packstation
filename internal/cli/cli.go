@@ -53,8 +53,8 @@ func newServeCommand() *cobra.Command {
 	var path string
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "run the main instance",
-		Long:  "Run the main instance. Logs go to stderr and audit events, as lines of JSON, to stdout.",
+		Short: "run Central Packstation",
+		Long:  "Run Central Packstation. Logs go to stderr and audit events, as lines of JSON, to stdout.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := config.Load(path, os.LookupEnv)

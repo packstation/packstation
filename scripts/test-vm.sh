@@ -147,7 +147,7 @@ api() { # person, path, options of curl
 # Main can start before the identity provider, and then asks it again after a pause.
 # shellcheck disable=SC2317,SC2329 # wait_for calls it
 signed_in() { api uma /me >/dev/null 2>&1; }
-wait_for 120 "the main instance is ready" serves
+wait_for 120 "Central Packstation is ready" serves
 wait_for 180 "people can sign in" signed_in
 allow_old_signatures >/dev/null
 read -r _ join <<<"$(register scanner-1)"

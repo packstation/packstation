@@ -39,7 +39,7 @@ allow_old_signatures() {
 answers() {
   local tries=0
   until curl -fs --fail-early "$url/readyz" "$dex/.well-known/openid-configuration" >/dev/null; do
-    [ $((tries += 1)) -le 60 ] || fail "the main instance is not ready"
+    [ $((tries += 1)) -le 60 ] || fail "Central Packstation is not ready"
     sleep 0.5
   done
 }
@@ -103,7 +103,7 @@ gate_buffers() { # the sizes from the deployment files, or slow clients can fill
 }
 
 # When both sides send and do not read, the buffers of the gate are full in both directions, and they count for its memory.
-# This starts another gate with the limits of the real one, because the main instance does not send enough.
+# This starts another gate with the limits of the real one, because Central Packstation does not send enough.
 slow_clients() (
   net=$name-slow
   # shellcheck disable=SC2329 # the trap calls it

@@ -16,7 +16,7 @@ This page describes what each part of Packstation and each role can do, and what
 
 These have the same access as `main`, or more:
 
-- **The host:** whoever controls it controls all parts on it. To separate a worker from the files of the main instance, run it on [another host](deployment.md#worker-on-another-host).
+- **The host:** whoever controls it controls all parts on it. To separate a worker from the files of Central Packstation, run it on [another host](deployment.md#worker-on-another-host).
 - **The image:** whoever can change the image or its tag controls the parts that use it. [Check a release](security.md#check-a-release) and use its digest.
 - **Backups** of the database together with the keys. Store the two [in different places](deployment.md#backup).
 

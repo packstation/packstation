@@ -1,7 +1,7 @@
 # A worker with ClamAV. See docs/workers.md. The join token is in the file secrets/join-token. Set these variables, for
 # example in a file .env next to this one:
-#   PACKSTATION_IMAGE       the image of Packstation. Update the main instance first, and then the workers.
-#   PACKSTATION_WORKER_URL  https://<host of the main instance>:9443, for the gate
+#   PACKSTATION_IMAGE       the image of Packstation. Update Central Packstation first, and then the workers.
+#   PACKSTATION_WORKER_URL  https://<host of Central Packstation>:9443, for the gate
 name: packstation # as in compose.main.yaml, so that both files together are one project
 
 x-locked: &locked
@@ -30,7 +30,7 @@ services:
     cpus: 1
     pids_limit: 100
 
-  # The only way from the worker to the main instance. The worker still checks the certificate.
+  # The only way from the worker to Central Packstation. The worker still checks the certificate.
   gate:
     <<: *locked
     image: ${PACKSTATION_IMAGE:?}
@@ -90,7 +90,7 @@ services:
     pids_limit: 20
 
 networks:
-  main: # to the main instance; together with compose.main.yaml, it has no way to the internet
+  main: # to Central Packstation; together with compose.main.yaml, it has no way to the internet
   gate:
     internal: true
   updates: # to the servers with the signatures

@@ -51,14 +51,14 @@ type Config struct {
 	Metrics Metrics `yaml:"metrics"`
 }
 
-// Metrics is the port for Prometheus, of the main instance and of a worker. It has no sign-in.
+// Metrics is the port for Prometheus, of Central Packstation and of a worker. It has no sign-in.
 type Metrics struct {
 	Listen string `yaml:"listen"` // empty: there is none (PACKSTATION_METRICS_LISTEN)
 }
 
 // Worker is only for packstation worker.
 type Worker struct {
-	URL       string `yaml:"url"`       // of the internal port of the main instance (PACKSTATION_WORKER_URL)
+	URL       string `yaml:"url"`       // of the internal port of Central Packstation (PACKSTATION_WORKER_URL)
 	Dir       string `yaml:"dir"`       // for the certificate (PACKSTATION_WORKER_DIR)
 	JoinToken string `yaml:"joinToken"` // needed once (PACKSTATION_WORKER_JOIN_TOKEN)
 	ClamAV    string `yaml:"clamav"`    // address of clamd (PACKSTATION_WORKER_CLAMAV)

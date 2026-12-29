@@ -2,7 +2,7 @@
 # Starts the files in deploy/compose with the container image, scans files, and checks what the containers can reach.
 # Compose comes from an image, unless COMPOSE is another command, for example "docker compose". ENGINE is podman or docker.
 # With the argument "alone", there are two workers, each a project of its own, as on other hosts. They have only the files
-# that the guide tells to copy, and reach the main instance through the published port of the host.
+# that the guide tells to copy, and reach Central Packstation through the published port of the host.
 # After a failure, the log is in dist/compose.log, or dist/compose-alone.log.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -74,7 +74,7 @@ if [ -z "${COMPOSE:-}" ]; then
 fi
 read -ra compose <<<"${COMPOSE:-$dir/docker-compose}"
 
-# The guide starts the main instance with one file, and then adds the worker with both. Another name would mean other volumes.
+# The guide starts Central Packstation with one file, and then adds the worker with both. Another name would mean other volumes.
 project() { env -u COMPOSE_PROJECT_NAME PACKSTATION_IMAGE=x PACKSTATION_WORKER_URL=x "${compose[@]}" "$@" config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])'; }
 main_only=$(project -f deploy/compose/compose.main.yaml) both=$(project -f deploy/compose/compose.main.yaml -f deploy/compose/compose.worker.yaml)
 [ "$main_only" = "$both" ] || fail "with the worker, the project has the name $both and not $main_only"

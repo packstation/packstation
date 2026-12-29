@@ -643,7 +643,7 @@ func TestManageLocalUsers(t *testing.T) {
 		}
 	}
 	expect(t, "other source", call(t, s, admin, "GET", "/api/v1/users?q=jane&source=x", ""), 400, "bad_request")
-	// They sign in on the main instance only, so nothing names a destination.
+	// They sign in on Central Packstation only, so nothing names a destination.
 	for _, path := range []string{path, localUsers, "/api/v1/users?q=jane&source=local", "/api/v1/events?action=local_user.create"} {
 		if a := call(t, s, admin, "GET", path, ""); a.Code != 200 || !strings.Contains(a.Body.String(), `"jane"`) || strings.Contains(a.Body.String(), "destination") {
 			t.Errorf("%s: %d %s", path, a.Code, a.Body)

@@ -31,7 +31,7 @@ before=$(running)
 (while sleep 0.5; do curl -fs -m 5 -o /dev/null "$url/readyz" || date +%T; done >"$dir/away") &
 watcher=$!
 
-# The workers are on the host of the main instance here. With Podman 5, they reach it only through a name of its own.
+# The workers are on the host of Central Packstation here. With Podman 5, they reach it only through a name of its own.
 probe() { "$ENGINE" run --rm --entrypoint sh "$("$ENGINE" inspect "$(c ps -q nginx)" --format '{{.Image}}')" -c "$1"; }
 main_name=$host
 main_address=$host
@@ -89,9 +89,9 @@ outside_names "$name-worker-1_scan" "$name-worker-1_gate"
 [ "$("$ENGINE" inspect "$(c ps -q database)" --format '{{.HostConfig.NetworkMode}}')" = none ] || fail "the database has a network"
 for s in worker gate clamav signatures; do
   "$ENGINE" inspect "$(w 1 ps -q "$s")" --format '{{range .Mounts}}{{println .Name .Source}}{{end}}' >"$dir/out"
-  ! grep -E "${name}_|$dir/deploy/" "$dir/out" || fail "$s has files of the main instance"
+  ! grep -E "${name}_|$dir/deploy/" "$dir/out" || fail "$s has files of Central Packstation"
 done
-echo "ok    a worker reaches the main instance only through the gate, and has no files of it"
+echo "ok    a worker reaches Central Packstation only through the gate, and has no files of it"
 
 # Uploads a file, and pauses the ClamAV of the first worker during its scan. A worker asks ClamAV before each scan, so the
 # scan has to begin first, and it takes only about two seconds. The database itself waits for it, because a new connection
@@ -155,6 +155,6 @@ w 1 restart worker
 scan
 echo "ok    a new worker replaces a removed one"
 
-[ "$(running)" = "$before" ] || fail "the main instance was started again"
-[ ! -s "$dir/away" ] || fail "the main instance did not answer at $(tr '\n' ' ' <"$dir/away")"
-echo "ok    the main instance kept running and answered all the time"
+[ "$(running)" = "$before" ] || fail "Central Packstation was started again"
+[ ! -s "$dir/away" ] || fail "Central Packstation did not answer at $(tr '\n' ' ' <"$dir/away")"
+echo "ok    Central Packstation kept running and answered all the time"

@@ -1,4 +1,4 @@
-# The main instance with its database and nginx. See docs/deployment.md. Set PACKSTATION_IMAGE, for example in a file .env next to
+# Central Packstation with its database and nginx. See docs/deployment.md. Set PACKSTATION_IMAGE, for example in a file .env next to
 # this one. Secrets are files in the directory secrets. They are volumes, because files under "secrets:" get no label for SELinux.
 name: packstation
 

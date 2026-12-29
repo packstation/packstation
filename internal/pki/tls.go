@@ -35,10 +35,10 @@ func strict(s tls.ConnectionState) error {
 }
 
 // ServerTLS returns the settings of the internal port. A client without a certificate can connect, because a component
-// that joins has none yet: use Component for every other request. The certificate of the main instance is only in
+// that joins has none yet: use Component for every other request. The certificate of Central Packstation is only in
 // memory, and is replaced in time.
 func (ca *CA) ServerTLS(now func() time.Time, log *slog.Logger) *tls.Config {
-	own := &mainCertificate{ca: ca, now: now, log: log, issue: ca.issueMain}
+	own := &centralCertificate{ca: ca, now: now, log: log, issue: ca.issueCentral}
 	c := base(now)
 	c.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return own.get() }
 	c.ClientAuth = tls.VerifyClientCertIfGiven
@@ -51,7 +51,7 @@ func (ca *CA) ServerTLS(now func() time.Time, log *slog.Logger) *tls.Config {
 // logEvery is how often a failed renewal is logged. It would otherwise be in the log for every connection.
 const logEvery = time.Hour
 
-type mainCertificate struct {
+type centralCertificate struct {
 	ca    *CA
 	now   func() time.Time
 	log   *slog.Logger
@@ -63,7 +63,7 @@ type mainCertificate struct {
 	logged time.Time
 }
 
-func (m *mainCertificate) get() (*tls.Certificate, error) {
+func (m *centralCertificate) get() (*tls.Certificate, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
@@ -88,7 +88,7 @@ func (m *mainCertificate) get() (*tls.Certificate, error) {
 	return cert, nil
 }
 
-func (ca *CA) issueMain(now time.Time) (*tls.Certificate, error) {
+func (ca *CA) issueCentral(now time.Time) (*tls.Certificate, error) {
 	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, err
@@ -127,14 +127,14 @@ func ClientTLS(ca *x509.Certificate, certificate func() (*tls.Certificate, error
 }
 
 // JoinTLS returns the settings of a component that knows only the fingerprint of the CA. The connection fails before
-// anything is sent if the main instance has another one. The CA is then the last of the PeerCertificates.
+// anything is sent if Central Packstation has another one. The CA is then the last of the PeerCertificates.
 func JoinTLS(fingerprint [sha256.Size]byte, now func() time.Time) *tls.Config {
 	c := base(now)
 	c.ServerName = MainName
 	c.InsecureSkipVerify = true //nolint:gosec // VerifyConnection checks the same, with the CA from the fingerprint
 	c.VerifyConnection = func(s tls.ConnectionState) error {
 		if len(s.PeerCertificates) != 2 || Fingerprint(s.PeerCertificates[1]) != fingerprint {
-			return errors.New("the main instance has another CA than the join token")
+			return errors.New("the certificate of Central Packstation is from another CA than the join token")
 		}
 		roots := x509.NewCertPool()
 		roots.AddCert(s.PeerCertificates[1])

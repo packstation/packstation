@@ -315,7 +315,7 @@ func TestClientsOfTheInternalPort(t *testing.T) {
 	}
 }
 
-func TestMainInstancesThatAComponentRefuses(t *testing.T) {
+func TestCentralPackstationsThatAComponentRefuses(t *testing.T) {
 	ca, other := newCA(t), newCA(t)
 	now := at(start)
 	mine := ClientTLS(ca.Certificate, showing(ca.client(t, worker, start)), now)
@@ -368,7 +368,7 @@ func TestMainInstancesThatAComponentRefuses(t *testing.T) {
 func TestJoinChecksTheChain(t *testing.T) {
 	ca, other := newCA(t), newCA(t)
 	now := at(start)
-	fake, err := other.issueMain(start)
+	fake, err := other.issueCentral(start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,10 +404,10 @@ func TestCertificateExpiresOnAnOpenConnection(t *testing.T) {
 	}
 }
 
-func TestMainCertificateRenewsItself(t *testing.T) {
+func TestCentralCertificateRenewsItself(t *testing.T) {
 	ca := newCA(t)
 	now := start
-	m := &mainCertificate{ca: ca, now: func() time.Time { return now }, log: silent, issue: ca.issueMain}
+	m := &centralCertificate{ca: ca, now: func() time.Time { return now }, log: silent, issue: ca.issueCentral}
 	get := func() *tls.Certificate {
 		t.Helper()
 		c, err := m.get()
@@ -442,7 +442,7 @@ func TestMainCertificateRenewsItself(t *testing.T) {
 	if _, err := m.get(); !errors.Is(err, fail) {
 		t.Errorf("an expired certificate is used: %v", err)
 	}
-	m.issue = ca.issueMain
+	m.issue = ca.issueCentral
 	second := get()
 	if second == first || !second.Leaf.NotAfter.Equal(now.Add(Lifetime)) {
 		t.Errorf("not renewed: %v", second.Leaf.NotAfter)

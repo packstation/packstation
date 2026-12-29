@@ -37,7 +37,7 @@ const maxJoins = 2
 type InternalOptions struct {
 	DB *pgxpool.Pool // with InternalConns connections, not the pool of the public port
 	CA *pki.CA
-	// Jobs is how long and how often a scan is tried, as for the queue of the main instance.
+	// Jobs is how long and how often a scan is tried, as for the queue of Central Packstation.
 	Jobs  queue.Config
 	Store storage.Store // the quarantine
 	Log   *slog.Logger

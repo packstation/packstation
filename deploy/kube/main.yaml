@@ -1,4 +1,4 @@
-# The main instance. "play.sh run" uses this file too, with another command and without a network.
+# Central Packstation. "play.sh run" uses this file too, with another command and without a network.
 apiVersion: v1
 kind: Pod
 metadata:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts Packstation with podman kube play. See docs/deployment.md.
 #
-#   ./play.sh main                start the main instance with its database and nginx, or start it again after a change
+#   ./play.sh main                start Central Packstation with its database and nginx, or start it again after a change
 #   ./play.sh worker              the same for a worker with ClamAV
 #   ./play.sh database            start only the database
 #   ./play.sh run COMMAND...      run a command of packstation, for example: ./play.sh run init --admin-user ada
