@@ -25,7 +25,7 @@ const (
 
 // loc is a local user who has set up the account. More fields of the API follow in rest.
 func loc(id, name, username, rest string) string {
-	return `{"id":"` + id + `","name":"` + name + `","source":"local","username":"` + username + `","email":null,"destination":"main","same_person":null,"state":"ready","setup_code_expires_at":null,
+	return `{"id":"` + id + `","name":"` + name + `","source":"local","username":"` + username + `","email":null,"same_person":null,"state":"ready","setup_code_expires_at":null,
 		"blocked":false,"blocked_at":null,"blocked_by":null,"created_at":"2026-12-01T10:00:00Z","last_used_at":"2026-12-28T10:05:00Z"` + rest + `}`
 }
 
@@ -128,7 +128,7 @@ func TestShowUser(t *testing.T) {
 		return text(w), w.Body.String()
 	}
 	says, body := page(`,"email":"j@example.org","same_person":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "")
-	has(t, "user", says, "Jane[U&#43;202E] Local jane New setup code Block Email j@example.org Same person as Ada Signs in at Main Role Submitter, through Everyone who signs in Auditor Groups Team Last used 11:05 Edit Assign Role")
+	has(t, "user", says, "Jane[U&#43;202E] Local jane New setup code Block Email j@example.org Same person as Ada Role Submitter, through Everyone who signs in Auditor Groups Team Last used 11:05 Edit Assign Role")
 	has(t, "user", body, `href="/access#g-2"`, `href="/access/new?user=usr_7"`)
 	hasNot(t, "user", body, "<dialog", "notice")
 

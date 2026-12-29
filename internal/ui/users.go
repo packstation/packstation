@@ -21,12 +21,11 @@ type blocking struct {
 type localUser struct {
 	user
 	blocking
-	Username    string     `json:"username"`
-	Destination string     `json:"destination"`
-	SamePerson  *person    `json:"same_person"`
-	State       string     `json:"state"`
-	SetupEnds   *time.Time `json:"setup_code_expires_at"`
-	LastUsed    *time.Time `json:"last_used_at"`
+	Username   string     `json:"username"`
+	SamePerson *person    `json:"same_person"`
+	State      string     `json:"state"`
+	SetupEnds  *time.Time `json:"setup_code_expires_at"`
+	LastUsed   *time.Time `json:"last_used_at"`
 }
 
 func userAddress(id string) string { return "/access/users/" + url.PathEscape(id) }
@@ -34,9 +33,6 @@ func userAddress(id string) string { return "/access/users/" + url.PathEscape(id
 func (l localUser) Address() string { return userAddress(l.ID) }
 
 func (l localUser) Waiting() bool { return l.State == "not_set_up" }
-
-// Place is where the user can sign in.
-func (l localUser) Place() string { return place(l.Destination) }
 
 func place(destination string) string {
 	if destination == "main" {

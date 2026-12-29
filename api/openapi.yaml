@@ -258,7 +258,7 @@ paths:
       description: |
         Only for browsers, because the answer is a session cookie. Automation uses a service account.
 
-        An unknown username, a wrong password, a wrong or used code, and a user who is blocked, not set up or for another destination get the same `400`. After 5 wrong attempts, there is a wait that doubles each time, up to 15 minutes. It is the same for usernames that do not exist. Many failed attempts for one username from several networks, or for several usernames from one network, lead to the same wait.
+        An unknown username, a wrong password, a wrong or used code, and a user who is blocked or not set up get the same `400`. After 5 wrong attempts, there is a wait that doubles each time, up to 15 minutes. It is the same for usernames that do not exist. Many failed attempts for one username from several networks, or for several usernames from one network, lead to the same wait.
 
         A sign-in and a finished setup also set the cookie `__Host-packstation-known`, which is valid for one year. A browser that sends it for the same username has its own count of failed attempts. Those of others do not make it wait. A cookie that is not valid or for another user has no effect. Do not remove it when the user signs out.
 
@@ -1028,10 +1028,6 @@ paths:
                 username: {$ref: "#/components/schemas/Username"}
                 name: {$ref: "#/components/schemas/LocalUserName"}
                 email: {$ref: "#/components/schemas/LocalUserEmail"}
-                destination:
-                  description: "The only place where the user can sign in. It cannot be changed. Default: `main`."
-                  allOf:
-                    - $ref: "#/components/schemas/DestinationName"
                 same_person:
                   description: "The user of the identity provider who is the same person. An upload by one of them then counts as an own upload of the other, also after the connection was removed. It gives no rights. A local user or a service account is `invalid`."
                   allOf:
@@ -1082,7 +1078,7 @@ paths:
       tags: [Local users]
       operationId: updateLocalUser
       summary: Change a local user, or block or unblock them
-      description: "Fields that you leave out stay as they are. The username and the destination cannot be changed. A local user cannot be deleted, because uploads and events refer to them. Blocking ends all of their sessions. A block from a command on the host can only be undone there: `state_conflict`. This works while local users are turned off, too."
+      description: "Fields that you leave out stay as they are. The username cannot be changed. A local user cannot be deleted, because uploads and events refer to them. Blocking ends all of their sessions. A block from a command on the host can only be undone there: `state_conflict`. This works while local users are turned off, too."
       x-permission: rbac:manage
       parameters:
         - $ref: "#/components/parameters/LocalUserId"
@@ -2694,14 +2690,13 @@ components:
           items: {$ref: "#/components/schemas/UserId"}
     LocalUser:
       type: object
-      required: [id, name, source, username, email, destination, same_person, state, setup_code_expires_at, blocked, blocked_at, blocked_by, created_at, last_used_at]
+      required: [id, name, source, username, email, same_person, state, setup_code_expires_at, blocked, blocked_at, blocked_by, created_at, last_used_at]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name: {$ref: "#/components/schemas/LocalUserName"}
         source: {type: string, const: local}
         username: {$ref: "#/components/schemas/Username"}
         email: {type: [string, "null"]}
-        destination: {$ref: "#/components/schemas/DestinationName"}
         same_person:
           description: The user of the identity provider who is the same person
           oneOf:
@@ -2971,10 +2966,6 @@ components:
           description: Only with the source `local`
           allOf:
             - $ref: "#/components/schemas/Username"
-        destination:
-          description: Only with the source `local`. The only place where the user can sign in and download.
-          allOf:
-            - $ref: "#/components/schemas/DestinationName"
         email: {type: [string, "null"], description: Tells people with the same name apart. It can change; use `id` in requests.}
 
     ListedUser:
@@ -3659,7 +3650,7 @@ components:
             - A Packstation group was deleted: `group`, and its last members in `member_user_ids` and `member_groups`
             - A service account was created, changed or turned off: `user_id`, `name`, `description`, `responsible_user_ids`, `responsible_groups` and `disabled`
             - A token was created or revoked: `token_id`, `name`, `user_id`, and when it was created `expires_at`, `destination` and `networks`
-            - A local user was created or changed: `user_id`, `username`, `name`, `email`, `destination` and `same_person`, the ID of the connected user
+            - A local user was created or changed: `user_id`, `username`, `name`, `email` and `same_person`, the ID of the connected user
             - A local user got a new setup code: `user_id`, `username` and `expires_at`
             - A local user finished the setup: `user_id` and `username`
             - A user was blocked or unblocked: `user_id`

@@ -18,9 +18,8 @@ type Found struct {
 	Name   string  `json:"name"`
 	Source string  `json:"source"`
 	Email  *string `json:"email"`
-	// Username and Destination are only for local users.
-	Username    *string `json:"username,omitempty"`
-	Destination *string `json:"destination,omitempty"`
+	// Username is only for local users.
+	Username *string `json:"username,omitempty"`
 }
 
 // ListedUser is a user as only an admin sees them.
@@ -98,8 +97,8 @@ func selectUsers(ctx context.Context, db querier, f UserFilter, after *UserPosit
 		}
 	}
 	return db.Query(ctx, `
-		SELECT u.id, coalesce(u.name, ''), u.issuer, u.email, CASE WHEN u.issuer = 'local' THEN u.subject END, l.destination`+more+`
-		FROM users u LEFT JOIN local_users l ON l.user_id = u.id WHERE `+where+" ORDER BY "+order+" LIMIT @limit", args)
+		SELECT u.id, coalesce(u.name, ''), u.issuer, u.email, CASE WHEN u.issuer = 'local' THEN u.subject END`+more+`
+		FROM users u WHERE `+where+" ORDER BY "+order+" LIMIT @limit", args)
 }
 
 // ListUsers returns the same users as SearchUsers, with what only an admin may see. The number of queries does not depend
@@ -113,7 +112,7 @@ func ListUsers(ctx context.Context, db *pgxpool.Pool, f UserFilter, after *UserP
 		var users []*User
 		if list, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (u ListedUser, err error) {
 			rights := &User{}
-			err = row.Scan(&u.ID, &u.Name, &u.Source, &u.Email, &u.Username, &u.Destination, &u.Blocked, &u.UsedAt, &u.GroupsAt, &rights.Directory)
+			err = row.Scan(&u.ID, &u.Name, &u.Source, &u.Email, &u.Username, &u.Blocked, &u.UsedAt, &u.GroupsAt, &rights.Directory)
 			rights.ID, rights.Source = u.ID, u.Source
 			users = append(users, rights)
 			return u, err

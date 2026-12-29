@@ -142,7 +142,7 @@ func signedOut(t *testing.T, session string) bool {
 
 func TestALocalUserSignsIn(t *testing.T) {
 	l, setup := createLocal(t, "email", "jane@example.org")
-	if r := call(t, admin, "GET", localUsers+"/"+l.id, nil).want(t, http.StatusOK); r.str("state") != "not_set_up" || r.str("source") != "local" || r.str("destination") != "main" {
+	if r := call(t, admin, "GET", localUsers+"/"+l.id, nil).want(t, http.StatusOK); r.str("state") != "not_set_up" || r.str("source") != "local" || strings.Contains(string(r.body), "destination") {
 		t.Errorf("a new local user is %s", r.body)
 	}
 	l.setUp(t, setup)
@@ -245,6 +245,8 @@ func TestAUsernameIsUsedOnce(t *testing.T) {
 	}
 	change(t, l, map[string]any{"username": "other"}).want(t, http.StatusUnprocessableEntity)
 	change(t, l, map[string]any{"destination": "main"}).want(t, http.StatusUnprocessableEntity)
+	// A password works on the main instance only, so there is nothing to choose.
+	call(t, admin, "POST", localUsers, map[string]any{"username": unique("jane"), "name": "Jane", "destination": "main"}).want(t, http.StatusUnprocessableEntity)
 }
 
 // An answer that says what was wrong helps to guess the rest.
