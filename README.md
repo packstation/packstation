@@ -24,7 +24,7 @@ Every step is recorded as an audit event.
 Read it at [packstation.github.io/packstation](https://packstation.github.io/packstation/), or here:
 
 - [Getting started](docs/getting-started.md): run Packstation locally.
-- [Deployment](docs/deployment.md): run Packstation on a server with Compose.
+- [Deployment](docs/deployment.md): run Packstation on Kubernetes, or on a server with Compose.
 - [Configuration](docs/configuration.md): all settings.
 - [Sign-in](docs/sign-in.md): connect your identity provider, or create local users.
 - [Roles](docs/roles.md): roles and how to grant them.

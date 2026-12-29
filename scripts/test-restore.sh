@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Restores a backup of the database with the container image, in the order that docs/deployment.md tells. The pods are
+# Restores a backup of the database with the container image, in the order of docs/backup.md. The pods are
 # started with podman kube play, and have names and ports of their own.
 # After a failure, the logs are in dist/restore.log.
 set -euo pipefail
@@ -196,7 +196,7 @@ answers "in restore mode" ada None
 
 # The command from the guide finds what was lost.
 since=$(sed -n 's/^look at exported audit events since: //p' "$dir/out")
-sed -n '/^ *jq -c --arg since/,/events.jsonl/p' docs/deployment.md | sed "s/--arg since [^ ]*/--arg since $since/" >"$dir/compare.sh"
+sed -n '/^ *jq -c --arg since/,/events.jsonl/p' docs/backup.md | sed "s/--arg since [^ ]*/--arg since $since/" >"$dir/compare.sh"
 found=$(cd "$dir" && bash compare.sh | python3 -c 'import json, sys; print(*(json.loads(line)["action"] for line in sys.stdin))')
 [ "$found" = user.block ] || fail "the guide finds these lost changes: $found"
 echo "ok    the audit events show what was lost"

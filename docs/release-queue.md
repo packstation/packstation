@@ -113,7 +113,7 @@ packstation revoke rel_... --reason "Wrong version"
 
 Every release ends by itself. Its state changes to `EXPIRED` within about a minute, but downloads are refused from the exact time.
 
-The default is `expireAfter` in the [policy](policy.md), 24 hours in a new installation. It can be from `1h` to `87600h` (10 years), but Packstation isn't an archive: [keep the original](deployment.md#backup) somewhere else. A releaser can choose another end for a release. An automatic release always has the default. A new policy does not change the end of a release that has already started.
+The default is `expireAfter` in the [policy](policy.md), 24 hours in a new installation. It can be from `1h` to `87600h` (10 years), but Packstation isn't an archive: [keep the original](backup.md#backup) somewhere else. A releaser can choose another end for a release. An automatic release always has the default. A new policy does not change the end of a release that has already started.
 
 Packstation deletes the file of a revoked or expired release after [`uploads.keepFinished`](configuration.md#uploads). The record of the release and its history stay.
 
@@ -144,7 +144,7 @@ Each release has its own ID, audience and expiry. `release_id` of the submission
 
 ## Confirm releases after a restore
 
-After a [restore from a backup](deployment.md#restore), all active releases are paused, because some of them could have been revoked since the backup. These files can't be downloaded until you confirm their release.
+After a [restore from a backup](backup.md#restore), all active releases are paused, because some of them could have been revoked since the backup. These files can't be downloaded until you confirm their release.
 
 1. Open **Shipments > Paused**. The tab only appears while a release is paused.
 2. Select a file and look at the release: the audience, the releaser and the reason.
@@ -168,7 +168,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 An admin can confirm all paused releases at once: revoke those that must not be active again, then select **Confirm All** in **Shipments > Paused**. A reason is required, and the audit event of each release contains it.
 
 > [!WARNING]
-> Releases that were revoked after the backup are paused too, and this makes them active again. Revoke these first: see the [restore guide](deployment.md#restore).
+> Releases that were revoked after the backup are paused too, and this makes them active again. Revoke these first: see the [restore guide](backup.md#restore).
 
 With the API:
 

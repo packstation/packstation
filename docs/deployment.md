@@ -1,8 +1,62 @@
 # Deployment
 
+Central Packstation is the server with the web interface and the API. Workers scan the files.
+
+| | Use it for |
+|---|---|
+| [Kubernetes](#kubernetes) | A cluster, with the Helm charts |
+| [Compose](#compose) | One host, or a few |
+| [podman kube play](#use-podman-kube-play) | The same as Compose, with Podman only |
+
+## Kubernetes
+
+Install Packstation with the [Helm charts](https://github.com/packstation/charts). You need a cluster and a PostgreSQL database. See [Kubernetes](kubernetes.md) for the requirements. Run the commands in a copy of the repository with the charts.
+
+> [!NOTE]
+> There is no published image yet. Until then, [build it yourself](https://github.com/packstation/charts#build-the-image).
+
+1. **Create the namespace and the Secrets** for the database, the key for [local users](sign-in.md#local-users) and the certificate. Create the files `url` and `migration-url` with the [two URLs of the database](https://github.com/packstation/charts#database) after `umask 077`, so that only you can read them:
+
+    ```bash
+    kubectl create namespace packstation
+    kubectl config set-context --current --namespace packstation
+    kubectl create secret generic packstation-database --from-file=url --from-file=migration-url
+    umask 077 # only you can read the new files
+    openssl rand -base64 32 > local-key
+    kubectl create secret generic packstation-local-key --from-file=local-key
+    kubectl create secret tls packstation-tls --cert tls.crt --key tls.key
+    ```
+
+    Save a copy of `local-key` for your [backup](backup.md#back-up-on-kubernetes), and delete the files afterwards.
+
+2. **Write `values.yaml`.** `config` contains the settings of [packstation.yaml](configuration.md), and `internal.namespaces` the namespaces of your workers:
+
+    ```yaml
+    config:
+      ui: {publicUrl: "https://packstation.example.org"}
+      auth: {local: {enabled: true}}
+    secrets: {database: packstation-database, localKey: packstation-local-key}
+    tls: {secret: packstation-tls}
+    internal: {namespaces: [packstation-worker]}
+    ```
+
+3. **Install Packstation** and create the first admin. The last command prints a setup code:
+
+    ```bash
+    helm install packstation charts/packstation -f values.yaml
+    kubectl rollout status deployment/packstation
+    kubectl exec deployment/packstation -- packstation init --admin-user ada
+    ```
+
+4. **Add a worker** with the [steps in the charts repository](https://github.com/packstation/charts#add-a-worker).
+
+See [Use it in production](https://github.com/packstation/charts#use-it-in-production) for an Ingress, a load balancer and S3.
+
+## Compose
+
 Run Packstation, its database and a worker on one host with Compose. To run the worker on another host, see [Worker on another host](#worker-on-another-host). With Podman, you can also [use podman kube play](#use-podman-kube-play) instead of Compose.
 
-## Choose a layout
+### Choose a layout
 
 | | One host | Workers on other hosts |
 |---|---|---|
@@ -10,18 +64,18 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
 | Hosts | 1 with 10 GB of memory | 1 with 3 GB of memory, and 1 for each worker. See [Set up ClamAV](workers.md#set-up-clamav) for its memory. |
 | Open ports | 443 | 443, and 9443 only for the hosts of the workers |
 
-Central Packstation is the server with the web interface and the API. Its container is called `central`. In the diagrams, names in a fixed-width font are names of containers.
+The container of Central Packstation is called `central`. In the diagrams, names in a fixed-width font are names of containers.
 
 [![One host runs Central Packstation and a worker. Browsers and scripts connect to nginx on port 443, and nginx passes the requests to Central Packstation. Central Packstation connects to the database, the quarantine and the released files, and optionally to an identity provider outside the host. The worker connects to the gate and to clamav. The gate connects to Central Packstation on port 9443 with mutual TLS. The container signatures downloads virus signatures from the ClamAV update server for clamav.](images/one-host.svg)](images/one-host.svg)
 
-## What you need
+### What you need
 
 - Podman or Docker, and Compose v2. Run Podman as a normal user, without root. The files were tested this way with Podman 4.9 and 5.7, with Podman 6.1 and SELinux on Fedora 45, and with Docker.
 - 10 GB of memory with a worker, or 3 GB without.
 - 20 GB of disk space, and more for the files.
 - A host name for Packstation, and a certificate for it.
 
-## Start Packstation
+### Start Packstation
 
 1. **Allow port 443 without root.** nginx runs as a normal user in the network of the host:
 
@@ -98,7 +152,7 @@ Central Packstation is the server with the web interface and the API. Its contai
 
 10. **Open the address.** At `/setup`, use the setup code to choose a password and connect an authenticator app.
 
-## Add a worker
+### Add a worker
 
 1. **Register the worker** at **Administration > Workers** with the scanner `clamav`. Save the join token:
 
@@ -222,7 +276,7 @@ For a second instance on the same host, set another `PACKSTATION_NAME` in its `.
 
 Podman 4 ignores the limits for the number of processes in these files, and allows 2048 for each container.
 
-The two ways have different volumes. To change from one to the other, make a [backup](#backup) and [restore](#restore) it.
+The two ways have different volumes. To change from one to the other, make a [backup](backup.md#backup) and [restore](backup.md#restore) it.
 
 > [!WARNING]
 > Do not start the files with `podman kube play` yourself. `play.sh` gives each pod its networks. With another network, ClamAV could reach the internet.
@@ -258,6 +312,8 @@ Make sure that your proxy passes uploads and downloads on without storing them f
 
 ## Networks
 
+With Compose and `podman kube play`. For Kubernetes, see [What runs where](kubernetes.md#what-runs-where).
+
 | Container | Reaches |
 |---|---|
 | `nginx` | Everything that the host reaches, because it uses the network of the host |
@@ -287,129 +343,12 @@ If a host has no access to the internet, copy `daily.cvd`, `main.cvd` and `bytec
 - [ ] [Audit events](audit-events.md) are exported to another system.
 - [ ] You get an alert when files are waiting or a worker is down. See [Monitoring](monitoring.md).
 - [ ] The [upload limits](configuration.md#uploads) fit your disk.
-- [ ] You have restored a backup once.
+- [ ] You have [restored a backup](backup.md#restore) once.
 
 If you use a database or an S3 server on another host, also check that `sslmode` is `verify-full` and that `allowHttp` is not set.
 
-## Backup
+<a id="backup"></a><a id="restore"></a><a id="move-the-database"></a><a id="update"></a>
 
-Packstation isn't a long-term storage. It deletes a file some time after its release has ended, so keep the original somewhere else.
+## Backup and update
 
-| What | Where | Without it |
-|---|---|---|
-| Database | `pg_dump`, see below | Users, rights, policies and audit events are lost |
-| Files | Volumes `quarantine` and `release` | Released files are lost |
-| CA for workers | Volume `keys` | [Every worker has to join again](workers.md#replace-the-ca) |
-| Key for local users | `secrets/local-key` | All local users need a new setup code |
-
-> [!WARNING]
-> Keep the two keys in another place than the database. Together, `local-key` and the database contain the second factor of every local user.
-
-Back up the database first, and the files after it. This way, the backup contains every file that the database references.
-
-```bash
-umask 077 # only you can read the new file
-docker compose -f compose.central.yaml exec -T database pg_dump -Fc packstation > packstation.dump
-```
-
-## Restore
-
-A restored database is out of date: users that you blocked after the backup can sign in again, and revoked tokens work again. In restore mode, only admins can use Packstation until you have repeated these changes. You need the [exported audit events](audit-events.md#export-events) and `jq`.
-
-1. **Restore the database** into an empty volume. Remove the containers first, so that a reboot does not start `central` too early:
-
-    ```bash
-    docker compose -f compose.central.yaml down
-    docker compose -f compose.central.yaml up -d --wait database
-    docker compose -f compose.central.yaml exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
-    ```
-
-    Restore the other volumes too. Use the newest copy of the two keys.
-
-2. **Turn on restore mode** before you start `central`:
-
-    ```bash
-    docker compose -f compose.central.yaml run --rm central restored
-    ```
-
-    The command asks for confirmation before it changes anything. In a script, use `--yes`. With `podman kube play`, always use it: `./play.sh run restored --yes`, because that container can't prompt you. The command invalidates all browser sessions, join tokens and setup codes, stops unfinished releases, and pauses all other releases. The output lists the admins of the restored database.
-
-3. **Block former admins.** An admin that you removed after the backup is an admin again. Repeat for each one:
-
-    ```bash
-    docker compose -f compose.central.yaml run --rm central block-user ada@example.org
-    ```
-
-4. **Start Packstation:**
-
-    ```bash
-    docker compose -f compose.central.yaml up -d
-    ```
-
-    Everyone except admins gets a notice that Packstation was restored. Their API requests, and those of service accounts, get `503` with `restore_mode`. Uploads, scans, releases and downloads are paused, also for admins.
-
-5. **Find the lost changes** in the exported events. `since` is the time from step 2:
-
-    ```bash
-    jq -c --arg since 2026-12-28T18:00:00Z 'select(.time[:19] >= $since[:19] and .result == "ok" and (.action |
-      IN("user.block", "grant.delete", "grant.update", "group.delete", "group.remove_member", "token.revoke", "service_account.update",
-        "service_account.disable", "local_user.update", "local_user.setup_code", "component.delete", "policy.save", "form.save", "submission.reject", "submission.cancel", "release.revoke"))) | {time, action, submission_id, release_id, details}' events.jsonl
-    ```
-
-    Repeat each change in the browser or with the API. For `local_user.setup_code`, create a new setup code, because the old password works again. For `submission.cancel`, reject the file, because an admin cannot cancel it.
-
-    For `release.revoke`, revoke the release again. All other releases stay paused until step 7, so they can wait.
-
-    Files whose release was stopped are in **Shipments** under **Needs a retry**. After step 6, Packstation evaluates them again, and they wait for a new decision. Reject those that should not be released.
-
-    Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers.
-
-6. **Turn off restore mode:** sign in as an admin and select **End restore mode** at the top of any page. Or use the API with the [access token](api.md) of an admin:
-
-    ```bash
-    at=$(curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/restore | jq .restored_at)
-    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' https://packstation.example.org/api/v1/restore/finish -d "{\"restored_at\": $at}"
-    ```
-
-    Packstation continues without a restart. Files that were uploaded after the backup have to be uploaded again, and files that were released after it need a new release. Packstation deletes the old copies from quarantine and the release store after one day. Until then, Packstation logs the number of these files once an hour. If you do not expect them, check that the volumes and the database belong together.
-
-7. **Confirm the releases:** a releaser [confirms or revokes](release-queue.md#confirm-releases-after-a-restore) each release from before the backup. An admin can also [confirm all at once](release-queue.md#confirm-all-releases). Until then, these files can't be downloaded.
-
-    Decisions made after the backup are lost: a file that was rejected is waiting for release again, and a file that was released again and then revoked only shows as expired. Packstation doesn't release any of these files without a manual decision. Before the first release, compare with the events from step 5, and reject these files again.
-
-    After step 6, Packstation evaluates all waiting files again in the background. A release request with an `evaluation_id` from before that returns `409 evaluation_outdated`. Check the file again before you repeat the request: it may have been rejected after the backup.
-
-    The audit event `instance.finish_restore` contains the number of paused releases (`paused_releases`) and the number of those with a missing file (`missing_files`). For each lost file there is an event `release.file_missing`. If many are missing, check first that the right volume is in use. `missing_files` is `null` if the storage did not respond.
-
-    In the event `instance.restore`, `paused_releases` also counts releases that have expired since the backup. You don't need to confirm these. `paused_releases_expired` contains their number.
-
-**If the log shows that more than 100 files have no record in the database,** `central` was not running in the week after step 6, or the storage does not belong to this database. Packstation then deletes none of these files. Check first that the volumes and the database are the right ones. Then let Packstation delete them after one more day:
-
-```bash
-docker compose -f compose.central.yaml exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
-```
-
-Restore mode should not last longer than a week. Workers cannot renew their certificates meanwhile, and have to join again if one expires.
-
-> [!WARNING]
-> If you skip step 2, `central` does not start: `the database was restored from a dump or moved to another server: run packstation restored first`. Packstation does not detect a restored copy of the volume or a snapshot of the host. In those cases, always run step 2 before `central` starts.
-
-### Move the database
-
-Packstation treats a dump and restore for a new server or a new major version of PostgreSQL like a restore, and `pg_upgrade` too. Remove the containers with `docker compose -f compose.central.yaml down` before you begin. Then run this instead of step 2:
-
-```bash
-docker compose -f compose.central.yaml run --rm central restored --moved
-```
-
-This doesn't invalidate or stop anything, and restore mode stays off. You don't need to run a command when a standby takes over.
-
-## Update
-
-1. Back up the database.
-2. Copy the new `deploy` over the old one, and keep `packstation.yaml`, `.env`, `secrets` and your changes in `compose.central.yaml` and `nginx.conf`.
-3. Set the new version of the image in `.env`.
-4. Run `docker compose -f compose.central.yaml -f compose.worker.yaml up -d`, or without `compose.worker.yaml` if you do not use it on this host. `migrate` updates the tables before `central` starts.
-5. Update the workers on other hosts one by one. Copy the new `deploy` there too, set the new version in `.env`, and run `docker compose -f compose.worker.yaml up -d`. Wait until the log shows `the scanner works` before you update the next one.
-
-Always update Central Packstation first. A worker from the previous release keeps working, but update it soon: it can miss things that a newer worker reports.
+See [Backup and update](backup.md) to back up, restore, move and update Packstation.
