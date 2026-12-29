@@ -286,7 +286,7 @@ components:
       description: The request was refused or failed
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
-        Retry-After: {description: "Seconds to wait, with `too_many_attempts` and `restore_mode`", schema: {type: integer}}
+        Retry-After: {description: "Seconds to wait, with `too_many_attempts`, `restore_mode` and `unavailable`", schema: {type: integer}}
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}

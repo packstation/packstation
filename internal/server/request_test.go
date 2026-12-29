@@ -514,11 +514,23 @@ func TestDatabaseDown(t *testing.T) {
 	}
 	defer db.Close()
 	h := Handler(Options{DB: db, Submissions: files(db), Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)})
-	expect(t, "no connection", call(t, h, "ada", "GET", "/api/v1/me", ""), 503, "unavailable")
+	down := call(t, h, "ada", "GET", "/api/v1/me", "")
+	if expect(t, "no connection", down, 503, "unavailable"); down.Header().Get("Retry-After") != "5" {
+		t.Errorf("Retry-After %q", down.Header().Get("Retry-After"))
+	}
+	if bad := call(t, h, "", "GET", "/api/v1/me", ""); bad.Header().Get("Retry-After") != "" {
+		t.Errorf("a refusal has Retry-After %q", bad.Header().Get("Retry-After"))
+	}
 	for code, want := range map[string]bool{"57P01": true, "57014": true, "53300": true, "23505": false, "42501": false} {
 		if got := databaseDown(fmt.Errorf("x: %w", &pgconn.PgError{Code: code})); got != want {
 			t.Errorf("%s: got %v", code, got)
 		}
+	}
+	if err := fmt.Errorf("read users: %w", context.DeadlineExceeded); !databaseDown(err) { // such as while it waits for a connection
+		t.Error("a call that takes too long is an internal error")
+	}
+	if databaseDown(errors.New("x")) {
+		t.Error("every error counts")
 	}
 }
 

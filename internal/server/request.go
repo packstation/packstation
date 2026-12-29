@@ -472,8 +472,11 @@ func (a *api) fail(w http.ResponseWriter, r *http.Request, err error) {
 			a.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "correlation_id", correlationID(r), "error", err)
 		}
 	}
-	if p.code == restoreMode {
+	switch {
+	case p.code == restoreMode:
 		w.Header().Set("Retry-After", "60")
+	case p.code == "unavailable" && w.Header().Get("Retry-After") == "": // some have set a longer time
+		w.Header().Set("Retry-After", "5")
 	}
 	if p.status == http.StatusUnauthorized {
 		w.Header().Set("WWW-Authenticate", "Bearer")
@@ -488,7 +491,11 @@ func (a *api) fail(w http.ResponseWriter, r *http.Request, err error) {
 	}{p.code, p.message, p.fields, p.limit, p.rule, correlationID(r)})
 }
 
+// databaseDown also covers a call that ran into a time limit, for example because all connections are in use.
 func databaseDown(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
 	var connect *pgconn.ConnectError
 	var pg *pgconn.PgError
 	return errors.As(err, &connect) || errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "57") || strings.HasPrefix(pg.Code, "53")) // ended by the server or by the time limit, or out of resources
