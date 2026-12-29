@@ -30,6 +30,18 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+// A typing mistake must not look like a success.
+func TestUnknownCommand(t *testing.T) {
+	for _, args := range [][]string{{"nonsense"}, {"ca", "nonsense"}} {
+		if out, err := run(t, args...); err == nil || !strings.Contains(err.Error(), `unknown command "nonsense"`) {
+			t.Errorf("%q: got %q, %v", args, out, err)
+		}
+	}
+	if out, err := run(t, "ca"); err != nil || !strings.Contains(out, "packstation ca [command]") {
+		t.Errorf("ca: got %q, %v", out, err)
+	}
+}
+
 func TestMigrateNeedsBothURLs(t *testing.T) {
 	t.Setenv("PACKSTATION_DATABASE_URL", "postgres://packstation@127.0.0.1:1/p")
 	if _, err := run(t, "migrate"); err == nil || !strings.Contains(err.Error(), "migrationUrl") {

@@ -184,7 +184,10 @@ func initKeys(dir string, registered bool) (string, error) {
 }
 
 func newCACommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "ca", Short: "manage the internal CA", Args: cobra.NoArgs}
+	cmd := &cobra.Command{
+		Use: "ca", Short: "manage the internal CA", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }, // without a function, Args is not checked
+	}
 	cmd.AddCommand(hostCommand(&cobra.Command{
 		Use:   "create",
 		Short: "create the CA for workers, unless there is one",
