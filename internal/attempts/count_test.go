@@ -196,6 +196,9 @@ func TestNames(t *testing.T) {
 		if got := n.Failed(name, known, usual); got != want {
 			t.Errorf("%s: %v, want %v", what, got, want)
 		}
+		if got := n.Wait(name, known, usual); got != want {
+			t.Errorf("%s, asked again: %v, want %v", what, got, want)
+		}
 	}
 	check("first", "jane", false, 0)
 	now = now.Add(10 * time.Minute)
@@ -211,6 +214,9 @@ func TestNames(t *testing.T) {
 	check("only those of strangers", "ann", false, time.Hour)
 	now = now.Add(time.Hour)
 	check("after the quiet time", "jane", false, 0)
+	if got := n.Wait("somebody", false, usual); got != 0 {
+		t.Errorf("a new name: %v", got)
+	}
 	if len(n.all) != 1 {
 		t.Errorf("%d names were kept", len(n.all))
 	}
