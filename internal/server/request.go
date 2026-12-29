@@ -303,7 +303,7 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 		user, err = access.Identify(ctx, a.DB, token, background(r))
 	}
 	if errors.Is(err, lookup.ErrUnavailable) { // Lookups has logged why
-		return caller{}, unavailable()
+		return caller{}, &problem{status: http.StatusServiceUnavailable, code: directoryUnavailable, message: "Packstation cannot check your account, because the directory does not answer. Try again later."}
 	}
 	if errors.Is(err, access.ErrNotActive) || errors.Is(err, access.ErrPasswordChanged) {
 		return caller{}, a.unauthenticated(source, err.Error(), "user_id", user.ID)
@@ -449,7 +449,10 @@ func unavailable() error {
 	return &problem{status: http.StatusServiceUnavailable, code: "unavailable", message: "Something Packstation needs is not available. Try again later."}
 }
 
-const restoreMode = "restore_mode"
+const (
+	restoreMode          = "restore_mode"
+	directoryUnavailable = "directory_unavailable"
+)
 
 // restoring says nothing about rights: a user who had lost them before the restore could have them again.
 func restoring() error {
@@ -475,7 +478,7 @@ func (a *api) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case p.code == restoreMode:
 		w.Header().Set("Retry-After", "60")
-	case p.code == "unavailable" && w.Header().Get("Retry-After") == "": // some have set a longer time
+	case (p.code == "unavailable" || p.code == directoryUnavailable) && w.Header().Get("Retry-After") == "": // some have set a longer time
 		w.Header().Set("Retry-After", "5")
 	}
 	if p.status == http.StatusUnauthorized {

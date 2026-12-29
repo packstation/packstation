@@ -407,6 +407,34 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/sign-in-sources:
+    get:
+      tags: [Sign-in]
+      operationId: listSignInSources
+      summary: List where users come from
+      description: |
+        Lists the configured identity providers, the LDAP directory and local users with their state and settings. Sources that were removed from the configuration follow at the end while they still have users.
+
+        The response never contains passwords, client secrets or the names of files with them.
+      x-permission: access:manage
+      responses:
+        "200":
+          description: The sources of users
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/SignInSource"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/me:
     get:
       tags: [You]
@@ -2796,9 +2824,9 @@ components:
           examples:
             limitReached: {$ref: "#/components/examples/ErrorLimitReached"}
     Failed:
-      description: "`unavailable` (503): something Packstation needs is down, try again later. `restore_mode` (503): only admins can work, and this is paused for them too. `storage_full` (503): no space for new uploads. `internal` (500): a fault in Packstation. `limit_reached` (429): too many of your requests are running at the same time."
+      description: "`unavailable` (503): something Packstation needs is down, try again later. `directory_unavailable` (503): you are signed in, but the LDAP directory has not answered for an hour, so Packstation can't check your account. `restore_mode` (503): only admins can work, and this is paused for them too. `storage_full` (503): no space for new uploads. `internal` (500): a fault in Packstation. `limit_reached` (429): too many of your requests are running at the same time."
       headers:
-        Retry-After: {description: "Seconds to wait, only with `restore_mode`, `limit_reached` and `unavailable`", schema: {type: integer, minimum: 1}}
+        Retry-After: {description: "Seconds to wait, only with `restore_mode`, `limit_reached`, `unavailable` and `directory_unavailable`", schema: {type: integer, minimum: 1}}
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
         application/json:
@@ -3220,6 +3248,89 @@ components:
             - type: "null"
 
         restoring: {type: boolean, description: "Restore mode is on. Only admins get this answer then; everyone else gets `restore_mode`."}
+        sign_in_problem: {type: boolean, description: "A configured identity provider is not in use, or the LDAP directory is unreachable or not in use. `listSignInSources` returns the reason. Only with the permission `access:manage`."}
+
+    SignInSource:
+      type: object
+      required: [id, kind, name, source, users, state, reason, previous_prefix, since, next_try_at, sessions_end_at, previous_source, without_email, settings]
+      properties:
+        id: {type: [string, "null"], description: "`default` for `auth.oidc` and for `auth.ldap`, `local` for local users, otherwise the `id` in `auth.additionalProviders`. `null` if the source is not in the configuration."}
+        kind: {type: string, enum: [provider, directory, local]}
+        name: {type: [string, "null"], description: "The name on the sign-in page, or the last one if the source was removed. A provider without a configured name is called `single sign-on` there. `null` if the provider has neither a name nor a browser sign-in, and for local users."}
+        source: {type: [string, "null"], description: "The `source` of its users: the issuer URL, the permanent ID of the directory, or `local`. `null` for a directory that has never answered."}
+        users: {type: integer, minimum: 0, description: Number of users that Packstation knows from this source}
+        state:
+          type: string
+          enum: [in_use, unreachable, not_in_use]
+          description: |
+            - `in_use`: users can sign in. Packstation doesn't check whether an identity provider is reachable.
+            - `unreachable`: only for the directory. Users can't sign in. Open sessions continue until `sessions_end_at` at the latest.
+            - `not_in_use`: users can't sign in.
+        reason:
+          type: [string, "null"]
+          enum: [prefix_changed, prefix_of_other_source, no_answer, search_account, mixed_directories, copy, not_configured, null]
+          description: |
+            `null` with `in_use`.
+
+            - `prefix_changed`: the group prefix in the configuration differs from `previous_prefix`
+            - `prefix_of_other_source`: the groups with this prefix belong to another source
+            - `no_answer`: the directory doesn't answer
+            - `search_account`: the directory rejects the search account
+            - `mixed_directories`: the addresses belong to different directories
+            - `copy`: the directory is a copy of `previous_source`. Run `packstation move-sign-in` and restart the server.
+            - `not_configured`: the source is not in the configuration
+        previous_prefix: {type: [string, "null"], description: "The group prefix in the database, only with `prefix_changed`. Empty if the groups have no prefix."}
+        since: {type: [string, "null"], format: date-time, description: "When the server detected the problem with the directory. Starts again after a restart. `null` for other sources."}
+        next_try_at: {type: [string, "null"], format: date-time, description: "When Packstation tries the same password of the search account again. Another password is used right away. `null` if there is no retry."}
+        sessions_end_at: {type: [string, "null"], format: date-time, description: "When the last session of a user of this directory ends if it stays unreachable. Can be in the past. `null` if there is no open session or the directory is reachable."}
+        previous_source: {type: [string, "null"], description: "The permanent ID of the directory that this one replaces. Returned until 30 days after the replacement."}
+        without_email: {type: boolean, description: "The source sends no email addresses. With several sources, Packstation can't recognize the other account of a user then. See `withoutEmail` in the configuration."}
+        settings:
+          description: "`null` for local users and removed sources"
+          oneOf:
+            - $ref: "#/components/schemas/ProviderSettings"
+            - $ref: "#/components/schemas/DirectorySettings"
+            - type: "null"
+
+    ProviderSettings:
+      type: object
+      required: [issuer, group_prefix, everyone, client_id, user_id_claim, groups_claim]
+      additionalProperties: false
+      properties:
+        issuer: {type: string}
+        group_prefix: {type: string}
+        everyone: {type: [boolean, "null"], description: "Whether its users are in `local:everyone`. `null` if it is not set."}
+        client_id: {type: [string, "null"], description: "`null` if users can't sign in with a browser"}
+        user_id_claim: {type: string}
+        groups_claim: {type: string}
+
+    DirectorySettings:
+      type: object
+      required: [addresses, group_prefix, everyone, search_account, base_dn, group_base_dn, username_attribute, email_attribute, failed_sign_ins, lockout]
+      additionalProperties: false
+      properties:
+        addresses: {type: array, items: {type: string}}
+        group_prefix: {type: string}
+        everyone: {type: [boolean, "null"], description: "Whether its users are in `local:everyone`. `null` if it is not set."}
+        search_account: {type: string}
+        base_dn: {type: string}
+        group_base_dn: {type: string}
+        username_attribute: {type: string}
+        email_attribute: {type: string}
+        failed_sign_ins:
+          type: object
+          description: How many wrong passwords of a user Packstation sends to the directory. Stricter rules of the directory apply instead.
+          required: [max, reset_after_seconds]
+          properties:
+            max: {type: integer, minimum: 1}
+            reset_after_seconds: {type: integer, minimum: 60}
+        lockout:
+          type: [object, "null"]
+          description: When the directory locks an account. `null` if the directory doesn't provide it or hasn't answered yet.
+          required: [threshold, window_seconds]
+          properties:
+            threshold: {type: integer, minimum: 0, description: "Wrong passwords until the lock. `0`: never."}
+            window_seconds: {type: [integer, "null"], minimum: 0, description: "Time until the directory resets the count. `null`: never."}
 
     Restore:
       type: object
@@ -4246,6 +4357,7 @@ components:
             - policy_denied
             - limit_reached
             - unavailable
+            - directory_unavailable
             - restore_mode
             - storage_full
             - internal

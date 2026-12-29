@@ -122,6 +122,8 @@ func TestSessionOfADirectoryUser(t *testing.T) {
 			older(t, s.db, tt.older)
 			if a := me(); a.Code != tt.want {
 				t.Errorf("status %d, want %d: %s", a.Code, tt.want, a.Body)
+			} else if a.Code == 503 && (a.body["code"] != directoryUnavailable || a.Header().Get("Retry-After") == "") {
+				t.Errorf("code or Retry-After: %v %s", a.Header(), a.Body)
 			}
 			if tt.name == "a new password" && !strings.Contains(s.log.String(), access.ErrPasswordChanged.Error()) {
 				t.Errorf("the log has no reason: %s", s.log)

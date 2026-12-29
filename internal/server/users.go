@@ -22,6 +22,11 @@ func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
 	if err != nil {
 		return err
 	}
+	var signIn *bool // only for those who can look at the reason
+	if c.Can(access.AccessManage) {
+		problem := a.signInProblem()
+		signIn = &problem
+	}
 	write(w, http.StatusOK, struct {
 		ID          string              `json:"id"`
 		Name        string              `json:"name"`
@@ -32,7 +37,8 @@ func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
 		Permissions []access.Permission `json:"permissions"`
 		Uploads     any                 `json:"uploads_from,omitempty"`
 		Restoring   bool                `json:"restoring"`
-	}{c.ID, c.Name, c.Source, c.Username, append([]access.Group{}, groups...), others, append([]access.Permission{}, c.Permissions...), uploadsFrom(c.User, uploads), c.Restoring})
+		SignIn      *bool               `json:"sign_in_problem,omitempty"`
+	}{c.ID, c.Name, c.Source, c.Username, append([]access.Group{}, groups...), others, append([]access.Permission{}, c.Permissions...), uploadsFrom(c.User, uploads), c.Restoring, signIn})
 	return nil
 }
 

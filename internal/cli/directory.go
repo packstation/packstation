@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -43,6 +44,7 @@ type ldapServer interface {
 	lookup.Reader
 	Identities(ctx context.Context) (found map[string][]string, silent []error, err error)
 	Lockout(ctx context.Context) (directory.Lockout, error)
+	Answers(ctx context.Context) (*directory.Lockout, error)
 	KeepQuiet(ctx context.Context, quiet time.Duration) error
 	SetPassword(password string)
 	ReadRefusals(ctx context.Context) error
@@ -61,6 +63,10 @@ type ldapDirectory struct {
 
 	sources lookup.Sources
 	users   atomic.Pointer[signin.Users] // nil until it has answered
+	state   directoryState
+
+	checking sync.Mutex     // while check waits for an answer
+	running  sync.WaitGroup // the same, for the end
 
 	// Only the start and then run use these.
 	password     string
@@ -75,10 +81,11 @@ type ldapDirectory struct {
 func newDirectory(l config.LDAP, db *pgxpool.Pool, log *slog.Logger) (*ldapDirectory, error) {
 	d := &ldapDirectory{LDAP: l, db: db, log: log, lookups: &metrics.Counter{}, checks: &metrics.Counter{}}
 	d.open = func(s directory.Settings) (ldapServer, error) { return directory.New(s) }
-	if _, err := d.open(d.settings("")); err != nil {
+	complete, err := directory.New(d.settings(""))
+	if err != nil {
 		return nil, fmt.Errorf("auth.ldap.%w", err)
 	}
-	var err error
+	d.GroupBaseDN, d.UsernameAttribute, d.EmailAttribute = complete.GroupBaseDN, complete.UsernameAttribute, complete.EmailAttribute
 	d.password, err = l.Password()
 	return d, err
 }
@@ -97,7 +104,7 @@ func (d *ldapDirectory) provider(id string) access.Provider {
 	if d.Type == config.ActiveDirectory {
 		claim = "objectGUID"
 	}
-	return access.Provider{Issuer: id, Claim: claim, Prefix: directoryPrefix, Separate: d.WithoutEmail == config.Separate, Everyone: d.Everyone, Directory: true}
+	return access.Provider{Issuer: id, Name: d.Name, Claim: claim, Prefix: directoryPrefix, Separate: d.WithoutEmail == config.Separate, Everyone: d.Everyone, Directory: true}
 }
 
 // identify asks each address for the ID of its directory. It is another directory than the known one only if all addresses
@@ -150,7 +157,8 @@ func (d *ldapDirectory) use(ctx context.Context, id string, answered bool) error
 			d.server.Close()
 		}
 		d.id, d.server = id, s
-		d.sources.Add(lookup.New(lookup.Settings{DB: d.db, Directory: s, ID: id, Prefix: directoryPrefix, Name: directoryName, Errors: d.lookups, Log: d.log}))
+		d.state.set(func() { d.state.id = id })
+		d.sources.Add(lookup.New(lookup.Settings{DB: d.db, Directory: watchedServer{s, &d.state}, ID: id, Prefix: directoryPrefix, Name: directoryName, Errors: d.lookups, Log: d.log}))
 	}
 	if !answered {
 		return nil
@@ -166,6 +174,9 @@ func (d *ldapDirectory) use(ctx context.Context, id string, answered bool) error
 			Configured: attempts.Rules{Attempts: d.FailedSignIns.Max, Quiet: d.FailedSignIns.ResetAfter}, Lockout: d.server.Lockout, KeepQuiet: d.server.KeepQuiet, Log: d.log,
 		},
 	}))
+	d.state.set(func() {
+		d.state.answers, d.state.reason, d.state.since, d.state.next, d.state.failed = true, "", time.Time{}, time.Time{}, time.Time{}
+	})
 	d.log.Info("users of the LDAP directory can sign in", "directory", id)
 	return nil
 }
@@ -173,6 +184,7 @@ func (d *ldapDirectory) use(ctx context.Context, id string, answered bool) error
 // report logs why the directory is not in use: at first, when the reason changes, and once an hour. The text alone does not say
 // whether it has changed, because it can contain a time or a local port.
 func (d *ldapDirectory) report(err error) {
+	d.state.down(err)
 	reason := err
 	for _, known := range []error{directory.ErrSearchAccount, errMixed, errNotAll, directory.ErrNoAnswer} {
 		if errors.Is(err, known) {
@@ -191,9 +203,11 @@ func (d *ldapDirectory) report(err error) {
 // which sources are in use, see useProviders.
 func (d *ldapDirectory) run(ctx context.Context, pause time.Duration, again func(context.Context, string) error) {
 	for tick := time.NewTicker(pause); ; {
+		d.check(ctx)
 		select {
 		case <-ctx.Done():
 			tick.Stop()
+			d.running.Wait()
 			d.sources.Close()
 			if d.server != nil {
 				d.server.Close()
@@ -241,6 +255,7 @@ func (d *ldapDirectory) readPassword() {
 	if d.server != nil {
 		d.server.SetPassword(password)
 	}
+	d.state.set(func() { d.state.heard = time.Time{} }) // so that check tries it now, and a wrong one shows at once
 	d.log.Info("the password of the search account has changed", "setting", "auth.ldap.searchPasswordFile")
 }
 

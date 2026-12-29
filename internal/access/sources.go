@@ -17,6 +17,7 @@ import (
 // Provider is an identity provider as it is configured.
 type Provider struct {
 	Issuer string
+	Name   string // for people, or empty
 	Claim  string // the user ID claim
 	Prefix string // of the names of its groups, see auth.Config
 	// Separate means that its people without an email address have no other account here.
@@ -173,6 +174,9 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 			return err
 		}
 		for _, p := range all {
+			if _, err := tx.Exec(ctx, "UPDATE sources SET configured_name = nullif($2, '') WHERE issuer = $1", p.Issuer, p.Name); err != nil {
+				return err
+			}
 			if refused[p.Issuer] != nil {
 				continue
 			}

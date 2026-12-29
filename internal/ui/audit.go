@@ -100,7 +100,7 @@ var lookups = map[string]string{
 	"service_account.list": "Service accounts opened", "service_account.read": "Service account opened", "token.list": "Service account opened",
 	"component.list": "Workers opened", "component.read": "Worker opened", "form.read": "Form opened",
 	"policy.read": "Policy opened", "policy.preview": "Policy preview", "job.take": "Work for a worker",
-	"event.list": "Audit opened", "event.read": "Event opened", "instance.read": "Restore mode opened",
+	"event.list": "Audit opened", "event.read": "Event opened", "instance.read": "Restore mode opened", "sign_in_source.list": "Sign-in opened",
 }
 
 func actionName(id string) string {

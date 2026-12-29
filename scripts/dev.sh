@@ -102,7 +102,7 @@ if [ -n "$ldap" ]; then
   podman build -q -t localhost/packstation-test-ldap -f scripts/ldap/Containerfile scripts/ldap >/dev/null
   ids+=("$(podman run -d --rm --name packstation-dev-ldap --hostname dc1 --memory 1g --label dev.pid=$$ -p 127.0.0.1::636 -v "$dir/ldap:/tls:ro,z" localhost/packstation-test-ldap sh "/$ldap.sh" "$ldap_password" users)")
   ldap_address=$(podman port packstation-dev-ldap 636/tcp)
-  TRIES=240 wait_for "the directory" packstation-dev-ldap openssl s_client -connect "$ldap_address" -CAfile "$dir/tls.crt" -verify_return_error
+  TRIES=480 wait_for "the directory" packstation-dev-ldap openssl s_client -connect "$ldap_address" -CAfile "$dir/tls.crt" -verify_return_error
   cat >"$dir/packstation.yaml" <<YAML
 auth:
   oidc: {everyone: true}

@@ -28,6 +28,7 @@ CREATE TABLE sources (
     everyone boolean,    -- its people are in local:everyone. Null: not set, so they are unless there are several sources.
     moved_at timestamptz, -- set: its address was changed, and none of its users has signed in at the new one since
     directory boolean NOT NULL DEFAULT false, -- it is an LDAP directory, and issuer is its permanent ID
+    configured_name text, -- the last one, for people. Null: it had none, or the server has not started since the first sign-in. Not "name": queries about groups would read it.
     successor text,      -- the directory that the last start has found instead of this one. Only that one can take over the prefix.
     CHECK (prefix IS NOT NULL OR claim IS NULL),
     CHECK ((prefix IS NULL) = (former_prefix IS NOT NULL)),
