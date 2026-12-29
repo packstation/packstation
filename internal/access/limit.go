@@ -149,12 +149,13 @@ type File struct {
 	UploaderGroups []string // at the time of the upload
 	// Who is responsible for a service account that uploaded the file: at the time of the upload, or now.
 	ResponsibleGroups, ResponsibleUsers []string
+	SourceAway                          bool // see Away
 	CreatedAt                           time.Time
 }
 
-// ResponsibleColumns selects the ResponsibleGroups and ResponsibleUsers of a File. It needs the tables submissions s and,
+// ResponsibleColumns selects the ResponsibleGroups, ResponsibleUsers and SourceAway of a File. It needs the tables submissions s and,
 // with a LEFT JOIN, service_accounts a.
-const ResponsibleColumns = "s.responsible_groups || coalesce(a.responsible_groups, '{}'), s.responsible_users || coalesce(a.responsible_users, '{}')"
+var ResponsibleColumns = "s.responsible_groups || coalesce(a.responsible_groups, '{}'), s.responsible_users || coalesce(a.responsible_users, '{}'), " + Away
 
 // ReadFile returns what the rights for a submission depend on.
 func ReadFile(ctx context.Context, db querier, submission string) (File, error) {
@@ -221,16 +222,34 @@ func LockFile(ctx context.Context, tx pgx.Tx, u User, submission string) (User, 
 
 // OwnUpload reports whether a release needs submissions:release-own: the user has uploaded the file, also with another
 // account of theirs, or is responsible for the service account that did. If a token did not name the groups, a group that
-// it could have named counts too: otherwise leaving out the claim would be a way around the rule. It is only known for a
-// user with SubmissionsRelease.
-func (u User) OwnUpload(f File) bool {
+// it could have named counts too: otherwise leaving out the claim would be a way around the rule. A file from a source that
+// is not in use counts for everybody. It is only known for a user with SubmissionsRelease.
+func (u User) OwnUpload(f File) bool { return u.WhyOwn(f) != "" }
+
+// Own is why a file counts as an own upload. More reasons can follow.
+type Own string
+
+// The reasons, or empty if it does not count.
+const (
+	OwnAccount Own = "account"           // the user uploaded it, also through another account or a service account
+	OwnSource  Own = "source_not_in_use" // see Away
+)
+
+// WhyOwn returns why the file counts as an upload of the user, see OwnUpload.
+func (u User) WhyOwn(f File) Own {
 	own := func(id string, groups []string) bool {
 		return f.Uploader == id || slices.Contains(f.ResponsibleUsers, id) ||
 			slices.ContainsFunc(f.ResponsibleGroups, func(g string) bool {
 				return slices.Contains(groups, g) || kind(g) == "directory" && slices.Contains(groups, anyDirectory)
 			})
 	}
-	return own(u.ID, slices.Concat(u.Groups, u.missing)) || slices.ContainsFunc(u.accounts, func(a account) bool { return a.counts(f.CreatedAt) && own(a.ID, a.Groups) })
+	switch {
+	case own(u.ID, slices.Concat(u.Groups, u.missing)), slices.ContainsFunc(u.accounts, func(a account) bool { return a.counts(f.CreatedAt) && own(a.ID, a.Groups) }):
+		return OwnAccount
+	case f.SourceAway:
+		return OwnSource
+	}
+	return ""
 }
 
 // CanRelease reports whether the user can release this file. An own upload needs both permissions: the one to release
@@ -246,7 +265,7 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 		return where
 	}
 	args["access_user"], args["access_groups"] = u.ID, slices.Concat([]string{}, u.Groups, u.missing) // not null, or nothing would match
-	where += ` AND s.uploader <> @access_user AND @access_user <> ALL (s.responsible_users) AND NOT s.responsible_groups && @access_groups
+	where += ` AND NOT ` + Away + ` AND s.uploader <> @access_user AND @access_user <> ALL (s.responsible_users) AND NOT s.responsible_groups && @access_groups
 		AND NOT EXISTS (SELECT FROM service_accounts a WHERE a.user_id = s.uploader AND (@access_user = ANY (a.responsible_users) OR a.responsible_groups && @access_groups))`
 	const directoryResponsible = `EXISTS (SELECT FROM unnest(s.responsible_groups || coalesce((SELECT responsible_groups FROM service_accounts WHERE user_id = s.uploader), '{}')) g WHERE NOT starts_with(g, 'local:'))`
 	if slices.Contains(u.missing, anyDirectory) {

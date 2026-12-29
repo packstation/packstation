@@ -268,13 +268,14 @@ type History struct {
 	Released bool // there was a release
 	Decided  bool // a person has released it before, even if the copy failed. They can have chosen fewer people than were requested.
 	Repeated bool // the last evaluation already asked for another scan
+	Away     bool // see access.Away
 	Changed  bool // the last evaluation was made with other settings of the policy
 }
 
 // ReadHistory is the SQL for the fields of a History except the last one, of a submission s and its current evaluation c, which can be missing.
-const ReadHistory = `s.before_restore, EXISTS (SELECT FROM releases WHERE submission_id = s.id),
+var ReadHistory = `s.before_restore, EXISTS (SELECT FROM releases WHERE submission_id = s.id),
 	EXISTS (SELECT FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = s.id AND a.releaser IS NOT NULL),
-	coalesce(c.outcome = 'INDETERMINATE', false)`
+	coalesce(c.outcome = 'INDETERMINATE', false), ` + access.Away
 
 // Next says what happens to the file, and why if that is not in the Message.
 func (d Decision) Next(h History) (next Next, reason string) {
@@ -283,6 +284,8 @@ func (d Decision) Next(h History) (next Next, reason string) {
 		switch {
 		case h.Restored:
 			return Wait, "The file is older than the last restore, so a person has to release it."
+		case h.Away:
+			return Wait, "The identity provider of the uploader is not in use any more, so a person has to release it."
 		case h.Released:
 			return Wait, "The file was released before, so a person decides."
 		case h.Decided:

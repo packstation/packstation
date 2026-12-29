@@ -158,7 +158,7 @@ func TestVerify(t *testing.T) {
 			}
 			continue
 		}
-		tt.want.Issuer = p.URL
+		tt.want.Issuer, tt.want.Claim = p.URL, "sub"
 		if left := time.Until(got.Expires); left < 59*time.Minute || left > time.Hour {
 			t.Errorf("%s: expires at %v", name, got.Expires)
 		}

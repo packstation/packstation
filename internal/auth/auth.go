@@ -56,7 +56,8 @@ type Config struct {
 // Token is what a valid token says about its owner.
 type Token struct {
 	Issuer   string
-	Subject  string    // value of the user ID claim
+	Claim    string    // name of the user ID claim
+	Subject  string    // its value
 	Name     string    // empty if there is none
 	Email    string    // empty if there is none
 	Groups   []string  // nil if the token does not name them. That is not the same as an empty list.
@@ -191,7 +192,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 		return Token{}, errors.New("an ID token, not an access token")
 	}
 	token := Token{
-		Issuer: t.Issuer, Subject: text(v.cfg.UserIDClaim), Name: first("name", "preferred_username"), Email: text("email"),
+		Issuer: t.Issuer, Claim: v.cfg.UserIDClaim, Subject: text(v.cfg.UserIDClaim), Name: first("name", "preferred_username"), Email: text("email"),
 		ClientID: first("client_id", "azp", "cid", "appid"), IssuedAt: t.IssuedAt, Expires: t.Expiry,
 	}
 	if token.Subject == "" {

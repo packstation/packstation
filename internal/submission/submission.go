@@ -97,7 +97,8 @@ type Submission struct {
 	Evaluation     *Evaluation         `json:"evaluation"`
 	// Authorization is left out if the caller must not see it, and null unless a release is in progress or has failed.
 	Authorization  **Authorization `json:"authorization,omitempty"`
-	OwnUpload      *bool           `json:"own_upload,omitempty"` // left out if the caller cannot release the file
+	OwnUpload      *bool           `json:"own_upload,omitempty"`        // left out if the caller cannot release the file
+	OwnReason      *access.Own     `json:"own_upload_reason,omitempty"` // left out if it is not
 	ReleaseID      *string         `json:"release_id"`
 	ReleasedTo     **ReleasedTo    `json:"released_to,omitempty"` // of the newest release. Left out if the caller is not the uploader, null without a release.
 	ReleaseAgain   *time.Time      `json:"release_again_until"`
@@ -426,7 +427,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	var z Authorization
 	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt, &s.CancelledAfter,
 		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID, &s.released, &s.ReleaseAgain,
-		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.ExpireAfter, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers,
+		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.ExpireAfter, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers, &file.SourceAway,
 		&authorization, &z.audience, &z.Destinations, &z.ExpiresAt)
 	if err != nil {
 		return s, err
@@ -447,8 +448,11 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	}
 	file.Uploader, file.UploaderGroups, file.CreatedAt = s.Uploader.ID, s.groups, s.CreatedAt
 	if user.CanOn(file, access.SubmissionsRelease) {
-		own := user.OwnUpload(file)
-		s.OwnUpload = &own
+		why := user.WhyOwn(file)
+		s.OwnUpload = new(why != "")
+		if why != "" {
+			s.OwnReason = &why
+		}
 	}
 	if object != nil {
 		s.Object = &Object{*object, Digest{"sha256", digest}, bytes}

@@ -30,10 +30,10 @@
 {{- range .Answers}}<div><dt>{{visible .Label}}</dt><dd>{{with .Value}}{{.}}{{else}}<span class="muted">No answer</span>{{end}}</dd></div>{{end}}
 {{- with .Count}}<div><dt>Downloads</dt><dd class="value">{{.}}</dd></div>{{end}}</dl>
 {{template "rows" .Where}}
-{{if .Another}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>Someone else has to confirm the release of your file</strong></div></div>
+{{if .Another}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>{{with $.Page.OnlyRole}}{{.}}{{else}}Someone else has to confirm the release of your file{{end}}</strong></div></div>
 {{else if .Confirm}}<p>It could have been revoked since the backup</p>
 <form class="stack" id="confirm" method="post" action="{{$.Page.Address}}/confirm" novalidate><input type="hidden" name="release" value="{{.ID}}">
-{{with $.Page.Confirm}}{{if or $.Page.Released.Own .Error}}<div class="field"><label for="sure">Reason to confirm your own upload</label><textarea class="input" id="sure" name="reason" maxlength="1000" aria-required="true"{{if .Error}} aria-invalid="true" aria-describedby="sure-error" autofocus{{end}}>{{.Reason}}</textarea>{{with .Error}}<span class="error" id="sure-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{end}}{{end}}</form>
+{{with $.Page.Confirm}}{{if or $.Page.Released.Own .Error}}<div class="field"><label for="sure">Reason{{if not $.Page.OnlyRole}} to confirm your own upload{{end}}</label><textarea class="input" id="sure" name="reason" maxlength="1000" aria-required="true"{{if .Error}} aria-invalid="true" aria-describedby="sure-error" autofocus{{end}}>{{.Reason}}</textarea>{{with .Error}}<span class="error" id="sure-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{end}}{{end}}</form>
 {{else if and .Paused (not .Revoke)}}<p>A releaser has to confirm it before it can be downloaded again</p>{{end}}
 {{if or .Open .Confirm .Revoke}}<div class="row">{{if .Open}}<a class="btn btn-primary" href="{{.Address}}">{{template "icon" "download"}}Download</a>{{end}}{{if .Confirm}}<button class="btn btn-primary" type="submit" form="confirm">Confirm Release</button>{{end}}{{if .Revoke}}<a class="btn btn-stop" id="revoke" href="{{$.Page.Address}}?revoke">Revoke</a>{{end}}</div>{{end}}{{end}}
 {{with .Next}}{{template "rows" .}}{{end}}
@@ -44,7 +44,7 @@
 {{else if .Others}}<div class="rule t-{{.Condition.Tone}}"></div><section class="request" aria-label="Release">{{if eq .State "RELEASED"}}<h2>Not released to you</h2>{{end}}{{with .GoneTo}}<dl class="facts"><div><dt>For</dt><dd>{{.}}</dd></div></dl>{{end}}</section>
 {{else if .Replace}}<div class="rule t-stop"></div><div class="request"><div class="row"><a class="btn btn-primary" href="/files/new?from={{.ID}}">Upload a new version</a></div></div>{{end}}</div>{{end}}{{end}}
 
-{{define "another"}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>{{if .AgainUntil}}Only someone else can release your file again{{else}}Someone else has to release your file{{end}}</strong></div></div>{{end}}
+{{define "another"}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>{{if .OnlyRole}}{{.OnlyRole}}{{else if .AgainUntil}}Only someone else can release your file again{{else}}Someone else has to release your file{{end}}</strong></div></div>{{end}}
 
 {{define "decide"}}{{with .Again}}<form method="post" action="{{$.Address}}/retry"><button class="btn btn-primary" type="submit">{{.}}</button></form>{{end}}
 {{- if .Release}}<a class="btn{{if not .Risk}} btn-primary{{end}}" href="{{.Address}}?release#release">{{if or .Risk .AgainUntil}}{{.Go}}{{else}}Release{{end}}</a>{{end}}

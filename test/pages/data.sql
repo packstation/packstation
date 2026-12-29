@@ -8,7 +8,9 @@ INSERT INTO components (id, kind, name, scanners, created_at, joined_at, certifi
   ('cmp_4', 'worker', 'scan-host-with-a-very-long-name-in-the-second-building.example', '{clamav,yara,macros,archive-depth,secrets.scan_v2}', now() - interval '5 hours', NULL, NULL, NULL, NULL);
 
 -- Uma may also release what the group finance uploads, and nothing else.
+INSERT INTO sources (issuer, prefix, claim) VALUES ('https://sso.example.org', 'sso:', '');
 INSERT INTO users (id, issuer, subject, name, email) VALUES
+  ('usr_lena', 'https://old.example.org', 'lena', 'Lena Vogt', NULL), -- this provider is not configured any more
   ('usr_james', 'https://sso.example.org', 'james', 'James Okafor', 'james.okafor@finance.example'),
   ('usr_tomas', 'https://sso.example.org', 'tomas', 'Tomás Oliveira', NULL);
 INSERT INTO groups (name, id, display_name, seen) VALUES
@@ -46,7 +48,7 @@ SELECT 'obj_' || id, id, encode(sha256(id::bytea), 'hex'), 1420000000, id FROM f
 INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_reason, state_changed_at) VALUES
   ('sub_more1', 'usr_tomas', '{staff}', 'driver-package-signed.exe', '{"groups": ["staff"]}', '{main}', now() - interval '28 hours', 'PENDING_RELEASE', NULL, now()),
   ('sub_more2', 'usr_james', '{finance}', U&'invoice\202Efdp.exe', '{"groups": ["finance"]}', '{main}', now() - interval '55 minutes', 'PENDING_RELEASE', NULL, now()),
-  ('sub_more3', 'usr_james', '{finance,finance-leads,staff,auditors,company/departments/very-long-department-name/platform-engineering-and-operations}', 'audit-evidence.zip', '{"uploader": true, "groups": ["auditors", "finance", "finance-leads", "research", "staff"]}', '{main}', now() - interval '3 hours', 'PENDING_RELEASE', NULL, now()),
+  ('sub_more3', 'usr_lena', '{finance,finance-leads,staff,auditors,company/departments/very-long-department-name/platform-engineering-and-operations}', 'audit-evidence.zip', '{"uploader": true, "groups": ["auditors", "finance", "finance-leads", "research", "staff"]}', '{main}', now() - interval '3 hours', 'PENDING_RELEASE', NULL, now()),
   ('sub_more4', 'usr_tomas', '{staff}', 'nightly-build-4412.tar.zst', NULL, '{main}', now() - interval '8 minutes', 'PENDING_RELEASE', NULL, now()),
   ('sub_more5', 'usr_tomas', '{staff}', 'terrain-maps-north.tar', '{"groups": ["research"]}', '{main}', now() - interval '6 hours', 'RELEASE_FAILED', 'The copy did not match.', now()),
   ('sub_more6', 'usr_james', '{finance}', 'helper.exe', '{"groups": ["finance"]}', '{main}', now() - interval '2 days', 'REJECTED', 'clamav found malware. The policy does not allow the release.', now()),

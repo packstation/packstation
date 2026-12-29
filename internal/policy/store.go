@@ -307,7 +307,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*
 		var gaps *bool
 		var h History
 		if err := rows.Scan(&submission, &next.Uploader, &next.UploaderGroups, &next.UploaderGroupsUnknown, &next.Audience, &next.Destinations,
-			&evidence, &scanner, &verdict, &finished, &signatures, &gaps, &h.Restored, &h.Released, &h.Decided, &h.Repeated); err != nil {
+			&evidence, &scanner, &verdict, &finished, &signatures, &gaps, &h.Restored, &h.Released, &h.Decided, &h.Repeated, &h.Away); err != nil {
 			return nil, fmt.Errorf("preview policy: %w", err)
 		}
 		if submission != last {

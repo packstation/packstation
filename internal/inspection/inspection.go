@@ -197,7 +197,7 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 	fail := func(err error) error { return fmt.Errorf("evaluate submission: %w", err) }
 	var h policy.History
 	var before *int
-	err := tx.QueryRow(ctx, "SELECT "+policy.ReadHistory+", "+policy.Settings("c.policy_version")+" FROM submissions s LEFT JOIN LATERAL "+policy.CurrentEvaluation("s.id")+" c ON true WHERE s.id = $1", submission).Scan(&h.Restored, &h.Released, &h.Decided, &h.Repeated, &before)
+	err := tx.QueryRow(ctx, "SELECT "+policy.ReadHistory+", "+policy.Settings("c.policy_version")+" FROM submissions s LEFT JOIN LATERAL "+policy.CurrentEvaluation("s.id")+" c ON true WHERE s.id = $1", submission).Scan(&h.Restored, &h.Released, &h.Decided, &h.Repeated, &h.Away, &before)
 	if err != nil {
 		return fail(err)
 	}

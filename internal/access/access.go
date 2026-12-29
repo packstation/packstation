@@ -111,28 +111,36 @@ func (u User) Can(any ...Permission) bool {
 var ErrBlocked = errors.New("the user is blocked")
 
 // Identify returns the user a token belongs to, with the permissions they have right now. It remembers new users
-// and groups, so that a release can name them. Two tokens belong to the same user if issuer and subject are equal.
+// and groups, so that a release can name them. Two tokens belong to the same user if issuer, claim and subject are equal.
 // background marks a request that the person did not make.
 func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bool) (User, error) {
 	u := User{Source: t.Issuer, Directory: t.Groups}
 	var email string
-	var blocked, used bool
+	var blocked, used, inUse bool
 	var tokenAt *time.Time
 	var tokenGroups []string
 	read := func() error {
 		return db.QueryRow(ctx, `
 			SELECT id, coalesce(name, ''), coalesce(email, ''), blocked_at IS NOT NULL, token_at, token_groups,
-				coalesce(used_at > clock_timestamp() - make_interval(secs => $3), false)
-			FROM users WHERE issuer = $1 AND subject = $2`,
-			t.Issuer, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used)
+				coalesce(used_at > clock_timestamp() - make_interval(secs => $4), false), `+UserInUse+`
+			FROM users w WHERE issuer = $1 AND claim = $2 AND subject = $3`,
+			t.Issuer, t.Claim, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used, &inUse)
 	}
 	err := read()
 	if errors.Is(err, pgx.ErrNoRows) {
+		// It does nothing if the groups belong to another source. Then this one cannot have users.
+		if _, err := db.Exec(ctx, "INSERT INTO sources (issuer, prefix, claim) VALUES ($1, '', $2) ON CONFLICT DO NOTHING", t.Issuer, t.Claim); err != nil {
+			return User{}, fmt.Errorf("remember the identity provider: %w", err)
+		}
 		_, err = db.Exec(ctx, `
-			INSERT INTO users (id, issuer, subject, name, email) VALUES ($1, $2, $3, $4, nullif($5, ''))
-			ON CONFLICT (issuer, subject) DO NOTHING`, id.New("usr"), t.Issuer, t.Subject, cmp.Or(t.Name, t.Subject), t.Email)
+			INSERT INTO users (id, issuer, claim, subject, name, email)
+			SELECT $1, $2, $3, $4, $5, nullif($6, '') FROM sources WHERE issuer = $2 AND claim = $3 FOR SHARE
+			ON CONFLICT (issuer, claim, subject) DO NOTHING`, id.New("usr"), t.Issuer, t.Claim, t.Subject, cmp.Or(t.Name, t.Subject), t.Email)
 		if err == nil {
 			err = read() // another request may have been faster
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return User{}, ErrNoSource
 		}
 	}
 	if err != nil {
@@ -140,6 +148,9 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 	}
 	if blocked {
 		return u, ErrBlocked
+	}
+	if !inUse { // another server has another configuration
+		return u, ErrNoSource
 	}
 	if !used && !background {
 		if _, err := db.Exec(ctx, markUsed, u.ID); err != nil {

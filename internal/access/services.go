@@ -167,7 +167,7 @@ func AddService(ctx context.Context, tx pgx.Tx, name, description string, respon
 		return ServiceAccount{}, fmt.Errorf("add service account: %w", err)
 	}
 	user := id.New("usr")
-	tag, err := tx.Exec(ctx, "INSERT INTO users (id, issuer, subject, name) VALUES ($1, $2, $3, $3) ON CONFLICT (issuer, subject) DO NOTHING", user, Service, name)
+	tag, err := tx.Exec(ctx, "INSERT INTO users (id, issuer, subject, name) VALUES ($1, $2, $3, $3) ON CONFLICT (issuer, claim, subject) DO NOTHING", user, Service, name)
 	if err != nil {
 		return ServiceAccount{}, fmt.Errorf("add service account: %w", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -149,6 +150,61 @@ func TestMigrateAndServe(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), `msg="not ready" error="release: `) {
 		t.Errorf("the log does not name the part that failed:\n%s", logs.String())
+	}
+}
+
+// The groups in the database belong to another provider. Then its people cannot sign in, and everybody else can.
+func TestServeWithAnotherIssuer(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	addr, metrics, key := freeAddress(t), freeAddress(t), filepath.Join(t.TempDir(), "local.key")
+	if err := os.WriteFile(key, []byte(base64.StdEncoding.EncodeToString(make([]byte, 32))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "QUARANTINE_PATH": t.TempDir(), "RELEASE_PATH": t.TempDir(), "LISTEN": addr, "METRICS_LISTEN": metrics,
+		"OIDC_ISSUER": "https://new.example", "OIDC_API_AUDIENCES": "packstation", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "UI_PUBLIC_URL": "https://p.example",
+		"LOCAL_ENABLED": "true", "LOCAL_KEY_FILE": key, "TRUSTED_PROXIES": "127.0.0.1",
+	} {
+		t.Setenv("PACKSTATION_"+name, value)
+	}
+	if out, err := run(t, "migrate"); err != nil {
+		t.Fatalf("migrate: %v\n%s", err, out)
+	}
+	conn, err := pgx.Connect(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := conn.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://old.example', '', 'sub')"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	logs := &lockedBuffer{}
+	root := newRootCommand()
+	root.SetOut(io.Discard)
+	root.SetErr(logs)
+	root.SetArgs([]string{"serve"})
+	done := make(chan error, 1)
+	go func() { done <- root.ExecuteContext(ctx) }()
+	defer func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitFor(t, "http://"+addr+"/readyz", http.StatusNoContent)
+	if got := read(t, "http://"+addr+"/api/v1/sign-in-methods"); !strings.Contains(got, `"local":true`) || !strings.Contains(got, `"provider":false`) {
+		t.Errorf("ways to sign in: %s", got)
+	}
+	if got := read(t, "http://"+metrics+"/metrics"); !strings.Contains(got, "\npackstation_identity_provider_up{provider=\"default\"} 0\n") {
+		t.Errorf("metrics: %s", got)
+	}
+	var left int
+	if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM sources WHERE claim IS NOT NULL OR issuer <> 'https://old.example'").Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d sources are in use, %v", left, err)
+	}
+	if got := logs.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "expected=https://old.example configured=https://new.example") || !strings.Contains(got, "Local users and service accounts still work") {
+		t.Errorf("the log does not say why:\n%s", got)
 	}
 }
 
@@ -409,7 +465,7 @@ func workerMetrics(t *testing.T, conn *pgx.Conn, ca *pki.CA, workers, main strin
 	for _, want := range []string{
 		`packstation_dependency_up{dependency="database"} 1`, `packstation_dependency_up{dependency="quarantine"} 1`, `packstation_dependency_up{dependency="release"} 1`,
 		`packstation_certificate_remaining_seconds{certificate="ca"} `, `packstation_certificate_remaining_seconds{certificate="worker"} `, `packstation_workers{state="in_contact"} 1`,
-		`packstation_job_failed_attempts_total{kind="scan",scanner="clamav"} 1`,
+		`packstation_job_failed_attempts_total{kind="scan",scanner="clamav"} 1`, `packstation_identity_provider_up{provider="default"} 1`,
 	} {
 		if !strings.Contains(all, "\n"+want) {
 			t.Errorf("the main instance does not have %s:\n%s", want, all)

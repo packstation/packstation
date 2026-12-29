@@ -111,17 +111,25 @@ func TestConfirmAll(t *testing.T) {
 
 func TestPausedRelease(t *testing.T) {
 	const why, others, own, wait = "It could have been revoked since the backup", "Someone else has to confirm the release of your file", "Reason to confirm your own upload", "A releaser has to confirm it before it can be downloaded again"
+	const away = "away"
 	mine := strings.Replace(aRevoker, `"id":"usr_9"`, `"id":"usr_1"`, 1)
 	for name, c := range map[string]struct {
 		me, confirmable string
 		want, not       []string
 	}{
-		"to confirm":           {aRevoker, "true", []string{"Paused after a restore", why, "Confirm Release", "Revoke"}, []string{own, others, wait, "Download "}},
-		"own upload":           {mine, "true", []string{why, own, "Confirm Release", "Revoke"}, []string{others, wait}},
-		"own, by someone else": {mine, "false", []string{others, "Revoke"}, []string{own, "Confirm Release", wait}},
-		"the uploader":         {aSubmitter, "false", []string{"Paused after a restore", wait}, []string{why, others, "Confirm Release", "Revoke"}},
+		"to confirm":            {aRevoker, "true", []string{"Paused after a restore", why, "Confirm Release", "Revoke"}, []string{own, others, wait, "Download "}},
+		"own upload":            {mine, "true", []string{why, own, "Confirm Release", "Revoke"}, []string{others, wait}},
+		"own, by someone else":  {mine, "false", []string{others, "Revoke"}, []string{own, "Confirm Release", wait}},
+		"old provider":          {aRevoker + away, "false", []string{"Only someone with the role Own uploads can confirm this release", "Revoke"}, []string{others, own, "Confirm Release", wait}},
+		"old provider, allowed": {aRevoker + away, "true", []string{why, "Reason", "Confirm Release", "Revoke"}, []string{others, own, wait}},
+		"the uploader":          {aSubmitter, "false", []string{"Paused after a restore", wait}, []string{why, others, "Confirm Release", "Revoke"}},
 	} {
-		h, _, _ := newUI(t, pausedAnswers(c.me, c.confirmable))
+		me, old := strings.CutSuffix(c.me, away)
+		answers := pausedAnswers(me, c.confirmable)
+		if old {
+			answers[oneFile] = strings.TrimSuffix(answers[oneFile], "}") + `,"own_upload":true,"own_upload_reason":"source_not_in_use"}`
+		}
+		h, _, _ := newUI(t, answers)
 		page := text(ask(h, "GET", "/files/sub_1"))
 		has(t, name, page, c.want...)
 		hasNot(t, name, page, append(c.not, "Still available")...)

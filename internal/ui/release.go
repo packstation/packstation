@@ -102,6 +102,30 @@ func (f file) newest() string {
 // own reports whether the file counts as an upload of the person who asks, also through an account.
 func (f file) own() bool { return f.OwnUpload != nil && *f.OwnUpload }
 
+// away reports whether it counts as an own upload of everybody, because the identity provider of the uploader is not in use.
+func (f file) away() bool { return f.own() && f.OwnReason == "source_not_in_use" }
+
+// whyNot says why an own upload was refused.
+func (f file) whyNot(what string) string {
+	if f.away() {
+		return "only someone with the role Own uploads can " + what
+	}
+	return "this counts as your own upload"
+}
+
+// OnlyRole says who can do something with a file that counts as an own upload of everybody. It is empty for others.
+func (p filePage) OnlyRole() string {
+	switch {
+	case !p.away():
+		return ""
+	case p.Released != nil && p.Released.Paused:
+		return "Only someone with the role Own uploads can confirm this release"
+	case p.AgainUntil != nil:
+		return "Only someone with the role Own uploads can release this file again"
+	}
+	return "Only someone with the role Own uploads can release this file"
+}
+
 func (m *me) canReject(f file) bool {
 	return (f.undecided() || slices.Contains([]string{"INSPECTION_FAILED", "RELEASING", "RELEASE_FAILED"}, f.State)) && m.can("submissions:reject") && m.Uploads.covers(f)
 }
@@ -109,7 +133,7 @@ func (m *me) canReject(f file) bool {
 // Risk is what a releaser has to know before anything else.
 func (p filePage) Risk() string {
 	switch {
-	case p.own():
+	case p.own() && !p.away():
 		return "Release your own file"
 	case visible(p.Name) != p.Name:
 		return "Release file with misleading name"
@@ -117,13 +141,16 @@ func (p filePage) Risk() string {
 	if s := p.Scan(); s != nil && s.Tone != "ok" {
 		return s.Text
 	}
+	if p.away() {
+		return "The identity provider of the uploader is not in use any more"
+	}
 	return ""
 }
 
 // Go is the text of the button that releases the file.
 func (p filePage) Go() string {
 	switch {
-	case p.own():
+	case p.own() && !p.away():
 		return "Release Your Own File"
 	case visible(p.Name) != p.Name:
 		return "Release File with Misleading Name"
@@ -249,7 +276,7 @@ func (u *ui) releaseFile(v *visit) error {
 	case no.Status == http.StatusConflict:
 		return u.drawFile(v, no.Status, drawing{Form: f, Late: true})
 	case no.Code == "own_upload":
-		f.Refused = "Not released, this counts as your own upload"
+		f.Refused = "Not released, " + now.whyNot("release this file")
 	case no.Code == "policy_denied":
 		f.denied(no)
 	case no.Code == "invalid":

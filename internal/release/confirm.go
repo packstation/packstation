@@ -106,7 +106,7 @@ type Confirmation struct {
 // ErrOwnReason, ErrOtherRestore or database.ErrRestoring.
 func (m *Releases) Confirm(ctx context.Context, tx pgx.Tx, user access.User, c Confirmation, by audit.Source) error {
 	user, file, err := access.LockFile(ctx, tx, user, c.Submission)
-	own := user.OwnUpload(file)
+	why := user.WhyOwn(file)
 	switch {
 	case err != nil:
 		return err
@@ -130,7 +130,7 @@ func (m *Releases) Confirm(ctx context.Context, tx pgx.Tx, user access.User, c C
 	if err != nil {
 		return fmt.Errorf("confirm release: %w", err)
 	}
-	if own && c.Reason == "" {
+	if why != "" && c.Reason == "" {
 		return ErrOwnReason
 	}
 	if c.Looked != nil {
@@ -139,7 +139,11 @@ func (m *Releases) Confirm(ctx context.Context, tx pgx.Tx, user access.User, c C
 	if _, err := tx.Exec(ctx, "UPDATE releases SET status = 'active', status_changed_at = clock_timestamp() WHERE id = $1", c.Release); err != nil {
 		return fmt.Errorf("confirm release: %w", err)
 	}
-	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "release.confirm", Result: audit.OK, SubmissionID: c.Submission, ReleaseID: c.Release, Digest: digest, Reason: c.Reason, Details: map[string]any{"own_upload": own}})
+	details := map[string]any{"own_upload": why != ""}
+	if why != "" {
+		details["own_upload_reason"] = why
+	}
+	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "release.confirm", Result: audit.OK, SubmissionID: c.Submission, ReleaseID: c.Release, Digest: digest, Reason: c.Reason, Details: details})
 }
 
 // Stored returns the keys of all files in the release store. With an error, nobody knows which are missing.

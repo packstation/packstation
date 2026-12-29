@@ -491,6 +491,14 @@ func TestSessionLimits(t *testing.T) {
 		t.Errorf("%d sessions, want 1", n)
 	}
 	j = signedInBrowser(t, s)
+	if _, err := s.db.Exec(t.Context(), "UPDATE sources SET claim = 'oid'"); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "another user ID claim is configured", j.call(t, s, "GET", "/api/v1/me"), http.StatusUnauthorized, "unauthenticated")
+	if _, err := s.db.Exec(t.Context(), "UPDATE sources SET claim = 'sub'"); err != nil {
+		t.Fatal(err)
+	}
+	j = signedInBrowser(t, s)
 	s.sessions.Issuer = "https://another"
 	expect(t, "another provider is configured", j.call(t, s, "GET", "/api/v1/me"), http.StatusUnauthorized, "unauthenticated")
 }

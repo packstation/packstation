@@ -76,6 +76,12 @@ func TestIdentify(t *testing.T) {
 	if u := identify(t, db, auth.Token{Subject: "robot"}); u.Name != "robot" || len(u.Permissions) != 0 {
 		t.Errorf("a program without a name: %+v", u)
 	}
+	if u, err := Identify(t.Context(), db, auth.Token{Issuer: "https://other", Subject: "ada"}, false); !errors.Is(err, ErrNoSource) {
+		t.Errorf("a provider that is not in use: %+v, %v", u, err)
+	}
+	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://other', 'other', '')"); err != nil {
+		t.Fatal(err)
+	}
 	other, err := Identify(t.Context(), db, auth.Token{Issuer: "https://other", Subject: "ada"}, false)
 	if err != nil || other.ID == first.ID {
 		t.Errorf("the same subject at another provider: %+v, %v", other, err)

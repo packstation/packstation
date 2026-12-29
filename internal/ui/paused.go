@@ -148,7 +148,7 @@ func (u *ui) confirmRelease(v *visit) error {
 	case isRefusal(err, "file_missing"):
 		return u.drawFile(v, http.StatusConflict, drawing{Lost: true, Problem: "Not confirmed, the file is missing in the storage"})
 	case isRefusal(err, "own_upload"):
-		return u.drawFile(v, http.StatusForbidden, drawing{Problem: "Not confirmed, this counts as your own upload"})
+		return u.drawFile(v, http.StatusForbidden, drawing{Own: true})
 	case needsReason:
 		sure.Error = text
 		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Confirm: sure})

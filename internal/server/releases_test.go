@@ -369,7 +369,7 @@ func TestReleaseOfAnOwnUpload(t *testing.T) {
 		a := s.release(who, id, audience, `,"reason":"Urgent"`)
 		expect(t, who, a, 403, "own_upload")
 		event := call(t, s, admin, "GET", "/api/v1/events?result=refused&submission_id="+id+"&limit=1", "").items()[0].(map[string]any)
-		if event["action"] != "submission.release" || fmt.Sprint(event["details"]) != "map[own_upload:true]" {
+		if event["action"] != "submission.release" || fmt.Sprint(event["details"]) != "map[own_upload:true own_upload_reason:account]" {
 			t.Errorf("%s: event %v", who, event)
 		}
 	}

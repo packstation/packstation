@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -70,7 +71,7 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 	}
 	c.upload = r.PathValue("id")
 	if !c.CanRelease(f) {
-		return a.refuseOwnUpload(r, c)
+		return a.refuseOwnUpload(r, c, f)
 	}
 	var in struct {
 		Evaluation   string       `json:"evaluation_id"`
@@ -143,17 +144,20 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 		return s, nil
 	})
 	if errors.Is(err, release.ErrOwnUpload) { // the permission for own uploads ended while the request was sent
-		return a.refuseOwnUpload(r, c)
+		return a.refuseOwnUpload(r, c, f)
 	}
 	return err
 }
 
-func (a *api) refuseOwnUpload(r *http.Request, c caller) error {
+func (a *api) refuseOwnUpload(r *http.Request, c caller, f access.File) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout) // who hangs up must not get around the record
 	defer cancel()
-	err := a.recordRefusal(ctx, r, c, audit.Event{SubmissionID: c.upload, ReleaseID: c.release, Details: map[string]any{"own_upload": true}})
+	err := a.recordRefusal(ctx, r, c, audit.Event{SubmissionID: c.upload, ReleaseID: c.release, Details: map[string]any{"own_upload": true, "own_upload_reason": cmp.Or(c.WhyOwn(f), access.OwnAccount)}})
 	if err != nil {
 		return err
+	}
+	if c.WhyOwn(f) == access.OwnSource {
+		return &problem{status: http.StatusForbidden, code: "own_upload", message: "The uploader, or somebody responsible for the service account, signed in with an identity provider that isn't in use any more. Releasing this file requires the `self_release` role."}
 	}
 	return &problem{status: http.StatusForbidden, code: "own_upload", message: "This is your own upload, so somebody else has to release it."}
 }

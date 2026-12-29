@@ -170,6 +170,9 @@ func (a *api) finishSignIn(w http.ResponseWriter, r *http.Request) error {
 		a.refusedSignIn(source, "blocked", "user_id", user.ID)
 		return &problem{status: http.StatusForbidden, code: "forbidden", message: "Your account is blocked in Packstation."}
 	}
+	if errors.Is(err, access.ErrNoSource) {
+		return refuse(err.Error(), "issuer", grant.Token.Issuer)
+	}
 	if err != nil {
 		return err
 	}
