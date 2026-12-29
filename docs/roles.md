@@ -21,12 +21,12 @@ Downloads do not need a role. They depend on the users and groups a file was rel
 Open **Administration > Roles**. The page lists all grants by role. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
 - **Assign Role** creates a grant for a group or a user.
-- The bin next to a grant revokes it, after a question. It has no effect on the other grants of the group or user.
+- The bin next to a grant revokes it after you confirm. It has no effect on the other grants of the group or user.
 - **Allow** next to "Everyone" grants the `submitter` role to the group [`local:everyone`](#default-role).
 
 In the form of **Assign Role**:
 
-- **Group** finds groups by name or display name. For a group that Packstation does not know yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
+- **Group** finds groups by name or display name. For a group that isn't in Packstation yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
 - **User** finds users who have signed in at least once, and service accounts.
 - **Release own uploads too** is available for `releaser` and `admin`. It grants `self_release` as a second grant with the same expiry. Clearing the check box of a group or user that has `self_release` revokes it.
 - **Uploads from** [limits a releaser](#limit-a-releaser) to the files of certain groups or users.
@@ -45,7 +45,7 @@ Group names are case-sensitive and must match the token. The grant applies from 
 
 ## Check the access of a user
 
-**In the browser,** open **Administration > Users** and select the user. The list shows the roles of each user and the group they come from. Users who were active last are at the top.
+**In the browser,** open **Administration > Users** and select the user. The list shows the roles of each user and the group they come from. The most recently active users are at the top.
 
 **With the API,** use the `id` from the user search:
 
@@ -54,13 +54,13 @@ curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/users?q=
 curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/users/usr_7Qk2mX9aLr4T/access | jq
 ```
 
-Both show the roles of a user and the grants they come from. The groups are those of the user's newest token. `groups_as_of` is the time it was issued. If the groups have changed in the identity provider since then, Packstation does not know it yet.
+Both show the roles of a user and the grants they come from. The groups are those of the user's newest token. `groups_as_of` is the time it was issued. If the groups have changed in the identity provider since then, Packstation picks up the change with the user's next token.
 
 `GET /api/v1/roles` lists the permissions of each role.
 
 ## List users and their roles
 
-Requires the `admin` role. List all users, last used first, or only the members of a group:
+Requires the `admin` role. List all users, most recently active first, or only the members of a group:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/users?source=people' | jq
@@ -88,8 +88,8 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 
 Members of `finance-leads` can only view and release files that a member of `finance` uploaded. For all other files, they get `404`.
 
-- The groups of the uploader at the time of the upload count.
-- With several grants, a user can work on the files of all of them.
+- Packstation uses the groups that the uploader had at the time of the upload.
+- With several grants, a user can view and release the files that any of them covers.
 - Only `releaser` can be limited. Admins always view all files.
 - [Shipments](release-queue.md) shows the limit next to its title.
 
@@ -97,7 +97,7 @@ Members of `finance-leads` can only view and release files that a member of `fin
 
 Some identity providers send IDs instead of group names, for example Entra ID. Give these groups a display name, so that users can find them.
 
-**In the browser,** open **Administration > Groups**, select the group and then **Rename**. An empty display name removes it. **Add a group > Directory group** adds a group that Packstation does not know yet.
+**In the browser,** open **Administration > Groups**, select the group and then **Rename**. An empty display name removes it. **Add a group > Directory group** adds a group that isn't in Packstation yet.
 
 **With the API:**
 
@@ -116,7 +116,7 @@ Some identity providers send IDs instead of group names, for example Entra ID. G
       http://127.0.0.1:8080/api/v1/groups/grp_3Pd8kV5wQx1B -d '{"display_name": "Research"}' | jq
     ```
 
-Search results contain `seen`. It is `false` if the group was never part of a token. In this case, check the name for a typing error.
+Search results contain `seen`. It is `false` if the group was never part of a token. In this case, check the name for typos.
 
 Names that start with `local:`, `service:` or `ldap:` are reserved. If a token contains such a group, Packstation ignores it and writes a warning to the server log.
 
@@ -146,13 +146,13 @@ If you cannot change the groups of your identity provider, create a group in Pac
 
 3. **Grant a role** to `local:finance-releasers`, as for any other group.
 
-A Packstation group cannot contain another one and has at most 1000 members. For more users, add a group of your identity provider. You can delete it if no grant, service account, active release or policy names it. `GET /api/v1/groups/{id}` lists these in `used_by`.
+A Packstation group cannot contain another one and has at most 1000 members. For more users, add a group of your identity provider. You can delete a Packstation group if no grant, service account, active release or policy references it. `GET /api/v1/groups/{id}` lists these in `used_by`.
 
 ### Default role
 
-All users are in the group `local:everyone`. Grant it the `submitter` role to let all users upload files. It cannot get another role.
+All users are in the group `local:everyone`. Grant it the `submitter` role to let all users upload files. You can't grant it other roles.
 
-With [several identity providers](sign-in.md#several-identity-providers), `everyone` sets for each one whether its users are in the group. Local users always are, service accounts never.
+With [several identity providers](sign-in.md#several-identity-providers), the `everyone` setting of each provider controls whether its users are in the group. Local users are always in it, service accounts never.
 
 ## Grant a role to a service account
 

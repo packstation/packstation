@@ -10,22 +10,22 @@ Releasers fill in a separate form, the [Approval Form](#approval-form).
 
 1. Open **Administration > Parcel Form** and select **Change the form**.
 2. Add, change, move or remove questions. **Preview** shows them as uploaders will see them.
-3. Check **Changes**. Scripts that upload files fail after the changes under **Automation has to change too**, until you update them.
+3. Check **Changes**. The changes listed under **Automation has to change too** break scripts that upload files until you update them.
 4. Select **Save as form-2**.
 
-The draft is only on this page. If you leave the page, it is lost. If another user saves the form in the meantime, your draft is not saved, and **Changes** compares it with their form. Select **Save** again to replace their form with your draft.
+The draft only exists on this page. If you leave the page, it is lost. If another user saves the form in the meantime, your draft is not saved, and **Changes** compares it with their form. Select **Save** again to replace their form with your draft.
 
-The **ID for automation** names the question in requests. It cannot be changed after you save the question.
+The **ID for automation** identifies the question in requests. It cannot be changed after you save the question.
 
 ## Change the form with the API
 
-1. **Read the form in force.** Note its `version`.
+1. **Get the current form.** Note its `version`.
 
     ```bash
     curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/compliance-form | jq
     ```
 
-2. **Save the new form.** `replaces` is the version from step 1. Send all fields, in the order in which they are shown.
+2. **Save the new form.** `replaces` is the version from step 1. Send all fields, in the order in which the form should show them.
 
     ```bash
     curl -s -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
@@ -52,11 +52,11 @@ The new form applies to new uploads. Earlier ones keep their answers and the wor
 | `choice` | One of `choices`, exactly as written there |
 | `yes_no` | `true` or `false`, without quotes |
 | `text` | Up to 2000 characters |
-| `date` | A day, for example `"2026-01-31"` |
+| `date` | A date, for example `"2026-01-31"` |
 
 All `text` answers of a submission together have at most 10000 characters.
 
-`id` names the field in requests. Keep it when you change the label. Text with nothing to see, such as spaces, counts as no answer.
+`id` identifies the field in requests. Keep it when you change the label. Text without any visible characters, such as only spaces, counts as no answer.
 
 ## Answer the form
 
@@ -70,9 +70,9 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   }' | jq
 ```
 
-If an answer is missing or not valid, the response is `422 invalid` and names the field, for example `compliance.answers.classification`. No submission is created.
+If an answer is missing or not valid, the response is `422 invalid` with the name of the field, for example `compliance.answers.classification`. No submission is created.
 
-To make sure that the questions have not changed since you read them, send the version as `form_version` next to `answers`. If another version is in force, you get `409 form_outdated`.
+To make sure that the questions have not changed since you read them, send the version as `form_version` next to `answers`. If the current version is different, you get `409 form_outdated`.
 
 Answers cannot be changed. If one is wrong, cancel the submission and upload the file again.
 
@@ -114,6 +114,6 @@ With the API:
 
 With `"reason_required": false`, a reason is still required for your own uploads and for files with the result Suspicious or Not fully scanned.
 
-Both forms are versioned separately. A new version only applies to new releases. Earlier releases keep their answers and the wording of the questions. [Retrying a failed release](release-queue.md#retry-a-failed-release) doesn't ask again.
+Both forms are versioned separately. A new version only applies to new releases. Earlier releases keep their answers and the wording of the questions. [Retrying a failed release](release-queue.md#retry-a-failed-release) doesn't require the reason or the answers again.
 
 Admins, and releasers who can view the file, see the reason and the answers in the release. The [audit event](audit-events.md) contains them too, so auditors can read them. They are not visible to the uploader or to users who download the file.

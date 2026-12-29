@@ -9,12 +9,12 @@ Open **Shipments** to see the files you may release. Requires the `releaser` or 
 | Paused | Releases that wait for a [confirmation after a restore](#confirm-releases-after-a-restore) | Newest release first |
 | All files | Every [state](files.md#states) | Newest upload first |
 
-- **Scan** is the [result of the scan](files.md#scan-results).
-- **Waiting** is the time since the upload.
+- **Scan** shows the [result of the scan](files.md#scan-results).
+- **Waiting** shows the time since the upload.
 - **Scan again** starts a [new scan](files.md#scan-a-file-again). **Retry** [copies the file again](#retry-a-failed-release) after a failed release.
 - Your own uploads are only in **Shipments** if you have the `self_release` role. They are always in [My Parcels](files.md).
-- With a [limited role](roles.md#limit-a-releaser), the list has only the files of the groups and users next to its title. The numbers on the tabs count only these files.
-- **Misleading name** marks a filename with characters that change how other programs show it. Packstation shows them by their code, for example `invoice[U+202E]fdp.exe`.
+- With a [limited role](roles.md#limit-a-releaser), the list only contains files of the groups and users shown next to its title. The numbers on the tabs count only these files.
+- **Misleading name** marks a filename with characters that change how other programs display it. Packstation shows their code points instead, for example `invoice[U+202E]fdp.exe`.
 
 Select a file to see its uploader, SHA-256, scan results, history and the requested audience. **Uploaded once before** links to an earlier upload of the same content.
 
@@ -22,7 +22,7 @@ Select a file to see its uploader, SHA-256, scan results, history and the reques
 
 1. Select the file, then **Release**. The form starts with the requested audience.
 2. Under **Who**, select the uploader, or add users and groups.
-3. Optional: set the last day. Without one, the release ends after the time the form shows, by default 24 hours.
+3. Optional: set the last day. Without one, the release ends after the duration shown in the form, by default 24 hours.
 4. Enter a reason and answer the questions, if there are any. The [Approval Form](compliance-form.md#approval-form) can make the reason optional, except for your own uploads and files with the result Suspicious or Not fully scanned.
 5. Select **Release File**.
 
@@ -67,14 +67,14 @@ A release applies to the scan result and policy version on the page. If one of t
 | `409` | `state_conflict` | The file cannot be released in its current state, for example because another releaser was faster. An expired file needs `after_release_id`. |
 | `409` | `form_outdated` | The approval form has changed since the version in `form_version`. Read it again. |
 | `409` | `file_removed` | The release has expired, and the file is no longer in quarantine. Upload it again. |
-| `422` | `invalid` | The reason or a required answer is missing. `fields` names it, for example `compliance.answers.change_ticket`. |
+| `422` | `invalid` | The reason or a required answer is missing. `fields` contains its name, for example `compliance.answers.change_ticket`. |
 | `422` | `policy_denied` | The policy denies this audience. `rule` is the name of the rule, and `fields` lists the denied users and groups. |
 
 ## Reject a file
 
 Select **Reject** and enter a reason. The uploader can read it. You can reject files in the states `PENDING_RELEASE`, `INSPECTION_FAILED`, `RELEASING` and `RELEASE_FAILED`, and [expired files](#release-an-expired-file-again) that can still be released again. This cannot be undone, but the file can be uploaded again.
 
-Rejecting a file in the state `RELEASING` stops the release and deletes the copy, for example if the release store is down. If the page says that the file is already released, or the API returns `409`, [revoke the release](#revoke-a-release) instead.
+Rejecting a file in the state `RELEASING` stops the release and deletes the copy, for example if the release store is down. If the page shows that the file is already released, or the API returns `409`, [revoke the release](#revoke-a-release) instead.
 
 With the API:
 
@@ -89,11 +89,11 @@ If the copy fails, Packstation tries it again, by default three times. Then the 
 
 If the policy has changed, the scan results are too old or the last day has passed, nothing is released, and the request returns `409` with the code `evaluation_outdated`. The file then needs a new decision, or a new scan first.
 
-If the server log says `these are not the bytes that were uploaded`, the bytes in quarantine have changed. Do not retry. Reject the file and find out what changed them.
+If the server log shows `these are not the bytes that were uploaded`, the bytes in quarantine have changed. Do not retry. Reject the file and investigate what changed them.
 
 ## Revoke a release
 
-Open the released file, select **Revoke** and enter a reason. The uploader can read it. New downloads are refused at once, and running downloads end within a minute. Copies that were already downloaded stay. This cannot be undone: to share the file again, upload it again.
+Open the released file, select **Revoke** and enter a reason. The uploader can read it. New downloads are refused at once, and running downloads end within a minute. Copies that were already downloaded are not affected. This cannot be undone: to share the file again, upload it again.
 
 With the API, `$release` is the `release_id` of the submission:
 
@@ -123,7 +123,7 @@ After a release has expired, the file can be released again for some time, with 
 Open the file, for example in **Shipments > All files** with the state **Expired**. **Can be released again** shows until when: [`uploads.keepFinished`](configuration.md#uploads) after the release has expired, 7 days by default. After that, upload the file again.
 
 - **Release Again** opens the same form as [the first time](#release-a-file), with the audience of the last release. It requires the same permissions, and the policy is evaluated again.
-- **Scan again** is there instead if the scan results are too old for a release. Afterwards the file waits for a release, even if a policy rule releases such files automatically.
+- If the scan results are too old for a release, the button is **Scan again** instead. Afterwards the file waits for a release, even if a policy rule releases such files automatically.
 - **Reject** prevents another release. This cannot be undone.
 
 **Earlier releases** lists the other releases of the file, with their audience, expiry and downloads.
@@ -137,16 +137,16 @@ With the API:
 `release_again_until` of the submission is the end of this period. After that, all three requests return `409` with the code `file_removed`.
 
 > [!WARNING]
-> A release that lasts longer than `uploads.keepFinished` cannot be followed by another one. The file leaves quarantine while the release is still active. The release form shows this next to the last day.
+> If a release lasts longer than `uploads.keepFinished`, you can't release the file again afterwards. The file is deleted from quarantine while the release is still active. The release form shows this next to the last day.
 
 Each release has its own ID, audience and expiry. `release_id` of the submission is the newest one. To list all of them, use `GET /api/v1/releases?submission_id=$id`.
 
 ## Confirm releases after a restore
 
-After a [restore from a backup](deployment.md#restore), all active releases are paused, because some of them could have been revoked since the backup. Nobody can download such a file until you confirm its release.
+After a [restore from a backup](deployment.md#restore), all active releases are paused, because some of them could have been revoked since the backup. These files can't be downloaded until you confirm their release.
 
-1. Open **Shipments > Paused**. The tab is only there while a release is paused.
-2. Select a file and look at the release: the audience, who released the file and why.
+1. Open **Shipments > Paused**. The tab only appears while a release is paused.
+2. Select a file and look at the release: the audience, the releaser and the reason.
 3. Select **Confirm Release**. If you are not sure, select **Revoke**.
 
 With the API:
@@ -187,12 +187,12 @@ With the API:
       -d "{\"reason\": \"Compared with the exported events\", \"restored_at\": $at}" | jq
     ```
 
-    The answer says how many releases are `confirmed`, and how many stay paused: `missing` have lost their file, and `own` are your own uploads. If the request fails, send it again: it continues with the rest. `409 state_conflict` means that the database was restored again. Start again with step 1.
+    The response contains the number of `confirmed` releases and of releases that stay paused: `missing` have lost their file, and `own` are your own uploads. If the request fails, send it again: it continues with the rest. `409 state_conflict` means that the database was restored again. Start again with step 1.
 
 ## Search
 
 - **Filename or full SHA-256:** a part of the filename, or all 64 characters of the SHA-256. Spaces in the SHA-256 are ignored.
-- **Uploader's group:** the name or display name of a group. The groups of the uploader at the time of the upload count.
+- **Uploader's group:** the name or display name of a group. The search uses the groups that the uploader had at the time of the upload.
 
 If nothing is found, **Search all files** repeats the search in every state.
 

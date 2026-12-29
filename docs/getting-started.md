@@ -91,7 +91,7 @@ Run the commands in the root of the repository. To skip the setup and only try P
     curl -i http://127.0.0.1:8080/readyz
     ```
 
-    You should see `204 No Content`. If you see `503`, the database or one of the directories cannot be reached. The log says which one.
+    You should see `204 No Content`. If you see `503`, the database or one of the directories cannot be reached. The log shows which one.
 
 9. **Sign in** as the test user `ada` and request your profile.
 
@@ -102,17 +102,17 @@ Run the commands in the root of the repository. To skip the setup and only try P
     curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/me | jq
     ```
 
-    The answer shows your user ID, your groups and the permissions of an admin.
+    The response shows your user ID, your groups and the permissions of an admin.
 
 Press Ctrl+C to stop the server. To remove the two containers and everything in the database, run `podman rm -f packstation-db packstation-dex`.
 
 ## Update
 
-Build the new version and run `packstation migrate` before you start the server again. If you forget it, the server stops with a message that ends in `run packstation migrate`.
+Build the new version and run `packstation migrate` before you start the server again. If you forget it, the server exits with an error that ends in `run packstation migrate`.
 
 ## Next steps
 
 - See [Sign-in](sign-in.md) to connect your own identity provider.
-- See [Roles](roles.md) to give other people access.
+- See [Roles](roles.md) to give other users access.
 - See [Configuration](configuration.md) for all settings, and for keeping files in an S3 bucket.
 - See [API](api.md) to browse the API.

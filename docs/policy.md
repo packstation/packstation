@@ -70,7 +70,7 @@ Use the group names from the token of your identity provider, or `local:NAME` fo
 
 With [several identity providers](sign-in.md#several-identity-providers), a new provider must not get automatic releases by accident:
 
-- **An `automatic` rule needs `uploaderGroups`** without `local:everyone`. Otherwise the file waits for a releaser, and its page names the reason.
+- **An `automatic` rule needs `uploaderGroups`** without `local:everyone`. Otherwise the file waits for a releaser, and its page shows the reason.
 - **A `deny` rule for all uploads has no `uploaderGroups`.** With `local:everyone`, it doesn't apply to users of a provider with `everyone: false`.
 - **Groups belong to one provider.** To deny uploads of a team that has accounts at two providers, add the group of each one to `uploaderGroups`.
 
@@ -84,10 +84,10 @@ Before you add a provider, check the rules with `local:everyone` in `uploaderGro
 ### In the browser
 
 1. Open **Administration > Policy** and select **Change the policy**.
-2. Edit the document and select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. If the document has mistakes, they are listed above it. If no worker has a scanner that the policy requires, the preview names it, because new uploads would wait for it.
+2. Edit the document and select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. If the document has errors, they are listed above it. If no worker has a scanner that the policy requires, the preview shows the name of the scanner, because new uploads would wait for it.
 3. Select **Save as policy-2**. If the policy rejects or releases files, Packstation counts them again and asks you to confirm.
 
-The draft is only on this page. If you leave the page, it is lost. If another admin saves the policy in the meantime, your draft isn't saved. You see their version with the changed lines marked. Copy their changes into your draft if you want to keep them, then preview it again.
+The draft only exists on this page. If you leave the page, it is lost. If another admin saves the policy in the meantime, your draft isn't saved. You see their version with the changed lines marked. Copy their changes into your draft if you want to keep them, then preview it again.
 
 ### With the API
 

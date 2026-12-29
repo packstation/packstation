@@ -26,7 +26,7 @@ Read it at [packstation.github.io/packstation](https://packstation.github.io/pac
 - [Uploads](docs/uploads.md): upload files in the browser or with the API.
 - [Policy](docs/policy.md): decide which files are released, rejected or need an approval.
 - [Parcel Form](docs/compliance-form.md): ask questions about each upload and each release.
-- [My Parcels](docs/files.md): download files, and follow and withdraw uploads.
+- [My Parcels](docs/files.md): download files, and track and withdraw uploads.
 - [Downloads](docs/downloads.md): check a download, and download with the API.
 - [Shipments](docs/release-queue.md): find the files that wait for a decision.
 - [Workers](docs/workers.md): scan files with ClamAV.

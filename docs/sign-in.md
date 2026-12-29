@@ -33,12 +33,12 @@ Choose `issuer` and `userIdClaim` before the first sign-in:
 
 ### Tokens without groups
 
-If a token does not contain the groups claim, Packstation does not know the groups of the user from the provider. The user gets no rights from groups of the provider, but restrictions for them apply:
+If a token does not contain the groups claim, the user's groups at the provider are unknown. The user gets no rights from groups of the provider, but the restrictions for those groups still apply:
 
 - Files of a service account count as own uploads of the user if a group of the provider is responsible for the account. This also applies to a group of Packstation with a group of the provider as a member.
 - A file that the user uploads is not released automatically if a policy rule for certain uploaders could prevent it. It waits in **Shipments**, and its page shows **Groups of the uploader unknown**. The page also shows this if the file waits anyway and a `deny` rule could apply.
 
-With an empty list, Packstation knows that the user is in no group of the provider, and these restrictions do not apply.
+An empty list means that the user is in no group of the provider, so these restrictions do not apply.
 
 ## Sign-in with a browser
 
@@ -62,12 +62,12 @@ Users open `/sign-in` and sign in at the provider. The browser then has a sessio
     ```
 
 4. **Set the client secret** in `PACKSTATION_OIDC_CLIENT_SECRET`.
-5. **Use a host name only for Packstation.** Browsers send cookies to all ports of a host, so another service there would receive the session cookie.
+5. **Give Packstation its own host name.** Browsers send cookies to all ports of a host, so another service there would receive the session cookie.
 6. **Check the tokens of this client.** Its access tokens need the audience of Packstation and the groups, and its ID tokens need the claim in `auth.oidc.userIdClaim`.
 
 If a sign-in fails, the page shows a request ID. Search the server log for it to find the reason.
 
-**Refresh tokens.** When the access token expires, Packstation uses a refresh token to get a new one with the current groups of the user. If the provider refuses, for example because the user was removed, the session ends. If the provider gives no refresh token, the user has to sign in again. Most providers need the scope `offline_access`. If yours does not know it, change `auth.oidc.scopes`. During an outage of the provider, the session is kept.
+**Refresh tokens.** When the access token expires, Packstation uses a refresh token to get a new one with the current groups of the user. If the provider rejects the request, for example because the user was removed, the session ends. If the provider doesn't issue a refresh token, the user has to sign in again. Most providers need the scope `offline_access`. If yours doesn't support it, change `auth.oidc.scopes`. During an outage of the provider, the session is kept.
 
 **Sign-out** ends the session in Packstation. The user can still be signed in at the provider.
 
@@ -88,11 +88,11 @@ If a sign-in fails, the page shows a request ID. Search the server log for it to
 
 **Entra ID**
 
-- Add a scope of your own API to `auth.oidc.scopes`, for example `api://packstation/access`. The access token is then for Packstation. See [Scopes](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc).
+- Add a scope of your own API to `auth.oidc.scopes`, for example `api://packstation/access`. Entra ID then issues the access token for Packstation. See [Scopes](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc).
 
 ## Several identity providers
 
-Use this if your users come from different providers, for example your own one and that of a partner. The provider in `auth.oidc` stays as it is. Add the others to `auth.additionalProviders`:
+Use this if your users come from different providers, for example yours and a partner's. The provider in `auth.oidc` stays as it is. Add the others to `auth.additionalProviders`:
 
 ```yaml
 auth:
@@ -113,7 +113,7 @@ auth:
       everyone: false
 ```
 
-1. **Register a client** at the new provider. Its redirect URI ends with the `id`. Enter exactly this one, without a wildcard. Otherwise an answer for one provider could be sent to another:
+1. **Register a client** at the new provider. Its redirect URI ends with the `id`. Enter exactly this one, without a wildcard. Otherwise a sign-in response for one provider could be sent to another:
 
     ```text
     https://packstation.example.org/sign-in/callback/partner
@@ -121,18 +121,18 @@ auth:
 
 2. **Choose a `groupPrefix`.** Packstation puts it in front of the group names in the token, so `admins` of this provider is `partner:admins` in roles, releases, the policy and `packstation init --admin-group`. Only one provider can have no prefix.
 
-    Before you give a provider no prefix, check which roles groups without a prefix have, for example from `packstation init --admin-group admins`. They apply to its groups with the same names.
+    Before you leave out the prefix of a provider, check the roles of groups without a prefix, for example those from `packstation init --admin-group admins`. These roles apply to the provider's groups with the same names.
 3. **Set `everyone` for each provider.** Without it, Packstation doesn't start. `everyone: true` keeps the users of your first provider in `local:everyone`, with its roles and the files released to it. With `everyone: false`, users of a partner don't get them.
 4. **Check the [policy](policy.md#several-identity-providers).** With several providers, automatic releases need a rule for certain groups.
 5. **Restart Packstation.** The sign-in page has a button for each provider with a `clientId`. A link to `/sign-in?provider=partner` skips the page. `default` is the ID of `auth.oidc`.
 
-After the restart, you can grant roles to groups such as `partner:uploaders`, also before the first user signs in. Before it, Packstation doesn't know the provider, and a role for one of its groups would block the prefix. Only `packstation init --admin-group` can run earlier.
+After the restart, you can grant roles to groups such as `partner:uploaders`, also before the first user signs in. Before the restart, the provider isn't registered in Packstation yet, and a role for one of its groups would block the prefix. Only `packstation init --admin-group` can run earlier.
 
-**The prefix is final** after the first sign-in at the provider or the first role for one of its groups, also if a group is only named in the policy. This includes having no prefix. Before that, you can correct it in the configuration. Stop the server first, because a sign-in at a server with the old configuration turns the provider off.
+**The prefix is final** after the first sign-in at the provider or the first role for one of its groups, also if one of its groups only appears in the policy. An empty prefix is final, too. Before that, you can correct it in the configuration. Stop the server first, because a sign-in at a server with the old configuration disables the provider.
 
 **The issuer is final** after the first sign-in. A new one needs [`packstation move-sign-in`](#change-the-address-of-the-provider).
 
-If the issuer or the prefix doesn't match the database, or if Packstation already knows groups with the prefix of a new provider, users of this provider can't sign in. The log has the reason and the expected value. All other users can still work.
+If the issuer or the prefix doesn't match the database, or if Packstation already has groups with the prefix of a new provider, users of this provider can't sign in. The log shows the reason and the expected value. All other users can still work.
 
 **If you remove a provider** from the configuration, its users can't sign in, and their sessions and tokens don't work. Files that they uploaded can only be released with the `self_release` role. When you add the provider again, everything works as before, including sessions that haven't expired.
 
@@ -144,7 +144,7 @@ Each account has its own roles and files. Accounts with the [same email address]
 
 #### Users without an email address
 
-If a provider sends no email address for a user, Packstation can't tell whether the user also has an account at another provider. Files between such an account and accounts of other providers count as own uploads, so a release requires the `self_release` role. If the users of a provider have no other account in Packstation, set `withoutEmail: separate` for it.
+If a provider sends no email address for a user, Packstation can't check whether the user also has an account at another provider. If such an account uploads a file and an account of another provider releases it, or the other way around, it counts as an own upload, so the release requires the `self_release` role. If the users of a provider have no other account in Packstation, set `withoutEmail: separate` for it.
 
 > [!WARNING]
 > With `withoutEmail: separate`, a user with accounts at two providers can upload a file with one and release it with the other.
@@ -161,11 +161,11 @@ Local users sign in with a username and a password, then with a code from an aut
 
 If an identity provider is configured too, the sign-in page has both: a button for each provider and a form for local users.
 
-If you have an identity provider, use it for everyone in it. When a person leaves, you block them there once. Local users have to be blocked in Packstation.
+If you have an identity provider, use it for everyone who has an account there. When a person leaves, you only need to block them there. Local users have to be blocked in Packstation.
 
 ### Turn on local users
 
-1. **Set up HTTPS** and a host name only for Packstation, as for [sign-in with a browser](#sign-in-with-a-browser).
+1. **Set up HTTPS** and a separate host name for Packstation, as for [sign-in with a browser](#sign-in-with-a-browser).
 2. **Create a key.** Packstation encrypts the secrets of the authenticator apps with it.
 
     ```bash
@@ -213,7 +213,7 @@ Both show a setup code once. Give it to the user in person or by phone. It is va
 
 Then the user signs in with the next code of the app. If the page is reloaded before **Finish**, the QR code changes and has to be scanned again.
 
-A password needs 12 to 128 characters. Common passwords are refused, and so are those that contain a username of 3 or more characters.
+A password needs 12 to 128 characters. Packstation rejects common passwords. A password also can't contain the username, unless the username is shorter than 3 characters.
 
 A new user has no role. [Grant one](roles.md), or add the user to a [group of Packstation](roles.md#packstation-groups). A username cannot be changed or used again.
 
@@ -239,25 +239,25 @@ The old password and app stop working at once. All sessions of the user end, and
 
 ### Connect the accounts of one person
 
-If a local user also has an account at your identity provider, select it under **Other account** when you create or edit the user. In the API, set `same_person` to the user ID of that account. Files that one of the accounts uploads then count as their own uploads for all of them, so they cannot release them without the role `self_release`. The accounts do not share roles or groups.
+If a local user also has an account at your identity provider, select it under **Other account** when you create or edit the user. In the API, set `same_person` to the user ID of that account. Files that one of the accounts uploads then count as their own uploads for all of them, so releasing them with any of these accounts requires the `self_release` role. The accounts do not share roles or groups.
 
-Accounts with the same email address also count as one person for own uploads, without a connection. Upper and lower case don't matter, and earlier addresses of an account count too. Pages and API list only connected accounts.
+Accounts with the same email address also count as one person for own uploads, even if they aren't connected. Upper and lower case don't matter, and earlier addresses of an account count too. The UI and the API only list connected accounts.
 
 To find out which addresses count for a user, open the page of the user: **Earlier addresses** lists all except the current one. In the API, `GET /api/v1/users/{id}/access` returns them in `earlier_emails`. When a user of the identity provider signs in with a new address, the audit log has the event `user.add_email`. For local users, it is `local_user.update`.
 
-If the provider of the other account isn't configured any more, or `userIdClaim` was changed, the local user needs `self_release` to release any file, because it could be an upload of their new account. Select the new account under **Other account**. If you remove the connection first, this still applies to files from before.
+If the provider of the other account isn't configured any more, or `userIdClaim` was changed, the local user needs `self_release` to release any file, because it could be an upload of their new account. Select the new account under **Other account**. If you remove the connection first, this still applies to files that were uploaded while the accounts were connected.
 
 ### Failed sign-ins
 
-After 5 failed attempts for a username from one network, the user has to wait 5 seconds. Each further attempt doubles the time, up to 15 minutes. An IPv6 network is a `/64`. After 50 failed attempts from all networks together, the wait applies to all of them. After 100 failed attempts from one network for any usernames, it applies to all users there.
+After 5 failed attempts for a username from one network, the user has to wait 5 seconds. Each further attempt doubles the time, up to 15 minutes. An IPv6 network is a `/64`. After 50 failed attempts from all networks together, the wait applies to all networks. After 100 failed attempts from one network for any usernames, it applies to all users on that network.
 
-Failed attempts are forgotten after one hour without another one. For a username with 5 or more attempts from all networks together, it takes 24 hours. A restart of Packstation also resets them.
+Failed attempts expire after one hour without a new one. For a username with 5 or more attempts from all networks together, they expire after 24 hours. A restart of Packstation also resets them.
 
 **Known browsers.** After a sign-in or a finished setup, Packstation stores the cookie `__Host-packstation-known` in the browser for one year. Failed attempts from other browsers do not affect a browser with this cookie. It has its own 5 attempts before it has to wait. The cookie does not replace the password or the code.
 
-If a user is locked out on a new device because someone else keeps guessing, create a [new setup code](#lost-phone-or-forgotten-password). After the setup, the device is known.
+If a user is locked out on a new device because another client keeps guessing the password, create a [new setup code](#lost-phone-or-forgotten-password). After the setup, the device is known.
 
-The sign-in page shows how long the user has to wait, but not what was wrong. The reason is in the server log and, if the username exists, in the audit events.
+The sign-in page shows how long the user has to wait, but not the reason for the failure. The reason is in the server log and, if the username exists, in the audit events.
 
 ## Service accounts
 
@@ -283,14 +283,14 @@ Create a service account for automation, such as a CI job that uploads files. It
       -d '{"name": "nightly", "networks": ["10.20.0.0/16"]}' | jq
     ```
 
-    A token is valid for 90 days. Set `expires_at` for another end, at most 365 days from now. An upload that is running at that time is finished, a running download is cut. With `networks`, it only works from these addresses. Behind a reverse proxy, this requires [`trustedProxies`](configuration.md#server).
+    A token is valid for 90 days. Set `expires_at` for another end, at most 365 days from now. An upload that is running when the token expires still finishes, but a running download is cut off. With `networks`, it only works from these addresses. Behind a reverse proxy, this requires [`trustedProxies`](configuration.md#server).
 
 3. **[Grant a role](roles.md#grant-a-role-to-a-service-account)**, for example `submitter`.
 4. **Use the token** as `Authorization: Bearer pks_...`.
 
 To replace a token, create a new one, change the job, and then revoke the old one on the page of the account or with `DELETE /api/v1/service-accounts/{id}/tokens/{token}`. To turn off the account, select **Turn off** or send `{"disabled": true}` with `PATCH /api/v1/service-accounts/{id}`. Both apply from the next request.
 
-If a token is refused, the response is always the same `401`. The log contains the reason and the ID of the token.
+If a token is refused, the response is always the same `401`. The log shows the reason and the ID of the token.
 
 **Responsible users** cannot release files of the account without the role `self_release`, because these count as their own uploads. This also applies to users who were responsible at the time of the upload. When you change who is responsible, replace the tokens too. Otherwise a user who set up a token could still upload with it and release the file.
 
@@ -298,7 +298,7 @@ If a token is refused, the response is always the same `401`. The log contains t
 
 ## Block a user
 
-A block works at once for every kind of user, also with a valid token or an open browser session. Changes that are still running are refused. Requires the `admin` role.
+A block takes effect at once for every kind of user, also with a valid token or an open browser session. Packstation rejects changes that are still in progress. Requires the `admin` role.
 
 **In the browser,** open the user in **Administration > Users** and select **Block**. **Unblock** is in the same place. For a service account, select **Turn off** on its page instead.
 
@@ -338,7 +338,7 @@ If your provider gets a new issuer URL, for example because of a new host name, 
 
 3. **Restart Packstation.**
 
-All users of the provider have to sign in again. Until the uploader of a file has done that, also through a connected account, a release of the file requires the `self_release` role, and the policy doesn't release it automatically. The same applies to any file that a connected local user releases.
+All users of the provider have to sign in again. Until the uploader of a file has signed in again, releasing the file requires the `self_release` role, and the policy doesn't release it automatically. If the uploader is a local user with a connected account at the provider, that account has to sign in again. The same applies when a connected local user releases any file.
 
 If you restart first, users of the provider can't sign in, and the log shows both issuers. Run the command and restart again.
 
@@ -370,10 +370,10 @@ What changes:
 
 - **Users of the old provider** can't sign in any more. Their files can only be released with the `self_release` role. This also applies to files of local users who are [connected](#connect-the-accounts-of-one-person) to one of them. Roles granted to single users don't apply to the new accounts.
 - **Blocked users** get a new account. It is only blocked if the new provider sends the [same email address](#accounts-with-the-same-email-address). Otherwise block them at the new provider, or again in Packstation after their first sign-in.
-- **Files of service accounts** from before the change also require `self_release` if a group of the provider is responsible for the account. If a user of the old provider is responsible, this also applies to new files, until you name someone else.
+- **Files of service accounts** from before the change also require `self_release` if a group of the provider is responsible for the account. If a user of the old provider is responsible, this also applies to new files, until you change who is responsible.
 - **Local users and service accounts** can sign in and upload as before.
 
-To go back, run the command again with the two issuers swapped, change the configuration and restart. The users of the first provider then have their accounts and roles again. Files of service accounts from before that, with a group of the provider as responsible, still require `self_release`.
+To go back, run the command again with the two issuers swapped, change the configuration and restart. The users of the first provider then have their accounts and roles again. Files that service accounts uploaded before that still require `self_release` if a group of the provider is responsible for the account.
 
 After you restore a backup from before the change, run the command again. In restore mode, run it after `packstation restored`.
 

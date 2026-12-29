@@ -7,21 +7,21 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make help` | Lists all commands | |
 | `make dev` | Runs Packstation with a new database and three test users | yes |
 | `make token` | Prints an access token for `make dev` | |
-| `make check` | Runs the code checks and tests of CI, several at a time | yes |
+| `make check` | Runs the code checks and tests of CI in parallel | yes |
 | `make build` | Builds `dist/packstation` | |
 | `make test` | Runs the unit tests with the race detector and coverage | |
 | `make test-db` | Runs the tests that need PostgreSQL, in a container | yes |
 | `make test-db-login` | Tests logins to PostgreSQL with client certificates and over a Unix socket. Also needs OpenSSL. | yes |
 | `make test-s3` | Runs the storage tests against an S3 server in a container | yes |
 | `make test-dex` | Tests the sign-in with a real identity provider in a container | yes |
-| `make test-ldap` | Reads users and groups from Samba, as an Active Directory, and from OpenLDAP in containers | yes |
+| `make test-ldap` | Reads users and groups from Samba (as Active Directory) and OpenLDAP in containers | yes |
 | `make test-clamav` | Scans files with a real ClamAV in a container | yes |
 | `make e2e` | Tests the container image together with a worker, ClamAV, PostgreSQL, an S3 server and an identity provider. After a failure, the logs are in `dist/e2e`. | yes |
-| `make test-compose` | Starts the files in `deploy/compose`, scans files and checks what the containers can reach. To use Docker, add `ENGINE=docker`. | yes |
-| `make test-compose-alone` | The same with two workers that are deployed on their own, as on other hosts | yes |
+| `make test-compose` | Starts the files in `deploy/compose`, scans files and checks the network access of the containers. To use Docker, add `ENGINE=docker`. | yes |
+| `make test-compose-alone` | The same with two separately deployed workers, as on other hosts | yes |
 | `make test-kube` | Starts the files in `deploy/kube` with `podman kube play`, with the same checks and a restore | yes |
 | `make test-vm` | Follows the [guide](deployment.md) in a virtual machine with Fedora and SELinux, with Compose and with `podman kube play`, and restarts the machine. For one of them, add `MODE=compose` or `MODE=kube`. Needs KVM, QEMU, `jq` and 6 GB of memory. | yes |
-| `make test-restore` | Restores a backup of the database as [the guide](deployment.md#restore) tells, with `podman kube play`. Also needs `jq`. | yes |
+| `make test-restore` | Restores a backup of the database as described in [the guide](deployment.md#restore), with `podman kube play`. Also needs `jq`. | yes |
 | `make test-pages` | Checks every page of the web interface in Chrome with [axe-core](https://github.com/dequelabs/axe-core). Also needs Node.js and Chrome. | yes |
 | `make test-release` | Tests the scripts of a release without publishing anything. Also needs Node.js. | |
 | `make lint` | Runs golangci-lint | |
@@ -45,7 +45,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 
 3. **Sign in with a browser** at <https://localhost:8080/sign-in>, for example as `ada@example.org`. The password is `password`. The browser warns about the certificate, because it was created on your computer.
 
-To try [local users](sign-in.md#local-users), create one with the token of `ada`, and set up the account at <https://localhost:8080/setup>. They are turned on.
+To try [local users](sign-in.md#local-users), create one with the token of `ada`, and set up the account at <https://localhost:8080/setup>. Local users are enabled.
 
 Press Ctrl+C to stop it. The next start begins with an empty database.
 

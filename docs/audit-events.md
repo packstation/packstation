@@ -8,7 +8,7 @@ Events are stored in the database and are read-only in the API and UI. A databas
 
 Requires the `auditor` or `admin` role.
 
-**In the browser,** open **Audit**. Admins find it under **Administration**. Select the time of an event to view its details, for example the request ID and IP address. For the history of a file, select **All events of this file**. The name of a file and **Show file** open its page. Both require the `admin` role, or the `releaser` role without a [limit](roles.md#limit-a-releaser). Times are in the zone set in [`ui.timeZone`](configuration.md#browser).
+**In the browser,** open **Audit**. Admins find it under **Administration**. Select the time of an event to view its details, for example the request ID and IP address. For the history of a file, select **All events of this file**. To open the page of a file, select its name or **Show file**. This requires the `admin` role, or the `releaser` role without a [limit](roles.md#limit-a-releaser). Times are in the zone set in [`ui.timeZone`](configuration.md#browser).
 
 **With the API,** filter by user, action, filename or time:
 
@@ -20,7 +20,7 @@ If an event is about another user, for example a new grant, `about` contains the
 
 The first release of a file by a user is `submission.release`. Every later one is `submission.release_again`, with the ID of the release before it. To find all releases, search for both actions.
 
-Requests with an invalid token are written to the server log only. A failed sign-in of a [local user](sign-in.md#local-users) is an event with the action `session.create` and the result `refused`. If the username does not exist, it is only in the server log.
+Requests with an invalid token are written to the server log only. A failed sign-in of a [local user](sign-in.md#local-users) is an event with the action `session.create` and the result `refused`. If the username does not exist, it is only written to the server log.
 
 ## Export events
 
