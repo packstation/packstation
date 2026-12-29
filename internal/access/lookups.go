@@ -88,6 +88,36 @@ func ReadLookup(ctx context.Context, db querier, user string) (l LastLookup, err
 	return l, nil
 }
 
+// Newcomer is what Packstation knows about somebody who signs in with a directory.
+type Newcomer struct {
+	ID, Name  string    // of the user, empty if this is the first sign-in
+	Now       time.Time // the clock of the database
+	Groups    bool      // see LastLookup
+	Successor bool      // the directory was found by the last start and has not replaced the previous one yet, see TakeOver
+}
+
+// ReadNewcomer returns what is known about an entry of the directory p.
+func ReadNewcomer(ctx context.Context, db rower, p Provider, entry string) (n Newcomer, err error) {
+	err = db.QueryRow(ctx, `
+		SELECT coalesce(w.id, ''), coalesce(w.name, ''), clock_timestamp(),
+			coalesce(cardinality(w.token_groups), 0) > 0 OR EXISTS (SELECT FROM groups g WHERE g.directory = $1 AND g.seen),
+			EXISTS (SELECT FROM sources WHERE prefix = $4 AND successor = $1)
+		FROM (SELECT) one LEFT JOIN users w ON w.issuer = $1 AND w.claim = $2 AND w.subject = $3`, p.Issuer, p.Claim, entry, p.Prefix).
+		Scan(&n.ID, &n.Name, &n.Now, &n.Groups, &n.Successor)
+	if err != nil {
+		return n, fmt.Errorf("read user of the directory: %w", err)
+	}
+	return n, nil
+}
+
+// KnownKey returns the key for attempts.Browsers.
+func KnownKey(ctx context.Context, db rower) (key []byte, err error) {
+	if err = db.QueryRow(ctx, "SELECT known_key FROM instance").Scan(&key); err != nil {
+		return nil, fmt.Errorf("read the key for known browsers: %w", err)
+	}
+	return key, nil
+}
+
 // StoreLookup stores an answer of the directory source about a user, and ends their sessions if it says so. It is stored
 // completely or not at all. It does nothing if there is one from a later start: a slow answer must not bring back a right.
 //

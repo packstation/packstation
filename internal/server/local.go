@@ -19,6 +19,7 @@ import (
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/local"
+	"github.com/packstation/packstation/internal/signin"
 )
 
 const (
@@ -26,6 +27,10 @@ const (
 	maxCode       = 16
 	maxSetupCode  = 64
 	maxPublicBody = 8 << 10 // whoever sends it is not known yet, and all fields fit in
+
+	// where a password belongs to
+	localSource     = "local"
+	directorySource = "default"
 )
 
 func localOff() error {
@@ -66,23 +71,94 @@ func typed(fields ...typedField) (wrong []field) {
 	return wrong
 }
 
-// signInLocal signs a local user in. Nothing of what was typed may get into the log: it can be a password in the wrong
-// field.
-func (a *api) signInLocal(w http.ResponseWriter, r *http.Request) error {
-	if a.Local == nil {
+// typedSignIn is what somebody has typed to sign in.
+type typedSignIn struct {
+	Source   *string `json:"source"`
+	Username string  `json:"username"`
+	Password string  `json:"password"`
+	Code     string  `json:"code"`
+}
+
+// signInPassword signs somebody in with a password. Nothing of what was typed may get into the log: it can be a password in the
+// wrong field. The request names the source, and a password is never tried at another one.
+func (a *api) signInPassword(w http.ResponseWriter, r *http.Request) error {
+	if a.Local == nil && a.DirectoryUsers == nil { // before the body is read
 		return localOff()
 	}
-	var in struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		Code     string `json:"code"`
-	}
+	var in typedSignIn
 	if _, err := decodeUpTo(maxPublicBody, w, r, &in); err != nil {
 		return err
 	}
-	if wrong := typed(typedField{"username", in.Username, maxTyped}, typedField{"password", in.Password, maxTyped}, typedField{"code", in.Code, maxCode}); wrong != nil {
+	fields := []typedField{{"username", in.Username, maxTyped}, {"password", in.Password, maxTyped}}
+	switch source := in.Source; {
+	case source == nil || *source == localSource:
+		if a.Local == nil {
+			return localOff()
+		}
+		if wrong := typed(append(fields, typedField{"code", in.Code, maxCode})...); wrong != nil {
+			return invalid(wrong...)
+		}
+		return a.signInLocal(w, r, in)
+	case *source != directorySource:
+		return invalid(field{"source", "Use local or default."})
+	case a.DirectoryUsers == nil:
+		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no LDAP directory."}
+	case in.Code != "":
+		return invalid(field{"code", "Only local users have a code."})
+	}
+	if wrong := typed(fields...); wrong != nil {
 		return invalid(wrong...)
 	}
+	return a.signInDirectory(w, r, in)
+}
+
+// signInDirectory signs a user of the LDAP directory in.
+func (a *api) signInDirectory(w http.ResponseWriter, r *http.Request, in typedSignIn) error {
+	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
+	users := a.DirectoryUsers()
+	if users == nil {
+		a.Log.Error("nobody can sign in with the directory, because it has not answered yet", "correlation_id", source.CorrelationID)
+		return unavailable()
+	}
+	got, err := users.SignIn(r.Context(), signin.Attempt{Username: in.Username, Password: in.Password, Known: cookieValue(r, knownInDirectory), Session: sessionID(r)}, source)
+	var no *signin.RefusedError
+	var wait *signin.WaitError
+	switch {
+	case errors.As(err, &no):
+		more := []any{"source", "directory"}
+		if no.UserID != "" {
+			more = append(more, "user_id", no.UserID)
+		}
+		if no.Cause != nil {
+			a.Log.Error("a password was not checked by the directory", append(more, "reason", no.Reason, "error", no.Cause, "correlation_id", source.CorrelationID)...)
+		} else {
+			a.refusedSignIn(source, no.Reason, more...)
+		}
+		if no.Wait > 0 {
+			return tooManyAttempts(w, no.Wait)
+		}
+		return signInFailed()
+	case errors.As(err, &wait):
+		a.refusedSignIn(source, wait.Error())
+		return tooManyAttempts(w, wait.Wait)
+	case errors.Is(err, signin.ErrUnavailable):
+		a.Log.Error("sign-in with the directory failed", "error", err, "correlation_id", source.CorrelationID)
+		return unavailable()
+	case err != nil:
+		return err
+	}
+	http.SetCookie(w, cookie(sessionCookie, got.ID, a.Browsers.Sessions.Max))
+	http.SetCookie(w, cookie(knownInDirectory, got.Known, knownTime))
+	a.writeSession(w, http.StatusCreated, got.Session)
+	return nil
+}
+
+func tooManyAttempts(w http.ResponseWriter, wait time.Duration) error {
+	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+	return &problem{status: http.StatusTooManyRequests, code: "too_many_attempts", message: "There were too many attempts. Wait before you try again."}
+}
+
+func (a *api) signInLocal(w http.ResponseWriter, r *http.Request, in typedSignIn) error {
 	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout) // who hangs up must not get around the record of a failure
 	defer cancel()
@@ -110,8 +186,7 @@ func (a *api) signInLocal(w http.ResponseWriter, r *http.Request) error {
 func (a *api) localProblem(w http.ResponseWriter, source audit.Source, err error) error {
 	if wait := (*local.WaitError)(nil); errors.As(err, &wait) {
 		a.refusedSignIn(source, wait.Error())
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Wait.Seconds()))))
-		return &problem{status: http.StatusTooManyRequests, code: "too_many_attempts", message: "There were too many attempts. Wait before you try again."}
+		return tooManyAttempts(w, wait.Wait)
 	}
 	if no := (*local.InvalidError)(nil); errors.As(err, &no) {
 		return invalid(field{no.Field, no.Message})

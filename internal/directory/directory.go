@@ -121,7 +121,7 @@ type Directory struct {
 	roots   *x509.CertPool
 
 	users, looks *pool         // Read has connections of its own, so that the sign-in form cannot use them up.
-	passwords    chan struct{} // one for each password that is checked at the same time
+	passwords    chan struct{} // see Place
 
 	binding    chan struct{} // held while the password of the search account is sent
 	mu         sync.Mutex
@@ -298,6 +298,17 @@ func (d *Directory) Find(ctx context.Context, username string) (u User, err erro
 	return u, err
 }
 
+// Place waits until a password can be checked: only a few are at the same time. CheckPassword needs it. It comes before Find, so
+// that a busy directory gives the same answer for every username.
+func (d *Directory) Place(ctx context.Context) (done func(), err error) {
+	select {
+	case d.passwords <- struct{}{}:
+		return func() { <-d.passwords }, nil
+	case <-ctx.Done():
+		return nil, noAnswer(ctx.Err())
+	}
+}
+
 // CheckPassword sends a password to the directory once, on a new connection that is closed afterwards. ErrPassword is the only
 // "no". With another error than ErrNotSent, the directory may still have counted an attempt.
 //
@@ -314,12 +325,6 @@ func (d *Directory) CheckPassword(ctx context.Context, id, password string) (cha
 	raw, ok := d.rawID(id)
 	if !ok {
 		return notSent(ErrNotFound)
-	}
-	select {
-	case d.passwords <- struct{}{}:
-		defer func() { <-d.passwords }()
-	case <-ctx.Done():
-		return notSent(noAnswer(ctx.Err()))
 	}
 	c, err := d.connect(ctx)
 	if err != nil {

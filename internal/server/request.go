@@ -232,6 +232,9 @@ func (a *api) change(r *http.Request, c caller, f func(tx pgx.Tx) error) error {
 	if pg := (*pgconn.PgError)(nil); errors.As(err, &pg) && pg.Code == "40P01" { // deadlock_detected
 		err = run()
 	}
+	if errors.Is(err, access.ErrPasswordChanged) {
+		return a.unauthenticated(c.source, access.ErrPasswordChanged.Error(), "user_id", c.ID)
+	}
 	if errors.Is(err, access.ErrBlocked) {
 		return a.unauthenticated(c.source, "blocked", "user_id", c.ID)
 	}

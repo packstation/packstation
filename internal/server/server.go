@@ -21,6 +21,7 @@ import (
 	"github.com/packstation/packstation/internal/lookup"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/release"
+	"github.com/packstation/packstation/internal/signin"
 	"github.com/packstation/packstation/internal/submission"
 )
 
@@ -42,6 +43,9 @@ type Options struct {
 	Local *local.Users
 	// Directories are the LDAP directories in use. Nil: there is none. Sessions.Directory has to know the same ones.
 	Directories *lookup.Sources
+	// DirectoryUsers returns the sign-in for an LDAP directory, or nil as long as it has not answered. Nil: there is no directory.
+	// It needs Browsers and Directories.
+	DirectoryUsers func() *signin.Users
 	// CA is nil if there is no internal port, so no component can join.
 	CA *pki.CA
 	// Submissions are the uploaded files.
@@ -90,7 +94,7 @@ func (a *api) routes() []route {
 		{pattern: "GET " + callbackPath, public: a.answer(a.finishSignIn)},
 		{pattern: "GET " + callbackPath + "/{provider}", public: a.answer(a.finishSignIn)},
 		{pattern: "GET /api/v1/session", action: "session.read", handler: a.readSession},
-		{pattern: "POST /api/v1/session", public: a.answer(a.signInLocal)},
+		{pattern: "POST /api/v1/session", public: a.answer(a.signInPassword)},
 		{pattern: "GET /api/v1/sign-in-methods", public: a.answer(a.signInMethods)},
 		{pattern: "POST /api/v1/setup", public: a.answer(a.startSetup)},
 		{pattern: "POST /api/v1/setup/finish", public: a.answer(a.finishSetup)},

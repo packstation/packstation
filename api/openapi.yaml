@@ -303,7 +303,7 @@ paths:
     post:
       tags: [Sign-in]
       operationId: signInLocal
-      summary: Sign in as a local user
+      summary: Sign in with a username and a password
       description: |
         Only for browsers, because the answer is a session cookie. Automation uses a service account.
 
@@ -312,6 +312,13 @@ paths:
         A sign-in and a finished setup also set the cookie `__Host-packstation-known`, which is valid for one year. A browser that sends it for the same username has its own count of failed attempts. Those of others do not make it wait. A cookie that is not valid or for another user has no effect. Do not remove it when the user signs out.
 
         The answer is `404` if local users are turned off.
+
+        **Users of an LDAP directory** sign in with `source: default` and without `code`. The rules above apply with these differences:
+
+        - An unknown username, a wrong password, and a user who is blocked, disabled, expired or has to change the password get the same `400`, after 2 seconds or a multiple of that.
+        - Only a few wrong passwords for each entry are sent to the directory, fewer than it allows if it says when it locks an account. After that, the answer is `429` with the time to wait, also for usernames that do not exist.
+        - The cookie is `__Host-packstation-known-directory`.
+        - The answer is `503` if the directory cannot be used, and `404` if there is none.
       x-permission: none
       security: []
       requestBody:
@@ -320,18 +327,19 @@ paths:
           application/json:
             schema:
               type: object
-              required: [username, password, code]
+              required: [username, password]
               additionalProperties: false
               properties:
+                source: {type: string, enum: [local, default], default: local, description: "`local` for a local user, `default` for a user of the LDAP directory"}
                 username: {type: string, minLength: 1, maxLength: 255, examples: [jane]}
                 password: {type: string, minLength: 1, maxLength: 255, description: Counted in characters after Unicode normalization (NFC)}
-                code: {type: string, minLength: 1, maxLength: 16, description: The 6 digits of the authenticator app. Spaces are ignored., examples: ["492039"]}
+                code: {type: string, minLength: 1, maxLength: 16, description: "The 6 digits of the authenticator app. Spaces are ignored. Required for a local user, refused for all others.", examples: ["492039"]}
       responses:
         "201":
           description: Signed in. A session that the browser had before has ended.
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
-            Set-Cookie: {required: true, description: "The session cookie `__Host-packstation`, and `__Host-packstation-known` in a second header", schema: {type: string}}
+            Set-Cookie: {required: true, description: "The session cookie `__Host-packstation`, and `__Host-packstation-known` or `__Host-packstation-known-directory` in a second header", schema: {type: string}}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Session"}
@@ -2632,7 +2640,7 @@ components:
       description: "`too_many_attempts`: wait before the next attempt, also with the right password"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
-        Retry-After: {required: true, description: Seconds to wait, schema: {type: integer, minimum: 1, maximum: 900}}
+        Retry-After: {required: true, description: "Seconds to wait. At most 900 for a local user. For a user of an LDAP directory, it depends on the lockout settings of the directory.", schema: {type: integer, minimum: 1}}
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}

@@ -107,10 +107,10 @@ func (m *Sessions) StartLocal(ctx context.Context, userID, old string, claim Cla
 
 // StartDirectory signs a user of a directory in. As for a local user, there is no token. passwordChanged is from before the
 // password was checked. So a change at the same time ends the session.
-func (m *Sessions) StartDirectory(ctx context.Context, source, userID string, passwordChanged time.Time, old string, by audit.Source) (string, error) {
-	id, now := rand.Text(), m.now()
+func (m *Sessions) StartDirectory(ctx context.Context, source, userID string, passwordChanged time.Time, old string, by audit.Source) (string, Session, error) {
+	id, now := rand.Text(), m.now().UTC().Truncate(time.Microsecond) // as the database returns it
 	s := Session{UserID: userID, Token: auth.Token{Issuer: source, IssuedAt: now, Expires: now.Add(m.Max)}, Created: now, Seen: now, PasswordChanged: passwordChanged, hash: hash(id)}
-	return id, m.Store.Add(ctx, s, hash(old), now.Add(-m.Max), now.Add(-m.Idle), nil, by)
+	return id, s, m.Store.Add(ctx, s, hash(old), now.Add(-m.Max), now.Add(-m.Idle), nil, by)
 }
 
 // Ends returns when the session ends without another request, and when it ends at the latest.

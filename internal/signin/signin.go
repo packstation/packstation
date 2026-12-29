@@ -1,0 +1,387 @@
+// Package signin signs users of an LDAP directory in with their username and password.
+//
+// A stranger must not learn from it whether a username exists, and must not be able to lock an account. Both decide the
+// order of the steps in here.
+package signin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/attempts"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/directory"
+	"github.com/packstation/packstation/internal/lookup"
+	"github.com/packstation/packstation/internal/metrics"
+	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/session"
+)
+
+const (
+	failureStep = 2 * time.Second  // each refusal comes after a multiple of this
+	placeWait   = 2 * time.Second  // for other passwords that are checked
+	longest     = 45 * time.Second // the whole sign-in. The password has a shorter limit, see attempts.Attempt.
+	recordTime  = 5 * time.Second
+)
+
+// The reasons in the metric. Without an answer, the directory may have counted the attempt.
+const (
+	notSent  = "not_sent"
+	noAnswer = "no_answer"
+)
+
+// ErrUnavailable means that nobody can sign in with the directory at the moment.
+var ErrUnavailable = errors.New("sign-in with the directory is not possible")
+
+// RefusedError means that this person cannot sign in. The reason is only for the log and the audit trail.
+type RefusedError struct {
+	Reason string
+	UserID string        // empty if Packstation does not know them
+	Cause  error         // set: the check was not finished
+	Wait   time.Duration // before the next attempt with this username. It says nothing about whether the username exists.
+}
+
+func (e *RefusedError) Error() string { return e.Reason }
+func (e *RefusedError) Unwrap() error { return e.Cause }
+
+// WaitError means that there were too many attempts, and that this one was not checked.
+type WaitError struct{ Wait time.Duration }
+
+func (e *WaitError) Error() string { return "too many attempts" }
+
+// Source is a directory.Directory.
+type Source interface {
+	Place(ctx context.Context) (done func(), err error)
+	Find(ctx context.Context, username string) (directory.User, error)
+	CheckPassword(ctx context.Context, id, password string) (changed time.Time, err error)
+	ReadForSignIn(ctx context.Context, id string) (directory.User, []string, error)
+	ReadGroup(ctx context.Context, id string) (directory.Group, error)
+}
+
+// Settings are the settings of a sign-in with one directory.
+type Settings struct {
+	DB        *pgxpool.Pool
+	Sessions  *session.Sessions
+	Directory Source
+	Provider  access.Provider // with the permanent ID of the directory as the issuer
+	Domain    *attempts.Domain
+	Key       []byte // from access.KnownKey
+	// OwnGroups is set for Active Directory: the ID of a group contains the one of its domain, so no other directory has it.
+	OwnGroups bool
+	Name      string           // of the source in the metrics
+	Errors    *metrics.Counter // passwords that were not checked, with the labels source and reason
+	Log       *slog.Logger
+	Now       func() time.Time // for tests; nil: the clock
+}
+
+// Users are the users of one directory.
+type Users struct {
+	Settings
+	browsers attempts.Browsers
+	turns    attempts.Turns
+	memory   *attempts.Memory
+	names    attempts.Names
+	entries  attempts.Entries
+	step     time.Duration // failureStep, shorter in tests
+}
+
+// New returns the sign-in for the users of a directory.
+func New(s Settings) *Users {
+	for _, reason := range []string{notSent, noAnswer} {
+		s.Errors.Add(metrics.Labels("source", s.Name, "reason", reason), 0)
+	}
+	return &Users{
+		Settings: s, browsers: attempts.Browsers{Key: s.Key}, memory: attempts.NewMemory(s.Now), names: attempts.Names{Now: s.Now},
+		entries: attempts.Entries{DB: s.DB}, step: failureStep,
+	}
+}
+
+// Attempt is what a browser sends to sign in.
+type Attempt struct {
+	Username, Password string
+	Known              string // from Result, or anything
+	Session            string // the ID of the session that the browser had before
+}
+
+// Result is for the browser of somebody who has signed in.
+type Result struct {
+	ID      string // of the session
+	Session session.Session
+	Known   string // recognizes the browser at the next attempt
+}
+
+// SignIn checks the password and starts a session. The error is a *RefusedError, a *WaitError or ErrUnavailable if the person
+// cannot sign in. It goes on if the browser hangs up, so that no attempt is missing in the counts and in the audit trail.
+func (s *Users) SignIn(ctx context.Context, try Attempt, by audit.Source) (Result, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), longest)
+	defer cancel()
+	began := time.Now()
+	rules, err := s.Domain.Rules(ctx)
+	if err != nil {
+		return Result{}, unavailable(err)
+	}
+	name := strings.ToLower(try.Username)
+	browser, known := s.browsers.Read(try.Known)
+	strangers := attempts.Strangers(name, by.IP)
+	limits := strangers
+	if known {
+		limits = browser.Limits()
+	}
+
+	end, err := s.turns.Enter(ctx, limits)
+	if err != nil {
+		if no := (*RefusedError)(nil); errors.As(err, &no) { // the first of two clicks
+			err = no
+		} else {
+			err = &RefusedError{Reason: "another attempt from this browser is still running"}
+		}
+		s.pause(began)
+		return Result{}, err
+	}
+	r, err := s.signIn(ctx, try, by, rules, browser, known, limits, strangers)
+	no := (*RefusedError)(nil)
+	if !errors.As(err, &no) {
+		end(nil)
+		return r, err
+	}
+	// A valid cookie counts here, also if it is for somebody else: only the entry could tell, and that must not show.
+	no.Wait = s.names.Failed(try.Username, known, rules)
+	s.pause(began)
+	end(no) // after the pause: the second click gets the answer at the same time
+	return Result{}, no
+}
+
+func (s *Users) pause(began time.Time) { time.Sleep(s.step - time.Since(began)%s.step) }
+
+func unavailable(err error) error { return fmt.Errorf("%w: %w", ErrUnavailable, err) }
+
+func (s *Users) signIn(ctx context.Context, try Attempt, by audit.Source, rules attempts.Rules, browser attempts.Browser, known bool, limits, strangers []attempts.Limit) (r Result, err error) {
+	wait, cancel := context.WithTimeout(ctx, placeWait)
+	done, err := s.Directory.Place(wait)
+	cancel()
+	if err != nil {
+		return r, unavailable(err)
+	}
+	defer done()
+	if wait := s.memory.Begin(limits); wait > 0 {
+		return r, &WaitError{wait}
+	}
+	counted := [][]attempts.Limit{limits}
+	defer func() {
+		no := (*RefusedError)(nil)
+		for _, l := range counted {
+			switch {
+			case err == nil:
+				s.memory.Succeeded(l)
+			case !errors.As(err, &no): // the person did nothing wrong
+				s.memory.Undo(l)
+			}
+		}
+	}()
+
+	u, err := s.Directory.Find(ctx, try.Username)
+	partly := errors.As(err, new(*directory.AttributeError))
+	missing := partly || errors.Is(err, directory.ErrNotFound) || errors.Is(err, directory.ErrAmbiguous)
+	if err != nil && !missing {
+		return r, unavailable(err)
+	}
+	if known && (missing || !browser.Belongs(s.Provider.Issuer, u.ID)) { // the same for a username that does not exist
+		known = false
+		if wait := s.memory.Begin(strangers); wait > 0 {
+			return r, &WaitError{wait}
+		}
+		counted = append(counted, strangers)
+	}
+	if partly {
+		s.count(notSent)
+		return r, &RefusedError{Reason: "the entry of the user cannot be read completely", Cause: err}
+	} else if missing {
+		return r, &RefusedError{Reason: err.Error()}
+	}
+	person, err := access.ReadNewcomer(ctx, s.DB, s.Provider, u.ID)
+	if err != nil {
+		return r, err
+	}
+	by.Actor = audit.Actor{Type: audit.User, ID: person.ID, Name: person.Name, Source: s.Provider.Issuer}
+	refuse := func(reason string, cause error) (Result, error) {
+		if person.ID != "" { // for others there is only the log, or a stranger could fill the audit trail
+			if err := s.record(ctx, by, reason); err != nil {
+				return Result{}, err
+			}
+		}
+		return Result{}, &RefusedError{Reason: reason, UserID: person.ID, Cause: cause}
+	}
+	if reason := inactive(u); reason != "" {
+		return refuse(reason, nil)
+	}
+
+	changed, reason, cause, err := s.check(ctx, u.ID, try.Password, known, rules)
+	if err != nil {
+		return r, err
+	} else if reason != "" {
+		return refuse(reason, cause)
+	}
+
+	// The password was correct. From here on, the answer can say more.
+	if person, err = access.ReadNewcomer(ctx, s.DB, s.Provider, u.ID); err != nil {
+		return r, err
+	}
+	u, groups, err := s.Directory.ReadForSignIn(ctx, u.ID)
+	found, err := lookup.Answer(person.Now, s.Provider.Prefix, person.Groups, u, groups, err)
+	if err != nil {
+		return r, unavailable(err)
+	}
+	if found.State == access.NotFound {
+		return refuse("the user is not in the directory any more", nil)
+	} else if reason := inactive(u); reason != "" {
+		return refuse(reason, nil)
+	}
+	// The answer can be from another server with another date. The session has to be as new as the stored answer, or it ends.
+	found.PasswordChanged = changed
+	if person.Successor {
+		if err := s.takeOver(ctx, by); err != nil {
+			return r, err
+		}
+	}
+	return s.start(ctx, try, by, u.ID, found, refuse)
+}
+
+// inactive returns why somebody who is in the directory cannot sign in, or nothing.
+func inactive(u directory.User) string {
+	switch {
+	case u.Disabled:
+		return "the user is disabled in the directory"
+	case u.Expired:
+		return "the user is expired in the directory"
+	case u.MustChange:
+		return "the password has to be changed in the directory"
+	}
+	return ""
+}
+
+// check sends the password. reason is why it was refused. Every problem of the directory is a refusal too, with its cause: some
+// servers have another answer for an account that is locked, and it would say that the username exists.
+func (s *Users) check(ctx context.Context, entry, password string, known bool, rules attempts.Rules) (changed time.Time, reason string, cause, err error) {
+	a, err := s.entries.Begin(ctx, s.Provider.Issuer, entry, known, rules)
+	if errors.Is(err, attempts.ErrNoneLeft) || errors.Is(err, attempts.ErrAnother) {
+		return changed, err.Error(), nil, nil
+	} else if err != nil {
+		return changed, "", nil, err
+	}
+	sending, cancel := a.Context(ctx)
+	defer cancel()
+	changed, err = s.Directory.CheckPassword(sending, entry, password)
+	switch {
+	case err == nil:
+		return changed, "", nil, a.TakeBack(ctx)
+	case errors.Is(err, directory.ErrNotSent):
+		if back := a.TakeBack(ctx); back != nil {
+			return changed, "", nil, back
+		}
+		if errors.Is(err, directory.ErrPassword) {
+			return changed, "the password cannot be one", nil, nil
+		}
+		s.count(notSent)
+		return changed, "the password was not checked", err, nil
+	case errors.Is(err, directory.ErrPassword):
+		return changed, "wrong password", nil, a.Wrong(ctx)
+	}
+	s.count(noAnswer)
+	return changed, "the directory did not answer", err, nil // it may have counted the attempt
+}
+
+// count is for an admin: the person only learns that they are not signed in.
+func (s *Users) count(reason string) {
+	s.Errors.Add(metrics.Labels("source", s.Name, "reason", reason), 1)
+}
+
+// start makes the user, if this is their first sign-in, and the session.
+func (s *Users) start(ctx context.Context, try Attempt, by audit.Source, entry string, found access.Lookup, refuse func(string, error) (Result, error)) (Result, error) {
+	t := auth.Token{
+		Issuer: s.Provider.Issuer, Prefix: s.Provider.Prefix, Claim: s.Provider.Claim, Subject: entry, Name: found.Name, Emails: found.Emails, Groups: found.Groups, IssuedAt: found.Start,
+	}
+	if len(t.Emails) > 0 {
+		t.Email = t.Emails[0]
+	}
+	user, err := access.Identify(ctx, s.DB, t, false)
+	by.Actor.ID, by.Actor.Name = user.ID, user.Name
+	if err == nil {
+		err = access.StoreLookup(ctx, s.DB, s.Provider.Issuer, user.ID, found)
+	}
+	r := Result{Known: s.browsers.New(s.Provider.Issuer, entry)}
+	if err == nil {
+		r.ID, r.Session, err = s.Sessions.StartDirectory(ctx, s.Provider.Issuer, user.ID, found.PasswordChanged, try.Session, by)
+	}
+	var other *access.OtherDirectoryError
+	switch {
+	case errors.Is(err, access.ErrBlocked):
+		return refuse("the user is blocked, not active in the directory any more, or has a new password", nil)
+	case errors.As(err, &other):
+		s.Log.Error("a user cannot sign in, because a group in the directory belongs to the previous directory. Leave it out with groupFilter, or see the guide if this directory is a copy of the previous one.",
+			"user_id", user.ID, "group", other.Group, "previous", other.Directory, "directory", s.Provider.Issuer)
+		return Result{}, unavailable(err)
+	case errors.Is(err, access.ErrNoSource):
+		return Result{}, unavailable(err)
+	case err != nil:
+		return Result{}, err
+	}
+	return r, nil
+}
+
+func (s *Users) record(ctx context.Context, by audit.Source, reason string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTime)
+	defer cancel()
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		return audit.Record(ctx, tx, audit.Event{Source: by, Action: "session.create", Result: audit.Refused, Reason: reason})
+	})
+}
+
+// takeOver gives the names of the groups to this directory, which has replaced the previous one. If it has one of the previous
+// groups, it is a copy with the same users. Then a command on the host is right, and nobody can sign in before it.
+func (s *Users) takeOver(ctx context.Context, by audit.Source) error {
+	by.Actor = audit.Actor{Type: audit.System}
+	for range 3 { // groups can be added during the search
+		groups, err := access.GroupsToSearch(ctx, s.DB, s.Provider)
+		if err != nil {
+			return err
+		}
+		for _, name := range groups {
+			if s.OwnGroups {
+				break
+			}
+			_, err := s.Directory.ReadGroup(ctx, strings.TrimPrefix(name, s.Provider.Prefix))
+			if errors.Is(err, directory.ErrNotFound) {
+				continue
+			}
+			if err == nil || errors.Is(err, directory.ErrAmbiguous) {
+				s.Log.Error("nobody can sign in with the directory, because it is a copy of the previous one. Run packstation move-sign-in and restart the server.", "group", name, "directory", s.Provider.Issuer)
+				err = errors.New("the directory is a copy of the previous one")
+			}
+			return unavailable(err)
+		}
+		err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+			inForce, err := policy.InForce(ctx, tx)
+			if err != nil {
+				return err
+			}
+			p, err := policy.Parse(inForce.Document)
+			if err != nil {
+				return err
+			}
+			return access.TakeOver(ctx, tx, s.Provider, groups, p.RulesByGroup(), by)
+		})
+		if !errors.Is(err, access.ErrNotSearched) {
+			return err
+		}
+	}
+	return unavailable(access.ErrNotSearched)
+}

@@ -24,15 +24,16 @@ import (
 
 const (
 	// Browsers accept a name that starts with __Host- only from this host over HTTPS, and never from a subdomain.
-	sessionCookie = "__Host-packstation"
-	attemptCookie = "__Host-packstation-sign-in-" // and the start of the state, so several tabs can sign in at once
-	attemptTime   = 10 * time.Minute
-	knownCookie   = "__Host-packstation-known" // a local user has signed in with this browser before
-	knownTime     = 365 * 24 * time.Hour
-	callbackPath  = "/sign-in/callback"
-	signInPage    = "/sign-in/local" // of the UI, where a person chooses how to sign in
-	maxAttempts   = 5                // cookies at the same time; proxies often accept only 8 KB of them
-	maxReturn     = 1024
+	sessionCookie    = "__Host-packstation"
+	attemptCookie    = "__Host-packstation-sign-in-" // and the start of the state, so several tabs can sign in at once
+	attemptTime      = 10 * time.Minute
+	knownCookie      = "__Host-packstation-known"           // a local user has signed in with this browser before
+	knownInDirectory = "__Host-packstation-known-directory" // the same for a user of the LDAP directory. One browser can have both.
+	knownTime        = 365 * 24 * time.Hour
+	callbackPath     = "/sign-in/callback"
+	signInPage       = "/sign-in/local" // of the UI, where a person chooses how to sign in
+	maxAttempts      = 5                // cookies at the same time; proxies often accept only 8 KB of them
+	maxReturn        = 1024
 )
 
 // Browsers is the sign-in with a browser.

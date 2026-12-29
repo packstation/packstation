@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -10,14 +11,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/attempts"
 	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/directory"
 	"github.com/packstation/packstation/internal/lookup"
 	"github.com/packstation/packstation/internal/metrics"
 	"github.com/packstation/packstation/internal/session"
+	"github.com/packstation/packstation/internal/signin"
 )
 
 // ldap is a directory that a test can change.
@@ -97,7 +102,7 @@ func TestSessionOfADirectoryUser(t *testing.T) {
 			user, all := withDirectory(t, s.db, l, access.Provider{Issuer: s.provider.URL, Claim: "sub"})
 			s.options.Directories, s.sessions.Directory = all, all.Has
 			s.Handler = checkContract(t, Handler(s.options))
-			id, err := s.sessions.StartDirectory(t.Context(), "d1", user, changed, "", operator)
+			id, _, err := s.sessions.StartDirectory(t.Context(), "d1", user, changed, "", operator)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +112,7 @@ func TestSessionOfADirectoryUser(t *testing.T) {
 				t.Fatalf("before: %d %s", a.Code, a.Body)
 			}
 			// The next sign-in replaces the session. The answer about the user is stored by now.
-			if j[sessionCookie], err = s.sessions.StartDirectory(t.Context(), "d1", user, changed, id, operator); err != nil {
+			if j[sessionCookie], _, err = s.sessions.StartDirectory(t.Context(), "d1", user, changed, id, operator); err != nil {
 				t.Fatal(err)
 			}
 			l.set(func() { tt.change(l) })
@@ -129,7 +134,7 @@ func TestSessionOfADirectoryUser(t *testing.T) {
 func TestSessionWithoutTheDirectory(t *testing.T) {
 	s := newSite(t)
 	user, _ := withDirectory(t, s.db, &ldap{}, access.Provider{Issuer: s.provider.URL, Claim: "sub"})
-	id, err := s.sessions.StartDirectory(t.Context(), "d1", user, time.Time{}, "", operator)
+	id, _, err := s.sessions.StartDirectory(t.Context(), "d1", user, time.Time{}, "", operator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +159,7 @@ func TestDirectoryDuringADownload(t *testing.T) {
 			l := &ldap{groups: []string{"g1"}}
 			user, all := withDirectory(t, s.db, l, access.Provider{Issuer: "i"})
 			sessions := &session.Sessions{Store: session.Database{Pool: s.db}, Idle: twoHours, Max: 12 * time.Hour, Directory: all.Has, Log: slog.New(slog.DiscardHandler)}
-			id, err := sessions.StartDirectory(t.Context(), "d1", user, time.Time{}, "", operator)
+			id, _, err := sessions.StartDirectory(t.Context(), "d1", user, time.Time{}, "", operator)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -187,6 +192,26 @@ func TestDirectoryDuringADownload(t *testing.T) {
 	}
 }
 
+// The password is changed after the request was identified, and before it changes something.
+func TestNewPasswordDuringAChange(t *testing.T) {
+	s := newSite(t)
+	changed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	user, _ := withDirectory(t, s.db, &ldap{}, access.Provider{Issuer: s.provider.URL, Claim: "sub"})
+	if err := access.StoreLookup(t.Context(), s.db, "d1", user, access.Lookup{Start: time.Now().Add(-time.Minute), State: access.Active, PasswordChanged: changed}); err != nil {
+		t.Fatal(err)
+	}
+	a := &api{s.options}
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "/", nil)
+	err := a.change(r, caller{User: access.User{ID: user, Source: "d1", PasswordChanged: changed.Add(-time.Second)}}, func(pgx.Tx) error {
+		t.Error("the change was made")
+		return nil
+	})
+	var no *problem
+	if !errors.As(err, &no) || no.status != 401 || !strings.Contains(s.log.String(), access.ErrPasswordChanged.Error()) || strings.Contains(s.log.String(), "blocked") {
+		t.Errorf("got %v, log: %s", err, s.log)
+	}
+}
+
 // A request that has waited for others of the user is identified twice. The directory is asked once, and a silent one does
 // not hold the request up a second time.
 func TestDirectoryAfterAWait(t *testing.T) {
@@ -205,7 +230,7 @@ func TestDirectoryAfterAWait(t *testing.T) {
 			l := &ldap{groups: []string{"g1"}}
 			user, all := withDirectory(t, s.db, l, access.Provider{Issuer: "i"})
 			sessions := &session.Sessions{Store: session.Database{Pool: s.db}, Idle: twoHours, Max: 12 * time.Hour, Directory: all.Has, Log: slog.New(slog.DiscardHandler)}
-			id, err := sessions.StartDirectory(t.Context(), "d1", user, time.Time{}, "", operator)
+			id, _, err := sessions.StartDirectory(t.Context(), "d1", user, time.Time{}, "", operator)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -258,4 +283,102 @@ func TestDirectoryAfterAWait(t *testing.T) {
 			}
 		})
 	}
+}
+
+// passwords is a directory with one user.
+type passwords struct{ *ldap }
+
+func (p passwords) Place(context.Context) (func(), error) { return func() {}, nil }
+
+func (p passwords) Find(_ context.Context, username string) (directory.User, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if username != "ann" && p.err == nil {
+		return directory.User{}, directory.ErrNotFound
+	}
+	return p.user, p.err
+}
+
+func (p passwords) CheckPassword(_ context.Context, _, password string) (time.Time, error) {
+	if password != "right" {
+		return time.Time{}, directory.ErrPassword
+	}
+	return p.user.PasswordChanged, nil
+}
+
+func (p passwords) ReadForSignIn(ctx context.Context, id string) (directory.User, []string, error) {
+	return p.Read(ctx, id)
+}
+
+func (p passwords) ReadGroup(context.Context, string) (directory.Group, error) {
+	return directory.Group{}, directory.ErrNotFound
+}
+
+func TestSignInWithADirectory(t *testing.T) {
+	s := newSite(t)
+	l := &ldap{user: directory.User{ID: "ann", Name: "Ann"}, groups: []string{"g1"}}
+	user, all := withDirectory(t, s.db, l, access.Provider{Issuer: s.provider.URL, Claim: "sub"})
+	post := func(j jar, body string) answer {
+		t.Helper()
+		return j.send(t, s, "POST", "/api/v1/session", body)
+	}
+	expect(t, "without a directory", post(jar{}, `{"source":"default","username":"ann","password":"right"}`), 404, "not_found")
+
+	users := signin.New(signin.Settings{
+		DB: s.db, Sessions: s.sessions, Directory: passwords{l}, Provider: access.Provider{Issuer: "d1", Claim: "entryUUID", Prefix: "ldap:", Directory: true}, Key: []byte("key"), Errors: &metrics.Counter{}, Log: s.options.Log,
+		Domain: &attempts.Domain{Configured: attempts.Rules{Attempts: 3, Quiet: time.Hour}, Log: s.options.Log, Lockout: func(context.Context) (directory.Lockout, error) {
+			return directory.Lockout{}, nil
+		}},
+	})
+	var answered *signin.Users
+	s.options.Directories, s.sessions.Directory, s.options.DirectoryUsers = all, all.Has, func() *signin.Users { return answered }
+	s.Handler = checkContract(t, Handler(s.options))
+	expect(t, "before the directory has answered", post(jar{}, `{"source":"default","username":"ann","password":"right"}`), 503, "unavailable")
+	answered = users
+
+	for body, code := range map[string]int{
+		`{"username":"ann","password":"right","code":"123456"}`:                    404, // local users are turned off, and the password goes nowhere else
+		`{"source":"local","username":"ann","password":"right","code":"123456"}`:   404,
+		`{"source":"other","username":"ann","password":"right"}`:                   422,
+		`{"source":"default","username":"ann","password":"right","code":"123456"}`: 422,
+		`{"source":"default","username":"ann","password":""}`:                      422,
+		`{"source":"default","username":"","password":"right"}`:                    422,
+	} {
+		if a := post(jar{}, body); a.Code != code {
+			t.Errorf("%s: %d %s", body, a.Code, a.Body)
+		}
+	}
+
+	j := jar{}
+	wrong, unknown := post(j, `{"source":"default","username":"ann","password":"typed wrong"}`), post(j, `{"source":"default","username":"typed name","password":"right"}`)
+	expect(t, "wrong", wrong, 400, "sign_in_failed")
+	expect(t, "unknown", unknown, 400, "sign_in_failed")
+	again := post(j, `{"source":"default","username":"ann","password":"typed wrong"}`)
+	expect(t, "again", again, 429, "too_many_attempts")
+	if got := again.Header().Get("Retry-After"); got != "3600" {
+		t.Errorf("wait for %s seconds", got)
+	}
+	if len(j) != 0 {
+		t.Errorf("cookies: %v", j)
+	}
+	if strings.Contains(s.log.String(), "typed") {
+		t.Errorf("the log has what was typed: %s", s.log)
+	}
+
+	dbtest.AsOwner(t, s.db, "DELETE FROM directory_attempts")
+	in := post(j, `{"source":"default","username":"ann","password":"right"}`)
+	expect(t, "right", in, 201, "")
+	if len(j) != 2 || j[sessionCookie] == "" || j[knownInDirectory] == "" || strings.Contains(in.Body.String(), j[sessionCookie]) {
+		t.Errorf("cookies: %v, %s", j, in.Body)
+	}
+	if a := j.call(t, s, "GET", "/api/v1/me"); a.Code != 200 || a.body["id"] != user {
+		t.Errorf("me: %s", a.Body)
+	}
+	for range 2 { // all that strangers have
+		post(jar{}, `{"source":"default","username":"ann","password":"typed wrong"}`)
+	}
+	expect(t, "a stranger", post(jar{}, `{"source":"default","username":"ann","password":"right"}`), 429, "too_many_attempts")
+	expect(t, "the known browser", post(jar{knownInDirectory: j[knownInDirectory]}, `{"source":"default","username":"ann","password":"right"}`), 201, "")
+	l.set(func() { l.err = directory.ErrNoAnswer })
+	expect(t, "down", post(jar{}, `{"source":"default","username":"ann","password":"right"}`), 503, "unavailable")
 }

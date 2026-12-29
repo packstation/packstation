@@ -28,6 +28,7 @@ type Central struct {
 	Providers    map[string]bool             // by the ID of each identity provider, whether it is in use
 	Outdated     func() map[string]float64   // by the name of each LDAP directory, see lookup.Lookups
 	Lookups      *Counter                    // failed ones, with the labels source and reason
+	Passwords    *Counter                    // those that a directory did not check, with the labels source and reason
 	Log          *slog.Logger
 }
 
@@ -84,6 +85,9 @@ func (m *Central) Write(ctx context.Context, p *Page) {
 	}
 	if m.Lookups != nil {
 		p.Counter("packstation_directory_lookup_errors_total", "Lookups of users in the LDAP directory that have failed.", m.Lookups)
+	}
+	if m.Passwords != nil {
+		p.Counter("packstation_directory_password_errors_total", "Sign-ins that failed because the LDAP directory did not check the password.", m.Passwords)
 	}
 	p.Counter("packstation_job_failed_attempts_total", "Attempts of jobs that have failed.", m.Failed)
 }
