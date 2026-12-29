@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/database/dbtest"
@@ -243,6 +244,46 @@ func TestStatementsAreNotCompiled(t *testing.T) {
 	var jit string
 	if err := dbtest.New(t).QueryRow(t.Context(), "SHOW jit").Scan(&jit); err != nil || jit != "off" {
 		t.Errorf("got %q, %v", jit, err)
+	}
+}
+
+func TestOwnPlan(t *testing.T) {
+	cfg := dbtest.New(t).Config()
+	cfg.MaxConns = 1 // PostgreSQL counts the executions for each connection
+	db, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// A query that was ended must not break the next ones on its connection.
+	sleep := func(ctx context.Context, seconds float64) error {
+		_, err := db.Exec(ctx, "SELECT pg_sleep($1)", database.OwnPlan, seconds)
+		return err
+	}
+	if _, err := db.Exec(t.Context(), "SET statement_timeout = '200ms'"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := sleep(t.Context(), 5); err == nil {
+			t.Error("no error from the time limit of the database")
+		}
+		if err := sleep(t.Context(), 0); err != nil {
+			t.Error("after the time limit: ", err)
+		}
+	}
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := sleep(short, 0.15); err == nil {
+		t.Error("no error from a request that has ended")
+	}
+	for range 8 {
+		if err := sleep(t.Context(), 0); err != nil {
+			t.Error("after a request that has ended: ", err)
+		}
+	}
+	var named int
+	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE 'SELECT pg_sleep%'").Scan(&named); err != nil || named != 0 {
+		t.Errorf("%d named statements, want none: %v", named, err)
 	}
 }
 
