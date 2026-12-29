@@ -1,0 +1,46 @@
+config:
+  ui:
+    publicUrl: https://packstation.localhost:@PORT@
+  auth:
+    local: {enabled: true}
+    oidc:
+      issuer: https://keycloak.localhost:@KEYCLOAK_PORT@/realms/example-corp
+      apiAudiences: [packstation]
+      clientId: packstation-ui
+      scopes: [openid, profile, email]
+      name: Example Corp
+      everyone: true
+    additionalProviders:
+      - id: northwind
+        name: Northwind
+        issuer: https://keycloak.localhost:@KEYCLOAK_PORT@/realms/northwind
+        apiAudiences: [packstation]
+        clientId: packstation-ui
+        scopes: [openid, profile, email]
+        groupPrefix: "northwind:"
+        everyone: false
+  uploads: {maxBytes: 20000000, maxTotalBytes: 2000000000}
+  storage:
+    quarantine:
+      s3: {endpoint: "https://s3.s3.svc:7070", bucket: packstation-quarantine}
+    release:
+      s3: {endpoint: "https://s3.s3.svc:7070", bucket: packstation-release}
+secrets:
+  database: packstation-database
+  oidcClient: packstation-oidc
+  additionalProviders: {northwind: packstation-northwind}
+  quarantineS3: packstation-s3
+  releaseS3: packstation-s3
+tls: {secret: packstation-tls}
+trustedCAs:
+  - {configMap: test-ca, key: ca.crt}
+internal: {namespaces: [packstation-worker]}
+storage: {className: test}
+networkPolicy:
+  egress:
+    - ports: [{port: 5432}] # PostgreSQL
+    - ports: [{port: 8443}] # the port of the Keycloak pod, not of its Service
+    - ports: [{port: 7070}] # S3
+resources:
+  requests: {cpu: 50m, memory: 48Mi}
+  limits: {cpu: "2", memory: 256Mi}

@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: Service
+metadata: {name: keycloak, namespace: keycloak}
+spec:
+  type: NodePort
+  selector: {app: keycloak}
+  # The same port as in the browser, so that the issuer is the same for both.
+  ports: [{port: @KEYCLOAK_PORT@, targetPort: 8443, nodePort: 30444}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: keycloak, namespace: keycloak}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: keycloak}}
+  template:
+    metadata: {labels: {app: keycloak}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.4
+          args: [start-dev, --import-realm, --https-certificate-file=/certs/tls.crt, --https-certificate-key-file=/certs/tls.key, "--hostname=https://keycloak.localhost:@KEYCLOAK_PORT@"]
+          env:
+            - {name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin}
+            - {name: KC_BOOTSTRAP_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: keycloak-admin, key: password}}}
+            - {name: JAVA_OPTS_KC_HEAP, value: "-Xms64m -Xmx320m"}
+          ports: [{containerPort: 8443}]
+          readinessProbe: {httpGet: {path: /realms/northwind/.well-known/openid-configuration, port: 8443, scheme: HTTPS}, periodSeconds: 5, timeoutSeconds: 5}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 450Mi}, limits: {memory: 700Mi}}
+          volumeMounts:
+            - {name: certs, mountPath: /certs, readOnly: true}
+            - {name: realms, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+        - {name: certs, secret: {secretName: keycloak-tls}}
+        - {name: realms, secret: {secretName: keycloak-realms}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: keycloak, namespace: keycloak}
+spec:
+  podSelector: {matchLabels: {app: keycloak}}
+  policyTypes: [Ingress, Egress]
+  ingress: [{ports: [{port: 8443}]}]
