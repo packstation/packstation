@@ -91,17 +91,22 @@ type Users struct {
 	memory   *attempts.Memory
 	names    attempts.Names
 	entries  attempts.Entries
+	events   *events
 	step     time.Duration // failureStep, shorter in tests
 }
 
 // New returns the sign-in for the users of a directory.
 func New(s Settings) *Users {
+	now := s.Now
+	if now == nil {
+		now = time.Now
+	}
 	for _, reason := range []string{notSent, noAnswer} {
 		s.Errors.Add(metrics.Labels("source", s.Name, "reason", reason), 0)
 	}
 	return &Users{
 		Settings: s, browsers: attempts.Browsers{Key: s.Key}, memory: attempts.NewMemory(s.Now), names: attempts.Names{Now: s.Now},
-		entries: attempts.Entries{DB: s.DB}, step: failureStep,
+		entries: attempts.Entries{DB: s.DB}, events: &events{now: now, all: map[kind]*recorded{}}, step: failureStep,
 	}
 }
 
@@ -189,7 +194,7 @@ func (s *Users) signIn(ctx context.Context, try Attempt, by audit.Source, rules 
 	}()
 
 	u, err := s.Directory.Find(ctx, try.Username)
-	partly := errors.As(err, new(*directory.AttributeError))
+	partly := errors.As(err, new(*directory.AttributeError)) && !errors.Is(err, directory.ErrNoAnswer) // or it is the top entry
 	missing := partly || errors.Is(err, directory.ErrNotFound) || errors.Is(err, directory.ErrAmbiguous)
 	if err != nil && !missing {
 		return r, unavailable(err)
@@ -212,23 +217,15 @@ func (s *Users) signIn(ctx context.Context, try Attempt, by audit.Source, rules 
 		return r, err
 	}
 	by.Actor = audit.Actor{Type: audit.User, ID: person.ID, Name: person.Name, Source: s.Provider.Issuer}
-	refuse := func(reason string, cause error) (Result, error) {
-		if person.ID != "" { // for others there is only the log, or a stranger could fill the audit trail
-			if err := s.record(ctx, by, reason); err != nil {
-				return Result{}, err
-			}
-		}
-		return Result{}, &RefusedError{Reason: reason, UserID: person.ID, Cause: cause}
-	}
 	if reason := inactive(u); reason != "" {
-		return refuse(reason, nil)
+		return s.refuse(ctx, by, refusal{reason: reason})
 	}
 
-	changed, reason, cause, err := s.check(ctx, u.ID, try.Password, known, rules)
+	changed, no, err := s.check(ctx, u.ID, try.Password, known, rules)
 	if err != nil {
 		return r, err
-	} else if reason != "" {
-		return refuse(reason, cause)
+	} else if no != nil {
+		return s.refuse(ctx, by, *no)
 	}
 
 	// The password was correct. From here on, the answer can say more.
@@ -241,9 +238,9 @@ func (s *Users) signIn(ctx context.Context, try Attempt, by audit.Source, rules 
 		return r, unavailable(err)
 	}
 	if found.State == access.NotFound {
-		return refuse("the user is not in the directory any more", nil)
+		return s.refuse(ctx, by, refusal{reason: "the user is not in the directory any more", sent: true})
 	} else if reason := inactive(u); reason != "" {
-		return refuse(reason, nil)
+		return s.refuse(ctx, by, refusal{reason: reason, sent: true})
 	}
 	// The answer can be from another server with another date. The session has to be as new as the stored answer, or it ends.
 	found.PasswordChanged = changed
@@ -252,7 +249,27 @@ func (s *Users) signIn(ctx context.Context, try Attempt, by audit.Source, rules 
 			return r, err
 		}
 	}
-	return s.start(ctx, try, by, u.ID, found, refuse)
+	return s.start(ctx, try, by, u.ID, found)
+}
+
+// refusal is why somebody who is in the directory cannot sign in.
+type refusal struct {
+	reason string
+	cause  error // see RefusedError
+	sent   bool  // the directory got the password
+}
+
+// refuse records that somebody whom Packstation knows cannot sign in. For others there is only the log, or a stranger could
+// fill the audit trail.
+func (s *Users) refuse(ctx context.Context, by audit.Source, no refusal) (Result, error) {
+	if by.Actor.ID != "" {
+		if more, ok := s.events.next(kind{by.Actor.ID, no.sent}); ok {
+			if err := s.record(ctx, by, no.reason+more); err != nil {
+				return Result{}, err
+			}
+		}
+	}
+	return Result{}, &RefusedError{Reason: no.reason, UserID: by.Actor.ID, Cause: no.cause}
 }
 
 // inactive returns why somebody who is in the directory cannot sign in, or nothing.
@@ -268,35 +285,35 @@ func inactive(u directory.User) string {
 	return ""
 }
 
-// check sends the password. reason is why it was refused. Every problem of the directory is a refusal too, with its cause: some
-// servers have another answer for an account that is locked, and it would say that the username exists.
-func (s *Users) check(ctx context.Context, entry, password string, known bool, rules attempts.Rules) (changed time.Time, reason string, cause, err error) {
+// check sends the password. Every problem of the directory is a refusal too, with its cause: some servers have another answer
+// for an account that is locked, and it would say that the username exists.
+func (s *Users) check(ctx context.Context, entry, password string, known bool, rules attempts.Rules) (changed time.Time, no *refusal, err error) {
 	a, err := s.entries.Begin(ctx, s.Provider.Issuer, entry, known, rules)
 	if errors.Is(err, attempts.ErrNoneLeft) || errors.Is(err, attempts.ErrAnother) {
-		return changed, err.Error(), nil, nil
+		return changed, &refusal{reason: err.Error()}, nil
 	} else if err != nil {
-		return changed, "", nil, err
+		return changed, nil, err
 	}
 	sending, cancel := a.Context(ctx)
 	defer cancel()
 	changed, err = s.Directory.CheckPassword(sending, entry, password)
 	switch {
 	case err == nil:
-		return changed, "", nil, a.TakeBack(ctx)
+		return changed, nil, a.TakeBack(ctx)
 	case errors.Is(err, directory.ErrNotSent):
 		if back := a.TakeBack(ctx); back != nil {
-			return changed, "", nil, back
+			return changed, nil, back
 		}
 		if errors.Is(err, directory.ErrPassword) {
-			return changed, "the password cannot be one", nil, nil
+			return changed, &refusal{reason: "the password cannot be one"}, nil
 		}
 		s.count(notSent)
-		return changed, "the password was not checked", err, nil
+		return changed, &refusal{reason: "the password was not checked", cause: err}, nil
 	case errors.Is(err, directory.ErrPassword):
-		return changed, "wrong password", nil, a.Wrong(ctx)
+		return changed, &refusal{reason: "wrong password", sent: true}, a.Wrong(ctx)
 	}
 	s.count(noAnswer)
-	return changed, "the directory did not answer", err, nil // it may have counted the attempt
+	return changed, &refusal{reason: "the directory did not answer", cause: err, sent: true}, nil // it may have counted the attempt
 }
 
 // count is for an admin: the person only learns that they are not signed in.
@@ -305,7 +322,7 @@ func (s *Users) count(reason string) {
 }
 
 // start makes the user, if this is their first sign-in, and the session.
-func (s *Users) start(ctx context.Context, try Attempt, by audit.Source, entry string, found access.Lookup, refuse func(string, error) (Result, error)) (Result, error) {
+func (s *Users) start(ctx context.Context, try Attempt, by audit.Source, entry string, found access.Lookup) (Result, error) {
 	t := auth.Token{
 		Issuer: s.Provider.Issuer, Prefix: s.Provider.Prefix, Claim: s.Provider.Claim, Subject: entry, Name: found.Name, Emails: found.Emails, Groups: found.Groups, IssuedAt: found.Start,
 	}
@@ -324,7 +341,7 @@ func (s *Users) start(ctx context.Context, try Attempt, by audit.Source, entry s
 	var other *access.OtherDirectoryError
 	switch {
 	case errors.Is(err, access.ErrBlocked):
-		return refuse("the user is blocked, not active in the directory any more, or has a new password", nil)
+		return s.refuse(ctx, by, refusal{reason: "the user is blocked, not active in the directory any more, or has a new password", sent: true})
 	case errors.As(err, &other):
 		s.Log.Error("a user cannot sign in, because a group in the directory belongs to the previous directory. Leave it out with groupFilter, or see the guide if this directory is a copy of the previous one.",
 			"user_id", user.ID, "group", other.Group, "previous", other.Directory, "directory", s.Provider.Issuer)

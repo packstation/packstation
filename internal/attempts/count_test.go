@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +154,28 @@ func TestDomain(t *testing.T) {
 		t.Errorf("a directory that never says it: %v, %v", got, err)
 	}
 
+	// The quiet time is stored each time the rules are read, without the configured one. An error is no reason to stop.
+	var kept []time.Duration
+	broken := errors.New("no database")
+	keep := &Domain{Configured: usual, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }, Lockout: func(context.Context) (directory.Lockout, error) {
+		return directory.Lockout{Threshold: 10, Window: 24 * time.Hour}, nil
+	}, KeepQuiet: func(_ context.Context, quiet time.Duration) error {
+		kept = append(kept, quiet)
+		return broken
+	}}
+	for _, step := range []time.Duration{0, retryKnown - time.Second, time.Second, readAgain} {
+		now = now.Add(step)
+		if step == time.Second {
+			broken = nil
+		}
+		if got, err := keep.Rules(t.Context()); err != nil || got.Quiet != 24*time.Hour+time.Minute {
+			t.Errorf("%v, %v", got, err)
+		}
+	}
+	if want := slices.Repeat([]time.Duration{24*time.Hour + time.Minute}, 3); !slices.Equal(kept, want) {
+		t.Errorf("stored %v, want %v", kept, want)
+	}
+
 	// Somebody who hangs up says nothing about the directory.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -181,16 +204,23 @@ func TestNames(t *testing.T) {
 	check("too many, so nothing was sent and the time goes on", "jane", false, 40*time.Minute)
 	check("the last one is for a known browser", "jane", true, time.Hour)
 	check("another name", "eve", false, 0)
+	for i := range usual.Attempts {
+		check("mistakes in a known browser", "ann", true, []time.Duration{0, time.Hour}[i/(usual.Attempts-1)])
+	}
+	check("a stranger does not see them", "ann", false, 0)
+	check("only those of strangers", "ann", false, time.Hour)
 	now = now.Add(time.Hour)
 	check("after the quiet time", "jane", false, 0)
 	if len(n.all) != 1 {
 		t.Errorf("%d names were kept", len(n.all))
 	}
+	check("a known browser", "ann", true, 0)
 	for i := range maxTypedNames {
 		n.Failed(fmt.Sprint(i), false, usual)
 	}
 	for range 3 {
 		check("no room for another name", "new", false, 0)
+		check("a stranger does not see that it is counted for a known browser", "ann", false, 0)
 	}
 	check("one that is counted already", "jane", false, time.Hour)
 	if len(n.all) != maxTypedNames {

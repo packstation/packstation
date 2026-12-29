@@ -86,7 +86,18 @@ type Settings struct {
 	GroupFilter     string
 	MemberAttribute string // with the DN of each member
 
-	Log *slog.Logger // for servers that are left out
+	Refusals Refusals     // nil: they are forgotten with a restart, and only another password is tried
+	Log      *slog.Logger // for servers that are left out
+}
+
+// Refusals remembers which servers have refused the password of the search account, see attempts.SearchAccounts.
+type Refusals interface {
+	// Wait returns how long this password must not be sent to a server. stored says that the server has refused one.
+	Wait(ctx context.Context, server, account, password string) (wait time.Duration, stored bool, err error)
+	// Refused stores a refusal, and returns how long the password must not be sent to these servers.
+	Refused(ctx context.Context, servers []string, account, password string) (wait time.Duration, err error)
+	Accepted(ctx context.Context, server, account string) error
+	KeepQuiet(ctx context.Context, servers []string, account string, quiet time.Duration) error
 }
 
 // User is a user of the directory.
@@ -126,9 +137,14 @@ type Directory struct {
 	binding    chan struct{} // held while the password of the search account is sent
 	mu         sync.Mutex
 	password   string
-	generation int       // of the password
-	accepted   bool      // the password, by any server
-	refused    []*server // the password. They are not asked again.
+	generation int                  // of the password
+	accepted   bool                 // the password, by any server
+	refused    map[*server]*refusal // the password. Without an entry, Refusals was not asked yet.
+}
+
+type refusal struct {
+	until  time.Time // the server does not get the password before this
+	stored bool      // in Refusals
 }
 
 var attribute = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,99}$`)
@@ -228,15 +244,30 @@ func (d *Directory) tls(name string) *tls.Config {
 	return &tls.Config{RootCAs: d.roots, ServerName: name, MinVersion: tls.VersionTLS12}
 }
 
-// SetPassword sets the password of the search account. After the directory has refused it, nothing is sent until the next
-// SetPassword: each attempt counts, and enough of them lock the account for every program that uses it. If one server has
-// accepted the password and another refuses it, only that one is left out until then.
+// KeepQuiet stores the quiet time that follows from Lockout, for a later start with a wrong password of the search account.
+func (d *Directory) KeepQuiet(ctx context.Context, quiet time.Duration) error {
+	if d.Refusals == nil {
+		return nil
+	}
+	return d.Refusals.KeepQuiet(ctx, addresses(d.servers), d.SearchDN, quiet)
+}
+
+func addresses(servers []*server) (all []string) {
+	for _, s := range servers {
+		all = append(all, s.address)
+	}
+	return all
+}
+
+// SetPassword sets the password of the search account. After the directory has refused it, nothing is sent until the quiet time
+// is over or SetPassword sets another one: each attempt counts, and enough of them lock the account for every program that
+// uses it. If one server has accepted the password and another refuses it, only that one is left out.
 func (d *Directory) SetPassword(password string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.password = password
 	d.generation++
-	d.accepted, d.refused = false, nil
+	d.accepted, d.refused = false, map[*server]*refusal{}
 }
 
 // Close closes the connections that nobody uses. The directory cannot be used after it.
