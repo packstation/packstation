@@ -119,13 +119,13 @@ slow_clients() (
   "$ENGINE" run -d --name "$net-gate" --network "$net" --network-alias gate --memory "$memory" --memory-swap "$memory" "${options[@]}" \
     -e PACKSTATION_WORKER_URL=https://main:9443 "$image" gate >/dev/null
   sleep 1
-  # All at once, which needs the most memory. nc as main drops some of them, so a client connects again until all are open.
+  # All at once, which needs the most memory. nc as main drops some of them, so a client connects again until all are open, also at the end.
   # shellcheck disable=SC2016 # the shell in the container has the variables
   open=$("$ENGINE" run --rm --network "$net" --entrypoint sh "$clamav_image" -c '
     open() { netstat -tn | grep -c ":9443 *ESTABLISHED"; }
     i=0; while [ $i -lt 64 ]; do while :; do nc gate 9443 -e cat /dev/zero 2>/dev/null; sleep 1; done & i=$((i + 1)); done
-    i=0; while [ $i -lt 20 ] && [ "$(open)" -lt 64 ]; do sleep 1; i=$((i + 1)); done
-    sleep 5; open') || true # without an open connection, grep fails
+    all() { i=0; while [ $i -lt 20 ] && [ "$(open)" -lt 64 ]; do sleep 1; i=$((i + 1)); done; }
+    all; sleep 5; all; open') || true # without an open connection, grep fails
   state=$("$ENGINE" inspect "$net-gate" --format '{{.State.Running}} {{.State.ExitCode}}')
   [ "$state $open" = "true 0 64" ] || fail "slow clients stop a gate with $((memory >> 20)) MB and ${options[*]}: running $state, $open connections"
   echo "ok    clients that do not read cannot stop the gate"
