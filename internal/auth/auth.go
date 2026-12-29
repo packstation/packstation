@@ -62,10 +62,19 @@ type Token struct {
 	Subject  string    // its value
 	Name     string    // empty if there is none
 	Email    string    // empty if there is none
+	Emails   []string  // of a user of a directory, which can have several: all of them. Email is one of them.
 	Groups   []string  // with the prefix; nil if the token does not name them. That is not the same as an empty list.
 	ClientID string    // the application it was issued to, empty if the provider does not say
 	IssuedAt time.Time // zero if the provider does not say
 	Expires  time.Time
+}
+
+// Addresses returns all email addresses.
+func (t Token) Addresses() []string {
+	if len(t.Emails) > 0 || t.Email == "" {
+		return slices.Clone(t.Emails)
+	}
+	return []string{t.Email}
 }
 
 // Verifier checks tokens of one provider. It reads the keys of the provider when the first token arrives and keeps

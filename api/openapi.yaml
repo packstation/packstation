@@ -968,7 +968,7 @@ paths:
                 version:
                   type: string
                   minLength: 1
-                  description: The `version` from `getServiceAccountConfirmation`. If the responsible users, groups or members have changed since then, the request fails with `responsible_outdated`.
+                  description: The `version` from `getServiceAccountConfirmation`. If the responsible users, groups or members have changed since then, the request fails with `responsible_outdated`. If a group of a replaced directory is responsible, directly or in a Packstation group, it fails with `previous_directory`.
       responses:
         "200":
           description: The service account after the confirmation
@@ -2647,7 +2647,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Conflict:
-      description: "`state_conflict`, `evaluation_outdated`, `file_removed`, `file_missing`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `limit_reached`, `policy_outdated`, `form_outdated`, `responsible_outdated` or `idempotency_key_reused`"
+      description: "`state_conflict`, `evaluation_outdated`, `file_removed`, `file_missing`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `limit_reached`, `policy_outdated`, `form_outdated`, `responsible_outdated`, `previous_directory` or `idempotency_key_reused`"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -4050,6 +4050,7 @@ components:
             - policy_outdated
             - form_outdated
             - responsible_outdated
+            - previous_directory
             - idempotency_key_reused
             - release_inactive
             - release_paused

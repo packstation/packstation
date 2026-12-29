@@ -290,6 +290,7 @@ func (a *api) revokeToken(w http.ResponseWriter, r *http.Request, c caller) erro
 }
 
 func serviceProblem(err error) error {
+	var previous *access.PreviousGroupsError
 	name := "responsible"
 	if who := (*access.LimitError)(nil); errors.As(err, &who) {
 		name += "." + who.Field
@@ -299,6 +300,8 @@ func serviceProblem(err error) error {
 		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such service account."}
 	case errors.Is(err, access.ErrOtherResponsible):
 		return &problem{status: http.StatusConflict, code: "responsible_outdated", message: "The responsible users, groups or members have changed. Read them again before you confirm."}
+	case errors.As(err, &previous):
+		return &problem{status: http.StatusConflict, code: "previous_directory", message: "These groups belong to the previous directory: " + strings.Join(previous.Groups, ", ") + ". Replace or remove them before you confirm."}
 	case errors.Is(err, access.ErrNoToken):
 		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such token."}
 	case errors.Is(err, access.ErrServiceExists):

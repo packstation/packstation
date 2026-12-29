@@ -13,9 +13,9 @@ GRANT INSERT ON
 TO {{user}};
 
 GRANT UPDATE (cluster_id, database_id, table_id, restored_at, finished_at, several_sources) ON instance TO {{user}};
-GRANT UPDATE (issuer, prefix, former_prefix, since, claim, separate, everyone, moved) ON sources TO {{user}};
+GRANT UPDATE (issuer, prefix, former_prefix, since, claim, separate, everyone, moved, successor) ON sources TO {{user}};
 GRANT UPDATE (issuer, moved_at, name, email, token_groups, token_at, blocked_at, blocked_by, blocked_for, used_at) ON users TO {{user}};
-GRANT UPDATE (display_name, seen, orphaned, deleted_at) ON groups TO {{user}};
+GRANT UPDATE (display_name, seen, orphaned, added, deleted_at) ON groups TO {{user}};
 GRANT UPDATE (expires_at) ON grants TO {{user}};
 GRANT UPDATE (state, state_reason, state_changed_at, before_restore) ON submissions TO {{user}};
 GRANT UPDATE (removed_at) ON objects TO {{user}};

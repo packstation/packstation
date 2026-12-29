@@ -27,8 +27,11 @@ CREATE TABLE sources (
     separate boolean NOT NULL DEFAULT false, -- its people without an email address have no account of another source
     everyone boolean,    -- its people are in local:everyone. Null: not set, so they are unless there are several sources.
     moved  boolean NOT NULL DEFAULT false, -- its address was changed, and none of its users has signed in at the new one since
+    directory boolean NOT NULL DEFAULT false, -- it is an LDAP directory, and issuer is its permanent ID
+    successor text,      -- the directory that the last start has found instead of this one. Only that one can take over the prefix.
     CHECK (prefix IS NOT NULL OR claim IS NULL),
-    CHECK ((prefix IS NULL) = (former_prefix IS NOT NULL))
+    CHECK ((prefix IS NULL) = (former_prefix IS NOT NULL)),
+    CHECK (successor IS NULL OR directory AND prefix IS NOT NULL AND claim IS NULL)
 );
 
 CREATE TABLE users (
@@ -67,6 +70,8 @@ CREATE TABLE groups (
     display_name text,                 -- for display only
     seen         boolean NOT NULL,     -- false: registered or granted a role, but never in a token
     orphaned     boolean NOT NULL DEFAULT false, -- another provider has got the prefix since, and nobody from there was in it yet
+    directory    text REFERENCES sources ON UPDATE CASCADE, -- the one that it belongs to for ever. Null: it is not from a directory.
+    added        boolean NOT NULL DEFAULT true, -- false: known only from a sign-in at a directory, which has too many groups to show all
     deleted_at   timestamptz,          -- only a group of Packstation. The row stays, so the name cannot be used again.
     created_at   timestamptz NOT NULL DEFAULT now()
 );

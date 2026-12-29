@@ -394,7 +394,7 @@ func TestReplaceSource(t *testing.T) {
 	}
 	var details string
 	if err := db.QueryRow(t.Context(), "SELECT details::text FROM audit_events WHERE action = 'identity_provider.replace'").Scan(&details); err != nil ||
-		details != `{"users": 1, "groups": ["auditor: ops", "member of local:team: ops", "policy rule a: ops", "policy rule b: ops"], "issuer": "https://new", "ended_sessions": 1, "previous_issuer": "https://sso", "service_accounts": ["on-account", "team"]}` {
+		details != `{"users": 1, "groups": ["auditor: ops", "member of local:team: ops", "policy rule a: ops", "policy rule b: ops"], "issuer": "https://new", "ended_sessions": 1, "previous_issuer": "https://sso", "blocked_user_ids": [], "service_accounts": ["on-account", "team"]}` {
 		t.Errorf("event %s, %v", details, err)
 	}
 	refused := func(what, issuer string) {

@@ -121,6 +121,15 @@ func Confirm(ctx context.Context, tx pgx.Tx, user, version string, by audit.Sour
 	if c.Version != version {
 		return ServiceAccount{}, ErrOtherResponsible
 	}
+	var groups []string
+	for _, g := range c.Groups {
+		groups = append(groups, g.Name)
+	}
+	if previous, err := ofPrevious(ctx, tx, groups); err != nil {
+		return ServiceAccount{}, fmt.Errorf("confirm who is responsible: %w", err)
+	} else if len(previous) > 0 {
+		return ServiceAccount{}, &PreviousGroupsError{previous}
+	}
 	if c.Waiting { // otherwise the files since the first confirmation would count again
 		if _, err := tx.Exec(ctx, "UPDATE service_accounts SET confirmed_at = clock_timestamp() WHERE user_id = $1", user); err != nil {
 			return ServiceAccount{}, fmt.Errorf("confirm who is responsible: %w", err)
