@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/big"
 	"net"
@@ -1037,6 +1038,59 @@ func TestReplaceCA(t *testing.T) {
 	}
 	if out, err := run(t, "ca", "replace"); err != nil || strings.Contains(out, "each worker") {
 		t.Errorf("without workers: %q, %v", out, err)
+	}
+}
+
+func TestCreateCA(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	if _, err := run(t, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "ca", "create"); err == nil || !strings.Contains(err.Error(), "keysDir is not set") {
+		t.Errorf("without keysDir: %v", err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, pki.File)
+	t.Setenv("PACKSTATION_KEYS_DIR", dir)
+	if out, err := run(t, "ca", "create"); err != nil || out != "created the internal CA: "+path+"\n" {
+		t.Fatalf("the first time: %q, %v", out, err)
+	}
+	first, err := pki.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := func(what string, args ...string) {
+		t.Helper()
+		if out, err := run(t, args...); err != nil || !strings.Contains(out, "kept the internal CA: "+path+"\n") {
+			t.Errorf("%s: %q, %v", what, out, err)
+		}
+		if now, err := pki.Load(path); err != nil || !now.Certificate.Equal(first.Certificate) {
+			t.Errorf("%s: another CA, %v", what, err)
+		}
+	}
+	kept("again", "ca", "create")
+	kept("init after it", "init", "--admin-user", "ada")
+
+	// Workers have certificates of the lost CA, so a new one without a word would only stop them.
+	conn, err := pgx.Connect(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := conn.Exec(t.Context(), "INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_1', 'worker', 'w-1', '{clamav}', now())"); err != nil {
+		t.Fatal(err)
+	}
+	kept("with a worker", "ca", "create")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "ca", "create"); err == nil || !strings.Contains(err.Error(), "restore it from your backup") {
+		t.Errorf("lost, with a worker: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a file was written: %v", err)
 	}
 }
 
