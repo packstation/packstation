@@ -632,6 +632,15 @@ func TestReleaserWithAConnectedAccount(t *testing.T) {
 			list("removed, and connected later", later, "1-carl 3-carl", OwnAccount)
 			connect(direct, u.ID)
 			list("connected with the new account", direct, "1-carl 3-carl", OwnAccount)
+
+			// The newest of two connections decides, also when both have ended.
+			connect(later, account)
+			connect(later, "")
+			list("the newest one was with the old account", later, "", OwnConnection)
+			connect(direct, account)
+			connect(direct, u.ID)
+			connect(direct, "")
+			list("the newest one was with the new account", direct, "1-carl 2-bob 3-carl", "")
 		})
 	}
 
