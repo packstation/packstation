@@ -128,6 +128,7 @@ type grant struct {
 	Role      string     `json:"role"`
 	Group     *group     `json:"group"`
 	User      *person    `json:"user"`
+	Blocked   bool       `json:"blocked"` // the user is blocked, so this gives no rights
 	Uploads   *uploads   `json:"uploads_from"`
 	ExpiresAt *time.Time `json:"expires_at"`
 	CreatedAt time.Time  `json:"created_at"`
@@ -209,7 +210,7 @@ func (m *me) holds(g grant) bool {
 	return slices.ContainsFunc(m.Groups, func(mine group) bool { return mine.Name == g.Group.Name })
 }
 
-// role is one part of the page.
+// role is what a group or user can have. Own uploads and automatic releases are shown like one.
 type role struct {
 	ID, Name, What string
 	Risk           bool
@@ -238,11 +239,6 @@ type revocation struct {
 	Also            string // what is revoked too
 }
 
-type accessPage struct {
-	Roles  []role
-	Revoke *revocation
-}
-
 func (v *visit) grants() ([]grant, error) {
 	grants, err := all[grant](v, "/api/v1/grants")
 	for i, g := range grants {
@@ -251,57 +247,45 @@ func (v *visit) grants() ([]grant, error) {
 	return grants, err
 }
 
-func (u *ui) showAccess(v *visit) error {
-	grants, err := v.grants()
-	if err != nil {
-		return err
-	}
-	page := accessPage{Roles: roles()}
-	for i := range grants {
-		g := &grants[i]
-		at := slices.IndexFunc(page.Roles, func(r role) bool { return r.ID == g.Role })
-		if at < 0 { // a role that this page does not know yet must not be hidden
-			page.Roles = append(page.Roles, role{ID: g.Role, Name: g.Role})
-			at = len(page.Roles) - 1
-		}
-		r := &page.Roles[at]
-		g.RoleName = r.Name
-		if r.ForEveryone && g.Group != nil && g.Group.Name == everyone && !g.Expired {
-			r.Everyone = g
-		} else {
-			r.Grants = append(r.Grants, *g)
-		}
-	}
-	// These parts warn. They say nothing while nobody has the right.
-	page.Roles = slices.DeleteFunc(page.Roles, func(r role) bool { return r.Risk && len(r.Grants) == 0 })
-	for i := range page.Roles {
-		slices.SortStableFunc(page.Roles[i].Grants, func(a, b grant) int { return strings.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name())) })
-	}
-	if id := v.r.URL.Query().Get("revoke"); id != "" {
-		if at := slices.IndexFunc(grants, func(g grant) bool { return g.ID == id }); at >= 0 {
-			page.Revoke = v.revocation(grants[at], grants)
-		}
-	}
-	return v.show(http.StatusOK, "access", "Roles", page)
-}
-
 // revocation says what else changes when g is revoked.
 func (v *visit) revocation(g grant, grants []grant) *revocation {
 	r := &revocation{grant: g, Back: "/access"}
-	if g.Expired {
-		return r // it has no effect any more
-	}
-	others := func(also func(grant) bool) bool {
-		return slices.ContainsFunc(grants, func(o grant) bool { return o.ID != g.ID && !o.Expired && also(o) })
-	}
-	if x := extraOf(g.Role); x != nil && others(func(o grant) bool { return o.Role == x.ID && o.sameHolder(g) }) &&
-		!others(func(o grant) bool { return slices.Contains(x.With, o.Role) && o.sameHolder(g) }) {
-		r.Also = x.Ends
-	}
-	// A service account cannot sign in to give the role back.
-	r.LastAdmin = g.Role == "admin" && !others(func(o grant) bool { return o.Role == "admin" && (o.User == nil || o.User.Source.ID != service) })
-	r.Mine = !r.LastAdmin && v.me.holds(g) && !others(func(o grant) bool { return o.Role == g.Role && v.me.holds(o) })
+	r.Also = alsoLost(g, []grant{g}, grants)
+	r.LastAdmin, r.Mine = v.losses([]grant{g}, grants)
 	return r
+}
+
+// left are the grants that have an effect after some are gone.
+func left(gone, grants []grant) []grant {
+	return slices.DeleteFunc(slices.Clone(grants), func(o grant) bool {
+		return o.Expired || slices.ContainsFunc(gone, func(g grant) bool { return g.ID == o.ID })
+	})
+}
+
+// alsoLost names the right that ends for the holder of g when all of gone are revoked, and is empty without one.
+func alsoLost(g grant, gone, grants []grant) string {
+	x, rest := extraOf(g.Role), left(gone, grants)
+	if g.Expired || x == nil || !slices.ContainsFunc(rest, func(o grant) bool { return o.Role == x.ID && o.sameHolder(g) }) ||
+		slices.ContainsFunc(rest, func(o grant) bool { return slices.Contains(x.With, o.Role) && o.sameHolder(g) }) {
+		return ""
+	}
+	return x.Ends
+}
+
+// losses says whether nobody is an admin when all of gone are revoked, or else whether this person loses a role.
+func (v *visit) losses(gone, grants []grant) (lastAdmin, mine bool) {
+	rest := left(gone, grants)
+	for _, g := range gone {
+		if g.Expired {
+			continue // it has no effect any more
+		}
+		// A service account cannot sign in to give the role back, and neither can a blocked user.
+		lastAdmin = lastAdmin || g.Role == "admin" && !slices.ContainsFunc(rest, func(o grant) bool {
+			return o.Role == "admin" && !o.Blocked && (o.User == nil || o.User.Source.ID != service)
+		})
+		mine = mine || v.me.holds(g) && !slices.ContainsFunc(rest, func(o grant) bool { return o.Role == g.Role && v.me.holds(o) })
+	}
+	return lastAdmin, mine && !lastAdmin
 }
 
 func (u *ui) revokeRole(v *visit) error {
@@ -315,15 +299,6 @@ func (u *ui) revokeRole(v *visit) error {
 	}
 	if id := in.Get("user"); id != "" { // the question was on their page
 		return v.goTo(userAddress(id))
-	}
-	return v.goTo("/access")
-}
-
-// allowEveryone lets the group for everyone upload files.
-func (u *ui) allowEveryone(v *visit) error {
-	err := v.call(http.MethodPost, "/api/v1/grants", map[string]string{"role": "submitter", "group": everyone}, nil)
-	if err != nil && !isRefusal(err, "already_exists") {
-		return err
 	}
 	return v.goTo("/access")
 }

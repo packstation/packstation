@@ -23,7 +23,7 @@ func TestSourceOfUsers(t *testing.T) {
 	page := ask(h, "GET", "/access/find?in=all&q=jane").Body.String()
 	has(t, "several", page, "Jane"+mark+"Berlin &lt;b&gt;</span>", "Jane"+mark+noName+"</span>", "Jane"+mark+gone+"</span>", "Jane"+mark+"Local</span>", "Jane"+mark+"Service account</span>",
 		`data-title="Jane" data-mark="Berlin &lt;b&gt;"`)
-	w := ask(h, "GET", "/access?revoke=g-1")
+	w := ask(h, "GET", "/access/roles/releaser/edit")
 	has(t, "roles", text(w), "Jane Berlin &lt;b&gt; Uploads from Jane (https://b)", "Jane https://gone 1 Dec 2026")
 	has(t, "roles", w.Body.String(), `aria-label="Revoke Releaser from Jane (Berlin &lt;b&gt;), uploads from Jane (https://b)"`)
 	answers["GET /api/v1/users/u-9/access"], answers["GET /api/v1/local-users/u-9"] = `200 {"user":`+jane("u-9", berlin)+`,"grants":[]}`, `404 {"code":"not_found","message":"x"}`

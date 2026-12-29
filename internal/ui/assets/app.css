@@ -249,6 +249,12 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .btn.away { width: var(--control); padding: 0; border-color: transparent; color: var(--color-muted); }
 .btn.away:hover, .btn.away:focus-visible { border-color: currentColor; color: var(--color-stop); }
 .table td.end:has(> .away) { padding-block: var(--space-2xs); vertical-align: middle; }
+.undo { position: relative; cursor: pointer; }
+.undo input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.undo span, .undo:has(:checked) .icon { display: none; }
+.undo:has(:checked) { width: auto; padding-inline: var(--space-sm); border: 1px dashed var(--color-outline); color: var(--color-ink); }
+.undo:has(:checked) span { display: inline; }
+.table tr:has(.undo :checked) .name { text-decoration: line-through; }
 .w-name { width: 34%; }
 .w-act { width: 8.5rem; }
 .w-digest { width: 15%; }
@@ -269,6 +275,7 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .filters .field:first-child { width: 20rem; }
 .find-line { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-sm) var(--space-md); margin-bottom: var(--space-md); }
 .tabs + .find-line { margin-top: var(--space-lg); }
+section > p + .find-line { margin-top: var(--space-md); }
 .adding + .find-line { margin-top: var(--space-xl); }
 .find-line .field { flex: 0 1 20rem; }
 .find-line .field.short-one { flex-basis: 13rem; }
@@ -300,8 +307,8 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .why { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); margin-block: var(--space-md) var(--space-lg); }
 .why p { margin: 0; }
 
-/* After Assign Role, the address names the new row. */
-.table:not(.rows) tr:target { background: var(--color-paper-3); box-shadow: calc(-1 * var(--space-xs)) 0 var(--color-paper-3), var(--space-xs) 0 var(--color-paper-3); scroll-margin-top: 8rem; }
+/* The new row after Assign Role, or the row that a link leads to. */
+.table:not(.rows) tr:is(.new, :target) { background: var(--color-paper-3); box-shadow: calc(-1 * var(--space-xs)) 0 var(--color-paper-3), var(--space-xs) 0 var(--color-paper-3); scroll-margin-top: 8rem; }
 
 /* Events. The time is a link that covers the row. */
 .fn { display: block; min-width: 0; font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -624,7 +631,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 @media (max-width: 56rem) {
   main { padding-block: var(--space-lg) var(--space-xl); }
   .gap-under { margin-bottom: 0; }
-  .gap-under:has(+ .note), .gap-under:has(+ .gap-under), .gap-under:has(+ .split), .gap-under:has(+ .editor), .gap-under:has(+ .renames) { margin-bottom: var(--space-lg); }
+  .gap-under:has(+ .note), .gap-under:has(+ .gap-under), .gap-under:has(+ .split), .gap-under:has(+ .editor), .gap-under:has(+ .renames), .gap-under:has(+ section), .gap-under:has(+ .stack) { margin-bottom: var(--space-lg); }
   /* Below 16px, phones zoom the page when a field gets focus. */
   .input { font-size: var(--text-md); }
   .find-line .more .field.date { flex-basis: 10.625rem; }

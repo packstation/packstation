@@ -1,0 +1,24 @@
+{{define "content"}}{{with .Page}}<a class="back" href="{{.Address}}">{{template "icon" "back"}}{{.Name}}</a>
+<div class="page-head"><h1>Edit {{.Name}}</h1></div>
+{{with .Failed}}<div class="notice t-stop gap-under" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>{{.}}</strong><p>{{$.Page.Why}}</p></div></div>{{end}}
+{{if and .Gone (not .Question)}}<div class="notice t-ok gap-under" role="status">{{template "icon" "tick"}}<div><strong>{{template "revoked-before" .Gone}}</strong></div></div>{{end}}
+<form id="draft" class="stack" action="{{.Address}}/edit"{{if and .Changed (not .Question)}} data-unsaved{{end}}><input type="hidden" name="draft" value="yes"><input type="hidden" name="at" value="{{.Page}}">
+{{range .Away}}<input type="hidden" name="revoke" value="{{.ID}}">{{end}}
+{{if .ForEveryone}}<label class="check"><input type="checkbox" name="everyone" value="yes"{{if .ToEveryone}} checked{{end}}><span>Everyone can upload files</span>{{range .Except}}<span class="help">Except users from {{.}}</span>{{end}}</label>{{end}}
+{{if .Grants}}<section aria-labelledby="who"><h2 id="who">Assigned to</h2>{{if .Find}}<p class="muted">{{.Holders}}</p>
+<div class="find-line"><div class="field"><label for="q">Name</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="255" value="{{.Search}}"{{if and .Searched (not .Failed)}} autofocus{{end}}></div><button class="btn" type="submit">Search</button>{{if .Search}}<button class="btn" type="submit" name="clear" value="yes">Clear</button>{{end}}</div>{{end}}
+{{if .Rows}}<table class="table"><caption class="vh">Who has the role {{.Name}}</caption>
+<thead><tr><th scope="col" class="w-name">Who</th><th scope="col">Last day</th><th scope="col">Assigned by</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead><tbody>
+{{range .Rows}}<tr id="{{.ID}}">{{template "grant" .}}
+<td class="end"><label class="btn away undo" title="{{template "revokes" .}}"><input type="checkbox" name="revoke" value="{{.ID}}" aria-label="{{template "revokes" .}}"{{if index $.Page.Marked .ID}} checked{{end}}>{{template "icon" "bin"}}<span aria-hidden="true">Undo</span></label></td></tr>
+{{end}}</tbody></table>{{else}}<p class="muted">Nothing found</p>{{end}}
+{{if or .ToFirst .Next}}<p class="foot">{{if .ToFirst}}<button class="btn" type="submit" name="page" value="1">{{.First}}</button>{{end}}{{with .Next}}<button class="btn older" type="submit" name="page" value="{{.}}">{{$.Page.More}}</button>{{end}}</p>{{end}}</section>{{end}}
+{{with .Others}}<p class="muted">Also marked: {{.}}</p>{{end}}
+<div class="row"><button class="btn btn-primary" id="save" type="submit" name="ask" value="yes">Save</button><a class="btn" href="{{.Address}}">Back</a></div></form>
+{{with .Question}}<dialog open id="question" aria-labelledby="question-h" data-from="save"><form class="stack" method="post" action="{{$.Page.Address}}/edit"><h2 id="question-h">Save {{$.Page.Name}}?</h2>
+<p>The change applies immediately</p>{{with $.Page.Gone}}<p>{{template "revoked-before" .}}</p>{{end}}
+{{if .LastAdmin}}<div class="notice t-stop">{{template "icon" "warn"}}<div><strong>Nobody is an admin after this</strong><p>Only a command on the host can give the role back</p></div></div>{{end}}
+{{if .Mine}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>You lose {{if not $.Page.Risk}}the role {{end}}{{$.Page.Name}}</strong></div></div>{{end}}
+<dl class="facts">{{if .Give}}<div><dt>Assigned to</dt><dd>Everyone<input type="hidden" name="everyone" value="yes">{{range $.Page.Except}}<small>Except users from {{.}}</small>{{end}}</dd></div>{{end}}
+{{with .Revoke}}<div><dt>Revoked from</dt><dd>{{range .}}<span class="line">{{.Name}}{{template "mark" .User}}<input type="hidden" name="revoke" value="{{.ID}}">{{with .From}}<small>Uploads from {{.}}</small>{{end}}{{with .Also}}<small>{{.}}</small>{{end}}</span>{{end}}</dd></div>{{end}}</dl>
+<div class="row"><button class="btn {{if .Revoke}}btn-stop{{else}}btn-primary{{end}}" type="submit">Save</button><a class="btn" href="{{$.Page.Here}}" data-close autofocus>Back</a></div></form></dialog>{{end}}{{end}}{{end}}

@@ -1,17 +1,10 @@
 {{define "content"}}<div class="page-head"><h1>Roles</h1><a class="btn btn-primary" href="/access/new">Assign Role</a></div>
-{{with .Page.Revoke}}{{template "ask-revoke" .}}{{end}}
 <table class="table"><caption class="vh">Roles and who has them</caption>
-<thead><tr><th scope="col" class="w-name">Who</th><th scope="col">Last day</th><th scope="col">Assigned by</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead>
-{{range .Page.Roles}}<tbody>
-<tr class="group"><th colspan="4" scope="rowgroup">{{if .Risk}}<span class="state t-wait">{{template "icon" "warn"}}{{.Name}}</span>{{else}}{{.Name}}{{end}}{{with .What}}<small>{{.}}</small>{{end}}</th></tr>
-{{if .ForEveryone}}{{with .Everyone}}{{template "grant" .}}{{else}}<tr><td><span class="who">{{template "icon" "group"}}<span class="name">Everyone</span></span></td><td class="muted">Off</td><td></td>
-<td class="end"><form method="post" action="/access/everyone"><button class="btn" type="submit" aria-label="Allow uploads for everyone">Allow</button></form></td></tr>{{end}}
-{{end}}{{range .Grants}}{{template "grant" .}}{{else}}{{if not .ForEveryone}}<tr><td colspan="4" class="muted">Nobody</td></tr>
-{{end}}{{end}}</tbody>
+<thead><tr><th scope="col" class="w-name">Who</th><th scope="col">Last day</th><th scope="col">Assigned by</th></tr></thead>
+{{range .Page}}<tbody>
+<tr class="group"><th colspan="3" scope="rowgroup">{{if .Risk}}<span class="state t-wait">{{template "icon" "warn"}}<a href="{{.Address}}">{{.Name}}</a></span>{{else}}<a href="{{.Address}}">{{.Name}}</a>{{end}}{{with .What}}<small>{{.}}</small>{{end}}</th></tr>
+{{template "for-everyone" .}}{{range .Shown}}<tr>{{template "grant" .}}</tr>
+{{else}}{{if not .ForEveryone}}<tr><td colspan="3" class="muted">Nobody</td></tr>
+{{end}}{{end}}{{if lt (len .Shown) (len .Grants)}}<tr><td colspan="3"><a href="{{.Address}}">Show all {{len .Grants}}</a></td></tr>
+{{end}}</tbody>
 {{end}}</table>{{end}}
-
-{{define "grant"}}<tr id="{{.ID}}"><td><span class="who">{{if .User}}{{template "icon" "person"}}{{else}}{{template "icon" "group"}}{{end}}<span>{{if .Address}}<a class="name" href="{{.Address}}">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}{{template "mark" .User}}{{with .Value}}<small class="value">{{.}}</small>{{end}}{{with .From}}<small>Uploads from {{.}}</small>{{end}}</span></span></td>
-<td data-label="Last day"{{if not .ExpiresAt}} class="usual"{{end}}>{{template "last-day" .}}</td>
-<td data-label="Assigned by"><span>{{with .CreatedBy}}{{visible .Name}}{{template "mark" .}}{{else}}Set up on the host{{end}}<small>{{day .CreatedAt}}</small></span></td>
-<td class="end"><a class="btn away" href="/access?revoke={{.ID}}" aria-label="{{template "revokes" .}}" title="{{template "revokes" .}}">{{template "icon" "bin"}}</a></td></tr>
-{{end}}
