@@ -148,10 +148,10 @@ func TestListsOfTheAPI(t *testing.T) {
 	hasNot(t, "short", ask(h, "GET", "/files").Body.String(), `role="search"`)
 
 	one := rel("active", `,"id":"rel_%[1]d","filename":"r-%03[1]d.bin"`)
-	const received = "GET /api/v1/releases?downloadable=true&filename="
+	const received = "GET /api/v1/releases?filename="
 	h, _, _ = newUI(t, map[string]string{
-		"GET /api/v1/me": anAuditor, myDownloads: next(many(3, one), "n"), received + "r&limit=50": next(many(2, one), "m"),
-		"GET /api/v1/releases?cursor=m&downloadable=true&filename=r&limit=50": many(1, one), received + "zz&limit=50": noGrants,
+		"GET /api/v1/me": anAuditor, myDownloads: next(many(3, one), "n"), received + "r&limit=50&received=true": next(many(2, one), "m"),
+		"GET /api/v1/releases?cursor=m&filename=r&limit=50&received=true": many(1, one), received + "zz&limit=50&received=true": noGrants,
 	})
 	has(t, "received", ask(h, "GET", "/downloads").Body.String(), `<label for="q">Filename</label>`, `href="/downloads?cursor=n">Older files`)
 	has(t, "search", ask(h, "GET", "/downloads?q=r").Body.String(), "r-002.bin", `href="/downloads?cursor=m&amp;q=r">Older files`)
@@ -177,5 +177,52 @@ func TestListsOfTheAPI(t *testing.T) {
 		} else {
 			hasNot(t, path, in, "Enter at least", "aria-invalid")
 		}
+	}
+}
+
+// Files that ended long ago are behind the current ones. A search or a state looks at all of them.
+func TestOlderFiles(t *testing.T) {
+	next := func(list string) string { return strings.Replace(list, `"next_cursor":null`, `"next_cursor":"n"`, 1) }
+	for path, tt := range map[string]struct{ api, only, state, status, entry, none string }{
+		"/files":     {"/api/v1/submissions?", "uploader=me", "EXPIRED", "limit=50&state=EXPIRED&uploader=me", sub("sub_%[1]d", "EXPIRED", "f-%03[1]d.bin", ""), "No files yet"},
+		"/downloads": {"/api/v1/releases?", "received=true", "expired", "limit=50&received=true&status=expired", rel("expired", `,"id":"rel_%[1]d","filename":"f-%03[1]d.bin"`), "Nothing released to you"},
+	} {
+		current, old := "GET "+tt.api+"current=true&limit=50&"+tt.only, "GET "+tt.api+"current=false&limit=50&"+tt.only
+		page := func(query, now string, older int) string {
+			h, _, _ := newUI(t, map[string]string{
+				"GET /api/v1/me": aSubmitter, current: now, "GET " + tt.api + "current=false&limit=1&" + tt.only: many(older, tt.entry),
+				old: next(many(3, tt.entry)), strings.Replace(old, "&limit", "&cursor=n&limit", 1): many(2, tt.entry), "GET " + tt.api + tt.status: many(1, tt.entry),
+			})
+			w := ask(h, "GET", path+query)
+			if w.Code != http.StatusOK {
+				t.Errorf("%s%s: %d", path, query, w.Code)
+			}
+			return w.Body.String()
+		}
+		const search = `role="search"`
+		toOlder := `href="` + path + `?older=1">Older files`
+
+		in := page("", many(2, tt.entry), 0)
+		hasNot(t, path+", none are older", in, "Older files", search)
+		in = page("", many(2, tt.entry), 1)
+		has(t, path+", some are older", in, "f-002.bin", toOlder, search, `<option value="">Any</option>`)
+		in = page("", next(many(50, tt.entry)), 1)
+		has(t, path+", many current ones", in, `href="`+path+`?cursor=n">Older files`)
+		hasNot(t, path+", many current ones", in, "older=1")
+		in = page("", noGrants, 1)
+		has(t, path+", only older ones", in, "No current files", toOlder)
+		hasNot(t, path+", only older ones", in, tt.none, "named no groups")
+		has(t, path+", nothing at all", page("", noGrants, 0), tt.none)
+
+		in = page("?older=1", "", 0)
+		has(t, path+", older", in, "f-003.bin", `href="`+path+`">Newest files`, `href="`+path+`?cursor=n&amp;older=1">Older files`, search)
+		in = page("?older=1&cursor=n", "", 0)
+		has(t, path+", the last ones", in, "f-002.bin", `href="`+path+`">Newest files`)
+		hasNot(t, path+", the last ones", in, "Older files")
+
+		in = page("?q=&state="+tt.state+"&older=1", "", 1)
+		has(t, path+", one state", in, "f-001.bin", `<option value="`+tt.state+`" selected>Expired</option>`, `<a class="btn" href="`+path+`">Clear</a>`)
+		hasNot(t, path+", one state", in, "Older files")
+		has(t, path+", unknown state", page("?state=x", many(1, tt.entry), 1), toOlder)
 	}
 }

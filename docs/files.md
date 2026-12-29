@@ -1,11 +1,13 @@
 # My Parcels
 
-Open **My Parcels** to see your files, newest first. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+Open **My Parcels** to see your files. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
 - **Received** lists the files that were released to you or to one of your groups. You can [download](downloads.md) them there. This does not need a role.
 - **Sent** lists the files you uploaded, with their state and audience. Requires the `submitter` role.
 
 A file that you uploaded and that was released to you is in both lists.
+
+Both lists start with the current files, and those that ended in the last 30 days. **Older files** shows the rest. The search and the filter **State** cover all files.
 
 ## Files you sent
 

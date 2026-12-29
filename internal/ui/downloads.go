@@ -26,6 +26,10 @@ type release struct {
 	Since    time.Time `json:"released_at"`
 	Ends     time.Time `json:"expires_at"`
 	Place    string    `json:"destination"`
+	File     string    `json:"submission_id"`
+
+	Revoked *time.Time `json:"revoked_at"`
+	Why     string     `json:"revocation_reason"` // only for a single release
 
 	// Only for those who release files.
 	Audience *audience `json:"audience"`
@@ -42,6 +46,26 @@ type release struct {
 
 func (r release) Size() string    { return size(r.Bytes) }
 func (r release) Address() string { return "/downloads/" + url.PathEscape(r.ID) }
+func (r release) Page() string    { return "/received/" + url.PathEscape(r.ID) }
+func (r release) Over() bool      { return r.Status == "expired" || r.Status == "revoked" }
+
+func (r release) Condition() condition {
+	switch r.Status {
+	case "active":
+		return stateOf("RELEASED")
+	case "paused":
+		return pausedState
+	}
+	return stateOf(strings.ToUpper(r.Status))
+}
+
+// ended is the last day on which a file was available.
+func (u *ui) ended(r release) string {
+	if r.Revoked != nil {
+		return u.day(*r.Revoked)
+	}
+	return u.day(r.Ends.Add(-time.Nanosecond))
+}
 
 // Short is enough of the SHA-256 to tell two files apart.
 func (r release) Short() string {
@@ -74,17 +98,30 @@ func (u *ui) showDownloads(v *visit) error { return u.drawDownloads(v, http.Stat
 
 func (u *ui) drawDownloads(v *visit, status int, problem string) error {
 	page := downloadsPage{parcels: v.parcels(false), listing: v.list("/downloads", "Filename", ""), Problem: problem, NoGroups: v.me.GroupNames() == "" && v.me.OtherGroups == 0 && v.me.Source.ID != "local"}
-	page.First, page.More = "Newest files", "Older files"
-	var found struct {
-		Items []release `json:"items"`
-		Next  *string   `json:"next_cursor"`
-	}
-	if err := v.call(http.MethodGet, "/api/v1/releases?"+page.ask(url.Values{"downloadable": {"true"}}, "filename", 1).Encode(), nil, &found); err != nil {
+	var err error
+	if page.Files, err = parcelList[release](v, &page.listing, "/api/v1/releases", url.Values{"received": {"true"}}, "status", []choice{{"active", "Available"}, {"expired", "Expired"}, {"revoked", "Revoked"}}); err != nil {
 		return err
 	}
-	page.Files = found.Items
-	page.answered(len(page.Files), found.Next)
 	return v.show(status, "downloads", parcelsTitle, page)
+}
+
+// showReceived is the page of a file for those who only received it. Everybody who can see more gets the usual one.
+func (u *ui) showReceived(v *visit) error {
+	var r release
+	if err := v.call(http.MethodGet, "/api/v1/releases/"+url.PathEscape(v.r.PathValue("id")), nil, &r); err != nil {
+		return err
+	}
+	if r.Uploader.ID == v.me.ID || v.me.can("submissions:read") {
+		f := file{ID: r.File}
+		err := v.call(http.MethodGet, "/api/v1/submissions/"+url.PathEscape(r.File), nil, &f)
+		if err == nil {
+			return v.goTo(f.Address() + "?received")
+		}
+		if !isRefusal(err, "not_found") && !isRefusal(err, "forbidden") {
+			return err
+		}
+	}
+	return v.show(http.StatusOK, "received", visible(r.Name), r)
 }
 
 // passing sends a file on while the API writes it, with the header of the API and nothing else. An answer without a file

@@ -39,6 +39,9 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok && r.URL.Path == "/api/v1/sign-in-methods" {
 		a, ok = onlyOthers, true
 	}
+	if q := r.URL.Query(); !ok && q.Get("current") == "false" && q.Get("limit") == "1" {
+		a, ok = noGrants, true // My Parcels asks for older files
+	}
 	if !ok {
 		a = `404 {"code":"not_found","message":"no such address","correlation_id":"req-1"}`
 	}

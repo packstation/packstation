@@ -1,8 +1,9 @@
 # Downloads
 
-Open **My Parcels > Received** to see the files that were released to you or to one of your groups, newest first. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser), but no role.
+Open **My Parcels > Received** to see the files that were released to you or to one of your groups. Files that you can download come first. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser), but no role.
 
-- **Until** is the last day for the download. After that, or if the release is revoked, the file disappears from the list.
+- **Until** is the last day for the download. After that, or if the release is revoked, the file stays in the list as **Expired** or **Revoked**. After 30 days, it moves to **Older files**.
+- **Filename** opens the details. For a revoked file, they include the reason.
 - **SHA-256** identifies the content. Select it to see and copy the whole value.
 
 If a file is missing, ask the releaser whether your group is in the audience. Your groups are in the menu under your name.

@@ -153,6 +153,8 @@ func (f file) idle(scans []scan) bool {
 
 func (f file) Condition() condition { return stateOf(f.State) }
 
+var pausedState = condition{"warn", "wait", "Paused after a restore"}
+
 // stateOf names a state. The icon busy is for those in which Packstation itself has to do the next step.
 func stateOf(state string) condition {
 	c, ok := map[string]condition{
@@ -206,7 +208,7 @@ func (u *ui) showParcels(v *visit) error {
 		var found struct {
 			Items []release `json:"items"`
 		}
-		if err := v.call(http.MethodGet, "/api/v1/releases?downloadable=true&limit=1", nil, &found); err != nil {
+		if err := v.call(http.MethodGet, "/api/v1/releases?current=true&limit=1&received=true", nil, &found); err != nil {
 			return err
 		}
 		if len(found.Items) == 0 {
@@ -224,16 +226,14 @@ type filesPage struct {
 
 func (u *ui) showFiles(v *visit) error {
 	page := filesPage{parcels: v.parcels(true), listing: v.list("/files", "Filename", "")}
-	page.First, page.More = "Newest files", "Older files"
-	var found struct {
-		Items []file  `json:"items"`
-		Next  *string `json:"next_cursor"`
+	var states []choice
+	for _, s := range []string{"RELEASED", "EXPIRED", "REVOKED", "REJECTED", "CANCELLED"} {
+		states = append(states, choice{s, stateOf(s).Text})
 	}
-	if err := v.call(http.MethodGet, "/api/v1/submissions?"+page.ask(url.Values{"uploader": {"me"}}, "filename", 1).Encode(), nil, &found); err != nil {
+	var err error
+	if page.Files, err = parcelList[file](v, &page.listing, "/api/v1/submissions", url.Values{"uploader": {"me"}}, "state", states); err != nil {
 		return err
 	}
-	page.Files = found.Items
-	page.answered(len(page.Files), found.Next)
 	return v.show(http.StatusOK, "files", parcelsTitle, page)
 }
 
@@ -267,6 +267,7 @@ type filePage struct {
 	file
 	Idle     bool // it waits for a scanner, and nothing else scans it
 	Mine     bool
+	Received bool // opened in the list Received
 	Stops    []stop
 	Audience string
 	Places   string
@@ -296,7 +297,7 @@ type filePage struct {
 // Condition is that of the file, or of its release if that is paused.
 func (p filePage) Condition() condition {
 	if p.Released != nil && p.Released.Paused {
-		return condition{"warn", "wait", "Paused after a restore"}
+		return pausedState
 	}
 	c := p.file.Condition()
 	if p.Idle {
@@ -358,7 +359,7 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	if err != nil {
 		return err
 	}
-	page := filePage{file: f, Mine: f.Uploader.ID == v.me.ID, Again: v.me.again(f, u.Now()), Problem: d.Problem, Details: d.Details}
+	page := filePage{file: f, Mine: f.Uploader.ID == v.me.ID, Received: v.r.URL.Query().Has("received"), Again: v.me.again(f, u.Now()), Problem: d.Problem, Details: d.Details}
 	if d.Problem == notWaiting && f.State == "RELEASED" { // the copy was faster
 		page.Problem = "Not rejected, the file is already released"
 	}
@@ -380,7 +381,7 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 			page.Stops[i].Before = repeats(before)
 		}
 	}
-	if !page.Mine {
+	if !page.Mine && !page.Received {
 		v.in = "/queue" // only those who release files see the files of others
 	}
 	page.Can = page.Mine && f.open() && v.me.can("submissions:cancel-own")

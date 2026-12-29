@@ -153,6 +153,7 @@ func TestShowFileOfOthers(t *testing.T) {
 	has(t, "file", text(w), "Uploaded by Ada, finance", "Shipments a.bin")
 	has(t, "file", w.Body.String(), `class="back" href="/queue"`, `<a href="/queue" aria-current="page">`, `href="mailto:ada@example.org"`)
 	hasNot(t, "file", w.Body.String(), "Withdraw", `<a href="/files" aria-current="page">`)
+	has(t, "opened in Received", ask(h, "GET", "/files/sub_1?received").Body.String(), `class="back" href="/downloads"`, `<a href="/parcels" aria-current="page">`)
 }
 
 func TestLasted(t *testing.T) {
