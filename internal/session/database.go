@@ -20,7 +20,7 @@ type Database struct{ Pool *pgxpool.Pool }
 // provider got another address: the session would count as one from there.
 func (d Database) Add(ctx context.Context, s Session, old []byte, created, seen time.Time, claim Claim, by audit.Source) error {
 	err := audit.Change(ctx, d.Pool, func(tx pgx.Tx) (audit.Event, error) {
-		if err := access.Recheck(ctx, tx, access.User{ID: s.UserID}); err != nil {
+		if err := access.Recheck(ctx, tx, access.User{ID: s.UserID, PasswordChanged: s.PasswordChanged}); err != nil {
 			return audit.Event{}, err
 		}
 		var from string
@@ -54,12 +54,16 @@ func (d Database) Add(ctx context.Context, s Session, old []byte, created, seen 
 // Read implements Store. A session has ended if the source of the user is not in use any more.
 func (d Database) Read(ctx context.Context, hash []byte) (Session, error) {
 	s := Session{hash: hash}
+	var changed *time.Time
 	err := d.Pool.QueryRow(ctx, `
-		SELECT w.id, coalesce(w.name, ''), w.issuer, w.claim, w.subject, s.client_id, s.token_groups, s.token_at, s.token_expires_at, s.refresh_token, s.created_at, s.seen_at, coalesce(l.setups, 0)
+		SELECT w.id, coalesce(w.name, ''), w.issuer, w.claim, w.subject, s.client_id, s.token_groups, s.token_at, s.token_expires_at, s.refresh_token, s.created_at, s.seen_at, coalesce(l.setups, 0), s.password_changed_at
 		FROM sessions s JOIN users w ON w.id = s.user_id LEFT JOIN local_users l ON l.user_id = w.id WHERE s.id_hash = $1 AND `+access.UserInUse, hash).
-		Scan(&s.UserID, &s.UserName, &s.Token.Issuer, &s.Token.Claim, &s.Token.Subject, &s.Token.ClientID, &s.Token.Groups, &s.Token.IssuedAt, &s.Token.Expires, &s.refresh, &s.Created, &s.Seen, &s.Setups)
+		Scan(&s.UserID, &s.UserName, &s.Token.Issuer, &s.Token.Claim, &s.Token.Subject, &s.Token.ClientID, &s.Token.Groups, &s.Token.IssuedAt, &s.Token.Expires, &s.refresh, &s.Created, &s.Seen, &s.Setups, &changed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrEnded
+	}
+	if changed != nil {
+		s.PasswordChanged = *changed
 	}
 	return s, wrap("read session", err)
 }

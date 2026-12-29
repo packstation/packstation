@@ -551,6 +551,7 @@ func TestAPasswordThatWasNotSent(t *testing.T) {
 		"busy":           func(s *server) { s.bind = func(string, string) reply { return reply{code: 51} } },
 		"search account": func(s *server) { s.bind = func(string, string) reply { return reply{code: 49} } },
 		"no top":         func(s *server) { s.search = func(string, string) reply { return reply{} } },
+		"hangs up":       func(s *server) { s.search = func(string, string) reply { return reply{hangUp: true} } },
 	} {
 		s := serve(t, "ldaps", "localhost")
 		s.locked(func() { change(s) })

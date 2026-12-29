@@ -914,6 +914,14 @@ func TestHostCommands(t *testing.T) {
 		{"move-sign-in --new-users --yes https://b https://c", "https://c replaces https://b: 2 users stay behind, 2 roles, memberships and policy rules of groups stay, and 0 sessions ended, restart the server now\nwarning", true},
 		{"move-sign-in https://c https://b", "is already in the database, nothing was changed", false},
 		{"move-sign-in --new-users --yes https://c https://b", "https://b replaces https://c: 0 users stay behind", true},
+		{"!INSERT INTO sources (issuer, prefix, claim, directory) VALUES ('S-1-5-21-1-2-3', 'ldap:', 'objectGUID', true)", "", true},
+		{"move-sign-in S-1-5-21-1-2-3 https://d", "S-1-5-21-1-2-3 is an LDAP directory and https://d is an identity provider. This command cannot change one into the other", false},
+		{"move-sign-in --new-users --yes S-1-5-21-1-2-3 https://d", "cannot change one into the other", false},
+		{"move-sign-in https://b S-1-5-21-1-2-4", "https://b is an identity provider and S-1-5-21-1-2-4 is an LDAP directory", false},
+		{"move-sign-in --new-users --yes https://b S-1-5-21-1-2-4", "cannot change one into the other", false},
+		{"move-sign-in --new-users --yes S-1-5-21-1-2-3 S-1-5-21-1-2-4", "without this command", false},
+		{"move-sign-in https://a S-1-5-21-1-2-4", `"https://a": nobody has signed in`, false},
+		{"move-sign-in S-1-5-21-1-2-3 0f8fad5b-d9cb-469f-a165-70867728950e", "moved 0 users from S-1-5-21-1-2-3 to 0f8fad5b-d9cb-469f-a165-70867728950e and ended 0 sessions, restart the server now\n", true},
 		{"revoke rel_1", "reason", false},
 		{"revoke rel_1 --reason=", "cannot be empty", false},
 		{"revoke rel_1 --reason stolen", `no release "rel_1"`, false},
@@ -941,6 +949,9 @@ func TestHostCommands(t *testing.T) {
 		if (err == nil) != tt.ok || !strings.Contains(out, tt.want) {
 			t.Errorf("%s: got %q, want %q and success %v", tt.args, out, tt.want, tt.ok)
 		}
+		if strings.HasPrefix(tt.args, "move-sign-in S-") && strings.Contains(out, "warning") {
+			t.Errorf("%s: %s", tt.args, out) // it is not in the list of identity providers
+		}
 	}
 	// With components, a missing CA is not replaced, and nothing else is changed either.
 	t.Setenv("PACKSTATION_OIDC_ISSUER", "https://b") // the users have been moved
@@ -959,7 +970,7 @@ func TestHostCommands(t *testing.T) {
 	}
 	var events string
 	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
-	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim user.block, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock, operator kim identity_provider.move, operator kim identity_provider.replace, operator kim identity_provider.replace, operator kim release.revoke"; err != nil || events != want {
+	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim user.block, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock, operator kim identity_provider.move, operator kim identity_provider.replace, operator kim identity_provider.replace, operator kim identity_provider.move, operator kim release.revoke"; err != nil || events != want {
 		t.Errorf("recorded %q, %v, want %q", events, err, want)
 	}
 }

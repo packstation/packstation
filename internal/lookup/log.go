@@ -51,10 +51,13 @@ func (m *Lookups) count(reason string, n int) {
 func (m *Lookups) failed(user string, err error) {
 	reason := reasonOf(err)
 	m.count(reason, 1)
-	if at, ok := m.logged[reason]; ok && m.now().Sub(at) < reminder {
+	p, now := m.problems[reason], m.now()
+	p.last = now
+	defer func() { m.problems[reason] = p }()
+	if !p.logged.IsZero() && now.Sub(p.logged) < reminder {
 		return
 	}
-	m.logged[reason] = m.now()
+	p.logged = now
 	attributes := []any{"source", m.Name, "reason", reason, "user_id", user, "error", err}
 	var other *access.OtherDirectoryError
 	if errors.As(err, &other) {
@@ -65,16 +68,17 @@ func (m *Lookups) failed(user string, err error) {
 	m.Log.Warn("cannot look up users in the directory", attributes...)
 }
 
-// works logs that a problem of the directory is over. One that is only about some users can still be there.
+// works logs that a problem of the directory is over. One that is only about some users can still be there. A lookup can also
+// succeed now and then while others fail.
 func (m *Lookups) works() {
-	var over []string
+	var ended []string
 	for _, reason := range []string{noAnswer, searchAccount, otherDirectory, noGroups, storing} {
-		if _, ok := m.logged[reason]; ok {
-			over = append(over, reason)
-			delete(m.logged, reason)
+		if p, ok := m.problems[reason]; ok && m.now().Sub(p.last) >= over {
+			ended = append(ended, reason)
+			delete(m.problems, reason)
 		}
 	}
-	if len(over) > 0 {
-		m.Log.Info("lookups in the directory work again", slog.String("source", m.Name), slog.Any("reasons", over))
+	if len(ended) > 0 {
+		m.Log.Info("lookups in the directory work again", slog.String("source", m.Name), slog.Any("reasons", ended))
 	}
 }

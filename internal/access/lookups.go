@@ -16,18 +16,28 @@ import (
 	"github.com/packstation/packstation/internal/audit"
 )
 
-// ErrNotActive means that the directory of a user does not have them any more, or that they are disabled or expired there.
+// ErrNotActive means that the directory of a user does not have them any more, or that they are disabled or expired there or
+// have to change the password.
 var ErrNotActive = errors.New("the user is not active in the directory")
+
+// ErrPasswordChanged means that the user has signed in with a password from before. It is an ErrBlocked too.
+var ErrPasswordChanged error = passwordChanged{}
+
+type passwordChanged struct{}
+
+func (passwordChanged) Error() string { return "the password was changed after the sign-in" }
+func (passwordChanged) Unwrap() error { return ErrBlocked }
 
 // LookupState is what a directory says about a user.
 type LookupState string
 
 // The states. A user who is left out by the filter is NotFound.
 const (
-	Active   LookupState = "active"
-	NotFound LookupState = "not_found"
-	Disabled LookupState = "disabled"
-	Expired  LookupState = "expired"
+	Active     LookupState = "active"
+	NotFound   LookupState = "not_found"
+	Disabled   LookupState = "disabled"
+	Expired    LookupState = "expired"
+	MustChange LookupState = "must_change" // the password, before the next sign-in
 )
 
 // Lookup is a complete answer of a directory about one of its users. An error is not an answer and is never stored.
@@ -40,7 +50,6 @@ type Lookup struct {
 	Emails          []string
 	Groups          []string  // with the prefix
 	PasswordChanged time.Time // zero if the directory does not say it
-	MustChange      bool      // the password, at the next sign-in
 }
 
 // LastLookup is what Packstation remembers about a user of a directory.
@@ -109,20 +118,19 @@ func StoreLookup(ctx context.Context, db *pgxpool.Pool, source, user string, l L
 		} else if !inUse {
 			return ErrNoSource
 		}
-		var changed *time.Time
-		if !l.PasswordChanged.IsZero() {
-			changed = &l.PasswordChanged
-		}
+		changed := orNull(l.PasswordChanged)
 		// One in the future is from before the clock was set back, and would stop all others until then.
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO directory_users (user_id, looked_at, state) VALUES ($1, $2, $3)
-			ON CONFLICT (user_id) DO UPDATE SET looked_at = excluded.looked_at, state = excluded.state
-				WHERE directory_users.looked_at < excluded.looked_at OR directory_users.looked_at > clock_timestamp()`, user, l.Start, l.State)
+			INSERT INTO directory_users (user_id, looked_at, state, password_changed_at) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (user_id) DO UPDATE SET looked_at = excluded.looked_at, state = excluded.state, password_changed_at = excluded.password_changed_at
+				WHERE directory_users.looked_at < excluded.looked_at OR directory_users.looked_at > clock_timestamp()`, user, l.Start, l.State, changed)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
 		by := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}
-		if l.State != Active {
+		if l.State == MustChange {
+			return endSessionsBecause(ctx, tx, user, "The password has to be changed.", by, "true")
+		} else if l.State != Active {
 			return endSessionsBecause(ctx, tx, user, "The user is "+strings.ReplaceAll(string(l.State), "_", " ")+" in the directory.", by, "true")
 		}
 		if err := addEmails(ctx, tx, user, l.Emails, by); err != nil {
@@ -138,9 +146,6 @@ func StoreLookup(ctx context.Context, db *pgxpool.Pool, source, user string, l L
 			user, cmp.Or(l.Name, name), email, append([]string{}, l.Groups...), l.Start); err != nil {
 			return err
 		}
-		if l.MustChange {
-			return endSessionsBecause(ctx, tx, user, "The password has to be changed.", by, "true")
-		}
 		// A server that is behind has an earlier time or none, and ends nothing.
 		return endSessionsBecause(ctx, tx, user, "The password was changed.", by, "$2::timestamptz IS NOT NULL AND (password_changed_at IS NULL OR password_changed_at < $2)", changed)
 	})
@@ -148,6 +153,14 @@ func StoreLookup(ctx context.Context, db *pgxpool.Pool, source, user string, l L
 		return fmt.Errorf("store lookup: %w", err)
 	}
 	return nil
+}
+
+// orNull returns NULL for a time that a directory did not say.
+func orNull(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
 
 func endSessionsBecause(ctx context.Context, tx pgx.Tx, user, reason string, by audit.Source, which string, args ...any) error {
@@ -159,14 +172,16 @@ func endSessionsBecause(ctx context.Context, tx pgx.Tx, user, reason string, by 
 }
 
 // IdentifyDirectory returns a user of a directory with the permissions they have right now, from the last lookup. The caller
-// has made sure that it is not too old. background marks a request that the person did not make.
-func IdentifyDirectory(ctx context.Context, db *pgxpool.Pool, user string, background bool) (User, error) {
-	u := User{ID: user}
-	var blocked, used, active bool
+// has made sure that it is not too old. passwordChanged is from the session. background marks a request that the person did
+// not make.
+func IdentifyDirectory(ctx context.Context, db *pgxpool.Pool, user string, passwordChanged time.Time, background bool) (User, error) {
+	u := User{ID: user, PasswordChanged: passwordChanged}
+	var blocked, used, active, earlier bool
 	err := db.QueryRow(ctx, `
-		SELECT coalesce(w.name, ''), w.issuer, coalesce(w.token_groups, '{}'), w.blocked_at IS NOT NULL, coalesce(w.used_at > clock_timestamp() - make_interval(secs => $2), false), d.state = 'active'
-		FROM users w JOIN directory_users d ON d.user_id = w.id WHERE w.id = $1 AND `+UserInUse, user, usedStep.Seconds()).
-		Scan(&u.Name, &u.Source, &u.Directory, &blocked, &used, &active)
+		SELECT coalesce(w.name, ''), w.issuer, coalesce(w.token_groups, '{}'), w.blocked_at IS NOT NULL, coalesce(w.used_at > clock_timestamp() - make_interval(secs => $2), false), d.state = 'active',
+			d.password_changed_at IS NOT NULL AND ($3::timestamptz IS NULL OR $3 < d.password_changed_at)
+		FROM users w JOIN directory_users d ON d.user_id = w.id WHERE w.id = $1 AND `+UserInUse, user, usedStep.Seconds(), orNull(passwordChanged)).
+		Scan(&u.Name, &u.Source, &u.Directory, &blocked, &used, &active, &earlier)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return u, ErrNoSource
@@ -176,6 +191,8 @@ func IdentifyDirectory(ctx context.Context, db *pgxpool.Pool, user string, backg
 		return u, ErrBlocked
 	case !active:
 		return u, ErrNotActive
+	case earlier:
+		return u, ErrPasswordChanged
 	}
 	if !used && !background {
 		if _, err := db.Exec(ctx, markUsed, user); err != nil {

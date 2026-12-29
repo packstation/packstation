@@ -434,7 +434,7 @@ func (a *api) watchDownload(ctx context.Context, c caller, id string) error {
 		check, cancel := context.WithTimeout(ctx, signInTimeout)
 		var err error
 		if d := a.Directories.Of(c.Source); d != nil { // before the transaction of the check, because it can take seconds
-			_, err = d.Current(check, c.ID)
+			err = d.Current(check, c.ID)
 		}
 		if err == nil {
 			err = a.Releases.StillAllowed(check, c.User, id)
@@ -451,6 +451,8 @@ func (a *api) watchDownload(ctx context.Context, c caller, id string) error {
 			return ended("The release was paused by a restore.")
 		case errors.Is(err, release.ErrNotFound) || errors.Is(err, release.ErrNotInAudience):
 			return ended("The user is no longer in the audience.")
+		case errors.Is(err, access.ErrPasswordChanged):
+			return ended("The password was changed.")
 		case errors.Is(err, access.ErrBlocked) || errors.Is(err, access.ErrNoSource):
 			return ended("The user was blocked, or their sign-in is no longer valid.")
 		case errors.Is(err, database.ErrRestoring) || errors.Is(err, database.ErrRestored):

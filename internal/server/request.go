@@ -293,15 +293,8 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 	case open != nil && token.Issuer == access.Local:
 		user, err = access.IdentifyLocal(ctx, a.DB, open.UserID, open.Setups, background(r))
 	case open != nil && d != nil:
-		var asked bool
-		if asked, err = d.Current(ctx, open.UserID); err == nil && asked {
-			_, err = a.Browsers.Sessions.Open(ctx, sessionID(r), background(r)) // a new password ends it
-			if errors.Is(err, session.ErrEnded) {
-				return caller{}, a.unauthenticated(source, err.Error())
-			}
-		}
-		if err == nil {
-			user, err = access.IdentifyDirectory(ctx, a.DB, open.UserID, background(r))
+		if err = d.Current(ctx, open.UserID); err == nil {
+			user, err = access.IdentifyDirectory(ctx, a.DB, open.UserID, open.PasswordChanged, background(r))
 		}
 	default:
 		user, err = access.Identify(ctx, a.DB, token, background(r))
@@ -309,7 +302,7 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 	if errors.Is(err, lookup.ErrUnavailable) { // Lookups has logged why
 		return caller{}, unavailable()
 	}
-	if errors.Is(err, access.ErrNotActive) {
+	if errors.Is(err, access.ErrNotActive) || errors.Is(err, access.ErrPasswordChanged) {
 		return caller{}, a.unauthenticated(source, err.Error(), "user_id", user.ID)
 	}
 	if errors.Is(err, access.ErrBlocked) {

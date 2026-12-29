@@ -78,15 +78,16 @@ func IsRole(name string) bool { return roles[name] != nil }
 
 // User is a signed-in person or a program with a token of its own.
 type User struct {
-	ID          string
-	Name        string
-	Source      string   // where they signed in: the issuer of the token, Local or Service
-	Username    string   // only of a local user
-	Directory   []string // groups in the token of this request; nil if it does not name them, see GroupsUnknown
-	Groups      []string // all groups: those and the ones of Packstation
-	Permissions []Permission
-	Uploads     *Limit // whose uploads the permissions of a releaser are for; nil: all
-	Restoring   bool   // restore mode is on, so only admins can work
+	ID              string
+	Name            string
+	Source          string   // where they signed in: the issuer of the token, Local or Service
+	Username        string   // only of a local user
+	Directory       []string // groups in the token of this request; nil if it does not name them, see GroupsUnknown
+	Groups          []string // all groups: those and the ones of Packstation
+	Permissions     []Permission
+	Uploads         *Limit    // whose uploads the permissions of a releaser are for; nil: all
+	Restoring       bool      // restore mode is on, so only admins can work
+	PasswordChanged time.Time // of a user of a directory, as it was at the sign-in. Zero: not known.
 
 	token  string // ID of the token of a service account
 	setups int    // of a local user: how many setup codes there were when the request began
@@ -375,12 +376,16 @@ func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error 
 	if err := lockUser(ctx, tx, u.ID, true); err != nil {
 		return fmt.Errorf("check user: %w", err)
 	}
-	var blocked bool
+	var blocked, earlier bool
 	if err := tx.QueryRow(ctx, `
 		SELECT blocked_at IS NOT NULL OR EXISTS (SELECT FROM service_accounts WHERE user_id = $1 AND disabled_at IS NOT NULL)
-			OR EXISTS (SELECT FROM directory_users WHERE user_id = $1 AND state <> 'active')
-		FROM users WHERE id = $1`, u.ID).Scan(&blocked); err != nil {
+			OR EXISTS (SELECT FROM directory_users WHERE user_id = $1 AND state <> 'active'),
+			EXISTS (SELECT FROM directory_users WHERE user_id = $1 AND password_changed_at IS NOT NULL AND ($2::timestamptz IS NULL OR $2 < password_changed_at))
+		FROM users WHERE id = $1`, u.ID, orNull(u.PasswordChanged)).Scan(&blocked, &earlier); err != nil {
 		return fmt.Errorf("check user: %w", err)
+	}
+	if !blocked && earlier {
+		return ErrPasswordChanged
 	}
 	if !blocked && u.Source == Local {
 		// Only now, with the lock, this sees a new setup code that somebody made at the same time.
