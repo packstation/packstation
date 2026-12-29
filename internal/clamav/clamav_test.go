@@ -9,12 +9,14 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -487,6 +489,56 @@ func archives(t *testing.T, e *clamav.Engine) {
 		}
 		return b.String()
 	}
+	const ustar, gz = "ustar\x0000", "\x1f\x8b\x08\x00"
+	block := func(content string) string { return content + strings.Repeat("\x00", -len(content)&511) }
+	header := func(kind, magic, size string) string { // of a tar file, with fields that archive/tar does not write
+		b := make([]byte, 512)
+		for i, field := range map[int]string{0: "a", 100: "0000644\x000000000\x000000000\x00", 124: size, 136: "00000000000\x00        ", 156: kind, 257: magic} {
+			copy(b[i:], field)
+		}
+		sum := 0
+		for _, c := range b {
+			sum += int(c)
+		}
+		copy(b[148:], fmt.Sprintf("%06o\x00 ", sum))
+		return string(b)
+	}
+	digits := func(n int) string { return fmt.Sprintf("%011o\x00", n) }
+	checksum := func(format, header string) string { // written in another way
+		sum, err := strconv.ParseInt(header[148:154], 8, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return header[:148] + fmt.Sprintf(format, sum)[:8] + header[156:]
+	}
+	binarySum := func(header string) string { // in base 256
+		sum, err := strconv.ParseUint(header[148:154], 8, 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return header[:148] + "\x80\x00\x00\x00\x00\x00" + string([]byte{byte(sum >> 8), byte(sum)}) + header[156:] //nolint:gosec // below 65536
+	}
+	signedSum := func(header, sum string, want int) string { // some programs add signed bytes, so the sum can be a small number
+		b := []byte(header)
+		copy(b[136:], "777777777777        ")
+		n := 0
+		for _, c := range b {
+			n += int(int8(c)) //nolint:gosec // as they do
+		}
+		for i := 300; n > want; i++ {
+			step := min(n-want, 128)
+			b[i] = byte(-step) //nolint:gosec // a negative number
+			n -= step
+		}
+		copy(b[148:], sum)
+		return string(b)
+	}
+	record := func(magic, content string) string { // for the file behind it
+		content = fmt.Sprintf("%d %s\n", len(content)+4, content) // from 10 to 99 bytes
+		return header("x", magic, digits(len(content))) + block(content)
+	}
+	packed := block(gz + random(300))
+	end := at(1024, "")
 	// One entry with its size in front, and what is changed in the header in front of it and in the end record.
 	stored := func(header, end map[int]byte) string {
 		var b bytes.Buffer
@@ -522,6 +574,12 @@ func archives(t *testing.T, e *clamav.Engine) {
 		}
 		return file[:len(file)-22] + string(record) + string(end)
 	}
+	kotlin := "\x00\x00\x00\x03\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x07\x0a\xfe\x16\x0a\x03Any" + strings.Repeat("\x0aAnnotation", 20)
+	longRecord := func(last string) string { // the last line is in the second block
+		content := "600 comment=" + strings.Repeat("a", 587) + "\n" + fmt.Sprintf("%d %s\n", len(last)+4, last)
+		return header("x", ustar, digits(len(content))) + block(content)
+	}
+	empty := header("0", ustar, digits(0))
 	otherSize := map[int]byte{18: 1, 22: 1}
 	const bzip2 = "BZh91AY&SY"
 	for name, content := range map[string]string{
@@ -543,7 +601,30 @@ func archives(t *testing.T, e *clamav.Engine) {
 		"exactly: another size and a wrong directory": stored(otherSize, map[int]byte{12: 5}), "exactly: another size and a wrong start": stored(otherSize, map[int]byte{19: 0x7f}),
 		"exactly: another size and an end in the comment": stored(otherSize, map[int]byte{20: 22}) + "PK\x05\x06" + at(18, ""), "exactly: a zip in the comment": random(300) + stored(otherSize, map[int]byte{20: byte(len(stored(nil, nil)))}) + stored(nil, nil), //nolint:gosec // small
 		"exactly: another size with ZIP64": zip64(stored(otherSize, nil)),
-		"SquashFS":                         "hsqs", "ext4": at(1080, "\x53\xef\x01\x00\x01\x00"), "FAT16": at(54, "FAT16   "), "FAT32": at(82, "FAT32   "), "NTFS": at(3, "NTFS    "), "XFS": "XFSB", "btrfs": at(65600, "_BHRfS_M"),
+		"bzip2 with an empty stream":       "BZh9\x17rE8P\x90", "lzma with another dictionary": "\x5d\x00\x10\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with other settings": "\x5e\x00\x00\x80\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00",
+		"lzma with other settings and a size": "\x00\x00\x00\x80\x00\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00", "lzma with a dictionary of 96 KiB": "\x5e\x00\x80\x01\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00",
+		"lzma with a dictionary of 24 MiB": "\x5e\x00\x00\x80\x01\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with the largest dictionary": "\x5e\xff\xff\xff\xff\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00",
+		"lzma with a dictionary of 20 MiB": "\x5d\x00\x00\x40\x01\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with a dictionary of 20 MiB and a size": "\x5d\x00\x00\x40\x01\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00", "lzma with other settings, 20 MiB and a size": "\x5e\x00\x00\x40\x01\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00",
+		"lzma with other settings, 64 KiB and a size": "\x5e\x00\x00\x01\x00\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00", "lzma with a dictionary that begins like a cache of Gradle": "\x44\x00\x00\x18\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00",
+		"lzma that begins like a cache of Gradle": "\x44\x00\x00\x18\x10\xff\xff\xff\xff\xff\xff\xff\xff\x00\x01\x01\x01", "exactly: start of a Kotlin file": kotlin[:100], "a Kotlin file with other data in its names": kotlin[:125] + "\xff",
+		"lzma with other settings and a dictionary of 5000 bytes": "\x5e\x88\x13\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with another first byte of the data": "\x5e\x88\x13\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x01", "lzma that begins like a Kotlin file": "\x00\x00\x00\x03\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x07\x0a\xfe\x16\x0a", "lzma with a size and another first byte": "\x5e\x00\x00\x80\x00\x10\x27\x00\x00\x00\x00\x00\x00\x01\x00", "lzma with a dictionary of 5000 bytes and a size": "\x5d\x88\x13\x00\x00\x10\x27\x00\x00\x00\x00\x00\x00\x01\x00",
+		"exactly: tar, size in a record": record(ustar, "size=304") + header("0", ustar, digits(0)) + packed + end, "exactly: tar, size in base 256": header("0", ustar, "\x80"+at(9, "\x01\x30")) + packed + end,
+		"exactly: tar, size behind a zero byte": header("0", ustar, "\x000000000460") + packed + end, "exactly: tar, size with ten digits": header("0", ustar, "0000000460") + packed + end,
+		"exactly: tar, size of 2 GB": header("0", ustar, digits(1<<31)) + packed + end, "exactly: tar, type A": header("A", ustar, digits(304)) + packed + end, "exactly: tar, directory with a size": header("5", ustar, digits(304)) + packed + end,
+		"exactly: tar, sparse file": record(ustar, "GNU.sparse.major=1") + header("0", ustar, digits(304)) + packed + end, "exactly: tar, long record": header("x", ustar, digits(1100)) + block("1100 path="+strings.Repeat("a", 1089)+"\n") + header("0", ustar, digits(304)) + packed + end,
+		"exactly: tar, empty record": header("x", ustar, digits(0)) + header("0", ustar, digits(304)) + packed + end, "exactly: tar, behind an old header": header("0", "", digits(1)) + block("a") + record(ustar, "size=304") + header("0", ustar, digits(0)) + packed + end,
+		"exactly: old tar, size in a record": record("", "size=304") + header("0", "", digits(0)) + packed + end, "exactly: old tar, size behind a zero byte": header("0", "", "\x000000000460") + packed + end, "exactly: old tar, type A": header("A", "", digits(304)) + packed + end,
+		"exactly: tar, size in a record and a header as content": record(ustar, "size=512") + empty + empty + end, "exactly: tar, size in the second block of a record": longRecord("size=512") + empty + empty + end,
+		"exactly: tar, sparse file in the second block of a record": longRecord("GNU.sparse.major=1") + header("0", ustar, digits(304)) + packed + end,
+		"exactly: tar, sparse file with its real size":              record(ustar, "GNU.sparse.realsize=304") + header("0", ustar, digits(1)) + packed + end,
+		"exactly: old tar": header("0", "", digits(5)) + block("hello") + end, "exactly: old tar, LZ4 in an entry of type A": header("A", "", digits(304)) + block("\x04\x22\x4d\x18"+random(300)) + end,
+		"exactly: old tar, tar in an entry of type A": header("A", "", digits(1024)) + header("0", ustar, digits(304)) + packed + end, "exactly: old tar, tab before the checksum": checksum("\t%06o\x00", header("A", "", digits(304))) + packed + end,
+		"exactly: old tar, text behind the checksum": checksum("%05o\x00zz", header("A", "", digits(304))) + packed + end, "exactly: old tar, checksum in base 256": binarySum(header("0", "", digits(304))) + packed + end,
+		"exactly: old tar, checksum of one digit": signedSum(header("A", "", digits(304)), "5\x00zzzzzz", 5) + packed + end, "exactly: old tar, checksum of two digits": signedSum(header("A", "", digits(304)), "57\x00zzzzz", 0o57) + packed + end,
+		"exactly: tar, tab before the checksum": checksum("\t%06o\x00", header("A", ustar, digits(304))) + packed + end, "exactly: tar, text behind the checksum": checksum("%05o\x00zz", header("A", ustar, digits(304))) + packed + end,
+		"exactly: tar, checksum in base 256": strings.Replace(binarySum(header("0", ustar, digits(304))), "\x80\x00", "\x81\x00", 1) + packed + end, "exactly: tar, behind an empty block": at(512, "") + header("0", ustar, digits(304)) + packed + end,
+		"exactly: too many words to look at": strings.Repeat("ustar", 1000000), "exactly: too many ends of a zip": strings.Repeat("PK\x05\x06", 1000000),
+		"SquashFS": "hsqs", "ext4": at(1080, "\x53\xef\x01\x00\x01\x00"), "FAT16": at(54, "FAT16   "), "FAT32": at(82, "FAT32   "), "NTFS": at(3, "NTFS    "), "XFS": "XFSB", "btrfs": at(65600, "_BHRfS_M"),
 		"qcow2": "QFI\xfb", "VMDK": "KDMV", "VHDX": "vhdxfile", "VHD": "conectix", "VDI": at(64, "\x7f\x10\xda\xbe"),
 	} {
 		if !strings.HasPrefix(name, "exactly: ") {
@@ -557,6 +638,8 @@ func archives(t *testing.T, e *clamav.Engine) {
 		}
 	}
 	document := streamed("a.xml", "b.xml")
+	// The number is where a tar file has its checksum. That would be 53244 in octal, so only the last 8 bits are right.
+	numbers := strings.Repeat("7 ", 74) + "244     " + strings.Repeat("7 ", 1000)
 	inZip := func(content string) string { // without compression
 		var b bytes.Buffer
 		z := zip.NewWriter(&b)
@@ -574,6 +657,14 @@ func archives(t *testing.T, e *clamav.Engine) {
 		"sizes in front": stored(nil, nil), "sizes in front, behind other data": random(300) + stored(nil, nil), "sizes in front, between other data": random(300) + stored(nil, nil) + random(300),
 		"sizes in both places": stored(map[int]byte{6: 8}, nil), "comment": stored(nil, map[int]byte{20: 5}) + "hello", "program that knows the marks": "\x7fELF" + strings.Repeat("PK\x05\x06PK\x01\x02PK\x03\x04PK\x06\x07\xff\x7f\xff\x7f\xff\x7f", 20) + random(300), "empty zip": "PK\x05\x06" + at(18, ""),
 		"zip in a zip without compression": inZip(document), "twice": inZip(inZip(stored(nil, nil))), "ZIP64 end": zip64(stored(nil, nil)), "ZIP64 end in a tar": tarred("a", zip64(document)),
+		"tar with a record": record(ustar, "path=some/file") + header("0", ustar, digits(304)) + packed + end, "tar with a directory": header("5", ustar, digits(0)) + header("0", ustar, digits(304)) + packed + end, "tar of GNU": header("L", "ustar  \x00", digits(5)) + block("name") + header("0", "ustar  \x00", digits(304)) + packed + end,
+		"tar with spaces before the size": header("0", ustar, "        460 ") + packed + end, "tar with an empty file": header("0", ustar, digits(0)) + header("0", ustar, digits(0)) + end,
+		"tar with text behind the checksum": checksum("%05o\x00zz", header("0", ustar, digits(304))) + packed + end, "zero bytes": at(2048, ""), "numbers": strings.Repeat("1234567 ", 1000), "numbers with the last bits of a checksum": numbers, "a short file with numbers": strings.Repeat("7 ", 120), "one byte too short for a tar": strings.Repeat("7 ", 256)[:511], "one block of numbers": strings.Repeat("7 ", 256), "one byte more than a block": strings.Repeat("7 ", 256) + "7", "a few bytes": "\x01\x00\x00\x10\x00\x01", "old tar with a wrong checksum": header("0", "", digits(5))[:511] + "x" + block("hello") + end,
+		"tar with these words": tarred("a", strings.Repeat("ustar size=1 GNU.sparse.major=1 ", 1000)), "log file": strings.Repeat("GET /index.html 200 size=1234 ustar\n", 10000),
+		"text with a bracket in front": "]" + strings.Repeat(" some text,\n", 100), "Kotlin file": kotlin + random(100), "cache of Gradle": "\x44\x00\x00\x18\x10\xff\xff\xff\xff\xff\xff\xff\xff" + at(8, "\x04") + random(100),
+		"numbers with a bracket in front": "]\x00\x01\x00\x00\x10\x27\x00\x00\x00\x00\x00\x00\x00" + strings.Repeat("\xfe", 100), "a number and zero bytes": "\x00\x00\x00\x01" + at(100, ""),
+		"header of a tar at another place":    strings.Repeat("x", 100) + header("A", ustar, digits(304)) + packed + end,
+		"random data with a bracket in front": "]" + strings.Repeat("\xfe", 100), "numbers of 32 bits": strings.Repeat("\x01\x00\x00\x00\x00\x00\x00\x00", 100),
 		"one bzip2 stream": bzip2 + random(100), "random data": random(10 << 20), // all short patterns are in it somewhere
 	} {
 		if r, err := e.Scan(t.Context(), strings.NewReader(file), 0); err != nil || r.Verdict != scanner.Clean {
@@ -587,6 +678,19 @@ func archives(t *testing.T, e *clamav.Engine) {
 	} {
 		if r, err := e.Scan(t.Context(), strings.NewReader(start+"PACKSTATION-HARMLESS-TEST-MARKER"), 0); err != nil || r.Verdict != scanner.Malicious {
 			t.Errorf("a virus in %s: %+v, %v", name, r, err)
+		}
+	}
+	// ClamAV skips all signatures behind a rule that ends with an error, and does not say so. This one is behind all of ours,
+	// see scripts/test.yar. Some rules only fail when their words are not in the file, others when they are.
+	for name, file := range map[string]string{
+		"text": "", "random data": random(1 << 20), "zip": stored(nil, nil), "ZIP64": zip64(stored(nil, nil)), "ends of a zip": strings.Repeat("PK\x05\x06", 3), "entries of a zip": strings.Repeat("PK\x01\x02", 3),
+		"tar": tarred("a", "b"), "ustar": "ustar", "words of a record": " size= GNU.sparse.major=", "gzip": gz, "bzip2": bzip2, "PDF": "%PDF-", "one block": at(512, ""), "ustar in place": at(257, "ustar"),
+		"a bracket": "]", "Kotlin file": kotlin, "lzma": "\x5e\x88\x13\x00\x00\x10\x27\x00\x00\x00\x00\x00\x00\x00",
+	} {
+		for where, file := range map[string]string{"behind": file + "PACKSTATION-HARMLESS-LAST-RULE", "in front": "PACKSTATION-HARMLESS-LAST-RULE" + file} {
+			if r, err := e.Scan(t.Context(), strings.NewReader(file), 0); err != nil || r.Verdict != scanner.Malicious {
+				t.Errorf("the last rule, %s %s: %+v, %v", where, name, r, err)
+			}
 		}
 	}
 	var both bytes.Buffer

@@ -11,6 +11,7 @@ Heuristics.Packstation.NotScanned.Lzip;Engine:81-255,Target:0;0;0:4c5a4950
 Heuristics.Packstation.NotScanned.LZMA;Engine:81-255,Target:0;0;0:5d0000??00
 Heuristics.Packstation.NotScanned.Compress;Engine:81-255,Target:0;0;0:1f9d(89|8a|8b|8c|8d|8e|8f|90)
 Heuristics.Packstation.NotScanned.Bzip2-Streams;Engine:81-255,Target:0;0&(1>1);0:425a68??314159265359;425a68??314159265359
+Heuristics.Packstation.NotScanned.Bzip2-Empty;Engine:81-255,Target:0;0;425a68??177245385090
 Heuristics.Packstation.NotScanned.Zip-Method;Engine:81-255,Target:0;0;504b0304????????(01|02|03|04|05|07|0a|0b|0d|0e|0f|10|11|12|13|14|5d|5e|5f|60|61|62)00
 Heuristics.Packstation.NotScanned.Zip64;Engine:81-255,Target:0;0;504b0304{14}ffffffff
 Heuristics.Packstation.NotScanned.Zip-Behind-Data;Engine:81-255,Target:0;(0=0)&(1=0)&(2=0)&(3=0)&(4=0)&(5=0)&(6=0)&7;0:504b0304;257:7573746172;32769:4344303031;0:d0cf11e0a1b11ae1;0:4d534346;0:3037303730;0:526172211a07;504b0304????(08|0a|0c|0e)??????????????????00000000

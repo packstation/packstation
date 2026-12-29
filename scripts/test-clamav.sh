@@ -6,10 +6,14 @@ cd "$(dirname "$0")/.."
 SERVER=$(scripts/image.sh clamav) # the tag comes with signatures
 
 id=
-trap '[ -z "$id" ] || podman rm -f -v -t 1 "$id" >/dev/null' EXIT
+rules=$(mktemp)
+trap '[ -z "$id" ] || podman rm -f -v -t 1 "$id" >/dev/null; rm -f "$rules"' EXIT
 trap 'exit 1' TERM INT
+# A rule that ends with an error makes ClamAV skip all signatures behind it. So one for the test comes last.
+cat deploy/packstation.yar scripts/test.yar >"$rules"
+chmod 644 "$rules"
 id=$(podman run -d -p 127.0.0.1::3310 --memory 2g -v "$PWD/scripts/clamd.conf:/etc/clamav/clamd.conf:ro,z" \
-  -v "$PWD/deploy/packstation.ldb:/var/lib/clamav/packstation.ldb:ro,z" -v "$PWD/deploy/packstation.yar:/var/lib/clamav/packstation.yar:ro,z" -v "$PWD/scripts/test.ndb:/var/lib/clamav/test.ndb:ro,z" \
+  -v "$PWD/deploy/packstation.ldb:/var/lib/clamav/packstation.ldb:ro,z" -v "$rules:/var/lib/clamav/packstation.yar:ro,z" -v "$PWD/scripts/test.ndb:/var/lib/clamav/test.ndb:ro,z" \
   --entrypoint clamd "$SERVER" --config-file=/etc/clamav/clamd.conf)
 address=$(podman port "$id" 3310/tcp)
 tries=0
