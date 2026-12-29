@@ -407,6 +407,12 @@ func TestConfirmServiceAccount(t *testing.T) {
 	expect(t, "no account to read", call(t, s, admin, "GET", services+"/usr_none/confirmation", ""), 404, "not_found")
 	expect(t, "somebody signs in", call(t, s, "ada:staff", "GET", "/api/v1/me", ""), 200, "")
 	expect(t, "outdated", confirm(admin, text(first, "version")), 409, "responsible_outdated")
+	s.exec("INSERT INTO sources (issuer, former_prefix, directory) VALUES ('d1', 'ldap:', true)")
+	dbtest.AsOwner(t, s.db, "UPDATE groups SET directory = 'd1' WHERE name = 'staff'")
+	if a := confirm(admin, text(read(), "version")); a.Code != 409 || text(a, "code") != "previous_directory" || !strings.Contains(text(a, "message"), "previous directory: staff.") {
+		t.Errorf("a group of the previous directory: %d %s", a.Code, a.Body)
+	}
+	dbtest.AsOwner(t, s.db, "UPDATE groups SET directory = NULL WHERE name = 'staff'")
 	now := read()
 	if g := now.body["groups"].([]any)[0].(map[string]any); g["seen"] != true {
 		t.Errorf("confirmation: %s", now.Body)

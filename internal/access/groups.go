@@ -114,8 +114,8 @@ func readGroup(ctx context.Context, tx querier, group string) (Group, error) {
 	return g, err
 }
 
-// knownIfLocal fails if name can only be a group of Packstation, but there is none. Other groups can be named before
-// they are known.
+// knownIfLocal fails if name can only be a group of Packstation or of a directory, but there is none. Other groups can be
+// named before they are known.
 func knownIfLocal(ctx context.Context, tx pgx.Tx, name string) error {
 	if !auth.Reserved(name) {
 		return nil
@@ -158,12 +158,9 @@ func ValidDisplayName(s string) bool {
 
 // checkName says whether there is a group with this name, or why there cannot be one. seen says that the name comes from a
 // token.
-func checkName(ctx context.Context, db rower, name string, seen bool) (exists bool, err error) {
+func checkName(ctx context.Context, db rower, name string, seen, ofDirectory bool) (exists bool, err error) {
 	if strings.HasPrefix(name, local) && !localName.MatchString(name) {
 		return false, ErrLocalName
-	}
-	if auth.Reserved(name) && !strings.HasPrefix(name, local) {
-		return false, ErrReserved
 	}
 	var deleted, isDisplayName bool
 	err = db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE name = $1), EXISTS (SELECT FROM groups WHERE name = $1 AND deleted_at IS NOT NULL), EXISTS (SELECT FROM groups WHERE "+fmt.Sprintf(same, "display_name")+")", name).
@@ -175,6 +172,8 @@ func checkName(ctx context.Context, db rower, name string, seen bool) (exists bo
 		return false, ErrNameUsed
 	case exists:
 		return true, nil
+	case auth.Reserved(name) && !strings.HasPrefix(name, local) && !ofDirectory:
+		return false, ErrReserved
 	case !seen && id.Is(name): // it would be a group without members, and nothing would tell. In a token, it is a name.
 		return false, ErrIsID
 	case isDisplayName:
@@ -186,7 +185,7 @@ func checkName(ctx context.Context, db rower, name string, seen bool) (exists bo
 // NameProblem says why the policy cannot name this group. wrong is one of the errors above, or nil. A group of the identity
 // provider that nobody has been in yet is no problem.
 func NameProblem(ctx context.Context, db rower, name string) (wrong, err error) {
-	exists, err := checkName(ctx, db, name, false)
+	exists, err := checkName(ctx, db, name, false, false)
 	for _, known := range []error{ErrLocalName, ErrReserved, ErrNameUsed, ErrIsID, ErrIsDisplayName} {
 		if errors.Is(err, known) {
 			return known, nil
@@ -203,7 +202,12 @@ func NameProblem(ctx context.Context, db rower, name string) (wrong, err error) 
 
 // insertGroup needs the lock. displayName is empty for none. seen says that the group comes from a token.
 func insertGroup(ctx context.Context, tx pgx.Tx, name, displayName string, seen bool) (Group, error) {
-	if exists, err := checkName(ctx, tx, name, seen); err != nil {
+	return insertGroupOf(ctx, tx, name, displayName, seen, nil)
+}
+
+// insertGroupOf is insertGroup for a group that an admin adds from a directory, if directory is not nil.
+func insertGroupOf(ctx context.Context, tx pgx.Tx, name, displayName string, seen bool, directory *string) (Group, error) {
+	if exists, err := checkName(ctx, tx, name, seen, directory != nil); err != nil {
 		return Group{}, err
 	} else if exists {
 		return Group{}, ErrGroupExists
@@ -215,7 +219,7 @@ func insertGroup(ctx context.Context, tx pgx.Tx, name, displayName string, seen 
 		}
 		g.DisplayName = &displayName
 	}
-	_, err := tx.Exec(ctx, "INSERT INTO groups (id, name, display_name, seen) VALUES ($1, $2, $3, $4)", g.ID, g.Name, g.DisplayName, seen)
+	_, err := tx.Exec(ctx, "INSERT INTO groups (id, name, display_name, seen, directory) VALUES ($1, $2, $3, $4, $5)", g.ID, g.Name, g.DisplayName, seen, directory)
 	return g, err
 }
 
@@ -305,14 +309,32 @@ func rememberGroups(ctx context.Context, db *pgxpool.Pool, t auth.Token) error {
 			return err
 		}
 		// Another provider may have got the groups since the token was checked. Nobody from there has been in them.
-		var still bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM sources WHERE issuer = $1 AND prefix IS NOT NULL)", t.Issuer).Scan(&still); err != nil {
-			return err
-		} else if !still {
+		var directory *string
+		err := tx.QueryRow(ctx, "SELECT CASE WHEN directory THEN issuer END FROM sources WHERE issuer = $1 AND prefix IS NOT NULL", t.Issuer).Scan(&directory)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoSource
+		} else if err != nil {
+			return err
 		}
 		added, err := missing(tx) // another request may have been faster
 		if err != nil {
+			return err
+		}
+		if directory != nil { // TakeOver has set seen back, so a group of the previous directory is always among them
+			var other bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE name = ANY ($1) AND directory IS DISTINCT FROM $2)", added, directory).Scan(&other); err != nil {
+				return err
+			} else if other {
+				return ErrOtherDirectory
+			}
+			// All at once, because there can be hundreds. An ID is never the display name of another group, see ValidDisplayName.
+			ids := make([]string, len(added))
+			for i := range ids {
+				ids[i] = id.New("grp")
+			}
+			_, err := tx.Exec(ctx, `
+				INSERT INTO groups (name, id, seen, directory, added) SELECT name, id, true, $3, false FROM unnest($1::text[], $2::text[]) n (name, id)
+				ON CONFLICT (name) DO UPDATE SET seen = true, orphaned = false`, added, ids, directory)
 			return err
 		}
 		for _, name := range added {

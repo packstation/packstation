@@ -1,0 +1,174 @@
+package access
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/packstation/packstation/internal/audit"
+)
+
+// An LDAP directory is a source too, with its permanent ID as the issuer. The names of its groups are permanent IDs after
+// the prefix. So another directory can get the prefix without a command: the old names mean nothing there.
+//
+// A group belongs to one directory for ever. If another one has the same group, it is a copy with the same people. Then
+// Move is right and not TakeOver, which would make all of them new users.
+
+var (
+	// ErrNotSearched means that the old directory has groups that were not searched in the new one.
+	ErrNotSearched = errors.New("not all groups of the previous directory were searched in the new one")
+	// ErrOtherDirectory means that a group belongs to another directory, so this one is a copy of it.
+	ErrOtherDirectory = errors.New("the group belongs to another directory")
+	// ErrDirectory means that the command for a new provider was used for a directory.
+	ErrDirectory = errors.New("a new directory replaces the previous one at the first sign-in, without this command")
+)
+
+// ReplacedError means that another directory has the groups in the database. The new one gets the prefix at the first
+// sign-in, or when an admin adds one of its groups, see TakeOver. A wrong address that is corrected before leaves nothing.
+type ReplacedError struct{ Previous, ID string }
+
+func (e *ReplacedError) Error() string {
+	return fmt.Sprintf("the directory was replaced: the groups in the database belong to the directory %s, and the configured one is %s", e.Previous, e.ID)
+}
+
+// resolve fills in the ID of each directory that has not answered: the one that the last start found. It leaves out
+// directories that have never answered.
+func resolve(all []Provider, known []*source) (resolved []Provider) {
+	for _, p := range all {
+		if p.Directory && p.Issuer == "" {
+			for _, s := range known {
+				if s.Directory && s.Prefix != nil && *s.Prefix == p.Prefix {
+					p.Issuer = s.Issuer
+					if s.Successor != nil {
+						p.Issuer = *s.Successor
+					}
+				}
+			}
+			if p.Issuer == "" {
+				continue
+			}
+		}
+		resolved = append(resolved, p)
+	}
+	return resolved
+}
+
+// GroupsToSearch returns the names of the groups that belong to the directory that p replaces, for TakeOver. It is empty if
+// p replaces none.
+func GroupsToSearch(ctx context.Context, db querier, p Provider) ([]string, error) {
+	rows, err := db.Query(ctx, "SELECT g.name FROM groups g JOIN sources s ON s.issuer = g.directory WHERE s.prefix = $1 AND s.successor = $2 ORDER BY 1", p.Prefix, p.Issuer)
+	if err != nil {
+		return nil, fmt.Errorf("read the groups of the previous directory: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// TakeOver gives the prefix to a directory that replaces another one, with everything that Replace does. It does nothing if
+// the directory has it already. Only the directory that the last start has found can get it, so a server that still runs with
+// the old one cannot take it back.
+//
+// searched are the names from GroupsToSearch, after the caller has looked for each of them in the new directory and has found
+// none. This cannot happen here, because no transaction waits for a directory. With Active Directory, the names contain the
+// ID of the domain, so nothing has to be looked for.
+func TakeOver(ctx context.Context, tx pgx.Tx, p Provider, searched []string, inPolicy map[string][]string, by audit.Source) error {
+	fail := func(err error) error { return fmt.Errorf("replace the directory: %w", err) }
+	if err := lockGroups(ctx, tx); err != nil {
+		return fail(err)
+	}
+	var previous string
+	err := tx.QueryRow(ctx, "SELECT issuer FROM sources WHERE prefix = $1 AND successor = $2 FOR UPDATE", p.Prefix, p.Issuer).Scan(&previous)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var done bool // another request was faster
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM sources WHERE prefix = $1 AND issuer = $2 AND claim IS NOT NULL)", p.Prefix, p.Issuer).Scan(&done); err != nil {
+			return fail(err)
+		} else if !done {
+			return ErrNoSource
+		}
+		return nil
+	} else if err != nil {
+		return fail(err)
+	}
+	var left bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE directory = $1 AND NOT name = ANY ($2))", previous, append([]string{}, searched...)).Scan(&left); err != nil {
+		return fail(err)
+	} else if left {
+		return ErrNotSearched
+	}
+	if _, err := change(ctx, tx, previous, p.Issuer, true, inPolicy, by); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE sources SET claim = $2, separate = $3, everyone = $4 WHERE issuer = $1", p.Issuer, p.Claim, p.Separate, p.Everyone); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// AddGroup adds a group of a directory for an admin, or shows one that is known only from a sign-in, and records it. The
+// caller has read the group in the directory. If p replaces another directory, TakeOver comes first. The directory gets its
+// row here if it has none: the first admin group is added before the first start.
+func AddGroup(ctx context.Context, tx pgx.Tx, p Provider, name, displayName string, by audit.Source) (Group, error) {
+	fail := func(err error) (Group, error) { return Group{}, fmt.Errorf("add group: %w", err) }
+	if err := lockGroups(ctx, tx); err != nil {
+		return fail(err)
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO sources (issuer, prefix, directory) VALUES ($1, $2, true) ON CONFLICT DO NOTHING", p.Issuer, p.Prefix); err != nil {
+		return fail(err)
+	}
+	var holds bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM sources WHERE issuer = $1 AND prefix = $2 AND directory AND successor IS NULL)", p.Issuer, p.Prefix).Scan(&holds); err != nil {
+		return fail(err)
+	} else if !holds {
+		return fail(ErrNoSource)
+	}
+	var g Group
+	var directory *string
+	var added bool
+	err := tx.QueryRow(ctx, "SELECT id, directory, added FROM groups WHERE name = $1", name).Scan(&g.ID, &directory, &added)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		g, err = insertGroupOf(ctx, tx, name, displayName, false, &p.Issuer)
+	case err != nil:
+	case directory == nil || *directory != p.Issuer:
+		err = ErrOtherDirectory
+	case added:
+		err = ErrGroupExists
+	default:
+		if displayName != "" {
+			err = freeDisplayName(ctx, tx, displayName, g.ID)
+		}
+		if err == nil {
+			_, err = tx.Exec(ctx, "UPDATE groups SET added = true, display_name = nullif($2, '') WHERE id = $1", g.ID, displayName)
+		}
+		if err == nil {
+			g, err = readGroup(ctx, tx, g.ID)
+		}
+	}
+	if err != nil {
+		return fail(err)
+	}
+	return g, audit.Record(ctx, tx, audit.Event{
+		Source: by, Action: "group.create", Result: audit.OK, Details: map[string]any{"group": g.Name, "display_name": g.DisplayName},
+	})
+}
+
+// PreviousGroupsError means that a service account cannot be confirmed, because groups of a directory that was replaced are
+// responsible for it. Nobody can be in them.
+type PreviousGroupsError struct{ Groups []string }
+
+func (e *PreviousGroupsError) Error() string {
+	return "groups of the previous directory are responsible for the service account: " + strings.Join(e.Groups, ", ")
+}
+
+// ofPrevious returns which of these groups, or of their members, belong to a directory that was replaced.
+func ofPrevious(ctx context.Context, tx pgx.Tx, groups []string) ([]string, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT coalesce(g.display_name, g.name) FROM groups g JOIN sources d ON d.issuer = g.directory
+		WHERE d.prefix IS NULL AND (g.name = ANY ($1) OR g.name IN (SELECT member_group FROM group_members WHERE group_name = ANY ($1))) ORDER BY 1`, groups)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}

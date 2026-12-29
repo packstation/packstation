@@ -73,21 +73,23 @@ func blockedFor(p *Person, email *string) *Found {
 	return &Found{ID: p.ID, Name: p.Name, Source: p.Source, Email: email, Username: p.Username}
 }
 
-// signedInWith remembers the email address of a token, and reports whether the user is blocked now. An address after the
+// signedInWith remembers the new email addresses of a token, and reports whether the user is blocked now. An address after the
 // first one is an event, because it changes which files count as own uploads.
-func signedInWith(ctx context.Context, db *pgxpool.Pool, user, address string) (blocked bool, err error) {
+func signedInWith(ctx context.Context, db *pgxpool.Pool, user string, addresses []string) (blocked bool, err error) {
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if err := lockUser(ctx, tx, user, false); err != nil {
 			return err
 		}
 		by := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}
-		later, err := addAddresses(ctx, tx, user, []string{address}, by)
+		later, err := addAddresses(ctx, tx, user, addresses, by)
 		if err != nil {
 			return err
 		}
 		if later {
-			if err := audit.Record(ctx, tx, audit.Event{Source: by, Action: "user.add_email", Result: audit.OK, Details: map[string]any{"user_id": user, "email": address}}); err != nil {
-				return err
+			for _, address := range addresses {
+				if err := audit.Record(ctx, tx, audit.Event{Source: by, Action: "user.add_email", Result: audit.OK, Details: map[string]any{"user_id": user, "email": address}}); err != nil {
+					return err
+				}
 			}
 		}
 		return tx.QueryRow(ctx, "SELECT blocked_at IS NOT NULL FROM users WHERE id = $1", user).Scan(&blocked)

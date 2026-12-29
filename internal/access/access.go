@@ -157,8 +157,9 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 	if inUse && t.Prefix != prefix {
 		return User{}, checkPrefix(ctx, db, t)
 	}
-	if inUse && t.Email != "" && !slices.Contains(addresses, sameAddress(t.Email)) { // also of a blocked user: it blocks their next account
-		if blocked, err = signedInWith(ctx, db, u.ID, t.Email); err != nil {
+	fresh := slices.DeleteFunc(t.Addresses(), func(a string) bool { return slices.Contains(addresses, sameAddress(a)) })
+	if inUse && len(fresh) > 0 { // also of a blocked user: it blocks their next account
+		if blocked, err = signedInWith(ctx, db, u.ID, fresh); err != nil {
 			return User{}, fmt.Errorf("identify user: %w", err)
 		}
 	}
@@ -184,14 +185,18 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 		}
 	}
 	// A token without a name or an email says nothing about them: not every token of a user has to carry them.
-	if name, mail := cmp.Or(t.Name, u.Name), cmp.Or(t.Email, email); name != u.Name || mail != email {
+	mail := cmp.Or(t.Email, email)
+	if slices.Contains(t.Emails, email) { // a directory has no order for them, and it should not change each time
+		mail = email
+	}
+	if name := cmp.Or(t.Name, u.Name); name != u.Name || mail != email {
 		if _, err := db.Exec(ctx, "UPDATE users SET name = $2, email = nullif($3, '') WHERE id = $1", u.ID, name, mail); err != nil {
 			return User{}, fmt.Errorf("identify user: %w", err)
 		}
 		u.Name = name
 	}
 	// Before they are stored with the user, see groupsWith.
-	if err := rememberGroups(ctx, db, t); errors.Is(err, ErrNoSource) {
+	if err := rememberGroups(ctx, db, t); errors.Is(err, ErrNoSource) || errors.Is(err, ErrOtherDirectory) {
 		return u, err
 	} else if err != nil {
 		return User{}, fmt.Errorf("remember groups: %w", err)
@@ -349,7 +354,8 @@ var ErrNotPermitted = errors.New("the user does not have the permission")
 // would not do: each new one is given at once, and a user who makes changes all the time could not be blocked. Here, new
 // ones wait behind a block.
 //
-// The order of the locks: Recheck for the caller, then lockUser for somebody else or grantsLock and groupsLock, then rows.
+// The order of the locks: Recheck for the caller, then lockUser for somebody else or grantsLock and groupsLock, then the
+// table sources, then rows.
 // Two admins who block each other at the same time still wait for each other. The database ends one of the two, and it
 // runs again.
 func lockUser(ctx context.Context, tx pgx.Tx, user string, shared bool) error {

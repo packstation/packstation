@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/audit"
-	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/id"
 )
 
@@ -97,8 +96,10 @@ func AddMember(ctx context.Context, tx pgx.Tx, group, user, memberGroup string, 
 			return Member{}, ErrUnknownUser
 		}
 	} else {
-		if auth.Reserved(memberGroup) {
+		if err := knownIfLocal(ctx, tx, memberGroup); strings.HasPrefix(memberGroup, local) || errors.Is(err, ErrNoLocalGroup) {
 			return Member{}, ErrNested
+		} else if err != nil {
+			return Member{}, fmt.Errorf("add member: %w", err)
 		}
 		if _, err := insertGroup(ctx, tx, memberGroup, "", false); err != nil && !errors.Is(err, ErrGroupExists) {
 			return Member{}, fmt.Errorf("add member: %w", err)

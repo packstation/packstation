@@ -23,6 +23,8 @@ type Provider struct {
 	Separate bool
 	// Everyone says whether its people are in the group Everyone. Nil: only while there is no other source.
 	Everyone *bool
+	// Directory means that it is an LDAP directory. Issuer is its permanent ID, and empty if it has not answered yet.
+	Directory bool
 }
 
 // SourceError means that the configured provider cannot be used, because the names of the groups belong to another one.
@@ -48,6 +50,8 @@ type source struct {
 	Prefix, Former *string
 	Passed         bool // a command has passed on the prefix to it
 	Used           bool // it has users
+	Directory      bool
+	Successor      *string
 	Named          bool `db:"-"` // Packstation knows a group with its prefix, see groupsWith
 }
 
@@ -68,14 +72,16 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 		if _, err := tx.Exec(ctx, "LOCK TABLE sources IN EXCLUSIVE MODE"); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE sources SET claim = NULL"); err != nil {
-			return err
-		}
-		rows, _ := tx.Query(ctx, "SELECT issuer, prefix, former_prefix, since IS NOT NULL, EXISTS (SELECT FROM users u WHERE u.issuer = s.issuer) FROM sources s")
+		rows, _ := tx.Query(ctx, "SELECT issuer, prefix, former_prefix, since IS NOT NULL, EXISTS (SELECT FROM users u WHERE u.issuer = s.issuer), directory, successor FROM sources s")
 		known, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByPos[source])
 		if err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, "UPDATE sources SET claim = NULL, successor = NULL"); err != nil {
+			return err
+		}
+		several := len(all) > 1 // also with one that has no row
+		all := resolve(all, known)
 		find := func(fits func(*source) bool) *source {
 			if i := slices.IndexFunc(known, fits); i >= 0 {
 				return known[i]
@@ -93,7 +99,11 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 		}
 		for _, s := range known {
 			if s.loose() {
-				if s.Named, err = groupsWith(ctx, tx, *s.Prefix, inPolicy, prefixes); err != nil {
+				names := inPolicy
+				if s.Directory { // its names mean nothing at another one, and the policy can have some before the first start
+					names = nil
+				}
+				if s.Named, err = groupsWith(ctx, tx, *s.Prefix, names, prefixes); err != nil {
 					return err
 				}
 			}
@@ -112,6 +122,12 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 			case own != nil && own.Prefix != nil && (!own.loose() || own.Named):
 				refused[p.Issuer] = &PrefixError{*own.Prefix}
 				continue
+			case p.Directory && holder != nil && holder.Directory && !configured(holder) && (!holder.loose() || holder.Named):
+				refused[p.Issuer] = &ReplacedError{holder.Issuer, p.Issuer}
+				if _, err := tx.Exec(ctx, "UPDATE sources SET successor = $2 WHERE issuer = $1", holder.Issuer, p.Issuer); err != nil {
+					return err
+				}
+				continue
 			case holder != nil && (!holder.loose() || holder.Named && configured(holder)):
 				refused[p.Issuer] = &SourceError{holder.Issuer, p.Issuer}
 				continue
@@ -122,6 +138,7 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 				}}); err != nil {
 					return err
 				}
+			case p.Directory:
 			case p.Prefix != "":
 				if used, err := groupsWith(ctx, tx, p.Prefix, inPolicy, prefixes); err != nil {
 					return err
@@ -129,7 +146,7 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 					refused[p.Issuer] = ErrPrefixUsed
 					continue
 				}
-			case len(all) == 1 && own == nil && p.Everyone == nil:
+			case !several && own == nil && p.Everyone == nil:
 				continue
 			}
 			if own != nil {
@@ -148,12 +165,11 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 			}
 		}
 		for _, p := range fresh {
-			if _, err := tx.Exec(ctx, "INSERT INTO sources (issuer, prefix) VALUES ($1, $2)", p.Issuer, p.Prefix); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO sources (issuer, prefix, directory) VALUES ($1, $2, $3)", p.Issuer, p.Prefix, p.Directory); err != nil {
 				return err
 			}
 		}
-		// A refused one can have no row. A directory is a source too, so it has to count here as soon as there can be one.
-		if _, err := tx.Exec(ctx, "UPDATE instance SET several_sources = $1", len(all) > 1); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE instance SET several_sources = $1", several); err != nil {
 			return err
 		}
 		for _, p := range all {
@@ -189,6 +205,14 @@ func Remember(ctx context.Context, tx pgx.Tx, group string, inPolicy []string, a
 		return fmt.Errorf("the groups of all configured identity providers begin with a prefix: %s", strings.Join(prefixes, ", "))
 	}
 	p := all[i]
+	// In the order of AddGrant, which follows in the same transaction. A sign-in with a new group has the lock for groups
+	// when it needs the table.
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
+		return fmt.Errorf("remember the identity provider: %w", err)
+	}
+	if err := lockGroups(ctx, tx); err != nil {
+		return fmt.Errorf("remember the identity provider: %w", err)
+	}
 	if _, err := tx.Exec(ctx, "LOCK TABLE sources IN EXCLUSIVE MODE"); err != nil {
 		return fmt.Errorf("remember the identity provider: %w", err)
 	}
@@ -272,6 +296,12 @@ func Move(ctx context.Context, tx pgx.Tx, from, to string, by audit.Source) (Mov
 // The old provider can get the names back in the same way. Then its users are the same as before. inPolicy has the names of
 // the rules in the policy in force for each group that they name.
 func Replace(ctx context.Context, tx pgx.Tx, from, to string, inPolicy map[string][]string, by audit.Source) (Moved, error) {
+	var directory bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM sources WHERE issuer = $1 AND directory)", from).Scan(&directory); err != nil {
+		return Moved{}, fmt.Errorf("change the identity provider: %w", err)
+	} else if directory {
+		return Moved{}, ErrDirectory
+	}
 	return change(ctx, tx, from, to, true, inPolicy, by)
 }
 
@@ -310,7 +340,7 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 	m.Sessions = tag.RowsAffected()
 	action, details := "identity_provider.move", map[string]any{"previous_issuer": from, "issuer": to, "ended_sessions": m.Sessions}
 	if !replace {
-		if _, err := tx.Exec(ctx, "UPDATE sources SET issuer = $2, claim = NULL WHERE issuer = $1", from, to); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE sources SET issuer = $2, claim = NULL, successor = NULL WHERE issuer = $1", from, to); err != nil {
 			return fail(err)
 		}
 		if tag, err = tx.Exec(ctx, "UPDATE users SET issuer = $2, moved_at = clock_timestamp() WHERE issuer = $1", from, to); err != nil {
@@ -321,12 +351,12 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 			return fail(err)
 		}
 	} else {
-		if _, err := tx.Exec(ctx, "UPDATE sources SET former_prefix = prefix, prefix = NULL, claim = NULL WHERE issuer = $1", from); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE sources SET former_prefix = prefix, prefix = NULL, claim = NULL, successor = NULL WHERE issuer = $1", from); err != nil {
 			return fail(err)
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO sources (issuer, prefix, since) VALUES ($1, $2, clock_timestamp())
-			ON CONFLICT (issuer) DO UPDATE SET prefix = excluded.prefix, former_prefix = NULL, since = excluded.since`, to, prefix); err != nil {
+			INSERT INTO sources (issuer, prefix, since, directory) SELECT $1, $2, clock_timestamp(), directory FROM sources WHERE issuer = $3
+			ON CONFLICT (issuer) DO UPDATE SET prefix = excluded.prefix, former_prefix = NULL, since = excluded.since`, to, prefix, from); err != nil {
 			return fail(err)
 		}
 		if _, err := tx.Exec(ctx, "UPDATE groups SET seen = false, orphaned = true WHERE NOT starts_with(name, 'local:') AND "+sourceOf("name")+" = $1", prefix); err != nil {
@@ -356,15 +386,17 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 		if m.Groups, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return fail(err)
 		}
-		rows, _ = tx.Query(ctx, "SELECT name || coalesce(' <' || email || '>', '') FROM users WHERE issuer = $1 AND blocked_at IS NOT NULL ORDER BY 1", from)
-		if m.Blocked, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		blocked := []string{}
+		rows, _ = tx.Query(ctx, "SELECT name || coalesce(' <' || email || '>', ''), id FROM users WHERE issuer = $1 AND blocked_at IS NOT NULL ORDER BY 1, 2", from)
+		var name, id string
+		if _, err = pgx.ForEachRow(rows, []any{&name, &id}, func() error { m.Blocked, blocked = append(m.Blocked, name), append(blocked, id); return nil }); err != nil {
 			return fail(err)
 		}
 		rows, _ = tx.Query(ctx, "SELECT l.subject FROM same_persons c JOIN users w ON w.id = c.user_id JOIN users l ON l.id = c.local_user WHERE w.issuer = $1 AND c.until IS NULL ORDER BY 1", from)
 		if m.Connected, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return fail(err)
 		}
-		action, details["groups"], details["service_accounts"] = "identity_provider.replace", m.Groups, m.Accounts
+		action, details["groups"], details["service_accounts"], details["blocked_user_ids"] = "identity_provider.replace", m.Groups, m.Accounts, blocked
 	}
 	details["users"] = m.Users
 	return m, audit.Record(ctx, tx, audit.Event{Source: by, Action: action, Result: audit.OK, Details: details})
