@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,19 +28,42 @@ const (
 	knownCookie   = "__Host-packstation-known" // a local user has signed in with this browser before
 	knownTime     = 365 * 24 * time.Hour
 	callbackPath  = "/sign-in/callback"
-	maxAttempts   = 5 // cookies at the same time; proxies often accept only 8 KB of them
+	signInPage    = "/sign-in/local" // of the UI, where a person chooses how to sign in
+	maxAttempts   = 5                // cookies at the same time; proxies often accept only 8 KB of them
 	maxReturn     = 1024
 )
 
 // Browsers is the sign-in with a browser.
 type Browsers struct {
-	PublicURL string        // scheme and host that people open, without a path
-	Provider  *auth.Browser // nil: only local users can sign in
+	PublicURL string     // scheme and host that people open, without a path
+	Providers []Provider // none: only local users can sign in
 	Sessions  *session.Sessions
 }
 
-// CallbackURL returns the address that has to be registered at the identity provider.
-func CallbackURL(publicURL string) string { return publicURL + callbackPath }
+// Provider is an identity provider where people can sign in.
+type Provider struct {
+	// ID is part of the addresses for signing in, and nothing else depends on it. It is empty for a provider that is
+	// configured without one.
+	ID string
+	*auth.Browser
+}
+
+// CallbackURL returns the address that has to be registered at the identity provider with this ID. Each one has its own.
+// Otherwise one could pass on its answer as that of another.
+func CallbackURL(publicURL, provider string) string {
+	if provider != "" {
+		provider = "/" + provider
+	}
+	return publicURL + callbackPath + provider
+}
+
+// find returns the first provider that fits, or nil.
+func (b *Browsers) find(fits func(Provider) bool) *Provider {
+	if i := slices.IndexFunc(b.Providers, fits); i >= 0 {
+		return &b.Providers[i]
+	}
+	return nil
+}
 
 func cookie(name, value string, age time.Duration) *http.Cookie {
 	c := &http.Cookie{Name: name, Value: value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(age.Seconds())}
@@ -59,10 +83,10 @@ func signInFailed() error {
 
 // signIn sends the browser to the identity provider.
 func (a *api) signIn(w http.ResponseWriter, r *http.Request) error {
-	if a.Browsers == nil || a.Browsers.Provider == nil {
+	if a.Browsers == nil || len(a.Browsers.Providers) == 0 {
 		return notConfigured()
 	}
-	if err := checkQuery(r, []string{"return_to"}); err != nil {
+	if err := checkQuery(r, []string{"return_to", "provider"}); err != nil {
 		return err
 	}
 	back := "/"
@@ -71,14 +95,22 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request) error {
 			return badRequest("return_to must be a path on this instance, such as /downloads.")
 		}
 	}
+	provider := a.Browsers.find(func(p Provider) bool { return p.ID == r.URL.Query().Get("provider") })
+	if provider == nil && len(a.Browsers.Providers) > 1 {
+		seeOther(w, signInPage+"?"+url.Values{"return_to": {back}}.Encode())
+		return nil
+	} else if provider == nil {
+		provider = &a.Browsers.Providers[0]
+	}
 	at := auth.Attempt{State: rand.Text(), Nonce: rand.Text(), Verifier: oauth2.GenerateVerifier()}
-	to, err := a.Browsers.Provider.URL(r.Context(), at)
+	to, err := provider.URL(r.Context(), at)
 	if err != nil {
-		a.Log.Error("nobody can sign in", "error", err)
+		a.Log.Error("nobody can sign in", "issuer", provider.Issuer(), "error", err)
 		return unavailable()
 	}
 	// None of this is a secret from the person, and stored here, everybody could fill the database.
-	value := strings.Join([]string{at.State, at.Nonce, at.Verifier, base64.RawURLEncoding.EncodeToString([]byte(back))}, ".")
+	encode := base64.RawURLEncoding.EncodeToString
+	value := strings.Join([]string{at.State, at.Nonce, at.Verifier, encode([]byte(provider.Issuer())), encode([]byte(back))}, ".")
 	forgetAttempts(w, r)
 	http.SetCookie(w, cookie(attemptName(at.State), value, attemptTime))
 	seeOther(w, to)
@@ -126,7 +158,7 @@ func seeOther(w http.ResponseWriter, to string) {
 
 // finishSignIn is where the identity provider sends the browser afterwards.
 func (a *api) finishSignIn(w http.ResponseWriter, r *http.Request) error {
-	if a.Browsers == nil || a.Browsers.Provider == nil {
+	if a.Browsers == nil || len(a.Browsers.Providers) == 0 {
 		return notConfigured()
 	}
 	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
@@ -135,14 +167,15 @@ func (a *api) finishSignIn(w http.ResponseWriter, r *http.Request) error {
 		return signInFailed()
 	}
 	q := r.URL.Query()
-	at, back, ok := attempt(r, q.Get("state"))
+	at, issuer, back, ok := attempt(r, q.Get("state"))
 	if !ok {
 		return refuse("no sign-in was started in this browser, or it took too long")
 	}
 	http.SetCookie(w, cookie(attemptName(at.State), "", 0)) // it is for one try
+	provider := a.Browsers.find(func(p Provider) bool { return p.ID == r.PathValue("provider") })
 	switch {
-	case q.Has("iss") && q.Get("iss") != a.Browsers.Sessions.Issuer:
-		return refuse("the answer is from another identity provider", "issuer", short(q.Get("iss")))
+	case provider == nil || provider.Issuer() != issuer:
+		return refuse("the answer came to the address of another identity provider", "issuer", short(issuer))
 	case q.Has("error"):
 		return refuse("refused by the identity provider", "error", short(q.Get("error")), "description", short(q.Get("error_description")))
 	case q.Get("code") == "":
@@ -151,7 +184,7 @@ func (a *api) finishSignIn(w http.ResponseWriter, r *http.Request) error {
 	// The code works once. If the browser hangs up now, the person would have to start again.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
 	defer cancel()
-	grant, err := a.Browsers.Provider.Finish(ctx, q.Get("code"), at)
+	grant, err := provider.Finish(ctx, q.Get("code"), q.Get("iss"), at)
 	if errors.Is(err, auth.ErrRefused) {
 		return refuse(err.Error())
 	}
@@ -183,18 +216,19 @@ func (a *api) finishSignIn(w http.ResponseWriter, r *http.Request) error {
 }
 
 // attempt reads what signIn stored in the browser.
-func attempt(r *http.Request, state string) (at auth.Attempt, back string, ok bool) {
+func attempt(r *http.Request, state string) (at auth.Attempt, issuer, back string, ok bool) {
 	c, err := r.Cookie(attemptName(state))
 	if err != nil {
-		return auth.Attempt{}, "", false
+		return auth.Attempt{}, "", "", false
 	}
 	parts := strings.Split(c.Value, ".")
-	if len(parts) != 4 || parts[0] != state || state == "" {
-		return auth.Attempt{}, "", false
+	if len(parts) != 5 || parts[0] != state || state == "" {
+		return auth.Attempt{}, "", "", false
 	}
-	path, err := base64.RawURLEncoding.DecodeString(parts[3])
+	from, wrong := base64.RawURLEncoding.DecodeString(parts[3])
+	path, err := base64.RawURLEncoding.DecodeString(parts[4])
 	back = localPath(string(path))
-	return auth.Attempt{State: state, Nonce: parts[1], Verifier: parts[2]}, back, err == nil && back != ""
+	return auth.Attempt{State: state, Nonce: parts[1], Verifier: parts[2]}, string(from), back, wrong == nil && err == nil && back != ""
 }
 
 // short keeps a line of the log readable. The text comes from the address, so it can be anything.
@@ -284,8 +318,8 @@ func (a *api) signOut(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var provider *string
-	if ended.Token.Issuer != access.Local {
-		if s := a.Browsers.Provider.SignOutURL(); s != "" {
+	if p := a.Browsers.find(func(p Provider) bool { return p.Issuer() == ended.Token.Issuer }); p != nil {
+		if s := p.SignOutURL(); s != "" {
 			provider = &s
 		}
 	}

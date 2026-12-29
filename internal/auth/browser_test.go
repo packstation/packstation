@@ -37,11 +37,11 @@ func TestSignInAndRefresh(t *testing.T) {
 		t.Errorf("page: %s", page)
 	}
 	code, _ := p.SignIn(t, page)
-	g, err := b.Finish(t.Context(), code, attempt)
+	g, err := b.Finish(t.Context(), code, "", attempt)
 	if err != nil || g.Token.Subject != "ada" || g.Token.Name != "Ada" || g.Refresh == "" || g.Token.Expires.IsZero() {
 		t.Fatalf("got %+v, %v", g, err)
 	}
-	if _, err := b.Finish(t.Context(), code, attempt); !errors.Is(err, auth.ErrRefused) {
+	if _, err := b.Finish(t.Context(), code, "", attempt); !errors.Is(err, auth.ErrRefused) {
 		t.Errorf("a code used twice: %v", err)
 	}
 	p.Set(func() { p.Access["groups"] = []string{"others"} })
@@ -100,7 +100,7 @@ func TestSignInRefused(t *testing.T) {
 			} else {
 				p.Set(func() { tt.change(p) })
 			}
-			_, err = b.Finish(t.Context(), code, attempt)
+			_, err = b.Finish(t.Context(), code, "", attempt)
 			if !errors.Is(err, tt.want) || !strings.Contains(err.Error(), tt.text) || errors.Is(err, auth.ErrRefused) == errors.Is(err, auth.ErrUnavailable) {
 				t.Errorf("got %v, want %v with %q", err, tt.want, tt.text)
 			}
@@ -142,7 +142,7 @@ func TestSecretInTheForm(t *testing.T) {
 	}
 	code, _ := p.SignIn(t, page)
 	// The stand-in takes the secret only from the header, so it shows that the header is not used.
-	if _, err := b.Finish(t.Context(), code, attempt); err == nil || !strings.Contains(err.Error(), "invalid_client") {
+	if _, err := b.Finish(t.Context(), code, "", attempt); err == nil || !strings.Contains(err.Error(), "invalid_client") {
 		t.Errorf("got %v", err)
 	}
 }
@@ -156,7 +156,7 @@ func TestManySignInsAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, _ := p.SignIn(t, page)
-	g, err := b.Finish(t.Context(), code, attempt)
+	g, err := b.Finish(t.Context(), code, "", attempt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestManySignInsAtOnce(t *testing.T) {
 	var all sync.WaitGroup
 	for range 40 {
 		all.Go(func() {
-			if _, err := b.Finish(t.Context(), "invented", attempt); errors.Is(err, auth.ErrUnavailable) && strings.Contains(err.Error(), "too many") {
+			if _, err := b.Finish(t.Context(), "invented", "", attempt); errors.Is(err, auth.ErrUnavailable) && strings.Contains(err.Error(), "too many") {
 				if busy.Add(1) == 40-16 {
 					close(free)
 				}
@@ -192,7 +192,7 @@ func TestManySignInsAtOnce(t *testing.T) {
 	}
 	p.Set(func() { p.Hold = nil })
 	code, _ = p.SignIn(t, page)
-	if _, err := b.Finish(t.Context(), code, attempt); err != nil {
+	if _, err := b.Finish(t.Context(), code, "", attempt); err != nil {
 		t.Errorf("after the flood: %v", err)
 	}
 }
@@ -228,7 +228,7 @@ func TestNewKeyOfTheProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, _ := p.SignIn(t, page)
-	g, err := b.Finish(t.Context(), code, attempt) // fetches the keys
+	g, err := b.Finish(t.Context(), code, "", attempt) // fetches the keys
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,35 @@ func TestNewKeyOfTheProvider(t *testing.T) {
 		t.Errorf("refresh: %+v, %v", next, err)
 	}
 	code, _ = p.SignIn(t, page)
-	if _, err := b.Finish(t.Context(), code, attempt); !errors.Is(err, auth.ErrUnavailable) || errors.Is(err, auth.ErrRefused) {
+	if _, err := b.Finish(t.Context(), code, "", attempt); !errors.Is(err, auth.ErrUnavailable) || errors.Is(err, auth.ErrRefused) {
 		t.Errorf("sign-in: %v", err)
+	}
+}
+
+// With several providers, one could pass on its answer as that of another. The code is not sent then.
+func TestIssuerOfTheAnswer(t *testing.T) {
+	for name, tt := range map[string]struct {
+		always bool // the provider says that it names itself
+		issuer func(p *authtest.Provider) string
+		err    string
+	}{
+		"itself":           {false, func(p *authtest.Provider) string { return p.URL }, ""},
+		"none":             {false, func(*authtest.Provider) string { return "" }, ""},
+		"another":          {false, func(*authtest.Provider) string { return "https://other" }, "another identity provider"},
+		"always, itself":   {true, func(p *authtest.Provider) string { return p.URL }, ""},
+		"always, but none": {true, func(*authtest.Provider) string { return "" }, "does not name"},
+		"always, another":  {true, func(*authtest.Provider) string { return "https://other" }, "another identity provider"},
+	} {
+		p := authtest.New(t)
+		p.Discovery = authtest.Claims{"authorization_response_iss_parameter_supported": tt.always}
+		page, err := browser(p, true).URL(t.Context(), attempt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, _ := p.SignIn(t, page)
+		_, err = browser(p, true).Finish(t.Context(), code, tt.issuer(p), attempt) // the server has started again
+		if tt.err == "" && err != nil || tt.err != "" && (!errors.Is(err, auth.ErrRefused) || !strings.Contains(err.Error(), tt.err) || p.Asked != 0) {
+			t.Errorf("%s: %v, asked %d times", name, err, p.Asked)
+		}
 	}
 }

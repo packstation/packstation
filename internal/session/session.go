@@ -66,12 +66,12 @@ type Claim func(ctx context.Context, tx pgx.Tx) error
 type Sessions struct {
 	Store     Store
 	Idle, Max time.Duration
-	Issuer    string // sessions of another provider have ended
-	Local     bool   // whether local users can be signed in
-	// Refresher returns new tokens for a refresh token.
-	Refresher Refresher
-	Log       *slog.Logger
-	Now       func() time.Time // for tests; nil: the clock
+	Local     bool // whether local users can be signed in
+	// Refreshers has the identity providers by issuer. A refresh token only goes to the one that it is from. Sessions of
+	// all others have ended.
+	Refreshers map[string]Refresher
+	Log        *slog.Logger
+	Now        func() time.Time // for tests; nil: the clock
 
 	refreshing singleflight.Group
 }
@@ -163,7 +163,7 @@ func (m *Sessions) accepts(source string) bool {
 	if source == access.Local {
 		return m.Local
 	}
-	return source == m.Issuer
+	return m.Refreshers[source] != nil
 }
 
 func (m *Sessions) remove(ctx context.Context, s Session) error {
@@ -184,7 +184,7 @@ func (m *Sessions) renew(all context.Context, id string) (Session, error) {
 	if refresh == "" {
 		return Session{}, m.remove(ctx, s)
 	}
-	g, err := m.Refresher.Refresh(ctx, refresh)
+	g, err := m.Refreshers[s.Token.Issuer].Refresh(ctx, refresh)
 	// The old refresh token may be used up now. The new one has to be stored, also if the provider took all the time.
 	ctx, cancel = context.WithTimeout(all, storeTimeout)
 	defer cancel()

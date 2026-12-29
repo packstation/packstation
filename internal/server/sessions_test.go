@@ -51,10 +51,10 @@ func newSite(t *testing.T) *site {
 	tokens := auth.New(auth.Config{Issuer: s.provider.URL, Audiences: []string{"packstation"}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: true, Log: log})
 	b := tokens.Browser(authtest.ClientID, authtest.Secret, authtest.Redirect, []string{"openid"})
 	s.sessions = &session.Sessions{
-		Store: session.Database{Pool: s.db}, Idle: twoHours, Max: 12 * time.Hour, Issuer: s.provider.URL, Refresher: b, Log: log,
+		Store: session.Database{Pool: s.db}, Idle: twoHours, Max: 12 * time.Hour, Refreshers: map[string]session.Refresher{s.provider.URL: b}, Log: log,
 		Now: func() time.Time { return s.now },
 	}
-	s.options = Options{DB: s.db, Submissions: files(s.db), Tokens: tokens, Browsers: &Browsers{PublicURL: publicURL, Provider: b, Sessions: s.sessions}, Log: log}
+	s.options = Options{DB: s.db, Submissions: files(s.db), Tokens: tokens, Browsers: &Browsers{PublicURL: publicURL, Providers: []Provider{{Browser: b}}, Sessions: s.sessions}, Log: log}
 	s.Handler = checkContract(t, Handler(s.options))
 	return s
 }
@@ -499,7 +499,7 @@ func TestSessionLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	j = signedInBrowser(t, s)
-	s.sessions.Issuer = "https://another"
+	s.sessions.Refreshers = map[string]session.Refresher{"https://another": s.options.Browsers.Providers[0]}
 	expect(t, "another provider is configured", j.call(t, s, "GET", "/api/v1/me"), http.StatusUnauthorized, "unauthenticated")
 }
 

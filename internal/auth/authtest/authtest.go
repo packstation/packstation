@@ -2,6 +2,7 @@
 package authtest
 
 import (
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -45,6 +46,7 @@ type Provider struct {
 	Page      int                 // it answers requests for a token with this status and a page
 	KeysDown  bool                // it answers requests for its keys with 502
 	Hold      func(*http.Request) // called before it answers
+	Back      string              // the registered redirect URI, if it is not Redirect
 
 	mu      sync.Mutex
 	key     *ecdsa.PrivateKey
@@ -89,7 +91,7 @@ func (p *Provider) SignIn(t *testing.T, page string) (code, state string) {
 		t.Fatal(err)
 	}
 	q := u.Query()
-	if q.Get("response_type") != "code" || q.Get("client_id") != ClientID || q.Get("redirect_uri") != Redirect || q.Get("code_challenge_method") != "S256" || q.Get("nonce") == "" {
+	if q.Get("response_type") != "code" || q.Get("client_id") != ClientID || q.Get("redirect_uri") != cmp.Or(p.Back, Redirect) || q.Get("code_challenge_method") != "S256" || q.Get("nonce") == "" {
 		t.Fatalf("the provider would refuse %s", page)
 	}
 	code = rand.Text()

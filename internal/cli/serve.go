@@ -314,8 +314,8 @@ func browsers(cfg config.Config, provider *auth.Verifier, db *pgxpool.Pool, log 
 		},
 	}
 	if o.ClientID != "" { // else sessions of the provider from an earlier configuration end
-		b.Provider = provider.Browser(o.ClientID, o.ClientSecret, server.CallbackURL(cfg.UI.PublicURL), o.Scopes)
-		b.Sessions.Issuer, b.Sessions.Refresher = o.Issuer, b.Provider
+		browser := provider.Browser(o.ClientID, o.ClientSecret, server.CallbackURL(cfg.UI.PublicURL, ""), o.Scopes)
+		b.Providers, b.Sessions.Refreshers = []server.Provider{{Browser: browser}}, map[string]session.Refresher{o.Issuer: browser}
 	}
 	return b
 }

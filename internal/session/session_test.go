@@ -37,7 +37,7 @@ func TestAnotherRequestHasRefreshed(t *testing.T) {
 	fresh.Token.Expires = now.Add(time.Hour)
 	old.seal("id", "refresh")
 	fresh.seal("id", "refresh")
-	m := &Sessions{Store: &late{answers: []Session{old, fresh}}, Idle: time.Hour, Max: time.Hour, Refresher: noRefresher{t}}
+	m := &Sessions{Store: &late{answers: []Session{old, fresh}}, Idle: time.Hour, Max: time.Hour, Refreshers: map[string]Refresher{"": noRefresher{t}}}
 	if got, err := m.Open(t.Context(), "id", false); err != nil || !got.Token.Expires.Equal(fresh.Token.Expires) {
 		t.Errorf("got %+v, %v", got, err)
 	}

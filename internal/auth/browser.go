@@ -23,6 +23,7 @@ type pages struct {
 	Token       string   `json:"token_endpoint"`
 	SignOut     string   `json:"end_session_endpoint"`
 	AuthMethods []string `json:"token_endpoint_auth_methods_supported"`
+	NamesIssuer bool     `json:"authorization_response_iss_parameter_supported"` // RFC 9207
 }
 
 const (
@@ -111,8 +112,15 @@ func (b *Browser) SignOutURL() string {
 	return u.String()
 }
 
-// Finish trades the code that the browser brought back for the tokens of the person.
-func (b *Browser) Finish(ctx context.Context, code string, a Attempt) (Grant, error) {
+// Issuer returns the issuer of the provider.
+func (b *Browser) Issuer() string { return b.tokens.cfg.Issuer }
+
+// Finish trades the code that the browser brought back for the tokens of the person. issuer is the one that the answer
+// names, or empty. With another one, the code is not sent: it could be from another provider.
+func (b *Browser) Finish(ctx context.Context, code, issuer string, a Attempt) (Grant, error) {
+	if issuer != "" && issuer != b.Issuer() {
+		return Grant{}, fmt.Errorf("%w: the answer is from another identity provider, %q", ErrRefused, cut(issuer))
+	}
 	select {
 	case b.finishing <- struct{}{}:
 		defer func() { <-b.finishing }()
@@ -122,6 +130,9 @@ func (b *Browser) Finish(ctx context.Context, code string, a Attempt) (Grant, er
 	ctx, c, err := b.connect(ctx)
 	if err != nil {
 		return Grant{}, err
+	}
+	if issuer == "" && b.tokens.known().NamesIssuer {
+		return Grant{}, fmt.Errorf("%w: the answer does not name the identity provider, although this one always does", ErrRefused)
 	}
 	answer, err := c.Exchange(ctx, code, oauth2.VerifierOption(a.Verifier))
 	if err != nil {
