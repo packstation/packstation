@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,11 +16,14 @@ const localGroup = "local:" // what the names of the groups of Packstation start
 
 // knownGroup is a group on its own pages.
 type knownGroup struct {
-	ID string `json:"id"`
 	group
 	Kind   string   `json:"kind"`
 	Seen   bool     `json:"seen"`
 	UsedBy []string `json:"used_by"`
+	Count  *int     `json:"member_count"` // nil: Packstation does not know all of them
+	Grants []grant  `json:"grants"`
+
+	Roles []held `json:"-"`
 }
 
 // Local reports whether the members are chosen in Packstation.
@@ -29,8 +33,6 @@ func (g knownGroup) Everyone() bool { return g.Name == everyone }
 
 // Named reports whether the title is not the name in tokens.
 func (g knownGroup) Named() bool { return g.Everyone() || g.DisplayName != nil }
-
-func (g knownGroup) Title() string { return g.title() }
 
 // groupForm adds a group.
 type groupForm struct {
@@ -42,7 +44,6 @@ type groupForm struct {
 // nameForm changes the display name of a group.
 type nameForm struct {
 	knownGroup
-	Search, Back      string
 	Text, Error, Lead string
 }
 
@@ -50,16 +51,10 @@ const mostGroups = 200 // on one page
 
 type groupsPage struct {
 	Search  string
-	Parts   []groupPart
+	Groups  []knownGroup
 	More    bool
 	Add     *groupForm
-	Naming  *nameForm
 	AddLink string
-}
-
-type groupPart struct {
-	Name, What string
-	Groups     []knownGroup
 }
 
 func groupsAddress(search string, more ...string) string {
@@ -76,9 +71,6 @@ func groupsAddress(search string, more ...string) string {
 	return "/access/groups?" + q.Encode()
 }
 
-// NameLink opens the question for a new display name.
-func (p groupsPage) NameLink(g knownGroup) string { return groupsAddress(p.Search, "name", g.ID) }
-
 // Back is the page without a question.
 func (p groupsPage) Back() string { return groupsAddress(p.Search) }
 
@@ -88,11 +80,10 @@ func (u *ui) showGroups(v *visit) error {
 	if q.Has("add") {
 		page.Add = &groupForm{}
 	}
-	return u.drawGroups(v, http.StatusOK, page, q.Get("name"))
+	return u.drawGroups(v, http.StatusOK, page)
 }
 
-// drawGroups shows the list. naming is the ID of a group whose display name is asked for.
-func (u *ui) drawGroups(v *visit, status int, page groupsPage, naming string) error {
+func (u *ui) drawGroups(v *visit, status int, page groupsPage) error {
 	path := "/api/v1/groups"
 	if utf8.RuneCountInString(page.Search) >= 2 { // the API needs two characters
 		path += "?" + url.Values{"q": {page.Search}}.Encode()
@@ -103,39 +94,29 @@ func (u *ui) drawGroups(v *visit, status int, page groupsPage, naming string) er
 	}
 	slices.SortStableFunc(groups, func(a, b knownGroup) int {
 		first := func(g knownGroup) int {
-			if g.Everyone() {
+			switch {
+			case g.Everyone():
 				return 0
+			case g.Local():
+				return 1
 			}
-			return 1
+			return 2
 		}
 		return cmp.Or(first(a)-first(b), strings.Compare(strings.ToLower(a.Title()), strings.ToLower(b.Title())))
 	})
 	page.AddLink = groupsAddress(page.Search, "add", "")
-	local, directory := groupPart{Name: "Packstation groups", What: "You choose the members"}, groupPart{Name: "Directory groups", What: "Single sign-on decides who is in them"}
-	for _, g := range groups {
-		if naming != "" && g.ID == naming && page.Naming == nil && !g.Everyone() {
-			page.Naming = u.newNameForm(g, page.Back()+"#"+g.ID, page.Search)
-		}
-		part := &directory
-		if g.Local() {
-			part = &local
-		}
-		if len(part.Groups) == mostGroups {
-			page.More = true
-			continue
-		}
-		part.Groups = append(part.Groups, g)
+	if page.More = len(groups) > mostGroups; page.More {
+		groups = groups[:mostGroups]
 	}
-	for _, part := range []groupPart{local, directory} {
-		if len(part.Groups) > 0 {
-			page.Parts = append(page.Parts, part)
-		}
+	for i, g := range groups {
+		groups[i].Roles = u.held(g.Grants, func(one grant) bool { return one.Group != nil && one.Group.Name == g.Name })
 	}
+	page.Groups = groups
 	return v.show(status, "groups", "Groups", page)
 }
 
-func (u *ui) newNameForm(g knownGroup, back, search string) *nameForm {
-	f := &nameForm{knownGroup: g, Back: back, Search: search, Lead: "Name this group"}
+func newNameForm(g knownGroup) *nameForm {
+	f := &nameForm{knownGroup: g, Lead: "Name this group"}
 	if g.DisplayName != nil {
 		f.Text, f.Lead = *g.DisplayName, "Rename this group"
 	}
@@ -177,10 +158,7 @@ func (u *ui) addGroup(v *visit) error {
 		}
 		err = v.call(http.MethodPost, "/api/v1/groups", request, &made)
 		if err == nil {
-			if made.Local() {
-				return v.goTo("/access/groups/" + url.PathEscape(made.ID))
-			}
-			return v.goTo("/access/groups#" + made.ID)
+			return v.goTo("/access/groups/" + url.PathEscape(made.ID))
 		}
 		if isRefusal(err, "already_exists") {
 			f.NameError = "This group exists already"
@@ -191,7 +169,7 @@ func (u *ui) addGroup(v *visit) error {
 			return err
 		}
 	}
-	return u.drawGroups(v, http.StatusUnprocessableEntity, groupsPage{Add: f}, "")
+	return u.drawGroups(v, http.StatusUnprocessableEntity, groupsPage{Add: f})
 }
 
 // invalidFields returns what the API has against each field, or nil if err is something else.
@@ -222,29 +200,22 @@ func (u *ui) nameGroup(v *visit) error {
 	if err != nil {
 		return err
 	}
-	text, search := strings.TrimSpace(in.Get("display_name")), in.Get("q")
-	back := groupsAddress(search) + "#" + g.ID
-	if g.Local() {
-		back = "/access/groups/" + url.PathEscape(g.ID)
-	}
+	text := strings.TrimSpace(in.Get("display_name"))
 	request := map[string]*string{"display_name": nil} // removes it
 	if text != "" {
 		request["display_name"] = &text
 	}
 	err = v.call(http.MethodPatch, "/api/v1/groups/"+url.PathEscape(g.ID), request, nil)
 	if err == nil {
-		return v.goTo(back)
+		return v.goTo(g.Address())
 	}
 	wrong := invalidFields(err)["display_name"]
 	if wrong == "" {
 		return err
 	}
-	f := u.newNameForm(g, back, search)
+	f := newNameForm(g)
 	f.Text, f.Error = text, wrong
-	if g.Local() {
-		return u.drawGroup(v, http.StatusUnprocessableEntity, groupPage{knownGroup: g, Naming: f})
-	}
-	return u.drawGroups(v, http.StatusUnprocessableEntity, groupsPage{Search: search, Naming: f}, "")
+	return u.drawGroup(v, http.StatusUnprocessableEntity, groupPage{knownGroup: g, Naming: f})
 }
 
 type member struct {
@@ -277,6 +248,8 @@ type use struct{ Text, Link string }
 type groupPage struct {
 	knownGroup
 	Members []member
+	People  []listedUser // who was in this directory group at their last sign-in
+	More    bool         // and not all of these
 	Uses    []use
 	Add     picker
 	Naming  *nameForm
@@ -284,8 +257,6 @@ type groupPage struct {
 	Delete  bool
 	InUse   string // why it cannot be deleted
 }
-
-func (g groupPage) Address() string { return "/access/groups/" + url.PathEscape(g.ID) }
 
 func newMember() picker {
 	return picker{Name: "who", Label: "Add a user or a directory group", Finds: "members", One: true}
@@ -296,12 +267,12 @@ func (u *ui) showGroup(v *visit) error {
 	if err != nil {
 		return err
 	}
-	if !g.Local() || g.Everyone() { // the members of these are not chosen here
-		return v.goTo("/access/groups#" + g.ID)
+	if g.Everyone() { // there is nothing to say about it
+		return v.goTo("/access/groups")
 	}
-	page := groupPage{knownGroup: g, Add: newMember(), Delete: v.r.URL.Query().Has("delete")}
+	page := groupPage{knownGroup: g, Delete: v.r.URL.Query().Has("delete") && g.Local()}
 	if v.r.URL.Query().Has("rename") {
-		page.Naming = u.newNameForm(g, page.Address(), "")
+		page.Naming = newNameForm(g)
 	}
 	return u.drawGroup(v, http.StatusOK, page)
 }
@@ -310,11 +281,17 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 	if page.Add.Name == "" {
 		page.Add = newMember()
 	}
-	members, err := all[member](v, "/api/v1/groups/"+url.PathEscape(page.ID)+"/members")
+	var err error
+	if page.Local() {
+		page.Members, err = all[member](v, "/api/v1/groups/"+url.PathEscape(page.ID)+"/members")
+	} else {
+		var next *string
+		page.People, next, err = u.listUsers(v, url.Values{"group": {page.ID}, "limit": {strconv.Itoa(mostGroups)}})
+		page.More = next != nil
+	}
 	if err != nil {
 		return err
 	}
-	page.Members = members
 	grants, err := v.grants()
 	if err != nil {
 		return err
@@ -336,6 +313,14 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 			page.Uses = append(page.Uses, use{name, "/access#" + g.ID})
 		} else if g.Uploads != nil && slices.ContainsFunc(g.Uploads.Groups, func(from group) bool { return from.Name == page.Name }) {
 			page.Uses = append(page.Uses, use{name + " of " + g.Name() + ", for uploads from this group", "/access#" + g.ID})
+		}
+	}
+	for _, g := range page.Grants {
+		if g.Group == nil || g.Group.Name == page.Name {
+			continue
+		}
+		for _, h := range u.held([]grant{g}, func(grant) bool { return false }) {
+			page.Uses = append(page.Uses, use{h.Name + ", " + strings.ToLower(h.Small[:1]) + h.Small[1:], g.Group.Address()})
 		}
 	}
 	for _, by := range page.UsedBy {

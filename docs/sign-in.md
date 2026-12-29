@@ -230,7 +230,7 @@ If a token is refused, the response is always the same `401`. The log contains t
 
 A block works at once for every kind of user, also with a valid token or an open browser session. Changes that are still running are refused. Requires the `admin` role.
 
-**In the browser,** search for the user in **Administration > Users**, open them and select **Block**. **Unblock** is in the same place. For a service account, select **Turn off** on its page instead.
+**In the browser,** open the user in **Administration > Users** and select **Block**. **Unblock** is in the same place. For a service account, select **Turn off** on its page instead.
 
 **With the API,** send `{"blocked": true}` or `{"blocked": false}`:
 

@@ -27,7 +27,7 @@
 {{if .Open}}<tr class="event"><td colspan="{{if $.Page.OneFile}}3{{else}}4{{end}}"><dl class="facts">
 {{range facts .}}<div><dt>{{.Name}}</dt><dd{{if .ID}} class="value"{{end}}>{{visible .Value}}</dd></div>
 {{end}}{{with .Digest.Value}}<div><dt>SHA-256</dt><dd class="value">{{.}}</dd></div>{{end}}</dl>
-{{if and .SubmissionID (not $.Page.OneFile)}}<div class="row"><a class="btn" href="/audit?submission={{.SubmissionID}}">All events of this file</a>{{if $.Page.Opens}}<a class="btn" href="{{.File}}">Show file</a>{{end}}</div>{{end}}</td></tr>
+{{$file := and .SubmissionID (not $.Page.OneFile)}}{{if or $file .Worker}}<div class="row">{{if $file}}<a class="btn" href="/audit?submission={{.SubmissionID}}">All events of this file</a>{{if $.Page.Opens}}<a class="btn" href="{{.File}}">Show file</a>{{end}}{{end}}{{with .Worker}}<a class="btn" href="{{.}}">All events of this worker</a>{{end}}</div>{{end}}</td></tr>
 {{end}}{{end}}</tbody>
 {{end}}</table>
 {{if or .Older .Newest}}<p class="foot">{{if .Newest}}<a class="btn" href="{{.Newest}}">Newest events</a>{{end}}{{if .Older}}<a class="btn older" href="{{.Older}}">Older events</a>{{end}}</p>{{end}}{{end}}{{end}}{{end}}

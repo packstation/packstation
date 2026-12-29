@@ -1,5 +1,6 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access/groups">{{template "icon" "back"}}Groups</a>
-<div class="page-head"><div><h1>{{.Title}}</h1>{{if .Named}}<p class="value muted">{{visible .Name}}</p>{{end}}</div><div class="row"><a class="btn" id="rename" href="{{.Address}}?rename">{{if .Named}}Rename{{else}}Name{{end}}</a><a class="btn btn-stop" id="delete" href="{{.Address}}?delete">Delete</a></div></div>
+<div class="page-head"><div><h1>{{.Title}}</h1>{{if .Named}}<p class="value muted">{{visible .Name}}</p>{{end}}</div><div class="row"><a class="btn btn-primary" href="/access/new?group={{.ID}}">Assign Role</a><a class="btn" id="rename" href="{{.Address}}?rename">Rename</a>{{if .Local}}<a class="btn btn-stop" id="delete" href="{{.Address}}?delete">Delete</a>{{end}}</div></div>
+{{if and (not .Seen) (not .Local)}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>Never seen in a sign-in</strong><p>Check the name for a typing error</p></div></div>{{end}}
 {{with .Naming}}{{template "naming" .}}{{end}}
 {{if .Delete}}<dialog open id="question" aria-labelledby="question-h" data-from="delete">{{if or .InUse .UsedBy}}<div class="stack"><h2 id="question-h">This group is still in use</h2>
 <p>{{if .InUse}}{{.InUse}}{{else}}Remove it from everything under "Used in" first{{end}}</p><div class="row"><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></div>
@@ -10,11 +11,16 @@
 <div class="notice t-wait">{{template "icon" "warn"}}<div><strong>You lose the role Admin</strong></div></div>{{end}}
 <div class="row"><button class="btn btn-stop" type="submit">Remove</button><a class="btn" href="{{$.Page.Address}}#{{.ID}}" data-close autofocus>Keep</a></div></form></dialog>{{end}}
 <div class="split"><section class="sub" aria-labelledby="members"><h2 id="members">Members</h2>
-<form class="adding" method="post" action="{{.Address}}/members" data-at-once novalidate>{{template "picker" .Add}}
+{{if .Local}}<form class="adding" method="post" action="{{.Address}}/members" data-at-once novalidate>{{template "picker" .Add}}
 <p class="help">New members can also download files already released to this group</p><button class="btn" type="submit">Add</button></form>
 {{if .Members}}<table class="table"><caption class="vh">Members</caption><thead class="vh"><tr><th scope="col">Member</th><th scope="col" class="w-act">Action</th></tr></thead><tbody>
 {{range .Members}}<tr id="{{.ID}}">{{with .User}}<td><span class="who">{{template "icon" "person"}}<span><a class="name" href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{with .Email}}<small>{{visible .}}</small>{{end}}</span></span></td>{{end}}{{with .Group}}<td><span class="who">{{template "icon" "group"}}<span><span class="name">{{.Title}}</span><small>Directory group</small>{{if .Named}}<small class="value">{{visible .Name}}</small>{{end}}</span></span></td>{{end}}
 <td class="end"><a class="btn away" href="{{$.Page.Address}}?remove={{.ID}}" aria-label="{{template "removes" .}}" title="{{template "removes" .}}">{{template "icon" "bin"}}</a></td></tr>
-{{end}}</tbody></table>{{else}}<p class="muted">None</p>{{end}}</section>
+{{end}}</tbody></table>{{else}}<p class="muted">None</p>{{end}}
+{{else}}<p class="muted">From single sign-on, as of the last sign-in of each person</p>
+{{if .People}}<table class="table"><caption class="vh">Members</caption><thead><tr><th scope="col">Name</th><th scope="col" class="w-mid">Last used</th></tr></thead><tbody>
+{{range .People}}<tr><td><span class="who">{{template "icon" "person"}}<span><a class="name" href="{{.Address}}">{{visible .Name}}</a>{{template "mark" .}}{{with .Email}}<small>{{visible .}}</small>{{end}}</span></span></td>
+<td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td></tr>
+{{end}}</tbody></table>{{if .More}}<p class="help gap-over">There are more. Search for a name in <a href="/access/users">Users</a>.</p>{{end}}{{else}}<p class="muted">Nobody yet</p>{{end}}{{end}}</section>
 <section class="panel" aria-labelledby="uses"><h2 id="uses">Used in</h2>{{if .Uses}}<ul class="stack">{{range .Uses}}<li>{{if .Link}}<a href="{{.Link}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}</li>{{end}}</ul>{{else}}<p class="muted">Nothing</p>{{end}}</section></div>{{end}}{{end}}
 {{define "removes"}}Remove {{.Name}}{{with .User}}{{with .Email}}, {{visible .}}{{end}}{{end}}{{end}}

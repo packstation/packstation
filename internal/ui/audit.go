@@ -40,6 +40,7 @@ var actions = []actionGroup{
 	}},
 	{"Releases", []action{
 		{"release.create", "Available"},
+		{"release.download", "Download"},
 		{"release.revoke", "Revoke"},
 		{"release.expire", "Expired"},
 		{"release.pause", "Paused after a restore"},
@@ -74,7 +75,10 @@ var actions = []actionGroup{
 		{"form.save", "Form saved"},
 		{"component.create", "Worker added"},
 		{"component.token", "New join token"},
+		{"component.join", "Worker joined"},
+		{"component.connect", "Worker connection"},
 		{"component.delete", "Worker removed"},
+		{"ca.replace", "New CA for workers"},
 		{"instance.restore", "Restored from backup"},
 		{"instance.finish_restore", "Restore mode ended"},
 		{"instance.move", "Database moved"},
@@ -89,6 +93,7 @@ var lookups = map[string]string{
 	"group.list": "Groups opened", "group.read": "Group opened", "group.list_members": "Group opened", "grant.list": "Roles opened",
 	"service_account.list": "Service accounts opened", "service_account.read": "Service account opened", "token.list": "Service account opened",
 	"component.list": "Workers opened", "component.read": "Worker opened", "form.read": "Form opened",
+	"policy.read": "Policy opened", "policy.preview": "Policy preview", "job.take": "Work for a worker",
 	"event.list": "Audit opened", "event.read": "Event opened", "instance.read": "Restore mode opened",
 }
 
@@ -113,6 +118,7 @@ type event struct {
 	ID    string    `json:"id"`
 	Time  time.Time `json:"time"`
 	Actor struct {
+		ID     string `json:"id"`
 		Type   string `json:"type"`
 		Name   string `json:"name"`
 		Source string `json:"source"`
@@ -233,6 +239,17 @@ type fact struct {
 
 // File is the page of the file that the event is about.
 func (e event) File() string { return file{ID: e.SubmissionID}.Address() }
+
+// Worker is the address of all that a worker did, from an event by it or about it. It works after the worker is removed.
+func (e event) Worker() string {
+	id, name := e.Actor.ID, e.Actor.Name
+	if strings.HasPrefix(e.Action, "component.") {
+		id, name = e.text("component_id"), e.text("name")
+	} else if e.Actor.Type != "worker" {
+		return ""
+	}
+	return auditBy(id, name)
+}
 
 // Facts is what an opened event shows besides its row.
 func (e event) Facts(u *ui) []fact {
@@ -487,6 +504,14 @@ func (v *visit) findActor(page *auditPage, name string, in url.Values) (string, 
 	}
 	page.MorePeople = found.Next != nil
 	return "", nil
+}
+
+// auditBy is the address of this page with all events by one user or worker.
+func auditBy(id, name string) string {
+	if id == "" || name == "" {
+		return ""
+	}
+	return auditLink(url.Values{"actor": {name}, "actor_name": {name}}, "actor_id", id)
 }
 
 // auditLink is the address of this page with one value changed. An empty value is left out.

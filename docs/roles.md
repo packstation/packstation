@@ -45,7 +45,7 @@ Group names are case-sensitive and must match the token. The grant applies from 
 
 ## Check the access of a user
 
-**In the browser,** open **Administration > Users**, search for the user and select the name.
+**In the browser,** open **Administration > Users** and select the user. The list shows the roles of each user and the group they come from. Users who were active last are at the top.
 
 **With the API,** use the `id` from the user search:
 
@@ -97,7 +97,7 @@ Members of `finance-leads` can only view and release files that a member of `fin
 
 Some identity providers send IDs instead of group names, for example Entra ID. Give these groups a display name, so that users can find them.
 
-**In the browser,** open **Administration > Groups** and select **Name** or **Rename** next to the group. An empty display name removes it. **Add a group > Directory group** adds a group that Packstation does not know yet.
+**In the browser,** open **Administration > Groups**, select the group and then **Rename**. An empty display name removes it. **Add a group > Directory group** adds a group that Packstation does not know yet.
 
 **With the API:**
 

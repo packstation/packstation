@@ -13,7 +13,7 @@
 <div class="row"><button class="btn btn-stop" type="submit">Remove</button><a class="btn" href="/workers" data-close autofocus>Keep</a></div></form></dialog>{{end}}
 {{if .Rows}}<table class="table"><caption class="vh">Workers</caption>
 <thead><tr><th scope="col">Name</th><th scope="col">Scanners</th><th scope="col">State</th><th scope="col">Last contact</th><th scope="col" class="w-sides"><span class="vh">Actions</span></th></tr></thead><tbody>
-{{range .Rows}}<tr id="{{.ID}}"><td><span class="name">{{visible .Name}}</span></td>
+{{range .Rows}}<tr id="{{.ID}}"><td><span class="name">{{visible .Name}}</span>{{with .Events}}<small><a href="{{.}}">Show in Audit</a></small>{{end}}</td>
 <td data-label="Scanners"><span>{{visible .ScannerNames}}</span></td>
 <td data-label="State"><span>{{template "state" .Condition}}{{range .Notes}}<small>{{.}}</small>{{end}}</span></td>
 {{if .Contact}}<td data-label="Last contact"><span><span class="value">{{.LastContact}}</span>{{with .UsedFrom}}<small class="value">{{visible .}}</small>{{end}}</span></td>{{else}}<td></td>{{end}}

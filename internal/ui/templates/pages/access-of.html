@@ -4,4 +4,4 @@
 {{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .}}</strong></div></div>{{end}}
 {{if .Block}}{{template "ask-block" .}}{{end}}
 <div class="split">{{template "roles-of" .Access}}
-<section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts">{{template "groups-of" .Access}}</dl>{{with .Access.Events}}<a href="{{.}}">Show in Audit</a>{{end}}</section></div>{{end}}{{end}}
+{{template "about" .Access}}</div>{{end}}{{end}}

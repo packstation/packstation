@@ -52,6 +52,7 @@ type workerRow struct {
 	Condition   condition
 	Notes       []string
 	LastContact string
+	Events      string // what it did, for people who may see it
 }
 
 func (u *ui) workerRow(w worker) workerRow {
@@ -138,7 +139,11 @@ func (u *ui) drawWorkers(v *visit, status int, page workersPage) error {
 	page.Off = !u.Workers
 	q := v.r.URL.Query()
 	for _, w := range workers {
-		page.Rows = append(page.Rows, u.workerRow(w))
+		row := u.workerRow(w)
+		if v.me.can("audit:read") {
+			row.Events = auditBy(w.ID, w.Name)
+		}
+		page.Rows = append(page.Rows, row)
 		if w.ID == q.Get("token") && w.TokenEnd != nil && !page.Off {
 			page.Renew = &w
 		}

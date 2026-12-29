@@ -79,10 +79,11 @@
 
 {{define "ask-block"}}<dialog open id="question" aria-labelledby="question-h" data-from="block"><form class="stack" method="post" action="{{.Address}}/block"><h2 id="question-h">{{if .Self}}Block yourself?{{else}}Block {{visible .Name}}?{{end}}</h2>
 <p>{{if .Self}}You are signed out, and only another admin can unblock you{{else}}All sessions end at once{{end}}</p>
+{{with .Access.Others}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>This person has another account</strong><p>It is not blocked by this: {{template "accounts-of" .}}</p></div></div>{{end}}
 <div class="row"><button class="btn btn-stop" type="submit">Block</button><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></form></dialog>{{end}}
 
-{{define "naming"}}<dialog open id="question" aria-labelledby="question-h" data-from="{{if .Local}}rename{{else}}{{.ID}}{{end}}"><form class="stack" method="post" action="/access/groups/{{.ID}}/name" novalidate>
+{{define "naming"}}<dialog open id="question" aria-labelledby="question-h" data-from="rename"><form class="stack" method="post" action="/access/groups/{{.ID}}/name" novalidate>
 <h2 id="question-h">{{.Lead}}</h2><p class="value">{{visible .Name}}</p>
 <div class="field"><label for="display">Display name</label><input class="input" id="display" name="display_name" type="text" autocomplete="off" maxlength="255" value="{{.Text}}"{{if .Error}} aria-invalid="true" aria-describedby="display-error"{{end}} autofocus>
-{{with .Error}}<span class="error" id="display-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{with .Search}}<input type="hidden" name="q" value="{{.}}">{{end}}
-<div class="row"><button class="btn btn-primary" type="submit">Save</button><a class="btn" href="{{.Back}}" data-close>Back</a></div></form></dialog>{{end}}
+{{with .Error}}<span class="error" id="display-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+<div class="row"><button class="btn btn-primary" type="submit">Save</button><a class="btn" href="{{.Address}}" data-close>Back</a></div></form></dialog>{{end}}

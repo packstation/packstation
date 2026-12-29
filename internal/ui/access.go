@@ -29,6 +29,17 @@ func (g group) title() string {
 	return visible(g.Name)
 }
 
+// Title is the name on a page.
+func (g group) Title() string { return g.title() }
+
+// Address is its page, empty if there is none.
+func (g group) Address() string {
+	if g.Name == everyone || g.ID == "" {
+		return ""
+	}
+	return "/access/groups/" + url.PathEscape(g.ID)
+}
+
 type person struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -85,13 +96,10 @@ func (g grant) Name() string {
 
 // Address is the page of the group or user, empty for everyone.
 func (g grant) Address() string {
-	switch {
-	case g.User != nil:
+	if g.User != nil {
 		return userAddress(g.User.ID)
-	case g.Group.Name == everyone || g.Group.ID == "":
-		return ""
 	}
-	return "/access/groups/" + url.PathEscape(g.Group.ID)
+	return g.Group.Address()
 }
 
 // Value is what the token contains, if the page shows another name.
