@@ -43,9 +43,9 @@ check:
 	@$(MAKE) --no-print-directory -j4 -Otarget fmt-check tidy-check vet lint test test-db test-db-login test-s3 test-dex test-ldap test-clamav test-signatures
 	@echo "all checks passed"
 
-## test: unit tests with the race detector and coverage
+## test: unit tests with the race detector (COVER=1 also measures the coverage, which compiles most packages many times)
 test:
-	$(GO) test $(RACE) -covermode=atomic -coverprofile=coverage.out -coverpkg=./... ./...
+	$(GO) test -timeout=20m $(RACE) $(if $(COVER),-covermode=atomic -coverprofile=coverage.out -coverpkg=./...) ./...
 
 ## test-s3: storage tests against an S3 server in a container (needs podman)
 test-s3:
@@ -113,6 +113,7 @@ test-release:
 	@GO="$(GO)" scripts/test-release.sh
 
 ## cover: coverage per package, then the HTML report in the browser
+cover: COVER = 1
 cover: test
 	@scripts/coverage-summary.sh coverage.out
 	$(GO) tool cover -html=coverage.out
