@@ -1,0 +1,264 @@
+package ui
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	aPolicyAdmin = `200 {"id":"u-1","name":"Ada","groups":[],"permissions":["policy:manage"]}`
+	readPolicy   = "GET /api/v1/policy"
+	previewIt    = "POST /api/v1/policy/preview"
+	savePolicy   = "PUT /api/v1/policy"
+	first17      = "suspicious: deny\ndefault: approval\n"
+	draft18      = "suspicious: review\ndefault: approval\n"
+	harmless     = `200 {"outcomes":{"ALLOW_AUTOMATIC":0,"REQUIRE_APPROVAL":38,"DENY":0,"INDETERMINATE":9},"scan_again":6}`
+	rejectsThree = `200 {"outcomes":{"ALLOW_AUTOMATIC":1,"REQUIRE_APPROVAL":38,"DENY":3,"INDETERMINATE":0},"scan_again":0}`
+)
+
+func inForce(t *testing.T, version, document, by, rest string) string {
+	t.Helper()
+	doc, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return `200 {"version":"` + version + `","document":` + string(doc) + `,"saved_at":"2026-12-27T08:30:00Z","saved_by":` + by + rest + `}`
+}
+
+const (
+	byElif  = `{"id":"u-7","name":"Elif","source":"https://sso"}`
+	bySamir = `{"id":"u-8","name":"Samir","source":"https://sso"}`
+	idle    = `,"files_to_evaluate":0,"files_to_scan":0`
+)
+
+func TestShowPolicy(t *testing.T) {
+	for name, tt := range map[string]struct {
+		answer    string
+		want, not []string
+	}{
+		"idle":              {inForce(t, "policy-17", first17+"# \u202e", byElif, idle), []string{"Change the policy policy-17, saved by Elif on 27 Dec 2026, 09:30 suspicious: deny default: approval # [U&#43;202E] Policy does not look"}, []string{"Waiting files"}},
+		"from installation": {inForce(t, "policy-1", first17, "null", idle), []string{"policy-1, from the installation"}, []string{"saved"}},
+		"after a restore":   {inForce(t, "policy-2001", first17, "null", idle), []string{"policy-2001, saved on 27 Dec 2026, 09:30"}, []string{"installation"}},
+		"at work":           {inForce(t, "policy-18", first17, byElif, `,"files_to_evaluate":1240,"files_to_scan":86`), []string{"Waiting files Still to check with policy-18 Cannot be released before that 1240 Wait for a new scan After all new uploads 86"}, nil},
+		"scans only":        {inForce(t, "policy-18", first17, byElif, `,"files_to_evaluate":0,"files_to_scan":86`), []string{"Waiting files Wait for a new scan"}, []string{"Still to check"}},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: tt.answer})
+		w := ask(h, "GET", "/policy")
+		has(t, name, text(w), tt.want...)
+		hasNot(t, name, text(w), tt.not...)
+		has(t, name, w.Body.String(), `<a href="/policy" aria-current="page">Policy</a>`, `data-live="/policy"`)
+	}
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAuditor, readPolicy: inForce(t, "policy-17", first17, byElif, idle)})
+	for _, path := range []string{"/policy", "/policy/edit"} {
+		if w := ask(h, "GET", path); w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "suspicious") {
+			t.Errorf("%s as an auditor: %d", path, w.Code)
+		}
+	}
+}
+
+var (
+	hiddenField = regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`)
+	startField  = regexp.MustCompile(`(?s)<textarea name="start" hidden>\n(.*?)</textarea>`)
+)
+
+// pressed is what the browser sends when a button of this page is pressed. The draft comes with the line breaks of a browser.
+func pressed(page *httptest.ResponseRecorder, do, document string) url.Values {
+	in := url.Values{"do": {do}, "document": {strings.ReplaceAll(document, "\n", "\r\n")}}
+	for _, m := range hiddenField.FindAllStringSubmatch(page.Body.String(), -1) {
+		in.Set(m[1], m[2])
+	}
+	if m := startField.FindStringSubmatch(page.Body.String()); m != nil {
+		in.Set("start", strings.ReplaceAll(m[1], "\n", "\r\n"))
+	}
+	return in
+}
+
+// saved returns the documents that were sent to be saved, and to replace what.
+func saved(f *fake) (all []string) {
+	for i, r := range f.got {
+		if r.Method == http.MethodPut {
+			all = append(all, r.URL.RawQuery+" "+r.Header.Get("Content-Type")+"\n"+f.bodies[i])
+		}
+	}
+	return all
+}
+
+func TestSavePolicy(t *testing.T) {
+	answers := map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle), previewIt: harmless, savePolicy: "200 {}"}
+	h, f, _ := newUI(t, answers)
+	const edit = "/policy/edit"
+	page := ask(h, "GET", edit)
+	has(t, "draft", text(page), "Draft to replace policy-17, lost when you leave this page", "Waiting files Preview Discard draft")
+	hasNot(t, "draft", page.Body.String(), "data-unsaved", "Save as")
+	has(t, "not changed", text(send(h, edit, pressed(page, "preview", first17))), "Nothing has changed yet Preview")
+
+	// Without scripts, the button to save is also there for a text that nobody has previewed.
+	page = send(h, edit, pressed(page, "save", draft18))
+	has(t, "save without a preview", text(page), "Rejected for good 0 Released at once 0 Wait for a releaser 38 Scanned again 6 Scan failed 3 Preview Save as policy-18")
+	has(t, "save without a preview", page.Body.String(), "data-unsaved", `id="preview" form="draft" name="do" value="preview" hidden`)
+	page2 := send(h, edit, pressed(page, "save", draft18+"# more\n"))
+	has(t, "changed after the preview", text(page2), "Save as policy-18")
+	if got := saved(f); got != nil {
+		t.Fatalf("saved without a preview: %q", got)
+	}
+
+	// Nothing is rejected or released, so it does not ask.
+	w := send(h, edit, pressed(page, "save", draft18))
+	if got := saved(f); w.Header().Get("Location") != "/policy" || len(got) != 1 || got[0] != "replaces=policy-17 application/yaml\n"+draft18 {
+		t.Errorf("%d to %q, saved %q", w.Code, w.Header().Get("Location"), got)
+	}
+}
+
+func TestSavePolicyAsks(t *testing.T) {
+	answers := map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle), previewIt: rejectsThree, savePolicy: "200 {}"}
+	h, f, _ := newUI(t, answers)
+	const edit = "/policy/edit"
+	page := send(h, edit, pressed(ask(h, "GET", edit), "preview", draft18))
+	hasNot(t, "preview", page.Body.String(), "<dialog")
+	question := send(h, edit, pressed(page, "save", draft18))
+	has(t, "question", text(question), "Save policy-18? Rejected for good 3 Released at once 1 Save Back")
+	hasNot(t, "question", text(question), "in the preview", "Undoes")
+
+	// More files have arrived since, so it asks again, also after a yes.
+	answers[previewIt] = strings.Replace(rejectsThree, `"DENY":3`, `"DENY":5`, 1)
+	has(t, "more now", text(send(h, edit, pressed(page, "save", draft18))), "Save policy-18? Rejected for good 3 in the preview 5 Released at once 1 Save Back")
+	more := send(h, edit, pressed(question, "sure", draft18))
+	has(t, "more after the yes", text(more), "Save policy-18? Rejected for good 3 in the preview 5")
+	if got := saved(f); got != nil {
+		t.Fatalf("saved without a yes to these numbers: %q", got)
+	}
+	answers[savePolicy] = `503 {"code":"unavailable","message":"x"}`
+	w := send(h, edit, pressed(more, "sure", draft18))
+	has(t, "busy", text(w), "Nothing was saved. Try again.", "Rejected for good 5", "Save as policy-18", "suspicious: review")
+	hasNot(t, "busy", w.Body.String(), "<dialog")
+	answers[savePolicy] = "200 {}"
+	answers[previewIt] = rejectsThree // fewer than in the question is fine
+	if w = send(h, edit, pressed(more, "sure", draft18)); w.Header().Get("Location") != "/policy" {
+		t.Errorf("yes: %d %s", w.Code, text(w))
+	}
+}
+
+// The second admin must see what the first one has changed, and can never replace it with one click.
+func TestTwoAdminsChangeThePolicy(t *testing.T) {
+	const edit, theirs = "/policy/edit", "suspicious: deny\ndefault: approval\nexpireAfter: 12h\n"
+	answers := map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle), previewIt: harmless, savePolicy: "200 {}"}
+	h, f, _ := newUI(t, answers)
+	page := send(h, edit, pressed(ask(h, "GET", edit), "preview", draft18))
+	before := answers[readPolicy]
+
+	answers[readPolicy] = inForce(t, "policy-18", theirs, bySamir, idle)
+	const warning = "Samir has changed the policy Saving your draft undoes what changed in policy-18"
+	for _, do := range []string{"save", "sure"} {
+		w := send(h, edit, pressed(page, do, draft18))
+		if has(t, do, text(w), "Not saved, "+warning, "Draft to replace policy-18", "policy-18, saved by Samir on 27 Dec 2026, 09:30", "suspicious: review"); w.Code != http.StatusConflict {
+			t.Errorf("%s: %d", do, w.Code)
+		}
+		has(t, do, w.Body.String(), "<ins>expireAfter: 12h</ins>")
+		hasNot(t, do, w.Body.String(), "<dialog", "Save as", `name="previewed"`)
+	}
+	w := send(h, edit, pressed(page, "preview", draft18))
+	has(t, "preview", text(w), warning, "Save as policy-19")
+	hasNot(t, "preview", text(w), "Not saved")
+	w = send(h, edit, pressed(w, "save", draft18)) // it rejects nothing, and asks nevertheless
+	has(t, "question", text(w), "Save policy-19? Undoes what Samir changed in policy-18 Save Back")
+	if got := saved(f); got != nil {
+		t.Fatalf("saved over policy-18: %q", got)
+	}
+	send(h, edit, pressed(w, "sure", draft18))
+	if got := saved(f); len(got) != 1 || got[0] != "replaces=policy-18 application/yaml\n"+draft18 {
+		t.Errorf("saved %q", got)
+	}
+
+	// It happens between the two requests, so only the API notices it.
+	answers[savePolicy] = `409 {"code":"policy_outdated","message":"x"}`
+	var after string
+	between := Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.ServeHTTP(w, r); r.Method == http.MethodPut {
+			answers[readPolicy] = after
+		}
+	}), Options{Zone: time.UTC})
+	answers[readPolicy], after = before, answers[readPolicy]
+	if w = send(between, edit, pressed(page, "save", draft18)); w.Code != http.StatusConflict || strings.Contains(w.Body.String(), "Save as") {
+		t.Errorf("in this moment: %d", w.Code)
+	}
+	has(t, "in this moment", text(w), "Not saved, "+warning)
+
+	// Somebody has saved another policy and taken it back. There is nothing to warn about, only to look at again.
+	back := inForce(t, "policy-19", first17, bySamir, idle)
+	answers[readPolicy], after = before, back
+	for _, name := range []string{"taken back in this moment", "taken back"} {
+		at := between
+		if name == "taken back" {
+			at = h
+		}
+		w = send(at, edit, pressed(page, "save", draft18))
+		has(t, name, text(w), "Draft to replace policy-19", "Wait for a releaser 38", "Save as policy-20")
+		hasNot(t, name, w.Body.String(), "has changed the policy", "Not saved", "<dialog")
+		if w.Code != http.StatusOK {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+		answers[readPolicy] = back
+	}
+	answers[savePolicy] = "200 {}"
+	if w = send(h, edit, pressed(w, "save", draft18)); w.Header().Get("Location") != "/policy" {
+		t.Errorf("after the new preview: %d %s", w.Code, text(w))
+	}
+}
+
+// A file with the line breaks of Windows can be saved with the API. Nobody has changed the policy because of that.
+func TestPolicyFromWindows(t *testing.T) {
+	const edit = "/policy/edit"
+	windows := strings.ReplaceAll(first17, "\n", "\r\n")
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", windows, byElif, idle), previewIt: harmless, savePolicy: "200 {}"})
+	page := ask(h, "GET", edit)
+	hasNot(t, "draft", page.Body.String(), "data-unsaved", "has changed the policy")
+	w := send(h, edit, pressed(page, "preview", first17))
+	has(t, "unchanged", text(w), "Nothing has changed yet")
+	hasNot(t, "unchanged", w.Body.String(), "has changed the policy", "<ins>")
+	w = send(h, edit, pressed(page, "preview", draft18))
+	hasNot(t, "one change", w.Body.String(), "has changed the policy", "<ins>")
+	if w = send(h, edit, pressed(w, "save", draft18)); w.Header().Get("Location") != "/policy" || len(saved(f)) != 1 {
+		t.Errorf("save: %d %s", w.Code, text(w))
+	}
+	hasNot(t, "page", ask(h, "GET", "/policy").Body.String(), "U&#43;000D", "\r")
+}
+
+func TestPolicyMistakes(t *testing.T) {
+	const document = "rules:\n  - name: never\n    release: deny\n  - name: builds\n    release: automatic\n"
+	answers := map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle),
+		previewIt: `422 {"code":"invalid","message":"x","fields":[{"field":"suspicious","message":"Set deny or review."},{"field":"rules[1].destinations","message":"Name one."},{"field":"rules[7].name","message":"No."},{"field":"","message":"line 3: <b>"}]}`}
+	h, _, _ := newUI(t, answers)
+	w := send(h, "/policy/edit", pressed(ask(h, "GET", "/policy/edit"), "preview", document))
+	has(t, "mistakes", text(w), "This policy has mistakes suspicious : Set deny or review. rules[1].destinations in builds: Name one. rules[7].name : No. line 3: &lt;b&gt; Draft to replace")
+	has(t, "mistakes", w.Body.String(), `aria-invalid="true" aria-describedby="mistakes"`)
+	hasNot(t, "mistakes", text(w), "Save as")
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("status %d", w.Code)
+	}
+}
+
+func TestDiff(t *testing.T) {
+	for _, tt := range [][3]string{
+		{"a\nb\n", "a\nb\n", " a| b"},
+		{"a\nb\nc\n", "a\nx\nc\n", " a|-b|+x| c"},
+		{"a\n", "a\nb\nc", " a|+b|+c"},
+		{"b\n", "", "-b|+"},
+	} {
+		var got []string
+		for _, l := range diff(tt[0], tt[1]) {
+			got = append(got, map[string]string{"": " ", "new": "+", "gone": "-"}[l.Change]+l.Text)
+		}
+		if strings.Join(got, "|") != tt[2] {
+			t.Errorf("%q to %q: %q", tt[0], tt[1], got)
+		}
+	}
+	if long := diff(strings.Repeat("a\n", 5000), strings.Repeat("b\n", 5000)); len(long) != 5000 || long[0].Change != "" {
+		t.Errorf("long documents: %d lines", len(long))
+	}
+}

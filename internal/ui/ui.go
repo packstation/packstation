@@ -33,6 +33,7 @@ var templateFiles embed.FS
 const (
 	maxForm       = 64 << 10
 	maxQuestions  = 1 << 20 // a form, and the answers to it
+	maxPolicy     = 6 << 20 // the draft and the document it was made from, each up to 1 MB and longer in a form
 	maxReturn     = 1024    // that sign-in accepts
 	sessionCookie = "__Host-packstation"
 )
@@ -131,6 +132,9 @@ func Handler(api http.Handler, o Options) http.Handler {
 		mux.HandleFunc("GET "+of.Path+"/edit", u.page(u.showDraft(of)))
 		mux.HandleFunc("POST "+of.Path+"/edit", u.pageUpTo(maxQuestions, u.changeDraft(of)))
 	}
+	mux.HandleFunc("GET /policy", u.page(u.showPolicy))
+	mux.HandleFunc("GET /policy/edit", u.page(u.showPolicyDraft))
+	mux.HandleFunc("POST /policy/edit", u.pageUpTo(maxPolicy, u.changePolicy))
 	mux.HandleFunc("GET /workers", u.page(u.showWorkers))
 	mux.HandleFunc("GET /workers/new", u.page(u.showWorkerForm))
 	mux.HandleFunc("POST /workers/new", u.page(u.addWorker))
@@ -330,7 +334,10 @@ func (v *visit) call(method, path string, in, out any) error {
 
 func (v *visit) send(method, path string, in, out any) (http.Header, error) {
 	var body io.Reader = http.NoBody
-	if in != nil {
+	document, isYAML := in.(yamlDocument)
+	if isYAML {
+		body = strings.NewReader(string(document))
+	} else if in != nil {
 		data, err := json.Marshal(in)
 		if err != nil {
 			return nil, err
@@ -346,6 +353,9 @@ func (v *visit) send(method, path string, in, out any) (http.Header, error) {
 		if values := v.r.Header.Values(name); len(values) > 0 {
 			r.Header[http.CanonicalHeaderKey(name)] = values
 		}
+	}
+	if isYAML {
+		r.Header.Set("Content-Type", "application/yaml")
 	}
 	r.Host, r.RemoteAddr = v.r.Host, v.r.RemoteAddr
 	a := &answer{header: http.Header{}}
@@ -483,6 +493,7 @@ func (v *visit) administration() []section {
 		link{Name: "Service accounts", Path: "/access/accounts", needs: "rbac:manage"},
 		link{Name: "Roles", Path: "/access", needs: "rbac:manage"})
 	add("Rules",
+		link{Name: "Policy", Path: "/policy", needs: "policy:manage"},
 		link{Name: parcelForm.Title, Path: parcelForm.Path, needs: "compliance:manage"},
 		link{Name: approvalForm.Title, Path: approvalForm.Path, needs: "compliance:manage"})
 	add("System",

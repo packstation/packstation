@@ -1,0 +1,306 @@
+package ui
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+const policyAPI = "/api/v1/policy"
+
+// yamlDocument is sent to the API as it is.
+type yamlDocument string
+
+// activePolicy is the policy in force.
+type activePolicy struct {
+	Version  string    `json:"version"`
+	Document string    `json:"document"`
+	SavedAt  time.Time `json:"saved_at"`
+	SavedBy  *person   `json:"saved_by"`
+	Evaluate int       `json:"files_to_evaluate"` // waiting files that it has not reached yet
+	Scan     int       `json:"files_to_scan"`     // waiting files that it needs new results of
+
+	Saved string `json:"-"` // when
+}
+
+// FromInstallation reports whether nobody has changed the policy yet.
+func (p activePolicy) FromInstallation() bool { return p.SavedBy == nil && p.Version == "policy-1" }
+
+// Shown is the document with its invisible characters, which could hide a rule.
+func (p activePolicy) Shown() string {
+	lines := strings.Split(p.Document, "\n")
+	for i := range lines {
+		lines[i] = visible(lines[i])
+	}
+	return strings.Join(lines, "\n")
+}
+
+// unix makes the line breaks of a policy comparable. Browsers send those of Windows, and so can a file that was saved with the API.
+var unix = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+func (v *visit) policy() (*activePolicy, error) {
+	if !v.me.can("policy:manage") {
+		return nil, &refusal{Status: http.StatusForbidden, Code: "forbidden"}
+	}
+	p := &activePolicy{}
+	err := v.call(http.MethodGet, policyAPI, nil, p)
+	p.Document, p.Saved = unix.Replace(p.Document), v.at(p.SavedAt, time.Time{})
+	return p, err
+}
+
+func (u *ui) showPolicy(v *visit) error {
+	p, err := v.policy()
+	if err != nil {
+		return err
+	}
+	return v.show(http.StatusOK, "policy", "Policy", p)
+}
+
+// effect is what a policy would do with the waiting files.
+type effect struct {
+	Outcomes struct {
+		Released int `json:"ALLOW_AUTOMATIC"`
+		Waiting  int `json:"REQUIRE_APPROVAL"`
+		Rejected int `json:"DENY"`
+		Unknown  int `json:"INDETERMINATE"`
+	} `json:"outcomes"`
+	ScanAgain int `json:"scan_again"`
+}
+
+// count is a row of the preview. Before is the number that the person has seen, if it was another one.
+type count struct {
+	Name, Tone string
+	N          int
+	Before     *int
+}
+
+func (e effect) Counts() []count {
+	all := []count{{"Rejected for good", "deny", e.Outcomes.Rejected, nil}, {"Released at once", "auto", e.Outcomes.Released, nil}, {"Wait for a releaser", "", e.Outcomes.Waiting, nil}}
+	if e.ScanAgain > 0 {
+		all = append(all, count{"Scanned again", "", e.ScanAgain, nil})
+	}
+	if failed := e.Outcomes.Unknown - e.ScanAgain; failed > 0 {
+		all = append(all, count{"Scan failed", "", failed, nil})
+	}
+	return all
+}
+
+// policyDraft is a policy that is not saved. It is only in the page, so every button sends all of it.
+type policyDraft struct {
+	Document string
+	Start    string // the document that the draft was made from
+	Now      *activePolicy
+	Next     string
+
+	Effect    *effect // nil without a preview of exactly this draft
+	Asks      bool    // whether to save the draft
+	Question  []count // the files that this rejects or releases
+	NotSaved  bool
+	Refused   string
+	Mistakes  []policyMistake
+	Unchanged bool // the draft is what is in force already
+}
+
+type policyMistake struct{ Field, Rule, Text string }
+
+func (d *policyDraft) Differs() bool { return d.Document != d.Now.Document }
+
+// Overtaken reports whether somebody has changed the policy since the draft was started.
+func (d *policyDraft) Overtaken() bool { return d.Start != d.Now.Document }
+
+// By is who changed the policy in the meantime.
+func (d *policyDraft) By() string {
+	if d.Now.SavedBy == nil {
+		return "Somebody else"
+	}
+	return visible(d.Now.SavedBy.Name)
+}
+
+func (d *policyDraft) Lines() int { return min(max(strings.Count(d.Document, "\n")+2, 12), 40) }
+
+// Theirs is the policy in force, with what has changed since the draft was started.
+func (d *policyDraft) Theirs() []diffLine { return diff(d.Start, d.Now.Document) }
+
+// Seen is the number of files that the page shows as rejected or released.
+func (d *policyDraft) Seen(tone string) int {
+	for _, c := range d.Effect.Counts() {
+		if c.Tone == tone {
+			return c.N
+		}
+	}
+	return 0
+}
+
+// Print is a fingerprint of what a preview was about. The page sends it back, so that nothing is saved without one.
+func (d *policyDraft) Print() string {
+	sum := sha256.Sum256([]byte(d.Now.Version + "\n" + d.Document))
+	return hex.EncodeToString(sum[:])
+}
+
+func (u *ui) showPolicyDraft(v *visit) error {
+	p, err := v.policy()
+	if err != nil {
+		return err
+	}
+	return v.drawPolicy(http.StatusOK, &policyDraft{Document: p.Document, Start: p.Document, Now: p})
+}
+
+func (v *visit) drawPolicy(status int, d *policyDraft) error {
+	n, _ := strconv.Atoi(strings.TrimPrefix(d.Now.Version, "policy-"))
+	d.Next = "policy-" + strconv.Itoa(n+1)
+	return v.show(status, "policy-edit", "Change the policy", d)
+}
+
+// changePolicy previews the draft or saves it. A draft is only saved after a preview of the same text against the same
+// policy. If it rejects or releases files, or undoes what somebody else has just changed, the page asks once more.
+func (u *ui) changePolicy(v *visit) error {
+	in, err := v.form()
+	if err != nil {
+		return err
+	}
+	p, err := v.policy()
+	if err != nil {
+		return err
+	}
+	d := &policyDraft{Document: unix.Replace(in.Get("document")), Start: unix.Replace(in.Get("start")), Now: p}
+	do := in.Get("do")
+	// A new version with the same text as before needs no warning. The old preview is not about it, so there is a new one.
+	if d.NotSaved = do != "preview" && in.Get("base") != p.Version && d.Overtaken(); d.NotSaved {
+		return v.drawPolicy(http.StatusConflict, d)
+	}
+	if d.Unchanged = !d.Differs(); d.Unchanged {
+		return v.drawPolicy(http.StatusOK, d)
+	}
+
+	seen := in.Get("previewed") == d.Print()
+	look := func() error {
+		d.Effect = &effect{}
+		return v.call(http.MethodPost, policyAPI+"/preview", yamlDocument(d.Document), d.Effect)
+	}
+	if err := look(); err != nil { // also before a save, because files keep arriving
+		if d.Effect = nil; d.refuse(err) {
+			return v.drawPolicy(http.StatusUnprocessableEntity, d)
+		}
+		return err
+	}
+	if do == "preview" || !seen {
+		return v.drawPolicy(http.StatusOK, d)
+	}
+	more := false
+	for _, c := range d.Effect.Counts()[:2] {
+		if before, err := strconv.Atoi(in.Get("seen." + c.Tone)); err == nil && before != c.N {
+			more = more || c.N > before
+			c.Before = &before
+		}
+		if c.N > 0 || c.Before != nil {
+			d.Question = append(d.Question, c)
+		}
+	}
+	if d.Asks = do != "sure" && (len(d.Question) > 0 || d.Overtaken()) || more; d.Asks {
+		return v.drawPolicy(http.StatusOK, d)
+	}
+
+	err = v.call(http.MethodPut, policyAPI+"?replaces="+url.QueryEscape(p.Version), yamlDocument(d.Document), nil)
+	switch {
+	case err == nil:
+		return v.goTo("/policy")
+	case isRefusal(err, "policy_outdated"): // in this moment
+		if d.Now, err = v.policy(); err != nil {
+			return err
+		}
+		d.Effect, d.Question = nil, nil
+		if d.NotSaved = d.Overtaken(); d.NotSaved {
+			return v.drawPolicy(http.StatusConflict, d)
+		}
+		if err = look(); err == nil {
+			return v.drawPolicy(http.StatusOK, d)
+		}
+		return err
+	case isRefusal(err, "unavailable"):
+		d.Refused = "Nothing was saved. Try again."
+		return v.drawPolicy(http.StatusServiceUnavailable, d)
+	case d.refuse(err):
+		d.Effect = nil
+		return v.drawPolicy(http.StatusUnprocessableEntity, d)
+	}
+	return err
+}
+
+var ruleField = regexp.MustCompile(`^rules\[(\d+)\]`)
+
+// refuse lists what the API does not accept. It counts rules from 0, so their names are added.
+func (d *policyDraft) refuse(err error) bool {
+	var no *refusal
+	if !errors.As(err, &no) || no.Code != "invalid" {
+		return false
+	}
+	var named struct {
+		Rules []struct {
+			Name string `yaml:"name"`
+		} `yaml:"rules"`
+	}
+	_ = yaml.Unmarshal([]byte(d.Document), &named) // only for the names, the mistakes come from the API
+	for _, f := range no.Fields {
+		m := policyMistake{Field: f.Field, Text: f.Message}
+		if at := ruleField.FindStringSubmatch(f.Field); at != nil {
+			if n, err := strconv.Atoi(at[1]); err == nil && n < len(named.Rules) {
+				m.Rule = named.Rules[n].Name
+			}
+		}
+		d.Mistakes = append(d.Mistakes, m)
+	}
+	if len(d.Mistakes) == 0 {
+		d.Refused = no.Message
+	}
+	return true
+}
+
+// diffLine is a line of a document. Change is "new", "gone" or empty.
+type diffLine struct{ Text, Change string }
+
+// diff marks what has changed between two documents, line by line.
+func diff(from, to string) []diffLine {
+	a, b := strings.Split(strings.TrimSuffix(from, "\n"), "\n"), strings.Split(strings.TrimSuffix(to, "\n"), "\n")
+	var all []diffLine
+	if len(a)*len(b) > 1<<20 { // both have about 1000 lines: too much work for a page
+		for _, line := range b {
+			all = append(all, diffLine{line, ""})
+		}
+		return all
+	}
+	same := make([][]int, len(a)+1) // how many lines the rests have in common
+	for i := range same {
+		same[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				same[i][j] = same[i+1][j+1] + 1
+			} else {
+				same[i][j] = max(same[i+1][j], same[i][j+1])
+			}
+		}
+	}
+	for i, j := 0, 0; i < len(a) || j < len(b); {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			all = append(all, diffLine{b[j], ""})
+			i, j = i+1, j+1
+		case i < len(a) && (j == len(b) || same[i+1][j] >= same[i][j+1]):
+			all = append(all, diffLine{a[i], "gone"})
+			i++
+		default:
+			all = append(all, diffLine{b[j], "new"})
+			j++
+		}
+	}
+	return all
+}
