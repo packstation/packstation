@@ -282,18 +282,19 @@ func TestAFailedSignInDoesNotSayWhy(t *testing.T) {
 		t.Error("the failed attempts of somebody have ended the session")
 	}
 
-	// Checking a password takes a while on purpose. Without that wait, a username does not exist.
-	quickest := func(username string) time.Duration {
-		best := time.Hour
-		for range 3 {
-			start := time.Now()
-			try(t, username, "wrong "+rand.Text(), "123456").want(t, http.StatusBadRequest)
-			best = min(best, time.Since(start))
-		}
-		return best
+	// Checking a password takes a while on purpose. Without that wait, a username does not exist. The two take turns, so that a
+	// busy moment of the computer slows down both. Each name has 4 attempts, a fifth one could already have to wait.
+	takes := func(username string) time.Duration {
+		start := time.Now()
+		try(t, username, "wrong "+rand.Text(), "123456").want(t, http.StatusBadRequest)
+		return time.Since(start)
 	}
-	other := newLocal(t)
-	if known, unknown := quickest(other.username), quickest(unique("nobody")); unknown < known/2 || known < unknown/2 {
+	other, nobody := newLocal(t).username, unique("nobody")
+	known, unknown := time.Hour, time.Hour // the quickest
+	for range 4 {
+		known, unknown = min(known, takes(other)), min(unknown, takes(nobody))
+	}
+	if unknown < known/2 || known < unknown/2 {
 		t.Errorf("a wrong password takes %s, an unknown username %s", known, unknown)
 	}
 }
