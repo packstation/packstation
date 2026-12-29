@@ -149,4 +149,10 @@ const start = () => {
   if (transfer) startTransfer(transfer);
 };
 start();
+// The browser would open a file that is dropped next to the area, and the form would be gone.
+for (const type of ['dragover', 'drop']) addEventListener(type, (e) => {
+  if (e.target.matches?.('[type=file]') || !e.dataTransfer.types.includes('Files')) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'none';
+});
 addEventListener('beforeunload', (e) => { if (sending) e.preventDefault(); });

@@ -315,6 +315,7 @@ func TestReleaseTooLate(t *testing.T) {
 		"withdrawn":           {state("CANCELLED"), step("PENDING_RELEASE", "CANCELLED", second, "person", ""), false, "Not released, the uploader has withdrawn the file"},
 		"waited too long":     {state("CANCELLED"), step("PENDING_RELEASE", "CANCELLED", second, "system", "Nobody decided within 30 days."), false, "Not released, the file was cancelled Nobody decided within 30 days."},
 		"released by another": {state("RELEASING"), sam("PENDING_RELEASE", "RELEASING"), false, "Sam released it first Your release was not sent"},
+		"released since then": {state("RELEASED"), step("RELEASING", "RELEASED", "2026-12-28T10:01:00Z", "system", "") + "," + sam("PENDING_RELEASE", "RELEASING"), false, "Sam released it first Your release was not sent"},
 		"released, no name":   {state("RELEASED"), step("RELEASING", "RELEASED", second, "system", ""), false, "Somebody else released it first"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -348,6 +349,19 @@ func TestReleaseTooLate(t *testing.T) {
 		if w := send(h, "/files/sub_1/release", aRelease(nil)); w.Code != http.StatusSeeOther {
 			t.Errorf("status %d", w.Code)
 		}
+	})
+
+	t.Run("sent again after going back", func(t *testing.T) {
+		answers := releaseAnswers()
+		answers[oneFile] = state("RELEASED")
+		answers[itsHistory] = grants(step("RELEASING", "RELEASED", "2026-12-28T10:01:00Z", "system", ""), byUser(step("PENDING_RELEASE", "RELEASING", second, "person", ""), "usr_9", "Rob"), needsApproval, scanned, received, started)
+		h, f, _ := newUI(t, answers)
+		w := send(h, "/files/sub_1/release", aRelease(nil))
+		if w.Code != http.StatusConflict || sent(t, f, releaseIt) != nil {
+			t.Errorf("status %d", w.Code)
+		}
+		has(t, "page", text(w), "You have already released this file")
+		hasNot(t, "page", text(w), "Somebody else")
 	})
 
 	t.Run("noticed by the API", func(t *testing.T) {

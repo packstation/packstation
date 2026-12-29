@@ -39,7 +39,7 @@ const pausedPath = "/queue/paused"
 func queueTabs() []queueTab {
 	return []queueTab{
 		{link: link{Name: "Waiting for release", Path: "/queue"}, states: []string{"PENDING_RELEASE"}, oldest: true},
-		{link: link{Name: "Needs a retry", Path: "/queue/retry"}, states: []string{"INSPECTION_FAILED", "RELEASE_FAILED"}},
+		{link: link{Name: "Needs a retry", Path: retryPath}, states: []string{"INSPECTION_FAILED", "RELEASE_FAILED"}},
 		{link: link{Name: "Paused", Path: pausedPath}, paused: true},
 		{link: link{Name: "All files", Path: "/queue/all"}},
 	}
@@ -83,7 +83,26 @@ type queuePage struct {
 	Older, Newest string
 	Everywhere    string // the same search in all files
 	Here          string // this page, to come back to
+	Restarted     *restarted
 }
+
+// restarted is the file that somebody has sent on its way again from this list. It may have arrived already.
+type restarted struct {
+	Name, Address string
+	Problem       string // how it has ended, if that is not good
+}
+
+// restarted asks for the file, because the address of the page only has its ID. It is nil if there is nothing to say.
+func (v *visit) restarted(id string) *restarted {
+	var f file
+	if id == "" || v.call(http.MethodGet, "/api/v1/submissions/"+url.PathEscape(id), nil, &f) != nil {
+		return nil
+	}
+	problems := map[string]string{"INSPECTION_FAILED": "Failed again", "RELEASE_FAILED": "Failed again", "REJECTED": "Rejected"}
+	return &restarted{f.Name, f.Address(), problems[f.State]}
+}
+
+const retryPath = "/queue/retry"
 
 var queueFields = []string{"file", "by", "state"}
 
@@ -168,6 +187,9 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		page.Everywhere = "/queue/all?" + kept.Encode()
 	}
 
+	if page.Tab.Path == retryPath {
+		page.Restarted = v.restarted(in.Get("again"))
+	}
 	cursor := in.Get("cursor")
 	if cursor != "" {
 		q.Set("cursor", cursor)

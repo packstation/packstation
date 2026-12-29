@@ -278,6 +278,13 @@ if (release) {
     late.hidden = until.value < until.dataset.late;
   };
   for (const type of ['input', 'change', 'picked']) release.addEventListener(type, say);
+  // The answer of the policy is over when nobody that it blocks is chosen anymore.
+  const changed = () => {
+    const no = release.querySelector('[data-blocks]'), now = [...release.querySelectorAll('.picked > li')].map(full);
+    if (release.elements.uploader.checked) now.push('the uploader');
+    if (no && !no.dataset.blocks.split('\n').some((name) => now.includes(name))) no.remove();
+  };
+  for (const type of ['change', 'picked']) release.addEventListener(type, changed);
   addEventListener('pageshow', say); // the browser may have filled in the form again
   sum.hidden = false;
   say();

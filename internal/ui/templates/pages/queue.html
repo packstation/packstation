@@ -15,6 +15,7 @@
 {{- range .States}}<option value="{{.ID}}"{{if eq .ID $.Page.Search.state}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>{{end}}</div></details>
   <div class="row"><button class="btn btn-primary" type="submit">Search</button>{{if .Searching}}<a class="btn" href="{{.Tab.Path}}">Clear</a>{{end}}</div>
 </form>{{end}}
+{{with .Restarted}}<div class="notice {{if .Problem}}t-stop{{else}}t-ok{{end}} gap-under" role="status">{{template "icon" (or (and .Problem "alert") "tick")}}<div><strong>{{or .Problem "Retry started"}}: <a href="{{.Address}}"><bdi>{{visible .Name}}</bdi></a></strong></div></div>{{end}}
 {{if .Releases}}<table class="table rows"><caption class="vh">Paused releases, newest first</caption>
 <thead><tr><th scope="col" class="w-file">File</th><th scope="col">Uploaded by</th><th scope="col">Released by</th><th scope="col">For</th><th scope="col">Until</th></tr></thead><tbody>
 {{range .Releases}}<tr><td><a class="row-link" href="{{.File}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a><small class="value">{{.Size}}</small></td>

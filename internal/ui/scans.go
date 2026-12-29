@@ -364,8 +364,10 @@ func (u *ui) retryFile(v *visit) error {
 	if err != nil {
 		return err
 	}
-	if back := v.r.PostFormValue("back"); back == "/queue/retry" || strings.HasPrefix(back, "/queue/retry?") {
-		return v.goTo(back)
+	if back, err := url.Parse(v.r.PostFormValue("back")); err == nil && back.Path == retryPath && back.Host == "" {
+		q := back.Query()
+		q.Set("again", v.r.PathValue("id")) // the list says what happens to the file
+		return v.goTo(back.Path + "?" + q.Encode())
 	}
 	return v.goTo("/files/" + id)
 }

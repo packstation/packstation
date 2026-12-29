@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -238,6 +239,7 @@ func wait(seconds int) string {
 type setupForm struct {
 	Problem *notice
 	Code    string // the setup code
+	Empty   bool   // it was not entered
 
 	// The second step.
 	Username, Secret, URI   string
@@ -280,6 +282,9 @@ func (u *ui) startSetup(v *visit) error {
 		return err
 	}
 	f := setupForm{Code: strings.TrimSpace(in.Get("setup_code"))}
+	if f.Code == "" {
+		return v.show(http.StatusUnprocessableEntity, "setup", "Set up your account", setupForm{Empty: true})
+	}
 	var answer struct {
 		URI string `json:"otpauth_uri"`
 	}
@@ -318,6 +323,17 @@ func (u *ui) finishSetup(v *visit) error {
 		return err
 	}
 	f := setupForm{Code: in.Get("setup_code")}
+	// Neither is sent back, so after a mistake both are empty.
+	const passwordAgain, enterCode = "Enter the password again", "Enter the code from the app"
+	if in.Get("password") == "" || in.Get("code") == "" {
+		f.PasswordError, f.AppError = passwordAgain, enterCode
+		if in.Get("password") == "" {
+			f.PasswordError = "Enter a password"
+		}
+	}
+	if f.PasswordError != "" && f.read(in.Get("uri")) == nil {
+		return v.show(http.StatusUnprocessableEntity, "setup-app", "Set up your account", f)
+	}
 	header, err := v.send(http.MethodPost, "/api/v1/setup/finish", map[string]string{"setup_code": f.Code, "password": in.Get("password"), "code": in.Get("code")}, nil)
 	if err == nil {
 		v.takeCookies(header)
@@ -334,6 +350,8 @@ func (u *ui) finishSetup(v *visit) error {
 	}
 	if problem.Text != "" {
 		f.Problem = problem
+	} else {
+		f.PasswordError, f.AppError = cmp.Or(f.PasswordError, passwordAgain), cmp.Or(f.AppError, enterCode)
 	}
 	return v.show(status, "setup-app", "Set up your account", f)
 }

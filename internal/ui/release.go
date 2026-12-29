@@ -27,6 +27,7 @@ type releaseForm struct {
 	ReasonError string
 	Asked       *askedForm // the questions of the approval form
 	Refused     string     // why nothing was released
+	Blocks      string     // whom the policy does not allow, one name on each line
 	Details     string
 }
 
@@ -377,7 +378,7 @@ func (f *releaseForm) denied(no *refusal) {
 	}
 	f.Refused = "Not released, the policy does not allow it"
 	if len(blocked) > 0 {
-		f.Refused = "Not released, the policy blocks " + list(blocked)
+		f.Refused, f.Blocks = "Not released, the policy blocks "+list(blocked), strings.Join(blocked, "\n")
 	}
 	if no.Rule != "" {
 		f.Details = "Rule " + visible(no.Rule)
@@ -448,6 +449,9 @@ func (m *me) late(f file, last change, form *releaseForm, now time.Time) (proble
 			return "Not released, the file was cancelled", last.Reason, false
 		}
 		return "Not released, the uploader has withdrawn the file", "", false
+	}
+	if mine && f.State == "RELEASED" { // with the Back button of the browser. A second click comes earlier.
+		return "You have already released this file", "", false
 	}
 	return who + " released it first", "Your release was not sent", mine
 }

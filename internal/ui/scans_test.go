@@ -159,7 +159,7 @@ func TestScanAgain(t *testing.T) {
 	file := func(state string) string { return "200 " + sub("sub_1", state, "a.bin", "") }
 	answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: file("INSPECTION_FAILED"), itsHistory: grants(failed, received, started), itsScans: grants(noAnswer), sameContent: noGrants, retryFile: file("QUARANTINED")}
 	h, f, _ := newUI(t, answers)
-	for back, want := range map[string]string{"": "/files/sub_1", "/queue/retry": "/queue/retry", "/queue/retry?file=a": "/queue/retry?file=a", "/queue/retryx": "/files/sub_1", "https://other.example/queue/retry": "/files/sub_1"} {
+	for back, want := range map[string]string{"": "/files/sub_1", "/queue/retry": "/queue/retry?again=sub_1", "/queue/retry?again=sub_9&file=a": "/queue/retry?again=sub_1&file=a", "/queue/retryx": "/files/sub_1", "https://other.example/queue/retry": "/files/sub_1", "//other.example/queue/retry": "/files/sub_1"} {
 		f.got = nil
 		w := send(h, "/files/sub_1/retry", url.Values{"back": {back}})
 		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != want {
@@ -204,6 +204,14 @@ func TestQueueScans(t *testing.T) {
 	has(t, "retry", text(w), "Scan again : e.bin", "Scan again : g.bin")
 	has(t, "retry", w.Body.String(), `action="/files/sub_5/retry"`, `name="back" value="/queue/retry?file="`)
 	has(t, "retry", text(w), "Scan again : e.bin", "Retry : f.bin")
+
+	// After the button, the list names the file, also if the work is over before the page is drawn.
+	for state, want := range map[string]string{"QUARANTINED": "Retry started: z.bin", "RELEASING": "Retry started: z.bin", "PENDING_RELEASE": "Retry started: z.bin", "RELEASED": "Retry started: z.bin", "INSPECTION_FAILED": "Failed again: z.bin", "RELEASE_FAILED": "Failed again: z.bin", "REJECTED": "Rejected: z.bin"} {
+		answers["GET /api/v1/submissions/sub_26"] = "200 " + sub("sub_26", state, "z.bin", "")
+		has(t, state, text(ask(h, "GET", "/queue/retry?again=sub_26")), want, "Scan again : e.bin")
+	}
+	answers["GET /api/v1/submissions/sub_26"] = `404 {"code":"not_found","message":"x"}`
+	hasNot(t, "a file of somebody else", text(ask(h, "GET", "/queue/retry?again=sub_26")), "z.bin", "Retry started", "Failed again")
 
 	answers["GET /api/v1/me"] = aLimited
 	page := text(ask(h, "GET", "/queue/retry"))

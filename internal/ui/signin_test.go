@@ -333,6 +333,7 @@ func TestSetup(t *testing.T) {
 		again       bool // the second step with the same secret
 	}{
 		{wrong("password"), aURI, 422, "This password is too common Show", true},
+		{wrong("code"), aURI, 422, "Enter the password again Show the password", true},
 		{wrong("code"), aURI, 422, "Wrong code. If you reloaded the page, scan the QR code again.", true},
 		{unready, aURI, 503, "Not saved Something Packstation needs is not available. Try again.", true},
 		{notLocal, aURI, 400, "Not accepted Check the code, or ask an administrator for a new one", false},
@@ -353,6 +354,21 @@ func TestSetup(t *testing.T) {
 		}
 	}
 
+	// Empty fields are named at once, and the API is not asked.
+	for fields, want := range map[[2]string][]string{{"", ""}: {"Enter a password", "Enter the code from the app"}, {"", "654321"}: {"Enter a password", "Enter the code from the app"}, {"hidden words", ""}: {"Enter the password again", "Enter the code from the app"}} {
+		before := len(f.got)
+		w := post(h, "/setup/finish", "setup_code", "K7QF-2M9X", "password", fields[0], "code", fields[1], "uri", aURI)
+		has(t, "empty", text(w), want...)
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), code[1]) || slices.ContainsFunc(f.got[before:], func(r *http.Request) bool { return r.URL.Path == "/api/v1/setup/finish" }) {
+			t.Errorf("empty %v: %d", fields, w.Code)
+		}
+	}
+
+	f.got = nil
+	if w = post(h, "/setup", "setup_code", " "); w.Code != http.StatusUnprocessableEntity || slices.ContainsFunc(f.got, func(r *http.Request) bool { return r.Method == http.MethodPost }) {
+		t.Errorf("no setup code: %d", w.Code)
+	}
+	has(t, "no setup code", text(w), "Enter the setup code")
 	f.answers["POST /api/v1/setup"] = notLocal
 	w = post(h, "/setup", "setup_code", "WRONG")
 	if w.Code != http.StatusBadRequest {
