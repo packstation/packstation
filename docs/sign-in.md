@@ -346,6 +346,8 @@ If you restart first, users of the provider can't sign in, and the log shows bot
 
 If you also have to change `userIdClaim`, change the issuer first, wait until a user has signed in again, and then change the claim.
 
+Until the first user has signed in again, service accounts with a group of the provider as responsible have the state **Not confirmed**. If none of the earlier users can sign in, for example because the claim was changed at the same time, [confirm these service accounts](#confirm-service-accounts). If earlier users who can't sign in are responsible for an account, remove them from it and from its responsible Packstation groups. Otherwise its new files still require `self_release`. Files that were uploaded before the confirmation still require `self_release`.
+
 > [!WARNING]
 > Use the command like this only if it's the same provider with the same users. Otherwise a user of the new provider with the same user ID gets the account of the old user. See [Change to another provider](#change-to-another-provider).
 

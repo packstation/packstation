@@ -952,7 +952,9 @@ paths:
       description: |
         Required if `waiting_for_confirmation` of the service account is `true`. This is the case after another identity provider replaced the old one and a group of that provider is responsible for the account, directly or as a member of a Packstation group. The new provider can use other group names, so the group can be empty.
 
-        Until the confirmation, every upload of the account counts as an own upload of every user: a release requires `submissions:release-own`, and the policy doesn't release it automatically. For files uploaded before the confirmation, this doesn't change afterwards.
+        It is also the case after the address of the provider was changed, until one of its earlier users signs in. Confirm the account if none of them comes back. Files uploaded before the confirmation then stay restricted until one of them signs in.
+
+        Until the confirmation, every upload of the account counts as an own upload of every user: a release requires `submissions:release-own`, and the policy doesn't release it automatically. After a replacement, this doesn't change for files uploaded before the confirmation.
 
         Changing the account doesn't confirm it. If `waiting_for_confirmation` is `false`, the request changes nothing.
       x-permission: rbac:manage
@@ -2943,10 +2945,18 @@ components:
         waiting_for_confirmation: {type: boolean, description: "An admin has to confirm the responsible users and groups, see `confirmServiceAccount`"}
     ServiceAccountConfirmation:
       type: object
-      required: [waiting, version, groups, users]
+      required: [waiting, reason, version, groups, users]
       properties:
         waiting: {type: boolean, description: The confirmation is required}
-        version: {type: string, description: "Changes when the responsible users or groups, the members of a responsible Packstation group or the `seen` fields change, and when an identity provider is replaced"}
+        reason:
+          type: [string, "null"]
+          enum: [provider_replaced, provider_moved, null]
+          description: |
+            Why the confirmation is required, `null` if it isn't:
+
+            - `provider_replaced`: another identity provider replaced the one of a responsible group
+            - `provider_moved`: the address of the provider was changed, and none of its earlier users has signed in since. This ends when one of them signs in.
+        version: {type: string, description: "Changes when the responsible users or groups, the members of a responsible Packstation group or the `seen` fields change, and when an identity provider is added, replaced or gets another address"}
         groups:
           type: array
           items:

@@ -718,7 +718,7 @@ func TestSignInDuringTheNextMove(t *testing.T) {
 	if err := db.QueryRow(t.Context(), "SELECT moved_at IS NOT NULL FROM users WHERE id = $1 AND issuer = 'https://third'", ada).Scan(&marked); err != nil || !marked {
 		t.Errorf("the mark for the third address: %v, %v", marked, err)
 	}
-	if err := db.QueryRow(t.Context(), "SELECT moved FROM sources WHERE issuer = 'https://third'").Scan(&marked); err != nil || !marked {
+	if err := db.QueryRow(t.Context(), "SELECT moved_at IS NOT NULL FROM sources WHERE issuer = 'https://third'").Scan(&marked); err != nil || !marked {
 		t.Errorf("the mark for its groups: %v, %v", marked, err)
 	}
 }

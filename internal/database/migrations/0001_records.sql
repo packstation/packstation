@@ -26,7 +26,7 @@ CREATE TABLE sources (
     claim  text,         -- the user ID claim that is configured now, null if the source is not in use
     separate boolean NOT NULL DEFAULT false, -- its people without an email address have no account of another source
     everyone boolean,    -- its people are in local:everyone. Null: not set, so they are unless there are several sources.
-    moved  boolean NOT NULL DEFAULT false, -- its address was changed, and none of its users has signed in at the new one since
+    moved_at timestamptz, -- set: its address was changed, and none of its users has signed in at the new one since
     directory boolean NOT NULL DEFAULT false, -- it is an LDAP directory, and issuer is its permanent ID
     successor text,      -- the directory that the last start has found instead of this one. Only that one can take over the prefix.
     CHECK (prefix IS NOT NULL OR claim IS NULL),
@@ -185,6 +185,7 @@ CREATE TABLE service_accounts (
     -- What it uploaded before this time counts as an own upload of everybody. Infinity: an admin has to confirm who is
     -- responsible. Null: that was never needed.
     confirmed_at       timestamptz,
+    move_confirmed_at  timestamptz, -- when an admin confirmed that after a change of the address, see moved_at of the source. Never infinity.
     CHECK (cardinality(responsible_groups) + cardinality(responsible_users) > 0)
 );
 

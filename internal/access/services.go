@@ -72,18 +72,26 @@ type ServiceAccount struct {
 	UsedAt      *time.Time `json:"last_used_at"`
 	NextExpiry  *time.Time `json:"next_expiry"`
 	Waiting     bool       `json:"waiting_for_confirmation"` // see Confirm
+
+	reason *Reason
 }
 
 var selectServices = `
 	SELECT u.id, u.name, u.issuer, a.description, ` + fmt.Sprintf(selectUploads, "a.responsible_groups", "a.responsible_users") + `, a.disabled_at IS NOT NULL, u.blocked_at IS NOT NULL, u.created_at,
 		(SELECT max(used_at) FROM service_tokens t WHERE t.user_id = u.id),
 		(SELECT min(expires_at) FROM service_tokens t WHERE t.user_id = u.id AND revoked_at IS NULL AND expires_at > clock_timestamp()),
-		coalesce(a.confirmed_at = 'infinity', false)
+		coalesce(a.confirmed_at = 'infinity', false), ` + afterMove("a.responsible_groups", notConfirmed) + `
 	FROM service_accounts a JOIN users u ON u.id = a.user_id`
 
 func scanService(row pgx.CollectableRow) (ServiceAccount, error) {
 	var a ServiceAccount
-	err := row.Scan(&a.ID, &a.Name, &a.Source, &a.Description, &a.Responsible, &a.Disabled, &a.Blocked, &a.CreatedAt, &a.UsedAt, &a.NextExpiry, &a.Waiting)
+	var replaced, moved bool
+	err := row.Scan(&a.ID, &a.Name, &a.Source, &a.Description, &a.Responsible, &a.Disabled, &a.Blocked, &a.CreatedAt, &a.UsedAt, &a.NextExpiry, &replaced, &moved)
+	if a.Waiting = replaced || moved; replaced {
+		a.reason = new(ProviderReplaced)
+	} else if moved {
+		a.reason = new(ProviderMoved)
+	}
 	a.Responsible.setKinds()
 	return a, err
 }
