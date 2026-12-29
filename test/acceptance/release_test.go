@@ -92,7 +92,7 @@ func TestAReleaserDecidesOnlyOnWhatTheySaw(t *testing.T) {
 	releaser := newPerson(t, "releaser")
 	id := upload(t, newPerson(t, "submitter"), content(verdictClean))
 	seen := reach(t, releaser, id, "PENDING_RELEASE").str("evaluation.id")
-	setPolicy(t, policyHead+"default: approval\n# changed\n")
+	setPolicy(t, strings.Replace(policyHead, "suspicious: deny", "suspicious: review", 1)+"default: approval\n")
 	eventually(t, "the file is evaluated again", func() bool {
 		return reach(t, releaser, id, "PENDING_RELEASE").str("evaluation.id") != seen
 	})

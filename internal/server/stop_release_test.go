@@ -32,7 +32,7 @@ func (s scanning) copies(id string, meanwhile func()) {
 	before := len(s.released.keys())
 	ctx, stop := context.WithCancel(s.Context())
 	var running sync.WaitGroup
-	running.Go(func() { s.releases.Run(ctx) })
+	running.Go(func() { s.releases.CopyAll(ctx) })
 	ended := func() bool { // recorded, or deleted again
 		return stored.Load() && (s.state(id) == "RELEASED" || len(s.released.keys()) == before)
 	}
@@ -57,7 +57,7 @@ func TestRejectDuringARelease(t *testing.T) {
 		expect(t, "withdraw", call(t, s, "ada:staff", "POST", submissions+"/"+id+"/cancel", ""), 409, "state_conflict")
 		expect(t, "reject", s.reject("bob:leads", id), 200, "")
 		ctx, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		s.releases.Run(ctx) // there is nothing to copy
+		s.releases.CopyAll(ctx) // there is nothing to copy
 		stop()
 		s.stopped(id, 0)
 		expect(t, "twice", s.reject("bob:leads", id), 409, "state_conflict")

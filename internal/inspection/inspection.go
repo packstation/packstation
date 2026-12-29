@@ -123,6 +123,7 @@ type Evaluation struct {
 	policy.Decision
 	ID            string
 	PolicyVersion int
+	Settings      int // of the policy, see policy.Version
 	Policy        *policy.Policy
 	Input         policy.Input
 }
@@ -147,7 +148,7 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 	if r != nil {
 		in.Audience, in.Destinations = r.Audience, r.Destinations
 	}
-	inForce, err := policy.Current(ctx, tx)
+	inForce, err := policy.InForce(ctx, tx)
 	if err != nil {
 		return fail(err)
 	}
@@ -172,7 +173,7 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 		return fail(err)
 	}
 
-	e := Evaluation{Decision: p.Evaluate(in), ID: id.New("evl"), PolicyVersion: inForce.Number, Policy: p, Input: in}
+	e := Evaluation{Decision: p.Evaluate(in), ID: id.New("evl"), PolicyVersion: inForce.Number, Settings: inForce.Settings, Policy: p, Input: in}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, uploader_groups_unknown, group_members, audience,
 			destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at, expire_after)
@@ -195,7 +196,8 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) error {
 	fail := func(err error) error { return fmt.Errorf("evaluate submission: %w", err) }
 	var h policy.History
-	err := tx.QueryRow(ctx, "SELECT "+policy.ReadHistory+" FROM submissions s LEFT JOIN LATERAL "+policy.CurrentEvaluation("s.id")+" c ON true WHERE s.id = $1", submission).Scan(&h.Restored, &h.Released, &h.Decided, &h.Repeated)
+	var before *int
+	err := tx.QueryRow(ctx, "SELECT "+policy.ReadHistory+", "+policy.Settings("c.policy_version")+" FROM submissions s LEFT JOIN LATERAL "+policy.CurrentEvaluation("s.id")+" c ON true WHERE s.id = $1", submission).Scan(&h.Restored, &h.Released, &h.Decided, &h.Repeated, &before)
 	if err != nil {
 		return fail(err)
 	}
@@ -203,6 +205,7 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 	if err != nil {
 		return err
 	}
+	h.Changed = before != nil && *before != e.Settings
 	step := e.step(submission, correlationID)
 	next, reason := e.Next(h)
 	if reason != "" {

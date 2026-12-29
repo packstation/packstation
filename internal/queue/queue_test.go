@@ -808,3 +808,53 @@ func TestReportsFailedAttempts(t *testing.T) {
 	}
 	want("release", "release ")
 }
+
+// Scans after a change of the policy come after all others, whoever uploaded the files, and take turns among themselves.
+func TestPostponedScans(t *testing.T) {
+	q, db := setup(t)
+	other := audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_2", Source: "i"}, CorrelationID: "c"}
+	exec(t, db, "INSERT INTO users (id, issuer, subject, name) VALUES ('usr_2', 'i', 'two', 'Two')")
+	postpone := func(sub string) {
+		t.Helper()
+		in(t, db, func(tx pgx.Tx) error { return Postpone(t.Context(), tx, sub) })
+	}
+	old := []string{stored(t, db, clamav...), stored(t, db, clamav...), storedBy(t, db, other, clamav...), stored(t, db, both...)}
+	for _, sub := range old {
+		postpone(sub)
+	}
+	fresh := []string{stored(t, db, clamav...), storedBy(t, db, other, clamav...), stored(t, db, clamav...)}
+	in(t, db, func(tx pgx.Tx) error {
+		if hurried, err := Hurry(t.Context(), tx, old[3]); err != nil || !hurried {
+			t.Errorf("hurry: %v, %v", hurried, err)
+		}
+		if hurried, err := Hurry(t.Context(), tx, fresh[0]); err != nil || hurried {
+			t.Errorf("hurry a file that was not postponed: %v, %v", hurried, err)
+		}
+		return nil
+	})
+	var got []string
+	for range 7 {
+		j := take(t, q, "w1", clamav...)
+		got = append(got, j.Submission)
+		if _, err := finish(t.Context(), db, j.Hold); err != nil {
+			t.Fatal(err)
+		}
+	}
+	empty(t, q, clamav...)
+	if at := func(sub string) int { return slices.Index(got, sub) }; at(old[0]) < 4 || at(old[1]) < 4 || at(old[2]) < 4 || at(old[3]) > 3 {
+		t.Errorf("order %v, postponed %v", got, old[:3])
+	} else if got[5] != old[2] && got[4] != old[2] {
+		t.Errorf("no turns among the postponed ones: %v, want %s before the second of the other uploader", got, old[2])
+	}
+
+	// An attempt that is interrupted stays postponed.
+	sub := stored(t, db, clamav...)
+	postpone(sub)
+	if err := q.Return(t.Context(), take(t, q, "w1", clamav...).Hold, worker("w1")); err != nil {
+		t.Fatal(err)
+	}
+	next := stored(t, db, clamav...)
+	if j := take(t, q, "w1", clamav...); j.Submission != next {
+		t.Errorf("took %s, want the new file %s", j.Submission, next)
+	}
+}

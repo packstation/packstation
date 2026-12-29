@@ -1648,9 +1648,11 @@ paths:
       description: |
         Works in `INSPECTION_FAILED` and `RELEASE_FAILED`, and in `EXPIRED` until `release_again_until`. After that time, you get `file_removed`.
 
+        After a policy change, waiting files that need a new scan are scanned after all other files. For such a file, this moves the scan ahead of them. The state doesn't change.
+
         An expired file is scanned again. Then it waits for a person, also if a policy rule would release it, or the policy rejects it.
 
-        A failed release continues with the same audience, destinations and expiry. If the policy has changed since then, a scan result is too old, or the expiry has passed, you get `evaluation_outdated` and nothing is released: the submission is evaluated or scanned again.
+        A failed release continues with the same audience, destinations and expiry. If the policy has changed since then, a scan result is too old, the expiry has passed, or the file is from before a restore, you get `evaluation_outdated` and nothing is released: the submission is evaluated or scanned again.
       x-permission: submissions:retry
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1998,9 +2000,11 @@ paths:
       operationId: replacePolicy
       summary: Replace the policy
       description: |
-        Checks the document and saves it as a new version. If it is not valid, the current policy stays in force.
+        Checks the document and saves it as a new version. If it isn't valid, the current policy stays in force. If the same document is in force already, nothing changes and you get the current version, even if `replaces` is an older one.
 
-        Files that wait for a release are evaluated again, and the new policy can reject them for good. Preview it first to see how many.
+        Files in `PENDING_RELEASE` and `RELEASE_FAILED` are evaluated with the new policy in the background. It can reject them for good, so preview it first. `files_to_evaluate` and `files_to_scan` show the progress. Until a file is evaluated, it can't be released. If only comments or the layout have changed, the files aren't evaluated again.
+
+        `503` with `unavailable` means that running evaluations didn't finish within 5 seconds. Nothing is saved.
       x-permission: policy:manage
       parameters:
         - name: replaces
@@ -3650,9 +3654,11 @@ components:
 
     Policy:
       type: object
-      required: [version, document, saved_at, saved_by]
+      required: [version, document, saved_at, saved_by, files_to_evaluate, files_to_scan]
       properties:
         version: {$ref: "#/components/schemas/PolicyVersion"}
+        files_to_evaluate: {type: integer, minimum: 0, description: Waiting files that this policy hasn't evaluated yet}
+        files_to_scan: {type: integer, minimum: 0, description: Files that are scanned again because the policy has changed. New uploads are scanned first.}
         document: {type: string, description: "The YAML document as it was saved, comments included"}
         saved_at: {type: string, format: date-time}
         saved_by:
@@ -3674,7 +3680,7 @@ components:
             REQUIRE_APPROVAL: {type: integer, minimum: 0, description: "Wait for a releaser. Includes files that a rule would release, but that were released before, are older than the last restore, or whose failed release was started by a releaser."}
             DENY: {type: integer, minimum: 0, description: Rejected for good}
             INDETERMINATE: {type: integer, minimum: 0, description: "Can't be released yet. The files in `scan_again` are scanned again, the others move to `INSPECTION_FAILED`."}
-        scan_again: {type: integer, minimum: 0, description: "Files in `INDETERMINATE` that are scanned again, because a scan result is too old or a required scanner hasn't scanned them"}
+        scan_again: {type: integer, minimum: 0, description: "Files in `INDETERMINATE` that are scanned again, because a scan result or its signatures are too old, or a required scanner hasn't scanned them"}
 
     Role:
       type: string

@@ -3,32 +3,71 @@ package server
 import (
 	"errors"
 	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/policy"
 )
+
+var policyVersion = regexp.MustCompile(`\Apolicy-([0-9]{1,9})\z`)
+
+type savedPolicy struct {
+	Version  string         `json:"version"`
+	Document string         `json:"document"`
+	SavedAt  time.Time      `json:"saved_at"`
+	SavedBy  *access.Person `json:"saved_by"`
+	policy.Progress
+}
 
 func (a *api) readPolicy(w http.ResponseWriter, r *http.Request, _ caller) error {
 	v, err := policy.Current(r.Context(), a.DB)
 	if err != nil {
 		return err
 	}
-	write(w, http.StatusOK, struct {
-		Version  string         `json:"version"`
-		Document string         `json:"document"`
-		SavedAt  time.Time      `json:"saved_at"`
-		SavedBy  *access.Person `json:"saved_by"`
-	}{v.Name(), v.Document, v.SavedAt, v.SavedBy})
-	return nil
+	return a.writePolicy(w, r, v)
 }
 
-func (a *api) previewPolicy(w http.ResponseWriter, r *http.Request, _ caller) error {
-	document, err := readBody(maxBody, w, r)
+func (a *api) writePolicy(w http.ResponseWriter, r *http.Request, v policy.Version) error {
+	progress, err := policy.ReadProgress(r.Context(), a.DB)
 	if err != nil {
 		return err
 	}
-	p, err := policy.Check(r.Context(), a.DB, string(document))
+	write(w, http.StatusOK, savedPolicy{v.Name(), v.Document, v.SavedAt, v.SavedBy, progress})
+	return nil
+}
+
+func (a *api) replacePolicy(w http.ResponseWriter, r *http.Request, c caller) error {
+	replaces := policyVersion.FindStringSubmatch(r.URL.Query().Get("replaces"))
+	if replaces == nil {
+		return badRequest("replaces must name the version you started from, such as policy-4.")
+	}
+	number, _ := strconv.Atoi(replaces[1]) // it has at most 9 digits
+	document, err := readDocument(w, r)
+	if err != nil {
+		return err
+	}
+	var saved policy.Version
+	err = a.change(r, c, func(tx pgx.Tx) (err error) {
+		saved, err = policy.Save(r.Context(), tx, document, number, c.source)
+		return err
+	})
+	if err != nil {
+		return policyProblem(err)
+	}
+	return a.writePolicy(w, r, saved)
+}
+
+func (a *api) previewPolicy(w http.ResponseWriter, r *http.Request, _ caller) error {
+	document, err := readDocument(w, r)
+	if err != nil {
+		return err
+	}
+	p, err := policy.Check(r.Context(), a.DB, document)
 	if err != nil {
 		return policyProblem(err)
 	}
@@ -44,6 +83,17 @@ func (a *api) previewPolicy(w http.ResponseWriter, r *http.Request, _ caller) er
 	return nil
 }
 
+// readDocument returns the YAML document in the body.
+func readDocument(w http.ResponseWriter, r *http.Request) (string, error) {
+	kind, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";")
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if strings.HasPrefix(kind, "multipart/") || kind == "application/x-www-form-urlencoded" { // curl -d removes the line breaks
+		return "", badRequest("Send the document itself as the body, not a form. With curl, use --data-binary @file and the header Content-Type: application/yaml.")
+	}
+	document, err := readBody(maxBody, w, r)
+	return string(document), err
+}
+
 func policyProblem(err error) error {
 	if wrong := (*policy.InvalidError)(nil); errors.As(err, &wrong) {
 		var fields []field
@@ -51,6 +101,12 @@ func policyProblem(err error) error {
 			fields = append(fields, field(p))
 		}
 		return invalid(fields...)
+	}
+	switch {
+	case errors.Is(err, policy.ErrOutdated):
+		return &problem{status: http.StatusConflict, code: "policy_outdated", message: "Another version of the policy is in force. Read it again before you save."}
+	case errors.Is(err, policy.ErrBusy):
+		return unavailable()
 	}
 	return err
 }

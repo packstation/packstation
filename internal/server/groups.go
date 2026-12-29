@@ -75,7 +75,7 @@ func (a *api) readGroup(w http.ResponseWriter, r *http.Request, _ caller) error 
 }
 
 func groupsInPolicy(ctx context.Context, tx pgx.Tx) ([]string, error) {
-	inForce, err := policy.Current(ctx, tx)
+	inForce, err := policy.InForce(ctx, tx) // a save at the same time could name a group that is just deleted
 	if err != nil {
 		return nil, err
 	}

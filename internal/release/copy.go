@@ -29,6 +29,8 @@ const (
 	copyTime       = time.Hour        // for one attempt
 	afterwork      = 10 * time.Second // to end an attempt that has failed, also when the server stops
 	pollRelease    = time.Second
+	pollPolicy     = time.Second // to notice a new version
+	applyInterval  = time.Minute
 	expireInterval = time.Minute // a release that has expired counts as such at once, this is for the records
 )
 
@@ -38,10 +40,12 @@ var errChanged = errors.New("these are not the bytes that were uploaded")
 // errExpired means that the time of the release was over before its file was copied.
 var errExpired = errors.New("the release has expired")
 
-// Run copies files, records the end of releases and cleans the release store until ctx ends.
+// Run copies files, records the end of releases, evaluates waiting files with a new policy and cleans the release store
+// until ctx ends.
 func (m *Releases) Run(ctx context.Context) {
 	var all sync.WaitGroup
-	all.Go(func() { m.copyAll(ctx) })
+	all.Go(func() { m.CopyAll(ctx) })
+	all.Go(func() { m.followPolicy(ctx) })
 	all.Go(func() {
 		submission.Every(ctx, expireInterval, m.Log, "cannot record the end of releases", func(ctx context.Context) error {
 			n, err := m.Expire(ctx)
@@ -57,7 +61,8 @@ func (m *Releases) Run(ctx context.Context) {
 	all.Wait()
 }
 
-func (m *Releases) copyAll(ctx context.Context) {
+// CopyAll is the part of Run that copies files.
+func (m *Releases) CopyAll(ctx context.Context) {
 	holder := "main-" + rand.Text()
 	slots := make(chan struct{}, parallel)
 	var running sync.WaitGroup

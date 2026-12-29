@@ -89,12 +89,12 @@ func (s scanning) reasonOptional() {
 	s.exec("INSERT INTO approval_form_versions (version, reason_required, fields) SELECT max(version) + 1, false, '[]' FROM approval_form_versions")
 }
 
-// copied lets the copy jobs run until the file is in another state.
+// copied lets the copy jobs run until the file is in another state. Nothing else runs, such as the evaluation with a new policy.
 func (s scanning) copied(id, want string) {
 	s.Helper()
 	ctx, stop := context.WithCancel(s.Context())
 	var running sync.WaitGroup
-	running.Go(func() { s.releases.Run(ctx) })
+	running.Go(func() { s.releases.CopyAll(ctx) })
 	for end := time.Now().Add(20 * time.Second); s.state(id) == "RELEASING" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 	}
 	stop()

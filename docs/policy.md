@@ -1,0 +1,113 @@
+# Policy
+
+The policy decides what happens to a file after its scan: it is rejected, released, or waits in [Shipments](release-queue.md) for a releaser. It is a YAML document. Packstation keeps every version.
+
+Requires the `admin` role. You can change the policy with the API only.
+
+## Settings
+
+A new installation starts with this policy:
+
+```yaml
+scanners:
+  required: [clamav]
+  maxEvidenceAge: 72h
+  maxSignatureAge:
+    clamav: 48h
+suspicious: deny
+unknown: deny
+default: approval
+expireAfter: 24h
+```
+
+| Setting | Description |
+|---|---|
+| `scanners.required` | Scanners that must have scanned the file. Check the names: files wait for a scanner even if no [worker](workers.md) has it. |
+| `scanners.maxEvidenceAge` | Maximum age of a scan result. After that, the file is scanned again before a release. |
+| `scanners.maxSignatureAge` | For each required scanner, the maximum age of its signatures at the time of the scan, or `ignore`. |
+| `suspicious` | For files with the result Suspicious: `deny`, or `review` to let a releaser decide |
+| `unknown` | The same for files that were not fully scanned |
+| `rules` | Optional, see [Rules](#rules) |
+| `default` | If no rule matches: `approval` or `deny` |
+| `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `87600h` |
+
+Files with the result `MALICIOUS` are always rejected.
+
+## Rules
+
+This example never releases files to `/external`, and releases uploads from `/build` to `/qa` without an approval:
+
+```yaml
+rules:
+  - name: never-external
+    audienceGroups: [/external]
+    release: deny
+  - name: builds
+    uploaderGroups: [/build]
+    audienceGroups: [/qa]
+    destinations: [main]
+    release: automatic
+```
+
+| Field | Matches |
+|---|---|
+| `uploaderGroups` | Uploads from a member of one of these groups. Without it, all uploads. |
+| `audienceGroups` | Files for these groups |
+| `users: true` | Files for individual users |
+| `uploader: true` | Files for the uploader |
+| `destinations` | Release destinations, currently only `main` |
+
+`release` is `automatic`, `approval` or `deny`:
+
+- **`deny`** matches if any part of the audience is in the rule, or if a group shares members with a group in the rule. Packstation checks these rules first, also when a releaser releases a file.
+- **`automatic` and `approval`** match only if the rule lists the whole audience. The first one that matches applies. Both need `destinations` and an audience.
+
+`automatic` only applies to clean files. A file that was released before, or that is older than a [restore](deployment.md#restore), always needs an approval.
+
+Use the group names from the token of your identity provider, or `local:NAME` for a [Packstation group](roles.md#packstation-groups), not display names.
+
+## Change the policy
+
+> [!WARNING]
+> A new policy also applies to waiting files. If it denies one, the file is rejected for good.
+
+1. **Read the policy** and save it to a file. Keep the version for step 3:
+
+    ```bash
+    curl -sf -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/policy > current.json
+    jq -r .document current.json > policy.yaml
+    version=$(jq -r .version current.json)
+    ```
+
+2. **Edit `policy.yaml` and preview it:**
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/yaml' \
+      --data-binary @policy.yaml http://127.0.0.1:8080/api/v1/policy/preview | jq
+    ```
+
+    You see how many waiting files the policy would release, keep waiting, reject or scan again. If the document isn't valid, `fields` lists the problems.
+
+3. **Save it:**
+
+    ```bash
+    curl -s -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/yaml' \
+      --data-binary @policy.yaml "http://127.0.0.1:8080/api/v1/policy?replaces=$version" | jq
+    ```
+
+| Response | What to do |
+|---|---|
+| `409 policy_outdated` | Another admin saved a version in the meantime. Start again with step 1. |
+| `422 invalid` | Fix the problems in `fields`. The current policy stays in force. |
+| `503 unavailable` | Nothing was saved. Try again. |
+
+## Waiting files after a change
+
+Packstation evaluates the waiting files and the failed releases in the background. 10,000 files take about two minutes. `GET /api/v1/policy` shows the progress:
+
+- `files_to_evaluate`: files that still have to be evaluated. They can't be released until then.
+- `files_to_scan`: files that need a new scan, for example because you added a scanner. New uploads are scanned first. To scan a file sooner, call `POST /api/v1/submissions/{id}/retry`.
+
+Active releases and copies in progress don't change. To end a release, [revoke it](release-queue.md#revoke-a-release).
+
+If you change only comments or the layout, the files aren't evaluated again.

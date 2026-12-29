@@ -428,7 +428,6 @@ func TestReleaseAgainAfterAPause(t *testing.T) {
 		t.Errorf("cleanup: %v, %s files are left", err, s.kept())
 	}
 	again := fmt.Sprintf(`,"after_release_id":%q`, id)
-	expect(t, "the policy has a new version since the restore", s.release("bob:leads", submission, toStaff, again), 409, "evaluation_outdated")
 	expect(t, "release", s.release("bob:leads", submission, toStaff, again), 202, "")
 	s.copied(submission, "RELEASED")
 	if got := s.value("SELECT string_agg(status, ' ' ORDER BY seq) FROM releases WHERE submission_id = $1", submission); got != "expired active" {

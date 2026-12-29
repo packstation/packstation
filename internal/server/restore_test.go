@@ -143,6 +143,8 @@ func TestUnfinishedReleaseAfterARestore(t *testing.T) {
 	expect(t, "release", s.release("bob:leads", failed, toStaff, ""), 202, "")
 	s.copied(failed, "RELEASE_FAILED")
 	s.store.put(key, []byte("data"), time.Now())
+	same := s.waiting("CLEAN")
+	expect(t, "release", s.release("bob:leads", same, toStaff, ""), 202, "")
 	id, bad := s.waiting("CLEAN"), s.waiting("CLEAN")
 	for _, file := range []string{id, bad} {
 		expect(t, "release", s.release("bob:leads", file, toStaff, ""), 202, "")
@@ -157,6 +159,10 @@ func TestUnfinishedReleaseAfterARestore(t *testing.T) {
 	expect(t, "retry in restore mode", call(t, s, admin, "POST", path(id, "retry"), ""), 503, "restore_mode")
 	expect(t, "reject in restore mode", call(t, s, admin, "POST", path(bad, "reject"), `{"reason":"It was revoked"}`), 200, "")
 	s.exec("UPDATE instance SET finished_at = clock_timestamp()")
+	expect(t, "retry with the same policy", call(t, s, "bob:leads", "POST", path(same, "retry"), ""), 409, "evaluation_outdated")
+	if s.state(same) != "PENDING_RELEASE" {
+		t.Errorf("with the same policy: %s", s.state(same))
+	}
 	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1))
 
 	expect(t, "retry", call(t, s, "bob:leads", "POST", path(id, "retry"), ""), 409, "evaluation_outdated")

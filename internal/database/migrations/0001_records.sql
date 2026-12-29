@@ -189,6 +189,7 @@ CREATE UNIQUE INDEX ON join_tokens (component_id) WHERE used_at IS NULL AND repl
 CREATE TABLE policy_versions (
     version    integer PRIMARY KEY CHECK (version > 0),
     document   text NOT NULL,
+    same_as    integer REFERENCES policy_versions, -- the first version with the same settings, if only comments or the layout differ
     created_at timestamptz NOT NULL DEFAULT now(),
     created_by text REFERENCES users -- null: the first policy of a new installation, or the same one again after a restore
 );
@@ -267,11 +268,13 @@ CREATE TABLE jobs (
     held_until    timestamptz,                -- after this, somebody else can take it
     run_after     timestamptz NOT NULL DEFAULT now(),
     created_at    timestamptz NOT NULL DEFAULT now(),
+    later         boolean NOT NULL DEFAULT false, -- a scan because the policy has changed. It waits until there is no other one.
     CHECK (status <> 'running' OR (holder IS NOT NULL AND taken_at IS NOT NULL AND held_until IS NOT NULL))
 );
 CREATE INDEX ON jobs (submission_id);
 CREATE INDEX ON jobs (created_at, id) WHERE status = 'waiting' AND kind = 'release';
-CREATE INDEX ON jobs (scanner, uploader, created_at, id) WHERE status = 'waiting' AND kind = 'scan';
+CREATE INDEX ON jobs (scanner, later, uploader, created_at, id) WHERE status = 'waiting' AND kind = 'scan';
+CREATE INDEX ON jobs (submission_id) WHERE later AND status IN ('waiting', 'running');
 CREATE INDEX ON jobs (scanner, uploader, taken_at) WHERE kind = 'scan'; -- whose turn it is
 CREATE INDEX ON jobs (held_until) WHERE status = 'running';
 -- The same work is never waiting twice.

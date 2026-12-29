@@ -28,6 +28,8 @@ func TestNext(t *testing.T) {
 		{"missing", Decision{Outcome: Indeterminate, Code: evidenceMissing}, History{}, ScanAgain, ""},
 		{"missing again", Decision{Outcome: Indeterminate, Code: evidenceMissing}, History{Repeated: true}, Fail, ""},
 		{"old signatures", Decision{Outcome: Indeterminate, Code: signaturesTooOld}, History{}, Fail, ""},
+		{"old signatures for a new policy", Decision{Outcome: Indeterminate, Code: signaturesTooOld}, History{Changed: true}, ScanAgain, ""},
+		{"the same again", Decision{Outcome: Indeterminate, Code: signaturesTooOld}, History{Changed: true, Repeated: true}, Fail, ""},
 		{"nothing", Decision{}, History{}, Fail, ""},
 	} {
 		next, reason := tt.d.Next(tt.h)
