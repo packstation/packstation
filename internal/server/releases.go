@@ -74,13 +74,13 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 		return a.refuseOwnUpload(r, c, f)
 	}
 	var in struct {
-		Evaluation   string       `json:"evaluation_id"`
-		Audience     audience     `json:"audience"`
-		Destinations []string     `json:"destinations"`
-		ExpiresAt    *time.Time   `json:"expires_at"`
-		Reason       *string      `json:"reason"`
-		After        *string      `json:"after_release_id"`
-		Compliance   *declaration `json:"compliance"`
+		Evaluation  string       `json:"evaluation_id"`
+		Audience    audience     `json:"audience"`
+		Destination *string      `json:"destination"`
+		ExpiresAt   *time.Time   `json:"expires_at"`
+		Reason      *string      `json:"reason"`
+		After       *string      `json:"after_release_id"`
+		Compliance  *declaration `json:"compliance"`
 	}
 	body, err := decode(w, r, &in)
 	if err != nil {
@@ -92,9 +92,11 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 	}
 	sent := in.Audience // check removes what is there twice
 	wrong = append(wrong, in.Audience.check("audience")...)
-	wrong = append(wrong, checkDestinations("destinations", in.Destinations)...)
+	if in.Destination != nil && *in.Destination != access.Central {
+		wrong = append(wrong, field{"destination", noDestination})
+	}
 	wrong = append(wrong, checkEnd(in.ExpiresAt)...)
-	request := release.Request{Evaluation: in.Evaluation, Destinations: []string{access.Central}, ExpiresAt: in.ExpiresAt, After: in.After}
+	request := release.Request{Evaluation: in.Evaluation, Destination: access.Central, ExpiresAt: in.ExpiresAt, After: in.After}
 	if in.Reason != nil {
 		wrong = append(wrong, checkReason(in.Reason)...)
 		request.Reason = *in.Reason

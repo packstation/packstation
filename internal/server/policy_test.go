@@ -105,13 +105,14 @@ func TestPreviewPolicy(t *testing.T) {
 func TestPreviewOfADocumentThatIsNotAPolicy(t *testing.T) {
 	s := newScanning(t)
 	for name, tt := range map[string]struct{ document, field string }{
-		"empty":           {"", ""},
-		"json":            {`{"a":`, ""},
-		"a wrong setting": {strings.Replace(byHand, "approval", "automatic", 1), "default"},
-		"an unknown one":  {byHand + "more: 1\n", ""},
-		"a wrong group":   {byHand + "rules: [{name: r, audienceGroups: ['local:none'], release: deny}]\n", "rules[0].audienceGroups[0]"},
-		"not UTF-8":       {"\xff", ""},
-		"NUL":             {byHand + "rules: [{name: \"\\0\", release: deny}]\n", ""},
+		"empty":               {"", ""},
+		"json":                {`{"a":`, ""},
+		"a wrong setting":     {strings.Replace(byHand, "approval", "automatic", 1), "default"},
+		"an unknown one":      {byHand + "more: 1\n", ""},
+		"a wrong group":       {byHand + "rules: [{name: r, audienceGroups: ['local:none'], release: deny}]\n", "rules[0].audienceGroups[0]"},
+		"a wrong destination": {byHand + "rules: [{name: r, destinations: [lab], release: deny}]\n", "rules[0].destinations[0]"},
+		"not UTF-8":           {"\xff", ""},
+		"NUL":                 {byHand + "rules: [{name: \"\\0\", release: deny}]\n", ""},
 	} {
 		a := call(t, s, admin, "POST", policyPath+"/preview", tt.document)
 		if a.Code != 422 || a.body["code"] != "invalid" || fieldsOf(a) != tt.field {
@@ -168,6 +169,7 @@ func TestSavePolicy(t *testing.T) {
 		{"a later version", admin, "?replaces=policy-99", fastPolicy, 409, "policy_outdated"},
 		{"not a policy", admin, "?replaces=policy-" + version, "default: automatic\n", 422, "invalid"},
 		{"a wrong group", admin, "?replaces=policy-" + version, byHand + "rules: [{name: r, audienceGroups: ['local:none'], release: deny}]\n", 422, "invalid"},
+		{"a wrong destination", admin, "?replaces=policy-" + version, byHand + "rules: [{name: r, destinations: [lab], release: deny}]\n", 422, "invalid"},
 		{"a releaser", "bob:leads", "?replaces=policy-" + version, fastPolicy, 403, "forbidden"},
 	} {
 		expect(t, tt.what, call(t, s, tt.who, "PUT", policyPath+tt.query, tt.document), tt.status, tt.code)

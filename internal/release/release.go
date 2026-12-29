@@ -55,7 +55,7 @@ var ErrRemoved = errors.New("the file was removed from quarantine")
 // release, so without this name, a request from before the release could release the file a second time.
 var ErrOtherRelease = errors.New("the request does not follow the newest release")
 
-// DeniedError means that the policy does not allow the audience or the destinations.
+// DeniedError means that the policy does not allow the audience or the destination.
 type DeniedError struct {
 	Rule    string            // empty: no rule matched, and the policy denies by default
 	Blocked workflow.Audience // the parts that are denied on their own; empty: only the combination is
@@ -65,14 +65,14 @@ func (e *DeniedError) Error() string { return "the policy denies the release" }
 
 // Request is what a releaser decides.
 type Request struct {
-	Evaluation   string  // the one they have looked at
-	After        *string // the ID of the newest release; an expired file needs it
-	Audience     workflow.Audience
-	Destinations []string
-	ExpiresAt    *time.Time // nil: after the time in the policy
-	Reason       string
-	Form         string         // the version of the form for approvers that was filled in, or empty
-	Answers      map[string]any // to that form, by field ID
+	Evaluation  string  // the one they have looked at
+	After       *string // the ID of the newest release; an expired file needs it
+	Audience    workflow.Audience
+	Destination string
+	ExpiresAt   *time.Time // nil: after the time in the policy
+	Reason      string
+	Form        string         // the version of the form for approvers that was filled in, or empty
+	Answers     map[string]any // to that form, by field ID
 }
 
 // Started is a release whose copy has begun.
@@ -142,11 +142,11 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 		return s, nil, err
 	}
 
-	e, err := inspection.Judge(ctx, tx, id, &inspection.Request{Audience: &r.Audience, Destinations: r.Destinations})
+	e, err := inspection.Judge(ctx, tx, id, &inspection.Request{Audience: &r.Audience, Destinations: []string{r.Destination}})
 	if err != nil {
 		return s, nil, err
 	}
-	details := map[string]any{"audience": r.Audience, "destinations": r.Destinations, "own_upload": own}
+	details := map[string]any{"audience": r.Audience, "destination": r.Destination, "own_upload": own}
 	if own {
 		details["own_upload_reason"] = why
 	}

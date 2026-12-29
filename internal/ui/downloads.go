@@ -25,11 +25,7 @@ type release struct {
 	Uploader user      `json:"uploader"`
 	Since    time.Time `json:"released_at"`
 	Ends     time.Time `json:"expires_at"`
-	Places   []struct {
-		Name    string     `json:"name"`
-		Since   *time.Time `json:"available_at"`
-		Removed *time.Time `json:"removed_at"`
-	} `json:"destinations"`
+	Place    string    `json:"destination"`
 
 	// Only for those who release files.
 	Audience *audience `json:"audience"`
@@ -210,7 +206,7 @@ type released struct {
 	release
 	For     string
 	Until   string     // empty once it is revoked
-	Where   []row      // not where it has been removed
+	Where   []row      // empty unless it is active
 	Open    bool       // for a download now
 	Answers []answered // of the releaser
 	Revoke  bool       // it can be revoked
@@ -248,22 +244,9 @@ func (v *visit) released(f file) (*released, error) {
 		out.Own = f.own() || f.Uploader.ID == v.me.ID
 		out.Confirm = releaser && r.Confirmable
 		out.Another = releaser && out.Own && !r.Confirmable
-		r.Places = nil // it is available nowhere
 	}
-	for _, p := range r.Places {
-		if p.Removed != nil {
-			continue
-		}
-		state := condition{"copy", "", "On its way"}
-		switch {
-		case p.Since != nil && r.Status == "active":
-			state = condition{"tick", "ok", "Since " + v.at(*p.Since, time.Time{})}
-		case p.Since != nil:
-			state = condition{"warn", "wait", "Still available"}
-		case r.Status != "active":
-			state = condition{"minus", "", "Never available"}
-		}
-		out.Where = append(out.Where, row{Name: place(p.Name), State: &state})
+	if r.Status == "active" {
+		out.Where = []row{{Name: place(r.Place), State: &condition{"tick", "ok", "Since " + v.at(r.Since, time.Time{})}}}
 	}
 	out.Revoke = (r.Status == "active" || out.Paused) && v.me.can("releases:revoke") && v.me.Uploads.covers(f)
 	return out, nil

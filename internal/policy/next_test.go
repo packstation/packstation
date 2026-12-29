@@ -56,17 +56,20 @@ func TestCheck(t *testing.T) {
 		}
 	}
 	for document, want := range map[string]string{
-		strings.Replace(head, "deny", "x", 1):                          "suspicious",
-		strings.ReplaceAll(head, "clamav", "Clam"):                     "scanners.required[0]",
-		strings.ReplaceAll(head, "clamav", "cl am"):                    "scanners.required[0]",
-		rule("staff, 'local:none'"):                                    "rules[0].audienceGroups[1]: There is no such group of Packstation.",
-		rule("'local:gone'"):                                           "rules[0].audienceGroups[0]: A deleted group had this name",
-		rule("'local:Team'"):                                           "rules[0].audienceGroups[0]: After local:",
-		rule("'service:bot'"):                                          "rules[0].audienceGroups[0]: A name that starts with",
-		rule("research"):                                               "rules[0].audienceGroups[0]: This is the display name",
-		rule("grp_ABCDEFGHIJKLMNOPQRSTUVWXYZ"):                         "rules[0].audienceGroups[0]: This is an ID",
-		strings.Replace(rule("staff"), "[staff]", "['local:none']", 1): "rules[0].uploaderGroups[0]",
-		"\xff\xfe" + First:                                             "not UTF-8",
+		strings.Replace(head, "deny", "x", 1):                            "suspicious",
+		strings.ReplaceAll(head, "clamav", "Clam"):                       "scanners.required[0]",
+		strings.ReplaceAll(head, "clamav", "cl am"):                      "scanners.required[0]",
+		rule("staff, 'local:none'"):                                      "rules[0].audienceGroups[1]: There is no such group of Packstation.",
+		rule("'local:gone'"):                                             "rules[0].audienceGroups[0]: A deleted group had this name",
+		rule("'local:Team'"):                                             "rules[0].audienceGroups[0]: After local:",
+		rule("'service:bot'"):                                            "rules[0].audienceGroups[0]: A name that starts with",
+		rule("research"):                                                 "rules[0].audienceGroups[0]: This is the display name",
+		rule("grp_ABCDEFGHIJKLMNOPQRSTUVWXYZ"):                           "rules[0].audienceGroups[0]: This is an ID",
+		strings.Replace(rule("staff"), "[staff]", "['local:none']", 1):   "rules[0].uploaderGroups[0]",
+		strings.Replace(rule("staff"), "[central]", "[central, lab]", 1): "rules[0].destinations[1]: There is no such destination.",
+		strings.Replace(rule("staff"), "[central]", "['Central']", 1):    "rules[0].destinations[0]: There is no such destination.",
+		head + "rules: [{name: a, release: deny}, {name: b, destinations: [lab], release: deny}]\n": "rules[1].destinations[0]: There is no such destination.",
+		"\xff\xfe" + First: "not UTF-8",
 	} {
 		p, err := Check(t.Context(), db, document)
 		var invalid *InvalidError

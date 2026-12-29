@@ -1704,7 +1704,7 @@ paths:
         - A newer evaluation has replaced it. Read the submission again and decide again.
         - A scan result is too old. The submission is then `QUARANTINED` and is scanned again.
 
-        Policy checks the audience and destinations you send. If it denies them, you get `policy_denied` and the submission keeps its state.
+        Policy checks the audience and the destination you send. If it denies them, you get `policy_denied` and the submission keeps its state.
 
         This also works in `EXPIRED` until `release_again_until`, with a new audience and expiry. `after_release_id` is then required, otherwise you get `state_conflict`. The old release stays as it is. Until the new one is there, `release_id` is still the old one. After that time, you get `file_removed`.
 
@@ -1776,7 +1776,7 @@ paths:
 
         An expired file is scanned again. Then it waits for a person, also if a policy rule would release it, or the policy rejects it.
 
-        A failed release continues with the same audience, destinations and expiry. If the policy has changed since then, a scan result is too old, the expiry has passed, or the file is from before a restore, you get `evaluation_outdated` and nothing is released: the submission is evaluated or scanned again.
+        A failed release continues with the same audience, destination and expiry. If the policy has changed since then, a scan result is too old, the expiry has passed, or the file is from before a restore, you get `evaluation_outdated` and nothing is released: the submission is evaluated or scanned again.
       x-permission: submissions:retry
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -2790,9 +2790,10 @@ components:
               description: Whether the group was ever part of a token. If not, check the name for a typing error. Always `true` for a Packstation group.
     DestinationName:
       type: string
-      description: A short name for a place that serves releases. It never changes. `central` is Central Packstation.
+      description: A short name for a place that serves releases. It never changes and is never used for another place. `central` is Central Packstation, currently the only one.
       minLength: 1
       maxLength: 63
+      pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
       examples: [central]
 
     State:
@@ -2806,7 +2807,7 @@ components:
         - `PENDING_RELEASE`: waits for a person to release or reject it
         - `RELEASING`: being copied to the release store
         - `RELEASE_FAILED`: the copy failed, or `expires_at` passed before it was complete
-        - `RELEASED`: its audience can download it
+        - `RELEASED`: at least one release of the file has not ended
         - `EXPIRED`: `expires_at` of the release has passed. The file can be released again until `release_again_until`.
         - `REJECTED`, `CANCELLED`, `REVOKED`: final
       enum:
@@ -3588,13 +3589,11 @@ components:
 
     Authorization:
       type: object
-      required: [id, audience, destinations, expires_at]
+      required: [id, audience, destination, expires_at]
       properties:
         id: {$ref: "#/components/schemas/AuthorizationId"}
         audience: {$ref: "#/components/schemas/Audience"}
-        destinations:
-          type: array
-          items: {$ref: "#/components/schemas/DestinationName"}
+        destination: {$ref: "#/components/schemas/DestinationName"}
         expires_at: {type: string, format: date-time, description: When the release will end}
         compliance:
           description: The answers of the releaser, or `null` if a policy rule released the file. Only returned for a single submission, not in lists.
@@ -3740,12 +3739,9 @@ components:
         evaluation_id: {$ref: "#/components/schemas/EvaluationId"}
         audience:
           $ref: "#/components/schemas/AudienceRequest"
-        destinations:
-          type: array
-          minItems: 1
-          uniqueItems: true
-          default: [central]
-          items: {$ref: "#/components/schemas/DestinationName"}
+        destination:
+          $ref: "#/components/schemas/DestinationName"
+          default: central
         expires_at: {type: [string, "null"], format: date-time, description: "Downloads end at this time, at most 10 years from now. Without it, or with `null`, they end after the default time of the policy: `default_expires_after` of the evaluation. A time in the past is `invalid`. If the file is not copied by then, the release fails."}
         reason:
           description: Required by default. The approval form can make it optional, except for your own uploads and if the `reason.code` of the evaluation is `suspicious` or `unknown`.
@@ -3776,17 +3772,6 @@ components:
       enum: [active, paused, revoked, expired]
       description: "`paused`: Packstation was restored from a backup, and nobody can download the file until a releaser has confirmed the release"
 
-    ReleaseDestination:
-      type: object
-      required: [name, available_at, removed_at]
-      properties:
-        name: {$ref: "#/components/schemas/DestinationName"}
-        available_at: {type: [string, "null"], format: date-time, description: When the file became available there}
-        removed_at:
-          type: [string, "null"]
-          format: date-time
-          description: When a revoked or expired release stopped being available there. While `available_at` is set and this is `null`, the file can still be downloaded there.
-
     Release:
       type: object
       required:
@@ -3799,14 +3784,14 @@ components:
         - digest
         - bytes
         - uploader
-        - destinations
+        - destination
         - released_at
         - expires_at
       properties:
         id: {$ref: "#/components/schemas/ReleaseId"}
         submission_id: {$ref: "#/components/schemas/SubmissionId"}
         status: {$ref: "#/components/schemas/ReleaseStatus"}
-        downloadable: {type: boolean, description: "Whether you can download it from this instance now: it is active, names this instance as a destination, and you are in its audience"}
+        downloadable: {type: boolean, description: "Whether you can download it from this instance now: it is active, this instance is its destination, and you are in its audience"}
         confirmable: {type: boolean, description: "Whether it is `paused` and you can confirm it with `confirmRelease`"}
         filename: {type: string}
         digest: {$ref: "#/components/schemas/Digest"}
@@ -3818,9 +3803,7 @@ components:
         released_to:
           $ref: "#/components/schemas/ReleasedTo"
           description: Audience without the names of users. Only for your own uploads.
-        destinations:
-          type: array
-          items: {$ref: "#/components/schemas/ReleaseDestination"}
+        destination: {$ref: "#/components/schemas/DestinationName"}
         evaluation_id:
           $ref: "#/components/schemas/EvaluationId"
           description: Only with `releases:read`
@@ -4042,7 +4025,7 @@ components:
             - The sessions of a user ended because the user or the password was changed in the LDAP directory: `user_id` and `ended_sessions`. `reason` says what was changed.
             - The address of the identity provider was changed: `previous_issuer` and `issuer`, and the numbers of its `users` and of `ended_sessions`
             - Another identity provider replaced it: `previous_issuer` and `issuer`, the numbers of `users` who stay behind and of `ended_sessions`, `groups`, the roles and memberships that groups of the same name now have, and `service_accounts`, the names of the service accounts that an admin has to confirm
-            - A release was started: `expires_at`, also if the policy started it
+            - A release was started: `expires_at`, also if the policy started it. If a releaser started it, also `audience`, `destination` and `own_upload`.
             - A policy was saved: `policy_version`
             - A compliance form or an approval form was saved: `form_version`, such as `form-4` or `approval-2`; for an approval form also `reason_required`
             - The database was restored: `newest_event_at`, the time of the last event before it; the numbers of ended `sessions`, `join_tokens`, `setup_codes` and `unfinished_releases`; `previous_policy_version` and `policy_version`; `previous_form_version` and `form_version` of the compliance form; `previous_approval_form_version` and `approval_form_version`

@@ -239,7 +239,7 @@ func (a *api) createToken(w http.ResponseWriter, r *http.Request, c caller) erro
 		n.ExpiresAt = *in.ExpiresAt
 	}
 	if in.Destination != nil && *in.Destination != access.Central {
-		wrong = append(wrong, field{"destination", "There is no such destination."})
+		wrong = append(wrong, field{"destination", noDestination})
 	}
 	if in.Networks != nil {
 		var problem []field

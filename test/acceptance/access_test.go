@@ -302,7 +302,7 @@ func TestAReleaseNamesOnlyWhatPackstationKnows(t *testing.T) {
 	for what, body := range map[string]map[string]any{
 		"group":       {"audience": audience("everyone", unique("unknown"))},
 		"user":        {"audience": map[string]any{"users": []string{"usr_DoesNotExist"}}},
-		"destination": {"audience": audience("everyone"), "destinations": []string{"nowhere"}},
+		"destination": {"audience": audience("everyone"), "destination": "nowhere"},
 	} {
 		body["evaluation_id"], body["reason"] = evaluation, "Asked for"
 		if r := call(t, releaser, "POST", "/api/v1/submissions/"+id+"/release", body); r.status != http.StatusUnprocessableEntity || r.str("code") != "invalid" {
