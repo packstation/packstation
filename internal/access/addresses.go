@@ -82,3 +82,67 @@ func signedInWith(ctx context.Context, db *pgxpool.Pool, user, address string) (
 	})
 	return blocked, err
 }
+
+// Without an email address, nobody knows whether two accounts from different sources are the same person. So a file counts
+// as an own upload if a person of the file and an account of the releaser are from different sources, and one of the two has
+// no address. Otherwise a token without the address would be a way around the rule.
+//
+// A local user never counts for this: an admin has made it, and was asked for the other account. That one counts. Sources
+// that are not in use have rules of their own, see Away and unknownUntil.
+//
+// Conditions for a user w. A source can be separate: then its people without an address have no other account here.
+const (
+	fromSource = "EXISTS (SELECT FROM sources x WHERE x.issuer = w.issuer AND x.claim = w.claim)" // in use, and not local
+	noAddress  = "EXISTS (SELECT FROM sources x WHERE x.issuer = w.issuer AND x.claim = w.claim AND NOT x.separate) AND NOT EXISTS (SELECT FROM user_addresses e WHERE e.user_id = w.id)"
+)
+
+// severalSources is false in most installations. Then nobody has to look at the people of a file.
+const severalSources = "(SELECT count(*) > 1 FROM sources WHERE claim IS NOT NULL)"
+
+// The people of a submission s are the uploader and everybody responsible for the service account that uploaded it, with the
+// accounts that are connected with them now or were at the time of the upload. Of a group, only the members that have
+// signed in are known.
+const connectedThen = "NOT o.local AND s.created_at >= o.since AND s.created_at < o.until"
+
+// origins selects where the people of a file come from, for File: the source, with a minus sign in front if this person has
+// no email address.
+var origins = func() string {
+	groups := "(s.responsible_groups || " + ofAccount("responsible_groups") + ")"
+	people := "s.uploader || s.responsible_users || " + ofAccount("responsible_users") + " || ARRAY(SELECT user_id FROM group_members WHERE group_name = ANY (" + groups + ") AND user_id IS NOT NULL)"
+	return "CASE WHEN " + severalSources + " THEN ARRAY(SELECT DISTINCT CASE WHEN " + noAddress + ` THEN '-' ELSE '+' END || w.issuer FROM users w WHERE ` + fromSource + ` AND w.id = ANY (` + people + `
+		|| ARRAY(SELECT o.id FROM ` + connections + ` o WHERE o.one = ANY (` + people + `) AND ` + connectedThen + `)
+		|| ARRAY(SELECT id FROM users WHERE token_groups && (` + groups + ` || ARRAY(SELECT member_group FROM group_members WHERE group_name = ANY (` + groups + `) AND member_group IS NOT NULL))))) ELSE '{}' END`
+}()
+
+// person is the same for a list, as a condition: one of the people w of a file fits. The groups are looked up once for all
+// files, or each file would read the members of its groups. Only a group that no open file and no service account has any
+// more is looked up for its file.
+func person(fits string) string {
+	people := "(s.uploader || s.responsible_users || " + ofAccount("responsible_users") + ")"
+	once := func(condition string) string {
+		return "ARRAY(SELECT r.g FROM (" + usualGroups + ") r (g) WHERE " + condition + ")"
+	}
+	return severalSources + ` AND (EXISTS (SELECT FROM users w WHERE w.id = ANY ` + people + ` AND ` + fits + `)
+		OR EXISTS (SELECT FROM ` + connections + ` o JOIN users w ON w.id = o.id WHERE o.one = ANY ` + people + ` AND ` + connectedThen + ` AND ` + fits + `)
+		OR EXISTS (SELECT FROM unnest(s.responsible_groups || ` + ofAccount("responsible_groups") + `) g WHERE g = ANY (` + once(member("r.g", fits)) + `)
+			OR g = ANY (` + once(connectedMember("r.g", fits, "NOT o.local")) + `) AND ` + connectedMember("g", fits, connectedThen) + `
+			OR g <> ALL (` + once("true") + `) AND (` + member("g", fits) + ` OR ` + connectedMember("g", fits, connectedThen) + `)))`
+}
+
+// usualGroups selects the groups that are responsible for a service account or for a file that is still open.
+const usualGroups = `SELECT unnest(responsible_groups) FROM service_accounts
+	UNION SELECT unnest(responsible_groups) FROM submissions WHERE state NOT IN ('RELEASED', 'REJECTED', 'CANCELLED', 'REVOKED', 'EXPIRED')`
+
+// member is a condition for a group: one of its known members w fits. The IDs are read into an array first. Otherwise
+// PostgreSQL expects to find somebody soon, and reads all users.
+func member(group, fits string) string {
+	return `EXISTS (SELECT FROM users w WHERE w.id = ANY (
+			ARRAY(SELECT id FROM users WHERE token_groups && (ARRAY[` + group + `] || ARRAY(SELECT member_group FROM group_members WHERE group_name = ` + group + ` AND member_group IS NOT NULL)))
+			|| ARRAY(SELECT user_id FROM group_members WHERE group_name = ` + group + ` AND user_id IS NOT NULL)) AND ` + fits + `)`
+}
+
+// connectedMember is the same for an account o that is connected with a member.
+func connectedMember(group, fits, connected string) string {
+	return `EXISTS (SELECT FROM group_members m JOIN ` + connections + ` o ON o.one = m.user_id JOIN users w ON w.id = o.id
+		WHERE m.group_name = ` + group + ` AND ` + connected + ` AND ` + fits + `)`
+}

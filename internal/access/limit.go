@@ -150,13 +150,14 @@ type File struct {
 	UploaderGroups []string // at the time of the upload
 	// Who is responsible for a service account that uploaded the file: at the time of the upload, or now.
 	ResponsibleGroups, ResponsibleUsers []string
-	SourceAway                          bool // see Away
+	SourceAway                          bool     // see Away
+	Origins                             []string // of these people, see origins. Empty if only one source is in use.
 	CreatedAt                           time.Time
 }
 
-// ResponsibleColumns selects the ResponsibleGroups, ResponsibleUsers and SourceAway of a File. It needs the tables submissions s and,
+// ResponsibleColumns selects the ResponsibleGroups, ResponsibleUsers, SourceAway and Origins of a File. It needs the tables submissions s and,
 // with a LEFT JOIN, service_accounts a.
-var ResponsibleColumns = "s.responsible_groups || coalesce(a.responsible_groups, '{}'), s.responsible_users || coalesce(a.responsible_users, '{}'), " + Away
+var ResponsibleColumns = "s.responsible_groups || coalesce(a.responsible_groups, '{}'), s.responsible_users || coalesce(a.responsible_users, '{}'), " + Away + ", " + origins
 
 // ReadFile returns what the rights for a submission depend on.
 func ReadFile(ctx context.Context, db querier, submission string) (File, error) {
@@ -236,6 +237,7 @@ const (
 	OwnAccount    Own = "account"               // the user uploaded it, also through another account or a service account
 	OwnAddress    Own = "same_address"          // an account with the same email address did, see otherAccounts
 	OwnSource     Own = "source_not_in_use"     // see Away
+	OwnUnknown    Own = "no_address"            // see person
 	OwnConnection Own = "connection_not_in_use" // see unknownUntil
 )
 
@@ -250,6 +252,15 @@ func (u User) unknownUntil() (until time.Time) {
 	return until
 }
 
+// canBeAnother reports whether one of the people of the file can be this user, with an account from another source.
+func (u User) canBeAnother(f File) bool {
+	return slices.ContainsFunc(append([]account{{Since: always, Until: never, origin: u.origin}}, u.accounts...), func(a account) bool {
+		return a.Source != "" && a.counts(f.CreatedAt) && slices.ContainsFunc(f.Origins, func(o string) bool {
+			return o[1:] != a.Source && (a.NoAddress || o[0] == '-')
+		})
+	})
+}
+
 // WhyOwn returns why the file counts as an upload of the user, see OwnUpload.
 func (u User) WhyOwn(f File) Own {
 	own := func(id string, groups []string) bool {
@@ -258,18 +269,20 @@ func (u User) WhyOwn(f File) Own {
 				return slices.Contains(groups, g) || kind(g) == "directory" && slices.Contains(groups, anyDirectory)
 			})
 	}
-	another := func(sameAddress bool) bool {
+	connected := func(sameAddress bool) bool {
 		return slices.ContainsFunc(u.accounts, func(a account) bool {
 			return a.SameAddress == sameAddress && a.counts(f.CreatedAt) && own(a.ID, a.Groups)
 		})
 	}
 	switch {
-	case own(u.ID, slices.Concat(u.Groups, u.missing)), another(false):
+	case own(u.ID, slices.Concat(u.Groups, u.missing)), connected(false):
 		return OwnAccount
 	case f.SourceAway: // before the address: nobody without the role can release it, not only this user
 		return OwnSource
-	case another(true):
+	case connected(true):
 		return OwnAddress
+	case u.canBeAnother(f):
+		return OwnUnknown
 	case f.CreatedAt.Before(u.unknownUntil()):
 		return OwnConnection
 	}
@@ -303,6 +316,10 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 		if slices.Contains(p.groups, anyDirectory) {
 			where += ` OR EXISTS (SELECT FROM unnest(s.responsible_groups || ` + ofAccount("responsible_groups") + `) g WHERE NOT starts_with(g, 'local:'))`
 		}
+		if len(p.sources) > 0 {
+			args["access_sources"+n], args["access_silent"+n] = p.sources, p.noAddress
+			where += ` OR ` + person(fromSource+` AND (w.issuer <> ANY (@access_silent`+n+`::text[]) OR w.issuer <> ANY (@access_sources`+n+`::text[]) AND `+noAddress+`)`)
+		}
 		where += "))"
 	}
 	return "(" + where + ")"
@@ -311,13 +328,19 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 // people is what WhyOwn asks for one account after the other, for a list: the accounts of this person with all their
 // groups. Those that count for the same uploads are together, because a list compares each file with each of these.
 func (u User) people() (all []people) {
-	accounts := append([]account{{ID: u.ID, Groups: slices.Concat(u.Groups, u.missing), Since: always, Until: never}}, u.accounts...)
+	accounts := append([]account{{ID: u.ID, Groups: slices.Concat(u.Groups, u.missing), Since: always, Until: never, origin: u.origin}}, u.accounts...)
 	for _, a := range accounts {
 		i := slices.IndexFunc(all, func(p people) bool { return p.since.Equal(a.Since) && p.until.Equal(a.Until) })
 		if i < 0 {
-			i, all = len(all), append(all, people{since: a.Since, until: a.Until, groups: []string{}}) // not null, or nothing would match
+			i, all = len(all), append(all, people{since: a.Since, until: a.Until, groups: []string{}, noAddress: []string{}}) // not null, or nothing would match
 		}
 		all[i].users, all[i].groups = append(all[i].users, a.ID), append(all[i].groups, a.Groups...)
+		if a.Source != "" && !slices.Contains(all[i].sources, a.Source) {
+			all[i].sources = append(all[i].sources, a.Source)
+		}
+		if a.Source != "" && a.NoAddress && !slices.Contains(all[i].noAddress, a.Source) {
+			all[i].noAddress = append(all[i].noAddress, a.Source)
+		}
 	}
 	for i := range all {
 		slices.Sort(all[i].users)
@@ -328,8 +351,9 @@ func (u User) people() (all []people) {
 }
 
 type people struct {
-	since, until  time.Time
-	users, groups []string
+	since, until       time.Time
+	users, groups      []string
+	sources, noAddress []string // of the accounts, see origin
 }
 
 // CanOn reports whether the user has at least one of the permissions for this file. If not, the file does not exist for

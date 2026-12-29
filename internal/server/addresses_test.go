@@ -11,6 +11,7 @@ import (
 
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
 // signIn is a request with a token that has an email address.
@@ -46,6 +47,43 @@ func TestReleaseWithTheSameAddress(t *testing.T) {
 		t.Errorf("somebody else: %v", f["own_upload"])
 	}
 	expect(t, "with the role", s.release("bob:leads,self", id, toStaff, `,"reason":"Checked"`), 202, "")
+}
+
+// Without an address, the uploader from another source can be the releaser. The answer does not say who has none.
+func TestReleaseWithoutAnAddress(t *testing.T) {
+	s := newScanning(t)
+	s.grant("self_release", "self", "")
+	first, second := s.waiting("CLEAN"), s.waiting("CLEAN")
+	signIn(t, s.db, "ada", "ada@example.org")
+	s.user("bob:leads")
+	if f := s.read("bob:leads", first); f["own_upload"] != false {
+		t.Errorf("one source: %v %v", f["own_upload"], f["own_upload_reason"])
+	}
+	s.exec("INSERT INTO sources (issuer, prefix, claim) VALUES ('https://other', 'other:', '')")
+	dbtest.AsOwner(t, s.db, "UPDATE users SET issuer = 'https://other' WHERE id = $1", s.user("ada:staff"))
+
+	const leads = "/api/v1/submissions?releasable=true&state=PENDING_RELEASE"
+	if f := s.read("bob:leads", first); f["own_upload"] != true || f["own_upload_reason"] != "no_address" {
+		t.Errorf("own upload: %v %v", f["own_upload"], f["own_upload_reason"])
+	}
+	if n := len(call(t, s, "bob:leads", "GET", leads, "").items()); n != 0 {
+		t.Errorf("bob can release %d files", n)
+	}
+	a := s.release("bob:leads", first, toStaff, "")
+	expect(t, "release", a, 403, "own_upload")
+	if !strings.Contains(a.Body.String(), "One of your accounts, or an account of the uploader or of somebody responsible for the service account, has no email address") {
+		t.Errorf("release: %s", a.Body)
+	}
+	expect(t, "with the role", s.release("bob:leads,self", first, toStaff, `,"reason":"Checked"`), 202, "")
+	if got := s.value("SELECT details->>'own_upload_reason' FROM audit_events WHERE action = 'submission.release' AND result = 'ok'"); got != "no_address" {
+		t.Errorf("event: %q", got)
+	}
+
+	signIn(t, s.db, "bob", "bob@example.org") // now both have one
+	if f := s.read("bob:leads", second); f["own_upload"] != false {
+		t.Errorf("both have an address: %v %v", f["own_upload"], f["own_upload_reason"])
+	}
+	expect(t, "both have an address", s.release("bob:leads", second, toStaff, ""), 202, "")
 }
 
 // A local user with the address of a blocked account is blocked, but an admin cannot do that to their own account.

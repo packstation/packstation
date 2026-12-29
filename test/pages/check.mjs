@@ -190,8 +190,9 @@ await run(`fetch(document.querySelector('main form').action, { method: 'POST' })
 await loads(() => run(`document.querySelector('main form').requestSubmit()`));
 await look('rob: a scan that has started already');
 await send('rob', '/files/sub_more9'); // scans it again
-for (const id of ['sub_more1', 'sub_more2', 'sub_more3']) {
+for (const [id, why] of Object.entries({ sub_more0: 'with your email address', sub_more1: 'email address is missing', sub_more2: '', sub_more3: 'role Own uploads' })) {
   await open(`/files/${id}`);
+  if (!await run(`document.querySelector('main').textContent.includes('${why}')`)) problem(`does not say: ${why}`, here); // why rob cannot release it
   await run(`document.querySelectorAll('main details').forEach((d) => { d.open = true; })`);
   await look(`rob: everything unfolded in ${id}`);
 }

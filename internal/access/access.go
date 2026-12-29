@@ -92,6 +92,7 @@ type User struct {
 	setups int    // of a local user: how many setup codes there were when the request began
 	// Only for a user who can release files:
 	accounts []account // other accounts of this person
+	origin             // of this account
 	missing  []string  // groups that the user can be in, but the token does not say it. anyDirectory stands for those of the provider.
 }
 
@@ -246,7 +247,7 @@ func (u *User) readRights(ctx context.Context, db querier) (err error) {
 	if err := u.readGrants(ctx, db); err != nil {
 		return err
 	}
-	u.accounts, u.missing = nil, nil
+	u.accounts, u.missing, u.origin = nil, nil, origin{}
 	if !u.Can(SubmissionsRelease) {
 		return nil
 	}
@@ -259,8 +260,17 @@ func (u *User) readRights(ctx context.Context, db querier) (err error) {
 			return fmt.Errorf("read groups: %w", err)
 		}
 	}
-	u.accounts, err = otherAccounts(ctx, db, u.ID)
-	return err
+	if u.accounts, err = otherAccounts(ctx, db, u.ID); err != nil || u.Source == Local {
+		return err
+	}
+	rows, err := db.Query(ctx, "SELECT "+originColumns+" FROM users w WHERE w.id = $1", u.ID)
+	if err != nil {
+		return fmt.Errorf("read the source of a user: %w", err)
+	}
+	if u.origin, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[origin]); err != nil {
+		return fmt.Errorf("read the source of a user: %w", err)
+	}
+	return nil
 }
 
 // anyDirectory stands for every group of the identity provider. No group has this name.
