@@ -414,7 +414,7 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 	}
 	a.Grants = sorted
 	if v.me.can("audit:read") {
-		a.Events = auditLink(url.Values{"actor": {a.User.Name}, "actor_name": {a.User.Name}}, "actor_id", id)
+		a.Events = auditBy(id, a.User.Name)
 	}
 	err := v.askRevoke(&a)
 	return a, err

@@ -160,6 +160,9 @@ Select **Remove**, or send `DELETE /api/v1/components/{id}`. Packstation refuses
 Removing a worker doesn't invalidate its earlier results. Files that it scanned can still be released, and **Retry** doesn't scan them again.
 
 1. **Remove the worker.**
+
+   To see its files in the browser, open **Administration > Audit** and filter by the action **Worker removed**. Open the event and select **All events of this worker**. Then set **Action** to **Scan result** and **From** to the day since which you no longer trust it. Continue with step 4.
+
 2. **Get its ID** from the audit log:
 
    ```bash

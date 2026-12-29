@@ -41,12 +41,12 @@ func TestShowWorkers(t *testing.T) {
 		"silent and expires": {`,"certificate_expires_at":"2027-01-02T12:00:00Z","last_used_at":"2026-12-27T12:00:00Z"`, "No contact Certificate ends on 2 Jan 2027 27 Dec 2026, 13:00"},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "scanner-1", "clamav yara", tt.rest))})
-		has(t, name, text(ask(h, "GET", "/workers")), "Actions scanner-1 clamav, yara "+tt.want)
+		has(t, name, text(ask(h, "GET", "/workers")), "Actions scanner-1 Show in Audit clamav, yara "+tt.want)
 	}
 
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_2", "b", "clamav", ""), wrk("cmp_1", "a", "clamav", pending))})
 	page := ask(h, "GET", "/workers").Body.String()
-	has(t, "actions", page, `<a href="/workers" aria-current="page">Workers</a>`, `href="/workers/new"`, `href="/workers?token=cmp_1"`, `action="/workers/cmp_2/token"`, `href="/workers?remove=cmp_1"`)
+	has(t, "actions", page, `<a href="/workers" aria-current="page">Workers</a>`, `href="/workers/new"`, `href="/workers?token=cmp_1"`, `action="/workers/cmp_2/token"`, `href="/workers?remove=cmp_1"`, `href="/audit?actor=a&amp;actor_id=cmp_1&amp;actor_name=a"`)
 	hasNot(t, "actions", page, "<dialog", "cannot join", "without a worker", `action="/workers/cmp_1/token"`)
 	if strings.Index(page, `id="cmp_1"`) > strings.Index(page, `id="cmp_2"`) {
 		t.Error("not in the order of the names")

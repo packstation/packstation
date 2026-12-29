@@ -100,6 +100,19 @@ func TestAuditResult(t *testing.T) {
 	}
 }
 
+// The guide sends people from "Worker removed" to all that the worker did.
+func TestAuditWorker(t *testing.T) {
+	const all = `href="/audit?actor=scan-1&amp;actor_id=cmp_1&amp;actor_name=scan-1">All events of this worker</a>`
+	page := func(action, rest string) string {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAuditor, events: grants(ev("e-1", "2026-12-28T10:00:00Z", action, "ok", rest))})
+		return ask(h, "GET", "/audit?event=e-1").Body.String()
+	}
+	has(t, "removed", page("component.delete", `,"actor":{"type":"user","id":"u-1","name":"Ada"},"details":{"component_id":"cmp_1","kind":"worker","name":"scan-1"}`), all, "Worker removed")
+	has(t, "by the worker", page("submission.scan", `,"actor":{"type":"worker","id":"cmp_1","name":"scan-1"},"submission_id":"sub_1"`), all, "All events of this file")
+	hasNot(t, "by a user", page("submission.reject", `,"actor":{"type":"user","id":"u-1","name":"Ada"},"submission_id":"sub_1"`), "of this worker")
+	has(t, "names", page("release.download", `,"details":{"step":"start"}`), "Download</span>")
+}
+
 func TestAuditSearch(t *testing.T) {
 	digest := strings.Repeat("AB12 ", 16)
 	for name, tt := range map[string]struct{ page, api string }{
