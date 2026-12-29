@@ -68,7 +68,7 @@ Workers connect to a port of their own, which has no pages and no API for users.
 | Setting | Variable | Default | Description |
 |---|---|---|---|
 | `internal.listen` | `PACKSTATION_INTERNAL_LISTEN` | | Address of the port, for example `:9443` |
-| `keysDir` | `PACKSTATION_KEYS_DIR` | | Directory for the CA. `packstation init` creates it as `ca.pem`, and keeps a CA that is already there. |
+| `keysDir` | `PACKSTATION_KEYS_DIR` | | Directory for the CA. `packstation init` creates it as `ca.pem`, and keeps a CA that is already there. To start `packstation serve` before `packstation init`, create it with `packstation ca create`. |
 
 Set both or neither. Without them, you cannot register [workers](workers.md). If `ca.pem` is missing or unusable, Packstation does not start.
 

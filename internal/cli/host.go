@@ -182,6 +182,29 @@ func initKeys(dir string, registered bool) (string, error) {
 func newCACommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "ca", Short: "manage the internal CA", Args: cobra.NoArgs}
 	cmd.AddCommand(hostCommand(&cobra.Command{
+		Use:   "create",
+		Short: "create the CA for workers and proxies, unless there is one",
+		Long:  "Create the CA for workers and proxies in keysDir, or keep the one that is there. packstation init does this too.\nUse it if packstation serve has to start before packstation init, for example in an init container.\nRun it after packstation migrate, as the user that runs Packstation.",
+		Args:  cobra.NoArgs,
+	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, _ audit.Source, _ []string) error {
+		if cfg.KeysDir == "" {
+			return errors.New("keysDir is not set")
+		}
+		var registered bool
+		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
+			registered, err = component.Any(ctx, tx)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		keys, err := initKeys(cfg.KeysDir, registered)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), keys)
+		return nil
+	}), hostCommand(&cobra.Command{
 		Use:   "replace",
 		Short: "replace the CA for workers with a new one",
 		Long:  "Create a new CA for workers, for example because its key was stolen or lost.\nAll certificates and join tokens stop working: restart packstation serve, and let every worker join again.\nRun it as the user that runs Packstation, who has to be able to read the file.",
