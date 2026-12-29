@@ -3037,6 +3037,17 @@ components:
           type: array
           items: {$ref: "#/components/schemas/Group"}
 
+    ReleasedTo:
+      type: object
+      description: Audience of a release as shown to the uploader. Doesn't include the names of other users.
+      required: [uploader, groups, other_people]
+      properties:
+        uploader: {type: boolean, description: Whether the uploader is in the audience directly. Membership in one of the `groups` isn't checked.}
+        groups:
+          type: array
+          items: {$ref: "#/components/schemas/Group"}
+        other_people: {type: integer, minimum: 0, description: Number of other users who are in the audience directly}
+
     SubmissionRequest:
       type: object
       required: [filename]
@@ -3135,6 +3146,11 @@ components:
           description: The newest release, also if it has ended; `null` until the file is released
           oneOf:
             - $ref: "#/components/schemas/ReleaseId"
+            - type: "null"
+        released_to:
+          description: Audience of the newest release, also if it has ended. `null` until the file is released. Only for your own uploads.
+          oneOf:
+            - $ref: "#/components/schemas/ReleasedTo"
             - type: "null"
         release_again_until:
           type: [string, "null"]
@@ -3476,6 +3492,9 @@ components:
         audience:
           $ref: "#/components/schemas/Audience"
           description: Who can download the file. Only with `releases:read`.
+        released_to:
+          $ref: "#/components/schemas/ReleasedTo"
+          description: Audience without the names of users. Only for your own uploads.
         destinations:
           type: array
           items: {$ref: "#/components/schemas/ReleaseDestination"}
