@@ -76,8 +76,7 @@ cp -R deploy "$dir/deploy"
 cd "$dir"
 prepare http://dex:5556/dex
 ssh_port=$((port - 10000)) dex_port=$((port + 10000)) dex=http://127.0.0.1:$((port + 10000))/dex
-sed -i 's#- cp /etc/clamav/packstation\.\* .*#- "rm -f /var/lib/clamav/main* \&\& cp /etc/clamav/packstation.* /var/lib/clamav/ \&\& exec sleep infinity"#' ../deploy/kube/signatures.yaml
-grep -q 'sleep infinity' ../deploy/kube/signatures.yaml || fail "signatures.yaml still downloads"
+no_downloads "$only_new" >/dev/null # for play.sh
 [[ $IMAGE = */* ]] || IMAGE=localhost/$IMAGE
 setting PACKSTATION_IMAGE "$IMAGE"
 cat >compose.yaml <<TEXT

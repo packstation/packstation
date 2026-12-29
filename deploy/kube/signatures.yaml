@@ -10,19 +10,25 @@ spec:
   containers:
     - name: freshclam
       image: "${CLAMAV_IMAGE}"
-      command:
-        - sh
-        - -c
-        - cp /etc/clamav/packstation.* /var/lib/clamav/ && exec freshclam --daemon --foreground --stdout --config-file=/etc/clamav/freshclam.conf
+      command: [sh, /etc/clamav/signatures.sh]
+      env: # for a network without internet, see docs/closed-networks.md
+        - {name: CLAMAV_MIRROR, value: "${CLAMAV_MIRROR}"}
+        - {name: HTTPS_PROXY_FILE, value: /etc/packstation/secrets/proxy}
       securityContext: {runAsUser: 100, runAsGroup: 101, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
       resources: {limits: {memory: 2Gi, cpu: "1"}}
       volumeMounts:
+        - {name: script, mountPath: "/etc/clamav/signatures.sh:ro,z"}
         - {name: config, mountPath: "/etc/clamav/freshclam.conf:ro,z"}
         - {name: ldb, mountPath: "/etc/clamav/packstation.ldb:ro,z"}
         - {name: yar, mountPath: "/etc/clamav/packstation.yar:ro,z"}
+        - {name: secrets, mountPath: "/etc/packstation/secrets:ro,z"}
+        - {name: ca, mountPath: "/etc/packstation/ca:ro,z"}
         - {name: signatures, mountPath: /var/lib/clamav} # the first start copies the signatures of the image into it
   volumes:
+    - {name: script, hostPath: {path: ../signatures.sh, type: File}}
     - {name: config, hostPath: {path: ../freshclam.conf, type: File}}
     - {name: ldb, hostPath: {path: ../packstation.ldb, type: File}}
     - {name: yar, hostPath: {path: ../packstation.yar, type: File}}
+    - {name: secrets, hostPath: {path: ../../site/secrets/updates, type: Directory}}
+    - {name: ca, hostPath: {path: ../../site/ca, type: Directory}}
     - {name: signatures, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-signatures"}}

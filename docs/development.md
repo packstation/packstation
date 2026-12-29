@@ -16,6 +16,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make test-dex` | Tests the sign-in with a real identity provider in a container | yes |
 | `make test-ldap` | Reads users and groups from Samba (as Active Directory) and OpenLDAP in containers | yes |
 | `make test-clamav` | Scans files with a real ClamAV in a container | yes |
+| `make test-signatures` | Downloads signatures in a network without internet, from a mirror with a private CA and through a proxy with a password. Also needs OpenSSL. | yes |
 | `make e2e` | Tests the container image together with a worker, ClamAV, PostgreSQL, an S3 server and an identity provider. After a failure, the logs are in `dist/e2e`. | yes |
 | `make test-compose` | Starts the files in `deploy/compose`, scans files and checks the network access of the containers. To use Docker, add `ENGINE=docker`. | yes |
 | `make test-compose-alone` | The same with two separately deployed workers, as on other hosts | yes |

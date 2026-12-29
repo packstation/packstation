@@ -20,6 +20,7 @@ spec:
         - {name: PACKSTATION_WORKER_JOIN_TOKEN_FILE, value: /etc/packstation/secrets/join-token}
         - {name: PACKSTATION_WORKER_DIR, value: /var/lib/packstation/worker}
         - {name: PACKSTATION_WORKER_CLAMAV, value: "tcp://clamav:3310"}
+        - {name: PACKSTATION_WORKER_PARALLEL, value: "${PACKSTATION_WORKER_PARALLEL}"}
       securityContext: {runAsUser: 65532, runAsGroup: 65532, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
       resources: {limits: {memory: 256Mi, cpu: "1"}}
       volumeMounts:
