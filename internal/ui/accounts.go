@@ -111,6 +111,7 @@ type accountRow struct {
 }
 
 type accountsPage struct {
+	listing
 	Rows []accountRow
 	Add  *accountForm
 }
@@ -135,7 +136,8 @@ func (u *ui) drawAccounts(v *visit, status int, page accountsPage) error {
 		return 1
 	}
 	slices.SortStableFunc(accounts, func(a, b account) int { return first(a) - first(b) })
-	for _, a := range accounts {
+	page.listing = v.list("/access/accounts", "Name", "service accounts")
+	for _, a := range cut(&page.listing, accounts, func(a account) []string { return []string{a.Name} }) {
 		page.Rows = append(page.Rows, accountRow{a, list(held[a.ID]), u.condition(a)})
 	}
 	return v.show(status, "accounts", "Service accounts", page)

@@ -119,6 +119,7 @@ type joinToken struct {
 }
 
 type workersPage struct {
+	listing
 	Off    bool // no worker can join
 	Rows   []workerRow
 	Renew  *worker // the question before a token that works is replaced
@@ -127,6 +128,8 @@ type workersPage struct {
 	Shown  *joinToken
 	Alone  bool // nothing else could be read
 }
+
+const workersPath = "/workers"
 
 func (u *ui) showWorkers(v *visit) error { return u.drawWorkers(v, http.StatusOK, workersPage{}) }
 
@@ -139,17 +142,20 @@ func (u *ui) drawWorkers(v *visit, status int, page workersPage) error {
 	page.Off = !u.Workers
 	q := v.r.URL.Query()
 	for _, w := range workers {
-		row := u.workerRow(w)
-		if v.me.can("audit:read") {
-			row.Events = auditBy(w.ID, w.Name)
-		}
-		page.Rows = append(page.Rows, row)
 		if w.ID == q.Get("token") && w.TokenEnd != nil && !page.Off {
 			page.Renew = &w
 		}
 		if w.ID == q.Get("remove") {
 			page.Remove = u.removal(w, workers)
 		}
+	}
+	page.listing = v.list(workersPath, "Name", "workers")
+	for _, w := range cut(&page.listing, workers, func(w worker) []string { return []string{w.Name} }) {
+		row := u.workerRow(w)
+		if v.me.can("audit:read") {
+			row.Events = auditBy(w.ID, w.Name)
+		}
+		page.Rows = append(page.Rows, row)
 	}
 	return v.show(status, "workers", "Workers", page)
 }
@@ -158,7 +164,7 @@ func (u *ui) drawWorkers(v *visit, status int, page workersPage) error {
 func (u *ui) showJoinToken(v *visit, t *joinToken) error {
 	if err := u.drawWorkers(v, http.StatusOK, workersPage{Shown: t}); err != nil {
 		u.Log.Warn("page after a new join token", "error", err)
-		return v.show(http.StatusOK, "workers", "Workers", workersPage{Shown: t, Alone: true})
+		return v.show(http.StatusOK, "workers", "Workers", workersPage{listing: v.list(workersPath, "", ""), Shown: t, Alone: true})
 	}
 	return nil
 }
@@ -253,5 +259,5 @@ func (u *ui) removeWorker(v *visit) error {
 	if err := v.call(http.MethodDelete, "/api/v1/components/"+url.PathEscape(v.r.PathValue("id")), nil, nil); err != nil {
 		return err
 	}
-	return v.goTo("/workers")
+	return v.goTo(v.list(workersPath, "", "").Back())
 }

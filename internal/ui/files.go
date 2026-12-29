@@ -212,30 +212,22 @@ func (u *ui) showParcels(v *visit) error {
 
 type filesPage struct {
 	parcels
-	Files         []file
-	Older, Newest string
+	listing
+	Files []file
 }
 
 func (u *ui) showFiles(v *visit) error {
-	q := url.Values{"uploader": {"me"}, "limit": {"50"}}
-	cursor := v.r.URL.Query().Get("cursor")
-	if cursor != "" {
-		q.Set("cursor", cursor)
-	}
+	page := filesPage{parcels: v.parcels(true), listing: v.list("/files", "Filename", "")}
+	page.First, page.More = "Newest files", "Older files"
 	var found struct {
 		Items []file  `json:"items"`
 		Next  *string `json:"next_cursor"`
 	}
-	if err := v.call(http.MethodGet, "/api/v1/submissions?"+q.Encode(), nil, &found); err != nil {
+	if err := v.call(http.MethodGet, "/api/v1/submissions?"+page.ask(url.Values{"uploader": {"me"}}, "filename", 1).Encode(), nil, &found); err != nil {
 		return err
 	}
-	page := filesPage{parcels: v.parcels(true), Files: found.Items}
-	if found.Next != nil {
-		page.Older = "/files?" + url.Values{"cursor": {*found.Next}}.Encode()
-	}
-	if cursor != "" {
-		page.Newest = "/files"
-	}
+	page.Files = found.Items
+	page.answered(len(page.Files), found.Next)
 	return v.show(http.StatusOK, "files", parcelsTitle, page)
 }
 

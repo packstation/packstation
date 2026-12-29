@@ -73,6 +73,10 @@
 {{define "parcels"}}<div class="page-head"><h1>My Parcels</h1>{{if .Create}}<a class="btn btn-primary" href="/files/new">Upload a file</a>{{end}}</div>
 {{if .Sends}}<nav class="tabs" aria-label="My Parcels"><a href="/downloads"{{if not .Sent}} aria-current="page"{{end}}>Received</a><a href="/files"{{if .Sent}} aria-current="page"{{end}}>Sent</a></nav>{{end}}{{end}}
 
+{{define "search"}}{{if .Find}}<form class="find-line" role="search" action="{{.Path}}"><div class="field"><label for="q">{{.Label}}</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false"{{if gt .Least 1}} minlength="{{.Least}}"{{end}} maxlength="255" value="{{.Search}}"{{if .TooShort}} aria-invalid="true" aria-describedby="q-error"{{end}}></div><button class="btn" type="submit">Search</button>{{if .Search}}<a class="btn" href="{{.Path}}">Clear</a>{{end}}{{if .TooShort}}<span class="error" id="q-error">{{template "icon" "alert"}}Enter at least {{.Least}} characters</span>{{end}}</form>{{end}}{{end}}
+
+{{define "turn"}}{{if or .ToFirst .ToMore}}<p class="foot">{{with .ToFirst}}<a class="btn" href="{{.}}">{{$.First}}</a>{{end}}{{with .ToMore}}<a class="btn older" href="{{.}}">{{$.More}}</a>{{end}}</p>{{end}}{{end}}
+
 {{define "blocked"}}Blocked{{with .BlockedAt}} on {{day .}}{{end}}{{if .BlockedFor}}, same email address as {{with .BlockedFor}}<a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{end}}{{else}} by {{with .BlockedBy}}{{visible .Name}}{{template "mark" .}}{{else}}a command on the host{{end}}{{end}}{{end}}
 
 {{define "block-or-not"}}{{if not .Blocked}}<a class="btn btn-stop" id="block" href="{{.Address}}?block">Block</a>{{else if not .OnHost}}<form method="post" action="{{.Address}}/unblock"><button class="btn" type="submit">Unblock</button></form>{{end}}{{end}}

@@ -266,8 +266,11 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .filters .row { align-self: end; }
 .filters .field:first-child { width: 20rem; }
 .find-line { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-sm) var(--space-md); margin-bottom: var(--space-md); }
+.tabs + .find-line { margin-top: var(--space-lg); }
+.adding + .find-line { margin-top: var(--space-xl); }
 .find-line .field { flex: 0 1 20rem; }
 .find-line .field.short-one { flex-basis: 13rem; }
+.find-line > .error { flex-basis: 100%; }
 /* The less common fields are behind a line that opens. */
 .more { width: 100%; }
 .more > summary { width: fit-content; min-height: 24px; color: var(--color-accent-ink); cursor: pointer; }

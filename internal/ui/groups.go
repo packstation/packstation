@@ -6,10 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 const localGroup = "local:" // what the names of the groups of Packstation start with
@@ -47,48 +45,22 @@ type nameForm struct {
 	Text, Error, Lead string
 }
 
-const mostGroups = 200 // on one page
-
 type groupsPage struct {
-	Search  string
-	Groups  []knownGroup
-	More    bool
-	Add     *groupForm
-	AddLink string
+	listing
+	Groups []knownGroup
+	Add    *groupForm
 }
-
-func groupsAddress(search string, more ...string) string {
-	q := url.Values{}
-	if search != "" {
-		q.Set("q", search)
-	}
-	for pair := range slices.Chunk(more, 2) {
-		q.Set(pair[0], pair[1])
-	}
-	if len(q) == 0 {
-		return "/access/groups"
-	}
-	return "/access/groups?" + q.Encode()
-}
-
-// Back is the page without a question.
-func (p groupsPage) Back() string { return groupsAddress(p.Search) }
 
 func (u *ui) showGroups(v *visit) error {
-	q := v.r.URL.Query()
-	page := groupsPage{Search: strings.TrimSpace(q.Get("q"))}
-	if q.Has("add") {
+	var page groupsPage
+	if v.r.URL.Query().Has("add") {
 		page.Add = &groupForm{}
 	}
 	return u.drawGroups(v, http.StatusOK, page)
 }
 
 func (u *ui) drawGroups(v *visit, status int, page groupsPage) error {
-	path := "/api/v1/groups"
-	if utf8.RuneCountInString(page.Search) >= 2 { // the API needs two characters
-		path += "?" + url.Values{"q": {page.Search}}.Encode()
-	}
-	groups, err := all[knownGroup](v, path)
+	groups, err := all[knownGroup](v, "/api/v1/groups")
 	if err != nil {
 		return err
 	}
@@ -104,10 +76,8 @@ func (u *ui) drawGroups(v *visit, status int, page groupsPage) error {
 		}
 		return cmp.Or(first(a)-first(b), strings.Compare(strings.ToLower(a.Title()), strings.ToLower(b.Title())))
 	})
-	page.AddLink = groupsAddress(page.Search, "add", "")
-	if page.More = len(groups) > mostGroups; page.More {
-		groups = groups[:mostGroups]
-	}
+	page.listing = v.list("/access/groups", "Name", "groups")
+	groups = cut(&page.listing, groups, func(g knownGroup) []string { return []string{g.Title(), g.Name} })
 	for i, g := range groups {
 		groups[i].Roles = u.held(g.Grants, func(one grant) bool { return one.Group != nil && one.Group.Name == g.Name })
 	}
@@ -250,9 +220,9 @@ type use struct{ Text, Link string }
 
 type groupPage struct {
 	knownGroup
+	listing // of the members
 	Members []member
 	People  []listedUser // who was in this directory group at their last sign-in
-	More    bool         // and not all of these
 	Uses    []use
 	Add     picker
 	Naming  *nameForm
@@ -288,9 +258,10 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 	if page.Local() {
 		page.Members, err = all[member](v, "/api/v1/groups/"+url.PathEscape(page.ID)+"/members")
 	} else {
+		page.listing = v.list(page.Address(), "Name, username or email", "members")
 		var next *string
-		page.People, next, err = u.listUsers(v, url.Values{"group": {page.ID}, "limit": {strconv.Itoa(mostGroups)}})
-		page.More = next != nil
+		page.People, next, err = u.listUsers(v, page.ask(url.Values{"group": {page.ID}}, "q", 2))
+		page.answered(len(page.People), next)
 	}
 	if err != nil {
 		return err
@@ -302,6 +273,9 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 	v.markOwn(&page, grants)
 	if at := slices.IndexFunc(page.Members, func(m member) bool { return m.ID == v.r.URL.Query().Get("remove") }); at >= 0 {
 		page.Remove = &page.Members[at]
+	}
+	if page.Local() {
+		u.cutMembers(v, &page)
 	}
 	for _, g := range grants {
 		at := slices.IndexFunc(roles(), func(r role) bool { return r.ID == g.Role })
@@ -332,6 +306,30 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 		}
 	}
 	return v.show(status, "group", page.Title(), page)
+}
+
+// cutMembers leaves one page of the members: groups first, because one can stand for many people, then users.
+func (u *ui) cutMembers(v *visit, page *groupPage) {
+	page.listing = v.list(page.Address(), "Name or email", "members")
+	members := slices.Clone(page.Members)
+	slices.SortStableFunc(members, func(a, b member) int {
+		if (a.Group == nil) != (b.Group == nil) {
+			if a.Group != nil {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name()))
+	})
+	if at := slices.IndexFunc(members, func(m member) bool { return m.ID == v.r.URL.Query().Get("added") }); at >= 0 {
+		page.page = at/onPage + 1 // it may not be on the first one
+	}
+	page.Members = cut(&page.listing, members, func(m member) []string {
+		if m.User != nil {
+			return []string{m.User.Name, m.User.Email}
+		}
+		return []string{m.Name(), m.Group.Name}
+	})
 }
 
 // markOwn finds the member through which this person is an admin, if there is no other way in which they are one.
@@ -386,9 +384,14 @@ func (u *ui) addMember(v *visit) error {
 	} else {
 		request["user_id"] = who.ID
 	}
-	err = v.call(http.MethodPost, "/api/v1/groups/"+url.PathEscape(g.ID)+"/members", request, nil)
+	var added member
+	err = v.call(http.MethodPost, "/api/v1/groups/"+url.PathEscape(g.ID)+"/members", request, &added)
 	if err == nil {
-		return v.goTo(page.Address() + "#who") // for the next one
+		to := page.Address()
+		if added.ID != "" {
+			to += "?" + url.Values{"added": {added.ID}}.Encode()
+		}
+		return v.goTo(to + "#who") // for the next one
 	}
 	var no *refusal
 	if !errors.As(err, &no) {
@@ -414,7 +417,7 @@ func (u *ui) removeMember(v *visit) error {
 	if err != nil && !isRefusal(err, "not_found") { // somebody else was faster
 		return err
 	}
-	return v.goTo("/access" + address + "#who")
+	return v.goTo(v.list("/access"+address, "", "").Back() + "#who")
 }
 
 func (u *ui) deleteGroup(v *visit) error {

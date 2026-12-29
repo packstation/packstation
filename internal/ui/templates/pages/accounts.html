@@ -1,5 +1,6 @@
 {{define "content"}}<div class="page-head"><h1>Service accounts</h1><a class="btn btn-primary" id="add" href="/access/accounts/new">Add a service account</a></div>
 {{with .Page.Add}}{{template "ask-account" .}}{{end}}
+{{template "search" .Page}}
 {{if .Page.Rows}}<table class="table rows"><caption class="vh">Service accounts</caption>
 <thead><tr><th scope="col" class="w-file">Name</th><th scope="col">State</th><th scope="col" class="wide-only">Responsible</th><th scope="col">Role</th><th scope="col" class="w-wait">Last used</th></tr></thead><tbody>
 {{range .Page.Rows}}<tr><td><a class="row-link" href="{{.Address}}"><span class="name">{{visible .Name}}</span></a>{{with .Description}}<small>{{visible .}}</small>{{end}}</td>
@@ -7,4 +8,5 @@
 <td data-label="Responsible" class="wide-only"><span>{{.ResponsibleNames}}</span></td>
 <td data-label="Role">{{with .Roles}}<span>{{.}}</span>{{else}}<span class="muted">None</span>{{end}}</td>
 <td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td></tr>
-{{end}}</tbody></table>{{else}}<div class="blank"><h2>No service accounts yet</h2><p>For programs that upload or release files with the API</p></div>{{end}}{{end}}
+{{end}}</tbody></table>
+{{template "turn" .Page}}{{else if .Page.Total}}<div class="blank"><h2>Nothing found</h2></div>{{else}}<div class="blank"><h2>No service accounts yet</h2><p>For programs that upload or release files with the API</p></div>{{end}}{{end}}

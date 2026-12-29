@@ -12,7 +12,7 @@ import (
 
 const (
 	listGroups = "GET /api/v1/groups"
-	inOps      = "GET /api/v1/users?group=grp_2&limit=200"
+	inOps      = "GET /api/v1/users?group=grp_2&limit=50"
 	teamGroup  = `{"id":"grp_1","name":"local:team","display_name":"Team <b>","kind":"packstation","seen":true`
 	opsGroup   = `{"id":"grp_2","name":"ops","display_name":null,"kind":"directory","seen":false}`
 	allGroup   = `{"id":"grp_0","name":"local:everyone","display_name":null,"kind":"packstation","seen":true}`
@@ -24,32 +24,19 @@ func TestShowGroups(t *testing.T) {
 	through := strings.TrimSuffix(opsGroup, "}") + `,"member_count":null,"grants":[` + g("g-1", "releaser", "local:team", `,"uploads_from":{"groups":[{"name":"research"}],"users":[]}`) + `,` + g("g-2", "submitter", "ops", "") + `]}`
 	answers := map[string]string{
 		"GET /api/v1/me": anAdmin, listGroups + "?limit=200": grants(labGroup, through, teamGroup+`,"member_count":0,"grants":[]}`, allGroup),
-		listGroups + "?q=op&limit=200": grants(opsGroup), listGroups + "?q=no&limit=200": noGrants,
 	}
-	h, f, _ := newUI(t, answers)
+	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/groups")
 	page := w.Body.String()
 	has(t, "list", text(w), "Name Role Members Everyone None Team &lt;b&gt; local:team None 0 [U&#43;202E]Lab 0f-ee None From single sign-on",
 		"ops Never seen in a sign-in Releaser Through local:team, uploads from research Submitter From single sign-on")
 	has(t, "list", page, `href="/access/groups/grp_1"`, `href="/access/groups/grp_2"`, `href="/access/groups/grp_3"`, `<a href="/access/groups" aria-current="page">Groups</a>`)
-	hasNot(t, "list", page, "/access/groups/grp_0", "<dialog", "There are more")
-	hasNot(t, "search", ask(h, "GET", "/access/groups?q=op").Body.String(), "Team")
-	has(t, "nothing", ask(h, "GET", "/access/groups?q=no").Body.String(), "Nothing found")
+	hasNot(t, "list", page, "/access/groups/grp_0", "<dialog", "More groups")
+	in := text(ask(h, "GET", "/access/groups?q=TEAM"))
+	has(t, "search", in, "local:team")
+	hasNot(t, "search", in, "0f-ee", "Never seen")
+	has(t, "by its value", ask(h, "GET", "/access/groups?q=0f").Body.String(), "0f-ee")
 	has(t, "add", ask(h, "GET", "/access/groups?add").Body.String(), "Add a group", `value="local" checked`)
-	ask(h, "GET", "/access/groups?q=x")
-	if last := f.got[len(f.got)-1].URL; last.Query().Has("q") {
-		t.Errorf("sends one character, which the API refuses: %s", last)
-	}
-
-	var many []string
-	for i := range mostGroups + 1 {
-		many = append(many, fmt.Sprintf(`{"id":"grp_%d","name":"g%d","kind":"directory","seen":true}`, i, i))
-	}
-	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGroups: grants(many...)})
-	page = ask(h, "GET", "/access/groups").Body.String()
-	if has(t, "many", page, "There are more"); strings.Count(page, "<tr id=") != mostGroups {
-		t.Errorf("%d rows", strings.Count(page, "<tr id="))
-	}
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser, listGroups: "403 " + refused})
 	if w := ask(h, "GET", "/access/groups"); w.Code != http.StatusForbidden {
 		t.Errorf("without rights: %d", w.Code)
@@ -161,7 +148,7 @@ func TestShowDirectoryGroup(t *testing.T) {
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/groups/grp_2?delete")
 	has(t, "page", text(w), "ops Assign Role Rename Never seen in a sign-in Check the name for a typing error Members From single sign-on, as of the last sign-in of each person",
-		"Jade &lt;b&gt; jade@example.org 11:05 There are more", "Used in Submitter Releaser, through Team, uploads from research")
+		"Jade &lt;b&gt; jade@example.org 11:05 More members", "Used in Submitter Releaser, through Team, uploads from research")
 	has(t, "page", w.Body.String(), `href="/access/new?group=grp_2"`, `href="/access/users/u-3"`, `<a href="/access/groups/grp_1">Releaser, through`)
 	hasNot(t, "page", w.Body.String(), "Delete", "Add a user", "<dialog")
 	has(t, "rename", ask(h, "GET", "/access/groups/grp_2?rename").Body.String(), "Name this group", `action="/access/groups/grp_2/name"`)
