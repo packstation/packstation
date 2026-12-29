@@ -18,10 +18,10 @@ var (
 	sessions = Session{Idle: time.Hour, Max: 12 * time.Hour}
 )
 
-var jobs = Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second}
+var jobs = Jobs{MaxScanTime: 30 * time.Minute, Attempts: 3}
 var uploads = Uploads{MaxBytes: 2_000_000_000, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, KeepFinished: 168 * time.Hour, KeepWaiting: 720 * time.Hour}
 
-var worker = Worker{Parallel: 2, MaxScanTime: 21 * time.Minute}
+var worker = Worker{Parallel: 2}
 
 func TestLoad(t *testing.T) {
 	tests := []struct {
@@ -61,24 +61,24 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "sign-in, proxies and jobs",
-			file: "auth:\n  oidc:\n    issuer: https://sso\n    apiAudiences: [a]\n    groupsClaim: roles\n    clientId: ui\n  session: {idle: 10m, max: 9h}\nui: {publicUrl: \"https://p\"}\ntrustedProxies: [10.0.0.1]\njobs: {hold: 2m, maxScanTime: 2h}\nuploads: {maxOpen: 7, maxUserBytes: 1, maxTotalBytes: 8000, keepFinished: 1h, keepWaiting: 48h}\n",
-			env:  map[string]string{"PACKSTATION_OIDC_API_AUDIENCES": "b, c,", "PACKSTATION_TRUSTED_PROXIES": "", "PACKSTATION_OIDC_ALLOW_HTTP": "true", "PACKSTATION_OIDC_CLIENT_SECRET": "s", "PACKSTATION_OIDC_SCOPES": "openid,groups", "PACKSTATION_SESSION_MAX": "8h", "PACKSTATION_UI_TIME_ZONE": "Europe/Berlin", "PACKSTATION_JOBS_HOLD": "1m", "PACKSTATION_JOBS_ATTEMPTS": "5", "PACKSTATION_UPLOADS_MAX_BYTES": "5000", "PACKSTATION_UPLOADS_MAX_RUNNING": "8", "PACKSTATION_UPLOADS_MAX_RUNNING_PER_USER": "2", "PACKSTATION_UPLOADS_MAX_USER_BYTES": "6000", "PACKSTATION_UPLOADS_MAX_TOTAL_BYTES": "7000", "PACKSTATION_UPLOADS_MIN_FREE_BYTES": "0", "PACKSTATION_UPLOADS_KEEP_FINISHED": "30m", "PACKSTATION_UPLOADS_KEEP_WAITING": "0"},
+			file: "auth:\n  oidc:\n    issuer: https://sso\n    apiAudiences: [a]\n    groupsClaim: roles\n    clientId: ui\n  session: {idle: 10m, max: 9h}\nui: {publicUrl: \"https://p\"}\ntrustedProxies: [10.0.0.1]\njobs: {maxScanTime: 2h, attempts: 4}\nuploads: {maxOpen: 7, maxUserBytes: 1, maxTotalBytes: 8000, keepFinished: 1h, keepWaiting: 48h}\n",
+			env:  map[string]string{"PACKSTATION_OIDC_API_AUDIENCES": "b, c,", "PACKSTATION_TRUSTED_PROXIES": "", "PACKSTATION_OIDC_ALLOW_HTTP": "true", "PACKSTATION_OIDC_CLIENT_SECRET": "s", "PACKSTATION_OIDC_SCOPES": "openid,groups", "PACKSTATION_SESSION_MAX": "8h", "PACKSTATION_UI_TIME_ZONE": "Europe/Berlin", "PACKSTATION_JOBS_ATTEMPTS": "5", "PACKSTATION_UPLOADS_MAX_BYTES": "5000", "PACKSTATION_UPLOADS_MAX_RUNNING": "8", "PACKSTATION_UPLOADS_MAX_RUNNING_PER_USER": "2", "PACKSTATION_UPLOADS_MAX_USER_BYTES": "6000", "PACKSTATION_UPLOADS_MAX_TOTAL_BYTES": "7000", "PACKSTATION_UPLOADS_MIN_FREE_BYTES": "0", "PACKSTATION_UPLOADS_KEEP_FINISHED": "30m", "PACKSTATION_UPLOADS_KEEP_WAITING": "0"},
 			want: Config{
 				Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
 				Auth:    Auth{OIDC: OIDC{Issuer: "https://sso", APIAudiences: []string{"b", "c"}, UserIDClaim: "sub", GroupsClaim: "roles", AllowHTTP: true, ClientID: "ui", ClientSecret: "s", Scopes: []string{"openid", "groups"}}, Session: Session{Idle: 10 * time.Minute, Max: 8 * time.Hour}},
 				UI:      UI{PublicURL: "https://p", TimeZone: "Europe/Berlin"},
-				Jobs:    Jobs{Hold: time.Minute, MaxScanTime: 2 * time.Hour, Attempts: 5, Pause: 30 * time.Second},
+				Jobs:    Jobs{MaxScanTime: 2 * time.Hour, Attempts: 5},
 				Worker:  worker,
 				Uploads: Uploads{MaxBytes: 5000, MaxOpen: 7, MaxRunning: 8, MaxRunningPerUser: 2, MaxUserBytes: 6000, MaxTotalBytes: 7000, KeepFinished: 30 * time.Minute},
 			},
 		},
 		{
 			name: "worker",
-			file: "worker: {url: \"https://a:9443\", dir: /d, joinToken: t, clamav: \"tcp://c:3310\", parallel: 3, maxScanTime: 30m}\n",
-			env:  map[string]string{"PACKSTATION_WORKER_URL": "https://b:9443", "PACKSTATION_WORKER_DIR": "/d2", "PACKSTATION_WORKER_JOIN_TOKEN": "t2", "PACKSTATION_WORKER_CLAMAV": "unix:///c", "PACKSTATION_WORKER_PARALLEL": "4", "PACKSTATION_WORKER_MAX_SCAN_TIME": "31m"},
+			file: "worker: {url: \"https://a:9443\", dir: /d, joinToken: t, clamav: \"tcp://c:3310\", parallel: 3}\n",
+			env:  map[string]string{"PACKSTATION_WORKER_URL": "https://b:9443", "PACKSTATION_WORKER_DIR": "/d2", "PACKSTATION_WORKER_JOIN_TOKEN": "t2", "PACKSTATION_WORKER_CLAMAV": "unix:///c", "PACKSTATION_WORKER_PARALLEL": "4"},
 			want: Config{
 				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"},
-				Worker: Worker{URL: "https://b:9443", Dir: "/d2", JoinToken: "t2", ClamAV: "unix:///c", Parallel: 4, MaxScanTime: 31 * time.Minute},
+				Worker: Worker{URL: "https://b:9443", Dir: "/d2", JoinToken: "t2", ClamAV: "unix:///c", Parallel: 4},
 			},
 		},
 		{
@@ -88,7 +88,7 @@ func TestLoad(t *testing.T) {
 			want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker, Metrics: Metrics{Listen: "10.0.0.2:9090"}},
 		},
 		{name: "metrics without a port", file: "metrics: {listen: localhost}\n", wantErr: "metrics.listen"},
-		{name: "a time without a unit", env: map[string]string{"PACKSTATION_JOBS_HOLD": "60"}, wantErr: "PACKSTATION_JOBS_HOLD"},
+		{name: "a time without a unit", env: map[string]string{"PACKSTATION_JOBS_MAX_SCAN_TIME": "60"}, wantErr: "PACKSTATION_JOBS_MAX_SCAN_TIME"},
 		{name: "no number", env: map[string]string{"PACKSTATION_JOBS_ATTEMPTS": "x"}, wantErr: "PACKSTATION_JOBS_ATTEMPTS"},
 		{name: "no number of bytes", env: map[string]string{"PACKSTATION_UPLOADS_MAX_BYTES": "2 GB"}, wantErr: "PACKSTATION_UPLOADS_MAX_BYTES"},
 		{name: "bad switch in the environment", env: map[string]string{"PACKSTATION_RELEASE_S3_ALLOW_HTTP": "maybe"}, wantErr: "PACKSTATION_RELEASE_S3_ALLOW_HTTP"},
@@ -409,8 +409,7 @@ func TestCheckServe(t *testing.T) {
 		"no audience":          func(c *Config) { c.Auth.OIDC.APIAudiences = nil },
 		"an empty audience":    func(c *Config) { c.Auth.OIDC.APIAudiences = []string{"a", ""} },
 		"no user ID claim":     func(c *Config) { c.Auth.OIDC.UserIDClaim = "" },
-		"no hold":              func(c *Config) { c.Jobs.Hold = 0 },
-		"hold beyond the scan": func(c *Config) { c.Jobs.Hold = c.Jobs.MaxScanTime + 1 },
+		"no time for a scan":   func(c *Config) { c.Jobs.MaxScanTime = 5*time.Minute - 1 },
 		"file too large":       func(c *Config) { c.Uploads.MaxBytes++ },
 		"files of no size":     func(c *Config) { c.Uploads.MaxBytes = 0 },
 		"nothing open":         func(c *Config) { c.Uploads.MaxOpen = 0 },
@@ -422,7 +421,6 @@ func TestCheckServe(t *testing.T) {
 		"no negative time":     func(c *Config) { c.Uploads.KeepFinished = -1 },
 		"no negative wait":     func(c *Config) { c.Uploads.KeepWaiting = -1 },
 		"no attempts":          func(c *Config) { c.Jobs.Attempts = 0 },
-		"negative pause":       func(c *Config) { c.Jobs.Pause = -1 },
 		"IPv4 and IPv6 mixed":  func(c *Config) { c.TrustedProxies = []string{"::ffff:0.0.0.0/90"} },
 		"certificate, no key":  func(c *Config) { c.TLS.CertFile = "/c" },
 		"key, no certificate":  func(c *Config) { c.TLS.KeyFile = "/k" },
@@ -503,13 +501,13 @@ func TestPublicURL(t *testing.T) {
 }
 
 func TestCheckWorker(t *testing.T) {
-	good := Config{Worker: Worker{URL: "https://a", Dir: "/d", ClamAV: "tcp://c:3310", Parallel: 1, MaxScanTime: time.Minute}}
+	good := Config{Worker: Worker{URL: "https://a", Dir: "/d", ClamAV: "tcp://c:3310", Parallel: 1}}
 	if err := good.CheckWorker(); err != nil {
 		t.Error(err)
 	}
 	for name, change := range map[string]func(*Worker){
 		"worker: url": func(w *Worker) { w.URL = "" }, "worker: url, dir": func(w *Worker) { w.Dir = "" }, "worker: url, dir and clamav": func(w *Worker) { w.ClamAV = "" },
-		"worker.parallel": func(w *Worker) { w.Parallel = 0 }, "worker.parallel must be": func(w *Worker) { w.Parallel = 9 }, "worker.maxScanTime": func(w *Worker) { w.MaxScanTime = time.Second },
+		"worker.parallel": func(w *Worker) { w.Parallel = 0 }, "worker.parallel must be": func(w *Worker) { w.Parallel = 9 },
 	} {
 		c := good
 		change(&c.Worker)

@@ -45,9 +45,8 @@ type Engine interface {
 type Worker struct {
 	Central  Central
 	Engine   Engine
-	Parallel int           // how many files at the same time
-	ScanTime time.Duration // for one file
-	Version  string        // of this program
+	Parallel int    // how many files at the same time
+	Version  string // of this program
 	Log      *slog.Logger
 
 	mu       sync.Mutex
@@ -102,6 +101,13 @@ type job struct {
 	Digest  string    `json:"digest"`
 	Bytes   int64     `json:"bytes"`
 	Until   time.Time `json:"held_until"`
+	Seconds int64     `json:"seconds_left"` // for the whole attempt. Not a time, because the clocks can differ.
+}
+
+// time is how long the scan can take. It leaves enough to report the reason before the job is lost.
+func (j job) time() time.Duration {
+	all := time.Duration(j.Seconds) * time.Second
+	return all - min(all/10, time.Minute)
 }
 
 // next does one job. It returns false if there was none.
@@ -187,6 +193,8 @@ var (
 	errLost    = errors.New("this worker does not hold the job any more")
 	errTime    = errors.New("the scanner has not answered in time: its own limit should have ended the scan")
 	errContent = errors.New("the content is not that of the file")
+	errReceive = errors.New("the file did not reach the scanner in time")
+	errVersion = errors.New("Central Packstation does not say how long the scan can take: it and this worker have different versions")
 )
 
 func (w *Worker) do(ctx context.Context, j job, version scanner.Version) {
@@ -218,6 +226,10 @@ func (w *Worker) do(ctx context.Context, j job, version scanner.Version) {
 		log.Info("file scanned", "verdict", result.Verdict, "finding", strings.Join(result.Findings, ", "), "seconds", int(time.Since(start).Seconds()))
 	case errors.Is(err, errLost) || hasCode(err, "not_held"):
 		log.Info("the job has ended without this worker, for example because the file was cancelled")
+	case errors.Is(err, errVersion):
+		log.Error("no scan", "error", err)
+		w.slower()
+		w.end(ctx, path+"/return", nil, log)
 	case stopping.Err() != nil:
 		// Otherwise the file waits until Central Packstation notices that this worker is gone.
 		w.end(ctx, path+"/return", nil, log)
@@ -261,6 +273,8 @@ func message(err error) string {
 		return public.Message
 	case errors.As(err, &slow), errors.Is(err, errTime):
 		return "The scan took too long."
+	case errors.Is(err, errReceive):
+		return "The file did not reach the scanner in time."
 	case errors.As(err, &input):
 		return "The worker could not read the file."
 	case errors.Is(err, errContent):
@@ -298,17 +312,24 @@ func (w *Worker) extend(ctx context.Context, path string, until time.Time, log *
 // scan reads the file only as long as holding lasts. The scanner has more time: once it has the file, it goes on without
 // us, and the next scan has to wait for it.
 func (w *Worker) scan(ctx, holding context.Context, path string, j job) (scanner.Result, error) {
-	ctx, cancel := context.WithTimeoutCause(ctx, w.ScanTime, errTime)
+	if j.Seconds <= 0 {
+		return scanner.Result{}, errVersion
+	}
+	limit, start := j.time(), time.Now()
+	ctx, cancel := context.WithTimeoutCause(ctx, limit, errTime)
 	defer cancel()
 	reading, stop := context.WithCancel(ctx)
 	defer stop()
 	defer context.AfterFunc(holding, stop)()
 	content, err := w.Central.Get(reading, path+"/file")
+	if err != nil && errors.Is(context.Cause(ctx), errTime) {
+		return scanner.Result{}, fmt.Errorf("%w: no answer after %v", errReceive, limit)
+	}
 	if err != nil {
 		return scanner.Result{}, &scanner.InputError{Err: err}
 	}
 	defer content.Close() //nolint:errcheck // it was only read
-	hash, size := sha256.New(), counter(0)
+	hash, size := sha256.New(), counter{want: j.Bytes}
 	file := io.TeeReader(content, io.MultiWriter(hash, &size))
 	result, err := w.Engine.Scan(ctx, file, j.Bytes)
 	input, slow := (*scanner.InputError)(nil), (*scanner.TimeError)(nil)
@@ -321,19 +342,32 @@ func (w *Worker) scan(ctx, holding context.Context, path string, j job) (scanner
 		w.testAgain() // for example, its disk can be full, and then no other file can be scanned either
 	}
 	switch {
+	case errors.Is(context.Cause(ctx), errTime) && size.n < j.Bytes:
+		return scanner.Result{}, fmt.Errorf("%w: %d of %d bytes after %v", errReceive, size.n, j.Bytes, limit)
+	case errors.Is(context.Cause(ctx), errTime):
+		return scanner.Result{}, fmt.Errorf("%w (it had the whole file after %v of %v)", errTime, size.at.Sub(start).Round(time.Millisecond), limit)
 	case ctx.Err() != nil:
 		return scanner.Result{}, context.Cause(ctx)
 	case err != nil:
 		return scanner.Result{}, err
-	case hex.EncodeToString(hash.Sum(nil)) != j.Digest || int64(size) != j.Bytes:
+	case hex.EncodeToString(hash.Sum(nil)) != j.Digest || size.n != j.Bytes:
 		return scanner.Result{}, errContent
 	}
 	return result, nil
 }
 
-type counter int64
+// counter counts what the scanner gets, and knows when it had all of it.
+type counter struct {
+	n, want int64
+	at      time.Time
+}
 
-func (c *counter) Write(p []byte) (int, error) { *c += counter(len(p)); return len(p), nil }
+func (c *counter) Write(p []byte) (int, error) {
+	if c.n += int64(len(p)); c.n >= c.want && c.at.IsZero() {
+		c.at = time.Now()
+	}
+	return len(p), nil
+}
 
 const maxName = 200
 

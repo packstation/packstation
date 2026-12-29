@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/packstation/packstation/internal/config"
 )
@@ -134,7 +133,7 @@ func TestWorkerSettings(t *testing.T) {
 		"wrong URL":     {func(w *config.Worker) { w.URL = "http://packstation:9443" }, "must look like https://"},
 		"no token":      {func(*config.Worker) {}, "there is no join token"},
 	} {
-		c := config.Config{Worker: config.Worker{URL: "https://127.0.0.1:1", Dir: t.TempDir(), ClamAV: "tcp://127.0.0.1:1", Parallel: 1, MaxScanTime: time.Minute}}
+		c := config.Config{Worker: config.Worker{URL: "https://127.0.0.1:1", Dir: t.TempDir(), ClamAV: "tcp://127.0.0.1:1", Parallel: 1}}
 		tt.change(&c.Worker)
 		if err := work(t.Context(), c, slog.New(slog.DiscardHandler)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v", name, err)

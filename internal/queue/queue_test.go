@@ -398,7 +398,15 @@ func TestExtend(t *testing.T) {
 			t.Fatalf("after %v: held for %v, %v, want %v", gone, time.Until(until), err, want)
 		}
 	}
-	later(t, db, 2*time.Minute)
+	later(t, db, 90*time.Second) // the last minute
+	expire(t, q, 0)
+	if _, err := q.TakeScan(t.Context(), clamav, worker("w2")); !errors.Is(err, ErrEmpty) {
+		t.Errorf("another worker in the last minute: %v", err)
+	}
+	if _, err := q.Extend(t.Context(), j.Hold); err != nil {
+		t.Errorf("in the last minute: %v", err)
+	}
+	later(t, db, 30*time.Second)
 	if _, err := q.Extend(t.Context(), j.Hold); !errors.Is(err, ErrNotHeld) {
 		t.Errorf("after the longest time: %v", err)
 	}

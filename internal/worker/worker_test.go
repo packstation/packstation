@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ import (
 
 // fake is Central Packstation and the scanner in one. Each function can be replaced.
 type fake struct {
+	seconds int64 // for a scan
 	mu      sync.Mutex
 	jobs    []job
 	content []byte
@@ -144,7 +146,7 @@ func (f *fake) addJob(id string, until time.Duration) {
 	sum := sha256.Sum256(f.content)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.jobs = append(f.jobs, job{ID: id, Attempt: 2, Digest: hex.EncodeToString(sum[:]), Bytes: int64(len(f.content)), Until: time.Now().Add(until)})
+	f.jobs = append(f.jobs, job{ID: id, Attempt: 2, Digest: hex.EncodeToString(sum[:]), Bytes: int64(len(f.content)), Until: time.Now().Add(until), Seconds: cmp.Or(f.seconds, 60)})
 }
 
 type buffer struct {
@@ -159,7 +161,7 @@ func (b *buffer) String() string              { b.mu.Lock(); defer b.mu.Unlock()
 func start(t *testing.T, f *fake, change func(*Worker)) (log *buffer, stop func()) {
 	t.Helper()
 	log = &buffer{}
-	w := &Worker{Central: f, Engine: f, Parallel: 1, ScanTime: time.Minute, Version: "v1", Log: slog.New(slog.NewTextHandler(log, nil))}
+	w := &Worker{Central: f, Engine: f, Parallel: 1, Version: "v1", Log: slog.New(slog.NewTextHandler(log, nil))}
 	if change != nil {
 		change(w)
 	}
@@ -269,12 +271,15 @@ func TestFailures(t *testing.T) {
 		"scanner":         {fails(private), "The scanner reported an error. The log of the worker has the details.", true, true},
 		"StreamMaxLength": {fails(clamav.ErrStreamSize), "ClamAV refused the file, because its setting StreamMaxLength is too low.", true, true},
 		"MaxScanTime":     {fails(clamav.ErrScanTime), "The scan took too long.", false, false},
-		"no scan in time": {&fake{scan: func(ctx context.Context, _ io.Reader) (scanner.Result, error) {
+		"no scan in time": {&fake{scan: func(ctx context.Context, file io.Reader) (scanner.Result, error) {
+			_, _ = io.Copy(io.Discard, file)
 			<-ctx.Done()
 			return scanner.Result{}, fmt.Errorf("clamav: %w", context.Cause(ctx))
-		}}, "The scan took too long.", false, false},
-		"no file":         {&fake{read: func() (io.ReadCloser, error) { return nil, private }}, "The worker could not read the file.", false, true},
-		"connection lost": {&fake{read: func() (io.ReadCloser, error) { return io.NopCloser(iotest.ErrReader(private)), nil }}, "The worker could not read the file.", false, true},
+		}, seconds: 1}, "The scan took too long.", false, false},
+		"no answer in time": {&fake{seconds: 1, get: func(ctx context.Context) (io.ReadCloser, error) { <-ctx.Done(); return nil, ctx.Err() }}, "The file did not reach the scanner in time.", false, true},
+		"no file in time":   {&fake{seconds: 1, get: func(ctx context.Context) (io.ReadCloser, error) { return io.NopCloser(&endless{ctx, "a fil"}), nil }}, "The file did not reach the scanner in time.", false, true},
+		"no file":           {&fake{read: func() (io.ReadCloser, error) { return nil, private }}, "The worker could not read the file.", false, true},
+		"connection lost":   {&fake{read: func() (io.ReadCloser, error) { return io.NopCloser(iotest.ErrReader(private)), nil }}, "The worker could not read the file.", false, true},
 		"lost after an answer": {&fake{read: func() (io.ReadCloser, error) { return io.NopCloser(iotest.ErrReader(private)), nil }, scan: func(context.Context, io.Reader) (scanner.Result, error) {
 			return scanner.Result{Verdict: "CLEAN"}, nil
 		}}, "The worker could not read the file.", false, true},
@@ -286,9 +291,6 @@ func TestFailures(t *testing.T) {
 			var worker *Worker
 			call, log := one(t, tt.f, func(w *Worker) {
 				worker = w
-				if name == "no scan in time" {
-					w.ScanTime = 20 * time.Millisecond
-				}
 			})
 			if call != `job_1/attempts/2/failure {"message":"`+tt.message+`"}` {
 				t.Errorf("it reports %s", call)
@@ -304,13 +306,66 @@ func TestFailures(t *testing.T) {
 			f := tt.f
 			f.calls, f.tests, f.read = nil, 0, nil
 			f.addJob("job_1", time.Hour)
-			_, stop := start(t, f, func(w *Worker) { w.ScanTime = 20 * time.Millisecond })
+			_, stop := start(t, f, nil)
 			until(t, "another question", func() bool { asked, _, n := f.count(); return n > 0 && asked > 3 })
 			stop()
 			if again := f.tests > 1; again != tt.tests {
 				t.Errorf("tested %d times", f.tests)
 			}
 		})
+	}
+}
+
+// endless sends its content and then nothing, until ctx ends.
+type endless struct {
+	ctx     context.Context // of the request
+	content string
+}
+
+func (e *endless) Read(p []byte) (int, error) {
+	if e.content == "" {
+		<-e.ctx.Done()
+		return 0, e.ctx.Err()
+	}
+	n := copy(p, e.content)
+	e.content = e.content[n:]
+	return n, nil
+}
+
+// The worker counts the seconds itself, and has to be done before Central Packstation gives the job to another one.
+func TestTimeForAScan(t *testing.T) {
+	for seconds, want := range map[int64]time.Duration{1: 900 * time.Millisecond, 300: 270 * time.Second, 600: 9 * time.Minute, 1800: 29 * time.Minute, 7200: 119 * time.Minute} {
+		if got := (job{Seconds: seconds}).time(); got != want {
+			t.Errorf("%d seconds: %v, not %v", seconds, got, want)
+		}
+	}
+	fast(t)
+	// The log says how long the scanner had to wait for the file.
+	_, log := one(t, &fake{seconds: 1, scan: func(ctx context.Context, file io.Reader) (scanner.Result, error) {
+		time.Sleep(300 * time.Millisecond)
+		_, _ = io.Copy(io.Discard, file)
+		<-ctx.Done()
+		return scanner.Result{}, context.Cause(ctx)
+	}}, nil)
+	if !regexp.MustCompile(`it had the whole file after [3-8]\d\dms of 900ms`).MatchString(log) {
+		t.Errorf("the log has %s", log)
+	}
+}
+
+// Another version of Central Packstation does not say how long a scan can take. This is not the fault of the file.
+func TestNoTimeForAScan(t *testing.T) {
+	fast(t)
+	for _, seconds := range []int64{0, -1} {
+		f := &fake{content: []byte("a file")}
+		f.addJob("job_1", time.Hour)
+		f.jobs[0].Seconds = seconds
+		var worker *Worker
+		log, stop := start(t, f, func(w *Worker) { worker = w })
+		until(t, "a report", func() bool { _, _, n := f.count(); return n > 0 })
+		stop()
+		if len(f.calls) != 1 || f.calls[0] != "job_1/attempts/2/return null" || !strings.Contains(log.String(), "different versions") || worker.pause == 0 {
+			t.Errorf("%d seconds: it reports %q, the pause is %v, and the log has %s", seconds, f.calls, worker.pause, log)
+		}
 	}
 }
 
@@ -585,7 +640,7 @@ func TestStopAfterTheResult(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	f.answer = func(string) error { cancel(); return nil }
 	f.addJob("job_1", time.Hour)
-	w := &Worker{Central: f, Engine: f, Parallel: 1, ScanTime: time.Minute, Log: slog.New(slog.DiscardHandler)}
+	w := &Worker{Central: f, Engine: f, Parallel: 1, Log: slog.New(slog.DiscardHandler)}
 	w.Run(ctx)
 	if len(f.calls) != 1 || !strings.Contains(f.calls[0], "/result ") {
 		t.Errorf("it reports %q", f.calls)

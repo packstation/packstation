@@ -69,7 +69,7 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	var renewing sync.WaitGroup
 	defer renewing.Wait()
 	renewing.Go(func() { central.Run(ctx) })
-	w := &worker.Worker{Central: central, Engine: engine, Parallel: int(c.Parallel), ScanTime: c.MaxScanTime, Version: Version, Log: log}
+	w := &worker.Worker{Central: central, Engine: engine, Parallel: int(c.Parallel), Version: Version, Log: log}
 	if measured == nil {
 		w.Run(ctx)
 		return nil
