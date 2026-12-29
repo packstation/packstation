@@ -612,7 +612,7 @@ func newRevokeCommand() *cobra.Command {
 		fmt.Fprintf(cmd.OutOrStdout(), "revoked %s filename=%q\n", id, name)
 		return nil
 	})
-	cmd.Flags().StringVar(&reason, "reason", "", "why, the uploader can read it")
+	cmd.Flags().StringVar(&reason, "reason", "", "why, the uploader and the recipients can read it")
 	_ = cmd.MarkFlagRequired("reason")
 	return cmd
 }
