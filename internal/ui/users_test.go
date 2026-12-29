@@ -281,3 +281,33 @@ func TestShowOtherUser(t *testing.T) {
 		t.Errorf("unknown: %d", w.Code)
 	}
 }
+
+func TestFailedSignIns(t *testing.T) {
+	const its, reset, path = "GET /api/v1/users/u-3/access", "DELETE /api/v1/users/u-3/failed-sign-ins", "/access/users/u-3"
+	user := func(count int, until, signIn, blocked string) string {
+		return fmt.Sprintf(`200 {"user":{"id":"u-3","name":"Rolf","source":"https://sso"},"groups":[],"grants":[],"blocked":%s,"failed_sign_ins":{"count":%d,"until":%q,"sign_in":%q}}`, blocked, count, until, signIn)
+	}
+	const today, tomorrow = "2026-12-28T14:40:00Z", "2026-12-28T23:20:00Z"
+	page := func(answer, query string) string {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, its: answer})
+		return text(ask(h, "GET", path+query))
+	}
+	has(t, "impossible", page(user(3, today, "impossible", "false"), ""), "Block Too many failed sign-ins Sign-in is possible again at 15:40 Reset Roles")
+	has(t, "until tomorrow", page(user(3, tomorrow, "impossible", "false"), ""), "Sign-in is possible again on 29 Dec 2026, 00:20 Reset")
+	has(t, "known browser", page(user(2, today, "known_browser", "false"), ""), "2 failed sign-ins Until 15:40, sign-in is only possible in a browser that this user has used before Reset")
+	has(t, "one", page(user(1, today, "known_browser", "false"), ""), "1 failed sign-in Until")
+	hasNot(t, "possible", page(user(1, today, "possible", "false"), "?reset"), "failed sign-in", "Reset")
+	hasNot(t, "blocked", page(user(3, today, "impossible", "true"), "?reset"), "failed sign-in", "Reset")
+	has(t, "question", page(user(3, today, "impossible", "false"), "?reset"), "Reset the failed sign-ins of Rolf? Rolf can sign in again at once. More failed sign-ins can lock the account in the directory. Reset Back")
+
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, reset: `200 {}`})
+	if w := send(h, path+"/reset", url.Values{}); w.Header().Get("Location") != path || f.changes() != reset {
+		t.Errorf("%d %v, sent %q", w.Code, w.Header(), f.changes())
+	}
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, its: user(3, today, "impossible", "false"), reset: `409 {"code":"sign_in_running","message":"x"}`})
+	w := send(h, path+"/reset", url.Values{})
+	has(t, "running", text(w), "in the directory. Not reset, this user is signing in right now. Try again. Reset Back")
+	if w.Code != http.StatusConflict {
+		t.Errorf("running: %d", w.Code)
+	}
+}

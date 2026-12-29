@@ -1,7 +1,14 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access/users">{{template "icon" "back"}}Users</a>
 <div class="page-head"><h1>{{visible .Name}}{{template "mark" .}}</h1>
 <div class="row"><a class="btn btn-primary" href="/access/new?user={{.ID}}">Assign Role</a>{{template "block-or-not" .}}</div></div>
-{{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .}}</strong></div></div>{{end}}
+{{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .}}</strong></div></div>
+{{else if .Until}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div>{{if eq .Access.Failed.SignIn "impossible"}}<strong>Too many failed sign-ins</strong><p>Sign-in is possible again {{if .Later}}on{{else}}at{{end}} {{.Until}}</p>
+{{else}}<strong>{{.Access.Failed.Count}} failed sign-in{{if ne .Access.Failed.Count 1}}s{{end}}</strong><p>Until {{.Until}}, sign-in is only possible in a browser that this user has used before</p>{{end}}
+<a class="btn" id="reset" href="{{.Address}}?reset">Reset</a></div></div>{{end}}
+{{if .Reset}}<dialog open id="question" aria-labelledby="question-h" data-from="reset"><form class="stack" method="post" action="{{.Address}}/reset"><h2 id="question-h">Reset the failed sign-ins of {{visible .Name}}{{template "mark" .}}?</h2>
+<p>{{visible .Name}} can sign in again at once. More failed sign-ins can lock the account in the directory.</p>
+{{if .Running}}<p class="error" id="reset-error">{{template "icon" "alert"}}Not reset, this user is signing in right now. Try again.</p>{{end}}
+<div class="row"><button class="btn btn-primary" type="submit" autofocus{{if .Running}} aria-describedby="reset-error"{{end}}>Reset</button><a class="btn" href="{{.Address}}" data-close>Back</a></div></form></dialog>{{end}}
 {{if .Block}}{{template "ask-block" .}}{{end}}
 <div class="split">{{template "roles-of" .Access}}
 {{template "about" .Access}}</div>{{end}}{{end}}

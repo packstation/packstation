@@ -358,10 +358,18 @@ type userAccess struct {
 	Groups   []group    `json:"groups"`
 	GroupsAt *time.Time `json:"groups_as_of"` // the groups of single sign-on are only known from a token
 	Grants   []grant    `json:"grants"`       // sorted by role, in the order of the page Roles
+	Failed   *attempts  `json:"failed_sign_ins"`
 
 	Uses   []use       `json:"-"`
 	Events string      `json:"-"` // what they did, empty: this person cannot read it
 	Revoke *revocation `json:"-"` // the question
+}
+
+// attempts are the failed sign-ins of a user of the directory.
+type attempts struct {
+	Count  int       `json:"count"`
+	Until  time.Time `json:"until"`
+	SignIn string    `json:"sign_in"`
 }
 
 // Named lists the groups. Everyone is left out, because it says nothing about one user.
@@ -426,14 +434,21 @@ type otherPage struct {
 	person
 	blocking
 	Access userAccess
-	Block  bool // the question
+	Block  bool // the questions
+	Reset  bool
 	Self   bool
+
+	Until   string // while failed sign-ins limit where this user can sign in
+	Later   bool   // Until is not today
+	Running bool   // not reset, because a sign-in is running
 }
 
 func (p otherPage) Address() string { return userAddress(p.ID) }
 
 // showOther shows a user who is not a local user.
-func (u *ui) showOther(v *visit) error {
+func (u *ui) showOther(v *visit) error { return u.drawOther(v, false) }
+
+func (u *ui) drawOther(v *visit, running bool) error {
 	a, err := v.accessOf(v.r.PathValue("id"))
 	if err != nil {
 		return err
@@ -441,8 +456,28 @@ func (u *ui) showOther(v *visit) error {
 	if a.User.Source.ID == service {
 		return v.goTo(account{person: a.User}.Address())
 	}
-	page := otherPage{person: a.User, blocking: a.blocking, Access: a, Block: v.r.URL.Query().Has("block") && !a.Blocked, Self: a.User.ID == v.me.ID}
-	return v.show(http.StatusOK, "access-of", visible(a.User.Name), page)
+	q, status := v.r.URL.Query(), http.StatusOK
+	page := otherPage{person: a.User, blocking: a.blocking, Access: a, Block: q.Has("block") && !a.Blocked, Self: a.User.ID == v.me.ID}
+	if f := a.Failed; f != nil && f.SignIn != "possible" && !a.Blocked {
+		page.Until, page.Later = u.at(f.Until, u.Now()), u.day(f.Until) != u.day(u.Now())
+		page.Reset, page.Running = running || q.Has("reset"), running
+	}
+	if page.Running {
+		status = http.StatusConflict
+	}
+	return v.show(status, "access-of", visible(a.User.Name), page)
+}
+
+func (u *ui) resetSignIns(v *visit) error {
+	id := v.r.PathValue("id")
+	err := v.call(http.MethodDelete, "/api/v1/users/"+url.PathEscape(id)+"/failed-sign-ins", nil, nil)
+	if isRefusal(err, "sign_in_running") {
+		return u.drawOther(v, true)
+	}
+	if err != nil {
+		return err
+	}
+	return v.goTo(userAddress(id))
 }
 
 func (u *ui) showUser(v *visit) error {
