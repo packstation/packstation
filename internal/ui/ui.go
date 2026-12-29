@@ -79,6 +79,7 @@ func Handler(api http.Handler, o Options) http.Handler {
 	for _, t := range queueTabs() {
 		mux.HandleFunc("GET "+t.Path, u.page(u.showQueue))
 	}
+	mux.HandleFunc("POST "+pausedPath, u.page(u.confirmAll))
 	mux.HandleFunc("GET /files", u.page(u.showFiles))
 	mux.HandleFunc("GET /files/new", u.page(u.showUploadForm))
 	mux.HandleFunc("POST /files/new", u.pageUpTo(maxQuestions, u.createFile))

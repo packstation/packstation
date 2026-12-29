@@ -1,6 +1,13 @@
 {{define "content"}}{{with .Page}}<div class="page-head"><h1>Shipments</h1>{{with .From}}<p class="muted">Uploads from {{.}}</p>{{end}}</div>
 <nav class="tabs" aria-label="Files by state">{{range .Tabs}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}{{with .Count}} <span class="value">{{.}}</span>{{end}}</a>{{end}}</nav>
-{{if .Tab.Paused}}{{if .Releases}}<p>They could have been revoked since the backup</p>{{end}}
+{{if .Tab.Paused}}{{with .Problem}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong></div></div>{{end}}
+{{with .Confirmed}}<div class="notice {{if .Left}}t-wait{{else}}t-ok{{end}} gap-under" role="status">{{template "icon" (or (and .Left "warn") "tick")}}<div><strong>{{.Confirmed}} confirmed</strong>{{range .Left}}<p>{{.}}</p>{{end}}</div></div>
+{{else}}{{if .Releases}}<div class="why"><p>They could have been revoked since the backup</p>{{with .All}}<a class="btn" id="all" href="/queue/paused?confirm={{.At}}">Confirm All</a>{{end}}</div>
+{{with .All}}{{if .Asks}}<dialog open id="question" aria-labelledby="question-h" data-from="all"><form class="stack" method="post" action="/queue/paused" novalidate data-long><input type="hidden" name="restored_at" value="{{.At}}">
+<h2 id="question-h">Confirm {{$.Page.Tab.Count}} release{{if ne $.Page.Tab.Count "1"}}s{{end}}?</h2>{{with .Problem}}<div class="notice t-stop" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong></div></div>{{end}}
+<p>They could have been revoked since the backup</p>
+<div class="field"><label for="why">Reason</label><textarea class="input" id="why" name="reason" maxlength="1000" aria-required="true"{{if .Error}} aria-invalid="true" aria-describedby="why-error" autofocus{{end}}>{{.Reason}}</textarea>{{with .Error}}<span class="error" id="why-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+<div class="row"><button class="btn btn-primary" type="submit"><span>Confirm All</span><span hidden>{{template "icon" "busy"}}Confirming</span></button><a class="btn" href="/queue/paused" data-close{{if not .Error}} autofocus{{end}}>Back</a></div><p class="vh" role="status"></p></form></dialog>{{end}}{{end}}{{end}}{{end}}
 {{else}}<form class="filters" role="search" action="{{.Tab.Path}}">
   <div class="field"><label for="file">Filename or full SHA-256</label><input class="input" id="file" name="file" type="search" enterkeyhint="search" autocomplete="off" maxlength="255" value="{{.Search.file}}"></div>
   <div class="field"><label for="group">Uploader's group</label><input class="input" id="group" name="group" type="search" enterkeyhint="search" autocomplete="off" maxlength="255" value="{{.Search.group}}"></div>
@@ -27,7 +34,7 @@
 {{- else}}<td data-label="State"><span>{{template "state" .Condition}}{{with .Soon}}<small><span class="t-wait">Cancelled in {{.}}</span></small>{{end}}</span></td><td{{if .Reason}} data-label="Went wrong"{{end}}>{{with .Reason}}<span>{{visible .}}</span>{{end}}</td>{{template "uploader" .}}<td class="end">{{if .Again}}<form method="post" action="{{.Address}}/retry"><input type="hidden" name="back" value="{{$.Page.Here}}"><button class="btn" type="submit">{{.Again}}<span class="vh">: {{visible .Name}}</span></button></form>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table>
 {{else if .Searching}}<div class="blank"><h2>Nothing found</h2>{{with .Everywhere}}<a class="btn" href="{{.}}">Search all files</a>{{end}}</div>
-{{else}}<div class="blank"><h2>{{if .Tab.Waiting}}Nothing to release{{else if .Tab.All}}No files yet{{else if .Tab.Paused}}Nothing is paused{{else}}Nothing to retry{{end}}</h2></div>{{end}}
+{{else if not (and .Confirmed .Confirmed.Own)}}<div class="blank"><h2>{{if .Tab.Waiting}}Nothing to release{{else if .Tab.All}}No files yet{{else if .Tab.Paused}}Nothing is paused{{else}}Nothing to retry{{end}}</h2></div>{{end}}
 {{if or .Older .Newest}}<p class="foot">{{if .Newest}}<a class="btn" href="{{.Newest}}">{{if .Tab.Waiting}}Oldest{{else}}Newest{{end}} files</a>{{end}}{{if .Older}}<a class="btn older" href="{{.Older}}">{{if .Tab.Waiting}}Newer{{else}}Older{{end}} files</a>{{end}}</p>{{end}}{{end}}{{end}}
 
 {{define "uploader"}}<td data-label="Uploaded by"><span>{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}<small>{{.}}</small>{{end}}</span></td>{{end}}
