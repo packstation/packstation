@@ -273,3 +273,13 @@ func TestFileWaitsForScanner(t *testing.T) {
 		}
 	}
 }
+
+func TestFileLeadsToItsEvents(t *testing.T) {
+	for me, want := range map[string]bool{aReleaser: false, strings.Replace(aReleaser, `"submissions:read",`, `"submissions:read","audit:read",`, 1): true} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": me, oneFile: "200 " + sub("sub_1", "QUARANTINED", "a.bin", `,"object":null`), itsHistory: grants(received, started), itsScans: noGrants})
+		w := ask(h, "GET", "/files/sub_1")
+		if got := strings.Contains(w.Body.String(), `<a href="/audit?submission=sub_1">Show in Audit</a>`); w.Code != http.StatusOK || got != want {
+			t.Errorf("%d, link to Audit: %t, want %t", w.Code, got, want)
+		}
+	}
+}
