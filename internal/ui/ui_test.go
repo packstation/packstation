@@ -21,6 +21,7 @@ type fake struct {
 	t       *testing.T
 	answers map[string]string   // "GET /path": "200 {json}"
 	cookies map[string][]string // that come with an answer
+	each    map[string]string   // "POST /path{json}": more exact than answers
 	got     []*http.Request
 	bodies  []string
 }
@@ -31,6 +32,12 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a, ok := f.answers[r.Method+" "+r.URL.RequestURI()]
 	if !ok {
 		a, ok = f.answers[r.Method+" "+r.URL.Path]
+	}
+	if one, exact := f.each[r.Method+" "+r.URL.Path+string(body)]; exact {
+		a, ok = one, true
+	}
+	if !ok && r.URL.Path == "/api/v1/sign-in-methods" {
+		a, ok = onlyOthers, true
 	}
 	if !ok {
 		a = `404 {"code":"not_found","message":"no such address","correlation_id":"req-1"}`

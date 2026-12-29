@@ -446,6 +446,9 @@ a.line { width: fit-content; padding-block: 2px; } /* 24px for a finger */
 .notice ul + form { margin-top: var(--space-sm); }
 .notice a:not(.btn) { color: inherit; }
 .narrow { max-width: 52rem; }
+.renames { max-width: 26rem; }
+.under-list { margin-top: var(--space-md); }
+.table .check { padding-block: 0; }
 .form { display: grid; grid-template-columns: minmax(0, 1fr); }
 .form > .notice { margin-bottom: var(--space-lg); }
 .part { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: var(--space-sm) var(--space-lg); padding-block: 0 var(--space-lg); }
@@ -605,7 +608,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 @media (max-width: 56rem) {
   main { padding-block: var(--space-lg) var(--space-xl); }
   .gap-under { margin-bottom: 0; }
-  .gap-under:has(+ .note), .gap-under:has(+ .gap-under), .gap-under:has(+ .split), .gap-under:has(+ .editor) { margin-bottom: var(--space-lg); }
+  .gap-under:has(+ .note), .gap-under:has(+ .gap-under), .gap-under:has(+ .split), .gap-under:has(+ .editor), .gap-under:has(+ .renames) { margin-bottom: var(--space-lg); }
   /* Below 16px, phones zoom the page when a field gets focus. */
   .input { font-size: var(--text-md); }
   .facts div { display: block; }
