@@ -372,6 +372,7 @@ type userAccess struct {
 	User person `json:"user"`
 	blocking
 	Email    string     `json:"email"`
+	Earlier  []string   `json:"earlier_emails"`
 	LastUsed *time.Time `json:"last_used_at"`
 	Others   []person   `json:"other_accounts"` // of the same person
 	Groups   []group    `json:"groups"`

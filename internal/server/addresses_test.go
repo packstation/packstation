@@ -120,6 +120,11 @@ func TestLocalUserWithTheAddressOfABlockedUser(t *testing.T) {
 		t.Errorf("access: %s", a.Body)
 	}
 
+	expect(t, "a second address", call(t, s, admin, "PATCH", localUsers+"/"+jane, `{"email":"jane@example.org"}`), 200, "")
+	if a := call(t, s, admin, "GET", "/api/v1/users/"+jane+"/access", ""); a.body["email"] != "jane@example.org" || fmt.Sprint(a.body["earlier_emails"]) != "[ada@example.org]" {
+		t.Errorf("addresses: %s", a.Body)
+	}
+
 	created := call(t, s, admin, "POST", localUsers, `{"username":"new","name":"New","email":"ada@example.org"}`)
 	expect(t, "create", created, 201, "")
 	if who, _ := created.body["blocked_for"].(map[string]any); created.body["blocked"] != true || who["id"] != ada || who["email"] != "ada@example.org" {

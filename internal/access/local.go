@@ -145,7 +145,7 @@ func AddLocalUser(ctx context.Context, tx pgx.Tx, n NewLocalUser, by audit.Sourc
 	if err := audit.Record(ctx, tx, u.event("local_user.create", by)); err != nil || n.Email == "" {
 		return u, code, err
 	}
-	if err := addAddresses(ctx, tx, user, []string{n.Email}, by); err != nil { // no lock: nobody else sees this user yet
+	if _, err := addAddresses(ctx, tx, user, []string{n.Email}, by); err != nil { // no lock: nobody else sees this user yet
 		return LocalUser{}, "", err
 	}
 	u, err = ReadLocalUser(ctx, tx, user)
@@ -213,7 +213,7 @@ func ChangeLocalUser(ctx context.Context, tx pgx.Tx, user string, c LocalUserCha
 		}
 	}
 	if c.Email != nil && *c.Email != "" {
-		if err := addAddresses(ctx, tx, user, []string{*c.Email}, by); err != nil {
+		if _, err := addAddresses(ctx, tx, user, []string{*c.Email}, by); err != nil {
 			return LocalUser{}, err
 		}
 	}

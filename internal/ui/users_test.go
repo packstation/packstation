@@ -140,12 +140,12 @@ func TestShowUser(t *testing.T) {
 	page := func(rest, ways, query string) (string, string) {
 		t.Helper()
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: ways, janeLocal: "200 " + loc("usr_7", "Jane\u202e", "jane", rest),
-			janeAccess: `200 {"user":{"id":"usr_7","name":"Jane"},"email":"j@example.org","last_used_at":"2026-12-28T10:05:00Z","other_accounts":[{"id":"u-1","name":"Ada","source":"https://sso"}],"groups":[{"name":"local:everyone"},{"id":"grp_1","name":"local:team","display_name":"Team"}],"grants":[` + g("g-1", "submitter", "local:everyone", "") + `,{"id":"g-2","role":"auditor","user":{"id":"usr_7","name":"Jane"}}]}`})
+			janeAccess: `200 {"user":{"id":"usr_7","name":"Jane"},"email":"j@example.org","earlier_emails":["a\u202e@example.org","b@example.org"],"last_used_at":"2026-12-28T10:05:00Z","other_accounts":[{"id":"u-1","name":"Ada","source":"https://sso"}],"groups":[{"name":"local:everyone"},{"id":"grp_1","name":"local:team","display_name":"Team"}],"grants":[` + g("g-1", "submitter", "local:everyone", "") + `,{"id":"g-2","role":"auditor","user":{"id":"usr_7","name":"Jane"}}]}`})
 		w := ask(h, "GET", janePath+query)
 		return text(w), w.Body.String()
 	}
 	says, body := page(`,"email":"j@example.org","same_person":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "")
-	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone who signs in No end Auditor Given to this user No end About Email j@example.org Same person as Ada No account can release what another one uploads Groups Team Last used 11:05 Show in Audit")
+	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone who signs in No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same person as Ada No account can release what another one uploads Groups Team Last used 11:05 Show in Audit")
 	has(t, "user", body, `href="/access/users/usr_7?revoke=g-2" aria-label="Revoke Auditor from Jane"`, `href="/access/new?user=usr_7"`, `href="/access/users/u-1"`, `href="/access/groups/grp_1">Team</a>`, `actor_id=usr_7`)
 	hasNot(t, "a role through a group", body, "revoke=g-1")
 	hasNot(t, "user", body, "<dialog", "notice")

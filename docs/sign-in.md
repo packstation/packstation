@@ -184,6 +184,8 @@ If a local user also has an account at your identity provider, select it under *
 
 Accounts with the same email address also count as one person for own uploads, without a connection. Upper and lower case don't matter, and earlier addresses of an account count too. Pages and API list only connected accounts.
 
+To find out which addresses count for a user, open the page of the user: **Earlier addresses** lists all except the current one. In the API, `GET /api/v1/users/{id}/access` returns them in `earlier_emails`. When a user of the identity provider signs in with a new address, the audit log has the event `user.add_email`. For local users, it is `local_user.update`.
+
 If the provider of the other account isn't configured any more, or `userIdClaim` was changed, the local user needs `self_release` to release any file, because it could be an upload of their new account. Select the new account under **Other account**. If you remove the connection first, this still applies to files from before.
 
 ### Failed sign-ins

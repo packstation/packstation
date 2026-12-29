@@ -14,7 +14,7 @@ INSERT INTO users (id, issuer, subject, name, email) VALUES
   ('usr_james', 'https://sso.example.org', 'james', 'James Okafor', 'james.okafor@finance.example'),
   ('usr_robert', 'https://sso.example.org', 'robert', 'Robert Klein', 'Rob@example.org'), -- the same person as the releaser
   ('usr_tomas', 'https://sso.example.org', 'tomas', 'Tomás Oliveira', NULL); -- without an address, this can be anybody
-INSERT INTO user_addresses (address, user_id) SELECT lower(email), id FROM users WHERE email IS NOT NULL ON CONFLICT DO NOTHING;
+INSERT INTO user_addresses (address, user_id) SELECT a, id FROM users, LATERAL (VALUES (lower(email)), ('an-earlier-address-that-is-very-long.' || lower(email))) v (a) WHERE email IS NOT NULL ON CONFLICT DO NOTHING;
 INSERT INTO groups (name, id, display_name, seen) VALUES
   ('finance', 'grp_finance', NULL, true), ('finance-leads', 'grp_leads', 'Finance leads', true),
   ('staff', 'grp_staff', NULL, true), ('auditors', 'grp_auditors', NULL, true),

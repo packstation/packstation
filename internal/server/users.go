@@ -87,6 +87,7 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 	write(w, http.StatusOK, struct {
 		User        access.Person       `json:"user"`
 		Email       *string             `json:"email"`
+		Earlier     []string            `json:"earlier_emails"`
 		UsedAt      *time.Time          `json:"last_used_at"`
 		Accounts    []access.Person     `json:"other_accounts"`
 		Blocked     bool                `json:"blocked"`
@@ -100,7 +101,7 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 		Uploads     any                 `json:"uploads_from,omitempty"`
 		Grants      []access.Grant      `json:"grants"`
 	}{
-		o.User, o.Email, o.UsedAt, o.Accounts, o.BlockedAt != nil, o.BlockedAt, o.BlockedBy, o.BlockedFor, o.Disabled, append([]access.Group{}, o.Groups...), o.GroupsAt, append([]access.Permission{}, o.Rights.Permissions...),
+		o.User, o.Email, o.Earlier, o.UsedAt, o.Accounts, o.BlockedAt != nil, o.BlockedAt, o.BlockedBy, o.BlockedFor, o.Disabled, append([]access.Group{}, o.Groups...), o.GroupsAt, append([]access.Permission{}, o.Rights.Permissions...),
 		uploadsFrom(o.Rights, o.Uploads), o.Grants,
 	})
 	return nil
