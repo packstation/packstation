@@ -174,6 +174,7 @@ function startPicker(picker) {
 
   let asked = 0, timer;
   const search = async () => {
+    clearTimeout(timer); // Enter does not wait for it
     const mine = ++asked, q = box.value.trim();
     if (!q && !('offers' in picker.dataset)) return open(false);
     try {
@@ -219,7 +220,11 @@ function startPicker(picker) {
     said.textContent = `${full(li)} added`; (one ? li.querySelector('button') : box).focus();
   };
 
-  box.addEventListener('input', () => { clearTimeout(timer); asked++; timer = setTimeout(search, 150); });
+  box.addEventListener('input', () => {
+    clearTimeout(timer); asked++;
+    mark(null); // the list still belongs to the text before, and Enter must not choose from it
+    timer = setTimeout(search, 150);
+  });
   box.addEventListener('blur', () => { asked++; open(false); });
   if ('offers' in picker.dataset) box.addEventListener('focus', () => { if (!box.value) search(); });
   list.addEventListener('pointerdown', (e) => e.preventDefault()); // the box keeps the focus

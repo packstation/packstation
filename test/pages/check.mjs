@@ -179,6 +179,55 @@ const signIn = async (name) => {
   if (!await run(`location.origin === '${base}'`)) throw new Error(`${name} is not signed in`);
 };
 
+const keys = async (...list) => {
+  for (const key of list) {
+    const text = key === 'Enter' ? '\r' : key.length === 1 ? key : undefined;
+    for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode: { Enter: 13, Backspace: 8 }[key], ...(type === 'keyDown' && { text }) });
+  }
+};
+const until = (what) => run(`new Promise((done, fail) => {
+  const end = Date.now() + 10000, look = () => { if (${what}) done(true); else if (Date.now() > end) fail(new Error(${JSON.stringify(`never: ${what}`)})); else setTimeout(look, 20); };
+  look();
+})`);
+// Somebody types on and presses Enter before the search has an answer. The list still shows what matches the text before,
+// and nothing of it may be chosen. The page holds the answers back, so this does not depend on how fast they are.
+const typesOn = async (path, box, first, rest, right) => {
+  await open(path);
+  const list = `document.getElementById('${box}-options')`, marked = `${list}.querySelector('[aria-selected=true]')`;
+  const chosen = () => run(`[...document.getElementById('${box}').closest('.picker').querySelectorAll('.picked li')].map((li) => li.dataset.title).join(', ')`);
+  const wrong = async (when) => {
+    const now = await chosen();
+    if (now !== before) problem(`Enter chooses from an old list ${when}`, `${path}: "${now}" for "${first}${rest}"`);
+    return now !== before;
+  };
+  await run(`{ document.querySelector('[name=kind][value=${box}]')?.click(); document.getElementById('${box}').focus(); }`);
+  const before = await chosen();
+  await keys(...first);
+  await until(marked);
+  await run(`{
+    const send = fetch;
+    window.held = [];
+    window.hold = true;
+    window.fetch = (...what) => (hold ? new Promise((done) => { held.push({ url: what[0], pass: () => send(...what).then(done) }); }) : send(...what));
+  }`);
+  await keys(...rest, 'Enter');
+  if (await wrong('before the search has started')) return;
+  await until('held.length');
+  await keys('Enter');
+  if (await wrong('while the search is running')) return;
+  // The answer for a text that is no longer there comes last.
+  await keys('q');
+  await until(`held.at(-1).url.endsWith('q')`);
+  await run(`held.at(-1).pass().then(() => new Promise((done) => { setTimeout(done, 100); }))`);
+  const shown = await run(`${list}.hidden + ${list}.innerHTML`);
+  await run(`hold = false; Promise.all(held.slice(0, -1).map((h) => h.pass())).then(() => new Promise((done) => { setTimeout(done, 100); }))`);
+  if (await run(`${list}.hidden + ${list}.innerHTML`) !== shown) problem('a late answer replaces a newer one', `${path}, ${box}`);
+  await keys('Backspace');
+  await until(`${marked}?.dataset.title === ${JSON.stringify(right)}`);
+  await keys('Enter');
+  if (await chosen() !== [before, right].filter(Boolean).join(', ')) problem(`Enter does not choose "${right}"`, `${path}, ${box}`);
+};
+
 // --- The way through
 
 await signIn('ada');
@@ -188,6 +237,10 @@ await save('/workers/new', { name: 'scan-5', scanners: 'clamav' }); // shows the
 await save('/access/users/new', { username: 'lena', name: 'Lena Local', same: 'no' }); // shows the setup code
 const code = await run(`document.getElementById('secret').textContent`);
 await save('/access/accounts/new', { name: 'build-server', responsible: 'research' });
+await typesOn('/access/new', 'user', 'rob', 'ert', 'Robert Klein');
+await typesOn('/access/new', 'group', 'research', '/admins', 'research/admins');
+await typesOn('/files/new', 'groups', 'fi', 'nance', 'finance');
+await typesOn('/files/sub_pendingrelease?release', 'audience', 'rob', 'ert', 'Robert Klein');
 await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
 await open('/policy/edit');
 const write = (from, to) => run(`(() => { const e = document.getElementById('document'); e.value = e.value.replace(${JSON.stringify(from)}, ${JSON.stringify(to)}); })()`);
