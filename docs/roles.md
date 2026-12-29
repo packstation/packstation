@@ -22,7 +22,7 @@ Open **Administration > Roles**. The page lists all grants by role. Requires the
 
 - **Assign Role** creates a grant for a group or a user.
 - The bin next to a grant revokes it, after a question. It has no effect on the other grants of the group or user.
-- **Allow** next to "Everyone who signs in" grants the `submitter` role to [every user](#default-role).
+- **Allow** next to "Everyone" grants the `submitter` role to the group [`local:everyone`](#default-role).
 
 In the form of **Assign Role**:
 
@@ -150,7 +150,9 @@ A Packstation group cannot contain another one and has at most 1000 members. For
 
 ### Default role
 
-Every user is in the group `local:everyone`. Grant it the `submitter` role to let every user upload files. It cannot get another role.
+All users are in the group `local:everyone`. Grant it the `submitter` role to let all users upload files. It cannot get another role.
+
+With [several identity providers](sign-in.md#several-identity-providers), `everyone` sets for each one whether its users are in the group. Local users always are, service accounts never.
 
 ## Grant a role to a service account
 

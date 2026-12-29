@@ -13,9 +13,12 @@ import (
 
 // methods are the ways in which people can sign in.
 type methods struct {
-	Provider bool `json:"provider"`
-	Local    bool `json:"local"`
+	Providers []struct{ ID, Name string } `json:"providers"`
+	Local     bool                        `json:"local"`
 }
+
+// choice reports whether there is a page for it. A single identity provider needs none.
+func (m methods) choice() bool { return m.Local || len(m.Providers) > 1 }
 
 func (v *visit) methods() (m methods, err error) {
 	err = v.call(http.MethodGet, "/api/v1/sign-in-methods", nil, &m)
@@ -42,10 +45,9 @@ func withReturn(path, back string) string {
 	return path + "?" + url.Values{"return_to": {ownPath(back)}}.Encode()
 }
 
-// signInAddress is where a person signs in and comes back from. The page with the form has the way to the identity
-// provider too.
+// signInAddress is where a person signs in and comes back from. The page for the choice has all ways.
 func (v *visit) signInAddress(back string) string {
-	if m, err := v.methods(); err == nil && m.Local {
+	if m, err := v.methods(); err == nil && m.choice() {
 		return withReturn("/sign-in/local", back)
 	}
 	return withReturn("/sign-in", back)
@@ -54,12 +56,19 @@ func (v *visit) signInAddress(back string) string {
 // notice stands above a form.
 type notice struct{ Heading, Text string }
 
+// wayIn is an identity provider, and where the sign-in there starts.
+type wayIn struct {
+	Name, Address string
+	Down          bool // it cannot be reached at the moment
+}
+
 type signInForm struct {
-	Provider string // where the sign-in at the identity provider starts, empty: there is none
-	Down     bool   // it cannot be reached at the moment
-	Problem  *notice
-	Username string
-	Back     string
+	Providers []wayIn
+	Down      *wayIn // the only provider, and it cannot be reached at the moment
+	Local     bool
+	Problem   *notice
+	Username  string
+	Back      string
 }
 
 // public answers with a page for a person who is not signed in.
@@ -73,9 +82,14 @@ func (u *ui) public(show func(*visit) error) http.HandlerFunc {
 	}
 }
 
-func (v *visit) drawSignIn(status int, m methods, f signInForm) error {
-	if m.Provider {
-		f.Provider = withReturn("/sign-in", f.Back)
+// drawSignIn shows all ways in. down is the ID of an identity provider that cannot be reached, or empty.
+func (v *visit) drawSignIn(status int, m methods, down string, f signInForm) error {
+	f.Local = m.Local
+	for _, p := range m.Providers {
+		f.Providers = append(f.Providers, wayIn{p.Name, withReturn("/sign-in", f.Back) + "&" + url.Values{"provider": {p.ID}}.Encode(), p.ID == down})
+	}
+	if len(f.Providers) == 1 && f.Providers[0].Down {
+		f.Providers, f.Down = nil, &f.Providers[0]
 	}
 	return v.show(status, "sign-in", "Sign in", f)
 }
@@ -86,10 +100,10 @@ func (u *ui) showSignIn(v *visit) error {
 	if err != nil {
 		return err
 	}
-	if !m.Local {
+	if !m.choice() {
 		return v.goTo(withReturn("/sign-in", back))
 	}
-	return v.drawSignIn(http.StatusOK, m, signInForm{Back: back})
+	return v.drawSignIn(http.StatusOK, m, "", signInForm{Back: back})
 }
 
 func (u *ui) signInLocal(v *visit) error {
@@ -104,7 +118,7 @@ func (u *ui) signInLocal(v *visit) error {
 		return err
 	}
 	if !m.Local {
-		return v.goTo(withReturn("/sign-in", f.Back))
+		return v.goTo(v.signInAddress(f.Back))
 	}
 	header, err := v.send(http.MethodPost, "/api/v1/session", map[string]string{"username": f.Username, "password": in.Get("password"), "code": in.Get("code")}, nil)
 	if err == nil {
@@ -116,7 +130,7 @@ func (u *ui) signInLocal(v *visit) error {
 		return err
 	}
 	f.Problem = problem
-	return v.drawSignIn(status, m, f)
+	return v.drawSignIn(status, m, "", f)
 }
 
 // takeCookies hands the cookies that the API sets to the browser.

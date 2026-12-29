@@ -106,7 +106,7 @@ func (f file) For() string {
 
 func (f file) Address() string { return "/files/" + url.PathEscape(f.ID) }
 
-// From names the groups of the uploader at the time of the upload, without the one that every user is in.
+// From names the groups of the uploader at the time of the upload, without the one for everyone.
 func (f file) From() string {
 	var names []string
 	for _, g := range f.Groups {

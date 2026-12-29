@@ -158,6 +158,10 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.oidc.clientId` | `PACKSTATION_OIDC_CLIENT_ID` | | Client for sign-in with a browser. Without it, only tokens are accepted. |
 | `auth.oidc.clientSecret` | `PACKSTATION_OIDC_CLIENT_SECRET` | | Secret of this client |
 | `auth.oidc.scopes` | `PACKSTATION_OIDC_SCOPES` | `openid`, `profile`, `email`, `offline_access` | Scopes to request when a user signs in with a browser |
+| `auth.oidc.name` | `PACKSTATION_OIDC_NAME` | `single sign-on` | Name on the sign-in page |
+| `auth.oidc.groupPrefix` | `PACKSTATION_OIDC_GROUP_PREFIX` | | Text in front of the names of its groups, for example `partner:`. Up to 64 characters from `a-z`, `0-9` and `-`, then a colon. `local:`, `service:` and `ldap:` are reserved. |
+| `auth.oidc.everyone` | `PACKSTATION_OIDC_EVERYONE` | `true` with one provider | Whether its users are in the group [`local:everyone`](roles.md#default-role). Required with several providers. |
+| `auth.oidc.withoutEmail` | `PACKSTATION_OIDC_WITHOUT_EMAIL` | | With `separate`, users without an email address are treated as different people from the users of other providers. See [Users without an email address](sign-in.md#users-without-an-email-address). |
 | `auth.session.idle` | `PACKSTATION_SESSION_IDLE` | `1h` | A browser session ends after this time without a request. At least `5m`. |
 | `auth.session.max` | `PACKSTATION_SESSION_MAX` | `12h` | A browser session ends after this time |
 | `auth.oidc.allowHttp` | `PACKSTATION_OIDC_ALLOW_HTTP` | `false` | Allows `http://` for the issuer and its keys. Use it only for tests. |
@@ -165,6 +169,17 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.local.keyFile` | `PACKSTATION_LOCAL_KEY_FILE` | | File with the key for the secrets of the authenticator apps: 32 bytes as base64. Required with `auth.local.enabled`, and so is `tls.certFile` or `trustedProxies`. |
 
 Set up an identity provider, local users, or both. See [Sign-in](sign-in.md).
+
+### Additional identity providers
+
+`auth.additionalProviders` is a list. Each entry has the settings of `auth.oidc` and these:
+
+| Setting | Description |
+|---|---|
+| `id` | Required. Part of the redirect URI. Up to 64 characters from `a-z`, `0-9` and `-`, but not `default`. |
+| `clientSecretFile` | File with the client secret. Can be used instead of `clientSecret`. |
+
+There are no variables for the list. `auth.oidc` has to be set too. See [Several identity providers](sign-in.md#several-identity-providers) for an example.
 
 ## Browser
 

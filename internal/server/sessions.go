@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -43,11 +44,17 @@ type Browsers struct {
 
 // Provider is an identity provider where people can sign in.
 type Provider struct {
-	// ID is part of the addresses for signing in, and nothing else depends on it. It is empty for a provider that is
-	// configured without one.
-	ID string
+	// ID is part of the addresses for signing in, and nothing else depends on it. It is empty for the one that is
+	// configured without an ID. Then /sign-in knows it as DefaultProvider.
+	ID   string
+	Name string // on the sign-in page
 	*auth.Browser
 }
+
+// DefaultProvider is the ID of the provider that is configured without one.
+const DefaultProvider = "default"
+
+func (p Provider) id() string { return cmp.Or(p.ID, DefaultProvider) }
 
 // CallbackURL returns the address that has to be registered at the identity provider with this ID. Each one has its own.
 // Otherwise one could pass on its answer as that of another.
@@ -96,7 +103,7 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request) error {
 			return badRequest("return_to must be a path on this instance, such as /downloads.")
 		}
 	}
-	provider := a.Browsers.find(func(p Provider) bool { return p.ID == r.URL.Query().Get("provider") })
+	provider := a.Browsers.find(func(p Provider) bool { return p.id() == r.URL.Query().Get("provider") })
 	if provider == nil && len(a.Browsers.Providers) > 1 {
 		seeOther(w, signInPage+"?"+url.Values{"return_to": {back}}.Encode())
 		return nil
@@ -106,7 +113,7 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request) error {
 	at := auth.Attempt{State: rand.Text(), Nonce: rand.Text(), Verifier: oauth2.GenerateVerifier()}
 	to, err := provider.URL(r.Context(), at)
 	if err != nil {
-		a.Log.Error("nobody can sign in", "issuer", provider.Issuer(), "error", err)
+		a.Log.Error("nobody can sign in with this identity provider", "issuer", provider.Issuer(), "error", err)
 		return unavailable()
 	}
 	// None of this is a secret from the person, and stored here, everybody could fill the database.

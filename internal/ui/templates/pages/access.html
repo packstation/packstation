@@ -4,8 +4,8 @@
 <thead><tr><th scope="col" class="w-name">Who</th><th scope="col">Last day</th><th scope="col">Assigned by</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead>
 {{range .Page.Roles}}<tbody>
 <tr class="group"><th colspan="4" scope="rowgroup">{{if .Risk}}<span class="state t-wait">{{template "icon" "warn"}}{{.Name}}</span>{{else}}{{.Name}}{{end}}{{with .What}}<small>{{.}}</small>{{end}}</th></tr>
-{{if .ForEveryone}}{{with .Everyone}}{{template "grant" .}}{{else}}<tr><td><span class="who">{{template "icon" "group"}}<span class="name">Everyone who signs in</span></span></td><td class="muted">Off</td><td></td>
-<td class="end"><form method="post" action="/access/everyone"><button class="btn" type="submit" aria-label="Allow uploads for everyone who signs in">Allow</button></form></td></tr>{{end}}
+{{if .ForEveryone}}{{with .Everyone}}{{template "grant" .}}{{else}}<tr><td><span class="who">{{template "icon" "group"}}<span class="name">Everyone</span></span></td><td class="muted">Off</td><td></td>
+<td class="end"><form method="post" action="/access/everyone"><button class="btn" type="submit" aria-label="Allow uploads for everyone">Allow</button></form></td></tr>{{end}}
 {{end}}{{range .Grants}}{{template "grant" .}}{{else}}{{if not .ForEveryone}}<tr><td colspan="4" class="muted">Nobody</td></tr>
 {{end}}{{end}}</tbody>
 {{end}}</table>{{end}}

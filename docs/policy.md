@@ -51,7 +51,7 @@ rules:
 
 | Field | Matches |
 |---|---|
-| `uploaderGroups` | Uploads from a member of one of these groups. Without it, all uploads. |
+| `uploaderGroups` | Uploads from a member of one of these groups. Without it, all uploads. See also [Several identity providers](#several-identity-providers). |
 | `audienceGroups` | Files for these groups |
 | `users: true` | Files for individual users |
 | `uploader: true` | Files for the uploader |
@@ -65,6 +65,16 @@ rules:
 `automatic` only applies to clean files. A file that was released before, or that is older than a [restore](deployment.md#restore), always needs an approval.
 
 Use the group names from the token of your identity provider, or `local:NAME` for a [Packstation group](roles.md#packstation-groups), not display names.
+
+### Several identity providers
+
+With [several identity providers](sign-in.md#several-identity-providers), a new provider must not get automatic releases by accident:
+
+- **An `automatic` rule needs `uploaderGroups`** without `local:everyone`. Otherwise the file waits for a releaser, and its page names the reason.
+- **A `deny` rule for all uploads has no `uploaderGroups`.** With `local:everyone`, it doesn't apply to users of a provider with `everyone: false`.
+- **Groups belong to one provider.** To deny uploads of a team that has accounts at two providers, add the group of each one to `uploaderGroups`.
+
+Before you add a provider, check the rules with `local:everyone` in `uploaderGroups`. With one provider, such a `deny` rule applies to all its users. With a second one, it only applies to local users and to the users of providers with `everyone: true`.
 
 ## Change the policy
 

@@ -32,7 +32,7 @@ func withTwoProviders(t *testing.T) (s *site, two *authtest.Provider) {
 		v := auth.New(c)
 		b := v.Browser(authtest.ClientID, authtest.Secret, p.Back, []string{"openid"})
 		all, s.sessions.Refreshers[p.URL] = append(all, v), b
-		s.options.Browsers.Providers = append(s.options.Browsers.Providers, Provider{id, b})
+		s.options.Browsers.Providers = append(s.options.Browsers.Providers, Provider{ID: id, Name: "The " + id, Browser: b})
 	}
 	if refused, err := access.UseProviders(t.Context(), s.db, nil, operator, sources...); err != nil || len(refused) != 0 {
 		t.Fatal(refused, err)
@@ -96,7 +96,7 @@ func TestSessionAfterAnotherProviderWasAdded(t *testing.T) {
 	s, second := newSite(t), authtest.New(t)
 	j := signedInBrowser(t, s)
 	b := auth.New(auth.Config{Issuer: second.URL, AllowHTTP: true, Log: s.options.Log}).Browser(authtest.ClientID, authtest.Secret, authtest.Redirect, nil)
-	s.options.Browsers.Providers = append(s.options.Browsers.Providers, Provider{"two", b})
+	s.options.Browsers.Providers = append(s.options.Browsers.Providers, Provider{ID: "two", Browser: b})
 	s.sessions.Refreshers[second.URL] = b
 	expect(t, "with a second one", j.call(t, s, "GET", "/api/v1/me"), http.StatusOK, "")
 	s.now = s.now.Add(61 * time.Minute) // the access token has expired
@@ -158,6 +158,31 @@ func TestAnswerOfAnotherProvider(t *testing.T) {
 			expect(t, name+", then at the right one", j.call(t, s, "GET", "/sign-in/callback/one?"+q.Encode()), http.StatusBadRequest, "sign_in_failed")
 		})
 	}
+}
+
+// The first provider was there before the others, so it has no ID in its address.
+func TestProviderWithoutAnID(t *testing.T) {
+	s, second := withTwoProviders(t)
+	if a := call(t, s, "", "GET", "/api/v1/sign-in-methods", ""); !strings.Contains(a.Body.String(), `{"id":"two","name":"The two"}`) || waysAt(a) != 2 {
+		t.Errorf("ways: %s", a.Body)
+	}
+	one := s.options.Browsers.find(func(p Provider) bool { return p.ID == "one" })
+	one.ID, one.Name = "", "Example Corp"
+	if a := call(t, s, "", "GET", "/api/v1/sign-in-methods", ""); !strings.Contains(a.Body.String(), `{"id":"default","name":"Example Corp"}`) {
+		t.Errorf("ways: %s", a.Body)
+	}
+	for id, p := range map[string]*authtest.Provider{"default": s.provider, "two": second} {
+		if to := (jar{}).call(t, s, "GET", "/sign-in?provider="+id).Header().Get("Location"); !strings.HasPrefix(to, p.URL+"/authorize?") {
+			t.Errorf("%s: to %s", id, to)
+		}
+	}
+	j := jar{}
+	q := url.Values{}
+	to := j.call(t, s, "GET", "/sign-in?provider=default").Header().Get("Location")
+	code, state := s.provider.SignIn(t, to)
+	q.Set("code", code)
+	q.Set("state", state)
+	expect(t, "way back", j.call(t, s, "GET", "/sign-in/callback?"+q.Encode()), http.StatusSeeOther, "")
 }
 
 func TestSignInWithoutTheProvider(t *testing.T) {

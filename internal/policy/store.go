@@ -21,6 +21,8 @@ import (
 )
 
 var (
+	// ErrNone means that packstation init has not run.
+	ErrNone = errors.New("there is no policy: run packstation init")
 	// ErrOutdated means that another version is in force than the one to replace.
 	ErrOutdated = errors.New("another version of the policy is in force")
 	// ErrBusy means that evaluations with the policy in force did not end in time. Nothing was saved.
@@ -46,7 +48,8 @@ type Version struct {
 // Name is how the API and the audit trail call the version.
 func (v Version) Name() string { return fmt.Sprintf("policy-%d", v.Number) }
 
-type rower interface {
+// Reader is a connection to the database, a pool or a transaction.
+type Reader interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
@@ -60,7 +63,7 @@ func InForce(ctx context.Context, tx pgx.Tx) (Version, error) {
 }
 
 // Current returns the policy in force at this moment.
-func Current(ctx context.Context, db rower) (Version, error) {
+func Current(ctx context.Context, db Reader) (Version, error) {
 	var v Version
 	var by, name, source, username *string
 	err := db.QueryRow(ctx, `
@@ -68,7 +71,7 @@ func Current(ctx context.Context, db rower) (Version, error) {
 		FROM policy_versions p LEFT JOIN users u ON u.id = p.created_by ORDER BY p.version DESC LIMIT 1`).
 		Scan(&v.Number, &v.Settings, &v.Document, &v.SavedAt, &by, &name, &source, &username)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Version{}, errors.New("there is no policy: run packstation init")
+		return Version{}, ErrNone
 	}
 	if err != nil {
 		return Version{}, fmt.Errorf("read policy: %w", err)
@@ -139,7 +142,7 @@ func add(ctx context.Context, tx pgx.Tx, document string, replaces int, sameAs *
 // Check is Parse for a document that is meant to be saved. It also refuses names that no group and no scanner can have:
 // a rule with one would never apply, or always, and nothing would tell. Parse does not, because a saved policy has to stay
 // readable when a group is gone.
-func Check(ctx context.Context, db rower, document string) (*Policy, error) {
+func Check(ctx context.Context, db Reader, document string) (*Policy, error) {
 	if !utf8.ValidString(document) {
 		return nil, &InvalidError{[]Problem{{Message: "The document is not UTF-8."}}}
 	}
@@ -227,7 +230,7 @@ type Progress struct {
 }
 
 // ReadProgress returns the progress after the last save.
-func ReadProgress(ctx context.Context, db rower) (p Progress, err error) {
+func ReadProgress(ctx context.Context, db Reader) (p Progress, err error) {
 	err = db.QueryRow(ctx, `
 		SELECT (SELECT count(*) FROM submissions s WHERE `+WhereOutdated+`),
 			(SELECT count(DISTINCT submission_id) FROM jobs WHERE later AND status IN ('waiting', 'running'))`).Scan(&p.Evaluate, &p.Scan)
@@ -238,7 +241,7 @@ func ReadProgress(ctx context.Context, db rower) (p Progress, err error) {
 }
 
 // WithoutWorker returns the required scanners that no registered worker has. Files wait for them.
-func (p *Policy) WithoutWorker(ctx context.Context, db rower) (missing []string, err error) {
+func (p *Policy) WithoutWorker(ctx context.Context, db Reader) (missing []string, err error) {
 	err = db.QueryRow(ctx, `
 		SELECT ARRAY(SELECT scanner FROM unnest($1::text[]) WITH ORDINALITY r (scanner, n)
 			WHERE NOT EXISTS (SELECT FROM components WHERE removed_at IS NULL AND scanner = ANY (scanners)) ORDER BY n)`, p.Scanners.Required).Scan(&missing)

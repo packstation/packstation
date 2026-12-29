@@ -221,7 +221,7 @@ func (v *visit) newUserForm(of *localUser) (*userForm, error) {
 		return nil, &refusal{Status: http.StatusNotFound, Code: "not_found"}
 	}
 	return &userForm{
-		Of: of, AskSame: m.Provider || of != nil && of.SamePerson != nil,
+		Of: of, AskSame: len(m.Providers) > 0 || of != nil && of.SamePerson != nil,
 		Person:    picker{Name: "same_person", Label: "User", Finds: "provider", One: true},
 		firstRole: firstRole{Roles: assignable()},
 	}, nil

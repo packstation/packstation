@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,8 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata" // for ui.timeZone: a container may have no time zones
+	"unicode"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
@@ -92,7 +95,10 @@ type Jobs struct {
 
 // Auth says who can sign in.
 type Auth struct {
-	OIDC    OIDC    `yaml:"oidc"` // can be left out with local users
+	OIDC OIDC `yaml:"oidc"` // can be left out with local users
+	// AdditionalProviders are more identity providers beside OIDC. There are no variables for them.
+	AdditionalProviders []AdditionalProvider `yaml:"additionalProviders"`
+
 	Local   Local   `yaml:"local"`
 	Session Session `yaml:"session"`
 }
@@ -110,7 +116,14 @@ type Session struct {
 	Max  time.Duration `yaml:"max"`  // in total (PACKSTATION_SESSION_MAX)
 }
 
-// OIDC is the identity provider.
+// AdditionalProvider is an identity provider with an address of its own for the way back from it.
+type AdditionalProvider struct {
+	ID               string `yaml:"id"` // in the redirect URI. Nothing in the database depends on it.
+	ClientSecretFile string `yaml:"clientSecretFile"`
+	OIDC             `yaml:",inline"`
+}
+
+// OIDC is an identity provider.
 type OIDC struct {
 	Issuer string `yaml:"issuer"` // URL of the provider, exactly as its tokens name it (PACKSTATION_OIDC_ISSUER)
 	// APIAudiences are the audiences to accept in access tokens (PACKSTATION_OIDC_API_AUDIENCES).
@@ -126,6 +139,16 @@ type OIDC struct {
 	ClientSecret string `yaml:"clientSecret"` // (PACKSTATION_OIDC_CLIENT_SECRET)
 	// Scopes are requested when a person signs in (PACKSTATION_OIDC_SCOPES).
 	Scopes []string `yaml:"scopes"`
+
+	Name string `yaml:"name"` // on the sign-in page (PACKSTATION_OIDC_NAME)
+	// GroupPrefix is in front of the names of its groups, such as partner: (PACKSTATION_OIDC_GROUP_PREFIX).
+	GroupPrefix string `yaml:"groupPrefix"`
+	// Everyone says whether its users are in local:everyone. It has to be set if there are several providers
+	// (PACKSTATION_OIDC_EVERYONE).
+	Everyone *bool `yaml:"everyone"`
+	// WithoutEmail is empty, or "separate": its users without an email address have no account of another provider
+	// (PACKSTATION_OIDC_WITHOUT_EMAIL).
+	WithoutEmail string `yaml:"withoutEmail"`
 }
 
 // Uploads limits what users can upload.
@@ -196,7 +219,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 	cfg := Config{
 		Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
 		Auth: Auth{
-			OIDC:    OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: []string{"openid", "profile", "email", "offline_access"}},
+			OIDC:    OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: defaultScopes()},
 			Session: Session{Idle: time.Hour, Max: 12 * time.Hour},
 		},
 		Jobs:    Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second},
@@ -215,6 +238,11 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			return Config{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}
+	for i := range cfg.Auth.AdditionalProviders {
+		if err := cfg.Auth.AdditionalProviders[i].complete(); err != nil {
+			return Config{}, fmt.Errorf("auth.additionalProviders: %q: %w", cfg.Auth.AdditionalProviders[i].ID, err)
+		}
+	}
 	for name, field := range map[string]*string{
 		"LISTEN":                   &cfg.Listen,
 		"TLS_CERT_FILE":            &cfg.TLS.CertFile,
@@ -230,6 +258,9 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"OIDC_GROUPS_CLAIM":        &cfg.Auth.OIDC.GroupsClaim,
 		"OIDC_CLIENT_ID":           &cfg.Auth.OIDC.ClientID,
 		"OIDC_CLIENT_SECRET":       &cfg.Auth.OIDC.ClientSecret,
+		"OIDC_NAME":                &cfg.Auth.OIDC.Name,
+		"OIDC_GROUP_PREFIX":        &cfg.Auth.OIDC.GroupPrefix,
+		"OIDC_WITHOUT_EMAIL":       &cfg.Auth.OIDC.WithoutEmail,
 		"LOCAL_KEY_FILE":           &cfg.Auth.Local.KeyFile,
 		"UI_PUBLIC_URL":            &cfg.UI.PublicURL,
 		"UI_TIME_ZONE":             &cfg.UI.TimeZone,
@@ -305,6 +336,13 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			*field = b
 		}
 	}
+	if v, ok := env("PACKSTATION_OIDC_EVERYONE"); ok {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("PACKSTATION_OIDC_EVERYONE: %q is not true or false", v)
+		}
+		cfg.Auth.OIDC.Everyone = &b
+	}
 	for name, field := range map[string]*time.Duration{
 		"PACKSTATION_JOBS_HOLD":             &cfg.Jobs.Hold,
 		"PACKSTATION_JOBS_MAX_SCAN_TIME":    &cfg.Jobs.MaxScanTime,
@@ -354,6 +392,27 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		}
 	}
 	return cfg, cfg.validate()
+}
+
+func defaultScopes() []string { return []string{"openid", "profile", "email", "offline_access"} }
+
+// complete adds the default values and the secret.
+func (p *AdditionalProvider) complete() error {
+	p.UserIDClaim, p.GroupsClaim = cmp.Or(p.UserIDClaim, "sub"), cmp.Or(p.GroupsClaim, "groups")
+	if p.Scopes == nil {
+		p.Scopes = defaultScopes()
+	}
+	if p.ClientSecretFile == "" {
+		return nil
+	}
+	if p.ClientSecret != "" {
+		return errors.New("set clientSecret or clientSecretFile, not both")
+	}
+	var err error
+	if p.ClientSecret, err = secret(p.ClientSecretFile); err != nil {
+		return fmt.Errorf("clientSecretFile: %w", err)
+	}
+	return nil
 }
 
 // secret reads a file with one secret. An error does not name the file: somebody can have set the secret itself.
@@ -431,10 +490,8 @@ func (c Config) CheckServe() error {
 	if (c.TLS.CertFile == "") != (c.TLS.KeyFile == "") {
 		return errors.New("tls: set certFile and keyFile, or neither")
 	}
-	if o := c.Auth.OIDC; c.HasProvider() || len(o.APIAudiences) > 0 || o.ClientID != "" || !c.Auth.Local.Enabled {
-		if err := o.check(); err != nil {
-			return fmt.Errorf("auth.oidc: %w", err)
-		}
+	if err := c.CheckProviders(); err != nil {
+		return err
 	}
 	if err := c.UI.check(); err != nil {
 		return fmt.Errorf("ui: %w", err)
@@ -444,13 +501,6 @@ func (c Config) CheckServe() error {
 	} else if l.Enabled && c.TLS.CertFile == "" && len(c.TrustedProxies) == 0 && c.Socket() == "" {
 		// Browsers use HTTPS, so there is a proxy. All users would have its address, and one could make all of them wait.
 		return errors.New("auth.local: local users need tls.certFile, or trustedProxies if a reverse proxy has TLS")
-	}
-	if o := c.Auth.OIDC; o.ClientID != "" && c.UI.PublicURL == "" {
-		return errors.New("auth.oidc.clientId: sign-in with a browser also needs ui.publicUrl")
-	} else if o.ClientID == "" && o.ClientSecret != "" {
-		return errors.New("auth.oidc.clientSecret is set, but not clientId")
-	} else if o.ClientID != "" && !slices.Contains(o.Scopes, "openid") {
-		return errors.New("auth.oidc.scopes must contain openid")
 	}
 	if s := c.Auth.Session; s.Idle < 5*time.Minute || s.Max < s.Idle {
 		return errors.New("auth.session: idle must be at least 5m, and max at least as long as idle")
@@ -530,8 +580,76 @@ func asBrowsersSendIt(address string) bool {
 	return address == "https://"+host
 }
 
-// HasProvider reports whether users of an identity provider can sign in.
-func (c Config) HasProvider() bool { return c.Auth.OIDC.Issuer != "" }
+// Separate is the value of OIDC.WithoutEmail.
+const Separate = "separate"
+
+// DefaultProvider is the ID of the provider in auth.oidc.
+const DefaultProvider = "default"
+
+// Providers returns all identity providers. The first one is that of auth.oidc.
+func (c Config) Providers() []AdditionalProvider {
+	if c.Auth.OIDC.Issuer == "" {
+		return nil
+	}
+	return append([]AdditionalProvider{{ID: DefaultProvider, OIDC: c.Auth.OIDC}}, c.Auth.AdditionalProviders...)
+}
+
+var (
+	providerID  = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+	groupPrefix = regexp.MustCompile(`^[a-z0-9-]{1,64}:$`)
+)
+
+// CheckProviders finds mistakes in the settings of the identity providers.
+func (c Config) CheckProviders() error {
+	more := c.Auth.AdditionalProviders
+	o := c.Auth.OIDC
+	if len(more) == 0 && c.Auth.Local.Enabled && o.Issuer == "" && len(o.APIAudiences) == 0 && o.ClientID == "" && o.ClientSecret == "" {
+		return nil
+	}
+	if err := o.check(c.UI.PublicURL); err != nil {
+		return fmt.Errorf("auth.oidc: %w", err)
+	}
+	const both = "everyone: with several providers, set for each one whether its users are in local:everyone"
+	if len(more) > 0 && o.Everyone == nil {
+		return errors.New("auth.oidc: " + both)
+	}
+	ids := map[string]bool{DefaultProvider: true}
+	issuers, prefixes, names := map[string]bool{o.Issuer: true}, map[string]bool{o.GroupPrefix: true}, map[string]bool{}
+	if o.ClientID != "" {
+		names[o.Title()] = true
+	}
+	for _, p := range more {
+		err := p.check(c.UI.PublicURL)
+		switch {
+		case !providerID.MatchString(p.ID):
+			err = errors.New("id: use 1 to 64 characters from a-z, 0-9 and hyphen")
+		case p.ID == DefaultProvider:
+			err = errors.New("id: this one stands for auth.oidc")
+		case ids[p.ID]:
+			err = errors.New("id: another provider has it too")
+		case err != nil:
+		case issuers[p.Issuer]:
+			err = errors.New("issuer: another provider has it too")
+		case prefixes[p.GroupPrefix]:
+			err = errors.New("groupPrefix: another provider has it too, and only one can have none")
+		case p.Everyone == nil:
+			err = errors.New(both)
+		case p.ClientID != "" && names[p.Title()]:
+			err = fmt.Errorf("name: the sign-in page has a button for %q already", p.Title())
+		}
+		if err != nil {
+			return fmt.Errorf("auth.additionalProviders: %q: %w", p.ID, err)
+		}
+		ids[p.ID], issuers[p.Issuer], prefixes[p.GroupPrefix] = true, true, true
+		if p.ClientID != "" {
+			names[p.Title()] = true
+		}
+	}
+	return nil
+}
+
+// Title returns the name on the sign-in page.
+func (o OIDC) Title() string { return cmp.Or(o.Name, "single sign-on") }
 
 // CheckIssuer reports an address that cannot be the one of an identity provider.
 func CheckIssuer(s string) error {
@@ -541,7 +659,7 @@ func CheckIssuer(s string) error {
 	return nil
 }
 
-func (o OIDC) check() error {
+func (o OIDC) check(publicURL string) error {
 	if o.Issuer == "" || len(o.APIAudiences) == 0 || slices.Contains(o.APIAudiences, "") {
 		return errors.New("set issuer and apiAudiences")
 	}
@@ -553,6 +671,22 @@ func (o OIDC) check() error {
 	}
 	if strings.HasPrefix(o.Issuer, "http:") && !o.AllowHTTP {
 		return errors.New("issuer: the keys of the provider would arrive unprotected, use https:// or set allowHttp")
+	}
+	switch {
+	case o.ClientID != "" && publicURL == "":
+		return errors.New("clientId: sign-in with a browser also needs ui.publicUrl")
+	case o.ClientID == "" && o.ClientSecret != "":
+		return errors.New("clientSecret is set, but not clientId")
+	case o.ClientID != "" && !slices.Contains(o.Scopes, "openid"):
+		return errors.New("scopes must contain openid")
+	case o.GroupPrefix != "" && !groupPrefix.MatchString(o.GroupPrefix):
+		return fmt.Errorf("groupPrefix: %q is not like partner: with 1 to 64 characters from a-z, 0-9 and hyphen, and a colon at the end", o.GroupPrefix)
+	case slices.Contains([]string{"local:", "service:", "ldap:"}, o.GroupPrefix):
+		return fmt.Errorf("groupPrefix: %s is reserved for Packstation", o.GroupPrefix)
+	case o.WithoutEmail != "" && o.WithoutEmail != Separate:
+		return fmt.Errorf("withoutEmail: %q is not separate", o.WithoutEmail)
+	case utf8.RuneCountInString(o.Name) > 64 || strings.ContainsFunc(o.Name, func(r rune) bool { return !unicode.IsPrint(r) }) || strings.TrimSpace(o.Name) != o.Name:
+		return errors.New("name: use at most 64 characters, without a space at the start or the end")
 	}
 	return nil
 }

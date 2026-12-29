@@ -17,7 +17,7 @@ const (
 	janeAccess  = "GET /api/v1/users/usr_7/access"
 	janePath    = "/access/users/usr_7"
 	signInWays  = "GET /api/v1/sign-in-methods"
-	noLocal     = `200 {"provider":true,"local":false}`
+	noLocal     = onlyOthers
 	janeCan     = `200 {"user":{"id":"usr_7","name":"Jane","source":"local"},"grants":[]}`
 	oneCode     = "K7QF-2M9X-PL4T-W3HD-6RVB-NC5S-JYGA"
 	aProviderID = `{"group":false,"id":"u-1","title":"Ada","source":"https://sso"}`
@@ -53,7 +53,7 @@ func TestShowUsers(t *testing.T) {
 	h, f, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/users")
 	has(t, "list", text(w), "Jade &lt;b&gt; jade@example.org Same person as Jade (Local) Releaser Through Operations, uploads from research, until 31 Dec 2026",
-		"Submitter Through Everyone who signs in something_new Active 27 Dec 2026", "Bo Local bo None Not set up yet Never", "Cy Local cy None Setup code expired Never", "Al Local al None Blocked Never")
+		"Submitter Through Everyone something_new Active 27 Dec 2026", "Bo Local bo None Not set up yet Never", "Cy Local cy None Setup code expired Never", "Al Local al None Blocked Never")
 	has(t, "list", w.Body.String(), `href="/access/users/u-3"`, `href="/access/users/new"`, `aria-current="page">Users</a>`, `href="/access/users?cursor=n%2B1">More users`)
 	hasNot(t, "list", text(w), "They cannot sign in", "First users")
 	w = ask(h, "GET", "/access/users?cursor=n%2B1")
@@ -145,7 +145,7 @@ func TestShowUser(t *testing.T) {
 		return text(w), w.Body.String()
 	}
 	says, body := page(`,"email":"j@example.org","same_person":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "")
-	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone who signs in No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same person as Ada No account can release what another one uploads Groups Team Last used 11:05 Show in Audit")
+	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same person as Ada No account can release what another one uploads Groups Team Last used 11:05 Show in Audit")
 	has(t, "user", body, `href="/access/users/usr_7?revoke=g-2" aria-label="Revoke Auditor from Jane"`, `href="/access/new?user=usr_7"`, `href="/access/users/u-1"`, `href="/access/groups/grp_1">Team</a>`, `actor_id=usr_7`)
 	hasNot(t, "a role through a group", body, "revoke=g-1")
 	hasNot(t, "user", body, "<dialog", "notice")
@@ -261,7 +261,7 @@ func TestShowOtherUser(t *testing.T) {
 	says := page(`200 {"user":{"id":"u-3","name":"Jade\u202e","source":"https://sso"},"blocked":false,"groups_as_of":"2026-12-28T09:05:00Z",
 		"groups":[{"name":"research"},{"name":"local:everyone"},{"name":"finance","display_name":"Finance"}],
 		"grants":[{"id":"g-1","role":"releaser","group":{"id":"grp_3","name":"finance","display_name":"Finance"},"expires_at":"2026-12-31T23:00:00Z","uploads_from":{"groups":[{"name":"research"}],"users":[{"id":"u-1","name":"Ada"}]}},` + g("g-2", "submitter", "local:everyone", "") + `]}`)
-	has(t, "user", says, "Jade[U&#43;202E] Assign Role Block Roles Roles Role From Last day Action Releaser Uploads from research and Ada Group Finance 31 Dec 2026 Submitter Everyone who signs in No end About Groups Finance research Single sign-on groups as of 28 Dec 2026, 10:05 CET")
+	has(t, "user", says, "Jade[U&#43;202E] Assign Role Block Roles Roles Role From Last day Action Releaser Uploads from research and Ada Group Finance 31 Dec 2026 Submitter Everyone No end About Groups Finance research Single sign-on groups as of 28 Dec 2026, 10:05 CET")
 	hasNot(t, "user", says, "Blocked", "Edit", "setup code", "Block Jade")
 
 	const jade = `200 {"user":{"id":"u-3","name":"Jade","source":"https://sso"},"groups":[{"name":"local:everyone"}],"grants":[],"groups_as_of":null,"blocked":`

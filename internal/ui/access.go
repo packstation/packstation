@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	everyone = "local:everyone" // the group that every user is in
+	everyone = "local:everyone" // see access.Everyone
 	service  = "service"        // the source of service accounts
 )
 
@@ -21,7 +21,7 @@ type group struct {
 
 func (g group) title() string {
 	if g.Name == everyone {
-		return "Everyone who signs in"
+		return "Everyone"
 	}
 	if g.DisplayName != nil {
 		return visible(*g.DisplayName)
@@ -141,7 +141,7 @@ type role struct {
 	ID, Name, What string
 	Risk           bool
 	Grants         []grant
-	ForEveryone    bool   // everyone who signs in can get it
+	ForEveryone    bool   // the group for everyone can get it
 	Everyone       *grant // nil: they do not have it
 }
 
@@ -242,7 +242,7 @@ func (u *ui) revokeRole(v *visit) error {
 	return v.goTo("/access")
 }
 
-// allowEveryone lets everyone who signs in upload files.
+// allowEveryone lets the group for everyone upload files.
 func (u *ui) allowEveryone(v *visit) error {
 	err := v.call(http.MethodPost, "/api/v1/grants", map[string]string{"role": "submitter", "group": everyone}, nil)
 	if err != nil && !isRefusal(err, "already_exists") {

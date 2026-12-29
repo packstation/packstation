@@ -29,7 +29,7 @@ func TestShowGroups(t *testing.T) {
 	h, f, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/groups")
 	page := w.Body.String()
-	has(t, "list", text(w), "Name Role Members Everyone who signs in None Everyone Team &lt;b&gt; local:team None 0 [U&#43;202E]Lab 0f-ee None From single sign-on",
+	has(t, "list", text(w), "Name Role Members Everyone None Team &lt;b&gt; local:team None 0 [U&#43;202E]Lab 0f-ee None From single sign-on",
 		"ops Never seen in a sign-in Releaser Through local:team, uploads from research Submitter From single sign-on")
 	has(t, "list", page, `href="/access/groups/grp_1"`, `href="/access/groups/grp_2"`, `href="/access/groups/grp_3"`, `<a href="/access/groups" aria-current="page">Groups</a>`)
 	hasNot(t, "list", page, "/access/groups/grp_0", "<dialog", "There are more")

@@ -36,7 +36,17 @@ func (a *api) signInMethods(w http.ResponseWriter, r *http.Request) error {
 	if err := checkQuery(r, nil); err != nil {
 		return err
 	}
-	write(w, http.StatusOK, map[string]bool{"provider": a.Browsers != nil && len(a.Browsers.Providers) > 0, "local": a.Local != nil})
+	type provider struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	providers := []provider{}
+	if a.Browsers != nil {
+		for _, p := range a.Browsers.Providers {
+			providers = append(providers, provider{p.id(), p.Name})
+		}
+	}
+	write(w, http.StatusOK, map[string]any{"providers": providers, "local": a.Local != nil})
 	return nil
 }
 

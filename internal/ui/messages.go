@@ -80,8 +80,13 @@ func (v *visit) explain(no *refusal) error {
 		}
 		m = message{Heading: "There is nothing here"}
 	case strings.HasPrefix(v.r.URL.Path, "/sign-in") && no.Status == http.StatusServiceUnavailable:
-		if m, err := v.methods(); err == nil && m.Local {
-			return v.drawSignIn(no.Status, m, signInForm{Down: true, Back: ownPath(v.r.URL.Query().Get("return_to"))})
+		if m, err := v.methods(); err == nil && m.choice() {
+			q := v.r.URL.Query()
+			down := q.Get("provider")
+			if len(m.Providers) == 1 {
+				down = m.Providers[0].ID // the API takes the only one
+			}
+			return v.drawSignIn(no.Status, m, down, signInForm{Back: ownPath(q.Get("return_to"))})
 		}
 		m.Heading, m.Text, m.To = "Sign-in is not available", "Packstation can't reach single sign-on", v.signInAddress("/")
 	case no.Code == "forbidden":

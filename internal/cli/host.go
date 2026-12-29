@@ -82,12 +82,17 @@ func newInitCommand() *cobra.Command {
 		if group == "" && name == "" {
 			return errors.New("--admin-group or --admin-user cannot be empty")
 		}
+		if len(cfg.Providers()) > 0 {
+			if err := cfg.CheckProviders(); err != nil {
+				return err
+			}
+		}
 		var g access.Grant
 		var code, keys string
 		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
 			if name != "" {
 				g, code, err = access.InitLocal(ctx, tx, name, by)
-			} else {
+			} else if err = rememberProvider(ctx, tx, cfg, group); err == nil {
 				g, err = access.Init(ctx, tx, group, by)
 			}
 			if err != nil {
@@ -127,11 +132,30 @@ func newInitCommand() *cobra.Command {
 		fmt.Fprintf(cmd.OutOrStdout(), "members of the group %q are admins now (%s)\n", group, g.ID)
 		return nil
 	})
-	cmd.Flags().StringVar(&group, "admin-group", "", "group of the first admins, exactly as the identity provider names it")
+	cmd.Flags().StringVar(&group, "admin-group", "", "group of the first admins, exactly as the identity provider names it, with its groupPrefix in front")
 	cmd.Flags().StringVar(&name, "admin-user", "", "username of a new local user, for an installation without an identity provider")
 	cmd.MarkFlagsOneRequired("admin-group", "admin-user")
 	cmd.MarkFlagsMutuallyExclusive("admin-group", "admin-user")
 	return cmd
+}
+
+// rememberProvider makes sure that the members of the first admin group can sign in, unless there is an admin already.
+func rememberProvider(ctx context.Context, tx pgx.Tx, cfg config.Config, group string) error {
+	if admins, err := access.Admins(ctx, tx); err != nil || len(admins) > 0 {
+		return err
+	}
+	inPolicy, err := policyGroups(ctx, tx)
+	if err != nil {
+		return err
+	}
+	err = access.Remember(ctx, tx, group, inPolicy, configured(cfg)...)
+	if errors.As(err, new(*access.SourceError)) || errors.As(err, new(*access.PrefixError)) {
+		err = fmt.Errorf("%w. If the configuration is right, run packstation serve once, look for the reason in its log, and run this command again", err)
+	}
+	if err != nil {
+		return fmt.Errorf("members of the group %q could not sign in: %w", group, err)
+	}
+	return nil
 }
 
 // initKeys creates the CA for workers and proxies, and says what it did. It keeps a CA that is there.
@@ -406,8 +430,8 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 		} else {
 			fmt.Fprintf(out, "moved %d users from %s to %s and ended %d sessions, restart the server now\n", m.Users, from, to, m.Sessions)
 		}
-		if cfg.Auth.OIDC.Issuer != to {
-			fmt.Fprintf(cmd.ErrOrStderr(), "warning: auth.oidc.issuer is %q, change it to %q\n", cfg.Auth.OIDC.Issuer, to)
+		if !slices.ContainsFunc(cfg.Providers(), func(p config.AdditionalProvider) bool { return p.Issuer == to }) {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: no identity provider in the configuration has the issuer %q, change it there\n", to)
 		}
 		return nil
 	})

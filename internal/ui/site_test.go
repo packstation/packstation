@@ -93,7 +93,7 @@ func TestWithTheServer(t *testing.T) {
 		t.Fatalf("callback: %d %s %s", status, back, body)
 	}
 
-	revoke := regexp.MustCompile(`href="(/access\?revoke=([\w-]+))"[^>]*aria-label="Revoke Submitter from Everyone who signs in"`)
+	revoke := regexp.MustCompile(`href="(/access\?revoke=([\w-]+))"[^>]*aria-label="Revoke Submitter from Everyone"`)
 	_, _, body = do("GET", "/access", "")
 	if revoke.MatchString(body) || !strings.Contains(body, "Allow uploads for everyone") {
 		t.Fatalf("before: %s", body)

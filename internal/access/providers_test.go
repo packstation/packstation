@@ -46,9 +46,10 @@ func signIn(t *testing.T, db *pgxpool.Pool, p Provider, name string, groups ...s
 // Until somebody has signed in, a provider follows the configuration. After that, only a command can change it.
 func TestStartWithSeveralProviders(t *testing.T) {
 	db := dbtest.New(t)
+	var inPolicy []string
 	refused := func(all ...Provider) string {
 		t.Helper()
-		no, err := UseProviders(t.Context(), db, []string{"rule:ops"}, operator, all...)
+		no, err := UseProviders(t.Context(), db, inPolicy, operator, all...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +92,9 @@ func TestStartWithSeveralProviders(t *testing.T) {
 	step("another prefix", "", "a=* c=c:*", 0, provider("a", ""), provider("c", "c:"))
 	step("two swap their prefixes", "", "a=c:* c=*", 2, provider("a", "c:"), provider("c", ""))
 	step("back, and one is gone", "", "a=*", 1, provider("a", ""))
+	inPolicy = []string{"rule:ops"}
 	step("with a rule of the policy", "r used", "a=*", 0, provider("a", ""), provider("r", "rule:"))
+	inPolicy = nil
 	step("two again", "", "a=* b=b:*", 0, provider("a", ""), provider("b", "b:"))
 
 	// An admin gives a role before anybody has signed in.
@@ -181,6 +184,57 @@ func TestPrefixStays(t *testing.T) {
 			}
 			if _, err := signIn(t, db, corrected, "pat", "partner:devs"); errors.Is(err, ErrNoSource) != tt.refused {
 				t.Errorf("sign-in with the new prefix: %v", err)
+			}
+		})
+	}
+}
+
+// The names without a prefix belong to one provider too.
+func TestNoPrefixStays(t *testing.T) {
+	main, partner := provider("main", ""), provider("partner", "p:")
+	for name, tt := range map[string]struct {
+		group    string // has a role
+		inPolicy []string
+		stays    bool
+	}{
+		"a role":                   {"admins", nil, true},
+		"a role, like a prefix":    {"x:admins", nil, true},
+		"in the policy":            {"", []string{"admins"}, true},
+		"of the other one":         {"p:admins", nil, false},
+		"of the other, in a rule":  {"", []string{"p:admins", "local:everyone"}, false},
+		"of Packstation":           {"local:team", nil, false},
+		"nothing has been granted": {"", nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := dbtest.New(t)
+			start(t, db, main, partner)
+			if tt.group != "" {
+				if strings.HasPrefix(tt.group, "local:") {
+					change(t, db, func(tx pgx.Tx) error { _, err := RegisterGroup(t.Context(), tx, tt.group, "", operator); return err })
+				}
+				if _, err := grant(t, db, NewGrant{Role: "auditor", Group: tt.group}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			partnerStays := strings.HasPrefix(tt.group, "p:") || slices.Contains(tt.inPolicy, "p:admins")
+			for _, order := range [][]Provider{{provider("main", "m:"), provider("partner", "")}, {provider("partner", ""), provider("main", "m:")}} {
+				refused, err := UseProviders(t.Context(), db, tt.inPolicy, operator, order...)
+				prefix := (*PrefixError)(nil)
+				if err != nil || errors.As(refused["main"], &prefix) != tt.stays || tt.stays && prefix.Remembered != "" || (refused["partner"] != nil) != (tt.stays || partnerStays) {
+					t.Errorf("%v, %v", refused, err)
+				}
+			}
+			if tt.stays {
+				if u, err := signIn(t, db, provider("partner", ""), "eve", tt.group); !errors.Is(err, ErrNoSource) {
+					t.Errorf("the other provider without a prefix: %+v, %v", u, err)
+				}
+				if got := sourcesOf(t, db); !strings.HasPrefix(got, "main= ") {
+					t.Error(got)
+				}
+				start(t, db, provider("corrected", ""), partner)
+				if got := sourcesOf(t, db); got != "corrected=* partner=p:*" {
+					t.Errorf("a corrected issuer: %s", got)
+				}
 			}
 		})
 	}
@@ -487,5 +541,107 @@ func TestStartOfAnotherServer(t *testing.T) {
 		if u, err := signIn(t, db, second, "bob", "second:ops"); err != nil || !slices.Equal(u.Directory, []string{"second:ops"}) || slices.Contains(u.Groups, Everyone) {
 			t.Errorf("after the start of the new one: %+v, %v", u, err)
 		}
+	}
+}
+
+// With one provider, everybody is in the group unless the configuration says something else. It applies from the first
+// sign-in on.
+func TestEveryoneInTheConfiguration(t *testing.T) {
+	for _, tt := range []struct {
+		first, second *bool
+		alone         bool
+		want          string
+	}{
+		{nil, nil, true, "ada"},
+		{new(true), nil, true, "ada"},
+		{new(false), nil, true, ""},
+		{new(true), new(false), false, "ada"},
+		{new(false), new(true), false, "bob"},
+	} {
+		db := dbtest.New(t)
+		first, second := provider("first", ""), provider("second", "second:")
+		first.Everyone, second.Everyone = tt.first, tt.second
+		all := []Provider{first, second}
+		if tt.alone {
+			all = all[:1]
+		}
+		start(t, db, all...)
+		var in []string
+		for i, name := range []string{"ada", "bob"}[:len(all)] {
+			u, err := signIn(t, db, all[i], name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(u.Groups, Everyone) {
+				in = append(in, name)
+			}
+		}
+		if got := strings.Join(in, " "); got != tt.want {
+			t.Errorf("%+v: %q", tt, got)
+		}
+		start(t, db, provider("first", "")) // not set any more
+		if u, err := signIn(t, db, first, "ada"); err != nil || !slices.Contains(u.Groups, Everyone) {
+			t.Errorf("%+v, then not set: %+v, %v", tt, u, err)
+		}
+	}
+}
+
+// A command records the provider of the first admins, while a server can run with another configuration.
+func TestRemember(t *testing.T) {
+	main, partner := provider("main", ""), provider("partner", "p:")
+	for name, tt := range map[string]struct {
+		before func(t *testing.T, db *pgxpool.Pool)
+		group  string
+		all    []Provider
+		want   string // what is stored
+		is     func(error) bool
+	}{
+		"a new database":              {nil, "p:admins", []Provider{partner}, "partner=p:", nil},
+		"the second one":              {nil, "p:admins", []Provider{main, partner}, "partner=p:", nil},
+		"without a prefix":            {nil, "admins", []Provider{main, partner}, "", nil},
+		"no provider":                 {nil, "p:admins", nil, "", nil},
+		"a group of Packstation":      {nil, "local:admins", []Provider{partner}, "", nil},
+		"no provider for this group":  {nil, "admins", []Provider{partner}, "", func(err error) bool { return strings.Contains(err.Error(), "begin with a prefix: p:") }},
+		"a server runs with only one": {func(t *testing.T, db *pgxpool.Pool) { start(t, db, provider("main", "m:")) }, "p:admins", []Provider{main, partner}, "main=m:* partner=p:", nil},
+		"a server runs with both":     {func(t *testing.T, db *pgxpool.Pool) { start(t, db, main, partner) }, "p:admins", []Provider{main, partner}, "main=* partner=p:*", nil},
+		"it has another prefix":       {func(t *testing.T, db *pgxpool.Pool) { start(t, db, main, provider("partner", "x:")) }, "p:admins", []Provider{main, partner}, "main=* partner=x:*", func(err error) bool { return errors.As(err, new(*PrefixError)) }},
+		"another one has the prefix":  {func(t *testing.T, db *pgxpool.Pool) { start(t, db, main, provider("other", "p:")) }, "p:admins", []Provider{main, partner}, "main=* other=p:*", func(err error) bool { return errors.As(err, new(*SourceError)) }},
+		"another one without a prefix": {func(t *testing.T, db *pgxpool.Pool) { start(t, db, provider("other", ""), partner) }, "admins", []Provider{main, partner}, "other=* partner=p:*", func(err error) bool {
+			return errors.As(err, new(*SourceError))
+		}},
+		"the prefix is in use": {func(t *testing.T, db *pgxpool.Pool) {
+			if _, err := grant(t, db, NewGrant{Role: "auditor", Group: "p:ops"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "p:admins", []Provider{main, partner}, "", func(err error) bool { return errors.Is(err, ErrPrefixUsed) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := dbtest.New(t)
+			if tt.before != nil {
+				tt.before(t, db)
+			}
+			err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return Remember(t.Context(), tx, tt.group, nil, tt.all...) })
+			if (err != nil) != (tt.is != nil) || err != nil && !tt.is(err) {
+				t.Errorf("got %v", err)
+			}
+			if got := sourcesOf(t, db); got != tt.want {
+				t.Errorf("%q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	// The group works from the first start on, and one that runs without a prefix goes on.
+	db := dbtest.New(t)
+	start(t, db, main)
+	change(t, db, func(tx pgx.Tx) error { return Remember(t.Context(), tx, "p:admins", nil, main, partner) })
+	if _, err := grant(t, db, NewGrant{Role: Admin, Group: "p:admins"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signIn(t, db, main, "bob", "devs"); err != nil {
+		t.Errorf("first sign-in at the running server: %v", err)
+	}
+	start(t, db, main, partner)
+	if u, err := signIn(t, db, partner, "ada", "p:admins"); err != nil || !u.Can(RBACManage) {
+		t.Errorf("the first admin: %+v, %v", u, err)
 	}
 }

@@ -25,7 +25,7 @@ type Main struct {
 	Stores       map[string]Check
 	Certificates map[string]func() time.Time // when they end. The ones of workers are in the database.
 	Failed       *Counter                    // attempts, with the labels kind and scanner
-	ProviderUp   *bool                       // whether the identity provider is in use, nil if there is none
+	Providers    map[string]bool             // by the ID of each identity provider, whether it is in use
 	Log          *slog.Logger
 }
 
@@ -60,14 +60,7 @@ func (m *Main) Write(ctx context.Context, p *Page) {
 		certificates["worker"] = *v.workersEnd
 	}
 	Certificates(p, certificates)
-	reached := map[string]float64{}
-	for name, ok := range up {
-		reached[name] = 0
-		if ok {
-			reached[name] = 1
-		}
-	}
-	p.Gauge("packstation_dependency_up", "Whether the database and the stores can be reached.", by("dependency", reached)...)
+	p.Gauge("packstation_dependency_up", "Whether the database and the stores can be reached.", by("dependency", ones(up))...)
 	if up["database"] {
 		p.Gauge("packstation_jobs", "Jobs that are waiting or running.", v.jobs...)
 		p.Gauge("packstation_job_oldest_waiting_seconds", "Age of the oldest job that is waiting.", v.oldest...)
@@ -79,12 +72,8 @@ func (m *Main) Write(ctx context.Context, p *Page) {
 	for _, labels := range v.kinds {
 		m.Failed.Add(labels, 0)
 	}
-	if m.ProviderUp != nil {
-		up := Sample{Labels: Labels("provider", "default")} // the label is for several providers later
-		if *m.ProviderUp {
-			up.Value = 1
-		}
-		p.Gauge("packstation_identity_provider_up", "Whether the identity provider is in use. It is not if the database was used with another issuer.", up)
+	if len(m.Providers) > 0 {
+		p.Gauge("packstation_identity_provider_up", "Whether the identity provider is in use. It is not if it does not fit to the database, and the log says why.", by("provider", ones(m.Providers))...)
 	}
 	p.Counter("packstation_job_failed_attempts_total", "Attempts of jobs that have failed.", m.Failed)
 }
@@ -100,6 +89,17 @@ func Certificates(p *Page, ends map[string]time.Time) {
 
 // Seconds is a time in full seconds.
 func Seconds(d time.Duration) float64 { return math.Round(d.Seconds()) }
+
+// ones has 1 for true.
+func ones(all map[string]bool) map[string]float64 {
+	values := map[string]float64{}
+	for name, ok := range all {
+		if values[name] = 0; ok {
+			values[name] = 1
+		}
+	}
+	return values
+}
 
 func by(label string, values map[string]float64) (all []Sample) {
 	for _, name := range slices.Sorted(maps.Keys(values)) {

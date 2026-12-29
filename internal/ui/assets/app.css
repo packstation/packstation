@@ -422,6 +422,8 @@ a.line { width: fit-content; padding-block: 2px; } /* 24px for a finger */
 .line > a { display: inline-block; padding-block: 2px; }
 .table small + .line { margin-top: var(--space-2xs); }
 .gap-over { margin-top: var(--space-lg); }
+.ways { display: grid; gap: var(--space-sm); width: 100%; }
+.away-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); min-height: var(--control); padding-inline: var(--space-sm); border: 1px dashed var(--color-outline); border-radius: var(--radius); }
 .adding { display: grid; gap: var(--space-2xs); }
 .adding > .btn { justify-self: start; margin-top: var(--space-sm); }
 .back { display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: 24px; margin-bottom: var(--space-sm); color: var(--color-muted); text-decoration: none; }
