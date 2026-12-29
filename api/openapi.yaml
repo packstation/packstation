@@ -1410,6 +1410,13 @@ paths:
           in: query
           description: Only submissions whose uploader was in this group at the time of the upload
           schema: {$ref: "#/components/schemas/GroupName"}
+        - name: uploaded_by
+          in: query
+          description: >-
+            Only submissions where this text is a part of the name or username of the uploader, or of the name or display
+            name of a group that the uploader was in at the time of the upload. The search is not case-sensitive. An email
+            address only matches as a whole. `local:everyone` never matches.
+          schema: {type: string, minLength: 2, maxLength: 255, examples: [research]}
         - name: requested_destination
           in: query
           schema: {type: string, minLength: 1, maxLength: 255, examples: [main]}

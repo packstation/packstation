@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/submission"
 	"github.com/packstation/packstation/internal/workflow"
 )
@@ -226,6 +228,51 @@ func TestListSubmissions(t *testing.T) {
 		}
 	}
 	expect(t, "without a role", call(t, h, "zoe", "GET", submissions, ""), 403, "forbidden")
+}
+
+func TestSubmissionsUploadedBy(t *testing.T) {
+	h, db := newUploads(t)
+	ids := map[string]string{}
+	for _, name := range []string{"ada", "eve", "liz", "bot"} {
+		ids[name] = create(t, h, name+":staff", name)
+	}
+	for _, q := range []string{
+		"UPDATE users SET name = 'Ada Lovelace', email = 'Ada.L@mail.example.org' WHERE id = (SELECT uploader FROM submissions WHERE filename = 'ada')",
+		"UPDATE users SET name = 'Eve 100%' WHERE id = (SELECT uploader FROM submissions WHERE filename = 'eve')",
+		"INSERT INTO users (id, issuer, claim, subject, name) VALUES ('usr_liz', 'local', 'sub', 'e.smith', 'Liz'), ('usr_bot', 'service', 'sub', 'svc_1', 'Nightly build')",
+		"INSERT INTO groups (id, name, display_name, seen) VALUES ('grp_1', 'research/lab', 'Physics', true), ('grp_2', 'local:cats', NULL, true), ('grp_3', 'local:dogs', NULL, true)",
+		"UPDATE submissions SET uploader = 'usr_' || filename WHERE filename IN ('liz', 'bot')",
+		"UPDATE submissions SET uploader_groups = '{research/lab,local:everyone}' WHERE filename = 'ada'",
+		"UPDATE submissions SET uploader_groups = '{staff,local:cats,local:everyone}' WHERE filename = 'eve'",
+		"UPDATE submissions SET uploader_groups = '{local:dogs}' WHERE filename = 'liz'",
+		"UPDATE submissions SET uploader_groups = '{}' WHERE filename = 'bot'",
+	} {
+		dbtest.AsOwner(t, db, q)
+	}
+	expect(t, "limited releaser", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"some","uploads_from":{"groups":["staff"]}}`), 201, "")
+	for _, tt := range []struct{ who, text, want string }{
+		{admin, "LOVE", "ada"}, {admin, "a l", "ada"}, {admin, "0%", "eve"}, {admin, "%%", ""}, {admin, "__", ""},
+		{admin, "SMITH", "liz"}, {admin, "nightly", "bot"}, {admin, "svc_1", ""}, {admin, "usr_", ""},
+		{admin, "ada.l@MAIL.example.org", "ada"}, {admin, "ada.l@mail.example.or", ""}, {admin, "mail.example", ""}, {admin, "@mail.example.org", ""},
+		{admin, "rch/L", "ada"}, {admin, "physic", "ada"}, {admin, "staff", "eve"}, {admin, "research/lab", "ada"},
+		{admin, "cat", "eve"}, {admin, "cal", ""}, {admin, "local:", "liz eve"}, {admin, "Local:do", "liz"},
+		{admin, "everyone", ""}, {admin, "local:everyone", ""}, {admin, "nobody", ""},
+		{"kim:some", "local:", "eve"}, {"kim:some", "love", ""}, {"kim:some", "eve", "eve"},
+		{"ada:staff", "ada", "ada"}, {"ada:staff", "eve", ""}, {"ada:staff", "staff", ""}, {"ada:staff", "physics", "ada"},
+	} {
+		a := call(t, h, tt.who, "GET", submissions+"?uploaded_by="+url.QueryEscape(tt.text), "")
+		if got := names(a, "filename"); a.Code != 200 || got != tt.want {
+			t.Errorf("%s %q: %d [%s], want [%s]", tt.who, tt.text, a.Code, got, tt.want)
+		}
+	}
+	a := call(t, h, admin, "GET", submissions+"?uploaded_by=local:&uploader_group=staff&filename=e", "")
+	if got := names(a, "filename"); got != "eve" {
+		t.Errorf("with other filters: [%s]", got)
+	}
+	for _, query := range []string{"uploaded_by=", "uploaded_by=a", "uploaded_by=%C3%A4", "uploaded_by=a%00b", "uploaded_by=ada&uploaded_by=eve", "uploaded_by=" + strings.Repeat("a", 256)} {
+		expect(t, query[:min(len(query), 40)], call(t, h, admin, "GET", submissions+"?"+query, ""), 400, "bad_request")
+	}
+	expect(t, "two characters", call(t, h, admin, "GET", submissions+"?uploaded_by=%C3%A4%C3%A4", ""), 200, "")
 }
 
 func TestSubmissionOfSomebodyElse(t *testing.T) {

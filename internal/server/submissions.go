@@ -145,7 +145,7 @@ func (a *api) listSubmissions(w http.ResponseWriter, r *http.Request, c caller) 
 	q := r.URL.Query()
 	f := submission.Filter{
 		States: q["state"], Uploader: q.Get("uploader"), Filename: q.Get("filename"), Digest: q.Get("digest"),
-		UploaderGroup: q.Get("uploader_group"), Destination: q.Get("requested_destination"), OldestFirst: q.Get("order") == "oldest",
+		UploaderGroup: q.Get("uploader_group"), UploadedBy: q.Get("uploaded_by"), Destination: q.Get("requested_destination"), OldestFirst: q.Get("order") == "oldest",
 	}
 	for _, s := range f.States {
 		if !slices.Contains(workflow.States, workflow.State(s)) {
@@ -157,6 +157,9 @@ func (a *api) listSubmissions(w http.ResponseWriter, r *http.Request, c caller) 
 	}
 	if f.Digest != "" && !sha256Pattern.MatchString(f.Digest) {
 		return badRequest("digest must be a SHA-256 with 64 hexadecimal digits in lower case.")
+	}
+	if f.UploadedBy != "" && utf8.RuneCountInString(f.UploadedBy) < 2 {
+		return badRequest("uploaded_by must have 2 to 255 characters.")
 	}
 	if !slices.Contains([]string{"", "newest", "oldest"}, q.Get("order")) {
 		return badRequest("order must be newest or oldest.")
