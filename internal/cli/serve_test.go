@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -1265,6 +1266,106 @@ func TestCreateLocalKey(t *testing.T) {
 	}
 	if _, err := run(t, "ca", "create"); err == nil || !strings.Contains(err.Error(), "keysDir: "+path) {
 		t.Errorf("a broken key: %v", err)
+	}
+}
+
+func TestInitWithAWorker(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	if _, err := run(t, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := run(t, "init", "--admin-user", "jane", "--worker", "scanner-1"); err == nil || !strings.Contains(err.Error(), "keysDir") {
+		t.Errorf("without keysDir: %v", err)
+	}
+	dir := t.TempDir()
+	t.Setenv("PACKSTATION_KEYS_DIR", dir)
+	t.Setenv("PACKSTATION_INTERNAL_LISTEN", freeAddress(t))
+	there := filepath.Join(dir, "there")
+	if err := os.WriteFile(there, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for what, args := range map[string][]string{
+		"a name with a space":   {"--worker", "scanner 1"},
+		"an empty name":         {"--worker="},
+		"a file, but no worker": {"--join-token-file", filepath.Join(dir, "new")},
+		"a file that is there":  {"--worker", "scanner-1", "--join-token-file", there},
+	} {
+		if out, err := run(t, append([]string{"init", "--admin-user", "jane"}, args...)...); err == nil {
+			t.Errorf("%s: %q", what, out)
+		}
+	}
+	if left, _ := os.ReadFile(there); string(left) != "mine" { //nolint:gosec // a file of this test
+		t.Errorf("init replaced a file with %q", left)
+	}
+	var found int
+	if err := conn.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM components) + (SELECT count(*) FROM local_users)").Scan(&found); err != nil || found != 0 {
+		t.Errorf("the failed attempts left %d rows, %v", found, err)
+	}
+
+	joins := func(value, name, scanners string) {
+		t.Helper()
+		var got string
+		hash := sha256.Sum256([]byte(strings.TrimSpace(value)))
+		if err := conn.QueryRow(t.Context(), "SELECT c.name || ' ' || array_to_string(c.scanners, ' ') FROM components c JOIN join_tokens t ON t.component_id = c.id WHERE t.hash = $1 AND t.used_at IS NULL AND t.expires_at > now()", hash[:]).Scan(&got); err != nil || got != name+" "+scanners {
+			t.Errorf("the join token of %s is for %q, %v", name, got, err)
+		}
+	}
+	out, err := run(t, "init", "--admin-user", "jane", "--worker", "scanner-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, value, _ := strings.Cut(out, "join token: ")
+	value, _, _ = strings.Cut(value, "\n")
+	joins(value, "scanner-1", "clamav")
+
+	if _, err := conn.Exec(t.Context(), "DELETE FROM grants"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "init", "--admin-user", "joe", "--worker", "scanner-1"); err == nil || !strings.Contains(err.Error(), "is registered") {
+		t.Errorf("the same name: %v", err)
+	}
+
+	// Another policy, and a transaction that fails only at its end
+	for _, sql := range []string{
+		`INSERT INTO policy_versions (version, document) SELECT version + 1, replace(replace(document, 'required: [clamav]', 'required: [clamav, second]'), 'clamav: 48h', E'clamav: 48h\n    second: 48h') FROM policy_versions`,
+		`CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'refused at the end'; END $$`,
+		`CREATE CONSTRAINT TRIGGER refuse AFTER INSERT ON components DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse()`,
+	} {
+		if _, err := conn.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(dir, "sub", "join-token")
+	if _, err := run(t, "init", "--admin-user", "joe", "--worker", "scanner-2", "--join-token-file", file); err == nil || !strings.Contains(err.Error(), "refused at the end") {
+		t.Errorf("a transaction that fails: %v", err)
+	}
+	if _, err := os.Stat(file); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the file of a failed attempt: %v", err)
+	}
+	if _, err := conn.Exec(t.Context(), "DROP TRIGGER refuse ON components"); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run(t, "init", "--admin-user", "joe", "--worker", "scanner-2", "--join-token-file", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(file) //nolint:gosec // a file of this test
+	if err != nil {
+		t.Fatal(err)
+	}
+	joins(string(content), "scanner-2", "clamav second")
+	if strings.Contains(out, strings.TrimSpace(string(content))) || !strings.Contains(out, file) {
+		t.Errorf("with a file: %q", out)
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the mode of the file: %v", err)
 	}
 }
 
