@@ -350,7 +350,7 @@ func TestReleasedFile(t *testing.T) {
 func TestRevokeRelease(t *testing.T) {
 	for count, want := range map[string]string{"0": "", "1": ". Downloaded once, and that copy stays.", "6": ". Downloaded 6 times, and those copies stay.", "null": ". Copies already downloaded stay."} {
 		h, _, _ := newUI(t, revokeAnswers(count))
-		has(t, "question", text(ask(h, "GET", "/files/sub_1?revoke")), "Revoke this release? a.bin This cannot be undone"+want+" Reason The uploader reads this Revoke Keep")
+		has(t, "question", text(ask(h, "GET", "/files/sub_1?revoke")), "Revoke this release? a.bin This cannot be undone"+want+" Reason The uploader and the recipients can read this Revoke Keep")
 	}
 
 	answers := revokeAnswers("1")

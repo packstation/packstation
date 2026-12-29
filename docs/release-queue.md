@@ -94,7 +94,7 @@ If the server log shows `these are not the bytes that were uploaded`, the bytes 
 
 ## Revoke a release
 
-Open the released file, select **Revoke** and enter a reason. The uploader can read it. New downloads are refused at once, and running downloads end within a minute. Copies that were already downloaded are not affected. This cannot be undone: to share the file again, upload it again.
+Open the released file, select **Revoke** and enter a reason. The uploader and the recipients can read it. New downloads are refused at once, and running downloads end within a minute. Copies that were already downloaded are not affected. This cannot be undone: to share the file again, upload it again.
 
 With the API, `$release` is the `release_id` of the submission:
 
