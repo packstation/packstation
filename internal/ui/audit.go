@@ -82,6 +82,8 @@ var actions = []actionGroup{
 		{"instance.restore", "Restored from backup"},
 		{"instance.finish_restore", "Restore mode ended"},
 		{"instance.move", "Database moved"},
+		{"identity_provider.move", "Identity provider moved"},
+		{"identity_provider.replace", "Identity provider replaced"},
 	}},
 }
 

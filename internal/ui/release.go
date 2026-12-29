@@ -142,7 +142,7 @@ func (p filePage) Risk() string {
 		return s.Text
 	}
 	if p.away() {
-		return "The identity provider of the uploader is not in use any more"
+		return "The identity provider of the uploader was removed or changed"
 	}
 	return ""
 }

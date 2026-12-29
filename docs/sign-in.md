@@ -29,7 +29,7 @@ See [Configuration](configuration.md#sign-in) for all settings.
 Choose `issuer` and `userIdClaim` before the first sign-in:
 
 - **After a change of `userIdClaim`,** each user gets a new account at the next sign-in. Roles granted to a group still apply. Grant roles to single users again, and block users again who were blocked. Files that were uploaded with the old accounts can only be released with the `self_release` role.
-- **After a change of `issuer`,** users of the provider can't sign in, and the log shows both issuers. Local users and service accounts still work.
+- **After a change of `issuer`,** users of the provider can't sign in, and the log shows both issuers. Local users and service accounts still work. If it's the same provider with a new URL, [move the users](#change-the-address-of-the-provider). For another provider, see [Change to another provider](#change-to-another-provider).
 
 ### Tokens without groups
 
@@ -253,6 +253,57 @@ packstation block-user ada@example.org
 The user can be an email address, a Packstation user ID, a username, or the user ID of the provider. A Packstation user ID always takes precedence. If an email address, username or provider ID matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to undo any block.
 
 After a block is undone, the user has to sign in again in the browser.
+
+## Change the address of the provider
+
+If your provider gets a new issuer URL, for example because of a new host name, users keep their roles and files when you do this:
+
+1. **Set the new address** in `auth.oidc.issuer`.
+2. **Move the users** on the host. Use both issuers exactly as in the configuration:
+
+    ```bash
+    packstation move-sign-in https://old.example.org https://sso.example.org
+    ```
+
+3. **Restart Packstation.**
+
+All users of the provider have to sign in again. Until the uploader of a file has done that, a release of the file requires the `self_release` role, and the policy doesn't release it automatically.
+
+If you restart first, users of the provider can't sign in, and the log shows both issuers. Run the command and restart again.
+
+> [!WARNING]
+> Use the command like this only if it's the same provider with the same users. Otherwise a user of the new provider with the same user ID gets the account of the old user. See [Change to another provider](#change-to-another-provider).
+
+After you restore a backup from before the change, run the command again. In restore mode, run it after `packstation restored`.
+
+## Change to another provider
+
+Use this to replace the provider, or to go from a test provider to the real one. All users of the new provider get new accounts.
+
+1. **Configure the new provider** in `auth.oidc`.
+2. **Replace the old one** on the host:
+
+    ```bash
+    packstation move-sign-in --new-users https://old.example.org https://sso.example.org
+    ```
+
+    The command lists the roles, memberships and policy rules of groups and the blocked users, and asks before it changes anything. In a script, use `--yes`.
+
+3. **Restart Packstation.**
+
+> [!WARNING]
+> Groups are identified by name. Users in a group with the same name at the new provider get its roles, and can download files that were released to it. The rules of the [policy](policy.md) that name the group apply to them too, so their uploads can be released automatically. If the group `admins` has the role `admin`, check who is in `admins` at the new provider first.
+
+What changes:
+
+- **Users of the old provider** can't sign in any more. Their files can only be released with the `self_release` role. Roles granted to single users don't apply to the new accounts.
+- **Blocked users** get a new account that isn't blocked. Block them at the new provider, or again in Packstation after their first sign-in.
+- **Files of service accounts** from before the change also require `self_release` if a group of the provider is responsible for the account. If a user of the old provider is responsible, this also applies to new files, until you name someone else.
+- **Local users and service accounts** can sign in and upload as before.
+
+To go back, run the command again with the two issuers swapped, change the configuration and restart. The users of the first provider then have their accounts and roles again. Files of service accounts from before that, with a group of the provider as responsible, still require `self_release`.
+
+After you restore a backup from before the change, run the command again. In restore mode, run it after `packstation restored`.
 
 ## Provider outage
 

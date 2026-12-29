@@ -533,6 +533,14 @@ func asBrowsersSendIt(address string) bool {
 // HasProvider reports whether users of an identity provider can sign in.
 func (c Config) HasProvider() bool { return c.Auth.OIDC.Issuer != "" }
 
+// CheckIssuer reports an address that cannot be the one of an identity provider.
+func CheckIssuer(s string) error {
+	if u, err := url.Parse(s); err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+		return fmt.Errorf("%q is not a URL such as https://sso.example.org", s)
+	}
+	return nil
+}
+
 func (o OIDC) check() error {
 	if o.Issuer == "" || len(o.APIAudiences) == 0 || slices.Contains(o.APIAudiences, "") {
 		return errors.New("set issuer and apiAudiences")
@@ -540,9 +548,10 @@ func (o OIDC) check() error {
 	if o.UserIDClaim == "" || o.GroupsClaim == "" {
 		return errors.New("userIdClaim and groupsClaim cannot be empty")
 	}
-	if u, err := url.Parse(o.Issuer); err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
-		return fmt.Errorf("issuer: %q is not a URL such as https://sso.example.org", o.Issuer)
-	} else if u.Scheme == "http" && !o.AllowHTTP {
+	if err := CheckIssuer(o.Issuer); err != nil {
+		return fmt.Errorf("issuer: %w", err)
+	}
+	if strings.HasPrefix(o.Issuer, "http:") && !o.AllowHTTP {
 		return errors.New("issuer: the keys of the provider would arrive unprotected, use https:// or set allowHttp")
 	}
 	return nil

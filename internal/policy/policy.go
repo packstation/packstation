@@ -92,6 +92,19 @@ func (p *Policy) Groups() []string {
 	return slices.Compact(all)
 }
 
+// RulesByGroup returns the names of the rules for each group that they name, as uploaders or in the audience.
+func (p *Policy) RulesByGroup() map[string][]string {
+	rules := map[string][]string{}
+	for _, r := range p.Rules {
+		for _, g := range slices.Concat(r.UploaderGroups, r.AudienceGroups) {
+			if !slices.Contains(rules[g], r.Name) {
+				rules[g] = append(rules[g], r.Name)
+			}
+		}
+	}
+	return rules
+}
+
 // Problem is something wrong with a document. Field is a path such as rules[0].release, or empty.
 type Problem struct {
 	Field   string `json:"field"`

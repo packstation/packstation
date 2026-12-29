@@ -1,10 +1,15 @@
 package access_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	. "github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/auth"
@@ -185,4 +190,258 @@ func TestIdentifyWithTwoProviders(t *testing.T) {
 	if u := identify(t, db, token(first, "sub")); u.ID != ada {
 		t.Errorf("back again: %s, want %s", u.ID, ada)
 	}
+}
+
+// The same provider with a new address. Nobody can check that it is the same one, so a file is away until its people have
+// signed in again.
+func TestMoveSource(t *testing.T) {
+	db := dbtest.New(t)
+	const from, to, claim = "https://sso", "https://new", "sub"
+	if err := UseProvider(t.Context(), db, &Provider{from, claim}); err != nil {
+		t.Fatal(err)
+	}
+	token := func(issuer, name string) auth.Token {
+		return auth.Token{Issuer: issuer, Claim: claim, Subject: name, Groups: []string{"ops"}}
+	}
+	ada, eve := identify(t, db, token(from, "ada")).ID, identify(t, db, token(from, "eve")).ID
+	jane, rob := localUser(t, db, "jane", ""), localUser(t, db, "rob", "")
+	if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: rob}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := addMember(t, db, create(t, db, "local:eve").ID, eve, ""); err != nil {
+		t.Fatal(err)
+	}
+	for name, uploader := range map[string]string{
+		"ada": ada, "eve": eve, "jane": jane, "for-ada": service(t, db, "for-ada", Limit{Users: []string{ada}}).ID,
+		"for-eve": service(t, db, "for-eve", Limit{Groups: []string{"local:eve"}}).ID, "for-ops": service(t, db, "for-ops", Limit{Groups: []string{"ops"}}).ID,
+	} {
+		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+			VALUES ($1, $2, '{}', 'f', '{main}', now(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, user := range []string{ada, jane} {
+		if _, err := db.Exec(t.Context(), "INSERT INTO sessions (id_hash, user_id, client_id, token_at, token_expires_at, created_at, seen_at) VALUES (sha256($1::bytea), $2, '', now(), now(), now(), now())", []byte(user), user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func(name, want string) {
+		t.Helper()
+		if got := releasable(t, db, identifyLocal(t, db, rob)); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+	list("before", "ada eve for-ada for-eve for-ops jane")
+
+	move := func(from, to string) (m Moved, err error) {
+		err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) { m, err = Move(t.Context(), tx, from, to, operator); return err })
+		return m, err
+	}
+	for _, tt := range []struct {
+		from, to string
+		want     error
+	}{{"https://other", to, ErrUnknownSource}, {from, from, ErrSourceExists}, {Local, to, ErrUnknownSource}, {from, Local, ErrSourceExists}} {
+		if _, err := move(tt.from, tt.to); !errors.Is(err, tt.want) {
+			t.Errorf("%s to %s: %v", tt.from, tt.to, err)
+		}
+	}
+	list("refused", "ada eve for-ada for-eve for-ops jane")
+	if m, err := move(from, to); err != nil || m.Users != 2 || m.Sessions != 1 || m.Groups != nil {
+		t.Fatalf("moved %+v, %v", m, err)
+	}
+	var left string
+	if err := db.QueryRow(t.Context(), "SELECT string_agg(user_id, ' ') FROM sessions").Scan(&left); err != nil || left != jane {
+		t.Errorf("sessions of %q are left, %v", left, err)
+	}
+	var details string
+	if err := db.QueryRow(t.Context(), "SELECT details::text FROM audit_events WHERE action = 'identity_provider.move'").Scan(&details); err != nil ||
+		details != `{"users": 2, "issuer": "https://new", "ended_sessions": 1, "previous_issuer": "https://sso"}` {
+		t.Errorf("event %s, %v", details, err)
+	}
+
+	// The server still runs with the old address.
+	for _, name := range []string{"ada", "somebody-new"} {
+		if u, err := Identify(t.Context(), db, token(from, name), false); !errors.Is(err, ErrNoSource) {
+			t.Errorf("%s with the old address: %+v, %v", name, u, err)
+		}
+	}
+	list("before the restart", "jane")
+	if err := UseProvider(t.Context(), db, &Provider{to, claim}); err != nil {
+		t.Fatal(err)
+	}
+	list("after the restart", "for-ops jane")
+	if u, err := Identify(t.Context(), db, token(to, "ada"), false); err != nil || u.ID != ada {
+		t.Errorf("ada is %s, %v", u.ID, err)
+	}
+	list("ada is back", "ada for-ada for-ops jane")
+	if u, err := Identify(t.Context(), db, token(to, "eve"), true); err != nil || u.ID != eve {
+		t.Errorf("eve is %s, %v", u.ID, err)
+	}
+	list("all are back", "ada eve for-ada for-eve for-ops jane")
+}
+
+// A browser signs in while the command runs. Its session has the refresh token of the old address.
+func TestMoveSourceDuringASignIn(t *testing.T) {
+	for name, move := range map[string]func(context.Context, pgx.Tx) (Moved, error){
+		"move": func(ctx context.Context, tx pgx.Tx) (Moved, error) {
+			return Move(ctx, tx, "https://sso", "https://new", operator)
+		},
+		"replace": func(ctx context.Context, tx pgx.Tx) (Moved, error) {
+			return Replace(ctx, tx, "https://sso", "https://new", nil, operator)
+		},
+	} {
+		db := dbtest.New(t)
+		if err := UseProvider(t.Context(), db, &Provider{"https://sso", "sub"}); err != nil {
+			t.Fatal(err)
+		}
+		ada := identify(t, db, auth.Token{Claim: "sub", Subject: "ada"}).ID
+		signIn, err := db.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer signIn.Rollback(context.Background()) //nolint:errcheck // done before, if the test has passed
+		for _, q := range []string{"SELECT FROM users WHERE id = $1 FOR SHARE", "INSERT INTO sessions (id_hash, user_id, client_id, token_at, token_expires_at, created_at, seen_at) VALUES ('x', $1, '', now(), now(), now(), now())"} {
+			if _, err := signIn.Exec(t.Context(), q, ada); err != nil {
+				t.Fatal(err)
+			}
+		}
+		moved := make(chan error, 1)
+		go func() {
+			moved <- pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+				m, err := move(t.Context(), tx)
+				if err == nil && m.Sessions != 1 {
+					err = fmt.Errorf("ended %d sessions", m.Sessions)
+				}
+				return err
+			})
+		}()
+		for end, waits := time.Now().Add(20*time.Second), false; !waits; time.Sleep(10 * time.Millisecond) {
+			if err := db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").Scan(&waits); err != nil || time.Now().After(end) {
+				t.Fatalf("%s does not wait for the sign-in, %v", name, err)
+			}
+		}
+		if err := signIn.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-moved; err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Another provider gets the names of the groups. The groups can have other members there, so the files from before stay
+// away, and only the files from then on count.
+func TestReplaceSource(t *testing.T) {
+	db := dbtest.New(t)
+	const from, to, claim = "https://sso", "https://new", "sub"
+	use := func(issuer string) error { return UseProvider(t.Context(), db, &Provider{issuer, claim}) }
+	token := func(issuer, name string) auth.Token {
+		return auth.Token{Issuer: issuer, Claim: claim, Subject: name, Groups: []string{"ops"}}
+	}
+	replace := func(from, to string) (m Moved, err error) {
+		err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
+			m, err = Replace(t.Context(), tx, from, to, map[string][]string{"ops": {"b", "a"}, "local:team": {"a"}}, operator)
+			return err
+		})
+		return m, err
+	}
+	if err := use(from); err != nil {
+		t.Fatal(err)
+	}
+	ada, jane, rob := identify(t, db, token(from, "ada")).ID, localUser(t, db, "jane", ""), localUser(t, db, "rob", "")
+	for _, n := range []NewGrant{{Role: "releaser", UserID: rob}, {Role: "auditor", Group: "ops"}, {Role: "admin", UserID: ada}} {
+		if _, err := grant(t, db, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := addMember(t, db, create(t, db, "local:team").ID, "", "ops"); err != nil {
+		t.Fatal(err)
+	}
+	onFile, onAccount, team := service(t, db, "on-file", Limit{Users: []string{jane}}).ID, service(t, db, "on-account", Limit{Groups: []string{"ops"}}).ID, service(t, db, "team", Limit{Groups: []string{"local:team"}}).ID
+	upload := func(when string) {
+		t.Helper()
+		for name, uploader := range map[string]string{"ada": ada, "jane": jane, "file": onFile, "account": onAccount, "team": team} {
+			groups := []string{}
+			if name == "file" {
+				groups = []string{"ops"}
+			}
+			if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, responsible_groups, filename, requested_destinations, created_at, state, state_changed_at)
+				VALUES ($1, $2, '{}', $3, 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+"-"+name, uploader, groups); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	list := func(what, want string) {
+		t.Helper()
+		if got := releasable(t, db, identifyLocal(t, db, rob)); got != want {
+			t.Errorf("%s: %q, want %q", what, got, want)
+		}
+	}
+	upload("1")
+	list("before", "1-account 1-ada 1-file 1-jane 1-team")
+	if _, err := db.Exec(t.Context(), "INSERT INTO sessions (id_hash, user_id, client_id, token_at, token_expires_at, created_at, seen_at) VALUES ('x', $1, '', now(), now(), now(), now())", ada); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := replace(to, from); !errors.Is(err, ErrUnknownSource) {
+		t.Errorf("from an unknown one: %v", err)
+	}
+	if _, err := replace(from, from); !errors.Is(err, ErrSourceExists) {
+		t.Errorf("the same twice: %v", err)
+	}
+	m, err := replace(from, to)
+	if err != nil || m.Users != 1 || m.Sessions != 1 || fmt.Sprint(m.Groups) != "[auditor: ops member of local:team: ops policy rule a: ops policy rule b: ops]" {
+		t.Fatalf("replaced %+v, %v", m, err)
+	}
+	var details string
+	if err := db.QueryRow(t.Context(), "SELECT details::text FROM audit_events WHERE action = 'identity_provider.replace'").Scan(&details); err != nil ||
+		details != `{"users": 1, "groups": ["auditor: ops", "member of local:team: ops", "policy rule a: ops", "policy rule b: ops"], "issuer": "https://new", "ended_sessions": 1, "previous_issuer": "https://sso"}` {
+		t.Errorf("event %s, %v", details, err)
+	}
+	refused := func(what, issuer string) {
+		t.Helper()
+		if u, err := Identify(t.Context(), db, token(issuer, "ada"), false); !errors.Is(err, ErrNoSource) {
+			t.Errorf("%s: %+v, %v", what, u, err)
+		}
+	}
+	refused("the old one", from)
+	if other := (*SourceError)(nil); !errors.As(use(from), &other) || other.Expected != to {
+		t.Errorf("the old one is configured: %v", other)
+	}
+	refused("the old one is configured", from)
+	list("the old one is configured", "1-jane")
+
+	if err := use(to); err != nil {
+		t.Fatal(err)
+	}
+	upload("2")
+	list("the new one", "1-jane 2-account 2-file 2-jane 2-team")
+	again, err := Identify(t.Context(), db, token(to, "ada"), false)
+	if err != nil || again.ID == ada || again.Can(RBACManage) || !again.Can(AuditRead) {
+		t.Errorf("the same user ID at the new one: %+v, %v", again, err)
+	}
+	refused("the old one still", from)
+
+	// Without the flag, the old one is known. It gets back only what it has lost to another one.
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { _, err := Move(t.Context(), tx, to, from, operator); return err }); !errors.Is(err, ErrSourceExists) {
+		t.Errorf("a move back: %v", err)
+	}
+	if _, err := replace(from, "https://third"); !errors.Is(err, ErrUnknownSource) {
+		t.Errorf("from the one that has lost them: %v", err)
+	}
+	if _, err := replace(to, Local); !errors.Is(err, ErrSourceExists) {
+		t.Errorf("to local users: %v", err)
+	}
+	if m, err := replace(to, from); err != nil || m.Users != 1 {
+		t.Fatalf("back: %+v, %v", m, err)
+	}
+	if err := use(from); err != nil {
+		t.Fatal(err)
+	}
+	upload("3")
+	list("back", "1-ada 1-jane 2-ada 2-jane 3-account 3-ada 3-file 3-jane 3-team")
+	if u := identify(t, db, token(from, "ada")); u.ID != ada || !u.Can(RBACManage) {
+		t.Errorf("back: %+v", u)
+	}
+	refused("the one that was tried", to)
 }

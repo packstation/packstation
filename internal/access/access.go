@@ -116,15 +116,15 @@ var ErrBlocked = errors.New("the user is blocked")
 func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bool) (User, error) {
 	u := User{Source: t.Issuer, Directory: t.Groups}
 	var email string
-	var blocked, used, inUse bool
+	var blocked, used, inUse, moved bool
 	var tokenAt *time.Time
 	var tokenGroups []string
 	read := func() error {
 		return db.QueryRow(ctx, `
 			SELECT id, coalesce(name, ''), coalesce(email, ''), blocked_at IS NOT NULL, token_at, token_groups,
-				coalesce(used_at > clock_timestamp() - make_interval(secs => $4), false), `+UserInUse+`
+				coalesce(used_at > clock_timestamp() - make_interval(secs => $4), false), `+sourceInUse+`, moved_at IS NOT NULL
 			FROM users w WHERE issuer = $1 AND claim = $2 AND subject = $3`,
-			t.Issuer, t.Claim, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used, &inUse)
+			t.Issuer, t.Claim, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used, &inUse, &moved)
 	}
 	err := read()
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -151,6 +151,11 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 	}
 	if !inUse { // another server has another configuration
 		return u, ErrNoSource
+	}
+	if moved { // the provider has the same person at the new address
+		if _, err := db.Exec(ctx, "UPDATE users SET moved_at = NULL WHERE id = $1 AND issuer = $2", u.ID, t.Issuer); err != nil {
+			return User{}, fmt.Errorf("identify user: %w", err)
+		}
 	}
 	if !used && !background {
 		if _, err := db.Exec(ctx, markUsed, u.ID); err != nil {

@@ -17,8 +17,10 @@ SELECT system_identifier, (SELECT oid FROM pg_database WHERE datname = current_d
 -- Identity providers that somebody has signed in with. The start of the server writes which one is configured now.
 CREATE TABLE sources (
     issuer text PRIMARY KEY,
-    prefix text NOT NULL UNIQUE, -- of the names of its groups. It never belongs to another provider.
-    claim  text                  -- the user ID claim that is configured now, null if the source is not in use
+    prefix text UNIQUE,  -- of the names of its groups. Null: a command gave it to another provider.
+    since  timestamptz,  -- when it got the prefix from another one. Before that, the groups with these names were not its own.
+    claim  text,         -- the user ID claim that is configured now, null if the source is not in use
+    CHECK (prefix IS NOT NULL OR claim IS NULL)
 );
 
 CREATE TABLE users (
@@ -30,6 +32,7 @@ CREATE TABLE users (
     email      text,
     token_groups text[],      -- in the newest token that named them, null if none did. Rights come only from the token of a request.
     token_at     timestamptz, -- when that token was issued
+    moved_at     timestamptz, -- set: the address of the provider was changed, and no token has come from the new one since
     blocked_at timestamptz,   -- set: every request is refused
     blocked_by text REFERENCES users, -- null: a command on the host, and only there it can be undone
     used_at    timestamptz,   -- last request, exact to a minute. Without an index: it is written often and the list is read rarely.

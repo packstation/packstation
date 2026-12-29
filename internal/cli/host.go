@@ -320,6 +320,93 @@ func newBlockCommand(block bool) *cobra.Command {
 	})
 }
 
+func newMoveSignInCommand() *cobra.Command {
+	var newUsers, yes bool
+	cmd := hostCommand(&cobra.Command{
+		Use:   "move-sign-in OLD NEW",
+		Short: "change the issuer of the identity provider",
+		Long: `Change the issuer of the identity provider in the database. OLD and NEW are issuers, exactly as in auth.oidc.issuer. All browser sessions of the users of OLD end. Restart the server afterwards.
+
+Without --new-users, NEW is the same provider with another address. Users, groups and roles stay. Until a user has signed in again, only users with the role self_release can release their files.
+
+With --new-users, NEW is another provider. All its users are new, and the users of OLD can't sign in any more. Roles of groups and the rules of the policy stay, so they apply to everyone in a group with the same name at NEW. The command shows them and asks before it changes anything. In a script, use --yes. To go back, run it again with NEW and OLD swapped.`,
+		Args: cobra.ExactArgs(2),
+	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, args []string) error {
+		from, to := args[0], args[1]
+		if err := config.CheckIssuer(to); err != nil {
+			return err
+		}
+		out, change := cmd.OutOrStdout(), access.Move
+		if newUsers {
+			change = func(ctx context.Context, tx pgx.Tx, from, to string, by audit.Source) (access.Moved, error) {
+				inForce, err := policy.InForce(ctx, tx) // a save at the same time could name another group
+				if err != nil {
+					return access.Moved{}, err
+				}
+				p, err := policy.Parse(inForce.Document)
+				if err != nil {
+					return access.Moved{}, err
+				}
+				return access.Replace(ctx, tx, from, to, p.RulesByGroup(), by)
+			}
+		}
+		var m access.Moved
+		run := func(ctx context.Context, end error) error {
+			err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
+				if m, err = change(ctx, tx, from, to, by); err != nil {
+					return err
+				}
+				return end
+			})
+			switch {
+			case errors.Is(err, access.ErrUnknownSource):
+				return fmt.Errorf("%q: %w", from, err)
+			case errors.Is(err, access.ErrSourceExists):
+				return fmt.Errorf("the issuer %q is already in the database, nothing was changed", to)
+			}
+			return err
+		}
+		if newUsers && !yes {
+			try := errors.New("only to see what it would do")
+			if err := run(ctx, try); !errors.Is(err, try) {
+				return err
+			}
+			fmt.Fprintf(out, "%d users of %s can't sign in any more.\n", m.Users, from)
+			fmt.Fprintf(out, "These %d roles, memberships and policy rules then apply to users of %s in a group with the same name:\n", len(m.Groups), to)
+			for _, g := range m.Groups {
+				fmt.Fprintf(out, "  %q\n", g)
+			}
+			if len(m.Blocked) > 0 {
+				fmt.Fprintf(out, "These %d users are blocked. Their new accounts are not, so block them at the provider, or again after their first sign-in:\n", len(m.Blocked))
+				for _, name := range m.Blocked {
+					fmt.Fprintf(out, "  %q\n", name)
+				}
+			}
+			if !confirmed(cmd, "Files released to these groups are for them too.") {
+				return errors.New("nothing was changed: answer y, or use --yes if nobody can answer")
+			}
+			var cancel context.CancelFunc // the answer can have taken longer than the timeout
+			ctx, cancel = context.WithTimeout(cmd.Context(), startTimeout)
+			defer cancel()
+		}
+		if err := run(ctx, nil); err != nil {
+			return err
+		}
+		if newUsers {
+			fmt.Fprintf(out, "%s replaces %s: %d users stay behind, %d roles, memberships and policy rules of groups stay, and %d sessions ended, restart the server now\n", to, from, m.Users, len(m.Groups), m.Sessions)
+		} else {
+			fmt.Fprintf(out, "moved %d users from %s to %s and ended %d sessions, restart the server now\n", m.Users, from, to, m.Sessions)
+		}
+		if cfg.Auth.OIDC.Issuer != to {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: auth.oidc.issuer is %q, change it to %q\n", cfg.Auth.OIDC.Issuer, to)
+		}
+		return nil
+	})
+	cmd.Flags().BoolVar(&newUsers, "new-users", false, "NEW is another provider with other users")
+	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask")
+	return cmd
+}
+
 func newRevokeCommand() *cobra.Command {
 	var reason string
 	cmd := hostCommand(&cobra.Command{

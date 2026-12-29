@@ -16,11 +16,19 @@ import (
 // Database is the Store of a main instance.
 type Database struct{ Pool *pgxpool.Pool }
 
-// Add implements Store. The error is access.ErrBlocked if the user was blocked meanwhile.
+// Add implements Store. The error is access.ErrBlocked if the user was blocked meanwhile, and access.ErrNoSource if the
+// provider got another address: the session would count as one from there.
 func (d Database) Add(ctx context.Context, s Session, old []byte, created, seen time.Time, claim Claim, by audit.Source) error {
 	err := audit.Change(ctx, d.Pool, func(tx pgx.Tx) (audit.Event, error) {
 		if err := access.Recheck(ctx, tx, access.User{ID: s.UserID}); err != nil {
 			return audit.Event{}, err
+		}
+		var from string
+		if err := tx.QueryRow(ctx, "SELECT issuer FROM users WHERE id = $1 FOR SHARE", s.UserID).Scan(&from); err != nil {
+			return audit.Event{}, err
+		}
+		if from != s.Token.Issuer {
+			return audit.Event{}, access.ErrNoSource
 		}
 		if claim != nil {
 			if err := claim(ctx, tx); err != nil {
