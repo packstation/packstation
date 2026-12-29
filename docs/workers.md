@@ -106,7 +106,7 @@ See [Configuration](configuration.md#worker) for all settings.
 
 ClamAV reads at most 2 GB of an archive after unpacking it. A larger one is `UNKNOWN`. The policy decides what happens to each result, see [My Parcels](files.md#states).
 
-Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. On a slow computer, increase these three times together: `MaxScanTime` in `clamd.conf`, then `worker.maxScanTime` and `jobs.maxScanTime`, each longer than the one before.
+Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. On a slow computer, increase both times: `MaxScanTime` in `clamd.conf`, and `jobs.maxScanTime` of Central Packstation. `jobs.maxScanTime` also covers the time to send the file to the worker, so keep it at least 10 minutes longer.
 
 ### Archives that ClamAV cannot open
 

@@ -271,14 +271,12 @@ Packstation cancels a submission if its file is not uploaded within one hour. On
 
 ## Jobs
 
-Packstation scans files and copies released files in jobs. A failed job is retried after a pause. The defaults fit most installations.
+Packstation scans files and copies released files in jobs. A failed job is retried after 30 seconds, and each further pause is four times as long, up to one hour. If a worker stops responding, another one takes over its job after 5 minutes.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `jobs.hold` | `PACKSTATION_JOBS_HOLD` | `5m` | How long a job stays assigned to a worker that stopped responding, before another worker takes it over |
-| `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `30m` | Longest time for one scan. Increase it if scans of large files time out. |
+| `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `30m` | Longest time for one scan, with the time to send the file to the worker. At least 5m, and longer than `MaxScanTime` in `clamd.conf`. Increase both if scans of large files time out. |
 | `jobs.attempts` | `PACKSTATION_JOBS_ATTEMPTS` | `3` | Attempts before a job fails, from 1 to 10 |
-| `jobs.pause` | `PACKSTATION_JOBS_PAUSE` | `30s` | Pause after the first failed attempt. Each further pause is four times as long, up to one hour. |
 
 ## Metrics
 
@@ -299,7 +297,6 @@ These settings are for `packstation worker`. The worker reads only these setting
 | `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN` | | Join token. Needed for the first start, and to join again. |
 | `worker.clamav` | `PACKSTATION_WORKER_CLAMAV` | | Address of ClamAV, for example `tcp://127.0.0.1:3310` or `unix:///run/clamav/clamd.sock` |
 | `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `2` | Files to scan at the same time, from 1 to 8. ClamAV needs more memory for more files. See [Files at the same time](workers.md#files-at-the-same-time). |
-| `worker.maxScanTime` | `PACKSTATION_WORKER_MAX_SCAN_TIME` | `21m` | How long to wait for ClamAV. Set it longer than `MaxScanTime` in `clamd.conf`, and shorter than `jobs.maxScanTime`. |
 
 ## Health checks
 

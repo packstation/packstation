@@ -55,7 +55,7 @@ func TestWorkerOnThePort(t *testing.T) {
 	broken := p.file([]byte("broken"), "clamav")
 
 	log := &lockedBuffer{}
-	w := &scan.Worker{Central: p.mustOpen(t.TempDir(), token), Engine: engine{}, Parallel: 2, ScanTime: time.Minute, Version: "v1", Log: slog.New(slog.NewTextHandler(log, nil))}
+	w := &scan.Worker{Central: p.mustOpen(t.TempDir(), token), Engine: engine{}, Parallel: 2, Version: "v1", Log: slog.New(slog.NewTextHandler(log, nil))}
 	ctx, cancel := context.WithCancel(t.Context())
 	var running sync.WaitGroup
 	running.Go(func() { w.Run(ctx) })

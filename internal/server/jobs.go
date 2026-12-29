@@ -100,7 +100,8 @@ func (a *internal) takeJob(w http.ResponseWriter, r *http.Request, p peer) error
 		Digest  string    `json:"digest"`
 		Bytes   int64     `json:"bytes"`
 		Until   time.Time `json:"held_until"`
-	}{j.Job, j.Attempt, j.Scanner, o.Digest, o.Bytes, j.Until})
+		Seconds int64     `json:"seconds_left"`
+	}{j.Job, j.Attempt, j.Scanner, o.Digest, o.Bytes, j.Until, int64(a.maxScanTime.Seconds())})
 	return nil
 }
 

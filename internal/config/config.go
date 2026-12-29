@@ -63,8 +63,6 @@ type Worker struct {
 	JoinToken string `yaml:"joinToken"` // needed once (PACKSTATION_WORKER_JOIN_TOKEN)
 	ClamAV    string `yaml:"clamav"`    // address of clamd (PACKSTATION_WORKER_CLAMAV)
 	Parallel  int64  `yaml:"parallel"`  // files at the same time (PACKSTATION_WORKER_PARALLEL)
-	// MaxScanTime is how long to wait for ClamAV, which should end the scan itself before that (PACKSTATION_WORKER_MAX_SCAN_TIME).
-	MaxScanTime time.Duration `yaml:"maxScanTime"`
 }
 
 // UI is what people see in the browser.
@@ -87,10 +85,8 @@ type TLS struct {
 
 // Jobs says how long and how often scans and release copies are tried.
 type Jobs struct {
-	Hold        time.Duration `yaml:"hold"`        // without a sign of life, a job is given to somebody else (PACKSTATION_JOBS_HOLD)
 	MaxScanTime time.Duration `yaml:"maxScanTime"` // for one attempt (PACKSTATION_JOBS_MAX_SCAN_TIME)
 	Attempts    int           `yaml:"attempts"`    // (PACKSTATION_JOBS_ATTEMPTS)
-	Pause       time.Duration `yaml:"pause"`       // after the first failed attempt, then four times as long each time, up to an hour (PACKSTATION_JOBS_PAUSE)
 }
 
 // Auth says who can sign in.
@@ -225,10 +221,10 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			OIDC:    OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: defaultScopes()},
 			Session: Session{Idle: time.Hour, Max: 12 * time.Hour},
 		},
-		Jobs:    Jobs{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 30 * time.Second},
+		Jobs:    Jobs{MaxScanTime: 30 * time.Minute, Attempts: 3},
 		Uploads: Uploads{MaxBytes: maxFile, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, KeepFinished: 7 * 24 * time.Hour, KeepWaiting: 30 * 24 * time.Hour},
 		UI:      UI{TimeZone: "UTC"},
-		Worker:  Worker{Parallel: 2, MaxScanTime: 21 * time.Minute},
+		Worker:  Worker{Parallel: 2},
 	}
 	if path != "" {
 		data, err := os.ReadFile(path) // #nosec G304 -- the operator names the file
@@ -354,14 +350,11 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		cfg.Auth.OIDC.Everyone = &b
 	}
 	for name, field := range map[string]*time.Duration{
-		"PACKSTATION_JOBS_HOLD":             &cfg.Jobs.Hold,
 		"PACKSTATION_JOBS_MAX_SCAN_TIME":    &cfg.Jobs.MaxScanTime,
-		"PACKSTATION_JOBS_PAUSE":            &cfg.Jobs.Pause,
 		"PACKSTATION_SESSION_IDLE":          &cfg.Auth.Session.Idle,
 		"PACKSTATION_UPLOADS_KEEP_FINISHED": &cfg.Uploads.KeepFinished,
 		"PACKSTATION_UPLOADS_KEEP_WAITING":  &cfg.Uploads.KeepWaiting,
 		"PACKSTATION_SESSION_MAX":           &cfg.Auth.Session.Max,
-		"PACKSTATION_WORKER_MAX_SCAN_TIME":  &cfg.Worker.MaxScanTime,
 	} {
 		if v, ok := env(name); ok {
 			d, err := time.ParseDuration(v)
@@ -480,8 +473,6 @@ func (c Config) CheckWorker() error {
 		return errors.New("worker: url, dir and clamav must be set")
 	case w.Parallel < 1 || w.Parallel > 8:
 		return errors.New("worker.parallel must be from 1 to 8")
-	case w.MaxScanTime < time.Minute:
-		return errors.New("worker.maxScanTime must be at least 1m")
 	}
 	return nil
 }
@@ -528,8 +519,8 @@ func (c Config) CheckServe() error {
 	if _, err := c.Proxies(); err != nil {
 		return err
 	}
-	if j := c.Jobs; j.Hold < time.Second || j.MaxScanTime < j.Hold || j.Attempts < 1 || j.Attempts > 10 || j.Pause < 0 {
-		return errors.New("jobs: hold must be at least 1s, maxScanTime at least as long as hold, attempts from 1 to 10, and pause not negative")
+	if j := c.Jobs; j.MaxScanTime < 5*time.Minute || j.Attempts < 1 || j.Attempts > 10 {
+		return errors.New("jobs: maxScanTime must be at least 5m, and attempts from 1 to 10")
 	}
 	if u := c.Uploads; u.MaxBytes < 1 || u.MaxBytes > maxFile || u.MaxOpen < 1 || u.MaxRunning < 1 || u.MaxRunningPerUser < 1 {
 		return fmt.Errorf("uploads: maxBytes must be from 1 to %d, and maxOpen, maxRunning and maxRunningPerUser at least 1", maxFile)

@@ -122,7 +122,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [job_id, attempt, scanner, digest, bytes, held_until]
+                required: [job_id, attempt, scanner, digest, bytes, held_until, seconds_left]
                 additionalProperties: false
                 properties:
                   job_id: {type: string, pattern: "^job_[A-Za-z0-9]+$"}
@@ -131,6 +131,7 @@ paths:
                   digest: {$ref: "#/components/schemas/Digest"}
                   bytes: {type: integer, format: int64, minimum: 0}
                   held_until: {type: string, format: date-time}
+                  seconds_left: {type: integer, format: int64, minimum: 1, description: "Time for the whole attempt, from this answer on. After that, you lose the job, also if you extend it. End the scan earlier, so that you can still send the reason."}
         "204":
           description: There is no scan to do for a scanner that is ready
           headers:

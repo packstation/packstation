@@ -148,6 +148,9 @@ func TestScanJob(t *testing.T) {
 	if strings.Contains(a.Body.String(), "a.zip") || strings.Contains(a.Body.String(), sub) {
 		t.Errorf("a worker does not need to know this: %s", a.Body)
 	}
+	if a.body["seconds_left"] != p.scanTime.Seconds() {
+		t.Errorf("%v seconds for the scan, not %v", a.body["seconds_left"], p.scanTime.Seconds())
+	}
 	p.state(sub, "INSPECTING")
 	w.take(204) // nobody gets it twice
 
