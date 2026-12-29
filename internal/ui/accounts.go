@@ -410,7 +410,9 @@ type accountPage struct {
 	Shown   *secret
 	Alone   bool // nothing else could be read
 	Revoke  *token
-	Off     bool // the question before the account is turned off
+	Off     bool // the questions before the account is turned off, turned on or unblocked
+	On      bool
+	Unblock bool
 	Zone    string
 }
 
@@ -426,7 +428,7 @@ func (u *ui) showAccount(v *visit) error {
 		return err
 	}
 	q := v.r.URL.Query()
-	page := accountPage{account: a, Off: q.Has("off") && !a.Disabled, NoRole: q.Has("no-role")}
+	page := accountPage{account: a, Off: q.Has("off") && !a.Disabled, On: q.Has("on") && a.Disabled, NoRole: q.Has("no-role")}
 	if q.Has("new") && !a.Disabled {
 		page.New = u.newTokenForm()
 	}
@@ -464,6 +466,7 @@ func (u *ui) drawAccount(v *visit, status int, page accountPage) error {
 		return err
 	}
 	page.Uses, page.Block = access.Uses, access.blocking
+	page.Unblock = !page.On && v.r.URL.Query().Has("unblock") && access.Blocked && !access.OnHost()
 	if !page.Disabled && !page.Blocked {
 		page.Unused = u.unused(page.account)
 	}

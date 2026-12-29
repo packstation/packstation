@@ -184,7 +184,7 @@ type workersPage struct {
 	listing
 	Off    bool // no worker can join
 	Rows   []workerRow
-	Renew  *worker // the question before a token that works is replaced
+	Renew  *worker // the question before a new join token
 	Remove *removal
 	Add    *workerForm
 	Shown  *joinToken
@@ -204,7 +204,7 @@ func (u *ui) drawWorkers(v *visit, status int, page workersPage) error {
 	page.Off = !u.Workers
 	q := v.r.URL.Query()
 	for _, w := range workers {
-		if w.ID == q.Get("token") && w.TokenEnd != nil && !page.Off {
+		if w.ID == q.Get("token") && !page.Off {
 			page.Renew = &w
 		}
 		if w.ID == q.Get("remove") {

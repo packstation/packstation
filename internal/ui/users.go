@@ -344,6 +344,7 @@ type userPage struct {
 	Edit    *userForm
 	Renew   bool // the questions
 	Block   bool
+	Unblock bool
 	Self    bool
 }
 
@@ -433,10 +434,11 @@ func (v *visit) askRevoke(a *userAccess) error {
 type otherPage struct {
 	person
 	blocking
-	Access userAccess
-	Block  bool // the questions
-	Reset  bool
-	Self   bool
+	Access  userAccess
+	Block   bool // the questions
+	Unblock bool
+	Reset   bool
+	Self    bool
 
 	Until   string // while failed sign-ins limit where this user can sign in
 	Later   bool   // Until is not today
@@ -457,7 +459,7 @@ func (u *ui) drawOther(v *visit, running bool) error {
 		return v.goTo(account{person: a.User}.Address())
 	}
 	q, status := v.r.URL.Query(), http.StatusOK
-	page := otherPage{person: a.User, blocking: a.blocking, Access: a, Block: q.Has("block") && !a.Blocked, Self: a.User.ID == v.me.ID}
+	page := otherPage{person: a.User, blocking: a.blocking, Access: a, Block: q.Has("block") && !a.Blocked, Unblock: q.Has("unblock") && a.Blocked && !a.OnHost(), Self: a.User.ID == v.me.ID}
 	if f := a.Failed; f != nil && f.SignIn != "possible" && !a.Blocked {
 		page.Until, page.Later = u.at(f.Until, u.Now()), u.day(f.Until) != u.day(u.Now())
 		page.Reset, page.Running = running || q.Has("reset"), running
@@ -489,7 +491,7 @@ func (u *ui) showUser(v *visit) error {
 		return err
 	}
 	q := v.r.URL.Query()
-	return u.drawUser(v, http.StatusOK, userPage{localUser: l, Renew: q.Has("code") && !l.Blocked, Block: q.Has("block") && !l.Blocked})
+	return u.drawUser(v, http.StatusOK, userPage{localUser: l, Renew: q.Has("code") && !l.Blocked, Block: q.Has("block") && !l.Blocked, Unblock: q.Has("unblock") && l.Blocked && !l.OnHost()})
 }
 
 func (u *ui) drawUser(v *visit, status int, page userPage) error {

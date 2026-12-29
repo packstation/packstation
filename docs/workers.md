@@ -166,7 +166,7 @@ In HTML and script files above 500 MB, ClamAV does not detect obfuscated code.
 
 ## Replace a join token
 
-Select **New join token**, or send `POST /api/v1/components/{id}/join-token`. The old token stops working. A worker that has joined keeps its certificate until it joins again.
+Select **New join token** and confirm, or send `POST /api/v1/components/{id}/join-token`. The old token stops working. A worker that has joined keeps its certificate until it joins again.
 
 Also use this if a worker lost its certificate, for example after a new installation of the host.
 

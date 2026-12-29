@@ -217,8 +217,6 @@ function startPicker(picker) {
     li.append(option.firstElementChild, value); addRemove(li); picked.append(li);
     asked++; box.value = ''; box.removeAttribute('aria-invalid'); picker.querySelector('.error')?.remove(); open(false); tidy();
     said.textContent = `${full(li)} added`; (one ? li.querySelector('button') : box).focus();
-    const form = picker.closest('form');
-    if ('atOnce' in form.dataset) form.requestSubmit();
   };
 
   box.addEventListener('input', () => { clearTimeout(timer); asked++; timer = setTimeout(search, 150); });

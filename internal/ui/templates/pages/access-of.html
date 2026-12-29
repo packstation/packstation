@@ -9,6 +9,6 @@
 <p>{{visible .Name}} can sign in again at once. More failed sign-ins can lock the account in the directory.</p>
 {{if .Running}}<p class="error" id="reset-error">{{template "icon" "alert"}}Not reset, this user is signing in right now. Try again.</p>{{end}}
 <div class="row"><button class="btn btn-primary" type="submit" autofocus{{if .Running}} aria-describedby="reset-error"{{end}}>Reset</button><a class="btn" href="{{.Address}}" data-close>Back</a></div></form></dialog>{{end}}
-{{if .Block}}{{template "ask-block" .}}{{end}}
+{{if .Block}}{{template "ask-block" .}}{{end}}{{if .Unblock}}{{template "ask-unblock" .}}{{end}}
 <div class="split">{{template "roles-of" .Access}}
 {{template "about" .Access}}</div>{{end}}{{end}}
