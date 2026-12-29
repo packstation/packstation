@@ -302,13 +302,17 @@ func TestEveryRequiredScannerHasToAnswer(t *testing.T) {
 	e.state(sub, "PENDING_RELEASE")
 }
 
-// Between the upload and the scan, the policy can ask for another scanner. The file never had a job for it.
+// Between the upload and the scan, the policy can ask for another scanner. The file never had a job for it, so it is
+// scanned again.
 func TestAScannerThatWasAddedLater(t *testing.T) {
 	e := setup(t, "clamav", "")
 	sub := e.file(nil, "clamav")
 	e.policy(document("clamav, second"))
 	e.scan("clamav", "CLEAN")
-	e.state(sub, "INSPECTION_FAILED")
+	e.state(sub, "QUARANTINED")
+	e.scan("clamav", "CLEAN")
+	e.scan("second", "CLEAN")
+	e.state(sub, "PENDING_RELEASE")
 }
 
 func TestOldResults(t *testing.T) {

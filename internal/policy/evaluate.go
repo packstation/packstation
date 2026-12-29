@@ -250,6 +250,56 @@ func (r rule) covers(in Input) bool {
 // TooOld reports whether a new scan can lead to another outcome, because only the age of a result decided.
 func (d Decision) TooOld() bool { return d.Code == evidenceTooOld }
 
+// Next is what happens to a file after an evaluation for what its uploader has asked for.
+type Next int
+
+// The zero value is Fail, which releases nothing.
+const (
+	Fail      Next = iota // its inspection has failed
+	ScanAgain             // it is scanned again
+	Reject                // it is rejected for good
+	Wait                  // it waits for a person
+	Release               // a rule releases it
+)
+
+// History is what happened to a file before, as far as it decides what happens next.
+type History struct {
+	Restored bool // it is from before a restore. It can have been revoked since the backup.
+	Released bool // there was a release
+	Decided  bool // a person has released it before, even if the copy failed. They can have chosen fewer people than were requested.
+	Repeated bool // the last evaluation already asked for another scan
+}
+
+// ReadHistory is the SQL for the fields of a History, of a submission s and its current evaluation c, which can be missing.
+const ReadHistory = `s.before_restore, EXISTS (SELECT FROM releases WHERE submission_id = s.id),
+	EXISTS (SELECT FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = s.id AND a.releaser IS NOT NULL),
+	coalesce(c.outcome = 'INDETERMINATE', false)`
+
+// Next says what happens to the file, and why if that is not in the Message.
+func (d Decision) Next(h History) (next Next, reason string) {
+	switch d.Outcome {
+	case AllowAutomatic:
+		switch {
+		case h.Restored:
+			return Wait, "The file is older than the last restore, so a person has to release it."
+		case h.Released:
+			return Wait, "The file was released before, so a person decides."
+		case h.Decided:
+			return Wait, "A person has decided about this file before, so a person decides again."
+		}
+		return Release, ""
+	case RequireApproval:
+		return Wait, ""
+	case Deny:
+		return Reject, ""
+	}
+	// A result is missing if the policy asks for another scanner than at the time of the scan.
+	if (d.TooOld() || d.Code == evidenceMissing) && !h.Repeated {
+		return ScanAgain, ""
+	}
+	return Fail, ""
+}
+
 // AboutRequest reports whether the audience and destinations decided, and not the results of the scans.
 func (d Decision) AboutRequest() bool { return d.Code == byRule || d.Code == byDefault }
 

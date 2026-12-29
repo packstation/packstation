@@ -194,12 +194,8 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 // Evaluate judges a submission in the state Evaluating, and moves it to where the outcome says.
 func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) error {
 	fail := func(err error) error { return fmt.Errorf("evaluate submission: %w", err) }
-	var repeated bool // the last evaluation already asked for another scan
-	var again bool    // there was a release before, so a person decides
-	var restored bool // the file is from before a restore. It can have been revoked since the backup.
-	err := tx.QueryRow(ctx, `
-		SELECT coalesce((SELECT outcome = 'INDETERMINATE' FROM `+policy.CurrentEvaluation("$1")+` e), false), EXISTS (SELECT FROM releases WHERE submission_id = $1),
-			(SELECT before_restore FROM submissions WHERE id = $1)`, submission).Scan(&repeated, &again, &restored)
+	var h policy.History
+	err := tx.QueryRow(ctx, "SELECT "+policy.ReadHistory+" FROM submissions s LEFT JOIN LATERAL "+policy.CurrentEvaluation("s.id")+" c ON true WHERE s.id = $1", submission).Scan(&h.Restored, &h.Released, &h.Decided, &h.Repeated)
 	if err != nil {
 		return fail(err)
 	}
@@ -208,22 +204,22 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 		return err
 	}
 	step := e.step(submission, correlationID)
-	switch {
-	case e.Outcome == policy.AllowAutomatic && restored:
-		step.To, step.Reason = workflow.PendingRelease, "The file is older than the last restore, so a person has to release it."
-	case e.Outcome == policy.AllowAutomatic && !again:
+	next, reason := e.Next(h)
+	if reason != "" {
+		step.Reason = reason
+	}
+	switch next {
+	case policy.Release:
 		_, end, err := Authorize(ctx, tx, submission, Authorization{Evaluation: e.ID, Rule: e.Rule, ExpireAfter: e.Policy.ExpireAfter})
 		if err != nil {
 			return fail(err)
 		}
 		step.To, step.Details = workflow.Releasing, map[string]any{"expires_at": end}
-	case e.Outcome == policy.AllowAutomatic:
-		step.To, step.Reason = workflow.PendingRelease, "The file was released before, so a person decides."
-	case e.Outcome == policy.RequireApproval:
+	case policy.Wait:
 		step.To = workflow.PendingRelease
-	case e.Outcome == policy.Deny:
+	case policy.Reject:
 		step.To = workflow.Rejected
-	case e.TooOld() && !repeated:
+	case policy.ScanAgain:
 		return e.Rescan(ctx, tx, submission, correlationID)
 	default:
 		step.To = workflow.InspectionFailed
@@ -238,7 +234,7 @@ func (e Evaluation) step(submission, correlationID string) workflow.Step {
 	}
 }
 
-// Rescan sends a submission back to quarantine, because this evaluation found a result too old.
+// Rescan sends a submission back to quarantine, because this evaluation found a result too old or missing.
 func (e Evaluation) Rescan(ctx context.Context, tx pgx.Tx, submission, correlationID string) error {
 	if err := queue.AddScans(ctx, tx, submission, e.Policy.Scanners.Required); err != nil {
 		return err

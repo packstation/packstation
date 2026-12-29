@@ -107,6 +107,8 @@ func (a *api) routes() []route {
 		{pattern: "PUT /api/v1/compliance-form", action: "form.save", query: []string{"replaces"}, handler: a.replaceForm, needs: []access.Permission{access.ComplianceManage}},
 		{pattern: "GET /api/v1/approval-form", action: "form.read", handler: a.readForm(compliance.Approval), needs: []access.Permission{access.SubmissionsRelease, access.ComplianceManage}},
 		{pattern: "PUT /api/v1/approval-form", action: "form.save", query: []string{"replaces"}, handler: a.replaceApprovalForm, needs: []access.Permission{access.ComplianceManage}},
+		{pattern: "GET /api/v1/policy", action: "policy.read", handler: a.readPolicy, needs: []access.Permission{access.PolicyManage}},
+		{pattern: "POST /api/v1/policy/preview", action: "policy.preview", handler: a.previewPolicy, needs: []access.Permission{access.PolicyManage}},
 
 		{pattern: "GET /api/v1/grants", action: "grant.list", query: []string{"limit", "cursor"}, handler: a.listGrants, needs: []access.Permission{access.RBACManage}},
 		{pattern: "POST /api/v1/grants", action: "grant.create", handler: a.createGrant, needs: []access.Permission{access.RBACManage}},

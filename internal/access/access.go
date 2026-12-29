@@ -253,6 +253,10 @@ type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
+type rower interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 func (u *User) readGrants(ctx context.Context, db querier) error {
 	// The mode comes with the grants, or every request would need one more query.
 	rows, err := db.Query(ctx, `

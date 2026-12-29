@@ -5,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/workflow"
 )
 
@@ -29,10 +32,12 @@ type Version struct {
 // Name is how the API and the audit trail call the version.
 func (v Version) Name() string { return fmt.Sprintf("policy-%d", v.Number) }
 
-// Current returns the policy in force.
-func Current(ctx context.Context, db interface {
+type rower interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}) (Version, error) {
+}
+
+// Current returns the policy in force.
+func Current(ctx context.Context, db rower) (Version, error) {
 	var v Version
 	var by, name, source, username *string
 	err := db.QueryRow(ctx, `
@@ -79,6 +84,46 @@ func Save(ctx context.Context, tx pgx.Tx, document string, replaces int, by audi
 	})
 }
 
+// Check is Parse for a document that is meant to be saved. It also refuses names that no group and no scanner can have:
+// a rule with one would never apply, or always, and nothing would tell. Parse does not, because a saved policy has to stay
+// readable when a group is gone.
+func Check(ctx context.Context, db rower, document string) (*Policy, error) {
+	if !utf8.ValidString(document) {
+		return nil, &InvalidError{[]Problem{{Message: "The document is not UTF-8."}}}
+	}
+	p, err := Parse(document)
+	if err != nil {
+		return nil, err
+	}
+	var e InvalidError
+	for i, s := range p.Scanners.Required {
+		if !component.ValidName(s) {
+			e.add(fmt.Sprintf("scanners.required[%d]", i), "The name of a scanner has 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and starts with a letter or digit.")
+		}
+	}
+	for i, r := range p.Rules {
+		for _, list := range []struct {
+			field string
+			names []string
+		}{{"uploaderGroups", r.UploaderGroups}, {"audienceGroups", r.AudienceGroups}} {
+			for j, name := range list.names {
+				wrong, err := access.NameProblem(ctx, db, name)
+				if err != nil {
+					return nil, err
+				}
+				if wrong != nil {
+					text := wrong.Error()
+					e.add(fmt.Sprintf("rules[%d].%s[%d]", i, list.field, j), strings.ToUpper(text[:1])+text[1:]+".")
+				}
+			}
+		}
+	}
+	if len(e.Problems) > 0 {
+		return nil, &e
+	}
+	return p, nil
+}
+
 // Init saves the first policy, unless there is one already.
 func Init(ctx context.Context, tx pgx.Tx, by audit.Source) error {
 	if _, err := Save(ctx, tx, First, 0, by); !errors.Is(err, ErrOutdated) {
@@ -111,9 +156,14 @@ func CurrentEvaluation(submission string) string {
 	return "(SELECT * FROM evaluations WHERE submission_id = " + submission + " AND NOT for_release ORDER BY seq DESC LIMIT 1)"
 }
 
-// Preview says how many of the files that wait for a release would get each outcome at the given time. It changes
-// nothing.
-func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (map[Outcome]int, error) {
+// Preview is what would happen to the files that wait for a release.
+type Preview struct {
+	Outcomes  map[Outcome]int `json:"outcomes"`
+	ScanAgain int             `json:"scan_again"` // of those that are Indeterminate
+}
+
+// Preview applies the policy to the files that wait for a release, at the given time. It changes nothing.
+func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*Preview, error) {
 	rows, err := db.Query(ctx, "SELECT name FROM groups WHERE starts_with(name, 'local:')")
 	if err != nil {
 		return nil, fmt.Errorf("preview policy: %w", err)
@@ -129,10 +179,10 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (m
 	// The results are those of the current evaluation.
 	rows, err = db.Query(ctx, `
 		SELECT s.id, s.uploader, s.uploader_groups, s.uploader_groups_unknown, s.requested_audience, s.requested_destinations,
-			v.id, j.scanner, v.verdict, v.finished_at, v.signature_time, cardinality(v.coverage_gaps) > 0
+			v.id, j.scanner, v.verdict, v.finished_at, v.signature_time, cardinality(v.coverage_gaps) > 0, `+ReadHistory+`
 		FROM submissions s
-		LEFT JOIN LATERAL `+CurrentEvaluation("s.id")+` e ON true
-		LEFT JOIN evaluation_evidence ee ON ee.evaluation_id = e.id
+		LEFT JOIN LATERAL `+CurrentEvaluation("s.id")+` c ON true
+		LEFT JOIN evaluation_evidence ee ON ee.evaluation_id = c.id
 		LEFT JOIN evidence v ON v.id = ee.evidence_id
 		LEFT JOIN jobs j ON j.id = v.job_id
 		WHERE s.state = ANY ($1) ORDER BY s.id`, []workflow.State{workflow.PendingRelease, workflow.ReleaseFailed})
@@ -140,11 +190,21 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (m
 		return nil, fmt.Errorf("preview policy: %w", err)
 	}
 	defer rows.Close()
-	outcomes := map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 0, Indeterminate: 0}
-	last, in := "", Input{}
+	all := &Preview{Outcomes: map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 0, Indeterminate: 0}}
+	last, in, history := "", Input{}, History{}
 	done := func() {
-		if last != "" {
-			outcomes[p.Evaluate(in).Outcome]++
+		if last == "" {
+			return
+		}
+		d := p.Evaluate(in)
+		switch next, _ := d.Next(history); next {
+		case Wait:
+			all.Outcomes[RequireApproval]++
+		case ScanAgain:
+			all.ScanAgain++
+			fallthrough
+		default:
+			all.Outcomes[d.Outcome]++
 		}
 	}
 	for rows.Next() {
@@ -153,13 +213,14 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (m
 		var evidence, scanner, verdict *string
 		var finished, signatures *time.Time
 		var gaps *bool
+		var h History
 		if err := rows.Scan(&submission, &next.Uploader, &next.UploaderGroups, &next.UploaderGroupsUnknown, &next.Audience, &next.Destinations,
-			&evidence, &scanner, &verdict, &finished, &signatures, &gaps); err != nil {
+			&evidence, &scanner, &verdict, &finished, &signatures, &gaps, &h.Restored, &h.Released, &h.Decided, &h.Repeated); err != nil {
 			return nil, fmt.Errorf("preview policy: %w", err)
 		}
 		if submission != last {
 			done()
-			last, in = submission, next
+			last, in, history = submission, next, h
 		}
 		if evidence != nil {
 			in.Evidence = append(in.Evidence, Evidence{*evidence, *scanner, *verdict, *finished, signatures, *gaps})
@@ -169,5 +230,5 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (m
 		return nil, fmt.Errorf("preview policy: %w", err)
 	}
 	done()
-	return outcomes, nil
+	return all, nil
 }

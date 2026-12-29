@@ -2021,7 +2021,10 @@ paths:
       tags: [Policy]
       operationId: previewPolicy
       summary: See what a policy would do
-      description: Checks the document and evaluates the files that wait for a release with it. Saves nothing and changes no file.
+      description: |
+        Checks the document and evaluates the files in `PENDING_RELEASE` and `RELEASE_FAILED` with it. Saves nothing and changes no file.
+
+        Invalid documents return `422`. `field` is the path of the setting, for example `rules[0].release`, or empty if the message names the line.
       x-permission: policy:manage
       requestBody: {$ref: "#/components/requestBodies/Policy"}
       responses:
@@ -3658,17 +3661,18 @@ components:
 
     PolicyPreview:
       type: object
-      required: [outcomes]
+      required: [outcomes, scan_again]
       properties:
         outcomes:
           type: object
-          description: How many of the files that wait now would get each outcome
+          description: Number of waiting files by outcome
           required: [ALLOW_AUTOMATIC, REQUIRE_APPROVAL, DENY, INDETERMINATE]
           properties:
-            ALLOW_AUTOMATIC: {type: integer, minimum: 0, description: Released at once}
-            REQUIRE_APPROVAL: {type: integer, minimum: 0, description: Still wait for a person}
+            ALLOW_AUTOMATIC: {type: integer, minimum: 0, description: Released automatically}
+            REQUIRE_APPROVAL: {type: integer, minimum: 0, description: "Wait for a releaser. Includes files that a rule would release, but that were released before, are older than the last restore, or whose failed release was started by a releaser."}
             DENY: {type: integer, minimum: 0, description: Rejected for good}
-            INDETERMINATE: {type: integer, minimum: 0, description: Inspected again or marked as failed}
+            INDETERMINATE: {type: integer, minimum: 0, description: "Can't be released yet. The files in `scan_again` are scanned again, the others move to `INSPECTION_FAILED`."}
+        scan_again: {type: integer, minimum: 0, description: "Files in `INDETERMINATE` that are scanned again, because a scan result is too old or a required scanner hasn't scanned them"}
 
     Role:
       type: string

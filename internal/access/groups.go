@@ -150,28 +150,57 @@ func ValidDisplayName(s string) bool {
 		!strings.ContainsFunc(s, func(r rune) bool { return unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) })
 }
 
-// insertGroup needs the lock. displayName is empty for none. seen says that the group comes from a token.
-func insertGroup(ctx context.Context, tx pgx.Tx, name, displayName string, seen bool) (Group, error) {
+// checkName says whether there is a group with this name, or why there cannot be one. seen says that the name comes from a
+// token.
+func checkName(ctx context.Context, db rower, name string, seen bool) (exists bool, err error) {
 	if strings.HasPrefix(name, local) && !localName.MatchString(name) {
-		return Group{}, ErrLocalName
+		return false, ErrLocalName
 	}
 	if auth.Reserved(name) && !strings.HasPrefix(name, local) {
-		return Group{}, ErrReserved
+		return false, ErrReserved
 	}
-	var exists, deleted, isDisplayName bool
-	err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE name = $1), EXISTS (SELECT FROM groups WHERE name = $1 AND deleted_at IS NOT NULL), EXISTS (SELECT FROM groups WHERE "+fmt.Sprintf(same, "display_name")+")", name).
+	var deleted, isDisplayName bool
+	err = db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE name = $1), EXISTS (SELECT FROM groups WHERE name = $1 AND deleted_at IS NOT NULL), EXISTS (SELECT FROM groups WHERE "+fmt.Sprintf(same, "display_name")+")", name).
 		Scan(&exists, &deleted, &isDisplayName)
 	switch {
 	case err != nil:
-		return Group{}, err
+		return false, err
 	case deleted:
-		return Group{}, ErrNameUsed
+		return false, ErrNameUsed
 	case exists:
-		return Group{}, ErrGroupExists
+		return true, nil
 	case !seen && id.Is(name): // it would be a group without members, and nothing would tell. In a token, it is a name.
-		return Group{}, ErrIsID
+		return false, ErrIsID
 	case isDisplayName:
-		return Group{}, ErrIsDisplayName
+		return false, ErrIsDisplayName
+	}
+	return false, nil
+}
+
+// NameProblem says why the policy cannot name this group. wrong is one of the errors above, or nil. A group of the identity
+// provider that nobody has been in yet is no problem.
+func NameProblem(ctx context.Context, db rower, name string) (wrong, err error) {
+	exists, err := checkName(ctx, db, name, false)
+	for _, known := range []error{ErrLocalName, ErrReserved, ErrNameUsed, ErrIsID, ErrIsDisplayName} {
+		if errors.Is(err, known) {
+			return known, nil
+		}
+	}
+	if err == nil && !exists && strings.HasPrefix(name, local) {
+		return ErrNoLocalGroup, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("check group: %w", err)
+	}
+	return nil, nil
+}
+
+// insertGroup needs the lock. displayName is empty for none. seen says that the group comes from a token.
+func insertGroup(ctx context.Context, tx pgx.Tx, name, displayName string, seen bool) (Group, error) {
+	if exists, err := checkName(ctx, tx, name, seen); err != nil {
+		return Group{}, err
+	} else if exists {
+		return Group{}, ErrGroupExists
 	}
 	g := Group{ID: id.New("grp"), Name: name, Kind: kind(name), Seen: &seen}
 	if displayName != "" {
@@ -180,7 +209,7 @@ func insertGroup(ctx context.Context, tx pgx.Tx, name, displayName string, seen 
 		}
 		g.DisplayName = &displayName
 	}
-	_, err = tx.Exec(ctx, "INSERT INTO groups (id, name, display_name, seen) VALUES ($1, $2, $3, $4)", g.ID, g.Name, g.DisplayName, seen)
+	_, err := tx.Exec(ctx, "INSERT INTO groups (id, name, display_name, seen) VALUES ($1, $2, $3, $4)", g.ID, g.Name, g.DisplayName, seen)
 	return g, err
 }
 

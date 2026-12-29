@@ -1,0 +1,73 @@
+package policy
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/packstation/packstation/internal/database/dbtest"
+)
+
+func TestNext(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		d       Decision
+		h       History
+		want    Next
+		because string // part of the reason
+	}{
+		{"automatic", Decision{Outcome: AllowAutomatic}, History{}, Release, ""},
+		{"automatic after a scan that was too old", Decision{Outcome: AllowAutomatic}, History{Repeated: true}, Release, ""},
+		{"automatic, before a restore", Decision{Outcome: AllowAutomatic}, History{Restored: true}, Wait, "older than the last restore"},
+		{"automatic, released before", Decision{Outcome: AllowAutomatic}, History{Released: true}, Wait, "released before"},
+		{"automatic, a person has decided", Decision{Outcome: AllowAutomatic}, History{Decided: true}, Wait, "A person has decided"},
+		{"approval", Decision{Outcome: RequireApproval}, History{Released: true, Decided: true}, Wait, ""},
+		{"deny", Decision{Outcome: Deny}, History{Restored: true, Released: true, Decided: true}, Reject, ""},
+		{"too old", Decision{Outcome: Indeterminate, Code: evidenceTooOld}, History{Decided: true}, ScanAgain, ""},
+		{"too old again", Decision{Outcome: Indeterminate, Code: evidenceTooOld}, History{Repeated: true}, Fail, ""},
+		{"missing", Decision{Outcome: Indeterminate, Code: evidenceMissing}, History{}, ScanAgain, ""},
+		{"missing again", Decision{Outcome: Indeterminate, Code: evidenceMissing}, History{Repeated: true}, Fail, ""},
+		{"old signatures", Decision{Outcome: Indeterminate, Code: signaturesTooOld}, History{}, Fail, ""},
+		{"nothing", Decision{}, History{}, Fail, ""},
+	} {
+		next, reason := tt.d.Next(tt.h)
+		if next != tt.want || (reason == "") != (tt.because == "") || !strings.Contains(reason, tt.because) {
+			t.Errorf("%s: %v %q, want %v %q", tt.name, next, reason, tt.want, tt.because)
+		}
+	}
+}
+
+func TestCheck(t *testing.T) {
+	db := dbtest.New(t)
+	if _, err := db.Exec(t.Context(), `INSERT INTO groups (id, name, display_name, seen, deleted_at) VALUES
+		('grp_1', 'local:team', NULL, true, NULL), ('grp_2', 'local:gone', NULL, true, now()), ('grp_3', '5f0c', 'Research', true, NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	rule := func(groups string) string {
+		return head + "rules:\n  - {name: r, uploaderGroups: [staff], audienceGroups: [" + groups + "], destinations: [main], release: approval}\n"
+	}
+	for _, document := range []string{First, rule("5f0c, 'local:team', 'local:everyone', nobody-was-here-yet, grp_ops")} {
+		if p, err := Check(t.Context(), db, document); err != nil || p == nil {
+			t.Errorf("%v in\n%s", err, document)
+		}
+	}
+	for document, want := range map[string]string{
+		strings.Replace(head, "deny", "x", 1):                          "suspicious",
+		strings.ReplaceAll(head, "clamav", "Clam"):                     "scanners.required[0]",
+		strings.ReplaceAll(head, "clamav", "cl am"):                    "scanners.required[0]",
+		rule("staff, 'local:none'"):                                    "rules[0].audienceGroups[1]: There is no such group of Packstation.",
+		rule("'local:gone'"):                                           "rules[0].audienceGroups[0]: A deleted group had this name",
+		rule("'local:Team'"):                                           "rules[0].audienceGroups[0]: After local:",
+		rule("'service:bot'"):                                          "rules[0].audienceGroups[0]: A name that starts with",
+		rule("research"):                                               "rules[0].audienceGroups[0]: This is the display name",
+		rule("grp_ABCDEFGHIJKLMNOPQRSTUVWXYZ"):                         "rules[0].audienceGroups[0]: This is an ID",
+		strings.Replace(rule("staff"), "[staff]", "['local:none']", 1): "rules[0].uploaderGroups[0]",
+		"\xff\xfe" + First:                                             "not UTF-8",
+	} {
+		p, err := Check(t.Context(), db, document)
+		var invalid *InvalidError
+		if p != nil || !errors.As(err, &invalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want %q in\n%s", err, want, document)
+		}
+	}
+}
