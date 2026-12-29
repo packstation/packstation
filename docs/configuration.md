@@ -24,9 +24,10 @@ These settings support it:
 | `storage.release.s3.accessKey` | `PACKSTATION_RELEASE_S3_ACCESS_KEY_FILE` |
 | `storage.release.s3.secretKey` | `PACKSTATION_RELEASE_S3_SECRET_KEY_FILE` |
 | `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN_FILE` |
+| [HTTP proxy](#http-proxy) | `HTTPS_PROXY_FILE` |
 
 - A trailing newline in the file is ignored.
-- Packstation does not start if the file is missing or empty, or if the variable without `_FILE` is set too.
+- Packstation does not start if the file is missing or empty, or if the variable without `_FILE` is set too. Only `HTTPS_PROXY` can be set as well, and is then ignored.
 - Packstation reads the files when it starts. Restart it after you change a secret.
 
 ## Server
@@ -183,6 +184,25 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.local.keyFile` | `PACKSTATION_LOCAL_KEY_FILE` | | File with the key for the secrets of the authenticator apps: 32 bytes as base64. Required with `auth.local.enabled`, and so is `tls.certFile` or `trustedProxies`. |
 
 Set up an identity provider, local users, or both. See [Sign-in](sign-in.md).
+
+### HTTP proxy
+
+If Packstation can reach the identity provider only through an HTTP proxy, set `HTTPS_PROXY`:
+
+```bash
+HTTPS_PROXY=http://proxy.example.org:3128
+```
+
+If the proxy needs a password, save the URL in a file instead, and set `HTTPS_PROXY_FILE` to its path:
+
+```text
+http://user:password@proxy.example.org:3128
+```
+
+- Write special characters in the password as in a URL, for example `%23` for `#` and `%25` for `%`.
+- The proxy applies to all identity providers. To connect to one of them directly, add its host name to `NO_PROXY`, for example `NO_PROXY=sso.example.org`.
+- Packstation does not support proxies with NTLM or Kerberos.
+- Connections to S3, the database and ClamAV never use a proxy, and neither do workers.
 
 ### Additional identity providers
 

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/net/http/httpproxy"
 
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
@@ -71,6 +72,9 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	}
 	if cfg.Database.MigrationURL != "" {
 		log.Warn("the server can see the password of the database owner, who can change audit events: set it only for packstation migrate", "setting", "database.migrationUrl")
+	}
+	if p := httpproxy.FromEnvironment().HTTPSProxy; cfg.Auth.Proxy != "" && p != "" && p != cfg.Auth.Proxy {
+		log.Warn("HTTPS_PROXY is ignored, HTTPS_PROXY_FILE is set")
 	}
 	db, err := database.Open(starting, cfg.Database.URL)
 	if err != nil {
@@ -166,7 +170,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 			return fmt.Errorf("auth.local.keyFile: %w", err)
 		}
 	}
-	tokens := verifiers(providers, log)
+	tokens := verifiers(providers, cfg.Auth.Proxy, log)
 	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Releases: releases, Ready: ready, Proxies: proxies, Log: log}
 	if options.Browsers = browsers(cfg, providers, tokens, db, log); key != nil {
 		address, _ := url.Parse(cfg.UI.PublicURL) // it was checked
@@ -345,10 +349,10 @@ func policyGroups(ctx context.Context, db policy.Reader) ([]string, error) {
 }
 
 // verifiers returns what checks the access tokens of each provider.
-func verifiers(providers []config.AdditionalProvider, log *slog.Logger) (all auth.Verifiers) {
+func verifiers(providers []config.AdditionalProvider, proxy string, log *slog.Logger) (all auth.Verifiers) {
 	for _, p := range providers {
 		all = append(all, auth.New(auth.Config{
-			Issuer: p.Issuer, Audiences: p.APIAudiences, UserIDClaim: p.UserIDClaim, GroupsClaim: p.GroupsClaim, Prefix: p.GroupPrefix, AllowHTTP: p.AllowHTTP, Log: log,
+			Issuer: p.Issuer, Audiences: p.APIAudiences, UserIDClaim: p.UserIDClaim, GroupsClaim: p.GroupsClaim, Prefix: p.GroupPrefix, AllowHTTP: p.AllowHTTP, Proxy: proxy, Log: log,
 		}))
 	}
 	return all

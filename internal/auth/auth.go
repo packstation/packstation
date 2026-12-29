@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-jose/go-jose/v4"
+	"golang.org/x/net/http/httpproxy"
 )
 
 const (
@@ -51,6 +53,7 @@ type Config struct {
 	GroupsClaim string
 	Prefix      string // in front of the name of each group, so that providers cannot name groups of each other. Empty for one of them.
 	AllowHTTP   bool   // also for the keys and for redirects
+	Proxy       string // URL of an HTTP proxy, instead of the one in HTTPS_PROXY. NO_PROXY applies to both.
 	Log         *slog.Logger
 }
 
@@ -95,9 +98,15 @@ type Verifier struct {
 
 // New returns a Verifier. It does not connect.
 func New(cfg Config) *Verifier {
-	client := &http.Client{Timeout: providerTimeout}
+	client := &http.Client{Timeout: providerTimeout, Transport: http.DefaultTransport}
+	if cfg.Proxy != "" {
+		proxy := (&httpproxy.Config{HTTPProxy: cfg.Proxy, HTTPSProxy: cfg.Proxy, NoProxy: httpproxy.FromEnvironment().NoProxy}).ProxyFunc()
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.Proxy = func(r *http.Request) (*url.URL, error) { return proxy(r.URL) }
+		client.Transport = t
+	}
 	if !cfg.AllowHTTP {
-		client.Transport = onlyHTTPS{http.DefaultTransport}
+		client.Transport = onlyHTTPS{client.Transport}
 	}
 	return &Verifier{cfg: cfg, http: client, interval: 10 * time.Second, pause: 5 * time.Second}
 }

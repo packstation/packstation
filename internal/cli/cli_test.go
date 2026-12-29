@@ -87,11 +87,17 @@ func TestServeWarnsAboutTheDatabase(t *testing.T) {
 	t.Setenv("PACKSTATION_OIDC_API_AUDIENCES", "packstation")
 	t.Setenv("PACKSTATION_DATABASE_URL", "postgres://u:geheim@db.invalid/p?sslmode=disable")
 	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL_FILE", file)
+	proxy := filepath.Join(t.TempDir(), "proxy")
+	if err := os.WriteFile(proxy, []byte("http://scan:geheim@proxy.invalid:3128\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HTTPS_PROXY", "http://scan:geheim@shell.invalid:3128")
+	t.Setenv("HTTPS_PROXY_FILE", proxy)
 	out, err := run(t, "serve")
 	if err == nil {
 		t.Fatal("serve started without a database")
 	}
-	for _, want := range []string{"the connection to the database can be unencrypted", "the server can see the password of the database owner"} {
+	for _, want := range []string{"the connection to the database can be unencrypted", "the server can see the password of the database owner", "HTTPS_PROXY is ignored, HTTPS_PROXY_FILE is set"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no warning %q in\n%s", want, out)
 		}
