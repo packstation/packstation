@@ -33,6 +33,7 @@ const (
 	maxStops   = 3
 	retryPause = 20 * time.Minute // from the last stop to the first scan after a retry
 	tooMany    = 3                // files of one uploader within a day that have stopped the scanner, see stopsTooOften
+	stopPause  = 15 * time.Minute // for all waiting files of such an uploader, after each further stop
 	maxAlone   = 5 * time.Minute  // a file that is scanned alone waits for its turn for this long. Then it is the next one.
 )
 
@@ -145,15 +146,20 @@ func stopsTooOften(uploader string) string {
 }
 
 // add adds a job. Unless the last scan of the file by this scanner has worked, the new one keeps its stops and the rest of
-// its pause: each stop costs the other files minutes. After maxStops, it has a single try.
+// its pause: each stop costs the other files minutes. After maxStops, it has a single try. If stopsTooOften, a scan also
+// waits for the rest of stopPause: otherwise somebody who keeps uploading would get around it. The time of the stop is not
+// stored, so the pause begins when that scan began.
 func add(ctx context.Context, tx pgx.Tx, submission, kind, scanner, authorization string) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO jobs (id, submission_id, uploader, kind, scanner, authorization_id, stops, run_after, later)
-		SELECT $1, $2, s.uploader, $3, nullif($4, ''), nullif($5, ''), least(coalesce(last.stops, 0), $6), greatest(now(), last.pause_end), $3 = 'scan' AND `+stopsTooOften("s.uploader")+`
+		SELECT $1, $2, s.uploader, $3, nullif($4, ''), nullif($5, ''), least(coalesce(last.stops, 0), $6), greatest(now(), last.pause_end, others.pause_end), often.often
 		FROM (SELECT (SELECT uploader FROM submissions WHERE id = $2)) s (uploader)
+		CROSS JOIN LATERAL (SELECT $3 = 'scan' AND `+stopsTooOften("s.uploader")+`) often (often)
+		LEFT JOIN LATERAL (
+			SELECT max(taken_at) + $7::interval AS pause_end FROM jobs WHERE uploader = s.uploader AND stops > 0 AND status <> 'finished') others ON often.often
 		LEFT JOIN (
 			SELECT stops, run_after AS pause_end, status FROM jobs WHERE submission_id = $2 AND kind = 'scan' AND scanner = $4 AND kind = $3
-			ORDER BY seq DESC LIMIT 1) last ON last.stops > 0 AND last.status <> 'finished'`, id.New("job"), submission, kind, scanner, authorization, maxStops-1)
+			ORDER BY seq DESC LIMIT 1) last ON last.stops > 0 AND last.status <> 'finished'`, id.New("job"), submission, kind, scanner, authorization, maxStops-1, stopPause)
 	if err != nil {
 		return fmt.Errorf("add %s job: %w", kind, err)
 	}
@@ -502,7 +508,8 @@ func (q *Queue) Stopped(ctx context.Context, h Hold, by audit.Source) (submissio
 	return submission, final, err
 }
 
-// postponeOthers lets the waiting scans of the uploader of a job wait for those of everybody else, if stopsTooOften. The
+// postponeOthers lets the waiting scans of the uploader of a job wait for stopPause and then for those of everybody else, if
+// stopsTooOften. Without the pause, each gap between the files of the others would be enough for the next stop. The
 // submissions of these scans are not locked here, so it does not wait for scans that somebody else changes: that could end
 // in a deadlock.
 func postponeOthers(ctx context.Context, tx pgx.Tx, job string) error {
@@ -514,7 +521,9 @@ func postponeOthers(ctx context.Context, tx pgx.Tx, job string) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "UPDATE jobs SET later = true WHERE id IN (SELECT id FROM jobs WHERE uploader = $1 AND kind = 'scan' AND status = 'waiting' AND NOT later FOR UPDATE SKIP LOCKED)", uploader)
+	_, err = tx.Exec(ctx, `
+		UPDATE jobs SET later = true, run_after = greatest(run_after, clock_timestamp() + $2::interval)
+		WHERE id IN (SELECT id FROM jobs WHERE uploader = $1 AND kind = 'scan' AND status = 'waiting' FOR UPDATE SKIP LOCKED)`, uploader, stopPause)
 	return err
 }
 

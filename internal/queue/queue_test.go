@@ -1153,6 +1153,110 @@ func TestPostponeWaitingFiles(t *testing.T) {
 	}
 }
 
+// One uploader with many such files would stop the scanner in each gap between the files of the others.
+func TestPauseAfterManyStops(t *testing.T) {
+	q, db := setup(t)
+	bad := []string{stored(t, db, clamav...), stored(t, db, clamav...), stored(t, db, clamav...), stored(t, db, clamav...)}
+	good, long := stored(t, db, clamav...), stored(t, db, clamav...)
+	theirs := storedBy(t, db, person(t, db, "usr_2"), clamav...)
+	exec(t, db, "UPDATE jobs SET run_after = now() + interval '1 hour' WHERE submission_id = $1", long)
+	second := func(sub string) {
+		t.Helper()
+		exec(t, db, "UPDATE jobs SET stops = 1, later = false WHERE submission_id = $1", sub)
+		exec(t, db, "UPDATE jobs SET run_after = now() + interval '30 seconds' WHERE submission_id = $1", theirs) // it would come first
+		stop(t, q, db, sub)
+	}
+	pause := func(when, sub string, from, to float64) {
+		t.Helper()
+		if s := seconds(t, db, sub); s < from || s > to {
+			t.Errorf("%s: %.0f s, want %.0f to %.0f", when, s, from, to)
+		}
+	}
+	second(bad[0])
+	second(bad[1])
+	pause("after two files", good, -60, 0)
+	second(bad[2])
+	pause("after three files", good, 890, 900)
+	pause("the file itself", bad[2], 890, 900)
+	pause("a file that has to wait for longer", long, 3500, 3600)
+	pause("a file of another uploader", theirs, 0, 30)
+
+	// It goes on after the pause, and each further stop begins a new one.
+	exec(t, db, "UPDATE jobs SET run_after = run_after - interval '10 minutes'")
+	second(bad[3])
+	pause("after the next stop", good, 890, 900)
+	exec(t, db, "UPDATE jobs SET status = 'cancelled' WHERE submission_id = ANY ($1)", append(bad, theirs))
+	empty(t, q, clamav...)
+	exec(t, db, "UPDATE jobs SET run_after = run_after - interval '15 minutes'")
+	if j := take(t, q, "w", clamav...); j.Submission != good {
+		t.Errorf("after the pause: took %s, want %s", j.Submission, good)
+	}
+}
+
+// Somebody who keeps uploading does not get around the pause.
+func TestNewFilesInThePause(t *testing.T) {
+	q, db := setup(t)
+	pause := func(when, sub string, from, to float64) {
+		t.Helper()
+		if s := seconds(t, db, sub); s < from || s > to {
+			t.Errorf("%s: %.0f s, want %.0f to %.0f", when, s, from, to)
+		}
+	}
+	bad := func() (sub string) {
+		t.Helper()
+		sub = stored(t, db, clamav...)
+		exec(t, db, "UPDATE jobs SET stops = 2 WHERE submission_id = $1", sub)
+		if !stop(t, q, db, sub) {
+			t.Fatal("not over")
+		}
+		return sub
+	}
+	bad()
+	bad()
+	pause("below the limit", stored(t, db, clamav...), -60, 0)
+	exec(t, db, "UPDATE jobs SET status = 'cancelled' WHERE status = 'waiting'")
+	last := bad()
+	pause("a new file", stored(t, db, clamav...), 890, 900)
+	theirs := storedBy(t, db, person(t, db, "usr_2"), clamav...)
+	pause("of another uploader", theirs, -60, 0)
+	exec(t, db, "UPDATE jobs SET status = 'cancelled' WHERE submission_id = $1", theirs)
+	exec(t, db, "UPDATE jobs SET taken_at = taken_at - interval '10 minutes'")
+	pause("the rest of the pause", stored(t, db, clamav...), 290, 300)
+
+	// The file itself has a longer pause, and the later time counts. After it, the one for all files can still be there.
+	again := func(sub string) {
+		t.Helper()
+		in(t, db, func(tx pgx.Tx) error {
+			if err := move(t, tx, sub, workflow.Quarantined, user); err != nil {
+				return err
+			}
+			return AddScans(t.Context(), tx, sub, clamav)
+		})
+	}
+	again(last)
+	pause("a retry", last, 1190, 1200)
+	if !stop(t, q, db, last) {
+		t.Fatal("the retry is not over")
+	}
+	exec(t, db, "UPDATE jobs SET run_after = now() + interval '1 minute' WHERE submission_id = $1", last)
+	again(last)
+	pause("a retry with less left", last, 890, 900)
+
+	release := releasing(t, db)
+	pause("a release", release, -60, 0)
+	if j, err := q.TakeRelease(t.Context(), "central-1"); err != nil || j.Submission != release {
+		t.Errorf("a release during the pause: %+v, %v", j, err)
+	}
+
+	// After the pause. No other scan begins one: one of a file that has worked alone, one that failed for another reason, or
+	// one of another uploader that has stopped the scanner.
+	exec(t, db, "UPDATE jobs SET taken_at = taken_at - interval '15 minutes'")
+	exec(t, db, "UPDATE jobs SET stops = 1, taken_at = now() WHERE submission_id = $1", theirs)
+	exec(t, db, "UPDATE jobs SET status = 'failed', taken_at = now() WHERE id = (SELECT id FROM jobs WHERE status = 'waiting' AND kind = 'scan' AND stops = 0 ORDER BY seq LIMIT 1)")
+	exec(t, db, "UPDATE jobs SET status = 'finished', stops = 1, taken_at = now() WHERE id = (SELECT id FROM jobs WHERE status = 'waiting' AND kind = 'scan' ORDER BY seq LIMIT 1)")
+	pause("after the pause", stored(t, db, clamav...), -60, 0)
+}
+
 // Others upload all the time, so the turn never comes to a file that has to be alone at the moment when a worker is free.
 func TestAloneComesFirstAfterAWhile(t *testing.T) {
 	q, db := setup(t)
