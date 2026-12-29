@@ -86,13 +86,14 @@ func (a *api) updateUser(w http.ResponseWriter, r *http.Request, c caller) error
 
 func (a *api) resetFailedSignIns(w http.ResponseWriter, r *http.Request, c caller) error {
 	err := a.change(r, c, func(tx pgx.Tx) error {
-		return attempts.ResetFailed(r.Context(), tx, r.PathValue("id"), c.source)
+		source, entry, err := attempts.EntryOf(r.Context(), tx, r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		return attempts.ResetFailed(r.Context(), tx, source, entry, c.source)
 	})
-	if errors.Is(err, attempts.ErrRunning) {
-		return &problem{status: http.StatusConflict, code: "sign_in_running", message: "The user is signing in right now. Try again in 30 seconds."}
-	}
 	if err != nil {
-		return err
+		return signInRuns(err)
 	}
 	return a.userAccess(w, r, c)
 }
@@ -105,7 +106,11 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 	if err != nil {
 		return err
 	}
-	failed, err := attempts.ReadFailed(r.Context(), a.DB, r.PathValue("id"))
+	source, entry, err := attempts.EntryOf(r.Context(), a.DB, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	failed, err := attempts.ReadFailed(r.Context(), a.DB, source, entry)
 	if err != nil {
 		return err
 	}

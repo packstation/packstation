@@ -864,6 +864,11 @@ func TestTheFormCannotStopTheLook(t *testing.T) {
 	if _, _, err := d.ReadForSignIn(short, janeID); !errors.Is(err, directory.ErrNoAnswer) {
 		t.Errorf("a sign-in takes a connection of the looks: %v", err)
 	}
+	again, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer stop()
+	if _, err := d.ReadGroups(again, []string{janeID}); !errors.Is(err, directory.ErrNoAnswer) {
+		t.Errorf("a test takes a connection of the looks: %v", err)
+	}
 	start := time.Now()
 	cancel()
 	all.Wait()
@@ -1074,6 +1079,53 @@ func TestAnyGroup(t *testing.T) {
 		id, err := d.AnyGroup(t.Context(), tt.ids, func(none []string) { progress += len(none) })
 		if id != tt.want || !errors.Is(err, tt.wantErr) || (err == nil) != (tt.wantErr == nil) || searches != tt.searches || progress != tt.progress {
 			t.Errorf("%s: %q, %v after %d searches, %d without a group", name, id, err, searches, progress)
+		}
+	}
+}
+
+func TestReadGroups(t *testing.T) {
+	var ids []string
+	for i := range 120 {
+		ids = append(ids, fmt.Sprintf("cccccccc-2222-3333-4444-%012x", i))
+	}
+	for name, tt := range map[string]struct {
+		ids      []string
+		fails    int // from this search on, no answer is complete
+		want     int
+		searches int
+	}{
+		"three searches":      {ids: ids, want: 119, searches: 3},
+		"the last one fails":  {ids: ids, fails: 3, searches: 4}, // once more with a new connection
+		"IDs of another kind": {ids: []string{"S-1-5-21-1-2-3-4", "x)(cn=*", "", ids[1]}, want: 1, searches: 1},
+		"only those":          {ids: []string{"S-1-5-21-1-2-3-4", ""}},
+		"no IDs":              {},
+	} {
+		searches := 0
+		d := open(t, nil, changed(t, func(_, f string, r reply) reply {
+			if !strings.Contains(f, "(entryUUID=") {
+				return r
+			}
+			searches++
+			r = reply{}
+			if !strings.HasPrefix(f, "(&(objectClass=groupOfNames)(|(entryUUID=") || strings.Count(f, "(entryUUID=") > 50 {
+				t.Errorf("%s: filter %s", name, f)
+			}
+			for i, id := range ids {
+				if i != 7 && strings.Contains(f, "(entryUUID="+id+")") { // the search account cannot see number 7
+					r.entries = append(r.entries, entry{fmt.Sprintf("cn=%d,%s", i, base), attributes{"cn": {fmt.Sprint("group ", i)}, "entryUUID": {id}}})
+				}
+			}
+			if tt.fails > 0 && searches >= tt.fails {
+				r.code = 11
+			}
+			return r
+		}))
+		groups, err := d.ReadGroups(t.Context(), tt.ids)
+		if len(groups) != tt.want || errors.Is(err, directory.ErrNoAnswer) != (tt.fails > 0) || (err != nil) != (tt.fails > 0) || searches != tt.searches {
+			t.Errorf("%s: %d groups, %v after %d searches", name, len(groups), err, searches)
+		}
+		if tt.want > 0 && (groups[0].Place() != base || !strings.HasPrefix(groups[0].Name, "group ") || groups[0].ID == "") {
+			t.Errorf("%s: %+v", name, groups[0])
 		}
 	}
 }

@@ -230,7 +230,9 @@ Packstation sends only a few wrong passwords per user to the directory, so that 
 
 With Active Directory, you normally don't need `failedSignIns`. Packstation reads the lockout policy of the domain and stays below its threshold. OpenLDAP doesn't provide its policy this way. If yours locks accounts after 3 or fewer wrong passwords, or counts them for longer than an hour, change [`failedSignIns`](configuration.md#ldap-directory). If yours doesn't lock accounts, `failedSignIns.max` can be higher, for example 10.
 
-If a user is blocked by failed sign-ins, the page of the user in **Administration > Users** shows it, and an admin can select **Reset** there. In the API, it is `DELETE /api/v1/users/{id}/failed-sign-ins`.
+If a user is blocked by failed sign-ins, the page of the user in **Administration > Users** shows it, and an admin can select **Reset** there. In the API, it is `DELETE /api/v1/users/{id}/failed-sign-ins`. For somebody who has never signed in, use `POST /api/v1/directory-test` to find their ID in the directory, and then `POST /api/v1/directory-test/reset-failed-sign-ins`.
+
+After a reset, the person can sign in at once. If they enter a wrong password again, the page can still show the old waiting time, but the next attempt counts.
 
 > [!IMPORTANT]
 > Wrong passwords at Packstation can still lock an account in Active Directory that has its own password policy, if this policy has a threshold of 1 or 2, or counts wrong passwords for longer than the domain.

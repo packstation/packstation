@@ -13,12 +13,20 @@ import (
 	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
+func failedOf(ctx context.Context, db rower, user string) (*Failed, error) {
+	source, entry, err := EntryOf(ctx, db, user)
+	if err != nil {
+		return nil, err
+	}
+	return ReadFailed(ctx, db, source, entry)
+}
+
 func TestFailedSignIns(t *testing.T) {
 	e := newEntries(t)
 	dbtest.AsOwner(t, e.db, "INSERT INTO users (id, issuer, claim, subject, name) VALUES ('usr_jane', 'dir', 'entryUUID', 'jane', 'Jane'), ('usr_eve', 'dir', 'entryUUID', 'eve', 'Eve'), ('usr_other', 'https://sso', 'sub', 'jane', 'Jane')")
 	want := func(what string, count int, in SignIn, quiet time.Duration) {
 		t.Helper()
-		got, err := ReadFailed(t.Context(), e.db, "usr_jane")
+		got, err := failedOf(t.Context(), e.db, "usr_jane")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,7 +43,8 @@ func TestFailedSignIns(t *testing.T) {
 	reset := func(what string, wantErr error) {
 		t.Helper()
 		err := pgx.BeginFunc(t.Context(), e.db, func(tx pgx.Tx) error {
-			return ResetFailed(t.Context(), tx, "usr_jane", audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "corr"})
+			source, entry, err := EntryOf(t.Context(), tx, "usr_jane")
+			return errors.Join(err, ResetFailed(t.Context(), tx, source, entry, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "corr"}))
 		})
 		if !errors.Is(err, wantErr) {
 			t.Errorf("%s: %v", what, err)
@@ -62,7 +71,7 @@ func TestFailedSignIns(t *testing.T) {
 	e.end(e.begin("wrong", true, nil).Wrong)
 	want("all", 3, Impossible, time.Hour)
 	for user := range map[string]bool{"usr_eve": true, "usr_other": true, "usr_x": true} {
-		if got, err := ReadFailed(t.Context(), e.db, user); got != nil || err != nil {
+		if got, err := failedOf(t.Context(), e.db, user); got != nil || err != nil {
 			t.Errorf("%s: %+v, %v", user, got, err)
 		}
 	}
@@ -75,13 +84,21 @@ func TestFailedSignIns(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.end(other.Wrong)
+	copied, err := e.Begin(t.Context(), "copy", "jane", false, usual) // the same ID in another directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.end(copied.Wrong)
 	reset("all", nil)
-	if got, err := ReadFailed(t.Context(), e.db, "usr_eve"); err != nil || got == nil || got.Count != 1 {
+	if got, err := ReadFailed(t.Context(), e.db, "copy", "jane"); err != nil || got == nil || got.Count != 1 {
+		t.Errorf("another directory: %+v, %v", got, err)
+	}
+	if got, err := failedOf(t.Context(), e.db, "usr_eve"); err != nil || got == nil || got.Count != 1 {
 		t.Errorf("another user: %+v, %v", got, err)
 	}
 	reset("again", nil)
 	want("reset", 0, "", 0)
-	if got := recorded(); got != `{"count": 3, "user_id": "usr_jane"}` {
+	if got := recorded(); got != `{"count": 3, "entry": "jane", "source": "dir", "user_id": "usr_jane"}` {
 		t.Errorf("recorded: %s", got)
 	}
 	e.end(e.begin("a stranger, after it", false, nil).Wrong)
@@ -108,13 +125,16 @@ func TestFailedSignIns(t *testing.T) {
 	e.later("3 hours")
 	want("over", 0, "", 0)
 	reset("over", nil)
-	if got := recorded(); got != `{"count": 3, "user_id": "usr_jane"} {"count": 2, "user_id": "usr_jane"}` {
+	if got := recorded(); got != `{"count": 3, "entry": "jane", "source": "dir", "user_id": "usr_jane"} {"count": 2, "entry": "jane", "source": "dir", "user_id": "usr_jane"}` {
 		t.Errorf("recorded: %s", got)
 	}
 
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := ReadFailed(ended, e.db, "usr_jane"); err == nil {
+	if _, _, err := EntryOf(ended, e.db, "usr_jane"); err == nil {
+		t.Error("no error without the database")
+	}
+	if _, err := ReadFailed(ended, e.db, "dir", "jane"); err == nil {
 		t.Error("no error without the database")
 	}
 }
@@ -158,7 +178,7 @@ func TestASignInDuringTheReset(t *testing.T) {
 		}
 	}
 	if err := pgx.BeginFunc(t.Context(), e.db, func(tx pgx.Tx) error {
-		return ResetFailed(t.Context(), &between{tx, signIn}, "usr_jane", audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "corr"})
+		return ResetFailed(t.Context(), &between{tx, signIn}, "dir", "jane", audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "corr"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -172,4 +192,27 @@ func TestASignInDuringTheReset(t *testing.T) {
 	if got := e.stored(); got != "1 1 f" {
 		t.Errorf("after a wrong password: %s", got)
 	}
+}
+
+// Two wrong passwords can block somebody before their first sign-in, and then there is no user for the reset.
+func TestResetForSomebodyWhoNeverSignedIn(t *testing.T) {
+	e := newEntries(t)
+	e.end(e.begin("wrong", false, nil).Wrong)
+	e.end(e.begin("wrong", false, nil).Wrong)
+	e.begin("blocked", false, ErrNoneLeft)
+	if got, err := ReadFailed(t.Context(), e.db, "dir", "jane"); err != nil || got == nil || got.Count != 2 {
+		t.Errorf("%+v, %v", got, err)
+	}
+	for _, of := range [][2]string{{"other", "jane"}, {"dir", "eve"}, {"dir", "jane"}, {"dir", "jane"}} {
+		if err := pgx.BeginFunc(t.Context(), e.db, func(tx pgx.Tx) error {
+			return ResetFailed(t.Context(), tx, of[0], of[1], audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "corr"})
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	var recorded string
+	if err := e.db.QueryRow(t.Context(), "SELECT string_agg(details::text, ' ') FROM audit_events").Scan(&recorded); err != nil || recorded != `{"count": 2, "entry": "jane", "source": "dir"}` {
+		t.Errorf("recorded: %s, %v", recorded, err)
+	}
+	e.end(e.begin("after it", false, nil).TakeBack)
 }

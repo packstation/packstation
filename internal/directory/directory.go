@@ -564,15 +564,9 @@ func (d *Directory) ReadGroup(ctx context.Context, id string) (g Group, err erro
 // them, so with thousands it is much faster than ReadGroup. progress gets the IDs of each search that has found nothing.
 func (d *Directory) AnyGroup(ctx context.Context, ids []string, progress func(none []string)) (found string, err error) {
 	for part := range slices.Chunk(ids, perSearch) {
-		var filter strings.Builder
-		for _, id := range part {
-			if raw, ok := d.rawGroupID(id); ok {
-				filter.WriteString("(" + d.groupID() + "=" + ldap.EscapeFilter(raw) + ")")
-			}
-		}
-		if filter.Len() > 0 {
+		if filter := d.groupsWith(part); filter != "" {
 			err := d.with(ctx, d.users, func(c *conn) error {
-				entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, "(&"+d.GroupFilter+"(|"+filter.String()+"))", 0, d.groupID(), d.groupName())
+				entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, filter, 0, d.groupID(), d.groupName())
 				if err != nil {
 					return noAnswer(err)
 				}
@@ -591,4 +585,53 @@ func (d *Directory) AnyGroup(ctx context.Context, ids []string, progress func(no
 		progress(part)
 	}
 	return "", nil
+}
+
+// ReadGroups returns the groups with these IDs, in no particular order. It needs one search for 50 of them. Those that the
+// search account cannot see are left out.
+func (d *Directory) ReadGroups(ctx context.Context, ids []string) (groups []Group, err error) {
+	for part := range slices.Chunk(ids, perSearch) {
+		filter := d.groupsWith(part)
+		if filter == "" {
+			continue
+		}
+		var found []Group
+		err := d.with(ctx, d.users, func(c *conn) error {
+			entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, filter, 0, d.groupID(), d.groupName())
+			if err != nil {
+				return noAnswer(err)
+			}
+			found = nil
+			for _, e := range entries {
+				g, err := d.group(e)
+				if errors.Is(err, ErrNotFound) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				found = append(found, g)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, found...)
+	}
+	return groups, nil
+}
+
+// groupsWith is the filter for the groups with one of these IDs, or "" if none can be one.
+func (d *Directory) groupsWith(ids []string) string {
+	var parts strings.Builder
+	for _, id := range ids {
+		if raw, ok := d.rawGroupID(id); ok {
+			parts.WriteString("(" + d.groupID() + "=" + ldap.EscapeFilter(raw) + ")")
+		}
+	}
+	if parts.Len() == 0 {
+		return ""
+	}
+	return "(&" + d.GroupFilter + "(|" + parts.String() + "))"
 }

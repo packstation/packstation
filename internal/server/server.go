@@ -63,7 +63,8 @@ type Options struct {
 	Pages func(api http.Handler) http.Handler
 	Log   *slog.Logger
 
-	places  *places       // the running downloads, by user ID
+	places  *places // the running downloads, by user ID
+	tests   *directoryTests
 	waiting time.Duration // for tests: see waitTime
 	stalled time.Duration // for tests: see stallTime
 	recheck time.Duration // for tests: see recheckTime
@@ -113,6 +114,8 @@ func (a *api) routes() []route {
 		{pattern: "GET /api/v1/groups", action: "group.list", query: []string{"q", "limit", "cursor"}, handler: a.searchGroups, needs: []access.Permission{access.SubmissionsCreate, access.SubmissionsRelease, access.AccessManage}},
 		{pattern: "POST /api/v1/groups", action: "group.create", handler: a.createGroup, needs: []access.Permission{access.AccessManage}},
 		{pattern: "GET /api/v1/directory-groups", action: "group.search_directory", query: []string{"source", "q"}, handler: a.searchDirectoryGroups, needs: []access.Permission{access.AccessManage}},
+		{pattern: "POST /api/v1/directory-test", action: "directory.test", handler: a.testDirectory, needs: []access.Permission{access.AccessManage}},
+		{pattern: "POST /api/v1/directory-test/reset-failed-sign-ins", action: "user.reset_failed_sign_ins", handler: a.resetFailedInDirectory, needs: []access.Permission{access.AccessManage}},
 		{pattern: "GET /api/v1/groups/{id}", action: "group.read", handler: a.readGroup, needs: []access.Permission{access.AccessManage}},
 		{pattern: "PATCH /api/v1/groups/{id}", action: "group.update", handler: a.updateGroup, needs: []access.Permission{access.AccessManage}},
 		{pattern: "DELETE /api/v1/groups/{id}", action: "group.delete", handler: a.deleteGroup, needs: []access.Permission{access.AccessManage}},
@@ -190,7 +193,7 @@ func (a *api) routes() []route {
 
 // Handler returns the public API.
 func Handler(o Options) http.Handler {
-	o.places = &places{of: map[string]int{}}
+	o.places, o.tests = &places{of: map[string]int{}}, &directoryTests{of: map[string]*testsOf{}}
 	if o.stalled == 0 {
 		o.stalled = stallTime
 	}

@@ -107,6 +107,31 @@ func AddedGroups(ctx context.Context, db querier, p Provider, names []string) (m
 	return added, nil
 }
 
+// AddedGroup is a group of a directory that an admin has added.
+type AddedGroup struct {
+	ID    string
+	Roles []string // that its members have now, also through a group of Packstation that it is in
+}
+
+// RolesOfGroups returns those of these groups of a directory that an admin has added, by name.
+func RolesOfGroups(ctx context.Context, db querier, p Provider, names []string) (map[string]AddedGroup, error) {
+	rows, err := db.Query(ctx, `
+		SELECT g.name, g.id, ARRAY(SELECT DISTINCT r.role FROM grants r
+			WHERE (r.group_name = g.name OR r.group_name = ANY (ARRAY(SELECT m.group_name FROM group_members m WHERE m.member_group = g.name)))
+				AND (r.expires_at IS NULL OR r.expires_at > clock_timestamp()) ORDER BY 1)
+		FROM groups g WHERE g.name = ANY ($1) AND g.directory = $2 AND g.added`, names, p.Issuer)
+	if err != nil {
+		return nil, fmt.Errorf("read the roles of groups: %w", err)
+	}
+	added := map[string]AddedGroup{}
+	var name string
+	var g AddedGroup
+	if _, err := pgx.ForEachRow(rows, []any{&name, &g.ID, &g.Roles}, func() error { added[name] = g; g.Roles = nil; return nil }); err != nil {
+		return nil, fmt.Errorf("read the roles of groups: %w", err)
+	}
+	return added, nil
+}
+
 // TakeOver gives the prefix to a directory that replaces another one, with everything that Replace does. It does nothing if
 // the directory has it already. Only the directory that the last start has found can get it, so a server that still runs with
 // the old one cannot take it back.

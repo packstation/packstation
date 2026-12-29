@@ -37,10 +37,14 @@ func TestStateOfTheDirectory(t *testing.T) {
 	if s := d.source(); d.now() != "unreachable no_answer" || s.Source != "" || s.Since.IsZero() || !s.NextTry.IsZero() {
 		t.Errorf("before the first answer: %+v", s)
 	}
+	first := d.source().Since
 	d.set(func() { d.ids = map[string]string{"ldaps://a": "d1", "ldaps://b": "d2"} })
 	d.becomes(t, "not_in_use mixed_directories")
 	d.set(func() { d.refuse = true })
 	d.becomes(t, "unreachable search_account")
+	if got := d.source().Since; !got.Equal(first) {
+		t.Errorf("not usable since %v, now %v", first, got)
+	}
 	d.set(func() { d.refuse, d.ids = false, bothAre("d1") })
 	d.becomes(t, "in_use")
 	d.wait(t, "the lockout", func() bool { return d.source().Settings.(server.DirectorySettings).Lockout != nil })

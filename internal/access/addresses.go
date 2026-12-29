@@ -1,6 +1,7 @@
 package access
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -20,6 +21,51 @@ var ErrOwnBlock = errors.New("the email address belongs to a blocked account")
 // sameAddress returns an email address as it is compared. SQL does not do that: there it depends on the locale of the database.
 func sameAddress(address string) string { return strings.ToLower(address) }
 
+func sameAddresses(addresses []string) (compared []string) {
+	for _, a := range addresses {
+		compared = append(compared, sameAddress(a))
+	}
+	return compared
+}
+
+// blockedWith returns the blocked account because of which a user is blocked when they get these addresses, or "". Only the first
+// addresses of a user do that. The user can be "", for somebody who does not have an account yet.
+func blockedWith(ctx context.Context, db rower, user string, compared []string) (blocked string, err error) {
+	err = db.QueryRow(ctx, `
+		SELECT u.id FROM user_addresses a JOIN users u ON u.id = a.user_id
+		WHERE a.address = ANY ($2) AND u.blocked_at IS NOT NULL AND NOT EXISTS (SELECT FROM user_addresses WHERE user_id = $1)
+		ORDER BY u.blocked_at, u.id LIMIT 1`, user, compared).Scan(&blocked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return blocked, err
+}
+
+// ReadBlock returns whether the next sign-in of a user with these addresses is refused because of a block. by is the blocked
+// account with the same address if the user is not blocked yet, and only this sign-in would do it. The user can be "", see
+// blockedWith.
+func ReadBlock(ctx context.Context, db *pgxpool.Pool, user string, addresses []string) (blocked bool, by *Person, err error) {
+	fail := func(err error) (bool, *Person, error) {
+		return false, nil, fmt.Errorf("read the block of a user: %w", err)
+	}
+	if err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM users WHERE id = $1 AND blocked_at IS NOT NULL)", user).Scan(&blocked); err != nil {
+		return fail(err)
+	} else if blocked {
+		return true, nil, nil
+	}
+	other, err := blockedWith(ctx, db, user, sameAddresses(addresses))
+	if err != nil {
+		return fail(err)
+	} else if other == "" {
+		return false, nil, nil
+	}
+	people, err := People(ctx, db, []string{other})
+	if err != nil || len(people) == 0 {
+		return fail(cmp.Or(err, ErrUnknownUser))
+	}
+	return true, &people[0], nil
+}
+
 // addAddresses remembers email addresses of a user. It never forgets one: the accounts with an address count as one person
 // for own uploads, and people can change theirs in many providers.
 //
@@ -29,16 +75,9 @@ func sameAddress(address string) string { return strings.ToLower(address) }
 //
 // The caller needs the lock of the user.
 func addAddresses(ctx context.Context, tx pgx.Tx, user string, addresses []string, by audit.Source) (later bool, err error) {
-	var compared []string
-	for _, a := range addresses {
-		compared = append(compared, sameAddress(a))
-	}
-	var blocked string
-	err = tx.QueryRow(ctx, `
-		SELECT u.id FROM user_addresses a JOIN users u ON u.id = a.user_id
-		WHERE a.address = ANY ($2) AND u.blocked_at IS NOT NULL AND NOT EXISTS (SELECT FROM user_addresses WHERE user_id = $1)
-		ORDER BY u.blocked_at, u.id LIMIT 1`, user, compared).Scan(&blocked)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	compared := sameAddresses(addresses)
+	blocked, err := blockedWith(ctx, tx, user, compared)
+	if err != nil {
 		return false, fmt.Errorf("add email address: %w", err)
 	}
 	err = tx.QueryRow(ctx, `

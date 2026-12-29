@@ -27,7 +27,8 @@ const (
 // ErrUnavailable means that there is no result that still counts.
 var ErrUnavailable = errors.New("the directory gives no answer about the user")
 
-var errNoGroups = errors.New("the search account cannot see any group, but there have been some")
+// ErrNoGroups means that the search account has probably lost a right.
+var ErrNoGroups = errors.New("the search account cannot see any group, but there have been some")
 
 // Reader is a directory.Directory.
 type Reader interface {
@@ -201,7 +202,7 @@ func Answer(start time.Time, prefix string, some bool, u directory.User, groups 
 	case u.MustChange:
 		l.State = access.MustChange
 	case u.NoGroupsVisible && some:
-		return l, errNoGroups
+		return l, ErrNoGroups
 	default:
 		l.State, l.Name, l.Emails, l.PasswordChanged = access.Active, u.Name, u.Emails, u.PasswordChanged
 		l.Groups = []string{}

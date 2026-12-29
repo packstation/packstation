@@ -34,16 +34,26 @@ type rower interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// ReadFailed returns the failed sign-ins of a user, or nil if there are none. It uses the rules of the last attempt, so it does
-// not need the directory.
-func ReadFailed(ctx context.Context, db rower, user string) (*Failed, error) {
+// EntryOf returns the directory and the entry of a user, for ReadFailed and ResetFailed. They have nothing for a user of another
+// source or one that does not exist.
+func EntryOf(ctx context.Context, db rower, user string) (source, entry string, err error) {
+	err = db.QueryRow(ctx, "SELECT issuer, subject FROM users WHERE id = $1", user).Scan(&source, &entry)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", "", fmt.Errorf("read the entry of a user: %w", err)
+	}
+	return source, entry, nil
+}
+
+// ReadFailed returns the failed sign-ins for an entry of a directory, or nil if there are none. It uses the rules of the last
+// attempt, so it does not need the directory.
+func ReadFailed(ctx context.Context, db rower, source, entry string) (*Failed, error) {
 	var c count
 	var r Rules
 	var f Failed
 	err := db.QueryRow(ctx, `
-		SELECT n, least(strangers, n), allowed, until + quiet FROM directory_attempts JOIN users ON issuer = directory AND subject = entry,
+		SELECT n, least(strangers, n), allowed, until + quiet FROM directory_attempts,
 			LATERAL (SELECT used - (until > clock_timestamp())::int n) -- without a running one, which can be correct
-		WHERE id = $1 AND n > 0 AND until + quiet > clock_timestamp()`, user).Scan(&c.used, &c.strangers, &r.Attempts, &f.Until)
+		WHERE directory = $1 AND entry = $2 AND n > 0 AND until + quiet > clock_timestamp()`, source, entry).Scan(&c.used, &c.strangers, &r.Attempts, &f.Until)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {
@@ -58,13 +68,18 @@ func ReadFailed(ctx context.Context, db rower, user string) (*Failed, error) {
 	return &f, nil
 }
 
-// ResetFailed forgets the failed sign-ins of a user, and records it if there were some. The directory still has its own count.
-func ResetFailed(ctx context.Context, tx pgx.Tx, user string, by audit.Source) error {
+// ResetFailed forgets the failed sign-ins for an entry of a directory, and records it if there were some. The user does not have
+// to exist: somebody can be blocked before their first sign-in. The directory still has its own count.
+//
+// Names keeps its count on purpose. If the waiting time on the page ended with the reset, a stranger who tries a username would
+// see that an admin has reset it, so that it exists. A correct password works at once anyway.
+func ResetFailed(ctx context.Context, tx pgx.Tx, source, entry string, by audit.Source) error {
 	var used int
+	var user *string
 	var running, over bool
 	err := tx.QueryRow(ctx, `
-		SELECT used, until > clock_timestamp(), until + quiet <= clock_timestamp() FROM directory_attempts JOIN users ON issuer = directory AND subject = entry
-		WHERE id = $1 FOR UPDATE OF directory_attempts`, user).Scan(&used, &running, &over)
+		SELECT used, until > clock_timestamp(), until + quiet <= clock_timestamp(), id FROM directory_attempts LEFT JOIN users ON issuer = directory AND subject = entry
+		WHERE directory = $1 AND entry = $2 FOR UPDATE OF directory_attempts`, source, entry).Scan(&used, &running, &over, &user)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows), err == nil && (used == 0 || over):
 		return nil
@@ -74,8 +89,12 @@ func ResetFailed(ctx context.Context, tx pgx.Tx, user string, by audit.Source) e
 		return ErrRunning
 	}
 	// With another time, the end of an old attempt does not bring the count back.
-	if _, err := tx.Exec(ctx, "UPDATE directory_attempts SET used = 0, strangers = 0, until = clock_timestamp() FROM users WHERE id = $1 AND issuer = directory AND subject = entry", user); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE directory_attempts SET used = 0, strangers = 0, until = clock_timestamp() WHERE directory = $1 AND entry = $2", source, entry); err != nil {
 		return fmt.Errorf("reset the failed sign-ins: %w", err)
 	}
-	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "user.reset_failed_sign_ins", Result: audit.OK, Details: map[string]any{"user_id": user, "count": used}})
+	details := map[string]any{"source": source, "entry": entry, "count": used}
+	if user != nil {
+		details["user_id"] = *user
+	}
+	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "user.reset_failed_sign_ins", Result: audit.OK, Details: details})
 }

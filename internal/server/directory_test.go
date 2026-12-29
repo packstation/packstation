@@ -335,6 +335,17 @@ func (p passwords) AnyGroup(_ context.Context, ids []string, _ func([]string)) (
 	return "", nil
 }
 
+func (p passwords) ReadGroups(_ context.Context, ids []string) (found []directory.Group, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, id := range ids {
+		if name, ok := p.names[id]; ok {
+			found = append(found, directory.Group{ID: id, Name: name, DN: "CN=" + name + ",OU=Lab,DC=example"})
+		}
+	}
+	return found, p.err
+}
+
 func (p passwords) SearchGroups(_ context.Context, text string) (found []directory.Group, more bool, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
