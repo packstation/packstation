@@ -46,8 +46,9 @@ func TestCondition(t *testing.T) {
 	for want, a := range map[string]account{
 		"":                       {LastUsed: today, NextExpiry: far},
 		"Blocked":                {Blocked: true, Disabled: true},
-		"Turned off":             {Disabled: true, NextExpiry: far},
+		"Turned off":             {Disabled: true, NextExpiry: far, Waiting: true},
 		"No token":               {LastUsed: today},
+		"Not confirmed":          {Waiting: true},
 		"Token ends today":       {LastUsed: today, NextExpiry: at("2026-12-28T23:00:00Z")}, // midnight in Berlin
 		"Token ends tomorrow":    {LastUsed: today, NextExpiry: at("2026-12-29T23:00:00Z")},
 		"Token ends in 14 days":  {LastUsed: today, NextExpiry: at("2027-01-11T23:00:00Z")},
@@ -294,5 +295,56 @@ func TestTokenWithoutPage(t *testing.T) {
 		if !strings.Contains(log.String(), "page after a new token") || strings.Contains(log.String(), value) {
 			t.Errorf("%s: log: %s", name, log)
 		}
+	}
+}
+
+func TestConfirmAccount(t *testing.T) {
+	const confirmOne = "POST /api/v1/service-accounts/usr_1/confirm"
+	waits := "200 " + acc("usr_1", "ci", `,"waiting_for_confirmation":true`)
+	answers := map[string]string{
+		"GET /api/v1/me": anAdmin, oneAccount: waits, listIssued: noGrants, itsAccess: noRoles,
+		"GET /api/v1/service-accounts/usr_1/confirmation": `200 {"waiting":true,"version":"v-2","groups":[
+			{"id":"grp_1","name":"local:team","display_name":"Team","kind":"packstation","members":{"users":2,"groups":[{"id":"grp_3","name":"devs","kind":"directory","seen":false}]}},
+			{"id":"grp_2","name":"ops","kind":"directory","seen":true},{"id":"grp_4","name":"qa<b>","kind":"directory","seen":false}],"users":[{"id":"u-1","name":"Ada\u202e","source":"https://sso"}]}`,
+		confirmOne: "200 " + acc("usr_1", "ci", ""),
+	}
+	h, f, _ := newUI(t, answers)
+	w := ask(h, "GET", accountPath)
+	has(t, "page", text(w), "Confirm who is responsible The identity provider was replaced", "Files uploaded before you confirm can only be released by someone with the role Own uploads", "Team 2 users devs Never seen in a sign-in ops qa&lt;b&gt; Never seen in a sign-in Ada[U&#43;202E] Confirm")
+	has(t, "page", w.Body.String(), `action="/access/accounts/usr_1/confirm"`, `name="version" value="v-2"`, `href="/access/groups/grp_3"`, `href="/access/users/u-1"`)
+
+	w = send(h, accountPath+"/confirm", values(t, "version=v-1"))
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != accountPath {
+		t.Errorf("confirmed: %d %s", w.Code, w.Header())
+	}
+	if got := f.bodies[len(f.bodies)-1]; got != `{"version":"v-1"}` { // what the admin has seen, not what is there now
+		t.Errorf("sent %s", got)
+	}
+
+	answers[confirmOne] = `409 {"code":"responsible_outdated","message":"x"}`
+	h, _, _ = newUI(t, answers)
+	w = send(h, accountPath+"/confirm", values(t, "version=v-1"))
+	has(t, "changed", text(w), "Not confirmed, this list has changed since you opened the page")
+	has(t, "changed", w.Body.String(), `name="version" value="v-2"`, `role="alert"`)
+	if w.Code != http.StatusConflict {
+		t.Errorf("changed: %d", w.Code)
+	}
+	answers[oneAccount] = "200 " + acc("usr_1", "ci", "")
+	h, _, _ = newUI(t, answers)
+	hasNot(t, "another admin was faster", send(h, accountPath+"/confirm", values(t, "version=v-1")).Body.String(), "confirm")
+}
+
+func TestAccountsToConfirmComeFirst(t *testing.T) {
+	const waits = `,"waiting_for_confirmation":true`
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: noGrants, listAccounts: grants(
+		acc("usr_1", "newest", ""), acc("usr_2", "off", waits+`,"disabled":true`), acc("usr_3", "waits-1", waits), acc("usr_4", "old", ""), acc("usr_5", "waits-2", waits))})
+	page := ask(h, "GET", "/access/accounts").Body.String()
+	at := 0
+	for _, id := range []string{"usr_3", "usr_5", "usr_1", "usr_2", "usr_4"} {
+		i := strings.Index(page, `href="/access/accounts/`+id+`"`)
+		if i < at {
+			t.Errorf("%s is at %d, after %d", id, i, at)
+		}
+		at = i
 	}
 }

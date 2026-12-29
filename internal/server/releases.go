@@ -165,6 +165,8 @@ func (a *api) refuseOwnUpload(r *http.Request, c caller, f access.File) error {
 		return &problem{status: http.StatusForbidden, code: "own_upload", message: "The uploader, or somebody responsible for the service account, has the same email address as one of your accounts. This counts as your own upload, so somebody else has to release it."}
 	case access.OwnSource:
 		return &problem{status: http.StatusForbidden, code: "own_upload", message: "The uploader, or somebody responsible for the service account, hasn't signed in since the identity provider was removed or changed. Releasing this file requires the `self_release` role."}
+	case access.OwnUnclear:
+		return &problem{status: http.StatusForbidden, code: "own_upload", message: "The service account wasn't confirmed when this file was uploaded. Releasing this file requires the `self_release` role."}
 	}
 	return &problem{status: http.StatusForbidden, code: "own_upload", message: "This is your own upload, so somebody else has to release it."}
 }

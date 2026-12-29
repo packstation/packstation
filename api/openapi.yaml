@@ -919,6 +919,72 @@ paths:
         "422": {$ref: "#/components/responses/Invalid"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/service-accounts/{id}/confirmation:
+    get:
+      tags: [Service accounts]
+      operationId: getServiceAccountConfirmation
+      summary: Read the responsible users and groups of a service account
+      description: Returns the responsible users and groups, the members of responsible Packstation groups, and the `version` for `confirmServiceAccount`
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      responses:
+        "200":
+          description: The responsible users and groups
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServiceAccountConfirmation"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/service-accounts/{id}/confirm:
+    post:
+      tags: [Service accounts]
+      operationId: confirmServiceAccount
+      summary: Confirm the responsible users and groups of a service account
+      description: |
+        Required if `waiting_for_confirmation` of the service account is `true`. This is the case after another identity provider replaced the old one and a group of that provider is responsible for the account, directly or as a member of a Packstation group. The new provider can use other group names, so the group can be empty.
+
+        Until the confirmation, every upload of the account counts as an own upload of every user: a release requires `submissions:release-own`, and the policy doesn't release it automatically. For files uploaded before the confirmation, this doesn't change afterwards.
+
+        Changing the account doesn't confirm it. If `waiting_for_confirmation` is `false`, the request changes nothing.
+      x-permission: rbac:manage
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              additionalProperties: false
+              properties:
+                version:
+                  type: string
+                  minLength: 1
+                  description: The `version` from `getServiceAccountConfirmation`. If the responsible users, groups or members have changed since then, the request fails with `responsible_outdated`.
+      responses:
+        "200":
+          description: The service account after the confirmation
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServiceAccount"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/service-accounts/{id}/tokens:
     get:
       tags: [Service accounts]
@@ -2574,7 +2640,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Conflict:
-      description: "`state_conflict`, `evaluation_outdated`, `file_removed`, `file_missing`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `limit_reached`, `policy_outdated`, `form_outdated` or `idempotency_key_reused`"
+      description: "`state_conflict`, `evaluation_outdated`, `file_removed`, `file_missing`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `limit_reached`, `policy_outdated`, `form_outdated`, `responsible_outdated` or `idempotency_key_reused`"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -2844,7 +2910,7 @@ components:
 
     ServiceAccount:
       type: object
-      required: [id, name, source, description, responsible, disabled, blocked, created_at, last_used_at, next_expiry]
+      required: [id, name, source, description, responsible, disabled, blocked, created_at, last_used_at, next_expiry, waiting_for_confirmation]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name: {$ref: "#/components/schemas/ServiceAccountName"}
@@ -2865,6 +2931,40 @@ components:
         created_at: {type: string, format: date-time}
         last_used_at: {type: [string, "null"], format: date-time, description: "When one of its tokens was last used, exact to about a minute"}
         next_expiry: {type: [string, "null"], format: date-time, description: When the next of its valid tokens ends. `null` if it has none.}
+        waiting_for_confirmation: {type: boolean, description: "An admin has to confirm the responsible users and groups, see `confirmServiceAccount`"}
+    ServiceAccountConfirmation:
+      type: object
+      required: [waiting, version, groups, users]
+      properties:
+        waiting: {type: boolean, description: The confirmation is required}
+        version: {type: string, description: "Changes when the responsible users or groups, the members of a responsible Packstation group or the `seen` fields change, and when an identity provider is replaced"}
+        groups:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/Group"
+              - type: object
+                properties:
+                  seen: {type: boolean, description: "Only for a group of an identity provider: `true` if a user of the current provider with this group has signed in"}
+                  members:
+                    type: object
+                    description: Only for a Packstation group
+                    required: [users, groups]
+                    properties:
+                      users: {type: integer, minimum: 0, description: Number of users}
+                      groups:
+                        type: array
+                        description: Groups of an identity provider
+                        items:
+                          allOf:
+                            - $ref: "#/components/schemas/Group"
+                            - type: object
+                              required: [seen]
+                              properties:
+                                seen: {type: boolean, description: "`true` if a user of the current provider with this group has signed in"}
+        users:
+          type: array
+          items: {$ref: "#/components/schemas/User"}
     ServiceToken:
       type: object
       required: [id, name, state, destination, networks, created_at, expires_at, revoked_at, last_used_at, last_used_from]
@@ -3263,9 +3363,10 @@ components:
             - `account`: it was uploaded with your account, another account of yours or a service account you are responsible for.
             - `same_address`: it was uploaded with an account that has or had the same email address as one of your accounts, or with a service account that such an account is responsible for.
             - `source_not_in_use`: the uploader, or a user or group responsible for the service account, belongs to an identity provider that isn't configured any more, or hasn't signed in since the address of the provider was changed. Accounts that are connected with them count too. Such a file counts as an own upload of every user.
+            - `service_account_not_confirmed`: the service account wasn't confirmed when the file was uploaded, see `confirmServiceAccount`. Such a file counts as an own upload of every user.
             - `no_address`: the uploader, or a user or group responsible for the service account, comes from another identity provider than one of your accounts, and one of these accounts has no email address. So it could be your own upload.
             - `connection_not_in_use`: your local user is connected with an account of such an identity provider, so the file could be an upload of your new account there. This applies until an admin connects the new account. If the connection was removed, it only applies to files from before.
-          examples: [account, same_address, source_not_in_use, no_address, connection_not_in_use]
+          examples: [account, same_address, source_not_in_use, service_account_not_confirmed, no_address, connection_not_in_use]
         release_id:
           description: The newest release, also if it has ended; `null` until the file is released
           oneOf:
@@ -3895,7 +3996,7 @@ components:
             - A group was registered or got another display name: `group`, `display_name`, and `previous_display_name` after a change
             - A member was added or removed: `group`, and `member_user_id` or `member_group`
             - A Packstation group was deleted: `group`, and its last members in `member_user_ids` and `member_groups`
-            - A service account was created, changed or turned off: `user_id`, `name`, `description`, `responsible_user_ids`, `responsible_groups` and `disabled`
+            - A service account was created, changed, turned off or confirmed: `user_id`, `name`, `description`, `responsible_user_ids`, `responsible_groups` and `disabled`
             - A token was created or revoked: `token_id`, `name`, `user_id`, and when it was created `expires_at`, `destination` and `networks`
             - A local user was created or changed: `user_id`, `username`, `name`, `email` and `same_person`, the ID of the connected user
             - A local user got a new setup code: `user_id`, `username` and `expires_at`
@@ -3903,7 +4004,7 @@ components:
             - A user was blocked or unblocked: `user_id`, and `same_address_as`, the ID of the blocked account with the same email address, if that is why
             - A user signed in with another email address for the first time: `user_id` and `email`. The first address of an account is no event.
             - The address of the identity provider was changed: `previous_issuer` and `issuer`, and the numbers of its `users` and of `ended_sessions`
-            - Another identity provider replaced it: `previous_issuer` and `issuer`, the numbers of `users` who stay behind and of `ended_sessions`, and `groups`, the roles and memberships that groups of the same name now have
+            - Another identity provider replaced it: `previous_issuer` and `issuer`, the numbers of `users` who stay behind and of `ended_sessions`, `groups`, the roles and memberships that groups of the same name now have, and `service_accounts`, the names of the service accounts that an admin has to confirm
             - A release was started: `expires_at`, also if the policy started it
             - A policy was saved: `policy_version`
             - A compliance form or an approval form was saved: `form_version`, such as `form-4` or `approval-2`; for an approval form also `reason_required`
@@ -3941,6 +4042,7 @@ components:
             - not_managed
             - policy_outdated
             - form_outdated
+            - responsible_outdated
             - idempotency_key_reused
             - release_inactive
             - release_paused

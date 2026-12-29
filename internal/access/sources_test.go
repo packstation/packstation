@@ -270,7 +270,7 @@ func TestMoveSource(t *testing.T) {
 	if err := UseProvider(t.Context(), db, &Provider{Issuer: to, Claim: claim, Prefix: ""}); err != nil {
 		t.Fatal(err)
 	}
-	list("after the restart", "for-ops jane")
+	list("after the restart", "jane") // for-ops too: at another provider, nobody would come back
 	if u, err := Identify(t.Context(), db, token(to, "ada"), false); err != nil || u.ID != ada {
 		t.Errorf("ada is %s, %v", u.ID, err)
 	}
@@ -394,7 +394,7 @@ func TestReplaceSource(t *testing.T) {
 	}
 	var details string
 	if err := db.QueryRow(t.Context(), "SELECT details::text FROM audit_events WHERE action = 'identity_provider.replace'").Scan(&details); err != nil ||
-		details != `{"users": 1, "groups": ["auditor: ops", "member of local:team: ops", "policy rule a: ops", "policy rule b: ops"], "issuer": "https://new", "ended_sessions": 1, "previous_issuer": "https://sso"}` {
+		details != `{"users": 1, "groups": ["auditor: ops", "member of local:team: ops", "policy rule a: ops", "policy rule b: ops"], "issuer": "https://new", "ended_sessions": 1, "previous_issuer": "https://sso", "service_accounts": ["on-account", "team"]}` {
 		t.Errorf("event %s, %v", details, err)
 	}
 	refused := func(what, issuer string) {
@@ -414,7 +414,7 @@ func TestReplaceSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	upload("2")
-	list("the new one", "1-jane 2-account 2-file 2-jane 2-team")
+	list("the new one", "1-jane 2-file 2-jane") // the other two wait for a confirmation, see TestConfirm
 	again, err := Identify(t.Context(), db, token(to, "ada"), false)
 	if err != nil || again.ID == ada || again.Can(RBACManage) || !again.Can(AuditRead) {
 		t.Errorf("the same user ID at the new one: %+v, %v", again, err)
@@ -438,7 +438,7 @@ func TestReplaceSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	upload("3")
-	list("back", "1-ada 1-jane 2-ada 2-jane 3-account 3-ada 3-file 3-jane 3-team")
+	list("back", "1-ada 1-jane 2-ada 2-jane 3-ada 3-file 3-jane")
 	if u := identify(t, db, token(from, "ada")); u.ID != ada || !u.Can(RBACManage) {
 		t.Errorf("back: %+v", u)
 	}
@@ -717,6 +717,9 @@ func TestSignInDuringTheNextMove(t *testing.T) {
 	var marked bool
 	if err := db.QueryRow(t.Context(), "SELECT moved_at IS NOT NULL FROM users WHERE id = $1 AND issuer = 'https://third'", ada).Scan(&marked); err != nil || !marked {
 		t.Errorf("the mark for the third address: %v, %v", marked, err)
+	}
+	if err := db.QueryRow(t.Context(), "SELECT moved FROM sources WHERE issuer = 'https://third'").Scan(&marked); err != nil || !marked {
+		t.Errorf("the mark for its groups: %v, %v", marked, err)
 	}
 }
 

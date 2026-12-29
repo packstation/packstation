@@ -3,7 +3,13 @@
 {{if not .Alone}}<div class="row"><a class="btn" href="/access/new?user={{.ID}}">Assign Role</a><a class="btn" id="edit" href="{{.Address}}/edit">Edit</a>{{if .Disabled}}<form method="post" action="{{.Address}}/on"><button class="btn" type="submit">Turn on</button></form>{{else}}<a class="btn btn-stop" id="off" href="{{.Address}}?off">Turn off</a>{{end}}</div>{{end}}</div>
 {{if .Block.Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .Block}}</strong><p>Its tokens do not work</p>{{if not .Block.OnHost}}<form method="post" action="/access/users/{{.ID}}/unblock"><button class="btn" type="submit">Unblock</button></form>{{end}}</div></div>
 {{else if .Disabled}}<div class="notice gap-under">{{template "icon" "minus"}}<div><strong>Turned off</strong><p>Its tokens do not work</p></div></div>
-{{else if .Unused}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>{{.Unused}}</strong></div></div>{{end}}
+{{end}}
+{{with .Confirm}}<div class="notice t-wait gap-under" id="confirm"{{if .Changed}} role="alert"{{end}}>{{template "icon" "warn"}}<div><strong>{{if .Changed}}Not confirmed, this list has changed since you opened the page{{else}}Confirm who is responsible{{end}}</strong><p>The identity provider was replaced, so these groups can have other members now</p>
+<p>Files uploaded before you confirm can only be released by someone with the role Own uploads</p>
+<ul>{{range .Groups}}<li><a href="{{.Address}}">{{.Title}}</a>{{with .People}} <small>{{.}}</small>{{end}}{{if .Members}}{{with .Members.Groups}}<ul>{{range .}}<li><a href="{{.Address}}">{{.Title}}</a>{{template "never-seen" .}}</li>{{end}}</ul>{{end}}{{else}}{{template "never-seen" .}}{{end}}</li>
+{{end}}{{range .Users}}<li><a href="/access/users/{{.ID}}">{{visible .Name}}</a></li>
+{{end}}</ul><form method="post" action="{{$.Page.Address}}/confirm"><input type="hidden" name="version" value="{{.Version}}"><button class="btn" type="submit">Confirm</button></form></div></div>{{end}}
+{{with .Unused}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>{{.}}</strong></div></div>{{end}}
 {{if .NoRole}}<div class="gap-under">{{template "no-role"}}</div>{{end}}{{with .Edit}}{{template "ask-account" .}}{{end}}
 {{with .New}}<dialog open id="question" aria-labelledby="question-h" data-from="new"><form class="stack" method="post" action="{{$.Page.Address}}/tokens" novalidate><h2 id="question-h">New token</h2>
 {{with .Problem}}<div class="notice t-stop" role="alert">{{template "icon" "alert"}}<div><strong>Not created</strong><p>{{.}}</p></div></div>{{end}}
@@ -31,3 +37,4 @@
 {{end}}</tbody></table>{{else}}<p class="muted">None yet</p>{{end}}</section>
 <section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts"><div><dt>Responsible</dt><dd>{{.ResponsibleNames}}</dd></div>
 <div><dt>Role</dt>{{range .Uses}}<dd><a href="{{.Link}}">{{.Text}}</a></dd>{{else}}<dd class="muted">None</dd>{{end}}</div></dl></section></div>{{end}}{{end}}{{end}}
+{{define "never-seen"}}{{if not .Seen}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}{{end}}

@@ -379,7 +379,7 @@ func newMoveSignInCommand() *cobra.Command {
 
 Without --new-users, NEW is the same provider with another address. Users, groups and roles stay. Until a user has signed in again, only users with the role self_release can release their files.
 
-With --new-users, NEW is another provider. All its users are new, and the users of OLD can't sign in any more. Roles of groups and the rules of the policy stay, so they apply to everyone in a group with the same name at NEW. The command shows them and asks before it changes anything. In a script, use --yes. To go back, run it again with NEW and OLD swapped.`,
+With --new-users, NEW is another provider. All its users are new, and the users of OLD can't sign in any more. Roles of groups and the rules of the policy stay, so they apply to everyone in a group with the same name at NEW. If a group of the provider is responsible for a service account, an admin has to confirm the account afterwards. The command shows all of them and asks before it changes anything. In a script, use --yes. To go back, run it again with NEW and OLD swapped.`,
 		Args: cobra.ExactArgs(2),
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, args []string) error {
 		from, to := args[0], args[1]
@@ -441,6 +441,12 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 					fmt.Fprintf(out, "  and %d more\n", n-50)
 				}
 			}
+			if len(m.Accounts) > 0 {
+				fmt.Fprintln(out, "An admin has to confirm these service accounts. Until then, releasing their files requires the role self_release:")
+				for _, name := range m.Accounts {
+					fmt.Fprintf(out, "  %q\n", name)
+				}
+			}
 			if !confirmed(cmd, "Files released to these groups are for them too.") {
 				return errors.New("nothing was changed: answer y, or use --yes if nobody can answer")
 			}
@@ -453,6 +459,9 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 		}
 		if newUsers {
 			fmt.Fprintf(out, "%s replaces %s: %d users stay behind, %d roles, memberships and policy rules of groups stay, and %d sessions ended, restart the server now\n", to, from, m.Users, len(m.Groups), m.Sessions)
+			if len(m.Accounts) > 0 {
+				fmt.Fprintf(out, "confirm these service accounts under Administration > Service accounts: %s\n", strings.Join(m.Accounts, ", "))
+			}
 		} else {
 			fmt.Fprintf(out, "moved %d users from %s to %s and ended %d sessions, restart the server now\n", m.Users, from, to, m.Sessions)
 		}

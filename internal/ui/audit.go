@@ -59,6 +59,7 @@ var actions = []actionGroup{
 		{"service_account.create", "Account added"},
 		{"service_account.update", "Account changed"},
 		{"service_account.disable", "Account off"},
+		{"service_account.confirm", "Account confirmed"},
 		{"token.create", "Token created"},
 		{"token.revoke", "Token revoked"},
 		{"local_user.create", "Local user added"},

@@ -160,6 +160,42 @@ func (a *api) updateService(w http.ResponseWriter, r *http.Request, c caller) er
 	return nil
 }
 
+func (a *api) readConfirmation(w http.ResponseWriter, r *http.Request, _ caller) error {
+	var c access.Confirmation
+	// One transaction, so that the version is that of what is shown.
+	err := pgx.BeginTxFunc(r.Context(), a.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) (err error) {
+		c, err = access.ReadConfirmation(r.Context(), tx, r.PathValue("id"))
+		return err
+	})
+	if err != nil {
+		return serviceProblem(err)
+	}
+	write(w, http.StatusOK, c)
+	return nil
+}
+
+func (a *api) confirmService(w http.ResponseWriter, r *http.Request, c caller) error {
+	var in struct {
+		Version string `json:"version"`
+	}
+	if _, err := decode(w, r, &in); err != nil {
+		return err
+	}
+	if in.Version == "" {
+		return invalid(field{"version", "Send the version that the confirmation endpoint returned."})
+	}
+	var account access.ServiceAccount
+	err := a.change(r, c, func(tx pgx.Tx) (err error) {
+		account, err = access.Confirm(r.Context(), tx, r.PathValue("id"), in.Version, c.source)
+		return err
+	})
+	if err != nil {
+		return serviceProblem(err)
+	}
+	write(w, http.StatusOK, account)
+	return nil
+}
+
 func (a *api) listTokens(w http.ResponseWriter, r *http.Request, _ caller) error {
 	limit, after, err := paging[access.ServiceToken](r)
 	if err != nil {
@@ -261,6 +297,8 @@ func serviceProblem(err error) error {
 	switch {
 	case errors.Is(err, access.ErrNoService):
 		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such service account."}
+	case errors.Is(err, access.ErrOtherResponsible):
+		return &problem{status: http.StatusConflict, code: "responsible_outdated", message: "The responsible users, groups or members have changed. Read them again before you confirm."}
 	case errors.Is(err, access.ErrNoToken):
 		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such token."}
 	case errors.Is(err, access.ErrServiceExists):

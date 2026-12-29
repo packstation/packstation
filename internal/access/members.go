@@ -121,6 +121,11 @@ func AddMember(ctx context.Context, tx pgx.Tx, group, user, memberGroup string, 
 	if members > MaxMembers {
 		return Member{}, ErrTooManyMembers
 	}
+	if memberGroup != "" { // a person can only restrict
+		if err := waitForMembers(ctx, tx, g.Name); err != nil {
+			return Member{}, fmt.Errorf("add member: %w", err)
+		}
+	}
 	m, err := readMember(ctx, tx, g, member)
 	if err != nil {
 		return Member{}, fmt.Errorf("add member: %w", err)
@@ -154,6 +159,9 @@ func RemoveMember(ctx context.Context, tx pgx.Tx, group, member string, by audit
 		return fmt.Errorf("remove member: %w", err)
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM group_members WHERE id = $1", m.ID); err != nil {
+		return fmt.Errorf("remove member: %w", err)
+	}
+	if err := waitForMembers(ctx, tx, g.Name); err != nil {
 		return fmt.Errorf("remove member: %w", err)
 	}
 	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "group.remove_member", Result: audit.OK, Details: m.details(g.Name)})

@@ -286,7 +286,8 @@ func (g *Group) rename(ctx context.Context, tx pgx.Tx, displayName string, by au
 // rememberGroups adds the groups of a token that are new, and marks those that were registered as seen. If a new one
 // has the name that another group is displayed with, the other one loses its display name: the token cannot be refused,
 // and the two must not be confused.
-func rememberGroups(ctx context.Context, db *pgxpool.Pool, names []string) error {
+func rememberGroups(ctx context.Context, db *pgxpool.Pool, t auth.Token) error {
+	names := t.Groups
 	missing := func(q interface {
 		Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	}) ([]string, error) {
@@ -303,12 +304,19 @@ func rememberGroups(ctx context.Context, db *pgxpool.Pool, names []string) error
 		if err := lockGroups(ctx, tx); err != nil {
 			return err
 		}
+		// Another provider may have got the groups since the token was checked. Nobody from there has been in them.
+		var still bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM sources WHERE issuer = $1 AND prefix IS NOT NULL)", t.Issuer).Scan(&still); err != nil {
+			return err
+		} else if !still {
+			return ErrNoSource
+		}
 		added, err := missing(tx) // another request may have been faster
 		if err != nil {
 			return err
 		}
 		for _, name := range added {
-			registered, err := tx.Exec(ctx, "UPDATE groups SET seen = true WHERE name = $1", name)
+			registered, err := tx.Exec(ctx, "UPDATE groups SET seen = true, orphaned = false WHERE name = $1", name)
 			if err != nil {
 				return err
 			}
