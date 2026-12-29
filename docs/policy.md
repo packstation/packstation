@@ -31,7 +31,7 @@ expireAfter: 24h
 | `default` | If no rule matches: `approval` or `deny` |
 | `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `87600h` (10 years). A long time doesn't make Packstation an archive: [keep the original](backup.md#backup). |
 
-Files with the result `MALICIOUS` are always rejected.
+Files with the result `MALICIOUS` are always rejected, as soon as one scanner finds malware, without waiting for the others. The results of the other scanners are then missing. After a false alarm, the file has to be uploaded again, because Packstation [deletes it within an hour](files.md#files-with-malware), unless `uploads.keepMalware` is set.
 
 ## Rules
 

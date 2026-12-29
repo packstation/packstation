@@ -52,6 +52,9 @@ type Inspections struct {
 // Submit stores the result of the job that the worker holds. The last one of a submission also applies the policy, in
 // the same transaction, so a submission never waits for that. The error is queue.ErrNotHeld if the worker does not hold
 // the job any more. After ErrOtherFile the attempt has failed.
+//
+// Malware does not wait for the other scanners, because no other result can change the decision. So a submission that has
+// not ended never has a malicious result.
 func (i *Inspections) Submit(ctx context.Context, h queue.Hold, r Report, by audit.Source) error {
 	err := pgx.BeginFunc(ctx, i.DB, func(tx pgx.Tx) error {
 		last, err := queue.Finish(ctx, tx, h, by)
@@ -93,8 +96,15 @@ func (i *Inspections) Submit(ctx context.Context, h queue.Hold, r Report, by aud
 		err = audit.Record(ctx, tx, audit.Event{
 			Source: by, Time: at, Action: "submission.scan", Result: audit.OK, SubmissionID: submission, Digest: r.Digest, Details: details,
 		})
-		if err != nil || !last {
+		malware := r.Verdict == "MALICIOUS"
+		if err != nil || !last && !malware {
 			return err
+		}
+		if !last { // this cancels the other scans
+			step := workflow.Step{Source: audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: by.CorrelationID}, Submission: submission, To: workflow.Evaluating}
+			if err := workflow.Move(ctx, tx, step); err != nil {
+				return err
+			}
 		}
 		return Evaluate(ctx, tx, submission, by.CorrelationID)
 	})

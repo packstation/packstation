@@ -370,10 +370,12 @@ func TestOldResults(t *testing.T) {
 	e.state(sub, "INSPECTION_FAILED")
 }
 
-func TestANewScanDoesNotHideMalware(t *testing.T) {
+// With malware, there is no new scan: the file is rejected.
+func TestANewScanDoesNotHideAFinding(t *testing.T) {
 	e := setup(t, "clamav, second", "")
+	e.policy(strings.Replace(document("clamav, second"), "suspicious: review", "suspicious: deny", 1))
 	sub := e.file(nil, "clamav", "second")
-	e.scan("second", "MALICIOUS")
+	e.scan("second", "SUSPICIOUS")
 	for range 3 { // the attempts of the other one
 		if _, err := e.Queue.Fail(t.Context(), e.take("clamav"), "x", worker); err != nil {
 			t.Fatal(err)
