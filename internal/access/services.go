@@ -49,7 +49,7 @@ var (
 	// ErrEveryoneResponsible means that nobody could release the uploads.
 	ErrEveryoneResponsible = errors.New("the group local:everyone cannot be responsible")
 	// ErrServiceRole means that a service account cannot have the role.
-	ErrServiceRole = errors.New("a service account cannot have the role self_release")
+	ErrServiceRole = errors.New("a service account cannot have the role self_release or automatic_release")
 	// ErrNoToken means that the service account has no token with this ID.
 	ErrNoToken = errors.New("there is no such token")
 	// ErrTooManyTokens means that the service account has MaxTokens valid tokens.

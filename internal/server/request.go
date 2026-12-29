@@ -86,7 +86,7 @@ func (a *api) signedIn(rt route) http.HandlerFunc {
 		c.route = rt
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
 		defer cancel()
-		if err == nil && c.Restoring && (rt.paused || c.Source == access.Service || !c.Can(access.RBACManage)) {
+		if err == nil && c.Restoring && (rt.paused || c.Source == access.Service || !c.Can(access.AccessManage)) {
 			err = database.ErrRestoring
 		}
 		if err == nil && len(rt.needs) > 0 && !c.Can(rt.needs...) {

@@ -416,7 +416,7 @@ func TestReplaceSource(t *testing.T) {
 	upload("2")
 	list("the new one", "1-jane 2-file 2-jane") // the other two wait for a confirmation, see TestConfirm
 	again, err := Identify(t.Context(), db, token(to, "ada"), false)
-	if err != nil || again.ID == ada || again.Can(RBACManage) || !again.Can(AuditRead) {
+	if err != nil || again.ID == ada || again.Can(AccessManage) || !again.Can(AuditRead) {
 		t.Errorf("the same user ID at the new one: %+v, %v", again, err)
 	}
 	refused("the old one still", from)
@@ -439,7 +439,7 @@ func TestReplaceSource(t *testing.T) {
 	}
 	upload("3")
 	list("back", "1-ada 1-jane 2-ada 2-jane 3-ada 3-file 3-jane")
-	if u := identify(t, db, token(from, "ada")); u.ID != ada || !u.Can(RBACManage) {
+	if u := identify(t, db, token(from, "ada")); u.ID != ada || !u.Can(AccessManage) {
 		t.Errorf("back: %+v", u)
 	}
 	refused("the one that was tried", to)

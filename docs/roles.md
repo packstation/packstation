@@ -7,14 +7,17 @@ Roles are granted to groups of the identity provider or to single users. New use
 | `submitter` | Upload files and view your own uploads |
 | `releaser` | View all files. Release, reject and revoke files of other users. Can be [limited](#limit-a-releaser) to certain uploaders. |
 | `auditor` | Read audit events |
-| `security_officer` | Edit the [Parcel Form](compliance-form.md) and the [Approval Form](compliance-form.md#approval-form) |
-| `admin` | All of the above, [confirm all releases](release-queue.md#confirm-all-releases) after a restore, and manage roles, policy and components |
+| `security_officer` | Edit the [policy](policy.md), the [Parcel Form](compliance-form.md) and the [Approval Form](compliance-form.md#approval-form). Rules with `release: automatic` require `automatic_release`. |
+| `admin` | All of the above, [confirm all releases](release-queue.md#confirm-all-releases) after a restore, and manage roles and components |
 | `self_release` | Release your own uploads, including those of your [other accounts](sign-in.md#connect-the-accounts-of-one-person) and of service accounts you are responsible for. Also required for files whose uploader used an identity provider that isn't configured any more, or hasn't signed in since [its address was changed](sign-in.md#change-the-address-of-the-provider). Requires `releaser`. |
+| `automatic_release` | Save a policy with rules that release files automatically. Requires `security_officer`. Admins don't need it. |
 
 Downloads do not need a role. They depend on the users and groups a file was released to. See [Downloads](downloads.md).
 
 > [!WARNING]
 > `self_release` lets a user release a file without a second review. It is not granted by default and not part of `admin`. Use it for emergencies, with an expiry date. If you delete the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too.
+
+`automatic_release` lets a user decide which files are released without an approval, including their own. Like `self_release`, it is deleted with the last grant it depends on, here `security_officer`. Service accounts can't have either of them.
 
 ## Manage roles in the browser
 
@@ -29,6 +32,7 @@ In the form of **Assign Role**:
 - **Group** finds groups by name or display name. For a group that isn't in Packstation yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
 - **User** finds users who have signed in at least once, and service accounts.
 - **Release own uploads too** is available for `releaser` and `admin`. It grants `self_release` as a second grant with the same expiry. Clearing the check box of a group or user that has `self_release` revokes it.
+- **Allow automatic releases** is available for `security_officer`. It grants `automatic_release` in the same way.
 - **Uploads from** [limits a releaser](#limit-a-releaser) to the files of certain groups or users.
 - **Last day** is the last day on which the grant is valid, in the zone of `ui.timeZone`.
 

@@ -182,15 +182,17 @@ func TestServiceAccountCannotRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := grant(t, db, NewGrant{Role: "self_release", UserID: a.ID}); err != ErrServiceRole { //nolint:errorlint // it has to be this one
-		t.Errorf("self_release: %v", err)
+	for _, role := range []string{"self_release", "automatic_release"} {
+		if _, err := grant(t, db, NewGrant{Role: role, UserID: a.ID}); err != ErrServiceRole { //nolint:errorlint // it has to be this one
+			t.Errorf("%s: %v", role, err)
+		}
 	}
 	if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
 		VALUES ('ada', $1, '{}', 'f', '{central}', now(), 'PENDING_RELEASE', now())`, ada); err != nil {
 		t.Fatal(err)
 	}
 	u := identifyService(t, db, a.ID)
-	if u.Can(SubmissionsRelease, SubmissionsReleaseOwn, ReleasesConfirmAll) || !u.Can(SubmissionsReject) || !u.Can(ReleasesRevoke) || !u.Can(RBACManage) || releasable(t, db, u) != "" {
+	if u.Can(SubmissionsRelease, SubmissionsReleaseOwn, ReleasesConfirmAll) || !u.Can(SubmissionsReject) || !u.Can(ReleasesRevoke) || !u.Can(AccessManage) || releasable(t, db, u) != "" {
 		t.Errorf("permissions: %v, releasable %q", u.Permissions, releasable(t, db, u))
 	}
 	if fmt.Sprint(u.Groups) != "[local:robots]" {
@@ -215,5 +217,35 @@ func TestServiceAccountCannotRelease(t *testing.T) {
 	}
 	if o, err := ReadOverview(t.Context(), db, a.ID); err != nil || !o.Disabled || o.BlockedAt != nil {
 		t.Errorf("overview of an account that is off: %+v, %v", o, err)
+	}
+}
+
+// Only an admin role lets a service account save a policy with automatic releases, not the extra right of one of its groups.
+func TestServiceAndAutomaticReleases(t *testing.T) {
+	db := dbtest.New(t)
+	ada := identify(t, db, auth.Token{Subject: "ada"}).ID
+	a := service(t, db, "robot", Limit{Users: []string{ada}})
+	change(t, db, func(tx pgx.Tx) error {
+		g, err := RegisterGroup(t.Context(), tx, "local:robots", "", operator)
+		if err == nil {
+			_, err = AddMember(t.Context(), tx, g.ID, a.ID, "", operator)
+		}
+		return err
+	})
+	for _, tt := range []struct {
+		n    NewGrant
+		want bool
+	}{
+		{NewGrant{Role: "security_officer", UserID: a.ID}, false},
+		{NewGrant{Role: "automatic_release", Group: "local:robots"}, false},
+		{NewGrant{Role: Admin, Group: "local:robots"}, true},
+	} {
+		if _, err := grant(t, db, tt.n); err != nil {
+			t.Fatal(err)
+		}
+		u := identifyService(t, db, a.ID)
+		if !u.Can(PolicyManage) || u.Can(PolicyAutomaticRelease) != tt.want {
+			t.Errorf("after %s: %v", tt.n.Role, u.Permissions)
+		}
 	}
 }

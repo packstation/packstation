@@ -152,7 +152,7 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	if !known {
 		return Grant{}, ErrUnknownUser
 	}
-	if service && n.Role == "self_release" {
+	if service && IsExtraRight(n.Role) {
 		return Grant{}, ErrServiceRole
 	}
 	if exists {
@@ -224,8 +224,8 @@ func ChangeEnd(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (bef
 	return before, after, audit.Record(ctx, tx, e)
 }
 
-// RemoveGrant deletes a grant and records it. With the last grant that lets a group or user release, their self_release
-// grant goes too: otherwise it would have an effect again after a later releaser grant.
+// RemoveGrant deletes a grant and records it. With the last grant of a role that an extra right belongs to, the grant of that
+// right goes too: otherwise it would have an effect again after a later grant of the role.
 func RemoveGrant(ctx context.Context, db interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 }, id string, by audit.Source,
@@ -242,19 +242,23 @@ func RemoveGrant(ctx context.Context, db interface {
 		if err != nil {
 			return fmt.Errorf("remove grant: %w", err)
 		}
-		rows, err := tx.Query(ctx, `
-			SELECT s.id FROM grants g JOIN grants s ON s.role = 'self_release' AND s.id <> g.id
-				AND (s.group_name = g.group_name OR s.user_id = g.user_id) AND (s.expires_at IS NULL OR s.expires_at > clock_timestamp())
-			WHERE g.id = $1 AND g.role = ANY ($2) AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp())
-				AND NOT EXISTS (SELECT FROM grants o WHERE o.id <> g.id AND o.role = ANY ($2)
-					AND (o.group_name = g.group_name OR o.user_id = g.user_id) AND (o.expires_at IS NULL OR o.expires_at > clock_timestamp()))`,
-			id, []string{"releaser", Admin})
-		if err != nil {
-			return fmt.Errorf("remove grant: %w", err)
-		}
-		useless, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return fmt.Errorf("remove grant: %w", err)
+		var useless []string
+		for extra, roles := range extraRights {
+			rows, err := tx.Query(ctx, `
+				SELECT s.id FROM grants g JOIN grants s ON s.role = $2 AND s.id <> g.id
+					AND (s.group_name = g.group_name OR s.user_id = g.user_id) AND (s.expires_at IS NULL OR s.expires_at > clock_timestamp())
+				WHERE g.id = $1 AND g.role = ANY ($3) AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp())
+					AND NOT EXISTS (SELECT FROM grants o WHERE o.id <> g.id AND o.role = ANY ($3)
+						AND (o.group_name = g.group_name OR o.user_id = g.user_id) AND (o.expires_at IS NULL OR o.expires_at > clock_timestamp()))`,
+				id, extra, roles)
+			if err != nil {
+				return fmt.Errorf("remove grant: %w", err)
+			}
+			found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return fmt.Errorf("remove grant: %w", err)
+			}
+			useless = append(useless, found...)
 		}
 		removed := []Grant{g}
 		for _, id := range useless {

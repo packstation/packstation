@@ -200,7 +200,7 @@ func TestLocalUserIsSeparate(t *testing.T) {
 		}
 	}
 	u := identifyLocal(t, db, mine)
-	if u.ID == theirs.ID || u.Can(AuditRead, RBACManage) || !u.Can(SubmissionsCreate) || strings.Join(u.Groups, " ") != Everyone || u.Source != Local {
+	if u.ID == theirs.ID || u.Can(AuditRead, AccessManage) || !u.Can(SubmissionsCreate) || strings.Join(u.Groups, " ") != Everyone || u.Source != Local {
 		t.Errorf("local user: %+v", u)
 	}
 	if u := identify(t, db, auth.Token{Subject: "jane"}); u.ID != theirs.ID || u.Can(SubmissionsCreate) && !u.Can(AuditRead) {

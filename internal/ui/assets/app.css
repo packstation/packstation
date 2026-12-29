@@ -526,11 +526,11 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .token.whole { word-break: break-all; }
 
 /* What belongs to a choice shows only with it. */
-.for-user, .for-releaser, .for-admin, .for-some, .for-same { display: none; }
+.for-user, .for-releaser, .for-admin, .for-security_officer, .for-some, .for-same { display: none; }
 .form:has([name='kind'][value='user']:checked) .for-group { display: none; }
 .kinds:has([value='directory']:checked) .if-local, .kinds:not(:has([value='directory']:checked)) .if-directory { display: none; }
 .form:has([name='kind'][value='user']:checked) .for-user, .form:has([name='limit'][value='some']:checked) .for-some, .form:has([name='same'][value='yes']:checked) .for-same { display: block; }
-.form:has([name='role'][value='releaser']:checked) .for-releaser, .form:has([name='role'][value='admin']:checked) .for-admin { display: grid; }
+.form:has([name='role'][value='releaser']:checked) .for-releaser, .form:has([name='role'][value='admin']:checked) .for-admin, .form:has([name='role'][value='security_officer']:checked) .for-security_officer { display: grid; }
 .form:has([name='kind'][value='user']:checked):has(.for-user [data-service]) .under { display: none; }
 
 /* A search box with its options floating below it. What was chosen stands in a list of its own. */

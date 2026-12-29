@@ -22,41 +22,51 @@ type Permission string
 
 // The permissions.
 const (
-	SubmissionsCreate     Permission = "submissions:create"
-	SubmissionsReadOwn    Permission = "submissions:read-own"
-	SubmissionsCancelOwn  Permission = "submissions:cancel-own"
-	SubmissionsRead       Permission = "submissions:read"
-	SubmissionsRelease    Permission = "submissions:release"
-	SubmissionsReleaseOwn Permission = "submissions:release-own"
-	SubmissionsReject     Permission = "submissions:reject"
-	SubmissionsRetry      Permission = "submissions:retry"
-	ReleasesRead          Permission = "releases:read"
-	ReleasesRevoke        Permission = "releases:revoke"
-	ReleasesConfirmAll    Permission = "releases:confirm-all"
-	AuditRead             Permission = "audit:read"
-	RBACManage            Permission = "rbac:manage"
-	PolicyManage          Permission = "policy:manage"
-	ComponentsManage      Permission = "components:manage"
-	ComplianceManage      Permission = "compliance:manage"
+	SubmissionsCreate      Permission = "submissions:create"
+	SubmissionsReadOwn     Permission = "submissions:read-own"
+	SubmissionsCancelOwn   Permission = "submissions:cancel-own"
+	SubmissionsRead        Permission = "submissions:read"
+	SubmissionsRelease     Permission = "submissions:release"
+	SubmissionsReleaseOwn  Permission = "submissions:release-own"
+	SubmissionsReject      Permission = "submissions:reject"
+	SubmissionsRetry       Permission = "submissions:retry"
+	ReleasesRead           Permission = "releases:read"
+	ReleasesRevoke         Permission = "releases:revoke"
+	ReleasesConfirmAll     Permission = "releases:confirm-all"
+	AuditRead              Permission = "audit:read"
+	AccessManage           Permission = "access:manage"
+	PolicyManage           Permission = "policy:manage"
+	PolicyAutomaticRelease Permission = "policy:automatic-release"
+	ComponentsManage       Permission = "components:manage"
+	FormsManage            Permission = "forms:manage"
 )
 
 // Admin is the role that can give roles to others.
 const Admin = "admin"
 
-// roles are fixed. Admins do not get submissions:release-own: nobody has it unless it is granted.
+// roles are fixed. Admins do not get submissions:release-own: nobody has it unless it is granted. self_release and
+// automatic_release are extra rights: they have an effect only together with another role, see extraRights.
 var roles = map[string][]Permission{
 	"submitter": {SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn},
 	"releaser": {
 		SubmissionsRead, SubmissionsRelease, SubmissionsReject, SubmissionsRetry, ReleasesRead, ReleasesRevoke,
 	},
-	"auditor":          {AuditRead},
-	"security_officer": {ComplianceManage},
-	"self_release":     {SubmissionsReleaseOwn},
+	"auditor":           {AuditRead},
+	"security_officer":  {PolicyManage, FormsManage},
+	"self_release":      {SubmissionsReleaseOwn},
+	"automatic_release": {PolicyAutomaticRelease},
 	Admin: {
 		SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn, SubmissionsRead, SubmissionsRelease, SubmissionsReject,
-		SubmissionsRetry, ReleasesRead, ReleasesRevoke, ReleasesConfirmAll, AuditRead, RBACManage, PolicyManage, ComponentsManage, ComplianceManage,
+		SubmissionsRetry, ReleasesRead, ReleasesRevoke, ReleasesConfirmAll, AuditRead, AccessManage, PolicyManage, PolicyAutomaticRelease, ComponentsManage, FormsManage,
 	},
 }
+
+// extraRights are the roles that do nothing alone, each with those it belongs to. No service account can have one: it must
+// not decide what is released.
+var extraRights = map[string][]string{"self_release": {"releaser", Admin}, "automatic_release": {"security_officer"}}
+
+// IsExtraRight reports whether a role only adds something to another one.
+func IsExtraRight(role string) bool { return extraRights[role] != nil }
 
 // Role is a role as it is shown.
 type Role struct {
@@ -67,7 +77,7 @@ type Role struct {
 // Roles returns all roles, always in the same order.
 func Roles() []Role {
 	var all []Role
-	for _, name := range []string{"submitter", "releaser", "auditor", "security_officer", Admin, "self_release"} {
+	for _, name := range []string{"submitter", "releaser", "auditor", "security_officer", Admin, "self_release", "automatic_release"} {
 		all = append(all, Role{name, roles[name]})
 	}
 	return all
@@ -320,7 +330,9 @@ func (u *User) readGrants(ctx context.Context, db querier) error {
 	var role string
 	var fromGroups, fromUsers []string
 	_, err = pgx.ForEachRow(rows, []any{&u.Restoring, &role, &fromGroups, &fromUsers}, func() error {
-		u.Permissions = append(u.Permissions, roles[role]...)
+		if u.Source != Service || !IsExtraRight(role) { // also not through a group
+			u.Permissions = append(u.Permissions, roles[role]...)
+		}
 		switch {
 		case role != "releaser" && role != Admin || u.Uploads == nil:
 		case fromGroups == nil && fromUsers == nil:

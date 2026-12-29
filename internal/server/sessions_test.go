@@ -129,7 +129,7 @@ func TestBrowserSignInAndOut(t *testing.T) {
 		t.Fatalf("cookies: %v", j)
 	}
 	me := j.call(t, s, "GET", "/api/v1/me")
-	if me.Code != http.StatusOK || me.body["name"] != "Ada" || !strings.Contains(me.Body.String(), "rbac:manage") {
+	if me.Code != http.StatusOK || me.body["name"] != "Ada" || !strings.Contains(me.Body.String(), "access:manage") {
 		t.Errorf("me: %s", me.Body)
 	}
 	read := j.call(t, s, "GET", "/api/v1/session")
@@ -367,7 +367,7 @@ func TestExpiredAccessToken(t *testing.T) {
 			r.Header.Set("Cookie", sessionCookie+"="+j[sessionCookie])
 			rec := httptest.NewRecorder()
 			s.ServeHTTP(rec, r)
-			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "rbac:manage") {
+			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "access:manage") {
 				t.Errorf("at the moment of expiry: %d %s", rec.Code, rec.Body)
 			}
 		})

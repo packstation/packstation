@@ -415,7 +415,7 @@ func TestFirstAdminWithAPrefix(t *testing.T) {
 			}
 			code, state := provider.SignIn(t, page)
 			_, session, body := get("/sign-in/callback"+tt.back+"?"+url.Values{"code": {code}, "state": {state}}.Encode(), begun)
-			if _, _, me := get("/api/v1/me", session); !strings.Contains(me, `"rbac:manage"`) {
+			if _, _, me := get("/api/v1/me", session); !strings.Contains(me, `"access:manage"`) {
 				t.Errorf("the first admin: %s after %s\n%s", me, body, logs)
 			}
 			if _, _, users := get("/access/users", session); strings.Contains(users, ">Example Corp</span>") != (name != "one provider") {

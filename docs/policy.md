@@ -2,7 +2,7 @@
 
 The policy decides what happens to a file after its scan: it is rejected, released, or waits in [Shipments](release-queue.md) for a releaser. It is a YAML document. Packstation keeps every version.
 
-To change the policy, you need the `admin` role.
+To change the policy, you need the `security_officer` or `admin` role. If the document contains a rule with `release: automatic`, a security officer also needs [`automatic_release`](roles.md), even if the rule was there before.
 
 ## Settings
 
@@ -95,7 +95,7 @@ Before you add a provider, check the rules with `local:everyone` in `uploaderGro
 2. Edit the document and select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. If the document has errors, they are listed above it. If no worker has a scanner that the policy requires, the preview shows the name of the scanner, because new uploads would wait for it.
 3. Select **Save as policy-2**. If the policy rejects or releases files, Packstation counts them again and asks you to confirm.
 
-The draft only exists on this page. If you leave the page, it is lost. If another admin saves the policy in the meantime, your draft isn't saved. You see their version with the changed lines marked. Copy their changes into your draft if you want to keep them, then preview it again.
+The draft only exists on this page. If you leave the page, it is lost. If another user saves the policy in the meantime, your draft isn't saved. You see their version with the changed lines marked. Copy their changes into your draft if you want to keep them, then preview it again.
 
 ### With the API
 
@@ -125,7 +125,8 @@ The draft only exists on this page. If you leave the page, it is lost. If anothe
 
 | Response | What to do |
 |---|---|
-| `409 policy_outdated` | Another admin saved a version in the meantime. Start again with step 1. |
+| `403 automatic_release` | The document has a rule with `release: automatic`, and you don't have the `automatic_release` or `admin` role. Nothing was saved. |
+| `409 policy_outdated` | Another user saved a version in the meantime. Start again with step 1. |
 | `422 invalid` | Fix the problems in `fields`. The current policy stays in force. |
 | `503 unavailable` | Nothing was saved. Try again. |
 

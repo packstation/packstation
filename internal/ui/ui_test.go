@@ -55,7 +55,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	anAdmin   = `200 {"id":"u-1","name":"Ada Example","groups":[{"name":"local:everyone"},{"name":"research/admins","display_name":"Research admins"}],"permissions":["rbac:manage","audit:read"]}`
+	anAdmin   = `200 {"id":"u-1","name":"Ada Example","groups":[{"name":"local:everyone"},{"name":"research/admins","display_name":"Research admins"}],"permissions":["access:manage","audit:read"]}`
 	anAuditor = `200 {"id":"u-3","name":"Ines","groups":[],"permissions":["audit:read"]}`
 	aUser     = `200 {"id":"u-2","name":"Uma","groups":[{"name":"local:everyone"}],"permissions":["submissions:create"]}`
 	noGrants  = `200 {"items":[],"next_cursor":null}`
@@ -252,9 +252,9 @@ func TestAccess(t *testing.T) {
 		"[U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; Local Uploads from b, Team A and Uma No end",
 		"Auditors 0f-ee No end Set up on the host 2 Dec 2026",
 		"Everyone Off Allow",
-		"Changes the Parcel Form and the Approval Form Nobody",
+		"Changes the policy and the forms Nobody",
 		"new_role ops")
-	hasNot(t, "page", got, "Releases own uploads", "Uploads files and sees their own Nobody")
+	hasNot(t, "page", got, "Releases own uploads", "Automatic releases", "Uploads files and sees their own Nobody")
 	hasNot(t, "page", w.Body.String(), "<script>alert", "<dialog")
 	has(t, "page", w.Body.String(), `aria-label="Revoke Releaser from [U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; (Local), uploads from b, Team A and Uma"`, `href="/access?revoke=g-1"`,
 		`<a class="name" href="/access/groups/grp_2">late</a>`, `<a class="name" href="/access/users/u-9">`)
@@ -263,7 +263,7 @@ func TestAccess(t *testing.T) {
 func TestRevokeQuestion(t *testing.T) {
 	me, mine := "research/admins", `,"expires_at":null`
 	over := `,"expires_at":"2026-12-01T00:00:00Z"`
-	const last, lose, own = "This is the last admin", "You lose this role too", "Own uploads is revoked too"
+	const last, lose, own, auto = "This is the last admin", "You lose this role too", "Own uploads is revoked too", "Automatic releases is revoked too"
 	for name, tt := range map[string]struct {
 		grants []string
 		want   []string
@@ -280,6 +280,10 @@ func TestRevokeQuestion(t *testing.T) {
 		"own uploads, is admin as well":      {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "ops", ""), g("z", "admin", "ops", "")}, nil},
 		"own uploads, was admin as well":     {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "ops", ""), g("z", "admin", "ops", over)}, []string{own}},
 		"own uploads that have expired":      {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "ops", over)}, nil},
+		"automatic releases":                 {[]string{g("x", "security_officer", "ops", ""), g("y", "automatic_release", "ops", "")}, []string{auto}},
+		"automatic releases, also an admin":  {[]string{g("x", "security_officer", "ops", ""), g("y", "automatic_release", "ops", ""), g("z", "admin", "ops", "")}, []string{auto}},
+		"automatic releases, officer twice":  {[]string{g("x", "security_officer", "ops", ""), g("y", "automatic_release", "ops", ""), g("z", "security_officer", "ops", "")}, nil},
+		"a releaser and automatic releases":  {[]string{g("x", "releaser", "ops", ""), g("y", "automatic_release", "ops", "")}, nil},
 		"own uploads themselves":             {[]string{g("x", "self_release", "ops", ""), g("y", "releaser", "ops", "")}, nil},
 		"expired role has no effect anymore": {[]string{g("x", "admin", me, over), g("y", "self_release", me, "")}, nil},
 	} {
@@ -290,7 +294,7 @@ func TestRevokeQuestion(t *testing.T) {
 			continue
 		}
 		has(t, name, page, append(tt.want, `action="/access/grants/x/revoke"`, `href="/access#x"`)...)
-		for _, s := range []string{last, lose, own} {
+		for _, s := range []string{last, lose, own, auto} {
 			if strings.Contains(page, s) && !strings.Contains(strings.Join(tt.want, "|"), s) {
 				t.Errorf("%s: says %q", name, s)
 			}

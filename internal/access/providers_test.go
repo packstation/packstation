@@ -641,7 +641,7 @@ func TestRemember(t *testing.T) {
 		t.Errorf("first sign-in at the running server: %v", err)
 	}
 	start(t, db, main, partner)
-	if u, err := signIn(t, db, partner, "ada", "p:admins"); err != nil || !u.Can(RBACManage) {
+	if u, err := signIn(t, db, partner, "ada", "p:admins"); err != nil || !u.Can(AccessManage) {
 		t.Errorf("the first admin: %+v, %v", u, err)
 	}
 }

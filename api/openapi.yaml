@@ -27,7 +27,7 @@ info:
 
     **Missing or `null`.** A field is missing if you don't have permission to see it. `null` means there is no value.
 
-    **Restore mode.** After Packstation was restored from a backup, only users with `rbac:manage` can work until one of them ends the mode. Everyone else, and every service account, gets `503` with `restore_mode`. Uploads, retries, releases and downloads are paused for all.
+    **Restore mode.** After Packstation was restored from a backup, only users with `access:manage` can work until one of them ends the mode. Everyone else, and every service account, gets `503` with `restore_mode`. Uploads, retries, releases and downloads are paused for all.
 
     **404 or 403.** You get `404` if the resource doesn't exist or you don't have permission to see it, and `403` if you can see it but don't have permission for the action.
 servers:
@@ -433,8 +433,8 @@ paths:
         Returns local users, service accounts, and users of the identity provider who have signed in at least once. To release a file to a user who hasn't signed in yet, use one of their groups.
 
         - With `q`, the results are sorted by name.
-        - Without `q`, returns all users, sorted by `last_used_at`, newest first. Requires `rbac:manage`. The order can change between two pages, because users who send a request move to the top.
-      x-permission: submissions:release or audit:read or rbac:manage
+        - Without `q`, returns all users, sorted by `last_used_at`, newest first. Requires `access:manage`. The order can change between two pages, because users who send a request move to the top.
+      x-permission: submissions:release or audit:read or access:manage
       parameters:
         - name: q
           in: query
@@ -447,7 +447,7 @@ paths:
         - name: group
           in: query
           description: |
-            Only members of the group with this ID. Requires `rbac:manage`.
+            Only members of the group with this ID. Requires `access:manage`.
 
             Packstation reads the members of an identity provider group from the newest token of each user, see `groups_as_of`. Members who haven't signed in yet are missing.
           schema: {$ref: "#/components/schemas/GroupId"}
@@ -483,7 +483,7 @@ paths:
         For every kind of user. From the next request on, their tokens and sessions are refused, and so are changes that are still running. All of their sessions end.
 
         `state_conflict`: a command on the host has blocked the user, and only the host can undo this. A service account can also be turned off with `disabled`. It works again when it is neither blocked nor turned off.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - name: id
           in: path
@@ -521,7 +521,7 @@ paths:
       operationId: getUserAccess
       summary: Read what a user can do, and why
       description: Packstation knows the groups of the identity provider only from tokens. It uses the newest token of the user that contains the groups claim, see `groups_as_of`.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - name: id
           in: path
@@ -551,7 +551,7 @@ paths:
         The directory has its own count, so more failed sign-ins can lock the account there.
 
         `sign_in_running`: the directory checks a password of this user right now. This takes 30 seconds at most.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - name: id
           in: path
@@ -607,8 +607,8 @@ paths:
       tags: [You]
       operationId: searchGroups
       summary: Search or list groups
-      description: Searches the names and display names of all groups that were part of a token, were granted a role, or were registered. Groups of the LDAP directory are only found if an admin has added them. Without `q`, it lists all of them, which needs `rbac:manage`.
-      x-permission: submissions:create or submissions:release or rbac:manage
+      description: Searches the names and display names of all groups that were part of a token, were granted a role, or were registered. Groups of the LDAP directory are only found if an admin has added them. Without `q`, it lists all of them, which needs `access:manage`.
+      x-permission: submissions:create or submissions:release or access:manage
       parameters:
         - name: q
           in: query
@@ -645,7 +645,7 @@ paths:
         A `name` that starts with `ldap:` adds a group of the LDAP directory, after Packstation has read it there. Get the name from `searchDirectoryGroups`. Without a `display_name`, the group gets its name from the directory. If the directory has replaced another one, this request also makes it the directory in use, like the first sign-in. If it is a copy of the previous one, the request fails with `previous_directory`.
 
         Any other name registers a group of the identity provider before one of its members has signed in, so that an audience can contain it. Groups in a token or a grant are registered automatically and cannot be deleted.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -674,7 +674,7 @@ paths:
       operationId: searchDirectoryGroups
       summary: Search the groups of the LDAP directory
       description: Searches the names of the groups in the directory, so that you can add one with `createGroup`. `not_found` if there is no directory, `unavailable` if it doesn't answer.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - name: source
           in: query
@@ -713,7 +713,7 @@ paths:
       tags: [Grants]
       operationId: getGroup
       summary: Get a group
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - name: id
           in: path
@@ -736,7 +736,7 @@ paths:
       tags: [Grants]
       operationId: updateGroup
       summary: Set the display name of a group
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - name: id
           in: path
@@ -766,7 +766,7 @@ paths:
       operationId: deleteGroup
       summary: Delete a Packstation group
       description: "`in_use` if a grant, the policy in force, an active release or a service account names the group. The name cannot be used again."
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - name: id
           in: path
@@ -790,7 +790,7 @@ paths:
       operationId: listGroupMembers
       summary: List the members of a Packstation group
       description: Sorted by the time they were added. `not_managed` for `local:everyone` and for groups of the identity provider.
-      x-permission: submissions:release or rbac:manage
+      x-permission: submissions:release or access:manage
       parameters:
         - name: id
           in: path
@@ -824,7 +824,7 @@ paths:
       operationId: addGroupMember
       summary: Add a member to a Packstation group
       description: A member is a user or a group of the identity provider. It has the roles of the group from its next request. A group can have 1000 members, then you get `limit_reached`. For more, add a group of the identity provider.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - name: id
           in: path
@@ -863,7 +863,7 @@ paths:
       tags: [Grants]
       operationId: removeGroupMember
       summary: Remove a member from a Packstation group
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - name: id
           in: path
@@ -891,7 +891,7 @@ paths:
       operationId: listServiceAccounts
       summary: List service accounts
       description: Newest first
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -924,7 +924,7 @@ paths:
         It is not part of `local:everyone`.
 
         It cannot release files, whatever its roles are. For files that need no person, use an automatic rule in the policy.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -959,7 +959,7 @@ paths:
       tags: [Service accounts]
       operationId: getServiceAccount
       summary: Read a service account
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
       responses:
@@ -980,7 +980,7 @@ paths:
       operationId: updateServiceAccount
       summary: Change a service account, or turn it off or on
       description: Fields that you leave out stay as they are. The name cannot be changed. A service account cannot be deleted, because uploads and events refer to it. While it is off, all of its tokens are refused.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
       requestBody:
@@ -1019,7 +1019,7 @@ paths:
       operationId: getServiceAccountConfirmation
       summary: Read the responsible users and groups of a service account
       description: Returns the responsible users and groups, the members of responsible Packstation groups, and the `version` for `confirmServiceAccount`
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
       responses:
@@ -1049,7 +1049,7 @@ paths:
         Until the confirmation, every upload of the account counts as an own upload of every user: a release requires `submissions:release-own`, and the policy doesn't release it automatically. After a replacement, this doesn't change for files uploaded before the confirmation.
 
         Changing the account doesn't confirm it. If `waiting_for_confirmation` is `false`, the request changes nothing.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
       requestBody:
@@ -1087,7 +1087,7 @@ paths:
       operationId: listServiceTokens
       summary: List the tokens of a service account
       description: Newest first, with expired and revoked ones. The value of a token is never shown again.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
         - $ref: "#/components/parameters/Limit"
@@ -1120,7 +1120,7 @@ paths:
         Send the token as `Authorization: Bearer <value>`. The answer is the only place where its value appears.
 
         This request does not take an `Idempotency-Key`, because the answer is not stored. If you lose it, revoke the token and create another one.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
       requestBody:
@@ -1167,7 +1167,7 @@ paths:
       operationId: revokeServiceToken
       summary: Revoke a token
       description: It is refused from the next request on. Revoking a token twice is not an error.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
         - name: token
@@ -1191,7 +1191,7 @@ paths:
       operationId: listLocalUsers
       summary: List local users
       description: Newest first
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -1224,7 +1224,7 @@ paths:
         Roles are given with a grant or a Packstation group. A local user is part of `local:everyone`.
 
         This request does not take an `Idempotency-Key`, because the answer is not stored. If you lose it, create a new setup code. The answer is `404` if local users are turned off.
-      x-permission: rbac:manage
+      x-permission: access:manage
       requestBody:
         required: true
         content:
@@ -1268,7 +1268,7 @@ paths:
       tags: [Local users]
       operationId: getLocalUser
       summary: Read a local user
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/LocalUserId"
       responses:
@@ -1288,7 +1288,7 @@ paths:
       operationId: updateLocalUser
       summary: Change a local user, or block or unblock them
       description: "Fields that you leave out stay as they are. The username cannot be changed. A local user cannot be deleted, because uploads and events refer to them. Blocking ends all of their sessions. A block from a command on the host can only be undone there: `state_conflict`. This works while local users are turned off, too."
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/LocalUserId"
       requestBody:
@@ -1338,7 +1338,7 @@ paths:
         For a forgotten password, a lost second factor, or a setup code that has expired. The old password, second factor and setup code stop working, and all sessions of the user end.
 
         This request does not take an `Idempotency-Key`, because the answer is not stored.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/LocalUserId"
       responses:
@@ -2232,6 +2232,8 @@ paths:
 
         Scans that are waiting for a scanner that the new policy doesn't require are cancelled.
 
+        If a rule of the document has `release: automatic`, you also need `policy:automatic-release`, even if you didn't change that rule. Otherwise you get `automatic_release`.
+
         `503` with `unavailable` means that running evaluations didn't finish within 5 seconds. Nothing is saved.
       x-permission: policy:manage
       parameters:
@@ -2281,7 +2283,7 @@ paths:
       operationId: getComplianceForm
       summary: Read the compliance form
       description: The questions an uploader answers when creating a submission. A new installation asks none.
-      x-permission: submissions:create or submissions:read or compliance:manage
+      x-permission: submissions:create or submissions:read or forms:manage
       responses:
         "200": {$ref: "#/components/responses/ComplianceForm"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
@@ -2295,7 +2297,7 @@ paths:
         Saves the form as a new version. It applies to new submissions; existing ones keep their version and answers.
 
         Automated uploads that still send the old answers are refused after you add a required field, remove or rename a field, remove a choice, or change a type.
-      x-permission: compliance:manage
+      x-permission: forms:manage
       parameters:
         - name: replaces
           in: query
@@ -2322,7 +2324,7 @@ paths:
       operationId: getApprovalForm
       summary: Read the approval form
       description: The form that a releaser fills in for each release. By default, it requires a reason and has no fields. It doesn't apply to files that a policy rule releases.
-      x-permission: submissions:release or compliance:manage
+      x-permission: submissions:release or forms:manage
       responses:
         "200": {$ref: "#/components/responses/ApprovalForm"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
@@ -2336,7 +2338,7 @@ paths:
         Saves the form as a new version. It applies to new releases; existing releases keep their version and answers. Retrying a failed release doesn't require new answers.
 
         This can break automation that releases files: requests with the old answers are rejected after you require a reason, add a required field, remove or rename a field, remove a choice, or change a type.
-      x-permission: compliance:manage
+      x-permission: forms:manage
       parameters:
         - name: replaces
           in: query
@@ -2363,7 +2365,7 @@ paths:
       operationId: listGrants
       summary: List grants
       description: Expired grants have no effect and stay listed until you delete them.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -2391,7 +2393,7 @@ paths:
       operationId: createGrant
       summary: Give a role to a group or a user
       description: Prefer groups. A grant to a user is meant for automation whose tokens carry no groups. The user must have used Packstation once, for example with `GET /api/v1/me`.
-      x-permission: rbac:manage
+      x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -2424,8 +2426,8 @@ paths:
       tags: [Grants]
       operationId: deleteGrant
       summary: Take a role away
-      description: Takes effect with the next request. With the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too.
-      x-permission: rbac:manage
+      description: Takes effect with the next request. With the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too. The same applies to `automatic_release` and the last `security_officer` grant.
+      x-permission: access:manage
       responses:
         "204":
           description: The grant is gone
@@ -2441,7 +2443,7 @@ paths:
       tags: [Restore]
       operationId: getRestore
       summary: Read whether restore mode is on
-      x-permission: rbac:manage
+      x-permission: access:manage
       responses:
         "200": {$ref: "#/components/responses/Restore"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
@@ -2457,7 +2459,7 @@ paths:
         Before this, repeat what happened after the backup, for example revoked tokens and blocked users. Exported audit events have it. Then everybody can work again, and uploads, scans and the cleanup continue.
 
         The answer is `state_conflict` if restore mode is off, or if `restored_at` is not the time of the last restore.
-      x-permission: rbac:manage
+      x-permission: access:manage
       requestBody:
         required: true
         content:
@@ -2739,7 +2741,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Forbidden:
-      description: "`forbidden`: you can see it, but don't have permission for this action. `own_upload`: the file counts as your own upload, see `own_upload_reason` of the submission. `cross_site`: a change with a session cookie that did not come from Packstation's own pages."
+      description: "`forbidden`: you can see it, but don't have permission for this action. `own_upload`: the file counts as your own upload, see `own_upload_reason` of the submission. `automatic_release`: the policy has a rule with `release: automatic`, and you don't have `policy:automatic-release`. `cross_site`: a change with a session cookie that did not come from Packstation's own pages."
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -2861,7 +2863,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/KnownGroup"
         - type: object
-          description: These fields require `rbac:manage`.
+          description: These fields require `access:manage`.
           properties:
             member_count:
               type: [integer, "null"]
@@ -3314,9 +3316,10 @@ components:
         - releases:revoke
         - releases:confirm-all
         - audit:read
-        - rbac:manage
+        - access:manage
         - policy:manage
-        - compliance:manage
+        - policy:automatic-release
+        - forms:manage
         - components:manage
 
     StateChange:
@@ -3355,7 +3358,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/FoundUser"
         - type: object
-          description: These fields require `rbac:manage`.
+          description: These fields require `access:manage`.
           properties:
             blocked: {type: boolean}
             last_used_at: {$ref: "#/components/schemas/LastUsedAt"}
@@ -3630,7 +3633,7 @@ components:
         fields: {$ref: "#/components/schemas/FormFields"}
         saved_at: {type: string, format: date-time}
         saved_by:
-          description: Only with `compliance:manage`. `null` for the empty form a new installation starts with, and after a restore from a backup.
+          description: Only with `forms:manage`. `null` for the empty form a new installation starts with, and after a restore from a backup.
           oneOf:
             - $ref: "#/components/schemas/User"
             - type: "null"
@@ -3652,7 +3655,7 @@ components:
         fields: {$ref: "#/components/schemas/FormFields"}
         saved_at: {type: string, format: date-time}
         saved_by:
-          description: Only with `compliance:manage`. `null` for the form a new installation starts with, and after a restore from a backup.
+          description: Only with `forms:manage`. `null` for the form a new installation starts with, and after a restore from a backup.
           oneOf:
             - $ref: "#/components/schemas/User"
             - type: "null"
@@ -4036,13 +4039,15 @@ components:
     Role:
       type: string
       description: |
+        More values can be added.
+
         - `submitter`: uploads files and follows their own
         - `releaser`: reads all submissions, releases, rejects and revokes. A grant can limit it to the uploads of certain users.
         - `auditor`: reads the audit trail
-        - `security_officer`: changes the compliance form and the questions for releasers
+        - `security_officer`: changes the policy, the compliance form and the questions for releasers
         - `admin`: everything except releasing own uploads
         - `self_release`: may release own uploads, together with a role that can release
-      enum: [submitter, releaser, auditor, security_officer, admin, self_release]
+        - `automatic_release`: may save a policy with automatic releases, together with `security_officer`. Admins don't need it.
 
     GrantRequest:
       type: object
@@ -4200,6 +4205,7 @@ components:
             - cross_site
             - forbidden
             - own_upload
+            - automatic_release
             - not_found
             - method_not_allowed
             - state_conflict

@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	restoringAdmin = `200 {"id":"u-1","name":"Ada Example","groups":[],"restoring":true,"permissions":["rbac:manage","components:manage","submissions:create","submissions:release","submissions:read","submissions:read-own","submissions:retry","submissions:cancel-own"]}`
+	restoringAdmin = `200 {"id":"u-1","name":"Ada Example","groups":[],"restoring":true,"permissions":["access:manage","components:manage","submissions:create","submissions:release","submissions:read","submissions:read-own","submissions:retry","submissions:cancel-own"]}`
 	isRestored     = `503 {"code":"restore_mode","message":"later","correlation_id":"req-1"}`
 	restoredAt     = "2026-12-28T10:11:12.123456Z"
 )
@@ -64,7 +64,7 @@ func TestRestoreModeForAdmins(t *testing.T) {
 // Admins reject what was not to be released. Everything else about releasing waits.
 func TestRejectInRestoreMode(t *testing.T) {
 	answers := releaseAnswers()
-	me := strings.Replace(answers["GET /api/v1/me"], `"permissions":[`, `"restoring":true,"permissions":["rbac:manage",`, 1)
+	me := strings.Replace(answers["GET /api/v1/me"], `"permissions":[`, `"restoring":true,"permissions":["access:manage",`, 1)
 	if me == answers["GET /api/v1/me"] {
 		t.Fatal("no permissions")
 	}

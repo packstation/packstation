@@ -321,10 +321,10 @@ func TestInit(t *testing.T) {
 		t.Error("a second init made more admins")
 	}
 	u := identify(t, db, auth.Token{Subject: "ada", Groups: []string{"admins"}})
-	if !u.Can(RBACManage) || u.Can(SubmissionsReleaseOwn) {
+	if !u.Can(AccessManage) || u.Can(SubmissionsReleaseOwn) {
 		t.Errorf("an admin has %q", u.Permissions)
 	}
-	if u := identify(t, db, auth.Token{Subject: "eve", Groups: []string{"Admins", "admins "}}); u.Can(RBACManage) {
+	if u := identify(t, db, auth.Token{Subject: "eve", Groups: []string{"Admins", "admins "}}); u.Can(AccessManage) {
 		t.Error("a group with almost the same name is an admin")
 	}
 }

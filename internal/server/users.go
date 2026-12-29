@@ -135,7 +135,7 @@ func listRoles(w http.ResponseWriter, _ *http.Request, _ caller) error {
 // searchText returns the search text, or "" to list everything. Only an admin may do that.
 func (a *api) searchText(r *http.Request, c caller) (string, error) {
 	if !r.URL.Query().Has("q") {
-		if c.Can(access.RBACManage) {
+		if c.Can(access.AccessManage) {
 			return "", nil
 		}
 		return "", a.refuseLater(r, c)
@@ -162,7 +162,7 @@ func (a *api) searchUsers(w http.ResponseWriter, r *http.Request, c caller) erro
 		return err
 	}
 	if query.Has("group") {
-		if !c.Can(access.RBACManage) {
+		if !c.Can(access.AccessManage) {
 			return a.refuseLater(r, c)
 		}
 		g, err := access.ReadGroup(r.Context(), a.DB, query.Get("group"))
@@ -171,7 +171,7 @@ func (a *api) searchUsers(w http.ResponseWriter, r *http.Request, c caller) erro
 		}
 		f.Group = g.Name
 	}
-	if !c.Can(access.RBACManage) {
+	if !c.Can(access.AccessManage) {
 		users, err := access.SearchUsers(r.Context(), a.DB, f, after, limit+1)
 		if err != nil {
 			return err

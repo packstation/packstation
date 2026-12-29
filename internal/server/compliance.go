@@ -32,7 +32,7 @@ func (c caller) form(f compliance.Form) form {
 	if f.Kind == compliance.Approval {
 		shown.Reason = &f.ReasonRequired
 	}
-	if c.Can(access.ComplianceManage) {
+	if c.Can(access.FormsManage) {
 		shown.SavedBy = &f.SavedBy
 	}
 	return shown
