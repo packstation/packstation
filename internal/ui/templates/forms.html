@@ -64,3 +64,5 @@
 <div><dt>Last used</dt><dd>{{with .LastUsed}}{{moment .}}{{else}}<span class="muted">Never</span>{{end}}</dd></div></dl>{{with .Events}}<a href="{{.}}">Show in Audit</a>{{end}}</section>{{end}}
 
 {{define "held"}}<span>{{range .}}<span class="line">{{.Name}}</span>{{with .Small}}<small>{{.}}</small>{{end}}{{else}}<span class="muted">None</span>{{end}}</span>{{end}}
+
+{{define "no-worker"}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>No worker scans with {{.Any}}</strong><p>Files wait until one does. <a href="/workers">Workers</a></p></div></div>{{end}}

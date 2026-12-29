@@ -162,6 +162,12 @@ await write('suspicious: deny', 'suspicious: allow');
 await press('preview');
 await look('ada: mistakes in the policy');
 await write('suspicious: allow', 'suspicious: review');
+await write('required: [clamav]', 'required: [clamav, sandbox]'); // no worker has it
+await write('    clamav: 48h', '    clamav: 48h\n    sandbox: ignore');
+await press('preview');
+await look('ada: a policy with a scanner that no worker has');
+await write('[clamav, sandbox]', '[clamav]');
+await write('\n    sandbox: ignore', '');
 await write('default: approval', 'default: deny'); // rejects the files that wait
 await press('preview');
 await look('ada: preview of a policy');

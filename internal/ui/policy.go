@@ -27,9 +27,15 @@ type activePolicy struct {
 	SavedBy  *person   `json:"saved_by"`
 	Evaluate int       `json:"files_to_evaluate"` // waiting files that it has not reached yet
 	Scan     int       `json:"files_to_scan"`     // waiting files that it needs new results of
+	NoWorker scanners  `json:"scanners_without_worker"`
 
 	Saved string `json:"-"` // when
 }
+
+type scanners []string
+
+// Any names them for a sentence that says "none of these".
+func (s scanners) Any() string { return visible(strings.Join(s, " or ")) }
 
 // FromInstallation reports whether nobody has changed the policy yet.
 func (p activePolicy) FromInstallation() bool { return p.SavedBy == nil && p.Version == "policy-1" }
@@ -72,7 +78,8 @@ type effect struct {
 		Rejected int `json:"DENY"`
 		Unknown  int `json:"INDETERMINATE"`
 	} `json:"outcomes"`
-	ScanAgain int `json:"scan_again"`
+	ScanAgain int      `json:"scan_again"`
+	NoWorker  scanners `json:"scanners_without_worker"`
 }
 
 // count is a row of the preview. Before is the number that the person has seen, if it was another one.
