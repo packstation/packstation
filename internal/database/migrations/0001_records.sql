@@ -10,6 +10,7 @@ CREATE TABLE instance (
     restored_at timestamptz,     -- the last time
     finished_at timestamptz,     -- when an admin ended restore mode
     several_sources boolean NOT NULL DEFAULT false, -- several identity providers are configured, also if one of them is not in use because of a mistake
+    known_key   bytea NOT NULL DEFAULT sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())), -- signs the cookie of a browser that somebody from the directory has used before. It protects no secret.
     restoring   boolean NOT NULL GENERATED ALWAYS AS (restored_at IS NOT NULL AND finished_at IS NULL) STORED
 );
 INSERT INTO instance (cluster_id, database_id, table_id)
@@ -143,6 +144,16 @@ CREATE TABLE local_users (
     CHECK ((password IS NULL) = (secret IS NULL)),
     CHECK ((setup_hash IS NULL) = (setup_expires_at IS NULL)),
     CHECK ((setup_hash IS NULL) = (password IS NOT NULL))
+);
+
+-- Passwords that were sent to an LDAP directory, for each entry. A row can be there before the user, and stays.
+CREATE TABLE directory_attempts (
+    directory text NOT NULL, -- permanent IDs
+    entry     text NOT NULL,
+    used      integer NOT NULL DEFAULT 0, -- wrong ones since the last quiet time, with the one that is running
+    strangers integer NOT NULL DEFAULT 0, -- of these, from browsers that are not known
+    until     timestamptz NOT NULL DEFAULT clock_timestamp(), -- one can reach the directory until then. In the future: it is running.
+    PRIMARY KEY (directory, entry)
 );
 
 -- Which user of the identity provider is the same person as a local user, and when. A connection that has ended still

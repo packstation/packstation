@@ -44,6 +44,8 @@ var (
 	ErrSearchAccount = errors.New("the directory refuses the search account, or no password is set for it")
 	// ErrNoAnswer means that the directory said neither yes nor no.
 	ErrNoAnswer = errors.New("no complete answer from the directory")
+	// ErrNotSent means that the password of a user was not sent, so the directory has counted nothing.
+	ErrNotSent = errors.New("the password was not sent to the directory")
 	// ErrLockoutUnknown means that the search account cannot read when the directory locks an account.
 	ErrLockoutUnknown = errors.New("the directory does not say when it locks an account")
 )
@@ -297,23 +299,23 @@ func (d *Directory) Find(ctx context.Context, username string) (u User, err erro
 }
 
 // CheckPassword sends a password to the directory once, on a new connection that is closed afterwards. ErrPassword is the only
-// "no". With another error, the directory may still have counted an attempt.
+// "no". With another error than ErrNotSent, the directory may still have counted an attempt.
 //
 // Call Read with the ID from Find after it, and use only what that returns: Find was before the password.
 func (d *Directory) CheckPassword(ctx context.Context, u User, password string) error {
 	// Many directories answer "yes" to an empty password, because they take it as a sign-in without a name.
 	if strings.TrimSpace(password) == "" || strings.ContainsRune(password, 0) || u.DN == "" {
-		return ErrPassword
+		return fmt.Errorf("%w: %w", ErrPassword, ErrNotSent)
 	}
 	select {
 	case d.passwords <- struct{}{}:
 		defer func() { <-d.passwords }()
 	case <-ctx.Done():
-		return noAnswer(ctx.Err())
+		return fmt.Errorf("%w: %w", ErrNotSent, noAnswer(ctx.Err()))
 	}
 	c, err := d.connect(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 	defer c.close()
 	defer context.AfterFunc(ctx, c.cut)()

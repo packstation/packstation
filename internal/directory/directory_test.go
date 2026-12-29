@@ -360,7 +360,7 @@ func TestPasswordsThatAreNotSent(t *testing.T) {
 	d := open(t, nil, s)
 	u := directory.User{ID: janeID, DN: jane}
 	for _, password := range []string{"", " ", " \t\n", "a\x00b", "\x00"} {
-		if err := d.CheckPassword(t.Context(), u, password); !errors.Is(err, directory.ErrPassword) {
+		if err := d.CheckPassword(t.Context(), u, password); !errors.Is(err, directory.ErrPassword) || !errors.Is(err, directory.ErrNotSent) {
 			t.Errorf("%q: %v", password, err)
 		}
 	}
@@ -444,7 +444,7 @@ func TestAPasswordIsSentOnce(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		err := d.CheckPassword(ctx, directory.User{ID: janeID, DN: jane}, secret)
 		cancel()
-		if !errors.Is(err, directory.ErrNoAnswer) || errors.Is(err, directory.ErrPassword) || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "text from the server") {
+		if !errors.Is(err, directory.ErrNoAnswer) || errors.Is(err, directory.ErrPassword) || errors.Is(err, directory.ErrNotSent) || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "text from the server") {
 			t.Errorf("%s: %v", name, err)
 		}
 		if sent := first.passwords(); len(sent) != 1 {
@@ -469,6 +469,36 @@ func TestNextServer(t *testing.T) {
 	}, s)
 	if err := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); err != nil {
 		t.Error(err)
+	}
+}
+
+// Then the attempt does not count for the person.
+func TestAPasswordThatWasNotSent(t *testing.T) {
+	for name, change := range map[string]func(*server){
+		"busy":           func(s *server) { s.bind = func(string, string) reply { return reply{code: 51} } },
+		"search account": func(s *server) { s.bind = func(string, string) reply { return reply{code: 49} } },
+		"no top":         func(s *server) { s.search = func(string, string) reply { return reply{} } },
+	} {
+		s := serve(t, "ldaps", "localhost")
+		s.locked(func() { change(s) })
+		if err := open(t, nil, s).CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, directory.ErrNotSent) || errors.Is(err, directory.ErrPassword) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	s := serve(t, "ldaps", "localhost")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := open(t, nil, s).CheckPassword(ctx, directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, directory.ErrNotSent) {
+		t.Errorf("no time left: %v", err)
+	}
+	s.bind = func(name, _ string) reply {
+		if name == jane {
+			return reply{code: 49}
+		}
+		return reply{}
+	}
+	if err := open(t, nil, s).CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, directory.ErrPassword) || errors.Is(err, directory.ErrNotSent) {
+		t.Errorf("a wrong password: %v", err)
 	}
 }
 

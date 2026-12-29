@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+
+	"github.com/packstation/packstation/internal/attempts"
 )
 
 const knownSize = 16 // random bytes, before the HMAC
@@ -28,10 +30,10 @@ func (l *Users) knownSum(random []byte, username string) []byte {
 }
 
 // limits returns what an attempt counts for. An attempt from a known browser has a limit of its own.
-func (l *Users) limits(username, ip, known string) []limit {
+func (l *Users) limits(username, ip, known string) []attempts.Limit {
 	value, err := base64.RawURLEncoding.DecodeString(known)
 	if err == nil && len(value) == knownSize+sha256.Size && hmac.Equal(value[knownSize:], l.knownSum(value[:knownSize], username)) {
-		return []limit{{key: keyOf("known", string(value[:knownSize])), free: freeAttempts}}
+		return attempts.Known(string(value[:knownSize]))
 	}
-	return limits(username, ip)
+	return attempts.Strangers(username, ip)
 }
