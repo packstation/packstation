@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -183,6 +184,69 @@ func TestRestored(t *testing.T) {
 	says(logs, "not complete in time")
 	says(logs, "waited for too long")
 	says(logs, copied)
+}
+
+// Many active releases take longer than a statement of the server may, and longer than other commands. Here, a lock on one of
+// them takes the time.
+func TestRestoredTakesLong(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	u, err := url.Parse(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("statement_timeout", "2000")
+	u.RawQuery = q.Encode()
+	t.Setenv("PACKSTATION_DATABASE_URL", u.String())
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	defer func(before time.Duration) { startTimeout = before }(startTimeout)
+	for _, args := range [][]string{{"migrate"}, {"init", "--admin-user", "jane"}} {
+		if out, err := run(t, args...); err != nil {
+			t.Fatalf("%s: %v\n%s", args, err, out)
+		}
+	}
+	conn, err := pgx.Connect(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := conn.Exec(t.Context(), `
+		INSERT INTO users (id, issuer, subject) VALUES ('usr_1', 'i', 'ada');
+		INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_1', 'usr_1', '{}', 'f', '{central}', now(), 'RELEASED', now());
+		INSERT INTO objects (id, submission_id, storage_key, digest, bytes) VALUES ('obj_1', 'sub_1', repeat('a', 32), repeat('a', 64), 1);
+		INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
+			SELECT 'evl_1', 'sub_1', false, max(version), repeat('a', 64), '{}', '{}', '{central}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400 FROM policy_versions;
+		INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_1', 'evl_1', 'r', now() + interval '1 day');
+		INSERT INTO releases (id, submission_id, authorization_id, storage_key) VALUES ('rel_1', 'sub_1', 'aut_1', repeat('b', 32))`); err != nil {
+		t.Fatal(err)
+	}
+
+	startTimeout = 5 * time.Second
+	lock, err := conn.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lock.Exec(t.Context(), "SELECT FROM releases FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	begun := time.Now()
+	type result struct {
+		out string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() { out, err := run(t, "restored", "--yes"); done <- result{out, err} }()
+	select {
+	case r := <-done:
+		t.Fatalf("it did not wait for the release, after %v: %v\n%s", time.Since(begun), r.err, r.out)
+	case <-time.After(startTimeout + time.Second):
+	}
+	if err := lock.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.err != nil || !strings.Contains(r.out, "paused: 1 releases") {
+		t.Errorf("%v\n%s", r.err, r.out)
+	}
 }
 
 func TestMovedDatabase(t *testing.T) {

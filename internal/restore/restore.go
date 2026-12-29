@@ -76,6 +76,10 @@ type Report struct {
 // have been used or replaced since the backup. It also stops releases that were not complete: the file could have been
 // revoked since then, or the releaser blocked, so somebody has to decide again. For the same reason it pauses all others.
 func Begin(ctx context.Context, tx pgx.Tx, by audit.Source) (r Report, err error) {
+	// There can be very many releases, and it has to finish.
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = 0"); err != nil {
+		return r, fmt.Errorf("restore: %w", err)
+	}
 	if err := tx.QueryRow(ctx, "SELECT max(time) FROM audit_events").Scan(&r.NewestEvent); err != nil {
 		return r, fmt.Errorf("restore: %w", err)
 	}
