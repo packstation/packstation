@@ -143,19 +143,19 @@ In HTML and script files above 500 MB, ClamAV does not detect obfuscated code.
 |---|---|---|
 | Waiting to join | `waiting` | The join token has not been used yet |
 | Join token expired | `waiting`, `join_token_expires_at` is `null` | Create a new join token |
-| Joined | `joined` | The worker has a valid certificate and is in contact |
+| Joined | `joined` | The worker has a valid certificate, is in contact, and gets scans |
 | No contact | `joined` | The last request is more than 10 minutes old. The worker is down or cannot reach Packstation. |
 | Certificate not renewed | `joined` | The certificate ends in less than 7 days. A worker renews it 10 days before the end. |
 | Certificate expired | `expired` | Create a new join token |
 
-In the API, `scanner_states` shows whether the scanners of a worker can scan files, and the date of their signatures:
+**Administration > Workers** also shows the date of the signatures, and why a scanner gets no scans. In the API, this is in `scanner_states`:
 
-| `state` | Meaning |
-|---|---|
-| `ready` | The worker gets scans |
-| `not_ready` | ClamAV is loading, down or failed its test. The log of the worker has the reason. |
-| `signatures_too_old` | The signatures are older than `maxSignatureAge` in the [policy](policy.md). Files wait until they are updated. |
-| `signatures_undated` | The scanner does not report the age of its signatures. It only gets scans if `maxSignatureAge` is `ignore`. |
+| Browser | `state` of the scanner | Meaning |
+|---|---|---|
+| Joined | `ready` | The scanner gets scans |
+| Scanner not ready | `not_ready` | ClamAV is loading, down or failed its test. The log of the worker has the reason. |
+| Signatures too old | `signatures_too_old` | The signatures are older than `maxSignatureAge` in the [policy](policy.md). Files wait until they are updated. |
+| Signatures without a date | `signatures_undated` | The scanner does not report the age of its signatures. It only gets scans if `maxSignatureAge` is `ignore`. |
 
 ## Replace a join token
 

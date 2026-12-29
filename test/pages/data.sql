@@ -5,7 +5,10 @@ INSERT INTO components (id, kind, name, scanners, created_at, joined_at, certifi
   ('cmp_1', 'worker', 'scan-1', '{clamav}', now() - interval '30 days', now() - interval '29 days', now() + interval '20 days', now(), '192.0.2.10'),
   ('cmp_2', 'worker', 'scan-2', '{clamav,yara}', now() - interval '60 days', now() - interval '40 days', now() - interval '2 days', now() - interval '4 days', '192.0.2.11'),
   ('cmp_3', 'worker', 'scan-3', '{macros}', now() - interval '30 days', now() - interval '25 days', now() + interval '4 days', now() - interval '26 hours', '2001:db8:85a3:12:34:8a2e:370:7334'),
-  ('cmp_4', 'worker', 'scan-host-with-a-very-long-name-in-the-second-building.example', '{clamav,yara,macros,archive-depth,secrets.scan_v2}', now() - interval '5 hours', NULL, NULL, NULL, NULL);
+  ('cmp_4', 'worker', 'scan-host-with-a-very-long-name-in-the-second-building.example', '{clamav,yara,macros,archive-depth,secrets.scan_v2}', now() - interval '5 hours', NULL, NULL, NULL, NULL),
+  ('cmp_5', 'worker', 'scan-5', '{clamav,yara,secrets.scan_v2}', now() - interval '30 days', now() - interval '25 days', now() + interval '20 days', now(), '192.0.2.15');
+UPDATE components SET said = jsonb_build_object('clamav', jsonb_build_object('works', true, 'signature_time', now() - CASE id WHEN 'cmp_1' THEN interval '6 hours' ELSE interval '9 days' END),
+  'yara', jsonb_build_object('works', false, 'signature_time', now() - interval '1 day'), 'secrets.scan_v2', '{"works": true, "signature_time": null}'::jsonb) WHERE id IN ('cmp_1', 'cmp_2', 'cmp_5');
 
 -- Uma may also release what the group finance uploads, and nothing else.
 INSERT INTO sources (issuer, prefix, claim) VALUES ('https://sso.example.org', 'sso:', '');

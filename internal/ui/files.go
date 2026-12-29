@@ -47,7 +47,8 @@ type file struct {
 		ExpiresAt time.Time `json:"expires_at"`
 	} `json:"upload"`
 	CreatedAt time.Time  `json:"created_at"`
-	Cancelled *time.Time `json:"cancelled_after"` // when the system cancels it if nothing happens
+	Cancelled *time.Time `json:"cancelled_after"`     // when the system cancels it if nothing happens
+	Waits     bool       `json:"waiting_for_scanner"` // no scanner is ready for a scan of it. Only for a single file.
 }
 
 // audience is who can download a file.
@@ -143,6 +144,11 @@ func (f file) Out() bool { return slices.Contains([]string{"RELEASED", "REVOKED"
 // open reports whether the uploader can still withdraw the file.
 func (f file) open() bool {
 	return slices.Contains([]string{"RECEIVING", "QUARANTINED", "INSPECTING", "INSPECTION_FAILED", "PENDING_RELEASE"}, f.State)
+}
+
+// idle reports whether the file waits for a scanner and no other one scans it.
+func (f file) idle(scans []scan) bool {
+	return f.Waits && !slices.ContainsFunc(scans, func(s scan) bool { return s.Status == "running" })
 }
 
 func (f file) Condition() condition { return stateOf(f.State) }
@@ -259,6 +265,7 @@ type answered struct{ Label, Value string } // no value: no answer
 
 type filePage struct {
 	file
+	Idle     bool // it waits for a scanner, and nothing else scans it
 	Mine     bool
 	Stops    []stop
 	Audience string
@@ -291,7 +298,11 @@ func (p filePage) Condition() condition {
 	if p.Released != nil && p.Released.Paused {
 		return condition{"warn", "wait", "Paused after a restore"}
 	}
-	return p.file.Condition()
+	c := p.file.Condition()
+	if p.Idle {
+		c.Icon = "clock"
+	}
+	return c
 }
 
 // authorized is a release that has started.
@@ -362,6 +373,7 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	if page.Earlier != nil {
 		steps = withoutEarlier(changes, page.Open)
 	}
+	page.Idle = f.idle(scans)
 	page.Stops = u.stops(f, steps, scans, v.me)
 	for i, s := range page.Stops {
 		if s.Digest != "" {
@@ -508,6 +520,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			s.Text = ""
 		}
 	}
+	const noScanner = "No scanner is ready. The scan starts automatically."
 	var stops []stop
 	var before time.Time
 	var decided change // who started the release
@@ -541,6 +554,9 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			} else {
 				s.Head.Text = "Waiting for a new scan"
 				s.Rows = progress(running)
+				if f.Waits {
+					s.Text = noScanner
+				}
 			}
 		case "INSPECTION_FAILED":
 			if i != ended {
@@ -571,6 +587,9 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			}
 			if c.To == "INSPECTING" {
 				s.Rows = progress(running)
+				if f.Waits {
+					s.Text = "A scanner is not ready. The scan continues automatically."
+				}
 			} else {
 				s.Head.Text, s.Said, s.Text = "Copying and checking the copy", "", ""
 			}
@@ -604,6 +623,12 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 		}
 		s.Time, before = u.at(c.At, before), c.At
 		stops = append(stops, s)
+	}
+	if f.Waits && f.State == "QUARANTINED" && len(stops) > 0 && stops[len(stops)-1].Digest != "" { // the first scan has no step yet
+		stops = append(stops, stop{Head: stateOf(f.State), Text: noScanner})
+	}
+	if f.idle(scans) && len(stops) > 0 {
+		stops[len(stops)-1].Head.Icon = "clock"
 	}
 	return stops
 }

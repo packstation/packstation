@@ -20,7 +20,7 @@ While Packstation scans, checks or copies a file, a spinner is shown next to the
 | My Parcels | API | Meaning |
 |---|---|---|
 | Uploading | `RECEIVING` | The file is not complete yet |
-| Waiting for scan | `QUARANTINED` | The file is complete |
+| Waiting for scan | `QUARANTINED` | The file is complete. If no scanner is ready, the page of the file says so, and the scan starts automatically later. |
 | Scanning | `INSPECTING` | Scanners check the file |
 | Scan incomplete | `INSPECTION_FAILED` | A scanner failed, or its result cannot be used. A releaser can [scan the file again](#scan-a-file-again). |
 | Checking policy | `EVALUATING` | The policy decides what happens next |
