@@ -353,7 +353,7 @@ A restored database is out of date: users that you blocked after the backup can 
 
     Packstation continues without a restart. Files that were uploaded after the backup have to be uploaded again, and files that were released after it need a new release. Packstation deletes the old copies from quarantine and the release store after one day. Until then, the log says once an hour how many there are. If you do not expect them, check that the volumes and the database belong together.
 
-7. **Confirm the releases:** a releaser [confirms or revokes](release-queue.md#confirm-releases-after-a-restore) each release from before the backup. Until then, nobody can download these files.
+7. **Confirm the releases:** a releaser [confirms or revokes](release-queue.md#confirm-releases-after-a-restore) each release from before the backup. An admin can also [confirm all at once](release-queue.md#confirm-all-releases). Until then, nobody can download these files.
 
     Decisions from after the backup are lost: a file that was rejected waits for a release again, and one that was released again and then revoked is only expired. No such file is released without a person. Before the first release, compare with the events from step 5, and reject these files again.
 

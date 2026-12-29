@@ -8,7 +8,7 @@ Roles are granted to groups of the identity provider or to single users. New use
 | `releaser` | View all files. Release, reject and revoke files of other users. Can be [limited](#limit-a-releaser) to certain uploaders. |
 | `auditor` | Read audit events |
 | `security_officer` | Edit the [compliance form](compliance-form.md) |
-| `admin` | All of the above, and manage roles, policy and components |
+| `admin` | All of the above, [confirm all releases](release-queue.md#confirm-all-releases) after a restore, and manage roles, policy and components |
 | `self_release` | Release your own uploads, including those of your [other accounts](sign-in.md#connect-the-accounts-of-one-person) and of service accounts you are responsible for. Requires `releaser`. |
 
 Downloads do not need a role. They depend on the users and groups a file was released to. See [Downloads](downloads.md).
@@ -147,7 +147,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 
 You can also add it to a [Packstation group](#packstation-groups). It is not part of `local:everyone`.
 
-A service account cannot release files. Use an automatic rule in the policy. The roles `releaser` and `admin` give it all their other permissions.
+A service account cannot release files or [confirm releases](release-queue.md#confirm-releases-after-a-restore). Use an automatic rule in the policy. The roles `releaser` and `admin` give it all their other permissions.
 
 For a client of the identity provider, request `/api/v1/me` with its token to get the `id`.
 

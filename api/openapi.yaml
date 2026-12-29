@@ -1857,6 +1857,55 @@ paths:
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
 
+  /api/v1/releases/confirm:
+    post:
+      tags: [Releases]
+      operationId: confirmReleases
+      summary: Confirm all paused releases after a restore
+      description: |
+        Confirms each paused release, with the same rules and the same audit event as `POST /api/v1/releases/{id}/confirm`. Every event has the `reason`. Not possible in restore mode.
+
+        Each release is confirmed by itself. If the request fails, those that were confirmed stay active. Send it again to go on with the rest. This is also why it does not take an `Idempotency-Key`.
+
+        The answer is `state_conflict` if `restored_at` is not the time of the last restore. Then look at the paused releases again.
+      x-permission: releases:confirm-all
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason, restored_at]
+              properties:
+                reason: {type: string, minLength: 1, maxLength: 1000}
+                restored_at: {type: string, format: date-time, description: "From `GET /api/v1/restore`, read before you look at the releases"}
+            example:
+              reason: Compared with the exported audit events
+              restored_at: "2026-12-29T10:00:00.123456Z"
+      responses:
+        "200":
+          description: How many releases were confirmed, and how many of them stay paused. Releases that have expired or were revoked in the meantime are not counted.
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [confirmed, missing, own]
+                properties:
+                  confirmed: {type: integer, minimum: 0}
+                  missing: {type: integer, minimum: 0, description: The file is not in the release store. The release can only be revoked.}
+                  own: {type: integer, minimum: 0, description: "Your own uploads, if you do not have `submissions:release-own`"}
+              example: {confirmed: 12, missing: 1, own: 0}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/releases/{id}/confirm:
     parameters:
       - $ref: "#/components/parameters/ReleaseId"
@@ -2859,6 +2908,7 @@ components:
         - submissions:retry
         - releases:read
         - releases:revoke
+        - releases:confirm-all
         - audit:read
         - rbac:manage
         - policy:manage

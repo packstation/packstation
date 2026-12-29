@@ -182,7 +182,7 @@ func TestServiceAccountCannotRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := identifyService(t, db, a.ID)
-	if u.Can(SubmissionsRelease, SubmissionsReleaseOwn) || !u.Can(SubmissionsReject) || !u.Can(ReleasesRevoke) || !u.Can(RBACManage) || releasable(t, db, u) != "" {
+	if u.Can(SubmissionsRelease, SubmissionsReleaseOwn, ReleasesConfirmAll) || !u.Can(SubmissionsReject) || !u.Can(ReleasesRevoke) || !u.Can(RBACManage) || releasable(t, db, u) != "" {
 		t.Errorf("permissions: %v, releasable %q", u.Permissions, releasable(t, db, u))
 	}
 	if fmt.Sprint(u.Groups) != "[local:robots]" {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/storage"
 )
 
@@ -17,9 +18,11 @@ import (
 const lookTimeout = 10 * time.Second
 
 // ErrNotPaused means that a release does not wait for a confirmation. ErrFileMissing means that its file is gone.
+// ErrOtherRestore means that somebody has looked at the releases after another restore than the last one.
 var (
-	ErrNotPaused   = errors.New("the release does not wait for a confirmation")
-	ErrFileMissing = errors.New("the file is missing in the release store")
+	ErrNotPaused    = errors.New("the release does not wait for a confirmation")
+	ErrFileMissing  = errors.New("the file is missing in the release store")
+	ErrOtherRestore = errors.New("this is not the time of the last restore")
 )
 
 // StoreError means that the release store did not answer.
@@ -53,38 +56,90 @@ func (m *Releases) Look(ctx context.Context, id string) error {
 	return nil
 }
 
+// PausedRelease is a release that waits for a confirmation.
+type PausedRelease struct{ ID, Submission string }
+
+// lastRestore returns ErrOtherRestore if the last restore was not at this time. A release that was paused already in the
+// backup keeps its time, so the times of the releases do not show another restore.
+func lastRestore(ctx context.Context, db interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, at time.Time,
+) error {
+	var last bool
+	if err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM instance WHERE restored_at = $1)", at).Scan(&last); err != nil {
+		return fmt.Errorf("read the last restore: %w", err)
+	}
+	if !last {
+		return ErrOtherRestore
+	}
+	return nil
+}
+
+// Paused returns the paused releases of all files that user can release, own uploads included. err can be ErrOtherRestore.
+func (m *Releases) Paused(ctx context.Context, user access.User, restoredAt time.Time) ([]PausedRelease, error) {
+	if err := lastRestore(ctx, m.DB, restoredAt); err != nil {
+		return nil, err
+	}
+	args := pgx.NamedArgs{}
+	rows, err := m.DB.Query(ctx, "SELECT r.id, s.id FROM "+tables+`
+		WHERE r.status = 'paused' AND `+status+" = 'paused' AND "+user.Where(args, access.SubmissionsRelease)+" ORDER BY r.id", args)
+	if err != nil {
+		return nil, fmt.Errorf("find paused releases: %w", err)
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[PausedRelease])
+	if err != nil {
+		return nil, fmt.Errorf("find paused releases: %w", err)
+	}
+	return all, nil
+}
+
+// Confirmation is about one release.
+type Confirmation struct {
+	Submission, Release string
+	Reason              string
+	RestoredAt          *time.Time // of the restore that the user has looked at, or nil for the last one
+	Looked              error      // the result of Look
+}
+
 // Confirm makes a release active again that a restore has paused. It needs the same rights as a release, and the caller
-// has checked access.SubmissionsRelease. looked is the result of Look. err can also be access.ErrNotPermitted, ErrOwnUpload
-// or ErrOwnReason.
-func (m *Releases) Confirm(ctx context.Context, tx pgx.Tx, user access.User, submission, id, reason string, looked error, by audit.Source) error {
-	user, file, err := access.LockFile(ctx, tx, user, submission)
+// has checked access.SubmissionsRelease. err can also be the result of Look, access.ErrNotPermitted, ErrOwnUpload,
+// ErrOwnReason, ErrOtherRestore or database.ErrRestoring.
+func (m *Releases) Confirm(ctx context.Context, tx pgx.Tx, user access.User, c Confirmation, by audit.Source) error {
+	user, file, err := access.LockFile(ctx, tx, user, c.Submission)
 	own := user.OwnUpload(file)
 	switch {
 	case err != nil:
 		return err
+	case user.Restoring: // since the request has begun
+		return database.ErrRestoring
 	case !user.CanOn(file, access.SubmissionsRelease):
 		return access.ErrNotPermitted
 	case !user.CanRelease(file):
 		return ErrOwnUpload
 	}
+	if c.RestoredAt != nil {
+		if err := lastRestore(ctx, tx, *c.RestoredAt); err != nil {
+			return err
+		}
+	}
 	var digest string
-	err = tx.QueryRow(ctx, "SELECT o.digest FROM "+tables+" WHERE r.id = $1 AND "+status+" = 'paused'", id).Scan(&digest)
+	err = tx.QueryRow(ctx, "SELECT o.digest FROM "+tables+" WHERE r.id = $1 AND "+status+" = 'paused'", c.Release).Scan(&digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotPaused
 	}
 	if err != nil {
 		return fmt.Errorf("confirm release: %w", err)
 	}
-	if own && reason == "" {
+	if own && c.Reason == "" {
 		return ErrOwnReason
 	}
-	if looked != nil {
-		return looked
+	if c.Looked != nil {
+		return c.Looked
 	}
-	if _, err := tx.Exec(ctx, "UPDATE releases SET status = 'active', status_changed_at = clock_timestamp() WHERE id = $1", id); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE releases SET status = 'active', status_changed_at = clock_timestamp() WHERE id = $1", c.Release); err != nil {
 		return fmt.Errorf("confirm release: %w", err)
 	}
-	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "release.confirm", Result: audit.OK, SubmissionID: submission, ReleaseID: id, Digest: digest, Reason: reason, Details: map[string]any{"own_upload": own}})
+	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "release.confirm", Result: audit.OK, SubmissionID: c.Submission, ReleaseID: c.Release, Digest: digest, Reason: c.Reason, Details: map[string]any{"own_upload": own}})
 }
 
 // Stored returns the keys of all files in the release store. With an error, nobody knows which are missing.

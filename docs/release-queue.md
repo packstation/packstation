@@ -151,6 +151,31 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 - **`expires_at` stays the same.** A paused release can expire too.
 - **Files that were uploaded before the restore** are not released by a rule of the policy anymore. They wait in **Shipments** for a releaser.
 
+### Confirm all releases
+
+An admin can confirm all paused releases at once. A reason is required, and the audit event of each release contains it.
+
+> [!WARNING]
+> Releases that were revoked after the backup are paused too, and this makes them active again. Revoke these first: see the [restore guide](deployment.md#restore).
+
+1. Read the time of the restore, before you look at the paused releases:
+
+    ```bash
+    at=$(curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/restore | jq .restored_at)
+    ```
+
+2. Look at the releases, and revoke those that must not be active again.
+
+3. Confirm the rest:
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+      http://127.0.0.1:8080/api/v1/releases/confirm \
+      -d "{\"reason\": \"Compared with the exported events\", \"restored_at\": $at}" | jq
+    ```
+
+    The answer says how many releases are `confirmed`, and how many stay paused: `missing` have lost their file, and `own` are your own uploads. If the request fails, send it again: it continues with the rest. `409 state_conflict` means that the database was restored again. Start again with step 1.
+
 ## Search
 
 - **Filename or full SHA-256:** a part of the filename, or all 64 characters of the SHA-256. Spaces in the SHA-256 are ignored.
