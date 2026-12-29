@@ -61,6 +61,28 @@ Packstation does not request certificates. Use certbot or your internal CA. A re
 
 TLS 1.2 and 1.3 are supported.
 
+### Trust a private CA
+
+Packstation trusts the public CAs in its image. If your identity provider or S3 server has a certificate from a private CA, for example the CA of your company, add this CA. Otherwise the connection fails with `certificate signed by unknown authority`.
+
+1. **Save the CA certificate** as a PEM file in a directory of its own, for example `deploy/compose/ca/company-ca.crt`. All users need read permission for the directory and the file. It is not a secret.
+2. **Mount the directory and set `SSL_CERT_DIR`.** For Compose, add these two entries to the service `central` in `compose.central.yaml`:
+
+    ```yaml
+    environment:
+      SSL_CERT_DIR: /etc/packstation/ca
+    volumes:
+      - ./ca:/etc/packstation/ca:ro,z
+    ```
+
+    For `podman kube play`, add the same variable and volume to `kube/central.yaml`.
+
+3. **Restart Packstation.** It reads the certificates only at the start, so restart it after every change in the directory.
+
+The public CAs stay trusted, unless you also set `SSL_CERT_FILE`.
+
+For the database, set `sslrootcert` in the [connection URL](#encryption). Workers don't need this setting: they use the [CA of Packstation](#internal-port).
+
 ## Internal port
 
 Workers connect to a port of their own, which has no pages and no API for users. Packstation issues their certificates itself, with a private CA.
