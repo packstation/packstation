@@ -337,7 +337,7 @@ func (r released) Taken() string {
 	case r.Count == nil:
 		return "This cannot be undone. Copies already downloaded stay."
 	case *r.Count == 0:
-		return "This cannot be undone."
+		return "This cannot be undone"
 	case *r.Count == 1:
 		return "This cannot be undone. Downloaded once, and that copy stays."
 	}
