@@ -43,7 +43,12 @@ type site struct {
 
 func newSite(t *testing.T) *site {
 	t.Helper()
-	s := &site{db: dbtest.New(t), provider: authtest.New(t), now: time.Now(), log: &bytes.Buffer{}}
+	return siteOf(t, authtest.New(t))
+}
+
+func siteOf(t *testing.T, p *authtest.Provider) *site {
+	t.Helper()
+	s := &site{db: dbtest.New(t), provider: p, now: time.Now(), log: &bytes.Buffer{}}
 	if _, err := access.Init(t.Context(), s.db, "admins", operator); err != nil {
 		t.Fatal(err)
 	}
@@ -241,16 +246,20 @@ func TestSeveralTabsSignIn(t *testing.T) {
 }
 
 func TestManyStartedSignIns(t *testing.T) {
-	s := newSite(t)
+	p := authtest.New(t)
+	path := "/realms/" + strings.Repeat("a", 200-len(p.URL+"/realms/"))
+	p.Config.Handler, p.URL = http.StripPrefix(path, p.Config.Handler), p.URL+path // the issuer has 200 characters
+	s := siteOf(t, p)
 	j := signedInBrowser(t, s)
+	j[knownCookie] = "1"
 	var last string
 	for i := range 12 {
 		last = j.start(t, s, "/sign-in?return_to=/"+strings.Repeat("a", 1023))
-		size := 0
+		size := len("Cookie: ")
 		for name, value := range j {
 			size += len(name+"="+value) + len("; ")
 		}
-		if size > 8000 || len(j) > 1+maxAttempts {
+		if size > 8000 || len(j) > 2+maxAttempts {
 			t.Fatalf("after %d: %d cookies with %d bytes", i+1, len(j), size)
 		}
 	}
