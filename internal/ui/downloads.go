@@ -55,6 +55,17 @@ func (r release) Short() string {
 	return r.Digest.Value
 }
 
+// sum is a SHA-256 that opens and can be copied. A tablet shows it below the filename, with a label.
+type sum struct{ ID, Label, Short, Value string }
+
+func (r release) Sum(label string) sum {
+	id := "sha-" + r.ID
+	if label != "" {
+		id = "sha-row-" + r.ID
+	}
+	return sum{id, label, r.Short(), r.Digest.Value}
+}
+
 type downloadsPage struct {
 	parcels
 	Files         []release

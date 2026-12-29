@@ -5,8 +5,8 @@ Requires the `submitter` role. See [Roles](roles.md) to grant it.
 ## Upload a file in the browser
 
 1. Open **My Parcels** and select **Upload a file**.
-2. Choose the file, and under **For**, select who should be able to download it: yourself, groups, or both.
-3. Answer the questions under **Compliance**, if there are any. The answers cannot be changed later.
+2. Choose the file, and under **For**, select who should be able to download it: yourself, groups, or both. Up to five of your own groups have a checkbox. If you have more, select the field **Groups** to list them.
+3. Answer the questions under **Parcel Form**, if there are any. The answers cannot be changed later.
 4. Select **Upload** and keep the page open until the file is complete.
 
 **Not uploaded, the questions have changed** means that the [Parcel Form](compliance-form.md) was changed while you had the page open. Answer the questions that are marked as changed or new, and select **Upload** again.

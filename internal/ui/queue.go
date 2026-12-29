@@ -73,6 +73,8 @@ type queuePage struct {
 	From          string // whose uploads this person decides about, empty for all
 	Search        map[string]string
 	Searching     bool
+	Filters       int  // in use, without the filename
+	Limited       bool // this person cannot release every file
 	States        []action
 	Groups        []choice // the search fits several
 	Files         []queued
@@ -94,6 +96,7 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
 	page.Tabs, page.Search, page.From = queueTabs(), map[string]string{}, v.me.Uploads.names()
+	page.Limited = v.me.Uploads != nil || !v.me.has("submissions:release-own")
 	at := slices.IndexFunc(page.Tabs, func(t queueTab) bool { return t.Path == v.r.URL.Path })
 	page.Tabs[at].Current = true
 
@@ -142,6 +145,9 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		if value != "" {
 			kept.Set(name, value)
 			page.Searching = true
+			if name != "file" {
+				page.Filters++
+			}
 		}
 	}
 	if s := page.Search["state"]; s != "" {

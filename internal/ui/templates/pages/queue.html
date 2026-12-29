@@ -10,9 +10,9 @@
 <div class="row"><button class="btn btn-primary" type="submit"><span>Confirm All</span><span hidden>{{template "icon" "busy"}}Confirming</span></button><a class="btn" href="/queue/paused" data-close{{if not .Error}} autofocus{{end}}>Back</a></div><p class="vh" role="status"></p></form></dialog>{{end}}{{end}}{{end}}{{end}}
 {{else}}<form class="filters" role="search" action="{{.Tab.Path}}">
   <div class="field"><label for="file">Filename or full SHA-256</label><input class="input" id="file" name="file" type="search" enterkeyhint="search" autocomplete="off" maxlength="255" value="{{.Search.file}}"></div>
-  <div class="field"><label for="group">Uploader's group</label><input class="input" id="group" name="group" type="search" enterkeyhint="search" autocomplete="off" maxlength="255" value="{{.Search.group}}"></div>
+  <details class="more fold" open{{with .Filters}} data-used{{end}}><summary>More filters{{with .Filters}} ({{.}}){{end}}</summary><div><div class="field"><label for="group">Uploader's group</label><input class="input" id="group" name="group" type="search" enterkeyhint="search" autocomplete="off" maxlength="255" value="{{.Search.group}}"></div>
   {{if .Tab.All}}<div class="field"><label for="state">State</label><select class="input" id="state" name="state"><option value="">Any</option>
-{{- range .States}}<option value="{{.ID}}"{{if eq .ID $.Page.Search.state}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>{{end}}
+{{- range .States}}<option value="{{.ID}}"{{if eq .ID $.Page.Search.state}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>{{end}}</div></details>
   <div class="row"><button class="btn btn-primary" type="submit">Search</button>{{if .Searching}}<a class="btn" href="{{.Tab.Path}}">Clear</a>{{end}}</div>
 </form>{{end}}
 {{if .Groups}}<h2>Several groups match</h2>
@@ -26,15 +26,16 @@
 {{end}}</tbody></table>
 {{else if .Files}}<table class="table rows" data-live><caption class="vh">{{.Tab.Name}}, {{if .Tab.Waiting}}oldest{{else}}newest{{end}} upload first</caption>
 <thead><tr><th scope="col" class="w-file">File</th>{{if .Tab.Waiting}}<th scope="col">Scan</th><th scope="col">Uploaded by</th><th scope="col">Requested for</th><th scope="col" class="w-wait end">Waiting</th>
-{{- else if .Tab.All}}<th scope="col" class="w-sides" colspan="2">State</th><th scope="col">Uploaded by</th><th scope="col" class="w-mid end">Uploaded</th>
+{{- else if .Tab.All}}<th scope="col" class="w-state">State</th><th scope="col">Requested for</th><th scope="col">Uploaded by</th><th scope="col" class="w-mid end">Uploaded</th>
 {{- else}}<th scope="col">State</th><th scope="col">What went wrong</th><th scope="col">Uploaded by</th><th scope="col" class="w-act"><span class="vh">Retry</span></th>{{end}}</tr></thead><tbody>
 {{range .Files}}<tr><td><a class="row-link" href="{{.Address}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a>{{if or .Misleading .Size}}<small>{{if .Misleading}}<span class="t-wait">Misleading name</span>{{if .Size}}, {{end}}{{end}}<span class="value">{{.Size}}</span></small>{{end}}</td>
-{{if $.Page.Tab.Waiting}}<td{{if .Scan}} data-label="Scan"{{end}}>{{with .Scan}}{{template "state" .}}{{end}}</td>{{template "uploader" .}}<td data-label="Requested for"><span>{{with .For}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</span></td><td class="end" data-label="Waiting"><span><span class="value">{{.Since}}</span>{{with .Soon}}<small><span class="t-wait">Cancelled in {{.}}</span></small>{{end}}</span></td>
-{{- else if $.Page.Tab.All}}{{if .Out}}<td></td><td class="out" data-label="State">{{template "state" .Condition}}</td>{{else}}<td data-label="State">{{template "state" .Condition}}</td><td class="out"></td>{{end}}{{template "uploader" .}}<td class="end" data-label="Uploaded"><span class="value">{{at .CreatedAt}}</span></td>
+{{if $.Page.Tab.Waiting}}<td{{if .Scan}} data-label="Scan"{{end}}>{{with .Scan}}{{template "state" .}}{{end}}</td>{{template "uploader" .}}{{template "requested" .}}<td class="end" data-label="Waiting"><span><span class="value">{{.Since}}</span>{{with .Soon}}<small><span class="t-wait">Cancelled in {{.}}</span></small>{{end}}</span></td>
+{{- else if $.Page.Tab.All}}<td data-label="State">{{template "state" .Condition}}</td>{{template "requested" .}}{{template "uploader" .}}<td class="end" data-label="Uploaded"><span class="value">{{at .CreatedAt}}</span></td>
 {{- else}}<td data-label="State"><span>{{template "state" .Condition}}{{with .Soon}}<small><span class="t-wait">Cancelled in {{.}}</span></small>{{end}}</span></td><td{{if .Reason}} data-label="Went wrong"{{end}}>{{with .Reason}}<span>{{visible .}}</span>{{end}}</td>{{template "uploader" .}}<td class="end">{{if .Again}}<form method="post" action="{{.Address}}/retry"><input type="hidden" name="back" value="{{$.Page.Here}}"><button class="btn" type="submit">{{.Again}}<span class="vh">: {{visible .Name}}</span></button></form>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table>
-{{else if .Searching}}<div class="blank"><h2>Nothing found</h2>{{with .Everywhere}}<a class="btn" href="{{.}}">Search all files</a>{{end}}</div>
+{{else if .Searching}}<div class="blank"><h2>{{if .Limited}}No file that you can release matches{{else}}No file matches{{end}}</h2>{{with .Everywhere}}<a class="btn" href="{{.}}">Search all files</a>{{end}}</div>
 {{else if not (and .Confirmed .Confirmed.Own)}}<div class="blank"><h2>{{if .Tab.Waiting}}Nothing to release{{else if .Tab.All}}No files yet{{else if .Tab.Paused}}Nothing is paused{{else}}Nothing to retry{{end}}</h2></div>{{end}}
 {{if or .Older .Newest}}<p class="foot">{{if .Newest}}<a class="btn" href="{{.Newest}}">{{if .Tab.Waiting}}Oldest{{else}}Newest{{end}} files</a>{{end}}{{if .Older}}<a class="btn older" href="{{.Older}}">{{if .Tab.Waiting}}Newer{{else}}Older{{end}} files</a>{{end}}</p>{{end}}{{end}}{{end}}
 
+{{define "requested"}}<td data-label="Requested for"><span>{{with .For}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</span></td>{{end}}
 {{define "uploader"}}<td data-label="Uploaded by"><span>{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}<small>{{.}}</small>{{end}}</span></td>{{end}}

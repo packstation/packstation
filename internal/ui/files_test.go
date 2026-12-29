@@ -61,9 +61,9 @@ func TestShowFiles(t *testing.T) {
 	}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/files")
-	has(t, "list", text(w), "data[U&#43;202E].zip 48.2 MB Waiting for scan You, Research and Bo 28 Dec 2026, 10:00", "&lt;b&gt;.csv 48.2 MB Released", "c.bin 48.2 MB Not for this group Rejected You, Research and Bo 28", "d.bin Uploading You", "SOMETHING_NEW",
+	has(t, "list", text(w), "data[U&#43;202E].zip 48.2 MB Waiting for scan You, Research and Bo 28 Dec 2026, 10:00", "&lt;b&gt;.csv 48.2 MB Released", "c.bin 48.2 MB Rejected Not for this group You, Research and Bo 28", "d.bin Uploading You", "SOMETHING_NEW",
 		"f.bin 48.2 MB Released Operations and 1 other person 28", "g.bin 48.2 MB Expired Everyone, You, a and 4 more 28", "h.bin 48.2 MB Release failed 28", "i.bin 48.2 MB Rejected 28")
-	has(t, "list", w.Body.String(), `href="/files/sub_1"`, `<td></td><td class="out" data-label="State"><span class="state t-ok">`, `href="/files?cursor=n%2B1">Older files`, `<a href="/parcels" aria-current="page">My Parcels</a>`, `<a href="/downloads">Received</a><a href="/files" aria-current="page">Sent</a>`, `href="/files/new"`)
+	has(t, "list", w.Body.String(), `href="/files/sub_1"`, `<td data-label="State"><span><span class="state t-ok">`, `href="/files?cursor=n%2B1">Older files`, `<a href="/parcels" aria-current="page">My Parcels</a>`, `<a href="/downloads">Received</a><a href="/files" aria-current="page">Sent</a>`, `href="/files/new"`)
 	hasNot(t, "list", w.Body.String(), "Newest files", "Administration")
 
 	w = ask(h, "GET", "/files?cursor=n%2B1")
@@ -76,6 +76,33 @@ func TestShowFiles(t *testing.T) {
 
 	answers[myFiles] = noGrants
 	has(t, "empty", text(ask(h, "GET", "/files")), "No files yet")
+}
+
+// The uploader reads who has to do the next step.
+func TestTurn(t *testing.T) {
+	const release, scan, other = "A releaser has to release your file", "A releaser can scan it again", "Someone else has to release your file"
+	releaser := strings.Replace(aReleaser, `"usr_9"`, `"usr_1"`, 1)
+	for name, c := range map[string]struct {
+		me, state, rest string
+		want            string // none of the three if it is empty
+	}{
+		"waiting":               {aSubmitter, "PENDING_RELEASE", "", release},
+		"scan failed":           {aSubmitter, "INSPECTION_FAILED", "", scan},
+		"scanning":              {aSubmitter, "INSPECTING", "", ""},
+		"released":              {aSubmitter, "RELEASED", "", ""},
+		"waiting, a releaser":   {releaser, "PENDING_RELEASE", `,"own_upload":true`, other},
+		"failed, a releaser":    {releaser, "INSPECTION_FAILED", `,"own_upload":true`, ""}, // has the button
+		"waiting, of others":    {aReleaser, "PENDING_RELEASE", `,"own_upload":false`, ""},
+		"failed, with no right": {strings.Replace(releaser, `"submissions:retry",`, "", 1), "INSPECTION_FAILED", "", scan},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneFile: "200 " + sub("sub_1", c.state, "a.bin", c.rest), itsHistory: grants(received, started), itsScans: noGrants, sameContent: noGrants})
+		page := text(ask(h, "GET", "/files/sub_1"))
+		for _, words := range []string{release, scan, other} {
+			if got := strings.Contains(page, words); got != (words == c.want) {
+				t.Errorf("%s: %q is %t in %s", name, words, got, page)
+			}
+		}
+	}
 }
 
 // The mark turns, and the page keeps up, only while Packstation itself has something to do.

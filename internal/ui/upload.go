@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -14,10 +15,34 @@ type uploadForm struct {
 	FileError string
 	Self      bool
 	WhoError  string
+	Own       []ownGroup // none if there are too many for checkboxes
 	Groups    picker
 	Asked     *askedForm
 	Max       string
 	Taken     *taken
+}
+
+// ownGroup is a checkbox for a group of the person who uploads.
+type ownGroup struct {
+	entry
+	On bool
+}
+
+const mostOwn = 5 // checkboxes. With more groups, the search box offers them.
+
+// split takes the own groups out of those that were chosen, because they have checkboxes.
+func (f *uploadForm) split(own []entry) {
+	f.Own = nil
+	if f.Groups.Offers = len(own) > mostOwn; f.Groups.Offers || len(own) == 0 {
+		return
+	}
+	f.Groups.Label = "Other groups"
+	for _, g := range own {
+		same := func(e entry) bool { return e.ID == g.ID }
+		g.Kind = ""
+		f.Own = append(f.Own, ownGroup{g, slices.ContainsFunc(f.Groups.Chosen, same)})
+		f.Groups.Chosen = slices.DeleteFunc(f.Groups.Chosen, same)
+	}
 }
 
 // taken says that a user has as many open submissions as possible.
@@ -58,6 +83,7 @@ func (u *ui) showUploadForm(v *visit) error {
 		}
 		f.request(old)
 	}
+	f.split(v.ownGroups())
 	return v.show(http.StatusOK, "upload-new", uploadTitle, f)
 }
 
@@ -95,6 +121,13 @@ func (u *ui) createFile(v *visit) error {
 	if !f.Self && len(f.Groups.Chosen) == 0 && f.Groups.Error == "" {
 		f.WhoError = "Choose yourself or a group"
 	}
+	groups := []string{}
+	for _, e := range f.Groups.Chosen {
+		if !slices.Contains(groups, e.ID) {
+			groups = append(groups, e.ID)
+		}
+	}
+	f.split(v.ownGroups())
 	again := func(status int) error { return v.show(status, "upload-new", uploadTitle, f) }
 	switch {
 	case f.Asked.Changed:
@@ -103,10 +136,6 @@ func (u *ui) createFile(v *visit) error {
 		return again(http.StatusUnprocessableEntity)
 	}
 
-	groups := []string{}
-	for _, e := range f.Groups.Chosen {
-		groups = append(groups, e.ID)
-	}
 	var created file
 	err = v.call(http.MethodPost, "/api/v1/submissions", map[string]any{
 		"filename": f.Name, "requested_audience": map[string]any{"uploader": f.Self, "groups": groups},

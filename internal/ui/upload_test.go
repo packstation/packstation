@@ -31,7 +31,7 @@ func TestUploadForm(t *testing.T) {
 	w := ask(h, "GET", "/files/new")
 	has(t, "form", text(w), "Uploads need JavaScript", "Choose a file Up to 2 GB", "Me", "Groups")
 	has(t, "form", w.Body.String(), `name="self" checked`, `data-in="audience"`, `type="submit" hidden>Upload<`, "/upload.js")
-	hasNot(t, "form", w.Body.String(), `aria-invalid`, "Not uploaded</strong><ul>", "Compliance")
+	hasNot(t, "form", w.Body.String(), `aria-invalid`, "Not uploaded</strong><ul>", "Parcel Form")
 
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": strings.Replace(aSubmitter, `"submissions:create",`, "", 1), myFiles: noGrants})
 	hasNot(t, "without the permission", ask(h, "GET", "/files").Body.String(), "/files/new")
@@ -120,7 +120,7 @@ func TestQuestions(t *testing.T) {
 	answers := map[string]string{"GET /api/v1/me": aSubmitter, theForm: asked4, newFile: "201 " + toUpload("")}
 	h, f, _ := newUI(t, answers)
 	w := ask(h, "GET", "/files/new")
-	has(t, "questions", text(w), "Compliance Class &lt;b&gt; Choose one Public Top &#34;x&#34; See the [U&#43;202E] handbook", "Personal data? Choose one Yes No", "Ticket, optional", "Delete on, optional Cannot be changed later")
+	has(t, "questions", text(w), "Parcel Form Class &lt;b&gt; Choose one Public Top &#34;x&#34; See the [U&#43;202E] handbook", "Personal data? Choose one Yes No", "Ticket, optional", "Delete on, optional Cannot be changed later")
 	has(t, "questions", w.Body.String(), `name="form_version" value="form-4"`, `<select class="input" id="answer.class" name="answer.class" aria-required="true" aria-describedby="answer.class-help">`, `name="answer.ticket" type="text" maxlength="2000"`, `name="answer.until" type="date"`, `action="/files/new" autocomplete="off"`)
 	hasNot(t, "questions", w.Body.String(), `aria-invalid`)
 
@@ -152,7 +152,7 @@ func TestQuestions(t *testing.T) {
 
 	answers[newFile] = `422 {"code":"invalid","fields":[{"field":"compliance.answers","message":"Too much text."}]}`
 	long := send(h, "/files/new", good)
-	has(t, "too much text", text(long), "Not uploaded Too much text. Not uploaded, Packstation", "Compliance Too much text. Class")
+	has(t, "too much text", text(long), "Not uploaded Too much text. Not uploaded, Packstation", "Parcel Form Too much text. Class")
 	has(t, "too much text", long.Body.String(), `href="#compliance"`, `id="compliance" tabindex="-1" aria-describedby="compliance-error"`, `value="CHG-1"`)
 
 	// Another form is in force. Only the answers to the same questions stay, and nothing is sent.
@@ -219,6 +219,72 @@ func TestShowUpload(t *testing.T) {
 		}
 	}
 	hasNot(t, "file of somebody", ask(h, "GET", "/files/sub_1").Body.String(), "/upload")
+}
+
+// inGroups is Ada with groups of her own.
+func inGroups(names ...string) string {
+	groups := []string{`{"name":"local:everyone","display_name":null}`}
+	for _, n := range names {
+		groups = append(groups, `{"name":"`+n+`","display_name":null}`)
+	}
+	return strings.Replace(aSubmitter, `"permissions"`, `"groups":[`+strings.Join(groups, ",")+`],"permissions"`, 1)
+}
+
+func TestOwnGroups(t *testing.T) {
+	const box = `<input type="checkbox" name="groups_chosen" value="{&#34;group&#34;:true,&#34;id&#34;:&#34;%&#34;,&#34;title&#34;:&#34;%&#34;}"`
+	check := func(name string) string { return strings.ReplaceAll(box, "%", name) }
+	answers := map[string]string{"GET /api/v1/me": inGroups("research", "Finance"), theForm: nothing1, newFile: "201 " + toUpload("")}
+	h, f, _ := newUI(t, answers)
+	w := ask(h, "GET", "/files/new")
+	has(t, "few", text(w), "Me Finance research Other groups")
+	has(t, "few", w.Body.String(), check("research")+"><span>")
+	hasNot(t, "few", w.Body.String(), "data-offers", "local:everyone")
+
+	// What was chosen in the search box and has a checkbox too is sent once, and shown once after a mistake.
+	const chosen = "size=1000&form_version=form-1&groups_chosen=" + research + "&groups_chosen=" + research
+	if w := send(h, "/files/new", values(t, chosen+"&filename=data.zip")); w.Code != http.StatusSeeOther {
+		t.Fatalf("status %d: %s", w.Code, text(w))
+	}
+	has(t, "request", f.bodies[len(f.bodies)-1], `"groups":["research"]`)
+	page := send(h, "/files/new", values(t, chosen)).Body.String()
+	has(t, "mistake", page, "Choose a file", check("research")+" checked>")
+	hasNot(t, "mistake", page, `data-title="Research"`, "Choose yourself or a group")
+
+	answers[oneFile] = "200 " + sub("sub_1", "REJECTED", "data.zip", `,"requested_audience":{"uploader":false,"users":[],"groups":[{"name":"research"},{"name":"ops"}]}`)
+	page = ask(h, "GET", "/files/new?from=sub_1").Body.String()
+	has(t, "new version", page, check("research")+" checked>", check("Finance")+"><span>", `data-title="ops"`)
+	hasNot(t, "new version", page, `data-title="research"`)
+
+	answers["GET /api/v1/me"] = inGroups("a", "b", "c", "d", "e", "research")
+	w = ask(h, "GET", "/files/new")
+	has(t, "many", w.Body.String(), " data-offers", ">Groups</label>")
+	hasNot(t, "many", w.Body.String(), `type="checkbox" name="groups_chosen"`)
+	offered := ask(h, "GET", "/access/find?in=audience&q=").Body.String()
+	has(t, "offered", offered, "<div>a<small>Your group</small></div>", "<div>research<small>Your group</small></div>")
+	hasNot(t, "offered", offered, "everyone")
+	answers["GET /api/v1/groups?limit=200&q=re"] = grants(`{"name":"red","display_name":null,"seen":true}`, aGroup)
+	found := ask(h, "GET", "/access/find?in=audience&q=re").Body.String()
+	has(t, "found", found, "<div>Research<small>Your group</small>", "<div>red<")
+	if strings.Index(found, "Research") > strings.Index(found, "red") {
+		t.Errorf("the own group is not the first: %s", found)
+	}
+}
+
+// Two groups can have the same display name, so the form shows the unique one too.
+func TestOwnGroupsWithTheSameName(t *testing.T) {
+	const local, partner = `{"id":"grp_1","name":"local:research","display_name":"Research"}`, `{"id":"grp_2","name":"partner:research","display_name":"Research"}`
+	two := strings.Replace(inGroups("research"), `"groups":[`, `"groups":[`+local+","+partner+",", 1)
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": two, theForm: nothing1, newFile: "201 " + toUpload("")})
+	page := ask(h, "GET", "/files/new")
+	has(t, "form", text(page), "Me Research local:research Research partner:research research Other groups")
+
+	const chosen = `&groups_chosen={"group":true,"id":"partner:research","title":"Research"}`
+	w := send(h, "/files/new", values(t, "size=1000&form_version=form-1"+chosen))
+	has(t, "mistake", text(w), "Research local:research Research partner:research")
+	has(t, "mistake", w.Body.String(), `&#34;partner:research&#34;,&#34;title&#34;:&#34;Research&#34;}" checked>`)
+	hasNot(t, "mistake", w.Body.String(), `&#34;local:research&#34;,&#34;title&#34;:&#34;Research&#34;}" checked>`)
+	send(h, "/files/new", values(t, "filename=a.zip&size=1000&form_version=form-1"+chosen))
+	has(t, "request", f.bodies[len(f.bodies)-1], `"groups":["partner:research"]`)
 }
 
 func TestFindAudience(t *testing.T) {

@@ -48,7 +48,7 @@ func TestQueue(t *testing.T) {
 
 	answers[allFiles] = listOf(sub("sub_4", "RELEASED", "d.bin", ""), sub("sub_5", "RECEIVING", "e.bin", `,"object":null`))
 	w = ask(h, "GET", "/queue/all")
-	has(t, "all", text(w), "d.bin 48.2 MB Released Ada 28 Dec 2026, 10:00", "e.bin Uploading")
+	has(t, "all", text(w), "State Requested for Uploaded by Uploaded", "d.bin 48.2 MB Released Uploader, Research and Bo Ada 28 Dec 2026, 10:00", "e.bin Uploading Uploader")
 	has(t, "all", w.Body.String(), `<option value="RELEASE_FAILED">Release failed</option>`)
 
 	for path, want := range map[string]string{"/queue": "Nothing to release", "/queue/retry": "Nothing to retry", "/queue/all": "No files yet"} {
@@ -105,15 +105,15 @@ func TestQueueSearch(t *testing.T) {
 	}{
 		"filename":                 {path: "/queue?file=+a%26b+", asked: "filename=a%26b&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin", `value="a&amp;b"`, `href="/queue">Clear`}},
 		"digest":                   {path: "/queue?file=" + strings.ReplaceAll(spaced, " ", "+"), asked: "digest=" + aDigest + "&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}},
-		"state":                    {path: "/queue/all?state=REVOKED", asked: "limit=50&releasable=true&state=REVOKED", want: []string{"b.bin", `<option value="REVOKED" selected>`}},
+		"state":                    {path: "/queue/all?state=REVOKED", asked: "limit=50&releasable=true&state=REVOKED", want: []string{"b.bin", `<option value="REVOKED" selected>`, `open data-used><summary>More filters (1)`}},
 		"state in a tab":           {path: "/queue?state=REVOKED", asked: "limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}, not: []string{"Clear"}},
 		"exact group":              {path: "/queue?group=research", groups: grants(leads, research), asked: "limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploader_group=research", want: []string{"b.bin"}},
 		"name before display name": {path: "/queue?group=ops", groups: grants(`{"name":"g-7","display_name":"ops"}`, `{"name":"ops","display_name":"Operations"}`), asked: "limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploader_group=ops", want: []string{"b.bin"}},
 		"one group":                {path: "/queue?group=lead", groups: grants(leads), asked: "limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploader_group=research-leads", want: []string{"b.bin"}},
 		"unknown group":            {path: "/queue?group=other", groups: grants(), asked: "limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploader_group=other", want: []string{"b.bin"}},
-		"several groups":           {path: "/queue/all?file=a&group=rese&state=REVOKED", groups: grants(leads, research), want: []string{"Several groups match", `href="/queue/all?file=a&amp;group=research&amp;state=REVOKED">Research</a>`, `group=research-leads&amp;`}, not: []string{"Nothing found", "<table"}},
-		"nothing in a tab":         {path: "/queue/retry?file=zz", want: []string{"Nothing found", `href="/queue/all?file=zz">Search all files`}},
-		"nothing everywhere":       {path: "/queue/all?file=zz", want: []string{"Nothing found"}, not: []string{"Search all files"}},
+		"several groups":           {path: "/queue/all?file=a&group=rese&state=REVOKED", groups: grants(leads, research), want: []string{"Several groups match", `href="/queue/all?file=a&amp;group=research&amp;state=REVOKED">Research</a>`, `group=research-leads&amp;`}, not: []string{"matches</h2>", "<table"}},
+		"nothing in a tab":         {path: "/queue/retry?file=zz", want: []string{"No file that you can release matches", `href="/queue/all?file=zz">Search all files`, `<details class="more fold" open><summary>More filters</summary>`}},
+		"nothing everywhere":       {path: "/queue/all?file=zz", want: []string{"No file that you can release matches"}, not: []string{"Search all files"}},
 	} {
 		answers := map[string]string{"GET /api/v1/me": aReleaser, counts: someCount, "GET /api/v1/submissions": noGrants, "GET /api/v1/groups": c.groups}
 		if c.asked != "" {
@@ -126,6 +126,21 @@ func TestQueueSearch(t *testing.T) {
 		}
 		has(t, name, w.Body.String(), c.want...)
 		hasNot(t, name, w.Body.String(), c.not...)
+	}
+}
+
+// Only for somebody who can release every file is a search without a result complete.
+func TestNoFileMatches(t *testing.T) {
+	own := func(who string) string {
+		return strings.Replace(who, `"submissions:release"`, `"submissions:release","submissions:release-own"`, 1)
+	}
+	for name, c := range map[string]struct{ me, want string }{
+		"every file":      {own(aReleaser), "No file matches"},
+		"not the own":     {aReleaser, "No file that you can release matches"},
+		"of some, as own": {own(aLimited), "No file that you can release matches"},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, counts: someCount, "GET /api/v1/submissions": noGrants})
+		has(t, name, text(ask(h, "GET", "/queue/all?file=zz")), c.want)
 	}
 }
 

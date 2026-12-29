@@ -45,8 +45,8 @@ func TestDownloads(t *testing.T) {
 		me, releases string
 		want, not    []string
 	}{
-		"of others":   {aUser, grants(rel("active", "")), []string{"a.bin 48.2 MB Ada 9f86...0a08 9f86 d081", "29 Dec 2026, 12:00 CET Download : a.bin"}, []string{"Nothing released", "Older"}},
-		"own":         {strings.Replace(aUser, "u-2", "usr_1", 1), grants(rel("active", `,"expires_at":"2026-12-31T23:00:00Z","filename":"b\u202egpj.exe"`)), []string{"b[U&#43;202E]gpj.exe 48.2 MB You", "31 Dec 2026 Download"}, nil},
+		"of others":   {aUser, grants(rel("active", "")), []string{"a.bin 48.2 MB SHA-256 9f86...0a08 9f86 d081", "Copy Ada 28 Dec 2026, 12:00 9f86...0a08 9f86 d081", "29 Dec 2026, 12:00 CET Download : a.bin"}, []string{"Nothing released", "Older"}},
+		"own":         {strings.Replace(aUser, "u-2", "usr_1", 1), grants(rel("active", `,"expires_at":"2026-12-31T23:00:00Z","filename":"b\u202egpj.exe"`)), []string{"b[U&#43;202E]gpj.exe 48.2 MB", "Copy You 28 Dec", "31 Dec 2026 Download"}, nil},
 		"more":        {aUser, `200 {"items":[` + rel("active", "") + `],"next_cursor":"c2"}`, []string{"Older files"}, []string{"Newest files"}},
 		"none":        {anAdmin, noGrants, []string{"Nothing released to you"}, []string{nothing}},
 		"no groups":   {anAuditor, noGrants, []string{"Nothing released to you " + nothing}, nil},
@@ -61,7 +61,7 @@ func TestDownloads(t *testing.T) {
 	}
 
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser, "GET /api/v1/releases?cursor=c2&downloadable=true&limit=50": grants(rel("active", ""))})
-	has(t, "next page", ask(h, "GET", "/downloads?cursor=c2").Body.String(), `href="/downloads/rel_1"`, `href="/downloads">Newest files`, `id="sha-rel_1"`, `data-copies="sha-rel_1"`)
+	has(t, "next page", ask(h, "GET", "/downloads?cursor=c2").Body.String(), `href="/downloads/rel_1"`, `href="/downloads">Newest files`, `id="sha-rel_1"`, `data-copies="sha-rel_1"`, `id="sha-row-rel_1"`, `data-copies="sha-row-rel_1"`)
 }
 
 func TestDownload(t *testing.T) {
