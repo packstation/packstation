@@ -111,8 +111,8 @@ func TestServeRefusesMissingConfig(t *testing.T) {
 func TestGateSettings(t *testing.T) {
 	t.Setenv("PACKSTATION_CONFIG", "/does/not/exist")
 	for _, url := range []string{"", "http://central:9443"} {
-		t.Setenv("PACKSTATION_WORKER_URL", url)
-		if _, err := run(t, "gate"); err == nil || !strings.HasPrefix(err.Error(), "PACKSTATION_WORKER_URL: ") {
+		t.Setenv("PACKSTATION_CENTRAL_URL", url)
+		if _, err := run(t, "gate"); err == nil || !strings.HasPrefix(err.Error(), "PACKSTATION_CENTRAL_URL: ") {
 			t.Errorf("%q: %v", url, err)
 		}
 	}
