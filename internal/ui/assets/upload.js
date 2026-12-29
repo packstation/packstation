@@ -29,8 +29,8 @@ const startForm = (form) => {
   box.addEventListener('change', chosen);
   form.querySelector('[type=submit]').hidden = false;
   form.addEventListener('submit', async (e) => {
-    if (e.defaultPrevented) return; // sent already
     e.preventDefault();
+    if (form.dataset.sent) return; // app.js sets it, but only after this
     const button = form.querySelector('[type=submit]'), silent = document.getElementById('silent');
     button.setAttribute('aria-busy', 'true');
     try {
