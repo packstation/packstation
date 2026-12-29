@@ -2,6 +2,18 @@
 
 Run Packstation, its database and a worker on one host with Compose. To run the worker on another host, see [Worker on another host](#worker-on-another-host). With Podman, you can also [use podman kube play](#use-podman-kube-play) instead of Compose.
 
+## Choose a layout
+
+| | One host | Workers on other hosts |
+|---|---|---|
+| Use it for | Trying it out, small sites | Scanning more files at the same time, or keeping the scanner away from the files and the database |
+| Hosts | 1 with 10 GB of memory | 1 with 3 GB of memory, and 1 for each worker. See [Set up ClamAV](workers.md#set-up-clamav) for its memory. |
+| Open ports | 443 | 443, and 9443 only for the hosts of the workers |
+
+Central Packstation is the server with the web interface and the API. Its container is called `main`. In the diagrams, names in a fixed-width font are names of containers.
+
+[![One host runs Central Packstation and a worker. Browsers and scripts connect to nginx on port 443, and nginx passes the requests to Central Packstation. Central Packstation connects to the database, the quarantine and the released files, and optionally to an identity provider outside the host. The worker connects to the gate and to clamav. The gate connects to Central Packstation on port 9443 with mutual TLS. The container signatures downloads virus signatures from the ClamAV update server for clamav.](images/one-host.svg)](images/one-host.svg)
+
 ## What you need
 
 - Podman or Docker, and Compose v2. Run Podman as a normal user, without root. The files were tested this way with Podman 4.9 and 5.7, with Podman 6.1 and SELinux on Fedora 45, and with Docker.
@@ -117,6 +129,8 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
     After about a minute, it shows `the scanner works`. Until then, the worker logs that it cannot reach ClamAV.
 
 ### Worker on another host
+
+[![Host A runs nginx, Central Packstation, the database, the quarantine and the released files. Hosts B and C each run a worker with its own gate, clamav and signatures. Each gate connects to Central Packstation on host A on port 9443 with mutual TLS. The container signatures on each host connects to the ClamAV update server.](images/worker-hosts.svg)](images/worker-hosts.svg)
 
 1. In `compose.main.yaml`, remove the comment in front of `ports`. Use an address that only the other host can reach. Run `docker compose -f compose.main.yaml up -d` again.
 2. Copy `deploy` to the other host, and run the next commands there in its directory `compose`.

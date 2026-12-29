@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 264" width="800" height="264" role="img" aria-labelledby="title">
+  <title id="title">An uploaded file stays in quarantine while it is scanned and the policy is evaluated. The policy releases it, rejects it, or requires an approval. Only released files can be downloaded.</title>
+  <style>
+    text { font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; fill: #121316; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+    .label { font-size: 13px; fill: #5b5c60; }
+    .middle { text-anchor: middle; }
+    .main { font-weight: 600; }
+    .page { fill: #f7f6f3; }
+    .host { fill: #fff; stroke: #85868a; }
+    .group { fill: none; stroke: #c4c4c2; }
+    .box { fill: #fff; stroke: #55565b; }
+    .outside { fill: none; stroke: #85868a; stroke-dasharray: 4 3; }
+    .accent { stroke: #1f6fe0; stroke-width: 2; }
+    .stop { stroke: #b3261e; }
+    .line { fill: none; stroke: #55565b; stroke-width: 1.5; }
+    .head { fill: #55565b; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="head" d="M0 0 8 4 0 8Z"/></marker>
+  </defs>
+  <rect class="page" width="800" height="264" rx="4"/>
+  <rect class="host" x="136" y="20" width="424" height="224" rx="2"/>
+  <text class="label" x="152" y="44">Quarantine</text>
+  <rect class="box" x="20" y="66" width="84" height="48" rx="2"/>
+  <text class="middle" x="62.0" y="95">Upload</text>
+  <rect class="box" x="160" y="66" width="88" height="48" rx="2"/>
+  <text class="middle" x="204.0" y="95">Scan</text>
+  <rect class="box accent" x="312" y="66" width="88" height="48" rx="2"/>
+  <text class="middle main" x="356.0" y="95">Policy</text>
+  <rect class="box" x="312" y="172" width="88" height="48" rx="2"/>
+  <text class="middle" x="356.0" y="201">Approval</text>
+  <rect class="box stop" x="160" y="172" width="88" height="48" rx="2"/>
+  <text class="middle" x="204.0" y="201">Rejected</text>
+  <rect class="host" x="612" y="20" width="168" height="224" rx="2"/>
+  <text class="label" x="628" y="44">Released files</text>
+  <rect class="box" x="652" y="108" width="88" height="48" rx="2"/>
+  <text class="middle" x="696.0" y="137">Download</text>
+  <path class="line" d="M104 90H157" marker-end="url(#arrow)"/>
+  <path class="line" d="M248 90H309" marker-end="url(#arrow)"/>
+  <path class="line" d="M356 114V169" marker-end="url(#arrow)"/>
+  <text class="label" x="364" y="146">needs approval</text>
+  <path class="line" d="M330 114V143H204V169" marker-end="url(#arrow)"/>
+  <text class="label" x="212" y="136">reject</text>
+  <path class="line" d="M312 196H251" marker-end="url(#arrow)"/>
+  <text class="label middle" x="281" y="188">reject</text>
+  <path class="line" d="M400 90H586V132H649" marker-end="url(#arrow)"/>
+  <text class="label middle" x="480" y="82">release</text>
+  <path class="line" d="M400 196H586V132"/>
+  <text class="label middle" x="480" y="188">release</text>
+</svg>

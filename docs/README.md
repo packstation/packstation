@@ -7,6 +7,8 @@ Packstation is a secure file gateway. Uploaded files are quarantined, scanned, a
 
 ## How it works
 
+[![An uploaded file goes to quarantine and is scanned there. Then the policy rejects it, releases it, or requires an approval. With an approval, a releaser releases or rejects the file. Released files leave quarantine and can be downloaded. Rejected files stay in quarantine and cannot be downloaded.](images/file-flow.svg)](images/file-flow.svg)
+
 1. A user [uploads a file](uploads.md) to quarantine.
 2. [Workers](workers.md) scan the file.
 3. The [policy](policy.md) rejects it, releases it, or sends it to [Shipments](release-queue.md) for an approval.
