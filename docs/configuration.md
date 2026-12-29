@@ -242,7 +242,7 @@ There are no variables for these settings. Packstation supports one directory. S
 | `auth.ldap.searchAccount` | | | DN of an account that can read users and groups, also known as the bind DN. Active Directory also accepts `user@domain`. Required. |
 | `auth.ldap.searchPasswordFile` | | | File with the password of this account. Packstation reads it again every 30 seconds. Required. |
 | `auth.ldap.baseDn` | | | Where to search for users, for example `dc=example,dc=org`. Required. |
-| `auth.ldap.name` | | `Directory` | Name on the sign-in page |
+| `auth.ldap.name` | | `Directory` | Name on the sign-in page. Choose one that users know, for example the name of the company. |
 | `auth.ldap.usernameAttribute` | | `sAMAccountName` for Active Directory, otherwise `uid` | Attribute with the username |
 | `auth.ldap.emailAttribute` | | `mail` | Attribute with the email address |
 | `auth.ldap.userFilter` | | All users | Only users who match this filter can sign in |

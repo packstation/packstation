@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"rsc.io/qr"
@@ -16,11 +17,19 @@ type methods struct {
 	Providers []struct{ ID, Name string } `json:"providers"`
 	Local     bool                        `json:"local"`
 
-	Directories []struct{ ID, Name string } `json:"directories"`
+	Directories []directory `json:"directories"` // at most one
+}
+
+type directory struct {
+	ID, Name  string
+	Available bool // it has answered since the start
 }
 
 // choice reports whether there is a page for it. A single identity provider needs none.
-func (m methods) choice() bool { return m.Local || len(m.Providers) > 1 }
+func (m methods) choice() bool { return m.password() || len(m.Providers) > 1 }
+
+// password reports whether there are users who sign in with a password.
+func (m methods) password() bool { return m.Local || len(m.Directories) > 0 }
 
 func (v *visit) methods() (m methods, err error) {
 	err = v.call(http.MethodGet, "/api/v1/sign-in-methods", nil, &m)
@@ -68,10 +77,16 @@ type signInForm struct {
 	Providers []wayIn
 	Down      *wayIn // the only provider, and it cannot be reached at the moment
 	Local     bool
+	Directory *directory // nil: there is none, or it is Away
+	Away      *directory // nobody can sign in with it
+	Source    string     // whose password it is: localUsers or the ID of the directory
 	Problem   *notice
+	Failed    bool // the directory did not answer this attempt
 	Username  string
 	Back      string
 }
+
+const localUsers = "local" // the source of a password that belongs to a local user
 
 // public answers with a page for a person who is not signed in.
 func (u *ui) public(show func(*visit) error) http.HandlerFunc {
@@ -87,6 +102,16 @@ func (u *ui) public(show func(*visit) error) http.HandlerFunc {
 // drawSignIn shows all ways in. down is the ID of an identity provider that cannot be reached, or empty.
 func (v *visit) drawSignIn(status int, m methods, down string, f signInForm) error {
 	f.Local = m.Local
+	for _, d := range m.Directories {
+		if !d.Available {
+			f.Away = &d
+			continue
+		}
+		f.Directory = &d
+		if f.Source == "" {
+			f.Source = d.ID
+		}
+	}
 	for _, p := range m.Providers {
 		f.Providers = append(f.Providers, wayIn{p.Name, withReturn("/sign-in", f.Back) + "&" + url.Values{"provider": {p.ID}}.Encode(), p.ID == down})
 	}
@@ -105,7 +130,7 @@ func (u *ui) showSignIn(v *visit) error {
 	if !m.choice() {
 		return v.goTo(withReturn("/sign-in", back))
 	}
-	return v.drawSignIn(http.StatusOK, m, "", signInForm{Back: back})
+	return v.drawSignIn(http.StatusOK, m, "", signInForm{Source: v.r.URL.Query().Get("source"), Back: back})
 }
 
 func (u *ui) signInLocal(v *visit) error {
@@ -114,24 +139,45 @@ func (u *ui) signInLocal(v *visit) error {
 		return err
 	}
 	// Keyboards of phones add a space after a word that they complete.
-	f := signInForm{Username: strings.TrimSpace(in.Get("username")), Back: ownPath(in.Get("return_to"))}
+	f := signInForm{Username: strings.TrimSpace(in.Get("username")), Source: in.Get("source"), Back: ownPath(in.Get("return_to"))}
 	m, err := v.methods()
 	if err != nil {
 		return err
 	}
-	if !m.Local {
+	if !m.password() {
 		return v.goTo(v.signInAddress(f.Back))
 	}
-	header, err := v.send(http.MethodPost, "/api/v1/session", map[string]string{"username": f.Username, "password": in.Get("password"), "code": in.Get("code")}, nil)
+	sent, wrong := map[string]string{"username": f.Username, "password": in.Get("password")}, "Check the username and the password"
+	// The source is always the one that the page has shown. A password must never reach another one.
+	local, other := f.Source == localUsers || f.Source == "", ""
+	if local {
+		sent["code"], wrong = in.Get("code"), "Check the username, the password and the code. Each code works only once."
+		if at := slices.IndexFunc(m.Directories, func(d directory) bool { return d.Available }); at >= 0 {
+			other = fmt.Sprintf("Users of %s choose \"%[1]s\" first.", visible(m.Directories[at].Name))
+		}
+	} else {
+		sent["source"], wrong = f.Source, wrong+"."
+		if m.Local {
+			other = "Local users choose \"Local user\" first."
+		}
+	}
+	header, err := v.send(http.MethodPost, "/api/v1/session", sent, nil)
 	if err == nil {
 		v.takeCookies(header)
 		return v.goTo(f.Back)
 	}
-	status, problem := v.notAccepted(err, "Not signed in", "Check the username, the password and the code. Each code works only once.")
+	status, problem := v.notAccepted(err, "Not signed in", wrong)
 	if problem == nil {
 		return err
 	}
-	f.Problem = problem
+	if !local && status == http.StatusServiceUnavailable {
+		f.Failed = true
+	} else {
+		if status != http.StatusServiceUnavailable && other != "" {
+			problem.Text += " " + other
+		}
+		f.Problem = problem
+	}
 	return v.drawSignIn(status, m, "", f)
 }
 
@@ -151,9 +197,13 @@ func (v *visit) notAccepted(err error, heading, text string) (int, *notice) {
 	}
 	switch {
 	case no.Status == http.StatusTooManyRequests:
-		text = "Try again later"
+		text = "Too many attempts. Try again later."
 		if no.Wait > 0 {
-			text = "Try again in " + wait(no.Wait)
+			text = "Too many attempts. Try again in " + wait(no.Wait)
+			if no.Wait > 60 {
+				text += ", or ask an administrator"
+			}
+			text += "."
 			v.w.Header().Set("Retry-After", fmt.Sprint(no.Wait))
 		}
 	case no.Status == http.StatusServiceUnavailable:
@@ -165,14 +215,24 @@ func (v *visit) notAccepted(err error, heading, text string) (int, *notice) {
 }
 
 func wait(seconds int) string {
-	n, unit := seconds, "second"
-	if seconds > 60 {
-		n, unit = (seconds+59)/60, "minute"
+	count := func(n int, unit string) string {
+		if n != 1 {
+			unit += "s"
+		}
+		return fmt.Sprintf("%d %s", n, unit)
 	}
-	if n != 1 {
-		unit += "s"
+	if seconds <= 60 {
+		return count(seconds, "second")
 	}
-	return fmt.Sprintf("%d %s", n, unit)
+	minutes := (seconds + 59) / 60
+	hours, rest := minutes/60, minutes%60
+	switch {
+	case hours == 0:
+		return count(rest, "minute")
+	case rest == 0:
+		return count(hours, "hour")
+	}
+	return count(hours, "hour") + " " + count(rest, "minute")
 }
 
 type setupForm struct {
@@ -279,7 +339,7 @@ func (u *ui) finishSetup(v *visit) error {
 }
 
 func (u *ui) showSetupDone(v *visit) error {
-	return v.show(http.StatusOK, "message", "Your account is ready", message{Heading: "Your account is ready", Text: "The app shows a new code every 30 seconds. Sign in with the next one.", Action: "Sign in", To: v.signInAddress("/"), Main: true})
+	return v.show(http.StatusOK, "message", "Your account is ready", message{Heading: "Your account is ready", Text: "The app shows a new code every 30 seconds. Sign in with the next one.", Action: "Sign in", To: "/sign-in/local?source=" + localUsers, Main: true})
 }
 
 // picture is a QR code as an SVG path with one unit per module.

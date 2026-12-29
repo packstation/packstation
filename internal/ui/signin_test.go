@@ -155,7 +155,7 @@ func TestSignInLocal(t *testing.T) {
 	}{
 		{notLocal, 400, "Not signed in Check the username, the password and the code. Each code works only once."},
 		{`422 {"code":"invalid","fields":[{"field":"code","message":"Use 1 to 16 characters."}]}`, 422, "Not signed in Check the username, the password and the code. Each code works only once."},
-		{`429 {"code":"too_many_attempts"}`, 429, "Not signed in Try again in 2 minutes"},
+		{`429 {"code":"too_many_attempts"}`, 429, "Not signed in Too many attempts. Try again in 2 minutes, or ask an administrator."},
 		{unready, 503, "Not signed in Something Packstation needs is not available. Try again."},
 	} {
 		f.answers["POST /api/v1/session"], f.cookies = tt.answer, nil
@@ -185,8 +185,113 @@ func TestSignInLocal(t *testing.T) {
 	}
 }
 
+const (
+	labNetwork = `"directories":[{"id":"default","name":"Lab <b>","available":true}]`
+	labAway    = `"directories":[{"id":"default","name":"Lab <b>","available":false}]`
+	noProvider = `200 {"providers":[],`
+	aProvider  = `200 {"providers":[{"id":"default","name":"Example Corp"}],`
+)
+
+func TestShowSignInDirectory(t *testing.T) {
+	const form, choice, code, setup = `action="/sign-in/local"`, `role="radiogroup"`, `name="code"`, `href="/setup"`
+	const main, plain = `class="btn btn-primary" href="/sign-in?`, `class="btn" href="/sign-in?`
+	for _, tt := range []struct {
+		methods, text string
+		has, hasNot   []string
+	}{
+		{noProvider + labNetwork + `,"local":false}`, "Sign in With your account of Lab &lt;b&gt; Username Password Sign in",
+			[]string{form, `type="hidden" name="source" value="default"`, "autofocus"}, []string{choice, code, setup, "data-at", `role="alert"`}},
+		{noProvider + labNetwork + `,"local":true}`, "Sign in Lab &lt;b&gt; Local user Username Password",
+			[]string{form, choice, code, setup, `data-at="1"`, `value="default" checked`, `value="local">`}, []string{"With your account", "With a password"}},
+		{aProvider + labNetwork + `,"local":true}`, "Sign in Sign in with Example Corp With a password Lab &lt;b&gt; Local user Username",
+			[]string{plain, choice, `class="btn btn-primary" type="submit"`}, []string{main}},
+		{aProvider + labAway + `,"local":true}`, "Sign in Sign-in with Lab &lt;b&gt; is unavailable Contact an administrator Sign in with Example Corp Local users Username",
+			[]string{main, `type="hidden" name="source" value="local"`, code}, []string{choice, `value="default"`}},
+		{noProvider + labAway + `,"local":false}`, "Sign in Sign-in with Lab &lt;b&gt; is unavailable Contact an administrator", nil, []string{"<form"}},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": "401 " + noOne, "GET /api/v1/sign-in-methods": tt.methods, "GET /sign-in": unready})
+		if got := ask(h, "GET", "/access").Header().Get("Location"); got != "/sign-in/local?return_to=%2Faccess" {
+			t.Errorf("%s: leads to %q", tt.methods, got)
+		}
+		w := ask(h, "GET", "/sign-in/local")
+		if w.Code != http.StatusOK || !strings.HasPrefix(text(w), tt.text) {
+			t.Errorf("%s: %d %s", tt.methods, w.Code, text(w))
+		}
+		has(t, tt.methods, w.Body.String(), tt.has...)
+		hasNot(t, tt.methods, w.Body.String(), tt.hasNot...)
+	}
+
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/sign-in-methods": noProvider + labNetwork + `,"local":true}`})
+	has(t, "after the setup", ask(h, "GET", "/sign-in/local?source=local").Body.String(), `value="local" checked`)
+
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/sign-in-methods": aProvider + labNetwork + `,"local":false}`, "GET /sign-in": unready})
+	w := ask(h, "GET", "/sign-in?return_to=%2Faudit")
+	has(t, "provider down", text(w), "Sign-in with Example Corp is unavailable Retry With your account of Lab")
+	hasNot(t, "provider down", text(w), "Only local users")
+
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/sign-in-methods": noProvider + labNetwork + `,"local":false}`})
+	if got := ask(h, "GET", "/sign-in?return_to=%2Faudit").Header().Get("Location"); got != "/sign-in/local?return_to=%2Faudit" {
+		t.Errorf("without a provider: %q", got)
+	}
+}
+
+func TestSignInDirectory(t *testing.T) {
+	const session = "POST /api/v1/session"
+	h, f, log := newUI(t, map[string]string{"GET /api/v1/sign-in-methods": noProvider + labNetwork + `,"local":true}`, session: `201 {}`})
+	f.cookies = map[string][]string{session: {"__Host-packstation=s; Path=/", "__Host-packstation-known-directory=n; Path=/"}}
+	in := []string{"source", "default", "username", "mara ", "password", " hidden words ", "code", "654321", "return_to", "/audit"}
+	w := post(h, "/sign-in/local", in...)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/audit" || !slices.Equal(w.Header().Values("Set-Cookie"), f.cookies[session]) {
+		t.Errorf("got %d %v", w.Code, w.Header())
+	}
+	if got, want := f.bodies[len(f.bodies)-1], `{"password":" hidden words ","source":"default","username":"mara"}`; got != want {
+		t.Errorf("sent %s", got)
+	}
+
+	f.cookies = nil
+	const chosen, other = `value="default" checked`, `value="local" checked`
+	for _, tt := range []struct {
+		answer string
+		status int
+		want   string
+	}{
+		{notLocal, 400, "Not signed in Check the username and the password. Local users choose &#34;Local user&#34; first. Username"},
+		{`422 {"code":"invalid","fields":[{"field":"password","message":"Use 1 to 255 characters."}]}`, 422, "Not signed in Check the username and the password. Local users"},
+		{`429 {"code":"too_many_attempts"}`, 429, "Not signed in Too many attempts. Try again in 2 minutes, or ask an administrator. Local users choose &#34;Local user&#34; first."},
+		{unready, 503, "Sign-in with Lab &lt;b&gt; is unavailable Try again in a few minutes"},
+	} {
+		f.answers[session] = tt.answer
+		w := post(h, "/sign-in/local", in...)
+		if w.Code != tt.status {
+			t.Errorf("%s: %d", tt.answer, w.Code)
+		}
+		has(t, tt.answer, text(w), tt.want)
+		has(t, tt.answer, w.Body.String(), `value="mara"`, `value="/audit"`, chosen)
+		hasNot(t, tt.answer, w.Body.String(), "hidden words", "654321", other)
+	}
+
+	// A local user stays chosen after a mistake, and the password goes to no other source.
+	f.answers[session] = notLocal
+	w = post(h, "/sign-in/local", "source", "local", "username", "jane", "password", "p", "code", "1")
+	has(t, "local", w.Body.String(), other, "Each code works only once. Users of Lab &lt;b&gt; choose &#34;Lab &lt;b&gt;&#34; first.")
+	hasNot(t, "local", w.Body.String(), chosen)
+	if got := f.bodies[len(f.bodies)-1]; got != `{"code":"1","password":"p","username":"jane"}` {
+		t.Errorf("sent %s", got)
+	}
+
+	// The directory was there when the page was opened, and is not any more.
+	f.answers["GET /api/v1/sign-in-methods"], f.answers[session] = noProvider+labAway+`,"local":true}`, unready
+	w = post(h, "/sign-in/local", in...)
+	if w.Code != http.StatusServiceUnavailable || strings.Count(text(w), "is unavailable") != 1 {
+		t.Errorf("away: %d %s", w.Code, text(w))
+	}
+	if strings.Contains(log.String(), "words") {
+		t.Errorf("the log has a password: %s", log)
+	}
+}
+
 func TestWait(t *testing.T) {
-	for in, want := range map[int]string{1: "1 second", 5: "5 seconds", 60: "60 seconds", 61: "2 minutes", 900: "15 minutes"} {
+	for in, want := range map[int]string{1: "1 second", 5: "5 seconds", 60: "60 seconds", 61: "2 minutes", 900: "15 minutes", 3600: "1 hour", 3601: "1 hour 1 minute", 7500: "2 hours 5 minutes"} {
 		if got := wait(in); got != want {
 			t.Errorf("%d: %q", in, got)
 		}
@@ -216,7 +321,7 @@ func TestSetup(t *testing.T) {
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup/done" || w.Header().Get("Set-Cookie") != "__Host-packstation-known=n; Path=/" {
 		t.Errorf("finish: %d %v", w.Code, w.Header())
 	}
-	has(t, "done", ask(h, "GET", "/setup/done").Body.String(), "Your account is ready", "Sign in with the next one.", `href="/sign-in/local?return_to=%2F"`)
+	has(t, "done", ask(h, "GET", "/setup/done").Body.String(), "Your account is ready", "Sign in with the next one.", `href="/sign-in/local?source=local"`)
 
 	wrong := func(field string) string {
 		return `422 {"code":"invalid","fields":[{"field":"` + field + `","message":"This password is too common."}]}`

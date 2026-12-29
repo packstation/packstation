@@ -333,6 +333,7 @@ await signInLocal({ username: 'lena', password: 'wrong' });
 if (!await run(`document.activeElement.id === 'code'`)) problem('does not ask for the code', here);
 await look('signed out: code after the password');
 await loads(() => signInLocal({ code: '123456' }));
+if (!await run(`location.search.startsWith('?return_to=')`)) problem('a reload sends the password again', here);
 await look('signed out: answer to /sign-in/local');
 await send('signed out', '/setup', { setup_code: 'wrong' });
 await send('signed out', '/setup', { setup_code: code }); // asks for the password and the app
