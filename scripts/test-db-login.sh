@@ -55,7 +55,7 @@ port=${port##*:}
 failed=0
 check() { # name, URL of the server, URL of the owner
   if PACKSTATION_DATABASE_URL=$2 PACKSTATION_DATABASE_MIGRATION_URL=$3 "$dir/packstation" migrate &&
-    PACKSTATION_DATABASE_URL=$2 "$dir/packstation" init --admin-group test >/dev/null; then
+    PACKSTATION_DATABASE_URL=$2 "$dir/packstation" init --admin-user test >/dev/null; then
     echo "ok    $1"
   else
     echo "FAIL  $1"
@@ -64,7 +64,7 @@ check() { # name, URL of the server, URL of the owner
 }
 refused() { # name, URL, text of the error
   local out
-  if out=$(PACKSTATION_DATABASE_URL=$2 "$dir/packstation" init --admin-group test 2>&1) || ! grep -q "$3" <<<"$out"; then
+  if out=$(PACKSTATION_DATABASE_URL=$2 "$dir/packstation" init --admin-user test 2>&1) || ! grep -q "$3" <<<"$out"; then
     echo "FAIL  $1: $out"
     failed=1
   else

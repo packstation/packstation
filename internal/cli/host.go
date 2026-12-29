@@ -144,6 +144,9 @@ func rememberProvider(ctx context.Context, tx pgx.Tx, cfg config.Config, group s
 	if admins, err := access.Admins(ctx, tx); err != nil || len(admins) > 0 {
 		return err
 	}
+	if len(cfg.Providers()) == 0 && !strings.HasPrefix(group, "local:") {
+		return errors.New("no identity provider is configured: set auth.oidc.issuer, or create a local user with --admin-user")
+	}
 	inPolicy, err := policyGroups(ctx, tx)
 	if err != nil {
 		return err
