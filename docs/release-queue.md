@@ -203,4 +203,6 @@ curl -s -H "Authorization: Bearer $token" \
   'http://127.0.0.1:8080/api/v1/submissions?releasable=true&state=PENDING_RELEASE&order=oldest' | jq
 ```
 
+To find the files of a person or a group, add `uploaded_by` with at least 2 characters. It is a part of the name or username of the uploader, or of the name or display name of one of their groups at the time of the upload. An email address must be complete.
+
 `GET /api/v1/submissions/counts?releasable=true` returns the number of files in each state.

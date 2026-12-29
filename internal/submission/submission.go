@@ -305,6 +305,7 @@ type Filter struct {
 	Filename      string // part of the name
 	Digest        string
 	UploaderGroup string
+	UploadedBy    string // part of the name of the uploader or of one of their groups
 	Destination   string
 	Releasable    bool
 	OldestFirst   bool
@@ -338,6 +339,9 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 	}
 	if f.UploaderGroup != "" {
 		add("@uploader_group = ANY (s.uploader_groups)", "uploader_group", f.UploaderGroup)
+	}
+	if f.UploadedBy != "" {
+		where = append(where, access.WhereUploadedBy(args, f.UploadedBy))
 	}
 	if f.Destination != "" {
 		add("@destination = ANY (s.requested_destinations)", "destination", f.Destination)

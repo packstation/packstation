@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -60,6 +61,24 @@ func SearchUsers(ctx context.Context, db querier, f UserFilter, after *UserPosit
 		return nil, fmt.Errorf("search users: %w", err)
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Found])
+}
+
+// WhereUploadedBy is the condition that text is a part of the name or username of the uploader of a submission s, or of one
+// of their groups at the time of the upload. An email address has to match as a whole, because not everybody who can
+// search sees it. The prefix of a local group only counts if the text starts with it, and local:everyone never matches.
+//
+// What matches is collected once, as the keys of an object. The time for a submission then hardly depends on how many
+// users and groups match, or on the plan of PostgreSQL.
+func WhereUploadedBy(args pgx.NamedArgs, text string) string {
+	args["uploaded_by"], args["uploaded_by_part"] = text, database.Contains(text)
+	name := "regexp_replace(name, '^" + local + "', '')"
+	if strings.HasPrefix(strings.ToLower(text), local) {
+		name = "name"
+	}
+	return `((SELECT jsonb_object_agg(id, 1) FROM users
+			WHERE name ILIKE @uploaded_by_part OR issuer = '` + Local + `' AND subject ILIKE @uploaded_by_part OR lower(email) = lower(@uploaded_by)) ? s.uploader
+		OR (SELECT jsonb_object_agg(name, 1) FROM groups
+			WHERE (` + name + ` ILIKE @uploaded_by_part OR display_name ILIKE @uploaded_by_part) AND name <> '` + Everyone + `') ?| s.uploader_groups)`
 }
 
 // neverUsed stands for the last use of a user who was never here.

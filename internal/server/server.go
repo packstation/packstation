@@ -139,7 +139,7 @@ func (a *api) routes() []route {
 		{pattern: "POST /api/v1/submissions", action: "submission.create", handler: a.createSubmission, needs: []access.Permission{access.SubmissionsCreate}, paused: true},
 		{
 			pattern: "GET /api/v1/submissions", action: "submission.list", handler: a.listSubmissions, needs: seeSubmissions,
-			query: []string{"state", "uploader", "filename", "digest", "uploader_group", "requested_destination", "releasable", "order", "limit", "cursor"},
+			query: []string{"state", "uploader", "filename", "digest", "uploader_group", "uploaded_by", "requested_destination", "releasable", "order", "limit", "cursor"},
 		},
 		{pattern: "GET /api/v1/submissions/counts", action: "submission.count", query: []string{"releasable"}, handler: a.countSubmissions, needs: seeSubmissions},
 		{pattern: "GET /api/v1/submissions/{id}", action: "submission.read", handler: a.readSubmission, needs: seeSubmissions},
