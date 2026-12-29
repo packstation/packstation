@@ -331,10 +331,10 @@ func TestUser(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(u, want) {
 			t.Fatalf("%s: %+v, %v", scheme, u, err)
 		}
-		if err := d.CheckPassword(t.Context(), u, secret); err != nil {
+		if err := send(t.Context(), d, u.ID, secret); err != nil {
 			t.Error(err)
 		}
-		if err := d.CheckPassword(t.Context(), u, "wrong"); !errors.Is(err, directory.ErrPassword) {
+		if err := send(t.Context(), d, u.ID, "wrong"); !errors.Is(err, directory.ErrPassword) {
 			t.Error(err)
 		}
 		u, groups, err := d.Read(t.Context(), janeID)
@@ -360,12 +360,12 @@ func TestPasswordsThatAreNotSent(t *testing.T) {
 	d := open(t, nil, s)
 	u := directory.User{ID: janeID, DN: jane}
 	for _, password := range []string{"", " ", " \t\n", "a\x00b", "\x00"} {
-		if err := d.CheckPassword(t.Context(), u, password); !errors.Is(err, directory.ErrPassword) || !errors.Is(err, directory.ErrNotSent) {
+		if err := send(t.Context(), d, u.ID, password); !errors.Is(err, directory.ErrPassword) || !errors.Is(err, directory.ErrNotSent) {
 			t.Errorf("%q: %v", password, err)
 		}
 	}
-	if err := d.CheckPassword(t.Context(), directory.User{ID: janeID}, secret); !errors.Is(err, directory.ErrPassword) {
-		t.Errorf("without a DN: %v", err)
+	if err := send(t.Context(), d, "jane", secret); !errors.Is(err, directory.ErrNotFound) || !errors.Is(err, directory.ErrNotSent) {
+		t.Errorf("without an ID: %v", err)
 	}
 	if binds, _, n := s.got(); len(binds) != 0 || n != 0 {
 		t.Errorf("%q, %d connections", binds, n)
@@ -410,7 +410,7 @@ func TestServerThatIsNotChecked(t *testing.T) {
 			if _, err := d.Find(t.Context(), "jane"); !errors.Is(err, directory.ErrNoAnswer) {
 				t.Errorf("%s, %s: %v", scheme, name, err)
 			}
-			if err := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, directory.ErrNoAnswer) {
+			if err := send(t.Context(), d, janeID, secret); !errors.Is(err, directory.ErrNoAnswer) {
 				t.Errorf("%s, %s: %v", scheme, name, err)
 			}
 			if binds, searches, n := s.got(); len(binds)+len(searches) != 0 || n != 2 {
@@ -421,11 +421,84 @@ func TestServerThatIsNotChecked(t *testing.T) {
 	// A server without TLS, at an address with it and the other way round
 	s := serve(t, "ldap", "localhost")
 	d := open(t, func(c *directory.Settings) { c.Addresses[0] = strings.Replace(c.Addresses[0], "ldap:", "ldaps:", 1) }, s)
-	if err := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, directory.ErrNoAnswer) {
+	if err := send(t.Context(), d, janeID, secret); !errors.Is(err, directory.ErrNoAnswer) {
 		t.Error(err)
 	}
 	if binds, _, _ := s.got(); len(binds) != 0 {
 		t.Errorf("%q", binds)
+	}
+}
+
+func send(ctx context.Context, d *directory.Directory, id, password string) error {
+	_, err := d.CheckPassword(ctx, id, password)
+	return err
+}
+
+// One server can have a newer password than another one. So the date is from the server that has checked the password, and from
+// before that.
+func TestTheDateOfThePassword(t *testing.T) {
+	first, second := serve(t, "ldaps", "localhost"), serve(t, "ldaps", "localhost")
+	var events []string
+	date := "20261202120000Z"
+	normal, bind := second.search, second.bind
+	second.search = func(b, f string) reply {
+		r := normal(b, f)
+		if strings.Contains(f, janeID) {
+			events = append(events, "read")
+			r.entries[0].attributes["pwdChangedTime"] = []string{date}
+		}
+		return r
+	}
+	second.bind = func(name, password string) reply {
+		if name == jane {
+			events = append(events, "sent")
+			date = "20261203120000Z"
+		}
+		return bind(name, password)
+	}
+	d := open(t, func(c *directory.Settings) { c.CAFile = together(t, first, second) }, first, second)
+	u, err := d.Find(t.Context(), "jane")
+	if err != nil || u.PasswordChanged.Day() != 1 {
+		t.Fatalf("%+v, %v", u, err)
+	}
+	first.locked(func() { first.down = true })
+	changed, err := d.CheckPassword(t.Context(), u.ID, secret)
+	if want := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC); err != nil || !changed.Equal(want) {
+		t.Errorf("%v, %v, want %v", changed, err, want)
+	}
+	if got := strings.Join(events, " "); got != "read sent" {
+		t.Error(got)
+	}
+	if changed, err := d.CheckPassword(t.Context(), u.ID, "wrong"); !errors.Is(err, directory.ErrPassword) || !changed.IsZero() {
+		t.Errorf("a wrong password: %v, %v", changed, err)
+	}
+
+	// The entry was moved since Find, or it is gone.
+	const moved = "uid=jane,ou=old," + base
+	second.search = func(b, f string) reply {
+		r := normal(b, f)
+		if strings.Contains(f, janeID) {
+			r.entries[0].dn = moved
+		}
+		return r
+	}
+	second.bind = func(name, password string) reply {
+		if name == moved {
+			name = jane
+		}
+		return bind(name, password)
+	}
+	if err := send(t.Context(), d, u.ID, secret); err != nil {
+		t.Errorf("moved: %v", err)
+	}
+	second.search = func(b, f string) reply {
+		if strings.Contains(f, janeID) {
+			return reply{}
+		}
+		return normal(b, f)
+	}
+	if err := send(t.Context(), d, u.ID, secret); !errors.Is(err, directory.ErrNotFound) || !errors.Is(err, directory.ErrNotSent) {
+		t.Errorf("gone: %v", err)
 	}
 }
 
@@ -442,7 +515,7 @@ func TestAPasswordIsSentOnce(t *testing.T) {
 		}
 		d := open(t, nil, first, second)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		err := d.CheckPassword(ctx, directory.User{ID: janeID, DN: jane}, secret)
+		err := send(ctx, d, janeID, secret)
 		cancel()
 		if !errors.Is(err, directory.ErrNoAnswer) || errors.Is(err, directory.ErrPassword) || errors.Is(err, directory.ErrNotSent) || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "text from the server") {
 			t.Errorf("%s: %v", name, err)
@@ -467,7 +540,7 @@ func TestNextServer(t *testing.T) {
 	d := open(t, func(c *directory.Settings) {
 		c.Addresses = append([]string{"ldaps://localhost:" + port}, c.Addresses...)
 	}, s)
-	if err := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); err != nil {
+	if err := send(t.Context(), d, janeID, secret); err != nil {
 		t.Error(err)
 	}
 }
@@ -481,14 +554,14 @@ func TestAPasswordThatWasNotSent(t *testing.T) {
 	} {
 		s := serve(t, "ldaps", "localhost")
 		s.locked(func() { change(s) })
-		if err := open(t, nil, s).CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, directory.ErrNotSent) || errors.Is(err, directory.ErrPassword) {
+		if err := send(t.Context(), open(t, nil, s), janeID, secret); !errors.Is(err, directory.ErrNotSent) || errors.Is(err, directory.ErrPassword) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	s := serve(t, "ldaps", "localhost")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := open(t, nil, s).CheckPassword(ctx, directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, directory.ErrNotSent) {
+	if err := send(ctx, open(t, nil, s), janeID, secret); !errors.Is(err, directory.ErrNotSent) {
 		t.Errorf("no time left: %v", err)
 	}
 	s.bind = func(name, _ string) reply {
@@ -497,7 +570,7 @@ func TestAPasswordThatWasNotSent(t *testing.T) {
 		}
 		return reply{}
 	}
-	if err := open(t, nil, s).CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, directory.ErrPassword) || errors.Is(err, directory.ErrNotSent) {
+	if err := send(t.Context(), open(t, nil, s), janeID, secret); !errors.Is(err, directory.ErrPassword) || errors.Is(err, directory.ErrNotSent) {
 		t.Errorf("a wrong password: %v", err)
 	}
 }
@@ -705,7 +778,7 @@ func TestPasswordPolicyOfOpenLDAP(t *testing.T) {
 		"expired":         {[]byte{0x30, 3, 0x81, 1, 0}, directory.ErrPassword},
 	} {
 		s.locked(func() { s.bind = func(string, string) reply { return reply{control: tt.control} } })
-		if err := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, tt.want) {
+		if err := send(t.Context(), d, janeID, secret); !errors.Is(err, tt.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -760,6 +833,11 @@ func TestTheFormCannotStopTheLook(t *testing.T) {
 	if _, _, n := s.got(); n != 5 {
 		t.Errorf("%d connections", n)
 	}
+	short, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer stop()
+	if _, _, err := d.ReadForSignIn(short, janeID); !errors.Is(err, directory.ErrNoAnswer) {
+		t.Errorf("a sign-in takes a connection of the looks: %v", err)
+	}
 	start := time.Now()
 	cancel()
 	all.Wait()
@@ -780,7 +858,7 @@ func TestAttributesThatAreMissing(t *testing.T) {
 	const id, guid = "04030201-0605-0807-090a-0b0c0d0e0f10", "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10"
 	read := func(change func(user, groups, top attributes)) (*directory.Directory, directory.User, []string, error) {
 		user := attributes{"objectGUID": {guid}, "objectSid": {sid(21, 1, 2, 3, 9)}, "userAccountControl": {"512"}, "accountExpires": {"0"}, "pwdLastSet": {"134000000000000000"}}
-		groups := attributes{"objectGUID": {guid}, "tokenGroups": {sid(21, 1, 2, 3, 8), sid(32, 7), sid(21, 1, 2, 3, 7)}}
+		groups := attributes{"objectGUID": {guid}, "tokenGroups": {sid(21, 1, 2, 3, 8), sid(32, 7), sid(21, 1, 2, 3, 7), sid(21, 1, 2, 30, 7), sid(21, 1, 2, 3), sid(21, 1, 2, 3, 7, 7), sid(21, 9, 2, 3, 7)}}
 		top := attributes{"objectSid": {sid(21, 1, 2, 3)}, "lockoutThreshold": {"5"}, "lockOutObservationWindow": {"-18000000000"}}
 		change(user, groups, top)
 		s := serve(t, "ldaps", "localhost")
@@ -902,7 +980,7 @@ func TestAServerOfAnotherDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = right.listener.Close() // The connections that are open go on.
-	err = d.CheckPassword(t.Context(), u, "test")
+	err = send(t.Context(), d, u.ID, "test")
 	var other *directory.OtherError
 	if !errors.Is(err, directory.ErrNoAnswer) || !errors.As(err, &other) || !strings.HasSuffix(wrong.address, other.Address) {
 		t.Errorf("%v", err)
@@ -931,7 +1009,7 @@ func TestAServerWithoutAnAnswer(t *testing.T) {
 		first, second := serve(t, "ldaps", "localhost"), serve(t, "ldaps", "localhost")
 		first.locked(func() { change(first) })
 		d := open(t, func(c *directory.Settings) { c.CAFile = together(t, first, second) }, first, second)
-		if err := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); err != nil {
+		if err := send(t.Context(), d, janeID, secret); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 		if _, _, err := d.Read(t.Context(), janeID); err != nil {
@@ -980,7 +1058,7 @@ func TestARefusalDuringAnOutage(t *testing.T) {
 	var all sync.WaitGroup
 	for range 8 {
 		all.Go(func() {
-			if err := d.CheckPassword(t.Context(), u, secret); !errors.Is(err, directory.ErrNoAnswer) {
+			if err := send(t.Context(), d, u.ID, secret); !errors.Is(err, directory.ErrNoAnswer) {
 				t.Error(err)
 			}
 		})
@@ -990,7 +1068,7 @@ func TestARefusalDuringAnOutage(t *testing.T) {
 	for range 5 {
 		_, err := d.Find(t.Context(), "jane")
 		_, _, err2 := d.Read(t.Context(), janeID)
-		for _, err := range []error{err, err2, d.CheckPassword(t.Context(), u, secret)} {
+		for _, err := range []error{err, err2, send(t.Context(), d, u.ID, secret)} {
 			if !errors.Is(err, directory.ErrNoAnswer) || errors.Is(err, directory.ErrSearchAccount) || !strings.Contains(err.Error(), strings.TrimPrefix(wrong.address, "ldaps://")) {
 				t.Error(err)
 			}
@@ -1000,7 +1078,7 @@ func TestARefusalDuringAnOutage(t *testing.T) {
 	if _, err := d.Find(t.Context(), "jane"); err != nil {
 		t.Error(err)
 	}
-	if err := d.CheckPassword(t.Context(), u, secret); err != nil {
+	if err := send(t.Context(), d, u.ID, secret); err != nil {
 		t.Error(err)
 	}
 	if binds, _, n := wrong.got(); len(binds) != 1 || n != before {
@@ -1047,7 +1125,7 @@ func TestAChangedPasswordOfTheSearchAccount(t *testing.T) {
 				}
 			})
 			wait.Go(func() {
-				if err := d.CheckPassword(t.Context(), u, secret); !errors.Is(err, directory.ErrSearchAccount) {
+				if err := send(t.Context(), d, u.ID, secret); !errors.Is(err, directory.ErrSearchAccount) {
 					t.Errorf("%d servers: %v", servers, err)
 				}
 			})
@@ -1069,7 +1147,7 @@ func TestWithoutAPassword(t *testing.T) {
 	d := open(t, func(c *directory.Settings) { c.Log = slog.New(slog.NewTextHandler(&log, nil)) }, s)
 	d.SetPassword("")
 	_, err := d.Find(t.Context(), "jane")
-	err2 := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret)
+	err2 := send(t.Context(), d, janeID, secret)
 	if !errors.Is(err, directory.ErrSearchAccount) || !errors.Is(err2, directory.ErrSearchAccount) || strings.Contains(err.Error(), "localhost") {
 		t.Errorf("%v, %v", err, err2)
 	}
@@ -1089,7 +1167,7 @@ func TestTheIDInTheSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.CheckPassword(t.Context(), u, secret); err != nil {
+	if err := send(t.Context(), d, u.ID, secret); err != nil {
 		t.Error(err)
 	}
 	if sent := wrong.passwords(); len(sent) != 0 {
@@ -1115,7 +1193,7 @@ func TestAnotherDirectoryAtTheSameAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.locked(func() { moved = true })
-	if err := d.CheckPassword(t.Context(), u, secret); !errors.Is(err, directory.ErrNoAnswer) {
+	if err := send(t.Context(), d, u.ID, secret); !errors.Is(err, directory.ErrNoAnswer) {
 		t.Error(err)
 	}
 	if sent := s.passwords(); len(sent) != 0 {
