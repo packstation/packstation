@@ -137,7 +137,7 @@ func size(n int64) string {
 	return fmt.Sprintf("%.2f GB", float64(n)/1e9)
 }
 
-// Out reports whether people could or can download the file. In a table it stands on the other side of the line then.
+// Out reports whether people could or can download the file.
 func (f file) Out() bool { return slices.Contains([]string{"RELEASED", "REVOKED", "EXPIRED"}, f.State) }
 
 // open reports whether the uploader can still withdraw the file.
@@ -271,13 +271,14 @@ type filePage struct {
 	Stops    []stop
 	Audience string
 	Places   string
-	Open     bool   // the request is still to be decided
-	Can      bool   // the file can be withdrawn
-	Again    string // the button that starts a scan or a release again
-	Withdraw bool   // the question
-	Replace  bool   // the upload form can start with what was asked for
-	Release  bool   // it can be released
-	Another  bool   // but only by somebody else
+	Open     bool       // the request is still to be decided
+	Can      bool       // the file can be withdrawn
+	Again    string     // the button that starts a scan or a release again
+	Withdraw bool       // the question
+	Replace  bool       // the upload form can start with what was asked for
+	Release  bool       // it can be released
+	Another  bool       // but only by somebody else
+	Turn     *condition // for the uploader: who can do the next step
 	Form     *releaseForm
 	CanTurn  bool // it can be rejected
 	Reject   *reasonForm
@@ -387,6 +388,13 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 		(f.Audience == nil || len(f.Audience.Users) == 0) // the form offers groups only
 	page.Release = v.me.canRelease(f, u.Now())
 	page.Another = f.undecided() && (page.Mine || f.own()) && v.me.can("submissions:release") && !v.me.can("submissions:release-own")
+	switch {
+	case !page.Mine || page.Another:
+	case f.State == "PENDING_RELEASE" && !v.me.has("submissions:release"):
+		page.Turn = &condition{"person", "wait", "A releaser has to release your file"}
+	case f.State == "INSPECTION_FAILED" && page.Again == "":
+		page.Turn = &condition{"warn", "wait", "A releaser can scan it again"}
+	}
 	page.CanTurn = v.me.canReject(f) && !page.Can // who can withdraw a file does not have to reject it
 	if page.CanTurn {
 		page.Reject = d.Reject
@@ -546,14 +554,14 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			if i != ended {
 				continue
 			}
-			u.showScans(&s, c.At, done, false, full)
+			u.showScans(&s, c.At, done, false, full, f.undecided())
 			if slices.ContainsFunc(done, func(s scan) bool { return s.Status == "failed" && s.CreatedAt.Equal(done[0].CreatedAt) }) {
 				s.Text = "" // the rows say it with the reason
 			}
 		case "EVALUATING":
 			if found := worst(done); i == ended && found != nil {
 				r := stop{Head: *found, Time: u.at(c.At, before)}
-				u.showScans(&r, c.At, done, true, full)
+				u.showScans(&r, c.At, done, true, full, f.undecided())
 				if e := f.Evaluation; full && f.State == "PENDING_RELEASE" && e != nil && e.ValidUntil != nil && len(r.Folded) > 0 {
 					r.Folded[0].Rows = append(r.Folded[0].Rows, row{Name: "Good until", Text: u.at(*e.ValidUntil, time.Time{})})
 				}

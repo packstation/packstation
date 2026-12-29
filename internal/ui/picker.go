@@ -20,7 +20,7 @@ type entry struct {
 	Own    string `json:"own,omitempty"`     // the grant for own uploads, if there is one
 	OwnEnd string `json:"own_end,omitempty"` // until when
 	Exact  bool   `json:"exact,omitempty"`   // it was typed and is not known
-	Kind   string `json:"kind,omitempty"`    // where groups and users are mixed
+	Kind   string `json:"kind,omitempty"`    // where groups and users are mixed, and of the own groups
 }
 
 // Value is the entry as the form sends it.
@@ -48,6 +48,7 @@ type picker struct {
 	Help   string
 	Text   string
 	Chosen []entry
+	Offers bool // shows entries before something is typed
 	Error  string
 }
 
@@ -94,8 +95,22 @@ func (v *visit) readPicker(p *picker) error {
 	return nil
 }
 
+// ownGroups are the groups of this person, without the one for everyone.
+func (v *visit) ownGroups() (own []entry) {
+	for _, g := range v.me.Groups {
+		if g.Name != everyone {
+			own = append(own, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Your group"})
+		}
+	}
+	slices.SortStableFunc(own, func(a, b entry) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
+	return own
+}
+
 // find searches groups and users. For groups alone, it also offers a name that is not known yet.
 func (v *visit) find(what, text string) ([]entry, error) {
+	if what == "audience" && text == "" {
+		return v.ownGroups(), nil
+	}
 	var found []entry
 	if len([]rune(text)) >= 2 { // the API needs two characters
 		q := "?" + url.Values{"q": {text}, "limit": {"200"}}.Encode()
@@ -118,6 +133,10 @@ func (v *visit) find(what, text string) ([]entry, error) {
 				switch what {
 				case "all", "people", "readers":
 					e.Kind = "Group"
+				case "audience":
+					if g.Name != everyone && slices.ContainsFunc(v.me.Groups, func(mine group) bool { return mine.Name == g.Name }) {
+						e.Kind = "Your group"
+					}
 				case "members":
 					e.Kind = "Directory group"
 				}
@@ -142,12 +161,15 @@ func (v *visit) find(what, text string) ([]entry, error) {
 			}
 		}
 	}
-	slices.SortStableFunc(found, func(a, b entry) int { // the full name first
+	slices.SortStableFunc(found, func(a, b entry) int { // the full name first, then the own groups
 		same := func(e entry) int {
 			if e.ID == text || strings.EqualFold(e.Title, text) {
 				return 0
 			}
-			return 1
+			if what == "audience" && e.Kind != "" {
+				return 1
+			}
+			return 2
 		}
 		return same(a) - same(b)
 	})

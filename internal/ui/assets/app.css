@@ -249,8 +249,9 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .table td.end:has(> .away) { padding-block: var(--space-2xs); vertical-align: middle; }
 .w-name { width: 34%; }
 .w-act { width: 8.5rem; }
-.w-digest { width: 22%; }
-.sha summary { width: fit-content; min-height: 24px; cursor: pointer; }
+.w-digest { width: 15%; }
+.w-file:has(~ .w-digest) { width: 26%; }
+.sha summary { width: fit-content; font-size: var(--text-xs); min-height: 24px; cursor: pointer; }
 .sha .digest { display: block; padding-block: var(--space-2xs) var(--space-xs); font-size: var(--text-xs); }
 
 /* Empty, loading, failed */
@@ -271,6 +272,9 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .more { width: 100%; }
 .more > summary { width: fit-content; min-height: 24px; color: var(--color-accent-ink); cursor: pointer; }
 .more > div { display: flex; flex-wrap: wrap; gap: var(--space-md); padding-top: var(--space-sm); }
+.fold > div { padding: 0; }
+.fold .field.field { width: 13.75rem; }
+@media (min-width: 40.01rem) { .fold { width: auto; } .fold > summary { display: none; } }
 .find-line .more .field { flex-basis: 11rem; }
 .find-line .more .field.date { flex-basis: 9.5rem; }
 .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2xs); }
@@ -308,9 +312,10 @@ a.above { position: relative; z-index: 1; width: fit-content; }
 .w-file { width: 34%; }
 .w-mid { width: 18%; }
 .w-sides { width: 30%; }
+.w-state { width: 19%; }
+.w-reason { width: 26%; }
+.w-day { width: 17%; }
 .w-group { width: 38%; }
-/* Held or released: the state stands on its side of one line that runs through the whole table. */
-.table .out { border-inline-start: 2px solid var(--color-ink); padding-inline-start: var(--space-md); }
 .w-wait { width: 7rem; }
 /* One file is one document: the steps of its way, and what was asked for at the end. */
 .title { display: grid; gap: var(--space-sm); padding-bottom: var(--space-lg); }
@@ -612,12 +617,11 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 }
 /* A state needs more room beside a second column or a button, or a word breaks. */
 @media (min-width: 45.01rem) and (max-width: 60rem) {
-  .w-file:has(~ .w-sides, ~ .w-act, ~ .w-wait) { width: 25%; }
-  .w-file ~ .w-sides { width: 38%; }
-  .table .out { padding-inline: var(--space-sm); }
+  .w-file:has(~ .w-state, ~ .w-act, ~ .w-wait) { width: 25%; }
 }
 /* What stands on the page of an entry leaves its row first. */
 @media (min-width: 45.01rem) and (max-width: 64rem) { .wide-only { display: none; } }
+@media (max-width: 45rem), (min-width: 64.01rem) { .tablet-only { display: none; } }
 @media (max-width: 40rem) {
   .find-line .field, .find-line .field.short-one, .find-line .more .field { flex: 1 1 100%; }
   .find-line .more .field.date { flex: 1 1 8.5rem; }
@@ -625,7 +629,8 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filters.filters .field.field.field { width: auto; }
   .filters > .field:first-child, .filters .row { grid-column: 1 / -1; }
-  .filters > .field:nth-child(2):nth-last-child(2) { grid-column: 1 / -1; }
+  .fold { grid-column: 1 / -1; }
+  .fold > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); padding-top: var(--space-sm); }
   .filters .row { gap: var(--space-md); }
   .filters .row .btn { flex: 1; }
 }
@@ -638,7 +643,6 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .table td[data-label] { display: grid; grid-template-columns: min(6.75rem, 40%) minmax(0, 1fr); gap: var(--space-sm); }
   .table td[data-label]::before { content: attr(data-label); color: var(--color-muted); }
   .table td[data-label] > * { grid-column: 2; }
-  .table .out { border: 0; padding-inline-start: 0; }
   .table .group th { display: block; border: 0; }
   .table .end { text-align: start; padding-top: var(--space-xs); }
   .table .ends { justify-content: start; }

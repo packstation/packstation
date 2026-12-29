@@ -53,7 +53,7 @@ INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audi
   ('sub_more2', 'usr_james', '{finance}', U&'invoice\202Efdp.exe', '{"groups": ["finance"]}', '{main}', now() - interval '55 minutes', 'PENDING_RELEASE', NULL, now()),
   ('sub_more3', 'usr_lena', '{finance,finance-leads,staff,auditors,company/departments/very-long-department-name/platform-engineering-and-operations}', 'audit-evidence.zip', '{"uploader": true, "groups": ["auditors", "finance", "finance-leads", "research", "staff"]}', '{main}', now() - interval '3 hours', 'PENDING_RELEASE', NULL, now()),
   ('sub_more4', 'usr_james', '{staff}', 'nightly-build-4412.tar.zst', NULL, '{main}', now() - interval '8 minutes', 'PENDING_RELEASE', NULL, now()),
-  ('sub_more5', 'usr_tomas', '{staff}', 'terrain-maps-north.tar', '{"groups": ["research"]}', '{main}', now() - interval '6 hours', 'RELEASE_FAILED', 'The copy did not match.', now()),
+  ('sub_more5', 'usr_james', '{staff}', 'terrain-maps-north.tar', '{"groups": ["research"]}', '{main}', now() - interval '6 hours', 'RELEASE_FAILED', 'The copy did not match.', now()),
   ('sub_more6', 'usr_james', '{finance}', 'helper.exe', '{"groups": ["finance"]}', '{main}', now() - interval '2 days', 'REJECTED', 'clamav found malware. The policy does not allow the release.', now()),
   ('sub_more7', 'usr_james', '{finance}', 'sensor-logs-2026-12.tar.gz', '{"groups": ["finance"]}', '{main}', now() - interval '4 hours', 'INSPECTION_FAILED', 'clamav could not scan the file.', now()),
   ('sub_more8', 'usr_james', '{finance}', 'plate-scans.zip', '{"groups": ["finance"]}', '{main}', now() - interval '5 hours', 'INSPECTING', NULL, now()),

@@ -109,15 +109,21 @@ const violations = async (part) => (await axe.run(part ?? document, {
   runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'],
 })).violations.flatMap((v) => v.nodes.map((n) => `axe ${v.id}: ${n.target.join(' ')}: ${n.failureSummary.split('\n').slice(1).join(' ').trim()}`));
 
+// The scripts of the page react to a new width in the next frame.
+const resize = async (width, height) => {
+  await cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  await run('new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(true))); })');
+};
+
 const look = async (name, part) => {
   pages++;
   await run(`${axe}; 0`);
   for (const [theme, width, height] of LOOKS) {
     await cmd('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
-    await cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await resize(width, height);
     for (const what of [...await run(`(${cutOff})()`), ...await run(`(${violations})(${JSON.stringify(part)})`)]) problem(what, `${name} (${theme}, ${width} px)`);
   }
-  await cmd('Emulation.setDeviceMetricsOverride', { width: NARROW, height: 900, deviceScaleFactor: 1, mobile: false });
+  await resize(NARROW, 900);
   for (const what of [...await run(`(${cutOff})()`), ...await run(`(${broken})()`), ...await run(`(${covered})(${JSON.stringify(part)})`)]) problem(what, `${name} (${NARROW} px)`);
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 };

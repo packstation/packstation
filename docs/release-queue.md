@@ -10,6 +10,7 @@ Open **Shipments** to see the files you may release. Requires the `releaser` or 
 | All files | Every [state](files.md#states) | Newest upload first |
 
 - **Scan** shows the [result of the scan](files.md#scan-results).
+- **Requested for** shows the audience that the uploader requested. The page of the file shows who can download it after the release.
 - **Waiting** shows the time since the upload.
 - **Scan again** starts a [new scan](files.md#scan-a-file-again). **Retry** [copies the file again](#retry-a-failed-release) after a failed release.
 - Your own uploads are only in **Shipments** if you have the `self_release` role. They are always in [My Parcels](files.md).
@@ -194,7 +195,9 @@ With the API:
 - **Filename or full SHA-256:** a part of the filename, or all 64 characters of the SHA-256. Spaces in the SHA-256 are ignored.
 - **Uploader's group:** the name or display name of a group. The search uses the groups that the uploader had at the time of the upload.
 
-If nothing is found, **Search all files** repeats the search in every state.
+On a phone, the group and the state are under **More filters**.
+
+If no file matches, **Search all files** repeats the search in every state. **No file that you can release matches** means that there can be a matching file, but your roles don't allow you to release it. Your own uploads are in [My Parcels](files.md).
 
 ## API
 

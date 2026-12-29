@@ -210,8 +210,8 @@ type folded struct {
 
 // showScans adds scans to a step, the newest first in all. Every result of a file counts, also those of earlier scans.
 // So an earlier one is folded only if the newest one of the same scanner is not better. named says that the heading of the
-// step is the result, and at is the time next to it.
-func (u *ui) showScans(s *stop, at time.Time, all []scan, named, full bool) {
+// step is the result, and at is the time next to it. waits says that a decision is still to be made.
+func (u *ui) showScans(s *stop, at time.Time, all []scan, named, full, waits bool) {
 	byScanner := map[string][]scan{}
 	for _, c := range all {
 		byScanner[c.Scanner] = append(byScanner[c.Scanner], c)
@@ -239,7 +239,11 @@ func (u *ui) showScans(s *stop, at time.Time, all []scan, named, full bool) {
 		}
 		s.Rows = append(s.Rows, line(name, newest, counts > 0))
 		if counts > 0 {
-			s.Rows = append(s.Rows, line(name+", earlier", scans[counts], true))
+			r := line(name+", earlier", scans[counts], true)
+			if waits {
+				r.Small += ", still counts"
+			}
+			s.Rows = append(s.Rows, r)
 		}
 		for i, c := range scans {
 			if i != 0 && i != counts {

@@ -123,7 +123,12 @@ func TestShowScans(t *testing.T) {
 		"an earlier result still counts": {
 			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started),
 			grants(aScan("clamav", second, "finished", found("CLEAN", "2026-12-28T11:02:00Z", "")), aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", suspicious)), aScan("old", first, "finished", found("UNKNOWN", "2026-12-28T09:06:00Z", ""))),
-			[]string{"Suspicious 10:06 clamav Nothing found 12:02 clamav, earlier Suspicious 10:06, Heuristics.&lt;b&gt; old Not fully scanned Scanner"}, []string{"Earlier scans"},
+			[]string{"Suspicious 10:06 clamav Nothing found 12:02 clamav, earlier Suspicious 10:06, Heuristics.&lt;b&gt;, still counts old Not fully scanned Scanner"}, []string{"Earlier scans"},
+		},
+		"an earlier result after the decision": {
+			"REJECTED", decided("suspicious", "null", ""), grants(step("PENDING_RELEASE", "REJECTED", "2026-12-28T10:00:00Z", "person", "No"), waits, scanned, received, started),
+			grants(aScan("clamav", second, "finished", found("CLEAN", "2026-12-28T11:02:00Z", "")), aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", suspicious))),
+			[]string{"clamav, earlier Suspicious 10:06, Heuristics.&lt;b&gt;"}, []string{"still counts"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

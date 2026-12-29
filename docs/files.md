@@ -43,7 +43,7 @@ If the audience includes single users, which only the API can set, the button is
 
 Open a file to see its scan results. With several scanners, the heading is the worst result and each scanner has its own line.
 
-All results of a file count, also those of earlier scans. If an earlier result is worse than the newest one of the same scanner, it stays visible as **earlier**, for example `clamav, earlier`.
+All results of a file count, also those of earlier scans. If an earlier result is worse than the newest one of the same scanner, it stays visible as **earlier**, for example `clamav, earlier`. While the file waits for a release, **still counts** marks this result.
 
 With the API, read the scans of a file, newest first:
 

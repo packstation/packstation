@@ -175,7 +175,7 @@ function startPicker(picker) {
   let asked = 0, timer;
   const search = async () => {
     const mine = ++asked, q = box.value.trim();
-    if (!q) return open(false);
+    if (!q && !('offers' in picker.dataset)) return open(false);
     try {
       const answer = await fetch(`/access/find?${new URLSearchParams({ in: picker.dataset.in, q })}`);
       const html = await answer.text();
@@ -193,7 +193,7 @@ function startPicker(picker) {
     // Nor one of two people with the same name.
     const called = (title) => [...list.children].filter((o) => !o.querySelector('.typed') && o.dataset.title.toLowerCase() === title.toLowerCase());
     const same = called(q), first = same[0] ?? (list.querySelector('.typed') ? null : list.firstElementChild);
-    mark(first && called(first.dataset.title).length > 1 ? null : first);
+    mark(!q || first && called(first.dataset.title).length > 1 ? null : first);
   };
 
   const tidy = () => { box.hidden = one && picked.children.length > 0; picker.dispatchEvent(new Event('picked', { bubbles: true })); };
@@ -205,6 +205,12 @@ function startPicker(picker) {
     li.append(b);
   };
   const choose = (option) => {
+    // A group with a checkbox is not added a second time.
+    const check = [...picker.closest('form').querySelectorAll(`[type=checkbox][name="${box.name}_chosen"]`)].find((c) => JSON.parse(c.value).id === JSON.parse(option.dataset.value).id);
+    if (check) {
+      check.checked = true; asked++; box.value = ''; open(false); said.textContent = `${full(option)} added`;
+      return;
+    }
     const li = document.createElement('li'), value = document.createElement('input');
     for (const k of ['title', 'mark', 'own', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
     value.type = 'hidden'; value.name = `${box.name}_chosen`; value.value = option.dataset.value;
@@ -216,7 +222,8 @@ function startPicker(picker) {
   };
 
   box.addEventListener('input', () => { clearTimeout(timer); asked++; timer = setTimeout(search, 150); });
-  box.addEventListener('blur', () => open(false));
+  box.addEventListener('blur', () => { asked++; open(false); });
+  if ('offers' in picker.dataset) box.addEventListener('focus', () => { if (!box.value) search(); });
   list.addEventListener('pointerdown', (e) => e.preventDefault()); // the box keeps the focus
   list.addEventListener('click', (e) => { const o = e.target.closest('[role=option]'); if (o) choose(o); });
   box.addEventListener('keydown', (e) => {
@@ -233,6 +240,13 @@ function startPicker(picker) {
   box.hidden = one && picked.children.length > 0;
 }
 document.querySelectorAll('.picker').forEach(startPicker);
+
+// On a phone, the filters that are not in use are folded, below the button.
+document.querySelectorAll('.fold').forEach((fold) => {
+  const phone = matchMedia('(max-width: 40rem)'), row = fold.nextElementSibling;
+  const fit = () => { fold.open = !phone.matches || 'used' in fold.dataset; if (phone.matches) row.after(fold); else row.before(fold); };
+  phone.addEventListener('change', fit); fit();
+});
 
 // One line that says what the button will do.
 const release = document.querySelector('form.release');
