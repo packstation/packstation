@@ -130,7 +130,7 @@ func TestActiveDirectory(t *testing.T) {
 	defer d.Close()
 	d.SetPassword(password)
 	u, err := d.Find(t.Context(), "JANE")
-	if err != nil || u.Name != "The jane" || u.Email != "jane@example.com" || !strings.EqualFold(u.DN, janeDN) || u.Disabled || u.Expired || u.MustChange || u.OwnPolicy || time.Since(u.PasswordChanged).Abs() > 10*time.Minute {
+	if err != nil || u.Name != "The jane" || !slices.Equal(u.Emails, []string{"jane@example.com"}) || !strings.EqualFold(u.DN, janeDN) || u.Disabled || u.Expired || u.MustChange || u.OwnPolicy || time.Since(u.PasswordChanged).Abs() > 10*time.Minute {
 		t.Fatalf("%+v, %v", u, err)
 	}
 	if err := d.CheckPassword(t.Context(), u, password); err != nil {
@@ -295,7 +295,7 @@ func TestOpenLDAP(t *testing.T) {
 	}
 	admin.add("cn=default,ou=policies,"+base, map[string][]string{"objectClass": {"device", "pwdPolicy"}, "cn": {"default"}, "pwdAttribute": {"userPassword"}, "pwdMustChange": {"TRUE"}, "pwdLockout": {"TRUE"}, "pwdMaxFailure": {"20"}})
 	admin.add(settings.SearchDN, map[string][]string{"objectClass": {"applicationProcess", "simpleSecurityObject"}, "cn": {"search"}, "userPassword": {password}})
-	admin.add(jane, map[string][]string{"objectClass": {"inetOrgPerson"}, "uid": {"jane"}, "cn": {"Jane"}, "sn": {"Miller"}, "mail": {"jane@example.com"}, "userPassword": {password}})
+	admin.add(jane, map[string][]string{"objectClass": {"inetOrgPerson"}, "uid": {"jane"}, "cn": {"Jane"}, "sn": {"Miller"}, "mail": {"miller@example.com", "jane@example.com"}, "userPassword": {password}})
 	group := func(name string, members ...string) string {
 		dn := "cn=" + name + "," + groups
 		admin.add(dn, map[string][]string{"objectClass": {"groupOfNames"}, "cn": {name}, "member": members})
@@ -312,7 +312,7 @@ func TestOpenLDAP(t *testing.T) {
 	defer d.Close()
 	d.SetPassword(password)
 	u, err := d.Find(t.Context(), "jane")
-	if err != nil || u.Name != "Jane" || u.Email != "jane@example.com" || u.DN != jane || u.MustChange {
+	if err != nil || u.Name != "Jane" || !slices.Equal(u.Emails, []string{"jane@example.com", "miller@example.com"}) || u.DN != jane || u.MustChange {
 		t.Fatalf("%+v, %v", u, err)
 	}
 	if err := d.CheckPassword(t.Context(), u, password); err != nil {
@@ -359,6 +359,42 @@ func TestOpenLDAP(t *testing.T) {
 	}
 	if id, err := d.Identity(t.Context()); err != nil || len(id) != 36 {
 		t.Errorf("%s, %v", id, err)
+	}
+
+	// The other class of groups has its members in another attribute. Both settings are needed for it.
+	unique := func(name, member string) string {
+		dn := "cn=" + name + "," + groups
+		admin.add(dn, map[string][]string{"objectClass": {"groupOfUniqueNames"}, "cn": {name}, "uniqueMember": {member}})
+		return dn
+	}
+	unique("unique outer", unique("unique inner", jane))
+	other := settings
+	other.GroupFilter, other.MemberAttribute = "(objectClass=groupOfUniqueNames)", "uniqueMember"
+	o, err := directory.New(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	o.SetPassword(password)
+	found, _, err := o.SearchGroups(t.Context(), "unique")
+	if err != nil || len(found) != 2 {
+		t.Fatalf("%+v, %v", found, err)
+	}
+	ids := []string{found[0].ID, found[1].ID}
+	slices.Sort(ids)
+	if _, got, err := o.Read(t.Context(), u.ID); err != nil || !slices.Equal(got, ids) {
+		t.Errorf("%q, %v; want %q", got, err, ids)
+	}
+	if none, _, err := d.SearchGroups(t.Context(), "unique"); err != nil || len(none) != 0 {
+		t.Errorf("%+v, %v", none, err)
+	}
+	for _, id := range ids {
+		if g, err := o.ReadGroup(t.Context(), id); err != nil || g.ID != id {
+			t.Errorf("%+v, %v", g, err)
+		}
+		if g, err := d.ReadGroup(t.Context(), id); !errors.Is(err, directory.ErrNotFound) {
+			t.Errorf("%+v, %v", g, err)
+		}
 	}
 
 	// A reset by an administrator: the password works once, and only to change it.

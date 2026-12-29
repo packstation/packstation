@@ -71,16 +71,18 @@ type Settings struct {
 	Filter            string // for users. It only restricts: the username is added to it.
 
 	// Not for Active Directory, which has its own list of the groups of a user.
+	// Groups of the class groupOfUniqueNames need both settings: their members are in uniqueMember.
 	GroupFilter     string
 	MemberAttribute string // with the DN of each member
 }
 
 // User is a user of the directory.
 type User struct {
-	ID    string // never changes and is never used again
-	DN    string // changes when the entry is renamed or moved
-	Name  string // can be empty
-	Email string // can be empty
+	ID   string // never changes and is never used again
+	DN   string // changes when the entry is renamed or moved
+	Name string // can be empty
+	// Emails are all addresses, in alphabetical order: a directory can return them in another order each time.
+	Emails []string
 
 	Disabled        bool // only Active Directory has a mark for it. Elsewhere the filter has to leave them out.
 	Expired         bool
@@ -159,7 +161,7 @@ func New(s Settings) (*Directory, error) {
 		or(&d.UsernameAttribute, "uid")
 		or(&d.NameAttribute, "cn")
 		or(&d.Filter, "(objectClass=person)")
-		or(&d.GroupFilter, "(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames))")
+		or(&d.GroupFilter, "(objectClass=groupOfNames)")
 		or(&d.MemberAttribute, "member")
 	}
 	for name, dn := range map[string]string{"baseDN": d.BaseDN, "groupBaseDN": d.GroupBaseDN} {
@@ -175,6 +177,12 @@ func New(s Settings) (*Directory, error) {
 	for name, f := range map[string]string{"filter": d.Filter, "groupFilter": d.GroupFilter} {
 		if _, err := ldap.CompileFilter(f); err != nil { // so it cannot end early and turn into "or"
 			return nil, fmt.Errorf("%s: %q is not a filter: %w", name, f, err)
+		}
+	}
+	// Otherwise such a group could get a role or a rule, and it would apply to nobody.
+	for class, other := range map[string]string{"groupofnames": "uniquemember", "groupofuniquenames": "member"} {
+		if strings.Contains(strings.ToLower(d.GroupFilter), class) && strings.EqualFold(d.MemberAttribute, other) {
+			return nil, fmt.Errorf("groupFilter: a group of the class %s has no attribute %s, so it would never have members", class, d.MemberAttribute)
 		}
 	}
 	return d, nil

@@ -127,7 +127,7 @@ func serve(t *testing.T, scheme, name string) *server {
 		case b == base && filter == "(objectClass=*)":
 			return one(base, attributes{"entryUUID": {"99999999-2222-3333-4444-555555555555"}})
 		case b == jane, strings.Contains(filter, "(uid=jane)"), strings.Contains(filter, "(entryUUID="+janeID+")"):
-			return one(jane, attributes{"entryUUID": {janeID}, "cn": {"Jane"}, "mail": {"jane@example.com"}, "pwdChangedTime": {"20261201120000Z"}})
+			return one(jane, attributes{"entryUUID": {janeID}, "cn": {"Jane"}, "mail": {"miller@example.com", "jane@example.com", "", "miller@example.com"}, "pwdChangedTime": {"20261201120000Z"}})
 		case strings.Contains(filter, "(member="+jane+")"):
 			return one("cn=staff,"+base, attributes{"entryUUID": {"aaaaaaaa-2222-3333-4444-555555555555"}})
 		case strings.Contains(filter, "(member=cn=staff,"+base+")"):
@@ -266,22 +266,28 @@ func TestSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*directory.Settings){
-		"no address":           func(s *directory.Settings) { s.Addresses = nil },
-		"http":                 func(s *directory.Settings) { s.Addresses = []string{"http://dc1"} },
-		"no host":              func(s *directory.Settings) { s.Addresses = []string{"ldaps://:636"} },
-		"password in it":       func(s *directory.Settings) { s.Addresses = []string{"ldaps://a:b@dc1"} },
-		"base in it":           func(s *directory.Settings) { s.Addresses = []string{"ldaps://dc1/dc=example"} },
-		"global catalog":       func(s *directory.Settings) { s.Addresses = []string{"ldap://dc1:3268"} },
-		"global catalog, TLS":  func(s *directory.Settings) { s.Addresses = []string{"ldaps://dc1:3269"} },
-		"no such CA":           func(s *directory.Settings) { s.CAFile = filepath.Join(t.TempDir(), "none") },
-		"CA without content":   func(s *directory.Settings) { s.CAFile = os.DevNull },
-		"no search account":    func(s *directory.Settings) { s.SearchDN = "" },
-		"no base":              func(s *directory.Settings) { s.BaseDN = "" },
-		"base is not a DN":     func(s *directory.Settings) { s.BaseDN = "example.com" },
-		"attribute":            func(s *directory.Settings) { s.UsernameAttribute = "uid=*)(cn" },
-		"filter without ()":    func(s *directory.Settings) { s.Filter = "objectClass=person" },
-		"filter ends early":    func(s *directory.Settings) { s.Filter = "(a=b))(|(c=d)" },
-		"members with AD":      func(s *directory.Settings) { s.ActiveDirectory = true; s.MemberAttribute = "member" },
+		"no address":                 func(s *directory.Settings) { s.Addresses = nil },
+		"http":                       func(s *directory.Settings) { s.Addresses = []string{"http://dc1"} },
+		"no host":                    func(s *directory.Settings) { s.Addresses = []string{"ldaps://:636"} },
+		"password in it":             func(s *directory.Settings) { s.Addresses = []string{"ldaps://a:b@dc1"} },
+		"base in it":                 func(s *directory.Settings) { s.Addresses = []string{"ldaps://dc1/dc=example"} },
+		"global catalog":             func(s *directory.Settings) { s.Addresses = []string{"ldap://dc1:3268"} },
+		"global catalog, TLS":        func(s *directory.Settings) { s.Addresses = []string{"ldaps://dc1:3269"} },
+		"no such CA":                 func(s *directory.Settings) { s.CAFile = filepath.Join(t.TempDir(), "none") },
+		"CA without content":         func(s *directory.Settings) { s.CAFile = os.DevNull },
+		"no search account":          func(s *directory.Settings) { s.SearchDN = "" },
+		"no base":                    func(s *directory.Settings) { s.BaseDN = "" },
+		"base is not a DN":           func(s *directory.Settings) { s.BaseDN = "example.com" },
+		"attribute":                  func(s *directory.Settings) { s.UsernameAttribute = "uid=*)(cn" },
+		"filter without ()":          func(s *directory.Settings) { s.Filter = "objectClass=person" },
+		"filter ends early":          func(s *directory.Settings) { s.Filter = "(a=b))(|(c=d)" },
+		"members with AD":            func(s *directory.Settings) { s.ActiveDirectory = true; s.MemberAttribute = "member" },
+		"members of the other class": func(s *directory.Settings) { s.GroupFilter = "(objectClass=groupOfUniqueNames)" },
+		"members of both classes": func(s *directory.Settings) {
+			s.GroupFilter = "(|(objectClass=groupOfNames)(objectClass=GROUPOFUNIQUENAMES))"
+			s.MemberAttribute = "uniqueMember"
+		},
+		"unique members only":  func(s *directory.Settings) { s.MemberAttribute = "uniquemember" },
 		"group filter with AD": func(s *directory.Settings) { s.ActiveDirectory = true; s.GroupFilter = "(cn=a)" },
 	} {
 		s := good
@@ -296,7 +302,7 @@ func TestUser(t *testing.T) {
 	for _, scheme := range []string{"ldaps", "ldap"} {
 		s := serve(t, scheme, "localhost")
 		d := open(t, nil, s)
-		want := directory.User{ID: janeID, DN: jane, Name: "Jane", Email: "jane@example.com", PasswordChanged: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
+		want := directory.User{ID: janeID, DN: jane, Name: "Jane", Emails: []string{"jane@example.com", "miller@example.com"}, PasswordChanged: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
 		u, err := d.Find(t.Context(), "jane")
 		if err != nil || !reflect.DeepEqual(u, want) {
 			t.Fatalf("%s: %+v, %v", scheme, u, err)

@@ -1,6 +1,7 @@
 package directory
 
 import (
+	"cmp"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -57,7 +58,16 @@ func (d *Directory) userAttributes() []string {
 }
 
 func (d *Directory) user(e *ldap.Entry) (User, error) {
-	u := User{DN: e.DN, Name: e.GetEqualFoldAttributeValue(d.NameAttribute), Email: e.GetEqualFoldAttributeValue(d.EmailAttribute)}
+	u := User{DN: e.DN, Name: e.GetEqualFoldAttributeValue(d.NameAttribute)}
+	for _, v := range e.GetEqualFoldAttributeValues(d.EmailAttribute) {
+		if v != "" {
+			u.Emails = append(u.Emails, v)
+		}
+	}
+	slices.SortFunc(u.Emails, func(a, b string) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a), strings.ToLower(b)), strings.Compare(a, b))
+	})
+	u.Emails = slices.CompactFunc(u.Emails, strings.EqualFold)
 	var ok bool
 	if u.ID, ok = d.id(e); !ok || e.DN == "" {
 		return User{}, &AttributeError{d.idAttribute()}
