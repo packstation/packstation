@@ -106,10 +106,17 @@ func TestSessionOfADirectoryUser(t *testing.T) {
 			if a := me(); a.Code != 200 || !strings.Contains(a.Body.String(), user) {
 				t.Fatalf("before: %d %s", a.Code, a.Body)
 			}
+			// The next sign-in replaces the session. The answer about the user is stored by now.
+			if j[sessionCookie], err = s.sessions.StartDirectory(t.Context(), "d1", user, changed, id, operator); err != nil {
+				t.Fatal(err)
+			}
 			l.set(func() { tt.change(l) })
 			older(t, s.db, tt.older)
 			if a := me(); a.Code != tt.want {
 				t.Errorf("status %d, want %d: %s", a.Code, tt.want, a.Body)
+			}
+			if tt.name == "a new password" && !strings.Contains(s.log.String(), access.ErrPasswordChanged.Error()) {
+				t.Errorf("the log has no reason: %s", s.log)
 			}
 			if n := s.count(t); n != tt.left {
 				t.Errorf("%d sessions, want %d", n, tt.left)
@@ -137,6 +144,8 @@ func TestDirectoryDuringADownload(t *testing.T) {
 	}{
 		{"left the group", "10 minutes", "The user is no longer in the audience.", func(l *ldap) { l.groups = nil }},
 		{"disabled", "10 minutes", "The user was blocked, or their sign-in is no longer valid.", func(l *ldap) { l.user.Disabled = true }},
+		{"a new password", "10 minutes", "The password was changed.", func(l *ldap) { l.user.PasswordChanged = time.Now() }},
+		{"has to change the password", "10 minutes", "The user was blocked, or their sign-in is no longer valid.", func(l *ldap) { l.user.MustChange = true }},
 		{"no answer for an hour", "1 hour", "The directory did not answer.", func(l *ldap) { l.err = directory.ErrNoAnswer }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -149,7 +158,7 @@ func TestDirectoryDuringADownload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := all.Of("d1").Current(t.Context(), user); err != nil { // the group is known after it
+			if err := all.Of("d1").Current(t.Context(), user); err != nil { // the group is known after it
 				t.Fatal(err)
 			}
 			file, _ := s.publish("a", strings.Repeat("x", bigFile), `{"groups":["ldap:g1"]}`, "")
@@ -200,7 +209,7 @@ func TestDirectoryAfterAWait(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := all.Of("d1").Current(t.Context(), user); err != nil {
+			if err := all.Of("d1").Current(t.Context(), user); err != nil {
 				t.Fatal(err)
 			}
 			a := &api{Options{DB: s.db, Tokens: tokens{}, Browsers: &Browsers{PublicURL: publicURL, Sessions: sessions}, Directories: all, Log: slog.New(slog.DiscardHandler)}}

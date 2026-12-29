@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	. "github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
@@ -62,7 +63,7 @@ func TestStoreLookup(t *testing.T) {
 	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: "ldap:g2"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := IdentifyDirectory(t.Context(), db, ann, false); !errors.Is(err, ErrNoSource) {
+	if _, err := IdentifyDirectory(t.Context(), db, ann, time.Time{}, false); !errors.Is(err, ErrNoSource) {
 		t.Errorf("without a lookup: %v", err)
 	}
 	last, err := ReadLookup(t.Context(), db, ann)
@@ -77,7 +78,7 @@ func TestStoreLookup(t *testing.T) {
 		}
 	}
 	rights := func() string {
-		u, err := IdentifyDirectory(t.Context(), db, ann, true)
+		u, err := IdentifyDirectory(t.Context(), db, ann, time.Time{}, true)
 		if err != nil {
 			return err.Error()
 		}
@@ -133,7 +134,7 @@ func TestLookupEndsSessions(t *testing.T) {
 		{"a new password", []string{before, changed, later, ""}, Lookup{State: Active, PasswordChanged: at(changed)}, 2, "The password was changed."},
 		{"a server that is behind", []string{later}, Lookup{State: Active, PasswordChanged: at(changed)}, 1, ""},
 		{"the time cannot be read any more", []string{before, ""}, Lookup{State: Active}, 2, ""},
-		{"has to be changed", []string{changed}, Lookup{State: Active, MustChange: true}, 0, "The password has to be changed."},
+		{"has to be changed", []string{changed}, Lookup{State: MustChange}, 0, "The password has to be changed."},
 		{"not found", []string{changed, ""}, Lookup{State: NotFound}, 0, "The user is not found in the directory."},
 		{"disabled", []string{changed}, Lookup{State: Disabled}, 0, "The user is disabled in the directory."},
 		{"expired", []string{changed}, Lookup{State: Expired}, 0, "The user is expired in the directory."},
@@ -166,6 +167,92 @@ func TestLookupEndsSessions(t *testing.T) {
 				t.Errorf("%s: a change that is running: %v", tt.name, err)
 			}
 		}
+	}
+}
+
+// A request or a download that is running ends with a new password, like the session that it is from.
+func TestPasswordChangedDuringARequest(t *testing.T) {
+	const before, changed, later = "2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z", "2026-12-03T10:00:00Z"
+	db := dbtest.New(t)
+	d := directory("d1")
+	start(t, db, d)
+	ann := directoryUser(t, db, d, "ann")
+	for _, tt := range []struct {
+		signIn, lookup string // empty: not known
+		ended          bool
+	}{
+		{changed, changed, false},
+		{before, changed, true},
+		{"", changed, true},
+		{later, changed, false}, // from a server that is behind
+		{before, "", false},
+		{"", "", false},
+	} {
+		var signedIn, l time.Time
+		if tt.signIn != "" {
+			signedIn = at(tt.signIn)
+		}
+		if tt.lookup != "" {
+			l = at(tt.lookup)
+		}
+		if err := StoreLookup(t.Context(), db, "d1", ann, Lookup{Start: one[time.Time](t, db, "SELECT clock_timestamp()"), State: Active, PasswordChanged: l}); err != nil {
+			t.Fatal(err)
+		}
+		u, err := IdentifyDirectory(t.Context(), db, ann, signedIn, false)
+		if tt.ended != errors.Is(err, ErrPasswordChanged) || !tt.ended && (err != nil || !u.PasswordChanged.Equal(signedIn)) {
+			t.Errorf("%+v: a new request: %v", tt, err)
+		}
+		err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+			return Recheck(t.Context(), tx, User{ID: ann, Source: "d1", PasswordChanged: signedIn})
+		})
+		if tt.ended != errors.Is(err, ErrBlocked) || !tt.ended && err != nil {
+			t.Errorf("%+v: a request that is running: %v", tt, err)
+		}
+	}
+}
+
+// A change that has passed its check is finished before an answer that would stop it is stored.
+func TestLookupWaitsForAChange(t *testing.T) {
+	db := dbtest.New(t)
+	d := directory("d1")
+	start(t, db, d)
+	ann := directoryUser(t, db, d, "ann")
+	stored := make(chan struct{})
+	change(t, db, func(tx pgx.Tx) error {
+		if err := Recheck(t.Context(), tx, User{ID: ann, Source: "d1"}); err != nil {
+			return err
+		}
+		go func() {
+			defer close(stored)
+			if err := StoreLookup(t.Context(), db, "d1", ann, Lookup{Start: time.Now(), State: Disabled}); err != nil {
+				t.Error(err)
+			}
+		}()
+		select {
+		case <-stored:
+			t.Error("the answer was stored during the change")
+		case <-time.After(300 * time.Millisecond):
+		}
+		return nil
+	})
+	<-stored
+}
+
+// The groups of a lookup are newer than those of a sign-in from before it.
+func TestLookupIsNewerThanASignIn(t *testing.T) {
+	db := dbtest.New(t)
+	d := directory("d1")
+	start(t, db, d)
+	ann := directoryUser(t, db, d, "ann", "ldap:g1")
+	begun := one[time.Time](t, db, "SELECT clock_timestamp()")
+	if err := StoreLookup(t.Context(), db, "d1", ann, Lookup{Start: one[time.Time](t, db, "SELECT clock_timestamp()"), State: Active, Groups: []string{"ldap:g2"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Identify(t.Context(), db, auth.Token{Issuer: "d1", Claim: d.Claim, Prefix: d.Prefix, Subject: "ann", Groups: []string{"ldap:g1"}, IssuedAt: begun}, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := one[[]string](t, db, "SELECT token_groups FROM users WHERE id = $1", ann); !slices.Equal(got, []string{"ldap:g2"}) {
+		t.Errorf("groups %q", got)
 	}
 }
 
@@ -209,7 +296,7 @@ func TestAddressesOfALookup(t *testing.T) {
 	if err := StoreLookup(t.Context(), db, "d1", bob, Lookup{Start: time.Now(), State: Active, Emails: []string{"x@d1", "EVE@d1"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := IdentifyDirectory(t.Context(), db, bob, false); !errors.Is(err, ErrBlocked) {
+	if _, err := IdentifyDirectory(t.Context(), db, bob, time.Time{}, false); !errors.Is(err, ErrBlocked) {
 		t.Errorf("the address of a blocked user: %v", err)
 	}
 	if n := one[int](t, db, "SELECT count(*) FROM sessions WHERE user_id = $1", bob); n != 0 {
@@ -276,7 +363,7 @@ func TestLookupWithAGroupOfThePreviousDirectory(t *testing.T) {
 	}
 	bob := directoryUser(t, db, d2, "bob", "ldap:new")
 	openSession(t, db, bob, "bob", "")
-	err := StoreLookup(t.Context(), db, "d2", bob, Lookup{Start: time.Now(), State: Active, Name: "Robert", Emails: []string{"r@d2"}, Groups: []string{"ldap:next", "ldap:old"}, MustChange: true})
+	err := StoreLookup(t.Context(), db, "d2", bob, Lookup{Start: time.Now(), State: Active, Name: "Robert", Emails: []string{"r@d2"}, Groups: []string{"ldap:next", "ldap:old"}, PasswordChanged: time.Now()})
 	if other := (*OtherDirectoryError)(nil); !errors.Is(err, ErrOtherDirectory) || !errors.As(err, &other) || *other != (OtherDirectoryError{"ldap:old", "d1"}) {
 		t.Errorf("got %v", err)
 	}
@@ -322,7 +409,7 @@ func TestUseOfADirectoryUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, background := range []bool{true, false} {
-		if _, err := IdentifyDirectory(t.Context(), db, ann, background); err != nil {
+		if _, err := IdentifyDirectory(t.Context(), db, ann, time.Time{}, background); err != nil {
 			t.Fatal(err)
 		}
 		if used := one[bool](t, db, "SELECT used_at > now() - interval '1 hour' FROM users WHERE id = $1", ann); used == background {

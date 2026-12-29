@@ -282,10 +282,20 @@ type Moved struct {
 	Accounts        []string // Replace: names of the service accounts for which an admin has to confirm who is responsible
 }
 
-// Move gives a provider another address. Its users, groups and roles stay. Nobody can check that it is the same provider,
-// so everybody counts as away until a token comes from the new address. Their browser sessions end, because the refresh
-// tokens would go there. The source is not in use before the server starts with the new address. Its groups count as away
-// until the first of its users is back: at another provider, nobody is.
+// Known reports whether a source has the prefix of its groups, and whether it is an LDAP directory.
+func Known(ctx context.Context, db rower, source string) (known, directory bool, err error) {
+	err = db.QueryRow(ctx, "SELECT count(*) > 0, coalesce(bool_or(directory), false) FROM sources WHERE issuer = $1 AND prefix IS NOT NULL", source).Scan(&known, &directory)
+	if err != nil {
+		return false, false, fmt.Errorf("read source: %w", err)
+	}
+	return known, directory, nil
+}
+
+// Move gives a provider another address, or a directory another ID. The caller has checked that both are of the same kind.
+// Its users, groups and roles stay. Nobody can check that it is the same provider, so everybody counts as away until a
+// token comes from the new address. Their browser sessions end, because the refresh tokens would go there. The source is
+// not in use before the server starts with the new address. Its groups count as away until the first of its users is back:
+// at another provider, nobody is.
 func Move(ctx context.Context, tx pgx.Tx, from, to string, by audit.Source) (Moved, error) {
 	return change(ctx, tx, from, to, false, nil, by)
 }
@@ -296,9 +306,8 @@ func Move(ctx context.Context, tx pgx.Tx, from, to string, by audit.Source) (Mov
 // The old provider can get the names back in the same way. Then its users are the same as before. inPolicy has the names of
 // the rules in the policy in force for each group that they name.
 func Replace(ctx context.Context, tx pgx.Tx, from, to string, inPolicy map[string][]string, by audit.Source) (Moved, error) {
-	var directory bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM sources WHERE issuer = $1 AND directory)", from).Scan(&directory); err != nil {
-		return Moved{}, fmt.Errorf("change the identity provider: %w", err)
+	if _, directory, err := Known(ctx, tx, from); err != nil {
+		return Moved{}, err
 	} else if directory {
 		return Moved{}, ErrDirectory
 	}
@@ -340,6 +349,10 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 	m.Sessions = tag.RowsAffected()
 	action, details := "identity_provider.move", map[string]any{"previous_issuer": from, "issuer": to, "ended_sessions": m.Sessions}
 	if !replace {
+		// An answer of the previous directory says nothing about the users of the next one.
+		if _, err := tx.Exec(ctx, "DELETE FROM directory_users USING users u WHERE u.id = user_id AND u.issuer = $1", from); err != nil {
+			return fail(err)
+		}
 		if _, err := tx.Exec(ctx, "UPDATE sources SET issuer = $2, claim = NULL, successor = NULL WHERE issuer = $1", from, to); err != nil {
 			return fail(err)
 		}

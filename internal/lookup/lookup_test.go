@@ -138,10 +138,10 @@ func (p *place) age(d time.Duration) {
 // rights is what a request of the user gets.
 func (p *place) rights() string {
 	p.Helper()
-	if _, err := p.Current(p.Context(), p.user); err != nil {
+	if err := p.Current(p.Context(), p.user); err != nil {
 		return err.Error()
 	}
-	u, err := access.IdentifyDirectory(p.Context(), p.db, p.user, true)
+	u, err := access.IdentifyDirectory(p.Context(), p.db, p.user, time.Time{}, true)
 	if err != nil {
 		return err.Error()
 	}
@@ -333,7 +333,7 @@ func TestGroupOfThePreviousDirectory(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Current(t.Context(), p.user); !errors.Is(err, access.ErrNoSource) {
+	if err := p.Current(t.Context(), p.user); !errors.Is(err, access.ErrNoSource) {
 		t.Errorf("a user of the previous one: %v", err)
 	}
 	p.user, p.ID = signIn(t, p.db, next, "bob", "ldap:n"), "d2"
@@ -357,12 +357,33 @@ func TestGroupOfThePreviousDirectory(t *testing.T) {
 	if p.users[p.user].refused {
 		t.Error("an earlier result still does not count")
 	}
-	if u, err := access.IdentifyDirectory(t.Context(), p.db, p.user, false); err != nil || u.Can(access.AuditRead) {
+	if u, err := access.IdentifyDirectory(t.Context(), p.db, p.user, time.Time{}, false); err != nil || u.Can(access.AuditRead) {
 		t.Errorf("a right from the group: %+v, %v", u, err)
 	}
 	unknown, err := access.UnknownGroups(t.Context(), p.db, []string{"ldap:g1", "ldap:n"})
 	if err != nil || len(unknown) != 1 || unknown[0].Group != "ldap:g1" || unknown[0].Reason != access.PreviousDirectory {
 		t.Errorf("unknown groups: %+v, %v", unknown, err)
+	}
+}
+
+// An error can be about one user, so the others do not wait after it.
+func TestPauseOfOneUser(t *testing.T) {
+	p := newPlace(t)
+	bob := signIn(t, p.db, source, "bob")
+	for _, user := range []string{p.user, bob} {
+		if err := p.Current(t.Context(), user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.age(2 * longest)
+	p.dir.set(func() { p.dir.err, p.dir.asked = directory.ErrNoAnswer, 0 })
+	for _, user := range []string{p.user, bob, p.user, bob} {
+		if err := p.Current(t.Context(), user); !errors.Is(err, ErrUnavailable) {
+			t.Error(err)
+		}
+	}
+	if n := p.dir.count(); n != 2 {
+		t.Errorf("the directory was asked %d times, want once for each user", n)
 	}
 }
 
@@ -389,7 +410,25 @@ func TestLogAndMetrics(t *testing.T) {
 	p.dir.set(func() { p.dir.err = &directory.AttributeError{Name: "x"} })
 	fail()
 	p.log.take()
+	later := func(by time.Duration) {
+		p.mu.Lock()
+		p.at = p.at.Add(by)
+		p.mu.Unlock()
+	}
+	for i := range 4 { // it fails now and then: one line an hour, as before
+		p.dir.set(func() {
+			if p.dir.err = nil; i%2 == 1 {
+				p.dir.err = directory.ErrNoAnswer
+			}
+		})
+		later(2 * time.Minute)
+		fail()
+	}
+	if got := p.log.take(); got != "" {
+		t.Errorf("every second lookup fails: %s", got)
+	}
 	p.dir.set(func() { p.dir.err = nil })
+	later(over)
 	fail()
 	if got := p.log.take(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=INFO msg=\"lookups in the directory work again\" source=default reasons=[no_answer]") {
 		t.Errorf("it works again: %s", got)
@@ -408,7 +447,7 @@ func TestLogAndMetrics(t *testing.T) {
 	page := response.Body.String()
 	for _, line := range []string{
 		`packstation_directory_users_outdated{source="default"} 1`,
-		`packstation_directory_lookup_errors_total{source="default",reason="no_answer"} 3`,
+		`packstation_directory_lookup_errors_total{source="default",reason="no_answer"} 5`,
 		`packstation_directory_lookup_errors_total{source="default",reason="attribute"} 2`,
 		`packstation_directory_lookup_errors_total{source="default",reason="database"} 0`,
 	} {

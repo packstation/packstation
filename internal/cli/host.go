@@ -22,6 +22,7 @@ import (
 	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/config"
 	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/directory"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/release"
@@ -375,7 +376,7 @@ func newMoveSignInCommand() *cobra.Command {
 	cmd := hostCommand(&cobra.Command{
 		Use:   "move-sign-in OLD NEW",
 		Short: "change the issuer of the identity provider",
-		Long: `Change the issuer of the identity provider in the database. OLD and NEW are issuers, exactly as in auth.oidc.issuer. All browser sessions of the users of OLD end. Restart the server afterwards.
+		Long: `Change the issuer of the identity provider in the database. OLD and NEW are issuers, exactly as in auth.oidc.issuer. For an LDAP directory, they are the two IDs from the log. A move between an identity provider and an LDAP directory is not possible. All browser sessions of the users of OLD end. Restart the server afterwards.
 
 Without --new-users, NEW is the same provider with another address. Users, groups and roles stay. Until a user has signed in again, only users with the role self_release can release their files.
 
@@ -383,8 +384,11 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 		Args: cobra.ExactArgs(2),
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, args []string) error {
 		from, to := args[0], args[1]
-		if err := config.CheckIssuer(to); err != nil {
-			return err
+		toDirectory := directory.IsID(to)
+		if !toDirectory {
+			if err := config.CheckIssuer(to); err != nil {
+				return err
+			}
 		}
 		out, change := cmd.OutOrStdout(), access.Move
 		if newUsers {
@@ -403,6 +407,11 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 		var m access.Moved
 		run := func(ctx context.Context, end error) error {
 			err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
+				if known, fromDirectory, err := access.Known(ctx, tx, from); err != nil {
+					return err
+				} else if known && fromDirectory != toDirectory {
+					return fmt.Errorf("%s is %s and %s is %s. This command cannot change one into the other. Add the new one to the configuration next to the old one, and give its groups their roles", from, kind(fromDirectory), to, kind(toDirectory))
+				}
 				if m, err = change(ctx, tx, from, to, by); err != nil {
 					return err
 				}
@@ -465,7 +474,7 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 		} else {
 			fmt.Fprintf(out, "moved %d users from %s to %s and ended %d sessions, restart the server now\n", m.Users, from, to, m.Sessions)
 		}
-		if !slices.ContainsFunc(cfg.Providers(), func(p config.AdditionalProvider) bool { return p.Issuer == to }) {
+		if !toDirectory && !slices.ContainsFunc(cfg.Providers(), func(p config.AdditionalProvider) bool { return p.Issuer == to }) {
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: no identity provider in the configuration has the issuer %q, change it there\n", to)
 		}
 		return nil
@@ -473,6 +482,13 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 	cmd.Flags().BoolVar(&newUsers, "new-users", false, "NEW is another provider with other users")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask")
 	return cmd
+}
+
+func kind(directory bool) string {
+	if directory {
+		return "an LDAP directory"
+	}
+	return "an identity provider"
 }
 
 func newRevokeCommand() *cobra.Command {

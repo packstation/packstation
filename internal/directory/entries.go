@@ -291,6 +291,11 @@ func (d *Directory) topID(e *ldap.Entry) (string, error) {
 
 var uuid = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
+var domainSID = regexp.MustCompile(`^S-1(-[0-9]+){2,}$`)
+
+// IsID reports whether this can be the permanent ID of a directory, as Identity returns it.
+func IsID(s string) bool { return validUUID(s) || domainSID.MatchString(s) }
+
 func validUUID(s string) bool { return uuid.MatchString(s) }
 
 func (d *Directory) id(e *ldap.Entry) (string, bool) {

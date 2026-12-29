@@ -21,6 +21,7 @@ const (
 	current  = 5 * time.Minute // a result counts without a new lookup
 	longest  = time.Hour       // a result counts if the directory gives no answer
 	reminder = time.Hour       // between two log lines about the same problem
+	over     = 5 * time.Minute // a problem has ended if it did not come back for this long
 )
 
 // ErrUnavailable means that there is no result that still counts.
@@ -56,9 +57,9 @@ type Lookups struct {
 	stop    context.CancelFunc
 	running sync.WaitGroup
 
-	mu     sync.Mutex
-	users  map[string]*user     // who sent a request in the last minutes
-	logged map[string]time.Time // when a problem was logged, by its reason
+	mu       sync.Mutex
+	users    map[string]*user   // who sent a request in the last minutes
+	problems map[string]problem // by reason
 }
 
 type user struct {
@@ -69,6 +70,10 @@ type user struct {
 	lookup   *lookup   // the one that is running
 }
 
+type problem struct {
+	logged, last time.Time
+}
+
 type lookup struct {
 	begun time.Time
 	done  chan struct{}
@@ -77,7 +82,7 @@ type lookup struct {
 
 // New returns Lookups. Close ends them.
 func New(s Settings) *Lookups {
-	m := &Lookups{Settings: s, wait: 2 * time.Second, limit: 15 * time.Second, pause: 30 * time.Second, now: time.Now, users: map[string]*user{}, logged: map[string]time.Time{}}
+	m := &Lookups{Settings: s, wait: 2 * time.Second, limit: 15 * time.Second, pause: 30 * time.Second, now: time.Now, users: map[string]*user{}, problems: map[string]problem{}}
 	m.ctx, m.stop = context.WithCancel(context.Background())
 	for _, reason := range []string{noAnswer, searchAccount, otherDirectory, attribute, noGroups, otherGroup, storing} {
 		m.count(reason, 0)
@@ -95,21 +100,20 @@ func (m *Lookups) Close() {
 
 // Current makes sure that the last lookup of a user still counts, and asks the directory if it is too old. It has to run
 // before each access.IdentifyDirectory. The error is ErrUnavailable if there is no result, and access.ErrNoSource if the user
-// is not from this directory or has to sign in again. Whether the user is active is not an error here. asked means that
-// there is a new result, which can have ended the session of the request.
-func (m *Lookups) Current(ctx context.Context, id string) (asked bool, err error) {
+// is not from this directory or has to sign in again. Whether the user is active is not an error here.
+func (m *Lookups) Current(ctx context.Context, id string) error {
 	last, err := access.ReadLookup(ctx, m.DB, id)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if last.Source != m.ID {
-		return false, access.ErrNoSource
+		return access.ErrNoSource
 	}
 	known := last.State != "" && last.Age >= 0 // else the clock was set back, and the real age is not known
 	fresh := known && last.Age < current
 	u, running := m.ask(id, last, fresh)
 	if fresh {
-		return false, nil
+		return nil
 	}
 	if running != nil {
 		// Only the first requests wait. Otherwise each click takes this long while the directory is down.
@@ -118,19 +122,19 @@ func (m *Lookups) Current(ctx context.Context, id string) (asked bool, err error
 		select {
 		case <-running.done:
 			if running.err == nil || errors.Is(running.err, access.ErrNoSource) {
-				return true, running.err
+				return running.err
 			}
 		case <-timer.C:
 		case <-ctx.Done():
-			return false, ctx.Err()
+			return ctx.Err()
 		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if u.refused || !known || last.Age >= longest {
-		return false, ErrUnavailable
+		return ErrUnavailable
 	}
-	return false, nil
+	return nil
 }
 
 // ask notes a request, and starts a lookup if one is needed. The lookup is nil if none is running.
@@ -181,10 +185,12 @@ func (m *Lookups) look(id string, last access.LastLookup) error {
 		found.State = access.Disabled
 	case u.Expired:
 		found.State = access.Expired
+	case u.MustChange:
+		found.State = access.MustChange
 	case u.NoGroupsVisible && last.Groups:
 		return errNoGroups
 	default:
-		found.State, found.Name, found.Emails, found.PasswordChanged, found.MustChange = access.Active, u.Name, u.Emails, u.PasswordChanged, u.MustChange
+		found.State, found.Name, found.Emails, found.PasswordChanged = access.Active, u.Name, u.Emails, u.PasswordChanged
 		for _, g := range groups {
 			found.Groups = append(found.Groups, m.Prefix+g)
 		}

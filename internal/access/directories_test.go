@@ -236,6 +236,9 @@ func TestMoveDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := StoreLookup(t.Context(), db, "d1", ann.ID, Lookup{Start: one[time.Time](t, db, "SELECT clock_timestamp()"), State: Disabled}); err != nil {
+		t.Fatal(err)
+	}
 	startWith(t, db, d2)
 	change(t, db, func(tx pgx.Tx) error { _, err := Move(t.Context(), tx, "d1", "d2", operator); return err })
 	if got := startWith(t, db, d2); got != "d2=ldap:*" {
@@ -244,6 +247,13 @@ func TestMoveDirectory(t *testing.T) {
 	if u, err := signIn(t, db, d2, "ann", "ldap:g1", "ldap:g2"); err != nil || u.ID != ann.ID {
 		t.Errorf("after the command: %+v, %v", u, err)
 	}
+	if l, err := ReadLookup(t.Context(), db, ann.ID); err != nil || l.State != "" { // so the new one is asked
+		t.Errorf("an answer of the previous directory: %+v, %v", l, err)
+	}
+	if err := StoreLookup(t.Context(), db, "d2", ann.ID, Lookup{Start: one[time.Time](t, db, "SELECT clock_timestamp()"), State: Active}); err != nil {
+		t.Fatal(err)
+	}
+	change(t, db, func(tx pgx.Tx) error { return Recheck(t.Context(), tx, User{ID: ann.ID, Source: "d2"}) })
 	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { _, err := Replace(t.Context(), tx, "d2", "d3", nil, operator); return err }); !errors.Is(err, ErrDirectory) {
 		t.Errorf("replaced by the command: %v", err)
 	}

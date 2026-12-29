@@ -131,7 +131,8 @@ CREATE INDEX ON sessions (user_id);
 CREATE TABLE directory_users (
     user_id   text PRIMARY KEY REFERENCES users,
     looked_at timestamptz NOT NULL, -- start of the last lookup with an answer. An earlier one never replaces it.
-    state     text NOT NULL CHECK (state IN ('active', 'not_found', 'disabled', 'expired'))
+    state     text NOT NULL CHECK (state IN ('active', 'not_found', 'disabled', 'expired', 'must_change')),
+    password_changed_at timestamptz -- as the last lookup saw it. A sign-in with an earlier password has ended. NULL: not known.
 );
 
 -- Successful answers to requests with an Idempotency-Key, to answer a repeat the same way. Kept for 24 hours.
