@@ -67,14 +67,14 @@ type Event struct {
 	Compliance   any // the answers of the uploader for a new submission, or of the releaser for a release. The event keeps them with the questions.
 
 	seq   int64
-	shown bool // read for the API, which also says whom the event is about
-	about *Person
+	shown bool     // read for the API, which also names the users in Details
+	users []Person // see named
 }
 
 // Position returns where a page that ends with this event stops.
 func (e Event) Position() Position { return Position{e.Time, e.seq} }
 
-// Person is a user that an event is about, with the name they have now.
+// Person is a user that the details of an event name with an ID, with the name they have now.
 type Person struct {
 	ID       string  `json:"id"`
 	Name     string  `json:"name"`
@@ -131,8 +131,9 @@ func (e Event) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(struct {
 		exported
-		About *Person `json:"about"`
-	}{event, e.about})
+		About *Person  `json:"about"`
+		Users []Person `json:"users"`
+	}{event, e.about(), e.users})
 }
 
 func null(s string) *string {

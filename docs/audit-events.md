@@ -16,7 +16,7 @@ Requires the `auditor` or `admin` role.
 curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/events?filename=report' | jq
 ```
 
-If an event is about another user, for example a new grant, `about` contains their current name. To read a single event, use `GET /api/v1/events/{id}`.
+If an event is about another user, for example a new grant, `about` contains their current name. `users` does the same for all user IDs in `details`, for example those a file was released to. To read a single event, use `GET /api/v1/events/{id}`.
 
 The first release of a file by a user is `submission.release`. Every later one is `submission.release_again`, with the ID of the release before it. To find all releases, search for both actions.
 
@@ -26,7 +26,7 @@ Requests with an invalid token are written to the server log only. A failed sign
 
 `packstation serve` writes each event to stdout as one line of JSON. The server log goes to stderr. Collect stdout with your log collector, and store it where Packstation admins do not have write access.
 
-Exported events contain only the ID of the user an event is about, not `about`.
+Exported events contain only the IDs of users in `details`, not `about` and `users`.
 
 - After a restart, the export continues where it stopped.
 - After a crash, an event can be exported twice with the same `id`. Deduplicate by `id`.

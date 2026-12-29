@@ -302,7 +302,7 @@ func TestDetailsReachTheTableAndTheExport(t *testing.T) {
 	}
 	o := &output{}
 	export(t, db, o, func() bool { return len(o.reasons(t)) == len(want) })
-	if strings.Contains(o.b.String(), `"about"`) { // only the API looks up a name, an exported event never changes
+	if strings.Contains(o.b.String(), `"about"`) || strings.Contains(o.b.String(), `"users"`) { // only the API looks up a name, an exported event never changes
 		t.Errorf("exported with a name: %s", o.b.String())
 	}
 	dec := json.NewDecoder(&o.b)
