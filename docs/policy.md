@@ -66,6 +66,14 @@ rules:
 
 Use the group names from the token of your identity provider, or `local:NAME` for a [Packstation group](roles.md#packstation-groups), not display names.
 
+### Groups of an LDAP directory
+
+For a [group of the LDAP directory](roles.md#groups-of-an-ldap-directory), use the name that starts with `ldap:`. **Administration > Groups** shows it below the display name.
+
+If a `deny` rule references a directory group that was never added or part of a sign-in, Packstation can't check the rule. It then stops all automatic releases, and the files wait for a releaser. **Administration > Policy** and the preview show the rule and the group. Add the group, or change the rule.
+
+A group of a replaced directory has the same effect, also as a member of a Packstation group. You can't add it, so remove it from the rule or from the Packstation group.
+
 ### Several identity providers
 
 With [several identity providers](sign-in.md#several-identity-providers), a new provider must not get automatic releases by accident:
@@ -122,6 +130,8 @@ The draft only exists on this page. If you leave the page, it is lost. If anothe
 | `503 unavailable` | Nothing was saved. Try again. |
 
 If `scanners_without_worker` in the response isn't empty, no worker has these scanners, and new uploads wait for them. Check the names, or [add a worker](workers.md).
+
+If `unknown_groups` isn't empty, Packstation makes no automatic releases. See [Groups of an LDAP directory](#groups-of-an-ldap-directory).
 
 ## Waiting files after a change
 

@@ -162,6 +162,37 @@ func TestPolicyWithoutWorker(t *testing.T) {
 	hasNot(t, "all have one", text(send(h, "/policy/edit", pressed(draft, "preview", draft18))), "No worker")
 }
 
+// A deny rule that cannot be checked stops all automatic releases.
+func TestPolicyWithUnknownGroups(t *testing.T) {
+	const (
+		guests   = `{"rule":"no-guests","group":"ldap:1\u202e","member":null,"reason":"unknown"}`
+		interns  = `{"rule":"no-interns","group":"ldap:2","member":null,"reason":"unknown"}`
+		partners = `{"rule":"not-to-partners","group":"local:partners","member":"ldap:3","reason":"previous_directory"}`
+		former   = `{"rule":"former","group":"ldap:4","member":null,"reason":"previous_directory"}`
+		none     = "No file is released automatically"
+	)
+	for name, tt := range map[string]struct{ groups, says string }{
+		"unknown":       {guests, none + " A deny rule has an unknown group. Add it under Groups , or change the rule. no-guests ldap:1[U&#43;202E]"},
+		"two":           {guests + "," + interns, none + " Deny rules have unknown groups. Add them under Groups , or change the rules. no-guests ldap:1[U&#43;202E] no-interns ldap:2"},
+		"old":           {former, none + " A deny rule has a group of the previous directory. Change the rule. former ldap:4"},
+		"in a group":    {partners, none + " A deny rule has a group of the previous directory. Change the rule or the Packstation group. not-to-partners ldap:3 Member of local:partners"},
+		"both, two old": {former + "," + guests + "," + partners, "or change the rule. no-guests ldap:1[U&#43;202E] Deny rules have groups of the previous directory. Change the rules or the Packstation group. former ldap:4 not-to-partners ldap:3 Member of local:partners"},
+	} {
+		rest := `,"unknown_groups":[` + tt.groups + `]`
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle+rest), previewIt: strings.Replace(harmless, `,"scan_again"`, rest+`,"scan_again"`, 1)})
+		w := ask(h, "GET", "/policy")
+		has(t, name, text(w), tt.says)
+		if tt.groups == partners {
+			has(t, name, w.Body.String(), `href="/access/groups?q=local%3apartners"`)
+		}
+		draft := ask(h, "GET", "/policy/edit")
+		hasNot(t, name+", draft", text(draft), none)
+		has(t, name+", preview", text(send(h, "/policy/edit", pressed(draft, "preview", draft18))), tt.says)
+	}
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle+`,"unknown_groups":[]`)})
+	hasNot(t, "none", ask(h, "GET", "/policy").Body.String(), none, `class="tell`)
+}
+
 // The second admin must see what the first one has changed, and can never replace it with one click.
 func TestTwoAdminsChangeThePolicy(t *testing.T) {
 	const edit, theirs = "/policy/edit", "suspicious: deny\ndefault: approval\nexpireAfter: 12h\n"

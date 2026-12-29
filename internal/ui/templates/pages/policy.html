@@ -1,9 +1,9 @@
 {{define "content"}}{{with .Page}}<div class="page-head"><h1>Policy</h1><a class="btn btn-primary" href="/policy/edit">Change the policy</a></div>
-<div class="editor"><section class="stack" aria-label="Policy in force">
+<div class="editor">{{if or .Unknown .NoWorker}}<div class="tell stack">{{with .Unknown}}{{template "unknown-groups" .}}{{end}}{{with .NoWorker}}{{template "no-worker" .}}{{end}}</div>{{end}}
+<section class="stack" aria-label="Policy in force">
 <p class="muted">{{.Version}}{{if .FromInstallation}}, from the installation{{else}}, saved{{with .SavedBy}} by {{visible .Name}}{{template "mark" .}}{{end}} on <span class="value">{{.Saved}}</span>{{end}}</p>
 <pre class="code" tabindex="0" aria-label="{{.Version}}">{{.Shown}}</pre></section>
 <div class="stack"><div data-live="/policy">{{if or .Evaluate .Scan}}<section class="panel" aria-labelledby="waiting"><h2 id="waiting">Waiting files</h2><dl class="counts">
 {{- if .Evaluate}}<div><dt><span class="state">{{template "icon" "busy"}}Still to check with {{.Version}}</span><small>Cannot be released before that</small></dt><dd>{{.Evaluate}}</dd></div>{{end}}
 {{- if .Scan}}<div><dt>Wait for a new scan<small>After all new uploads</small></dt><dd>{{.Scan}}</dd></div>{{end}}</dl></section>{{end}}</div>
-{{with .NoWorker}}{{template "no-worker" .}}{{end}}
 <p class="help">Policy does not look at the answers in the Parcel Form</p></div></div>{{end}}{{end}}
