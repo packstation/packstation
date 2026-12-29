@@ -193,6 +193,7 @@ func TestLocalSignInRefused(t *testing.T) {
 			t.Errorf("%s has a different answer: %v, %v", name, a.body, a.Header())
 		}
 	}
+	expect(t, "no directory", call(t, s, "", "POST", sessions, `{"source":"default","username":"jane","password":"x"}`), 404, "not_found")
 	if s.count(t) != 0 {
 		t.Error("a session was started")
 	}

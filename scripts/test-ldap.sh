@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the tests of the directory against Samba as an Active Directory domain controller and against OpenLDAP, each in a container.
+# Runs the tests of the directory and of the sign-in against Samba as an Active Directory domain controller and against OpenLDAP, each in a container.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,6 +29,16 @@ export PACKSTATION_TEST_AD="ldaps://$(address 0 636)" PACKSTATION_TEST_AD_STARTT
 export PACKSTATION_TEST_OPENLDAP="ldaps://$(address 1 636)" PACKSTATION_TEST_OPENLDAP_STARTTLS="ldap://$(address 1 389)"
 export PACKSTATION_TEST_LDAP_CA="$dir/ca.pem" PACKSTATION_TEST_LDAP_PASSWORD="$password"
 
+if [ -z "${PACKSTATION_TEST_DATABASE_URL:-}" ]; then # for the sign-in
+  ids+=("$(podman run -d -p 127.0.0.1::5432 --memory 1g --tmpfs /var/lib/postgresql/data:size=800m -e POSTGRES_PASSWORD=only-for-tests "$(scripts/image.sh postgres)" -c fsync=off)")
+  tries=0
+  until podman exec "${ids[2]}" pg_isready -q -h 127.0.0.1 -U postgres; do
+    [ $((tries += 1)) -le 60 ] || { podman logs "${ids[2]}" >&2; echo "PostgreSQL does not start" >&2; exit 1; }
+    sleep 0.5
+  done
+  export PACKSTATION_TEST_DATABASE_URL="postgres://postgres:only-for-tests@$(podman port "${ids[2]}" 5432/tcp)/postgres?sslmode=disable"
+fi
+
 tries=0
 for i in 0 1; do
   a=$(address $i 636)
@@ -38,4 +48,5 @@ for i in 0 1; do
   done
 done
 if [ -n "${KEEP:-}" ]; then env | grep '^PACKSTATION_TEST_'; echo "Enter stops the containers"; read -r _; exit; fi
-${GO:-go} test -count=1 "$@" ./internal/directory/
+# One after the other: the first makes the top entry of OpenLDAP, and both change the domain.
+${GO:-go} test -count=1 -p 1 "$@" ./internal/directory/ ./internal/signin/ -run 'ActiveDirectory|OpenLDAP'

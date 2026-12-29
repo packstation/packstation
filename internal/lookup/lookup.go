@@ -174,31 +174,42 @@ func (m *Lookups) forget(now time.Time) {
 func (m *Lookups) look(id string, last access.LastLookup) error {
 	ctx, cancel := context.WithTimeout(m.ctx, m.limit)
 	defer cancel()
-	found := access.Lookup{Start: last.Now}
 	u, groups, err := m.Directory.Read(ctx, last.Subject)
-	switch {
-	case errors.Is(err, directory.ErrNotFound):
-		found.State = access.NotFound
-	case err != nil:
+	found, err := Answer(last.Now, m.Prefix, last.Groups, u, groups, err)
+	if err != nil {
 		return err
-	case u.Disabled:
-		found.State = access.Disabled
-	case u.Expired:
-		found.State = access.Expired
-	case u.MustChange:
-		found.State = access.MustChange
-	case u.NoGroupsVisible && last.Groups:
-		return errNoGroups
-	default:
-		found.State, found.Name, found.Emails, found.PasswordChanged = access.Active, u.Name, u.Emails, u.PasswordChanged
-		for _, g := range groups {
-			found.Groups = append(found.Groups, m.Prefix+g)
-		}
 	}
 	if err := access.StoreLookup(ctx, m.DB, m.ID, id, found); err != nil {
 		return &storeError{err}
 	}
 	return nil
+}
+
+// Answer returns what the directory has said about a user who was read at start. The error is not nil if that is no answer.
+// some says that Packstation knows groups which the search account should see.
+func Answer(start time.Time, prefix string, some bool, u directory.User, groups []string, err error) (access.Lookup, error) {
+	l := access.Lookup{Start: start}
+	switch {
+	case errors.Is(err, directory.ErrNotFound):
+		l.State = access.NotFound
+	case err != nil:
+		return l, err
+	case u.Disabled:
+		l.State = access.Disabled
+	case u.Expired:
+		l.State = access.Expired
+	case u.MustChange:
+		l.State = access.MustChange
+	case u.NoGroupsVisible && some:
+		return l, errNoGroups
+	default:
+		l.State, l.Name, l.Emails, l.PasswordChanged = access.Active, u.Name, u.Emails, u.PasswordChanged
+		l.Groups = []string{}
+		for _, g := range groups {
+			l.Groups = append(l.Groups, prefix+g)
+		}
+	}
+	return l, nil
 }
 
 type storeError struct{ error }
