@@ -77,6 +77,9 @@ If a sign-in fails, the page shows a request ID. Search the server log for it to
 **Keycloak**
 
 - Remove `offline_access` from `auth.oidc.scopes`. With it, Keycloak issues an offline token, which [stays valid after the user signs out](https://www.keycloak.org/docs/latest/server_admin/index.html#offline-access) at Keycloak.
+- With the default "Full group path" setting of the group mapper, group names start with a slash, such as `/finance`. Use the same name in roles, releases and the policy.
+- Keycloak omits the groups claim for users without any group. Packstation then treats their groups as [unknown](#tokens-without-groups). Add these users to a group to avoid this.
+- If Keycloak gets its users from LDAP, keep "Import users" turned on. Without it, the user ID contains the username, so a new user with the username of a former one gets the same account in Packstation.
 
 **Entra ID**
 
