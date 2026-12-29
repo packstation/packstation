@@ -146,7 +146,7 @@ Some normal files are `UNKNOWN` because of this:
 - Tar files with sparse files, very long names or many extended attributes.
 - Tar files in the old v7 format. Today's programs write newer ones.
 - A few files of numbers that begin like an `.lzma` file, for example some `.mat` files.
-- Files with more than a million ZIP or tar entries.
+- Files with more than a million ZIP entries.
 - Archives with broken ZIP files inside, for example the source code of Go with its tests.
 
 In HTML and script files above 500 MB, ClamAV does not detect obfuscated code.
