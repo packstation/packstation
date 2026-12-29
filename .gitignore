@@ -9,11 +9,8 @@
 # secrets never belong in Git
 *.env
 !/deploy/example/.env
+!/deploy/trial/.env
 *.key
 *.pem
 
 /site/
-
-# files from docs/getting-started.md
-/packstation.yaml
-/data/

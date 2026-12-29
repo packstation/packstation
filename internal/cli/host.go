@@ -75,6 +75,7 @@ func hostUser() string {
 
 func newInitCommand() *cobra.Command {
 	var group, name, worker, tokenFile string
+	var trial bool
 	cmd := hostCommand(&cobra.Command{
 		Use:   "init (--admin-group NAME | --admin-user NAME) [--worker NAME]",
 		Short: "prepare a new installation",
@@ -93,6 +94,30 @@ func newInitCommand() *cobra.Command {
 			}
 		} else if tokenFile != "" {
 			return errors.New("--join-token-file needs --worker")
+		}
+		if trial {
+			if err := checkTrial(cfg); err != nil {
+				return err
+			}
+			if err := trialCertificate(cfg.TLS, time.Now()); err != nil {
+				return err
+			}
+			var there bool
+			var code string
+			err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
+				there, code, err = trialAgain(ctx, tx, name, by)
+				return err
+			})
+			switch {
+			case err != nil:
+				return err
+			case code != "":
+				showSetupCode(cmd, code)
+				return nil
+			case there:
+				fmt.Fprintln(cmd.OutOrStdout(), "there already is an admin, nothing was changed")
+				return nil
+			}
 		}
 		if len(cfg.Providers()) > 0 {
 			if err := cfg.CheckProviders(); err != nil {
@@ -152,6 +177,8 @@ func newInitCommand() *cobra.Command {
 	cmd.Flags().StringVar(&name, "admin-user", "", "username of a new local user, for an installation without an identity provider")
 	cmd.Flags().StringVar(&worker, "worker", "", "name of a first worker, with the scanners that the policy requires")
 	cmd.Flags().StringVar(&tokenFile, "join-token-file", "", "write the join token of the worker to this new file and do not print it")
+	cmd.Flags().BoolVar(&trial, "trial", false, "for a trial on localhost: create a certificate too, and end without an error if there already is an admin")
+	cmd.MarkFlagsMutuallyExclusive("trial", "admin-group")
 	cmd.MarkFlagsOneRequired("admin-group", "admin-user")
 	cmd.MarkFlagsMutuallyExclusive("admin-group", "admin-user")
 	return cmd

@@ -1,0 +1,11 @@
+# Settings of the trial. See docs/configuration.md.
+ui:
+  publicUrl: https://localhost:8443
+
+tls: # packstation init --trial creates both
+  certFile: /var/lib/packstation/keys/trial.crt
+  keyFile: /var/lib/packstation/keys/trial.key
+
+auth:
+  local:
+    enabled: true

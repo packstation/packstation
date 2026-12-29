@@ -52,10 +52,6 @@ wait_for() { # seconds, what, a command that succeeds then
     sleep 0.5
   done
 }
-open_on() { # port; prints the addresses of the host where it is open
-  local a
-  for a in 127.0.0.1 $(hostname -I); do ! timeout 2 bash -c "</dev/tcp/$a/$1" 2>/dev/null || echo "$a"; done | paste -sd' '
-}
 works() { podman logs "$1" 2>&1 | grep 'the scanner works' >/dev/null; }
 
 other=$(open_on 9443) # another program can use it here
