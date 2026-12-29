@@ -45,7 +45,7 @@ With an empty list, Packstation knows that the user is in no group of the provid
 Users open `/sign-in` and sign in at the provider. The browser then has a session cookie, and the tokens stay on the server.
 
 1. **Set up HTTPS** in Packstation or in a reverse proxy. Browsers do not accept the cookie over plain HTTP. See [TLS](configuration.md#tls).
-2. **Register a client** for the authorization code flow at the provider, with this redirect URI:
+2. **Register a client** for the authorization code flow at the provider, with exactly this redirect URI. Don't use a wildcard:
 
     ```text
     https://packstation.example.org/sign-in/callback
@@ -90,6 +90,65 @@ If a sign-in fails, the page shows a request ID. Search the server log for it to
 
 - Add a scope of your own API to `auth.oidc.scopes`, for example `api://packstation/access`. The access token is then for Packstation. See [Scopes](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc).
 
+## Several identity providers
+
+Use this if your users come from different providers, for example your own one and that of a partner. The provider in `auth.oidc` stays as it is. Add the others to `auth.additionalProviders`:
+
+```yaml
+auth:
+  oidc:
+    issuer: https://sso.example.org/realms/main
+    apiAudiences: [packstation]
+    clientId: packstation-ui
+    name: Example Corp
+    everyone: true
+  additionalProviders:
+    - id: partner
+      name: Northwind
+      issuer: https://login.northwind.example
+      apiAudiences: [packstation]
+      clientId: packstation-ui
+      clientSecretFile: /etc/packstation/partner-secret
+      groupPrefix: "partner:"
+      everyone: false
+```
+
+1. **Register a client** at the new provider. Its redirect URI ends with the `id`. Enter exactly this one, without a wildcard. Otherwise an answer for one provider could be sent to another:
+
+    ```text
+    https://packstation.example.org/sign-in/callback/partner
+    ```
+
+2. **Choose a `groupPrefix`.** Packstation puts it in front of the group names in the token, so `admins` of this provider is `partner:admins` in roles, releases, the policy and `packstation init --admin-group`. Only one provider can have no prefix.
+
+    Before you give a provider no prefix, check which roles groups without a prefix have, for example from `packstation init --admin-group admins`. They apply to its groups with the same names.
+3. **Set `everyone` for each provider.** Without it, Packstation doesn't start. `everyone: true` keeps the users of your first provider in `local:everyone`, with its roles and the files released to it. With `everyone: false`, users of a partner don't get them.
+4. **Check the [policy](policy.md#several-identity-providers).** With several providers, automatic releases need a rule for certain groups.
+5. **Restart Packstation.** The sign-in page has a button for each provider with a `clientId`. A link to `/sign-in?provider=partner` skips the page. `default` is the ID of `auth.oidc`.
+
+After the restart, you can grant roles to groups such as `partner:uploaders`, also before the first user signs in. Before it, Packstation doesn't know the provider, and a role for one of its groups would block the prefix. Only `packstation init --admin-group` can run earlier.
+
+**The prefix is final** after the first sign-in at the provider or the first role for one of its groups, also if a group is only named in the policy. This includes having no prefix. Before that, you can correct it in the configuration. Stop the server first, because a sign-in at a server with the old configuration turns the provider off.
+
+**The issuer is final** after the first sign-in. A new one needs [`packstation move-sign-in`](#change-the-address-of-the-provider).
+
+If the issuer or the prefix doesn't match the database, or if Packstation already knows groups with the prefix of a new provider, users of this provider can't sign in. The log has the reason and the expected value. All other users can still work.
+
+**If you remove a provider** from the configuration, its users can't sign in, and their sessions and tokens don't work. Files that they uploaded can only be released with the `self_release` role. When you add the provider again, everything works as before, including sessions that haven't expired.
+
+**An outage** of one provider doesn't affect the others.
+
+### Users with accounts at several providers
+
+Each account has its own roles and files. Accounts with the [same email address](#connect-the-accounts-of-one-person) count as one person for own uploads.
+
+#### Users without an email address
+
+If a provider sends no email address for a user, Packstation can't tell whether the user also has an account at another provider. Files between such an account and accounts of other providers count as own uploads, so a release requires the `self_release` role. If the users of a provider have no other account in Packstation, set `withoutEmail: separate` for it.
+
+> [!WARNING]
+> With `withoutEmail: separate`, a user with accounts at two providers can upload a file with one and release it with the other.
+
 ## LDAP
 
 Packstation does not connect to LDAP directly. Use a provider that supports it, such as Keycloak or [Dex](https://dexidp.io/docs/connectors/ldap/). If you only need LDAP, Dex is the smaller option.
@@ -100,7 +159,7 @@ With Dex, register a client `packstation` and add the clients that call the API 
 
 Local users sign in with a username and a password, then with a code from an authenticator app. Use them for external partners, or to run Packstation without an identity provider. They are turned off by default.
 
-If an identity provider is configured too, the sign-in page has both: a button for single sign-on and a form for local users.
+If an identity provider is configured too, the sign-in page has both: a button for each provider and a form for local users.
 
 If you have an identity provider, use it for everyone in it. When a person leaves, you block them there once. Local users have to be blocked in Packstation.
 
@@ -270,7 +329,7 @@ An admin can unblock the account. It then stays unblocked, even if the other acc
 
 If your provider gets a new issuer URL, for example because of a new host name, users keep their roles and files when you do this:
 
-1. **Set the new address** in `auth.oidc.issuer`.
+1. **Set the new address** in `auth.oidc.issuer`, or in the `issuer` of the entry in `auth.additionalProviders`.
 2. **Move the users** on the host. Use both issuers exactly as in the configuration:
 
     ```bash

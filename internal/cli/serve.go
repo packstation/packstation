@@ -27,6 +27,7 @@ import (
 	"github.com/packstation/packstation/internal/local"
 	"github.com/packstation/packstation/internal/metrics"
 	"github.com/packstation/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/queue"
 	"github.com/packstation/packstation/internal/release"
 	"github.com/packstation/packstation/internal/restore"
@@ -77,7 +78,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	}
 	defer db.Close()
 	// Before the first job: which files can be released depends on it.
-	providerUp, err := useProvider(starting, db, &cfg, log)
+	providers, providersUp, err := useProviders(starting, db, cfg, log)
 	if err != nil {
 		return err
 	}
@@ -130,7 +131,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	background.Go(func() { audit.Export(backgroundCtx, db, events, log) })
 	values := &metrics.Main{
 		DB: db, Stores: map[string]metrics.Check{"quarantine": quarantine.Check, "release": released.Check},
-		Certificates: map[string]func() time.Time{}, Failed: &metrics.Counter{}, ProviderUp: providerUp, Log: log,
+		Certificates: map[string]func() time.Time{}, Failed: &metrics.Counter{}, Providers: providersUp, Log: log,
 	}
 	scans := queue.Config{
 		Hold: cfg.Jobs.Hold, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: cfg.Jobs.Pause,
@@ -165,16 +166,9 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 			return fmt.Errorf("auth.local.keyFile: %w", err)
 		}
 	}
-	provider := auth.New(auth.Config{
-		Issuer: cfg.Auth.OIDC.Issuer, Audiences: cfg.Auth.OIDC.APIAudiences,
-		UserIDClaim: cfg.Auth.OIDC.UserIDClaim, GroupsClaim: cfg.Auth.OIDC.GroupsClaim, AllowHTTP: cfg.Auth.OIDC.AllowHTTP, Log: log,
-	})
-	tokens := auth.Verifiers{}
-	if cfg.HasProvider() {
-		tokens = auth.Verifiers{provider}
-	}
+	tokens := verifiers(providers, log)
 	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Releases: releases, Ready: ready, Proxies: proxies, Log: log}
-	if options.Browsers = browsers(cfg, provider, db, log); key != nil {
+	if options.Browsers = browsers(cfg, providers, tokens, db, log); key != nil {
 		address, _ := url.Parse(cfg.UI.PublicURL) // it was checked
 		if options.Local, err = local.New(db, options.Browsers.Sessions, key, address.Hostname(), nil); err != nil {
 			return err
@@ -183,14 +177,13 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 			log.Error("local users cannot sign in", "error", err)
 		}
 	}
-	go func() { // not needed to start, but a mistake in the configuration shows at once
-		if !cfg.HasProvider() {
-			return
-		}
-		if err := provider.Connect(ctx); err != nil && ctx.Err() == nil {
-			log.Warn("nobody can sign in yet", "error", err)
-		}
-	}()
+	for i, p := range providers { // not needed to start, but a mistake in the configuration shows at once
+		go func() {
+			if err := tokens[i].Connect(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("nobody can sign in with the identity provider yet", "provider", p.ID, "error", err)
+			}
+		}()
+	}
 
 	if addr, ok := ln.Addr().(*net.TCPAddr); secure == nil && len(proxies) == 0 && ok && !addr.IP.IsLoopback() {
 		log.Warn("tokens and files are sent unencrypted: set tls.certFile and tls.keyFile, or trustedProxies if a reverse proxy has TLS")
@@ -285,44 +278,101 @@ func watchCA(ctx context.Context, ca *pki.CA, log *slog.Logger) {
 	}
 }
 
-// useProvider records which identity provider is in use. If the database belongs to another one, cfg has none afterwards:
-// everybody else can still work. up is nil if none is configured.
-func useProvider(ctx context.Context, db *pgxpool.Pool, cfg *config.Config, log *slog.Logger) (up *bool, err error) {
-	by := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}
-	if !cfg.HasProvider() {
-		_, err := access.UseProviders(ctx, db, nil, by)
-		return nil, err
-	}
-	refused, err := access.UseProviders(ctx, db, nil, by, access.Provider{Issuer: cfg.Auth.OIDC.Issuer, Claim: cfg.Auth.OIDC.UserIDClaim})
+// useProviders records which identity providers are in use, and returns them. If one does not fit to the database, only its
+// users cannot sign in. up has all of them by their ID.
+func useProviders(ctx context.Context, db *pgxpool.Pool, cfg config.Config, log *slog.Logger) (used []config.AdditionalProvider, up map[string]bool, err error) {
+	inPolicy, err := policyGroups(ctx, db)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	err = refused[cfg.Auth.OIDC.Issuer]
-	if other := (*access.SourceError)(nil); errors.As(err, &other) {
-		log.Error("nobody can sign in with the identity provider, because this database was used with another issuer. Local users and service accounts still work. If it is the same provider with a new address, run packstation move-sign-in and restart the server. For another provider, add --new-users.",
-			"setting", "auth.oidc.issuer", "expected", other.Expected, "configured", other.Configured)
-		cfg.Auth.OIDC = config.OIDC{}
-		return new(false), nil
+	refused, err := access.UseProviders(ctx, db, inPolicy, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}, configured(cfg)...)
+	if err != nil {
+		return nil, nil, err
 	}
-	return new(true), err
+	up = map[string]bool{}
+	for _, p := range cfg.Providers() {
+		why := refused[p.Issuer]
+		if up[p.ID] = why == nil; why == nil {
+			used = append(used, p)
+			continue
+		}
+		setting := "auth.oidc"
+		if p.ID != config.DefaultProvider {
+			setting = "auth.additionalProviders"
+		}
+		log := log.With("provider", p.ID)
+		other, prefix := (*access.SourceError)(nil), (*access.PrefixError)(nil)
+		switch {
+		case errors.As(why, &other):
+			log.Error("nobody can sign in with the identity provider, because this database was used with another issuer. Local users and service accounts still work. If it is the same provider with a new address, run packstation move-sign-in and restart the server. For another provider, add --new-users.",
+				"setting", setting+".issuer", "expected", other.Expected, "configured", other.Configured)
+		case errors.As(why, &prefix):
+			log.Error("nobody can sign in with the identity provider, because its groups have another prefix in this database. Set the expected one and restart the server.",
+				"setting", setting+".groupPrefix", "expected", prefix.Remembered, "configured", p.GroupPrefix)
+		default:
+			log.Error("nobody can sign in with the identity provider, because Packstation already knows groups with its prefix, and they could have roles. Choose another prefix and restart the server.",
+				"setting", setting+".groupPrefix", "configured", p.GroupPrefix, "error", why)
+		}
+	}
+	return used, up, nil
 }
 
-// browsers returns the sign-in with a browser, or nil if it is not configured.
-func browsers(cfg config.Config, provider *auth.Verifier, db *pgxpool.Pool, log *slog.Logger) *server.Browsers {
-	o := cfg.Auth.OIDC
-	if o.ClientID == "" && !cfg.Auth.Local.Enabled {
-		return nil
+// configured returns the identity providers in the configuration.
+func configured(cfg config.Config) (all []access.Provider) {
+	for _, p := range cfg.Providers() {
+		all = append(all, access.Provider{Issuer: p.Issuer, Claim: p.UserIDClaim, Prefix: p.GroupPrefix, Separate: p.WithoutEmail == config.Separate, Everyone: p.Everyone})
 	}
+	return all
+}
+
+// policyGroups returns the groups that the policy in force names.
+func policyGroups(ctx context.Context, db policy.Reader) ([]string, error) {
+	inForce, err := policy.Current(ctx, db)
+	if errors.Is(err, policy.ErrNone) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	p, err := policy.Parse(inForce.Document)
+	if err != nil {
+		return nil, fmt.Errorf("read policy: %w", err)
+	}
+	return p.Groups(), nil
+}
+
+// verifiers returns what checks the access tokens of each provider.
+func verifiers(providers []config.AdditionalProvider, log *slog.Logger) (all auth.Verifiers) {
+	for _, p := range providers {
+		all = append(all, auth.New(auth.Config{
+			Issuer: p.Issuer, Audiences: p.APIAudiences, UserIDClaim: p.UserIDClaim, GroupsClaim: p.GroupsClaim, Prefix: p.GroupPrefix, AllowHTTP: p.AllowHTTP, Log: log,
+		}))
+	}
+	return all
+}
+
+// browsers returns the sign-in with a browser, or nil if it is not configured. tokens has the verifier of each provider.
+func browsers(cfg config.Config, providers []config.AdditionalProvider, tokens auth.Verifiers, db *pgxpool.Pool, log *slog.Logger) *server.Browsers {
 	b := &server.Browsers{
 		PublicURL: cfg.UI.PublicURL,
 		Sessions: &session.Sessions{
 			Store: session.Database{Pool: db}, Idle: cfg.Auth.Session.Idle, Max: cfg.Auth.Session.Max,
-			Local: cfg.Auth.Local.Enabled, Log: log,
+			Refreshers: map[string]session.Refresher{}, Local: cfg.Auth.Local.Enabled, Log: log,
 		},
 	}
-	if o.ClientID != "" { // else sessions of the provider from an earlier configuration end
-		browser := provider.Browser(o.ClientID, o.ClientSecret, server.CallbackURL(cfg.UI.PublicURL, ""), o.Scopes)
-		b.Providers, b.Sessions.Refreshers = []server.Provider{{Browser: browser}}, map[string]session.Refresher{o.Issuer: browser}
+	for i, p := range providers {
+		if p.ClientID == "" { // sessions from an earlier configuration end
+			continue
+		}
+		id := p.ID
+		if id == config.DefaultProvider {
+			id = "" // its address was there before the others
+		}
+		browser := tokens[i].Browser(p.ClientID, p.ClientSecret, server.CallbackURL(cfg.UI.PublicURL, id), p.Scopes)
+		b.Providers = append(b.Providers, server.Provider{ID: id, Name: p.Title(), Browser: browser})
+		b.Sessions.Refreshers[p.Issuer] = browser
+	}
+	if len(b.Providers) == 0 && !cfg.Auth.Local.Enabled {
+		return nil
 	}
 	return b
 }

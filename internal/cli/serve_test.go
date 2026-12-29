@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/auth/authtest"
 	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/config"
 	"github.com/packstation/packstation/internal/database/dbtest"
@@ -194,7 +195,7 @@ func TestServeWithAnotherIssuer(t *testing.T) {
 		}
 	}()
 	waitFor(t, "http://"+addr+"/readyz", http.StatusNoContent)
-	if got := read(t, "http://"+addr+"/api/v1/sign-in-methods"); !strings.Contains(got, `"local":true`) || !strings.Contains(got, `"provider":false`) {
+	if got := read(t, "http://"+addr+"/api/v1/sign-in-methods"); !strings.Contains(got, `"local":true`) || !strings.Contains(got, `"providers":[]`) {
 		t.Errorf("ways to sign in: %s", got)
 	}
 	if got := read(t, "http://"+metrics+"/metrics"); !strings.Contains(got, "\npackstation_identity_provider_up{provider=\"default\"} 0\n") {
@@ -206,6 +207,194 @@ func TestServeWithAnotherIssuer(t *testing.T) {
 	}
 	if got := logs.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "expected=https://old.example configured=https://new.example") || !strings.Contains(got, "Local users and service accounts still work") || !strings.Contains(got, "run packstation move-sign-in") || !strings.Contains(got, "--new-users") {
 		t.Errorf("the log does not say why:\n%s", got)
+	}
+}
+
+// One that does not fit to the database stays away alone, and the log says why.
+func TestServeWithSeveralProviders(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	sso, partner := authtest.New(t), authtest.New(t)
+	addr, metrics, dir := freeAddress(t), freeAddress(t), t.TempDir()
+	file := filepath.Join(dir, "packstation.yaml")
+	entry := func(id, issuer, more string) string {
+		return "  - {id: " + id + ", groupPrefix: '" + id + ":', issuer: '" + issuer + "', apiAudiences: [packstation], allowHttp: true, everyone: false" + more + "}\n"
+	}
+	yaml := "listen: '" + addr + "'\nmetrics: {listen: '" + metrics + "'}\nui: {publicUrl: 'https://p.example'}\nstorage: {quarantine: {path: '" + t.TempDir() + "'}, release: {path: '" + t.TempDir() + "'}}\n" +
+		"auth:\n  oidc: {issuer: '" + sso.URL + "', apiAudiences: [packstation], allowHttp: true, everyone: true, clientId: ui}\n  additionalProviders:\n" +
+		entry("partner", partner.URL, ", clientId: ui, name: Northwind, withoutEmail: separate") + entry("in-policy", "https://policy.example", "") +
+		entry("moved", "https://new.example", "") + entry("renamed", "https://renamed.example", "")
+	if err := os.WriteFile(file, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "CONFIG": file} {
+		t.Setenv("PACKSTATION_"+name, value)
+	}
+	for _, args := range [][]string{{"migrate"}, {"init", "--admin-group", "admins"}} {
+		if out, err := run(t, args...); err != nil {
+			t.Fatalf("%s: %v\n%s", args, err, out)
+		}
+	}
+	conn, err := pgx.Connect(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := conn.Exec(t.Context(), `INSERT INTO sources (issuer, prefix) VALUES ('https://old.example', 'moved:'), ('https://renamed.example', 'before:');
+		INSERT INTO users (id, issuer, claim, subject) VALUES ('usr_1', 'https://old.example', 'sub', 'ada'), ('usr_2', 'https://renamed.example', 'sub', 'bob')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(t.Context(), conn, func(tx pgx.Tx) error {
+		now, err := policy.InForce(t.Context(), tx)
+		if err != nil {
+			return err
+		}
+		_, err = policy.Save(t.Context(), tx, now.Document+"\nrules: [{name: builds, uploaderGroups: ['in-policy:build'], audienceGroups: [build], destinations: [main], release: automatic}]\n", now.Number, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	logs := &lockedBuffer{}
+	root := newRootCommand()
+	root.SetOut(io.Discard)
+	root.SetErr(logs)
+	root.SetArgs([]string{"serve"})
+	done := make(chan error, 1)
+	go func() { done <- root.ExecuteContext(ctx) }()
+	defer func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitFor(t, "http://"+addr+"/readyz", http.StatusNoContent)
+	if got, want := read(t, "http://"+addr+"/api/v1/sign-in-methods"), `"providers":[{"id":"default","name":"single sign-on"},{"id":"partner","name":"Northwind"}]`; !strings.Contains(got, want) {
+		t.Errorf("ways to sign in: %s", got)
+	}
+	up := read(t, "http://"+metrics+"/metrics")
+	for id, value := range map[string]string{"default": "1", "partner": "1", "in-policy": "0", "moved": "0", "renamed": "0"} {
+		if !strings.Contains(up, "\npackstation_identity_provider_up{provider=\""+id+"\"} "+value+"\n") {
+			t.Errorf("metric of %s: %s", id, up)
+		}
+	}
+	for _, want := range []string{
+		"provider=in-policy setting=auth.additionalProviders.groupPrefix configured=in-policy:",
+		"provider=moved setting=auth.additionalProviders.issuer expected=https://old.example configured=https://new.example",
+		"provider=renamed setting=auth.additionalProviders.groupPrefix expected=before: configured=renamed:",
+	} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("%q is missing in the log:\n%s", want, logs)
+		}
+	}
+	var inUse string
+	if err := conn.QueryRow(t.Context(), "SELECT string_agg(prefix || separate || ' ' || everyone, ' ' ORDER BY prefix) FROM sources WHERE claim = 'sub'").Scan(&inUse); err != nil || inUse != "false true partner:true false" {
+		t.Errorf("in use: %q, %v", inUse, err)
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for id, want := range map[string]string{"default": sso.URL + " https://p.example/sign-in/callback", "partner": partner.URL + " https://p.example/sign-in/callback/partner"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/sign-in?provider="+id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = a.Body.Close()
+		if to, err := a.Location(); err != nil || to.Scheme+"://"+to.Host+" "+to.Query().Get("redirect_uri") != want {
+			t.Errorf("%s: to %v, %v", id, to, err)
+		}
+	}
+}
+
+// The first admin of a new installation can sign in, with the commands in the order of the guide.
+func TestFirstAdminWithAPrefix(t *testing.T) {
+	for name, tt := range map[string]struct{ id, back string }{
+		"one provider":      {"default", ""},
+		"one of two":        {"partner", "/partner"},
+		"the first of them": {"default", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, owner := dbtest.Empty(t)
+			provider := authtest.New(t)
+			provider.Back = "https://p.example/sign-in/callback" + tt.back
+			provider.Access["groups"] = []string{"admins"}
+			settings := "{issuer: '" + provider.URL + "', apiAudiences: [packstation], allowHttp: true, clientId: ui, clientSecret: ui-secret, everyone: true, groupPrefix: 'corp:'"
+			other := "{issuer: 'https://other.example', apiAudiences: [packstation], everyone: true"
+			var auth string
+			switch name {
+			case "one provider":
+				auth = "  oidc: " + settings + "}\n"
+			case "one of two":
+				auth = "  oidc: " + other + "}\n  additionalProviders:\n  - " + settings + ", id: partner}\n"
+			default:
+				auth = "  oidc: " + settings + "}\n  additionalProviders:\n  - " + other + ", id: other}\n"
+			}
+			addr, file := freeAddress(t), filepath.Join(t.TempDir(), "packstation.yaml")
+			yaml := "listen: '" + addr + "'\nui: {publicUrl: 'https://p.example'}\nstorage: {quarantine: {path: '" + t.TempDir() + "'}, release: {path: '" + t.TempDir() + "'}}\nauth:\n" + auth
+			if err := os.WriteFile(file, []byte(yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for name, value := range map[string]string{"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "CONFIG": file} {
+				t.Setenv("PACKSTATION_"+name, value)
+			}
+			if out, err := run(t, "migrate"); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if name == "one provider" { // a mistake leaves nothing behind
+				if _, err := run(t, "init", "--admin-group", "admins"); err == nil || !strings.Contains(err.Error(), "begin with a prefix: corp:") {
+					t.Errorf("a group without the prefix: %v", err)
+				}
+			}
+			if out, err := run(t, "init", "--admin-group", "corp:admins"); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+
+			ctx, stop := context.WithCancel(t.Context())
+			logs := &lockedBuffer{}
+			root := newRootCommand()
+			root.SetOut(io.Discard)
+			root.SetErr(logs)
+			root.SetArgs([]string{"serve"})
+			done := make(chan error, 1)
+			go func() { done <- root.ExecuteContext(ctx) }()
+			defer func() {
+				stop()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			}()
+			waitFor(t, "http://"+addr+"/readyz", http.StatusNoContent)
+			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			get := func(path string, cookies []*http.Cookie) (to string, set []*http.Cookie, body string) {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, c := range cookies {
+					req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value}) //nolint:gosec // a request has only names and values
+				}
+				a, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = a.Body.Close() }()
+				data, err := io.ReadAll(a.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return a.Header.Get("Location"), a.Cookies(), string(data)
+			}
+			page, begun, _ := get("/sign-in?provider="+tt.id, nil)
+			if !strings.HasPrefix(page, provider.URL) {
+				t.Fatalf("sent to %q\n%s", page, logs)
+			}
+			code, state := provider.SignIn(t, page)
+			_, session, body := get("/sign-in/callback"+tt.back+"?"+url.Values{"code": {code}, "state": {state}}.Encode(), begun)
+			if _, _, me := get("/api/v1/me", session); !strings.Contains(me, `"rbac:manage"`) {
+				t.Errorf("the first admin: %s after %s\n%s", me, body, logs)
+			}
+		})
 	}
 }
 
@@ -630,7 +819,7 @@ func TestHostCommands(t *testing.T) {
 		{"move-sign-in https://a sso.example", `"sso.example" is not a URL`, false},
 		{"move-sign-in https://a https://b", `"https://a": nobody has signed in with this issuer`, false},
 		{"!INSERT INTO sources (issuer, prefix, claim) VALUES ('i', '', 'sub')", "", true},
-		{"move-sign-in i https://b", "moved 2 users from i to https://b and ended 0 sessions, restart the server now\nwarning: auth.oidc.issuer is \"\", change it to \"https://b\"", true},
+		{"move-sign-in i https://b", "moved 2 users from i to https://b and ended 0 sessions, restart the server now\nwarning: no identity provider in the configuration has the issuer \"https://b\", change it there", true},
 		{"move-sign-in https://b https://b", "is already in the database, nothing was changed", false},
 		{"move-sign-in --new-users https://b https://c", "nothing was changed: answer y", false},
 		{"move-sign-in --new-users https://a https://c", `"https://a": nobody has signed in with this issuer, or another one has replaced it`, false},

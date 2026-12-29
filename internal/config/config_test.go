@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,90 @@ func TestLoad(t *testing.T) {
 				t.Fatalf("got %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestAdditionalProviders(t *testing.T) {
+	dir := t.TempDir()
+	secretFile, file := filepath.Join(dir, "secret"), filepath.Join(dir, "packstation.yaml")
+	if err := os.WriteFile(secretFile, []byte("geheim\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const first = "ui: {publicUrl: 'https://p.example.org'}\nauth:\n  oidc: {issuer: 'https://sso', apiAudiences: [a], name: Example Corp, everyone: true}\n"
+	load := func(more string) (Config, error) {
+		if err := os.WriteFile(file, []byte(first+more), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(file, func(string) (string, bool) { return "", false })
+	}
+	cfg, err := load("  additionalProviders:\n  - {id: partner, issuer: 'https://b', apiAudiences: [b], groupPrefix: 'partner:', clientId: ui, everyone: false, clientSecretFile: '" + secretFile + "'}\n" +
+		"  - {id: '2', issuer: 'https://c', apiAudiences: [c], groupPrefix: '2:', name: C, userIdClaim: oid, groupsClaim: roles, scopes: [openid], everyone: true, withoutEmail: separate}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []AdditionalProvider{
+		{ID: "default", OIDC: OIDC{Issuer: "https://sso", APIAudiences: []string{"a"}, UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes, Name: "Example Corp", Everyone: new(true)}},
+		{ID: "partner", ClientSecretFile: secretFile, OIDC: OIDC{Issuer: "https://b", APIAudiences: []string{"b"}, UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes, GroupPrefix: "partner:", ClientID: "ui", ClientSecret: "geheim", Everyone: new(false)}},
+		{ID: "2", OIDC: OIDC{Issuer: "https://c", APIAudiences: []string{"c"}, UserIDClaim: "oid", GroupsClaim: "roles", Scopes: []string{"openid"}, GroupPrefix: "2:", Name: "C", WithoutEmail: "separate", Everyone: new(true)}},
+	}
+	if got := cfg.Providers(); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if err := cfg.CheckProviders(); err != nil {
+		t.Error(err)
+	}
+	for entry, wants := range map[string]string{ //nolint:gosec // not a real secret
+		"{id: b, isuer: 'https://b'}":                                         "isuer",
+		"{id: b, clientSecretFile: /not-there}":                               `"b": clientSecretFile`,
+		"{id: b, clientSecret: geheim, clientSecretFile: " + secretFile + "}": "not both",
+	} {
+		if _, err := load("  additionalProviders: [" + entry + "]\n"); err == nil || !strings.Contains(err.Error(), wants) || strings.Contains(err.Error(), "geheim") {
+			t.Errorf("%s: %v", entry, err)
+		}
+	}
+	for name, tt := range map[string]struct {
+		change func(first, second *AdditionalProvider)
+		want   string
+	}{
+		"no ID":                 {func(_, p *AdditionalProvider) { p.ID = "" }, `"": id: use`},
+		"upper case":            {func(_, p *AdditionalProvider) { p.ID = "Partner" }, "id: use"},
+		"a path":                {func(_, p *AdditionalProvider) { p.ID = "a/b" }, "id: use"},
+		"ID of auth.oidc":       {func(_, p *AdditionalProvider) { p.ID = "default" }, "stands for auth.oidc"},
+		"the same ID":           {func(o, p *AdditionalProvider) { p.ID = o.ID }, "id: another"},
+		"the same issuer":       {func(o, p *AdditionalProvider) { p.Issuer = o.Issuer }, "issuer: another"},
+		"issuer of auth.oidc":   {func(_, p *AdditionalProvider) { p.Issuer = "https://sso" }, "issuer: another"},
+		"the same prefix":       {func(o, p *AdditionalProvider) { p.GroupPrefix = o.GroupPrefix }, "groupPrefix: another"},
+		"two without a prefix":  {func(_, p *AdditionalProvider) { p.GroupPrefix = "" }, "only one can have none"},
+		"the same name":         {func(o, p *AdditionalProvider) { p.ClientID, p.Name = "ui", o.Title() }, `a button for "single sign-on" already`},
+		"no issuer":             {func(_, p *AdditionalProvider) { p.Issuer = "" }, `"2": set issuer`},
+		"no colon":              {func(_, p *AdditionalProvider) { p.GroupPrefix = "partner" }, "colon at the end"},
+		"only a colon":          {func(_, p *AdditionalProvider) { p.GroupPrefix = ":" }, "colon at the end"},
+		"two colons":            {func(_, p *AdditionalProvider) { p.GroupPrefix = "a:b:" }, "colon at the end"},
+		"upper case prefix":     {func(_, p *AdditionalProvider) { p.GroupPrefix = "Partner:" }, "colon at the end"},
+		"local":                 {func(_, p *AdditionalProvider) { p.GroupPrefix = "local:" }, "reserved"},
+		"service":               {func(_, p *AdditionalProvider) { p.GroupPrefix = "service:" }, "reserved"},
+		"ldap":                  {func(_, p *AdditionalProvider) { p.GroupPrefix = "ldap:" }, "reserved"},
+		"unknown rule":          {func(_, p *AdditionalProvider) { p.WithoutEmail = "same" }, "withoutEmail"},
+		"line in the name":      {func(_, p *AdditionalProvider) { p.Name = "a\nb" }, "name: use"},
+		"long name":             {func(_, p *AdditionalProvider) { p.Name = strings.Repeat("a", 65) }, "name: use"},
+		"everyone is not set":   {func(_, p *AdditionalProvider) { p.Everyone = nil }, `"2": everyone: with several`},
+		"client without openid": {func(p, _ *AdditionalProvider) { p.Scopes = nil }, `"partner": scopes`},
+	} {
+		c := cfg
+		c.Auth.AdditionalProviders = slices.Clone(cfg.Auth.AdditionalProviders)
+		tt.change(&c.Auth.AdditionalProviders[0], &c.Auth.AdditionalProviders[1])
+		if err := c.CheckProviders(); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	alone := cfg
+	alone.Auth.OIDC.Everyone = nil
+	if err := alone.CheckProviders(); err == nil || !strings.Contains(err.Error(), "auth.oidc: everyone") {
+		t.Errorf("everyone is not set for the first one: %v", err)
+	}
+	alone.Auth.OIDC, alone.Auth.Local.Enabled = OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, true
+	if err := alone.CheckProviders(); err == nil || !strings.Contains(err.Error(), "auth.oidc") {
+		t.Errorf("without the first one: %v", err)
 	}
 }
 

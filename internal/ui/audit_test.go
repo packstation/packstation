@@ -25,7 +25,7 @@ func TestAudit(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: list})
 	w := ask(h, "GET", "/audit")
 	has(t, "rows", text(w), "28 Dec 2026 Times in Europe/Berlin 00:30:05 Ada[U&#43;202E] Release, refused &lt;b&gt;gnp.[U&#43;202E]exe [U&#43;202E]No &lt;i&gt;permission&lt;/i&gt;",
-		"27 Dec 2026 23:59:59 CI Service account Upload, failed", "root On the host Role granted Own uploads to ops", "Packstation Role granted Submitter to Everyone who signs in", "Groups opened, refused", "More filters Action")
+		"27 Dec 2026 23:59:59 CI Service account Upload, failed", "root On the host Role granted Own uploads to ops", "Packstation Role granted Submitter to Everyone", "Groups opened, refused", "More filters Action")
 	hasNot(t, "rows", text(w), "Request", "Older events", "Newest events", "Clear")
 	hasNot(t, "rows", w.Body.String(), "\u202e", "<i>permission")
 

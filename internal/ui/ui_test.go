@@ -131,7 +131,7 @@ func TestFrame(t *testing.T) {
 	}
 	page := w.Body.String()
 	has(t, "frame", page, `<title>Roles, Packstation</title>`, "Ada Example", "Groups: Research admins", `<a href="/access" aria-current="page">Roles</a>`)
-	hasNot(t, "frame", page, "<style", "style=", "onclick", "javascript:", "http://", "https://", "Everyone who signs in</strong>")
+	hasNot(t, "frame", page, "<style", "style=", "onclick", "javascript:", "http://", "https://", "Everyone</strong>")
 	for _, script := range regexp.MustCompile(`(?s)<script.*?</script>`).FindAllString(page, -1) {
 		if !strings.Contains(script, "></script>") {
 			t.Errorf("the policy blocks this script: %s", script)
@@ -239,7 +239,7 @@ func TestAccess(t *testing.T) {
 		"late Expired, 1 Dec 2026, 10:30 CET Set up on the host",
 		"[U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; Local Uploads from b, Team A and Uma No end",
 		"Auditors 0f-ee No end Set up on the host 2 Dec 2026",
-		"Everyone who signs in Off Allow",
+		"Everyone Off Allow",
 		"Changes the Parcel Form and the Approval Form Nobody",
 		"new_role ops")
 	hasNot(t, "page", got, "Releases own uploads", "Uploads files and sees their own Nobody")

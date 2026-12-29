@@ -15,9 +15,11 @@ import (
 )
 
 const (
-	bothWays   = `200 {"provider":true,"local":true}`
-	onlyLocal  = `200 {"provider":false,"local":true}`
-	onlyOthers = `200 {"provider":true,"local":false}`
+	bothWays   = `200 {"providers":[{"id":"default","name":"single sign-on"}],"local":true}`
+	onlyLocal  = `200 {"providers":[],"local":true}`
+	onlyOthers = `200 {"providers":[{"id":"default","name":"single sign-on"}],"local":false}`
+	twoOthers  = `200 {"providers":[{"id":"default","name":"Example Corp"},{"id":"north","name":"North <b>"}],"local":false}`
+	threeWays  = `200 {"providers":[{"id":"default","name":"Example Corp"},{"id":"north","name":"North <b>"}],"local":true}`
 	notLocal   = `400 {"code":"sign_in_failed","message":"The sign-in did not work.","correlation_id":"req-1"}`
 	unready    = `503 {"code":"unavailable","message":"later","correlation_id":"req-1"}`
 
@@ -69,6 +71,7 @@ func TestWhereToSignIn(t *testing.T) {
 		{onlyOthers, "/access", "/sign-in?return_to=%2Faccess"},
 		{onlyOthers, "/sign-in/local?return_to=%2Faudit", "/sign-in?return_to=%2Faudit"},
 		{onlyLocal, "/sign-in?return_to=%2Faudit", "/sign-in/local?return_to=%2Faudit"},
+		{twoOthers, "/access", "/sign-in/local?return_to=%2Faccess"},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": "401 " + noOne, "GET /api/v1/sign-in-methods": tt.methods})
 		if w := ask(h, "GET", tt.path); w.Code != http.StatusSeeOther || w.Header().Get("Location") != tt.want {
@@ -80,7 +83,7 @@ func TestWhereToSignIn(t *testing.T) {
 func TestShowSignIn(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/sign-in-methods": bothWays, "GET /sign-in": unready})
 	w := ask(h, "GET", "/sign-in/local?return_to=%2Faudit")
-	has(t, "both", w.Body.String(), `href="/sign-in?return_to=%2Faudit"`, `name="return_to" value="/audit"`, `autocomplete="username"`, `autocomplete="current-password"`, `autocomplete="one-time-code"`)
+	has(t, "both", w.Body.String(), `href="/sign-in?return_to=%2Faudit&amp;provider=default"`, `name="return_to" value="/audit"`, `autocomplete="username"`, `autocomplete="current-password"`, `autocomplete="one-time-code"`)
 	hasNot(t, "both", w.Body.String(), "autofocus", `role="alert"`)
 	has(t, "steps", w.Body.String(), `data-at="1"`, `<div class="field" data-step="1"><label for="username">`, `<div class="field" data-step="1"><label for="password">`, `<div class="field" data-step="2"><label for="code">`)
 	if got := w.Header().Get("Cache-Control"); got != "no-store" {
@@ -94,12 +97,33 @@ func TestShowSignIn(t *testing.T) {
 		t.Errorf("provider down: %d", w.Code)
 	}
 	has(t, "provider down", text(w), "Only local users can sign in right now", "Username")
-	has(t, "provider down", w.Body.String(), `href="/sign-in?return_to=%2Faudit">Retry`, `value="/audit"`)
+	has(t, "provider down", w.Body.String(), `href="/sign-in?return_to=%2Faudit&amp;provider=default">Retry`, `value="/audit"`)
 
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/sign-in-methods": onlyLocal})
 	w = ask(h, "GET", "/sign-in/local")
 	has(t, "local only", w.Body.String(), "autofocus", `class="btn btn-primary" type="submit"`)
 	hasNot(t, "local only", w.Body.String(), "single sign-on", `href="/sign-in?`)
+}
+
+// The page is the only place with a choice, so it must not send anybody on, also without local users.
+func TestSignInWithSeveralProviders(t *testing.T) {
+	for methods, local := range map[string]bool{twoOthers: false, threeWays: true} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/sign-in-methods": methods, "GET /sign-in": unready})
+		w := ask(h, "GET", "/sign-in/local?return_to=%2Faudit")
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "<form") != local {
+			t.Errorf("%s: %d %s", methods, w.Code, w.Body)
+		}
+		const corp, north = `href="/sign-in?return_to=%2Faudit&amp;provider=default">`, `href="/sign-in?return_to=%2Faudit&amp;provider=north">`
+		has(t, methods, w.Body.String(), corp+"Sign in with Example Corp</a>", north+"Sign in with North &lt;b&gt;</a>")
+		hasNot(t, methods, w.Body.String(), `role="alert"`)
+
+		w = ask(h, "GET", "/sign-in?provider=north&return_to=%2Faudit")
+		if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "<form") != local {
+			t.Errorf("%s: %d", methods, w.Code)
+		}
+		has(t, "one is down", w.Body.String(), corp+"Sign in with Example Corp</a>", "North &lt;b&gt; can't be reached", north+"Retry</a>")
+		hasNot(t, "one is down", text(w), "Only local users")
+	}
 }
 
 func TestSignInLocal(t *testing.T) {

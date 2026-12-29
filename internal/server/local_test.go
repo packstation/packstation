@@ -103,7 +103,7 @@ func localEvents(t *testing.T, s *site) string {
 
 func TestLocalUserSignsIn(t *testing.T) {
 	s := newLocalSite(t)
-	if a := call(t, s, "", "GET", "/api/v1/sign-in-methods", ""); a.Code != 200 || a.body["provider"] != true || a.body["local"] != true {
+	if a := call(t, s, "", "GET", "/api/v1/sign-in-methods", ""); a.Code != 200 || waysAt(a) != 1 || a.body["local"] != true {
 		t.Errorf("methods: %s", a.Body)
 	}
 	id, code := newLocalUser(t, s, "jane", `,"email":"jane@example.org"`)
@@ -524,7 +524,7 @@ func TestLocalUsersTurnedOff(t *testing.T) {
 	s.options.Local, s.sessions.Local = nil, false
 	s.Handler = checkContract(t, Handler(s.options))
 	expect(t, "session", j.call(t, s, "GET", "/api/v1/me"), 401, "unauthenticated")
-	if a := call(t, s, "", "GET", "/api/v1/sign-in-methods", ""); a.body["local"] != false || a.body["provider"] != true {
+	if a := call(t, s, "", "GET", "/api/v1/sign-in-methods", ""); a.body["local"] != false || waysAt(a) != 1 {
 		t.Errorf("methods: %s", a.Body)
 	}
 	for path, body := range map[string]string{sessions: credentials("jane", password, "123456"), setup: `{"setup_code":"x"}`, finish: `{"setup_code":"x","password":"x","code":"x"}`} {
@@ -537,7 +537,7 @@ func TestLocalUsersTurnedOff(t *testing.T) {
 	expect(t, "block", call(t, s, admin, "PATCH", localUsers+"/"+id, `{"blocked":true}`), 200, "")
 	s.options.Browsers = nil // only the API
 	s.Handler = checkContract(t, Handler(s.options))
-	if a := call(t, s, "", "GET", "/api/v1/sign-in-methods", ""); a.body["local"] != false || a.body["provider"] != false {
+	if a := call(t, s, "", "GET", "/api/v1/sign-in-methods", ""); a.body["local"] != false || waysAt(a) != 0 {
 		t.Errorf("methods: %s", a.Body)
 	}
 }
@@ -552,7 +552,7 @@ func TestLocalUsersWithoutProvider(t *testing.T) {
 	j := jar{}
 	expect(t, "sign in", j.send(t, s, "POST", sessions, credentials("jane", password, otp(t, secret, s.now))), 201, "")
 	expect(t, "me", j.call(t, s, "GET", "/api/v1/me"), 200, "")
-	if a := call(t, s, "", "GET", "/api/v1/sign-in-methods", ""); a.body["local"] != true || a.body["provider"] != false {
+	if a := call(t, s, "", "GET", "/api/v1/sign-in-methods", ""); a.body["local"] != true || waysAt(a) != 0 {
 		t.Errorf("methods: %s", a.Body)
 	}
 	if a := call(t, s, "", "GET", "/sign-in", ""); a.Code != 404 && a.Code != 303 {
@@ -695,4 +695,10 @@ func TestBackgroundIsNoUse(t *testing.T) {
 			t.Errorf("background %s: used %v, %v", background, used, err)
 		}
 	}
+}
+
+// waysAt counts the identity providers in the answer about the ways to sign in.
+func waysAt(a answer) int {
+	all, _ := a.body["providers"].([]any)
+	return len(all)
 }

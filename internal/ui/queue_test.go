@@ -32,7 +32,7 @@ func TestQueue(t *testing.T) {
 	}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/queue")
-	has(t, "waiting", text(w), "Waiting for release 3", "Needs a retry 5", "in[U&#43;202E]voice&lt;b&gt;.exe Misleading name , 48.2 MB", "Ada finance, b, c and 2 more", "Uploader, Research and Bo", "b.bin 48.2 MB Ada Not named", "c.bin 48.2 MB Ada Everyone who signs in and Research")
+	has(t, "waiting", text(w), "Waiting for release 3", "Needs a retry 5", "in[U&#43;202E]voice&lt;b&gt;.exe Misleading name , 48.2 MB", "Ada finance, b, c and 2 more", "Uploader, Research and Bo", "b.bin 48.2 MB Ada Not named", "c.bin 48.2 MB Ada Everyone and Research")
 	has(t, "waiting", w.Body.String(), `<a href="/queue" aria-current="page">Shipments</a>`, `href="/files/sub_1"`, `href="/queue?cursor=n%2B1">Newer files`)
 	hasNot(t, "waiting", w.Body.String(), "Uploads from", `id="state"`, "Oldest files", "Administration")
 

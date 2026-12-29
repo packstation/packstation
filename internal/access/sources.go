@@ -21,6 +21,8 @@ type Provider struct {
 	Prefix string // of the names of its groups, see auth.Config
 	// Separate means that its people without an email address have no other account here.
 	Separate bool
+	// Everyone says whether its people are in the group Everyone. Nil: only while there is no other source.
+	Everyone *bool
 }
 
 // SourceError means that the configured provider cannot be used, because the names of the groups belong to another one.
@@ -34,6 +36,9 @@ func (e *SourceError) Error() string {
 type PrefixError struct{ Remembered string }
 
 func (e *PrefixError) Error() string {
+	if e.Remembered == "" {
+		return "the groups of this identity provider have no prefix in the database"
+	}
 	return fmt.Sprintf("the groups of this identity provider have the prefix %q in the database", e.Remembered)
 }
 
@@ -47,7 +52,7 @@ type source struct {
 }
 
 // loose means that nobody has signed in yet, so the row follows the configuration. A typing mistake leaves nothing behind.
-// But the prefix stays if it is Named: without an owner, a provider without a prefix could name these groups.
+// But the prefix stays if it is Named: otherwise the people of another provider could get what these groups have.
 func (s *source) loose() bool { return s != nil && s.Prefix != nil && !s.Passed && !s.Used }
 
 // UseProviders records which sources are in use from now on. Everybody from another one is away, see Away. refused says by
@@ -55,7 +60,7 @@ func (s *source) loose() bool { return s != nil && s.Prefix != nil && !s.Passed 
 // another source. inPolicy has the groups that the policy in force names.
 //
 // Several providers are remembered here, and so is one with a prefix: an admin can give their groups a role before anybody has
-// signed in. A single one without a prefix is remembered at the first sign-in.
+// signed in. A single one without a prefix is remembered at the first sign-in, unless it says something about Everyone.
 func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by audit.Source, all ...Provider) (refused map[string]error, err error) {
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		refused = map[string]error{}
@@ -80,9 +85,15 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 		configured := func(s *source) bool {
 			return slices.ContainsFunc(all, func(p Provider) bool { return p.Issuer == s.Issuer })
 		}
+		var prefixes []string
 		for _, s := range known {
-			if s.loose() && *s.Prefix != "" { // without one, it is as if it had never been remembered
-				if s.Named, err = groupsWith(ctx, tx, *s.Prefix, inPolicy); err != nil {
+			if s.Prefix != nil {
+				prefixes = append(prefixes, *s.Prefix)
+			}
+		}
+		for _, s := range known {
+			if s.loose() {
+				if s.Named, err = groupsWith(ctx, tx, *s.Prefix, inPolicy, prefixes); err != nil {
 					return err
 				}
 			}
@@ -112,13 +123,13 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 					return err
 				}
 			case p.Prefix != "":
-				if used, err := groupsWith(ctx, tx, p.Prefix, inPolicy); err != nil {
+				if used, err := groupsWith(ctx, tx, p.Prefix, inPolicy, prefixes); err != nil {
 					return err
 				} else if used {
 					refused[p.Issuer] = ErrPrefixUsed
 					continue
 				}
-			case len(all) == 1 && own == nil:
+			case len(all) == 1 && own == nil && p.Everyone == nil:
 				continue
 			}
 			if own != nil {
@@ -131,8 +142,8 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 				gone[s.Issuer] = true
 			}
 		}
-		for issuer, really := range gone {
-			if _, err := tx.Exec(ctx, "DELETE FROM sources WHERE issuer = $1 AND $2", issuer, really); err != nil {
+		for issuer := range gone {
+			if _, err := tx.Exec(ctx, "DELETE FROM sources WHERE issuer = $1", issuer); err != nil {
 				return err
 			}
 		}
@@ -149,7 +160,7 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 			if refused[p.Issuer] != nil {
 				continue
 			}
-			if _, err := tx.Exec(ctx, "UPDATE sources SET claim = $2, separate = $3 WHERE issuer = $1", p.Issuer, p.Claim, p.Separate); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE sources SET claim = $2, separate = $3, everyone = $4 WHERE issuer = $1", p.Issuer, p.Claim, p.Separate, p.Everyone); err != nil {
 				return err
 			}
 		}
@@ -161,14 +172,68 @@ func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by a
 	return refused, nil
 }
 
+// Remember records the source of a group before the group gets the first role, because a new source cannot get a prefix that
+// a stored name begins with. all are the configured providers. It only adds a source, and does not say that it is in use:
+// a server can run with another configuration. An error says why the people of this group could not sign in.
+func Remember(ctx context.Context, tx pgx.Tx, group string, inPolicy []string, all ...Provider) error {
+	if len(all) == 0 || strings.HasPrefix(group, local) {
+		return nil
+	}
+	var prefixes []string
+	for _, p := range all {
+		prefixes = append(prefixes, p.Prefix)
+	}
+	prefix := SourceOf(group, prefixes)
+	i := slices.Index(prefixes, prefix)
+	if i < 0 {
+		return fmt.Errorf("the groups of all configured identity providers begin with a prefix: %s", strings.Join(prefixes, ", "))
+	}
+	p := all[i]
+	if _, err := tx.Exec(ctx, "LOCK TABLE sources IN EXCLUSIVE MODE"); err != nil {
+		return fmt.Errorf("remember the identity provider: %w", err)
+	}
+	rows, _ := tx.Query(ctx, "SELECT issuer, coalesce(prefix, former_prefix), prefix IS NULL FROM sources WHERE issuer = $1 OR prefix = $2 ORDER BY issuer <> $1", p.Issuer, p.Prefix)
+	known, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+		Issuer, Prefix string
+		PassedOn       bool
+	}])
+	switch {
+	case err != nil:
+		return fmt.Errorf("remember the identity provider: %w", err)
+	case len(known) > 0 && known[0].Issuer == p.Issuer && known[0].Prefix != p.Prefix:
+		return &PrefixError{known[0].Prefix}
+	case len(known) == 1 && known[0].Issuer == p.Issuer, len(known) > 0 && known[0].Issuer == p.Issuer && !known[0].PassedOn:
+		return nil // whether it is in use is decided at the start
+	case len(known) > 0:
+		return &SourceError{known[len(known)-1].Issuer, p.Issuer}
+	case p.Prefix == "": // it needs no row yet, see UseProviders
+		return nil
+	}
+	if used, err := groupsWith(ctx, tx, p.Prefix, inPolicy, nil); err != nil {
+		return fmt.Errorf("remember the identity provider: %w", err)
+	} else if used {
+		return ErrPrefixUsed
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO sources (issuer, prefix) VALUES ($1, $2)", p.Issuer, p.Prefix); err != nil {
+		return fmt.Errorf("remember the identity provider: %w", err)
+	}
+	return nil
+}
+
 // groupsWith reports whether Packstation knows a group with this prefix, or names has one. Otherwise what was given to it
 // before would apply to the people of a new provider. A name is in groups before it is stored anywhere else, and stays there.
-// Only the policy does not add its names.
-func groupsWith(ctx context.Context, tx pgx.Tx, prefix string, names []string) (found bool, err error) {
-	if slices.ContainsFunc(names, func(g string) bool { return strings.HasPrefix(g, prefix) }) {
+// Only the policy does not add its names. Without a prefix, it is about the groups that no source in prefixes has, and that
+// are not of Packstation.
+func groupsWith(ctx context.Context, tx pgx.Tx, prefix string, names, prefixes []string) (found bool, err error) {
+	has, where := func(g string) bool { return strings.HasPrefix(g, prefix) }, ""
+	if prefix == "" {
+		has = func(g string) bool { return !strings.HasPrefix(g, local) && SourceOf(g, prefixes) == "" }
+		where = " AND NOT starts_with(name, 'local:') AND " + sourceOf("name") + " = ''"
+	}
+	if slices.ContainsFunc(names, has) {
 		return true, nil
 	}
-	err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE starts_with(name, $1))", prefix).Scan(&found)
+	err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE starts_with(name, $1)"+where+")", prefix).Scan(&found)
 	return found, err
 }
 

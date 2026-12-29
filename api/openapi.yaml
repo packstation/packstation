@@ -108,7 +108,7 @@ paths:
           schema: {type: string, minLength: 1, maxLength: 1024, pattern: "^/"}
         - name: provider
           in: query
-          description: The `id` of the identity provider in the configuration. Not needed if there is only one.
+          description: The `id` of the identity provider in the configuration, or `default` for `auth.oidc`. Not needed if there is only one.
           schema: {type: string}
       responses:
         "303":
@@ -206,9 +206,17 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [provider, local]
+                required: [providers, local]
                 properties:
-                  provider: {type: boolean, description: "At the identity provider. Open `/sign-in`."}
+                  providers:
+                    type: array
+                    description: "The identity providers in the order of the configuration. Open `/sign-in?provider=ID`."
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id: {type: string, description: "The `id` in the configuration, or `default` for `auth.oidc`"}
+                        name: {type: string, description: To show to the user}
                   local: {type: boolean, description: "With a username and a password. Send them to `POST /api/v1/session`."}
         default: {$ref: "#/components/responses/Failed"}
 
@@ -2653,7 +2661,7 @@ components:
           enum: [directory, packstation]
           description: |
             - `directory`: the identity provider decides who is a member
-            - `packstation`: the members are managed in Packstation. The name starts with `local:`. Every user is a member of `local:everyone`.
+            - `packstation`: the members are managed in Packstation. The name starts with `local:`. All users are members of `local:everyone`, except for those of an identity provider with `everyone: false`.
     GroupMemberId: {type: string, pattern: "^mbr_[A-Za-z0-9]+$", examples: [mbr_4Hs9bN2kRt7Y]}
     GroupMember:
       type: object
