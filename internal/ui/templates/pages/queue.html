@@ -21,7 +21,7 @@
 <td data-label="Uploaded by"><span>{{if eq .Uploader.ID $.Me.ID}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{end}}</span></td>
 <td data-label="Released by"><span>{{with .By}}{{if eq .ID $.Me.ID}}You{{else}}{{visible .Name}}{{template "mark" .}}{{end}}{{else}}Policy{{end}}<small class="value">{{at .At}}</small></span></td>
 <td data-label="For"><span>{{.For}}</span></td><td data-label="Until"><span>{{until .Ends}}</span></td></tr>
-{{end}}</tbody></table>
+{{end}}</tbody></table>{{template "zone"}}
 {{else if .Files}}<table class="table rows" data-live><caption class="vh">{{.Tab.Name}}, {{if .Tab.Waiting}}oldest{{else}}newest{{end}} upload first</caption>
 <thead><tr><th scope="col" class="w-file">File</th>{{if .Tab.Waiting}}<th scope="col">Scan</th><th scope="col">Uploaded by</th><th scope="col">Requested for</th><th scope="col" class="w-wait end">Waiting</th>
 {{- else if .Tab.All}}<th scope="col" class="w-state">State</th><th scope="col">Requested for</th><th scope="col">Uploaded by</th><th scope="col" class="w-mid end">Uploaded</th>
@@ -30,7 +30,7 @@
 {{if $.Page.Tab.Waiting}}<td{{if .Scan}} data-label="Scan"{{end}}>{{with .Scan}}{{template "state" .}}{{end}}</td>{{template "uploader" .}}{{template "requested" .}}<td class="end" data-label="Waiting"><span><span class="value">{{.Since}}</span>{{with .Soon}}<small><span class="t-wait">Cancelled in {{.}}</span></small>{{end}}</span></td>
 {{- else if $.Page.Tab.All}}<td data-label="State">{{template "state" .Condition}}</td>{{template "requested" .}}{{template "uploader" .}}<td class="end" data-label="Uploaded"><span class="value">{{at .CreatedAt}}</span></td>
 {{- else}}<td data-label="State"><span>{{template "state" .Condition}}{{with .Soon}}<small><span class="t-wait">Cancelled in {{.}}</span></small>{{end}}</span></td><td{{if .Reason}} data-label="Went wrong"{{end}}>{{with .Reason}}<span>{{visible .}}</span>{{end}}</td>{{template "uploader" .}}<td class="end">{{if .Again}}<form method="post" action="{{.Address}}/retry"><input type="hidden" name="back" value="{{$.Page.Here}}"><button class="btn" type="submit">{{.Again}}<span class="vh">: {{visible .Name}}</span></button></form>{{end}}</td>{{end}}</tr>
-{{end}}</tbody></table>
+{{end}}</tbody></table>{{if .Tab.All}}{{template "zone"}}{{end}}
 {{else if .Searching}}<div class="blank"><h2>{{if .Limited}}No file that you can release matches{{else}}No file matches{{end}}</h2>{{with .Everywhere}}<a class="btn" href="{{.}}">Search all files</a>{{end}}</div>
 {{else if not (and .Confirmed .Confirmed.Own)}}<div class="blank"><h2>{{if .Tab.Waiting}}Nothing to release{{else if .Tab.All}}No files yet{{else if .Tab.Paused}}Nothing is paused{{else}}Nothing to retry{{end}}</h2></div>{{end}}
 {{if or .Older .Newest}}<p class="foot">{{if .Newest}}<a class="btn" href="{{.Newest}}">{{if .Tab.Waiting}}Oldest{{else}}Newest{{end}} files</a>{{end}}{{if .Older}}<a class="btn older" href="{{.Older}}">{{if .Tab.Waiting}}Newer{{else}}Older{{end}} files</a>{{end}}</p>{{end}}{{end}}{{end}}

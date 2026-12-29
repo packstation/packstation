@@ -364,6 +364,7 @@ a.above { position: relative; z-index: 1; width: fit-content; }
 /* The bar at the bottom never covers the field that has the focus. */
 html:has(.release) { scroll-padding-bottom: 9rem; }
 .foot { display: flex; justify-content: space-between; gap: var(--space-md); padding-top: var(--space-md); color: var(--color-muted); }
+.zone { padding-top: var(--space-sm); }
 .foot .older { margin-inline-start: auto; }
 .facts div { display: flex; gap: var(--space-xs); }
 .facts dt { color: var(--color-muted); }

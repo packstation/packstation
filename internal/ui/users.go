@@ -362,6 +362,7 @@ type userAccess struct {
 	Failed   *attempts  `json:"failed_sign_ins"`
 
 	Uses   []use       `json:"-"`
+	Looked bool        `json:"-"` // the groups are from the directory
 	Events string      `json:"-"` // what they did, empty: this person cannot read it
 	Revoke *revocation `json:"-"` // the question
 }
@@ -385,6 +386,7 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 	if err := v.call(http.MethodGet, "/api/v1/users/"+url.PathEscape(id)+"/access", nil, &a); err != nil {
 		return a, err
 	}
+	a.Looked = v.DirectoryName != "" && v.IsDirectory(a.User.Source.ID)
 	var sorted []grant
 	for _, r := range roles() {
 		for _, g := range a.Grants {
@@ -461,7 +463,7 @@ func (u *ui) drawOther(v *visit, running bool) error {
 	q, status := v.r.URL.Query(), http.StatusOK
 	page := otherPage{person: a.User, blocking: a.blocking, Access: a, Block: q.Has("block") && !a.Blocked, Unblock: q.Has("unblock") && a.Blocked && !a.OnHost(), Self: a.User.ID == v.me.ID}
 	if f := a.Failed; f != nil && f.SignIn != "possible" && !a.Blocked {
-		page.Until, page.Later = u.at(f.Until, u.Now()), u.day(f.Until) != u.day(u.Now())
+		page.Until, page.Later = u.at(f.Until, u.Now())+f.Until.In(u.Zone).Format(" MST"), u.day(f.Until) != u.day(u.Now())
 		page.Reset, page.Running = running || q.Has("reset"), running
 	}
 	if page.Running {

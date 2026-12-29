@@ -202,6 +202,7 @@ func (u *ui) parse() map[string]*template.Template {
 		"facts":   func(e event) []fact { return e.Facts(u) },
 		"visible": visible,
 		"moment":  u.moment,
+		"zone":    u.Zone.String,
 		"at":      func(t time.Time) string { return u.at(t, time.Time{}) },
 		"fours":   fours,
 		"qr":      drawCode,

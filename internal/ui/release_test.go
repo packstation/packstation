@@ -72,6 +72,8 @@ func TestReleaseForm(t *testing.T) {
 		"suspicious":                {"", judged("evl_1", "suspicious", "policy-17", ""), suspicious, "Release Anyway Reject", "Suspicious a.bin", true},
 		"not fully scanned":         {"", judged("evl_1", "unknown", "policy-17", ""), grants(aScan("clamav", first, "finished", found("UNKNOWN", "2026-12-28T09:06:00Z", ""))), "Release Anyway Reject", "Not fully scanned a.bin", true},
 		"misleading name":           {"", judged("evl_1", "default", "policy-17", `,"filename":"a\u202egpj.exe"`), "", "Release File with Misleading Name Reject", "Release file with misleading name a", false},
+		"suspicious and misleading": {"", judged("evl_1", "suspicious", "policy-17", `,"filename":"a\u202egpj.exe"`), suspicious, "Release Anyway Reject", "Suspicious, misleading name a", true},
+		"own and suspicious":        {strings.Replace(aReleaser, `"submissions:release"`, `"submissions:release","submissions:release-own"`, 1), judged("evl_1", "suspicious", "policy-17", `,"own_upload":true`), suspicious, "Release Your Own File Reject", "Suspicious, your own file a.bin", true},
 		"own, not allowed":          {"", judged("evl_1", "default", "policy-17", `,"own_upload":true`), "", "Someone else has to release your file Reject", "", false},
 		"own, allowed":              {strings.Replace(aReleaser, `"submissions:release"`, `"submissions:release","submissions:release-own"`, 1), judged("evl_1", "default", "policy-17", `,"own_upload":true`), "", "Release Your Own File Reject", "Release your own file a.bin", true},
 		"old provider, not allowed": {"", judged("evl_1", "default", "policy-17", `,"own_upload":true,"own_upload_reason":"source_not_in_use"`), "", "Only someone with the role Own uploads can release this file Reject", "", false},

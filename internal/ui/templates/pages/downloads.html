@@ -9,7 +9,7 @@
 <td class="wide-only" data-label="SHA-256">{{template "sha" (.Sum "")}}</td>
 <td data-label="Until"><span>{{until .Ends}}</span></td>
 <td class="end">{{if not $.Me.Restoring}}<a class="btn" href="{{.Address}}">{{template "icon" "download"}}Download<span class="vh">: {{visible .Name}}</span></a>{{end}}</td></tr>
-{{end}}</tbody></table>
+{{end}}</tbody></table>{{template "zone"}}
 <details class="help gap-over"><summary>Compare the SHA-256</summary><p>Linux: <span class="value">sha256sum FILE</span></p><p>macOS: <span class="value">shasum -a 256 FILE</span></p><p>Windows: <span class="value">Get-FileHash FILE</span></p></details>
 {{else if .Search}}<div class="blank"><h2>Nothing found</h2></div>
 {{else}}<div class="blank"><h2>Nothing released to you</h2>{{if .NoGroups}}<p>Your sign-in named no groups. If that is wrong, ask an administrator.</p>{{end}}</div>{{end}}

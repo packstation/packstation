@@ -89,7 +89,7 @@ func TestCreateFile(t *testing.T) {
 		"typed group":         {file + "&groups=Research", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false}}`},
 		"nothing":             {"form_version=form-1", "", 422, "Not uploaded Choose a file Choose yourself or a group"},
 		"too large":           {"form_version=form-1&filename=data.zip&size=3400000000&self=on", "", 422, "3.40 GB is too large"},
-		"unknown group":       {file + "&groups=nope", "", 422, `Not found: &#34;nope&#34;`},
+		"unknown group":       {file + "&groups=nope", "", 422, `There is no group &#34;nope&#34;`},
 		"filename":            {file + "&self=on", `422 {"code":"invalid","fields":[{"field":"filename","message":"No <b>."}]}`, 422, "Rename the file. No &lt;b&gt;."},
 		"group is gone":       {file + "&groups_chosen=" + research, `422 {"code":"invalid","fields":[{"field":"requested_audience.groups[0]","message":"There is no such group."}]}`, 422, "There is no such group."},
 		"too many open files": {file + "&self=on", `429 {"code":"limit_reached","limit":{"name":"open_submissions","max":20,"used":20}}`, 429, "Not uploaded, 20 of your 20 places are taken"},
@@ -120,7 +120,7 @@ func TestQuestions(t *testing.T) {
 	answers := map[string]string{"GET /api/v1/me": aSubmitter, theForm: asked4, newFile: "201 " + toUpload("")}
 	h, f, _ := newUI(t, answers)
 	w := ask(h, "GET", "/files/new")
-	has(t, "questions", text(w), "Parcel Form Class &lt;b&gt; Choose one Public Top &#34;x&#34; See the [U&#43;202E] handbook", "Personal data? Choose one Yes No", "Ticket, optional", "Delete on, optional Cannot be changed later")
+	has(t, "questions", text(w), "Parcel Form Cannot be changed later Class &lt;b&gt; Choose one Public Top &#34;x&#34; See the [U&#43;202E] handbook", "Personal data? Choose one Yes No", "Ticket, optional", "Delete on, optional")
 	has(t, "questions", w.Body.String(), `name="form_version" value="form-4"`, `<select class="input" id="answer.class" name="answer.class" aria-required="true" aria-describedby="answer.class-help">`, `name="answer.ticket" type="text" maxlength="2000"`, `name="answer.until" type="date"`, `action="/files/new" autocomplete="off"`)
 	hasNot(t, "questions", w.Body.String(), `aria-invalid`)
 
@@ -152,7 +152,7 @@ func TestQuestions(t *testing.T) {
 
 	answers[newFile] = `422 {"code":"invalid","fields":[{"field":"compliance.answers","message":"Too much text."}]}`
 	long := send(h, "/files/new", good)
-	has(t, "too much text", text(long), "Not uploaded Too much text. Not uploaded, Packstation", "Parcel Form Too much text. Class")
+	has(t, "too much text", text(long), "Not uploaded Too much text. Not uploaded, Packstation", "Parcel Form Too much text. Cannot be changed later Class")
 	has(t, "too much text", long.Body.String(), `href="#compliance"`, `id="compliance" tabindex="-1" aria-describedby="compliance-error"`, `value="CHG-1"`)
 
 	// Another form is in force. Only the answers to the same questions stay, and nothing is sent.

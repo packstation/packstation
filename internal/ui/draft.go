@@ -25,7 +25,7 @@ func (u *ui) showQuestions(of *formOf) func(*visit) error {
 		if err != nil {
 			return err
 		}
-		return v.show(http.StatusOK, "compliance", of.Title, formPage{f, u.at(f.SavedAt, time.Time{})})
+		return v.show(http.StatusOK, "compliance", of.Title, formPage{f, u.at(f.SavedAt, time.Time{}) + f.SavedAt.In(u.Zone).Format(" MST")})
 	}
 }
 

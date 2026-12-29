@@ -12,9 +12,9 @@
 <label class="check"><input type="checkbox" name="groups_chosen" value="{{.Value}}"{{if .On}} checked{{end}}><span>{{.Title}}</span>{{with .Name}}<span class="help value">{{.}}</span>{{end}}</label>{{end}}
 {{with .WhoError}}<span class="error" id="self-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
 {{template "picker" .Groups}}</div></fieldset>
-{{with .Asked}}{{if .Questions}}<fieldset class="part" id="compliance" tabindex="-1"{{if .Error}} aria-describedby="compliance-error"{{end}}><legend>Parcel Form</legend><div class="part-body">{{with .Error}}<span class="error" id="compliance-error">{{template "icon" "alert"}}{{.}}</span>{{end}}
+{{with .Asked}}{{if .Questions}}<fieldset class="part" id="compliance" tabindex="-1"{{if .Error}} aria-describedby="compliance-error"{{end}}><legend>Parcel Form</legend><div class="part-body">{{with .Error}}<span class="error" id="compliance-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<p class="help">Cannot be changed later</p>
 {{range .Questions}}{{template "question" .}}<input type="hidden" name="print.{{.ID}}" value="{{.Print}}">
-{{end}}<p class="help">Cannot be changed later</p></div></fieldset>{{end}}
+{{end}}</div></fieldset>{{end}}
 <input type="hidden" name="form_version" value="{{.Version}}">{{end}}<input type="hidden" name="filename" autocomplete="off"><input type="hidden" name="size" autocomplete="off">
 <div class="row part-end"><button class="btn btn-primary" type="submit" hidden>Upload</button><a class="btn" href="/files">Back</a></div>
 </form>{{end}}</div>

@@ -6,6 +6,6 @@
 <td data-label="State"><span>{{template "state" .Condition}}{{with .Reason}}<small>{{visible .}}</small>{{end}}</span></td>
 <td{{if .For}} data-label="For"{{end}}>{{.For}}</td>
 <td class="end" data-label="Uploaded"><span class="value">{{at .CreatedAt}}</span></td></tr>
-{{end}}</tbody></table>
+{{end}}</tbody></table>{{template "zone"}}
 {{else}}<div class="blank"><h2>{{if .Search}}Nothing found{{else}}No files yet{{end}}</h2></div>{{end}}
 {{template "turn" .}}{{end}}{{end}}

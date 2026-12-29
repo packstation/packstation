@@ -93,6 +93,9 @@ func (v *visit) readPicker(p *picker) error {
 		p.Error = "Choose one from the list, or enter the full name" // without scripts there is no list
 	default:
 		p.Error = `Not found: "` + visible(p.Text) + `"`
+		if p.Finds == "groups" || p.Finds == "audience" {
+			p.Error = `There is no group "` + visible(p.Text) + `"`
+		}
 	}
 	return nil
 }

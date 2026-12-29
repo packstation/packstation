@@ -2,10 +2,12 @@ package ui
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -289,6 +291,13 @@ func TestShowOtherUser(t *testing.T) {
 	}
 }
 
+func TestGroupsOfADirectoryUser(t *testing.T) {
+	const id = "S-1-5-21-1-2-3"
+	f := &fake{t: t, answers: map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/users/u-3/access": `200 {"user":{"id":"u-3","name":"Rob","source":"` + id + `"},"groups":[{"id":"grp_1","name":"ldap:g","display_name":"Lab"}],"grants":[],"groups_as_of":"2026-12-28T09:05:00Z"}`}}
+	h := Handler(f, Options{Zone: time.UTC, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return testNow }, DirectoryName: "Lab network", IsDirectory: func(source string) bool { return source == id }})
+	has(t, "user", text(ask(h, "GET", "/access/users/u-3")), "Groups Lab Directory groups as of 28 Dec 2026, 09:05 UTC")
+}
+
 func TestFailedSignIns(t *testing.T) {
 	const its, reset, path = "GET /api/v1/users/u-3/access", "DELETE /api/v1/users/u-3/failed-sign-ins", "/access/users/u-3"
 	user := func(count int, until, signIn, blocked string) string {
@@ -299,9 +308,9 @@ func TestFailedSignIns(t *testing.T) {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, its: answer})
 		return text(ask(h, "GET", path+query))
 	}
-	has(t, "impossible", page(user(3, today, "impossible", "false"), ""), "Block Too many failed sign-ins Sign-in is possible again at 15:40 Reset Roles")
-	has(t, "until tomorrow", page(user(3, tomorrow, "impossible", "false"), ""), "Sign-in is possible again on 29 Dec 2026, 00:20 Reset")
-	has(t, "known browser", page(user(2, today, "known_browser", "false"), ""), "2 failed sign-ins Until 15:40, sign-in is only possible in a browser that this user has used before Reset")
+	has(t, "impossible", page(user(3, today, "impossible", "false"), ""), "Block Too many failed sign-ins Sign-in is possible again at 15:40 CET Reset Roles")
+	has(t, "until tomorrow", page(user(3, tomorrow, "impossible", "false"), ""), "Sign-in is possible again on 29 Dec 2026, 00:20 CET Reset")
+	has(t, "known browser", page(user(2, today, "known_browser", "false"), ""), "2 failed sign-ins Until 15:40 CET, sign-in is only possible in a browser that this user has used before Reset")
 	has(t, "one", page(user(1, today, "known_browser", "false"), ""), "1 failed sign-in Until")
 	hasNot(t, "possible", page(user(1, today, "possible", "false"), "?reset"), "failed sign-in", "Reset")
 	hasNot(t, "blocked", page(user(3, today, "impossible", "true"), "?reset"), "failed sign-in", "Reset")

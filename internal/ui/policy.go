@@ -107,7 +107,7 @@ func (v *visit) policy() (*activePolicy, error) {
 	}
 	p := &activePolicy{}
 	err := v.call(http.MethodGet, policyAPI, nil, p)
-	p.Document, p.Saved = unix.Replace(p.Document), v.at(p.SavedAt, time.Time{})
+	p.Document, p.Saved = unix.Replace(p.Document), v.at(p.SavedAt, time.Time{})+p.SavedAt.In(v.Zone).Format(" MST")
 	return p, err
 }
 
