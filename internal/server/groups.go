@@ -34,7 +34,7 @@ func (a *api) searchGroups(w http.ResponseWriter, r *http.Request, c caller) err
 	position := func(last access.Group) access.Group {
 		return access.Group{Name: last.Name, DisplayName: last.DisplayName}
 	}
-	if !c.Can(access.RBACManage) {
+	if !c.Can(access.AccessManage) {
 		writePage(w, groups, limit, position)
 		return nil
 	}

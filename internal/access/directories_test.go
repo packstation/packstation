@@ -282,7 +282,7 @@ func TestAddGroup(t *testing.T) {
 		t.Error("a role for a group that is not known")
 	}
 	start(t, db, d)
-	if u, err := signIn(t, db, d, "ann", "ldap:g1", "ldap:g2"); err != nil || !u.Can(RBACManage) {
+	if u, err := signIn(t, db, d, "ann", "ldap:g1", "ldap:g2"); err != nil || !u.Can(AccessManage) {
 		t.Errorf("the first admin: %+v, %v", u, err)
 	}
 	added := func(name string) (added bool) {
@@ -310,7 +310,7 @@ func TestAddGroup(t *testing.T) {
 		}
 	}
 	start(t, db, provider("main", ""), d)
-	if u, err := signIn(t, db, provider("main", ""), "eve", "ldap:g1", "devs"); err != nil || u.Can(RBACManage) || !slices.Equal(u.Directory, []string{"devs"}) {
+	if u, err := signIn(t, db, provider("main", ""), "eve", "ldap:g1", "devs"); err != nil || u.Can(AccessManage) || !slices.Equal(u.Directory, []string{"devs"}) {
 		t.Errorf("a provider named a group of the directory: %+v, %v", u, err)
 	}
 }

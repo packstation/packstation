@@ -36,7 +36,7 @@ func TestTheAccessOfAUserIsWhatTheyCanDo(t *testing.T) {
 		"role": "security_officer", "group": leads, "expires_at": time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano),
 	}).want(t, http.StatusCreated).str("id")
 	other := grantTo(t, "admin", unique("group"))
-	eventually(t, "the grant ended", func() bool { return !p.can(t, "compliance:manage") })
+	eventually(t, "the grant ended", func() bool { return !p.can(t, "forms:manage") })
 
 	check := func(what string) (grants []string) {
 		t.Helper()

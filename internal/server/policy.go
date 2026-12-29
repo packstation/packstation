@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/policy"
 )
 
@@ -67,13 +69,37 @@ func (a *api) replacePolicy(w http.ResponseWriter, r *http.Request, c caller) er
 	}
 	var saved policy.Version
 	err = a.change(r, c, func(tx pgx.Tx) (err error) {
+		// It counts what is saved, not what has changed: without a deny rule, an old automatic one can release more.
+		if p, err := policy.Parse(document); err == nil && p.Automatic() {
+			err := access.Recheck(r.Context(), tx, c.User, access.PolicyAutomaticRelease)
+			if errors.Is(err, access.ErrNotPermitted) {
+				return errAutomatic
+			}
+			if err != nil {
+				return err
+			}
+		}
 		saved, err = policy.Save(r.Context(), tx, document, number, c.source)
 		return err
 	})
+	if errors.Is(err, errAutomatic) {
+		return a.refuseAutomatic(r, c)
+	}
 	if err != nil {
 		return policyProblem(err)
 	}
 	return a.writePolicy(w, r, saved)
+}
+
+var errAutomatic = errors.New("the user cannot allow automatic releases")
+
+func (a *api) refuseAutomatic(r *http.Request, c caller) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout) // who hangs up must not get around the record
+	defer cancel()
+	if err := a.recordRefusal(ctx, r, c, audit.Event{Details: map[string]any{"automatic_release": true}}); err != nil {
+		return err
+	}
+	return &problem{status: http.StatusForbidden, code: "automatic_release", message: "This policy has a rule with `release: automatic`. Saving it requires the `automatic_release` or `admin` role."}
 }
 
 func (a *api) previewPolicy(w http.ResponseWriter, r *http.Request, _ caller) error {

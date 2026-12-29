@@ -11,16 +11,18 @@ import (
 // entry is a group or user in a search box: one that was found, or one that was chosen. Chosen ones travel with the
 // form, so that it looks the same after a mistake.
 type entry struct {
-	Group  bool   `json:"group"`
-	ID     string `json:"id"` // of a group: the name in tokens
-	Title  string `json:"title"`
-	Email  string `json:"email,omitempty"`
-	Source source `json:"source,omitzero"`
-	Unseen bool   `json:"unseen,omitempty"`
-	Own    string `json:"own,omitempty"`     // the grant for own uploads, if there is one
-	OwnEnd string `json:"own_end,omitempty"` // until when
-	Exact  bool   `json:"exact,omitempty"`   // it was typed and is not known
-	Kind   string `json:"kind,omitempty"`    // where groups and users are mixed, and of the own groups
+	Group   bool   `json:"group"`
+	ID      string `json:"id"` // of a group: the name in tokens
+	Title   string `json:"title"`
+	Email   string `json:"email,omitempty"`
+	Source  source `json:"source,omitzero"`
+	Unseen  bool   `json:"unseen,omitempty"`
+	Own     string `json:"own,omitempty"`     // the grant for own uploads, if there is one
+	OwnEnd  string `json:"own_end,omitempty"` // until when
+	Auto    string `json:"auto,omitempty"`    // the grant for automatic releases, if there is one
+	AutoEnd string `json:"auto_end,omitempty"`
+	Exact   bool   `json:"exact,omitempty"` // it was typed and is not known
+	Kind    string `json:"kind,omitempty"`  // where groups and users are mixed, and of the own groups
 }
 
 // Value is the entry as the form sends it.
@@ -209,20 +211,37 @@ func (u *ui) showFound(v *visit) error {
 	return v.write(http.StatusOK, "grant", "options", found)
 }
 
-// markOwn notes that e can release own uploads already.
+// markOwn notes which extra rights e has already.
 func (u *ui) markOwn(e *entry, grants []grant) {
-	if g := ownUploads(grants, *e); g != nil {
-		e.Own, e.OwnEnd = g.ID, "no end"
+	for _, x := range extras() {
+		g := extraGrant(grants, *e, x.ID)
+		if g == nil {
+			continue
+		}
+		end := "no end"
 		if g.ExpiresAt != nil {
-			e.OwnEnd = "until " + u.until(*g.ExpiresAt)
+			end = "until " + u.until(*g.ExpiresAt)
+		}
+		if x.ID == "self_release" {
+			e.Own, e.OwnEnd = g.ID, end
+		} else {
+			e.Auto, e.AutoEnd = g.ID, end
 		}
 	}
 }
 
-// ownUploads returns the grant with which e can release own uploads.
-func ownUploads(grants []grant, e entry) *grant {
+// has returns the grant of this extra right that the page has shown, or "".
+func (e entry) has(right string) string {
+	if right == "self_release" {
+		return e.Own
+	}
+	return e.Auto
+}
+
+// extraGrant returns the grant with which e has this extra right.
+func extraGrant(grants []grant, e entry, right string) *grant {
 	for i, g := range grants {
-		if g.Role == "self_release" && !g.Expired && (e.Group && g.Group != nil && g.Group.Name == e.ID || !e.Group && g.User != nil && g.User.ID == e.ID) {
+		if g.Role == right && !g.Expired && (e.Group && g.Group != nil && g.Group.Name == e.ID || !e.Group && g.User != nil && g.User.ID == e.ID) {
 			return &grants[i]
 		}
 	}

@@ -178,7 +178,29 @@ func (g grant) sameHolder(other grant) bool {
 	return other.Group != nil && g.Group.Name == other.Group.Name
 }
 
-func (g grant) canRelease() bool { return g.Role == "admin" || g.Role == "releaser" }
+// extra is a right that only adds something to the roles in With. In the API, it is a role of its own.
+type extra struct {
+	ID, Name string
+	With     []string
+	Ends     string // what the question says before a role is revoked, if this ends too
+}
+
+func extras() []extra {
+	return []extra{
+		{"self_release", "own uploads", []string{"releaser", "admin"}, "Own uploads is revoked too"},
+		{"automatic_release", "automatic releases", []string{"security_officer"}, "Automatic releases is revoked too"},
+	}
+}
+
+// extraOf returns the right that can come on top of a role, or nil.
+func extraOf(role string) *extra {
+	for _, x := range extras() {
+		if slices.Contains(x.With, role) {
+			return &x
+		}
+	}
+	return nil
+}
 
 func (m *me) holds(g grant) bool {
 	if g.User != nil {
@@ -199,19 +221,21 @@ type role struct {
 func roles() []role {
 	return []role{
 		{ID: "self_release", Name: "Own uploads", What: "Releases own uploads without a second review", Risk: true},
+		{ID: "automatic_release", Name: "Automatic releases", What: "Decides which files are released without a person. Admins can do that too.", Risk: true},
 		{ID: "admin", Name: "Admin", What: "Everything, including releasing files, except own uploads"},
 		{ID: "releaser", Name: "Releaser", What: "Sees files, releases, rejects and revokes"},
 		{ID: "submitter", Name: "Submitter", What: "Uploads files and sees their own", ForEveryone: true},
 		{ID: "auditor", Name: "Auditor", What: "Reads the audit trail"},
-		{ID: "security_officer", Name: "Security officer", What: "Changes the Parcel Form and the Approval Form"},
+		{ID: "security_officer", Name: "Security officer", What: "Changes the policy and the forms"},
 	}
 }
 
 // revocation is the question before a role is revoked.
 type revocation struct {
 	grant
-	Back                        string // the page that asks
-	LastAdmin, Mine, OwnUploads bool
+	Back            string // the page that asks
+	LastAdmin, Mine bool
+	Also            string // what is revoked too
 }
 
 type accessPage struct {
@@ -248,7 +272,7 @@ func (u *ui) showAccess(v *visit) error {
 			r.Grants = append(r.Grants, *g)
 		}
 	}
-	// The part about own uploads warns. It says nothing while nobody has the right.
+	// These parts warn. They say nothing while nobody has the right.
 	page.Roles = slices.DeleteFunc(page.Roles, func(r role) bool { return r.Risk && len(r.Grants) == 0 })
 	for i := range page.Roles {
 		slices.SortStableFunc(page.Roles[i].Grants, func(a, b grant) int { return strings.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name())) })
@@ -270,8 +294,10 @@ func (v *visit) revocation(g grant, grants []grant) *revocation {
 	others := func(also func(grant) bool) bool {
 		return slices.ContainsFunc(grants, func(o grant) bool { return o.ID != g.ID && !o.Expired && also(o) })
 	}
-	r.OwnUploads = g.canRelease() && others(func(o grant) bool { return o.Role == "self_release" && o.sameHolder(g) }) &&
-		!others(func(o grant) bool { return o.canRelease() && o.sameHolder(g) })
+	if x := extraOf(g.Role); x != nil && others(func(o grant) bool { return o.Role == x.ID && o.sameHolder(g) }) &&
+		!others(func(o grant) bool { return slices.Contains(x.With, o.Role) && o.sameHolder(g) }) {
+		r.Also = x.Ends
+	}
 	// A service account cannot sign in to give the role back.
 	r.LastAdmin = g.Role == "admin" && !others(func(o grant) bool { return o.Role == "admin" && (o.User == nil || o.User.Source.ID != service) })
 	r.Mine = !r.LastAdmin && v.me.holds(g) && !others(func(o grant) bool { return o.Role == g.Role && v.me.holds(o) })

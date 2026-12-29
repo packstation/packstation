@@ -213,7 +213,7 @@ function startPicker(picker) {
       return;
     }
     const li = document.createElement('li'), value = document.createElement('input');
-    for (const k of ['title', 'mark', 'own', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
+    for (const k of ['title', 'mark', 'own', 'auto', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
     value.type = 'hidden'; value.name = `${box.name}_chosen`; value.value = option.dataset.value;
     li.append(option.firstElementChild, value); addRemove(li); picked.append(li);
     asked++; box.value = ''; box.removeAttribute('aria-invalid'); picker.querySelector('.error')?.remove(); open(false); tidy();
@@ -269,13 +269,13 @@ if (release) {
   say();
 }
 
-// Who already can release own uploads starts with the tick. Taking it out revokes the right.
+// Who already has an extra right starts with the tick. Taking it out revokes the right.
 const kinds = document.querySelectorAll('[name=kind]');
 const tick = () => {
   const chosen = document.querySelector(`.for-${[...kinds].find((k) => k.checked).value} .picked li`);
-  document.querySelectorAll('[name=own]').forEach((own) => { own.checked = !!chosen && 'own' in chosen.dataset; });
+  document.querySelectorAll('[name=own], [name=auto]').forEach((box) => { box.checked = !!chosen && box.name in chosen.dataset; });
   // A last day in this form does not change the right that exists.
-  document.querySelectorAll('[data-given]').forEach((note) => { note.hidden = !(chosen && 'own' in chosen.dataset); note.textContent = note.hidden ? '' : `Already assigned, ${chosen.dataset.own}`; });
+  document.querySelectorAll('[data-given]').forEach((note) => { const end = chosen?.dataset[note.dataset.given]; note.hidden = !end; note.textContent = end ? `Already assigned, ${end}` : ''; });
 };
 if (kinds.length) {
   kinds.forEach((k) => k.addEventListener('change', tick));

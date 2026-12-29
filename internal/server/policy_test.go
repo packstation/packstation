@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -218,6 +220,58 @@ func TestSavePolicy(t *testing.T) {
 	if got := s.state(first) + " " + s.state(failed) + " " + s.status(published); got != "REJECTED REJECTED active RELEASED" {
 		t.Errorf("after a policy that denies: %s", got)
 	}
+}
+
+func TestAutomaticReleasesNeedTheRight(t *testing.T) {
+	const deny = "{name: no, destinations: [central], release: deny}"
+	const auto = "{name: yes, uploaderGroups: [staff], audienceGroups: [staff], destinations: [central], release: automatic}"
+	const who = "olga:officers"
+	s := newScanning(t)
+	s.grant("security_officer", "officers", "")
+	save := func(who, document string) answer {
+		t.Helper()
+		return call(t, s, who, "PUT", policyPath+"?replaces="+text(call(t, s, admin, "GET", policyPath, ""), "version"), document)
+	}
+	saved := func() string { return s.value("SELECT max(version) FROM policy_versions") }
+
+	expect(t, "without automatic releases", save(who, byHand+"rules: ["+deny+"]\n"), 200, "")
+	before := saved()
+	expect(t, "a new automatic rule", save(who, byHand+"rules: ["+deny+", "+auto+"]\n"), 403, "automatic_release")
+	expect(t, "an admin", save(admin, byHand+"rules: ["+deny+", "+auto+"]\n"), 200, "")
+	expect(t, "only without the deny rule", save(who, byHand+"rules: ["+auto+"]\n"), 403, "automatic_release")
+	expect(t, "only a comment", save(who, byHand+"rules: ["+deny+", "+auto+"]\n# why\n"), 403, "automatic_release")
+	expect(t, "not valid", save(who, "default: automatic\n"), 422, "invalid")
+	if now := saved(); before != "2" || now != "3" {
+		t.Errorf("version %s, then %s after the refusals", before, now)
+	}
+	refused := s.value("SELECT string_agg(action || ' ' || result || ' ' || details::text, ', ') FROM audit_events WHERE action = 'policy.save' AND result = 'refused'")
+	if want := `policy.save refused {"automatic_release": true}`; refused != want+", "+want+", "+want {
+		t.Errorf("events: %s", refused)
+	}
+
+	s.grant("automatic_release", "alone", "")
+	expect(t, "the right alone", save("eve:alone", byHand), 403, "forbidden")
+	s.grant("automatic_release", "officers", "")
+	expect(t, "with the right", save(who, byHand+"rules: ["+auto+"]\n"), 200, "")
+	expect(t, "take the rule out", save(who, byHand), 200, "")
+	s.exec("DELETE FROM grants WHERE role = 'automatic_release'")
+	expect(t, "without the right again", save(who, byHand+"rules: ["+auto+"]\n"), 403, "automatic_release")
+}
+
+// The user can take as long as they like to send the document.
+func TestTheRightEndsBeforeTheSave(t *testing.T) {
+	const who = "olga:officers"
+	s := newScanning(t)
+	s.grant("security_officer", "officers", "")
+	s.grant("automatic_release", "officers", "")
+	version := text(call(t, s, admin, "GET", policyPath, ""), "version")
+	document := byHand + "rules: [{name: yes, uploaderGroups: [staff], audienceGroups: [staff], destinations: [central], release: automatic}]\n"
+	r := httptest.NewRequestWithContext(t.Context(), "PUT", policyPath+"?replaces="+version, &late{strings.NewReader(document), func() { s.exec("DELETE FROM grants WHERE role = 'automatic_release'") }})
+	r.Header.Set("Authorization", "Bearer "+who)
+	a := answer{ResponseRecorder: httptest.NewRecorder()}
+	s.ServeHTTP(a.ResponseRecorder, r)
+	_ = json.Unmarshal(a.Body.Bytes(), &a.body)
+	expect(t, "the right has ended", a, 403, "automatic_release")
 }
 
 // Two required results: the new scans come after those of new uploads, unless somebody waits for one.

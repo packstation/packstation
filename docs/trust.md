@@ -48,7 +48,7 @@ This doesn't protect against an attacker who controls nginx, or both the storage
 |---|---|---|
 | `submitter` | Upload files, and suggest who receives them | Release a file |
 | `releaser` | Release files of other users to any user or group that the policy allows | Release their own uploads without `self_release`, change roles or the policy |
-| `security_officer` | Change the questions of both forms | Read or release files |
+| `security_officer` | Change the questions of both forms and the [policy](#security-officers-can-weaken-the-policy) | Read or release files, or save a policy with automatic releases without `automatic_release` |
 | `auditor` | Read all audit events | Change anything |
 | `admin` | Release files, change roles and the policy | Release their own uploads directly without `self_release` |
 
@@ -62,6 +62,12 @@ Packstation doesn't prevent an admin from releasing their own file without a sec
 
 All of these are in the audit log.
 
+### Security officers can weaken the policy
+
+Without `automatic_release`, a security officer can't release files, but can make the checks weaker. For example, they can remove a required scanner, or allow older scan results and signatures. Every file still needs a releaser.
+
+With `automatic_release`, they can also release files without a releaser, including their own. If a user loses the role, the policy they saved stays in force. Check it when you revoke the role.
+
 ## Detect misuse
 
 - **Export the [audit events](audit-events.md#export-events)** to a system that Packstation and database admins can't write to. Comparing the two then shows events that were changed or deleted in the database. If `central` is compromised, only trust the events from before the compromise.
@@ -73,7 +79,7 @@ All of these are in the audit log.
   | `a worker does not hold the job` | Normal after an interruption. Check the worker if it repeats. |
   | `a released file is damaged` | The file in the release store was changed or is damaged |
 
-- **Look for unusual events,** for example `grant.create` with the role `self_release` or `admin`, and `policy.save`.
+- **Look for unusual events,** for example `grant.create` with the role `self_release`, `automatic_release` or `admin`, and `policy.save`.
 
 ## Encryption at rest
 

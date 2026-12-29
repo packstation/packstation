@@ -196,7 +196,7 @@ func TestRevokeOnUserPage(t *testing.T) {
 
 func TestOwnAccount(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{
-		"GET /api/v1/me": `200 {"id":"usr_7","name":"Jane","source":"local","permissions":["rbac:manage"]}`, signInWays: bothWays, janeLocal: "200 " + loc("usr_7", "Jane", "jane", ""), janeAccess: janeCan,
+		"GET /api/v1/me": `200 {"id":"usr_7","name":"Jane","source":"local","permissions":["access:manage"]}`, signInWays: bothWays, janeLocal: "200 " + loc("usr_7", "Jane", "jane", ""), janeAccess: janeCan,
 	})
 	has(t, "block", text(ask(h, "GET", janePath+"?block")), "Block yourself? You are signed out, and only another admin can unblock you")
 	has(t, "code", text(ask(h, "GET", janePath+"?code")), "Your password and authenticator app stop working, and you are signed out")

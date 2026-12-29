@@ -188,6 +188,11 @@ func (e *InvalidError) add(field, message string) {
 	e.Problems = append(e.Problems, Problem{field, message})
 }
 
+// Automatic reports whether a rule releases files without a person.
+func (p *Policy) Automatic() bool {
+	return slices.ContainsFunc(p.Rules, func(r rule) bool { return r.Release == automatic })
+}
+
 func (p *Policy) check(e *InvalidError) {
 	oneOf := func(field, value string, allowed ...string) {
 		if !slices.Contains(allowed, value) {

@@ -30,7 +30,7 @@ func (u *ui) showQuestions(of *formOf) func(*visit) error {
 }
 
 func (v *visit) formToChange(of *formOf) (*askedForm, error) {
-	if !v.me.can("compliance:manage") {
+	if !v.me.can("forms:manage") {
 		return nil, &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
 	return v.asked(of)

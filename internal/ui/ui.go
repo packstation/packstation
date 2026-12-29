@@ -499,14 +499,14 @@ func (v *visit) administration() []section {
 		}
 	}
 	add("User Management",
-		link{Name: "Users", Path: "/access/users", needs: "rbac:manage"},
-		link{Name: "Groups", Path: "/access/groups", needs: "rbac:manage"},
-		link{Name: "Service accounts", Path: "/access/accounts", needs: "rbac:manage"},
-		link{Name: "Roles", Path: "/access", needs: "rbac:manage"})
+		link{Name: "Users", Path: "/access/users", needs: "access:manage"},
+		link{Name: "Groups", Path: "/access/groups", needs: "access:manage"},
+		link{Name: "Service accounts", Path: "/access/accounts", needs: "access:manage"},
+		link{Name: "Roles", Path: "/access", needs: "access:manage"})
 	add("Rules",
 		link{Name: "Policy", Path: "/policy", needs: "policy:manage"},
-		link{Name: parcelForm.Title, Path: parcelForm.Path, needs: "compliance:manage"},
-		link{Name: approvalForm.Title, Path: approvalForm.Path, needs: "compliance:manage"})
+		link{Name: parcelForm.Title, Path: parcelForm.Path, needs: "forms:manage"},
+		link{Name: approvalForm.Title, Path: approvalForm.Path, needs: "forms:manage"})
 	add("System",
 		link{Name: "Workers", Path: "/workers", needs: "components:manage"},
 		link{Name: "Audit", Path: "/audit", needs: "audit:read"})

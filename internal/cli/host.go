@@ -455,7 +455,7 @@ func newGrantCommand() *cobra.Command {
 		}
 		return nil
 	})
-	cmd.Flags().StringVar(&n.Role, "role", "", "submitter, releaser, auditor, security_officer, admin or self_release")
+	cmd.Flags().StringVar(&n.Role, "role", "", "submitter, releaser, auditor, security_officer, admin, self_release or automatic_release")
 	cmd.Flags().StringVar(&n.Group, "group", "", "group, exactly as the identity provider names it, or ldap: and the permanent ID of a group in the LDAP directory")
 	cmd.Flags().StringVar(&groupName, "group-name", "", groupNameUsage)
 	cmd.Flags().StringVar(&n.UserID, "user", "", "user ID, such as usr_7Qk2mX9aLr4T")

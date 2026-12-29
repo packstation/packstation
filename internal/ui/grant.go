@@ -16,6 +16,7 @@ type grantForm struct {
 	Groups, Users    picker
 	Role             string
 	Own              bool // can release own uploads too
+	Auto             bool // can allow automatic releases too
 	Limited          bool
 	From             picker
 	Until            string
@@ -58,7 +59,7 @@ func (u *ui) newGrantForm() *grantForm {
 	return f
 }
 
-// assignable lists the roles to choose from, those with the fewest rights first. The right for own uploads is no role.
+// assignable lists the roles to choose from, those with the fewest rights first. The extra rights are no roles.
 func assignable() []role {
 	all, some := roles(), []role{}
 	for _, id := range []string{"submitter", "releaser", "auditor", "security_officer", "admin"} {
@@ -92,7 +93,7 @@ func (u *ui) giveFirst(v *visit, f firstRole, id string) bool {
 }
 
 func (u *ui) showGrantForm(v *visit) error {
-	if !v.me.can("rbac:manage") {
+	if !v.me.can("access:manage") {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
 	f := u.newGrantForm()
@@ -110,6 +111,7 @@ func (u *ui) showGrantForm(v *visit) error {
 		e := entry{ID: access.User.ID, Title: visible(access.User.Name), Source: access.User.Source}
 		u.markOwn(&e, grants)
 		f.User, f.Users.Chosen, f.Own = true, []entry{e}, e.Own != ""
+		f.Auto = e.Auto != ""
 	}
 	if id := v.r.URL.Query().Get("group"); id != "" { // the link on the page of a group
 		var g knownGroup
@@ -123,6 +125,7 @@ func (u *ui) showGrantForm(v *visit) error {
 		e := entry{Group: true, ID: g.Name, Title: g.title()}
 		u.markOwn(&e, grants)
 		f.User, f.Groups.Chosen, f.Own = false, []entry{e}, e.Own != ""
+		f.Auto = e.Auto != ""
 	}
 	return v.show(http.StatusOK, "grant", "Assign Role", f)
 }
@@ -149,6 +152,7 @@ func (u *ui) giveRole(v *visit) error {
 	f.User, f.Role, f.Until = in.Get("kind") == "user", in.Get("role"), in.Get("until")
 	f.Limited = f.Role == "releaser" && in.Get("limit") == "some"
 	f.Own = slices.Contains(in["own"], f.Role) && (f.Role == "releaser" || f.Role == "admin")
+	f.Auto = in.Get("auto") == f.Role && f.Role == "security_officer"
 	for _, p := range []*picker{&f.Groups, &f.Users, &f.From} {
 		if p == f.who() || p == &f.From && f.Limited {
 			if err := v.readPicker(p); err != nil {
@@ -192,39 +196,42 @@ func (u *ui) giveRole(v *visit) error {
 	return u.save(v, f, request, holder)
 }
 
-// save gives the role, and then gives or revokes the right to release own uploads.
+// save gives the role, and then gives or revokes the extra right that belongs to it.
 func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) error {
 	grants, err := v.grants()
 	if err != nil {
 		return err
 	}
-	own := ""
-	if g := ownUploads(grants, holder); g != nil {
-		own = g.ID
+	x, given := extraOf(f.Role), ""
+	give, revoke := false, false
+	if x != nil {
+		if g := extraGrant(grants, holder, x.ID); g != nil {
+			given = g.ID
+		}
+		give = (f.Own || f.Auto) && given == "" && holder.Source.ID != service // they cannot have it
+		// Only somebody who has seen the tick can take it out.
+		revoke = !f.Own && !f.Auto && given != "" && given == holder.has(x.ID)
 	}
-	giveOwn := f.Own && own == "" && holder.Source.ID != service // they cannot have it
-	// Only somebody who has seen the tick can take it out.
-	revokeOwn := !f.Own && (f.Role == "releaser" || f.Role == "admin") && own != "" && own == holder.Own
 
 	var saved struct {
 		ID string `json:"id"`
 	}
 	err = v.call(http.MethodPost, "/api/v1/grants", request, &saved)
 	already := isRefusal(err, "already_exists")
-	if err != nil && (!already || !giveOwn && !revokeOwn) {
+	if err != nil && (!already || !give && !revoke) {
 		name := roles()[slices.IndexFunc(roles(), func(r role) bool { return r.ID == f.Role })].Name
 		return u.notGiven(v, f, err, holder.Source.full(holder.Title)+" already has the role "+name)
 	}
 
 	switch {
-	case giveOwn:
-		request.Role, request.Uploads = "self_release", nil
+	case give:
+		request.Role, request.Uploads = x.ID, nil
 		err = v.call(http.MethodPost, "/api/v1/grants", request, nil)
 		if isRefusal(err, "already_exists") {
 			err = nil
 		}
-	case revokeOwn:
-		err = v.call(http.MethodDelete, "/api/v1/grants/"+own, nil, nil)
+	case revoke:
+		err = v.call(http.MethodDelete, "/api/v1/grants/"+given, nil, nil)
 		if isRefusal(err, "not_found") {
 			err = nil
 		}
@@ -236,7 +243,7 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) er
 		if !errors.As(err, &no) || no.Status == http.StatusUnauthorized {
 			return err
 		}
-		f.Again, f.Problem, f.Details = true, "The role is saved, but the change for own uploads is not", no.Message
+		f.Again, f.Problem, f.Details = true, "The role is saved, but the change for "+x.Name+" is not", no.Message
 		return v.show(no.Status, "grant", "Assign Role", f)
 	}
 	if saved.ID == "" {

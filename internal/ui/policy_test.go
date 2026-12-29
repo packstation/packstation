@@ -137,6 +137,10 @@ func TestSavePolicyAsks(t *testing.T) {
 	w := send(h, edit, pressed(more, "sure", draft18))
 	has(t, "busy", text(w), "Nothing was saved. Try again.", "Rejected for good 5", "Save as policy-18", "suspicious: review")
 	hasNot(t, "busy", w.Body.String(), "<dialog")
+	answers[savePolicy] = `403 {"code":"automatic_release","message":"x"}`
+	w = send(h, edit, pressed(more, "sure", draft18))
+	has(t, "automatic releases", text(w), "Not saved. Your role does not allow automatic releases.", "Save as policy-18", "suspicious: review")
+	hasNot(t, "automatic releases", w.Body.String(), "<dialog")
 	answers[savePolicy] = "200 {}"
 	answers[previewIt] = rejectsThree // fewer than in the question is fine
 	if w = send(h, edit, pressed(more, "sure", draft18)); w.Header().Get("Location") != "/policy" {

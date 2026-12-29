@@ -281,6 +281,9 @@ func (u *ui) changePolicy(v *visit) error {
 			return v.drawPolicy(http.StatusOK, d)
 		}
 		return err
+	case isRefusal(err, "automatic_release"):
+		d.Refused = "Not saved. Your role does not allow automatic releases."
+		return v.drawPolicy(http.StatusForbidden, d)
 	case isRefusal(err, "unavailable"):
 		d.Refused = "Nothing was saved. Try again."
 		return v.drawPolicy(http.StatusServiceUnavailable, d)

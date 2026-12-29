@@ -109,8 +109,8 @@ func TestRightsForAFile(t *testing.T) {
 	}
 }
 
-// With the last grant that lets a group or user release, their self_release grant goes too.
-func TestSelfReleaseGoesWithTheReleaser(t *testing.T) {
+// With the last grant of a role that an extra right belongs to, the grant of that right goes too.
+func TestExtraRightGoesWithTheRole(t *testing.T) {
 	db := dbtest.New(t)
 	ada := identify(t, db, auth.Token{Subject: "ada", Groups: []string{"g"}}).ID
 	hour, past := time.Now().Add(time.Hour), time.Now().Add(-time.Hour)
@@ -135,6 +135,12 @@ func TestSelfReleaseGoesWithTheReleaser(t *testing.T) {
 		{"it ended before", NewGrant{Role: "releaser", Group: "g", ExpiresAt: &past}, []NewGrant{{Role: "self_release", Group: "g"}}, "self_release g", 1},
 		{"self_release ended before", NewGrant{Role: "releaser", Group: "g"}, []NewGrant{{Role: "self_release", Group: "g", ExpiresAt: &past}}, "self_release g", 1},
 		{"a role that cannot release", NewGrant{Role: "auditor", Group: "g"}, []NewGrant{{Role: "self_release", Group: "g"}}, "self_release g", 1},
+		{"the last security officer", NewGrant{Role: "security_officer", Group: "g"}, []NewGrant{{Role: "automatic_release", Group: "g"}}, "", 2},
+		{"the last security officer, a user", NewGrant{Role: "security_officer", UserID: ada}, []NewGrant{{Role: "automatic_release", UserID: ada}, {Role: "security_officer", Group: "g"}}, "security_officer g", 2},
+		{"what is left is of another security officer", NewGrant{Role: "security_officer", Group: "g"}, []NewGrant{{Role: "automatic_release", Group: "g"}, {Role: "security_officer", Group: "h"}}, "security_officer h", 2},
+		{"an admin needs no automatic_release", NewGrant{Role: "security_officer", Group: "g"}, []NewGrant{{Role: "automatic_release", Group: "g"}, {Role: Admin, Group: "g"}}, "admin g", 2},
+		{"each right belongs to its own role", NewGrant{Role: "releaser", Group: "g"}, []NewGrant{{Role: "automatic_release", Group: "g"}, {Role: "self_release", Group: "g"}, {Role: "security_officer", Group: "g"}}, "automatic_release g, security_officer g", 2},
+		{"and the other way around", NewGrant{Role: "security_officer", Group: "g"}, []NewGrant{{Role: "automatic_release", Group: "g"}, {Role: "self_release", Group: "g"}, {Role: "releaser", Group: "g"}}, "releaser g, self_release g", 2},
 		{"self_release itself", NewGrant{Role: "self_release", Group: "g"}, []NewGrant{{Role: "releaser", Group: "g"}}, "releaser g", 1},
 	} {
 		if _, err := db.Exec(t.Context(), "DELETE FROM grants"); err != nil {

@@ -10,7 +10,8 @@
 </div></fieldset>
 <fieldset class="part"{{if .RoleError}} aria-describedby="role-error"{{end}}><legend>Role</legend><div class="part-body">
   <div class="checks" id="role">{{range .Roles}}<label class="check"><input type="radio" name="role" value="{{.ID}}"{{if eq .ID $.Page.Role}} checked{{end}}><span>{{.Name}}</span><span class="help">{{.What}}</span></label>
-  {{if or (eq .ID "releaser") (eq .ID "admin")}}<label class="check under for-{{.ID}}"><input type="checkbox" name="own" value="{{.ID}}"{{if and $.Page.Own (eq .ID $.Page.Role)}} checked{{end}}><span class="state t-wait">{{template "icon" "warn"}}Release own uploads too</span><span class="help">No second review</span><span class="help" data-given hidden></span></label>
+  {{if or (eq .ID "releaser") (eq .ID "admin")}}<label class="check under for-{{.ID}}"><input type="checkbox" name="own" value="{{.ID}}"{{if and $.Page.Own (eq .ID $.Page.Role)}} checked{{end}}><span class="state t-wait">{{template "icon" "warn"}}Release own uploads too</span><span class="help">No second review</span><span class="help" data-given="own" hidden></span></label>
+  {{else if eq .ID "security_officer"}}<label class="check under for-{{.ID}}"><input type="checkbox" name="auto" value="{{.ID}}"{{if and $.Page.Auto (eq .ID $.Page.Role)}} checked{{end}}><span class="state t-wait">{{template "icon" "warn"}}Allow automatic releases</span><span class="help">Can decide which files are released without a person, their own included</span><span class="help" data-given="auto" hidden></span></label>
   {{end}}{{end}}</div>
   {{with .RoleError}}<span class="error" id="role-error">{{template "icon" "alert"}}{{.}}</span>{{end}}
 </div></fieldset>
