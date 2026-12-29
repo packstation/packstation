@@ -33,6 +33,8 @@ type Releases struct {
 	// KeepMalware is how long the bytes of an ended release stay after a new scan has found malware in the file.
 	KeepMalware time.Duration
 	Log         *slog.Logger
+
+	Cleaned func() // is called each time that Clean has worked. It can be nil.
 }
 
 // Why a file is not released. After one of these, nothing has changed.
@@ -373,7 +375,11 @@ func (m *Releases) Clean(ctx context.Context) error {
 	if over+bad+lost+unfinished > 0 {
 		m.Log.Info("release store cleaned", "ended_releases", over, "malware", bad, "without_a_record", lost, "incomplete_copies", unfinished)
 	}
-	return errors.Join(err1, err2, err3, err4)
+	err := errors.Join(err1, err2, err3, err4)
+	if err == nil && m.Cleaned != nil {
+		m.Cleaned()
+	}
+	return err
 }
 
 // Retry copies a file again after the copy has failed, with the same authorization. If that does not hold any more,

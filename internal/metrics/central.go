@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,6 +33,20 @@ type Central struct {
 	Lookups      *Counter                    // failed ones, with the labels source and reason
 	Passwords    *Counter                    // those that a directory did not check, with the labels source and reason
 	Log          *slog.Logger
+
+	cleaned map[string]*atomic.Pointer[time.Time] // by store
+}
+
+// Cleaned returns what to call each time that the cleanup of a store has worked. Until then, the time since the start counts,
+// because the first cleanup can fail too. Call it for each store before Write.
+func (m *Central) Cleaned(store string) func() {
+	last := &atomic.Pointer[time.Time]{}
+	last.Store(new(time.Now()))
+	if m.cleaned == nil {
+		m.cleaned = map[string]*atomic.Pointer[time.Time]{}
+	}
+	m.cleaned[store] = last
+	return func() { last.Store(new(time.Now())) }
 }
 
 // Write puts all values on a page. If the database cannot be reached, those from the database are left out.
@@ -73,7 +88,13 @@ func (m *Central) Write(ctx context.Context, p *Page) {
 		p.Gauge("packstation_workers", "Registered workers.", v.workers...)
 		p.Gauge("packstation_audit_export_oldest_seconds", "Age of the oldest audit event that is not exported.", Sample{Value: v.export})
 		p.Gauge("packstation_self_release_grants", "Grants of the role self_release, which allows the release of own uploads.", Sample{Value: v.selfRelease})
+		p.Gauge("packstation_automatic_release_grants", "Grants of the role automatic_release, which allows a policy that releases files without a person.", Sample{Value: v.automaticRelease})
 	}
+	cleaned := map[string]float64{}
+	for name, last := range m.cleaned {
+		cleaned[name] = Seconds(time.Since(*last.Load()))
+	}
+	p.Gauge("packstation_cleanup_age_seconds", "Time since the last cleanup that worked, or since the start.", by("store", cleaned)...)
 	for _, labels := range v.kinds {
 		m.Failed.Add(labels, 0)
 	}
@@ -125,13 +146,14 @@ func by(label string, values map[string]float64) (all []Sample) {
 }
 
 type values struct {
-	workersEnd   *time.Time // when the first certificate of a worker expires
-	jobs, oldest []Sample
-	kinds        []string // labels of the jobs, without the status
-	submissions  []Sample
-	workers      []Sample
-	export       float64
-	selfRelease  float64
+	workersEnd       *time.Time // when the first certificate of a worker expires
+	jobs, oldest     []Sample
+	kinds            []string // labels of the jobs, without the status
+	submissions      []Sample
+	workers          []Sample
+	export           float64
+	selfRelease      float64
+	automaticRelease float64
 }
 
 // read asks for everything in one go.
@@ -168,7 +190,8 @@ func read(ctx context.Context, db *pgxpool.Pool) (v values, err error) {
 	})
 	b.Queue("SELECT min(certificate_expires_at) FROM components WHERE kind = 'worker' AND removed_at IS NULL").QueryRow(func(row pgx.Row) error { return row.Scan(&v.workersEnd) })
 	b.Queue("SELECT " + age("(SELECT time FROM audit_events WHERE seq = (SELECT min(seq) FROM audit_export))")).QueryRow(func(row pgx.Row) error { return row.Scan(&v.export) })
-	b.Queue("SELECT count(*)::float8 FROM grants WHERE role = 'self_release' AND (expires_at IS NULL OR expires_at > clock_timestamp())").QueryRow(func(row pgx.Row) error { return row.Scan(&v.selfRelease) })
+	b.Queue("SELECT count(*) FILTER (WHERE role = 'self_release')::float8, count(*) FILTER (WHERE role = 'automatic_release')::float8 FROM grants WHERE expires_at IS NULL OR expires_at > clock_timestamp()").
+		QueryRow(func(row pgx.Row) error { return row.Scan(&v.selfRelease, &v.automaticRelease) })
 	if err := db.SendBatch(ctx, &b).Close(); err != nil { // it fills v
 		return v, err
 	}

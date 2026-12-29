@@ -598,9 +598,11 @@ func TestCleanQuarantine(t *testing.T) {
 		}
 	}
 
+	cleaned := 0
+	u.files.Cleaned = func() { cleaned++ }
 	u.store.noDelete = true
-	if err := u.files.Clean(t.Context()); err == nil {
-		t.Error("no error without the store")
+	if err := u.files.Clean(t.Context()); err == nil || cleaned != 0 {
+		t.Errorf("without the store: %v, it counts %d times as cleaned", err, cleaned)
 	}
 	var marked int
 	if err := u.db.QueryRow(t.Context(), "SELECT count(*) FROM objects WHERE removed_at IS NOT NULL").Scan(&marked); err != nil || marked != 3 { // so that nothing releases them again
@@ -630,6 +632,9 @@ func TestCleanQuarantine(t *testing.T) {
 			t.Error(err)
 		}
 		check()
+	}
+	if cleaned != 2 {
+		t.Errorf("it counts %d times as cleaned, want 2", cleaned)
 	}
 	if age := time.Since(u.store.unfinished); age < 24*time.Hour || age > 25*time.Hour {
 		t.Errorf("removed incomplete uploads older than %s, want a day", age)

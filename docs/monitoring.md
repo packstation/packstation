@@ -53,6 +53,8 @@ The metrics contain no names of users, files, groups or workers, no IDs and no a
 | `packstation_certificate_remaining_seconds` | `certificate`: `tls`, `ca`, `worker` | Time until the certificate expires. `ca` is the CA for workers, and `worker` is the worker certificate that expires first. |
 | `packstation_audit_export_oldest_seconds` | | Age of the oldest [audit event](audit-events.md#export-events) that is not exported yet |
 | `packstation_self_release_grants` | | Grants of the role `self_release`, with which users can release their own uploads |
+| `packstation_automatic_release_grants` | | Grants of the role `automatic_release`, with which security officers can save a policy that releases files automatically |
+| `packstation_cleanup_age_seconds` | `store`: `quarantine`, `release` | Time since the last successful cleanup, or since the start. The cleanup runs every hour and deletes files whose time is over. |
 
 If a reverse proxy terminates TLS, there is no `tls` certificate. Monitor the certificate of the proxy instead.
 
@@ -127,6 +129,9 @@ groups:
       - alert: PackstationCertificateExpires
         expr: packstation_certificate_remaining_seconds < 7 * 86400
         annotations: {summary: "The certificate {{ $labels.certificate }} expires in less than 7 days"}
+      - alert: PackstationCleanupFails
+        expr: packstation_cleanup_age_seconds > 3 * 3600
+        annotations: {summary: "Old files in the store {{ $labels.store }} are not deleted"}
       - alert: PackstationAuditNotExported
         expr: packstation_audit_export_oldest_seconds > 600
         annotations: {summary: "Audit events are not exported"}
@@ -134,4 +139,6 @@ groups:
 
 - **Signatures:** the default policy does not accept a scan with signatures older than 48 hours. With older ones, files wait. If you change `scanners.maxSignatureAge.clamav`, change the alert too.
 - **Certificates:** a worker renews its certificate 10 days before the end, so an alert means that the renewal fails. See [Replace the CA](workers.md#replace-the-ca) for the CA.
+- **Cleanup:** if it keeps failing, old files are not deleted and the storage fills up. The log shows the reason. In [restore mode](backup.md#restore), nothing is deleted, so this alert fires too.
 - **Own uploads:** if users must never be able to release their own uploads, also alert on `packstation_self_release_grants > 0`.
+- **Automatic releases:** if security officers must never be able to allow them, also alert on `packstation_automatic_release_grants > 0`.

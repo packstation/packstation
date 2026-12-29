@@ -159,6 +159,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	submissions, releases := files(u)
 	submissions.DB, submissions.Store, submissions.Log = db, quarantine, log
 	releases.DB, releases.Queue, releases.Quarantine, releases.Store, releases.Log = db, jobs, quarantine, released, log
+	submissions.Cleaned, releases.Cleaned = values.Cleaned("quarantine"), values.Cleaned("release")
 	if disk, ok := quarantine.(*filesystem.Store); ok {
 		submissions.Free = disk.Free
 	} else if u.MaxTotalBytes == 0 {
