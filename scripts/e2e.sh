@@ -37,6 +37,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' TERM INT
 
+${GO:-go} test -c -o "$dir/e2e.test" ./test/e2e & # while the containers start
+compiling=$!
+
 wait_for() { # container, command
   local c=$1 tries=0
   shift
@@ -134,4 +137,6 @@ for target in "db 5432" "$db 5432" "1.1.1.1 443"; do
   ! reach $target || { echo "ClamAV can reach $target" >&2; exit 1; }
 done
 
-PACKSTATION_E2E_URL=$url PACKSTATION_E2E_TOKEN=$(token uma) ${GO:-go} test -count=1 -v ./test/e2e
+wait "$compiling" || { echo "the test does not compile" >&2; exit 1; }
+cd test/e2e
+PACKSTATION_E2E_URL=$url PACKSTATION_E2E_TOKEN=$(token uma) "$dir/e2e.test" -test.count=1 -test.v -test.timeout=10m

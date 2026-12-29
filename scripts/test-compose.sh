@@ -58,6 +58,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' TERM INT
 
+compile_scan
 if [ "$ENGINE" = podman ] && [ -z "${DOCKER_HOST:-}" ]; then
   setsid podman system service --time 0 "unix://$dir/podman.sock" & # Ctrl+C must not end it before the cleanup
   service=$!

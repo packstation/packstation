@@ -186,6 +186,12 @@ func Migrate(ctx context.Context, url, serverURL string) (from, to int, err erro
 	return from, to, nil
 }
 
+// Schema returns all the SQL that Migrate runs. The tests prepare one database for each version of it, see dbtest.
+func Schema() (string, error) {
+	all, err := migrations()
+	return strings.Join(append(all, grants), "\n"), err
+}
+
 // migrations returns the SQL of every migration. The first one is version 1.
 func migrations() ([]string, error) {
 	names, err := fs.Glob(files, "migrations/*.sql") // sorted

@@ -54,6 +54,7 @@ wait_for() { # seconds, what, a command that succeeds then
 }
 works() { podman logs "$1" 2>&1 | grep 'the scanner works' >/dev/null; }
 
+compile_scan
 other=$(open_on 9443) # another program can use it here
 
 cp -r deploy "$dir/deploy"
@@ -92,6 +93,7 @@ s = socket.create_server(("", int(sys.argv[1]))); time.sleep(300)' "$port" & hol
 kill "$holder"
 grep -q "nginx does not start.*bind() to .*:$port failed" "$dir/out" || fail "play.sh central with a port in use says: $(cat "$dir/out")"
 echo "ok    play.sh central says why nginx does not start"
+podman pod stop -t 1 "$name-nginx" >/dev/null # it does not stop by itself while it waits for the port
 kube down # the networks stay, as play.sh created them
 
 podman run -d --name "$name-dex" --memory 256m --network "$name-public:alias=dex" -p 127.0.0.1::5556 -v "$PWD/dex.yaml:/etc/dex/config.yaml:ro,z" "$DEX" dex serve /etc/dex/config.yaml >/dev/null

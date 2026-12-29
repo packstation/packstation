@@ -72,6 +72,7 @@ container() { # service
 sql() { vm "podman exec $(container database) psql -At packstation -c $(printf %q "$1")" </dev/null; }
 
 # The files of the guide, with the changes for a test
+compile_scan
 cp -R deploy "$dir/deploy"
 cd "$dir"
 prepare http://dex:5556/dex
