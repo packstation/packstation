@@ -53,7 +53,7 @@ services:
       - release:/var/lib/packstation/release
       - database-socket:/run/postgresql
       - web-socket:/run/packstation
-    mem_limit: 1g
+    mem_limit: 1536m
     cpus: 2
     pids_limit: 200
 

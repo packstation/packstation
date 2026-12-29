@@ -22,7 +22,7 @@ spec:
         - {name: HTTPS_PROXY_FILE, value: /etc/packstation/secrets/proxy}
         - {name: SSL_CERT_DIR, value: /etc/packstation/ca} # in addition to the public CAs
       securityContext: {runAsUser: 65532, runAsGroup: 65532, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
-      resources: {limits: {memory: 1Gi, cpu: "2"}}
+      resources: {limits: {memory: 1536Mi, cpu: "2"}}
       volumeMounts:
         - {name: config, mountPath: "/etc/packstation/packstation.yaml:ro,z"}
         - {name: secrets, mountPath: "/etc/packstation/secrets:ro,z"}

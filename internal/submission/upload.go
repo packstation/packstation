@@ -211,6 +211,9 @@ type incoming struct {
 	closed    bool // the request can be over, so its connection must not be touched any more
 }
 
+// Size is for storage.Sized.
+func (in *incoming) Size() int64 { return in.c.Length }
+
 func (in *incoming) deadline(t time.Time) {
 	in.mu.Lock()
 	defer in.mu.Unlock()

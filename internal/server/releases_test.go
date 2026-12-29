@@ -149,7 +149,7 @@ func TestRelease(t *testing.T) {
 		t.Errorf("released: %v", after)
 	}
 	keys := s.released.keys()
-	if len(keys) != 1 || string(s.released.objects[keys[0]]) != "data" || s.value("SELECT storage_key FROM releases WHERE submission_id = $1 AND status = 'active' AND authorization_id = $2", id, a.body["authorization_id"]) != keys[0] || slices.Contains(s.store.keys(), keys[0]) {
+	if len(keys) != 1 || string(s.released.objects[keys[0]]) != "data" || s.released.size != 4 || s.value("SELECT storage_key FROM releases WHERE submission_id = $1 AND status = 'active' AND authorization_id = $2", id, a.body["authorization_id"]) != keys[0] || slices.Contains(s.store.keys(), keys[0]) {
 		t.Errorf("released files: %v", keys)
 	}
 

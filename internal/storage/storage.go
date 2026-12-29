@@ -32,6 +32,8 @@ type Store interface {
 	//
 	// After an error there is usually no object. There can be a complete one if only the answer of the server
 	// was lost, and then the error can also be ErrExists. List shows it. So take a new key for every attempt.
+	//
+	// If r is Sized, Create can need less memory.
 	Create(ctx context.Context, key string, r io.Reader) error
 	// Open reads an object. It returns ErrNotFound if there is none.
 	Open(ctx context.Context, key string) (io.ReadCloser, error)
@@ -44,6 +46,11 @@ type Store interface {
 	RemoveUnfinished(ctx context.Context, before time.Time) (int, error)
 	// Check reports whether the store can be reached.
 	Check(ctx context.Context) error
+}
+
+// Sized is a reader that knows how many bytes it has.
+type Sized interface {
+	Size() int64 // -1 if it does not know
 }
 
 var keyPattern = regexp.MustCompile(`^[A-Z2-7]{26}$`)

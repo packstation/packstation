@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -124,6 +125,58 @@ func taken(w http.ResponseWriter) {
 	_, _ = io.WriteString(w, `<Error><Code>PreconditionFailed</Code></Error>`)
 }
 
+func TestPartSize(t *testing.T) {
+	if partSize != storagetest.Part {
+		t.Errorf("the tests use parts of %d bytes, not %d", storagetest.Part, partSize)
+	}
+	if most := int64(maxParts) * partSize; most < 2_000_000_000 {
+		t.Errorf("a file can only have %d bytes", most)
+	}
+}
+
+type sized struct {
+	io.Reader
+	n int64
+}
+
+func (s sized) Size() int64 { return s.n }
+
+// Many small files can arrive at once.
+func TestCreateTakesOnlyTheMemoryItNeeds(t *testing.T) {
+	s := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			_, _ = io.WriteString(w, `<CompleteMultipartUploadResult><Bucket>bucket</Bucket><ETag>"all"</ETag></CompleteMultipartUploadResult>`)
+		}
+	})
+	const small = 1000
+	for name, tt := range map[string]struct {
+		has  int
+		size int64 // what the reader says, or 0 if it says nothing
+		most uint64
+		want string
+	}{
+		"small":               {small, small, 1 << 20, ""},
+		"empty":               {0, 0, 1 << 20, ""},
+		"not known":           {small, -1, 2 * partSize, ""},
+		"exactly one part":    {partSize, partSize, 2 * partSize, ""},
+		"more than one part":  {partSize + 1, partSize + 1, 2 * partSize, ""},
+		"more than it says":   {small + 1, small, 1 << 20, "longer than 1000 bytes"},
+		"more than two parts": {2*partSize + 1, 2*partSize + 1, 2 * partSize, ""},
+	} {
+		content := bytes.NewReader(make([]byte, tt.has))
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		err := s.Create(t.Context(), storage.NewKey(), sized{content, tt.size})
+		runtime.ReadMemStats(&after)
+		if used := after.TotalAlloc - before.TotalAlloc; used > tt.most {
+			t.Errorf("%s: %d bytes of memory, want at most %d", name, used, tt.most)
+		}
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("%s: %v, want %q", name, err, tt.want)
+		}
+	}
+}
+
 // The same as the race above, but without a server, so that it always runs.
 func TestCreateAsksTheServerNotToReplace(t *testing.T) {
 	for _, size := range []int{1, partSize + 1} {
@@ -195,5 +248,27 @@ func TestVersioned(t *testing.T) {
 			t.Errorf("%s: got %v, %v", tt.answer, got, err)
 		}
 		srv.Close()
+	}
+}
+
+// tooLong gives its error together with the last bytes, as the check of a file in quarantine does.
+type tooLong struct{ left int }
+
+var errTooLong = errors.New("not this file")
+
+func (l *tooLong) Read(p []byte) (int, error) {
+	n := min(len(p), l.left)
+	if l.left -= n; l.left == 0 {
+		return n, errTooLong
+	}
+	return n, nil
+}
+
+func (l *tooLong) Size() int64 { return 1000 }
+
+func TestCreateKeepsTheReason(t *testing.T) {
+	s := fake(t, func(http.ResponseWriter, *http.Request) {})
+	if err := s.Create(t.Context(), storage.NewKey(), &tooLong{1001}); !errors.Is(err, errTooLong) {
+		t.Error(err)
 	}
 }

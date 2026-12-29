@@ -44,15 +44,24 @@ type memory struct {
 	fail     error  // of Create, after the bytes
 	complete func() // after an object is stored, before Create returns
 	noDelete bool
+	size     int64 // what the reader of the last Create said, see storage.Sized
 	// The argument of the last RemoveUnfinished.
 	unfinished time.Time
 }
 
 func (m *memory) Create(ctx context.Context, key string, r io.Reader) error {
+	sized, ok := r.(storage.Sized)
+	if !ok {
+		return errors.New("the store cannot know the size")
+	}
+	size := sized.Size()
 	data, err := io.ReadAll(storage.Input(ctx, r))
 	if err != nil {
 		return err
 	}
+	m.mu.Lock()
+	m.size = size
+	m.mu.Unlock()
 	if m.fail != nil {
 		return m.fail
 	}
@@ -169,8 +178,8 @@ func TestUpload(t *testing.T) {
 	if a.body["state"] != "QUARANTINED" || a.body["upload"] != nil || object["bytes"] != 50000.0 || fmt.Sprint(object["digest"]) != "map[algorithm:sha256 value:"+digest+"]" {
 		t.Errorf("stored: %s", a.Body)
 	}
-	if keys := u.store.keys(); len(keys) != 1 || string(u.store.objects[keys[0]]) != data {
-		t.Errorf("%d files in the store", len(keys))
+	if keys := u.store.keys(); len(keys) != 1 || string(u.store.objects[keys[0]]) != data || u.store.size != 50000 {
+		t.Errorf("%d files in the store, the last with %d bytes", len(keys), u.store.size)
 	}
 	var jobs, event string
 	if err := u.db.QueryRow(t.Context(), `SELECT (SELECT string_agg(kind || ' ' || scanner || ' ' || status, ', ') FROM jobs WHERE submission_id = $1),
@@ -207,7 +216,7 @@ func TestTwoUploadsAtTheSameTime(t *testing.T) {
 	expect(t, "second", call(t, u, "ada:staff", "PUT", contentOf(id), "second"), 409, "upload_in_progress")
 	expect(t, "first", end(), 200, "")
 	keys := u.store.keys()
-	if len(keys) != 1 || string(u.store.objects[keys[0]]) != "first" || u.objects(t) != 1 {
+	if len(keys) != 1 || u.store.size != -1 || string(u.store.objects[keys[0]]) != "first" || u.objects(t) != 1 {
 		t.Errorf("%d files in the store, %d records", len(keys), u.objects(t))
 	}
 }

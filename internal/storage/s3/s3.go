@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	partSize = 16 << 20 // how much of an upload is kept in memory
-	maxParts = 10_000   // what S3 allows
+	partSize = 5 << 20 // how much of an upload is kept in memory. S3 allows no smaller part.
+	maxParts = 10_000  // what S3 allows
 )
 
 // Config names a bucket and how to reach it.
@@ -82,7 +82,11 @@ func (s *Store) Create(ctx context.Context, key string, r io.Reader) error {
 	case minio.ToErrorResponse(err).StatusCode != http.StatusNotFound:
 		return fmt.Errorf("s3: %w", err)
 	}
-	err := s.create(ctx, key, storage.Input(ctx, r))
+	size := int64(-1)
+	if known, ok := r.(storage.Sized); ok {
+		size = known.Size()
+	}
+	err := s.create(ctx, key, storage.Input(ctx, r), size)
 	if minio.ToErrorResponse(err).StatusCode == http.StatusPreconditionFailed {
 		return storage.ErrExists
 	}
@@ -93,15 +97,28 @@ func (s *Store) Create(ctx context.Context, key string, r io.Reader) error {
 }
 
 // create does what the client's PutObject does for a stream of unknown length. That one takes
-// io.ErrUnexpectedEOF for the end of the data and does not send the condition when it completes the upload.
-func (s *Store) create(ctx context.Context, key string, in io.Reader) (err error) {
+// io.ErrUnexpectedEOF for the end of the data and does not send the condition when it completes the upload. size is -1
+// if it is not known.
+func (s *Store) create(ctx context.Context, key string, in io.Reader, size int64) (err error) {
 	opts := minio.PutObjectOptions{ContentType: "application/octet-stream"}
 	opts.SetMatchETagExcept("*") // If-None-Match: * creates the object only if there is none
 
-	buf := make([]byte, partSize)
+	// Never use this buffer for another upload: after an error, the client can still read it for a moment.
+	small := size >= 0 && size < partSize
+	need := int64(partSize)
+	if small {
+		need = size + 1 // to see the end
+	}
+	buf := make([]byte, need)
 	n, last, err := fill(in, buf)
 	if err != nil {
 		return err
+	}
+	if small && !last { // the parts would be too small for S3
+		if _, err := in.Read(buf[:1]); err != nil && !errors.Is(err, io.EOF) { // fill leaves out an error that comes with the last byte
+			return err
+		}
+		return fmt.Errorf("longer than %d bytes", size)
 	}
 	if last { // it fits in one request
 		_, err := s.client.PutObject(ctx, s.bucket, key, bytes.NewReader(buf[:n]), int64(n), "", "", opts)

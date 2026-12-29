@@ -239,6 +239,9 @@ func check(r io.Reader, want queue.Object) io.Reader {
 	return &checked{r: r, want: want, sum: sha256.New()}
 }
 
+// Size is for storage.Sized.
+func (c *checked) Size() int64 { return c.want.Bytes }
+
 func (c *checked) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n += int64(n)
