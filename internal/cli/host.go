@@ -377,7 +377,7 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 				fmt.Fprintf(out, "  %q\n", g)
 			}
 			if len(m.Blocked) > 0 {
-				fmt.Fprintf(out, "These %d users are blocked. Their new accounts are not, so block them at the provider, or again after their first sign-in:\n", len(m.Blocked))
+				fmt.Fprintf(out, "These %d users are blocked. A new account of theirs is blocked only if it has the same email address. Otherwise block them at the provider, or again after their first sign-in:\n", len(m.Blocked))
 				for _, name := range m.Blocked {
 					fmt.Fprintf(out, "  %q\n", name)
 				}

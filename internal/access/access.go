@@ -118,13 +118,13 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 	var email string
 	var blocked, used, inUse, moved bool
 	var tokenAt *time.Time
-	var tokenGroups []string
+	var tokenGroups, addresses []string
 	read := func() error {
 		return db.QueryRow(ctx, `
 			SELECT id, coalesce(name, ''), coalesce(email, ''), blocked_at IS NOT NULL, token_at, token_groups,
-				coalesce(used_at > clock_timestamp() - make_interval(secs => $4), false), `+sourceInUse+`, moved_at IS NOT NULL
+				coalesce(used_at > clock_timestamp() - make_interval(secs => $4), false), `+sourceInUse+`, moved_at IS NOT NULL, ARRAY(SELECT address FROM user_addresses WHERE user_id = w.id)
 			FROM users w WHERE issuer = $1 AND claim = $2 AND subject = $3`,
-			t.Issuer, t.Claim, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used, &inUse, &moved)
+			t.Issuer, t.Claim, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used, &inUse, &moved, &addresses)
 	}
 	err := read()
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -145,6 +145,11 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 	}
 	if err != nil {
 		return User{}, fmt.Errorf("identify user: %w", err)
+	}
+	if inUse && t.Email != "" && !slices.Contains(addresses, sameAddress(t.Email)) { // also of a blocked user: it blocks their next account
+		if blocked, err = signedInWith(ctx, db, u.ID, t.Email); err != nil {
+			return User{}, fmt.Errorf("identify user: %w", err)
+		}
 	}
 	if blocked {
 		return u, ErrBlocked
@@ -372,13 +377,13 @@ func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error 
 // ErrHostBlock means that a command on the host has blocked the user. Only the host can undo that.
 var ErrHostBlock = errors.New("the user was blocked on the host")
 
-// SetBlocked blocks a user for an admin, or undoes the block of an admin, and records it. Blocking ends all sessions.
+// SetBlocked blocks a user for an admin, or undoes the block of an admin or of addAddresses, and records it. Blocking ends all sessions.
 func SetBlocked(ctx context.Context, tx pgx.Tx, user string, block bool, by audit.Source) error {
 	if err := lockUser(ctx, tx, user, false); err != nil {
 		return fmt.Errorf("block user: %w", err)
 	}
 	var blocked, onHost bool
-	err := tx.QueryRow(ctx, "SELECT blocked_at IS NOT NULL, blocked_by IS NULL FROM users WHERE id = $1", user).Scan(&blocked, &onHost)
+	err := tx.QueryRow(ctx, "SELECT blocked_at IS NOT NULL, blocked_by IS NULL AND blocked_for IS NULL FROM users WHERE id = $1", user).Scan(&blocked, &onHost)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrUnknownUser
 	}
@@ -399,7 +404,7 @@ func SetBlocked(ctx context.Context, tx pgx.Tx, user string, block bool, by audi
 			return ErrHostBlock
 		}
 		action = "user.unblock"
-		_, err = tx.Exec(ctx, "UPDATE users SET blocked_at = NULL, blocked_by = NULL WHERE id = $1", user)
+		_, err = tx.Exec(ctx, "UPDATE users SET blocked_at = NULL, blocked_by = NULL, blocked_for = NULL WHERE id = $1", user)
 	}
 	if err != nil {
 		return fmt.Errorf("block user: %w", err)
@@ -436,8 +441,8 @@ func Block(ctx context.Context, db *pgxpool.Pool, who string, block bool, by aud
 			return audit.Event{}, err
 		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE users SET blocked_by = NULL,
-				blocked_at = CASE WHEN $2 THEN CASE WHEN blocked_by IS NULL THEN coalesce(blocked_at, now()) ELSE now() END END WHERE id = $1`, found[0].ID, block); err != nil {
+			UPDATE users SET blocked_by = NULL, blocked_for = NULL,
+				blocked_at = CASE WHEN $2 THEN CASE WHEN blocked_by IS NULL AND blocked_for IS NULL THEN coalesce(blocked_at, now()) ELSE now() END END WHERE id = $1`, found[0].ID, block); err != nil {
 			return audit.Event{}, err
 		}
 		if block { // unblocked later, the user has to sign in again

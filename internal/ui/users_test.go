@@ -96,9 +96,11 @@ func TestCreateUser(t *testing.T) {
 		status                   int
 		says                     string
 	}{
-		"alone":         {bothWays, "username=+jane+&name=Jane&same=no&same_person_chosen=" + aProviderID, created, `{"name":"Jane","username":"jane"}`, 200, shown},
-		"same person":   {bothWays, "username=jane&name=Jane&email=j@example.org&same=yes&same_person_chosen=" + aProviderID, created, `{"email":"j@example.org","name":"Jane","same_person":"u-1","username":"jane"}`, 200, shown},
-		"typed":         {bothWays, "username=jane&name=Jane&same=yes&same_person=ada", created, `{"name":"Jane","same_person":"u-1","username":"jane"}`, 200, shown},
+		"alone":       {bothWays, "username=+jane+&name=Jane&same=no&same_person_chosen=" + aProviderID, created, `{"name":"Jane","username":"jane"}`, 200, shown},
+		"same person": {bothWays, "username=jane&name=Jane&email=j@example.org&same=yes&same_person_chosen=" + aProviderID, created, `{"email":"j@example.org","name":"Jane","same_person":"u-1","username":"jane"}`, 200, shown},
+		"typed":       {bothWays, "username=jane&name=Jane&same=yes&same_person=ada", created, `{"name":"Jane","same_person":"u-1","username":"jane"}`, 200, shown},
+		"blocked at once": {onlyLocal, "username=jane&name=Jane&email=a@example.org", strings.Replace(created, `,"setup_code":`, `,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_for":{"id":"u-1","name":"Ada","source":"https://sso"},"setup_code":`, 1),
+			`{"email":"a@example.org","name":"Jane","username":"jane"}`, 200, shown + " Blocked on 4 Dec 2026, same email address as Ada The code only works after you unblock this user"},
 		"no provider":   {onlyLocal, "username=jane&name=Jane", created, `{"name":"Jane","username":"jane"}`, 200, shown},
 		"empty":         {bothWays, "", "", "", 422, "Add a local user Name Enter a name Username Cannot be changed later Enter a username Email, optional Other account"},
 		"nobody chosen": {bothWays, "username=jane&name=Jane&same=yes", "", "", 422, "Choose a user"},
@@ -166,6 +168,9 @@ func TestShowUser(t *testing.T) {
 	says, _ = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z"`, bothWays, "")
 	has(t, "blocked on the host", says, "Blocked on 4 Dec 2026 by a command on the host")
 	hasNot(t, "blocked on the host", says, "Unblock")
+	says, _ = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_for":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "")
+	has(t, "blocked by address", says, "Blocked on 4 Dec 2026, same email address as Ada", "Unblock")
+	hasNot(t, "blocked by address", says, "on the host", " by ")
 }
 
 // A role can be revoked on the page of its user, after a question. One that comes from a group cannot.

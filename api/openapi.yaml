@@ -2753,7 +2753,7 @@ components:
           items: {$ref: "#/components/schemas/UserId"}
     LocalUser:
       type: object
-      required: [id, name, source, username, email, same_person, state, setup_code_expires_at, blocked, blocked_at, blocked_by, created_at, last_used_at]
+      required: [id, name, source, username, email, same_person, state, setup_code_expires_at, blocked, blocked_at, blocked_by, blocked_for, created_at, last_used_at]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name: {$ref: "#/components/schemas/LocalUserName"}
@@ -2773,10 +2773,11 @@ components:
         blocked: {type: boolean}
         blocked_at: {type: [string, "null"], format: date-time}
         blocked_by:
-          description: Who blocked the user. `null` if it was a command on the host, which only the host can undo, or if the user is not blocked.
+          description: Who blocked the user. `null` if the user is not blocked, if `blocked_for` is set, or if it was a command on the host, which only the host can undo.
           oneOf:
             - $ref: "#/components/schemas/User"
             - type: "null"
+        blocked_for: {$ref: "#/components/schemas/BlockedFor"}
         created_at: {type: string, format: date-time}
         last_used_at: {type: [string, "null"], format: date-time, description: "The last request of the user, exact to about a minute"}
     Username:
@@ -2785,7 +2786,7 @@ components:
       description: "1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`. It cannot be changed or used again."
       examples: [jane]
     LocalUserName: {type: string, minLength: 1, maxLength: 255, description: Display name. It is not unique., examples: [Jane Example]}
-    LocalUserEmail: {type: string, minLength: 3, maxLength: 255, description: "Only to tell people apart. Packstation sends no email.", examples: [jane@example.org]}
+    LocalUserEmail: {type: string, minLength: 3, maxLength: 255, description: "Accounts with the same address count as one person for own uploads. Packstation sends no email.", examples: [jane@example.org]}
     SetupCodeValue:
       type: string
       minLength: 28
@@ -2918,7 +2919,7 @@ components:
 
     UserAccess:
       type: object
-      required: [user, email, last_used_at, other_accounts, blocked, blocked_at, blocked_by, disabled, groups, groups_as_of, permissions, grants]
+      required: [user, email, last_used_at, other_accounts, blocked, blocked_at, blocked_by, blocked_for, disabled, groups, groups_as_of, permissions, grants]
       properties:
         user: {$ref: "#/components/schemas/User"}
         email: {type: [string, "null"]}
@@ -2927,10 +2928,11 @@ components:
         blocked: {type: boolean, description: "`true`: every request of the user is refused, whatever the permissions say"}
         blocked_at: {type: [string, "null"], format: date-time}
         blocked_by:
-          description: Who blocked the user. `null` if it was a command on the host, which only the host can undo, or if the user is not blocked.
+          description: Who blocked the user. `null` if the user is not blocked, if `blocked_for` is set, or if it was a command on the host, which only the host can undo.
           oneOf:
             - $ref: "#/components/schemas/User"
             - type: "null"
+        blocked_for: {$ref: "#/components/schemas/BlockedFor"}
         disabled: {type: boolean, description: "`true`: the user is a service account that was turned off. Its requests are refused, too."}
         groups:
           type: array
@@ -3049,9 +3051,15 @@ components:
               items: {$ref: "#/components/schemas/Grant"}
             other_accounts: {$ref: "#/components/schemas/OtherAccounts"}
     LastUsedAt: {type: [string, "null"], format: date-time, description: "Time of the last request, accurate to about a minute. Background requests of an open page don't count. `null` if there was no request yet."}
+    BlockedFor:
+      description: The user was blocked automatically because this account was blocked and has the same email address. An admin can undo it. `null` for every other block.
+      oneOf:
+        - $ref: "#/components/schemas/FoundUser"
+        - type: "null"
+
     OtherAccounts:
       type: array
-      description: Other accounts of the same person
+      description: Other accounts of the same person that an admin has connected
       items: {$ref: "#/components/schemas/User"}
 
     Digest:
@@ -3195,16 +3203,17 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Authorization"
             - type: "null"
-        own_upload: {type: boolean, description: "Whether this counts as your own upload: you need `submissions:release-own` to release it. Also `true` if another account of yours uploaded it, or a service account you are responsible for, or could be responsible for if your token has no groups claim. Only with `submissions:release` for this file."}
+        own_upload: {type: boolean, description: "Whether this counts as your own upload: you need `submissions:release-own` to release it. Also `true` if another account of yours or one with the same email address uploaded it, or a service account you are responsible for, or could be responsible for if your token has no groups claim. Only with `submissions:release` for this file."}
         own_upload_reason:
           type: string
           description: |
             Why `own_upload` is `true`, otherwise left out. More values can be added, so handle unknown ones like `account`.
 
             - `account`: it was uploaded with your account, another account of yours or a service account you are responsible for.
+            - `same_address`: it was uploaded with an account that has or had the same email address as one of your accounts, or with a service account that such an account is responsible for.
             - `source_not_in_use`: the uploader, or a user or group responsible for the service account, belongs to an identity provider that isn't configured any more, or hasn't signed in since the address of the provider was changed. Accounts that are connected with them count too. Such a file counts as an own upload of every user.
             - `connection_not_in_use`: your local user is connected with an account of such an identity provider, so the file could be an upload of your new account there. This applies until an admin connects the new account. If the connection was removed, it only applies to files from before.
-          examples: [account, source_not_in_use, connection_not_in_use]
+          examples: [account, same_address, source_not_in_use, connection_not_in_use]
         release_id:
           description: The newest release, also if it has ended; `null` until the file is released
           oneOf:

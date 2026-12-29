@@ -51,23 +51,26 @@ type LocalUser struct {
 	Blocked    bool       `json:"blocked"`
 	BlockedAt  *time.Time `json:"blocked_at"`
 	BlockedBy  *Person    `json:"blocked_by"`
+	BlockedFor *Found     `json:"blocked_for"` // the account with the same email address, if that is why
 	CreatedAt  time.Time  `json:"created_at"`
 	UsedAt     *time.Time `json:"last_used_at"`
 }
 
 var selectLocalUsers = `
 	SELECT u.id, u.name, u.issuer, u.subject, u.email, CASE WHEN l.password IS NULL THEN 'not_set_up' ELSE 'ready' END, l.setup_expires_at,
-		u.blocked_at, u.created_at, u.used_at, ` + PersonColumns("p") + `, ` + PersonColumns("b") + `
-	FROM local_users l JOIN users u ON u.id = l.user_id LEFT JOIN users b ON b.id = u.blocked_by
+		u.blocked_at, u.created_at, u.used_at, ` + PersonColumns("p") + `, ` + PersonColumns("b") + `, ` + PersonColumns("f") + `, f.email
+	FROM local_users l JOIN users u ON u.id = l.user_id LEFT JOIN users b ON b.id = u.blocked_by LEFT JOIN users f ON f.id = u.blocked_for
 		LEFT JOIN same_persons s ON s.local_user = u.id AND s.until IS NULL LEFT JOIN users p ON p.id = s.user_id`
 
 func scanLocalUser(row pgx.CollectableRow) (LocalUser, error) {
 	var u LocalUser
-	var same, by [4]*string
+	var same, by, of [4]*string
+	var email *string
 	err := row.Scan(&u.ID, &u.Name, &u.Source, &u.Username, &u.Email, &u.State, &u.SetupEnds, &u.BlockedAt, &u.CreatedAt, &u.UsedAt,
-		&same[0], &same[1], &same[2], &same[3], &by[0], &by[1], &by[2], &by[3])
+		&same[0], &same[1], &same[2], &same[3], &by[0], &by[1], &by[2], &by[3], &of[0], &of[1], &of[2], &of[3], &email)
 	u.Blocked = u.BlockedAt != nil
 	u.SamePerson, u.BlockedBy = NewPerson(same[0], same[1], same[2], same[3]), NewPerson(by[0], by[1], by[2], by[3])
+	u.BlockedFor = blockedFor(NewPerson(of[0], of[1], of[2], of[3]), email)
 	return u, err
 }
 
@@ -113,7 +116,8 @@ func (u LocalUser) event(action string, by audit.Source) audit.Event {
 // NewLocalUser is a local user to add. Email and SamePerson are empty for none.
 type NewLocalUser struct{ Username, Name, Email, SamePerson string }
 
-// AddLocalUser creates a local user and records it. It returns the setup code, which is stored nowhere.
+// AddLocalUser creates a local user and records it. It returns the setup code, which is stored nowhere. The user is blocked
+// at once if the email address belongs to a blocked account.
 func AddLocalUser(ctx context.Context, tx pgx.Tx, n NewLocalUser, by audit.Source) (u LocalUser, code string, err error) {
 	if !ValidUsername(n.Username) {
 		return LocalUser{}, "", errors.New("a username has 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and starts with a letter or digit")
@@ -138,7 +142,14 @@ func AddLocalUser(ctx context.Context, tx pgx.Tx, n NewLocalUser, by audit.Sourc
 	if u, err = ReadLocalUser(ctx, tx, user); err != nil {
 		return LocalUser{}, "", err
 	}
-	return u, code, audit.Record(ctx, tx, u.event("local_user.create", by))
+	if err := audit.Record(ctx, tx, u.event("local_user.create", by)); err != nil || n.Email == "" {
+		return u, code, err
+	}
+	if err := addAddresses(ctx, tx, user, []string{n.Email}, by); err != nil { // no lock: nobody else sees this user yet
+		return LocalUser{}, "", err
+	}
+	u, err = ReadLocalUser(ctx, tx, user)
+	return u, code, err
 }
 
 // connect names the user of the provider that is the same person, or none.
@@ -173,7 +184,8 @@ type LocalUserChange struct {
 	Blocked           *bool
 }
 
-// ChangeLocalUser changes a local user and records it. Blocking ends all sessions.
+// ChangeLocalUser changes a local user and records it. Blocking ends all sessions. An email address can block the user, see
+// addAddresses. For the account of the admin that is ErrOwnBlock.
 func ChangeLocalUser(ctx context.Context, tx pgx.Tx, user string, c LocalUserChange, by audit.Source) (LocalUser, error) {
 	if err := lockLocalUser(ctx, tx, user); err != nil {
 		return LocalUser{}, err
@@ -200,11 +212,15 @@ func ChangeLocalUser(ctx context.Context, tx pgx.Tx, user string, c LocalUserCha
 			return LocalUser{}, err
 		}
 	}
-	if c.Blocked == nil {
-		return after, nil
+	if c.Email != nil && *c.Email != "" {
+		if err := addAddresses(ctx, tx, user, []string{*c.Email}, by); err != nil {
+			return LocalUser{}, err
+		}
 	}
-	if err := SetBlocked(ctx, tx, user, *c.Blocked, by); err != nil {
-		return LocalUser{}, err
+	if c.Blocked != nil {
+		if err := SetBlocked(ctx, tx, user, *c.Blocked, by); err != nil {
+			return LocalUser{}, err
+		}
 	}
 	return ReadLocalUser(ctx, tx, user)
 }
@@ -309,6 +325,7 @@ type account struct {
 	Groups       []string  // all of them, those of the provider from its newest token. If no token named them, also the missing ones.
 	Since, Until time.Time // the uploads that it counts for: all, or those from the time of connections that have ended
 	Away         bool      // it is from a source that is not in use
+	SameAddress  bool      // an email address connects the two, and not only an admin
 }
 
 func (a account) counts(upload time.Time) bool {
@@ -330,7 +347,10 @@ const connections = `(
 	UNION ALL SELECT a.local_user, b.local_user, true, greatest(a.since, b.since), least(a.until, b.until)
 		FROM ` + connection + ` a JOIN ` + connection + ` b ON b.user_id = a.user_id AND b.local_user <> a.local_user)`
 
-const connection = `(SELECT local_user, user_id, CASE WHEN until IS NULL THEN '0001-01-01' ELSE since END AS since, coalesce(until, '9999-01-01') AS until FROM same_persons)` // Go has no infinity
+const connection = `(SELECT local_user, user_id, CASE WHEN until IS NULL THEN '0001-01-01 00:00Z' ELSE since END AS since, coalesce(until, '9999-01-01 00:00Z') AS until FROM same_persons)`
+
+// The same in Go, which has no infinity.
+var always, never = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // connected returns the accounts that are connected now with each of these users.
 func connected(ctx context.Context, db querier, users []string) (map[string][]Person, error) {
@@ -352,15 +372,29 @@ func connected(ctx context.Context, db querier, users []string) (map[string][]Pe
 	return all, nil
 }
 
-// otherAccounts returns the accounts that are or were connected with a user. The first one is that of the newest connection
-// of a local user with a provider, if there is one.
+// otherAccounts returns the accounts that count as the same person: those that are or were connected with a user, those with
+// the same email address, and those connected with them. An address never leads to another address, or a stranger could
+// make two others one person. The first one is that of the newest connection of a local user with a provider, if there is
+// one.
 func otherAccounts(ctx context.Context, db querier, user string) ([]account, error) {
 	rows, err := db.Query(ctx, `
+		WITH near AS (
+			SELECT $1::text AS id, false AS local, $2::timestamptz AS since, $3::timestamptz AS until
+			UNION ALL SELECT id, local, since, until FROM `+connections+` o WHERE one = $1
+		), addressed AS (
+			SELECT DISTINCT b.user_id AS id, n.since, n.until
+			FROM near n JOIN user_addresses a ON a.user_id = n.id JOIN user_addresses b ON b.address = a.address AND b.user_id <> n.id
+		), other AS (
+			SELECT id, local, since, until, false AS same_address FROM near
+			UNION ALL (
+				SELECT id, false, since, until, true FROM addressed
+				UNION SELECT o.id, false, greatest(n.since, o.since), least(n.until, o.until), true FROM addressed n JOIN `+connections+` o ON o.one = n.id)
+		)
 		SELECT w.id, ARRAY(SELECT unnest(w.token_groups) UNION SELECT group_name FROM group_members m WHERE m.user_id = w.id OR m.member_group = ANY (w.token_groups)) ||
 				CASE WHEN w.token_groups IS NULL AND w.issuer NOT IN ('local', 'service') THEN `+missingGroups+` END,
-			o.since, o.until, NOT `+UserInUse+`
-		FROM `+connections+` o JOIN users w ON w.id = o.id WHERE o.one = $1
-		ORDER BY o.local, o.until < '9999-01-01', o.since DESC`, user)
+			o.since, o.until, NOT `+UserInUse+`, o.same_address
+		FROM other o JOIN users w ON w.id = o.id WHERE o.id <> $1
+		ORDER BY o.same_address, o.local, o.until < $3, o.since DESC`, user, always, never)
 	if err != nil {
 		return nil, fmt.Errorf("read other accounts: %w", err)
 	}

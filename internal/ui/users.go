@@ -13,10 +13,14 @@ import (
 
 // blocking says whether a user is blocked, and who did it.
 type blocking struct {
-	Blocked   bool       `json:"blocked"`
-	BlockedAt *time.Time `json:"blocked_at"`
-	BlockedBy *person    `json:"blocked_by"` // nil: a command on the host
+	Blocked    bool       `json:"blocked"`
+	BlockedAt  *time.Time `json:"blocked_at"`
+	BlockedBy  *person    `json:"blocked_by"`  // nil: a command on the host, or BlockedFor is set
+	BlockedFor *person    `json:"blocked_for"` // a blocked account with the same email address, if that is why
 }
+
+// OnHost reports whether only a command on the host can undo the block.
+func (b blocking) OnHost() bool { return b.Blocked && b.BlockedBy == nil && b.BlockedFor == nil }
 
 // localUser is a user who signs in with a password of Packstation.
 type localUser struct {
