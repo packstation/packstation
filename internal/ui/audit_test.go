@@ -196,3 +196,12 @@ func TestAuditNames(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditAudience(t *testing.T) {
+	for uploader, want := range map[bool]string{true: "Uploader, research, usr_1", false: "research, usr_1"} {
+		got := (&ui{}).detail(map[string]any{"uploader": uploader, "groups": []any{"research"}, "users": []any{"usr_1"}})
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}

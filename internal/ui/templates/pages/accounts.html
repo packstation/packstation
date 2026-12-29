@@ -8,5 +8,5 @@
 <td data-label="Responsible" class="wide-only"><span>{{.ResponsibleNames}}</span></td>
 <td data-label="Role">{{with .Roles}}<span>{{.}}</span>{{else}}<span class="muted">None</span>{{end}}</td>
 <td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td></tr>
-{{end}}</tbody></table>
+{{end}}</tbody></table>{{template "zone"}}
 {{template "turn" .Page}}{{else if .Page.Total}}<div class="blank"><h2>Nothing found</h2></div>{{else}}<div class="blank"><h2>No service accounts yet</h2><p>For programs that upload or release files with the API</p></div>{{end}}{{end}}

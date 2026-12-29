@@ -162,18 +162,35 @@ func (m *me) canReject(f file) bool {
 	return (f.undecided() || slices.Contains([]string{"INSPECTION_FAILED", "RELEASING", "RELEASE_FAILED"}, f.State)) && m.can("submissions:reject") && m.Uploads.covers(f)
 }
 
-// Risk is what a releaser has to know before anything else.
-func (p filePage) Risk() string {
-	switch {
-	case p.mine():
-		return "Release your own file"
-	case visible(p.Name) != p.Name:
-		return "Release file with misleading name"
-	}
+func (p filePage) misleading() bool { return visible(p.Name) != p.Name }
+
+// scanRisk is the result of the scan, empty if it is good.
+func (p filePage) scanRisk() string {
 	if s := p.Scan(); s != nil && s.Tone != "ok" {
 		return s.Text
 	}
-	switch {
+	return ""
+}
+
+// Risk is what a releaser has to know before anything else.
+func (p filePage) Risk() string {
+	name := "file"
+	if p.mine() {
+		name = "your own file"
+	}
+	switch scan := p.scanRisk(); {
+	case scan != "":
+		if p.mine() {
+			scan += ", " + name
+		}
+		if p.misleading() {
+			scan += ", misleading name"
+		}
+		return scan
+	case p.misleading():
+		return "Release " + name + " with misleading name"
+	case p.mine():
+		return "Release " + name
 	case p.away():
 		return "The identity provider of the uploader was removed or changed"
 	case p.unclear():
@@ -193,7 +210,7 @@ func (p filePage) Go() string {
 	switch {
 	case p.mine():
 		return "Release Your Own File"
-	case visible(p.Name) != p.Name:
+	case p.misleading() && p.scanRisk() == "":
 		return "Release File with Misleading Name"
 	case p.Risk() != "":
 		return "Release Anyway"

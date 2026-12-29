@@ -156,7 +156,7 @@ func (u *ui) signInLocal(v *visit) error {
 			other = fmt.Sprintf("Users of %s choose \"%[1]s\" first.", visible(m.Directories[at].Name))
 		}
 	} else {
-		sent["source"], wrong = f.Source, wrong+"."
+		sent["source"], wrong = f.Source, wrong+" before you try again. After a few wrong attempts, you have to wait."
 		if m.Local {
 			other = "Local users choose \"Local user\" first."
 		}

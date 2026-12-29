@@ -228,7 +228,7 @@ Packstation reads users and their groups again every 5 minutes while they use it
 
 Packstation sends only a few wrong passwords per user to the directory, so that an attacker can't lock accounts with it. After that, sign-in is blocked for this user until the failed attempts expire. A browser in which the user has signed in before has an attempt of its own.
 
-With Active Directory, you normally don't need `failedSignIns`. Packstation reads the lockout policy of the domain and stays below its threshold. OpenLDAP doesn't provide its policy this way. If yours locks accounts after 3 or fewer wrong passwords, or counts them for longer than an hour, change [`failedSignIns`](configuration.md#ldap-directory).
+With Active Directory, you normally don't need `failedSignIns`. Packstation reads the lockout policy of the domain and stays below its threshold. OpenLDAP doesn't provide its policy this way. If yours locks accounts after 3 or fewer wrong passwords, or counts them for longer than an hour, change [`failedSignIns`](configuration.md#ldap-directory). If yours doesn't lock accounts, `failedSignIns.max` can be higher, for example 10.
 
 If a user is blocked by failed sign-ins, the page of the user in **Administration > Users** shows it, and an admin can select **Reset** there. In the API, it is `DELETE /api/v1/users/{id}/failed-sign-ins`.
 

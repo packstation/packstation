@@ -19,5 +19,5 @@
 <td data-label="State"><span>{{template "state" .Condition}}{{range .Notes}}<small>{{.}}</small>{{end}}</span></td>
 {{if .Contact}}<td data-label="Last contact"><span><span class="value">{{.LastContact}}</span>{{with .UsedFrom}}<small class="value">{{visible .}}</small>{{end}}</span></td>{{else}}<td></td>{{end}}
 <td class="end"><div class="row ends">{{if not $.Page.Off}}<a class="btn" href="{{$.Page.With "token" .ID}}" aria-label="New join token for {{visible .Name}}">New join token</a>{{end}}<a class="btn away" href="{{$.Page.With "remove" .ID}}" aria-label="Remove {{visible .Name}}" title="Remove {{visible .Name}}">{{template "icon" "bin"}}</a></div></td></tr>
-{{end}}</tbody></table>
+{{end}}</tbody></table>{{template "zone"}}
 {{template "turn" .}}{{else if .Total}}<div class="blank"><h2>Nothing found</h2></div>{{end}}{{end}}{{end}}

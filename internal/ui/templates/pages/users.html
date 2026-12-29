@@ -8,6 +8,6 @@
 <td data-label="Role">{{template "held" .Roles}}</td>
 <td{{if .Condition}} data-label="State"{{else}} class="usual"{{end}}>{{with .Condition}}{{template "state" .}}{{else}}<span class="muted">Active</span>{{end}}</td>
 <td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td></tr>
-{{end}}</tbody></table>
+{{end}}</tbody></table>{{template "zone"}}
 {{template "turn" .}}
 {{else}}<div class="blank"><h2>Nothing found</h2></div>{{end}}{{end}}{{end}}

@@ -327,8 +327,12 @@ func (u *ui) detail(v any) string {
 		return strings.Join(all, ", ")
 	case map[string]any:
 		var all []string
-		for _, one := range v {
-			if s := u.detail(one); s != "" {
+		for key, one := range v {
+			if yes, ok := one.(bool); ok && key == "uploader" { // of an audience
+				if yes {
+					all = append(all, "Uploader")
+				}
+			} else if s := u.detail(one); s != "" {
 				all = append(all, s)
 			}
 		}

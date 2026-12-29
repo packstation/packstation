@@ -163,8 +163,11 @@ func notYAML(err error) error {
 	for _, message := range wrong.Errors {
 		if goType.MatchString(message) {
 			message = goType.ReplaceAllString(message, " is not a setting here")
-		} else if before, _, ok := strings.Cut(message, " into "); ok { // what follows is a type in this program
+		} else if before, goal, ok := strings.Cut(message, " into "); ok { // what follows is a type in this program
 			message = yamlTypes.Replace(strings.Replace(before, "cannot unmarshal", "wrong kind of value:", 1))
+			if goal == "time.Duration" {
+				message += ". Use hours or minutes, for example 48h or 30m."
+			}
 		}
 		e.add("", message)
 	}

@@ -148,7 +148,7 @@ func TestShowDirectoryGroup(t *testing.T) {
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/groups/grp_2?delete")
 	has(t, "page", text(w), "ops Assign Role Rename Never seen in a sign-in Check the name for a typing error Members From single sign-on, as of the last sign-in of each person",
-		"Jade &lt;b&gt; jade@example.org 11:05 More members", "Used in Submitter Releaser, through Team, uploads from research")
+		"Jade &lt;b&gt; jade@example.org 11:05 Times in Europe/Berlin More members", "Used in Submitter Releaser, through Team, uploads from research")
 	has(t, "page", w.Body.String(), `href="/access/new?group=grp_2"`, `href="/access/users/u-3"`, `<a href="/access/groups/grp_1">Releaser, through`)
 	hasNot(t, "page", w.Body.String(), "Delete", "Add a user", "<dialog")
 	has(t, "rename", ask(h, "GET", "/access/groups/grp_2?rename").Body.String(), "Name this group", `action="/access/groups/grp_2/name"`)

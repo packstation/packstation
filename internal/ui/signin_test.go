@@ -255,8 +255,8 @@ func TestSignInDirectory(t *testing.T) {
 		status int
 		want   string
 	}{
-		{notLocal, 400, "Not signed in Check the username and the password. Local users choose &#34;Local user&#34; first. Username"},
-		{`422 {"code":"invalid","fields":[{"field":"password","message":"Use 1 to 255 characters."}]}`, 422, "Not signed in Check the username and the password. Local users"},
+		{notLocal, 400, "Not signed in Check the username and the password before you try again. After a few wrong attempts, you have to wait. Local users choose &#34;Local user&#34; first. Username"},
+		{`422 {"code":"invalid","fields":[{"field":"password","message":"Use 1 to 255 characters."}]}`, 422, "Not signed in Check the username and the password before you try again. After a few wrong attempts, you have to wait. Local users"},
 		{`429 {"code":"too_many_attempts"}`, 429, "Not signed in Too many attempts. Try again in 2 minutes, or ask an administrator. Local users choose &#34;Local user&#34; first."},
 		{unready, 503, "Sign-in with Lab &lt;b&gt; is unavailable Try again in a few minutes"},
 	} {

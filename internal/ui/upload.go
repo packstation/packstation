@@ -188,5 +188,5 @@ func (u *ui) showUpload(v *visit) error {
 	if err := v.me.need("submissions:create"); err != nil {
 		return err
 	}
-	return v.show(http.StatusOK, "upload", uploadTitle, uploadPage{f, round(u.MaxBytes), u.at(f.Upload.ExpiresAt, u.Now())})
+	return v.show(http.StatusOK, "upload", uploadTitle, uploadPage{f, round(u.MaxBytes), u.at(f.Upload.ExpiresAt, u.Now()) + f.Upload.ExpiresAt.In(u.Zone).Format(" MST")})
 }
