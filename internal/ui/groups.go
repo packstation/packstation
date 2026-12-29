@@ -200,6 +200,9 @@ func (u *ui) nameGroup(v *visit) error {
 	if err != nil {
 		return err
 	}
+	if g.Everyone() { // it has no page
+		return v.goTo("/access/groups")
+	}
 	text := strings.TrimSpace(in.Get("display_name"))
 	request := map[string]*string{"display_name": nil} // removes it
 	if text != "" {

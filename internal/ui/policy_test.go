@@ -144,6 +144,24 @@ func TestSavePolicyAsks(t *testing.T) {
 	}
 }
 
+// New uploads would wait for ever for a scanner that no worker has.
+func TestPolicyWithoutWorker(t *testing.T) {
+	const missing, want = `,"scanners_without_worker":["yara","sand\u202ebox"]`, "No worker scans with yara or sand[U&#43;202E]box Files wait until one does. Workers"
+	answers := map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle+missing), previewIt: strings.Replace(harmless, `,"scan_again"`, missing+`,"scan_again"`, 1)}
+	h, _, _ := newUI(t, answers)
+	w := ask(h, "GET", "/policy")
+	has(t, "in force", text(w), want)
+	has(t, "in force", w.Body.String(), `<a href="/workers">Workers</a>`)
+	draft := ask(h, "GET", "/policy/edit")
+	hasNot(t, "draft", text(draft), "No worker")
+	has(t, "preview", text(send(h, "/policy/edit", pressed(draft, "preview", draft18))), "Scan failed 3 "+want+" Preview")
+
+	answers[readPolicy] = inForce(t, "policy-17", first17, byElif, idle+`,"scanners_without_worker":[]`)
+	answers[previewIt] = strings.Replace(harmless, `,"scan_again"`, `,"scanners_without_worker":[],"scan_again"`, 1)
+	hasNot(t, "all have one", text(ask(h, "GET", "/policy")), "No worker")
+	hasNot(t, "all have one", text(send(h, "/policy/edit", pressed(draft, "preview", draft18))), "No worker")
+}
+
 // The second admin must see what the first one has changed, and can never replace it with one click.
 func TestTwoAdminsChangeThePolicy(t *testing.T) {
 	const edit, theirs = "/policy/edit", "suspicious: deny\ndefault: approval\nexpireAfter: 12h\n"

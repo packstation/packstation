@@ -74,7 +74,7 @@ Use the group names from the token of your identity provider, or `local:NAME` fo
 ### In the browser
 
 1. Open **Administration > Policy** and select **Change the policy**.
-2. Edit the document and select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. If the document has mistakes, they are listed above it.
+2. Edit the document and select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. If the document has mistakes, they are listed above it. If no worker has a scanner that the policy requires, the preview names it, because new uploads would wait for it.
 3. Select **Save as policy-2**. If the policy rejects or releases files, Packstation counts them again and asks you to confirm.
 
 The draft is only on this page. If you leave the page, it is lost. If another admin saves the policy in the meantime, your draft isn't saved. You see their version with the changed lines marked. Copy their changes into your draft if you want to keep them, then preview it again.

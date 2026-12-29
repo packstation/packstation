@@ -14,7 +14,7 @@
 <pre class="code" tabindex="0" aria-label="{{.Now.Version}}">{{range .Theirs}}{{if eq .Change "new"}}<ins>{{visible .Text}}</ins>{{else if eq .Change "gone"}}<del>{{visible .Text}}</del>{{else}}{{visible .Text}}{{end}}
 {{end}}</pre></section>{{end}}
 <section class="panel" aria-labelledby="waiting"><h2 id="waiting">Waiting files</h2>
-{{with .Effect}}<dl class="counts" data-previewed{{if not (or $.Page.Question $.Page.Refused)}} tabindex="-1" autofocus{{end}} aria-labelledby="waiting">{{template "counts" .Counts}}</dl>{{end}}
+{{with .Effect}}<dl class="counts" data-previewed{{if not (or $.Page.Question $.Page.Refused)}} tabindex="-1" autofocus{{end}} aria-labelledby="waiting">{{template "counts" .Counts}}</dl>{{with .NoWorker}}<div data-previewed>{{template "no-worker" .}}</div>{{end}}{{end}}
 {{if .Unchanged}}<p class="muted" role="status">Nothing has changed yet</p>{{end}}
 <div class="row"><button class="btn btn-primary" id="preview" form="draft" name="do" value="preview"{{if .Effect}} hidden{{end}}>Preview</button>
 {{- if .Effect}}<button class="btn btn-primary" id="save" form="draft" name="do" value="save" data-previewed>Save as {{.Next}}</button>{{end}}<a class="btn btn-stop" href="/policy">Discard draft</a></div></section></div></div>

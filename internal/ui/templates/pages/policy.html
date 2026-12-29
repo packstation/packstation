@@ -5,4 +5,5 @@
 <div class="stack"><div data-live="/policy">{{if or .Evaluate .Scan}}<section class="panel" aria-labelledby="waiting"><h2 id="waiting">Waiting files</h2><dl class="counts">
 {{- if .Evaluate}}<div><dt><span class="state">{{template "icon" "busy"}}Still to check with {{.Version}}</span><small>Cannot be released before that</small></dt><dd>{{.Evaluate}}</dd></div>{{end}}
 {{- if .Scan}}<div><dt>Wait for a new scan<small>After all new uploads</small></dt><dd>{{.Scan}}</dd></div>{{end}}</dl></section>{{end}}</div>
+{{with .NoWorker}}{{template "no-worker" .}}{{end}}
 <p class="help">Policy does not look at the answers in the Parcel Form</p></div></div>{{end}}{{end}}
