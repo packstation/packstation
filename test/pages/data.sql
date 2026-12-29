@@ -134,7 +134,15 @@ SELECT 'rel_' || replace(id, '_', ''), id, 'aut_' || id, 'none/' || id, created_
 INSERT INTO audit_events (id, time, actor_type, actor_id, actor_name, actor_source, action, result, submission_id, old_state, new_state, evaluation_id, reason, correlation_id)
 SELECT 'evt_' || w.id || n, w.created_at + (n - 1) * interval '1 minute', CASE WHEN by_person THEN 'user' ELSE 'system' END,
   CASE WHEN by_person THEN 'usr_james' END, CASE WHEN by_person THEN 'James Okafor' END, CASE WHEN by_person THEN 'https://sso.example.org' END,
-  'submission.state_changed', 'ok', w.id, states[n - 1], states[n], CASE WHEN states[n - 1] = 'EVALUATING' THEN 'evl_' || w.id END,
+  CASE WHEN n = 1 THEN 'submission.create'
+    WHEN states[n - 1] = 'RECEIVING' AND states[n] = 'QUARANTINED' THEN 'submission.store' WHEN states[n - 1] IN ('INSPECTION_FAILED', 'RELEASE_FAILED') AND states[n] IN ('QUARANTINED', 'RELEASING') THEN 'submission.retry'
+    WHEN states[n] = 'QUARANTINED' THEN 'submission.inspect_again'
+    WHEN states[n] = 'INSPECTING' THEN 'submission.inspect' WHEN states[n] = 'INSPECTION_FAILED' THEN 'submission.fail_inspection'
+    WHEN states[n] = 'EVALUATING' THEN 'submission.evaluate' WHEN states[n] = 'PENDING_RELEASE' THEN 'submission.hold'
+    WHEN states[n] = 'RELEASING' THEN 'submission.release' WHEN states[n] = 'RELEASE_FAILED' THEN 'submission.fail_release'
+    WHEN states[n] = 'REJECTED' THEN 'submission.reject' WHEN states[n] = 'CANCELLED' THEN 'submission.cancel'
+    WHEN states[n] = 'REVOKED' THEN 'release.revoke' WHEN states[n] = 'EXPIRED' THEN 'release.expire' ELSE 'release.create' END,
+  CASE WHEN states[n] IN ('INSPECTION_FAILED', 'RELEASE_FAILED') THEN 'failed' ELSE 'ok' END, w.id, states[n - 1], states[n], CASE WHEN states[n - 1] = 'EVALUATING' THEN 'evl_' || w.id END,
   CASE WHEN n = cardinality(states) THEN reason END, 'pages'
 FROM ways w, LATERAL generate_subscripts(states, 1) n,
   LATERAL (SELECT states[n] = 'REVOKED' OR coalesce(states[n - 1] = 'PENDING_RELEASE' OR states[n - 1] = 'INSPECTION_FAILED', false) AS by_person) p

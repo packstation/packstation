@@ -11,7 +11,7 @@
 <div class="row"><button class="btn btn-primary" type="submit">Add</button><a class="btn" href="{{$.Page.Back}}" data-close>Back</a></div>
 </form></dialog>{{end}}
 {{with .Naming}}{{template "naming" .}}{{end}}
-<form class="filters" role="search" action="/access/groups"><div class="field"><label for="q">Name</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><div class="row"><button class="btn" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/groups">Clear</a>{{end}}</div></form>
+<form class="find-line" role="search" action="/access/groups"><div class="field"><label for="q">Name</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><button class="btn" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/groups">Clear</a>{{end}}</form>
 {{if .Parts}}<table class="table"><caption class="vh">Groups</caption>
 <thead><tr><th scope="col">Name</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead>
 {{range .Parts}}<tbody><tr class="group"><th colspan="2" scope="rowgroup">{{.Name}}<small>{{.What}}</small></th></tr>

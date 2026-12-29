@@ -262,15 +262,16 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .filters { display: flex; flex-wrap: wrap; gap: var(--space-md); padding-block: var(--space-md); }
 .filters .field { width: 13.75rem; }
 .filters .row { align-self: end; }
-/* From, To and the buttons move to the next line together. */
-.filters .tail { display: flex; gap: var(--space-md); }
-.filters .tail .row { flex-wrap: nowrap; }
 .filters .field:first-child { width: 20rem; }
-.audit-filters > .field:first-child { width: 13rem; }
-.audit-filters > .field:nth-child(2) { width: 10rem; }
-.audit-filters > .field:nth-child(3) { width: 10rem; }
-.audit-filters > .field:nth-child(4) { width: 7.5rem; }
-.audit-filters .tail .field.field { width: 9.5rem; }
+.find-line { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-sm) var(--space-md); margin-bottom: var(--space-md); }
+.find-line .field { flex: 0 1 20rem; }
+.find-line .field.short-one { flex-basis: 13rem; }
+/* The less common fields are behind a line that opens. */
+.more { width: 100%; }
+.more > summary { width: fit-content; min-height: 24px; color: var(--color-accent-ink); cursor: pointer; }
+.more > div { display: flex; flex-wrap: wrap; gap: var(--space-md); padding-top: var(--space-sm); }
+.find-line .more .field { flex-basis: 11rem; }
+.find-line .more .field.date { flex-basis: 9.5rem; }
 .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2xs); }
 .help { color: var(--color-muted); font-size: var(--text-xs); }
 .input {
@@ -292,6 +293,7 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .row-link .icon { color: var(--color-muted); }
 .row-link[aria-expanded='true'] .icon { transform: scaleY(-1); }
 .row-link::after { content: ''; position: absolute; inset: 0; }
+a.above { position: relative; z-index: 1; width: fit-content; }
 .row-link:focus-visible { outline: none; }
 .row-link:focus-visible::after { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .only { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); padding-block: var(--space-md); }
@@ -577,11 +579,13 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 /* What stands on the page of an entry leaves its row first. */
 @media (min-width: 45.01rem) and (max-width: 64rem) { .wide-only { display: none; } }
 @media (max-width: 40rem) {
+  .find-line .field, .find-line .field.short-one, .find-line .more .field { flex: 1 1 100%; }
+  .find-line .more .field.date { flex: 1 1 8.5rem; }
+  .find-line > .btn { flex: 1; }
   .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filters.filters .field.field.field { width: auto; }
-  .filters > .field:first-child, .audit-filters > .field:nth-child(2), .filters .row { grid-column: 1 / -1; }
+  .filters > .field:first-child, .filters .row { grid-column: 1 / -1; }
   .filters > .field:nth-child(2):nth-last-child(2) { grid-column: 1 / -1; }
-  .filters .tail { display: contents; }
   .filters .row { gap: var(--space-md); }
   .filters .row .btn { flex: 1; }
 }
@@ -607,8 +611,6 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .table tr:has(> .end > .away) > td:first-child { grid-area: 1 / 1; }
   .table tr:has(> .end > .away) > .end { grid-area: 1 / 2; padding: 0; }
 }
-/* Two fields side by side would cut a date or a long choice. */
-@media (max-width: 28rem) { .audit-filters > .field:nth-child(3), .audit-filters > .field:nth-child(4) { grid-column: 1 / -1; } }
 @media (max-width: 22rem) { .filters { grid-template-columns: minmax(0, 1fr); } }
 @media (forced-colors: active) {
   .check input { appearance: auto; }
