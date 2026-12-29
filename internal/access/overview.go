@@ -55,7 +55,7 @@ func ReadOverview(ctx context.Context, db *pgxpool.Pool, user string) (Overview,
 		if err := o.Rights.readRights(ctx, tx); err != nil {
 			return err
 		}
-		if o.Groups, err = Groups(ctx, tx, o.Rights.Groups); err != nil {
+		if o.Groups, _, err = ShownGroups(ctx, tx, o.Rights.Groups); err != nil {
 			return err
 		}
 		if o.Uploads, err = o.Rights.ShowUploads(ctx, tx); err != nil {

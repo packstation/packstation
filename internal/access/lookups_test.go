@@ -60,6 +60,9 @@ func TestStoreLookup(t *testing.T) {
 	start(t, db, d)
 	ann := directoryUser(t, db, d, "ann", "ldap:g1")
 	directoryUser(t, db, d, "bob", "ldap:g2")
+	if _, err := addGroup(t, db, d, "ldap:g2", ""); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: "ldap:g2"}); err != nil {
 		t.Fatal(err)
 	}

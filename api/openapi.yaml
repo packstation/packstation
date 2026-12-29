@@ -597,7 +597,7 @@ paths:
       tags: [You]
       operationId: searchGroups
       summary: Search or list groups
-      description: Searches the names and display names of all groups that were part of a token, were granted a role, or were registered. Without `q`, it lists all of them, which needs `rbac:manage`.
+      description: Searches the names and display names of all groups that were part of a token, were granted a role, or were registered. Groups of the LDAP directory are only found if an admin has added them. Without `q`, it lists all of them, which needs `rbac:manage`.
       x-permission: submissions:create or submissions:release or rbac:manage
       parameters:
         - name: q
@@ -3171,7 +3171,7 @@ components:
 
     Me:
       type: object
-      required: [id, name, source, groups, permissions, restoring]
+      required: [id, name, source, groups, other_groups, permissions, restoring]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name: {type: string}
@@ -3182,8 +3182,9 @@ components:
             - $ref: "#/components/schemas/Username"
         groups:
           type: array
-          description: Your groups, from the token and from Packstation
+          description: Your groups, from the sign-in and from Packstation. Groups of the LDAP directory are only here if an admin has added them.
           items: {$ref: "#/components/schemas/Group"}
+        other_groups: {type: integer, minimum: 0, description: Number of your groups in the LDAP directory that no admin has added. They count for your rights too.}
         permissions:
           type: array
           description: What your roles allow. Without any you can still find and download releases for you.
@@ -3227,7 +3228,7 @@ components:
         disabled: {type: boolean, description: "`true`: the user is a service account that was turned off. Its requests are refused, too."}
         groups:
           type: array
-          description: The groups in the newest token with the groups claim, and those of Packstation
+          description: The groups in the newest token with the groups claim, and those of Packstation. Groups of the LDAP directory are only here if an admin has added them.
           items: {$ref: "#/components/schemas/Group"}
         groups_as_of:
           type: [string, "null"]
@@ -3964,11 +3965,27 @@ components:
         released_at: {type: string, format: date-time}
         expires_at: {type: string, format: date-time, description: When downloads end}
 
+    UnknownGroups:
+      type: array
+      description: Groups in `deny` rules that prevent all automatic releases, see `deny_group_unknown`. A Packstation group is listed once for each such member.
+      items:
+        type: object
+        required: [rule, group, member, reason]
+        properties:
+          rule: {type: string, description: Name of the rule}
+          group: {type: string, description: The group as the rule names it}
+          member: {type: [string, "null"], description: "The directory group, if `group` is a Packstation group. Otherwise `null`."}
+          reason:
+            type: string
+            enum: [unknown, previous_directory]
+            description: |
+              - `unknown`: the group was never added or seen in a sign-in. You can add it.
+              - `previous_directory`: the group belongs to a replaced directory. It can't be added, so change the rule or the Packstation group.
     PolicyVersion: {type: string, pattern: "^policy-[0-9]+$", examples: [policy-17]}
 
     Policy:
       type: object
-      required: [version, document, saved_at, saved_by, files_to_evaluate, files_to_scan, scanners_without_worker]
+      required: [version, document, saved_at, saved_by, files_to_evaluate, files_to_scan, scanners_without_worker, unknown_groups]
       properties:
         version: {$ref: "#/components/schemas/PolicyVersion"}
         files_to_evaluate: {type: integer, minimum: 0, description: Waiting files that this policy hasn't evaluated yet}
@@ -3977,6 +3994,7 @@ components:
           type: array
           description: Required scanners that no registered worker has. Files wait for these scanners until you add a worker or change the policy.
           items: {type: string}
+        unknown_groups: {$ref: "#/components/schemas/UnknownGroups"}
         document: {type: string, description: "The YAML document as it was saved, comments included"}
         saved_at: {type: string, format: date-time}
         saved_by:
@@ -3999,22 +4017,7 @@ components:
             DENY: {type: integer, minimum: 0, description: Rejected for good}
             INDETERMINATE: {type: integer, minimum: 0, description: "Can't be released yet. The files in `scan_again` are scanned again, the others move to `INSPECTION_FAILED`."}
         scan_again: {type: integer, minimum: 0, description: "Files in `INDETERMINATE` that are scanned again, because a scan result or its signatures are too old, or a required scanner hasn't scanned them"}
-        unknown_groups:
-          type: array
-          description: Groups in `deny` rules that prevent all automatic releases, see `deny_group_unknown`. A Packstation group is listed once for each such member.
-          items:
-            type: object
-            required: [rule, group, member, reason]
-            properties:
-              rule: {type: string, description: Name of the rule}
-              group: {type: string, description: The group as the rule names it}
-              member: {type: [string, "null"], description: "The directory group, if `group` is a Packstation group. Otherwise `null`."}
-              reason:
-                type: string
-                enum: [unknown, previous_directory]
-                description: |
-                  - `unknown`: the group was never added or seen in a sign-in. You can add it.
-                  - `previous_directory`: the group belongs to a replaced directory. It can't be added, so change the rule or the Packstation group.
+        unknown_groups: {$ref: "#/components/schemas/UnknownGroups"}
         scanners_without_worker:
           type: array
           description: Required scanners that no registered worker has. Files wait for these scanners until you add a worker or change the policy.

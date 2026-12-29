@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -262,6 +263,9 @@ func TestDirectoryGroupsInThePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, _ := json.Marshal(got.UnknownGroups)
+	if alone, err := p.UnknownGroups(t.Context(), db); err != nil || !reflect.DeepEqual(alone, got.UnknownGroups) {
+		t.Errorf("without a preview: %+v, %v", alone, err)
+	}
 	if want := `[{"rule":"one","group":"` + uuid + `","member":null,"reason":"unknown"},{"rule":"two","group":"local:a","member":"` + replaced + `","reason":"previous_directory"}]`; string(list) != want {
 		t.Errorf("got %+v, %v, want %v", got, err, want)
 	}

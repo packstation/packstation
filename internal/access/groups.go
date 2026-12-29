@@ -34,6 +34,8 @@ var (
 	ErrIsID = errors.New("this is an ID, not the name of a group")
 	// ErrLocalName means that a group of Packstation cannot have this name.
 	ErrLocalName = errors.New("after local: use 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and start with a letter or digit")
+	// ErrNotAdded means that no admin has added this group of a directory.
+	ErrNotAdded = errors.New("an admin has to add this group of the directory first")
 	// ErrNoLocalGroup means that there is no group of Packstation with this name.
 	ErrNoLocalGroup = errors.New("there is no such group of Packstation")
 	// ErrNameUsed means that a deleted group had this name.
@@ -114,20 +116,23 @@ func readGroup(ctx context.Context, tx querier, group string) (Group, error) {
 	return g, err
 }
 
-// knownIfLocal fails if name can only be a group of Packstation or of a directory, but there is none. Other groups can be
-// named before they are known.
+// knownIfLocal fails if name can only be a group of Packstation or of a directory, but there is none, or no admin has added it.
+// Otherwise a role could go to a permanent ID with a typing mistake. Other groups can be named before they are known.
 func knownIfLocal(ctx context.Context, tx pgx.Tx, name string) error {
 	if !auth.Reserved(name) {
 		return nil
 	}
 	var known bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE name = $1 AND deleted_at IS NULL)", name).Scan(&known); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE name = $1 AND deleted_at IS NULL AND added)", name).Scan(&known); err != nil {
 		return err
 	}
-	if !known {
-		return ErrNoLocalGroup
+	switch {
+	case known:
+		return nil
+	case strings.HasPrefix(name, "ldap:"):
+		return ErrNotAdded
 	}
-	return nil
+	return ErrNoLocalGroup
 }
 
 func (g Group) label() string {
@@ -386,15 +391,32 @@ func Groups(ctx context.Context, db querier, names []string) ([]Group, error) {
 	return groups, err
 }
 
-// SearchGroups returns groups whose name or display name contains text, or all if text is empty. They are sorted by what
-// is displayed. after is the last one of the page before.
+// ShownGroups is Groups without the groups of a directory that no admin has added. others is the number of these. It is only
+// for a page: rights come from all groups.
+func ShownGroups(ctx context.Context, db querier, names []string) (groups []Group, others int, err error) {
+	rows, err := db.Query(ctx, `
+		SELECT n.name FROM unnest($1::text[]) WITH ORDINALITY n (name, i)
+		WHERE NOT EXISTS (SELECT FROM groups g WHERE g.name = n.name AND NOT g.added) ORDER BY n.i`, names)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read groups: %w", err)
+	}
+	shown, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, 0, fmt.Errorf("read groups: %w", err)
+	}
+	groups, err = Groups(ctx, db, shown)
+	return groups, len(names) - len(shown), err
+}
+
+// SearchGroups returns groups whose name or display name contains text, or all if text is empty. Groups of a directory that
+// no admin has added are left out. They are sorted by what is displayed. after is the last one of the page before.
 func SearchGroups(ctx context.Context, db *pgxpool.Pool, text string, after *Group, limit int) ([]Group, error) {
 	if after == nil {
 		after = &Group{}
 	}
 	rows, err := db.Query(ctx, `
 		SELECT `+columns+` FROM groups g
-		WHERE deleted_at IS NULL AND (name ILIKE $1 OR display_name ILIKE $1) AND (coalesce(display_name, name), name) > ($2, $3)
+		WHERE deleted_at IS NULL AND added AND (name ILIKE $1 OR display_name ILIKE $1) AND (coalesce(display_name, name), name) > ($2, $3)
 		ORDER BY coalesce(display_name, name), name LIMIT $4`, database.Contains(text), after.label(), after.Name, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search groups: %w", err)

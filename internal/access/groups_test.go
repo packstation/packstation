@@ -163,8 +163,8 @@ func TestReservedNames(t *testing.T) {
 			t.Errorf("register %q: %v, want %v", name, err, want)
 		}
 	}
-	for _, name := range []string{"service:a", "ldap:a", "LOCAL:a", "local:unknown"} {
-		if _, err := grant(t, db, NewGrant{Role: "auditor", Group: name}); !errors.Is(err, ErrNoLocalGroup) {
+	for name, want := range map[string]error{"service:a": ErrNoLocalGroup, "LOCAL:a": ErrNoLocalGroup, "local:unknown": ErrNoLocalGroup, "ldap:a": ErrNotAdded} {
+		if _, err := grant(t, db, NewGrant{Role: "auditor", Group: name}); !errors.Is(err, want) {
 			t.Errorf("grant %q: %v", name, err)
 		}
 	}

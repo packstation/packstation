@@ -22,7 +22,8 @@ type savedPolicy struct {
 	SavedAt  time.Time      `json:"saved_at"`
 	SavedBy  *access.Person `json:"saved_by"`
 	policy.Progress
-	WithoutWorker []string `json:"scanners_without_worker"`
+	WithoutWorker []string           `json:"scanners_without_worker"`
+	UnknownGroups []policy.RuleGroup `json:"unknown_groups"`
 }
 
 func (a *api) readPolicy(w http.ResponseWriter, r *http.Request, _ caller) error {
@@ -46,7 +47,11 @@ func (a *api) writePolicy(w http.ResponseWriter, r *http.Request, v policy.Versi
 	if err != nil {
 		return err
 	}
-	write(w, http.StatusOK, savedPolicy{v.Name(), v.Document, v.SavedAt, v.SavedBy, progress, missing})
+	unknown, err := p.UnknownGroups(r.Context(), a.DB)
+	if err != nil {
+		return err
+	}
+	write(w, http.StatusOK, savedPolicy{v.Name(), v.Document, v.SavedAt, v.SavedBy, progress, missing, unknown})
 	return nil
 }
 
