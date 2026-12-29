@@ -116,8 +116,7 @@ func Parse(document string) (*Policy, error) {
 		return nil, notYAML(err)
 	}
 	var e InvalidError
-	// A name without a value would count as not given, and a rule without uploaderGroups applies to everybody.
-	noValue(&root, &e)
+	checkValues(&root, &e)
 
 	var p Policy
 	dec := yaml.NewDecoder(bytes.NewReader([]byte(document)))
@@ -159,12 +158,16 @@ func notYAML(err error) error {
 	return &e
 }
 
-func noValue(n *yaml.Node, e *InvalidError) {
-	if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
+func checkValues(n *yaml.Node, e *InvalidError) {
+	switch {
+	case n.Kind == yaml.ScalarNode && n.Tag == "!!null":
+		// A name without a value would count as not given, and a rule without uploaderGroups applies to everybody.
 		e.add("", fmt.Sprintf("line %d: a value is missing", n.Line))
+	case strings.Contains(n.Value, "\x00"): // the database cannot store it, so no evaluation with this rule would work
+		e.add("", fmt.Sprintf("line %d: a character is not allowed", n.Line))
 	}
 	for _, c := range n.Content {
-		noValue(c, e)
+		checkValues(c, e)
 	}
 }
 

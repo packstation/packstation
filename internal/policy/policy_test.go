@@ -57,6 +57,7 @@ func TestParse(t *testing.T) {
 		with("required: [clamav],", ""): "scanners.required",
 		with("[clamav]", "['']"):        "scanners.required[0]",
 		with("[clamav]", "[~]"):         "a value is missing",
+		with("[clamav]", `["a\0"]`):     "line 1: a character is not allowed",
 		with("[clamav]", "[a, b, a]"):   "scanners.required[2]",
 		with("72h", "72"):               "wrong kind of value: `72`",
 		with("72h", "3d"):               "wrong kind of value: `3d`",
@@ -99,6 +100,7 @@ func TestParse(t *testing.T) {
 		rule("release: approval, destinations: [main]"):                        "rules[0].audienceGroups",
 		rule("release: automatic, destinations: [main]"):                       "rules[0].audienceGroups",
 		rule("release: deny, users: maybe"):                                    "wrong kind of value: `maybe`",
+		head + "rules:\n  - {name: \"a\\0\", release: deny}\n":                 "line 7: a character is not allowed",
 		head + "rules: [{release: deny}]\n":                                    "rules[0].name",
 		head + "rules: [{name: a, release: deny}, {name: a, release: deny}]\n": "rules[1].name",
 	} {

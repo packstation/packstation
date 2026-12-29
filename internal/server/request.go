@@ -465,7 +465,8 @@ func decode(w http.ResponseWriter, r *http.Request, v any) ([]byte, error) {
 	return decodeUpTo(maxBody, w, r, v)
 }
 
-func decodeUpTo(longest int64, w http.ResponseWriter, r *http.Request, v any) ([]byte, error) {
+// readBody returns the bytes of a request that is not a file.
+func readBody(longest int64, w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, longest))
 	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
 		return nil, &problem{status: http.StatusRequestEntityTooLarge, code: "too_large", message: fmt.Sprintf("The request is larger than %d bytes.", tooLarge.Limit)}
@@ -474,6 +475,14 @@ func decodeUpTo(longest int64, w http.ResponseWriter, r *http.Request, v any) ([
 		return nil, badRequest("The request ended early, or it took too long.")
 	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Time{}) // the answer may take longer
+	return data, nil
+}
+
+func decodeUpTo(longest int64, w http.ResponseWriter, r *http.Request, v any) ([]byte, error) {
+	data, err := readBody(longest, w, r)
+	if err != nil {
+		return nil, err
+	}
 	if bytes.Contains(data, []byte(`\u0000`)) {
 		return nil, badRequest("The request contains a character that is not allowed.")
 	}

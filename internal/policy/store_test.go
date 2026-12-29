@@ -140,7 +140,7 @@ func TestPreview(t *testing.T) {
 `)
 	got, err := p.Preview(t.Context(), db, at)
 	want := map[Outcome]int{AllowAutomatic: 2, RequireApproval: 1, Deny: 3, Indeterminate: 1}
-	if err != nil || !maps.Equal(got, want) {
+	if err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("got %v, %v, want %v", got, err, want)
 	}
 	guests := parse(t, head+`rules:
@@ -148,15 +148,15 @@ func TestPreview(t *testing.T) {
   - {name: b, uploaderGroups: [guests], release: deny}
 `)
 	got, err = guests.Preview(t.Context(), db, at)
-	if want := (map[Outcome]int{AllowAutomatic: 1, RequireApproval: 3, Deny: 2, Indeterminate: 1}); err != nil || !maps.Equal(got, want) {
+	if want := (map[Outcome]int{AllowAutomatic: 1, RequireApproval: 3, Deny: 2, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("unknown groups: got %v, %v, want %v", got, err, want)
 	}
 	got, err = parse(t, strings.Replace(head, "suspicious: deny", "suspicious: review", 1)).Preview(t.Context(), db, at)
-	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 5, Deny: 1, Indeterminate: 1}); err != nil || !maps.Equal(got, want) {
+	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 5, Deny: 1, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("only the gap is denied: got %v, %v, want %v", got, err, want)
 	}
 	got, err = parse(t, strings.Replace(head, "default: approval", "default: deny", 1)).Preview(t.Context(), db, at)
-	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 6, Indeterminate: 1}); err != nil || !maps.Equal(got, want) {
+	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 6, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("deny everything: got %v, %v, want %v", got, err, want)
 	}
 	if v, err := Current(t.Context(), db); err != nil || v.Number != 1 {
@@ -187,14 +187,14 @@ func TestPreviewKnowsTheMembers(t *testing.T) {
 		}
 	}
 	p := parse(t, head+"rules: [{name: r, audienceGroups: [local:a, local:unknown], release: deny}]\n")
-	if got, err := p.Preview(t.Context(), db, time.Now()); err != nil || got[Deny] != 1 || got[RequireApproval] != 2 {
+	if got, err := p.Preview(t.Context(), db, time.Now()); err != nil || got.Outcomes[Deny] != 1 || got.Outcomes[RequireApproval] != 2 {
 		t.Errorf("got %v, %v, want one of three files denied", got, err)
 	}
 }
 
 func TestPreviewOfNothing(t *testing.T) {
 	db := dbtest.New(t)
-	if got, err := parse(t, First).Preview(t.Context(), db, now); err != nil || len(got) != 4 || got[Deny] != 0 {
+	if got, err := parse(t, First).Preview(t.Context(), db, now); err != nil || len(got.Outcomes) != 4 || got.Outcomes[Deny] != 0 || got.ScanAgain != 0 {
 		t.Errorf("got %v, %v", got, err)
 	}
 }
