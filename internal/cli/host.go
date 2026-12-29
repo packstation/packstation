@@ -382,6 +382,15 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 					fmt.Fprintf(out, "  %q\n", name)
 				}
 			}
+			if n := len(m.Connected); n > 0 {
+				fmt.Fprintf(out, "These %d local users are connected with one of them. To release files, they need the role self_release until you connect them with their new accounts:\n", n)
+				for _, name := range m.Connected[:min(n, 50)] {
+					fmt.Fprintf(out, "  %q\n", name)
+				}
+				if n > 50 {
+					fmt.Fprintf(out, "  and %d more\n", n-50)
+				}
+			}
 			if !confirmed(cmd, "Files released to these groups are for them too.") {
 				return errors.New("nothing was changed: answer y, or use --yes if nobody can answer")
 			}

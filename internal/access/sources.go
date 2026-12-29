@@ -65,6 +65,7 @@ type Moved struct {
 	Users, Sessions int64
 	Groups          []string // Replace: what applies to the groups of NEW with these names, such as "admin: ops"
 	Blocked         []string // Replace: names of the blocked users of OLD. Their new accounts are not blocked.
+	Connected       []string // Replace: names of the local users who are connected with an account of OLD
 }
 
 // Move gives a provider another address. Its users, groups and roles stay. Nobody can check that it is the same provider,
@@ -150,6 +151,10 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 		if m.Blocked, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return fail(err)
 		}
+		rows, _ = tx.Query(ctx, "SELECT l.subject FROM same_persons c JOIN users w ON w.id = c.user_id JOIN users l ON l.id = c.local_user WHERE w.issuer = $1 AND c.until IS NULL ORDER BY 1", from)
+		if m.Connected, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return fail(err)
+		}
 		action, details["groups"] = "identity_provider.replace", m.Groups
 	}
 	details["users"] = m.Users
@@ -169,6 +174,10 @@ const (
 // is from a source that is not in use. They can have another account now, and nobody knows which one. So the file counts
 // as an own upload of everybody.
 //
+// It counts too if one of these people has a connected account from such a source, now or at the time of the upload: the
+// connection does not say who has a new account there. For a group of Packstation, these are its members. The members of
+// a group of a provider are not known here, so accounts connected with them do not count.
+//
 // The name of a group says nothing about who was in it before Replace.
 //
 // The groups of Packstation with such a member are read once for a query and not for each file.
@@ -177,7 +186,13 @@ var Away = `(EXISTS (SELECT FROM users w WHERE w.id = ANY (s.uploader || s.respo
 		THEN g = ANY (ARRAY(SELECT m.group_name FROM group_members m LEFT JOIN users w ON w.id = m.user_id
 			WHERE CASE WHEN m.member_group IS NULL THEN NOT ` + UserInUse + ` ELSE NOT ` + fmt.Sprintf(groupInUse, "m.member_group", "") + ` END))
 			OR s.created_at < (SELECT max(since) FROM sources) AND g = ANY (ARRAY(SELECT m.group_name FROM group_members m JOIN sources x ON starts_with(m.member_group, x.prefix) WHERE x.since IS NOT NULL))
-		ELSE NOT ` + fmt.Sprintf(groupInUse, "g", ofItsTime) + ` END))`
+			OR g = ANY (ARRAY(SELECT m.group_name FROM ` + awayConnections + ` JOIN group_members m ON m.user_id = o.one))
+				AND EXISTS (SELECT FROM ` + awayConnections + ` JOIN group_members m ON m.user_id = o.one WHERE m.group_name = g AND s.created_at >= o.since AND s.created_at < o.until)
+		ELSE NOT ` + fmt.Sprintf(groupInUse, "g", ofItsTime) + ` END)
+	OR EXISTS (SELECT FROM ` + awayConnections + ` WHERE o.one = ANY (s.uploader || s.responsible_users || ` + ofAccount("responsible_users") + `) AND s.created_at >= o.since AND s.created_at < o.until))`
+
+// awayConnections are the connections with an account from a source that is not in use. Local users are always in use.
+const awayConnections = connections + " o JOIN users w ON w.id = o.id AND NOT o.local AND NOT " + UserInUse
 
 func ofAccount(column string) string {
 	return "coalesce((SELECT " + column + " FROM service_accounts WHERE user_id = s.uploader), '{}')"

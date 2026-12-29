@@ -105,25 +105,40 @@ func (f file) own() bool { return f.OwnUpload != nil && *f.OwnUpload }
 // away reports whether it counts as an own upload of everybody, because the identity provider of the uploader is not in use.
 func (f file) away() bool { return f.own() && f.OwnReason == "source_not_in_use" }
 
+// unconnected reports whether it counts as an own upload because nobody knows which account at the identity provider is
+// that of the person who asks.
+func (f file) unconnected() bool { return f.own() && f.OwnReason == "connection_not_in_use" }
+
+// mine reports whether it is known to be an upload of the person who asks.
+func (f file) mine() bool { return f.own() && !f.away() && !f.unconnected() }
+
 // whyNot says why an own upload was refused.
 func (f file) whyNot(what string) string {
-	if f.away() {
+	switch {
+	case f.away():
 		return "only someone with the role Own uploads can " + what
+	case f.unconnected():
+		return needsConnection + what
 	}
 	return "this counts as your own upload"
 }
 
-// OnlyRole says who can do something with a file that counts as an own upload of everybody. It is empty for others.
-func (p filePage) OnlyRole() string {
-	switch {
-	case !p.away():
+const needsConnection = "an admin has to connect your new account before you can "
+
+// NotMine says what is needed for a file that counts as an own upload although it is not known to be one. It is empty for others.
+func (p filePage) NotMine() string {
+	if !p.own() || p.mine() {
 		return ""
-	case p.Released != nil && p.Released.Paused:
-		return "Only someone with the role Own uploads can confirm this release"
-	case p.AgainUntil != nil:
-		return "Only someone with the role Own uploads can release this file again"
 	}
-	return "Only someone with the role Own uploads can release this file"
+	what := "release this file"
+	switch {
+	case p.Released != nil && p.Released.Paused:
+		what = "confirm this release"
+	case p.AgainUntil != nil:
+		what += " again"
+	}
+	why := p.whyNot(what)
+	return strings.ToUpper(why[:1]) + why[1:]
 }
 
 func (m *me) canReject(f file) bool {
@@ -133,7 +148,7 @@ func (m *me) canReject(f file) bool {
 // Risk is what a releaser has to know before anything else.
 func (p filePage) Risk() string {
 	switch {
-	case p.own() && !p.away():
+	case p.mine():
 		return "Release your own file"
 	case visible(p.Name) != p.Name:
 		return "Release file with misleading name"
@@ -141,8 +156,11 @@ func (p filePage) Risk() string {
 	if s := p.Scan(); s != nil && s.Tone != "ok" {
 		return s.Text
 	}
-	if p.away() {
+	switch {
+	case p.away():
 		return "The identity provider of the uploader was removed or changed"
+	case p.unconnected():
+		return "The identity provider of your other account was removed or changed"
 	}
 	return ""
 }
@@ -150,7 +168,7 @@ func (p filePage) Risk() string {
 // Go is the text of the button that releases the file.
 func (p filePage) Go() string {
 	switch {
-	case p.own() && !p.away():
+	case p.mine():
 		return "Release Your Own File"
 	case visible(p.Name) != p.Name:
 		return "Release File with Misleading Name"

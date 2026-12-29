@@ -28,7 +28,7 @@ See [Configuration](configuration.md#sign-in) for all settings.
 
 Choose `issuer` and `userIdClaim` before the first sign-in:
 
-- **After a change of `userIdClaim`,** each user gets a new account at the next sign-in. Roles granted to a group still apply. Grant roles to single users again, and block users again who were blocked. Files that were uploaded with the old accounts can only be released with the `self_release` role.
+- **After a change of `userIdClaim`,** each user gets a new account at the next sign-in. Roles granted to a group still apply. Grant roles to single users again, and block users again who were blocked. Files that were uploaded with the old accounts can only be released with the `self_release` role. [Connect local users](#connect-the-accounts-of-one-person) with the new accounts.
 - **After a change of `issuer`,** users of the provider can't sign in, and the log shows both issuers. Local users and service accounts still work. If it's the same provider with a new URL, [move the users](#change-the-address-of-the-provider). For another provider, see [Change to another provider](#change-to-another-provider).
 
 ### Tokens without groups
@@ -182,6 +182,8 @@ The old password and app stop working at once. All sessions of the user end, and
 
 If a local user also has an account at your identity provider, select it under **Other account** when you create or edit the user. In the API, set `same_person` to the user ID of that account. Files that one of the accounts uploads then count as their own uploads for all of them, so they cannot release them without the role `self_release`. The accounts do not share roles or groups.
 
+If the provider of the other account isn't configured any more, or `userIdClaim` was changed, the local user needs `self_release` to release any file, because it could be an upload of their new account. Select the new account under **Other account**. If you remove the connection first, this still applies to files from before.
+
 ### Failed sign-ins
 
 After 5 failed attempts for a username from one network, the user has to wait 5 seconds. Each further attempt doubles the time, up to 15 minutes. An IPv6 network is a `/64`. After 50 failed attempts from all networks together, the wait applies to all of them. After 100 failed attempts from one network for any usernames, it applies to all users there.
@@ -267,7 +269,7 @@ If your provider gets a new issuer URL, for example because of a new host name, 
 
 3. **Restart Packstation.**
 
-All users of the provider have to sign in again. Until the uploader of a file has done that, a release of the file requires the `self_release` role, and the policy doesn't release it automatically.
+All users of the provider have to sign in again. Until the uploader of a file has done that, also through a connected account, a release of the file requires the `self_release` role, and the policy doesn't release it automatically. The same applies to any file that a connected local user releases.
 
 If you restart first, users of the provider can't sign in, and the log shows both issuers. Run the command and restart again.
 
@@ -287,16 +289,17 @@ Use this to replace the provider, or to go from a test provider to the real one.
     packstation move-sign-in --new-users https://old.example.org https://sso.example.org
     ```
 
-    The command lists the roles, memberships and policy rules of groups and the blocked users, and asks before it changes anything. In a script, use `--yes`.
+    The command lists the roles, memberships and policy rules of groups, the blocked users and the connected local users, and asks before it changes anything. In a script, use `--yes`.
 
 3. **Restart Packstation.**
+4. **Connect the local users again.** If a local user is [connected](#connect-the-accounts-of-one-person) to an account of the old provider, select the new account under **Other account** as soon as it exists. Until then, the local user needs the `self_release` role to release any file.
 
 > [!WARNING]
 > Groups are identified by name. Users in a group with the same name at the new provider get its roles, and can download files that were released to it. The rules of the [policy](policy.md) that name the group apply to them too, so their uploads can be released automatically. If the group `admins` has the role `admin`, check who is in `admins` at the new provider first.
 
 What changes:
 
-- **Users of the old provider** can't sign in any more. Their files can only be released with the `self_release` role. Roles granted to single users don't apply to the new accounts.
+- **Users of the old provider** can't sign in any more. Their files can only be released with the `self_release` role. This also applies to files of local users who are [connected](#connect-the-accounts-of-one-person) to one of them. Roles granted to single users don't apply to the new accounts.
 - **Blocked users** get a new account that isn't blocked. Block them at the new provider, or again in Packstation after their first sign-in.
 - **Files of service accounts** from before the change also require `self_release` if a group of the provider is responsible for the account. If a user of the old provider is responsible, this also applies to new files, until you name someone else.
 - **Local users and service accounts** can sign in and upload as before.

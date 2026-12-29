@@ -715,8 +715,13 @@ func TestReplaceProviderAsks(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec(t.Context(), "INSERT INTO users (id, issuer, claim, subject, name, email, blocked_at) VALUES ('usr_1', 'https://a', 'sub', '1', 'Eve', 'eve@a', now()), ('usr_2', 'https://a', 'sub', '2', 'Ada', NULL, NULL), ('usr_3', 'https://z', 'sub', '3', 'Zoe', NULL, now())"); err != nil {
+	if _, err := conn.Exec(t.Context(), "INSERT INTO users (id, issuer, claim, subject, name, email, blocked_at) VALUES ('usr_1', 'https://a', 'sub', '1', 'Eve', 'eve@a', now()), ('usr_2', 'https://a', 'sub', '2', 'Ada', NULL, NULL), ('usr_3', 'https://z', 'sub', '3', 'Zoe', NULL, now()), ('usr_4', 'local', '', 'ada-local', 'Ada', NULL, NULL)"); err != nil {
 		t.Fatal(err)
+	}
+	for _, q := range []string{"INSERT INTO local_users (user_id, password, secret) VALUES ('usr_4', 'x', 'x')", "INSERT INTO same_persons (local_user, user_id, since) VALUES ('usr_4', 'usr_2', now())"} {
+		if _, err := conn.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, tt := range []struct{ answer, holds string }{{"", "https://a"}, {"n\n", "https://a"}, {"y\n", "https://b"}} {
 		var out bytes.Buffer
@@ -726,7 +731,7 @@ func TestReplaceProviderAsks(t *testing.T) {
 		root.SetErr(&out)
 		root.SetArgs([]string{"move-sign-in", "--new-users", "https://a", "https://b"})
 		err := root.ExecuteContext(t.Context())
-		if yes := tt.holds == "https://b"; (err == nil) != yes || !strings.Contains(out.String(), "2 users of https://a can't sign in any more.\nThese 2 roles, memberships and policy rules then apply to users of https://b in a group with the same name:\n  \"admin: admins\"\n  \"policy rule builds: build\"\nThese 1 users are blocked. Their new accounts are not, so block them at the provider, or again after their first sign-in:\n  \"Eve <eve@a>\"\nFiles") {
+		if yes := tt.holds == "https://b"; (err == nil) != yes || !strings.Contains(out.String(), "2 users of https://a can't sign in any more.\nThese 2 roles, memberships and policy rules then apply to users of https://b in a group with the same name:\n  \"admin: admins\"\n  \"policy rule builds: build\"\nThese 1 users are blocked. Their new accounts are not, so block them at the provider, or again after their first sign-in:\n  \"Eve <eve@a>\"\nThese 1 local users are connected with one of them. To release files, they need the role self_release until you connect them with their new accounts:\n  \"ada-local\"\nFiles") {
 			t.Errorf("%q: %v, %s", tt.answer, err, &out)
 		}
 		var holds string

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	. "github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/auth"
@@ -444,4 +445,224 @@ func TestReplaceSource(t *testing.T) {
 		t.Errorf("back: %+v", u)
 	}
 	refused("the one that was tried", to)
+}
+
+// A local user is connected with an account of the provider. After a change, nobody knows who has a new account there, so
+// their files are away as well.
+func TestSourceOfAConnectedAccount(t *testing.T) {
+	const old, claim = "https://sso", "sub"
+	for name, step := range map[string]struct {
+		there, back func(t *testing.T, db *pgxpool.Pool)
+	}{
+		"another provider": {
+			func(t *testing.T, db *pgxpool.Pool) {
+				replaceSource(t, db, old, "https://new")
+				useSource(t, db, "https://new", claim)
+			},
+			func(t *testing.T, db *pgxpool.Pool) {
+				replaceSource(t, db, "https://new", old)
+				useSource(t, db, old, claim)
+			},
+		},
+		"another claim": {
+			func(t *testing.T, db *pgxpool.Pool) { useSource(t, db, old, "oid") },
+			func(t *testing.T, db *pgxpool.Pool) { useSource(t, db, old, claim) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := dbtest.New(t)
+			useSource(t, db, old, claim)
+			local := map[string]string{}
+			for _, name := range []string{"now", "later", "removed", "before", "second", "alone"} {
+				person := ""
+				if name != "alone" && name != "later" && name != "second" {
+					person = identify(t, db, auth.Token{Claim: claim, Subject: name}).ID
+				}
+				local[name] = localUser(t, db, name, person)
+			}
+			connect := func(name, person string) {
+				t.Helper()
+				change(t, db, func(tx pgx.Tx) error {
+					_, err := ChangeLocalUser(t.Context(), tx, local[name], LocalUserChange{SamePerson: &person}, operator)
+					return err
+				})
+			}
+			// upload makes a file of each local user, and one for each way to be responsible for a service account.
+			accounts := map[string]string{}
+			for name, user := range local {
+				group := create(t, db, "local:"+name)
+				if _, err := addMember(t, db, group.ID, user, ""); err != nil {
+					t.Fatal(err)
+				}
+				accounts["user-"+name] = service(t, db, "user-"+name, Limit{Users: []string{user}}).ID
+				accounts["group-"+name] = service(t, db, "group-"+name, Limit{Groups: []string{group.Name}}).ID
+			}
+			connect("before", "") // has ended before the upload
+			for name, user := range local {
+				for id, uploader := range map[string]string{name: user, "user-" + name: accounts["user-"+name], "group-" + name: accounts["group-"+name]} {
+					if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+						VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, id, uploader); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			connect("removed", "")
+			connect("later", identify(t, db, auth.Token{Claim: claim, Subject: "later"}).ID)
+			connect("second", identify(t, db, auth.Token{Claim: claim, Subject: "now"}).ID) // two local users of one person
+
+			rob := localUser(t, db, "rob", "")
+			if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: rob}); err != nil {
+				t.Fatal(err)
+			}
+			const all = "alone before group-alone group-before group-later group-now group-removed group-second later now removed second user-alone user-before user-later user-now user-removed user-second"
+			list := func(what, want string) {
+				t.Helper()
+				u := identifyLocal(t, db, rob)
+				if got := releasable(t, db, u); got != want {
+					t.Errorf("%s: %q, want %q", what, got, want)
+				}
+				for _, id := range strings.Fields(all) {
+					if f, err := ReadFile(t.Context(), db, id); err != nil || u.CanRelease(f) != slices.Contains(strings.Fields(want), id) {
+						t.Errorf("%s: %s alone is not the same as in the list, %v", what, id, err)
+					}
+				}
+			}
+			list("before", all)
+			step.there(t, db)
+			list("after", "alone before group-alone group-before user-alone user-before")
+			step.back(t, db)
+			list("back", all)
+		})
+	}
+}
+
+func useSource(t *testing.T, db *pgxpool.Pool, issuer, claim string) {
+	t.Helper()
+	if err := UseProvider(t.Context(), db, &Provider{issuer, claim}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func replaceSource(t *testing.T, db *pgxpool.Pool, from, to string) {
+	t.Helper()
+	change(t, db, func(tx pgx.Tx) error { _, err := Replace(t.Context(), tx, from, to, nil, operator); return err })
+}
+
+// A local user releases files and has an account at the provider. When that is not in use any more, they can have uploaded
+// each file with a new account there.
+func TestReleaserWithAConnectedAccount(t *testing.T) {
+	const old, claim = "https://sso", "sub"
+	for name, there := range map[string]func(t *testing.T, db *pgxpool.Pool) (issuer, claim string){
+		"another provider": func(t *testing.T, db *pgxpool.Pool) (string, string) {
+			replaceSource(t, db, old, "https://new")
+			useSource(t, db, "https://new", claim)
+			return "https://new", claim
+		},
+		"another claim": func(t *testing.T, db *pgxpool.Pool) (string, string) {
+			useSource(t, db, old, "oid")
+			return old, "oid"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := dbtest.New(t)
+			useSource(t, db, old, claim)
+			account := identify(t, db, auth.Token{Claim: claim, Subject: "bob"}).ID
+			direct, later, never := localUser(t, db, "direct", account), localUser(t, db, "later", account), localUser(t, db, "never", "")
+			for _, user := range []string{direct, later, never} {
+				if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: user}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			connect := func(user, person string) {
+				t.Helper()
+				change(t, db, func(tx pgx.Tx) error {
+					_, err := ChangeLocalUser(t.Context(), tx, user, LocalUserChange{SamePerson: &person}, operator)
+					return err
+				})
+			}
+			var files []string
+			upload := func(id, uploader string) {
+				t.Helper()
+				files = append(files, id)
+				if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+					VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, id, uploader); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// list checks what a user can release, and the reason for all other files.
+			list := func(what, user, want string, why Own) {
+				t.Helper()
+				u := identifyLocal(t, db, user)
+				if got := releasable(t, db, u); got != want {
+					t.Errorf("%s: %q, want %q", what, got, want)
+				}
+				for _, id := range files {
+					f, err := ReadFile(t.Context(), db, id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					expected := why
+					if slices.Contains(strings.Fields(want), id) {
+						expected = ""
+					}
+					if got := u.WhyOwn(f); got != expected || u.CanRelease(f) != (expected == "") {
+						t.Errorf("%s: %s alone counts as own because of %q, want %q", what, id, got, expected)
+					}
+				}
+			}
+
+			carl := localUser(t, db, "carl", "")
+			upload("1-carl", carl)
+			for _, user := range []string{direct, later, never} {
+				list("before", user, "1-carl", "")
+			}
+			issuer, claimed := there(t, db)
+			u, err := Identify(t.Context(), db, auth.Token{Issuer: issuer, Claim: claimed, Subject: "bob"}, false)
+			if err != nil || u.ID == account {
+				t.Fatalf("the same account %s, %v", u.ID, err)
+			}
+			upload("2-bob", u.ID)
+			list("no connection", never, "1-carl 2-bob", "")
+			list("the connection holds", direct, "", OwnConnection)
+
+			connect(later, "")
+			upload("3-carl", carl)
+			list("removed", later, "3-carl", OwnConnection)
+			connect(later, u.ID)
+			list("removed, and connected later", later, "1-carl 3-carl", OwnAccount)
+			connect(direct, u.ID)
+			list("connected with the new account", direct, "1-carl 3-carl", OwnAccount)
+		})
+	}
+
+	t.Run("in use again", func(t *testing.T) {
+		db := dbtest.New(t)
+		useSource(t, db, old, claim)
+		bob, carl := localUser(t, db, "bob", identify(t, db, auth.Token{Claim: claim, Subject: "bob"}).ID), localUser(t, db, "carl", "")
+		if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: bob}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+			VALUES ('x', $1, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, carl); err != nil {
+			t.Fatal(err)
+		}
+		list := func(what, want string) {
+			t.Helper()
+			if got := releasable(t, db, identifyLocal(t, db, bob)); got != want {
+				t.Errorf("%s: %q, want %q", what, got, want)
+			}
+		}
+		useSource(t, db, old, "oid")
+		list("another claim", "")
+		useSource(t, db, old, claim)
+		list("the claim is back", "x")
+
+		change(t, db, func(tx pgx.Tx) error { _, err := Move(t.Context(), tx, old, "https://new", operator); return err })
+		useSource(t, db, "https://new", claim)
+		list("moved", "")
+		if _, err := Identify(t.Context(), db, auth.Token{Issuer: "https://new", Claim: claim, Subject: "bob"}, false); err != nil {
+			t.Fatal(err)
+		}
+		list("signed in at the new address", "x")
+	})
 }
