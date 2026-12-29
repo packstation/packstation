@@ -153,8 +153,8 @@ func TestSignInLocal(t *testing.T) {
 		status int
 		want   string
 	}{
-		{notLocal, 400, "Not signed in Check the username, the password and the code"},
-		{`422 {"code":"invalid","fields":[{"field":"code","message":"Use 1 to 16 characters."}]}`, 422, "Not signed in Check the username, the password and the code"},
+		{notLocal, 400, "Not signed in Check the username, the password and the code. Each code works only once."},
+		{`422 {"code":"invalid","fields":[{"field":"code","message":"Use 1 to 16 characters."}]}`, 422, "Not signed in Check the username, the password and the code. Each code works only once."},
 		{`429 {"code":"too_many_attempts"}`, 429, "Not signed in Try again in 2 minutes"},
 		{unready, 503, "Not signed in Something Packstation needs is not available. Try again."},
 	} {
@@ -216,7 +216,7 @@ func TestSetup(t *testing.T) {
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup/done" || w.Header().Get("Set-Cookie") != "__Host-packstation-known=n; Path=/" {
 		t.Errorf("finish: %d %v", w.Code, w.Header())
 	}
-	has(t, "done", ask(h, "GET", "/setup/done").Body.String(), "Your account is ready", `href="/sign-in/local?return_to=%2F"`)
+	has(t, "done", ask(h, "GET", "/setup/done").Body.String(), "Your account is ready", "Sign in with the next one.", `href="/sign-in/local?return_to=%2F"`)
 
 	wrong := func(field string) string {
 		return `422 {"code":"invalid","fields":[{"field":"` + field + `","message":"This password is too common."}]}`

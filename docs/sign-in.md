@@ -216,7 +216,7 @@ Both show a setup code once. Give it to the user in person or by phone. It is va
 3. Scan the QR code with an authenticator app, or type the key into the app.
 4. Enter the code from the app and select **Finish**.
 
-Then the user signs in with the next code of the app. If the page is reloaded before **Finish**, the QR code changes and has to be scanned again.
+Then the user signs in with the next code of the app. It shows a new one every 30 seconds, and each code works only once. If the page is reloaded before **Finish**, the QR code changes and has to be scanned again.
 
 A password needs 12 to 128 characters. Packstation rejects common passwords. A password also can't contain the username, unless the username is shorter than 3 characters.
 

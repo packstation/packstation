@@ -125,7 +125,7 @@ func (u *ui) signInLocal(v *visit) error {
 		v.takeCookies(header)
 		return v.goTo(f.Back)
 	}
-	status, problem := v.notAccepted(err, "Not signed in", "Check the username, the password and the code")
+	status, problem := v.notAccepted(err, "Not signed in", "Check the username, the password and the code. Each code works only once.")
 	if problem == nil {
 		return err
 	}
@@ -277,7 +277,7 @@ func (u *ui) finishSetup(v *visit) error {
 }
 
 func (u *ui) showSetupDone(v *visit) error {
-	return v.show(http.StatusOK, "message", "Your account is ready", message{Heading: "Your account is ready", Text: "Sign in with the next code from the app", Action: "Sign in", To: v.signInAddress("/"), Main: true})
+	return v.show(http.StatusOK, "message", "Your account is ready", message{Heading: "Your account is ready", Text: "The app shows a new code every 30 seconds. Sign in with the next one.", Action: "Sign in", To: v.signInAddress("/"), Main: true})
 }
 
 // picture is a QR code as an SVG path with one unit per module.
