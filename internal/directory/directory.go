@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -55,10 +56,18 @@ func (e *AttributeError) Error() string {
 	return "the search account cannot read the attribute " + e.Name + ", or its value is wrong"
 }
 
+// OtherError means that a server belongs to another directory. It got the password of the search account, and nothing else.
+type OtherError struct{ Address, ID string }
+
+func (e *OtherError) Error() string {
+	return e.Address + " is a server of another directory, with the ID " + e.ID
+}
+
 // Settings are the settings of a directory. New fills in the ones that can be empty.
 type Settings struct {
 	Addresses       []string // ldaps://, or ldap:// which always uses StartTLS. All are servers of the same directory.
 	CAFile          string   // empty: the CAs of the system
+	ID              string   // what Identity has to return. Empty: the first server that answers decides.
 	ActiveDirectory bool     // It is not found out: a wrong guess would skip the check for disabled users.
 
 	SearchDN    string // the search account. Active Directory also takes user@domain.
@@ -74,6 +83,8 @@ type Settings struct {
 	// Groups of the class groupOfUniqueNames need both settings: their members are in uniqueMember.
 	GroupFilter     string
 	MemberAttribute string // with the DN of each member
+
+	Log *slog.Logger // for servers that are left out
 }
 
 // User is a user of the directory.
@@ -88,6 +99,7 @@ type User struct {
 	Expired         bool
 	PasswordChanged time.Time // zero if the directory does not say it
 	MustChange      bool      // the password, at the next sign-in
+	NoGroupsVisible bool      // Read cannot see a single group. If there have been some, the search account has lost a right.
 	OwnPolicy       bool      // The rules for locking are not the ones that Lockout returns.
 }
 
@@ -112,7 +124,9 @@ type Directory struct {
 	binding    chan struct{} // held while the password of the search account is sent
 	mu         sync.Mutex
 	password   string
-	generation int // of the password
+	generation int       // of the password
+	accepted   bool      // the password, by any server
+	refused    []*server // the password. They are not asked again.
 }
 
 var attribute = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,99}$`)
@@ -138,6 +152,9 @@ func New(s Settings) (*Directory, error) {
 		if d.roots = x509.NewCertPool(); !d.roots.AppendCertsFromPEM(b) {
 			return nil, errors.New("caFile: no certificate in it")
 		}
+	}
+	if s.Log == nil {
+		d.Log = slog.Default()
 	}
 	if s.SearchDN == "" {
 		return nil, errors.New("searchDN: missing")
@@ -210,12 +227,14 @@ func (d *Directory) tls(name string) *tls.Config {
 }
 
 // SetPassword sets the password of the search account. After the directory has refused it, nothing is sent until the next
-// SetPassword: each attempt counts, and enough of them lock the account for every program that uses it.
+// SetPassword: each attempt counts, and enough of them lock the account for every program that uses it. If one server has
+// accepted the password and another refuses it, only that one is left out until then.
 func (d *Directory) SetPassword(password string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.password = password
 	d.generation++
+	d.accepted, d.refused = false, nil
 }
 
 // Close closes the connections that nobody uses. The directory cannot be used after it.
@@ -277,8 +296,8 @@ func (d *Directory) Find(ctx context.Context, username string) (u User, err erro
 	return u, err
 }
 
-// CheckPassword sends a password to the directory once, on a new connection that is used for nothing else. ErrPassword is the
-// only "no". With another error, the directory may still have counted an attempt.
+// CheckPassword sends a password to the directory once, on a new connection that is closed afterwards. ErrPassword is the only
+// "no". With another error, the directory may still have counted an attempt.
 //
 // Call Read with the ID from Find after it, and use only what that returns: Find was before the password.
 func (d *Directory) CheckPassword(ctx context.Context, u User, password string) error {
@@ -335,7 +354,7 @@ func (d *Directory) Read(ctx context.Context, id string) (u User, groups []strin
 		if d.ActiveDirectory {
 			groups, err = d.tokenGroups(c, u)
 		} else {
-			groups, err = d.groupsOf(c, u)
+			groups, err = d.groupsOf(c, &u)
 		}
 		return err
 	})

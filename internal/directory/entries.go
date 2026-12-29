@@ -139,7 +139,7 @@ func (d *Directory) tokenGroups(c *conn, u User) ([]string, error) {
 }
 
 // groupsOf searches the groups that have the user as a member, then the groups that have those, and so on.
-func (d *Directory) groupsOf(c *conn, u User) ([]string, error) {
+func (d *Directory) groupsOf(c *conn, u *User) ([]string, error) {
 	seen := map[string]bool{}
 	members := []string{u.DN}
 	for depth := 0; len(members) > 0; depth++ {
@@ -174,8 +174,14 @@ func (d *Directory) groupsOf(c *conn, u User) ([]string, error) {
 	if err != nil {
 		return nil, noAnswer(err)
 	}
-	if err := d.same(entries, u); err != nil {
+	if err := d.same(entries, *u); err != nil {
 		return nil, err
+	}
+	if len(seen) == 0 {
+		var err error
+		if u.NoGroupsVisible, err = d.noGroups(c); err != nil {
+			return nil, err
+		}
 	}
 	groups := make([]string, 0, len(seen))
 	for id := range seen {
@@ -183,6 +189,25 @@ func (d *Directory) groupsOf(c *conn, u User) ([]string, error) {
 	}
 	slices.Sort(groups)
 	return groups, nil
+}
+
+// noGroups reports whether the search account cannot see a single group. If it sees groups but no member of any, that is an
+// error: without the right, a search for members finds nothing and says that all went well. Single groups that are hidden
+// cannot be noticed.
+func (d *Directory) noGroups(c *conn) (bool, error) {
+	for _, filter := range []string{"(&" + d.GroupFilter + "(" + d.MemberAttribute + "=*))", d.GroupFilter} {
+		entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, filter, 1, "entryUUID")
+		if err != nil && !ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
+			return false, noAnswer(err)
+		}
+		if len(entries) > 0 {
+			if filter == d.GroupFilter {
+				return false, &AttributeError{d.MemberAttribute}
+			}
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // same checks that a DN still belongs to the user.

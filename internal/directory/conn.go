@@ -5,21 +5,33 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 )
 
 const (
 	connections    = 4 // at the same time, for each of the three uses
 	connectTimeout = 5 * time.Second
-	answerTimeout  = 10 * time.Second
 	maxAge         = time.Minute // of a connection. Then a server that is back is used again, and no firewall has forgotten it.
+	maxPacket      = 1 << 20     // bytes, for one entry or one answer
 )
+
+var answerTimeout = 10 * time.Second // a variable for the tests
+
+var (
+	errNoPassword = fmt.Errorf("%w: nothing was sent", ErrSearchAccount)
+	errLeftOut    = errors.New("it refuses the search account, and another server has accepted it")
+)
+
+// The library allows 2 GB, and somebody on the line can send a packet before StartTLS.
+func init() { ber.MaxPacketLengthBytes = maxPacket }
 
 type server struct {
 	address, name string
@@ -48,7 +60,8 @@ func noAnswer(err error) error {
 	return fmt.Errorf("%w: %w", ErrNoAnswer, err)
 }
 
-// connect tries the servers in order. Those that could not be reached in the last minute come last.
+// connect returns a connection to the first server that can be reached and belongs to this directory. The search account is
+// signed in. No password of a user has been sent yet, so the next server can be tried. Servers that could not be used in the last minute come last.
 func (d *Directory) connect(ctx context.Context) (*conn, error) {
 	servers := slices.Clone(d.servers)
 	recently := func(s *server) int {
@@ -58,12 +71,34 @@ func (d *Directory) connect(ctx context.Context) (*conn, error) {
 		return 0
 	}
 	slices.SortStableFunc(servers, func(a, b *server) int { return recently(a) - recently(b) })
+	d.mu.Lock()
+	password, refused := d.password, slices.Clone(d.refused)
+	d.mu.Unlock()
+	if password == "" {
+		return nil, errNoPassword
+	}
 	var failed []error
 	for _, s := range servers {
+		if slices.Contains(refused, s) {
+			failed = append(failed, fmt.Errorf("%s: %w", s.address, errLeftOut))
+			continue
+		}
 		c, err := d.dial(ctx, s)
 		if err == nil {
-			s.failed.Store(0)
-			return c, nil
+			if err = d.check(ctx, c, s); err == nil {
+				s.failed.Store(0)
+				return c, nil
+			}
+			c.close()
+			if errors.Is(err, errNoPassword) { // Another request got a refusal in the meantime.
+				return nil, err
+			}
+			if ctx.Err() == nil {
+				d.Log.LogAttrs(ctx, slog.LevelError, "LDAP server not used", slog.String("server", s.address), slog.Any("error", err))
+			}
+			if errors.Is(err, ErrSearchAccount) {
+				return nil, fmt.Errorf("%w (%s)", err, s.address)
+			}
 		}
 		if ctx.Err() != nil {
 			return nil, noAnswer(ctx.Err())
@@ -72,6 +107,32 @@ func (d *Directory) connect(ctx context.Context) (*conn, error) {
 		failed = append(failed, fmt.Errorf("%s: %w", s.address, err))
 	}
 	return nil, noAnswer(errors.Join(failed...))
+}
+
+// check signs in the search account and compares the ID of the top entry. A server of another directory can have the same
+// names with other passwords, and one name can have several servers behind it. So each connection is checked by itself.
+func (d *Directory) check(ctx context.Context, c *conn, s *server) error {
+	defer context.AfterFunc(ctx, c.cut)()
+	if err := d.signIn(ctx, c, s); err != nil {
+		return err
+	}
+	top, err := d.top(c)
+	if err != nil {
+		return err
+	}
+	id, err := d.topID(top)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ID == "" {
+		d.ID = id
+	}
+	if id != d.ID {
+		return &OtherError{Address: s.address, ID: id}
+	}
+	return nil
 }
 
 func (d *Directory) dial(ctx context.Context, s *server) (*conn, error) {
@@ -188,10 +249,6 @@ func (d *Directory) with(ctx context.Context, p *pool, f func(*conn) error) erro
 	if err != nil {
 		return err
 	}
-	if err := d.signIn(ctx, c); err != nil {
-		c.close()
-		return err
-	}
 	return c.run(ctx, p, f)
 }
 
@@ -210,7 +267,7 @@ func (c *conn) run(ctx context.Context, p *pool, f func(*conn) error) error {
 }
 
 // signIn signs in the search account, one at a time: with a wrong password, several at once would lock the account.
-func (d *Directory) signIn(ctx context.Context, c *conn) error {
+func (d *Directory) signIn(ctx context.Context, c *conn, s *server) error {
 	select {
 	case d.binding <- struct{}{}:
 		defer func() { <-d.binding }()
@@ -220,22 +277,37 @@ func (d *Directory) signIn(ctx context.Context, c *conn) error {
 	d.mu.Lock()
 	password := d.password
 	c.generation = d.generation
+	refused := slices.Contains(d.refused, s)
 	d.mu.Unlock()
-	if password == "" {
-		return ErrSearchAccount
+	switch {
+	case password == "":
+		return errNoPassword
+	case refused:
+		return errLeftOut
 	}
-	defer context.AfterFunc(ctx, c.cut)()
 	_, err := c.bind(d.SearchDN, password)
-	if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		if d.generation == c.generation {
-			d.password = ""
-		}
-		return ErrSearchAccount
-	}
-	if err != nil {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case d.generation != c.generation:
+		return noAnswer(errors.New("the password of the search account was changed in the meantime"))
+	case ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials):
+		return d.refuse(s)
+	case err != nil:
 		return noAnswer(err)
 	}
+	d.accepted = true
 	return nil
+}
+
+// refuse decides what follows when a server refuses the search account. If another one has accepted the same password, this
+// one probably belongs to another directory, and only this one is left out. A second refusal says that the password was
+// changed. So it costs two attempts at most, whatever the number of servers.
+func (d *Directory) refuse(s *server) error {
+	d.refused = append(d.refused, s)
+	if d.accepted && len(d.refused) < min(2, len(d.servers)) {
+		return errLeftOut
+	}
+	d.password = ""
+	return ErrSearchAccount
 }
