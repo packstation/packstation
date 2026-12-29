@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/inspection"
 	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/queue"
@@ -36,40 +37,13 @@ const (
 	clockSkew = 24 * time.Hour
 )
 
-// saidScanner is what a worker says about one of its scanners. What it leaves out counts as not ready.
-type saidScanner struct {
-	Name       string     `json:"name"`
-	Works      bool       `json:"works"`
-	Signatures *time.Time `json:"signature_time"`
-}
-
-// ready returns the scanners that can scan now. An evaluation checks the age of the signatures again, with the same clock:
-// this only prevents scans that would not count, and that would use up the attempts of a file.
-func (a *internal) ready(ctx context.Context, said []saidScanner) (names []string, err error) {
-	v, err := policy.Current(ctx, a.DB)
-	if err != nil {
-		return nil, err
-	}
-	p, err := policy.Parse(v.Document)
-	if err != nil {
-		return nil, err
-	}
-	var now time.Time
-	if err := a.DB.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
-		return nil, err
-	}
-	for _, s := range said {
-		if p.ScannerState(s.Name, s.Works, s.Signatures, now) == policy.ScannerReady {
-			names = append(names, s.Name)
-		}
-	}
-	return names, nil
-}
-
 // takeJob gives a worker the next scan, for its scanners that are ready.
 func (a *internal) takeJob(w http.ResponseWriter, r *http.Request, p peer) error {
 	var in struct {
-		Scanners []saidScanner `json:"scanners"`
+		Scanners []struct {
+			Name string `json:"name"`
+			component.Said
+		} `json:"scanners"`
 	}
 	if _, err := decode(w, r, &in); err != nil {
 		return err
@@ -77,7 +51,9 @@ func (a *internal) takeJob(w http.ResponseWriter, r *http.Request, p peer) error
 	if len(in.Scanners) == 0 {
 		return invalid(field{"scanners", "Name at least one scanner."})
 	}
+	said := map[string]component.Said{} // what is left out counts as not ready
 	for _, s := range in.Scanners {
+		said[s.Name] = s.Said
 		if !slices.Contains(p.Scanners, s.Name) {
 			if err := a.refuseComponent(r.Context(), p, audit.Event{Action: "job.take", Reason: "not registered for a scanner"}); err != nil {
 				return err
@@ -90,11 +66,22 @@ func (a *internal) takeJob(w http.ResponseWriter, r *http.Request, p peer) error
 	}
 	ctx, cancel := a.working(r)
 	defer cancel()
-	scanners, err := a.ready(ctx, in.Scanners)
+	if err := component.Say(ctx, a.DB, p.ID, said); err != nil {
+		return err
+	}
+	rules, now, err := policy.Now(ctx, a.DB)
 	if err != nil {
 		return err
 	}
-	j, err := a.jobs.TakeScan(ctx, scanners, p.source)
+	// An evaluation checks the age of the signatures again: this only prevents scans that would not count, and that would use
+	// up the attempts of a file.
+	var ready []string
+	for name, s := range said {
+		if rules.ScannerState(name, s.Works, s.Signatures, now) == policy.ScannerReady {
+			ready = append(ready, name)
+		}
+	}
+	j, err := a.jobs.TakeScan(ctx, ready, p.source)
 	if errors.Is(err, queue.ErrEmpty) {
 		w.WriteHeader(http.StatusNoContent)
 		return nil

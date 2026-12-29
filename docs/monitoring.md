@@ -46,7 +46,7 @@ The metrics contain no names of users, files, groups or workers, no IDs and no a
 | `packstation_job_oldest_waiting_seconds` | `kind`, `scanner` | Age of the oldest waiting job |
 | `packstation_job_failed_attempts_total` | `kind`, `scanner` | Failed attempts since the start, also those that were repeated |
 | `packstation_submissions` | `state` | Open submissions. See [My Parcels](files.md#states) for the states. |
-| `packstation_workers` | `state`: `waiting`, `in_contact`, `no_contact`, `expired` | Registered workers. See [Workers](workers.md#states). |
+| `packstation_workers` | `state`: `waiting`, `expired`, `no_contact`, `not_ready`, `signatures_undated`, `signatures_too_old`, `ready` | Registered workers. Each worker counts once, with the first of these states that applies. `ready` means that it can scan files with all its scanners. A new worker is `not_ready` until it asks for its first scan. See [Workers](workers.md#states). |
 | `packstation_certificate_remaining_seconds` | `certificate`: `tls`, `ca`, `worker` | Time until the certificate expires. `ca` is the CA for workers, and `worker` is the worker certificate that expires first. |
 | `packstation_audit_export_oldest_seconds` | | Age of the oldest [audit event](audit-events.md#export-events) that is not exported yet |
 | `packstation_self_release_grants` | | Grants of the role `self_release`, with which users can release their own uploads |
@@ -110,6 +110,10 @@ groups:
       - alert: PackstationWorkerNoContact
         expr: packstation_workers{state=~"no_contact|expired"} > 0
         annotations: {summary: "A worker is down or cannot reach Packstation"}
+      - alert: PackstationScannerNotReady
+        expr: packstation_workers{state=~"not_ready|signatures_.*"} > 0
+        for: 15m
+        annotations: {summary: "A worker gets no scans, because its scanner does not work or its signatures are too old"}
       - alert: PackstationSignaturesOld
         expr: packstation_signature_age_seconds > 36 * 3600
         annotations: {summary: "The signatures of {{ $labels.scanner }} are not updated"}

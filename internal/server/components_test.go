@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/access"
@@ -19,6 +20,7 @@ import (
 	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/policy"
 )
 
 const components = "/api/v1/components"
@@ -55,11 +57,14 @@ func newPublicPort(t *testing.T) (h http.Handler, users, owner *pgxpool.Pool, ca
 	if _, err := access.Init(t.Context(), users, "admins", operator); err != nil {
 		t.Fatal(err)
 	}
+	if err := pgx.BeginFunc(t.Context(), users, func(tx pgx.Tx) error { return policy.Init(t.Context(), tx, operator) }); err != nil {
+		t.Fatal(err)
+	}
 	ca, err = pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return checkContract(t, Handler(Options{DB: users, CA: ca, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)})), users, owner, ca
+	return checkContract(t, Handler(Options{DB: users, Submissions: files(users), CA: ca, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)})), users, owner, ca
 }
 
 func count(t *testing.T, db *pgxpool.Pool, sql string, args ...any) (n int) {

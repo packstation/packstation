@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/packstation/packstation/internal/component"
+	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/workflow"
 )
 
@@ -164,22 +166,42 @@ func read(ctx context.Context, db *pgxpool.Pool) (v values, err error) {
 		}
 		return err
 	})
-	// The pages call a worker silent after the same time.
-	b.Queue(`
-		SELECT CASE WHEN joined_at IS NULL THEN 'waiting' WHEN certificate_expires_at <= clock_timestamp() THEN 'expired'
-			WHEN coalesce(used_at, joined_at) < clock_timestamp() - interval '10 minutes' THEN 'no_contact' ELSE 'in_contact' END, count(*)::float8
-		FROM components WHERE kind = 'worker' AND removed_at IS NULL GROUP BY 1`).Query(func(rows pgx.Rows) error {
-		count, err := counts(rows)
-		for _, state := range []string{"waiting", "in_contact", "no_contact", "expired"} {
-			v.workers = append(v.workers, Sample{Labels("state", state), count[state]})
-		}
-		return err
-	})
 	b.Queue("SELECT min(certificate_expires_at) FROM components WHERE kind = 'worker' AND removed_at IS NULL").QueryRow(func(row pgx.Row) error { return row.Scan(&v.workersEnd) })
 	b.Queue("SELECT " + age("(SELECT time FROM audit_events WHERE seq = (SELECT min(seq) FROM audit_export))")).QueryRow(func(row pgx.Row) error { return row.Scan(&v.export) })
 	b.Queue("SELECT count(*)::float8 FROM grants WHERE role = 'self_release' AND (expires_at IS NULL OR expires_at > clock_timestamp())").QueryRow(func(row pgx.Row) error { return row.Scan(&v.selfRelease) })
-	err = db.SendBatch(ctx, &b).Close() // it fills v
+	if err := db.SendBatch(ctx, &b).Close(); err != nil { // it fills v
+		return v, err
+	}
+	v.workers, err = workers(ctx, db)
 	return v, err
+}
+
+// workers counts the workers. Each one is counted once, with the first state that applies: it is only ready if all its scanners are.
+func workers(ctx context.Context, db *pgxpool.Pool) (all []Sample, err error) {
+	found, err := component.All(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	now, err := policy.ShowScanners(ctx, db, found)
+	if err != nil {
+		return nil, err
+	}
+	states := []string{"waiting", "expired", "no_contact", string(policy.ScannerNotReady), string(policy.SignaturesUndated), string(policy.SignaturesTooOld), string(policy.ScannerReady)}
+	count := map[string]float64{}
+	for _, w := range found {
+		if w.Kind != component.Worker {
+			continue
+		}
+		has := map[string]bool{string(policy.ScannerReady): true, "no_contact": !w.InContact(now), w.State: true}
+		for _, s := range w.Shown {
+			has[s.State] = true
+		}
+		count[states[slices.IndexFunc(states, func(s string) bool { return has[s] })]]++
+	}
+	for _, s := range states {
+		all = append(all, Sample{Labels("state", s), count[s]})
+	}
+	return all, nil
 }
 
 // age is SQL for the age of a time in full seconds, 0 without one.
