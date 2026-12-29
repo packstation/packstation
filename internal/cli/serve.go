@@ -48,6 +48,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	if err := cfg.CheckServe(); err != nil {
 		return err
 	}
+	limitMemory()
 	proxies, err := cfg.Proxies()
 	if err != nil {
 		return err

@@ -16,8 +16,10 @@ import (
 	"strconv"
 )
 
-// part is the largest amount an adapter sends at once. Sizes around it are where uploads in parts go wrong.
-const part = 16 << 20
+// Part is the largest amount an adapter sends at once. Sizes around it are where uploads in parts go wrong.
+const Part = 5 << 20
+
+const part = Part
 
 var errLost = errors.New("connection lost")
 
