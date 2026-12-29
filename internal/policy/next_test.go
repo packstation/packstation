@@ -48,7 +48,7 @@ func TestCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule := func(groups string) string {
-		return head + "rules:\n  - {name: r, uploaderGroups: [staff], audienceGroups: [" + groups + "], destinations: [main], release: approval}\n"
+		return head + "rules:\n  - {name: r, uploaderGroups: [staff], audienceGroups: [" + groups + "], destinations: [central], release: approval}\n"
 	}
 	for _, document := range []string{First, rule("5f0c, 'local:team', 'local:everyone', nobody-was-here-yet, grp_ops")} {
 		if p, err := Check(t.Context(), db, document); err != nil || p == nil {

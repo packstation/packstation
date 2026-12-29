@@ -46,7 +46,7 @@ func TestPreviewPolicy(t *testing.T) {
 		of := a.body["outcomes"].(map[string]any)
 		return fmt.Sprint("automatic ", of["ALLOW_AUTOMATIC"], ", approval ", of["REQUIRE_APPROVAL"], ", deny ", of["DENY"], ", indeterminate ", of["INDETERMINATE"], ", again ", a.body["scan_again"])
 	}
-	fast := byHand + "rules: [{name: fast, audienceGroups: [staff], users: true, uploader: true, destinations: [main], release: automatic}]\n"
+	fast := byHand + "rules: [{name: fast, audienceGroups: [staff], users: true, uploader: true, destinations: [central], release: automatic}]\n"
 	other := strings.NewReplacer("[clamav]", "[clamav, other]", "{clamav: 48h}", "{clamav: 48h, other: 48h}").Replace(byHand)
 	if got := preview(fast); got != "automatic 0, approval 0, deny 0, indeterminate 0, again 0" {
 		t.Errorf("without files: %s", got)
@@ -140,7 +140,7 @@ func progress(a answer) string {
 }
 
 const (
-	fastPolicy = byHand + "rules: [{name: fast, audienceGroups: [staff], users: true, uploader: true, destinations: [main], release: automatic}]\n"
+	fastPolicy = byHand + "rules: [{name: fast, audienceGroups: [staff], users: true, uploader: true, destinations: [central], release: automatic}]\n"
 	toOne      = `{"uploader":true}`
 )
 
@@ -185,7 +185,7 @@ func TestSavePolicy(t *testing.T) {
 	s.apply(0)
 	expect(t, "release after the comment", s.release("bob:leads", commented, toStaff, ""), 202, "")
 
-	a := s.save(byHand + "rules: [{name: ask, audienceGroups: [staff], users: true, destinations: [main], release: approval}]\n")
+	a := s.save(byHand + "rules: [{name: ask, audienceGroups: [staff], users: true, destinations: [central], release: approval}]\n")
 	if by := a.body["saved_by"].(map[string]any); progress(a) != "200 policy-4 2 0" || by["name"] != "root" {
 		t.Errorf("other settings: %s", a.Body)
 	}

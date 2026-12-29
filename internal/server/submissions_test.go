@@ -76,7 +76,7 @@ func TestCreateSubmission(t *testing.T) {
 	if err != nil || ends.Before(before.Add(59*time.Minute)) || ends.After(before.Add(61*time.Minute)) || upload["path"] != submissions+"/"+id+"/content" || upload["max_bytes"] != 1048576.0 {
 		t.Errorf("upload: %v, %v", upload, err)
 	}
-	if a.body["state"] != "RECEIVING" || a.body["object"] != nil || a.body["release_id"] != nil || fmt.Sprint(a.body["requested_destinations"]) != "[main]" || fmt.Sprint(a.body["compliance"]) != "map[answers:[] form_version:form-1]" {
+	if a.body["state"] != "RECEIVING" || a.body["object"] != nil || a.body["release_id"] != nil || fmt.Sprint(a.body["requested_destinations"]) != "[central]" || fmt.Sprint(a.body["compliance"]) != "map[answers:[] form_version:form-1]" {
 		t.Errorf("created: %s", a.Body)
 	}
 	if u := a.body["uploader"].(map[string]any); u["name"] != "ada" || u["source"] != "i" || len(u) != 3 { // no email for the uploader
@@ -127,8 +127,8 @@ func TestCreateSubmissionInvalid(t *testing.T) {
 		`{"filename":"a","requested_audience":{"groups":["staff","none"]}}`: "requested_audience.groups[1]",
 		`{"filename":"a","requested_audience":{"groups":[` + many + `]}}`:   "requested_audience.groups",
 		`{"filename":"a","requested_destinations":[]}`:                      "requested_destinations",
-		`{"filename":"a","requested_destinations":["main","lab"]}`:          "requested_destinations[1]",
-		`{"filename":"a","requested_destinations":["main","main"]}`:         "requested_destinations[1]",
+		`{"filename":"a","requested_destinations":["central","lab"]}`:       "requested_destinations[1]",
+		`{"filename":"a","requested_destinations":["central","central"]}`:   "requested_destinations[1]",
 	} {
 		a := call(t, h, "ada:staff", "POST", submissions, body)
 		expect(t, body[:min(len(body), 90)], a, 422, "invalid")
@@ -186,7 +186,7 @@ func TestListSubmissions(t *testing.T) {
 		{admin, "state=RECEIVING", "a1"}, {admin, "state=RECEIVING&state=CANCELLED", "e1 a1"}, {admin, "state=RELEASED", ""},
 		{admin, "filename=ALPHA", "a2 a1"}, {admin, "filename=%25", "e1"}, {admin, "filename=_", "a2"}, {"eve:staff", "filename=alpha", ""},
 		{admin, "digest=" + digest, "a2"}, {admin, "digest=" + strings.Repeat("0", 64), ""}, {"eve:staff", "digest=" + digest, ""},
-		{admin, "uploader_group=staff", "e1 a2 a1"}, {admin, "uploader_group=STAFF", ""}, {admin, "requested_destination=main", "e1 a2 a1"}, {admin, "requested_destination=lab", ""},
+		{admin, "uploader_group=staff", "e1 a2 a1"}, {admin, "uploader_group=STAFF", ""}, {admin, "requested_destination=central", "e1 a2 a1"}, {admin, "requested_destination=lab", ""},
 		{admin, "uploader=me", ""}, {"ada:staff", "uploader=me", "a2 a1"}, {"bob:leads", "releasable=true", "e1 a2 a1"}, {"ada:staff", "releasable=true", ""}, {"ada:staff", "releasable=false", "a2 a1"}, {"kim:some", "releasable=true", "e1"},
 		{admin, "state=QUARANTINED&filename=alpha&uploader_group=staff", "a2"},
 	} {
@@ -416,7 +416,7 @@ func TestLateUploadsAreCancelled(t *testing.T) {
 	ada := text(call(t, h, "ada:staff", "GET", "/api/v1/me", ""), "id")
 	for id, age := range map[string]string{"sub_late1": "61 minutes", "sub_late2": "2 days", "sub_intime": "59 minutes"} {
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, $2, '{}', 'f', '{main}', now() - $3::interval, 'RECEIVING', now())`, id, ada, age); err != nil {
+			VALUES ($1, $2, '{}', 'f', '{central}', now() - $3::interval, 'RECEIVING', now())`, id, ada, age); err != nil {
 			t.Fatal(err)
 		}
 	}

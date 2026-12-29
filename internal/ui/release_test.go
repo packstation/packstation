@@ -152,7 +152,7 @@ func TestReleaseFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"audience":{"groups":["research","ops"],"uploader":true,"users":["usr_3"]},"compliance":{"answers":{},"form_version":"approval-2"},"destinations":["main"],"evaluation_id":"evl_1","expires_at":"2027-01-01T00:00:00+01:00"}`
+	want := `{"audience":{"groups":["research","ops"],"uploader":true,"users":["usr_3"]},"compliance":{"answers":{},"form_version":"approval-2"},"destinations":["central"],"evaluation_id":"evl_1","expires_at":"2027-01-01T00:00:00+01:00"}`
 	if string(got) != want {
 		t.Errorf("sent %s\nwant %s", got, want)
 	}
@@ -386,7 +386,7 @@ func TestRejectFile(t *testing.T) {
 }
 
 func TestReleasing(t *testing.T) {
-	const allowed = `,"authorization":{"id":"aut_1","audience":{"uploader":false,"users":[],"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}]},"destinations":["main"],"expires_at":"2026-12-31T23:00:00Z"}`
+	const allowed = `,"authorization":{"id":"aut_1","audience":{"uploader":false,"users":[],"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}]},"destinations":["central"],"expires_at":"2026-12-31T23:00:00Z"}`
 	answers := releaseAnswers()
 	started2 := byUser(step("PENDING_RELEASE", "RELEASING", second, "person", "Checked by hand"), "usr_5", "Sam")
 	answers[oneFile], answers[itsHistory] = "200 "+sub("sub_1", "RELEASING", "a.bin", nothing17+askedFor+allowed), grants(started2, needsApproval, scanned, received, started)

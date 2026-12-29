@@ -550,7 +550,7 @@ func TestSpaceOnTheDisk(t *testing.T) {
 func insertOld(t *testing.T, db *pgxpool.Pool, id, uploader, age, state string) {
 	t.Helper()
 	if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-		VALUES ($1, $2, '{}', 'f', '{main}', now() - $3::interval, $4, now() - $3::interval)`, id, uploader, age, state); err != nil {
+		VALUES ($1, $2, '{}', 'f', '{central}', now() - $3::interval, $4, now() - $3::interval)`, id, uploader, age, state); err != nil {
 		t.Fatal(err)
 	}
 }

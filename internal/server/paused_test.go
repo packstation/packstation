@@ -246,7 +246,7 @@ func TestConfirmWaitsForTheStore(t *testing.T) {
 // The clock was wrong before or during the restore. What is from before it still waits for a person.
 func TestRestoreWithAWrongClock(t *testing.T) {
 	s := newScanning(t)
-	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1))
+	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1))
 	file := s.stored()
 	dbtest.AsOwner(t, s.db, "UPDATE submissions SET created_at = created_at + interval '10 minutes' WHERE id = $1", file)
 	at := s.restore()
@@ -392,7 +392,7 @@ func TestCancelWaitingLeavesPausedReleases(t *testing.T) {
 // end of restore mode, or at the last change of state if that was later.
 func TestCancelWaitingForAFileThatNoRuleReleases(t *testing.T) {
 	s := newScanning(t)
-	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1))
+	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1))
 	id := s.stored()
 	s.finish(s.restore())
 	s.scan("CLEAN")

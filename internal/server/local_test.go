@@ -575,7 +575,7 @@ func TestManageLocalUsers(t *testing.T) {
 		"upper case":           {`{"username":"Kim","name":"K"}`, "invalid", 422},
 		"no name":              {`{"username":"kim"}`, "invalid", 422},
 		"no email":             {`{"username":"kim","name":"K","email":"kim"}`, "invalid", 422},
-		"destination":          {`{"username":"kim","name":"K","destination":"main"}`, "invalid", 422},
+		"destination":          {`{"username":"kim","name":"K","destination":"central"}`, "invalid", 422},
 		"person unknown":       {`{"username":"kim","name":"K","same_person":"usr_x"}`, "invalid", 422},
 		"person is local":      {fmt.Sprintf(`{"username":"kim","name":"K","same_person":%q}`, jane), "invalid", 422},
 		"person is a program":  {fmt.Sprintf(`{"username":"kim","name":"K","same_person":%q}`, robot), "invalid", 422},

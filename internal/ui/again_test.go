@@ -9,7 +9,7 @@ import (
 
 const (
 	untilJanuary = `,"release_again_until":"2027-01-04T10:00:00Z"`
-	hasEnded     = `,"downloadable":false,"expires_at":"2026-12-28T11:30:00Z","destinations":[{"name":"main","available_at":"2026-12-28T11:00:00Z","removed_at":"2026-12-28T11:30:00Z"}]`
+	hasEnded     = `,"downloadable":false,"expires_at":"2026-12-28T11:30:00Z","destinations":[{"name":"central","available_at":"2026-12-28T11:00:00Z","removed_at":"2026-12-28T11:30:00Z"}]`
 )
 
 var hasExpired = step("RELEASED", "EXPIRED", "2026-12-28T11:30:00Z", "system", "")

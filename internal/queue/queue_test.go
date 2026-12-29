@@ -72,7 +72,7 @@ func stored(t *testing.T, db *pgxpool.Pool, scanners ...string) (sub string) {
 func storedBy(t *testing.T, db *pgxpool.Pool, uploader audit.Source, scanners ...string) (sub string) {
 	t.Helper()
 	in(t, db, func(tx pgx.Tx) (err error) {
-		if sub, err = workflow.Create(t.Context(), tx, workflow.Submission{Source: uploader, Filename: "f", Destinations: []string{"main"}}); err != nil {
+		if sub, err = workflow.Create(t.Context(), tx, workflow.Submission{Source: uploader, Filename: "f", Destinations: []string{"central"}}); err != nil {
 			return err
 		}
 		if err := AddScans(t.Context(), tx, sub, scanners); err != nil {
@@ -309,7 +309,7 @@ func TestReleasesTakeNoTurns(t *testing.T) {
 	second := person(t, db, "usr_2")
 	want := []string{releasing(t, db), releasing(t, db), releasingBy(t, db, second)}
 	for _, sub := range want {
-		if j, err := q.TakeRelease(t.Context(), "main-1"); err != nil || j.Submission != sub {
+		if j, err := q.TakeRelease(t.Context(), "central-1"); err != nil || j.Submission != sub {
 			t.Errorf("got %+v, %v, want %s", j, err, sub)
 		}
 	}
@@ -504,7 +504,7 @@ func authorize(t *testing.T, db *pgxpool.Pool, sub string) (authorization string
 	}
 	authorization = "aut_" + sub
 	exec(t, db, `INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
-		VALUES ('evl_' || $1::text, $1, true, 1, repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'default', now(), 86400)`, sub)
+		VALUES ('evl_' || $1::text, $1, true, 1, repeat('a', 64), '{}', '{}', '{central}', 'ALLOW_AUTOMATIC', 'default', now(), 86400)`, sub)
 	exec(t, db, "INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ($1, 'evl_' || $2::text, 'r', now() + interval '1 day')", authorization, sub)
 	return authorization
 }
@@ -531,7 +531,7 @@ func releasingBy(t *testing.T, db *pgxpool.Pool, uploader audit.Source) (sub str
 func TestGiveUp(t *testing.T) {
 	q, db := setup(t)
 	sub := releasing(t, db)
-	j, err := q.TakeRelease(t.Context(), "main-1")
+	j, err := q.TakeRelease(t.Context(), "central-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,7 +548,7 @@ func TestGiveUp(t *testing.T) {
 		t.Errorf("job and submission: %s", got)
 	}
 	later(t, db, 24*time.Hour)
-	if _, err := q.TakeRelease(t.Context(), "main-1"); !errors.Is(err, ErrEmpty) {
+	if _, err := q.TakeRelease(t.Context(), "central-1"); !errors.Is(err, ErrEmpty) {
 		t.Errorf("afterwards: %v", err)
 	}
 }
@@ -557,7 +557,7 @@ func TestRelease(t *testing.T) {
 	q, db := setup(t)
 	sub := releasing(t, db)
 	empty(t, q, both...) // no worker ever gets this
-	j, err := q.TakeRelease(t.Context(), "main-1")
+	j, err := q.TakeRelease(t.Context(), "central-1")
 	if err != nil || j.Submission != sub {
 		t.Fatalf("got %+v, %v", j, err)
 	}
@@ -577,7 +577,7 @@ func TestRelease(t *testing.T) {
 
 	sub = releasing(t, db)
 	for n := 1; n <= cfg.Attempts; n++ {
-		j, err := q.TakeRelease(t.Context(), "main-1")
+		j, err := q.TakeRelease(t.Context(), "central-1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -799,7 +799,7 @@ func TestReportsFailedAttempts(t *testing.T) {
 	state(t, db, j.Submission, workflow.InspectionFailed)
 
 	releasing(t, db)
-	r, err := q.TakeRelease(t.Context(), "main")
+	r, err := q.TakeRelease(t.Context(), "central")
 	if err != nil {
 		t.Fatal(err)
 	}

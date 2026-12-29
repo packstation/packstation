@@ -63,7 +63,7 @@ func (m *Releases) Run(ctx context.Context) {
 
 // CopyAll is the part of Run that copies files.
 func (m *Releases) CopyAll(ctx context.Context) {
-	holder := "main-" + rand.Text()
+	holder := "central-" + rand.Text()
 	slots := make(chan struct{}, parallel)
 	var running sync.WaitGroup
 	defer running.Wait()

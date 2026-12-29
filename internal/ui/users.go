@@ -40,7 +40,7 @@ func (l localUser) Address() string { return userAddress(l.ID) }
 func (l localUser) Waiting() bool { return l.State == "not_set_up" }
 
 func place(destination string) string {
-	if destination == "main" {
+	if destination == "central" {
 		return "Central Packstation"
 	}
 	return visible(destination)

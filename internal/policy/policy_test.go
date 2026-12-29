@@ -29,9 +29,9 @@ func TestParse(t *testing.T) {
     audienceGroups: [research]
     uploader: true
     users: false
-    destinations: [main, research-zone]
+    destinations: [central, research-zone]
     release: automatic
-  - {name: ask, users: true, destinations: [main], release: approval}
+  - {name: ask, users: true, destinations: [central], release: approval}
 `)
 	with := func(old, new string) string {
 		if !strings.Contains(head, old) {
@@ -89,16 +89,16 @@ func TestParse(t *testing.T) {
 		with("24h", "24"):                                                      "wrong kind of value: `24`",
 		with("default: approval", "default: Deny"):                             "default",
 		rule("release: deny, audienceGroup: [x]"):                              "audienceGroup is not a setting here",
-		rule("release: review, destinations: [main]"):                          "rules[0].release",
-		rule("destinations: [main]"):                                           "rules[0].release",
+		rule("release: review, destinations: [central]"):                       "rules[0].release",
+		rule("destinations: [central]"):                                        "rules[0].release",
 		rule("release: deny, uploaderGroups: []"):                              "rules[0].uploaderGroups",
 		rule("release: deny, uploaderGroups: "):                                "a value is missing",
 		rule("release: deny, audienceGroups: [' ']"):                           "rules[0].audienceGroups[0]",
 		rule("release: deny, destinations: []"):                                "rules[0].destinations",
 		rule("release: approval"):                                              "rules[0].destinations",
 		rule("release: automatic, uploader: true"):                             "rules[0].destinations",
-		rule("release: approval, destinations: [main]"):                        "rules[0].audienceGroups",
-		rule("release: automatic, destinations: [main]"):                       "rules[0].audienceGroups",
+		rule("release: approval, destinations: [central]"):                     "rules[0].audienceGroups",
+		rule("release: automatic, destinations: [central]"):                    "rules[0].audienceGroups",
 		rule("release: deny, users: maybe"):                                    "wrong kind of value: `maybe`",
 		head + "rules:\n  - {name: \"a\\0\", release: deny}\n":                 "line 7: a character is not allowed",
 		head + "rules: [{release: deny}]\n":                                    "rules[0].name",

@@ -246,7 +246,7 @@ func (p *Policy) check(e *InvalidError) {
 		list(at+"destinations", r.Destinations)
 		// A rule covers only what it lists. Without these, it would never apply to a request that names an audience.
 		if r.Release != deny && r.Destinations == nil {
-			e.add(at+"destinations", "Name the destinations this rule permits, such as main.")
+			e.add(at+"destinations", "Name the destinations this rule permits, such as central.")
 		}
 		if r.Release != deny && !r.namesAudience() {
 			e.add(at+"audienceGroups", "Name the audience this rule permits: audienceGroups, uploader or users.")

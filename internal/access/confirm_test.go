@@ -64,7 +64,7 @@ func TestServiceAccountsAfterReplace(t *testing.T) {
 func upload(t *testing.T, db *pgxpool.Pool, id, uploader string) {
 	t.Helper()
 	if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-		VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, id, uploader); err != nil {
+		VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, id, uploader); err != nil {
 		t.Fatal(err)
 	}
 }

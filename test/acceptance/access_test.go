@@ -190,7 +190,7 @@ func TestAnUploaderDoesNotLearnWhoDecidedOrByWhichRule(t *testing.T) {
 	uploader, releaser := newPerson(t, "submitter"), newPerson(t, "releaser")
 	rule := unique("secret-rule")
 	setPolicy(t, "scanners:\n  required: [clamav]\n  maxEvidenceAge: 72h\n  maxSignatureAge: {clamav: 48h}\nsuspicious: deny\nunknown: deny\nexpireAfter: 24h\n"+
-		"rules:\n  - name: "+rule+"\n    uploaderGroups: ["+uploader.groups[0]+"]\n    uploader: true\n    destinations: [main]\n    release: approval\ndefault: approval\n")
+		"rules:\n  - name: "+rule+"\n    uploaderGroups: ["+uploader.groups[0]+"]\n    uploader: true\n    destinations: [central]\n    release: approval\ndefault: approval\n")
 	id := upload(t, uploader, content(verdictClean))
 	seenByReleaser := reach(t, releaser, id, "PENDING_RELEASE")
 	version := seenByReleaser.str("evaluation.policy_version")

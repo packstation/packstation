@@ -133,7 +133,7 @@ func TestRelease(t *testing.T) {
 
 	releaser, uploader := s.read("bob:leads", id), s.read("ada:staff", id)
 	used, _ := releaser["authorization"].(map[string]any)
-	if used["id"] != a.body["authorization_id"] || used["expires_at"] != end.Format(time.RFC3339) || fmt.Sprint(used["destinations"]) != "[main]" || len(used["audience"].(map[string]any)["groups"].([]any)) != 2 || releaser["state_reason"] != "Asked by the team" {
+	if used["id"] != a.body["authorization_id"] || used["expires_at"] != end.Format(time.RFC3339) || fmt.Sprint(used["destinations"]) != "[central]" || len(used["audience"].(map[string]any)["groups"].([]any)) != 2 || releaser["state_reason"] != "Asked by the team" {
 		t.Errorf("releaser: %v", releaser)
 	}
 	if _, there := uploader["authorization"]; there || uploader["state_reason"] != nil || uploader["release_id"] != nil {
@@ -158,7 +158,7 @@ func TestRelease(t *testing.T) {
 	details, _ := json.Marshal(released["details"])
 	if created["action"] != "release.create" || created["release_id"] != after["release_id"] || created["actor"].(map[string]any)["type"] != "system" ||
 		released["action"] != "submission.release" || released["actor"].(map[string]any)["name"] != "bob" || released["reason"] != "Asked by the team" || released["evaluation_id"] == nil ||
-		string(details) != `{"audience":{"groups":["staff","leads"],"uploader":true,"users":[]},"destinations":["main"],"expires_at":"`+end.Format(time.RFC3339)+`","own_upload":false}` {
+		string(details) != `{"audience":{"groups":["staff","leads"],"uploader":true,"users":[]},"destinations":["central"],"expires_at":"`+end.Format(time.RFC3339)+`","own_upload":false}` {
 		t.Errorf("events: %v, %s", events, details)
 	}
 	if h := call(t, s, "ada:staff", "GET", submissions+"/"+id+"/history", ""); strings.Contains(h.Body.String(), "Asked by the team") || names(h, "by")[:13] != "system person" {
@@ -181,7 +181,7 @@ func TestReleaseInvalid(t *testing.T) {
 		`{"evaluation_id":"x","audience":{"groups":["staff","staff","none","none"]}}`:                     "audience.groups[2] audience.groups[3]",
 		`{"evaluation_id":"x","audience":{"groups":["staff"],"users":["usr_none"]}}`:                      "audience.users[0]",
 		`{"evaluation_id":"x","audience":{"groups":["staff","grp_K5XJDQ7RZT2WNVH3MBYCPLF6GA"]}}`:          "audience.groups[1]",
-		`{"evaluation_id":"x","audience":{"uploader":true},"destinations":["main","lab"]}`:                "destinations[1]",
+		`{"evaluation_id":"x","audience":{"uploader":true},"destinations":["central","lab"]}`:             "destinations[1]",
 		`{"evaluation_id":"x","audience":{"uploader":true},"destinations":[]}`:                            "destinations",
 		`{"evaluation_id":"x","audience":{"uploader":true},"expires_at":"2020-01-01T00:00:00Z"}`:          "expires_at",
 		`{"evaluation_id":"x","audience":{"uploader":true},"expires_at":"soon"}`:                          "expires_at",
@@ -235,8 +235,8 @@ func TestReleaseDeniedByPolicy(t *testing.T) {
 		"sent twice":           {rules(never, "approval"), `{"groups":["staff","external","staff","external"]}`, "never", "audience.groups[1] audience.groups[3]"},
 		"users":                {rules(`- {name: groups-only, users: true, release: deny}`+"\n", "approval"), `{"uploader":true,"groups":["staff"],"users":["` + bob + `"]}`, "groups-only", "audience.users[0]"},
 		"the uploader":         {rules(`- {name: not-back, uploader: true, release: deny}`+"\n", "approval"), `{"uploader":true,"groups":["staff"]}`, "not-back", "audience.uploader"},
-		"by default":           {rules(`- {name: staff, audienceGroups: [staff], destinations: [main], release: approval}`+"\n", "deny"), `{"groups":["press","staff","partners"]}`, "", "audience.groups[0] audience.groups[2]"},
-		"only the combination": {rules(`- {name: a, audienceGroups: [staff], destinations: [main], release: approval}`+"\n"+`- {name: b, audienceGroups: [press], destinations: [main], release: approval}`+"\n", "deny"), `{"groups":["staff","press"]}`, "", "audience"},
+		"by default":           {rules(`- {name: staff, audienceGroups: [staff], destinations: [central], release: approval}`+"\n", "deny"), `{"groups":["press","staff","partners"]}`, "", "audience.groups[0] audience.groups[2]"},
+		"only the combination": {rules(`- {name: a, audienceGroups: [staff], destinations: [central], release: approval}`+"\n"+`- {name: b, audienceGroups: [press], destinations: [central], release: approval}`+"\n", "deny"), `{"groups":["staff","press"]}`, "", "audience"},
 	} {
 		s.policy(strings.Replace(byHand, "approval", "approval # "+name, 1)) // everything can wait
 		id := s.waiting("CLEAN")
@@ -340,7 +340,7 @@ func TestReleaseOutdated(t *testing.T) {
 		}
 	})
 	// The policy has changed, and the file was not evaluated again yet. The new policy decides at once.
-	fast := strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1)
+	fast := strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1)
 	for want, document := range map[string]string{"PENDING_RELEASE": byHand, "REJECTED": strings.Replace(byHand, "approval", "deny", 1), "RELEASING": fast, "QUARANTINED": strings.NewReplacer("[clamav]", "[clamav, other]", "{clamav: 48h}", "{clamav: 48h, other: 48h}").Replace(byHand)} {
 		t.Run("new policy, "+want, func(t *testing.T) {
 			s := newScanning(t)
@@ -598,7 +598,7 @@ func TestGroupDeletedDuringARelease(t *testing.T) {
 		by := audit.Source{Actor: audit.Actor{Type: audit.User, ID: bob.ID, Name: "bob", Source: "i"}, CorrelationID: "c"}
 		var deleted chan answer
 		err = pgx.BeginFunc(t.Context(), s.db, func(tx pgx.Tx) error {
-			request := release.Request{Evaluation: s.evaluation(id), Audience: workflow.Audience{Groups: []string{"staff", "local:team"}}, Destinations: []string{"main"}, Reason: "Checked"}
+			request := release.Request{Evaluation: s.evaluation(id), Audience: workflow.Audience{Groups: []string{"staff", "local:team"}}, Destinations: []string{"central"}, Reason: "Checked"}
 			if _, refused, err := s.releases.Release(t.Context(), tx, bob, id, request, by); err != nil || refused != nil {
 				return errors.Join(err, refused)
 			}
@@ -783,7 +783,7 @@ func TestEveryReleaseEnds(t *testing.T) {
 
 	// The store was down for so long that the end of an automatic release has passed. A retry decides again, with a new end.
 	s.copied(id, "RELEASED")
-	s.policy(strings.Replace(five, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1))
+	s.policy(strings.Replace(five, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1))
 	auto := s.stored()
 	key := s.value("SELECT storage_key FROM objects WHERE submission_id = $1", auto)
 	s.store.put(key, []byte("evil"), time.Now())
@@ -877,8 +877,8 @@ func TestRetryARelease(t *testing.T) {
 		call(t, s, "ada:staff", "GET", "/api/v1/me", "") // now the group staff is known
 		group := text(call(t, s, admin, "POST", "/api/v1/groups", `{"name":"local:watched"}`), "id")
 		s.policy(strings.Replace(byHand, "default:", `rules:
-  - {name: ask, uploaderGroups: ["local:watched"], audienceGroups: [staff], destinations: [main], release: approval}
-  - {name: fast, audienceGroups: [staff], destinations: [main], release: automatic}
+  - {name: ask, uploaderGroups: ["local:watched"], audienceGroups: [staff], destinations: [central], release: approval}
+  - {name: fast, audienceGroups: [staff], destinations: [central], release: automatic}
 default:`, 1))
 		kim := text(call(t, s, "kim:external", "GET", "/api/v1/me", ""), "id")
 		expect(t, "role", call(t, s, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":"submitter","user_id":%q}`, kim)), 201, "")

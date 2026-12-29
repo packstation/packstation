@@ -51,7 +51,7 @@ func create(t *testing.T, db *pgxpool.Pool) string {
 	}
 	var sub string
 	err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
-		sub, err = Create(t.Context(), tx, Submission{Source: by("u", "c0"), Filename: "a.txt", Destinations: []string{"main"}})
+		sub, err = Create(t.Context(), tx, Submission{Source: by("u", "c0"), Filename: "a.txt", Destinations: []string{"central"}})
 		return err
 	})
 	if err != nil {

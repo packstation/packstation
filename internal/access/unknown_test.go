@@ -46,7 +46,7 @@ func TestOwnUploadWithUnknownGroups(t *testing.T) {
 	insert := func(name, uploader string) {
 		t.Helper()
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at, responsible_groups, responsible_users)
-			SELECT $1, $2, '{}', 'f', '{main}', now(), 'PENDING_RELEASE', now(), coalesce(a.responsible_groups, '{}'), coalesce(a.responsible_users, '{}')
+			SELECT $1, $2, '{}', 'f', '{central}', now(), 'PENDING_RELEASE', now(), coalesce(a.responsible_groups, '{}'), coalesce(a.responsible_users, '{}')
 			FROM (SELECT) x LEFT JOIN service_accounts a ON a.user_id = $2`, name, uploader); err != nil {
 			t.Fatal(err)
 		}

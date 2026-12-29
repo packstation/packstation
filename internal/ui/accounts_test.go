@@ -25,7 +25,7 @@ func acc(id, name, rest string) string {
 }
 
 func tok(id, name, state, end, rest string) string {
-	return `{"id":"` + id + `","name":"` + name + `","state":"` + state + `","destination":"main","networks":[],"created_at":"2026-11-01T10:00:00Z","expires_at":"` + end + `","last_used_at":null` + rest + `}`
+	return `{"id":"` + id + `","name":"` + name + `","state":"` + state + `","destination":"central","networks":[],"created_at":"2026-11-01T10:00:00Z","expires_at":"` + end + `","last_used_at":null` + rest + `}`
 }
 
 func TestCondition(t *testing.T) {

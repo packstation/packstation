@@ -24,7 +24,7 @@ const (
 func sub(id, state, name, rest string) string {
 	return `{"id":"` + id + `","state":"` + state + `","state_reason":null,"filename":"` + name + `","uploader":{"id":"usr_1","name":"Ada","source":"https://sso"},"uploader_groups":[],
 		"object":{"id":"obj_1","digest":{"algorithm":"sha256","value":"` + aDigest + `"},"bytes":48210932},"requested_audience":{"uploader":true,"users":[{"id":"usr_2","name":"Bo"}],"groups":[{"id":"grp_1","name":"research","display_name":"Research"}]},
-		"requested_destinations":["main"],"compliance":{"form_version":null,"answers":[]},"created_at":"2026-12-28T09:00:00Z"` + rest + `}`
+		"requested_destinations":["central"],"compliance":{"form_version":null,"answers":[]},"created_at":"2026-12-28T09:00:00Z"` + rest + `}`
 }
 
 // step is an entry of the history.

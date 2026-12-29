@@ -210,7 +210,7 @@ func TestAPermittedGroupDoesNotPermitAnother(t *testing.T) {
 	id, local := localGroup(t)
 	permitted := unique("permitted")
 	addTo(t, id, "group", permitted)
-	setPolicy(t, policyHead+"rules:\n  - name: free\n    audienceGroups: ["+permitted+"]\n    destinations: [main]\n    release: automatic\ndefault: approval\n")
+	setPolicy(t, policyHead+"rules:\n  - name: free\n    audienceGroups: ["+permitted+"]\n    destinations: [central]\n    release: automatic\ndefault: approval\n")
 	by := newPerson(t, "submitter")
 	settle(t, ask(t, by, audience(permitted), content(verdictClean)), "RELEASED")
 	settle(t, ask(t, by, audience(local), content(verdictClean)), "PENDING_RELEASE")

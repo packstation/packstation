@@ -11,7 +11,7 @@ import (
 func TestAnAutomaticRuleCoversOnlyWhatItLists(t *testing.T) {
 	staff, stranger := newPerson(t, "submitter"), newPerson(t, "submitter")
 	setPolicy(t, policyHead+"rules:\n  - name: staff\n    uploaderGroups: ["+staff.groups[0]+"]\n    audienceGroups: [everyone]\n"+
-		"    destinations: [main]\n    release: automatic\ndefault: approval\n")
+		"    destinations: [central]\n    release: automatic\ndefault: approval\n")
 	for _, c := range []struct {
 		what  string
 		by    person

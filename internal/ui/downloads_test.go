@@ -24,7 +24,7 @@ const (
 	itsReleases = "GET /api/v1/releases?submission_id=sub_1&limit=200"
 	revokeIt    = "POST /api/v1/releases/rel_1/revoke"
 	forOps      = `,"audience":{"uploader":true,"users":[],"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}]},"reason":"Checked by hand","download_count":`
-	onMain      = `,"destinations":[{"name":"main","available_at":"2026-12-28T11:00:00Z","removed_at":null}]`
+	onCentral   = `,"destinations":[{"name":"central","available_at":"2026-12-28T11:00:00Z","removed_at":null}]`
 )
 
 var (
@@ -36,7 +36,7 @@ var (
 
 // rel is a release of a file of Ada. rest wins over the fields before it.
 func rel(status, rest string) string {
-	return `{"id":"rel_1","submission_id":"sub_1","status":"` + status + `","downloadable":true,"filename":"a.bin","digest":{"algorithm":"sha256","value":"` + aDigest + `"},"bytes":48210932,"uploader":{"id":"usr_1","name":"Ada","source":"https://sso"},"released_at":"2026-12-28T11:00:00Z","expires_at":"2026-12-29T11:00:00Z"` + onMain + rest + `}`
+	return `{"id":"rel_1","submission_id":"sub_1","status":"` + status + `","downloadable":true,"filename":"a.bin","digest":{"algorithm":"sha256","value":"` + aDigest + `"},"bytes":48210932,"uploader":{"id":"usr_1","name":"Ada","source":"https://sso"},"released_at":"2026-12-28T11:00:00Z","expires_at":"2026-12-29T11:00:00Z"` + onCentral + rest + `}`
 }
 
 func TestDownloads(t *testing.T) {
@@ -298,7 +298,7 @@ func TestDamagedDownload(t *testing.T) {
 }
 
 func TestReleasedFile(t *testing.T) {
-	const removed = `,"destinations":[{"name":"main","available_at":"2026-12-28T11:00:00Z","removed_at":"2026-12-28T11:30:00Z"},{"name":"lab","available_at":"2026-12-28T11:00:00Z","removed_at":null},{"name":"far","available_at":null,"removed_at":null}]`
+	const removed = `,"destinations":[{"name":"central","available_at":"2026-12-28T11:00:00Z","removed_at":"2026-12-28T11:30:00Z"},{"name":"lab","available_at":"2026-12-28T11:00:00Z","removed_at":null},{"name":"far","available_at":null,"removed_at":null}]`
 	revoked := byUser(step("RELEASED", "REVOKED", "2026-12-28T11:30:00Z", "person", "Wrong version"), "usr_9", "Rob")
 	for name, c := range map[string]struct {
 		me, state, release, last string
