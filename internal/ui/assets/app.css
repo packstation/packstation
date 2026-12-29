@@ -136,6 +136,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 html { caret-color: var(--color-accent); }
+/* Browsers do not scroll to a link that is partly visible. With this, only one that is whole counts as visible. */
+html { scroll-padding-block: 2.5rem; }
 ::selection { background: var(--color-accent-fill); color: var(--color-on-accent); }
 a { color: var(--color-accent-ink); text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
 .muted { color: var(--color-muted); }
@@ -360,7 +362,7 @@ a.above { position: relative; z-index: 1; width: fit-content; }
 .actions .row { margin-inline-start: auto; }
 .sum { font-weight: 500; }
 /* The bar at the bottom never covers the field that has the focus. */
-html:has(.release) { scroll-padding-block: var(--space-md) 9rem; }
+html:has(.release) { scroll-padding-bottom: 9rem; }
 .foot { display: flex; justify-content: space-between; gap: var(--space-md); padding-top: var(--space-md); color: var(--color-muted); }
 .foot .older { margin-inline-start: auto; }
 .facts div { display: flex; gap: var(--space-xs); }
