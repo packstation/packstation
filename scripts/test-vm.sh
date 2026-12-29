@@ -165,7 +165,7 @@ head -c 1M /dev/urandom >"$dir/kept"
 api uma "/submissions/$submission/content" -X PUT -H 'Content-Type: application/octet-stream' -T "$dir/kept" >/dev/null
 wait_for 180 "the file is scanned" state PENDING_RELEASE
 evaluation=$(api rob "/submissions/$submission" | jq -r .evaluation.id)
-api rob "/submissions/$submission/release" "${json[@]}" -d "{\"evaluation_id\": \"$evaluation\", \"audience\": {\"uploader\": true}}" >/dev/null
+api rob "/submissions/$submission/release" "${json[@]}" -d "{\"evaluation_id\": \"$evaluation\", \"audience\": {\"uploader\": true}, \"reason\": \"Checked\"}" >/dev/null
 wait_for 60 "the file is released" state RELEASED
 release=$(api uma "/submissions/$submission" | jq -r .release_id)
 same() { api uma "/releases/$release/content" | cmp -s - "$dir/kept" || fail "the download is another file $1"; }
