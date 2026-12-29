@@ -743,8 +743,11 @@ func TestTheHoldOfACopy(t *testing.T) {
 		const long = 6 * time.Second // to see that the copy does not go on until the end of it
 		m.Store, m.Queue = store, queue.New(e.DB, queue.Config{Hold: long, Attempts: 3})
 		begin := time.Now()
+		var log bytes.Buffer
+		m.Log = slog.New(slog.NewTextHandler(&log, nil))
+		var ok bool
 		done := make(chan struct{})
-		go func() { defer close(done); _, _ = m.attempt(t.Context(), "main-slow") }()
+		go func() { defer close(done); ok, _ = m.attempt(t.Context(), "main-slow") }()
 		<-started
 		e.expire()
 		e.attempt(true) // by another server
@@ -755,6 +758,10 @@ func TestTheHoldOfACopy(t *testing.T) {
 			}
 		case <-time.After(20 * time.Second):
 			t.Fatal("the copy goes on without the job")
+		}
+		// It is not a failure of the storage, so the next copy does not have to wait either.
+		if !ok || strings.Contains(log.String(), "level=ERROR") || !strings.Contains(log.String(), "was given up") {
+			t.Errorf("the attempt returned %t, log %s", ok, log.String())
 		}
 		e.released(submission)
 		if n := len(e.files()); n != 1 {
