@@ -82,7 +82,7 @@ Workers connect to a port of their own, which has no pages and no API for users.
 | Setting | Variable | Default | Description |
 |---|---|---|---|
 | `internal.listen` | `PACKSTATION_INTERNAL_LISTEN` | | Address of the port, for example `:9443` |
-| `keysDir` | `PACKSTATION_KEYS_DIR` | | Directory for the CA. `packstation init` creates it as `ca.pem`, and keeps a CA that is already there. To start `packstation serve` before `packstation init`, create it with `packstation ca create`. |
+| `keysDir` | `PACKSTATION_KEYS_DIR` | | Directory for the CA (`ca.pem`) and the key for [local users](sign-in.md#local-users) (`local.key`). `packstation init` creates both, and keeps files that are already there. To start `packstation serve` before `packstation init`, create them with `packstation ca create`. |
 
 Set both or neither. Without them, you cannot register [workers](workers.md). If `ca.pem` is missing or unusable, Packstation does not start.
 
@@ -180,8 +180,8 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.session.idle` | `PACKSTATION_SESSION_IDLE` | `1h` | A browser session ends after this time without a request. At least `5m`. |
 | `auth.session.max` | `PACKSTATION_SESSION_MAX` | `12h` | A browser session ends after this time |
 | `auth.oidc.allowHttp` | `PACKSTATION_OIDC_ALLOW_HTTP` | `false` | Allows `http://` for the issuer and its keys. Use it only for tests. |
-| `auth.local.enabled` | `PACKSTATION_LOCAL_ENABLED` | `false` | Turns on [local users](sign-in.md#local-users). Without `auth.oidc.issuer`, only they and service accounts can sign in. |
-| `auth.local.keyFile` | `PACKSTATION_LOCAL_KEY_FILE` | | File with the key for the secrets of the authenticator apps: 32 bytes as base64. Required with `auth.local.enabled`, and so is `tls.certFile` or `trustedProxies`. |
+| `auth.local.enabled` | `PACKSTATION_LOCAL_ENABLED` | `false` | Turns on [local users](sign-in.md#local-users). Also needs `ui.publicUrl`, and `tls.certFile` or `trustedProxies`. Without `auth.oidc.issuer`, only they and service accounts can sign in. |
+| `auth.local.keyFile` | `PACKSTATION_LOCAL_KEY_FILE` | `local.key` in `keysDir` | File with the key for the secrets of the authenticator apps: 32 bytes as base64. Required for local users without `keysDir`. |
 
 Set up an identity provider, local users, or both. See [Sign-in](sign-in.md).
 

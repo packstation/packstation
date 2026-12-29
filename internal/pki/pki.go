@@ -233,6 +233,9 @@ func ReadPrivate(path string) ([]byte, error) {
 // has the old content or the new one.
 func ReplacePrivate(path string, content []byte) error { return writePrivate(path, content, os.Rename) }
 
+// CreatePrivate is like ReplacePrivate, but it never replaces a file: the error is then fs.ErrExist.
+func CreatePrivate(path string, content []byte) error { return writePrivate(path, content, os.Link) }
+
 func writePrivate(path string, content []byte, place func(from, to string) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

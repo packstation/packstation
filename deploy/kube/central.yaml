@@ -16,7 +16,6 @@ spec:
         - {name: PACKSTATION_LISTEN, value: "unix:///run/packstation/http.sock"}
         - {name: PACKSTATION_INTERNAL_LISTEN, value: ":9443"}
         - {name: PACKSTATION_KEYS_DIR, value: /var/lib/packstation/keys}
-        - {name: PACKSTATION_LOCAL_KEY_FILE, value: /etc/packstation/secrets/local-key}
         - {name: PACKSTATION_QUARANTINE_PATH, value: /var/lib/packstation/quarantine}
         - {name: PACKSTATION_RELEASE_PATH, value: /var/lib/packstation/release}
         - {name: PACKSTATION_DATABASE_URL, value: "postgres://packstation@/packstation?host=/run/postgresql"}

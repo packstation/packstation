@@ -115,41 +115,34 @@ The container of Central Packstation is called `central`. In the diagrams, names
 
     If you use a registry, reference the image by its digest: `registry.example.org/packstation@sha256:...`.
 
-4. **Create the key** for [local users](sign-in.md#local-users):
-
-    ```bash
-    openssl rand -base64 32 > secrets/central/local-key
-    chmod 644 secrets/central/local-key
-    ```
-
-    The user in the container has a different ID than your user, so the files in `secrets` must be world-readable. The permissions of `secrets` protect them on the host.
-
-5. **Add the certificate** as `secrets/tls/tls.crt`, followed by the intermediate certificates, and the private key as `secrets/tls/tls.key`:
+4. **Add the certificate** as `secrets/tls/tls.crt`, followed by the intermediate certificates, and the private key as `secrets/tls/tls.key`:
 
     ```bash
     install -m 644 /path/to/fullchain.pem secrets/tls/tls.crt
     install -m 644 /path/to/privkey.pem secrets/tls/tls.key
     ```
 
+    The user in the container has a different ID than your user, so the files in `secrets` must be world-readable. The permissions of `secrets` protect them on the host.
+
     When you renew the certificate, repeat both commands and run `docker compose exec nginx nginx -s reload`.
 
-6. **Set the address** `ui.publicUrl` in `packstation.yaml`. To sign in with an identity provider, add `auth.oidc` there and save the client secret as `secrets/central/oidc-client-secret`. See [Sign-in](sign-in.md) and [Configuration](configuration.md).
+5. **Set the address** `ui.publicUrl` in `packstation.yaml`. To sign in with an identity provider, add `auth.oidc` there and save the client secret as `secrets/central/oidc-client-secret`. See [Sign-in](sign-in.md) and [Configuration](configuration.md).
 
-7. **Create the first admin:**
+6. **Create the first admin:**
 
     ```bash
     docker compose run --rm central init --admin-user ada
     ```
 
-    This starts the database, creates the tables and the CA for workers, and prints a setup code. With an identity provider, use `--admin-group` and the name of a group instead.
+    This starts the database, creates the tables, the CA for workers and the key for local users, and prints a setup code. With an identity provider, use `--admin-group` and the name of a group instead.
 
-8. **Start Packstation:**
+7. **Start Packstation:**
 
     ```bash
     docker compose up -d
     ```
 
-9. **Start the containers after a reboot.** Docker does this itself. With Podman, turn on its service for your user:
+8. **Start the containers after a reboot.** Docker does this itself. With Podman, turn on its service for your user:
 
     ```bash
     systemctl --user enable podman-restart.service
@@ -158,7 +151,7 @@ The container of Central Packstation is called `central`. In the diagrams, names
 
     It starts all your containers that have the restart policy `always`.
 
-10. **Open the address.** At `/setup`, use the setup code to choose a password and connect an authenticator app.
+9. **Open the address.** At `/setup`, use the setup code to choose a password and connect an authenticator app.
 
 ### Add a worker
 
@@ -249,7 +242,7 @@ When a worker stops, the others take over its scans. To let one worker scan more
 
 The files in [deploy/kube](../deploy/kube) start the same containers with `podman kube play`, without Compose. They were tested without root with Podman 4.9 and 5.7, and with Podman 6.1 and SELinux on Fedora 45. The settings are the same as for Compose, in `site`.
 
-1. **Prepare the host** with steps 1 to 6 of [Start Packstation](#start-packstation).
+1. **Prepare the host** with steps 1 to 5 of [Start Packstation](#start-packstation).
 
 2. **Create the first admin.** Run this and the next commands in `site`:
 
@@ -270,7 +263,7 @@ The files in [deploy/kube](../deploy/kube) start the same containers with `podma
     podman logs -f packstation-worker-packstation
     ```
 
-5. **Start the containers after a reboot** with step 9 of [Start Packstation](#start-packstation).
+5. **Start the containers after a reboot** with step 8 of [Start Packstation](#start-packstation).
 
 `compose.yaml` and `COMPOSE_FILE` have no effect here. For the other parts of this guide, use these commands. `play.sh` means `../deploy/kube/play.sh`:
 

@@ -110,6 +110,7 @@ type Auth struct {
 type Local struct {
 	Enabled bool `yaml:"enabled"` // (PACKSTATION_LOCAL_ENABLED)
 	// KeyFile has 32 random bytes as base64. They encrypt the second factors in the database (PACKSTATION_LOCAL_KEY_FILE).
+	// If it is empty, the key is in KeysDir, where packstation init creates it.
 	KeyFile string `yaml:"keyFile"`
 }
 
@@ -516,8 +517,8 @@ func (c Config) CheckServe() error {
 			return errors.New("HTTPS_PROXY_FILE: want http://user:password@host:port, with special characters written as in a URL, for example %23 for #")
 		}
 	}
-	if l := c.Auth.Local; l.Enabled && (l.KeyFile == "" || c.UI.PublicURL == "") {
-		return errors.New("auth.local: local users also need keyFile and ui.publicUrl")
+	if l := c.Auth.Local; l.Enabled && (l.KeyFile == "" && c.KeysDir == "" || c.UI.PublicURL == "") {
+		return errors.New("auth.local: local users also need ui.publicUrl, and keysDir or auth.local.keyFile")
 	} else if l.Enabled && c.TLS.CertFile == "" && len(c.TrustedProxies) == 0 && c.Socket() == "" {
 		// Browsers use HTTPS, so there is a proxy. All users would have its address, and one could make all of them wait.
 		return errors.New("auth.local: local users need tls.certFile, or trustedProxies if a reverse proxy has TLS")

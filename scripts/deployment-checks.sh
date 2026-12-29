@@ -11,10 +11,9 @@ prepare() { # issuer
   cp -r deploy/example site
   cd site
   chmod 700 secrets
-  openssl rand -base64 32 >secrets/central/local-key
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -keyout secrets/tls/tls.key -out secrets/tls/tls.crt \
     -subj /CN=localhost -addext subjectAltName=DNS:localhost 2>/dev/null
-  chmod 644 secrets/central/local-key secrets/tls/*
+  chmod 644 secrets/tls/*
   sed "s#^issuer: .*#issuer: $1#" "$root/scripts/dex.yaml" >dex.yaml
   port=$((20000 + $$ % 10000))
   sed "s/listen 443/listen $port/; s/listen \[::\]:443/listen [::]:$port/" ../deploy/nginx.conf >nginx.conf

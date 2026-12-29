@@ -184,13 +184,17 @@ scan
 # The other commands of the guide: a new certificate, a backup, and its restore into an empty volume
 podman exec "$(container nginx)" nginx -s reload 2>/dev/null || fail "nginx cannot read its files again"
 podman exec -i "$(container database)" pg_dump -Fc packstation >"$dir/packstation.dump"
+podman cp "$(container central):/var/lib/packstation/keys" "$dir/keys"
 ! PACKSTATION_IMAGE=localhost/packstation:none kube run version 2>/dev/null || fail "play.sh runs an image that does not exist"
 kube down
 [ -z "$(podman pod ls -q --filter "name=^$name-")" ] || fail "play.sh down leaves pods"
-podman volume rm "$name-database" >/dev/null
+podman volume rm "$name-database" "$name-keys" >/dev/null
+podman run --rm --memory 64m -v "$name-keys:/new" -v "$dir/keys:/old:ro,z" --user root --entrypoint sh "$clamav_image" -c 'cp /old/* /new/ && chown -R 65532:65532 /new && chmod 600 /new/*'
 kube database
 podman exec -i "$(container database)" pg_restore --exit-on-error -d packstation <"$dir/packstation.dump"
 kube run restored --moved >/dev/null
+kube run ca create >"$dir/out"
+[ "$(grep -c '^kept the' "$dir/out")" = 2 ] || fail "the restored keys are not used: $(cat "$dir/out")"
 
 # A worker on another host, here with another copy of the files and another name
 host=$(ip route get 1.1.1.1 | sed -n 's/.* src \([^ ]*\).*/\1/p')
