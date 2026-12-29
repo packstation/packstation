@@ -1,0 +1,777 @@
+package directory_test
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"maps"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+
+	"github.com/packstation/packstation/internal/directory"
+)
+
+const (
+	base   = "dc=example,dc=test"
+	jane   = "uid=jane,ou=people," + base
+	janeID = "11111111-2222-3333-4444-555555555555"
+	secret = "correct horse"
+)
+
+// certificate returns one for a host name, and the file with its CA.
+func certificate(t *testing.T, name string) (tls.Certificate, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{name}, NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, file
+}
+
+type attributes map[string][]string
+
+type entry struct {
+	dn string
+	attributes
+}
+
+// reply is what the server says to a request.
+type reply struct {
+	code       int
+	entries    []entry
+	references []string
+	control    []byte // of the password policy
+	hangUp     bool
+	silent     bool
+}
+
+// server is a small LDAP server that says what a test tells it to.
+type server struct {
+	address, ca string
+
+	mu          sync.Mutex
+	binds       []string // name and password
+	searches    []string // base and filter
+	connections int
+	open        []net.Conn
+	bind        func(name, password string) reply
+	search      func(base, filter string) reply
+}
+
+func (s *server) locked(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f()
+}
+
+func (s *server) cut() {
+	s.locked(func() {
+		for _, c := range s.open {
+			_ = c.Close()
+		}
+	})
+}
+
+func (s *server) got() (binds, searches []string, connections int) {
+	s.locked(func() { binds, searches, connections = slices.Clone(s.binds), slices.Clone(s.searches), s.connections })
+	return binds, searches, connections
+}
+
+// serve starts a server that has the user jane in the group staff, which is in the group everybody.
+func serve(t *testing.T, scheme, name string) *server {
+	t.Helper()
+	cert, ca := certificate(t, name)
+	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	s := &server{address: scheme + "://localhost:" + port, ca: ca}
+	s.bind = func(name, password string) reply {
+		if (name == "cn=search" && password == "search password") || (name == jane && password == secret) {
+			return reply{}
+		}
+		return reply{code: 49}
+	}
+	s.search = func(b, filter string) reply {
+		one := func(dn string, a attributes) reply { return reply{entries: []entry{{dn, a}}} }
+		switch {
+		case b == "":
+			return one("", attributes{"namingContexts": {"cn=config", base}})
+		case b == base && filter == "(objectClass=*)":
+			return one(base, attributes{"entryUUID": {"99999999-2222-3333-4444-555555555555"}})
+		case b == jane, strings.Contains(filter, "(uid=jane)"), strings.Contains(filter, "(entryUUID="+janeID+")"):
+			return one(jane, attributes{"entryUUID": {janeID}, "cn": {"Jane"}, "mail": {"jane@example.com"}, "pwdChangedTime": {"20261201120000Z"}})
+		case strings.Contains(filter, "(member="+jane+")"):
+			return one("cn=staff,"+base, attributes{"entryUUID": {"aaaaaaaa-2222-3333-4444-555555555555"}})
+		case strings.Contains(filter, "(member=cn=staff,"+base+")"):
+			return one("cn=everybody,"+base, attributes{"entryUUID": {"bbbbbbbb-2222-3333-4444-555555555555"}})
+		}
+		return reply{}
+	}
+	var all sync.WaitGroup
+	config := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	all.Go(func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			s.locked(func() { s.connections++; s.open = append(s.open, c) })
+			all.Go(func() {
+				defer func() { _ = c.Close() }()
+				if scheme == "ldaps" {
+					c = tls.Server(c, config)
+				}
+				s.talk(c, config)
+			})
+		}
+	})
+	t.Cleanup(func() { _ = l.Close(); s.cut(); all.Wait() })
+	return s
+}
+
+func text(p *ber.Packet) string { return ber.DecodeString(p.Data.Bytes()) }
+
+func (s *server) talk(c net.Conn, config *tls.Config) {
+	for {
+		p, err := ber.ReadPacket(c)
+		if err != nil || len(p.Children) < 2 {
+			return
+		}
+		id, _ := p.Children[0].Value.(int64)
+		send := func(tag ber.Tag, control []byte, children ...*ber.Packet) {
+			m := ber.NewSequence("")
+			m.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, ""))
+			op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, tag, nil, "")
+			for _, child := range children {
+				op.AppendChild(child)
+			}
+			m.AppendChild(op)
+			if control != nil {
+				all, one := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, ""), ber.NewSequence("")
+				one.AppendChild(str(ldap.ControlTypeBeheraPasswordPolicy))
+				one.AppendChild(str(string(control)))
+				all.AppendChild(one)
+				m.AppendChild(all)
+			}
+			_, _ = c.Write(m.Bytes())
+		}
+		result := func(code int) []*ber.Packet {
+			return []*ber.Packet{ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, code, ""), str(""), str("text from the server")}
+		}
+		op := p.Children[1]
+		var r reply
+		switch op.Tag {
+		case ldap.ApplicationBindRequest:
+			name, password := text(op.Children[1]), text(op.Children[2])
+			s.locked(func() { s.binds = append(s.binds, name+"|"+password); r = s.bind(name, password) })
+		case ldap.ApplicationSearchRequest:
+			filter, _ := ldap.DecompileFilter(op.Children[6])
+			s.locked(func() {
+				s.searches = append(s.searches, text(op.Children[0])+"|"+filter)
+				r = s.search(text(op.Children[0]), filter)
+			})
+		case ldap.ApplicationExtendedRequest:
+			if config == nil {
+				return
+			}
+			send(ldap.ApplicationExtendedResponse, nil, result(0)...)
+			c = tls.Server(c, config)
+			continue
+		default:
+			return
+		}
+		if r.silent {
+			continue
+		}
+		if r.hangUp {
+			return
+		}
+		if op.Tag == ldap.ApplicationBindRequest {
+			send(ldap.ApplicationBindResponse, r.control, result(r.code)...)
+			continue
+		}
+		for _, e := range r.entries {
+			list := ber.NewSequence("")
+			for name, values := range e.attributes {
+				a, set := ber.NewSequence(""), ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "")
+				for _, v := range values {
+					set.AppendChild(str(v))
+				}
+				a.AppendChild(str(name))
+				a.AppendChild(set)
+				list.AppendChild(a)
+			}
+			send(ldap.ApplicationSearchResultEntry, nil, str(e.dn), list)
+		}
+		for _, u := range r.references {
+			send(ldap.ApplicationSearchResultReference, nil, str(u))
+		}
+		send(ldap.ApplicationSearchResultDone, nil, result(r.code)...)
+	}
+}
+
+func str(s string) *ber.Packet {
+	return ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, s, "")
+}
+
+func open(t *testing.T, change func(*directory.Settings), servers ...*server) *directory.Directory {
+	t.Helper()
+	s := directory.Settings{CAFile: servers[0].ca, SearchDN: "cn=search", BaseDN: base}
+	for _, v := range servers {
+		s.Addresses = append(s.Addresses, v.address)
+	}
+	if change != nil {
+		change(&s)
+	}
+	d, err := directory.New(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	d.SetPassword("search password")
+	return d
+}
+
+func TestSettings(t *testing.T) {
+	good := directory.Settings{Addresses: []string{"ldaps://dc1.example.com", "ldap://dc2.example.com:1389"}, SearchDN: "cn=search", BaseDN: base}
+	if _, err := directory.New(good); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*directory.Settings){
+		"no address":           func(s *directory.Settings) { s.Addresses = nil },
+		"http":                 func(s *directory.Settings) { s.Addresses = []string{"http://dc1"} },
+		"no host":              func(s *directory.Settings) { s.Addresses = []string{"ldaps://:636"} },
+		"password in it":       func(s *directory.Settings) { s.Addresses = []string{"ldaps://a:b@dc1"} },
+		"base in it":           func(s *directory.Settings) { s.Addresses = []string{"ldaps://dc1/dc=example"} },
+		"global catalog":       func(s *directory.Settings) { s.Addresses = []string{"ldap://dc1:3268"} },
+		"global catalog, TLS":  func(s *directory.Settings) { s.Addresses = []string{"ldaps://dc1:3269"} },
+		"no such CA":           func(s *directory.Settings) { s.CAFile = filepath.Join(t.TempDir(), "none") },
+		"CA without content":   func(s *directory.Settings) { s.CAFile = os.DevNull },
+		"no search account":    func(s *directory.Settings) { s.SearchDN = "" },
+		"no base":              func(s *directory.Settings) { s.BaseDN = "" },
+		"base is not a DN":     func(s *directory.Settings) { s.BaseDN = "example.com" },
+		"attribute":            func(s *directory.Settings) { s.UsernameAttribute = "uid=*)(cn" },
+		"filter without ()":    func(s *directory.Settings) { s.Filter = "objectClass=person" },
+		"filter ends early":    func(s *directory.Settings) { s.Filter = "(a=b))(|(c=d)" },
+		"members with AD":      func(s *directory.Settings) { s.ActiveDirectory = true; s.MemberAttribute = "member" },
+		"group filter with AD": func(s *directory.Settings) { s.ActiveDirectory = true; s.GroupFilter = "(cn=a)" },
+	} {
+		s := good
+		change(&s)
+		if _, err := directory.New(s); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestUser(t *testing.T) {
+	for _, scheme := range []string{"ldaps", "ldap"} {
+		s := serve(t, scheme, "localhost")
+		d := open(t, nil, s)
+		want := directory.User{ID: janeID, DN: jane, Name: "Jane", Email: "jane@example.com", PasswordChanged: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
+		u, err := d.Find(t.Context(), "jane")
+		if err != nil || !reflect.DeepEqual(u, want) {
+			t.Fatalf("%s: %+v, %v", scheme, u, err)
+		}
+		if err := d.CheckPassword(t.Context(), u, secret); err != nil {
+			t.Error(err)
+		}
+		if err := d.CheckPassword(t.Context(), u, "wrong"); !errors.Is(err, directory.ErrPassword) {
+			t.Error(err)
+		}
+		u, groups, err := d.Read(t.Context(), janeID)
+		if err != nil || !reflect.DeepEqual(u, want) || !slices.Equal(groups, []string{"aaaaaaaa-2222-3333-4444-555555555555", "bbbbbbbb-2222-3333-4444-555555555555"}) {
+			t.Errorf("%s: %+v, %v, %v", scheme, u, groups, err)
+		}
+		if id, err := d.Identity(t.Context()); err != nil || id != "99999999-2222-3333-4444-555555555555" {
+			t.Errorf("%s, %v", id, err)
+		}
+		if _, err := d.Lockout(t.Context()); !errors.Is(err, directory.ErrLockoutUnknown) {
+			t.Error(err)
+		}
+		// One connection for users, one for Read, and a new one for each password.
+		if _, _, n := s.got(); n != 4 {
+			t.Errorf("%d connections", n)
+		}
+	}
+}
+
+func TestPasswordsThatAreNotSent(t *testing.T) {
+	s := serve(t, "ldaps", "localhost")
+	s.bind = func(string, string) reply { return reply{} } // it says yes to everything, as many do to an empty password
+	d := open(t, nil, s)
+	u := directory.User{ID: janeID, DN: jane}
+	for _, password := range []string{"", " ", " \t\n", "a\x00b", "\x00"} {
+		if err := d.CheckPassword(t.Context(), u, password); !errors.Is(err, directory.ErrPassword) {
+			t.Errorf("%q: %v", password, err)
+		}
+	}
+	if err := d.CheckPassword(t.Context(), directory.User{ID: janeID}, secret); !errors.Is(err, directory.ErrPassword) {
+		t.Errorf("without a DN: %v", err)
+	}
+	if binds, _, n := s.got(); len(binds) != 0 || n != 0 {
+		t.Errorf("%q, %d connections", binds, n)
+	}
+}
+
+func TestUsernames(t *testing.T) {
+	s := serve(t, "ldaps", "localhost")
+	d := open(t, nil, s)
+	for _, name := range []string{"", " ", "ja\x00ne", "jane\n", "ja\u200bne", "jane\xff", strings.Repeat("a", 257)} {
+		if _, err := d.Find(t.Context(), name); !errors.Is(err, directory.ErrNotFound) {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	if _, searches, _ := s.got(); len(searches) != 0 {
+		t.Errorf("%q", searches)
+	}
+	for _, name := range []string{"*", "j*", "jane)(uid=*", `ja\6ee`, "jane)", "(", jane} {
+		if _, err := d.Find(t.Context(), name); !errors.Is(err, directory.ErrNotFound) {
+			t.Errorf("%q: %v", name, err)
+		}
+		_, searches, _ := s.got()
+		if last := searches[len(searches)-1]; last != base+"|(&(objectClass=person)(uid="+ldap.EscapeFilter(name)+"))" {
+			t.Errorf("%q: %s", name, last)
+		}
+	}
+}
+
+// Nothing may be sent to a server that is not checked.
+func TestServerThatIsNotChecked(t *testing.T) {
+	other := serve(t, "ldaps", "localhost")
+	for _, scheme := range []string{"ldaps", "ldap"} {
+		for name, change := range map[string]func(*directory.Settings){
+			"wrong CA":  func(s *directory.Settings) { s.CAFile = other.ca },
+			"system CA": func(s *directory.Settings) { s.CAFile = "" },
+			"other name": func(s *directory.Settings) {
+				s.Addresses[0] = strings.Replace(s.Addresses[0], "localhost", "127.0.0.1", 1)
+			},
+		} {
+			s := serve(t, scheme, "localhost")
+			d := open(t, change, s)
+			if _, err := d.Find(t.Context(), "jane"); !errors.Is(err, directory.ErrNoAnswer) {
+				t.Errorf("%s, %s: %v", scheme, name, err)
+			}
+			if err := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, directory.ErrNoAnswer) {
+				t.Errorf("%s, %s: %v", scheme, name, err)
+			}
+			if binds, searches, n := s.got(); len(binds)+len(searches) != 0 || n != 2 {
+				t.Errorf("%s, %s: %q, %q, %d connections", scheme, name, binds, searches, n)
+			}
+		}
+	}
+	// A server without TLS, at an address with it and the other way round
+	s := serve(t, "ldap", "localhost")
+	d := open(t, func(c *directory.Settings) { c.Addresses[0] = strings.Replace(c.Addresses[0], "ldap:", "ldaps:", 1) }, s)
+	if err := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, directory.ErrNoAnswer) {
+		t.Error(err)
+	}
+	if binds, _, _ := s.got(); len(binds) != 0 {
+		t.Errorf("%q", binds)
+	}
+}
+
+// An attempt that got no answer may count in the directory. So no server gets the password again.
+func TestAPasswordIsSentOnce(t *testing.T) {
+	for name, r := range map[string]reply{"hangs up": {hangUp: true}, "busy": {code: 51}, "unavailable": {code: 52}, "referral": {code: 10}, "not allowed": {code: 53}, "silent": {silent: true}} {
+		first, second := serve(t, "ldaps", "localhost"), serve(t, "ldaps", "localhost")
+		first.bind = func(string, string) reply { return r }
+		d := open(t, nil, first, second)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		err := d.CheckPassword(ctx, directory.User{ID: janeID, DN: jane}, secret)
+		cancel()
+		if !errors.Is(err, directory.ErrNoAnswer) || errors.Is(err, directory.ErrPassword) || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "text from the server") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if binds, _, _ := first.got(); len(binds) != 1 {
+			t.Errorf("%s: %q", name, binds)
+		}
+		if _, _, n := second.got(); n != 0 {
+			t.Errorf("%s: the second server had %d connections", name, n)
+		}
+	}
+}
+
+func TestNextServer(t *testing.T) {
+	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	_ = l.Close()
+	s := serve(t, "ldaps", "localhost")
+	d := open(t, func(c *directory.Settings) {
+		c.Addresses = append([]string{"ldaps://localhost:" + port}, c.Addresses...)
+	}, s)
+	if err := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestSearchAccountIsRefusedOnce(t *testing.T) {
+	s := serve(t, "ldaps", "localhost")
+	d := open(t, nil, s)
+	d.SetPassword("old password")
+	var all sync.WaitGroup
+	for range 8 {
+		all.Go(func() {
+			if _, err := d.Find(t.Context(), "jane"); !errors.Is(err, directory.ErrSearchAccount) {
+				t.Error(err)
+			}
+		})
+		all.Go(func() {
+			if _, _, err := d.Read(t.Context(), janeID); !errors.Is(err, directory.ErrSearchAccount) {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	if binds, _, _ := s.got(); len(binds) != 1 {
+		t.Errorf("%q", binds)
+	}
+	d.SetPassword("search password")
+	if _, err := d.Find(t.Context(), "jane"); err != nil {
+		t.Error(err)
+	}
+}
+
+// Only "invalid credentials" is a refusal. With anything else the password stays, and works when the directory is back.
+func TestSearchAccountWithoutAnswer(t *testing.T) {
+	for _, code := range []int{1, 3, 8, 10, 51, 52, 53, 80} {
+		s := serve(t, "ldaps", "localhost")
+		d := open(t, nil, s)
+		good := s.bind
+		s.bind = func(string, string) reply { return reply{code: code} }
+		if _, err := d.Find(t.Context(), "jane"); !errors.Is(err, directory.ErrNoAnswer) || errors.Is(err, directory.ErrSearchAccount) {
+			t.Errorf("%d: %v", code, err)
+		}
+		s.locked(func() { s.bind = good })
+		if _, err := d.Find(t.Context(), "jane"); err != nil {
+			t.Errorf("%d: %v", code, err)
+		}
+	}
+}
+
+// changed returns a server whose answer to a search is changed.
+func changed(t *testing.T, change func(base, filter string, r reply) reply) *server {
+	t.Helper()
+	s := serve(t, "ldaps", "localhost")
+	normal := s.search
+	s.search = func(b, filter string) reply { return change(b, filter, normal(b, filter)) }
+	return s
+}
+
+// Each step of Read gets each kind of answer that is not complete. None of them may look like "no".
+func TestReadWithoutACompleteAnswer(t *testing.T) {
+	steps := map[string]func(base, filter string) bool{
+		"user":            func(_, f string) bool { return strings.Contains(f, "(entryUUID=") },
+		"groups":          func(_, f string) bool { return strings.Contains(f, "(member=uid=jane") },
+		"groups of those": func(_, f string) bool { return strings.Contains(f, "(member=cn=staff") },
+		"user again":      func(b, _ string) bool { return b == jane },
+	}
+	for step, is := range steps {
+		for name, bad := range map[string]func(reply) reply{
+			"time limit":          func(r reply) reply { r.code = 3; return r },
+			"size limit":          func(r reply) reply { r.code = 4; return r },
+			"referral":            func(reply) reply { return reply{code: 10} },
+			"administrator limit": func(r reply) reply { r.code = 11; return r },
+			"no such object":      func(reply) reply { return reply{code: 32} },
+			"no right":            func(reply) reply { return reply{code: 50} },
+			"busy":                func(reply) reply { return reply{code: 51} },
+			"other":               func(r reply) reply { r.code = 80; return r },
+			"hangs up":            func(reply) reply { return reply{hangUp: true} },
+			"no ID": func(r reply) reply {
+				r.entries = slices.Clone(r.entries)
+				for i, e := range r.entries {
+					r.entries[i].attributes = maps.Clone(e.attributes)
+					delete(r.entries[i].attributes, "entryUUID")
+				}
+				return r
+			},
+		} {
+			d := open(t, nil, changed(t, func(b, f string, r reply) reply {
+				if is(b, f) {
+					return bad(r)
+				}
+				return r
+			}))
+			u, groups, err := d.Read(t.Context(), janeID)
+			var attribute *directory.AttributeError
+			if (!errors.Is(err, directory.ErrNoAnswer) && !errors.As(err, &attribute)) || errors.Is(err, directory.ErrNotFound) || u.ID != "" || groups != nil {
+				t.Errorf("%s, %s: %+v, %v, %v", step, name, u, groups, err)
+			}
+		}
+	}
+}
+
+func TestReadSaysNo(t *testing.T) {
+	gone := func(top bool) *directory.Directory {
+		return open(t, nil, changed(t, func(b, f string, r reply) reply {
+			if strings.Contains(f, "(entryUUID=") || (!top && b == base) {
+				return reply{}
+			}
+			return r
+		}))
+	}
+	if _, _, err := gone(true).Read(t.Context(), janeID); !errors.Is(err, directory.ErrNotFound) {
+		t.Errorf("not there: %v", err)
+	}
+	// The search account cannot see anything any more.
+	if _, _, err := gone(false).Read(t.Context(), janeID); !errors.Is(err, directory.ErrNoAnswer) || errors.Is(err, directory.ErrNotFound) {
+		t.Errorf("hidden: %v", err)
+	}
+	d := open(t, nil, serve(t, "ldaps", "localhost"))
+	for _, id := range []string{"", "*", "jane", strings.ToUpper("aaaaaaaa-2222-3333-4444-555555555555")} {
+		if _, _, err := d.Read(t.Context(), id); !errors.Is(err, directory.ErrNotFound) {
+			t.Errorf("%q: %v", id, err)
+		}
+	}
+}
+
+func TestMovedWhileItIsRead(t *testing.T) {
+	for name, r := range map[string]reply{"gone": {}, "somebody else": {entries: []entry{{jane, attributes{"entryUUID": {"77777777-2222-3333-4444-555555555555"}}}}}} {
+		d := open(t, nil, changed(t, func(b, _ string, normal reply) reply {
+			if b == jane {
+				return r
+			}
+			return normal
+		}))
+		if _, _, err := d.Read(t.Context(), janeID); !errors.Is(err, directory.ErrNoAnswer) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestTwoEntries(t *testing.T) {
+	for _, code := range []int{0, 4} {
+		d := open(t, nil, changed(t, func(_, _ string, r reply) reply {
+			r.entries, r.code = append(slices.Clone(r.entries), r.entries...), code
+			return r
+		}))
+		if _, err := d.Find(t.Context(), "jane"); !errors.Is(err, directory.ErrAmbiguous) {
+			t.Errorf("%d: %v", code, err)
+		}
+	}
+}
+
+func TestReferencesAreNotFollowed(t *testing.T) {
+	other := serve(t, "ldaps", "localhost")
+	d := open(t, nil, changed(t, func(_, _ string, r reply) reply {
+		r.references = []string{other.address + "/DC=ForestDnsZones," + base}
+		return r
+	}))
+	if _, _, err := d.Read(t.Context(), janeID); err != nil {
+		t.Error(err)
+	}
+	if _, _, n := other.got(); n != 0 {
+		t.Errorf("%d connections to the other server", n)
+	}
+}
+
+func TestGroupsInACircleAndTooDeep(t *testing.T) {
+	circle := open(t, nil, changed(t, func(_, f string, r reply) reply {
+		if strings.Contains(f, "(member=cn=everybody") {
+			return reply{entries: []entry{{"cn=staff," + base, attributes{"entryUUID": {"aaaaaaaa-2222-3333-4444-555555555555"}}}}}
+		}
+		return r
+	}))
+	if _, groups, err := circle.Read(t.Context(), janeID); err != nil || len(groups) != 2 {
+		t.Errorf("%v, %v", groups, err)
+	}
+	n := 0
+	deep := open(t, nil, changed(t, func(_, f string, r reply) reply {
+		if strings.Contains(f, "(member=") {
+			n++
+			id := fmt.Sprintf("aaaaaaaa-2222-3333-4444-%012x", n)
+			return reply{entries: []entry{{"cn=" + id + "," + base, attributes{"entryUUID": {id}}}}}
+		}
+		return r
+	}))
+	if _, _, err := deep.Read(t.Context(), janeID); !errors.Is(err, directory.ErrNoAnswer) {
+		t.Error(err)
+	}
+}
+
+func TestPasswordPolicyOfOpenLDAP(t *testing.T) {
+	s := serve(t, "ldaps", "localhost")
+	d := open(t, nil, s)
+	for name, tt := range map[string]struct {
+		control []byte
+		want    error
+	}{
+		"nothing to say":  {[]byte{0x30, 0}, nil},
+		"expires soon":    {[]byte{0x30, 5, 0xa0, 3, 0x80, 1, 60}, nil},
+		"must be changed": {[]byte{0x30, 3, 0x81, 1, 2}, directory.ErrPassword},
+		"expired":         {[]byte{0x30, 3, 0x81, 1, 0}, directory.ErrPassword},
+	} {
+		s.locked(func() { s.bind = func(string, string) reply { return reply{control: tt.control} } })
+		if err := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); !errors.Is(err, tt.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestDeadConnection(t *testing.T) {
+	s := serve(t, "ldaps", "localhost")
+	d := open(t, nil, s)
+	for range 3 {
+		if _, _, err := d.Read(t.Context(), janeID); err != nil {
+			t.Fatal(err)
+		}
+		s.cut() // as after a restart of the directory
+	}
+}
+
+func TestTheFormCannotStopTheLook(t *testing.T) {
+	s := serve(t, "ldaps", "localhost")
+	d := open(t, nil, s)
+	normal := s.search
+	s.search = func(b, f string) reply {
+		if strings.Contains(f, "(uid=") {
+			return reply{silent: true}
+		}
+		return normal(b, f)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	var all sync.WaitGroup
+	for range 20 {
+		all.Go(func() {
+			if _, err := d.Find(ctx, "jane"); !errors.Is(err, directory.ErrNoAnswer) {
+				t.Error(err)
+			}
+		})
+	}
+	for { // until all connections of the form wait for an answer
+		if _, searches, _ := s.got(); len(searches) == 4 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, _, err := d.Read(t.Context(), janeID); err != nil {
+		t.Error(err)
+	}
+	if _, _, n := s.got(); n != 5 {
+		t.Errorf("%d connections", n)
+	}
+	start := time.Now()
+	cancel()
+	all.Wait()
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("the end of the request took %s", d)
+	}
+}
+
+// Active Directory leaves out what the search account may not read, and says that all went well.
+func TestAttributesThatAreMissing(t *testing.T) {
+	sid := func(numbers ...byte) string { // S-1-5-21-... or S-1-5-32-...
+		b := []byte{1, byte(len(numbers)), 0, 0, 0, 0, 0, 5} //nolint:gosec // a few
+		for _, n := range numbers {
+			b = append(b, n, 0, 0, 0)
+		}
+		return string(b)
+	}
+	const id, guid = "04030201-0605-0807-090a-0b0c0d0e0f10", "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10"
+	read := func(change func(user, groups, top attributes)) (*directory.Directory, directory.User, []string, error) {
+		user := attributes{"objectGUID": {guid}, "objectSid": {sid(21, 1, 2, 3, 9)}, "userAccountControl": {"512"}, "accountExpires": {"0"}, "pwdLastSet": {"134000000000000000"}}
+		groups := attributes{"objectGUID": {guid}, "tokenGroups": {sid(21, 1, 2, 3, 8), sid(32, 7), sid(21, 1, 2, 3, 7)}}
+		top := attributes{"objectSid": {sid(21, 1, 2, 3)}, "lockoutThreshold": {"5"}, "lockOutObservationWindow": {"-18000000000"}}
+		change(user, groups, top)
+		s := serve(t, "ldaps", "localhost")
+		s.search = func(b, _ string) reply {
+			switch b {
+			case "":
+				return reply{entries: []entry{{"", attributes{"defaultNamingContext": {base}}}}}
+			case jane:
+				return reply{entries: []entry{{jane, groups}}}
+			case "ou=people," + base:
+				return reply{entries: []entry{{jane, user}}}
+			}
+			return reply{entries: []entry{{base, top}}}
+		}
+		d := open(t, func(c *directory.Settings) { c.ActiveDirectory = true; c.BaseDN = "ou=people," + base }, s)
+		u, list, err := d.Read(t.Context(), id)
+		return d, u, list, err
+	}
+	d, u, groups, err := read(func(_, _, _ attributes) {})
+	if err != nil || u.ID != id || !slices.Equal(groups, []string{"S-1-5-21-1-2-3-7", "S-1-5-21-1-2-3-8"}) {
+		t.Errorf("%+v, %v, %v", u, groups, err)
+	}
+	if l, err := d.Lockout(t.Context()); err != nil || l != (directory.Lockout{Threshold: 5, Window: 30 * time.Minute}) {
+		t.Errorf("%+v, %v", l, err)
+	}
+	for name, values := range map[string][]string{"objectGUID": {"short"}, "objectSid": {"x"}, "userAccountControl": {"x"}, "accountExpires": {"", "-1"}, "tokenGroups": {"x", sid(21, 1)[:11]}} {
+		for _, value := range append(values, "missing") {
+			_, u, groups, err := read(func(user, groups, _ attributes) {
+				for _, a := range []attributes{user, groups} {
+					if _, ok := a[name]; ok && (name != "objectGUID" || a["objectSid"] != nil) {
+						if a[name] = []string{value}; value == "missing" {
+							delete(a, name)
+						}
+					}
+				}
+			})
+			var e *directory.AttributeError
+			if !errors.As(err, &e) || e.Name != name || u.ID != "" || groups != nil {
+				t.Errorf("%s %q: %+v, %v, %v", name, value, u, groups, err)
+			}
+		}
+	}
+	for name, change := range map[string]func(top attributes){
+		"no threshold": func(top attributes) { delete(top, "lockoutThreshold") }, "no window": func(top attributes) { delete(top, "lockOutObservationWindow") },
+		"negative": func(top attributes) { top["lockoutThreshold"] = []string{"-1"} }, "text": func(top attributes) { top["lockoutThreshold"] = []string{"never"} },
+	} {
+		d, _, _, _ := read(func(_, _, top attributes) { change(top) })
+		if l, err := d.Lockout(t.Context()); !errors.Is(err, directory.ErrLockoutUnknown) {
+			t.Errorf("%s: %+v, %v", name, l, err)
+		}
+	}
+	d, _, _, _ = read(func(_, _, top attributes) { top["lockOutObservationWindow"] = []string{"-9223372036854775808"} })
+	if l, err := d.Lockout(t.Context()); err != nil || l.Window < 1000*time.Hour {
+		t.Errorf("a window that never ends: %+v, %v", l, err)
+	}
+}
+
+func TestGroupsWithoutACompleteAnswer(t *testing.T) {
+	for _, code := range []int{3, 10, 11, 32, 51} {
+		d := open(t, nil, changed(t, func(b, _ string, r reply) reply {
+			if b == base {
+				r = reply{code: code, entries: []entry{{"cn=staff," + base, attributes{"cn": {"staff"}, "entryUUID": {janeID}}}}}
+			}
+			return r
+		}))
+		if groups, more, err := d.SearchGroups(t.Context(), "staff"); !errors.Is(err, directory.ErrNoAnswer) || groups != nil || more {
+			t.Errorf("%d: %v, %v, %v", code, groups, more, err)
+		}
+		if g, err := d.ReadGroup(t.Context(), janeID); !errors.Is(err, directory.ErrNoAnswer) || g.ID != "" {
+			t.Errorf("%d: %+v, %v", code, g, err)
+		}
+	}
+}

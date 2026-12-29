@@ -1,0 +1,397 @@
+// Package directory asks an LDAP directory who somebody is, whether a password is right, and which groups a user is in.
+//
+// An answer that is missing or not complete is always an error and never a "no". Otherwise a directory that is down, or a
+// search account without a right, would take away roles or lift a restriction.
+package directory
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/go-ldap/ldap/v3"
+
+	"github.com/packstation/packstation/internal/legible"
+)
+
+const (
+	maxUsername = 256
+	maxFound    = 200 // groups in one answer
+	maxDepth    = 10  // groups inside groups
+	perSearch   = 50  // members in one filter
+)
+
+var (
+	// ErrNotFound means that there is no such entry, or that the filter leaves it out.
+	ErrNotFound = errors.New("not in the directory")
+	// ErrAmbiguous means that more than one entry has the username.
+	ErrAmbiguous = errors.New("more than one entry has this username")
+	// ErrPassword means that the directory refuses the password, or that it was not sent because it cannot be one.
+	ErrPassword = errors.New("the directory refuses the password")
+	// ErrSearchAccount means that the directory refuses the search account, or that it has no password.
+	ErrSearchAccount = errors.New("the directory refuses the search account, or no password is set for it")
+	// ErrNoAnswer means that the directory said neither yes nor no.
+	ErrNoAnswer = errors.New("no complete answer from the directory")
+	// ErrLockoutUnknown means that the search account cannot read when the directory locks an account.
+	ErrLockoutUnknown = errors.New("the directory does not say when it locks an account")
+)
+
+// AttributeError means that an entry has no usable value for an attribute that decides something. Most often the search
+// account may not read it: a directory leaves it out and says nothing.
+type AttributeError struct{ Name string }
+
+func (e *AttributeError) Error() string {
+	return "the search account cannot read the attribute " + e.Name + ", or its value is wrong"
+}
+
+// Settings are the settings of a directory. New fills in the ones that can be empty.
+type Settings struct {
+	Addresses       []string // ldaps://, or ldap:// which always uses StartTLS. All are servers of the same directory.
+	CAFile          string   // empty: the CAs of the system
+	ActiveDirectory bool     // It is not found out: a wrong guess would skip the check for disabled users.
+
+	SearchDN    string // the search account. Active Directory also takes user@domain.
+	BaseDN      string
+	GroupBaseDN string // BaseDN if empty
+
+	UsernameAttribute string
+	EmailAttribute    string
+	NameAttribute     string
+	Filter            string // for users. It only restricts: the username is added to it.
+
+	// Not for Active Directory, which has its own list of the groups of a user.
+	GroupFilter     string
+	MemberAttribute string // with the DN of each member
+}
+
+// User is a user of the directory.
+type User struct {
+	ID    string // never changes and is never used again
+	DN    string // changes when the entry is renamed or moved
+	Name  string // can be empty
+	Email string // can be empty
+
+	Disabled        bool // only Active Directory has a mark for it. Elsewhere the filter has to leave them out.
+	Expired         bool
+	PasswordChanged time.Time // zero if the directory does not say it
+	MustChange      bool      // the password, at the next sign-in
+	OwnPolicy       bool      // The rules for locking are not the ones that Lockout returns.
+}
+
+// Group is a group of the directory.
+type Group struct{ ID, Name, DN string }
+
+// Lockout says when the directory locks an account.
+type Lockout struct {
+	Threshold int // wrong passwords. 0: never
+	Window    time.Duration
+}
+
+// Directory is an LDAP directory.
+type Directory struct {
+	Settings
+	servers []*server
+	roots   *x509.CertPool
+
+	users, looks *pool         // Read has connections of its own, so that the sign-in form cannot use them up.
+	passwords    chan struct{} // one for each password that is checked at the same time
+
+	binding    chan struct{} // held while the password of the search account is sent
+	mu         sync.Mutex
+	password   string
+	generation int // of the password
+}
+
+var attribute = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,99}$`)
+
+// New checks the settings. It does not connect. SetPassword has to follow.
+func New(s Settings) (*Directory, error) {
+	d := &Directory{Settings: s, users: newPool(), looks: newPool(), passwords: make(chan struct{}, connections), binding: make(chan struct{}, 1)}
+	if len(s.Addresses) == 0 {
+		return nil, errors.New("addresses: at least one is needed")
+	}
+	for _, a := range s.Addresses {
+		v, err := parseAddress(a)
+		if err != nil {
+			return nil, fmt.Errorf("addresses: %q %w", a, err)
+		}
+		d.servers = append(d.servers, v)
+	}
+	if s.CAFile != "" {
+		b, err := os.ReadFile(s.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("caFile: %w", err)
+		}
+		if d.roots = x509.NewCertPool(); !d.roots.AppendCertsFromPEM(b) {
+			return nil, errors.New("caFile: no certificate in it")
+		}
+	}
+	if s.SearchDN == "" {
+		return nil, errors.New("searchDN: missing")
+	}
+	or := func(value *string, other string) {
+		if *value == "" {
+			*value = other
+		}
+	}
+	or(&d.GroupBaseDN, s.BaseDN)
+	or(&d.EmailAttribute, "mail")
+	if s.ActiveDirectory {
+		if s.GroupFilter != "" || s.MemberAttribute != "" {
+			return nil, errors.New("groupFilter and memberAttribute: not for Active Directory")
+		}
+		or(&d.UsernameAttribute, "sAMAccountName")
+		or(&d.NameAttribute, "displayName")
+		or(&d.Filter, "(&(objectCategory=person)(objectClass=user))")
+		d.GroupFilter = "(&(objectCategory=group)(groupType:1.2.840.113556.1.4.803:=2147483648))" // security groups
+	} else {
+		or(&d.UsernameAttribute, "uid")
+		or(&d.NameAttribute, "cn")
+		or(&d.Filter, "(objectClass=person)")
+		or(&d.GroupFilter, "(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames))")
+		or(&d.MemberAttribute, "member")
+	}
+	for name, dn := range map[string]string{"baseDN": d.BaseDN, "groupBaseDN": d.GroupBaseDN} {
+		if p, err := ldap.ParseDN(dn); err != nil || len(p.RDNs) == 0 {
+			return nil, fmt.Errorf("%s: %q must be like dc=example,dc=com", name, dn)
+		}
+	}
+	for name, a := range map[string]string{"usernameAttribute": d.UsernameAttribute, "emailAttribute": d.EmailAttribute, "nameAttribute": d.NameAttribute, "memberAttribute": d.MemberAttribute} {
+		if !attribute.MatchString(a) && (name != "memberAttribute" || !s.ActiveDirectory) {
+			return nil, fmt.Errorf("%s: %q is not the name of an attribute", name, a)
+		}
+	}
+	for name, f := range map[string]string{"filter": d.Filter, "groupFilter": d.GroupFilter} {
+		if _, err := ldap.CompileFilter(f); err != nil { // so it cannot end early and turn into "or"
+			return nil, fmt.Errorf("%s: %q is not a filter: %w", name, f, err)
+		}
+	}
+	return d, nil
+}
+
+func parseAddress(a string) (*server, error) {
+	u, err := url.Parse(a)
+	if err != nil || (u.Scheme != "ldaps" && u.Scheme != "ldap") || u.Hostname() == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("must be like ldaps://dc1.example.com")
+	}
+	port := u.Port()
+	switch {
+	case port == "3268" || port == "3269":
+		return nil, errors.New("is a global catalog, and its lists of groups can be incomplete")
+	case port == "" && u.Scheme == "ldaps":
+		port = "636"
+	case port == "":
+		port = "389"
+	}
+	return &server{address: net.JoinHostPort(u.Hostname(), port), name: u.Hostname(), startTLS: u.Scheme == "ldap"}, nil
+}
+
+func (d *Directory) tls(name string) *tls.Config {
+	return &tls.Config{RootCAs: d.roots, ServerName: name, MinVersion: tls.VersionTLS12}
+}
+
+// SetPassword sets the password of the search account. After the directory has refused it, nothing is sent until the next
+// SetPassword: each attempt counts, and enough of them lock the account for every program that uses it.
+func (d *Directory) SetPassword(password string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.password = password
+	d.generation++
+}
+
+// Close closes the connections that nobody uses. The directory cannot be used after it.
+func (d *Directory) Close() {
+	d.SetPassword("")
+	d.users.clear()
+	d.looks.clear()
+}
+
+// Identity returns the permanent ID of the top entry. Another directory has another one, also with the same names.
+func (d *Directory) Identity(ctx context.Context) (id string, err error) {
+	err = d.with(ctx, d.users, func(c *conn) error {
+		top, err := d.top(c)
+		if err == nil {
+			id, err = d.topID(top)
+		}
+		return err
+	})
+	return id, err
+}
+
+// Lockout reads when the directory locks an account. An error is not "never".
+func (d *Directory) Lockout(ctx context.Context) (l Lockout, err error) {
+	if !d.ActiveDirectory {
+		return l, ErrLockoutUnknown
+	}
+	err = d.with(ctx, d.users, func(c *conn) error {
+		top, err := d.top(c)
+		if err != nil {
+			return err
+		}
+		threshold, ok := number(top, "lockoutThreshold")
+		window, ok2 := number(top, "lockOutObservationWindow")
+		if !ok || !ok2 || threshold < 0 || threshold > 1<<16 || window > 0 {
+			return ErrLockoutUnknown
+		}
+		// It is a negative number of 100 nanoseconds. The lowest one means for ever.
+		l = Lockout{Threshold: int(threshold), Window: 1<<63 - 1}
+		if window > -(1<<63-1)/100 {
+			l.Window = time.Duration(-window) * 100
+		}
+		return nil
+	})
+	return l, err
+}
+
+// Find looks for the user with a username. The user can be disabled or expired.
+func (d *Directory) Find(ctx context.Context, username string) (u User, err error) {
+	if !utf8.ValidString(username) || utf8.RuneCountInString(username) > maxUsername || !legible.All(username) {
+		return u, ErrNotFound
+	}
+	err = d.with(ctx, d.users, func(c *conn) error {
+		e, err := d.find(c, d.UsernameAttribute, username)
+		if err == nil {
+			u, err = d.user(e)
+		}
+		return err
+	})
+	return u, err
+}
+
+// CheckPassword sends a password to the directory once, on a new connection that is used for nothing else. ErrPassword is the
+// only "no". With another error, the directory may still have counted an attempt.
+//
+// Call Read with the ID from Find after it, and use only what that returns: Find was before the password.
+func (d *Directory) CheckPassword(ctx context.Context, u User, password string) error {
+	// Many directories answer "yes" to an empty password, because they take it as a sign-in without a name.
+	if strings.TrimSpace(password) == "" || strings.ContainsRune(password, 0) || u.DN == "" {
+		return ErrPassword
+	}
+	select {
+	case d.passwords <- struct{}{}:
+		defer func() { <-d.passwords }()
+	case <-ctx.Done():
+		return noAnswer(ctx.Err())
+	}
+	c, err := d.connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.close()
+	defer context.AfterFunc(ctx, c.cut)()
+	result, err := c.bind(u.DN, password)
+	switch {
+	case ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials):
+		return ErrPassword
+	case err != nil:
+		return noAnswer(err)
+	}
+	// OpenLDAP says yes to a password that has to be changed, and allows nothing else then.
+	if p, ok := ldap.FindControl(result.Controls, ldap.ControlTypeBeheraPasswordPolicy).(*ldap.ControlBeheraPasswordPolicy); ok && p.Error >= 0 {
+		return ErrPassword
+	}
+	return nil
+}
+
+// Read returns the user with an ID and the IDs of all groups, those that have the user through another group included.
+// ErrNotFound is a real "no": the search account can still read the top of the directory.
+func (d *Directory) Read(ctx context.Context, id string) (u User, groups []string, err error) {
+	raw, ok := d.rawID(id)
+	if !ok {
+		return u, nil, ErrNotFound
+	}
+	err = d.with(ctx, d.looks, func(c *conn) error {
+		e, err := d.find(c, d.idAttribute(), raw)
+		if errors.Is(err, ErrNotFound) {
+			if _, topErr := d.top(c); topErr != nil {
+				return topErr
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if u, err = d.user(e); err != nil {
+			return err
+		}
+		if d.ActiveDirectory {
+			groups, err = d.tokenGroups(c, u)
+		} else {
+			groups, err = d.groupsOf(c, u)
+		}
+		return err
+	})
+	if err != nil {
+		return User{}, nil, err
+	}
+	return u, groups, nil
+}
+
+// SearchGroups looks for groups with a text in their name. more says that there are more than it returns.
+func (d *Directory) SearchGroups(ctx context.Context, text string) (groups []Group, more bool, err error) {
+	part := "*"
+	if text != "" {
+		part = "*" + ldap.EscapeFilter(text) + "*"
+	}
+	err = d.with(ctx, d.users, func(c *conn) error {
+		entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, "(&"+d.GroupFilter+"("+d.groupName()+"="+part+"))", maxFound, d.groupID(), d.groupName())
+		if more = ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded); err != nil && !more {
+			return noAnswer(err)
+		}
+		groups = nil
+		for _, e := range entries {
+			g, err := d.group(e)
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			groups = append(groups, g)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	slices.SortFunc(groups, func(a, b Group) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	return groups, more, nil
+}
+
+// ReadGroup returns the group with an ID.
+func (d *Directory) ReadGroup(ctx context.Context, id string) (g Group, err error) {
+	raw, ok := id, validUUID(id)
+	if d.ActiveDirectory {
+		raw, ok = sidBytes(id)
+	}
+	if !ok {
+		return g, ErrNotFound
+	}
+	err = d.with(ctx, d.users, func(c *conn) error {
+		entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, "(&"+d.GroupFilter+"("+d.groupID()+"="+ldap.EscapeFilter(raw)+"))", 2, d.groupID(), d.groupName())
+		switch {
+		case err != nil:
+			return noAnswer(err)
+		case len(entries) == 0:
+			if _, err := d.top(c); err != nil {
+				return err
+			}
+			return ErrNotFound
+		case len(entries) > 1:
+			return ErrAmbiguous
+		}
+		g, err = d.group(entries[0])
+		return err
+	})
+	return g, err
+}

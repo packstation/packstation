@@ -1,0 +1,241 @@
+package directory
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+)
+
+const (
+	connections    = 4 // at the same time, for each of the three uses
+	connectTimeout = 5 * time.Second
+	answerTimeout  = 10 * time.Second
+	maxAge         = time.Minute // of a connection. Then a server that is back is used again, and no firewall has forgotten it.
+)
+
+type server struct {
+	address, name string
+	startTLS      bool
+	failed        atomic.Int64 // when it could not be reached, in seconds
+}
+
+// conn is a connection that is checked and encrypted. One goroutine uses it at a time.
+type conn struct {
+	*ldap.Conn
+	raw        net.Conn
+	born       time.Time
+	generation int
+	broken     bool
+}
+
+// noAnswer returns an ErrNoAnswer with the reason, without text from the server.
+func noAnswer(err error) error {
+	var e *ldap.Error
+	switch {
+	case errors.Is(err, ErrNoAnswer):
+		return err
+	case errors.As(err, &e) && e.ResultCode < ldap.ErrorNetwork:
+		return fmt.Errorf("%w: it says %q", ErrNoAnswer, ldap.LDAPResultCodeMap[e.ResultCode])
+	}
+	return fmt.Errorf("%w: %w", ErrNoAnswer, err)
+}
+
+// connect tries the servers in order. Those that could not be reached in the last minute come last.
+func (d *Directory) connect(ctx context.Context) (*conn, error) {
+	servers := slices.Clone(d.servers)
+	recently := func(s *server) int {
+		if time.Since(time.Unix(s.failed.Load(), 0)) < maxAge {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(servers, func(a, b *server) int { return recently(a) - recently(b) })
+	var failed []error
+	for _, s := range servers {
+		c, err := d.dial(ctx, s)
+		if err == nil {
+			s.failed.Store(0)
+			return c, nil
+		}
+		if ctx.Err() != nil {
+			return nil, noAnswer(ctx.Err())
+		}
+		s.failed.Store(time.Now().Unix())
+		failed = append(failed, fmt.Errorf("%s: %w", s.address, err))
+	}
+	return nil, noAnswer(errors.Join(failed...))
+}
+
+func (d *Directory) dial(ctx context.Context, s *server) (*conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	raw, err := new(net.Dialer).DialContext(ctx, "tcp", s.address)
+	if err != nil {
+		return nil, err
+	}
+	defer context.AfterFunc(ctx, func() { _ = raw.Close() })()
+	c := &conn{raw: raw, born: time.Now()}
+	if s.startTLS {
+		c.Conn = ldap.NewConn(raw, false)
+		c.Start()
+		if err = c.StartTLS(d.tls(s.name)); err == nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			c.close()
+			return nil, err
+		}
+		return c, nil
+	}
+	encrypted := tls.Client(raw, d.tls(s.name))
+	if err := encrypted.HandshakeContext(ctx); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	c.Conn = ldap.NewConn(encrypted, true)
+	c.Start()
+	return c, nil
+}
+
+// cut ends the connection at once, also in the middle of a request.
+func (c *conn) cut() { _ = c.raw.Close() }
+
+func (c *conn) close() {
+	c.cut()
+	_ = c.Close()
+}
+
+func (c *conn) bind(name, password string) (*ldap.SimpleBindResult, error) {
+	_ = c.raw.SetDeadline(time.Now().Add(answerTimeout))
+	r, err := c.SimpleBind(&ldap.SimpleBindRequest{Username: name, Password: password, Controls: []ldap.Control{ldap.NewControlBeheraPasswordPolicy()}})
+	_ = c.raw.SetDeadline(time.Time{})
+	return r, err
+}
+
+// search returns the entries. References to other servers are left out, and with them the password that would follow. With an
+// error, the entries are not complete.
+func (c *conn) search(base string, scope int, filter string, limit int, attributes ...string) ([]*ldap.Entry, error) {
+	_ = c.raw.SetDeadline(time.Now().Add(answerTimeout))
+	r, err := c.Search(ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, limit, int(answerTimeout/time.Second), false, filter, attributes, nil))
+	_ = c.raw.SetDeadline(time.Time{})
+	if err != nil && !ldap.IsErrorAnyOf(err, ldap.LDAPResultNoSuchObject, ldap.LDAPResultSizeLimitExceeded) {
+		c.broken = true
+	}
+	if r == nil {
+		return nil, err
+	}
+	return r.Entries, err
+}
+
+type pool struct {
+	slots chan struct{}
+	mu    sync.Mutex
+	idle  []*conn
+}
+
+func newPool() *pool { return &pool{slots: make(chan struct{}, connections)} }
+
+func (p *pool) clear() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.idle {
+		c.close()
+	}
+	p.idle = nil
+}
+
+func (p *pool) take(generation int) *conn {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for len(p.idle) > 0 {
+		c := p.idle[len(p.idle)-1]
+		p.idle = p.idle[:len(p.idle)-1]
+		if c.generation == generation && time.Since(c.born) < maxAge && !c.IsClosing() {
+			return c
+		}
+		c.close()
+	}
+	return nil
+}
+
+// with runs f on a connection of the search account. If an old connection turns out to be dead, f runs again on a new one.
+func (d *Directory) with(ctx context.Context, p *pool, f func(*conn) error) error {
+	select {
+	case p.slots <- struct{}{}:
+		defer func() { <-p.slots }()
+	case <-ctx.Done():
+		return noAnswer(ctx.Err())
+	}
+	d.mu.Lock()
+	generation := d.generation
+	d.mu.Unlock()
+	c := p.take(generation)
+	if c != nil {
+		err := c.run(ctx, p, f)
+		if !c.broken || ctx.Err() != nil {
+			return err
+		}
+	}
+	c, err := d.connect(ctx)
+	if err != nil {
+		return err
+	}
+	if err := d.signIn(ctx, c); err != nil {
+		c.close()
+		return err
+	}
+	return c.run(ctx, p, f)
+}
+
+func (c *conn) run(ctx context.Context, p *pool, f func(*conn) error) error {
+	stop := context.AfterFunc(ctx, c.cut)
+	err := f(c)
+	if !stop() || c.broken {
+		c.broken = true
+		c.close()
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.idle = append(p.idle, c)
+	return err
+}
+
+// signIn signs in the search account, one at a time: with a wrong password, several at once would lock the account.
+func (d *Directory) signIn(ctx context.Context, c *conn) error {
+	select {
+	case d.binding <- struct{}{}:
+		defer func() { <-d.binding }()
+	case <-ctx.Done():
+		return noAnswer(ctx.Err())
+	}
+	d.mu.Lock()
+	password := d.password
+	c.generation = d.generation
+	d.mu.Unlock()
+	if password == "" {
+		return ErrSearchAccount
+	}
+	defer context.AfterFunc(ctx, c.cut)()
+	_, err := c.bind(d.SearchDN, password)
+	if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.generation == c.generation {
+			d.password = ""
+		}
+		return ErrSearchAccount
+	}
+	if err != nil {
+		return noAnswer(err)
+	}
+	return nil
+}

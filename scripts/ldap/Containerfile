@@ -1,0 +1,8 @@
+# Samba as an Active Directory domain controller, and OpenLDAP. For `make test-ldap` only.
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update -qq \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends samba-ad-dc samba-ad-provision samba-dsdb-modules samba-vfs-modules winbind krb5-config slapd >/dev/null \
+ && rm /etc/samba/smb.conf \
+# Samba gives files to IDs from 3000000 on. A container without root has only 65536.
+ && sed -i 's/3000000/10000/; s/4000000/60000/' /usr/share/samba/setup/idmap_init.ldif
+COPY samba.sh openldap.sh slapd.conf /
