@@ -218,6 +218,10 @@ func CurrentEvaluation(submission string) string {
 	return "(SELECT * FROM evaluations WHERE submission_id = " + submission + " AND NOT for_release ORDER BY seq DESC LIMIT 1)"
 }
 
+// WhereMalware is the SQL condition for a submission s that has ended because a scanner found malware, and not because a
+// person rejected it. That evaluation is always the last one. PostgreSQL can begin with these few files: they have an index.
+var WhereMalware = "(s.state = '" + string(workflow.Rejected) + "' AND EXISTS (SELECT FROM evaluations e WHERE e.submission_id = s.id AND e.reason_code = '" + malicious + "' AND NOT e.for_release))"
+
 // Settings is the SQL for the number of the first version with the same settings as this one.
 func Settings(version string) string {
 	return "(SELECT coalesce(same_as, version) FROM policy_versions WHERE version = " + version + ")"

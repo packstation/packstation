@@ -156,16 +156,14 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	jobs := queue.New(db, scans)
 
 	u := cfg.Uploads
-	submissions := &submission.Submissions{
-		DB: db, Store: quarantine, Log: log, MaxBytes: u.MaxBytes, MaxOpen: u.MaxOpen, MaxRunning: u.MaxRunning, MaxRunningPerUser: u.MaxRunningPerUser,
-		MaxUserBytes: u.MaxUserBytes, MaxTotalBytes: u.MaxTotalBytes, MinFreeBytes: u.MinFreeBytes, KeepFinished: u.KeepFinished, KeepWaiting: u.KeepWaiting,
-	}
+	submissions, releases := files(u)
+	submissions.DB, submissions.Store, submissions.Log = db, quarantine, log
+	releases.DB, releases.Queue, releases.Quarantine, releases.Store, releases.Log = db, jobs, quarantine, released, log
 	if disk, ok := quarantine.(*filesystem.Store); ok {
 		submissions.Free = disk.Free
 	} else if u.MaxTotalBytes == 0 {
 		log.Warn("uploads can fill the bucket: set uploads.maxTotalBytes, because its free space is not known", "store", "quarantine")
 	}
-	releases := &release.Releases{DB: db, Queue: jobs, Quarantine: quarantine, Store: released, KeepEnded: u.KeepFinished, Log: log}
 	background.Go(func() {
 		restore.Outside(backgroundCtx, db, log, func(ctx context.Context) {
 			var all sync.WaitGroup
@@ -269,6 +267,15 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		})
 	}
 	return together(ctx, ports...)
+}
+
+// files passes the settings of the files on. A lost one can delete files too early.
+func files(u config.Uploads) (*submission.Submissions, *release.Releases) {
+	return &submission.Submissions{
+			MaxBytes: u.MaxBytes, MaxOpen: u.MaxOpen, MaxRunning: u.MaxRunning, MaxRunningPerUser: u.MaxRunningPerUser,
+			MaxUserBytes: u.MaxUserBytes, MaxTotalBytes: u.MaxTotalBytes, MinFreeBytes: u.MinFreeBytes, KeepFinished: u.KeepFinished, KeepMalware: u.KeepMalware, KeepWaiting: u.KeepWaiting,
+		},
+		&release.Releases{KeepEnded: u.KeepFinished, KeepMalware: u.KeepMalware}
 }
 
 // listenOn opens a Unix socket. After a crash, the old one is still there.

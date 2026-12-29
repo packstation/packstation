@@ -395,6 +395,7 @@ CREATE TABLE evaluations (
     expire_after    bigint NOT NULL -- seconds until a release ends if its releaser does not say when, from the policy
 );
 CREATE INDEX ON evaluations (submission_id, seq);
+CREATE INDEX ON evaluations (submission_id) WHERE reason_code = 'malicious'; -- to delete these files
 
 -- The evidence set of an evaluation.
 CREATE TABLE evaluation_evidence (

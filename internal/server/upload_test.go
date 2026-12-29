@@ -637,7 +637,7 @@ func TestCleanQuarantine(t *testing.T) {
 	if err := u.db.QueryRow(t.Context(), "SELECT count(*) FROM objects WHERE removed_at IS NOT NULL").Scan(&marked); err != nil || marked != 3 {
 		t.Errorf("%d marked as removed, %v, want 3", marked, err)
 	}
-	if !strings.Contains(u.log.String(), "finished_submissions=3 without_a_record=1") || strings.Count(u.log.String(), "quarantine cleaned") != 1 {
+	if !strings.Contains(u.log.String(), "finished_submissions=3 malware=0 without_a_record=1") || strings.Count(u.log.String(), "quarantine cleaned") != 1 {
 		t.Errorf("log: %s", u.log)
 	}
 

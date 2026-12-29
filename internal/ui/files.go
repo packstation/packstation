@@ -25,6 +25,7 @@ type file struct {
 		Digest struct {
 			Value string `json:"value"`
 		} `json:"digest"`
+		DeletedAt *time.Time `json:"deleted_at"` // from quarantine
 	} `json:"object"`
 	Audience      *audience  `json:"requested_audience"`
 	ReleaseID     *string    `json:"release_id"`          // the newest one
@@ -635,6 +636,9 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 	}
 	if f.Waits && f.State == "QUARANTINED" && len(stops) > 0 && stops[len(stops)-1].Digest != "" { // the first scan has no step yet
 		stops = append(stops, stop{Head: stateOf(f.State), Text: noScanner})
+	}
+	if (f.State == "REJECTED" || f.State == "CANCELLED") && f.Object != nil && f.Object.DeletedAt != nil { // others can have a copy in the release store
+		stops = append(stops, stop{Head: condition{"bin", "", "File deleted"}, Time: u.at(*f.Object.DeletedAt, before)})
 	}
 	if f.idle(scans) && len(stops) > 0 {
 		stops[len(stops)-1].Head.Icon = "clock"

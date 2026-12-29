@@ -30,7 +30,9 @@ type Releases struct {
 	Quarantine storage.Store // only to read
 	Store      storage.Store // the released files; no other code writes to it
 	KeepEnded  time.Duration // how long the bytes stay in both stores after a release was revoked or has expired
-	Log        *slog.Logger
+	// KeepMalware is how long the bytes of an ended release stay after a new scan has found malware in the file.
+	KeepMalware time.Duration
+	Log         *slog.Logger
 }
 
 // Why a file is not released. After one of these, nothing has changed.
@@ -339,6 +341,16 @@ const (
 	old       = "status IN ('revoked', 'expired') AND removed_at IS NULL AND status_changed_at < clock_timestamp() - make_interval(secs => "
 )
 
+// malware selects the released files in which a scanner has found malware since: an expired file can be scanned again.
+// markMalware records that one of them is removed. Such a submission never gets another release.
+var (
+	malware = `
+	SELECT r.id, r.storage_key FROM releases r JOIN submissions s ON s.id = r.submission_id
+	WHERE r.removed_at IS NULL AND ` + policy.WhereMalware + ` AND s.state_changed_at < clock_timestamp() - make_interval(secs => $1)
+		AND NOT EXISTS (SELECT FROM releases a WHERE a.submission_id = s.id AND a.status IN ('active', 'paused'))`
+	markMalware = "UPDATE releases SET removed_at = clock_timestamp() WHERE id = (SELECT id FROM (" + malware + ") m WHERE id = $2)"
+)
+
 // copying is true while files are copied. The clock of a store can be wrong, so that a new copy looks like an old one.
 const copying = "EXISTS (SELECT FROM jobs WHERE kind = 'release' AND status = 'running')"
 
@@ -350,17 +362,18 @@ const orphans = "SELECT key, r.id IS NOT NULL FROM unnest($1::text[]) key LEFT J
 // copied, it leaves the second part for the next time.
 func (m *Releases) Clean(ctx context.Context) error {
 	over, err1 := storage.RemoveOld(ctx, m.DB, m.Store, "the release store", m.KeepEnded, ended, markEnded)
-	lost, err2 := storage.RemoveOrphans(ctx, m.DB, m.Store, m.Log, "the release store", orphans)
+	bad, err2 := storage.RemoveOld(ctx, m.DB, m.Store, "the release store", m.KeepMalware, malware, markMalware)
+	lost, err3 := storage.RemoveOrphans(ctx, m.DB, m.Store, m.Log, "the release store", orphans)
 	var busy bool
 	var unfinished int
-	err3 := m.DB.QueryRow(ctx, "SELECT "+copying).Scan(&busy)
-	if err3 == nil && !busy {
-		unfinished, err3 = m.Store.RemoveUnfinished(ctx, time.Now().Add(-storage.OrphanAge))
+	err4 := m.DB.QueryRow(ctx, "SELECT "+copying).Scan(&busy)
+	if err4 == nil && !busy {
+		unfinished, err4 = m.Store.RemoveUnfinished(ctx, time.Now().Add(-storage.OrphanAge))
 	}
-	if over+lost+unfinished > 0 {
-		m.Log.Info("release store cleaned", "ended_releases", over, "without_a_record", lost, "incomplete_copies", unfinished)
+	if over+bad+lost+unfinished > 0 {
+		m.Log.Info("release store cleaned", "ended_releases", over, "malware", bad, "without_a_record", lost, "incomplete_copies", unfinished)
 	}
-	return errors.Join(err1, err2, err3)
+	return errors.Join(err1, err2, err3, err4)
 }
 
 // Retry copies a file again after the copy has failed, with the same authorization. If that does not hold any more,

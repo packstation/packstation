@@ -3877,11 +3877,12 @@ components:
 
     Object:
       type: object
-      required: [id, digest, bytes]
+      required: [id, digest, bytes, deleted_at]
       properties:
         id: {$ref: "#/components/schemas/ObjectId"}
         digest: {$ref: "#/components/schemas/Digest"}
         bytes: {type: integer, format: int64, minimum: 0, description: Length of the file}
+        deleted_at: {type: [string, "null"], format: date-time, description: "When the file was deleted from quarantine, `null` if it is still there. The digest and the results of the scans stay. A released file can still be downloaded: the release has its own copy."}
 
     Upload:
       type: object
@@ -4434,6 +4435,7 @@ components:
           id: obj_3Wd8cN5eVb1H
           digest: {algorithm: sha256, value: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
           bytes: 48210932
+          deleted_at: null
         requested_audience: {uploader: true, users: [], groups: [{id: grp_3Pd8kV5wQx1B, name: research, display_name: Research, kind: directory}]}
         requested_destinations: [central]
         compliance:

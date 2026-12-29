@@ -221,3 +221,18 @@ func TestQueueScans(t *testing.T) {
 	answers["GET /api/v1/me"] = strings.Replace(aLimited, `"submissions:retry",`, "", 1)
 	hasNot(t, "without the permission", text(ask(h, "GET", "/queue/retry")), "Scan again : e.bin")
 }
+
+// The history ends with the deletion of the file, unless others can still have a copy of it.
+func TestShowDeletedFile(t *testing.T) {
+	for state, want := range map[string]bool{"REJECTED": true, "CANCELLED": true, "RELEASED": false, "EXPIRED": false} {
+		file := strings.Replace(sub("sub_1", state, "a.bin", decided("malicious", "null", "")), `"bytes":48210932`, `"bytes":48210932,"deleted_at":"2026-12-28T10:00:00Z"`, 1)
+		answers := map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + file, itsHistory: grants(step("EVALUATING", state, "2026-12-28T09:06:00Z", "policy", ""), scanned, received, started), itsScans: noGrants, sameContent: noGrants}
+		h, _, _ := newUI(t, answers)
+		page := text(ask(h, "GET", "/files/sub_1"))
+		if got := strings.Contains(page, "File deleted 11:00"); got != want {
+			t.Errorf("%s: %v, want %v: %s", state, got, want, page)
+		}
+		answers[oneFile] = strings.Replace(answers[oneFile], `"2026-12-28T10:00:00Z"}`, `null}`, 1)
+		hasNot(t, state+", still there", text(ask(h, "GET", "/files/sub_1")), "File deleted")
+	}
+}
