@@ -32,11 +32,10 @@ You need Podman or Docker with Compose v2, `git`, `make`, and 4 GB of free memor
 
 ## Release a first file
 
-1. **Allow `admin` to release their own files.** Open **Administration > Roles** and select **Assign Role**. Under **Who**, select **User** and choose `admin`. Under **Role**, select **Releaser** and **Release own uploads too**. Then select **Assign Role**. In production, a second person releases the file.
-2. **Upload a file.** Open **My Parcels**, select **Upload a file**, choose the file, and select **Upload**.
-3. **Wait for the scan.** The page of the file shows **Waiting for release** when the scan is complete. At the first start, ClamAV downloads its signatures and loads them, so the first file can wait for a few minutes.
-4. **Release it.** On the same page, select **Release Your Own File**, enter a reason, and select **Release Your Own File** again. In production, releasers find the files in **Shipments**.
-5. **Download it** on the same page, or at **My Parcels > Received**.
+1. **Upload a file.** Open **My Parcels**, select **Upload a file**, choose the file, and select **Upload**.
+2. **Wait for the scan.** The page of the file shows **Waiting for release** when the scan is complete. At the first start, ClamAV downloads its signatures and loads them, so the first file can wait for a few minutes.
+3. **Release it.** On the same page, select **Release Your Own File**, enter a reason, and select **Release Your Own File** again. In production, a second person releases the file, in **Shipments**. Only a trial lets `admin` release their own files.
+4. **Download it** on the same page, or at **My Parcels > Received**.
 
 To see how Packstation rejects a file, upload the [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/). Its page shows **Malware found** and **Rejected**.
 
