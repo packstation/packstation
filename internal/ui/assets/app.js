@@ -243,6 +243,7 @@ document.querySelectorAll('.picker').forEach(startPicker);
 
 // On a phone, the filters that are not in use are folded, below the button.
 document.querySelectorAll('.fold').forEach((fold) => {
+  fold.addEventListener('invalid', () => { fold.open = true; }, true); // the browser cannot show its message in a closed one
   const phone = matchMedia('(max-width: 40rem)'), row = fold.nextElementSibling;
   const fit = () => { fold.open = !phone.matches || 'used' in fold.dataset; if (phone.matches) row.after(fold); else row.before(fold); };
   phone.addEventListener('change', fit); fit();

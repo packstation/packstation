@@ -289,6 +289,7 @@ select.input option { background: var(--color-paper-2); color: var(--color-ink);
 /* Phones give a date its own width and centre it. */
 input[type='date'].input { appearance: none; min-width: 0; }
 .input::-webkit-date-and-time-value { text-align: start; }
+.input::placeholder { color: var(--color-muted); opacity: 1; }
 .input:focus-visible { outline-offset: -2px; }
 
 .why { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); margin-block: var(--space-md) var(--space-lg); }
