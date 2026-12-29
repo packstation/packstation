@@ -100,7 +100,7 @@ func TestSavePolicy(t *testing.T) {
 
 	// Without scripts, the button to save is also there for a text that nobody has previewed.
 	page = send(h, edit, pressed(page, "save", draft18))
-	has(t, "save without a preview", text(page), "Rejected for good 0 Released at once 0 Wait for a releaser 38 Scanned again 6 Scan failed 3 Preview Save as policy-18")
+	has(t, "save without a preview", text(page), "Rejected for good 0 Released at once 0 Wait for a releaser 38 Scanned again 6 Scan failed 3 Files that are already released stay available Preview Save as policy-18")
 	has(t, "save without a preview", page.Body.String(), "data-unsaved", `id="preview" form="draft" name="do" value="preview" hidden`)
 	page2 := send(h, edit, pressed(page, "save", draft18+"# more\n"))
 	has(t, "changed after the preview", text(page2), "Save as policy-18")
@@ -154,7 +154,7 @@ func TestPolicyWithoutWorker(t *testing.T) {
 	has(t, "in force", w.Body.String(), `<a href="/workers">Workers</a>`)
 	draft := ask(h, "GET", "/policy/edit")
 	hasNot(t, "draft", text(draft), "No worker")
-	has(t, "preview", text(send(h, "/policy/edit", pressed(draft, "preview", draft18))), "Scan failed 3 "+want+" Preview")
+	has(t, "preview", text(send(h, "/policy/edit", pressed(draft, "preview", draft18))), "stay available "+want+" Preview")
 
 	answers[readPolicy] = inForce(t, "policy-17", first17, byElif, idle+`,"scanners_without_worker":[]`)
 	answers[previewIt] = strings.Replace(harmless, `,"scan_again"`, `,"scanners_without_worker":[],"scan_again"`, 1)
