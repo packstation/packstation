@@ -193,9 +193,9 @@ With the API:
 ## Search
 
 - **Filename or full SHA-256:** a part of the filename, or all 64 characters of the SHA-256. Spaces in the SHA-256 are ignored.
-- **Uploader's group:** the name or display name of a group. The search uses the groups that the uploader had at the time of the upload.
+- **Uploaded by:** a part of the name or username of the uploader, or of the name of one of their groups at the time of the upload. At least 2 characters. An email address must be complete.
 
-On a phone, the group and the state are under **More filters**.
+On a phone, the uploader and the state are under **More filters**.
 
 If no file matches, **Search all files** repeats the search in every state. **No file that you can release matches** means that there can be a matching file, but your roles don't allow you to release it. Your own uploads are in [My Parcels](files.md).
 

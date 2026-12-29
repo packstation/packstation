@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // fileStates are all states, in the order of the way through Packstation.
@@ -65,8 +66,6 @@ func some(names []string) string {
 	return list(names)
 }
 
-type choice struct{ Name, Value, Link string }
-
 type queuePage struct {
 	Tabs          []queueTab
 	Tab           queueTab
@@ -76,7 +75,6 @@ type queuePage struct {
 	Filters       int  // in use, without the filename
 	Limited       bool // this person cannot release every file
 	States        []action
-	Groups        []choice // the search fits several
 	Files         []queued
 	Releases      []pausedRelease // instead of files
 	All           *allPaused      // nil for who cannot confirm them all at once
@@ -87,7 +85,7 @@ type queuePage struct {
 	Here          string // this page, to come back to
 }
 
-var queueFields = []string{"file", "group", "state"}
+var queueFields = []string{"file", "by", "state"}
 
 func (u *ui) showQueue(v *visit) error { return u.drawQueue(v, http.StatusOK, queuePage{}) }
 
@@ -140,6 +138,9 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	if !page.Tab.All() {
 		page.Search["state"] = ""
 	}
+	if utf8.RuneCountInString(page.Search["by"]) < 2 { // the API needs two characters
+		page.Search["by"] = ""
+	}
 	kept := url.Values{} // the search, for links
 	for name, value := range page.Search {
 		if value != "" {
@@ -156,15 +157,8 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	if s := page.Search["file"]; s != "" {
 		q.Set(fileFilter(s))
 	}
-	if s := page.Search["group"]; s != "" {
-		name, err := v.findGroup(&page, s, kept)
-		if err != nil {
-			return err
-		}
-		if name == "" {
-			return v.show(http.StatusOK, "queue", "Shipments", page)
-		}
-		q.Set("uploader_group", name)
+	if s := page.Search["by"]; s != "" {
+		q.Set("uploaded_by", s)
 	}
 	if page.Searching && !page.Tab.All() {
 		page.Everywhere = "/queue/all?" + kept.Encode()
@@ -204,31 +198,6 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		page.Older = with(page.Tab.Path, kept, "cursor", *files.Next)
 	}
 	return v.show(http.StatusOK, "queue", "Shipments", page)
-}
-
-// findGroup returns the name of the group that a search means. If it can mean several, the page asks.
-func (v *visit) findGroup(page *queuePage, text string, kept url.Values) (string, error) {
-	found, err := v.find("audience", text)
-	if err != nil {
-		return "", err
-	}
-	if len(found) == 0 {
-		return text, nil // a file can come from a group that Packstation does not list
-	}
-	if slices.ContainsFunc(found, func(e entry) bool { return e.ID == text }) {
-		return text, nil // also if the display name of another group is the same
-	}
-	if first := found[0]; len(found) == 1 || strings.EqualFold(first.Title, text) {
-		return first.ID, nil
-	}
-	for _, e := range found {
-		c := choice{Name: e.Title, Link: with(page.Tab.Path, kept, "group", e.ID)}
-		if e.Title != visible(e.ID) {
-			c.Value = e.ID
-		}
-		page.Groups = append(page.Groups, c)
-	}
-	return "", nil
 }
 
 // with is an address with one value changed. An empty value is left out.

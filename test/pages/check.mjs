@@ -188,7 +188,7 @@ await save('/workers/new', { name: 'scan-5', scanners: 'clamav' }); // shows the
 await save('/access/users/new', { username: 'lena', name: 'Lena Local', same: 'no' }); // shows the setup code
 const code = await run(`document.getElementById('secret').textContent`);
 await save('/access/accounts/new', { name: 'build-server', responsible: 'research' });
-await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?group=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
+await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
 await open('/policy/edit');
 const write = (from, to) => run(`(() => { const e = document.getElementById('document'); e.value = e.value.replace(${JSON.stringify(from)}, ${JSON.stringify(to)}); })()`);
 const press = (what) => loads(() => run(`document.querySelector('button[value="${what}"]').click()`));
