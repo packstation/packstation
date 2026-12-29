@@ -1,5 +1,10 @@
 # Packstation
 
+[![CodeQL](https://github.com/packstation/packstation/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/packstation/packstation/actions/workflows/codeql.yml?query=branch%3Amain)
+[![Documentation](https://github.com/packstation/packstation/actions/workflows/docs.yml/badge.svg?branch=main)](https://packstation.github.io/packstation/)
+[![Go](https://img.shields.io/github/go-mod/go-version/packstation/packstation)](go.mod)
+[![License](https://img.shields.io/github/license/packstation/packstation)](LICENSE)
+
 Packstation is a secure file gateway. Uploaded files are quarantined, scanned, and released by policy or approval before they can be downloaded.
 
 > [!WARNING]
