@@ -298,6 +298,7 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .row-link[aria-expanded='true'] .icon { transform: scaleY(-1); }
 .row-link::after { content: ''; position: absolute; inset: 0; }
 a.above { position: relative; z-index: 1; width: fit-content; }
+.table.rows .btn { position: relative; z-index: 1; } /* or the link of the row gets the click */
 .row-link:focus-visible { outline: none; }
 .row-link:focus-visible::after { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .only { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); padding-block: var(--space-md); }

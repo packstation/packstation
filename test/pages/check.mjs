@@ -1,6 +1,6 @@
 // Opens every page that a link leads to, as an administrator, a releaser, a submitter and signed out, and the answers to
-// forms. Fails if axe-core finds a violation, if something is cut off, if a word is broken or if a page scrolls sideways.
-// scripts/test-pages.sh starts it.
+// forms. Fails if axe-core finds a violation, if something is cut off or covered, if a word is broken or if a page
+// scrolls sideways. scripts/test-pages.sh starts it.
 import { execSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
@@ -95,6 +95,14 @@ const broken = () => [...document.querySelectorAll('.state, th')].flatMap((e) =>
   }
   return words;
 });
+// The middle of a button or link has to belong to it, or something else gets the click.
+const covered = (part) => [...document.querySelector(part ?? 'dialog:modal, body:not(:has(dialog:modal))').querySelectorAll('a[href], button, summary, input, select, textarea')].flatMap((e) => {
+  if (!e.checkVisibility({ visibilityProperty: true }) || !e.getClientRects().length || e.matches('.vh, [type=hidden]')) return [];
+  e.scrollIntoView({ block: 'center', behavior: 'instant' });
+  const { left, top, width, height } = e.getClientRects()[0], hit = document.elementFromPoint(left + width / 2, top + height / 2);
+  if (!hit || e.contains(hit) || [...e.labels ?? []].some((l) => l.contains(hit))) return [];
+  return [`covered by ${hit.localName}.${hit.className}: ${e.localName}.${e.className} "${(e.textContent || e.name).trim().slice(0, 40)}"`];
+});
 const violations = async (part) => (await axe.run(part ?? document, {
   resultTypes: ['violations'],
   runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'],
@@ -109,7 +117,7 @@ const look = async (name, part) => {
     for (const what of [...await run(`(${cutOff})()`), ...await run(`(${violations})(${JSON.stringify(part)})`)]) problem(what, `${name} (${theme}, ${width} px)`);
   }
   await cmd('Emulation.setDeviceMetricsOverride', { width: NARROW, height: 900, deviceScaleFactor: 1, mobile: false });
-  for (const what of [...await run(`(${cutOff})()`), ...await run(`(${broken})()`)]) problem(what, `${name} (${NARROW} px)`);
+  for (const what of [...await run(`(${cutOff})()`), ...await run(`(${broken})()`), ...await run(`(${covered})(${JSON.stringify(part)})`)]) problem(what, `${name} (${NARROW} px)`);
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 };
 
