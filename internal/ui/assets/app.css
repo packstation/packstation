@@ -303,6 +303,7 @@ a.above { position: relative; z-index: 1; width: fit-content; }
 .w-file { width: 34%; }
 .w-mid { width: 18%; }
 .w-sides { width: 30%; }
+.w-group { width: 38%; }
 /* Held or released: the state stands on its side of one line that runs through the whole table. */
 .table .out { border-inline-start: 2px solid var(--color-ink); padding-inline-start: var(--space-md); }
 .w-wait { width: 7rem; }
@@ -392,6 +393,7 @@ html:has(.release) { scroll-padding-block: var(--space-md) 9rem; }
 .part-picker .picker > label { font-weight: 500; font-size: var(--text-md); line-height: 1.25rem; }
 .part-picker .picker > :not(label) { grid-column: 2; }
 .line { display: block; }
+.table small + .line { margin-top: var(--space-2xs); }
 .gap-over { margin-top: var(--space-lg); }
 .adding { display: grid; gap: var(--space-2xs); }
 .adding > .btn { justify-self: start; margin-top: var(--space-sm); }

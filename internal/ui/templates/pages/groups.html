@@ -10,14 +10,12 @@
 {{with .DisplayError}}<span class="error" id="display-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
 <div class="row"><button class="btn btn-primary" type="submit">Add</button><a class="btn" href="{{$.Page.Back}}" data-close>Back</a></div>
 </form></dialog>{{end}}
-{{with .Naming}}{{template "naming" .}}{{end}}
 <form class="find-line" role="search" action="/access/groups"><div class="field"><label for="q">Name</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><button class="btn" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/groups">Clear</a>{{end}}</form>
-{{if .Parts}}<table class="table"><caption class="vh">Groups</caption>
-<thead><tr><th scope="col">Name</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead>
-{{range .Parts}}<tbody><tr class="group"><th colspan="2" scope="rowgroup">{{.Name}}<small>{{.What}}</small></th></tr>
-{{range .Groups}}<tr id="{{.ID}}"><td><span class="name">{{.Title}}</span>{{if .Named}}<small class="value">{{visible .Name}}</small>{{end}}{{if and (not .Seen) (not .Local)}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}</td>
-<td class="end">{{if .Everyone}}{{else if .Local}}<a class="btn" href="/access/groups/{{.ID}}" aria-label="Open {{.Title}}">Open</a>{{else if .Named}}<a class="btn" href="{{$.Page.NameLink .}}" aria-label="Rename {{.Title}}">Rename</a>{{else}}<a class="btn" href="{{$.Page.NameLink .}}" aria-label="Name {{.Title}}">Name</a>{{end}}</td></tr>
-{{end}}</tbody>
-{{end}}</table>
+{{if .Groups}}<table class="table rows"><caption class="vh">Groups</caption>
+<thead><tr><th scope="col" class="w-group">Name</th><th scope="col">Role</th><th scope="col" class="w-sides">Members</th></tr></thead><tbody>
+{{range .Groups}}<tr id="{{.ID}}"><td>{{if .Address}}<a class="row-link" href="{{.Address}}"><span class="name">{{.Title}}</span></a>{{else}}<span class="name">{{.Title}}</span>{{end}}{{if and .Named .Address}}<small class="value">{{visible .Name}}</small>{{end}}{{if and (not .Seen) (not .Local)}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}</td>
+<td data-label="Role">{{template "held" .Roles}}</td>
+<td data-label="Members">{{if .Everyone}}Everyone{{else if .Local}}{{with .Count}}{{.}}{{end}}{{else}}<span class="muted">From single sign-on</span>{{end}}</td></tr>
+{{end}}</tbody></table>
 {{if .More}}<p class="help gap-over">There are more. Search for a name.</p>{{end}}
 {{else}}<div class="blank"><h2>Nothing found</h2></div>{{end}}{{end}}{{end}}

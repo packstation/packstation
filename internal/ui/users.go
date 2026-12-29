@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -55,19 +56,30 @@ func (u *ui) conditionOf(l localUser) *condition {
 	return nil
 }
 
-type userRow struct {
-	localUser
-	Condition *condition
+// listedUser is a user in a list, with everything an admin may know.
+type listedUser struct {
+	user
+	Username string     `json:"username"`
+	Blocked  bool       `json:"blocked"`
+	LastUsed *time.Time `json:"last_used_at"`
+	Grants   []grant    `json:"grants"`
+	Others   []person   `json:"other_accounts"`
+
+	Roles     []held     `json:"-"`
+	Condition *condition `json:"-"` // nil: active
 }
 
+func (l listedUser) Address() string { return userAddress(l.ID) }
+
+const usersOnPage = 50
+
 type usersPage struct {
-	Search   string
-	Methods  methods
-	Local    []userRow
-	Provider []user // only those who match, because there can be very many
-	More     bool   // and not all of these
-	Asked    bool   // the search is long enough for the API
-	Add      *userForm
+	Search        string
+	Methods       methods
+	Rows          []listedUser
+	Off           bool // there are local users here who cannot sign in
+	Older, Newest string
+	Add           *userForm
 }
 
 func (u *ui) showUsers(v *visit) error {
@@ -75,43 +87,103 @@ func (u *ui) showUsers(v *visit) error {
 }
 
 func (u *ui) drawUsers(v *visit, status int, page usersPage) error {
-	page.Asked = utf8.RuneCountInString(page.Search) >= 2
-	locals, err := all[localUser](v, "/api/v1/local-users")
-	if err != nil {
-		return err
-	}
+	var err error
 	if page.Methods, err = v.methods(); err != nil {
 		return err
 	}
-	if page.Asked {
-		search := func(source string) string {
-			return "/api/v1/users?" + url.Values{"q": {page.Search}, "source": {source}}.Encode()
-		}
-		found, err := all[user](v, search("local"))
-		if err != nil {
-			return err
-		}
-		locals = slices.DeleteFunc(locals, func(l localUser) bool {
-			return !slices.ContainsFunc(found, func(p user) bool { return p.ID == l.ID })
-		})
-		var first struct {
-			Items []user  `json:"items"`
-			Next  *string `json:"next_cursor"`
-		}
-		if err := v.call(http.MethodGet, search("provider")+"&limit=200", nil, &first); err != nil {
-			return err
-		}
-		page.Provider, page.More = first.Items, first.Next != nil
+	q, cursor := url.Values{"source": {"people"}, "limit": {strconv.Itoa(usersOnPage)}}, v.r.URL.Query().Get("cursor")
+	at := url.Values{}
+	if utf8.RuneCountInString(page.Search) >= 2 { // the API needs two characters
+		q.Set("q", page.Search)
+		at.Set("q", page.Search)
 	}
-	slices.SortStableFunc(locals, func(a, b localUser) int { return byName(a.user, b.user) })
-	slices.SortStableFunc(page.Provider, byName)
-	for _, l := range locals {
-		page.Local = append(page.Local, userRow{l, u.conditionOf(l)})
+	if cursor != "" {
+		q.Set("cursor", cursor)
+		page.Newest = "/access/users"
+		if len(at) > 0 {
+			page.Newest += "?" + at.Encode()
+		}
 	}
+	var next *string
+	if page.Rows, next, err = u.listUsers(v, q); err != nil {
+		return err
+	}
+	if next != nil {
+		at.Set("cursor", *next)
+		page.Older = "/access/users?" + at.Encode()
+	}
+	page.Off = !page.Methods.Local && slices.ContainsFunc(page.Rows, func(l listedUser) bool { return l.Source == "local" })
 	return v.show(status, "users", "Users", page)
 }
 
-func byName(a, b user) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) }
+// listUsers reads one page of users with their roles and states.
+func (u *ui) listUsers(v *visit, q url.Values) ([]listedUser, *string, error) {
+	var found struct {
+		Items []listedUser `json:"items"`
+		Next  *string      `json:"next_cursor"`
+	}
+	if err := v.call(http.MethodGet, "/api/v1/users?"+q.Encode(), nil, &found); err != nil {
+		return nil, nil, err
+	}
+	states := map[string]*condition{}
+	if slices.ContainsFunc(found.Items, func(l listedUser) bool { return l.Source == "local" }) {
+		locals, err := all[localUser](v, "/api/v1/local-users") // only this says who has not set up the account
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, l := range locals {
+			states[l.ID] = u.conditionOf(l)
+		}
+	}
+	for i := range found.Items {
+		l := &found.Items[i]
+		l.Condition = states[l.ID]
+		if l.Blocked {
+			l.Condition = &condition{"slash", "stop", "Blocked"}
+		}
+		l.Roles = u.held(l.Grants, func(g grant) bool { return g.User != nil })
+	}
+	return found.Items, found.Next, nil
+}
+
+// held is a role in a list.
+type held struct{ Name, Small string }
+
+// held puts grants into words, in the order of the page Roles. direct reports whether a grant names the user or group itself.
+func (u *ui) held(grants []grant, direct func(grant) bool) []held {
+	var all []held
+	add := func(name string, g grant) {
+		var more []string
+		if !direct(g) && g.Group != nil {
+			more = append(more, "through "+g.Group.title())
+		}
+		if from := g.From(); from != "" {
+			more = append(more, "uploads from "+from)
+		}
+		if g.ExpiresAt != nil {
+			more = append(more, "until "+u.until(*g.ExpiresAt))
+		}
+		small := strings.Join(more, ", ")
+		if small != "" {
+			small = strings.ToUpper(small[:1]) + small[1:]
+		}
+		all = append(all, held{name, small})
+	}
+	known := roles()
+	for _, r := range known {
+		for _, g := range grants {
+			if g.Role == r.ID {
+				add(r.Name, g)
+			}
+		}
+	}
+	for _, g := range grants { // a role that this page does not know yet must not be hidden
+		if !slices.ContainsFunc(known, func(r role) bool { return r.ID == g.Role }) {
+			add(visible(g.Role), g)
+		}
+	}
+	return all
+}
 
 // userForm creates or changes a local user.
 type userForm struct {
@@ -295,6 +367,9 @@ type userPage struct {
 type userAccess struct {
 	User person `json:"user"`
 	blocking
+	Email    string     `json:"email"`
+	LastUsed *time.Time `json:"last_used_at"`
+	Others   []person   `json:"other_accounts"` // of the same person
 	Groups   []group    `json:"groups"`
 	GroupsAt *time.Time `json:"groups_as_of"` // the groups of single sign-on are only known from a token
 	Grants   []grant    `json:"grants"`       // sorted by role, in the order of the page Roles
@@ -304,16 +379,11 @@ type userAccess struct {
 	Revoke *revocation `json:"-"` // the question
 }
 
-// Names lists the groups. Everyone is left out, because it says nothing about one user.
-func (a userAccess) Names() []string {
-	var names []string
-	for _, g := range a.Groups {
-		if g.Name != everyone {
-			names = append(names, g.title())
-		}
-	}
-	slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	return names
+// Named lists the groups. Everyone is left out, because it says nothing about one user.
+func (a userAccess) Named() []group {
+	named := slices.DeleteFunc(slices.Clone(a.Groups), func(g group) bool { return g.Name == everyone })
+	slices.SortFunc(named, func(a, b group) int { return strings.Compare(strings.ToLower(a.title()), strings.ToLower(b.title())) })
+	return named
 }
 
 func (v *visit) accessOf(id string) (userAccess, error) {

@@ -1,18 +1,13 @@
 {{define "content"}}{{with .Page}}<div class="page-head"><h1>Users</h1>{{if .Methods.Local}}<a class="btn btn-primary" id="add" href="/access/users/new">Add a local user</a>{{end}}</div>
 {{with .Add}}{{template "ask-user" .}}{{end}}
 <form class="find-line" role="search" action="/access/users"><div class="field"><label for="q">Name, username or email</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><button class="btn" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/users">Clear</a>{{end}}</form>
-{{if and .Asked (not .Local) (not .Provider)}}<div class="blank"><h2>Nothing found</h2></div>
-{{else}}<table class="table rows"><caption class="vh">Users</caption>
-<thead><tr><th scope="col" class="w-file">Name</th><th scope="col">Email or username</th><th scope="col">State</th><th scope="col" class="w-mid">Last used</th></tr></thead>
-{{if or .Local (not .Asked)}}<tbody><tr class="group"><th colspan="4" scope="rowgroup">Local users{{if not .Methods.Local}}<small>Turned off in the configuration. They cannot sign in.</small>{{end}}</th></tr>
-{{range .Local}}<tr><td><a class="row-link" href="{{.Address}}"><span class="name">{{visible .Name}}</span></a></td>
-<td data-label="Username"><span class="value">{{.Username}}</span></td>
-<td{{if .Condition}} data-label="State"{{end}}>{{with .Condition}}{{template "state" .}}{{end}}</td>
+{{if .Off}}<p class="help gap-under">Local users are turned off in the configuration. They cannot sign in.</p>{{end}}
+{{if .Rows}}<table class="table rows"><caption class="vh">Users, {{if .Search}}by name{{else}}last used first{{end}}</caption>
+<thead><tr><th scope="col" class="w-file">Name</th><th scope="col">Role</th><th scope="col" class="w-mid">State</th><th scope="col" class="w-mid">Last used</th></tr></thead><tbody>
+{{range .Rows}}<tr><td><a class="row-link" href="{{.Address}}"><span><span class="name">{{visible .Name}}</span>{{template "mark" .}}</span></a>{{with .Username}}<small class="value">{{.}}</small>{{else}}{{with .Email}}<small>{{visible .}}</small>{{end}}{{end}}{{if .Others}}<small>Same person as {{range $i, $o := .Others}}{{if $i}}, {{end}}{{visible .Name}}{{with .Mark}} ({{.}}){{end}}{{end}}</small>{{end}}</td>
+<td data-label="Role">{{template "held" .Roles}}</td>
+<td{{if .Condition}} data-label="State"{{else}} class="usual"{{end}}>{{with .Condition}}{{template "state" .}}{{else}}<span class="muted">Active</span>{{end}}</td>
 <td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td></tr>
-{{else}}<tr><td colspan="4" class="muted">None yet</td></tr>
-{{end}}</tbody>{{end}}
-{{if or .Provider (and .Methods.Provider (not .Asked))}}<tbody><tr class="group"><th colspan="4" scope="rowgroup">Single sign-on</th></tr>
-{{range .Provider}}<tr><td><a class="row-link" href="/access/users/{{.ID}}"><span class="name">{{visible .Name}}</span></a></td><td{{if .Email}} data-label="Email"{{end}}><span>{{visible .Email}}</span></td><td></td><td></td></tr>
-{{else}}<tr><td colspan="4" class="muted">Search to see them</td></tr>
-{{end}}</tbody>{{end}}</table>
-{{if .More}}<p class="help gap-over">There are more. Enter more of the name.</p>{{end}}{{end}}{{end}}{{end}}
+{{end}}</tbody></table>
+{{if or .Older .Newest}}<p class="foot">{{if .Newest}}<a class="btn" href="{{.Newest}}">First users</a>{{end}}{{if .Older}}<a class="btn older" href="{{.Older}}">More users</a>{{end}}</p>{{end}}
+{{else}}<div class="blank"><h2>Nothing found</h2></div>{{end}}{{end}}{{end}}

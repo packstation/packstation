@@ -11,7 +11,4 @@
 <div class="field"><p class="value token" id="secret">{{.}}</p><span class="help">Pass it on with the username <span class="value">{{$.Page.Username}}</span>. Works once{{with $.Page.SetupEnds}}, until {{until .}}{{end}}. Not shown again.</span></div>{{if $.Page.NoRole}}{{template "no-role"}}{{end}}
 <div class="row"><button class="btn btn-primary" type="button" data-copies="secret" autofocus hidden><span aria-live="polite">Copy</span></button><a class="btn" href="{{$.Page.Address}}" data-close>Close</a></div></div></dialog>{{end}}
 {{if not .Alone}}<div class="split">{{template "roles-of" .Access}}
-<section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts">{{with .Email}}<div><dt>Email</dt><dd>{{visible .}}</dd></div>{{end}}
-{{with .SamePerson}}<div><dt>Same person as</dt><dd><a href="/access/users/{{.ID}}">{{visible .Name}}</a></dd></div>{{end}}
-{{template "groups-of" .Access}}
-<div><dt>Last used</dt><dd>{{with .LastUsed}}{{moment .}}{{else}}<span class="muted">Never</span>{{end}}</dd></div></dl>{{with .Access.Events}}<a href="{{.}}">Show in Audit</a>{{end}}</section></div>{{end}}{{end}}{{end}}
+{{template "about" .Access}}</div>{{end}}{{end}}{{end}}

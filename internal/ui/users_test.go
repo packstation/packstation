@@ -31,47 +31,56 @@ func loc(id, name, username, rest string) string {
 
 const waiting = `,"last_used_at":null,"state":"not_set_up","setup_code_expires_at":"2026-12-31T13:40:00Z"`
 
+// all people, last used first
+const listUsers = findUsers + "?limit=50&source=people"
+
 func TestShowUsers(t *testing.T) {
+	const jade = `{"id":"u-3","name":"Jade <b>","source":"https://sso","email":"jade@example.org","blocked":false,"last_used_at":"2026-12-27T10:05:00Z","other_accounts":[{"id":"usr_7","name":"Jade","source":"local","username":"jade"}],"grants":[
+		{"id":"g-3","role":"something_new","user":{"id":"u-3","name":"Jade"}},{"id":"g-2","role":"submitter","group":{"id":"grp_0","name":"local:everyone"}},
+		{"id":"g-1","role":"releaser","group":{"id":"grp_1","name":"ops","display_name":"Operations"},"expires_at":"2026-12-31T23:00:00Z","uploads_from":{"groups":[{"name":"research"}],"users":[]}}]}`
+	local := func(id, name, rest string) string {
+		return `{"id":"` + id + `","name":"` + name + `","source":"local","username":"` + strings.ToLower(name) + `","email":"x@example.org","blocked":false,"last_used_at":null,"grants":[],"other_accounts":[]` + rest + `}`
+	}
 	answers := map[string]string{
 		"GET /api/v1/me": anAdmin, signInWays: bothWays,
-		listLocal: grants(loc("usr_7", "Jane\u202e", "jane", ""), loc("usr_8", "Bo", "bo", waiting), loc("usr_9", "Cy", "cy", `,"state":"not_set_up","setup_code_expires_at":"2026-12-28T11:59:00Z"`), loc("usr_6", "Al", "al", `,"blocked":true`)),
-		findUsers + "?q=ja&source=local&limit=200":    grants(`{"id":"usr_7","name":"Jane","source":"local","username":"jane","email":null}`),
-		findUsers + "?q=ja&source=provider&limit=200": grants(`{"id":"u-3","name":"Jade <b>","source":"https://sso","email":"jade@example.org"}`),
-		findUsers + "?q=an&source=local&limit=200":    noGrants,
-		findUsers + "?q=an&source=provider&limit=200": `200 {"items":[{"id":"u-4","name":"Ann","source":"https://sso","email":null}],"next_cursor":"more"}`,
-		findUsers + "?q=zz&source=local&limit=200":    noGrants,
-		findUsers + "?q=zz&source=provider&limit=200": noGrants,
+		listLocal: grants(loc("usr_8", "Bo", "bo", waiting), loc("usr_9", "Cy", "cy", `,"state":"not_set_up","setup_code_expires_at":"2026-12-28T11:59:00Z"`), loc("usr_6", "Al", "al", "")),
+		listUsers: `200 {"items":[` + strings.Join([]string{jade, local("usr_8", "Bo", ""), local("usr_9", "Cy", ""), local("usr_6", "Al", `,"blocked":true`)}, ",") + `],"next_cursor":"n+1"}`,
+		findUsers + "?cursor=n%2B1&limit=50&source=people":  grants(local("usr_5", "Di", "")),
+		findUsers + "?limit=50&q=ja&source=people":          `200 {"items":[` + jade + `],"next_cursor":"m"}`,
+		findUsers + "?cursor=m&limit=50&q=ja&source=people": grants(jade),
+		findUsers + "?limit=50&q=zz&source=people":          noGrants,
 	}
 	h, f, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/users")
-	has(t, "list", text(w), "Local users Al al Blocked 11:05 Bo bo Not set up yet Never Cy cy Setup code expired 11:05 Jane[U&#43;202E] jane 11:05 Single sign-on Search to see them")
-	has(t, "list", w.Body.String(), `href="/access/users/usr_7"`, `href="/access/users/new"`, `aria-current="page">Users</a>`)
-	w = ask(h, "GET", "/access/users?q=+ja+")
-	has(t, "search", text(w), "Clear", "Local users Jane[U&#43;202E] jane 11:05 Single sign-on Jade &lt;b&gt; jade@example.org")
-	hasNot(t, "search", w.Body.String(), ">Bo<", "There are more")
-	f.got = nil
-	has(t, "too many", text(ask(h, "GET", "/access/users?q=an")), "Ann", "There are more. Enter more of the name.")
-	if len(f.got) != 5 { // me, local users, ways to sign in, and one search for each source
-		t.Errorf("too many: %d requests", len(f.got))
-	}
-	has(t, "nothing", text(ask(h, "GET", "/access/users?q=zz")), "Nothing found")
-	has(t, "too short", text(ask(h, "GET", "/access/users?q=z")), "Bo bo")
+	has(t, "list", text(w), "Jade &lt;b&gt; jade@example.org Same person as Jade (Local) Releaser Through Operations, uploads from research, until 31 Dec 2026",
+		"Submitter Through Everyone who signs in something_new Active 27 Dec 2026", "Bo Local bo None Not set up yet Never", "Cy Local cy None Setup code expired Never", "Al Local al None Blocked Never")
+	has(t, "list", w.Body.String(), `href="/access/users/u-3"`, `href="/access/users/new"`, `aria-current="page">Users</a>`, `href="/access/users?cursor=n%2B1">More users`)
+	hasNot(t, "list", text(w), "They cannot sign in", "First users")
+	w = ask(h, "GET", "/access/users?cursor=n%2B1")
+	has(t, "second page", w.Body.String(), ">Di<", `href="/access/users">First users`)
+	hasNot(t, "second page", w.Body.String(), "More users")
 
-	answers[signInWays], answers[listLocal] = onlyLocal, noGrants
-	h, _, _ = newUI(t, answers)
-	w = ask(h, "GET", "/access/users")
-	has(t, "none", text(w), "Local users None yet")
-	hasNot(t, "none", text(w), "Single sign-on")
+	f.got = nil
+	w = ask(h, "GET", "/access/users?q=+ja+")
+	has(t, "search", w.Body.String(), "Clear", `href="/access/users?cursor=m&amp;q=ja">More users`)
+	if len(f.got) != 3 { // me, ways to sign in, and the search: no local user is in it
+		t.Errorf("search: %d requests", len(f.got))
+	}
+	has(t, "second page of a search", ask(h, "GET", "/access/users?q=ja&cursor=m").Body.String(), `href="/access/users?q=ja">First users`)
+	has(t, "nothing", text(ask(h, "GET", "/access/users?q=zz")), "Nothing found")
+	has(t, "too short", text(ask(h, "GET", "/access/users?q=z")), "Bo Local bo")
+
 	answers[signInWays] = noLocal
 	h, _, _ = newUI(t, answers)
 	w = ask(h, "GET", "/access/users")
 	has(t, "turned off", text(w), "They cannot sign in")
 	hasNot(t, "turned off", text(w), "Add a local user")
+	hasNot(t, "turned off, without local users here", text(ask(h, "GET", "/access/users?q=ja")), "They cannot sign in")
 	if w := ask(h, "GET", "/access/users/new"); w.Code != http.StatusNotFound {
 		t.Errorf("form while turned off: %d", w.Code)
 	}
 
-	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser, signInWays: bothWays, listLocal: "403 " + refused})
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser, signInWays: bothWays, listUsers: "403 " + refused})
 	for _, path := range []string{"/access/users", "/access/users/new"} {
 		if w := ask(h, "GET", path); w.Code != http.StatusForbidden {
 			t.Errorf("%s: %d", path, w.Code)
@@ -100,7 +109,7 @@ func TestCreateUser(t *testing.T) {
 		"no rights":     {bothWays, "username=jane&name=Jane&same=no", "403 " + refused, `{"name":"Jane","username":"jane"}`, 403, "No access"},
 	} {
 		h, f, log := newUI(t, map[string]string{
-			"GET /api/v1/me": anAdmin, listLocal: noGrants, signInWays: tt.ways, addLocal: tt.answer, janeAccess: janeCan,
+			"GET /api/v1/me": anAdmin, listUsers: noGrants, signInWays: tt.ways, addLocal: tt.answer, janeAccess: janeCan,
 			findUsers + "?limit=200&q=ada&source=provider": `200 {"items":[{"id":"u-1","name":"Ada","source":"https://sso"}]}`,
 		})
 		w := send(h, "/access/users/new", values(t, tt.form))
@@ -115,7 +124,7 @@ func TestCreateUser(t *testing.T) {
 			t.Errorf("%s: the code is kept: %v %s", name, w.Header(), log)
 		}
 	}
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listLocal: noGrants, signInWays: onlyLocal})
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listUsers: noGrants, signInWays: onlyLocal})
 	page := ask(h, "GET", "/access/users/new").Body.String()
 	has(t, "form without a provider", page, `<option value="">None yet</option><option value="submitter">`, `data-from="add"`)
 	hasNot(t, "form without a provider", page, "Other account", "self_release")
@@ -129,13 +138,13 @@ func TestShowUser(t *testing.T) {
 	page := func(rest, ways, query string) (string, string) {
 		t.Helper()
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: ways, janeLocal: "200 " + loc("usr_7", "Jane\u202e", "jane", rest),
-			janeAccess: `200 {"groups":[{"name":"local:everyone"},{"name":"local:team","display_name":"Team"}],"grants":[` + g("g-1", "submitter", "local:everyone", "") + `,{"id":"g-2","role":"auditor","user":{"id":"usr_7","name":"Jane"}}]}`})
+			janeAccess: `200 {"email":"j@example.org","last_used_at":"2026-12-28T10:05:00Z","other_accounts":[{"id":"u-1","name":"Ada","source":"https://sso"}],"groups":[{"name":"local:everyone"},{"id":"grp_1","name":"local:team","display_name":"Team"}],"grants":[` + g("g-1", "submitter", "local:everyone", "") + `,{"id":"g-2","role":"auditor","user":{"id":"usr_7","name":"Jane"}}]}`})
 		w := ask(h, "GET", janePath+query)
 		return text(w), w.Body.String()
 	}
 	says, body := page(`,"email":"j@example.org","same_person":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "")
-	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone who signs in No end Auditor Given to this user No end About Email j@example.org Same person as Ada Groups Team Last used 11:05 Show in Audit")
-	has(t, "user", body, `href="/access/users/usr_7?revoke=g-2" aria-label="Revoke Auditor from Jane"`, `href="/access/new?user=usr_7"`, `href="/access/users/u-1"`, `actor_id=usr_7`)
+	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone who signs in No end Auditor Given to this user No end About Email j@example.org Same person as Ada No account can release what another one uploads Groups Team Last used 11:05 Show in Audit")
+	has(t, "user", body, `href="/access/users/usr_7?revoke=g-2" aria-label="Revoke Auditor from Jane"`, `href="/access/new?user=usr_7"`, `href="/access/users/u-1"`, `href="/access/groups/grp_1">Team</a>`, `actor_id=usr_7`)
 	hasNot(t, "a role through a group", body, "revoke=g-1")
 	hasNot(t, "user", body, "<dialog", "notice")
 
@@ -146,7 +155,7 @@ func TestShowUser(t *testing.T) {
 	says, _ = page("", bothWays, "?code")
 	has(t, "new code", says, "New setup code? The password and the authenticator app stop working at once, and all sessions end")
 	says, _ = page("", bothWays, "?block")
-	has(t, "block", says, "Block Jane[U&#43;202E]? All sessions end at once")
+	has(t, "block", says, "Block Jane[U&#43;202E]? All sessions end at once This person has another account It is not blocked by this: Ada Block Back")
 	_, body = page("", noLocal, "?code")
 	hasNot(t, "turned off", body, "<dialog", "New setup code")
 	has(t, "turned off", body, "?block")

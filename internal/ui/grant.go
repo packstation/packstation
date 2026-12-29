@@ -111,6 +111,19 @@ func (u *ui) showGrantForm(v *visit) error {
 		u.markOwn(&e, grants)
 		f.User, f.Users.Chosen, f.Own = true, []entry{e}, e.Own != ""
 	}
+	if id := v.r.URL.Query().Get("group"); id != "" { // the link on the page of a group
+		var g knownGroup
+		if err := v.call(http.MethodGet, "/api/v1/groups/"+url.PathEscape(id), nil, &g); err != nil {
+			return err
+		}
+		grants, err := v.grants()
+		if err != nil {
+			return err
+		}
+		e := entry{Group: true, ID: g.Name, Title: g.title()}
+		u.markOwn(&e, grants)
+		f.User, f.Groups.Chosen, f.Own = false, []entry{e}, e.Own != ""
+	}
 	return v.show(http.StatusOK, "grant", "Assign Role", f)
 }
 
