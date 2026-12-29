@@ -306,6 +306,8 @@ func TestReleasedFile(t *testing.T) {
 	}{
 		"released": {aRevoker, "RELEASED", "200 " + rel("active", forOps+"6"), "",
 			[]string{`Released by Sam 12:00 "Checked by hand" For Ada (uploader) and Operations Until 29 Dec 2026, 12:00 CET Downloads 6 Main Since 28 Dec 2026, 12:00 Download Revoke`}, []string{"Requested", "Copying"}},
+		"answers": {aRevoker, "RELEASED", "200 " + rel("active", forOps+`6,"compliance":{"form_version":"approval-2","answers":[{"field_id":"a","label":"Ticket <b>","type":"text","value":"T-1"},{"field_id":"b","label":"Checked","type":"yes_no","value":true},{"field_id":"c","label":"Note","type":"text","value":null}]}`), "",
+			[]string{"12:00 CET Ticket &lt;b&gt; T-1 Checked Yes Note No answer Downloads 6"}, nil},
 		"restoring": {strings.Replace(aRevoker, `"permissions"`, `"restoring":true,"permissions"`, 1), "RELEASED", "200 " + rel("active", forOps+"6"), "",
 			[]string{"Downloads 6 Main Since 28 Dec 2026, 12:00"}, []string{"12:00 Download"}},
 		"to others": {aRevoker, "RELEASED", "200 " + rel("active", forOps+`0,"downloadable":false`), "",

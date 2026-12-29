@@ -23,7 +23,7 @@ Select a file to see its uploader, SHA-256, scan results, history and the reques
 1. Select the file, then **Release**. The form starts with the requested audience.
 2. Under **Who**, select the uploader, or add users and groups.
 3. Optional: set the last day. Without one, the release ends after the time the form shows, by default 24 hours.
-4. Enter a reason. The [approval form](compliance-form.md#questions-for-releasers) can make it optional, except for your own uploads and files with the result Suspicious or Not fully scanned.
+4. Enter a reason and answer the questions, if there are any. The [Approval Form](compliance-form.md#approval-form) can make the reason optional, except for your own uploads and files with the result Suspicious or Not fully scanned.
 5. Select **Release File**.
 
 **Release Anyway** means that the scan result is Suspicious or Not fully scanned.
@@ -35,6 +35,7 @@ A release applies to the scan result and policy version on the page. If one of t
 | Message | What to do |
 |---|---|
 | The policy has changed, or the file was scanned again | Check the page again, then send the form. Your entries are still there. |
+| The questions have changed | Answer the questions that are marked as changed or new, then send the form. |
 | A scan result was too old | Wait for the new scan. The file then comes back to **Shipments**. |
 | The policy blocks a group | Remove the group, or change the policy |
 
@@ -56,8 +57,8 @@ A release applies to the scan result and policy version on the page. If one of t
 
 - `audience` can contain `groups`, `users` and `"uploader": true`. It replaces the audience the uploader requested.
 - `expires_at` is optional, and at most 10 years ahead. Without it, the release ends after `default_expires_after` seconds, a value of the `evaluation`. If the time passes before the copy is complete, the file is not released and the state changes to `RELEASE_FAILED`.
-- `reason` is required, unless the [approval form](compliance-form.md#questions-for-releasers) makes it optional. It is always required for your own uploads and for files that a scanner didn't find clean. Your own uploads also require the `self_release` role. Only users with the permission `submissions:read` can read the reason.
-- `compliance` contains the answers to the approval form, for example `{"form_version": "approval-2", "answers": {"change_ticket": "CHG-2041"}}`. It is only required if the form has required questions. Set `form_version` to make sure that the questions haven't changed since you read them.
+- `reason` is required, unless the [Approval Form](compliance-form.md#approval-form) makes it optional. It is always required for your own uploads and for files that a scanner didn't find clean. Your own uploads also require the `self_release` role. Only users with the permission `submissions:read` can read the reason.
+- `compliance` contains the answers to the Approval Form, for example `{"form_version": "approval-2", "answers": {"change_ticket": "CHG-2041"}}`. It is only required if the form has required questions. Set `form_version` to make sure that the questions haven't changed since you read them.
 
 | Status | `code` | Meaning |
 |---|---|---|

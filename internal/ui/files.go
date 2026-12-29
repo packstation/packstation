@@ -405,11 +405,12 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 			d.Form.start(start)
 		}
 		d.Form.see(f)
-		if all, err := v.reasonForAll(); err != nil {
-			return err
-		} else if all {
-			d.Form.NeedsReason = true
+		if d.Form.Asked == nil {
+			if d.Form.Asked, err = v.asked(approvalForm); err != nil {
+				return err
+			}
 		}
+		d.Form.NeedsReason = d.Form.NeedsReason || d.Form.Asked.Reason
 		if after := f.Evaluation.EndsAfter; after > 0 {
 			d.Form.Ends = period(time.Duration(after) * time.Second)
 		}
@@ -599,7 +600,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 	return stops
 }
 
-// say writes an answer of the compliance form.
+// say writes an answer to a question of a form.
 func say(value any) string {
 	switch v := value.(type) {
 	case string:

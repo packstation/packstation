@@ -1,14 +1,14 @@
-# Compliance form
+# Parcel Form
 
-The compliance form asks questions about each upload, for example its classification or a ticket number. The answers are stored with the file and shown to releasers. Packstation does not check whether an answer is true, and the policy does not use it.
+The Parcel Form asks questions about each upload, for example its classification or a ticket number. The answers are stored with the file and shown to releasers. Packstation does not check whether an answer is true, and the policy does not use it.
 
 A new installation has an empty form. To change it, you need the `security_officer` or `admin` role.
 
-Releasers fill in a separate form, see [Questions for releasers](#questions-for-releasers).
+Releasers fill in a separate form, the [Approval Form](#approval-form).
 
 ## Change the form in the browser
 
-1. Open **Administration > Compliance form** and select **Change the form**.
+1. Open **Administration > Parcel Form** and select **Change the form**.
 2. Add, change, move or remove questions. **Preview** shows them as uploaders will see them.
 3. Check **Changes**. Scripts that upload files fail after the changes under **Automation has to change too**, until you update them.
 4. Select **Save as form-2**.
@@ -82,11 +82,15 @@ The uploader, releasers who can view the file, and admins. A single submission c
 
 Audit events cannot be deleted. Prefer `choice` over `text` to keep personal data out of the answers.
 
-## Questions for releasers
+## Approval Form
 
-Releasers fill in the approval form each time they release a file. By default, it requires a reason and has no other questions. It doesn't apply to files that a policy rule releases.
+Releasers fill in the Approval Form each time they release a file. By default, it requires a reason and has no other questions. It doesn't apply to files that a policy rule releases.
 
-You can make the reason optional and add questions with the same [field types](#field-types). This requires the `security_officer` or `admin` role. There is no page for it yet, so use the API:
+You can make the reason optional and add questions with the same [field types](#field-types). This requires the `security_officer` or `admin` role.
+
+Open **Administration > Approval Form** and select **Change the form**. The page works like the one for the [Parcel Form](#change-the-form-in-the-browser). To make the reason optional, clear **Required** under **Reason**.
+
+With the API:
 
 1. **Get the current form.** Note its `version`.
 
@@ -107,9 +111,6 @@ You can make the reason optional and add questions with the same [field types](#
     ```
 
     The response contains the new version, `approval-2`.
-
-> [!WARNING]
-> If the form has a required question, you can't release files in the browser: the release page doesn't show the questions yet. [Use the API](release-queue.md#release-with-the-api) instead.
 
 With `"reason_required": false`, a reason is still required for your own uploads and for files with the result Suspicious or Not fully scanned.
 

@@ -35,7 +35,7 @@ While Packstation scans, checks or copies a file, a mark turns beside the state,
 
 ## Upload a new version
 
-On a rejected file, select **Upload a new version**. The upload form opens with the same audience. Answer the questions of the [compliance form](compliance-form.md) again. The new version is a separate file with its own scan and decision.
+On a rejected file, select **Upload a new version**. The upload form opens with the same audience. Answer the questions of the [Parcel Form](compliance-form.md) again. The new version is a separate file with its own scan and decision.
 
 If the audience includes single users, which only the API can set, the button is missing. Use the API to upload the new version.
 

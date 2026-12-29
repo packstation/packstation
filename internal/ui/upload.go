@@ -15,7 +15,7 @@ type uploadForm struct {
 	Self      bool
 	WhoError  string
 	Groups    picker
-	Asked     *complianceForm
+	Asked     *askedForm
 	Max       string
 	Taken     *taken
 }
@@ -34,7 +34,7 @@ func (f *uploadForm) Mistakes() []Mistake {
 }
 
 func (u *ui) newUploadForm(v *visit) (*uploadForm, error) {
-	asked, err := v.complianceForm()
+	asked, err := v.asked(parcelForm)
 	return &uploadForm{Self: true, Asked: asked, Max: round(u.MaxBytes), Groups: picker{Name: "groups", Label: "Groups", Finds: "audience"}}, err
 }
 
@@ -120,7 +120,7 @@ func (u *ui) createFile(v *visit) error {
 		return again(http.StatusTooManyRequests)
 	}
 	if isRefusal(err, "form_outdated") { // in this moment
-		if f.Asked, err = v.complianceForm(); err != nil {
+		if f.Asked, err = v.asked(parcelForm); err != nil {
 			return err
 		}
 		f.Asked.read(in)
