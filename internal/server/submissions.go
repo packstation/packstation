@@ -122,6 +122,8 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 	})
 }
 
+const noDestination = "There is no such destination."
+
 // checkDestinations accepts nil: then it is Central Packstation.
 func checkDestinations(name string, destinations []string) (wrong []field) {
 	if destinations != nil && len(destinations) == 0 {
@@ -129,7 +131,7 @@ func checkDestinations(name string, destinations []string) (wrong []field) {
 	}
 	for i, d := range destinations {
 		if d != access.Central {
-			wrong = append(wrong, field{fmt.Sprintf("%s[%d]", name, i), "There is no such destination."})
+			wrong = append(wrong, field{fmt.Sprintf("%s[%d]", name, i), noDestination})
 		} else if i > 0 {
 			wrong = append(wrong, field{fmt.Sprintf("%s[%d]", name, i), "This destination is there more than once."})
 		}

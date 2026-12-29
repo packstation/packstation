@@ -178,10 +178,10 @@ type Evaluation struct {
 
 // Authorization is what a release in progress, or a failed one, uses.
 type Authorization struct {
-	ID           string     `json:"id"`
-	Audience     *Audience  `json:"audience"`
-	Destinations []string   `json:"destinations"`
-	ExpiresAt    *time.Time `json:"expires_at"`
+	ID          string     `json:"id"`
+	Audience    *Audience  `json:"audience"`
+	Destination *string    `json:"destination"`
+	ExpiresAt   *time.Time `json:"expires_at"`
 	// Compliance has the answers of the releaser: left out in a list, and null if a rule of the policy released the file.
 	Compliance **compliance.Answers `json:"compliance,omitempty"`
 
@@ -396,11 +396,11 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, ar
 			CASE WHEN s.state = 'EXPIRED' AND o.removed_at IS NULL AND s.state_changed_at > clock_timestamp() - make_interval(secs => @keep) THEN s.state_changed_at + make_interval(secs => @keep) END,
 			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until, v.expire_after,
 			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id), `+access.ResponsibleColumns+`,
-			z.id, z.audience, z.destinations, z.expires_at
+			z.id, z.audience, z.destination, z.expires_at
 		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN service_accounts a ON a.user_id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN LATERAL (SELECT id, authorization_id FROM releases WHERE submission_id = s.id ORDER BY seq DESC LIMIT 1) r ON true
 			LEFT JOIN LATERAL `+policy.CurrentEvaluation("s.id")+` v ON true
 			LEFT JOIN LATERAL (
-				SELECT a.id, e.audience, e.destinations, a.expires_at
+				SELECT a.id, e.audience, e.destinations[1] AS destination, a.expires_at
 				FROM jobs j JOIN authorizations a ON a.id = j.authorization_id JOIN evaluations e ON e.id = a.evaluation_id
 				WHERE s.state IN ('RELEASING', 'RELEASE_FAILED') AND j.submission_id = s.id ORDER BY j.seq DESC LIMIT 1
 			) z ON true
@@ -432,7 +432,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt, &s.CancelledAfter,
 		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID, &s.released, &s.ReleaseAgain,
 		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.ExpireAfter, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers, &file.ResponsibleSources, &file.SourceAway, &file.Unconfirmed, &file.Origins,
-		&authorization, &z.audience, &z.Destinations, &z.ExpiresAt)
+		&authorization, &z.audience, &z.Destination, &z.ExpiresAt)
 	if err != nil {
 		return s, err
 	}

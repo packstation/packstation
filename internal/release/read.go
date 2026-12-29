@@ -48,7 +48,7 @@ type Info struct {
 	Digest       submission.Digest      `json:"digest"`
 	Bytes        int64                  `json:"bytes"`
 	Uploader     access.Person          `json:"uploader"`
-	Destinations []Destination          `json:"destinations"`
+	Destination  string                 `json:"destination"`
 	ReleasedAt   time.Time              `json:"released_at"`
 	ExpiresAt    time.Time              `json:"expires_at"`
 	*Decision                           // nil without releases:read
@@ -72,13 +72,6 @@ type Decision struct {
 	Compliance **compliance.Answers `json:"compliance,omitempty"`
 
 	authorization string
-}
-
-// Destination is a place where a release can be downloaded.
-type Destination struct {
-	Name        string     `json:"name"`
-	AvailableAt *time.Time `json:"available_at"`
-	RemovedAt   *time.Time `json:"removed_at"`
 }
 
 // Position is where a page of the list ends.
@@ -201,8 +194,8 @@ func (m *Releases) Read(ctx context.Context, db querier, user access.User, id st
 
 func read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs, condition string) ([]Info, error) {
 	rows, err := db.Query(ctx, `
-		SELECT r.id, s.id, `+status+`, r.status_changed_at, `+here+" AND "+inAudience(user, args)+`, `+status+" = 'paused' AND "+user.WhereReleasable(args)+`, s.filename, o.digest, o.bytes, `+access.PersonColumns("u")+`,
-			v.destinations, r.released_at, z.expires_at, `+user.Where(args, access.ReleasesRead)+`,
+		SELECT r.id, s.id, `+status+`, `+here+" AND "+inAudience(user, args)+`, `+status+" = 'paused' AND "+user.WhereReleasable(args)+`, s.filename, o.digest, o.bytes, `+access.PersonColumns("u")+`,
+			v.destinations[1], r.released_at, z.expires_at, `+user.Where(args, access.ReleasesRead)+`,
 			v.audience, v.id, v.policy_version, `+access.PersonColumns("p")+`, z.policy_rule, z.own_upload, z.reason, r.downloads, z.id
 		FROM `+tables+` JOIN users u ON u.id = s.uploader LEFT JOIN users p ON p.id = z.releaser WHERE `+condition, args)
 	if err != nil {
@@ -232,15 +225,13 @@ func read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs,
 }
 
 func scan(row pgx.CollectableRow, user access.User) (i Info, err error) {
-	var changed time.Time
 	var member, full bool
 	var uploader, releaser [4]*string
-	var destinations []string
 	var audience workflow.Audience
 	var d Decision
 	var version int
-	err = row.Scan(&i.ID, &i.Submission, &i.Status, &changed, &member, &i.Confirmable, &i.Filename, &i.Digest.Value, &i.Bytes, &uploader[0], &uploader[1], &uploader[2], &uploader[3],
-		&destinations, &i.ReleasedAt, &i.ExpiresAt, &full,
+	err = row.Scan(&i.ID, &i.Submission, &i.Status, &member, &i.Confirmable, &i.Filename, &i.Digest.Value, &i.Bytes, &uploader[0], &uploader[1], &uploader[2], &uploader[3],
+		&i.Destination, &i.ReleasedAt, &i.ExpiresAt, &full,
 		&audience, &d.Evaluation, &version, &releaser[0], &releaser[1], &releaser[2], &releaser[3], &d.PolicyRule, &d.SelfRelease, &d.Reason, &d.Downloads, &d.authorization)
 	if err != nil {
 		return i, err
@@ -248,16 +239,6 @@ func scan(row pgx.CollectableRow, user access.User) (i Info, err error) {
 	i.Digest.Algorithm = "sha256"
 	i.Downloadable = member && i.Status == Active
 	i.Uploader = *access.NewPerson(uploader[0], uploader[1], uploader[2], uploader[3])
-	var removed *time.Time
-	switch i.Status {
-	case Revoked:
-		removed = &changed
-	case Expired:
-		removed = &i.ExpiresAt
-	}
-	for _, name := range destinations { // there is only this instance so far
-		i.Destinations = append(i.Destinations, Destination{name, &i.ReleasedAt, removed})
-	}
 	if full {
 		d.PolicyVersion, d.ReleasedBy = fmt.Sprintf("policy-%d", version), access.NewPerson(releaser[0], releaser[1], releaser[2], releaser[3])
 		i.Decision = &d

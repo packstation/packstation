@@ -24,7 +24,7 @@ const (
 	itsReleases = "GET /api/v1/releases?submission_id=sub_1&limit=200"
 	revokeIt    = "POST /api/v1/releases/rel_1/revoke"
 	forOps      = `,"audience":{"uploader":true,"users":[],"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}]},"reason":"Checked by hand","download_count":`
-	onCentral   = `,"destinations":[{"name":"central","available_at":"2026-12-28T11:00:00Z","removed_at":null}]`
+	onCentral   = `,"destination":"central"`
 )
 
 var (
@@ -298,7 +298,6 @@ func TestDamagedDownload(t *testing.T) {
 }
 
 func TestReleasedFile(t *testing.T) {
-	const removed = `,"destinations":[{"name":"central","available_at":"2026-12-28T11:00:00Z","removed_at":"2026-12-28T11:30:00Z"},{"name":"lab","available_at":"2026-12-28T11:00:00Z","removed_at":null},{"name":"far","available_at":null,"removed_at":null}]`
 	revoked := byUser(step("RELEASED", "REVOKED", "2026-12-28T11:30:00Z", "person", "Wrong version"), "usr_9", "Rob")
 	for name, c := range map[string]struct {
 		me, state, release, last string
@@ -312,16 +311,16 @@ func TestReleasedFile(t *testing.T) {
 			[]string{"Downloads 6 Central Packstation Since 28 Dec 2026, 12:00"}, []string{"12:00 Download"}},
 		"to others": {aRevoker, "RELEASED", "200 " + rel("active", forOps+`0,"downloadable":false`), "",
 			[]string{"Downloads 0 Central Packstation Since 28 Dec 2026, 12:00 Revoke"}, []string{"Download Revoke"}},
-		"on its way": {aRevoker, "RELEASED", "200 " + rel("active", `,"downloadable":false,"destinations":[{"name":"lab","available_at":null,"removed_at":null}]`), "",
-			[]string{"lab On its way"}, nil},
-		"revoked": {aRevoker, "REVOKED", "200 " + rel("revoked", forOps+`1,"downloadable":false`+removed), revoked,
-			[]string{`Revoked by you 12:30 "Wrong version" For Ada (uploader) and Operations Downloads 1 lab Still available far Never available`}, []string{"Revoke ", "Download Revoke", "Until", "Central Packstation"}},
-		"expired": {aRevoker, "EXPIRED", "200 " + rel("expired", forOps+`1,"downloadable":false,"expires_at":"2026-12-28T11:30:00Z"`+removed), step("RELEASED", "EXPIRED", "2026-12-28T11:30:00Z", "system", ""),
-			[]string{"Expired 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET Downloads 1 lab Still available"}, []string{"Central Packstation"}},
+		"another place": {aRevoker, "RELEASED", "200 " + rel("active", `,"destination":"lab"`), "",
+			[]string{"lab Since 28 Dec 2026, 12:00"}, []string{"Central Packstation"}},
+		"revoked": {aRevoker, "REVOKED", "200 " + rel("revoked", forOps+`1,"downloadable":false`), revoked,
+			[]string{`Revoked by you 12:30 "Wrong version" For Ada (uploader) and Operations Downloads 1`}, []string{"Revoke ", "Download Revoke", "Until", "Central Packstation"}},
+		"expired": {aRevoker, "EXPIRED", "200 " + rel("expired", forOps+`1,"downloadable":false,"expires_at":"2026-12-28T11:30:00Z"`), step("RELEASED", "EXPIRED", "2026-12-28T11:30:00Z", "system", ""),
+			[]string{"Expired 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET Downloads 1"}, []string{"Central Packstation"}},
 		"the uploader": {aSubmitter, "RELEASED", "200 " + rel("active", ""), "",
 			[]string{"Released by a person 12:00 For You, Operations and 2 other people Until 29 Dec 2026, 12:00 CET Central Packstation Since 28 Dec 2026, 12:00 Download"}, []string{"Reason", "Downloads", "Revoke"}},
-		"revoked, for the uploader": {aSubmitter, "REVOKED", "200 " + rel("revoked", `,"downloadable":false`+removed), revoked,
-			[]string{"For You, Operations and 2 other people lab Still available"}, []string{"Until", "Central Packstation"}},
+		"revoked, for the uploader": {aSubmitter, "REVOKED", "200 " + rel("revoked", `,"downloadable":false`), revoked,
+			[]string{"For You, Operations and 2 other people"}, []string{"Until", "Central Packstation"}},
 		"not for the uploader": {aSubmitter, "RELEASED", `404 {"code":"not_found","message":"x"}`, "",
 			[]string{"Not released to you For You, Operations"}, []string{"Download", "Until"}},
 		"revoked, not for the uploader": {aSubmitter, "REVOKED", `404 {"code":"not_found","message":"x"}`, revoked,

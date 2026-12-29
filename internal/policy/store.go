@@ -139,9 +139,9 @@ func add(ctx context.Context, tx pgx.Tx, document string, replaces int, sameAs *
 	})
 }
 
-// Check is Parse for a document that is meant to be saved. It also refuses names that no group and no scanner can have:
-// a rule with one would never apply, or always, and nothing would tell. Parse does not, because a saved policy has to stay
-// readable when a group is gone.
+// Check is Parse for a document that is meant to be saved. It also refuses names that no group, no scanner and no
+// destination can have: a rule with one would never apply, or always, and nothing would tell. Parse does not, because a
+// saved policy has to stay readable when a group or a destination is gone.
 func Check(ctx context.Context, db Reader, document string) (*Policy, error) {
 	if !utf8.ValidString(document) {
 		return nil, &InvalidError{[]Problem{{Message: "The document is not UTF-8."}}}
@@ -157,6 +157,11 @@ func Check(ctx context.Context, db Reader, document string) (*Policy, error) {
 		}
 	}
 	for i, r := range p.Rules {
+		for j, name := range r.Destinations {
+			if name != access.Central {
+				e.add(fmt.Sprintf("rules[%d].destinations[%d]", i, j), "There is no such destination.")
+			}
+		}
 		for _, list := range []struct {
 			field string
 			names []string

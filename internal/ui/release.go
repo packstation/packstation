@@ -290,7 +290,7 @@ func (u *ui) releaseFile(v *visit) error {
 	}
 	request := map[string]any{
 		"evaluation_id": f.Evaluation, "audience": map[string]any{"uploader": f.Uploader, "users": users, "groups": groups},
-		"destinations": []string{"central"}, "expires_at": end, "compliance": f.Asked.request(),
+		"destination": "central", "expires_at": end, "compliance": f.Asked.request(),
 	}
 	if f.Reason != "" {
 		request["reason"] = f.Reason

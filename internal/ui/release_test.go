@@ -152,7 +152,7 @@ func TestReleaseFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"audience":{"groups":["research","ops"],"uploader":true,"users":["usr_3"]},"compliance":{"answers":{},"form_version":"approval-2"},"destinations":["central"],"evaluation_id":"evl_1","expires_at":"2027-01-01T00:00:00+01:00"}`
+	want := `{"audience":{"groups":["research","ops"],"uploader":true,"users":["usr_3"]},"compliance":{"answers":{},"form_version":"approval-2"},"destination":"central","evaluation_id":"evl_1","expires_at":"2027-01-01T00:00:00+01:00"}`
 	if string(got) != want {
 		t.Errorf("sent %s\nwant %s", got, want)
 	}
@@ -269,7 +269,7 @@ func TestReleaseRefused(t *testing.T) {
 		"own upload":         {`403 {"code":"own_upload","message":"x"}`, 403, []string{"Not released, this counts as your own upload"}, nil},
 		"needs a reason":     {`422 {"code":"invalid","message":"x","fields":[{"field":"reason","message":"Enter a reason."}]}`, 422, []string{"Not released Enter a reason."}, nil},
 		"unknown user":       {`422 {"code":"invalid","message":"x","fields":[{"field":"audience.users[0]","message":"does not exist"}]}`, 422, []string{"Not released Bo: does not exist"}, nil},
-		"something else":     {`422 {"code":"invalid","message":"The request is wrong.","fields":[{"field":"destinations[0]","message":"x"}]}`, 422, []string{"Not released The request is wrong."}, nil},
+		"something else":     {`422 {"code":"invalid","message":"The request is wrong.","fields":[{"field":"destination","message":"x"}]}`, 422, []string{"Not released The request is wrong."}, nil},
 		"no longer releaser": {`403 {"code":"forbidden","message":"x"}`, 403, nil, []string{"Last day"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -386,7 +386,7 @@ func TestRejectFile(t *testing.T) {
 }
 
 func TestReleasing(t *testing.T) {
-	const allowed = `,"authorization":{"id":"aut_1","audience":{"uploader":false,"users":[],"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}]},"destinations":["central"],"expires_at":"2026-12-31T23:00:00Z"}`
+	const allowed = `,"authorization":{"id":"aut_1","audience":{"uploader":false,"users":[],"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}]},"destination":"central","expires_at":"2026-12-31T23:00:00Z"}`
 	answers := releaseAnswers()
 	started2 := byUser(step("PENDING_RELEASE", "RELEASING", second, "person", "Checked by hand"), "usr_5", "Sam")
 	answers[oneFile], answers[itsHistory] = "200 "+sub("sub_1", "RELEASING", "a.bin", nothing17+askedFor+allowed), grants(started2, needsApproval, scanned, received, started)

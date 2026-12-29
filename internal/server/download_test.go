@@ -211,8 +211,7 @@ func TestDownloadOfAnInactiveRelease(t *testing.T) {
 		for _, who := range []string{"eve:staff", "bob:leads"} {
 			expect(t, status, call(t, s, who, "GET", download(id), ""), 410, "release_inactive")
 			a := call(t, s, who, "GET", releases+"/"+id, "")
-			place := a.body["destinations"].([]any)[0].(map[string]any)
-			if a.body["status"] != status || a.body["downloadable"] != false || place["name"] != "central" || place["available_at"] == nil || place["removed_at"] == nil {
+			if a.body["status"] != status || a.body["downloadable"] != false || a.body["destination"] != "central" {
 				t.Errorf("%s for %s: %s", status, who, a.Body)
 			}
 		}
@@ -1196,7 +1195,7 @@ func TestRevoke(t *testing.T) {
 
 	a := call(t, s, "bob:leads", "POST", path, `{"reason":"Wrong version"}`, "Idempotency-Key", "k")
 	expect(t, "revoke", a, 200, "")
-	if a.body["status"] != "revoked" || a.body["id"] != id || a.body["destinations"].([]any)[0].(map[string]any)["removed_at"] == nil {
+	if a.body["status"] != "revoked" || a.body["id"] != id || a.body["destination"] != "central" {
 		t.Errorf("revoked: %s", a.Body)
 	}
 	if again := call(t, s, "bob:leads", "POST", path, `{"reason":"Wrong version"}`, "Idempotency-Key", "k"); again.Code != 200 || again.Body.String() != a.Body.String() {

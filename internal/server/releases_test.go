@@ -133,7 +133,7 @@ func TestRelease(t *testing.T) {
 
 	releaser, uploader := s.read("bob:leads", id), s.read("ada:staff", id)
 	used, _ := releaser["authorization"].(map[string]any)
-	if used["id"] != a.body["authorization_id"] || used["expires_at"] != end.Format(time.RFC3339) || fmt.Sprint(used["destinations"]) != "[central]" || len(used["audience"].(map[string]any)["groups"].([]any)) != 2 || releaser["state_reason"] != "Asked by the team" {
+	if used["id"] != a.body["authorization_id"] || used["expires_at"] != end.Format(time.RFC3339) || used["destination"] != "central" || len(used["audience"].(map[string]any)["groups"].([]any)) != 2 || releaser["state_reason"] != "Asked by the team" {
 		t.Errorf("releaser: %v", releaser)
 	}
 	if _, there := uploader["authorization"]; there || uploader["state_reason"] != nil || uploader["release_id"] != nil {
@@ -158,7 +158,7 @@ func TestRelease(t *testing.T) {
 	details, _ := json.Marshal(released["details"])
 	if created["action"] != "release.create" || created["release_id"] != after["release_id"] || created["actor"].(map[string]any)["type"] != "system" ||
 		released["action"] != "submission.release" || released["actor"].(map[string]any)["name"] != "bob" || released["reason"] != "Asked by the team" || released["evaluation_id"] == nil ||
-		string(details) != `{"audience":{"groups":["staff","leads"],"uploader":true,"users":[]},"destinations":["central"],"expires_at":"`+end.Format(time.RFC3339)+`","own_upload":false}` {
+		string(details) != `{"audience":{"groups":["staff","leads"],"uploader":true,"users":[]},"destination":"central","expires_at":"`+end.Format(time.RFC3339)+`","own_upload":false}` {
 		t.Errorf("events: %v, %s", events, details)
 	}
 	if h := call(t, s, "ada:staff", "GET", submissions+"/"+id+"/history", ""); strings.Contains(h.Body.String(), "Asked by the team") || names(h, "by")[:13] != "system person" {
@@ -181,8 +181,10 @@ func TestReleaseInvalid(t *testing.T) {
 		`{"evaluation_id":"x","audience":{"groups":["staff","staff","none","none"]}}`:                     "audience.groups[2] audience.groups[3]",
 		`{"evaluation_id":"x","audience":{"groups":["staff"],"users":["usr_none"]}}`:                      "audience.users[0]",
 		`{"evaluation_id":"x","audience":{"groups":["staff","grp_K5XJDQ7RZT2WNVH3MBYCPLF6GA"]}}`:          "audience.groups[1]",
-		`{"evaluation_id":"x","audience":{"uploader":true},"destinations":["central","lab"]}`:             "destinations[1]",
-		`{"evaluation_id":"x","audience":{"uploader":true},"destinations":[]}`:                            "destinations",
+		`{"evaluation_id":"x","audience":{"uploader":true},"destination":"lab"}`:                          "destination",
+		`{"evaluation_id":"x","audience":{"uploader":true},"destination":""}`:                             "destination",
+		`{"evaluation_id":"x","audience":{"uploader":true},"destination":["central"]}`:                    "destination",
+		`{"evaluation_id":"x","audience":{"uploader":true},"destinations":["central"]}`:                   "destinations",
 		`{"evaluation_id":"x","audience":{"uploader":true},"expires_at":"2020-01-01T00:00:00Z"}`:          "expires_at",
 		`{"evaluation_id":"x","audience":{"uploader":true},"expires_at":"soon"}`:                          "expires_at",
 		`{"evaluation_id":"x","audience":{"uploader":true},"reason":"  "}`:                                "reason",
@@ -598,7 +600,7 @@ func TestGroupDeletedDuringARelease(t *testing.T) {
 		by := audit.Source{Actor: audit.Actor{Type: audit.User, ID: bob.ID, Name: "bob", Source: "i"}, CorrelationID: "c"}
 		var deleted chan answer
 		err = pgx.BeginFunc(t.Context(), s.db, func(tx pgx.Tx) error {
-			request := release.Request{Evaluation: s.evaluation(id), Audience: workflow.Audience{Groups: []string{"staff", "local:team"}}, Destinations: []string{"central"}, Reason: "Checked"}
+			request := release.Request{Evaluation: s.evaluation(id), Audience: workflow.Audience{Groups: []string{"staff", "local:team"}}, Destination: "central", Reason: "Checked"}
 			if _, refused, err := s.releases.Release(t.Context(), tx, bob, id, request, by); err != nil || refused != nil {
 				return errors.Join(err, refused)
 			}
