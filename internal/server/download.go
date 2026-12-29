@@ -37,7 +37,7 @@ const (
 )
 
 func (a *api) listReleases(w http.ResponseWriter, r *http.Request, c caller) error {
-	f := release.Filter{Submission: r.URL.Query().Get("submission_id"), Statuses: r.URL.Query()["status"]}
+	f := release.Filter{Submission: r.URL.Query().Get("submission_id"), Filename: r.URL.Query().Get("filename"), Statuses: r.URL.Query()["status"]}
 	for _, s := range f.Statuses {
 		if !slices.Contains(release.Statuses, s) {
 			return badRequest(fmt.Sprintf("There is no status %q.", s))

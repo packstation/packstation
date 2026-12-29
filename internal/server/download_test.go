@@ -236,7 +236,7 @@ func TestDownloadOfAnInactiveRelease(t *testing.T) {
 
 func TestListReleases(t *testing.T) {
 	s := newScanning(t)
-	first, _ := s.publish("first", "1", toStaff, "")
+	first, ofFirst := s.publish("first", "1", toStaff, "")
 	second, _ := s.publish("second", "2", `{"groups":["leads"]}`, "")
 	third, _ := s.publish("third", "3", `{"groups":["staff","leads"]}`, "")
 	s.grant("releaser", "finance-leads", `,"uploads_from":{"groups":["finance"]}`)
@@ -253,6 +253,16 @@ func TestListReleases(t *testing.T) {
 		{"kim:finance-leads", "", ""},
 		{"kim:finance-leads,staff", "", third + " " + first}, // what they can download, beyond the limit of the role
 		{"kim:staff-leads", "", third + " " + second + " " + first},
+		{admin, "?filename=IR", third + " " + first},
+		{admin, "?filename=%25", ""},
+		{admin, "?filename=ir&submission_id=" + ofFirst, first},
+		{admin, "?filename=ir&downloadable=true", ""},
+		{admin, "?filename=ir&status=revoked", ""},
+		{"eve:staff", "?filename=ir", third + " " + first},
+		{"eve:staff", "?filename=second", ""}, // it is not released to them
+		{"eve:other", "?filename=ir", ""},
+		{"bob:leads", "?filename=i&downloadable=true", third},
+		{"kim:finance-leads", "?filename=ir", ""},
 	} {
 		a := call(t, s, tt.who, "GET", releases+tt.query, "")
 		expect(t, tt.who, a, 200, "")
@@ -279,7 +289,7 @@ func TestListReleases(t *testing.T) {
 	if strings.Join(got, " ") != third+" "+second+" "+first {
 		t.Errorf("pages: %v", got)
 	}
-	for _, query := range []string{"?status=gone", "?downloadable=1", "?releasable=1", "?limit=0", "?cursor=x", "?filename=a", "?downloadable=true&downloadable=true"} {
+	for _, query := range []string{"?status=gone", "?downloadable=1", "?releasable=1", "?limit=0", "?cursor=x", "?filename=", "?filename=a&filename=b", "?filename=" + strings.Repeat("a", 256), "?uploader=me", "?downloadable=true&downloadable=true"} {
 		expect(t, query, call(t, s, admin, "GET", releases+query, ""), 400, "bad_request")
 	}
 }

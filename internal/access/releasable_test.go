@@ -14,7 +14,7 @@ import (
 	"github.com/packstation/packstation/internal/workflow"
 )
 
-// WhereReleasable, WhereReleasableJoined and CanRelease are forms of one rule. This compares them, and the queries that use
+// WhereReleasable, WhereReleasableJoined and CanRelease are forms of one rule. This compares them and Away, and the queries that use
 // them, for every way to be connected with a file, for every kind of releaser, and for each state of the providers. The
 // other tests look at one of these in detail.
 func TestListAndFileAgree(t *testing.T) {
@@ -96,6 +96,16 @@ func TestListAndFileAgree(t *testing.T) {
 	// want has some of the releasers, in case both forms make the same mistake.
 	check := func(state string, want map[string]string) {
 		t.Helper()
+		for _, id := range files { // Away decides whether a rule can release the file
+			f, err := ReadFile(t.Context(), db, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var away bool
+			if err := db.QueryRow(t.Context(), "SELECT "+Away+" FROM submissions s WHERE s.id = $1", id).Scan(&away); err != nil || away != (f.SourceAway || f.Unconfirmed) {
+				t.Errorf("%s, %s: away %t, %v, but one by one %t or %t", state, id, away, err, f.SourceAway, f.Unconfirmed)
+			}
+		}
 		for who, u := range releasers {
 			list := strings.Fields(releasable(t, db, u))
 			slices.Sort(files)
