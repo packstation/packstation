@@ -1,4 +1,4 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Groups</h1><a class="btn btn-primary" id="add" href="{{.AddLink}}">Add a group</a></div>
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Groups</h1><a class="btn btn-primary" id="add" href="{{.With "add" ""}}">Add a group</a></div>
 {{with .Add}}<dialog open id="question" aria-labelledby="question-h" data-from="add"><form class="stack kinds" method="post" action="/access/groups" novalidate>
 <h2 id="question-h">Add a group</h2>
 <div class="checks" role="radiogroup" aria-labelledby="question-h"><label class="check"><input type="radio" name="kind" value="local"{{if not .Directory}} checked{{end}}><span>Packstation group</span><span class="help">You choose the members</span></label><label class="check"><input type="radio" name="kind" value="directory"{{if .Directory}} checked{{end}}><span>Directory group</span><span class="help">Single sign-on decides who is in it</span></label></div>
@@ -10,12 +10,12 @@
 {{with .DisplayError}}<span class="error" id="display-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
 <div class="row"><button class="btn btn-primary" type="submit">Add</button><a class="btn" href="{{$.Page.Back}}" data-close>Back</a></div>
 </form></dialog>{{end}}
-<form class="find-line" role="search" action="/access/groups"><div class="field"><label for="q">Name</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><button class="btn" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/groups">Clear</a>{{end}}</form>
+{{template "search" .}}
 {{if .Groups}}<table class="table rows"><caption class="vh">Groups</caption>
 <thead><tr><th scope="col" class="w-group">Name</th><th scope="col">Role</th><th scope="col" class="w-sides">Members</th></tr></thead><tbody>
 {{range .Groups}}<tr id="{{.ID}}"><td>{{if .Address}}<a class="row-link" href="{{.Address}}"><span class="name">{{.Title}}</span></a>{{else}}<span class="name">{{.Title}}</span>{{end}}{{if and .Named .Address}}<small class="value">{{visible .Name}}</small>{{end}}{{if and (not .Seen) (not .Local)}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}</td>
 <td data-label="Role">{{template "held" .Roles}}</td>
 <td data-label="Members">{{if .Everyone}}{{else if .Local}}{{with .Count}}{{.}}{{end}}{{else}}<span class="muted">From single sign-on</span>{{end}}</td></tr>
 {{end}}</tbody></table>
-{{if .More}}<p class="help gap-over">There are more. Search for a name.</p>{{end}}
+{{template "turn" .}}
 {{else}}<div class="blank"><h2>Nothing found</h2></div>{{end}}{{end}}{{end}}

@@ -5,10 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // blocking says whether a user is blocked, and who did it.
@@ -75,19 +73,16 @@ type listedUser struct {
 
 func (l listedUser) Address() string { return userAddress(l.ID) }
 
-const usersOnPage = 50
-
 type usersPage struct {
-	Search        string
-	Methods       methods
-	Rows          []listedUser
-	Off           bool // there are local users here who cannot sign in
-	Older, Newest string
-	Add           *userForm
+	listing
+	Methods methods
+	Rows    []listedUser
+	Off     bool // there are local users here who cannot sign in
+	Add     *userForm
 }
 
 func (u *ui) showUsers(v *visit) error {
-	return u.drawUsers(v, http.StatusOK, usersPage{Search: strings.TrimSpace(v.r.URL.Query().Get("q"))})
+	return u.drawUsers(v, http.StatusOK, usersPage{})
 }
 
 func (u *ui) drawUsers(v *visit, status int, page usersPage) error {
@@ -95,27 +90,12 @@ func (u *ui) drawUsers(v *visit, status int, page usersPage) error {
 	if page.Methods, err = v.methods(); err != nil {
 		return err
 	}
-	q, cursor := url.Values{"source": {"people"}, "limit": {strconv.Itoa(usersOnPage)}}, v.r.URL.Query().Get("cursor")
-	at := url.Values{}
-	if utf8.RuneCountInString(page.Search) >= 2 { // the API needs two characters
-		q.Set("q", page.Search)
-		at.Set("q", page.Search)
-	}
-	if cursor != "" {
-		q.Set("cursor", cursor)
-		page.Newest = "/access/users"
-		if len(at) > 0 {
-			page.Newest += "?" + at.Encode()
-		}
-	}
+	page.listing = v.list("/access/users", "Name, username or email", "users")
 	var next *string
-	if page.Rows, next, err = u.listUsers(v, q); err != nil {
+	if page.Rows, next, err = u.listUsers(v, page.ask(url.Values{"source": {"people"}}, "q", 2)); err != nil {
 		return err
 	}
-	if next != nil {
-		at.Set("cursor", *next)
-		page.Older = "/access/users?" + at.Encode()
-	}
+	page.answered(len(page.Rows), next)
 	page.Off = !page.Methods.Local && slices.ContainsFunc(page.Rows, func(l listedUser) bool { return l.Source.ID == "local" })
 	return v.show(status, "users", "Users", page)
 }

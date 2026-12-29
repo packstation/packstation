@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Page}}<div class="page-head"><h1>Users</h1>{{if .Methods.Local}}<a class="btn btn-primary" id="add" href="/access/users/new">Add a local user</a>{{end}}</div>
 {{with .Add}}{{template "ask-user" .}}{{end}}
-<form class="find-line" role="search" action="/access/users"><div class="field"><label for="q">Name, username or email</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><button class="btn" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/users">Clear</a>{{end}}</form>
+{{template "search" .}}
 {{if .Off}}<p class="help gap-under">Local users are turned off in the configuration. They cannot sign in.</p>{{end}}
 {{if .Rows}}<table class="table rows"><caption class="vh">Users, {{if .Search}}by name{{else}}last used first{{end}}</caption>
 <thead><tr><th scope="col" class="w-file">Name</th><th scope="col">Role</th><th scope="col" class="w-mid">State</th><th scope="col" class="w-mid">Last used</th></tr></thead><tbody>
@@ -9,5 +9,5 @@
 <td{{if .Condition}} data-label="State"{{else}} class="usual"{{end}}>{{with .Condition}}{{template "state" .}}{{else}}<span class="muted">Active</span>{{end}}</td>
 <td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td></tr>
 {{end}}</tbody></table>
-{{if or .Older .Newest}}<p class="foot">{{if .Newest}}<a class="btn" href="{{.Newest}}">First users</a>{{end}}{{if .Older}}<a class="btn older" href="{{.Older}}">More users</a>{{end}}</p>{{end}}
+{{template "turn" .}}
 {{else}}<div class="blank"><h2>Nothing found</h2></div>{{end}}{{end}}{{end}}
