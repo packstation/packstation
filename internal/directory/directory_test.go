@@ -594,8 +594,15 @@ func TestSearchAccountIsRefusedOnce(t *testing.T) {
 		})
 	}
 	all.Wait()
-	if binds, _, _ := s.got(); len(binds) != 1 {
+	binds, _, before := s.got()
+	if len(binds) != 1 {
 		t.Errorf("%q", binds)
+	}
+	if _, err := d.Find(t.Context(), "jane"); !errors.Is(err, directory.ErrSearchAccount) {
+		t.Error(err)
+	}
+	if _, _, n := s.got(); n != before {
+		t.Error("a new connection, although nothing can be sent")
 	}
 	d.SetPassword("search password")
 	if _, err := d.Find(t.Context(), "jane"); err != nil {
@@ -668,6 +675,24 @@ func TestReadWithoutACompleteAnswer(t *testing.T) {
 			if (!errors.Is(err, directory.ErrNoAnswer) && !errors.As(err, &attribute)) || errors.Is(err, directory.ErrNotFound) || u.ID != "" || groups != nil {
 				t.Errorf("%s, %s: %+v, %v, %v", step, name, u, groups, err)
 			}
+		}
+	}
+}
+
+// Without the ID of a user, only this user cannot sign in. Without the one of the top entry, nobody can.
+func TestFindWithoutAnID(t *testing.T) {
+	for part, all := range map[string]bool{"(uid=jane)": false, "(objectClass=*)": true} {
+		d := open(t, nil, changed(t, func(_, f string, r reply) reply {
+			if strings.Contains(f, part) {
+				for i := range r.entries {
+					delete(r.entries[i].attributes, "entryUUID")
+				}
+			}
+			return r
+		}))
+		_, err := d.Find(t.Context(), "jane")
+		if !errors.As(err, new(*directory.AttributeError)) || errors.Is(err, directory.ErrNoAnswer) != all {
+			t.Errorf("%s: %v", part, err)
 		}
 	}
 }

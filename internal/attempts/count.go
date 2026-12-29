@@ -72,8 +72,10 @@ func (c count) add(now time.Time, r Rules, known bool) (count, bool) {
 type Domain struct {
 	Configured Rules
 	Lockout    func(context.Context) (directory.Lockout, error) // see directory.Directory
-	Log        *slog.Logger
-	Now        func() time.Time // for tests; nil: the clock
+	// KeepQuiet stores the quiet time that follows from Lockout, see directory.Directory. Nil: it is not stored.
+	KeepQuiet func(context.Context, time.Duration) error
+	Log       *slog.Logger
+	Now       func() time.Time // for tests; nil: the clock
 
 	mu    sync.Mutex
 	rules Rules // zero before the first answer
@@ -99,6 +101,12 @@ func (d *Domain) Rules(ctx context.Context) (Rules, error) {
 		d.rules, d.err, d.next = d.Configured.within(l), nil, now().Add(readAgain)
 		if l.Threshold == 1 {
 			d.Log.Warn("the directory locks an account after one wrong password, so Packstation cannot prevent it")
+		}
+		if d.KeepQuiet != nil {
+			if err := d.KeepQuiet(ctx, Rules{}.within(l).Quiet); err != nil {
+				d.next = now().Add(retryKnown)
+				d.Log.Warn("cannot store the lockout settings of the directory", "error", err)
+			}
 		}
 	case errors.Is(err, directory.ErrLockoutUnknown):
 		if d.rules == (Rules{}) {
@@ -128,8 +136,9 @@ type Names struct {
 }
 
 type typed struct {
-	count
-	ends time.Time
+	all       count
+	strangers count // without the attempts of known browsers. Strangers see only this one, or they would learn about the others.
+	ends      time.Time
 }
 
 // Failed counts a failed sign-in and returns how long to wait before the next one, or 0 if there are attempts left. As for
@@ -154,18 +163,26 @@ func (n *Names) Failed(name string, known bool, r Rules) time.Duration {
 	}
 	k := keyOf("typed", strings.ToLower(name))
 	t, counted := n.all[k]
-	if !counted && len(n.all) >= maxTypedNames { // then the page says nothing, for all new names alike
+	if (!counted || !known && t.strangers.used == 0) && len(n.all) >= maxTypedNames { // then the page says nothing, for all new names alike
 		return 0
 	}
-	if next, ok := t.add(now, r, known); ok {
-		next.until = now
-		t = typed{next, now.Add(r.Quiet)}
-		n.all[k] = t
+	add := func(c *count) {
+		if next, ok := c.add(now, r, known); ok {
+			next.until = now
+			*c, t.ends = next, now.Add(r.Quiet)
+		}
 	}
-	if _, ok := t.add(now, r, known); ok {
+	add(&t.all)
+	shown := &t.all
+	if !known {
+		add(&t.strangers)
+		shown = &t.strangers
+	}
+	n.all[k] = t
+	if _, ok := shown.add(now, r, known); ok {
 		return 0
 	}
-	return t.until.Add(r.Quiet).Sub(now)
+	return shown.until.Add(r.Quiet).Sub(now)
 }
 
 type key [sha256.Size]byte

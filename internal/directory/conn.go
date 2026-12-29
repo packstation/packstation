@@ -21,13 +21,16 @@ const (
 	connectTimeout = 5 * time.Second
 	maxAge         = time.Minute // of a connection. Then a server that is back is used again, and no firewall has forgotten it.
 	maxPacket      = 1 << 20     // bytes, for one entry or one answer
+	storeTime      = 5 * time.Second
+	forEver        = 100 * 365 * 24 * time.Hour
 )
 
 var answerTimeout = 10 * time.Second // a variable for the tests
 
 var (
 	errNoPassword = fmt.Errorf("%w: nothing was sent", ErrSearchAccount)
-	errLeftOut    = errors.New("it refuses the search account, and another server has accepted it")
+	errLeftOut    = errors.New("it has refused the search account")
+	errChanged    = errors.New("the password of the search account was changed in the meantime")
 )
 
 // The library allows 2 GB, and somebody on the line can send a packet before StartTLS.
@@ -72,16 +75,18 @@ func (d *Directory) connect(ctx context.Context) (*conn, error) {
 	}
 	slices.SortStableFunc(servers, func(a, b *server) int { return recently(a) - recently(b) })
 	d.mu.Lock()
-	password, refused := d.password, slices.Clone(d.refused)
+	password := d.password
 	d.mu.Unlock()
 	if password == "" {
 		return nil, errNoPassword
 	}
 	var failed []error
 	for _, s := range servers {
-		if slices.Contains(refused, s) {
-			failed = append(failed, fmt.Errorf("%s: %w", s.address, errLeftOut))
+		if err := d.mayNotSend(s); errors.Is(err, errLeftOut) {
+			failed = append(failed, fmt.Errorf("%s: %w", s.address, err))
 			continue
+		} else if err != nil {
+			return nil, err
 		}
 		c, err := d.dial(ctx, s)
 		if err == nil {
@@ -90,14 +95,15 @@ func (d *Directory) connect(ctx context.Context) (*conn, error) {
 				return c, nil
 			}
 			c.close()
-			if errors.Is(err, errNoPassword) { // Another request got a refusal in the meantime.
+			var wait *waitError
+			if errors.Is(err, errNoPassword) || errors.As(err, &wait) && !wait.sent { // There was a refusal before.
 				return nil, err
 			}
 			if ctx.Err() == nil {
 				d.Log.LogAttrs(ctx, slog.LevelError, "LDAP server not used", slog.String("server", s.address), slog.Any("error", err))
 			}
 			if errors.Is(err, ErrSearchAccount) {
-				return nil, fmt.Errorf("%w (%s)", err, s.address)
+				return nil, fmt.Errorf("%s: %w", s.address, err)
 			}
 		}
 		if ctx.Err() != nil {
@@ -277,37 +283,146 @@ func (d *Directory) signIn(ctx context.Context, c *conn, s *server) error {
 	d.mu.Lock()
 	password := d.password
 	c.generation = d.generation
-	refused := slices.Contains(d.refused, s)
+	r := d.refused[s]
 	d.mu.Unlock()
-	switch {
-	case password == "":
+	if password == "" {
 		return errNoPassword
-	case refused:
-		return errLeftOut
+	}
+	if r == nil || !r.until.IsZero() && !time.Now().Before(r.until) { // After the quiet time, another Packstation server may have tried it.
+		var err error
+		if r, err = d.remembered(ctx, s, password, c.generation); err != nil {
+			return noAnswer(err)
+		}
+	}
+	if err := d.mayNotSend(s); err != nil {
+		return err
+	} else if time.Now().Before(r.until) { // mayNotSend knows only the newest password
+		return noAnswer(errChanged)
 	}
 	_, err := c.bind(d.SearchDN, password)
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	changed := d.generation != c.generation
+	if err == nil && !changed {
+		d.accepted = true
+	}
+	d.mu.Unlock()
 	switch {
-	case d.generation != c.generation:
-		return noAnswer(errors.New("the password of the search account was changed in the meantime"))
 	case ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials):
-		return d.refuse(s)
+		return d.refuse(ctx, s, password, c.generation) // also if there is another one now: the old one can come back with a restart
+	case changed:
+		return noAnswer(errChanged)
 	case err != nil:
 		return noAnswer(err)
 	}
-	d.accepted = true
+	if r.stored {
+		if err := d.Refusals.Accepted(ctx, s.address, d.SearchDN); err != nil {
+			d.Log.LogAttrs(ctx, slog.LevelWarn, "LDAP server accepts the search account again, but this cannot be stored", slog.String("server", s.address), slog.Any("error", err))
+			return nil
+		}
+		r.stored = false // only signIn uses it, and there is one at a time
+	}
 	return nil
+}
+
+// remembered asks whether a server has refused this password before.
+func (d *Directory) remembered(ctx context.Context, s *server, password string, generation int) (*refusal, error) {
+	r := &refusal{}
+	if d.Refusals != nil {
+		wait, stored, err := d.Refusals.Wait(ctx, s.address, d.SearchDN, password)
+		if err != nil {
+			return nil, err
+		}
+		r.stored = stored
+		if wait > 0 {
+			r.until = time.Now().Add(wait)
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.generation == generation {
+		d.refused[s] = r
+	}
+	return r, nil
 }
 
 // refuse decides what follows when a server refuses the search account. If another one has accepted the same password, this
 // one probably belongs to another directory, and only this one is left out. A second refusal says that the password was
-// changed. So it costs two attempts at most, whatever the number of servers.
-func (d *Directory) refuse(s *server) error {
-	d.refused = append(d.refused, s)
-	if d.accepted && len(d.refused) < min(2, len(d.servers)) {
+// changed. Then no server gets it, also not after a restart. So it costs two attempts at most, whatever the number of servers.
+func (d *Directory) refuse(ctx context.Context, s *server, password string, generation int) error {
+	d.mu.Lock()
+	others := 0
+	for o, r := range d.refused {
+		if o != s && time.Now().Before(r.until) {
+			others++
+		}
+	}
+	servers := []*server{s}
+	if !d.accepted || others > 0 || len(d.servers) == 1 {
+		servers = d.servers
+	}
+	d.mu.Unlock()
+
+	wait, stored := forEver, d.Refusals != nil
+	if stored {
+		// The refusal has happened, also if nobody waits for the answer any more.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTime)
+		defer cancel()
+		var err error
+		if wait, err = d.Refusals.Refused(ctx, addresses(servers), d.SearchDN, password); err != nil {
+			wait, stored = forEver, false
+			d.Log.LogAttrs(ctx, slog.LevelError, "The LDAP server has refused the password of the search account, and the database could not store this. Set the right password before you restart Packstation, or the wrong one is sent again.", slog.String("server", s.address), slog.Any("error", err))
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.generation != generation {
+		return noAnswer(errChanged)
+	}
+	for _, s := range servers {
+		d.refused[s] = &refusal{until: time.Now().Add(wait), stored: stored}
+	}
+	if len(servers) < len(d.servers) {
 		return errLeftOut
 	}
-	d.password = ""
-	return ErrSearchAccount
+	d.accepted = false
+	return &waitError{next: d.next(), sent: true}
 }
+
+// next returns when the first server gets the password of the search account again. The caller holds mu.
+func (d *Directory) next() (next time.Time) {
+	for _, r := range d.refused {
+		if next.IsZero() || r.until.Before(next) {
+			next = r.until
+		}
+	}
+	return next
+}
+
+// mayNotSend returns why a server does not get the password of the search account now, or nothing.
+func (d *Directory) mayNotSend(to *server) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	waits := func(s *server) bool { r := d.refused[s]; return r != nil && time.Now().Before(r.until) }
+	switch {
+	case !waits(to):
+		return nil
+	case !slices.ContainsFunc(d.servers, func(s *server) bool { return !waits(s) }):
+		return &waitError{next: d.next()}
+	}
+	return errLeftOut
+}
+
+// waitError means that all servers have refused the password of the search account, or count as if they had.
+type waitError struct {
+	next time.Time
+	sent bool // just now, and not some time before
+}
+
+func (e *waitError) Error() string {
+	if time.Until(e.next) > forEver/2 {
+		return ErrSearchAccount.Error() + ". Packstation does not try this password again. Set another one, it is tried at once."
+	}
+	return ErrSearchAccount.Error() + ". The same password is tried again at " + e.next.UTC().Format("2006-01-02 15:04 UTC") + ", and another one at once."
+}
+
+func (e *waitError) Unwrap() error { return ErrSearchAccount }

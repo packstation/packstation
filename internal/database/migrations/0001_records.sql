@@ -172,6 +172,18 @@ CREATE TABLE directory_attempts (
     PRIMARY KEY (directory, entry)
 );
 
+-- The search account of an LDAP directory, for each of its servers.
+CREATE TABLE search_accounts (
+    server     text NOT NULL, -- host:port
+    account    text NOT NULL,
+    quiet      interval NOT NULL DEFAULT '24 hours', -- between wrong passwords, from the lockout settings that the directory had last. The default is for not known.
+    refused_at timestamptz, -- null: the server has not refused the password
+    salt       bytea,
+    hash_byte  bytea CHECK (length(hash_byte) = 1), -- of the refused password, to notice another one
+    CHECK ((refused_at IS NULL) = (salt IS NULL) AND (salt IS NULL) = (hash_byte IS NULL)),
+    PRIMARY KEY (server, account)
+);
+
 -- Which user of the identity provider is the same person as a local user, and when. A connection that has ended still
 -- counts for the uploads from its time.
 CREATE TABLE same_persons (

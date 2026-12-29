@@ -69,7 +69,7 @@ func (m *memory) Find(_ context.Context, username string) (directory.User, error
 	if m.find != nil {
 		return directory.User{}, m.find
 	}
-	if u := m.users[strings.ToLower(username)]; u != nil {
+	if u := m.users[strings.ToLower(strings.TrimSpace(username))]; u != nil {
 		return u.User, nil
 	}
 	return directory.User{}, directory.ErrNotFound
@@ -432,6 +432,9 @@ func TestKnownBrowser(t *testing.T) {
 func TestDirectoryIsDown(t *testing.T) {
 	for name, change := range map[string]func(*place){
 		"find": func(p *place) { p.dir.find = directory.ErrNoAnswer },
+		"top entry": func(p *place) {
+			p.dir.find = fmt.Errorf("%w: %w", directory.ErrNoAnswer, &directory.AttributeError{Name: "entryUUID"})
+		},
 		"read": func(p *place) { p.dir.read = directory.ErrNoAnswer },
 		"rules": func(p *place) {
 			p.Domain.Lockout = func(context.Context) (directory.Lockout, error) { return directory.Lockout{}, directory.ErrNoAnswer }
@@ -511,6 +514,135 @@ func TestServersWithTwoDates(t *testing.T) {
 		if u, err := access.IdentifyDirectory(t.Context(), p.db, r.Session.UserID, r.Session.PasswordChanged, false); err != nil {
 			t.Errorf("%v: the first request: %+v, %v", dates, u, err)
 		}
+	}
+}
+
+// What somebody types wrong in a browser that is known is not shown to strangers.
+func TestMistakesInAKnownBrowser(t *testing.T) {
+	p := newPlace(t)
+	known := p.want("jane", "jane", right, "", "192.0.2.1", "ok").Known
+	p.want("wrong", "jane", "x", known, "192.0.2.1", wrongPassword)
+	p.want("wrong again", "jane", "x", known, "192.0.2.1", wrongPassword)
+	for name, reason := range map[string]string{"jane": wrongPassword, "nobody": notThere} {
+		p.want("the first one of a stranger, "+name, name, "x", "", "198.51.100.1", reason)
+	}
+	p.want("the known browser sees the attempt of the stranger", "jane", "x", known, "192.0.2.1", "wait: "+attempts.ErrNoneLeft.Error())
+	for name, reason := range map[string]string{"jane": attempts.ErrNoneLeft.Error(), "nobody": notThere} {
+		p.want("the second one of a stranger, "+name, name, "x", "", "198.51.100.1", "wait: "+reason)
+	}
+}
+
+// A blocked person cannot come back with a new account that has the same address. The log and the audit trail name the new one.
+func TestNewAccountOfABlockedPerson(t *testing.T) {
+	p := newPlace(t)
+	p.want("jane", "jane", right, "", "192.0.2.1", "ok")
+	dbtest.AsOwner(t, p.db, "UPDATE users SET blocked_at = now()")
+	p.dir.users["eve"].Emails = p.dir.users["jane"].Emails
+	_, err := p.SignIn(t.Context(), Attempt{Username: "eve", Password: right}, audit.Source{IP: "192.0.2.2", CorrelationID: "corr"})
+	no := (*RefusedError)(nil)
+	if !errors.As(err, &no) || no.UserID == "" || no.UserID != p.text("SELECT id FROM users WHERE name = 'Eve'") {
+		t.Errorf("got %+v, %v", no, err)
+	}
+	if got := p.text("SELECT string_agg(actor_name || ' ' || reason, ', ') FROM audit_events WHERE action = 'session.create' AND result = 'refused'"); got != "Eve "+no.Reason {
+		t.Errorf("recorded: %s", got)
+	}
+}
+
+// A directory finds the same user with many spellings, and each has limits of its own.
+func TestEventsOfOneUser(t *testing.T) {
+	p := newPlace(t)
+	now := time.Now()
+	p.start("d1", func() time.Time { return now })
+	p.step = time.Nanosecond
+	p.want("the first sign-in", "jane", right, "", "192.0.2.1", "ok")
+	p.want("the first sign-in of another user", "eve", right, "", "192.0.2.1", "ok")
+	events := func(name string) string { // that did not reach the directory, and that did, each with the notes about the log
+		return p.text(`SELECT concat_ws(' ', count(*) FILTER (WHERE NOT sent), count(*) FILTER (WHERE reason LIKE '%did not reach the directory are only in the log.'),
+			count(*) FILTER (WHERE sent), count(*) FILTER (WHERE reason LIKE '%that reached the directory are only in the log.'))
+			FROM (SELECT reason, reason LIKE $2 || '%' AS sent FROM audit_events WHERE action = 'session.create' AND result = 'refused' AND actor_name = $1) e`, name, wrongPassword)
+	}
+	ip := 0
+	try := func(n int) {
+		for range n {
+			ip++
+			if _, got := p.signIn(strings.Repeat(" ", 1+ip/10)+"jane", "x", "", fmt.Sprintf("198.51.%d.%d", ip>>8, ip&255)); !strings.Contains(got, wrongPassword) && !strings.Contains(got, attempts.ErrNoneLeft.Error()) {
+				t.Fatalf("attempt %d: %s", ip, got)
+			}
+		}
+	}
+	try(maxEvents + 1) // the first 2 reach the directory
+	if got := events("Jane"); got != fmt.Sprint(maxEvents-1, " 0 2 0") {
+		t.Errorf("before the limit: %s", got)
+	}
+	try(maxEvents)
+	if got := events("Jane"); got != fmt.Sprint(maxEvents, " 1 2 0") {
+		t.Errorf("above the limit: %s", got)
+	}
+	// They do not hide what reaches the directory later.
+	for sent := 2; sent < maxEvents+4; sent += 2 {
+		dbtest.AsOwner(t, p.db, "DELETE FROM directory_attempts")
+		try(2)
+		want := fmt.Sprint(maxEvents, " 1 ", sent+2, " 0")
+		if sent+2 >= maxEvents {
+			want = fmt.Sprint(maxEvents, " 1 ", maxEvents, " 1")
+		}
+		if got := events("Jane"); got != want {
+			t.Fatalf("%d reached the directory: %s, want %s", sent+2, got, want)
+		}
+	}
+	p.want("another user", "eve", "x", "", "192.0.2.1", wrongPassword)
+	if got := events("Eve"); got != "0 0 1 0" {
+		t.Errorf("another user: %s", got)
+	}
+	dbtest.AsOwner(t, p.db, "DELETE FROM directory_attempts")
+	p.want("the right password", "jane", right, "", "192.0.2.1", "ok")
+	if got := p.text("SELECT count(*)::text FROM audit_events WHERE action = 'session.create' AND result = 'ok' AND actor_name = 'Jane'"); got != "2" {
+		t.Errorf("%s correct sign-ins are recorded", got)
+	}
+	now = now.Add(eventsTime)
+	try(3)
+	if got := events("Jane"); got != fmt.Sprint(maxEvents+1, " 1 ", maxEvents+2, " 1") {
+		t.Errorf("a day later: %s", got)
+	}
+}
+
+// A refusal is of the right kind: the directory got the password, or not.
+func TestKindsOfEvents(t *testing.T) {
+	disabled := func(p *place) { p.dir.users["jane"].Disabled = true }
+	for name, tt := range map[string]struct {
+		change   func(*place)
+		password string
+	}{
+		"wrong":         {nil, "x"},
+		"no answer":     {func(p *place) { p.dir.check = directory.ErrNoAnswer }, right},
+		"no connection": {func(p *place) { p.dir.check = fmt.Errorf("%w: %w", directory.ErrNotSent, directory.ErrNoAnswer) }, right},
+		"empty":         {func(p *place) { p.dir.check = fmt.Errorf("%w: %w", directory.ErrNotSent, directory.ErrPassword) }, right},
+		"none left":     {func(p *place) { dbtest.AsOwner(t, p.db, "UPDATE directory_attempts SET used = 3, strangers = 2") }, right},
+		"disabled":      {disabled, right},
+		"disabled now":  {func(p *place) { p.dir.reading = func() { disabled(p) } }, right},
+		"deleted now":   {func(p *place) { p.dir.read = directory.ErrNotFound }, right},
+		"blocked": {func(p *place) {
+			if err := pgx.BeginFunc(t.Context(), p.db, func(tx pgx.Tx) error {
+				return access.SetBlocked(t.Context(), tx, p.text("SELECT id FROM users"), true, operator)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}, right},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPlace(t)
+			p.step = time.Nanosecond
+			p.want("the first sign-in", "jane", right, "", "192.0.2.1", "ok")
+			if tt.change != nil {
+				tt.change(p)
+			}
+			p.dir.sent = nil
+			_, got := p.signIn("jane", tt.password, "", "192.0.2.1")
+			want := kind{p.text("SELECT id FROM users"), len(p.dir.sent) > 0}
+			if len(p.events.all) != 1 || p.events.all[want] == nil {
+				t.Errorf("%q: want sent %v, got %v", got, want.sent, p.events.all)
+			}
+		})
 	}
 }
 
