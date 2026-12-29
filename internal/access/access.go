@@ -93,7 +93,8 @@ type User struct {
 	// Only for a user who can release files:
 	accounts []account // other accounts of this person
 	origin             // of this account
-	missing  []string  // groups that the user can be in, but the token does not say it. anyDirectory stands for those of the provider.
+	unknown  []string  // prefixes of the providers whose groups the user can be in, but the token does not say it
+	missing  []string  // groups of Packstation with one of these as a member
 }
 
 // GroupsUnknown reports whether the token did not say in which groups of the identity provider the user is. That is not
@@ -115,22 +116,24 @@ var ErrBlocked = errors.New("the user is blocked")
 // and groups, so that a release can name them. Two tokens belong to the same user if issuer, claim and subject are equal.
 // background marks a request that the person did not make.
 func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bool) (User, error) {
-	u := User{Source: t.Issuer, Directory: t.Groups}
+	u := User{Source: t.Issuer}
 	var email string
 	var blocked, used, inUse, moved bool
 	var tokenAt *time.Time
-	var tokenGroups, addresses []string
+	var tokenGroups, addresses, prefixes []string
+	var prefix string
 	read := func() error {
 		return db.QueryRow(ctx, `
 			SELECT id, coalesce(name, ''), coalesce(email, ''), blocked_at IS NOT NULL, token_at, token_groups,
-				coalesce(used_at > clock_timestamp() - make_interval(secs => $4), false), `+sourceInUse+`, moved_at IS NOT NULL, ARRAY(SELECT address FROM user_addresses WHERE user_id = w.id)
+				coalesce(used_at > clock_timestamp() - make_interval(secs => $4), false), `+sourceInUse+`, moved_at IS NOT NULL, ARRAY(SELECT address FROM user_addresses WHERE user_id = w.id),
+				coalesce((SELECT prefix FROM sources WHERE issuer = w.issuer), ''), `+Prefixes+`
 			FROM users w WHERE issuer = $1 AND claim = $2 AND subject = $3`,
-			t.Issuer, t.Claim, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used, &inUse, &moved, &addresses)
+			t.Issuer, t.Claim, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used, &inUse, &moved, &addresses, &prefix, &prefixes)
 	}
 	err := read()
 	if errors.Is(err, pgx.ErrNoRows) {
 		// It does nothing if the groups belong to another source. Then this one cannot have users.
-		if _, err := db.Exec(ctx, "INSERT INTO sources (issuer, prefix, claim) VALUES ($1, '', $2) ON CONFLICT DO NOTHING", t.Issuer, t.Claim); err != nil {
+		if _, err := db.Exec(ctx, "INSERT INTO sources (issuer, prefix, claim) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", t.Issuer, t.Prefix, t.Claim); err != nil {
 			return User{}, fmt.Errorf("remember the identity provider: %w", err)
 		}
 		_, err = db.Exec(ctx, `
@@ -158,6 +161,8 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 	if !inUse { // another server has another configuration
 		return u, ErrNoSource
 	}
+	t.Groups = ofSource(t.Groups, prefix, prefixes)
+	u.Directory = t.Groups
 	if moved { // the provider has the same person at the new address
 		if _, err := db.Exec(ctx, "UPDATE users SET moved_at = NULL WHERE id = $1 AND issuer = $2", u.ID, t.Issuer); err != nil {
 			return User{}, fmt.Errorf("identify user: %w", err)
@@ -247,16 +252,16 @@ func (u *User) readRights(ctx context.Context, db querier) (err error) {
 	if err := u.readGrants(ctx, db); err != nil {
 		return err
 	}
-	u.accounts, u.missing, u.origin = nil, nil, origin{}
+	u.accounts, u.unknown, u.missing, u.origin = nil, nil, nil, origin{}
 	if !u.Can(SubmissionsRelease) {
 		return nil
 	}
 	if u.GroupsUnknown() {
-		rows, err := db.Query(ctx, "SELECT "+missingGroups)
+		rows, err := db.Query(ctx, "SELECT n.sources, "+missingGroups+" FROM users w CROSS JOIN LATERAL (SELECT "+UnknownSources+" AS sources) n WHERE w.id = $1", u.ID)
 		if err != nil {
 			return fmt.Errorf("read groups: %w", err)
 		}
-		if u.missing, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[[]string]); err != nil {
+		if _, err := pgx.ForEachRow(rows, []any{&u.unknown, &u.missing}, func() error { return nil }); err != nil {
 			return fmt.Errorf("read groups: %w", err)
 		}
 	}
@@ -273,12 +278,9 @@ func (u *User) readRights(ctx context.Context, db querier) (err error) {
 	return nil
 }
 
-// anyDirectory stands for every group of the identity provider. No group has this name.
-const anyDirectory = ""
-
-// missingGroups selects the groups that somebody can be in whose token does not name any: all of the identity provider,
-// and those of Packstation that have one of them as a member.
-const missingGroups = "ARRAY(SELECT DISTINCT group_name FROM group_members WHERE member_group IS NOT NULL) || ARRAY['" + anyDirectory + "']"
+// missingGroups are the groups of Packstation that somebody can be in whose token does not name any: those with a member
+// from n.sources, see UnknownSources.
+var missingGroups = "ARRAY(SELECT DISTINCT group_name FROM group_members WHERE member_group IS NOT NULL AND " + sourceOf("member_group") + " = ANY (n.sources))"
 
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)

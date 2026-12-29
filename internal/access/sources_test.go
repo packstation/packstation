@@ -22,7 +22,7 @@ import (
 func TestSourceNotInUse(t *testing.T) {
 	db := dbtest.New(t)
 	const sso, claim = "https://sso", "sub"
-	if err := UseProvider(t.Context(), db, &Provider{sso, claim}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{sso, claim, ""}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://first', 'first:', NULL)"); err != nil {
@@ -92,11 +92,11 @@ func TestSourceNotInUse(t *testing.T) {
 		other string // the issuer that the database belongs to
 		want  string
 	}{
-		{"in use", &Provider{sso, claim}, "", ""},
-		{"another claim: other people, the same groups", &Provider{sso, "oid"}, "", people},
-		{"in use again", &Provider{sso, claim}, "", ""},
-		{"another provider", &Provider{"https://new", claim}, sso, everything},
-		{"the first one is back", &Provider{sso, claim}, "", ""},
+		{"in use", &Provider{sso, claim, ""}, "", ""},
+		{"another claim: other people, the same groups", &Provider{sso, "oid", ""}, "", people},
+		{"in use again", &Provider{sso, claim, ""}, "", ""},
+		{"another provider", &Provider{"https://new", claim, ""}, sso, everything},
+		{"the first one is back", &Provider{sso, claim, ""}, "", ""},
 		{"no provider", nil, "", everything},
 	} {
 		err := UseProvider(t.Context(), db, tt.p)
@@ -127,16 +127,16 @@ func TestSourceNotInUse(t *testing.T) {
 func TestFirstSignInRemembersTheProvider(t *testing.T) {
 	db := dbtest.New(t)
 	for _, issuer := range []string{"https://mistake", "https://sso"} {
-		if err := UseProvider(t.Context(), db, &Provider{issuer, "sub"}); err != nil {
+		if err := UseProvider(t.Context(), db, &Provider{issuer, "sub", ""}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	sub, oid := auth.Token{Claim: "sub", Subject: "ada"}, auth.Token{Claim: "oid", Subject: "ada"}
 	first := identify(t, db, sub)
-	if other := (*SourceError)(nil); !errors.As(UseProvider(t.Context(), db, &Provider{"https://mistake", "sub"}), &other) {
+	if other := (*SourceError)(nil); !errors.As(UseProvider(t.Context(), db, &Provider{"https://mistake", "sub", ""}), &other) {
 		t.Error("two providers for the same groups")
 	}
-	if err := UseProvider(t.Context(), db, &Provider{"https://sso", "oid"}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{"https://sso", "oid", ""}); err != nil {
 		t.Fatal(err)
 	}
 	// The same text in another claim is somebody else.
@@ -144,7 +144,7 @@ func TestFirstSignInRemembersTheProvider(t *testing.T) {
 	if u.ID == first.ID || identify(t, db, oid).ID != u.ID {
 		t.Error("the claim does not count")
 	}
-	if err := UseProvider(t.Context(), db, &Provider{"https://sso", "sub"}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{"https://sso", "sub", ""}); err != nil {
 		t.Fatal(err)
 	}
 	if identify(t, db, sub).ID != first.ID {
@@ -155,7 +155,7 @@ func TestFirstSignInRemembersTheProvider(t *testing.T) {
 // Two servers can start with different providers before anybody has signed in. The first user decides.
 func TestIdentifyWithTwoProviders(t *testing.T) {
 	db := dbtest.New(t)
-	first, second := Provider{"https://sso", "sub"}, Provider{"https://second", "sub"} // identify uses the first
+	first, second := Provider{"https://sso", "sub", ""}, Provider{"https://second", "sub", ""} // identify uses the first
 	token := func(p Provider, claim string) auth.Token {
 		return auth.Token{Issuer: p.Issuer, Claim: claim, Subject: "ada", Groups: []string{"ops"}}
 	}
@@ -198,7 +198,7 @@ func TestIdentifyWithTwoProviders(t *testing.T) {
 func TestMoveSource(t *testing.T) {
 	db := dbtest.New(t)
 	const from, to, claim = "https://sso", "https://new", "sub"
-	if err := UseProvider(t.Context(), db, &Provider{from, claim}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{from, claim, ""}); err != nil {
 		t.Fatal(err)
 	}
 	token := func(issuer, name string) auth.Token {
@@ -267,7 +267,7 @@ func TestMoveSource(t *testing.T) {
 		}
 	}
 	list("before the restart", "jane")
-	if err := UseProvider(t.Context(), db, &Provider{to, claim}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{to, claim, ""}); err != nil {
 		t.Fatal(err)
 	}
 	list("after the restart", "for-ops jane")
@@ -292,7 +292,7 @@ func TestMoveSourceDuringASignIn(t *testing.T) {
 		},
 	} {
 		db := dbtest.New(t)
-		if err := UseProvider(t.Context(), db, &Provider{"https://sso", "sub"}); err != nil {
+		if err := UseProvider(t.Context(), db, &Provider{"https://sso", "sub", ""}); err != nil {
 			t.Fatal(err)
 		}
 		ada := identify(t, db, auth.Token{Claim: "sub", Subject: "ada"}).ID
@@ -335,7 +335,7 @@ func TestMoveSourceDuringASignIn(t *testing.T) {
 func TestReplaceSource(t *testing.T) {
 	db := dbtest.New(t)
 	const from, to, claim = "https://sso", "https://new", "sub"
-	use := func(issuer string) error { return UseProvider(t.Context(), db, &Provider{issuer, claim}) }
+	use := func(issuer string) error { return UseProvider(t.Context(), db, &Provider{issuer, claim, ""}) }
 	token := func(issuer, name string) auth.Token {
 		return auth.Token{Issuer: issuer, Claim: claim, Subject: name, Groups: []string{"ops"}}
 	}
@@ -538,7 +538,7 @@ func TestSourceOfAConnectedAccount(t *testing.T) {
 
 func useSource(t *testing.T, db *pgxpool.Pool, issuer, claim string) {
 	t.Helper()
-	if err := UseProvider(t.Context(), db, &Provider{issuer, claim}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{issuer, claim, ""}); err != nil {
 		t.Fatal(err)
 	}
 }

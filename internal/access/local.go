@@ -323,6 +323,7 @@ func IdentifyLocal(ctx context.Context, db *pgxpool.Pool, user string, setups in
 type account struct {
 	ID           string
 	Groups       []string  // all of them, those of the provider from its newest token. If no token named them, also the missing ones.
+	Unknown      []string  // see User.unknown
 	Since, Until time.Time // the uploads that it counts for: all, or those from the time of connections that have ended
 	Away         bool      // it is from a source that is not in use
 	SameAddress  bool      // an email address connects the two, and not only an admin
@@ -400,9 +401,11 @@ func otherAccounts(ctx context.Context, db querier, user string) ([]account, err
 				UNION SELECT o.id, false, greatest(n.since, o.since), least(n.until, o.until), true FROM addressed n JOIN `+connections+` o ON o.one = n.id)
 		)
 		SELECT w.id, ARRAY(SELECT unnest(w.token_groups) UNION SELECT group_name FROM group_members m WHERE m.user_id = w.id OR m.member_group = ANY (w.token_groups)) ||
-				CASE WHEN w.token_groups IS NULL AND w.issuer NOT IN ('local', 'service') THEN `+missingGroups+` END,
-			o.since, o.until, NOT `+UserInUse+`, o.same_address, `+originColumns+`
-		FROM other o JOIN users w ON w.id = o.id WHERE o.id <> $1
+				CASE WHEN n.sources IS NOT NULL THEN `+missingGroups+` END,
+			n.sources, o.since, o.until, NOT `+UserInUse+`, o.same_address, `+originColumns+`
+		FROM other o JOIN users w ON w.id = o.id
+			CROSS JOIN LATERAL (SELECT CASE WHEN w.token_groups IS NULL AND w.issuer NOT IN ('local', 'service') THEN `+UnknownSources+` END AS sources) n
+		WHERE o.id <> $1
 		ORDER BY o.same_address, o.local, o.until < $3, o.since DESC`, user, always, never)
 	if err != nil {
 		return nil, fmt.Errorf("read other accounts: %w", err)

@@ -39,6 +39,9 @@ type Input struct {
 	UploaderGroups []string // at the time of the upload, those of Packstation included
 	// UploaderGroupsUnknown means that UploaderGroups lacks those of the identity provider, because the token did not name them.
 	UploaderGroupsUnknown bool
+	// UploaderSources are the prefixes of the providers that these groups can be from, see access.UnknownSources, and Prefixes
+	// those of all providers. Without them, it can be any group.
+	UploaderSources, Prefixes []string
 	// Members are those of the groups of Packstation that the request or the policy names, see Policy.Groups.
 	Members      map[string]access.MemberList
 	Audience     *workflow.Audience
@@ -187,11 +190,14 @@ func (r rule) appliesTo(uploaderGroups []string) bool {
 }
 
 // canApplyTo reports whether the rule could apply if the token of the uploader had named the groups. A group of
-// Packstation is not known either if it has a group of the identity provider as a member.
+// Packstation is not known either if it has such a group as a member. The groups of another provider do not count: the token
+// cannot name them.
 func (r rule) canApplyTo(in Input) bool {
 	return in.UploaderGroupsUnknown && slices.ContainsFunc(r.UploaderGroups, func(g string) bool {
 		m, known := in.members(g)
-		return !known || len(m.Groups) > 0
+		return !known || slices.ContainsFunc(m.Groups, func(g string) bool {
+			return len(in.UploaderSources) == 0 || slices.Contains(in.UploaderSources, access.SourceOf(g, in.Prefixes))
+		})
 	})
 }
 

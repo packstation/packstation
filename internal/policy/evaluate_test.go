@@ -327,6 +327,31 @@ func TestUnknownGroupsOfTheUploader(t *testing.T) {
 	}
 }
 
+// Only the groups of the provider of the uploader are unknown.
+func TestUnknownGroupsOfOneProvider(t *testing.T) {
+	p := parse(t, head+"rules: [{name: no, uploaderGroups: ['first:external', 'local:mixed'], release: deny}, {name: fast, audienceGroups: [research], destinations: [main], release: automatic}]\n")
+	for _, tt := range []struct {
+		name    string
+		sources []string
+		member  string
+		want    Outcome
+	}{
+		{"the same provider", []string{"first:"}, "ops", RequireApproval},
+		{"another one", []string{""}, "first:ops", AllowAutomatic},
+		{"another one, but a member of the group is from this one", []string{""}, "ops", RequireApproval},
+		{"nobody knows which one", []string{"", "first:"}, "first:ops", RequireApproval},
+		{"left out", nil, "first:ops", RequireApproval},
+	} {
+		d := p.Evaluate(Input{
+			Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", UploaderGroupsUnknown: true, UploaderSources: tt.sources, Prefixes: []string{"", "first:"},
+			Audience: groups("research"), Members: map[string]access.MemberList{"local:mixed": {Groups: []string{tt.member}}}, Destinations: []string{"main"}, At: now,
+		})
+		if d.Outcome != tt.want {
+			t.Errorf("%s: %s, want %s", tt.name, d.Outcome, tt.want)
+		}
+	}
+}
+
 func TestRulesByGroup(t *testing.T) {
 	p := parse(t, head+"rules: [{name: one, uploaderGroups: [a, b], audienceGroups: [b], destinations: [main], release: automatic}, {name: two, audienceGroups: [b], release: deny}, {name: all, release: deny}]\n")
 	if got := fmt.Sprint(p.RulesByGroup()); got != "map[a:[one] b:[one two]]" {
