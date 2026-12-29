@@ -1,11 +1,18 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/session"
 )
 
 // replaced makes the uploader of these files somebody from a provider that is not configured any more.
@@ -44,7 +51,7 @@ func TestReleaseAfterAnotherProvider(t *testing.T) {
 		}
 		a := s.release(who, first, toStaff, `,"reason":"Checked"`)
 		expect(t, who, a, 403, "own_upload")
-		if !strings.Contains(a.Body.String(), "isn't in use any more. Releasing this file requires the `self_release` role.") {
+		if !strings.Contains(a.Body.String(), "since the identity provider was removed or changed. Releasing this file requires the `self_release` role.") {
 			t.Errorf("%s: %s", who, a.Body)
 		}
 		event := call(t, s, admin, "GET", "/api/v1/events?result=refused&submission_id="+first+"&limit=1", "").items()[0].(map[string]any)
@@ -82,6 +89,50 @@ func TestReleaseAfterAnotherProvider(t *testing.T) {
 	}
 }
 
+// A user whose connected account is not in use needs the role for own uploads for each file. Others do not.
+func TestReleaseWithAnOldConnection(t *testing.T) {
+	s := newScanning(t)
+	s.grant("self_release", "self", "")
+	s.reasonOptional()
+	id := s.waiting("CLEAN")
+	paused, _ := s.publish("paused", "data", toStaff, noReason)
+	s.exec("UPDATE releases SET status = 'paused' WHERE id = $1", paused)
+	bob, old := s.user("bob:leads"), s.user("old:staff")
+	s.replaced(old)
+	s.exec("INSERT INTO local_users (user_id, password, secret) VALUES ($1, 'x', 'x')", bob)
+	s.exec("INSERT INTO same_persons (local_user, user_id, since) VALUES ($1, $2, now())", bob, old)
+
+	if f := s.read("bob:leads", id); f["own_upload"] != true || f["own_upload_reason"] != "connection_not_in_use" {
+		t.Errorf("%v %v", f["own_upload"], f["own_upload_reason"])
+	}
+	if f := s.read("eve:leads", id); f["own_upload"] != false {
+		t.Errorf("somebody else: %v %v", f["own_upload"], f["own_upload_reason"])
+	}
+	for who, want := range map[string]int{"bob:leads": 0, "eve:leads": 1, "bob:leads,self": 1} {
+		if n := len(call(t, s, who, "GET", "/api/v1/submissions?releasable=true&state=PENDING_RELEASE", "").items()); n != want {
+			t.Errorf("%s can release %d files, want %d", who, n, want)
+		}
+	}
+	a := s.release("bob:leads", id, toStaff, `,"reason":"Checked"`)
+	expect(t, "release", a, 403, "own_upload")
+	if !strings.Contains(a.Body.String(), "Ask an admin to connect your new account.") {
+		t.Errorf("release: %s", a.Body)
+	}
+	event := call(t, s, admin, "GET", "/api/v1/events?result=refused&submission_id="+id+"&limit=1", "").items()[0].(map[string]any)
+	if fmt.Sprint(event["details"]) != "map[own_upload:true own_upload_reason:connection_not_in_use]" {
+		t.Errorf("event %v", event)
+	}
+	confirm := func(who string) answer {
+		return call(t, s, who, "POST", releases+"/"+paused+"/confirm", `{"reason":"Checked"}`)
+	}
+	expect(t, "confirm", confirm("bob:leads"), 403, "own_upload")
+	expect(t, "confirm with the role", confirm("bob:leads,self"), 200, "")
+	if a := s.release("bob:leads,self", id, toStaff, noReason); a.Code != 422 || fieldsOf(a) != "reason" {
+		t.Errorf("without a reason: %d %s", a.Code, a.Body)
+	}
+	expect(t, "with the role and a reason", s.release("bob:leads,self", id, toStaff, `,"reason":"Checked"`), 202, "")
+}
+
 // No rule releases such a file.
 func TestNoAutomaticReleaseAfterAnotherProvider(t *testing.T) {
 	s := newScanning(t)
@@ -89,7 +140,7 @@ func TestNoAutomaticReleaseAfterAnotherProvider(t *testing.T) {
 	id := s.stored()
 	s.replaced(s.user("ada:staff"))
 	s.scan("CLEAN")
-	if got := s.value("SELECT state || ': ' || state_reason FROM submissions WHERE id = $1", id); got != "PENDING_RELEASE: The identity provider of the uploader is not in use any more, so a person has to release it." {
+	if got := s.value("SELECT state || ': ' || state_reason FROM submissions WHERE id = $1", id); got != "PENDING_RELEASE: The identity provider of the uploader was removed or changed, so a person has to release it." {
 		t.Error(got)
 	}
 	s.source("")
@@ -148,4 +199,36 @@ func TestTokenAfterTheProviderWasTurnedOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, "turned off", call(t, h, "ada:admins", "GET", "/api/v1/me", ""), 401, "unauthenticated")
+}
+
+// The server still runs with the old address after the move. A session for it would count as one for the new address, and
+// the refresh token would go there.
+func TestSignInAfterTheMove(t *testing.T) {
+	s, j := newSite(t), jar{}
+	signedInBrowser(t, s)
+	const to = "https://new.example"
+	var user string
+	if err := s.db.QueryRow(t.Context(), "SELECT id FROM users WHERE issuer = $1", s.provider.URL).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	callback := j.start(t, s, "/sign-in")
+	if err := pgx.BeginFunc(t.Context(), s.db, func(tx pgx.Tx) error {
+		_, err := access.Move(t.Context(), tx, s.provider.URL, to, operator)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "sign in", j.call(t, s, "GET", callback), 400, "sign_in_failed")
+	if !strings.Contains(s.log.String(), access.ErrNoSource.Error()) || j[sessionCookie] != "" || s.count(t) != 0 {
+		t.Errorf("cookies %v, %d sessions, log %s", j, s.count(t), s.log)
+	}
+	o := s.options
+	o.Tokens = tokens{} // of "i", which is not in use
+	expect(t, "token", call(t, Handler(o), "ada", "GET", "/api/v1/me", ""), 401, "unauthenticated")
+	// The sign-in had read the user before the move.
+	now := time.Now()
+	late := session.Session{UserID: user, Token: auth.Token{Issuer: s.provider.URL, IssuedAt: now, Expires: now}, Created: now, Seen: now}
+	if err := (session.Database{Pool: s.db}).Add(t.Context(), late, nil, now.Add(-time.Hour), now.Add(-time.Hour), nil, operator); !errors.Is(err, access.ErrNoSource) || s.count(t) != 0 {
+		t.Errorf("late session: %v, %d sessions", err, s.count(t))
+	}
 }

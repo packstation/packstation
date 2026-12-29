@@ -223,7 +223,7 @@ func LockFile(ctx context.Context, tx pgx.Tx, u User, submission string) (User, 
 // OwnUpload reports whether a release needs submissions:release-own: the user has uploaded the file, also with another
 // account of theirs, or is responsible for the service account that did. If a token did not name the groups, a group that
 // it could have named counts too: otherwise leaving out the claim would be a way around the rule. A file from a source that
-// is not in use counts for everybody. It is only known for a user with SubmissionsRelease.
+// is not in use counts for everybody, and every file for a user whose own account there is not in use. It is only known for a user with SubmissionsRelease.
 func (u User) OwnUpload(f File) bool { return u.WhyOwn(f) != "" }
 
 // Own is why a file counts as an own upload. More reasons can follow.
@@ -231,9 +231,20 @@ type Own string
 
 // The reasons, or empty if it does not count.
 const (
-	OwnAccount Own = "account"           // the user uploaded it, also through another account or a service account
-	OwnSource  Own = "source_not_in_use" // see Away
+	OwnAccount    Own = "account"               // the user uploaded it, also through another account or a service account
+	OwnSource     Own = "source_not_in_use"     // see Away
+	OwnConnection Own = "connection_not_in_use" // see unknownUntil
 )
+
+// unknownUntil is about a user whose newest connection is with an account from a source that is not in use. They can have
+// another account there now, and nobody knows which one, so every file from before this time can be their own. A newer
+// connection says which one it is. Without such a connection, it is the zero time.
+func (u User) unknownUntil() (until time.Time) {
+	if len(u.accounts) > 0 && u.accounts[0].Away {
+		until = u.accounts[0].Until
+	}
+	return until
+}
 
 // WhyOwn returns why the file counts as an upload of the user, see OwnUpload.
 func (u User) WhyOwn(f File) Own {
@@ -248,6 +259,8 @@ func (u User) WhyOwn(f File) Own {
 		return OwnAccount
 	case f.SourceAway:
 		return OwnSource
+	case f.CreatedAt.Before(u.unknownUntil()):
+		return OwnConnection
 	}
 	return ""
 }
@@ -271,25 +284,28 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 	if slices.Contains(u.missing, anyDirectory) {
 		where += " AND NOT " + directoryResponsible
 	}
+	if until := u.unknownUntil(); !until.IsZero() {
+		args["access_unknown_until"] = until
+		where += " AND s.created_at >= @access_unknown_until"
+	}
 	if len(u.accounts) > 0 {
 		var values []string
 		var isGroup []bool
-		var since, until, otherSince, otherUntil []time.Time
+		var since, until []time.Time
 		for _, a := range u.accounts {
 			for i, value := range append([]string{a.ID}, a.Groups...) {
 				values, isGroup = append(values, value), append(isGroup, i > 0)
-				since, until, otherSince, otherUntil = append(since, a.Since), append(until, a.Until), append(otherSince, a.OtherSince), append(otherUntil, a.OtherUntil)
+				since, until = append(since, a.Since), append(until, a.Until)
 			}
 		}
 		args["access_other"], args["access_other_group"] = values, isGroup
-		args["access_since"], args["access_until"], args["access_other_since"], args["access_other_until"] = since, until, otherSince, otherUntil
+		args["access_since"], args["access_until"] = since, until
 		where += `
 			AND NOT EXISTS (
-				SELECT FROM unnest(@access_other::text[], @access_other_group::boolean[], @access_since::timestamptz[], @access_until::timestamptz[], @access_other_since::timestamptz[], @access_other_until::timestamptz[])
-					o (value, is_group, since, until, other_since, other_until)
+				SELECT FROM unnest(@access_other::text[], @access_other_group::boolean[], @access_since::timestamptz[], @access_until::timestamptz[])
+					o (value, is_group, since, until)
 					LEFT JOIN service_accounts a ON a.user_id = s.uploader
-				WHERE (o.until > now() OR s.created_at >= o.since AND s.created_at < o.until)
-					AND (o.other_until > now() OR s.created_at >= o.other_since AND s.created_at < o.other_until) AND CASE WHEN o.is_group
+				WHERE s.created_at >= o.since AND s.created_at < o.until AND CASE WHEN o.is_group
 					THEN o.value = ANY (s.responsible_groups || coalesce(a.responsible_groups, '{}')) OR o.value = '` + anyDirectory + `' AND ` + directoryResponsible + `
 					ELSE o.value = s.uploader OR o.value = ANY (s.responsible_users || coalesce(a.responsible_users, '{}')) END)`
 	}

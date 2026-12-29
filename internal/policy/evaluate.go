@@ -285,7 +285,7 @@ func (d Decision) Next(h History) (next Next, reason string) {
 		case h.Restored:
 			return Wait, "The file is older than the last restore, so a person has to release it."
 		case h.Away:
-			return Wait, "The identity provider of the uploader is not in use any more, so a person has to release it."
+			return Wait, "The identity provider of the uploader was removed or changed, so a person has to release it."
 		case h.Released:
 			return Wait, "The file was released before, so a person decides."
 		case h.Decided:

@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -323,6 +324,13 @@ func TestUnknownGroupsOfTheUploader(t *testing.T) {
 			}
 			in.UploaderGroupsUnknown = false
 		}
+	}
+}
+
+func TestRulesByGroup(t *testing.T) {
+	p := parse(t, head+"rules: [{name: one, uploaderGroups: [a, b], audienceGroups: [b], destinations: [main], release: automatic}, {name: two, audienceGroups: [b], release: deny}, {name: all, release: deny}]\n")
+	if got := fmt.Sprint(p.RulesByGroup()); got != "map[a:[one] b:[one two]]" {
+		t.Error(got)
 	}
 }
 

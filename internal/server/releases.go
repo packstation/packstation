@@ -156,8 +156,11 @@ func (a *api) refuseOwnUpload(r *http.Request, c caller, f access.File) error {
 	if err != nil {
 		return err
 	}
-	if c.WhyOwn(f) == access.OwnSource {
-		return &problem{status: http.StatusForbidden, code: "own_upload", message: "The uploader, or somebody responsible for the service account, signed in with an identity provider that isn't in use any more. Releasing this file requires the `self_release` role."}
+	switch c.WhyOwn(f) {
+	case access.OwnConnection:
+		return &problem{status: http.StatusForbidden, code: "own_upload", message: "Your user is connected with an account that hasn't signed in since the identity provider was removed or changed, so this could be your own upload. Ask an admin to connect your new account. Releasing this file requires the `self_release` role."}
+	case access.OwnSource:
+		return &problem{status: http.StatusForbidden, code: "own_upload", message: "The uploader, or somebody responsible for the service account, hasn't signed in since the identity provider was removed or changed. Releasing this file requires the `self_release` role."}
 	}
 	return &problem{status: http.StatusForbidden, code: "own_upload", message: "This is your own upload, so somebody else has to release it."}
 }

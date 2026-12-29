@@ -33,6 +33,7 @@ import (
 	"github.com/packstation/packstation/internal/config"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/pki"
+	"github.com/packstation/packstation/internal/policy"
 )
 
 func freeAddress(t *testing.T) string {
@@ -203,7 +204,7 @@ func TestServeWithAnotherIssuer(t *testing.T) {
 	if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM sources WHERE claim IS NOT NULL OR issuer <> 'https://old.example'").Scan(&left); err != nil || left != 0 {
 		t.Errorf("%d sources are in use, %v", left, err)
 	}
-	if got := logs.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "expected=https://old.example configured=https://new.example") || !strings.Contains(got, "Local users and service accounts still work") {
+	if got := logs.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "expected=https://old.example configured=https://new.example") || !strings.Contains(got, "Local users and service accounts still work") || !strings.Contains(got, "run packstation move-sign-in") || !strings.Contains(got, "--new-users") {
 		t.Errorf("the log does not say why:\n%s", got)
 	}
 }
@@ -625,6 +626,17 @@ func TestHostCommands(t *testing.T) {
 		{"block-user a@x", `usr_2 source="i" name="Eve" subject="eve" email="a@x"`, false},
 		{"block-user ada", `blocked usr_1 source="i" name="Ada\x1b[2J" subject="ada" email="a@x"`, true},
 		{"unblock-user usr_1", "unblocked usr_1", true},
+		{"move-sign-in https://a", "accepts 2 arg", false},
+		{"move-sign-in https://a sso.example", `"sso.example" is not a URL`, false},
+		{"move-sign-in https://a https://b", `"https://a": nobody has signed in with this issuer`, false},
+		{"!INSERT INTO sources (issuer, prefix, claim) VALUES ('i', '', 'sub')", "", true},
+		{"move-sign-in i https://b", "moved 2 users from i to https://b and ended 0 sessions, restart the server now\nwarning: auth.oidc.issuer is \"\", change it to \"https://b\"", true},
+		{"move-sign-in https://b https://b", "is already in the database, nothing was changed", false},
+		{"move-sign-in --new-users https://b https://c", "nothing was changed: answer y", false},
+		{"move-sign-in --new-users https://a https://c", `"https://a": nobody has signed in with this issuer, or another one has replaced it`, false},
+		{"move-sign-in --new-users --yes https://b https://c", "https://c replaces https://b: 2 users stay behind, 2 roles, memberships and policy rules of groups stay, and 0 sessions ended, restart the server now\nwarning", true},
+		{"move-sign-in https://c https://b", "is already in the database, nothing was changed", false},
+		{"move-sign-in --new-users --yes https://c https://b", "https://b replaces https://c: 0 users stay behind", true},
 		{"revoke rel_1", "reason", false},
 		{"revoke rel_1 --reason=", "cannot be empty", false},
 		{"revoke rel_1 --reason stolen", `no release "rel_1"`, false},
@@ -669,8 +681,64 @@ func TestHostCommands(t *testing.T) {
 	}
 	var events string
 	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
-	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim user.block, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock, operator kim release.revoke"; err != nil || events != want {
+	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim user.block, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock, operator kim identity_provider.move, operator kim identity_provider.replace, operator kim identity_provider.replace, operator kim release.revoke"; err != nil || events != want {
 		t.Errorf("recorded %q, %v, want %q", events, err, want)
+	}
+}
+
+// The admins of another provider can be other people, so the command says who gets what before it does it.
+func TestReplaceProviderAsks(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	if _, err := run(t, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "init", "--admin-group", "admins"); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background()) //nolint:errcheck // the test is over
+	if _, err := conn.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://a', '', 'sub')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(t.Context(), conn, func(tx pgx.Tx) error {
+		now, err := policy.InForce(t.Context(), tx)
+		if err != nil {
+			return err
+		}
+		_, err = policy.Save(t.Context(), tx, now.Document+"\nrules: [{name: builds, uploaderGroups: [build], audienceGroups: [build], destinations: [main], release: automatic}]\n", now.Number, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(t.Context(), "INSERT INTO users (id, issuer, claim, subject, name, email, blocked_at) VALUES ('usr_1', 'https://a', 'sub', '1', 'Eve', 'eve@a', now()), ('usr_2', 'https://a', 'sub', '2', 'Ada', NULL, NULL), ('usr_3', 'https://z', 'sub', '3', 'Zoe', NULL, now()), ('usr_4', 'local', '', 'ada-local', 'Ada', NULL, NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"INSERT INTO local_users (user_id, password, secret) VALUES ('usr_4', 'x', 'x')", "INSERT INTO same_persons (local_user, user_id, since) VALUES ('usr_4', 'usr_2', now())"} {
+		if _, err := conn.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct{ answer, holds string }{{"", "https://a"}, {"n\n", "https://a"}, {"y\n", "https://b"}} {
+		var out bytes.Buffer
+		root := newRootCommand()
+		root.SetIn(strings.NewReader(tt.answer))
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs([]string{"move-sign-in", "--new-users", "https://a", "https://b"})
+		err := root.ExecuteContext(t.Context())
+		if yes := tt.holds == "https://b"; (err == nil) != yes || !strings.Contains(out.String(), "2 users of https://a can't sign in any more.\nThese 2 roles, memberships and policy rules then apply to users of https://b in a group with the same name:\n  \"admin: admins\"\n  \"policy rule builds: build\"\nThese 1 users are blocked. Their new accounts are not, so block them at the provider, or again after their first sign-in:\n  \"Eve <eve@a>\"\nThese 1 local users are connected with one of them. To release files, they need the role self_release until you connect them with their new accounts:\n  \"ada-local\"\nFiles") {
+			t.Errorf("%q: %v, %s", tt.answer, err, &out)
+		}
+		var holds string
+		var events int
+		if err := conn.QueryRow(t.Context(), "SELECT issuer, (SELECT count(*) FROM audit_events WHERE action = 'identity_provider.replace') FROM sources WHERE prefix = ''").Scan(&holds, &events); err != nil || holds != tt.holds || (events == 1) != (err == nil && tt.holds == "https://b") {
+			t.Errorf("%q: %s has the groups, %d events, %v", tt.answer, holds, events, err)
+		}
 	}
 }
 

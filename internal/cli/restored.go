@@ -45,7 +45,7 @@ Use --moved after a dump and restore, or pg_upgrade, for a new server or a new v
 			fmt.Fprintln(cmd.OutOrStdout(), "Packstation uses the database at its new place")
 			return nil
 		}
-		if !yes && !confirmed(cmd) {
+		if !yes && !confirmed(cmd, "Only admins can work after this, and every active release is paused until a releaser confirms it.") {
 			return errors.New("nothing was changed: answer y, or use --yes if nobody can answer")
 		}
 		var r restore.Report
@@ -64,14 +64,14 @@ Use --moved after a dump and restore, or pg_upgrade, for a new server or a new v
 }
 
 // confirmed asks on a terminal. Without one it does not wait for an answer.
-func confirmed(cmd *cobra.Command) bool {
+func confirmed(cmd *cobra.Command, what string) bool {
 	in := cmd.InOrStdin()
 	if f, ok := in.(*os.File); ok {
 		if info, err := f.Stat(); err != nil || info.Mode()&os.ModeCharDevice == 0 {
 			return false
 		}
 	}
-	fmt.Fprint(cmd.OutOrStdout(), "Only admins can work after this, and every active release is paused until a releaser confirms it. Continue? [y/N] ")
+	fmt.Fprint(cmd.OutOrStdout(), what+" Continue? [y/N] ")
 	answer, _ := bufio.NewReader(in).ReadString('\n') // an error is no answer
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	return answer == "y" || answer == "yes"

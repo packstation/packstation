@@ -291,7 +291,7 @@ func useProvider(ctx context.Context, db *pgxpool.Pool, cfg *config.Config, log 
 	}
 	err = access.UseProvider(ctx, db, &access.Provider{Issuer: cfg.Auth.OIDC.Issuer, Claim: cfg.Auth.OIDC.UserIDClaim})
 	if other := (*access.SourceError)(nil); errors.As(err, &other) {
-		log.Error("nobody can sign in with the identity provider, because this database was used with another issuer. Local users and service accounts still work.",
+		log.Error("nobody can sign in with the identity provider, because this database was used with another issuer. Local users and service accounts still work. If it is the same provider with a new address, run packstation move-sign-in and restart the server. For another provider, add --new-users.",
 			"setting", "auth.oidc.issuer", "expected", other.Expected, "configured", other.Configured)
 		cfg.Auth.OIDC = config.OIDC{}
 		return new(false), nil
