@@ -76,7 +76,7 @@ func TestRejectInRestoreMode(t *testing.T) {
 		hasNot(t, path, w.Body.String(), "/files/sub_1?release", "/files/sub_1/release")
 	}
 	has(t, "question", text(ask(h, "GET", "/files/sub_1?reject")), "Reject this file?")
-	answers["GET /api/v1/submissions/counts?releasable=true"] = `200 {"counts":{}}`
+	answers[counts] = `200 {"counts":{}}`
 	answers["GET /api/v1/submissions"] = noGrants
 	if w := ask(h, "GET", "/queue"); w.Code != http.StatusOK {
 		t.Errorf("queue: %d %s", w.Code, text(w))

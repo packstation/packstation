@@ -208,4 +208,4 @@ curl -s -H "Authorization: Bearer $token" \
 
 To find the files of a person or a group, add `uploaded_by` with at least 2 characters. It is a part of the name or username of the uploader, or of the name or display name of one of their groups at the time of the upload. An email address must be complete.
 
-`GET /api/v1/submissions/counts?releasable=true` returns the number of files in each state.
+`GET /api/v1/submissions/counts?releasable=true` returns the number of files in each state. Add `state` to count only the files in one state, or repeat it for several.

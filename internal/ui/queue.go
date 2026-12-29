@@ -102,7 +102,11 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		Counts map[string]int `json:"counts"`
 		Paused int            `json:"paused_releases"`
 	}
-	if err := v.call(http.MethodGet, "/api/v1/submissions/counts?releasable=true", nil, &found); err != nil {
+	count := url.Values{"releasable": {"true"}} // only what the tabs show, because each file takes time
+	for _, t := range page.Tabs {
+		count["state"] = append(count["state"], t.states...)
+	}
+	if err := v.call(http.MethodGet, "/api/v1/submissions/counts?"+count.Encode(), nil, &found); err != nil {
 		return err
 	}
 	for i, t := range page.Tabs {

@@ -1528,6 +1528,12 @@ paths:
       description: Counts the submissions that you can list, and the releases that wait for a confirmation after a restore.
       x-permission: submissions:read-own or submissions:read
       parameters:
+        - name: state
+          in: query
+          description: Only these states. Repeat the parameter for several.
+          schema:
+            type: array
+            items: {$ref: "#/components/schemas/State"}
         - name: releasable
           in: query
           description: With `true`, only submissions that your roles let you release, in any state. Your own are included only with `submissions:release-own`.
@@ -1545,7 +1551,7 @@ paths:
                 properties:
                   counts:
                     type: object
-                    description: Every state, also those with no submissions
+                    description: Every state, or those in the parameter `state`, also those with no submissions
                     additionalProperties: {type: integer, minimum: 0}
                     examples: [{PENDING_RELEASE: 6, RELEASED: 214, REJECTED: 0}]
                   paused_releases:

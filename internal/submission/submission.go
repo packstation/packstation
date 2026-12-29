@@ -360,10 +360,14 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 	return m.read(ctx, m.DB, user, args, strings.Join(where, " AND ")+" ORDER BY s.created_at "+order+", s.id "+order+" LIMIT @limit")
 }
 
-// Count returns how many submissions user can see in each state.
-func (m *Submissions) Count(ctx context.Context, user access.User, releasable bool) (map[workflow.State]int64, error) {
+// Count returns how many submissions user can see in each of these states, or in every state without any.
+func (m *Submissions) Count(ctx context.Context, user access.User, states []string, releasable bool) (map[workflow.State]int64, error) {
 	args := pgx.NamedArgs{}
 	where := user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)
+	if len(states) > 0 {
+		args["states"] = states
+		where += " AND s.state = ANY (@states)"
+	}
 	if releasable {
 		where += " AND " + user.WhereReleasableJoined(args)
 	}
@@ -373,7 +377,9 @@ func (m *Submissions) Count(ctx context.Context, user access.User, releasable bo
 	}
 	counts := map[workflow.State]int64{}
 	for _, s := range workflow.States {
-		counts[s] = 0
+		if len(states) == 0 || slices.Contains(states, string(s)) {
+			counts[s] = 0
+		}
 	}
 	var state workflow.State
 	var n int64
