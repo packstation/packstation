@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/packstation/packstation/internal/attempts"
 )
 
 func TestCheckPassword(t *testing.T) {
@@ -84,127 +85,6 @@ func TestCodes(t *testing.T) {
 	}
 }
 
-func TestAttempts(t *testing.T) {
-	now := time.Unix(1e9, 0)
-	a := attempts{now: func() time.Time { return now }, all: map[key]*failed{}}
-	try := func(name, ip string, want time.Duration) {
-		t.Helper()
-		if got := a.waiting(limits(name, ip)); got != want {
-			t.Errorf("%s from %s has to wait %v, want %v", name, ip, got, want)
-		}
-		if got := a.begin(limits(name, ip)); got != want {
-			t.Errorf("%s from %s: begin says %v, want %v", name, ip, got, want)
-		}
-	}
-	for range 5 {
-		try("jane", "10.0.0.1", 0)
-	}
-	for _, wait := range []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second, 160 * time.Second, 320 * time.Second, 640 * time.Second, 15 * time.Minute, 15 * time.Minute} {
-		try("jane", "10.0.0.1", wait)
-		try("jane", "::ffff:10.0.0.1", wait)
-		now = now.Add(wait - time.Second)
-		try("jane", "10.0.0.1", time.Second)
-		now = now.Add(time.Second)
-		try("jane", "10.0.0.1", 0)
-	}
-	try("jane", "10.0.0.2", 0)
-	try("eve", "10.0.0.1", 0)
-	now = now.Add(maxWait + forgetAfter + time.Second)
-	for range 5 {
-		try("jane", "10.0.0.1", 0)
-	}
-
-	for i := range 5 {
-		try("v6", fmt.Sprintf("2001:db8:1:2:%d::1", i), 0)
-	}
-	try("v6", "2001:db8:1:2::9", 5*time.Second)
-	try("v6", "2001:db8:1:3::1", 0)
-
-	for range 4 {
-		try("kim", "10.0.0.3", 0)
-	}
-	try("kim", "10.0.0.3", 0)
-	a.succeeded(limits("kim", "10.0.0.3"))
-	for range 5 {
-		try("kim", "10.0.0.3", 0)
-	}
-
-	// From many networks, more attempts are free, because a stranger could keep somebody out this way.
-	for i := range 50 {
-		try("bob", fmt.Sprintf("10.1.%d.1", i), 0)
-	}
-	try("bob", "10.2.0.1", 5*time.Second)
-	now = now.Add(5 * time.Second)
-	try("bob", "10.2.0.1", 0)
-	a.succeeded(limits("bob", "10.2.0.1"))
-	if f := a.all[limits("bob", "")[1].key]; f.n != freeAttemptsAll {
-		t.Errorf("after a sign-in, %d attempts from other networks count, want %d", f.n, freeAttemptsAll)
-	}
-	try("bob", "10.2.0.1", 0) // a sign-in that worked leaves no wait
-	try("bob", "10.3.0.1", 10*time.Second)
-
-	// One password for many usernames.
-	for i := range 100 {
-		try(fmt.Sprint("user-", i), "10.4.0.1", 0)
-	}
-	try("another", "10.4.0.1", 5*time.Second)
-	try("another", "10.4.0.2", 0)
-	now = now.Add(5 * time.Second)
-	for range 3 { // colleagues who can sign in
-		try("ada", "10.4.0.1", 0)
-		a.succeeded(limits("ada", "10.4.0.1"))
-	}
-	try("eve", "10.4.0.1", 0)
-	try("ada", "10.4.0.1", 10*time.Second)
-
-	// Sign-ins that work do not keep old failed ones alive.
-	now = now.Add(time.Minute)
-	for range 3 {
-		now = now.Add(forgetAfter / 2)
-		a.begin(limits("ada", "10.4.0.1"))
-		a.succeeded(limits("ada", "10.4.0.1"))
-	}
-	if a.begin(limits("ada", "10.4.0.1")); a.all[limits("ada", "10.4.0.1")[2].key].n != 1 {
-		t.Error("failed attempts from this network still count")
-	}
-
-	// A server that could not check an attempt takes it back.
-	for range 20 {
-		try("lea", "10.5.0.1", 0)
-		a.undo(limits("lea", "10.5.0.1"))
-	}
-	for range 5 {
-		try("lea", "10.5.0.1", 0)
-	}
-	a.undo(limits("lea", "10.5.0.1"))
-	try("lea", "10.5.0.1", 0)
-
-	// A few passwords an hour lead to a wait, too.
-	for i := range 50 {
-		if i%10 == 0 {
-			now = now.Add(forgetAfter + time.Second)
-		}
-		try("slow", fmt.Sprintf("10.6.%d.1", i%10), 0)
-	}
-	try("slow", "10.7.0.1", 5*time.Second)
-	now = now.Add(24 * time.Hour)
-	try("slow", "10.7.0.1", 0)
-	if n := a.all[limits("slow", "")[1].key].n; n != 51 {
-		t.Errorf("%d attempts for a username count within 24 hours, want 51", n)
-	}
-	try("few", "10.8.0.1", 0)
-	now = now.Add(forgetAfter + time.Second)
-	try("few", "10.8.0.2", 0)
-	if n := a.all[limits("few", "")[1].key].n; n != 1 {
-		t.Errorf("%d attempts for a username with few of them count after an hour, want 1", n)
-	}
-	now = now.Add(24*time.Hour + time.Hour)
-	a.begin(limits("last", "10.0.0.1"))
-	if len(a.all) != 3 {
-		t.Errorf("%d counters were kept", len(a.all)-3)
-	}
-}
-
 func TestKnownBrowser(t *testing.T) {
 	users := func(key string) *Users {
 		l, err := New(nil, nil, []byte(strings.Repeat(key, 32)), "h", nil)
@@ -216,12 +96,12 @@ func TestKnownBrowser(t *testing.T) {
 	l := users("k")
 	known := l.Known("jane")
 	own := l.limits("jane", "10.0.0.1", known)
-	if len(own) != 1 || own[0].free != freeAttempts || own[0].key != l.limits("jane", "10.0.0.2", known)[0].key || own[0].key == l.limits("jane", "10.0.0.1", l.Known("jane"))[0].key {
+	if len(own) != 1 || own[0] != l.limits("jane", "10.0.0.2", known)[0] || own[0] == l.limits("jane", "10.0.0.1", l.Known("jane"))[0] {
 		t.Errorf("a known browser counts for %v", own)
 	}
 	flipped := []byte(known)
 	flipped[0] ^= 1
-	for name, all := range map[string][]limit{
+	for name, all := range map[string][]attempts.Limit{
 		"none": l.limits("jane", "10.0.0.1", ""), "for another user": l.limits("eve", "10.0.0.1", known), "too short": l.limits("jane", "10.0.0.1", known[:20]),
 		"changed": l.limits("jane", "10.0.0.1", string(flipped)), "changed at the end": l.limits("jane", "10.0.0.1", known[:62]+"AA"), "longer": l.limits("jane", "10.0.0.1", known+"AAAA"),
 		"of another key": users("q").limits("jane", "10.0.0.1", known), "text": l.limits("jane", "10.0.0.1", "%"),

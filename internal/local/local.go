@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/attempts"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/session"
 )
@@ -66,7 +67,7 @@ type Users struct {
 	knownKey []byte
 	host     string // shown in the authenticator app
 	now      func() time.Time
-	attempts attempts
+	attempts *attempts.Memory
 	hashing  places
 }
 
@@ -102,7 +103,7 @@ func New(db *pgxpool.Pool, sessions *session.Sessions, secret []byte, host strin
 	}
 	return &Users{
 		db: db, sessions: sessions, box: box, knownKey: knownKey, host: host, now: now, hashing: newPlaces(),
-		attempts: attempts{now: now, all: map[key]*failed{}},
+		attempts: attempts.NewMemory(now),
 	}, nil
 }
 
@@ -148,7 +149,7 @@ type Attempt struct {
 // *WaitError or ErrBusy if the person cannot sign in.
 func (l *Users) SignIn(ctx context.Context, try Attempt, by audit.Source) (string, session.Session, error) {
 	limits := l.limits(try.Username, by.IP, try.Known)
-	if wait := l.attempts.waiting(limits); wait > 0 {
+	if wait := l.attempts.Waiting(limits); wait > 0 {
 		return "", session.Session{}, &WaitError{wait}
 	}
 	began := time.Now()
@@ -166,19 +167,19 @@ func (l *Users) SignIn(ctx context.Context, try Attempt, by audit.Source) (strin
 	return id, s, err
 }
 
-func (l *Users) signIn(ctx context.Context, try Attempt, limits []limit, by audit.Source) (id string, s session.Session, err error) {
-	done, err := l.hashing.enter(ctx, networkOf(by.IP))
+func (l *Users) signIn(ctx context.Context, try Attempt, limits []attempts.Limit, by audit.Source) (id string, s session.Session, err error) {
+	done, err := l.hashing.enter(ctx, attempts.Network(by.IP))
 	if err != nil {
 		return "", session.Session{}, err
 	}
 	free := sync.OnceFunc(done)
 	defer free()
-	if wait := l.attempts.begin(limits); wait > 0 {
+	if wait := l.attempts.Begin(limits); wait > 0 {
 		return "", session.Session{}, &WaitError{wait}
 	}
 	defer func() {
 		if no := (*RefusedError)(nil); err != nil && !errors.As(err, &no) {
-			l.attempts.undo(limits) // the person did nothing wrong
+			l.attempts.Undo(limits) // the person did nothing wrong
 		}
 	}()
 	var user, name, stored string
@@ -240,7 +241,7 @@ func (l *Users) signIn(ctx context.Context, try Attempt, limits []limit, by audi
 	if err != nil {
 		return "", session.Session{}, err
 	}
-	l.attempts.succeeded(limits)
+	l.attempts.Succeeded(limits)
 	return id, s, nil
 }
 
@@ -289,7 +290,7 @@ func (l *Users) StartSetup(ctx context.Context, setupCode string) (Setup, error)
 // FinishSetup stores the password, if the code shows that the second factor works. The setup code is used up. The
 // error is an *InvalidError if the person can try again.
 func (l *Users) FinishSetup(ctx context.Context, setupCode, password, code string, by audit.Source) (username string, err error) {
-	done, err := l.hashing.enter(ctx, networkOf(by.IP)) // also while nothing is hashed: a check of the code costs little, but holds a row
+	done, err := l.hashing.enter(ctx, attempts.Network(by.IP)) // also while nothing is hashed: a check of the code costs little, but holds a row
 	if err != nil {
 		return "", err
 	}
