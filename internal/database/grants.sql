@@ -19,7 +19,7 @@ GRANT UPDATE (display_name, seen, orphaned, added, deleted_at) ON groups TO {{us
 GRANT UPDATE (expires_at) ON grants TO {{user}};
 GRANT UPDATE (state, state_reason, state_changed_at, before_restore) ON submissions TO {{user}};
 GRANT UPDATE (removed_at) ON objects TO {{user}};
-GRANT UPDATE (status, attempts, returned, error, holder, taken_at, held_until, run_after, later) ON jobs TO {{user}};
+GRANT UPDATE (status, attempts, returned, stops, error, holder, taken_at, held_until, run_after, later) ON jobs TO {{user}};
 GRANT UPDATE (status, status_changed_at, downloads, removed_at) ON releases TO {{user}};
 GRANT UPDATE (client_id, token_groups, token_at, token_expires_at, refresh_token, seen_at) ON sessions TO {{user}};
 

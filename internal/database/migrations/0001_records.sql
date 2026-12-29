@@ -343,13 +343,14 @@ CREATE TABLE jobs (
     status        text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'running', 'finished', 'failed', 'cancelled')),
     attempts      integer NOT NULL DEFAULT 0, -- started ones; together with the holder it says who may finish the job
     returned      integer NOT NULL DEFAULT 0, -- attempts whose holder gave the job back. They do not count as failed.
+    stops         integer NOT NULL DEFAULT 0, -- how often the scanner stopped during the scan. After the first time, the file is scanned alone.
     error         text,                       -- of the last failed attempt
     holder        text,                       -- who works on it, or did so last
     taken_at      timestamptz,
     held_until    timestamptz,                -- after this, somebody else can take it
-    run_after     timestamptz NOT NULL DEFAULT now(),
+    run_after     timestamptz NOT NULL DEFAULT now(), -- after stops, also of a scan that has ended: when a retry can start
     created_at    timestamptz NOT NULL DEFAULT now(),
-    later         boolean NOT NULL DEFAULT false, -- a scan because the policy has changed. It waits until there is no other one.
+    later         boolean NOT NULL DEFAULT false, -- a scan because the policy has changed, or of somebody whose files stop the scanner. It waits until there is no other one.
     CHECK (status <> 'running' OR (holder IS NOT NULL AND taken_at IS NOT NULL AND held_until IS NOT NULL))
 );
 CREATE INDEX ON jobs (submission_id);
@@ -358,6 +359,8 @@ CREATE INDEX ON jobs (scanner, later, uploader, created_at, id) WHERE status = '
 CREATE INDEX ON jobs (submission_id) WHERE later AND status IN ('waiting', 'running');
 CREATE INDEX ON jobs (scanner, uploader, taken_at) WHERE kind = 'scan'; -- whose turn it is
 CREATE INDEX ON jobs (held_until) WHERE status = 'running';
+CREATE INDEX ON jobs (uploader, taken_at) WHERE stops > 0; -- who has files that stop the scanner
+CREATE INDEX ON jobs (run_after) WHERE status = 'waiting' AND stops > 0; -- who has waited for too long to be scanned alone
 -- The same work is never waiting twice.
 CREATE UNIQUE INDEX ON jobs (submission_id, kind, coalesce(scanner, '')) WHERE status IN ('waiting', 'running');
 

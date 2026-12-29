@@ -720,6 +720,86 @@ func (f lostFile) Read(p []byte) (int, error) {
 	return n, io.ErrUnexpectedEOF
 }
 
+// All files that the scanner had when it stopped are scanned again alone, so only the one that is the reason fails.
+func TestStoppedScanner(t *testing.T) {
+	const stopped = `{"scanner_stopped":true}`
+	p := newPort(t)
+	w := p.joined("scan-1")
+	subs := map[string]string{}
+	for _, content := range []string{"x", "y"} {
+		sum := sha256.Sum256([]byte(content))
+		subs[hex.EncodeToString(sum[:])] = p.file([]byte(content), "clamav")
+	}
+	sum := sha256.Sum256([]byte("y"))
+	bad := subs[hex.EncodeToString(sum[:])]
+	soon := func() {
+		t.Helper()
+		if _, err := p.db.Exec(t.Context(), "UPDATE jobs SET run_after = clock_timestamp()"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func() *time.Time {
+		t.Helper()
+		list, err := inspection.List(t.Context(), p.db, bad, nil, 10)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("%+v, %v", list, err)
+		}
+		return list[0].NextAttemptAt
+	}
+	one, _ := w.take(200)
+	two, _ := w.take(200)
+	expect(t, "a body with something else", w.send(w.cert, "POST", one+"/return", `{"scanner_stopped":1}`), 422, "invalid")
+	for _, path := range []string{one, two} {
+		expect(t, "return", w.send(w.cert, "POST", path+"/return", stopped), 204, "")
+		expect(t, "the same again", w.send(w.cert, "POST", path+"/return", stopped), 409, "not_held")
+	}
+	w.take(204)
+	if at := next(); at == nil || time.Until(*at) < 30*time.Second || time.Until(*at) > 90*time.Second {
+		t.Errorf("next attempt at %v", at)
+	}
+	soon()
+	if at := next(); at != nil {
+		t.Errorf("nothing to wait for, but %v", at)
+	}
+	stops := 1
+	for done := false; !done || stops < 3; {
+		path, a := w.take(200)
+		w.take(204) // it has a file alone
+		if sub := subs[a.body["digest"].(string)]; sub == bad {
+			p.state(bad, "INSPECTING")
+			expect(t, "return", w.send(w.cert, "POST", path+"/return", stopped), 204, "")
+			stops++
+		} else {
+			expect(t, "the normal file", w.send(w.cert, "POST", path+"/result", report([]byte("x"), nil)), 204, "")
+			p.state(sub, "PENDING_RELEASE")
+			done = true
+		}
+		soon()
+	}
+	p.state(bad, "INSPECTION_FAILED")
+	if at := next(); at != nil {
+		t.Errorf("it is over, but the next attempt is at %v", at)
+	}
+	w.take(204)
+	for i := range 3 {
+		line := fmt.Sprintf("level=WARN msg=\"the scanner stopped during a scan\" component_id=%s submission_id=%s job_id=", w.id, bad)
+		if !slices.ContainsFunc(strings.Split(p.log.String(), "\n"), func(l string) bool {
+			return strings.Contains(l, line) && strings.Contains(l, fmt.Sprintf(" attempt=%d last_attempt=%v", i+1, i == 2))
+		}) {
+			t.Errorf("attempt %d is not in the log", i+1)
+		}
+	}
+}
+
+// A main instance of an older version reads no body of a return. This one reads none when a job is extended.
+func TestBodyThatIsNotRead(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("scan-1")
+	p.file([]byte("x"), "clamav")
+	path, _ := w.take(200)
+	expect(t, "extend", w.send(w.cert, "POST", path+"/extend", `{"scanner_stopped":true}`), 200, "")
+}
+
 // Without this, an interruption of the storage would reject good files for ever.
 func TestLostConnectionToTheStorage(t *testing.T) {
 	p := newPort(t)

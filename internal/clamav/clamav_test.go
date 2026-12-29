@@ -231,6 +231,25 @@ func TestADaemonThatDoesNotAnswer(t *testing.T) {
 			t.Errorf("it has gone after %s: %v", name, err)
 		}
 	}
+	// Only a daemon that has the whole file can have a problem with its content.
+	for name, all := range map[string]bool{"after the file": true, "during the file": false} {
+		e := daemon(t, func(_ string, conn net.Conn, r *bufio.Reader) {
+			if all {
+				_, _ = io.CopyN(io.Discard, r, 4+4+4) // the length, the file, and the end
+			}
+			_ = conn.Close()
+		})
+		file := io.Reader(strings.NewReader("file"))
+		if !all {
+			file = zeros{}
+		}
+		if _, err := e.Scan(t.Context(), file, 0); !errors.As(err, &broken) || broken.Sent != all {
+			t.Errorf("it stops %s: %+v", name, broken)
+		}
+	}
+	if _, err := engine(t, "unix://"+filepath.Join(t.TempDir(), "none")).Scan(t.Context(), strings.NewReader(""), 0); !errors.As(err, &broken) || broken.Sent {
+		t.Errorf("nothing was sent: %+v", broken)
+	}
 	if _, err := answers(t, "stream: Can't allocate memory ERROR\x00").Scan(t.Context(), strings.NewReader("file"), 0); err == nil || errors.As(err, &broken) {
 		t.Errorf("an answer is not a lost connection: %v", err)
 	}

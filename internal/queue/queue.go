@@ -27,6 +27,13 @@ const (
 const (
 	expireInterval = 15 * time.Second
 	maxReturns     = 10 // for each job. Something that always stops in the middle must not go on forever.
+
+	// A scanner that stops ends the scans of all files that it has. So the first time, nobody knows which file was the reason,
+	// and each of them is scanned alone the next time. Only then it counts.
+	maxStops   = 3
+	retryPause = 20 * time.Minute // from the last stop to the first scan after a retry
+	tooMany    = 3                // files of one uploader within a day that have stopped the scanner, see stopsTooOften
+	maxAlone   = 5 * time.Minute  // a file that is scanned alone waits for its turn for this long. Then it is the next one.
 )
 
 var (
@@ -90,13 +97,15 @@ func Postpone(ctx context.Context, tx pgx.Tx, submission string) error {
 	return err
 }
 
-// Hurry ends that, because somebody waits for the file now. It reports whether there was anything to end.
+// Hurry ends that, because somebody waits for the file now. It reports whether there was anything to end. If too many files
+// of the uploader have stopped the scanner, the scans stay behind those of the others.
 func Hurry(ctx context.Context, tx pgx.Tx, submission string) (bool, error) {
 	return postpone(ctx, tx, submission, false)
 }
 
 func postpone(ctx context.Context, tx pgx.Tx, submission string, later bool) (bool, error) {
-	tag, err := tx.Exec(ctx, "UPDATE jobs SET later = $2 WHERE submission_id = $1 AND kind = 'scan' AND status IN ('waiting', 'running') AND later <> $2", submission, later)
+	tag, err := tx.Exec(ctx, "UPDATE jobs SET later = $2 WHERE submission_id = $1 AND kind = 'scan' AND status IN ('waiting', 'running') AND later <> $2 AND ($2 OR NOT "+
+		stopsTooOften("jobs.uploader")+")", submission, later)
 	if err != nil {
 		return false, fmt.Errorf("change the order of scans: %w", err)
 	}
@@ -128,9 +137,23 @@ func AddRelease(ctx context.Context, tx pgx.Tx, submission, authorization string
 	return add(ctx, tx, submission, Release, "", authorization)
 }
 
+// stopsTooOften is the SQL condition for an uploader with many files that stop the scanner. A file counts if it was alone
+// when that happened, or if it was cancelled before anybody could know. The column needs the name of its table, or it is
+// the one of the subquery.
+func stopsTooOften(uploader string) string {
+	return fmt.Sprintf("(SELECT count(DISTINCT o.submission_id) >= %d FROM jobs o WHERE o.uploader = %s AND (o.stops > 1 OR o.stops > 0 AND o.status = 'cancelled') AND o.taken_at > now() - interval '1 day')", tooMany, uploader)
+}
+
+// add adds a job. Unless the last scan of the file by this scanner has worked, the new one keeps its stops and the rest of
+// its pause: each stop costs the other files minutes. After maxStops, it has a single try.
 func add(ctx context.Context, tx pgx.Tx, submission, kind, scanner, authorization string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO jobs (id, submission_id, uploader, kind, scanner, authorization_id)
-		VALUES ($1, $2, (SELECT uploader FROM submissions WHERE id = $2), $3, nullif($4, ''), nullif($5, ''))`, id.New("job"), submission, kind, scanner, authorization)
+	_, err := tx.Exec(ctx, `
+		INSERT INTO jobs (id, submission_id, uploader, kind, scanner, authorization_id, stops, run_after, later)
+		SELECT $1, $2, s.uploader, $3, nullif($4, ''), nullif($5, ''), least(coalesce(last.stops, 0), $6), greatest(now(), last.pause_end), $3 = 'scan' AND `+stopsTooOften("s.uploader")+`
+		FROM (SELECT (SELECT uploader FROM submissions WHERE id = $2)) s (uploader)
+		LEFT JOIN (
+			SELECT stops, run_after AS pause_end, status FROM jobs WHERE submission_id = $2 AND kind = 'scan' AND scanner = $4 AND kind = $3
+			ORDER BY seq DESC LIMIT 1) last ON last.stops > 0 AND last.status <> 'finished'`, id.New("job"), submission, kind, scanner, authorization, maxStops-1)
 	if err != nil {
 		return fmt.Errorf("add %s job: %w", kind, err)
 	}
@@ -138,8 +161,9 @@ func add(ctx context.Context, tx pgx.Tx, submission, kind, scanner, authorizatio
 }
 
 // TakeScan gives a waiting scan for one of the scanners to a worker. Uploaders take turns, so that nobody can block the
-// others with many files. A scan that was postponed comes after all others. The first scan of a submission moves it to Inspecting. The error is ErrEmpty if there is
-// nothing to do.
+// others with many files. A scan that was postponed comes after all others. A file that was in the scanner when it stopped
+// is scanned alone: only a worker without other scans gets it, and no other one until it has ended. If it does not get its
+// turn within maxAlone, it comes before all others. The first scan of a submission moves it to Inspecting. The error is ErrEmpty if there is nothing to do.
 func (q *Queue) TakeScan(ctx context.Context, scanners []string, worker audit.Source) (Job, error) {
 	return q.take(ctx, Scan, scanners, worker.Actor.ID, worker)
 }
@@ -180,18 +204,41 @@ const turns = `
 // Both rows are locked without waiting. Everybody else locks the submission first and then its jobs, so waiting here for
 // the submission could end in a deadlock. Two workers that ask at the same time do not see the scan of each other, so
 // both can get one of the same uploader.
-func lockNext(ctx context.Context, tx pgx.Tx, kind string, scanners []string, j *Job) (state workflow.State, err error) {
+func lockNext(ctx context.Context, tx pgx.Tx, kind string, scanners []string, holder string, j *Job) (state workflow.State, err error) {
+	var alone bool
 	lock := func(condition string, args ...any) error {
 		return tx.QueryRow(ctx, `
-			SELECT j.id, s.id, s.state FROM jobs j JOIN submissions s ON s.id = j.submission_id
+			SELECT j.id, s.id, s.state, j.stops > 0 FROM jobs j JOIN submissions s ON s.id = j.submission_id
 			WHERE j.status = 'waiting' AND j.run_after <= clock_timestamp() AND `+condition+`
-			ORDER BY j.created_at, j.id LIMIT 1 FOR UPDATE SKIP LOCKED`, args...).Scan(&j.Job, &j.Submission, &state)
+			ORDER BY j.created_at, j.id LIMIT 1 FOR UPDATE SKIP LOCKED`, args...).Scan(&j.Job, &j.Submission, &state, &alone)
 	}
 	if kind == Release {
 		err = lock("j.kind = 'release'")
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrEmpty
 		}
+		return state, err
+	}
+	// Two questions of the same worker wait for each other here. Otherwise neither would see what the other one takes.
+	if _, err := tx.Exec(ctx, "SELECT FROM components WHERE id = $1 FOR NO KEY UPDATE", holder); err != nil {
+		return "", err
+	}
+	var busy, busyAlone bool
+	err = tx.QueryRow(ctx, "SELECT count(*) > 0, coalesce(bool_or(stops > 0), false) FROM jobs WHERE status = 'running' AND kind = 'scan' AND holder = $1 AND held_until > clock_timestamp()", holder).
+		Scan(&busy, &busyAlone)
+	if err != nil {
+		return "", err
+	}
+	if busyAlone {
+		return "", ErrEmpty
+	}
+	// A busy worker cannot take a file that has to be alone, and the turn can go to somebody else until it is free. So after
+	// a while, there are no turns any more.
+	err = lock("j.kind = 'scan' AND j.scanner = ANY ($1) AND j.stops > 0 AND NOT j.later AND j.run_after < clock_timestamp() - $2::interval", scanners, maxAlone)
+	if err == nil && busy {
+		return "", ErrEmpty
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
 		return state, err
 	}
 	type turn struct{ Scanner, Uploader string }
@@ -203,6 +250,9 @@ func lockNext(ctx context.Context, tx pgx.Tx, kind string, scanners []string, j 
 		}
 		for _, t := range all {
 			err = lock("j.kind = 'scan' AND j.scanner = $1 AND j.uploader = $2 AND j.later = $3", t.Scanner, t.Uploader, later)
+			if err == nil && alone && busy {
+				return "", ErrEmpty // and nothing else, or this worker would never be free for it
+			}
 			if !errors.Is(err, pgx.ErrNoRows) { // otherwise all of these are locked or were just taken
 				return state, err
 			}
@@ -217,7 +267,7 @@ func (q *Queue) take(ctx context.Context, kind string, scanners []string, holder
 	}
 	j := Job{Hold: Hold{Holder: holder}}
 	err := pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
-		state, err := lockNext(ctx, tx, kind, scanners, &j)
+		state, err := lockNext(ctx, tx, kind, scanners, holder, &j)
 		if err != nil {
 			return err
 		}
@@ -409,6 +459,62 @@ func (q *Queue) Return(ctx context.Context, h Hold, by audit.Source) error {
 	if err != nil && !errors.Is(err, ErrNotHeld) {
 		return fmt.Errorf("return job: %w", err)
 	}
+	return err
+}
+
+// Stopped ends an attempt because the scanner has stopped when it had the file. It is no failed attempt: the file is
+// scanned again, alone. If the scanner also stops then, the pause is longer, and after maxStops the submission moves to
+// InspectionFailed and final is true. If the scan was cancelled in the meantime, the stop is recorded too, and the error is
+// ErrNotHeld.
+func (q *Queue) Stopped(ctx context.Context, h Hold, by audit.Source) (submission string, final bool, err error) {
+	var cancelled bool
+	err = pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
+		if submission, err = lock(ctx, tx, h.Job); err != nil {
+			return err
+		}
+		args := []any{h.Job, h.Holder, h.Attempt}
+		err := tx.QueryRow(ctx, `
+			UPDATE jobs SET status = CASE status WHEN 'running' THEN 'waiting' ELSE status END, returned = returned + 1, stops = stops + 1, error = 'The scanner stopped during the scan.',
+				run_after = clock_timestamp() + (0.75 + random() / 2) * CASE stops WHEN 0 THEN interval '1 minute' ELSE '5 minutes' END
+			WHERE `+held+" AND stops < $4 OR id = $1 AND holder = $2 AND attempts = $3 AND status = 'cancelled' AND stops < $4 + 1 RETURNING status = 'cancelled'", append(args, maxStops-1)...).Scan(&cancelled)
+		if err == nil {
+			return postponeOthers(ctx, tx, h.Job)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		const reason = "The scanner stopped while it scanned this file."
+		if final, err = q.fail(ctx, tx, held, args, 1, reason, reason, by.CorrelationID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "UPDATE jobs SET stops = $2, run_after = clock_timestamp() + $3::interval WHERE id = $1", h.Job, maxStops, retryPause) // see add
+		if err != nil {
+			return err
+		}
+		return postponeOthers(ctx, tx, h.Job)
+	})
+	if err == nil && cancelled {
+		err = ErrNotHeld
+	}
+	if err != nil && !errors.Is(err, ErrNotHeld) {
+		return "", false, fmt.Errorf("end job after the scanner has stopped: %w", err)
+	}
+	return submission, final, err
+}
+
+// postponeOthers lets the waiting scans of the uploader of a job wait for those of everybody else, if stopsTooOften. The
+// submissions of these scans are not locked here, so it does not wait for scans that somebody else changes: that could end
+// in a deadlock.
+func postponeOthers(ctx context.Context, tx pgx.Tx, job string) error {
+	var uploader string
+	err := tx.QueryRow(ctx, "SELECT uploader FROM jobs WHERE id = $1 AND "+stopsTooOften("jobs.uploader"), job).Scan(&uploader)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "UPDATE jobs SET later = true WHERE id IN (SELECT id FROM jobs WHERE uploader = $1 AND kind = 'scan' AND status = 'waiting' AND NOT later FOR UPDATE SKIP LOCKED)", uploader)
 	return err
 }
 

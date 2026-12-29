@@ -235,7 +235,9 @@ var WhereOutdated = "s.state IN ('" + string(workflow.PendingRelease) + "', '" +
 // Progress says how many files the policy in force has not reached yet.
 type Progress struct {
 	Evaluate int `json:"files_to_evaluate"`
-	Scan     int `json:"files_to_scan"` // it needs new results of them
+	// It needs new results of them. This also counts new files of somebody whose files stop the scanner: their scans come after
+	// the others too, and with a free worker nobody waits for long.
+	Scan int `json:"files_to_scan"`
 }
 
 // ReadProgress returns the progress after the last save.

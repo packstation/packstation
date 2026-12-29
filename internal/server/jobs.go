@@ -175,8 +175,25 @@ func (a *internal) returnJob(w http.ResponseWriter, r *http.Request, p peer) err
 	if err != nil {
 		return err
 	}
+	var in struct {
+		ScannerStopped bool `json:"scanner_stopped"`
+	}
+	if r.ContentLength != 0 {
+		if _, err := decode(w, r, &in); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := a.working(r)
 	defer cancel()
+	if in.ScannerStopped {
+		submission, final, err := a.jobs.Stopped(ctx, h, p.source)
+		if err != nil {
+			return a.lost(r, p, err)
+		}
+		a.Log.Warn("the scanner stopped during a scan", "component_id", p.ID, "submission_id", submission, "job_id", h.Job, "attempt", h.Attempt, "last_attempt", final)
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
 	if err := a.jobs.Return(ctx, h, p.source); err != nil {
 		return a.lost(r, p, err)
 	}

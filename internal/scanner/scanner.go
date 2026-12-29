@@ -33,8 +33,12 @@ func (e *InputError) Error() string { return "read file: " + e.Err.Error() }
 // Unwrap returns the reason.
 func (e *InputError) Unwrap() error { return e.Err }
 
-// ConnectionError means that the engine could not be reached, or that it has gone before it had an answer.
-type ConnectionError struct{ Err error }
+// ConnectionError means that the engine could not be reached, or that it has gone before it had an answer. Sent means that
+// it had the whole file. Then this file can be the reason.
+type ConnectionError struct {
+	Err  error
+	Sent bool
+}
 
 func (e *ConnectionError) Error() string { return e.Err.Error() }
 

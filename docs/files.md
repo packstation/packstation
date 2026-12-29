@@ -74,6 +74,8 @@ A file in the state Scan incomplete stays there until you scan it again or withd
 
 Select **Scan again** on the page of the file, or in [Shipments](release-queue.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file in which malware was found.
 
+If the scanner [stopped](workers.md#start-a-worker) while it scanned the file, the new scan starts after a pause of up to 20 minutes.
+
 If the server log shows that a file in quarantine is missing, first check that its volume is mounted and that the [storage settings](configuration.md#storage) are right.
 
 ## Withdraw a file
