@@ -783,6 +783,65 @@ func TestFirstAdminNeedsAProvider(t *testing.T) {
 	}
 }
 
+// Mistakes that would let init work, but nobody sign in afterwards.
+func TestInitChecksTheProviders(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	file := filepath.Join(t.TempDir(), "packstation.yaml")
+	for name, value := range map[string]string{"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "CONFIG": file} {
+		t.Setenv("PACKSTATION_"+name, value)
+	}
+	configure := func(more string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte("auth: {oidc: {issuer: 'https://sso.example', groupPrefix: 'corp:'"+more+"}}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func(what, group, want string) {
+		t.Helper()
+		if out, err := run(t, "init", "--admin-group", group); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %q, %v", what, out, err)
+		}
+	}
+	configure("")
+	if out, err := run(t, "migrate"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	refused("no audience", "corp:admins", "auth.oidc: ")
+
+	configure(", apiAudiences: [packstation]")
+	conn, err := pgx.Connect(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	by := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"}
+	save := func(rules string) {
+		t.Helper()
+		if err := pgx.BeginFunc(t.Context(), conn, func(tx pgx.Tx) error {
+			if err := policy.Init(t.Context(), tx, by); err != nil {
+				return err
+			}
+			now, err := policy.InForce(t.Context(), tx)
+			if err != nil {
+				return err
+			}
+			head, _, _ := strings.Cut(now.Document, "\nrules:")
+			_, err = policy.Save(t.Context(), tx, head+rules+"\n", now.Number, by)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("\nrules: [{name: no, uploaderGroups: ['corp:guests'], release: deny}]")
+	refused("the policy has a group with this prefix", "corp:admins", "there are groups in the database whose names begin with this prefix")
+
+	save("\nrules: [{name: no, uploaderGroups: [guests], release: deny}]")
+	if out, err := run(t, "init", "--admin-group", "corp:admins"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	refused("there is an admin, and the group has no prefix", "admins", "there already is an admin")
+}
+
 func TestHostCommands(t *testing.T) {
 	server, owner := dbtest.Empty(t)
 	t.Setenv("PACKSTATION_DATABASE_URL", server)

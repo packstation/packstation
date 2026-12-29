@@ -69,8 +69,11 @@ func newAPIThatWaits(t *testing.T, waiting time.Duration) (http.Handler, *pgxpoo
 	if _, err := access.Init(t.Context(), db, "admins", audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}); err != nil {
 		t.Fatal(err)
 	}
-	h := Handler(Options{DB: db, Submissions: files(db), Releases: &release.Releases{DB: db}, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, waiting: waiting})
-	return h, db
+	return handlerThatWaits(db, waiting), db
+}
+
+func handlerThatWaits(db *pgxpool.Pool, waiting time.Duration) http.Handler {
+	return Handler(Options{DB: db, Submissions: files(db), Releases: &release.Releases{DB: db}, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, waiting: waiting})
 }
 
 func files(db *pgxpool.Pool) *submission.Submissions {

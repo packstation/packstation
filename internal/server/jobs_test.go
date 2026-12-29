@@ -678,27 +678,37 @@ func TestEndOfADownload(t *testing.T) {
 			p.store, p.scanTime = s, time.Second
 			p.start()
 			w := p.joined("scan-1")
-			p.file(bytes.Repeat([]byte("a"), 20*filePart), "clamav")
-			path, _ := w.take(200)
-			start := time.Now()
 			tr := &http.Transport{TLSClientConfig: pki.ClientTLS(w.ca.Certificate, func() (*tls.Certificate, error) { return w.cert, nil }, w.now), ForceAttemptHTTP2: true}
 			defer tr.CloseIdleConnections()
-			go func() {
-				r, _ := http.NewRequestWithContext(context.WithoutCancel(t.Context()), "GET", w.url+path+"/file", nil)
-				r.Header.Set(direct, "1")
-				if a, err := tr.RoundTrip(r); err == nil {
-					defer a.Body.Close() //nolint:errcheck // nothing to lose
-					<-t.Context().Done()
+			for range 10 { // on a busy computer, the job can end before the download begins, and then the next one is taken
+				p.file(bytes.Repeat([]byte("a"), 20*filePart), "clamav")
+				path, _ := w.take(200)
+				start := time.Now()
+				late := make(chan struct{})
+				go func() {
+					r, _ := http.NewRequestWithContext(context.WithoutCancel(t.Context()), "GET", w.url+path+"/file", nil)
+					r.Header.Set(direct, "1")
+					if a, err := tr.RoundTrip(r); err == nil {
+						defer a.Body.Close() //nolint:errcheck // nothing to lose
+						if a.StatusCode == http.StatusConflict {
+							close(late)
+						}
+						<-t.Context().Done()
+					}
+				}()
+				select {
+				case <-late:
+					continue
+				case <-s.closed:
+					if d := time.Since(start); d < 500*time.Millisecond {
+						t.Errorf("it ended after %s", d)
+					}
+				case <-time.After(10 * time.Second):
+					t.Error("the file is still open")
 				}
-			}()
-			select {
-			case <-s.closed:
-				if d := time.Since(start); d < 500*time.Millisecond {
-					t.Errorf("it ended after %s", d)
-				}
-			case <-time.After(10 * time.Second):
-				t.Error("the file is still open")
+				return
 			}
+			t.Error("every job ended before its download began")
 		})
 	}
 }

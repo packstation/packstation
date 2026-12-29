@@ -2790,7 +2790,7 @@ components:
               description: Whether the group was ever part of a token. If not, check the name for a typing error. Always `true` for a Packstation group.
     DestinationName:
       type: string
-      description: A named place that serves releases. `central` is Central Packstation.
+      description: A short name for a place that serves releases. It never changes. `central` is Central Packstation.
       minLength: 1
       maxLength: 63
       examples: [central]
