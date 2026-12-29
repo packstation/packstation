@@ -328,6 +328,7 @@ const (
 
 // History is what happened to a file before, as far as it decides what happens next.
 type History struct {
+	Refused  bool // see the constant Refused
 	Restored bool // it is from before a restore. It can have been revoked since the backup.
 	Released bool // there was a release
 	Decided  bool // a person has released it before, even if the copy failed. They can have chosen fewer people than were requested.
@@ -336,8 +337,11 @@ type History struct {
 	Changed  bool // the last evaluation was made with other settings of the policy
 }
 
+// Refused is the SQL for whether the content of a submission s was refused before, also in another one.
+const Refused = "EXISTS (SELECT FROM objects o JOIN refused_contents r ON r.digest = o.digest WHERE o.submission_id = s.id)"
+
 // ReadHistory is the SQL for the fields of a History except the last one, of a submission s and its current evaluation c, which can be missing.
-var ReadHistory = `s.before_restore, EXISTS (SELECT FROM releases WHERE submission_id = s.id),
+var ReadHistory = Refused + `, s.before_restore, EXISTS (SELECT FROM releases WHERE submission_id = s.id),
 	EXISTS (SELECT FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = s.id AND a.releaser IS NOT NULL),
 	coalesce(c.outcome = 'INDETERMINATE', false), ` + access.Away
 
@@ -346,6 +350,8 @@ func (d Decision) Next(h History) (next Next, reason string) {
 	switch d.Outcome {
 	case AllowAutomatic:
 		switch {
+		case h.Refused: // not who or where: the releaser may not see the other file
+			return Wait, "The same content was refused before, so a person decides."
 		case h.Restored:
 			return Wait, "The file is older than the last restore, so a person has to release it."
 		case h.Away:

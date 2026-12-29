@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -119,6 +120,48 @@ func TestOnlyTheListedChanges(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Only a person or an operator refuses content. The policy can reject a file because of its audience.
+func TestRefusedContent(t *testing.T) {
+	db := dbtest.New(t)
+	digest := func(n int) string { return fmt.Sprintf("%064d", n) }
+	n := 0
+	for _, tt := range []struct {
+		from, to State
+		by       string
+		want     bool
+	}{
+		{Released, Revoked, "u", true},
+		{Released, Revoked, "o", true},
+		{InspectionFailed, Rejected, "u", true},
+		{PendingRelease, Rejected, "u", true},
+		{Releasing, Rejected, "u", true},
+		{ReleaseFailed, Rejected, "u", true},
+		{Expired, Rejected, "u", true},
+		{Evaluating, Rejected, "s", false},
+		{PendingRelease, Cancelled, "u", false},
+		{PendingRelease, Cancelled, "s", false},
+		{Released, Expired, "s", false},
+		{PendingRelease, Releasing, "u", false},
+	} {
+		for range 2 { // the second time, the content is known already
+			sub := create(t, db)
+			if _, err := db.Exec(t.Context(), "INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ($1, $1, $2, 3, $1)", sub, digest(n)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(t.Context(), "UPDATE submissions SET state = $2 WHERE id = $1", sub, tt.from); err != nil {
+				t.Fatal(err)
+			}
+			if err := move(t.Context(), db, Step{Submission: sub, To: tt.to, Source: by(tt.by, "c")}); err != nil {
+				t.Errorf("%s to %s by %s: %v", tt.from, tt.to, tt.by, err)
+			}
+			if got := value[bool](t, db, "SELECT EXISTS (SELECT FROM refused_contents WHERE digest = $1)", digest(n)); got != tt.want {
+				t.Errorf("%s to %s by %s: refused %t", tt.from, tt.to, tt.by, got)
+			}
+		}
+		n++
 	}
 }
 

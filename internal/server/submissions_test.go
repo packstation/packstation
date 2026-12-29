@@ -415,7 +415,7 @@ func TestOwnUpload(t *testing.T) {
 	}
 }
 
-// The reason of a release can name people or a finding, so the uploader must not see it.
+// The reason of a release can name people or a finding, and the one for waiting can be about another file. The uploader must not see them.
 func TestReasonOfAReleaseIsHidden(t *testing.T) {
 	h, db := newUploads(t)
 	const secret = "the finding is known"
@@ -432,7 +432,7 @@ func TestReasonOfAReleaseIsHidden(t *testing.T) {
 		}
 	}
 	id := create(t, h, "ada:staff", "a.pdf")
-	move(t, db, id, workflow.Quarantined, workflow.Inspecting, workflow.Evaluating, workflow.PendingRelease)
+	move(t, db, id, workflow.Quarantined, workflow.Inspecting, workflow.Evaluating)
 	look := func(when string, hidden bool) {
 		t.Helper()
 		for who, sees := range map[string]bool{"ada:staff": !hidden, "bob:leads": true, "ada:leads": true} {
@@ -446,6 +446,8 @@ func TestReasonOfAReleaseIsHidden(t *testing.T) {
 			}
 		}
 	}
+	step(id, workflow.PendingRelease, "system", secret)
+	look("waiting", true)
 	step(id, workflow.Releasing, "user", secret)
 	look("releasing", true)
 	step(id, workflow.Released, "system", secret)

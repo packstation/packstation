@@ -62,7 +62,13 @@ rules:
 - **`deny`** matches if any part of the audience is in the rule, or if a group shares members with a group in the rule. Packstation checks these rules first, also when a releaser releases a file.
 - **`automatic` and `approval`** match only if the rule lists the whole audience. The first one that matches applies. Both need `destinations` and an audience.
 
-`automatic` only applies to clean files. A file that was released before, or that is older than a [restore](backup.md#restore), always needs an approval.
+`automatic` only applies to clean files. These files always need an approval:
+
+- A file that was released before, for example if its release has expired. This is about the same submission, not about a new upload of the same content.
+- A file that is older than a [restore](backup.md#restore).
+- A file with the same content as one that was refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. This applies to all uploaders and doesn't expire. A file that a `deny` rule rejected doesn't count. Releases that a rule has already started aren't stopped.
+
+Packstation compares the content by its SHA-256 digest. If a single byte is different, it is another file.
 
 Use the group names from the token of your identity provider, or `local:NAME` for a [Packstation group](roles.md#packstation-groups), not display names.
 
@@ -78,7 +84,7 @@ A group of a replaced directory has the same effect, also as a member of a Packs
 
 With [several identity providers](sign-in.md#several-identity-providers), a new provider must not get automatic releases by accident:
 
-- **An `automatic` rule needs `uploaderGroups`** without `local:everyone`. Otherwise the file waits for a releaser, and its page shows the reason.
+- **An `automatic` rule needs `uploaderGroups`** without `local:everyone`. Otherwise the file waits for a releaser, who sees the reason on its page.
 - **A `deny` rule for all uploads has no `uploaderGroups`.** With `local:everyone`, it doesn't apply to users of a provider with `everyone: false`.
 - **Groups belong to one provider.** To deny uploads of a team that has accounts at two providers, add the group of each one to `uploaderGroups`.
 
