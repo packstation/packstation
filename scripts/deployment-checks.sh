@@ -5,6 +5,11 @@
 #   inside SERVICE COMMAND...   runs a command of the ClamAV image in the network of a service. Other images have no nc.
 fail() { echo "FAIL  $*" >&2; exit 1; }
 
+compile_scan() { # while the containers start. Without a build cache it takes half a minute.
+  (cd "$root" && exec ${GO:-go} test -c -o "$dir/e2e.test" ./test/e2e) &
+  compiling=$!
+}
+
 # What the guide tells to prepare, next to the directory deploy. Goes to the new directory site. For the test: other ports, and
 # an identity provider for tokens.
 prepare() { # issuer
@@ -91,7 +96,9 @@ register() { # name; prints the ID and the join token
     python3 -c 'import json, sys; a = json.load(sys.stdin); print(a["id"], a["join_token"]["value"])'
 }
 scan() { # name of the part of the test, or all
-  (cd "$root" && PACKSTATION_E2E_URL=$url PACKSTATION_E2E_TOKEN=$(token uma) ${GO:-go} test -count=1 -v -run "TestScan${1:+/^$1\$}" ./test/e2e)
+  [ -z "$compiling" ] || wait "$compiling" || fail "the test of the scans does not compile"
+  compiling=
+  (cd "$root/test/e2e" && PACKSTATION_E2E_URL=$url PACKSTATION_E2E_TOKEN=$(token uma) "$dir/e2e.test" -test.count=1 -test.v -test.timeout=10m -test.run "TestScan${1:+/^$1\$}")
 }
 
 # Each client has its own address, and not the one that it claims.
