@@ -1,12 +1,12 @@
 # Configuration
 
-Packstation reads its settings from a YAML file. Name the file with `--config`, or set `PACKSTATION_CONFIG`.
+Packstation reads its settings from a YAML file. Pass the file with `--config`, or set `PACKSTATION_CONFIG`.
 
 Every setting also has an environment variable, which overrides the file. Packstation does not start if the file contains an unknown setting.
 
 ## Passwords and keys
 
-Keep each secret in a file of its own, and set its variable with `_FILE` at the end to the path of that file. This works with the secrets of Podman, Docker, systemd and Kubernetes:
+Keep each secret in a file of its own, and set the variable with the `_FILE` suffix to the path of that file. This works with the secrets of Podman, Docker, systemd and Kubernetes:
 
 ```bash
 PACKSTATION_DATABASE_URL_FILE=/run/secrets/database-url
@@ -25,7 +25,7 @@ These settings support it:
 | `storage.release.s3.secretKey` | `PACKSTATION_RELEASE_S3_SECRET_KEY_FILE` |
 | `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN_FILE` |
 
-- A line end at the end of the file is ignored.
+- A trailing newline in the file is ignored.
 - Packstation does not start if the file is missing or empty, or if the variable without `_FILE` is set too.
 - Packstation reads the files when it starts. Restart it after you change a secret.
 
@@ -43,7 +43,7 @@ In a variable that takes a list, separate the entries with commas.
 Over a Unix socket, Packstation takes the address of the client from the last entry of `X-Forwarded-For`. If the header is missing or invalid, the address is unknown.
 
 > [!WARNING]
-> Whoever can open the socket can claim any address. Only the user and the group of Packstation can open it (mode `0660`), so add only the proxy to this group.
+> Any process that can open the socket can spoof the client address. Only the user and the group of Packstation can open it (mode `0660`), so add only the proxy to this group.
 
 ## TLS
 
@@ -73,7 +73,7 @@ Workers connect to a port of their own, which has no pages and no API for users.
 Set both or neither. Without them, you cannot register [workers](workers.md). If `ca.pem` is missing or unusable, Packstation does not start.
 
 - `ca.pem` contains the private key. Include it in your backup, and keep it readable only for the user that runs Packstation (mode `0600`). Packstation refuses the file otherwise.
-- If it is stolen or lost, [replace the CA](workers.md#replace-the-ca). It ends after 10 years.
+- If it is stolen or lost, [replace the CA](workers.md#replace-the-ca). The CA expires after 10 years.
 - Do not open the port to the internet.
 - A load balancer in front of it must pass the TLS connection through. The port accepts only TLS 1.3 with the key exchange `X25519MLKEM768`, and only certificates from this CA.
 
@@ -84,7 +84,7 @@ Packstation uses PostgreSQL with two database users: an owner for migrations, an
 | Setting | Variable | Default | Description |
 |---|---|---|---|
 | `database.url` | `PACKSTATION_DATABASE_URL` | | URL for the user the server runs as |
-| `database.migrationUrl` | `PACKSTATION_DATABASE_MIGRATION_URL` | | URL for the owner. Only `packstation migrate` uses it. Do not give it to the server, which logs a warning if it is set. |
+| `database.migrationUrl` | `PACKSTATION_DATABASE_MIGRATION_URL` | | URL for the owner. Only `packstation migrate` uses it. Don't set it for the server. The server logs a warning if it is set. |
 
 See [Getting started](getting-started.md#start-packstation) for the commands that create both users.
 
@@ -122,7 +122,7 @@ Set `ssl_ca_file` in PostgreSQL to the CA of the client certificates, and add th
 hostssl packstation packstation,packstation_owner 10.0.0.5/32 cert
 ```
 
-**Over a Unix socket,** PostgreSQL checks which user of the operating system connects. Name the directory of the socket in the URL:
+**Over a Unix socket,** PostgreSQL checks the operating system user that connects. Add the directory of the socket to the URL:
 
 ```text
 postgres://packstation@/packstation?host=/run/postgresql
@@ -227,16 +227,16 @@ The table shows the settings of the quarantine store. For the release store, use
 | Setting | Variable | Default | Description |
 |---|---|---|---|
 | `uploads.maxBytes` | `PACKSTATION_UPLOADS_MAX_BYTES` | `2000000000` | Largest file in bytes. It cannot be larger than the default, because ClamAV cannot scan such files. |
-| `uploads.maxOpen` | `PACKSTATION_UPLOADS_MAX_OPEN` | `100` | How many submissions of one user can be open. A submission is open until it is released, rejected or cancelled. |
-| `uploads.maxRunningPerUser` | `PACKSTATION_UPLOADS_MAX_RUNNING_PER_USER` | `10` | How many uploads of one user can run at the same time. The next one gets `429`. |
-| `uploads.maxRunning` | `PACKSTATION_UPLOADS_MAX_RUNNING` | `50` | How many uploads of all users can run at the same time. The next one gets `503`. If the quarantine is an S3 bucket, each running upload needs 16 MiB of memory. |
-| `uploads.maxUserBytes` | `PACKSTATION_UPLOADS_MAX_USER_BYTES` | `20000000000` | How many bytes of one user can be in quarantine. A user who reaches it gets `429`. |
-| `uploads.maxTotalBytes` | `PACKSTATION_UPLOADS_MAX_TOTAL_BYTES` | `0` | How many bytes of all users can be in quarantine. `0` means no limit. New uploads get `503` when it is reached. |
-| `uploads.minFreeBytes` | `PACKSTATION_UPLOADS_MIN_FREE_BYTES` | `5000000000` | Free space that uploads leave on the disk of the quarantine directory. New uploads get `503` when it is reached. Not used with S3. |
-| `uploads.keepFinished` | `PACKSTATION_UPLOADS_KEEP_FINISHED` | `168h` | How long a file stays in quarantine after its submission was released, rejected or cancelled. If its release expires within this time, the file stays for this time again from the expiry. It counts for the limits of its uploader until it is deleted. A file in the release store stays for the same time after its release was revoked or has expired. Within this time after the expiry, a file can be [released again](release-queue.md#release-an-expired-file-again). |
-| `uploads.keepWaiting` | `PACKSTATION_UPLOADS_KEEP_WAITING` | `720h` | How long a file can wait for a scan or a decision before Packstation [cancels it](files.md#files-that-wait-for-too-long). `0` means forever. A shorter time also applies to files that already wait. |
+| `uploads.maxOpen` | `PACKSTATION_UPLOADS_MAX_OPEN` | `100` | Maximum number of open submissions per user. A submission is open until it is released, rejected or cancelled. |
+| `uploads.maxRunningPerUser` | `PACKSTATION_UPLOADS_MAX_RUNNING_PER_USER` | `10` | Maximum number of uploads that one user can run at the same time. Packstation rejects additional uploads with `429`. |
+| `uploads.maxRunning` | `PACKSTATION_UPLOADS_MAX_RUNNING` | `50` | Maximum number of uploads that all users can run at the same time. Packstation rejects additional uploads with `503`. If the quarantine is an S3 bucket, each running upload needs 16 MiB of memory. |
+| `uploads.maxUserBytes` | `PACKSTATION_UPLOADS_MAX_USER_BYTES` | `20000000000` | Maximum bytes of one user in quarantine. Packstation rejects an upload that would exceed it with `429`. |
+| `uploads.maxTotalBytes` | `PACKSTATION_UPLOADS_MAX_TOTAL_BYTES` | `0` | Maximum bytes of all users in quarantine. `0` means no limit. When it is reached, Packstation rejects new uploads with `503`. |
+| `uploads.minFreeBytes` | `PACKSTATION_UPLOADS_MIN_FREE_BYTES` | `5000000000` | Free space to keep on the disk of the quarantine directory. When it is reached, Packstation rejects new uploads with `503`. Not used with S3. |
+| `uploads.keepFinished` | `PACKSTATION_UPLOADS_KEEP_FINISHED` | `168h` | How long a file stays in quarantine after its submission was released, rejected or cancelled. If its release expires within this time, the file is kept for this long again, counted from the expiry. It counts toward the uploader's limits until it is deleted. A file in the release store stays for the same time after its release was revoked or has expired. Within this time after the expiry, a file can be [released again](release-queue.md#release-an-expired-file-again). |
+| `uploads.keepWaiting` | `PACKSTATION_UPLOADS_KEEP_WAITING` | `720h` | How long a file can wait for a scan or a decision before Packstation [cancels it](files.md#files-that-wait-for-too-long). `0` means forever. If you shorten it, the new time also applies to files that are already waiting. |
 
-If the quarantine is an S3 bucket, set `uploads.maxTotalBytes`. Packstation cannot see how much space a bucket has.
+If the quarantine is an S3 bucket, set `uploads.maxTotalBytes`. Packstation can't check the free space of a bucket.
 
 Packstation cancels a submission if its file is not uploaded within one hour. Once an hour, it removes the files of finished submissions, and files without a record in the database after 24 hours. Cancelling a submission also stops its upload. If more than 100 files have no record, it removes none of them and logs an error, because the database and the bucket or directory probably do not belong together.
 
@@ -246,7 +246,7 @@ Packstation scans files and copies released files in jobs. A failed job is retri
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `jobs.hold` | `PACKSTATION_JOBS_HOLD` | `5m` | How long a job waits for a worker that stopped responding, before another worker gets it |
+| `jobs.hold` | `PACKSTATION_JOBS_HOLD` | `5m` | How long a job stays assigned to a worker that stopped responding, before another worker takes it over |
 | `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `30m` | Longest time for one scan. Increase it if scans of large files time out. |
 | `jobs.attempts` | `PACKSTATION_JOBS_ATTEMPTS` | `3` | Attempts before a job fails, from 1 to 10 |
 | `jobs.pause` | `PACKSTATION_JOBS_PAUSE` | `30s` | Pause after the first failed attempt. Each further pause is four times as long, up to one hour. |
@@ -261,7 +261,7 @@ The port has no sign-in, so open it only on an internal network. See [Monitoring
 
 ## Worker
 
-These settings are for `packstation worker`. It uses only them, `log` and `metrics`, so do not give it the settings of the server. See [Workers](workers.md).
+These settings are for `packstation worker`. The worker reads only these settings, `log` and `metrics`, so don't give it the server settings. See [Workers](workers.md).
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
@@ -274,9 +274,9 @@ These settings are for `packstation worker`. It uses only them, `log` and `metri
 
 ## Health checks
 
-| Address | Answer |
+| Address | Response |
 |---|---|
 | `/healthz` | `204` while the process runs |
-| `/readyz` | `204` when Packstation can reach the database and both stores, otherwise `503`. The log says what cannot be reached. |
+| `/readyz` | `204` when Packstation can reach the database and both stores, otherwise `503`. Check the log for the unreachable service. |
 
 Neither address needs a token.

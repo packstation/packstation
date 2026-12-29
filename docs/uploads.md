@@ -5,7 +5,7 @@ Requires the `submitter` role. See [Roles](roles.md) to grant it.
 ## Upload a file in the browser
 
 1. Open **My Parcels** and select **Upload a file**.
-2. Choose the file, and under **For** who should be able to download it: yourself, groups, or both.
+2. Choose the file, and under **For**, select who should be able to download it: yourself, groups, or both.
 3. Answer the questions under **Compliance**, if there are any. The answers cannot be changed later.
 4. Select **Upload** and keep the page open until the file is complete.
 
@@ -56,8 +56,8 @@ Send the whole file again to the same submission. You have one hour after you cr
 | `409 state_conflict` | The submission already has a file, was cancelled or is older than one hour |
 | `413 too_large` | The file is larger than `uploads.maxBytes` |
 | `422 digest_mismatch` | The file differs from `X-Checksum-Sha256` |
-| `429 limit_reached` | You have too many open submissions, too many bytes in quarantine or too many running uploads. The field `limit` shows which. |
-| `503 unavailable` | Too many uploads are running, or something Packstation needs is down. Wait for the time in `Retry-After`, if there is one. |
+| `429 limit_reached` | You have too many open submissions, too many bytes in quarantine or too many running uploads. The field `limit` shows the limit that you reached. |
+| `503 unavailable` | Too many uploads are running, or a service that Packstation depends on is down. Wait for the time in `Retry-After`, if there is one. |
 | `503 storage_full` | The quarantine has no space for new files. Retry later. |
 
 See [Configuration](configuration.md#uploads) for the limits.

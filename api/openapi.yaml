@@ -23,11 +23,11 @@ info:
 
     **Growth.** New fields and new values can appear at any time. Ignore fields you do not know, and treat an unknown error `code` by its status code.
 
-    **Missing or `null`.** A field is missing when you may not see it. `null` means there is no value.
+    **Missing or `null`.** A field is missing if you don't have permission to see it. `null` means there is no value.
 
     **Restore mode.** After Packstation was restored from a backup, only users with `rbac:manage` can work until one of them ends the mode. Everyone else, and every service account, gets `503` with `restore_mode`. Uploads, retries, releases and downloads are paused for all.
 
-    **404 or 403.** You get `404` for anything you may not know about, and `403` if you can see it but may not do this.
+    **404 or 403.** You get `404` if the resource doesn't exist or you don't have permission to see it, and `403` if you can see it but don't have permission for the action.
 servers:
   - url: /
 security:
@@ -1905,7 +1905,7 @@ paths:
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
         "404":
-          description: It does not exist, or you may not know that it does
+          description: It doesn't exist, or you don't have permission to see it
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
         "409":
@@ -2535,7 +2535,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     SignInFailed:
-      description: "`sign_in_failed`: the answer does not say why. The server log does. `bad_request`: the request cannot be read."
+      description: "`sign_in_failed`: the response doesn't contain the reason. Check the server log. `bad_request`: the request cannot be read."
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -2560,14 +2560,14 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Forbidden:
-      description: "`forbidden`: you can see it, but may not do this. `own_upload`: the file counts as your own upload, see `own_upload_reason` of the submission. `cross_site`: a change with a session cookie that did not come from Packstation's own pages."
+      description: "`forbidden`: you can see it, but don't have permission for this action. `own_upload`: the file counts as your own upload, see `own_upload_reason` of the submission. `cross_site`: a change with a session cookie that did not come from Packstation's own pages."
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     NotFound:
-      description: "`not_found`: it does not exist, or you may not know that it does"
+      description: "`not_found`: it doesn't exist, or you don't have permission to see it"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:

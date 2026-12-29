@@ -24,7 +24,7 @@ gh attestation verify packstation_0.1.0_linux_amd64.tar.gz --repo packstation/pa
   --signer-workflow packstation/packstation/.github/workflows/release.yml
 ```
 
-A tag can be moved to another image. To run exactly the image that you checked, use its digest in `PACKSTATION_IMAGE`: `ghcr.io/packstation/packstation@sha256:...`. The first command shows it.
+A tag can be moved to another image. To run exactly the image that you checked, use its digest in `PACKSTATION_IMAGE`: `ghcr.io/packstation/packstation@sha256:...`. The first command shows the digest.
 
 ## Licenses
 

@@ -2,18 +2,18 @@
 
 Open **My Parcels** to see your files, newest first. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
-- **Received** has the files that were released to you or to one of your groups. You can [download](downloads.md) them there. This does not need a role.
-- **Sent** has the files you uploaded, their state, and who they are for. Requires the `submitter` role.
+- **Received** lists the files that were released to you or to one of your groups. You can [download](downloads.md) them there. This does not need a role.
+- **Sent** lists the files you uploaded, with their state and audience. Requires the `submitter` role.
 
 A file that you uploaded and that was released to you is in both lists.
 
 ## Files you sent
 
-Select a file to see what happened to it: the answers given at the upload, its SHA-256, and each decision with its reason. If it was released to you, you can also download it there.
+Select a file to see its history: the answers given at the upload, its SHA-256, and each decision with its reason. If it was released to you, you can also download it there.
 
-**For** shows who you asked for. After the release, it shows who can download the file: you, groups, and the number of other people. Releasers also see the names of these people, and the number of downloads.
+**For** shows the audience you requested. After the release, it shows who can download the file: you, groups, and the number of other people. Releasers also see the names of these people, and the number of downloads.
 
-While Packstation scans, checks or copies a file, a mark turns beside the state, and the page updates by itself.
+While Packstation scans, checks or copies a file, a spinner is shown next to the state, and the page updates by itself.
 
 ## States
 
@@ -25,13 +25,13 @@ While Packstation scans, checks or copies a file, a mark turns beside the state,
 | Scan incomplete | `INSPECTION_FAILED` | A scanner failed, or its result cannot be used. A releaser can [scan the file again](#scan-a-file-again). |
 | Checking policy | `EVALUATING` | The policy decides what happens next |
 | Waiting for release | `PENDING_RELEASE` | A releaser has to decide |
-| Releasing | `RELEASING` | The file is copied to where it can be downloaded |
+| Releasing | `RELEASING` | The file is being copied to the release store |
 | Release failed | `RELEASE_FAILED` | The copy failed, or the release expired before it was complete. A releaser can [retry it](release-queue.md#retry-a-failed-release). |
 | Released | `RELEASED` | The file can be [downloaded](downloads.md) |
 | Rejected | `REJECTED` | The file is not released |
 | Cancelled | `CANCELLED` | The file was withdrawn, the upload was not complete in time, or the file [waited for too long](#files-that-wait-for-too-long) |
 | Revoked | `REVOKED` | The file can no longer be downloaded |
-| Expired | `EXPIRED` | The time for downloads is over. A releaser can [release the file again](release-queue.md#release-an-expired-file-again) for some time. |
+| Expired | `EXPIRED` | The download period has ended. A releaser can [release the file again](release-queue.md#release-an-expired-file-again) for some time. |
 
 ## Upload a new version
 
@@ -66,7 +66,7 @@ A file in the state Scan incomplete stays there until you scan it again or withd
 
 Select **Scan again** on the page of the file, or in [Shipments](release-queue.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file in which malware was found.
 
-If the server log says that a file in quarantine is missing, first check that its volume is mounted and that the [storage settings](configuration.md#storage) are right.
+If the server log shows that a file in quarantine is missing, first check that its volume is mounted and that the [storage settings](configuration.md#storage) are right.
 
 ## Withdraw a file
 
@@ -76,6 +76,6 @@ With the API, call `POST /api/v1/submissions/{id}/cancel`.
 
 ## Files that wait for too long
 
-If nothing happens to a file for 30 days, Packstation cancels it, and the uploader can read why. The page of the file shows the date, and [Shipments](release-queue.md) shows the time that is left when it is less than 7 days. This applies in the states Waiting for scan, Scan incomplete, Waiting for release and Release failed. Every change of the state begins a new period. After a [restore](deployment.md#restore), the period begins at the end of restore mode.
+If nothing happens to a file for 30 days, Packstation cancels it, and the uploader can read the reason. The page of the file shows the date, and [Shipments](release-queue.md) shows the remaining time when it is less than 7 days. This applies in the states Waiting for scan, Scan incomplete, Waiting for release and Release failed. Every state change starts a new period. After a [restore](deployment.md#restore), the period begins at the end of restore mode.
 
 An admin can change the time with [`uploads.keepWaiting`](configuration.md#uploads). With the API, `cancelled_after` of the submission is the time at which the file is cancelled.

@@ -33,12 +33,12 @@ The rest of this page is for a worker without Compose.
 3. Set `TZ=UTC` in the environment of `clamd`. It reports the time of its signatures as local time.
 4. Empty the temporary directory each time before `clamd` starts. After a crash, old files stay there.
 
-With other settings, ClamAV calls some files clean that it has not scanned completely.
+With other settings, ClamAV reports some files as clean although it has not scanned them completely.
 
-- **Memory:** 1 GB, 1.2 GB more for each file that is scanned at the same time, and 1 GB more while ClamAV loads new signatures. For `worker.parallel` 2, plan 5 GB. With less, one small archive can be enough to stop ClamAV.
-- **Disk:** 4 GB for each of the `MaxThreads` in `clamd.conf`, so 16 GB. When the temporary directory is full, ClamAV can call a RAR archive clean that it could not unpack. Use a disk for this directory, and not memory. Set `TMPDIR` to change it.
+- **Memory:** 1 GB, 1.2 GB more for each file that is scanned at the same time, and 1 GB more while ClamAV loads new signatures. For `worker.parallel` 2, plan 5 GB. With less, a single small archive can stop ClamAV.
+- **Disk:** 4 GB for each of the `MaxThreads` in `clamd.conf`, so 16 GB. When the temporary directory is full, ClamAV can report a RAR archive as clean although it could not unpack it. Put this directory on a disk, not in memory. Set `TMPDIR` to change it.
 - **Signatures:** run `freshclam` at least once a day. The default policy does not accept a scan with signatures older than 48 hours.
-- **Network:** ClamAV and the worker read files from people you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. `clamd` has no password, so do not open its port to other hosts.
+- **Network:** ClamAV and the worker process files from users you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. `clamd` has no password, so do not open its port to other hosts.
 
 ## Files at the same time
 
@@ -53,9 +53,9 @@ A worker scans 2 files at the same time. To change this, set [`worker.parallel`]
 | 6 | 7 | 10 GB | 28 GB |
 | 8 | 9 | 12 GB | 36 GB |
 
-`MaxThreads` must be higher than `worker.parallel`, because a scan can go on in ClamAV after the worker was restarted. With Compose, set `PACKSTATION_WORKER_PARALLEL` for `worker` in `compose.worker.yaml`, and `mem_limit` and `cpus` for `clamav`. With `podman kube play`, the same settings are in `worker.yaml` and `clamav.yaml`.
+`MaxThreads` must be higher than `worker.parallel`, because a scan can keep running in ClamAV after the worker was restarted. With Compose, set `PACKSTATION_WORKER_PARALLEL` for `worker` in `compose.worker.yaml`, and `mem_limit` and `cpus` for `clamav`. With `podman kube play`, the same settings are in `worker.yaml` and `clamav.yaml`.
 
-[Add another worker](deployment.md#more-workers) instead if the host has no more memory or processors, or if scans must go on while a worker is updated or fails.
+[Add another worker](deployment.md#more-workers) instead if the host has no more memory or processors, or if scans must continue while a worker is updated or fails.
 
 ## Start a worker
 
@@ -71,13 +71,13 @@ packstation worker
 
 The worker joins and stores its certificate in the directory. Every worker needs a directory of its own. The join token is not needed after that, but it can stay in the settings.
 
-Before it takes files, the worker tests ClamAV with five files. The log shows `the scanner works`, or which setting of ClamAV is wrong. The worker repeats the test when ClamAV was not reachable, had an error or has new signatures, but not more than once a minute. Until ClamAV works, the worker takes no files and shows as **No contact** after 10 minutes.
+Before it takes files, the worker tests ClamAV with five files. The log shows `the scanner works`, or the ClamAV setting that is wrong. The worker repeats the test when ClamAV was not reachable, had an error or has new signatures, but not more than once a minute. Until ClamAV works, the worker takes no files and appears as **No contact** after 10 minutes.
 
 If the storage or ClamAV fails during a scan, the worker waits before it takes the next file: first 5 seconds, then longer each time, up to 5 minutes. A successful scan ends this.
 
 Uploaders take turns: the next scan goes to the uploader with the fewest running scans, and then to the one whose last scan started longest ago.
 
-You can restart a worker or ClamAV at any time. The worker gives its files back, and the interrupted scans do not count as failed attempts. After 10 interruptions of the same file, they do.
+You can restart a worker or ClamAV at any time. The worker returns its files, and the interrupted scans do not count as failed attempts. After 10 interruptions of the same file, they count.
 
 See [Configuration](configuration.md#worker) for all settings.
 
@@ -97,17 +97,17 @@ Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. 
 
 ### Archives that ClamAV cannot open
 
-ClamAV calls these files clean without a look at their content. `deploy/packstation.ldb` and `deploy/packstation.yar` make them `UNKNOWN`, also inside other archives. If ClamAV finds a virus in the same file, the result is `MALICIOUS` or `UNKNOWN`, because ClamAV can stop at the first match.
+ClamAV reports these files as clean without checking their content. `deploy/packstation.ldb` and `deploy/packstation.yar` make them `UNKNOWN`, also inside other archives. If ClamAV finds a virus in the same file, the result is `MALICIOUS` or `UNKNOWN`, because ClamAV can stop at the first match.
 
 | Kind | Formats |
 |---|---|
-| Archives | 7z, ARJ, ACE, WIM. ClamAV opens some 7z and ARJ files, but does not say when it fails. |
+| Archives | 7z, ARJ, ACE, WIM. ClamAV opens some 7z and ARJ files, but doesn't report when it fails. |
 | Packages | `.deb` and other `ar` archives, `.rpm` |
 | Compressed files | zstd, LZ4, lzop, lzip, `.lzma`, `.Z`, bzip2 files with several parts, for example from `pbzip2` |
-| ZIP | ZIP files with LZMA, PPMd, XZ or zstd, ZIP64 files, streamed ZIP files behind other data, and ZIP files whose entries and directory do not agree |
+| ZIP | ZIP files with LZMA, PPMd, XZ or zstd, ZIP64 files, streamed ZIP files behind other data, and ZIP files whose entries and directory do not match |
 | Disks | SquashFS, ext, FAT, NTFS, XFS and Btrfs file systems, and qcow2, VMDK, VHD, VHDX and VDI images |
 
-ClamAV treats every format that it does not know as normal data. Brotli files, for example, have no mark that a signature can find, so they are `CLEAN`. The same is true for a streamed ZIP file with other data in front of it and more data behind it, if the file begins like a tar, ISO, OLE, cab, cpio, RAR or ZIP file. It looks like a normal archive with a ZIP file inside.
+ClamAV treats every format that it does not recognize as normal data. Brotli files, for example, have no marker that a signature can match, so they are `CLEAN`. The same is true for a streamed ZIP file with other data in front of it and more data behind it, if the file begins like a tar, ISO, OLE, cab, cpio, RAR or ZIP file. It looks like a normal archive with a ZIP file inside.
 
 Some normal files are `UNKNOWN` because of this:
 
@@ -116,7 +116,7 @@ Some normal files are `UNKNOWN` because of this:
 - ZIP files that a program wrote with ZIP64 sizes although they are small, for example `.npz` files from NumPy.
 - Archives with broken ZIP files inside, for example the source code of Go with its tests.
 
-In HTML and script files above 500 MB, ClamAV does not find code that is written in an unusual way to hide it.
+In HTML and script files above 500 MB, ClamAV does not detect obfuscated code.
 
 ## States
 
@@ -133,7 +133,7 @@ In HTML and script files above 500 MB, ClamAV does not find code that is written
 
 Select **New join token**, or send `POST /api/v1/components/{id}/join-token`. The old token stops working. A worker that has joined keeps its certificate until it joins again.
 
-Use this also if a worker lost its certificate, for example after a new installation of the host.
+Also use this if a worker lost its certificate, for example after a new installation of the host.
 
 To join again, set the new token and restart the worker.
 
@@ -149,11 +149,11 @@ packstation ca replace
 2. Create a new join token for each worker. The command prints their names.
 3. Set the token and restart the worker.
 
-All certificates and join tokens from before stop working. If you still have `ca.pem` in a backup and it was not stolen, restore it instead.
+All previous certificates and join tokens stop working. If you still have `ca.pem` in a backup and it was not stolen, restore it instead.
 
 ## Remove a worker
 
-Select **Remove**, or send `DELETE /api/v1/components/{id}`. Packstation refuses the next request of the worker. If no other worker in contact has one of its scanners, the browser shows a warning.
+Select **Remove**, or send `DELETE /api/v1/components/{id}`. Packstation rejects the next request of the worker. If no other worker in contact has one of its scanners, the browser shows a warning.
 
 ### If a worker was compromised
 

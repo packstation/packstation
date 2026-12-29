@@ -18,7 +18,7 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
     sudo sysctl --system
     ```
 
-    Every user of the host can then open the ports from 443. If you do not want this, change both ports in `nginx.conf` to `8443`, and redirect port 443 in the firewall. With nftables, in `/etc/nftables.conf`:
+    Every user of the host can then open ports 443 and higher. If you do not want this, change both ports in `nginx.conf` to `8443`, and redirect port 443 in the firewall. With nftables, in `/etc/nftables.conf`:
 
     ```text
     table inet packstation {
@@ -37,7 +37,7 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
     PACKSTATION_IMAGE=packstation:1.0.0
     ```
 
-    If you use a registry, name the image by its digest: `registry.example.org/packstation@sha256:...`.
+    If you use a registry, reference the image by its digest: `registry.example.org/packstation@sha256:...`.
 
 4. **Create the key** for [local users](sign-in.md#local-users):
 
@@ -47,7 +47,7 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
     chmod 644 secrets/local-key
     ```
 
-    The user in the container has another ID than you, so the file must be readable for all. The directory protects it on the host.
+    The user in the container has a different ID than your user, so the file must be world-readable. The permissions of the directory protect it on the host.
 
 5. **Add the certificate** as `secrets/tls/tls.crt`, followed by the intermediate certificates, and the private key as `secrets/tls/tls.key`:
 
@@ -82,7 +82,7 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
     sudo loginctl enable-linger "$USER"
     ```
 
-    It starts all your containers that have the restart policy `always`. The tests stop and start the containers in the same way, but do not restart a host.
+    It starts all your containers that have the restart policy `always`.
 
 10. **Open the address.** At `/setup`, use the setup code to choose a password and connect an authenticator app.
 
@@ -114,14 +114,14 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
     docker compose -f compose.main.yaml -f compose.worker.yaml logs -f worker
     ```
 
-    After about a minute, it shows `the scanner works`. Until then, the worker reports that it cannot reach ClamAV.
+    After about a minute, it shows `the scanner works`. Until then, the worker logs that it cannot reach ClamAV.
 
 ### Worker on another host
 
-1. In `compose.main.yaml`, remove the comment in front of `ports`. Set an address that is only reachable for the other host. Run `docker compose -f compose.main.yaml up -d` again.
+1. In `compose.main.yaml`, remove the comment in front of `ports`. Use an address that only the other host can reach. Run `docker compose -f compose.main.yaml up -d` again.
 2. Copy `deploy` to the other host, and run the next commands there in its directory `compose`.
 3. Make the image available on that host: use a registry, or copy it with `docker save` and `docker load`.
-4. Create `.env`. The URL has a name or address of the main instance. It does not have to be in a certificate:
+4. Create `.env`. The URL uses a host name or IP address of the main instance. The certificate doesn't need to include it:
 
     ```bash
     PACKSTATION_IMAGE=packstation:1.0.0
@@ -149,7 +149,7 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
 
 Add workers to scan more files at the same time. Each one is registered on its own and has its own ClamAV. Repeat the steps for a [worker on another host](#worker-on-another-host).
 
-For another worker on the same host, use a second copy of `deploy`. Add a name of its own to the `.env` there:
+For another worker on the same host, use a second copy of `deploy`. Give it its own project name in its `.env`:
 
 ```bash
 COMPOSE_PROJECT_NAME=packstation-worker-2
@@ -157,7 +157,7 @@ COMPOSE_PROJECT_NAME=packstation-worker-2
 
 If the main instance is on this host too, and Podman 5 runs as a normal user, set `PACKSTATION_WORKER_URL=https://host.containers.internal:9443`: a container cannot reach the address of its own host there.
 
-When a worker stops, the others do its scans. To let one worker scan more files instead, see [Files at the same time](workers.md#files-at-the-same-time).
+When a worker stops, the others take over its scans. To let one worker scan more files instead, see [Files at the same time](workers.md#files-at-the-same-time).
 
 > [!NOTE]
 > The main instance doesn't support multiple replicas yet, so run only one. Rate limits and session refresh still rely on in-memory state. Replica support is planned.
@@ -166,7 +166,7 @@ When a worker stops, the others do its scans. To let one worker scan more files 
 
 The files in [deploy/kube](../deploy/kube) start the same containers with `podman kube play`, without Compose. They were tested without root with Podman 4.9 and 5.7, and with Podman 6.1 and SELinux on Fedora 45. Settings, secrets and the versions of the images stay in `deploy/compose`, so keep both directories.
 
-1. **Prepare the host** with steps 1 to 6 of [Start Packstation](#start-packstation). Make changes for `compose.main.yaml` in `deploy/kube/main.yaml`.
+1. **Prepare the host** with steps 1 to 6 of [Start Packstation](#start-packstation). Where those steps change `compose.main.yaml`, change `deploy/kube/main.yaml` instead.
 
 2. **Create the first admin.** Run this and the next commands in `deploy/kube`:
 
@@ -202,7 +202,7 @@ For the other parts of this guide, use these commands:
 | `ports` in `compose.main.yaml` | `ports` in `main.yaml` |
 | `COMPOSE_PROJECT_NAME` in `.env` | `PACKSTATION_NAME` in `.env` |
 
-`./play.sh main` starts the database, `main` and nginx again, also when nothing has changed. Uploads and downloads that are running then stop. `./play.sh down` removes the containers and keeps the volumes.
+`./play.sh main` starts the database, `main` and nginx again, also when nothing has changed. This stops running uploads and downloads. `./play.sh down` removes the containers and keeps the volumes.
 
 For a second instance on the same host, set another `PACKSTATION_NAME` in its `.env`. Otherwise it replaces the containers of the first one.
 
@@ -236,7 +236,7 @@ real_ip_header   X-Forwarded-For;
 Make sure that your proxy passes uploads and downloads on without storing them first, and has no time limit for a whole request. It must replace `X-Forwarded-For`, or add the address of the client at its end.
 
 > [!WARNING]
-> Check the IP address in a new [audit event](audit-events.md) from another computer. If all users have the same address, failed sign-ins of one user block the others. This happens with Podman without root when a container publishes a port: every client gets the address of the container.
+> Check the IP address in a new [audit event](audit-events.md) from another computer. If all users have the same address, failed sign-ins of one user block the others. This happens with Podman without root when a container publishes a port: every client appears with the address of the container.
 
 ## Networks
 
@@ -250,7 +250,7 @@ Make sure that your proxy passes uploads and downloads on without storing them f
 | `signatures` | The internet, to download signatures |
 | `database`, `migrate` | No network |
 
-nginx reaches `main` over a Unix socket. It is the only container that can use it, so `main` trusts the address of the client that nginx sends.
+nginx reaches `main` over a Unix socket. Only nginx can use this socket, so `main` trusts the client address that nginx sends.
 
 `main` and `migrate` reach the database over another socket. PostgreSQL checks the user of the operating system, so there is no password. Only `migrate` can log in as the owner of the tables. `main` cannot change audit events.
 
@@ -267,7 +267,7 @@ If a host has no access to the internet, copy `daily.cvd`, `main.cvd` and `bytec
 - [ ] The first admin has signed in, and a second admin exists.
 - [ ] A test upload has the result `CLEAN`, and the [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/) is rejected.
 - [ ] [Audit events](audit-events.md) are exported to another system.
-- [ ] You get an alert when files wait or a worker is down. See [Monitoring](monitoring.md).
+- [ ] You get an alert when files are waiting or a worker is down. See [Monitoring](monitoring.md).
 - [ ] The [upload limits](configuration.md#uploads) fit your disk.
 - [ ] You have restored a backup once.
 
@@ -285,7 +285,7 @@ If you use a database or an S3 server on another host, also check that `sslmode`
 > [!WARNING]
 > Keep the two keys in another place than the database. Together, `local-key` and the database contain the second factor of every local user.
 
-Back up the database first, and the files after it. Then every file that the database knows is in the backup.
+Back up the database first, and the files after it. This way, the backup contains every file that the database references.
 
 ```bash
 umask 077 # only you can read the new file
@@ -312,7 +312,7 @@ A restored database is out of date: users that you blocked after the backup can 
     docker compose -f compose.main.yaml run --rm main restored
     ```
 
-    The command asks before it changes anything. In a script, use `--yes`. With `podman kube play`, always use it: `./play.sh run restored --yes`, because that container cannot ask. The command ends all browser sessions, join tokens and setup codes, stops releases that were not complete, and pauses all others. The output lists the admins of the restored database.
+    The command asks for confirmation before it changes anything. In a script, use `--yes`. With `podman kube play`, always use it: `./play.sh run restored --yes`, because that container can't prompt you. The command invalidates all browser sessions, join tokens and setup codes, stops unfinished releases, and pauses all other releases. The output lists the admins of the restored database.
 
 3. **Block former admins.** An admin that you removed after the backup is an admin again. Repeat for each one:
 
@@ -326,7 +326,7 @@ A restored database is out of date: users that you blocked after the backup can 
     docker compose -f compose.main.yaml up -d
     ```
 
-    Everyone except admins sees that Packstation was restored. Their API requests, and those of service accounts, get `503` with `restore_mode`. Uploads, scans, releases and downloads are paused, also for admins.
+    Everyone except admins gets a notice that Packstation was restored. Their API requests, and those of service accounts, get `503` with `restore_mode`. Uploads, scans, releases and downloads are paused, also for admins.
 
 5. **Find the lost changes** in the exported events. `since` is the time from step 2:
 
@@ -351,19 +351,19 @@ A restored database is out of date: users that you blocked after the backup can 
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' https://packstation.example.org/api/v1/restore/finish -d "{\"restored_at\": $at}"
     ```
 
-    Packstation continues without a restart. Files that were uploaded after the backup have to be uploaded again, and files that were released after it need a new release. Packstation deletes the old copies from quarantine and the release store after one day. Until then, the log says once an hour how many there are. If you do not expect them, check that the volumes and the database belong together.
+    Packstation continues without a restart. Files that were uploaded after the backup have to be uploaded again, and files that were released after it need a new release. Packstation deletes the old copies from quarantine and the release store after one day. Until then, Packstation logs the number of these files once an hour. If you do not expect them, check that the volumes and the database belong together.
 
-7. **Confirm the releases:** a releaser [confirms or revokes](release-queue.md#confirm-releases-after-a-restore) each release from before the backup. An admin can also [confirm all at once](release-queue.md#confirm-all-releases). Until then, nobody can download these files.
+7. **Confirm the releases:** a releaser [confirms or revokes](release-queue.md#confirm-releases-after-a-restore) each release from before the backup. An admin can also [confirm all at once](release-queue.md#confirm-all-releases). Until then, these files can't be downloaded.
 
-    Decisions from after the backup are lost: a file that was rejected waits for a release again, and one that was released again and then revoked is only expired. No such file is released without a person. Before the first release, compare with the events from step 5, and reject these files again.
+    Decisions made after the backup are lost: a file that was rejected is waiting for release again, and a file that was released again and then revoked only shows as expired. Packstation doesn't release any of these files without a manual decision. Before the first release, compare with the events from step 5, and reject these files again.
 
-    After step 6, Packstation evaluates all waiting files again in the background. A release request with an `evaluation_id` from before that returns `409 evaluation_outdated`. Check the file again before you repeat the request: it can have been rejected after the backup.
+    After step 6, Packstation evaluates all waiting files again in the background. A release request with an `evaluation_id` from before that returns `409 evaluation_outdated`. Check the file again before you repeat the request: it may have been rejected after the backup.
 
-    The audit event `instance.finish_restore` says how many releases are paused, and how many of them have lost their file: `paused_releases` and `missing_files`. For each lost file there is an event `release.file_missing`. If many are missing, check first that the right volume is in use. `missing_files` is `null` if the storage did not answer.
+    The audit event `instance.finish_restore` contains the number of paused releases (`paused_releases`) and the number of those with a missing file (`missing_files`). For each lost file there is an event `release.file_missing`. If many are missing, check first that the right volume is in use. `missing_files` is `null` if the storage did not respond.
 
-    In the event `instance.restore`, `paused_releases` also counts releases that have expired since the backup. Nobody has to confirm these. `paused_releases_expired` says how many there are.
+    In the event `instance.restore`, `paused_releases` also counts releases that have expired since the backup. You don't need to confirm these. `paused_releases_expired` contains their number.
 
-**If the log says that more than 100 files have no record in the database,** `main` was not running in the week after step 6, or the storage does not belong to this database. Packstation then deletes none of these files. Check first that the volumes and the database are the right ones. Then let Packstation delete them after one more day:
+**If the log shows that more than 100 files have no record in the database,** `main` was not running in the week after step 6, or the storage does not belong to this database. Packstation then deletes none of these files. Check first that the volumes and the database are the right ones. Then let Packstation delete them after one more day:
 
 ```bash
 docker compose -f compose.main.yaml exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
@@ -372,17 +372,17 @@ docker compose -f compose.main.yaml exec -T database psql -d packstation -c 'UPD
 Restore mode should not last longer than a week. Workers cannot renew their certificates meanwhile, and have to join again if one expires.
 
 > [!WARNING]
-> If you skip step 2, `main` does not start: `the database was restored from a dump or moved to another server: run packstation restored first`. Packstation does not notice a restored copy of the volume or a snapshot of the host. Always run step 2 before `main` starts then.
+> If you skip step 2, `main` does not start: `the database was restored from a dump or moved to another server: run packstation restored first`. Packstation does not detect a restored copy of the volume or a snapshot of the host. In those cases, always run step 2 before `main` starts.
 
 ### Move the database
 
-A dump and restore for a new server or a new major version of PostgreSQL looks like a restore, and so does `pg_upgrade`. Remove the containers with `docker compose -f compose.main.yaml down` before you begin. Then run this instead of step 2:
+Packstation treats a dump and restore for a new server or a new major version of PostgreSQL like a restore, and `pg_upgrade` too. Remove the containers with `docker compose -f compose.main.yaml down` before you begin. Then run this instead of step 2:
 
 ```bash
 docker compose -f compose.main.yaml run --rm main restored --moved
 ```
 
-Nothing is ended, and restore mode stays off. A standby that takes over needs no command.
+This doesn't invalidate or stop anything, and restore mode stays off. You don't need to run a command when a standby takes over.
 
 ## Update
 
@@ -392,4 +392,4 @@ Nothing is ended, and restore mode stays off. A standby that takes over needs no
 4. Run `docker compose -f compose.main.yaml -f compose.worker.yaml up -d`, or without `compose.worker.yaml` if you do not use it on this host. `migrate` updates the tables before `main` starts.
 5. Update the workers on other hosts one by one. Copy the new `deploy` there too, set the new version in `.env`, and run `docker compose -f compose.worker.yaml up -d`. Wait until the log shows `the scanner works` before you update the next one.
 
-Always update the main instance first. A worker of the release before keeps working, but update it soon: it can miss something that a newer one reports.
+Always update the main instance first. A worker from the previous release keeps working, but update it soon: it can miss things that a newer worker reports.

@@ -1,6 +1,6 @@
 # Monitoring
 
-Packstation and its workers show metrics for Prometheus on a port of their own. It is off by default.
+Packstation and its workers expose metrics for Prometheus on a port of their own. It is off by default.
 
 ## Turn on metrics
 
@@ -34,14 +34,14 @@ Packstation and its workers show metrics for Prometheus on a port of their own. 
 > [!WARNING]
 > The port has no sign-in and no TLS. Open it only to Prometheus, on an internal network.
 
-The metrics contain no names of users, files, groups or workers, no IDs and no addresses. The values are read at most once in 10 seconds.
+The metrics contain no names of users, files, groups or workers, no IDs and no addresses. Packstation reads the values at most once every 10 seconds.
 
 ## Packstation
 
 | Metric | Labels | Description |
 |---|---|---|
-| `packstation_dependency_up` | `dependency`: `database`, `quarantine`, `release` | `1`, or `0` if it did not respond within 5 seconds. Without the database, the metrics that come from it are missing. The log has the reason. |
-| `packstation_identity_provider_up` | `provider`: `default` for `auth.oidc`, otherwise the `id` | `0` if users of the identity provider can't sign in because its issuer or its group prefix doesn't match the database. The log has the reason. Doesn't check the connection. |
+| `packstation_dependency_up` | `dependency`: `database`, `quarantine`, `release` | `1`, or `0` if it did not respond within 5 seconds. Without the database, the metrics that are read from it are missing. The log shows the reason. |
+| `packstation_identity_provider_up` | `provider`: `default` for `auth.oidc`, otherwise the `id` | `0` if users of the identity provider can't sign in because its issuer or its group prefix doesn't match the database. The log shows the reason. Doesn't check the connection. |
 | `packstation_jobs` | `kind`, `scanner`, `status`: `waiting`, `running` | Length of the queue. `kind` is `scan` or `release`. |
 | `packstation_job_oldest_waiting_seconds` | `kind`, `scanner` | Age of the oldest waiting job |
 | `packstation_job_failed_attempts_total` | `kind`, `scanner` | Failed attempts since the start, also those that were repeated |
@@ -51,13 +51,13 @@ The metrics contain no names of users, files, groups or workers, no IDs and no a
 | `packstation_audit_export_oldest_seconds` | | Age of the oldest [audit event](audit-events.md#export-events) that is not exported yet |
 | `packstation_self_release_grants` | | Grants of the role `self_release`, with which users can release their own uploads |
 
-If a reverse proxy has TLS, there is no `tls`. Monitor the certificate of the proxy instead.
+If a reverse proxy terminates TLS, there is no `tls` certificate. Monitor the certificate of the proxy instead.
 
 ## Worker
 
 | Metric | Labels | Description |
 |---|---|---|
-| `packstation_scanner_up` | `scanner` | `1` if the scanner works, otherwise `0`. The log has the reason. |
+| `packstation_scanner_up` | `scanner` | `1` if the scanner works, otherwise `0`. The log shows the reason. |
 | `packstation_signature_age_seconds` | `scanner` | Age of the signatures |
 | `packstation_scans_total` | `scanner`, `verdict` | Scanned files since the start |
 | `packstation_scan_duration_seconds` | `scanner` | Histogram of the scan times |
@@ -80,7 +80,7 @@ The worker from [deploy](../deploy) has only internal networks, so it cannot pub
 
 ## Alerts
 
-These rules are a start. Save them as a file, and add it to `rule_files` in `prometheus.yml`:
+Use these rules as a starting point. Save them as a file, and add it to `rule_files` in `prometheus.yml`:
 
 ```yaml
 groups:
@@ -115,5 +115,5 @@ groups:
 ```
 
 - **Signatures:** the default policy does not accept a scan with signatures older than 48 hours. If you change `scanners.maxSignatureAge.clamav`, change the alert too.
-- **Certificates:** a worker renews its certificate 10 days before the end, so an alert means that this does not work. See [Replace the CA](workers.md#replace-the-ca) for the CA.
-- **Own uploads:** if this must never be possible, also alert on `packstation_self_release_grants > 0`.
+- **Certificates:** a worker renews its certificate 10 days before the end, so an alert means that the renewal fails. See [Replace the CA](workers.md#replace-the-ca) for the CA.
+- **Own uploads:** if users must never be able to release their own uploads, also alert on `packstation_self_release_grants > 0`.
