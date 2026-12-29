@@ -311,9 +311,9 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 			if from := g.From(); from != "" {
 				name += ", uploads from " + from
 			}
-			page.Uses = append(page.Uses, use{name, "/access#" + g.ID})
+			page.Uses = append(page.Uses, use{name, g.Entry()})
 		} else if g.Uploads != nil && slices.ContainsFunc(g.Uploads.Groups, func(from group) bool { return from.Name == page.Name }) {
-			page.Uses = append(page.Uses, use{name + " of " + g.Name() + ", for uploads from this group", "/access#" + g.ID})
+			page.Uses = append(page.Uses, use{name + " of " + g.Name() + ", for uploads from this group", g.Entry()})
 		}
 	}
 	for _, g := range page.Grants {

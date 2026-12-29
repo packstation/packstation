@@ -113,7 +113,7 @@ func TestShowGroup(t *testing.T) {
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/groups/grp_1")
 	has(t, "group", w.Body.String(), "Team &lt;b&gt;", `<span class="tag">Local</span>`, "[U&#43;202E]Lab", "0f-ee", `href="/access/groups/grp_1?remove=mbr_2" aria-label="Remove [U&#43;202E]Lab"`, `href="/access/users/u-9"`,
-		`<a href="/access#g-1">Releaser, uploads from ops</a>`, `<a href="/access#g-2">Releaser of ops, for uploads from this group</a>`, "Policy", "Active releases", "Service accounts, as responsible")
+		`<a href="/access/roles/releaser?entry=g-1#g-1">Releaser, uploads from ops</a>`, `<a href="/access/roles/releaser?entry=g-2#g-2">Releaser of ops, for uploads from this group</a>`, "Policy", "Active releases", "Service accounts, as responsible")
 	hasNot(t, "group", w.Body.String(), "#g-3", "#g-4", "<dialog")
 	in := ask(h, "GET", "/access/groups/grp_1?delete").Body.String()
 	has(t, "in use", in, "This group is still in use")

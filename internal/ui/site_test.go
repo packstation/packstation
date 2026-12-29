@@ -60,13 +60,18 @@ func TestWithTheServer(t *testing.T) {
 	client.Jar = jar
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-	do := func(method, path, from string) (int, string, string) {
+	do := func(method, path, from string, form ...url.Values) (int, string, string) {
 		t.Helper()
-		r, err := http.NewRequestWithContext(t.Context(), method, s.URL+path, http.NoBody)
+		body := ""
+		if len(form) > 0 {
+			body = form[0].Encode()
+		}
+		r, err := http.NewRequestWithContext(t.Context(), method, s.URL+path, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
 		r.Header.Set("Accept", "text/html")
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		if method == http.MethodPost {
 			r.Header.Set("Sec-Fetch-Site", from)
 		}
@@ -75,11 +80,11 @@ func TestWithTheServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = res.Body.Close() }()
-		body, err := io.ReadAll(res.Body)
+		answer, err := io.ReadAll(res.Body)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res.StatusCode, res.Header.Get("Location"), string(body)
+		return res.StatusCode, res.Header.Get("Location"), string(answer)
 	}
 
 	_, signIn, _ := do("GET", "/access", "")
@@ -93,33 +98,29 @@ func TestWithTheServer(t *testing.T) {
 		t.Fatalf("callback: %d %s %s", status, back, body)
 	}
 
-	revoke := regexp.MustCompile(`href="(/access\?revoke=([\w-]+))"[^>]*aria-label="Revoke Submitter from Everyone"`)
-	_, _, body = do("GET", "/access", "")
-	if revoke.MatchString(body) || !strings.Contains(body, "Allow uploads for everyone") {
+	const role = "/access/roles/submitter"
+	revoke := regexp.MustCompile(`name="revoke" value="([\w-]+)"`)
+	if _, _, body = do("GET", role, ""); !strings.Contains(body, `<small>Off</small>`) {
 		t.Fatalf("before: %s", body)
 	}
-	if status, _, body = do("POST", "/access/everyone", "cross-site"); status != http.StatusForbidden {
+	if status, _, body = do("POST", role+"/edit", "cross-site", url.Values{"everyone": {"yes"}}); status != http.StatusForbidden {
 		t.Fatalf("form on another site: %d %s", status, body)
 	}
-	if status, _, body = do("POST", "/access/everyone", "same-origin"); status != http.StatusSeeOther {
+	if status, _, body = do("POST", role+"/edit", "same-origin", url.Values{"everyone": {"yes"}}); status != http.StatusSeeOther {
 		t.Fatalf("allow: %d %s", status, body)
 	}
-	_, _, body = do("GET", "/access", "")
+	_, _, body = do("GET", role+"/edit?draft=yes&ask=yes", "")
 	found := revoke.FindStringSubmatch(body)
-	if found == nil {
+	if found == nil || !strings.Contains(body, "<dialog open") {
 		t.Fatalf("after: %s", body)
 	}
-	if _, _, body = do("GET", found[1], ""); !strings.Contains(body, "<dialog open") {
-		t.Errorf("question: %s", body)
-	}
-	target := "/access/grants/" + found[2] + "/revoke"
-	if status, _, body = do("POST", target, "cross-site"); status != http.StatusForbidden {
+	if status, _, body = do("POST", role+"/edit", "cross-site", url.Values{"revoke": {found[1]}}); status != http.StatusForbidden {
 		t.Errorf("form on another site: %d %s", status, body)
 	}
-	if status, _, body = do("POST", target, "same-origin"); status != http.StatusSeeOther {
+	if status, _, body = do("POST", role+"/edit", "same-origin", url.Values{"revoke": {found[1]}}); status != http.StatusSeeOther {
 		t.Errorf("revoke: %d %s", status, body)
 	}
-	if _, _, body = do("GET", "/access", ""); revoke.MatchString(body) {
+	if _, _, body = do("GET", role, ""); !strings.Contains(body, `<small>Off</small>`) {
 		t.Errorf("still there: %s", body)
 	}
 

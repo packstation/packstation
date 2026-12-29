@@ -21,11 +21,11 @@ Downloads do not need a role. They depend on the users and groups a file was rel
 
 ## Manage roles in the browser
 
-Open **Administration > Roles**. The page lists all grants by role. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+Open **Administration > Roles**. The page lists the roles and who has them. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
 - **Assign Role** creates a grant for a group or a user.
-- The bin next to a grant revokes it after you confirm. It has no effect on the other grants of the group or user.
-- **Allow** next to "Everyone" grants the `submitter` role to the group [`local:everyone`](#default-role).
+- **To revoke grants,** select the role and then **Edit**. Select the bin next to each grant, then **Save**. Other grants of the group or user stay.
+- **To let all users upload files,** select **Submitter** and then **Edit**. **Everyone can upload files** grants the role to the group [`local:everyone`](#default-role).
 
 In the form of **Assign Role**:
 

@@ -404,6 +404,45 @@ func TestBlock(t *testing.T) {
 	}
 }
 
+func TestGrantSaysWhoIsBlocked(t *testing.T) {
+	db := dbtest.New(t)
+	ada, eve := identify(t, db, auth.Token{Subject: "ada"}), identify(t, db, auth.Token{Subject: "eve"})
+	if _, err := Block(t.Context(), db, eve.ID, true, operator); err != nil {
+		t.Fatal(err)
+	}
+	byEve := audit.Source{Actor: audit.Actor{Type: audit.User, ID: eve.ID, Name: "Eve", Source: "https://sso"}, CorrelationID: "c"}
+	want := map[string]bool{}
+	for _, tt := range []struct {
+		n       NewGrant
+		by      audit.Source
+		blocked bool
+	}{
+		{NewGrant{Role: "auditor", UserID: eve.ID}, operator, true},
+		{NewGrant{Role: "auditor", UserID: ada.ID}, operator, false},
+		{NewGrant{Role: "auditor", Group: "g"}, operator, false},
+		{NewGrant{Role: "releaser", UserID: ada.ID}, byEve, false},
+	} {
+		var g Grant
+		err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
+			g, err = AddGrant(t.Context(), tx, tt.n, tt.by)
+			return err
+		})
+		if err != nil || g.Blocked != tt.blocked {
+			t.Errorf("after creating %+v: blocked %v, %v", tt.n, g.Blocked, err)
+		}
+		want[g.ID] = tt.blocked
+	}
+	list, err := ListGrants(t.Context(), db, nil, 10)
+	if err != nil || len(list) != len(want) {
+		t.Fatalf("%d grants, %v, want %d", len(list), err, len(want))
+	}
+	for _, g := range list {
+		if blocked, ok := want[g.ID]; !ok || g.Blocked != blocked {
+			t.Errorf("in the list: %+v", g)
+		}
+	}
+}
+
 // A user who makes changes all the time is blocked at once, and so is everything else that ends their rights. The block
 // still waits for a change that runs.
 func TestBlockDuringChanges(t *testing.T) {

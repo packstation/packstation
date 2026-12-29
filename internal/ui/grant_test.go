@@ -82,7 +82,7 @@ func TestGiveRole(t *testing.T) {
 		}
 		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: tt.grants, give: saved, "DELETE /api/v1/grants/g-7": "204"})
 		w := send(h, "/access/new", values(t, tt.form))
-		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/access#g-9" {
+		if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/access/roles/"+values(t, tt.form).Get("role")+"?given=g-") {
 			t.Errorf("%s: %d %v\n%s", name, w.Code, w.Header(), text(w))
 		}
 		if got := f.changes(); got != tt.want {

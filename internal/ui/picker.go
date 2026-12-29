@@ -250,3 +250,11 @@ func extraGrant(grants []grant, e entry, right string) *grant {
 	}
 	return nil
 }
+
+// holder is who has the role.
+func (g grant) holder() entry {
+	if g.User != nil {
+		return entry{ID: g.User.ID}
+	}
+	return entry{Group: true, ID: g.Group.Name}
+}

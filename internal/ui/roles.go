@@ -1,0 +1,405 @@
+package ui
+
+import (
+	"cmp"
+	"errors"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+func roleAddress(id string) string { return "/access/roles/" + url.PathEscape(id) }
+
+// Entry is the address of the row on the page of the role, also if it is not on the first page of the list.
+func (g grant) Entry() string {
+	return roleAddress(g.Role) + "?" + url.Values{"entry": {g.ID}}.Encode() + "#" + url.PathEscape(g.ID)
+}
+
+// givenAddress is the page of the role that says that the entry is new. It starts at the top, where it says so.
+func givenAddress(role, id string) string {
+	return roleAddress(role) + "?" + url.Values{"given": {id}}.Encode()
+}
+
+// Address is the page of the role.
+func (r role) Address() string { return roleAddress(r.ID) }
+
+// Shown are the entries on the page of all roles. Those with the most rights are never cut.
+func (r role) Shown() []grant {
+	if r.Risk || r.ID == "admin" || len(r.Grants) <= shortList {
+		return r.Grants
+	}
+	return r.Grants[:shortList]
+}
+
+// Holders counts who has the role, for a long list.
+func (r role) Holders() string {
+	groups := 0
+	for _, g := range r.Grants {
+		if g.User == nil {
+			groups++
+		}
+	}
+	var parts []string
+	for _, n := range []struct {
+		of   int
+		what string
+	}{{groups, "group"}, {len(r.Grants) - groups, "user"}} {
+		if n.of > 0 {
+			parts = append(parts, plural(n.of, n.what))
+		}
+	}
+	return list(parts)
+}
+
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return strconv.Itoa(n) + " " + what + "s"
+}
+
+// roles are all roles with their entries, groups first.
+func (v *visit) roles() ([]role, []grant, error) {
+	grants, err := v.grants()
+	if err != nil {
+		return nil, nil, err
+	}
+	all := roles()
+	for i := range grants {
+		g := &grants[i]
+		at := slices.IndexFunc(all, func(r role) bool { return r.ID == g.Role })
+		if at < 0 { // a role that this page does not know yet must not be hidden
+			all = append(all, role{ID: g.Role, Name: g.Role})
+			at = len(all) - 1
+		}
+		r := &all[at]
+		g.RoleName = r.Name
+		if r.ForEveryone && g.Group != nil && g.Group.Name == everyone && !g.Expired {
+			r.Everyone = g
+		} else {
+			r.Grants = append(r.Grants, *g)
+		}
+	}
+	for i := range all {
+		slices.SortStableFunc(all[i].Grants, func(a, b grant) int {
+			if (a.User == nil) != (b.User == nil) {
+				if a.User == nil {
+					return -1
+				}
+				return 1
+			}
+			return cmp.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name()))
+		})
+	}
+	return all, grants, nil
+}
+
+func (u *ui) showAccess(v *visit) error {
+	all, _, err := v.roles()
+	if err != nil {
+		return err
+	}
+	// These parts warn. They say nothing while nobody has the right.
+	all = slices.DeleteFunc(all, func(r role) bool { return r.Risk && len(r.Grants) == 0 })
+	return v.show(http.StatusOK, "access", "Roles", all)
+}
+
+// rolePage is one role and who has it.
+type rolePage struct {
+	role
+	listing
+	Rows  []grant // of Grants, those on this page
+	Given *grant  // the entry that was just saved
+	Extra string  // the right that its holder has with it
+	Saved int     // changes that were just saved
+	Gone  int     // entries that somebody else has revoked before this person did
+}
+
+// Start reports whether this is the start of the whole list, where Everyone stands.
+func (p rolePage) Start() bool { return p.Search == "" && p.page == 1 }
+
+// rolePage reads the role in the address, and all grants.
+func (v *visit) rolePage() (rolePage, []grant, error) {
+	all, grants, err := v.roles()
+	if err != nil {
+		return rolePage{}, nil, err
+	}
+	at := slices.IndexFunc(all, func(r role) bool { return r.ID == v.r.PathValue("role") })
+	if at < 0 {
+		return rolePage{}, nil, &refusal{Status: http.StatusNotFound, Code: "not_found"}
+	}
+	return rolePage{role: all[at], listing: v.list(all[at].Address(), "Name", "entries")}, grants, nil
+}
+
+func (p *rolePage) cut() {
+	p.Rows = cut(&p.listing, p.Grants, func(g grant) []string { return []string{g.Name(), g.Value()} })
+}
+
+func (u *ui) showRole(v *visit) error {
+	p, grants, err := v.rolePage()
+	if err != nil {
+		return err
+	}
+	q := v.r.URL.Query()
+	id := cmp.Or(q.Get("given"), q.Get("entry"))
+	if at := slices.IndexFunc(p.Grants, func(g grant) bool { return g.ID == id }); at >= 0 && p.Search == "" {
+		p.page = at/onPage + 1
+		if q.Has("given") {
+			p.Given = &p.Grants[at]
+			if x := extraOf(p.ID); x != nil && extraGrant(grants, p.Given.holder(), x.ID) != nil {
+				p.Extra = roles()[slices.IndexFunc(roles(), func(r role) bool { return r.ID == x.ID })].Name
+			}
+		}
+	} else if q.Has("given") && p.Everyone != nil && p.Everyone.ID == id {
+		p.Given = p.Everyone
+	}
+	p.cut()
+	p.Saved, _ = strconv.Atoi(q.Get("saved"))
+	p.Gone, _ = strconv.Atoi(q.Get("gone"))
+	return v.show(http.StatusOK, "role", p.Name, p)
+}
+
+// roleDraft is a role while it is edited. The address of the page holds everything that is not saved yet, so that a search, another
+// page of the list and the way back from the question keep it.
+type roleDraft struct {
+	rolePage
+	ToEveryone bool     // Everyone has the role after Save
+	Except     []string // the sources whose users are not in Everyone
+	Marked     map[string]bool
+	Away       []grant // marked, but not on this page of the list
+	Searched   bool    // the person has just used the search
+	Next       int     // 0: there is no next page
+	Question   *roleQuestion
+	Failed     string // the last Save did not do everything
+	Why        string
+}
+
+// Changed reports whether something is not saved yet.
+func (d *roleDraft) Changed() bool { return len(d.Marked) > 0 || d.ToEveryone != (d.Everyone != nil) }
+
+// Others names those in Away. A long list is cut.
+func (d *roleDraft) Others() string {
+	var names []string
+	for i, g := range d.Away {
+		if i == shortList && len(d.Away) > shortList+1 {
+			names = append(names, strconv.Itoa(len(d.Away)-i)+" more")
+			break
+		}
+		names = append(names, g.Name())
+	}
+	return list(names)
+}
+
+// Page is the number of this part of the list.
+func (d *roleDraft) Page() int { return d.page }
+
+// Here is the address of the draft, without the question.
+func (d *roleDraft) Here() string {
+	q := url.Values{"draft": {"yes"}}
+	if d.ToEveryone {
+		q.Set("everyone", "yes")
+	}
+	if d.Search != "" {
+		q.Set("q", d.Search)
+	}
+	if d.page > 1 {
+		q.Set("page", strconv.Itoa(d.page))
+	}
+	for _, g := range d.Grants {
+		if d.Marked[g.ID] {
+			q.Add("revoke", g.ID)
+		}
+	}
+	return d.Address() + "/edit?" + q.Encode()
+}
+
+// roleQuestion lists what Save does.
+type roleQuestion struct {
+	Give            bool // to everyone
+	Revoke          []lostGrant
+	LastAdmin, Mine bool
+}
+
+type lostGrant struct {
+	grant
+	Also string // what ends too
+}
+
+func (d *roleDraft) read(in url.Values) {
+	if d.ToEveryone = d.Everyone != nil; in.Get("draft") != "" {
+		d.ToEveryone = d.ForEveryone && in.Get("everyone") != ""
+	}
+	d.Marked = map[string]bool{}
+	for _, g := range d.Grants {
+		if slices.Contains(in["revoke"], g.ID) {
+			d.Marked[g.ID] = true
+		}
+	}
+	d.Gone = len(in["revoke"]) - len(d.Marked)
+	d.Searched = in.Has("at") && !in.Has("page") && !in.Has("ask")
+	if in.Has("clear") {
+		d.Search = ""
+	}
+	if at, _ := strconv.Atoi(in.Get("at")); at > 0 && in.Get("page") == "" && in.Has("ask") {
+		d.page = at
+	}
+}
+
+func (d *roleDraft) draw(v *visit, status int) error {
+	if d.ForEveryone {
+		var sources struct {
+			Items []struct {
+				Name, Source *string
+				Settings     *struct{ Everyone *bool } // nil: not set, so they are in it
+			} `json:"items"`
+		}
+		if err := v.call(http.MethodGet, "/api/v1/sign-in-sources", nil, &sources); err != nil {
+			return err
+		}
+		for _, s := range sources.Items {
+			if name := cmp.Or(s.Name, s.Source); s.Settings != nil && s.Settings.Everyone != nil && !*s.Settings.Everyone && name != nil {
+				d.Except = append(d.Except, visible(*name))
+			}
+		}
+	}
+	d.cut()
+	if d.ToMore != "" {
+		d.Next = d.page + 1
+	}
+	for _, g := range d.Grants {
+		if d.Marked[g.ID] && !slices.ContainsFunc(d.Rows, func(o grant) bool { return o.ID == g.ID }) {
+			d.Away = append(d.Away, g)
+		}
+	}
+	return v.show(status, "role-edit", "Edit "+d.Name, d)
+}
+
+func (u *ui) showRoleEdit(v *visit) error {
+	p, grants, err := v.rolePage()
+	if err != nil {
+		return err
+	}
+	d, in := &roleDraft{rolePage: p}, v.r.URL.Query()
+	d.read(in)
+	if !in.Has("ask") {
+		return d.draw(v, http.StatusOK)
+	}
+	if !d.Changed() {
+		return v.goTo(d.Address() + outcome(0, d.Gone))
+	}
+	var gone []grant
+	if d.Everyone != nil && !d.ToEveryone {
+		gone = append(gone, *d.Everyone)
+	}
+	for _, g := range d.Grants {
+		if d.Marked[g.ID] {
+			gone = append(gone, g)
+		}
+	}
+	d.Question = &roleQuestion{Give: d.Everyone == nil && d.ToEveryone}
+	for _, g := range gone {
+		d.Question.Revoke = append(d.Question.Revoke, lostGrant{g, alsoLost(g, gone, grants)})
+	}
+	d.Question.LastAdmin, d.Question.Mine = v.losses(gone, grants)
+	return d.draw(v, http.StatusOK)
+}
+
+// outcome tells the page of the role what Save did.
+func outcome(saved, gone int) string {
+	q := url.Values{}
+	if saved > 0 {
+		q.Set("saved", strconv.Itoa(saved))
+	}
+	if gone > 0 {
+		q.Set("gone", strconv.Itoa(gone))
+	}
+	if len(q) == 0 {
+		return ""
+	}
+	return "?" + q.Encode()
+}
+
+// saveRole does what the question has listed, and nothing else: one request for each change, those that take a right away first.
+func (u *ui) saveRole(v *visit) error {
+	in, err := v.form()
+	if err != nil {
+		return err
+	}
+	p, grants, err := v.rolePage()
+	if err != nil {
+		return err
+	}
+	var revoke []grant
+	for _, g := range grants {
+		if g.Role == p.ID && slices.Contains(in["revoke"], g.ID) {
+			revoke = append(revoke, g)
+		}
+	}
+	// This person may lose the right to go on.
+	slices.SortStableFunc(revoke, func(a, b grant) int {
+		if v.me.holds(a) == v.me.holds(b) {
+			return 0
+		}
+		if v.me.holds(b) {
+			return -1
+		}
+		return 1
+	})
+	give, gone, done := in.Get("everyone") != "" && p.ForEveryone, len(in["revoke"])-len(revoke), 0
+	for _, g := range revoke {
+		err = v.call(http.MethodDelete, "/api/v1/grants/"+url.PathEscape(g.ID), nil, nil)
+		if isRefusal(err, "not_found") { // somebody else was faster
+			gone++
+			err = nil
+			continue
+		}
+		if err != nil {
+			break
+		}
+		done++
+	}
+	if err == nil && give {
+		err = v.call(http.MethodPost, "/api/v1/grants", grantRequest{Role: p.ID, Group: everyone}, nil)
+		if err == nil {
+			done++
+		} else if isRefusal(err, "already_exists") {
+			err = nil
+		}
+	}
+	if err != nil {
+		return u.roleNotSaved(v, err, in, done)
+	}
+	if last, mine := v.losses(revoke, grants); p.ID == "admin" && (last || mine) && slices.ContainsFunc(revoke, v.me.holds) {
+		return v.goTo("/")
+	}
+	return v.goTo(p.Address() + outcome(done, gone))
+}
+
+// roleNotSaved shows the draft again with what is left to do.
+func (u *ui) roleNotSaved(v *visit, err error, in url.Values, done int) error {
+	var no *refusal
+	if !errors.As(err, &no) || no.Status == http.StatusUnauthorized || no.Status == http.StatusForbidden {
+		return err
+	}
+	p, _, again := v.rolePage()
+	if again != nil {
+		return again
+	}
+	d := &roleDraft{rolePage: p}
+	d.read(url.Values{"revoke": in["revoke"]})
+	switch {
+	case in.Get("everyone") != "":
+		d.ToEveryone = true
+	case p.Everyone != nil && slices.Contains(in["revoke"], p.Everyone.ID):
+		d.ToEveryone = false
+	}
+	if d.Why = "Try again"; no.Status < http.StatusInternalServerError && no.Message != "" {
+		d.Why = no.Message
+	}
+	if d.Failed = "Nothing was saved"; done > 0 {
+		d.Failed = "Only " + plural(done, "change") + " saved"
+	}
+	return d.draw(v, no.Status)
+}

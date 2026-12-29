@@ -405,7 +405,7 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 			if g.ExpiresAt != nil {
 				text += ", until " + v.until(*g.ExpiresAt)
 			}
-			a.Uses = append(a.Uses, use{text, "/access#" + g.ID})
+			a.Uses = append(a.Uses, use{text, g.Entry()})
 		}
 	}
 	a.Grants = sorted

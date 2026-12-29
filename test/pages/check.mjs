@@ -131,7 +131,7 @@ const look = async (name, part) => {
 
 const kind = (path) => {
   const url = new URL(path, base);
-  return url.pathname.replace(/\/[a-z]{3}_\w+/g, '/ID') + [...url.searchParams.keys()].sort().map((k) => `?${k}`).join('');
+  return url.pathname.replace(/\/[a-z]{3}_\w+/g, '/ID').replace(/(\/roles\/)\w+/, '$1ID') + [...url.searchParams.keys()].sort().map((k) => `?${k}`).join('');
 };
 const walk = async (who, ...paths) => {
   const seen = new Set(), kinds = {};
@@ -321,6 +321,11 @@ for (const button of ['edit.0', 'add', 'save']) await loads(() => run(`document.
 await look('ada: mistakes in the Parcel Form');
 await loads(() => run(`document.querySelector('button[value="remove.1"]').click()`));
 await look('ada: a change that breaks automation');
+await open('/access/roles/admin/edit');
+await run(`document.querySelector('.undo input').click()`);
+await look('ada: an entry to revoke');
+await loads(() => run(`document.getElementById('save').click()`));
+await look('ada: question before a role changes', 'dialog');
 await open('/access');
 await run(`document.querySelector('.menu').open = true`);
 await look('ada: menu', 'header'); // it covers a part of the page

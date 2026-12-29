@@ -254,19 +254,20 @@ func TestAccess(t *testing.T) {
 		"late Expired, 1 Dec 2026, 10:30 CET Set up on the host",
 		"[U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; Local Uploads from b, Team A and Uma No end",
 		"Auditors 0f-ee No end Set up on the host 2 Dec 2026",
-		"Everyone Off Allow",
+		"Everyone Off",
 		"Changes the policy and the forms Nobody",
 		"new_role ops")
 	hasNot(t, "page", got, "Releases own uploads", "Automatic releases", "Uploads files and sees their own Nobody")
 	hasNot(t, "page", w.Body.String(), "<script>alert", "<dialog")
-	has(t, "page", w.Body.String(), `aria-label="Revoke Releaser from [U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; (Local), uploads from b, Team A and Uma"`, `href="/access?revoke=g-1"`,
-		`<a class="name" href="/access/groups/grp_2">late</a>`, `<a class="name" href="/access/users/u-9">`)
+	_, main, _ := strings.Cut(w.Body.String(), "<main")
+	hasNot(t, "page", main, "Revoke", `method="post"`, "<button")
+	has(t, "page", w.Body.String(), `<a href="/access/roles/releaser">Releaser</a>`, `<a class="name" href="/access/groups/grp_2">late</a>`, `<a class="name" href="/access/users/u-9">`)
 }
 
-func TestRevokeQuestion(t *testing.T) {
+func TestRoleQuestion(t *testing.T) {
 	me, mine := "research/admins", `,"expires_at":null`
 	over := `,"expires_at":"2026-12-01T00:00:00Z"`
-	const last, lose, own, auto = "This is the last admin", "You lose this role too", "Own uploads is revoked too", "Automatic releases is revoked too"
+	const last, lose, own, auto = "Nobody is an admin after this", "You lose ", "Own uploads is revoked too", "Automatic releases is revoked too"
 	for name, tt := range map[string]struct {
 		grants []string
 		want   []string
@@ -289,28 +290,26 @@ func TestRevokeQuestion(t *testing.T) {
 		"a releaser and automatic releases":  {[]string{g("x", "releaser", "ops", ""), g("y", "automatic_release", "ops", "")}, nil},
 		"own uploads themselves":             {[]string{g("x", "self_release", "ops", ""), g("y", "releaser", "ops", "")}, nil},
 		"expired role has no effect anymore": {[]string{g("x", "admin", me, over), g("y", "self_release", me, "")}, nil},
+		"other admin is blocked":             {[]string{g("x", "admin", "ops", ""), `{"id":"y","role":"admin","user":{"id":"u-9","name":"Eve","source":"local"},"blocked":true,"created_at":"2026-12-01T10:00:00Z"}`}, []string{last}},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/grants": grants(tt.grants...)})
-		_, page, ok := strings.Cut(ask(h, "GET", "/access?revoke=x").Body.String(), "<dialog open")
+		role := regexp.MustCompile(`"id":"x","role":"(\w+)"`).FindStringSubmatch(tt.grants[0])[1]
+		_, page, ok := strings.Cut(ask(h, "GET", "/access/roles/"+role+"/edit?draft=yes&revoke=x&ask=yes").Body.String(), "<dialog open")
 		if !ok {
 			t.Errorf("%s: no question", name)
 			continue
 		}
-		has(t, name, page, append(tt.want, `action="/access/grants/x/revoke"`, `href="/access#x"`)...)
+		has(t, name, page, append(tt.want, `action="/access/roles/`+role+`/edit"`, `name="revoke" value="x"`, `href="/access/roles/`+role+`/edit?draft=yes&amp;revoke=x"`)...)
 		for _, s := range []string{last, lose, own, auto} {
 			if strings.Contains(page, s) && !strings.Contains(strings.Join(tt.want, "|"), s) {
 				t.Errorf("%s: says %q", name, s)
 			}
 		}
 	}
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/grants": noGrants})
-	if w := ask(h, "GET", "/access?revoke=gone"); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "<dialog") {
-		t.Errorf("gone: %d %s", w.Code, w.Body)
-	}
 }
 
 func TestChanges(t *testing.T) {
-	const revoke, remove, allow, create = "/access/grants/g-1/revoke", "DELETE /api/v1/grants/g-1", "/access/everyone", "POST /api/v1/grants"
+	const revoke, remove = "/access/grants/g-1/revoke", "DELETE /api/v1/grants/g-1"
 	for name, tt := range map[string]struct {
 		path, api, answer string
 		status            int
@@ -321,9 +320,6 @@ func TestChanges(t *testing.T) {
 		"revoke without rights": {revoke, remove, "403 " + refused, 403, "No access"},
 		"revoke fails":          {revoke, remove, `500 {"code":"internal","correlation_id":"req-1"}`, 500, "This did not work Request req-1 Back"},
 		"session ended":         {revoke, remove, "401 " + noOne, 401, "Not saved, your session has ended"},
-		"allow":                 {allow, create, `201 {"id":"g-2"}`, 303, ""},
-		"allowed meanwhile":     {allow, create, `409 {"code":"already_exists"}`, 303, ""},
-		"allow refused":         {allow, create, `422 {"code":"invalid","message":"<b>Not</b> possible"}`, 422, "Nothing was changed &lt;b&gt;Not&lt;/b&gt; possible"},
 	} {
 		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, tt.api: tt.answer})
 		w := ask(h, "POST", tt.path, "Origin", "https://p", "Sec-Fetch-Site", "same-origin")
@@ -335,12 +331,9 @@ func TestChanges(t *testing.T) {
 		if f.got[last].Header.Get("Origin") != "https://p" || f.got[last].Header.Get("Sec-Fetch-Site") != "same-origin" {
 			t.Errorf("%s: the API cannot see where the request comes from", name)
 		}
-		if tt.path == allow && f.bodies[last] != `{"group":"local:everyone","role":"submitter"}` {
-			t.Errorf("%s: sent %s", name, f.bodies[last])
-		}
 	}
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin})
-	for _, path := range []string{revoke, allow, "/sign-out"} {
+	for _, path := range []string{revoke, "/sign-out"} {
 		if ask(h, "GET", path); f.got[len(f.got)-1].Method != http.MethodGet {
 			t.Errorf("GET %s changes something", path)
 		}
@@ -394,13 +387,13 @@ func TestFailures(t *testing.T) {
 	if w := ask(h, "GET", "/access?x="+strings.Repeat("y", maxReturn)); w.Header().Get("Location") != "/sign-in?return_to=%2F" {
 		t.Errorf("long address: %v", w.Header())
 	}
-	w := ask(h, "POST", "http://p/access/everyone", append(session, "Referer", "http://p/access?a=b")...)
+	w := ask(h, "POST", "http://p/access/roles/submitter/edit", append(session, "Referer", "http://p/access?a=b")...)
 	has(t, "form", w.Body.String(), `href="/sign-in?return_to=%2Faccess%3Fa%3Db"`)
 	busy, _, _ := newUI(t, map[string]string{"GET /api/v1/me": `429 {"code":"limit_reached","limit":{"name":"running_requests","max":10,"used":10}}`})
-	w = ask(busy, "POST", "http://p/access/everyone", append(session, "Referer", "http://p/access?a=b")...)
+	w = ask(busy, "POST", "http://p/access/roles/submitter/edit", append(session, "Referer", "http://p/access?a=b")...)
 	has(t, "change with too many at once", text(w), "Not saved, too many requests at the same time Back")
 	for _, from := range []string{"http://evil/access", "http://p//evil/x", `http://p/?\evil`, "http://p", "://"} {
-		w = ask(h, "POST", "http://p/access/everyone", append(session, "Referer", from)...)
+		w = ask(h, "POST", "http://p/access/roles/submitter/edit", append(session, "Referer", from)...)
 		has(t, "form on "+from, w.Body.String(), `href="/sign-in?return_to=%2F"`)
 	}
 }
