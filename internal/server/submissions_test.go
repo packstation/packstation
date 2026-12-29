@@ -198,7 +198,7 @@ func TestListSubmissions(t *testing.T) {
 	for _, query := range []string{"state=released", "state=RELEASED&state=x", "order=up", "releasable=yes", "digest=x", "uploader=me&uploader=me", "limit=0", "cursor=x", "sort=x", "current=1", "current=true&current=true"} {
 		expect(t, query, call(t, h, admin, "GET", submissions+"?"+query, ""), 400, "bad_request")
 	}
-	if a := call(t, h, admin, "GET", submissions+"/"+a2, ""); a.body["upload"] != nil || a.body["state_reason"] != "because" || fmt.Sprint(a.body["object"]) != "map[bytes:5 digest:map[algorithm:sha256 value:"+digest+"] id:obj_1]" {
+	if a := call(t, h, admin, "GET", submissions+"/"+a2, ""); a.body["upload"] != nil || a.body["state_reason"] != "because" || fmt.Sprint(a.body["object"]) != "map[bytes:5 deleted_at:<nil> digest:map[algorithm:sha256 value:"+digest+"] id:obj_1]" {
 		t.Errorf("a stored file: %s", a.Body)
 	}
 	for _, order := range []string{"newest", "oldest"} {

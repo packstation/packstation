@@ -70,6 +70,7 @@ type Submissions struct {
 	MaxUserBytes      int64         // in quarantine, of one user
 	MaxTotalBytes     int64         // in quarantine; 0: no limit
 	KeepFinished      time.Duration // how long the bytes stay after a submission has ended, and can be released again after a release has expired
+	KeepMalware       time.Duration // the same for a file that was rejected because of malware; 0: until the next cleanup
 	KeepWaiting       time.Duration // how long a submission can wait until it is cancelled; 0: for ever
 	// Free returns how much space the disk has. It is nil if nobody knows.
 	Free         func() (int64, error)
@@ -125,6 +126,8 @@ type Object struct {
 	ID     string `json:"id"`
 	Digest Digest `json:"digest"`
 	Bytes  int64  `json:"bytes"`
+	// DeletedAt is when the bytes were deleted from quarantine. A release has a copy of its own.
+	DeletedAt *time.Time `json:"deleted_at"`
 }
 
 // Digest is a checksum with its algorithm.
@@ -410,7 +413,7 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, mo
 	args["me"] = user.ID
 	rows, err := db.Query(ctx, `
 		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.created_at, s.state_changed_at, `+waitsUntil+`,
-			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), r.id,
+			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), o.removed_at, r.id,
 			(SELECT e.audience FROM authorizations a JOIN evaluations e ON e.id = a.evaluation_id WHERE a.id = r.authorization_id AND s.uploader = @me),
 			CASE WHEN s.state = 'EXPIRED' AND o.removed_at IS NULL AND s.state_changed_at > clock_timestamp() - make_interval(secs => @keep) THEN s.state_changed_at + make_interval(secs => @keep) END,
 			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until, v.expire_after,
@@ -440,6 +443,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	var email, object *string
 	var digest string
 	var bytes int64
+	var deleted *time.Time
 	var full bool
 	var v Evaluation
 	var evaluation, outcome, code, rule *string // null without an evaluation
@@ -449,7 +453,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	var authorization *string
 	var z Authorization
 	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt, &s.CancelledAfter,
-		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID, &s.released, &s.ReleaseAgain,
+		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &deleted, &s.ReleaseID, &s.released, &s.ReleaseAgain,
 		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.ExpireAfter, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers, &file.ResponsibleSources, &file.SourceAway, &file.Unconfirmed, &file.Origins,
 		&authorization, &z.audience, &z.Destination, &z.ExpiresAt)
 	if err != nil {
@@ -478,7 +482,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 		}
 	}
 	if object != nil {
-		s.Object = &Object{*object, Digest{"sha256", digest}, bytes}
+		s.Object = &Object{*object, Digest{"sha256", digest}, bytes, deleted}
 	}
 	if evaluation != nil {
 		v.ID, v.Outcome, v.Reason.Code, v.EvaluatedAt = *evaluation, policy.Outcome(*outcome), *code, *at

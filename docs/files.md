@@ -60,6 +60,12 @@ curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/submissio
 
 The verdict does not release a file. The policy decides what happens next. Its decision is in `evaluation` of `GET /api/v1/submissions/{id}`.
 
+### Files with malware
+
+A file in which a scanner found malware is rejected, and Packstation deletes it from quarantine within an hour. Its page then shows **File deleted**. If the malware is found when an expired file is scanned again, the copy in the release store is deleted too. The record of the file stays, with its SHA-256, the scan results and the history.
+
+To examine such files, keep them for some time with [`uploads.keepMalware`](configuration.md#uploads). This setting doesn't apply to files that a person rejected: they stay for `uploads.keepFinished`.
+
 ## Scan a file again
 
 A file in the state Scan incomplete stays there until you scan it again or withdraw it, for [30 days at most](#files-that-wait-for-too-long). An [expired file](release-queue.md#release-an-expired-file-again) can be scanned again too. Requires the `releaser` role.
