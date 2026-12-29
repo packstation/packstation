@@ -18,7 +18,8 @@ type methods struct {
 }
 
 func (v *visit) methods() (m methods, err error) {
-	return m, v.call(http.MethodGet, "/api/v1/sign-in-methods", nil, &m)
+	err = v.call(http.MethodGet, "/api/v1/sign-in-methods", nil, &m)
+	return m, err
 }
 
 // ownPath returns the path in a form that cannot leave this site, or the start page.
