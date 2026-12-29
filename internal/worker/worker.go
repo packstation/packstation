@@ -25,6 +25,7 @@ var (
 	pause     = 5 * time.Second // before the next question, if there was no work or something failed
 	maxPause  = 5 * time.Minute // while everything fails
 	testPause = time.Minute     // from one test of the scanner to the next. A test costs as much as a large file.
+	again     = time.Hour       // from one check of a scanner that works to the next. A check costs almost nothing.
 )
 
 // Central is Central Packstation.
@@ -38,6 +39,7 @@ type Engine interface {
 	Name() string // the worker is registered for it
 	Version(ctx context.Context) (scanner.Version, error)
 	Test(ctx context.Context) error
+	Check(ctx context.Context) error // the part of Test that is quick
 	Scan(ctx context.Context, file io.Reader, size int64) (scanner.Result, error)
 }
 
@@ -52,6 +54,7 @@ type Worker struct {
 	mu       sync.Mutex
 	tested   string // the versions of the scanner and its signatures in the last successful test
 	nextTest time.Time
+	checked  time.Time
 	testErr  error
 	pause    time.Duration // after failures that are not about one file. It is for all jobs.
 	resume   time.Time
@@ -135,7 +138,7 @@ func (w *Worker) next(ctx context.Context) bool {
 }
 
 // ready says what the scanner works with. It is tested first after a start, with other signatures, and each time it
-// could not be reached or had an error.
+// could not be reached or had an error. Then it is checked once an hour, and tested again if that fails.
 func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -146,8 +149,15 @@ func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error)
 		return version, err
 	}
 	versions := version.Engine + "/" + version.Signatures
-	if w.tested == versions {
+	if w.tested == versions && time.Since(w.checked) < again {
 		return version, nil
+	}
+	if w.tested == versions {
+		w.checked = time.Now()
+		if w.testErr = w.Engine.Check(ctx); w.testErr != nil {
+			w.tested, w.nextTest = "", time.Now().Add(testPause)
+		}
+		return version, w.testErr
 	}
 	if time.Now().Before(w.nextTest) {
 		if w.testErr != nil {
@@ -160,7 +170,7 @@ func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error)
 	if w.testErr != nil {
 		return version, w.testErr
 	}
-	w.tested = versions
+	w.tested, w.checked = versions, time.Now()
 	w.Log.Info("the scanner works", "version", version.Engine, "signatures", version.Signatures, "signature_time", version.SignatureTime)
 	return version, nil
 }

@@ -19,14 +19,21 @@ import (
 
 const testTime = 5 * time.Minute // normally it takes a few seconds
 
+// The last rules in deploy/packstation.ldb and deploy/packstation.yar. If a file is not complete, its last rule is missing.
+// Check has a file for each, so a new last rule needs another one.
+const (
+	lastSignature = notScanned + "Virtual-Disk"
+	lastRule      = notScannedRule + "LZMA"
+)
+
 var (
 	largeSize int64 = MaxFile   // 64 random bytes come on top
 	farSize   int64 = 101 << 20 // more than the default of PCREMaxFileSize
 )
 
-// Test scans six files whose results are known. It fails if the daemon does not scan, or if its settings would make
-// it call a file clean that it has not seen completely.
-func (e *Engine) Test(ctx context.Context) error {
+// Check scans small files whose results are known. It fails if the daemon does not scan, does not report what it cannot
+// open, or does not have all of our rules.
+func (e *Engine) Check(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, testTime)
 	defer cancel()
 	r, err := e.Scan(ctx, bytes.NewReader(testVirus()), 0)
@@ -84,6 +91,31 @@ func (e *Engine) Test(ctx context.Context) error {
 		return fmt.Errorf("ClamAV does not report archives behind other data (%s): copy packstation.yar to its signatures and restart it", r.Verdict)
 	}
 
+	random := make([]byte, 64)
+	_, _ = rand.Read(random)
+	for _, last := range []struct{ start, finding, file string }{
+		{"conectix", lastSignature, "packstation.ldb"},                                            // a virtual disk
+		{"\x5e\x00\x00\x80\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00", lastRule, "packstation.yar"}, // LZMA with settings that no signature in packstation.ldb has
+	} {
+		r, err = e.Scan(ctx, io.MultiReader(strings.NewReader(last.start), bytes.NewReader(random)), 0)
+		if err != nil {
+			return fmt.Errorf("test of the last rule in %s: %w", last.file, err)
+		}
+		if r.Verdict != scanner.Unknown || !has(r.Findings, last.finding) {
+			return fmt.Errorf("ClamAV does not have all rules of %s (%s): copy it to its signatures again and restart it", last.file, r.Verdict)
+		}
+	}
+	return nil
+}
+
+// Test is Check with two large files: it also fails if the settings of the daemon would make it call a file clean that it has
+// not seen completely.
+func (e *Engine) Test(ctx context.Context) error {
+	if err := e.Check(ctx); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, testTime)
+	defer cancel()
 	var far bytes.Buffer
 	z := zip.NewWriter(&far)
 	virus := testVirus()
@@ -94,7 +126,7 @@ func (e *Engine) Test(ctx context.Context) error {
 	if err = errors.Join(err, z.Close()); err != nil {
 		return err
 	}
-	r, err = e.Scan(ctx, io.MultiReader(io.LimitReader(zeros{}, farSize), &far), 0)
+	r, err := e.Scan(ctx, io.MultiReader(io.LimitReader(zeros{}, farSize), &far), 0)
 	if err != nil {
 		return fmt.Errorf("test with a virus at the end of a large file: %w", err)
 	}

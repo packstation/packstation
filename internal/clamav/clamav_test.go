@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -294,26 +295,30 @@ func TestTest(t *testing.T) {
 	const virus, enc, size = "Eicar-Test-Signature", "Heuristics.Encrypted.Zip", "Heuristics.Limits.Exceeded.MaxScanSize"
 	const closed = "Heuristics.Packstation.NotScanned.Zip-Method.UNOFFICIAL"
 	const behind = "YARA.Packstation_NotScanned_Zip_Header.UNOFFICIAL"
+	const disk, lzma = "Heuristics.Packstation.NotScanned.Virtual-Disk.UNOFFICIAL", "YARA.Packstation_NotScanned_LZMA.UNOFFICIAL"
 	for name, tt := range map[string]struct {
-		answers [6]string
+		answers [8]string
 		want    string // "": the daemon works
 	}{
-		"right":                 {[6]string{virus, enc, closed, behind, virus, size}, ""},
-		"other size limit":      {[6]string{virus, enc, closed, behind, virus, "Heuristics.Limits.Exceeded.MaxFileSize"}, ""},
-		"no signatures":         {[6]string{"", enc, closed, behind, virus, size}, "does not find the test virus (CLEAN)"},
-		"all is suspicious":     {[6]string{"Heuristics.X", enc, closed, behind, virus, size}, "does not find the test virus (SUSPICIOUS)"},
-		"no AlertEncrypted":     {[6]string{virus, "", closed, behind, virus, size}, "set AlertEncrypted to yes"},
-		"encrypted as a virus":  {[6]string{virus, virus, closed, behind, virus, size}, "set AlertEncrypted to yes"},
-		"encrypted as a limit":  {[6]string{virus, size, closed, behind, virus, size}, "set AlertEncrypted to yes"},
-		"no AlertExceedsMax":    {[6]string{virus, enc, closed, behind, virus, ""}, "set AlertExceedsMax to yes, and StreamMaxLength, MaxFileSize and MaxScanSize to 2047M"},
-		"large as another gap":  {[6]string{virus, enc, closed, behind, virus, enc}, "set AlertExceedsMax to yes"},
-		"MaxScanTime too short": {[6]string{virus, enc, closed, behind, virus, "Heuristics.Limits.Exceeded.MaxScanTime"}, "MaxScanTime"},
-		"no packstation.ldb":    {[6]string{virus, enc, "", behind, virus, size}, "copy packstation.ldb"},
-		"only encrypted":        {[6]string{virus, enc, enc, behind, virus, size}, "copy packstation.ldb"},
-		"no packstation.yar":    {[6]string{virus, enc, closed, "", virus, size}, "copy packstation.yar"},
-		"only packstation.ldb":  {[6]string{virus, enc, closed, closed, virus, size}, "copy packstation.yar"},
-		"no PCREMaxFileSize":    {[6]string{virus, enc, closed, behind, "", size}, "set PCREMaxFileSize to 2047M"},
-		"the end is a gap":      {[6]string{virus, enc, closed, behind, closed, size}, "set PCREMaxFileSize to 2047M"},
+		"right":                      {[8]string{virus, enc, closed, behind, disk, lzma, virus, size}, ""},
+		"other size limit":           {[8]string{virus, enc, closed, behind, disk, lzma, virus, "Heuristics.Limits.Exceeded.MaxFileSize"}, ""},
+		"no signatures":              {[8]string{"", enc, closed, behind, disk, lzma, virus, size}, "does not find the test virus (CLEAN)"},
+		"all is suspicious":          {[8]string{"Heuristics.X", enc, closed, behind, disk, lzma, virus, size}, "does not find the test virus (SUSPICIOUS)"},
+		"no AlertEncrypted":          {[8]string{virus, "", closed, behind, disk, lzma, virus, size}, "set AlertEncrypted to yes"},
+		"encrypted as a virus":       {[8]string{virus, virus, closed, behind, disk, lzma, virus, size}, "set AlertEncrypted to yes"},
+		"encrypted as a limit":       {[8]string{virus, size, closed, behind, disk, lzma, virus, size}, "set AlertEncrypted to yes"},
+		"no AlertExceedsMax":         {[8]string{virus, enc, closed, behind, disk, lzma, virus, ""}, "set AlertExceedsMax to yes, and StreamMaxLength, MaxFileSize and MaxScanSize to 2047M"},
+		"large as another gap":       {[8]string{virus, enc, closed, behind, disk, lzma, virus, enc}, "set AlertExceedsMax to yes"},
+		"MaxScanTime too short":      {[8]string{virus, enc, closed, behind, disk, lzma, virus, "Heuristics.Limits.Exceeded.MaxScanTime"}, "MaxScanTime"},
+		"no packstation.ldb":         {[8]string{virus, enc, "", behind, disk, lzma, virus, size}, "copy packstation.ldb"},
+		"only encrypted":             {[8]string{virus, enc, enc, behind, disk, lzma, virus, size}, "copy packstation.ldb"},
+		"no packstation.yar":         {[8]string{virus, enc, closed, "", disk, lzma, virus, size}, "copy packstation.yar"},
+		"only packstation.ldb":       {[8]string{virus, enc, closed, closed, disk, lzma, virus, size}, "copy packstation.yar"},
+		"no PCREMaxFileSize":         {[8]string{virus, enc, closed, behind, disk, lzma, "", size}, "set PCREMaxFileSize to 2047M"},
+		"the end is a gap":           {[8]string{virus, enc, closed, behind, disk, lzma, closed, size}, "set PCREMaxFileSize to 2047M"},
+		"packstation.ldb is cut":     {[8]string{virus, enc, closed, behind, "", lzma, virus, size}, "does not have all rules of packstation.ldb (CLEAN)"},
+		"packstation.yar is cut":     {[8]string{virus, enc, closed, behind, disk, "", virus, size}, "does not have all rules of packstation.yar (CLEAN)"},
+		"another rule than the last": {[8]string{virus, enc, closed, behind, disk, behind, virus, size}, "does not have all rules of packstation.yar"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -330,17 +335,17 @@ func TestTest(t *testing.T) {
 				if i == 3 && !bytes.Contains(file[:300], []byte("ustar")) {
 					t.Errorf("no other data before the archive")
 				}
-				if i == 4 && (len(file) < 3<<20 || !strings.HasSuffix(string(file[3<<20:]), "\x00\x00") || !bytes.Contains(file[3<<20:], []byte(virusFile))) {
+				if i == 6 && (len(file) < 3<<20 || !strings.HasSuffix(string(file[3<<20:]), "\x00\x00") || !bytes.Contains(file[3<<20:], []byte(virusFile))) {
 					t.Errorf("the virus is not at the end of %d bytes", len(file))
 				}
-				if i > 0 {
+				if i > 0 && i != 4 && i != 5 {
 					z, err := zip.NewReader(bytes.NewReader(file), int64(len(file)))
 					if err != nil || len(z.File) != 1 {
 						t.Errorf("archive %d: %v", i, err)
 						return
 					}
 					f := z.File[0]
-					if i == 1 && f.Flags&1 == 0 || i == 2 && f.Method != 14 || i == 3 && f.Flags&8 == 0 || i == 5 && f.UncompressedSize64 <= 1<<20 || i == 5 && len(file) > 10<<10 {
+					if i == 1 && f.Flags&1 == 0 || i == 2 && f.Method != 14 || i == 3 && f.Flags&8 == 0 || i == 7 && f.UncompressedSize64 <= 1<<20 || i == 7 && len(file) > 10<<10 {
 						t.Errorf("archive %d has %+v", i, f)
 					}
 				}
@@ -360,27 +365,61 @@ func TestTest(t *testing.T) {
 	}
 }
 
+// A file that is cut off has no last rule. The check only notices this if it knows which one is last.
+func TestTheLastRules(t *testing.T) {
+	for file, tt := range map[string]struct{ rule, last string }{
+		"packstation.ldb": {`(?m)^([^#;\s][^;]*);`, clamav.LastSignature},
+		"packstation.yar": {`(?m)^rule (\w+)`, strings.TrimPrefix(clamav.LastRule, "YARA.")},
+	} {
+		content, err := os.ReadFile("../../deploy/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := regexp.MustCompile(tt.rule).FindAllStringSubmatch(string(content), -1)
+		if len(all) < 5 || all[len(all)-1][1] != tt.last {
+			t.Errorf("the last rule in %s is not %s: add a small file for the new one to Check", file, tt.last)
+		}
+	}
+}
+
+// The large files are only for a full test.
+func TestCheck(t *testing.T) {
+	var n atomic.Int32
+	names := []string{"Eicar-Test-Signature", "Heuristics.Encrypted.Zip", "Heuristics.Packstation.NotScanned.X", "YARA.Packstation_NotScanned_X", clamav.LastSignature, clamav.LastRule}
+	err := daemon(t, func(_ string, conn net.Conn, r *bufio.Reader) {
+		i := int(n.Add(1)) - 1
+		if file, _ := received(r); i >= len(names) || len(file) > 1000 {
+			t.Errorf("file %d has %d bytes", i, len(file))
+			return
+		}
+		_, _ = io.WriteString(conn, "stream: "+names[i]+" FOUND\x00")
+	}).Check(t.Context())
+	if err != nil || int(n.Load()) != len(names) {
+		t.Errorf("%d files, %v", n.Load(), err)
+	}
+}
+
 // The daemon remembers clean files. If the test sent the same archives again, it would not notice a changed setting.
 func TestTestIsNeverTheSame(t *testing.T) {
 	smaller(t, 1<<10, 1<<10)
-	seen := make(chan string, 12)
-	names := []string{"Eicar-Test-Signature", "Heuristics.Encrypted.Zip", "Heuristics.Packstation.NotScanned.X", "YARA.Packstation_NotScanned_X", "Eicar-Test-Signature", "Heuristics.Limits.Exceeded.MaxScanSize"}
+	seen := make(chan string, 16)
+	names := []string{"Eicar-Test-Signature", "Heuristics.Encrypted.Zip", "Heuristics.Packstation.NotScanned.X", "YARA.Packstation_NotScanned_X", clamav.LastSignature, clamav.LastRule, "Eicar-Test-Signature", "Heuristics.Limits.Exceeded.MaxScanSize"}
 	e := daemon(t, func(_ string, conn net.Conn, r *bufio.Reader) {
 		file, _ := received(r)
 		seen <- string(file)
-		_, _ = io.WriteString(conn, "stream: "+names[(len(seen)-1)%6]+" FOUND\x00")
+		_, _ = io.WriteString(conn, "stream: "+names[(len(seen)-1)%8]+" FOUND\x00")
 	})
 	for range 2 {
 		if err := e.Test(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	files := make([]string, 12)
+	files := make([]string, 16)
 	for i := range files {
 		files[i] = <-seen
 	}
-	for i := 1; i < 6; i++ {
-		if files[i] == files[i+6] {
+	for i := 1; i < 8; i++ {
+		if files[i] == files[i+8] {
 			t.Errorf("file %d is the same as before", i)
 		}
 	}

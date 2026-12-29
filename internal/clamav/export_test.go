@@ -5,3 +5,9 @@ var LargeSize = &largeSize
 
 // FarSize does the same for the file with the virus at its end.
 var FarSize = &farSize
+
+// The last rules, to compare them with the files in deploy.
+const (
+	LastSignature = lastSignature
+	LastRule      = lastRule
+)

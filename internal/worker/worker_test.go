@@ -29,6 +29,8 @@ import (
 
 // fake is Central Packstation and the scanner in one. Each function can be replaced.
 type fake struct {
+	checks  atomic.Int32
+	check   func() error
 	seconds int64 // for a scan
 	mu      sync.Mutex
 	jobs    []job
@@ -113,6 +115,14 @@ func (f *fake) Version(context.Context) (scanner.Version, error) {
 	return v, nil
 }
 
+func (f *fake) Check(context.Context) error {
+	f.checks.Add(1)
+	if f.check != nil {
+		return f.check()
+	}
+	return nil
+}
+
 func (f *fake) Test(context.Context) error {
 	f.mu.Lock()
 	f.tests++
@@ -175,9 +185,9 @@ func start(t *testing.T, f *fake, change func(*Worker)) (log *buffer, stop func(
 
 func fast(t *testing.T) {
 	t.Helper()
-	p, mp, tp := pause, maxPause, testPause
+	p, mp, tp, a := pause, maxPause, testPause, again
 	pause, maxPause, testPause = 5*time.Millisecond, 40*time.Millisecond, 50*time.Millisecond
-	t.Cleanup(func() { pause, maxPause, testPause = p, mp, tp })
+	t.Cleanup(func() { pause, maxPause, testPause, again = p, mp, tp, a })
 }
 
 func until(t *testing.T, what string, ok func() bool) {
@@ -422,6 +432,47 @@ func TestNoJobsWithoutAScanner(t *testing.T) {
 	}
 	if strings.Count(log.String(), "takes no jobs\" error=\"set AlertEncrypted to yes") != 1 || !strings.Contains(log.String(), "msg=solved") {
 		t.Errorf("the log has %s", log)
+	}
+}
+
+// A scanner can lose its rules while it runs, and still has the same version.
+func TestCheckEveryHour(t *testing.T) {
+	fast(t)
+	if again != time.Hour {
+		t.Errorf("it is checked every %v", again)
+	}
+	again = 30 * time.Millisecond
+	f := &fake{content: []byte("a file")}
+	var broken atomic.Bool
+	fails := func() error {
+		if broken.Load() {
+			return errors.New("the last rule is missing")
+		}
+		return nil
+	}
+	f.check, f.test = fails, fails
+	log, stop := start(t, f, nil)
+	until(t, "three checks", func() bool { return f.checks.Load() == 3 })
+	if asked, tests, _ := f.count(); tests != 1 || asked < 8 {
+		t.Errorf("%d tests, %d questions", tests, asked)
+	}
+	broken.Store(true)
+	works := func(want string) func() bool {
+		return func() bool { f.mu.Lock(); defer f.mu.Unlock(); return strings.Contains(f.said, `"works":`+want) }
+	}
+	until(t, "a question without a scanner", works("false"))
+	f.addJob("job_1", time.Hour)
+	until(t, "a full test", func() bool { _, tests, _ := f.count(); return tests > 1 })
+	checks := f.checks.Load()
+	time.Sleep(60 * time.Millisecond)
+	if _, _, n := f.count(); n != 0 || f.checks.Load() != checks {
+		t.Errorf("without its rules: %d scans, %d more checks", n, f.checks.Load()-checks)
+	}
+	broken.Store(false)
+	until(t, "a scan", func() bool { _, _, n := f.count(); return n == 1 })
+	stop()
+	if n := strings.Count(log.String(), "takes no jobs\" error=\"the last rule is missing"); n != 1 {
+		t.Errorf("%d lines in %s", n, log)
 	}
 }
 

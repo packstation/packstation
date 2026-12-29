@@ -90,7 +90,7 @@ packstation worker
 
 The worker joins and stores its certificate in the directory. Every worker needs a directory of its own. The join token is not needed after that, but it can stay in the settings.
 
-Before it takes files, the worker tests ClamAV with five files. The log shows `the scanner works`, or the ClamAV setting that is wrong. The worker repeats the test when ClamAV was not reachable, had an error or has new signatures, but not more than once a minute. Until ClamAV works, the worker takes no files. They wait, and this does not count as a failed attempt. The [state](#states) of the scanner is `not_ready`, and the reason is in the log of the worker.
+Before it takes files, the worker tests ClamAV with eight files. The log shows `the scanner works`, or the ClamAV setting that is wrong. The worker repeats the test when ClamAV was not reachable, had an error or has new signatures, but not more than once a minute. Every hour, it repeats the part with small files, which also checks that ClamAV still has all rules of `packstation.ldb` and `packstation.yar`. Until ClamAV works, the worker takes no files. They wait, and this does not count as a failed attempt. The [state](#states) of the scanner is `not_ready`, and the reason is in the log of the worker.
 
 If the storage or ClamAV fails during a scan, the worker waits before it takes the next file: first 5 seconds, then longer each time, up to 5 minutes. A successful scan ends this.
 

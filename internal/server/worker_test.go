@@ -25,6 +25,8 @@ func (engine) Version(context.Context) (scanner.Version, error) {
 
 func (engine) Test(context.Context) error { return nil }
 
+func (engine) Check(context.Context) error { return nil }
+
 func (engine) Scan(_ context.Context, file io.Reader, _ int64) (scanner.Result, error) {
 	content, err := io.ReadAll(file)
 	switch {
