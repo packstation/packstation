@@ -12,10 +12,11 @@ import (
 )
 
 const (
-	releaseIt = "POST /api/v1/submissions/sub_1/release"
-	rejectIt  = "POST /api/v1/submissions/sub_1/reject"
-	notOwn    = `,"own_upload":false`
-	askedFor  = `,"requested_audience":{"uploader":true,"users":[],"groups":[{"id":"grp_1","name":"research","display_name":"Research"}]}`
+	releaseIt   = "POST /api/v1/submissions/sub_1/release"
+	rejectIt    = "POST /api/v1/submissions/sub_1/reject"
+	notOwn      = `,"own_upload":false`
+	theApproval = "GET /api/v1/approval-form"
+	askedFor    = `,"requested_audience":{"uploader":true,"users":[],"groups":[{"id":"grp_1","name":"research","display_name":"Research"}]}`
 )
 
 // evaluated is what the policy said. It stays with the file in every later state.
@@ -39,7 +40,7 @@ func judged(id, code, policy, rest string) string {
 func releaseAnswers() map[string]string {
 	return map[string]string{
 		"GET /api/v1/me": aReleaser, oneFile: judged("evl_1", "default", "policy-17", ""), itsHistory: grants(needsApproval, scanned, received, started),
-		itsScans: grants(isClean), sameContent: noGrants,
+		itsScans: grants(isClean), sameContent: noGrants, theApproval: `200 {"version":"approval-2","reason_required":false,"fields":[]}`,
 		releaseIt: `202 {"submission_id":"sub_1","authorization_id":"aut_1","state":"RELEASING"}`, rejectIt: "200 " + sub("sub_1", "REJECTED", "a.bin", ""),
 	}
 }
@@ -169,6 +170,25 @@ func TestReleaseFile(t *testing.T) {
 				t.Error("sent to the API")
 			}
 		})
+	}
+}
+
+// The file is clean and somebody else's, so only the form for approvers asks for the reason.
+func TestReleaseNeedsAReason(t *testing.T) {
+	answers := releaseAnswers()
+	answers[theApproval] = `200 {"version":"approval-1","reason_required":true,"fields":[]}`
+	h, f, _ := newUI(t, answers)
+	has(t, "form", ask(h, "GET", "/files/sub_1?release").Body.String(), `<textarea class="input" id="reason"`)
+
+	w := send(h, "/files/sub_1/release", aRelease(nil))
+	if w.Code != http.StatusUnprocessableEntity || sent(t, f, releaseIt) != nil {
+		t.Errorf("without a reason: %d, sent %v", w.Code, sent(t, f, releaseIt))
+	}
+	has(t, "page", text(w), "Not released Enter a reason")
+
+	send(h, "/files/sub_1/release", aRelease(map[string]string{"reason": "Checked"}))
+	if got := sent(t, f, releaseIt)["reason"]; got != "Checked" {
+		t.Errorf("sent the reason %v", got)
 	}
 }
 

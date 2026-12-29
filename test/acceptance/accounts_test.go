@@ -310,7 +310,7 @@ func TestAnUploadOfAutomationCountsAsOwn(t *testing.T) {
 	if !releasable(inTeam) || !releasable(stranger) {
 		t.Error("the file is not releasable for those who can release it")
 	}
-	release(t, inTeam, first, audience("everyone")).want(t, http.StatusUnprocessableEntity, "invalid") // no reason
+	release(t, inTeam, first, audience("everyone"), "reason", nil).want(t, http.StatusUnprocessableEntity, "invalid") // no reason
 	release(t, inTeam, first, audience("everyone"), "reason", "Outage").want(t, http.StatusAccepted)
 	release(t, stranger, file(), audience("everyone")).want(t, http.StatusAccepted)
 }

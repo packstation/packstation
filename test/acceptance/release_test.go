@@ -77,7 +77,7 @@ func TestReleasingAnOwnUploadNeedsThePermissionAndAReason(t *testing.T) {
 	reach(t, p, first, "PENDING_RELEASE")
 	reach(t, p, second, "PENDING_RELEASE")
 
-	release(t, p, first, audience("everyone")).want(t, http.StatusUnprocessableEntity, "invalid")
+	release(t, p, first, audience("everyone"), "reason", nil).want(t, http.StatusUnprocessableEntity, "invalid")
 	release(t, p, first, audience("everyone"), "reason", "Outage").want(t, http.StatusAccepted)
 	call(t, admin, "DELETE", "/api/v1/grants/"+grant, nil).want(t, http.StatusNoContent)
 	release(t, p, second, audience("everyone"), "reason", "Outage").want(t, http.StatusForbidden, "own_upload")
@@ -101,7 +101,7 @@ func TestAReleaserDecidesOnlyOnWhatTheySaw(t *testing.T) {
 		"an earlier evaluation":          seen,
 		"the evaluation of another file": reach(t, releaser, other, "PENDING_RELEASE").str("evaluation.id"),
 	} {
-		body := map[string]any{"evaluation_id": evaluation, "audience": map[string]any{"uploader": true}}
+		body := map[string]any{"evaluation_id": evaluation, "audience": map[string]any{"uploader": true}, "reason": "Asked for"}
 		r := call(t, releaser, "POST", "/api/v1/submissions/"+id+"/release", body)
 		if r.status != http.StatusConflict || r.str("code") != "evaluation_outdated" {
 			t.Errorf("%s: got %d %.200s, want 409 evaluation_outdated", what, r.status, r.body)
@@ -118,7 +118,7 @@ func TestAskingForMoreDoesNotAvoidADenyRule(t *testing.T) {
 	introduce(t, audience("everyone", "external"))
 	try := func(to map[string]any) reply {
 		// Always the same evaluation: a refused attempt does not replace it.
-		return call(t, releaser, "POST", "/api/v1/submissions/"+id+"/release", map[string]any{"evaluation_id": evaluation, "audience": to})
+		return call(t, releaser, "POST", "/api/v1/submissions/"+id+"/release", map[string]any{"evaluation_id": evaluation, "audience": to, "reason": "Asked for"})
 	}
 	for _, to := range []map[string]any{
 		audience("external"),
@@ -170,7 +170,7 @@ func TestTwoReleasersCannotReleaseTwice(t *testing.T) {
 	for i, who := range releasers {
 		all.Go(func() {
 			answers[i] = send(t, who.token(), "POST", "/api/v1/submissions/"+id+"/release",
-				map[string]any{"evaluation_id": evaluation, "audience": audience(group)})
+				map[string]any{"evaluation_id": evaluation, "audience": audience(group), "reason": "Asked for"})
 		})
 	}
 	all.Wait()
@@ -213,7 +213,7 @@ func TestAnUploaderCannotTakeBackAReleasedFile(t *testing.T) {
 func TestARepeatedReleaseReturnsTheFirstAnswer(t *testing.T) {
 	releaser := newPerson(t, "releaser")
 	id := upload(t, newPerson(t, "submitter"), content(verdictClean))
-	body := map[string]any{"evaluation_id": reach(t, releaser, id, "PENDING_RELEASE").str("evaluation.id"), "audience": map[string]any{"uploader": true}}
+	body := map[string]any{"evaluation_id": reach(t, releaser, id, "PENDING_RELEASE").str("evaluation.id"), "audience": map[string]any{"uploader": true}, "reason": "Asked for"}
 	post := func() string {
 		return call(t, releaser, "POST", "/api/v1/submissions/"+id+"/release", body, "Idempotency-Key", id).want(t, http.StatusAccepted).str("authorization_id")
 	}
@@ -244,7 +244,7 @@ func TestADoubtfulFileNeedsAReason(t *testing.T) {
 	for _, verdict := range []string{verdictSuspicious, verdictUnknown} {
 		id := upload(t, uploader, content(verdict))
 		reach(t, releaser, id, "PENDING_RELEASE")
-		release(t, releaser, id, audience("everyone")).want(t, http.StatusUnprocessableEntity, "invalid")
+		release(t, releaser, id, audience("everyone"), "reason", nil).want(t, http.StatusUnprocessableEntity, "invalid")
 		release(t, releaser, id, audience("everyone"), "reason", " ").want(t, http.StatusUnprocessableEntity, "invalid")
 		reach(t, releaser, id, "PENDING_RELEASE")
 		release(t, releaser, id, audience("everyone"), "reason", "Checked by hand").want(t, http.StatusAccepted)

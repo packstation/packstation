@@ -146,7 +146,7 @@ func TestRestored(t *testing.T) {
 	}
 	refused("run packstation restored first", "serve")
 	must("restore mode is on\nended: 0 sessions, 0 join tokens, 0 setup codes, 0 unfinished releases\npaused: 0 releases, until a releaser confirms them; 0 of them have expired already\nlook at exported audit events since: 2", "restored", "--yes")
-	must("policy: policy-1001 is now policy-2001\ncompliance form: form-1001 is now form-2001\n", "restored", "--yes") // twice does no harm
+	must("policy: policy-1001 is now policy-2001\ncompliance form: form-1001 is now form-2001\napproval form: approval-1001 is now approval-2001\n", "restored", "--yes") // twice does no harm
 	if out, err := answered(strings.NewReader("y\n")); err != nil || !strings.Contains(out, "  \"group admins\"\n") {
 		t.Errorf("answered with yes: %v\n%s", err, out)
 	}

@@ -88,6 +88,7 @@ func showRestored(w io.Writer, r restore.Report) {
 		fmt.Fprintf(w, "policy: %s is now %s\n", r.PolicyBefore, r.PolicyAfter)
 	}
 	fmt.Fprintf(w, "compliance form: %s is now %s\n", r.FormBefore, r.FormAfter)
+	fmt.Fprintf(w, "approval form: %s is now %s\n", r.ApprovalBefore, r.ApprovalAfter)
 	fmt.Fprintln(w, "These can sign in as admins. Block those who should not, with packstation block-user:")
 	for _, admin := range r.Admins {
 		fmt.Fprintf(w, "  %q\n", admin)

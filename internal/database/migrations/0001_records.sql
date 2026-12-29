@@ -202,6 +202,16 @@ CREATE TABLE form_versions (
 );
 INSERT INTO form_versions (version, fields) VALUES (1, '[]');
 
+-- What a person answers who releases a file.
+CREATE TABLE approval_form_versions (
+    version         integer PRIMARY KEY CHECK (version > 0),
+    reason_required boolean NOT NULL DEFAULT true,
+    fields          jsonb NOT NULL,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    created_by      text REFERENCES users -- null: as for form_versions
+);
+INSERT INTO approval_form_versions (version, fields) VALUES (1, '[]');
+
 CREATE TABLE submissions (
     id                     text PRIMARY KEY,
     uploader               text NOT NULL REFERENCES users,
@@ -323,6 +333,8 @@ CREATE TABLE authorizations (
     policy_rule   text,
     own_upload    boolean NOT NULL DEFAULT false, -- whether it was an own upload of the releaser
     reason        text,
+    form_version  integer REFERENCES approval_form_versions, -- null: a rule of the policy, so nobody was asked
+    answers       jsonb NOT NULL DEFAULT '{}', -- to that form, by field ID
     expires_at    timestamptz NOT NULL,
     created_at    timestamptz NOT NULL DEFAULT now(),
     CHECK ((releaser IS NULL) <> (policy_rule IS NULL))

@@ -103,13 +103,9 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 		wrong = append(wrong, in.Audience.check("requested_audience")...)
 		n.Audience = (*workflow.Audience)(in.Audience)
 	}
-	if d := in.Compliance; d != nil {
-		wrong = append(wrong, d.check()...)
-		n.Answers = d.Answers
-		if d.Form != nil {
-			n.Form = *d.Form
-		}
-	}
+	var bad []field
+	n.Form, n.Answers, bad = in.Compliance.read(formVersion, "form-4")
+	wrong = append(wrong, bad...)
 	wrong = append(wrong, checkDestinations("requested_destinations", in.Destinations)...)
 	if len(wrong) > 0 {
 		return invalid(wrong...)

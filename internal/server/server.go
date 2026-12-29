@@ -16,6 +16,7 @@ import (
 
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/compliance"
 	"github.com/packstation/packstation/internal/local"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/release"
@@ -102,8 +103,10 @@ func (a *api) routes() []route {
 		{pattern: "POST /api/v1/groups/{id}/members", action: "group.add_member", handler: a.addMember, needs: []access.Permission{access.RBACManage}},
 		{pattern: "DELETE /api/v1/groups/{id}/members/{member}", action: "group.remove_member", handler: a.removeMember, needs: []access.Permission{access.RBACManage}},
 
-		{pattern: "GET /api/v1/compliance-form", action: "form.read", handler: a.readForm, needs: []access.Permission{access.SubmissionsCreate, access.SubmissionsRead, access.ComplianceManage}},
+		{pattern: "GET /api/v1/compliance-form", action: "form.read", handler: a.readForm(compliance.Upload), needs: []access.Permission{access.SubmissionsCreate, access.SubmissionsRead, access.ComplianceManage}},
 		{pattern: "PUT /api/v1/compliance-form", action: "form.save", query: []string{"replaces"}, handler: a.replaceForm, needs: []access.Permission{access.ComplianceManage}},
+		{pattern: "GET /api/v1/approval-form", action: "form.read", handler: a.readForm(compliance.Approval), needs: []access.Permission{access.SubmissionsRelease, access.ComplianceManage}},
+		{pattern: "PUT /api/v1/approval-form", action: "form.save", query: []string{"replaces"}, handler: a.replaceApprovalForm, needs: []access.Permission{access.ComplianceManage}},
 
 		{pattern: "GET /api/v1/grants", action: "grant.list", query: []string{"limit", "cursor"}, handler: a.listGrants, needs: []access.Permission{access.RBACManage}},
 		{pattern: "POST /api/v1/grants", action: "grant.create", handler: a.createGrant, needs: []access.Permission{access.RBACManage}},

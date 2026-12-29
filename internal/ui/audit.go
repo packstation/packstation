@@ -71,7 +71,7 @@ var actions = []actionGroup{
 	}},
 	{"Setup", []action{
 		{"policy.save", "Policy saved"},
-		{"form.save", "Compliance form saved"},
+		{"form.save", "Form saved"},
 		{"component.create", "Worker added"},
 		{"component.token", "New join token"},
 		{"component.delete", "Worker removed"},

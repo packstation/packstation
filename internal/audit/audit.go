@@ -64,7 +64,7 @@ type Event struct {
 	EvaluationID string
 	Details      map[string]any // what else the action was about, such as the role and group of a grant
 	Reason       string
-	Compliance   any // the answers of the uploader, only for a new submission. The event keeps them with the questions.
+	Compliance   any // the answers of the uploader for a new submission, or of the releaser for a release. The event keeps them with the questions.
 
 	seq   int64
 	shown bool // read for the API, which also says whom the event is about

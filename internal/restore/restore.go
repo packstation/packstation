@@ -69,6 +69,7 @@ type Report struct {
 	Admins                           []string   // users and groups with the role in this database
 	PolicyBefore, PolicyAfter        string     // versions, empty if there is no policy
 	FormBefore, FormAfter            string     // versions of the compliance form
+	ApprovalBefore, ApprovalAfter    string     // versions of the form for approvers
 }
 
 // Begin turns restore mode on. It ends what costs no more than a new sign-in or a new code, because each of them could
@@ -106,7 +107,10 @@ func Begin(ctx context.Context, tx pgx.Tx, by audit.Source) (r Report, err error
 	if r.PolicyBefore, r.PolicyAfter, err = policy.Skip(ctx, tx, skipped); err != nil {
 		return r, err
 	}
-	if r.FormBefore, r.FormAfter, err = compliance.Skip(ctx, tx, skipped); err != nil {
+	if r.FormBefore, r.FormAfter, err = compliance.Skip(ctx, tx, compliance.Upload, skipped); err != nil {
+		return r, err
+	}
+	if r.ApprovalBefore, r.ApprovalAfter, err = compliance.Skip(ctx, tx, compliance.Approval, skipped); err != nil {
 		return r, err
 	}
 	if r.Admins, err = access.Admins(ctx, tx); err != nil {
@@ -122,6 +126,7 @@ func Begin(ctx context.Context, tx pgx.Tx, by audit.Source) (r Report, err error
 	details := map[string]any{
 		"newest_event_at": r.NewestEvent, "sessions": r.Sessions, "join_tokens": r.JoinTokens, "setup_codes": r.SetupCodes,
 		"unfinished_releases": r.Releases, "paused_releases": r.Paused, "paused_releases_expired": r.PausedExpired, "previous_form_version": r.FormBefore, "form_version": r.FormAfter,
+		"previous_approval_form_version": r.ApprovalBefore, "approval_form_version": r.ApprovalAfter,
 	}
 	if r.PolicyAfter != "" {
 		details["previous_policy_version"], details["policy_version"] = r.PolicyBefore, r.PolicyAfter

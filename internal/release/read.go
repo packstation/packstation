@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/compliance"
 	"github.com/packstation/packstation/internal/submission"
 	"github.com/packstation/packstation/internal/workflow"
 )
@@ -66,6 +67,11 @@ type Decision struct {
 	SelfRelease   bool                 `json:"self_release"`
 	Reason        *string              `json:"reason"`
 	Downloads     int64                `json:"download_count"`
+	// Compliance has the answers of the releaser: left out in a list, where long answers would fill the memory, and null if a
+	// rule of the policy released the file.
+	Compliance **compliance.Answers `json:"compliance,omitempty"`
+
+	authorization string
 }
 
 // Destination is a place where a release can be downloaded.
@@ -183,6 +189,13 @@ func (m *Releases) Read(ctx context.Context, db querier, user access.User, id st
 	if len(all) == 0 {
 		return Info{}, ErrNotFound
 	}
+	if d := all[0].Decision; d != nil {
+		answers, err := compliance.Of(ctx, db, compliance.Approval, d.authorization)
+		if err != nil {
+			return Info{}, err
+		}
+		d.Compliance = &answers
+	}
 	return all[0], nil
 }
 
@@ -190,7 +203,7 @@ func read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs,
 	rows, err := db.Query(ctx, `
 		SELECT r.id, s.id, `+status+`, r.status_changed_at, `+here+" AND "+inAudience(user, args)+`, `+status+" = 'paused' AND "+user.WhereReleasable(args)+`, s.filename, o.digest, o.bytes, `+access.PersonColumns("u")+`,
 			v.destinations, r.released_at, z.expires_at, `+user.Where(args, access.ReleasesRead)+`,
-			v.audience, v.id, v.policy_version, `+access.PersonColumns("p")+`, z.policy_rule, z.own_upload, z.reason, r.downloads
+			v.audience, v.id, v.policy_version, `+access.PersonColumns("p")+`, z.policy_rule, z.own_upload, z.reason, r.downloads, z.id
 		FROM `+tables+` JOIN users u ON u.id = s.uploader LEFT JOIN users p ON p.id = z.releaser WHERE `+condition, args)
 	if err != nil {
 		return nil, fmt.Errorf("read releases: %w", err)
@@ -228,7 +241,7 @@ func scan(row pgx.CollectableRow, user access.User) (i Info, err error) {
 	var version int
 	err = row.Scan(&i.ID, &i.Submission, &i.Status, &changed, &member, &i.Confirmable, &i.Filename, &i.Digest.Value, &i.Bytes, &uploader[0], &uploader[1], &uploader[2], &uploader[3],
 		&destinations, &i.ReleasedAt, &i.ExpiresAt, &full,
-		&audience, &d.Evaluation, &version, &releaser[0], &releaser[1], &releaser[2], &releaser[3], &d.PolicyRule, &d.SelfRelease, &d.Reason, &d.Downloads)
+		&audience, &d.Evaluation, &version, &releaser[0], &releaser[1], &releaser[2], &releaser[3], &d.PolicyRule, &d.SelfRelease, &d.Reason, &d.Downloads, &d.authorization)
 	if err != nil {
 		return i, err
 	}

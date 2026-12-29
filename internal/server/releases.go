@@ -14,6 +14,7 @@ import (
 
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/compliance"
 	"github.com/packstation/packstation/internal/legible"
 	"github.com/packstation/packstation/internal/release"
 	"github.com/packstation/packstation/internal/submission"
@@ -72,12 +73,13 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 		return a.refuseOwnUpload(r, c)
 	}
 	var in struct {
-		Evaluation   string     `json:"evaluation_id"`
-		Audience     audience   `json:"audience"`
-		Destinations []string   `json:"destinations"`
-		ExpiresAt    *time.Time `json:"expires_at"`
-		Reason       *string    `json:"reason"`
-		After        *string    `json:"after_release_id"`
+		Evaluation   string       `json:"evaluation_id"`
+		Audience     audience     `json:"audience"`
+		Destinations []string     `json:"destinations"`
+		ExpiresAt    *time.Time   `json:"expires_at"`
+		Reason       *string      `json:"reason"`
+		After        *string      `json:"after_release_id"`
+		Compliance   *declaration `json:"compliance"`
 	}
 	body, err := decode(w, r, &in)
 	if err != nil {
@@ -96,6 +98,9 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 		wrong = append(wrong, checkReason(in.Reason)...)
 		request.Reason = *in.Reason
 	}
+	var bad []field
+	request.Form, request.Answers, bad = in.Compliance.read(approvalVersion, "approval-4")
+	wrong = append(wrong, bad...)
 	if len(wrong) > 0 {
 		return invalid(wrong...)
 	}
@@ -103,7 +108,7 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 
 	err = a.once(w, r, c, body, http.StatusAccepted, func(tx pgx.Tx) (any, error) {
 		s, refused, err := a.Releases.Release(r.Context(), tx, c.User, c.upload, request, c.source)
-		denied, unknown := (*release.DeniedError)(nil), (*submission.AudienceError)(nil)
+		denied, unknown, answers := (*release.DeniedError)(nil), (*submission.AudienceError)(nil), (*compliance.InvalidError)(nil)
 		switch {
 		case errors.As(err, &unknown):
 			return nil, invalid(sent.unknown("audience", unknown)...)
@@ -115,12 +120,21 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 			return nil, stateConflict("The file was released before. To release it again, send the ID of its newest release as after_release_id.")
 		case errors.Is(err, release.ErrOtherRelease):
 			return nil, stateConflict("The newest release of the file is not the one in after_release_id. Read the file again before you decide.")
+		case errors.Is(err, release.ErrReason) || errors.As(err, &answers):
+			var wrong []field
+			if errors.Is(err, release.ErrReason) {
+				wrong = append(wrong, field{"reason", "Enter a reason."})
+			}
+			if errors.As(err, &answers) {
+				wrong = append(wrong, inRequest(answers, "compliance.")...)
+			}
+			return nil, invalid(wrong...)
 		case errors.Is(err, release.ErrOwnReason):
 			return nil, invalid(field{"reason", "Required when you release your own upload."})
 		case errors.Is(err, release.ErrScanReason):
 			return nil, invalid(field{"reason", "Required because a scanner did not find the file clean."})
 		case err != nil:
-			return nil, err
+			return nil, formProblem(err, "")
 		case errors.As(refused, &denied):
 			return policyDenied(denied, sent), nil
 		case refused != nil:
