@@ -32,7 +32,7 @@ var templateFiles embed.FS
 
 const (
 	maxForm       = 64 << 10
-	maxQuestions  = 1 << 20 // the compliance form, and the answers to it
+	maxQuestions  = 1 << 20 // a form, and the answers to it
 	maxReturn     = 1024    // that sign-in accepts
 	sessionCookie = "__Host-packstation"
 )
@@ -86,7 +86,7 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("GET /files/{id}", u.page(u.showFile))
 	mux.HandleFunc("POST /files/{id}/withdraw", u.page(u.withdrawFile))
 	mux.HandleFunc("POST /files/{id}/retry", u.page(u.retryFile))
-	mux.HandleFunc("POST /files/{id}/release", u.page(u.releaseFile))
+	mux.HandleFunc("POST /files/{id}/release", u.pageUpTo(maxQuestions, u.releaseFile))
 	mux.HandleFunc("POST /files/{id}/reject", u.page(u.rejectFile))
 	mux.HandleFunc("POST /files/{id}/revoke", u.page(u.revokeRelease))
 	mux.HandleFunc("POST /files/{id}/confirm", u.page(u.confirmRelease))
@@ -126,9 +126,11 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /access/accounts/{id}/tokens", u.page(u.createToken))
 	mux.HandleFunc("POST /access/accounts/{id}/tokens/{token}/revoke", u.page(u.revokeToken))
 	mux.HandleFunc("GET /audit", u.page(u.showAudit))
-	mux.HandleFunc("GET /compliance", u.page(u.showQuestions))
-	mux.HandleFunc("GET /compliance/edit", u.page(u.showDraft))
-	mux.HandleFunc("POST /compliance/edit", u.pageUpTo(maxQuestions, u.changeDraft))
+	for _, of := range []*formOf{parcelForm, approvalForm} {
+		mux.HandleFunc("GET "+of.Path, u.page(u.showQuestions(of)))
+		mux.HandleFunc("GET "+of.Path+"/edit", u.page(u.showDraft(of)))
+		mux.HandleFunc("POST "+of.Path+"/edit", u.pageUpTo(maxQuestions, u.changeDraft(of)))
+	}
 	mux.HandleFunc("GET /workers", u.page(u.showWorkers))
 	mux.HandleFunc("GET /workers/new", u.page(u.showWorkerForm))
 	mux.HandleFunc("POST /workers/new", u.page(u.addWorker))
@@ -480,7 +482,9 @@ func (v *visit) administration() []section {
 		link{Name: "Groups", Path: "/access/groups", needs: "rbac:manage"},
 		link{Name: "Service accounts", Path: "/access/accounts", needs: "rbac:manage"},
 		link{Name: "Roles", Path: "/access", needs: "rbac:manage"})
-	add("Rules", link{Name: "Compliance form", Path: "/compliance", needs: "compliance:manage"})
+	add("Rules",
+		link{Name: parcelForm.Title, Path: parcelForm.Path, needs: "compliance:manage"},
+		link{Name: approvalForm.Title, Path: approvalForm.Path, needs: "compliance:manage"})
 	add("System",
 		link{Name: "Workers", Path: "/workers", needs: "components:manage"},
 		link{Name: "Audit", Path: "/audit", needs: "audit:read"})

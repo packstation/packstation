@@ -11,8 +11,24 @@ import (
 	"time"
 )
 
-// complianceForm has the questions that an uploader answers about a file.
-type complianceForm struct {
+// formOf is one of the two forms with questions.
+type formOf struct {
+	Title, Path string
+	Reason      bool // it asks for a reason too
+	Note        string
+
+	api, version string
+}
+
+var (
+	parcelForm   = &formOf{Title: "Parcel Form", Path: "/compliance", api: "/api/v1/compliance-form", version: "form-", Note: "Policy does not look at the answers, also when it releases a file on its own."}
+	approvalForm = &formOf{Title: "Approval Form", Path: "/approval", api: "/api/v1/approval-form", version: "approval-", Note: "Automatic releases ask nobody", Reason: true}
+)
+
+// askedForm has the questions that an uploader answers about a file, or a releaser about a release.
+type askedForm struct {
+	Of        *formOf    `json:"-"`
+	Reason    bool       `json:"reason_required"`
 	Version   string     `json:"version"`
 	Questions []question `json:"fields"`
 	SavedAt   time.Time  `json:"saved_at"`
@@ -42,14 +58,25 @@ func (q question) Print() (string, error) {
 	return hex.EncodeToString(sum[:]), err
 }
 
-func (v *visit) complianceForm() (*complianceForm, error) {
-	f := new(complianceForm)
-	return f, v.call(http.MethodGet, "/api/v1/compliance-form", nil, f)
+func (v *visit) asked(of *formOf) (*askedForm, error) {
+	f := &askedForm{Of: of}
+	return f, v.call(http.MethodGet, of.api, nil, f)
 }
+
+// withReason puts the reason before the questions, as people see them.
+func withReason(of *formOf, required bool, all []question) []question {
+	if !of.Reason {
+		return all
+	}
+	return append([]question{{Label: "Reason", Type: "reason", Required: required}}, all...)
+}
+
+// Asks is everything that the form asks.
+func (f *askedForm) Asks() []question { return withReason(f.Of, f.Reason, f.Questions) }
 
 // read takes the answers from the page. If the form has changed since, only the answers to the same questions stay:
 // a yes to "Contains personal data?" is wrong for "Free of personal data?".
-func (f *complianceForm) read(in url.Values) {
+func (f *askedForm) read(in url.Values) {
 	other := in.Get("form_version") != f.Version
 	f.Changed = f.Changed || other
 	for i := range f.Questions {
@@ -81,7 +108,7 @@ func (f *complianceForm) read(in url.Values) {
 }
 
 // request is what the API gets. The version makes sure that nobody answers a question that has changed since.
-func (f *complianceForm) request() map[string]any {
+func (f *askedForm) request() map[string]any {
 	answers := map[string]any{}
 	for _, q := range f.Questions {
 		switch {
@@ -96,7 +123,7 @@ func (f *complianceForm) request() map[string]any {
 }
 
 // refuse adds what the API says about an answer.
-func (f *complianceForm) refuse(field, text string) {
+func (f *askedForm) refuse(field, text string) {
 	if field == "compliance.answers" {
 		f.Error = text
 	}
@@ -107,7 +134,7 @@ func (f *complianceForm) refuse(field, text string) {
 	}
 }
 
-func (f *complianceForm) mistakes() []Mistake {
+func (f *askedForm) mistakes() []Mistake {
 	var all []Mistake
 	if f.Error != "" {
 		all = append(all, Mistake{"compliance", f.Error})

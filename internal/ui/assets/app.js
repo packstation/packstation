@@ -250,7 +250,7 @@ if (kinds.length) {
   document.querySelectorAll('.for-group, .for-user').forEach((p) => p.addEventListener('picked', tick));
 }
 
-// The compliance form. The kind of answer decides which fields a question has.
+// A form with questions. The kind of answer decides which fields a question has.
 document.querySelectorAll('[data-kind]').forEach((select) => select.addEventListener('change', () => {
   select.closest('.edit').querySelectorAll('[data-for]').forEach((e) => { e.hidden = e.dataset.for !== select.value; });
 }));

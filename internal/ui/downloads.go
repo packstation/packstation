@@ -35,7 +35,13 @@ type release struct {
 	Audience *audience `json:"audience"`
 	By       *person   `json:"released_by"` // nil: policy
 	Reason   string    `json:"reason"`
-	Count    *int      `json:"download_count"`
+	Said     *struct {
+		Answers []struct {
+			Label string `json:"label"`
+			Value any    `json:"value"`
+		} `json:"answers"`
+	} `json:"compliance"`
+	Count *int `json:"download_count"`
 }
 
 func (r release) Size() string    { return size(r.Bytes) }
@@ -191,11 +197,12 @@ func (u *ui) download(v *visit) error {
 // released is what the page of a file says about its release.
 type released struct {
 	release
-	For    string
-	Until  string // empty once it is revoked
-	Where  []row  // not where it has been removed
-	Open   bool   // for a download now
-	Revoke bool   // it can be revoked
+	For     string
+	Until   string     // empty once it is revoked
+	Where   []row      // not where it has been removed
+	Open    bool       // for a download now
+	Answers []answered // of the releaser
+	Revoke  bool       // it can be revoked
 
 	Paused  bool // since a restore
 	Confirm bool // the person who asks can end the pause
@@ -217,6 +224,11 @@ func (v *visit) released(f file) (*released, error) {
 		return nil, err
 	}
 	out := &released{release: r, For: cmp.Or(r.Audience, f.ReleasedTo).names(f, f.Uploader.ID == v.me.ID), Open: r.Downloadable && !v.me.Restoring}
+	if r.Said != nil {
+		for _, a := range r.Said.Answers {
+			out.Answers = append(out.Answers, answered{a.Label, say(a.Value)})
+		}
+	}
 	if r.Status != "revoked" {
 		out.Until = v.until(r.Ends)
 	}

@@ -11,30 +11,29 @@ import (
 	"time"
 )
 
-const (
-	formTitle    = "Compliance form"
-	mostQuestion = 50 // in a form
-)
+const mostQuestion = 50 // in a form
 
 // formPage shows the form in force.
 type formPage struct {
-	*complianceForm
+	*askedForm
 	Saved string // when
 }
 
-func (u *ui) showQuestions(v *visit) error {
-	f, err := v.formToChange()
-	if err != nil {
-		return err
+func (u *ui) showQuestions(of *formOf) func(*visit) error {
+	return func(v *visit) error {
+		f, err := v.formToChange(of)
+		if err != nil {
+			return err
+		}
+		return v.show(http.StatusOK, "compliance", of.Title, formPage{f, u.at(f.SavedAt, time.Time{})})
 	}
-	return v.show(http.StatusOK, "compliance", formTitle, formPage{f, u.at(f.SavedAt, time.Time{})})
 }
 
-func (v *visit) formToChange() (*complianceForm, error) {
+func (v *visit) formToChange(of *formOf) (*askedForm, error) {
 	if !v.me.can("compliance:manage") {
 		return nil, &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
-	return v.complianceForm()
+	return v.asked(of)
 }
 
 type kind struct{ ID, Name string }
@@ -43,7 +42,7 @@ var kinds = []kind{{"choice", "One of a list"}, {"yes_no", "Yes or no"}, {"text"
 
 // Kind says how a question is answered.
 func (q question) Kind() string {
-	what := map[string]string{"yes_no": "Yes or no", "text": "Text", "date": "Date"}[q.Type]
+	what := map[string]string{"yes_no": "Yes or no", "text": "Text", "date": "Date", "reason": "Text"}[q.Type]
 	if q.Type == "choice" {
 		var names []string
 		for _, c := range q.Choices {
@@ -59,6 +58,8 @@ func (q question) Kind() string {
 
 // draft is a form that is not saved. It is only in the page, so every button sends all of it.
 type draft struct {
+	Of       *formOf
+	Reason   bool // is required
 	Rows     []*draftRow
 	Base     string // the version it is compared with, and replaces
 	Next     string
@@ -121,8 +122,11 @@ func (d *draft) questions() []question {
 	return all
 }
 
-// Preview has the questions as an uploader will see them, without those that have no text yet.
-func (d *draft) Preview() []question {
+// Preview has everything that the form will ask, as people see it.
+func (d *draft) Preview() []question { return withReason(d.Of, d.Reason, d.ready()) }
+
+// ready leaves out the questions that have no text yet.
+func (d *draft) ready() []question {
 	return slices.DeleteFunc(d.questions(), func(q question) bool { return q.Label == "" })
 }
 
@@ -130,8 +134,8 @@ func (d *draft) Preview() []question {
 type edit struct{ Text, ID string }
 
 // compare sets what saving the draft would change. A script that sends the old answers fails after the breaking ones.
-func (d *draft) compare(f *complianceForm) {
-	now := d.Preview()
+func (d *draft) compare(f *askedForm) {
+	now := d.ready()
 	find := func(all []question, id string) *question {
 		i := slices.IndexFunc(all, func(q question) bool { return q.ID == id })
 		if i < 0 {
@@ -142,6 +146,11 @@ func (d *draft) compare(f *complianceForm) {
 	d.Breaking, d.Other = nil, nil
 	breaks := func(text, id string) { d.Breaking = append(d.Breaking, edit{text, id}) }
 	other := func(text, id string) { d.Other = append(d.Other, edit{text, id}) }
+	if d.Of.Reason && d.Reason && !f.Reason {
+		breaks("The reason is required", "")
+	} else if d.Of.Reason && !d.Reason && f.Reason {
+		other("The reason is optional", "")
+	}
 	var was, is []string // the questions that are in both, in their order
 	for _, q := range now {
 		old := find(f.Questions, q.ID)
@@ -213,8 +222,8 @@ func (d *draft) newID(label string) string {
 	return id
 }
 
-func newDraft(f *complianceForm) *draft {
-	d := &draft{}
+func newDraft(f *askedForm) *draft {
+	d := &draft{Of: f.Of, Reason: f.Reason}
 	for _, q := range f.Questions {
 		d.Rows = append(d.Rows, &draftRow{question: q})
 	}
@@ -222,8 +231,8 @@ func newDraft(f *complianceForm) *draft {
 }
 
 // readDraft takes the draft from the page.
-func readDraft(in url.Values) *draft {
-	d := &draft{}
+func readDraft(of *formOf, in url.Values) *draft {
+	d := &draft{Of: of, Reason: in.Has("reason_required")}
 	for _, n := range in["row"][:min(len(in["row"]), mostQuestion)] {
 		text := func(name string) string { return strings.TrimSpace(in.Get(name + "." + n)) }
 		r := &draftRow{New: in.Has("new." + n), Open: in.Has("open." + n)}
@@ -341,23 +350,25 @@ func (d *draft) refuse(err error) bool {
 	return d.Refused != "" || len(d.Mistakes()) > 0
 }
 
-func (u *ui) showDraft(v *visit) error {
-	f, err := v.formToChange()
-	if err != nil {
-		return err
+func (u *ui) showDraft(of *formOf) func(*visit) error {
+	return func(v *visit) error {
+		f, err := v.formToChange(of)
+		if err != nil {
+			return err
+		}
+		d := newDraft(f)
+		if len(d.Rows) == 0 && !of.Reason {
+			d.change("add")
+		}
+		return v.drawDraft(http.StatusOK, d, f)
 	}
-	d := newDraft(f)
-	if len(d.Rows) == 0 {
-		d.change("add")
-	}
-	return v.drawDraft(http.StatusOK, d, f)
 }
 
-func (v *visit) drawDraft(status int, d *draft, f *complianceForm) error {
+func (v *visit) drawDraft(status int, d *draft, f *askedForm) error {
 	d.compare(f)
 	d.Base = f.Version
-	n, _ := strconv.Atoi(strings.TrimPrefix(f.Version, "form-"))
-	d.Next = "form-" + strconv.Itoa(n+1)
+	n, _ := strconv.Atoi(strings.TrimPrefix(f.Version, d.Of.version))
+	d.Next = d.Of.version + strconv.Itoa(n+1)
 	for i, r := range d.Rows {
 		r.N, r.First, r.Last = i, i == 0, i == len(d.Rows)-1
 		r.Open = r.Open || len(r.Mistakes()) > 0
@@ -365,19 +376,23 @@ func (v *visit) drawDraft(status int, d *draft, f *complianceForm) error {
 			r.Lines = strings.Join(r.Choices, "\n")
 		}
 	}
-	return v.show(status, "compliance-edit", "Change the compliance form", d)
+	return v.show(status, "compliance-edit", "Change the "+d.Of.Title, d)
 }
 
-func (u *ui) changeDraft(v *visit) error {
+func (u *ui) changeDraft(of *formOf) func(*visit) error {
+	return func(v *visit) error { return v.changeDraft(of) }
+}
+
+func (v *visit) changeDraft(of *formOf) error {
 	in, err := v.form()
 	if err != nil {
 		return err
 	}
-	f, err := v.formToChange()
+	f, err := v.formToChange(of)
 	if err != nil {
 		return err
 	}
-	d, do := readDraft(in), in.Get("do")
+	d, do := readDraft(of, in), in.Get("do")
 	outdated := func(title string) error {
 		d.Title, d.Changed = title, "Somebody else"
 		if f.SavedBy != nil {
@@ -408,12 +423,16 @@ func (u *ui) changeDraft(v *visit) error {
 		}
 		fields = append(fields, field)
 	}
-	err = v.call(http.MethodPut, "/api/v1/compliance-form?replaces="+url.QueryEscape(f.Version), map[string]any{"fields": fields}, nil)
+	request := map[string]any{"fields": fields}
+	if of.Reason {
+		request["reason_required"] = d.Reason
+	}
+	err = v.call(http.MethodPut, of.api+"?replaces="+url.QueryEscape(f.Version), request, nil)
 	switch {
 	case err == nil:
-		return v.goTo("/compliance")
+		return v.goTo(of.Path)
 	case isRefusal(err, "form_outdated"): // in this moment
-		if f, err = v.complianceForm(); err != nil {
+		if f, err = v.asked(of); err != nil {
 			return err
 		}
 		return outdated("Not saved, ")

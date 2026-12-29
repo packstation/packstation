@@ -2,6 +2,7 @@
 {{if eq .Type "choice"}}<select {{template "answer" .}}><option value="">Choose one</option>{{range .Choices}}<option value="{{.}}"{{if eq . $.Answer}} selected{{end}}>{{visible .}}</option>{{end}}</select>
 {{else if eq .Type "yes_no"}}<select {{template "answer" .}}><option value="">Choose one</option><option value="yes"{{if eq .Answer "yes"}} selected{{end}}>Yes</option><option value="no"{{if eq .Answer "no"}} selected{{end}}>No</option></select>
 {{else if eq .Type "date"}}<input {{template "answer" .}} type="date" value="{{.Answer}}">
+{{else if eq .Type "reason"}}<textarea {{template "answer" .}}></textarea>
 {{else}}<input {{template "answer" .}} type="text" maxlength="2000" autocomplete="off" value="{{.Answer}}">{{end}}
 {{with .Error}}<span class="error" id="{{$.Name}}-error">{{template "icon" "alert"}}{{.}}</span>{{end}}{{with .Help}}<span class="help" id="{{$.Name}}-help">{{visible .}}</span>{{end}}</div>{{end}}
 

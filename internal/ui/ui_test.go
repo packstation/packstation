@@ -240,7 +240,7 @@ func TestAccess(t *testing.T) {
 		"[U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; Local Uploads from b, Team A and Uma No end",
 		"Auditors 0f-ee No end Set up on the host 2 Dec 2026",
 		"Everyone who signs in Off Allow",
-		"Changes the compliance form and the questions for releasers Nobody",
+		"Changes the Parcel Form and the Approval Form Nobody",
 		"new_role ops")
 	hasNot(t, "page", got, "Releases own uploads", "Uploads files and sees their own Nobody")
 	hasNot(t, "page", w.Body.String(), "<script>alert", "<dialog")

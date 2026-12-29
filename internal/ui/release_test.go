@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -47,7 +48,7 @@ func releaseAnswers() map[string]string {
 
 // aRelease is the form as the browser sends it. change replaces fields; an empty value takes one away.
 func aRelease(change map[string]string) url.Values {
-	in := url.Values{"evaluation": {"evl_1"}, "policy": {"policy-17"}, "uploader": {"yes"}, "until": {""}, "audience": {""}}
+	in := url.Values{"evaluation": {"evl_1"}, "policy": {"policy-17"}, "uploader": {"yes"}, "until": {""}, "audience": {""}, "form_version": {"approval-2"}}
 	for k, v := range change {
 		if in.Set(k, v); v == "" {
 			in.Del(k)
@@ -95,8 +96,9 @@ func TestReleaseForm(t *testing.T) {
 			}
 			has(t, "form", text(w), c.form, "Research", "Last day, optional", "Until the end of the day, Europe/Berlin. If empty, 90 minutes after the release")
 			has(t, "form", w.Body.String(), `name="evaluation" value="evl_1"`, `name="policy" value="policy-17"`, `name="audience_chosen"`, `data-title="Ada" checked`, `max="2036-12-27"`)
-			if got := strings.Contains(w.Body.String(), `<textarea class="input" id="reason"`); got != c.reason {
-				t.Errorf("asks for a reason: %v", got)
+			has(t, "form", w.Body.String(), `<textarea class="input" id="reason"`)
+			if got := !strings.Contains(text(w), "Reason, optional"); got != c.reason {
+				t.Errorf("requires a reason: %v", got)
 			}
 		})
 	}
@@ -140,7 +142,7 @@ func TestReleaseFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"audience":{"groups":["research","ops"],"uploader":true,"users":["usr_3"]},"destinations":["main"],"evaluation_id":"evl_1","expires_at":"2027-01-01T00:00:00+01:00"}`
+	want := `{"audience":{"groups":["research","ops"],"uploader":true,"users":["usr_3"]},"compliance":{"answers":{},"form_version":"approval-2"},"destinations":["main"],"evaluation_id":"evl_1","expires_at":"2027-01-01T00:00:00+01:00"}`
 	if string(got) != want {
 		t.Errorf("sent %s\nwant %s", got, want)
 	}
@@ -176,7 +178,7 @@ func TestReleaseFile(t *testing.T) {
 // The file is clean and somebody else's, so only the form for approvers asks for the reason.
 func TestReleaseNeedsAReason(t *testing.T) {
 	answers := releaseAnswers()
-	answers[theApproval] = `200 {"version":"approval-1","reason_required":true,"fields":[]}`
+	answers[theApproval] = `200 {"version":"approval-2","reason_required":true,"fields":[]}`
 	h, f, _ := newUI(t, answers)
 	has(t, "form", ask(h, "GET", "/files/sub_1?release").Body.String(), `<textarea class="input" id="reason"`)
 
@@ -190,6 +192,58 @@ func TestReleaseNeedsAReason(t *testing.T) {
 	if got := sent(t, f, releaseIt)["reason"]; got != "Checked" {
 		t.Errorf("sent the reason %v", got)
 	}
+}
+
+func TestReleaseQuestions(t *testing.T) {
+	form := func(version string, fields ...string) string {
+		return `200 {"version":"` + version + `","reason_required":false,"fields":[` + strings.Join(fields, ",") + `]}`
+	}
+	answers := releaseAnswers()
+	answers[theApproval] = form("approval-2", personal, ticketID)
+	h, f, _ := newUI(t, answers)
+	w := ask(h, "GET", "/files/sub_1?release")
+	has(t, "form", text(w), "Reason, optional", "Personal data?", "Ticket, optional")
+	has(t, "form", w.Body.String(), `name="answer.personal" aria-required="true"`, `name="print.ticket"`, `name="form_version" value="approval-2"`)
+
+	w = send(h, "/files/sub_1/release", aRelease(map[string]string{"answer.ticket": "T-1"}))
+	has(t, "no answer", text(w), "Not released Personal data? Choose yes or no")
+	has(t, "no answer", w.Body.String(), `value="T-1"`, `href="#answer.personal"`)
+	if w.Code != http.StatusUnprocessableEntity || sent(t, f, releaseIt) != nil {
+		t.Errorf("no answer: %d, sent %v", w.Code, sent(t, f, releaseIt))
+	}
+	all := aRelease(map[string]string{"answer.ticket": "T-1", "answer.personal": "no"})
+	if w = send(h, "/files/sub_1/release", all); w.Code != http.StatusSeeOther {
+		t.Errorf("answered: %d", w.Code)
+	}
+	if got := fmt.Sprint(sent(t, f, releaseIt)["compliance"]); got != "map[answers:map[personal:false ticket:T-1] form_version:approval-2]" {
+		t.Errorf("sent %s", got)
+	}
+
+	all.Set("answer.ticket", strings.Repeat("x", 70<<10)) // more than other forms can have
+	if w = send(h, "/files/sub_1/release", all); w.Code != http.StatusSeeOther {
+		t.Errorf("long answers: %d", w.Code)
+	}
+
+	answers[theApproval] = form("approval-3", ticketID, class)
+	h, f, _ = newUI(t, answers)
+	w = send(h, "/files/sub_1/release", all)
+	has(t, "changed", text(w), "Classification: This question is new")
+	if w.Code != http.StatusConflict || sent(t, f, releaseIt) != nil {
+		t.Errorf("changed: %d", w.Code)
+	}
+	answers[theApproval] = form("approval-3")
+	h, _, _ = newUI(t, answers)
+	has(t, "nothing to answer any more", text(send(h, "/files/sub_1/release", all)), "Not released, the questions have changed")
+
+	answers[theApproval], answers[releaseIt] = form("approval-2"), `409 {"code":"form_outdated","message":"x"}`
+	h, _, _ = newUI(t, answers)
+	w = send(h, "/files/sub_1/release", aRelease(map[string]string{"until": "2026-12-31"}))
+	has(t, "in this moment", text(w), "Not released, the questions have changed")
+	has(t, "in this moment", w.Body.String(), `value="2026-12-31"`)
+
+	answers[theApproval], answers[releaseIt] = form("approval-2", ticketID), `422 {"code":"invalid","message":"x","fields":[{"field":"compliance.answers.ticket","message":"Too long."}]}`
+	h, _, _ = newUI(t, answers)
+	has(t, "refused", text(send(h, "/files/sub_1/release", aRelease(nil))), "Not released Ticket: Too long.")
 }
 
 // The API refuses what the page could not know.

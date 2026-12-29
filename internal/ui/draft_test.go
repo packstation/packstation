@@ -65,6 +65,42 @@ func TestShowForm(t *testing.T) {
 	}
 }
 
+// The form for releasers has the same editor, and asks for a reason by default.
+func TestApprovalForm(t *testing.T) {
+	const save = "PUT /api/v1/approval-form"
+	inForce := func(reason string, fields ...string) string {
+		return strings.Replace(formInForce("approval-4", saved4, fields...), "{", `{"reason_required":`+reason+`,`, 1)
+	}
+	answers := map[string]string{"GET /api/v1/me": anOfficer, theApproval: inForce("true"), save + "?replaces=approval-4": "200 {}"}
+	h, f, _ := newUI(t, answers)
+	page := ask(h, "GET", "/approval")
+	has(t, "in force", text(page), "approval-4, saved by Nadia", "Reason Text, required", "Preview Reason", "Automatic releases ask nobody")
+	has(t, "in force", page.Body.String(), `<a href="/approval" aria-current="page">Approval Form</a>`, `href="/approval/edit"`)
+	page = ask(h, "GET", "/approval/edit")
+	has(t, "draft", page.Body.String(), `action="/approval/edit"`, `name="reason_required" value="yes" checked`, "Save as approval-5", "None yet", `href="/approval">Discard draft`)
+	hasNot(t, "draft", page.Body.String(), `name="row"`)
+
+	draft := url.Values{"base": {"approval-4"}, "do": {"show"}}
+	page = send(h, "/approval/edit", draft)
+	has(t, "optional", text(page), "The reason is optional", "Preview Reason, optional")
+	hasNot(t, "optional", text(page), "Automation has to change")
+	draft.Set("do", "save")
+	if w := send(h, "/approval/edit", draft); w.Header().Get("Location") != "/approval" || f.changes() != save+`{"fields":[],"reason_required":false}` {
+		t.Errorf("%d to %q, sent %s", w.Code, w.Header().Get("Location"), f.changes())
+	}
+
+	answers[theApproval] = inForce("false", ticketID)
+	h, _, _ = newUI(t, answers)
+	page = send(h, "/approval/edit", aDraft("show", map[string]string{"base": "approval-4", "row": "2", "reason_required": "yes"}))
+	has(t, "required again", text(page), "Automation has to change too The reason is required")
+	has(t, "parcel form", text(ask(newForm(t), "GET", "/compliance/edit")), "Parcel Form")
+}
+
+func newForm(t *testing.T) http.Handler {
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOfficer, theForm: formInForce("form-4", saved4, ticketID)})
+	return h
+}
+
 func TestDraft(t *testing.T) {
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anOfficer, theForm: formInForce("form-4", saved4, class, personal, ticketID)})
 	third := map[string]string{"row": "0|1|2|3", "new.3": "yes", "open.3": "yes", "type.3": "yes_no", "required.3": "yes"}
@@ -165,8 +201,8 @@ func TestSaveForm(t *testing.T) {
 		t.Error("an outdated draft was sent")
 	}
 	// It happens between the two requests.
-	d := newDraft(&complianceForm{Questions: []question{{ID: "a", Type: "text", Label: "A"}}})
-	d.compare(&complianceForm{Questions: []question{{ID: "b", Label: "B"}, {ID: "a", Type: "text", Label: "A"}}})
+	d := newDraft(&askedForm{Of: parcelForm, Questions: []question{{ID: "a", Type: "text", Label: "A"}}})
+	d.compare(&askedForm{Questions: []question{{ID: "b", Label: "B"}, {ID: "a", Type: "text", Label: "A"}}})
 	if !slices.Equal(d.Breaking, []edit{{"Removed", "b"}}) || len(d.Other) > 0 {
 		t.Errorf("one removed: %v %v", d.Breaking, d.Other)
 	}

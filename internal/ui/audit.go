@@ -88,7 +88,7 @@ var lookups = map[string]string{
 	"user.list": "Users opened", "user.read_access": "User opened", "local_user.list": "Users opened", "local_user.read": "User opened",
 	"group.list": "Groups opened", "group.read": "Group opened", "group.list_members": "Group opened", "grant.list": "Roles opened",
 	"service_account.list": "Service accounts opened", "service_account.read": "Service account opened", "token.list": "Service account opened",
-	"component.list": "Workers opened", "component.read": "Worker opened", "form.read": "Compliance form opened",
+	"component.list": "Workers opened", "component.read": "Worker opened", "form.read": "Form opened",
 	"event.list": "Audit opened", "event.read": "Event opened", "instance.read": "Restore mode opened",
 }
 

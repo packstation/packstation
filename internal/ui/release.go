@@ -25,7 +25,8 @@ type releaseForm struct {
 	NeedsReason bool
 	Reason      string
 	ReasonError string
-	Refused     string // why nothing was released
+	Asked       *askedForm // the questions of the approval form
+	Refused     string     // why nothing was released
 	Details     string
 }
 
@@ -35,6 +36,9 @@ func (f *releaseForm) Mistakes() []Mistake {
 		if m.Text != "" {
 			all = append(all, m)
 		}
+	}
+	if f.Asked != nil {
+		all = append(all, f.Asked.mistakes()...)
 	}
 	return all
 }
@@ -71,15 +75,6 @@ func (f *releaseForm) start(a *audience) {
 func (f *releaseForm) see(now file) {
 	f.Evaluation, f.Policy, f.After = now.Evaluation.ID, now.Evaluation.Policy, now.newest()
 	f.NeedsReason = f.NeedsReason || now.own() || slices.Contains([]string{"suspicious", "unknown"}, now.Evaluation.Reason.Code)
-}
-
-// reasonForAll reports whether every release by a person needs a reason. The page does not show the other questions of that form yet.
-func (v *visit) reasonForAll() (bool, error) {
-	var form struct {
-		Reason bool `json:"reason_required"`
-	}
-	err := v.call(http.MethodGet, "/api/v1/approval-form", nil, &form)
-	return form.Reason, err
 }
 
 // canRelease reports whether this person can release the file now. The API decides, this is only for the buttons.
@@ -188,7 +183,10 @@ func (u *ui) releaseFile(v *visit) error {
 	f.Evaluation, f.Policy, f.Uploader = in.Get("evaluation"), in.Get("policy"), in.Has("uploader")
 	f.After = in.Get("after")
 	f.Until, f.Reason = in.Get("until"), strings.TrimSpace(in.Get("reason"))
-	f.NeedsReason = in.Has("reason") // the API can ask for one that the page does not know about
+	if f.Asked, err = v.asked(approvalForm); err != nil {
+		return err
+	}
+	f.Asked.read(in)
 	if err := v.readPicker(&f.People); err != nil {
 		return err
 	}
@@ -196,10 +194,10 @@ func (u *ui) releaseFile(v *visit) error {
 		return u.drawFile(v, http.StatusConflict, drawing{Form: f, Late: true})
 	}
 	f.see(now)
-	if all, err := v.reasonForAll(); err != nil {
-		return err
-	} else if all {
-		f.NeedsReason = true
+	f.NeedsReason = f.NeedsReason || f.Asked.Reason
+	if f.Asked.Changed {
+		f.Refused = questionsChanged
+		return u.drawFile(v, http.StatusConflict, drawing{Form: f})
 	}
 
 	if !f.Uploader && len(f.People.Chosen) == 0 && f.People.Error == "" {
@@ -224,7 +222,7 @@ func (u *ui) releaseFile(v *visit) error {
 	}
 	request := map[string]any{
 		"evaluation_id": f.Evaluation, "audience": map[string]any{"uploader": f.Uploader, "users": users, "groups": groups},
-		"destinations": []string{"main"}, "expires_at": end,
+		"destinations": []string{"main"}, "expires_at": end, "compliance": f.Asked.request(),
 	}
 	if f.Reason != "" {
 		request["reason"] = f.Reason
@@ -242,6 +240,12 @@ func (u *ui) releaseFile(v *visit) error {
 	switch {
 	case no.Code == "file_removed":
 		return u.drawFile(v, no.Status, drawing{Problem: "Not released, " + removed})
+	case no.Code == "form_outdated": // in this moment
+		if f.Asked, err = v.asked(approvalForm); err != nil {
+			return err
+		}
+		f.Asked.read(in)
+		f.Refused = questionsChanged
 	case no.Status == http.StatusConflict:
 		return u.drawFile(v, no.Status, drawing{Form: f, Late: true})
 	case no.Code == "own_upload":
@@ -307,12 +311,16 @@ func (f *releaseForm) invalid(no *refusal) {
 			f.UntilError = wrong.Message
 		case wrong.Field == "reason":
 			f.NeedsReason, f.ReasonError = true, wrong.Message
+		default:
+			f.Asked.refuse(wrong.Field, wrong.Message)
 		}
 	}
 	if len(f.Mistakes()) == 0 {
 		f.Refused, f.Details = "Not released", no.Message
 	}
 }
+
+const questionsChanged = "Not released, the questions have changed"
 
 // removed is said when somebody wants to do something with an expired file that has left quarantine.
 const removed = "the file has been deleted"
