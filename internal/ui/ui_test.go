@@ -256,7 +256,7 @@ func TestAccess(t *testing.T) {
 func TestRevokeQuestion(t *testing.T) {
 	me, mine := "research/admins", `,"expires_at":null`
 	over := `,"expires_at":"2026-12-01T00:00:00Z"`
-	const last, lose, own = "This is the last admin", "You lose this role too", "The role Own uploads is revoked too"
+	const last, lose, own = "This is the last admin", "You lose this role too", "Own uploads is revoked too"
 	for name, tt := range map[string]struct {
 		grants []string
 		want   []string

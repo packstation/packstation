@@ -41,7 +41,7 @@
 {{define "ask-revoke"}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}"><form class="stack" method="post" action="/access/grants/{{.ID}}/revoke">
 <h2 id="question-h">Revoke this role?</h2>
 <p><strong class="name">{{.Name}}</strong>{{template "mark" .User}}{{with .Value}}<br><span class="value">{{.}}</span>{{end}}<br>{{.RoleName}}{{with .From}}, uploads from {{.}}{{end}}{{with .ExpiresAt}}<br>{{if $.Expired}}Expired{{else}}Until{{end}} {{until .}}{{end}}</p>
-{{if .OwnUploads}}<p>The role Own uploads is revoked too</p>{{end}}
+{{if .OwnUploads}}<p>Own uploads is revoked too</p>{{end}}
 {{if .LastAdmin}}<div class="notice t-stop">{{template "icon" "warn"}}<div><strong>This is the last admin</strong><p>Only a command on the host can give the role back</p></div></div>{{end}}
 {{if .Mine}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>You lose this role too</strong></div></div>{{end}}
 {{if ne .Back "/access"}}<input type="hidden" name="user" value="{{.User.ID}}">{{end}}
