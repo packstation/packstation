@@ -40,24 +40,23 @@ func ValidUsername(s string) bool { return ownName.MatchString(s) }
 
 // LocalUser is a person who signs in with a password in Packstation.
 type LocalUser struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Source      string     `json:"source"`
-	Username    string     `json:"username"`
-	Email       *string    `json:"email"`
-	Destination string     `json:"destination"`
-	SamePerson  *Person    `json:"same_person"`
-	State       string     `json:"state"` // not_set_up or ready
-	SetupEnds   *time.Time `json:"setup_code_expires_at"`
-	Blocked     bool       `json:"blocked"`
-	BlockedAt   *time.Time `json:"blocked_at"`
-	BlockedBy   *Person    `json:"blocked_by"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UsedAt      *time.Time `json:"last_used_at"`
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	Source     string     `json:"source"`
+	Username   string     `json:"username"`
+	Email      *string    `json:"email"`
+	SamePerson *Person    `json:"same_person"`
+	State      string     `json:"state"` // not_set_up or ready
+	SetupEnds  *time.Time `json:"setup_code_expires_at"`
+	Blocked    bool       `json:"blocked"`
+	BlockedAt  *time.Time `json:"blocked_at"`
+	BlockedBy  *Person    `json:"blocked_by"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UsedAt     *time.Time `json:"last_used_at"`
 }
 
 var selectLocalUsers = `
-	SELECT u.id, u.name, u.issuer, u.subject, u.email, l.destination, CASE WHEN l.password IS NULL THEN 'not_set_up' ELSE 'ready' END, l.setup_expires_at,
+	SELECT u.id, u.name, u.issuer, u.subject, u.email, CASE WHEN l.password IS NULL THEN 'not_set_up' ELSE 'ready' END, l.setup_expires_at,
 		u.blocked_at, u.created_at, u.used_at, ` + PersonColumns("p") + `, ` + PersonColumns("b") + `
 	FROM local_users l JOIN users u ON u.id = l.user_id LEFT JOIN users b ON b.id = u.blocked_by
 		LEFT JOIN same_persons s ON s.local_user = u.id AND s.until IS NULL LEFT JOIN users p ON p.id = s.user_id`
@@ -65,7 +64,7 @@ var selectLocalUsers = `
 func scanLocalUser(row pgx.CollectableRow) (LocalUser, error) {
 	var u LocalUser
 	var same, by [4]*string
-	err := row.Scan(&u.ID, &u.Name, &u.Source, &u.Username, &u.Email, &u.Destination, &u.State, &u.SetupEnds, &u.BlockedAt, &u.CreatedAt, &u.UsedAt,
+	err := row.Scan(&u.ID, &u.Name, &u.Source, &u.Username, &u.Email, &u.State, &u.SetupEnds, &u.BlockedAt, &u.CreatedAt, &u.UsedAt,
 		&same[0], &same[1], &same[2], &same[3], &by[0], &by[1], &by[2], &by[3])
 	u.Blocked = u.BlockedAt != nil
 	u.SamePerson, u.BlockedBy = NewPerson(same[0], same[1], same[2], same[3]), NewPerson(by[0], by[1], by[2], by[3])
@@ -104,7 +103,7 @@ func ListLocalUsers(ctx context.Context, db *pgxpool.Pool, after *LocalUser, lim
 }
 
 func (u LocalUser) event(action string, by audit.Source) audit.Event {
-	details := map[string]any{"user_id": u.ID, "username": u.Username, "name": u.Name, "email": u.Email, "destination": u.Destination, "same_person": nil}
+	details := map[string]any{"user_id": u.ID, "username": u.Username, "name": u.Name, "email": u.Email, "same_person": nil}
 	if u.SamePerson != nil {
 		details["same_person"] = u.SamePerson.ID
 	}
@@ -112,7 +111,7 @@ func (u LocalUser) event(action string, by audit.Source) audit.Event {
 }
 
 // NewLocalUser is a local user to add. Email and SamePerson are empty for none.
-type NewLocalUser struct{ Username, Name, Email, Destination, SamePerson string }
+type NewLocalUser struct{ Username, Name, Email, SamePerson string }
 
 // AddLocalUser creates a local user and records it. It returns the setup code, which is stored nowhere.
 func AddLocalUser(ctx context.Context, tx pgx.Tx, n NewLocalUser, by audit.Source) (u LocalUser, code string, err error) {
@@ -129,7 +128,7 @@ func AddLocalUser(ctx context.Context, tx pgx.Tx, n NewLocalUser, by audit.Sourc
 		return LocalUser{}, "", ErrUsernameTaken
 	}
 	code, hash := newSetupCode()
-	_, err = tx.Exec(ctx, "INSERT INTO local_users (user_id, destination, setup_hash, setup_expires_at) VALUES ($1, $2, $3, $4)", user, n.Destination, hash, time.Now().Add(setupTime))
+	_, err = tx.Exec(ctx, "INSERT INTO local_users (user_id, setup_hash, setup_expires_at) VALUES ($1, $2, $3)", user, hash, time.Now().Add(setupTime))
 	if err != nil {
 		return LocalUser{}, "", fmt.Errorf("add local user: %w", err)
 	}

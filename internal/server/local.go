@@ -217,16 +217,15 @@ func (a *api) createLocalUser(w http.ResponseWriter, r *http.Request, c caller) 
 		return err
 	}
 	var in struct {
-		Username    string  `json:"username"`
-		Name        string  `json:"name"`
-		Email       *string `json:"email"`
-		Destination *string `json:"destination"`
-		SamePerson  *string `json:"same_person"`
+		Username   string  `json:"username"`
+		Name       string  `json:"name"`
+		Email      *string `json:"email"`
+		SamePerson *string `json:"same_person"`
 	}
 	if _, err := decode(w, r, &in); err != nil {
 		return err
 	}
-	n := access.NewLocalUser{Username: in.Username, Name: in.Name, Destination: access.Main}
+	n := access.NewLocalUser{Username: in.Username, Name: in.Name}
 	var wrong []field
 	if !access.ValidUsername(in.Username) {
 		wrong = append(wrong, field{"username", "Use 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and start with a letter or digit."})
@@ -235,9 +234,6 @@ func (a *api) createLocalUser(w http.ResponseWriter, r *http.Request, c caller) 
 	if in.Email != nil {
 		n.Email = *in.Email
 		wrong = append(wrong, checkEmail(n.Email)...)
-	}
-	if in.Destination != nil && *in.Destination != access.Main {
-		wrong = append(wrong, field{"destination", "There is no such destination."})
 	}
 	if in.SamePerson != nil {
 		if n.SamePerson = *in.SamePerson; n.SamePerson == "" {

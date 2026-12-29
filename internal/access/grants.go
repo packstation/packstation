@@ -311,7 +311,7 @@ func InitLocal(ctx context.Context, db interface {
 ) (g Grant, code string, err error) {
 	g, err = firstAdmin(ctx, db, by, func(tx pgx.Tx) (NewGrant, error) {
 		var u LocalUser
-		u, code, err = AddLocalUser(ctx, tx, NewLocalUser{Username: username, Destination: Main}, by)
+		u, code, err = AddLocalUser(ctx, tx, NewLocalUser{Username: username}, by)
 		return NewGrant{Role: Admin, UserID: u.ID}, err
 	})
 	return g, code, err

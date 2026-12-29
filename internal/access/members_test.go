@@ -132,7 +132,7 @@ func TestMembersWithTheSameName(t *testing.T) {
 	second := identify(t, db, auth.Token{Subject: "2", Name: "Jane"}).ID
 	var third LocalUser
 	err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
-		third, _, err = AddLocalUser(t.Context(), tx, NewLocalUser{Username: "jane", Name: "Jane", Destination: Main}, operator)
+		third, _, err = AddLocalUser(t.Context(), tx, NewLocalUser{Username: "jane", Name: "Jane"}, operator)
 		return err
 	})
 	if err != nil {
@@ -156,7 +156,7 @@ func TestMembersWithTheSameName(t *testing.T) {
 			t.Errorf("%+v is not in %+v", *m.User, found)
 		}
 	}
-	if u := members[0].User; u.Email == nil || *u.Email != mail || members[1].User.Email != nil || *members[2].User.Username != "jane" || *members[2].User.Destination != Main {
+	if u := members[0].User; u.Email == nil || *u.Email != mail || members[1].User.Email != nil || *members[2].User.Username != "jane" {
 		t.Errorf("%+v", members)
 	}
 }

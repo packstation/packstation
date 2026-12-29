@@ -19,7 +19,7 @@ func localUser(t *testing.T, db *pgxpool.Pool, username, same string) string {
 	t.Helper()
 	var u LocalUser
 	change(t, db, func(tx pgx.Tx) (err error) {
-		u, _, err = AddLocalUser(t.Context(), tx, NewLocalUser{Username: username, Destination: Main, SamePerson: same}, operator)
+		u, _, err = AddLocalUser(t.Context(), tx, NewLocalUser{Username: username, SamePerson: same}, operator)
 		return err
 	})
 	if _, err := db.Exec(t.Context(), "UPDATE local_users SET password = 'x', secret = 'x', setup_hash = NULL, setup_expires_at = NULL WHERE user_id = $1", u.ID); err != nil {

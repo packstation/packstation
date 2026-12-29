@@ -404,7 +404,7 @@ func TestBlockDuringChanges(t *testing.T) {
 	db := dbtest.New(t)
 	var user LocalUser
 	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
-		user, _, err = AddLocalUser(t.Context(), tx, NewLocalUser{Username: "ada", Destination: Main}, operator)
+		user, _, err = AddLocalUser(t.Context(), tx, NewLocalUser{Username: "ada"}, operator)
 		return err
 	}); err != nil {
 		t.Fatal(err)

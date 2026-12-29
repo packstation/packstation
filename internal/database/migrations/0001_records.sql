@@ -102,10 +102,9 @@ CREATE TABLE idempotency_keys (
 );
 CREATE INDEX ON idempotency_keys (created_at);
 
--- People who sign in with a password here. Their issuer is "local", and the subject is their username.
+-- People who sign in with a password, on the main instance only. Their issuer is "local", and the subject is their username.
 CREATE TABLE local_users (
     user_id          text PRIMARY KEY REFERENCES users,
-    destination      text NOT NULL,        -- the only place where they can sign in
     setup_hash       bytea UNIQUE,         -- SHA-256 of the setup code. Null: it was used.
     setup_expires_at timestamptz,
     setup_secret     bytea,                -- the second factor that is being set up

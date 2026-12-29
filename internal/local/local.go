@@ -181,7 +181,7 @@ func (l *Users) signIn(ctx context.Context, try Attempt, limits []limit, by audi
 			l.attempts.undo(limits) // the person did nothing wrong
 		}
 	}()
-	var user, name, destination, stored string
+	var user, name, stored string
 	var secret []byte
 	var used int64
 	var blocked bool
@@ -190,9 +190,9 @@ func (l *Users) signIn(ctx context.Context, try Attempt, limits []limit, by audi
 		username = "" // nobody has this one, and the text may be a password that was typed into the wrong field
 	}
 	err = l.db.QueryRow(ctx, `
-		SELECT u.id, u.name, l.destination, coalesce(l.password, ''), l.secret, l.used_step, u.blocked_at IS NOT NULL
+		SELECT u.id, u.name, coalesce(l.password, ''), l.secret, l.used_step, u.blocked_at IS NOT NULL
 		FROM users u JOIN local_users l ON l.user_id = u.id WHERE u.issuer = $1 AND u.subject = $2`, access.Local, username).
-		Scan(&user, &name, &destination, &stored, &secret, &used, &blocked)
+		Scan(&user, &name, &stored, &secret, &used, &blocked)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", session.Session{}, fmt.Errorf("sign in: %w", err)
 	}
@@ -217,8 +217,6 @@ func (l *Users) signIn(ctx context.Context, try Attempt, limits []limit, by audi
 		return refuse("wrong password")
 	case blocked:
 		return refuse("the user is blocked")
-	case destination != access.Main:
-		return refuse("the user is for another destination")
 	}
 	if secret, err = l.open(secret, user); err != nil { // another answer would say that the password is right
 		return "", session.Session{}, &RefusedError{UserID: user, Name: name, Reason: err.Error(), Broken: true}
