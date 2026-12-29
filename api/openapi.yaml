@@ -2919,10 +2919,14 @@ components:
 
     UserAccess:
       type: object
-      required: [user, email, last_used_at, other_accounts, blocked, blocked_at, blocked_by, blocked_for, disabled, groups, groups_as_of, permissions, grants]
+      required: [user, email, earlier_emails, last_used_at, other_accounts, blocked, blocked_at, blocked_by, blocked_for, disabled, groups, groups_as_of, permissions, grants]
       properties:
         user: {$ref: "#/components/schemas/User"}
         email: {type: [string, "null"]}
+        earlier_emails:
+          type: array
+          description: Every other email address the user has had here, in lower case. They still count for own uploads.
+          items: {type: string}
         last_used_at: {$ref: "#/components/schemas/LastUsedAt"}
         other_accounts: {$ref: "#/components/schemas/OtherAccounts"}
         blocked: {type: boolean, description: "`true`: every request of the user is refused, whatever the permissions say"}
@@ -3848,7 +3852,8 @@ components:
             - A local user was created or changed: `user_id`, `username`, `name`, `email` and `same_person`, the ID of the connected user
             - A local user got a new setup code: `user_id`, `username` and `expires_at`
             - A local user finished the setup: `user_id` and `username`
-            - A user was blocked or unblocked: `user_id`
+            - A user was blocked or unblocked: `user_id`, and `same_address_as`, the ID of the blocked account with the same email address, if that is why
+            - A user signed in with another email address for the first time: `user_id` and `email`. The first address of an account is no event.
             - The address of the identity provider was changed: `previous_issuer` and `issuer`, and the numbers of its `users` and of `ended_sessions`
             - Another identity provider replaced it: `previous_issuer` and `issuer`, the numbers of `users` who stay behind and of `ended_sessions`, and `groups`, the roles and memberships that groups of the same name now have
             - A release was started: `expires_at`, also if the policy started it

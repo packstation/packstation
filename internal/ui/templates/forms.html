@@ -59,6 +59,7 @@
 {{define "accounts-of"}}{{range $i, $o := .}}{{if $i}}, {{end}}<a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{end}}{{end}}
 
 {{define "about"}}<section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts">{{with .Email}}<div><dt>Email</dt><dd>{{visible .}}</dd></div>{{end}}
+{{with .Earlier}}<div><dt>Earlier addresses</dt><dd>{{range .}}<span class="line">{{visible .}}</span>{{end}}</dd></div>{{end}}
 {{with .Others}}<div><dt>Same person as</dt><dd>{{range .}}<span class="line"><a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}</span>{{end}}<small>No account can release what another one uploads</small></dd></div>{{end}}
 <div><dt>Groups</dt><dd>{{range .Named}}{{if .Address}}<a class="line" href="{{.Address}}">{{.Title}}</a>{{else}}<span class="line">{{.Title}}</span>{{end}}{{else}}<span class="muted">None</span>{{end}}{{with .GroupsAt}}<small>Single sign-on groups as of {{until .}}</small>{{end}}</dd></div>
 <div><dt>Last used</dt><dd>{{with .LastUsed}}{{moment .}}{{else}}<span class="muted">Never</span>{{end}}</dd></div></dl>{{with .Events}}<a href="{{.}}">Show in Audit</a>{{end}}</section>{{end}}

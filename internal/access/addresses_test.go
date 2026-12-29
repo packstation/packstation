@@ -223,6 +223,51 @@ func TestBlockByAddress(t *testing.T) {
 	}
 }
 
+// Every address after the first one is an event, once. An admin sees them all.
+func TestLaterAddresses(t *testing.T) {
+	db := dbtest.New(t)
+	var u User
+	for _, a := range []string{"", "Ada@x", "ada@X", "New@x", "", "ada@x", "new@x", "b@x"} {
+		u = identify(t, db, auth.Token{Subject: "ada", Email: a})
+	}
+	ada := u.ID
+	var atOnce sync.WaitGroup
+	change(t, db, func(tx pgx.Tx) error { // two requests that both find a new address, and wait for each other
+		if err := Recheck(t.Context(), tx, u); err != nil {
+			return err
+		}
+		for range 2 {
+			atOnce.Go(func() {
+				if _, err := Identify(t.Context(), db, auth.Token{Issuer: "https://sso", Subject: "ada", Email: "c@x"}, false); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		time.Sleep(300 * time.Millisecond)
+		return nil
+	})
+	atOnce.Wait()
+	local, address := localUser(t, db, "local", ""), "ada@x"
+	for _, a := range []*string{&address, new("c@x"), new("")} {
+		change(t, db, func(tx pgx.Tx) error {
+			_, err := ChangeLocalUser(t.Context(), tx, local, LocalUserChange{Email: a}, operator)
+			return err
+		})
+	}
+	var got string
+	if err := db.QueryRow(t.Context(), `SELECT string_agg(actor_type || ' ' || details::text, ', ' ORDER BY time, id) FROM audit_events WHERE action = 'user.add_email'`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf(`system {"email": "New@x", "user_id": %[1]q}, system {"email": "b@x", "user_id": %[1]q}, system {"email": "c@x", "user_id": %[1]q}`, ada); got != want {
+		t.Errorf("events: %s, want %s", got, want)
+	}
+	for id, want := range map[string]string{ada: "[ada@x b@x new@x]", local: "[ada@x c@x]", identify(t, db, auth.Token{Subject: "bob", Email: "Bob@x"}).ID: "[]"} {
+		if o, err := ReadOverview(t.Context(), db, id); err != nil || o.Earlier == nil || fmt.Sprint(o.Earlier) != want {
+			t.Errorf("earlier addresses of %s: %v, %v, want %s", id, o.Earlier, err, want)
+		}
+	}
+}
+
 // Several first requests at once give one user, one address and one block.
 func TestFirstSignInsAtOnce(t *testing.T) {
 	db := dbtest.New(t)

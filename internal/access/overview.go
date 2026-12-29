@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,7 @@ import (
 type Overview struct {
 	User       Person
 	Email      *string
+	Earlier    []string   // all other email addresses that the user has had here, as they are compared
 	UsedAt     *time.Time // nil: never
 	Accounts   []Person   // that are connected with this one now
 	BlockedAt  *time.Time // nil: not blocked
@@ -35,14 +37,18 @@ func ReadOverview(ctx context.Context, db *pgxpool.Pool, user string) (Overview,
 		var by, of [4]*string
 		var email *string
 		err := tx.QueryRow(ctx, `
-			SELECT `+PersonColumns("u")+`, u.blocked_at, `+PersonColumns("b")+`, `+PersonColumns("f")+`, f.email, a.disabled_at IS NOT NULL, u.token_groups, u.token_at, u.email, u.used_at
+			SELECT `+PersonColumns("u")+`, u.blocked_at, `+PersonColumns("b")+`, `+PersonColumns("f")+`, f.email, a.disabled_at IS NOT NULL, u.token_groups, u.token_at, u.email, u.used_at,
+				ARRAY(SELECT address FROM user_addresses WHERE user_id = u.id ORDER BY address)
 			FROM users u LEFT JOIN users b ON b.id = u.blocked_by LEFT JOIN users f ON f.id = u.blocked_for LEFT JOIN service_accounts a ON a.user_id = u.id WHERE u.id = $1`, user).
-			Scan(&o.User.ID, &o.User.Name, &o.User.Source, &o.User.Username, &o.BlockedAt, &by[0], &by[1], &by[2], &by[3], &of[0], &of[1], &of[2], &of[3], &email, &o.Disabled, &o.Rights.Directory, &o.GroupsAt, &o.Email, &o.UsedAt)
+			Scan(&o.User.ID, &o.User.Name, &o.User.Source, &o.User.Username, &o.BlockedAt, &by[0], &by[1], &by[2], &by[3], &of[0], &of[1], &of[2], &of[3], &email, &o.Disabled, &o.Rights.Directory, &o.GroupsAt, &o.Email, &o.UsedAt, &o.Earlier)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrUnknownUser
 		}
 		if err != nil {
 			return err
+		}
+		if o.Email != nil {
+			o.Earlier = slices.DeleteFunc(o.Earlier, func(a string) bool { return a == sameAddress(*o.Email) })
 		}
 		o.BlockedBy, o.BlockedFor = NewPerson(by[0], by[1], by[2], by[3]), blockedFor(NewPerson(of[0], of[1], of[2], of[3]), email)
 		o.Rights.ID, o.Rights.Name, o.Rights.Source = o.User.ID, o.User.Name, o.User.Source
