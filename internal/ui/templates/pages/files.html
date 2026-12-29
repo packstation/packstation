@@ -1,9 +1,9 @@
 {{define "content"}}{{with .Page}}{{template "parcels" .}}
 {{if .Files}}<table class="table rows" data-live><caption class="vh">Your uploads, newest first</caption>
-<thead><tr><th scope="col" class="w-file">File</th><th scope="col" class="w-sides" colspan="2">State</th><th scope="col">Note</th><th scope="col" class="w-mid end">Uploaded</th></tr></thead><tbody>
-{{range .Files}}<tr><td><a class="row-link" href="{{.Address}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a>{{with .Size}}<small class="value">{{.}}</small>{{end}}</td>
+<thead><tr><th scope="col" class="w-file">File</th><th scope="col" class="w-sides" colspan="2">State</th><th scope="col">For</th><th scope="col" class="w-mid end">Uploaded</th></tr></thead><tbody>
+{{range .Files}}<tr><td><a class="row-link" href="{{.Address}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a>{{with .Size}}<small class="value">{{.}}</small>{{end}}{{with .Reason}}<small>{{visible .}}</small>{{end}}</td>
 {{if .Out}}<td></td><td class="out" data-label="State">{{template "state" .Condition}}</td>{{else}}<td data-label="State">{{template "state" .Condition}}</td><td class="out"></td>{{end}}
-<td{{if .Reason}} data-label="Note"{{end}}>{{with .Reason}}<span>{{visible .}}</span>{{end}}</td>
+<td{{if .For}} data-label="For"{{end}}>{{.For}}</td>
 <td class="end" data-label="Uploaded"><span class="value">{{at .CreatedAt}}</span></td></tr>
 {{end}}</tbody></table>
 {{else}}<div class="blank"><h2>No files yet</h2></div>{{end}}

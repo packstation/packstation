@@ -55,27 +55,7 @@ type queued struct {
 func (q queued) Misleading() bool { return visible(q.Name) != q.Name }
 
 // For names whom the uploader wants to give the file.
-func (q queued) For() string {
-	a := q.Audience
-	if a == nil {
-		return ""
-	}
-	var names []string
-	if a.Uploader {
-		names = append(names, "Uploader")
-	}
-	for _, g := range a.Groups {
-		if g.Name == everyone { // first, so that a long list does not hide it
-			names = slices.Insert(names, 0, g.title())
-		} else {
-			names = append(names, g.title())
-		}
-	}
-	for _, p := range a.Users {
-		names = append(names, visible(p.Name))
-	}
-	return some(names)
-}
+func (q queued) For() string { return q.Audience.short("Uploader") }
 
 // some lists names and shortens a long list.
 func some(names []string) string {

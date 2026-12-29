@@ -40,7 +40,7 @@
 {{if or .Again .Release .CanTurn}}<div class="row">{{template "decide" .}}</div>{{end}}
 {{if .Replace}}<div class="row"><a class="btn btn-primary" href="/files/new?from={{.ID}}">Upload a new version</a></div>{{end}}
 {{template "earlier" .}}</section>
-{{else if .Others}}<div class="rule t-ok"></div><section class="request"><h2>Not released to you</h2></section>
+{{else if .Others}}<div class="rule t-{{.Condition.Tone}}"></div><section class="request" aria-label="Release">{{if eq .State "RELEASED"}}<h2>Not released to you</h2>{{end}}{{with .GoneTo}}<dl class="facts"><div><dt>For</dt><dd>{{.}}</dd></div></dl>{{end}}</section>
 {{else if .Replace}}<div class="rule t-stop"></div><div class="request"><div class="row"><a class="btn btn-primary" href="/files/new?from={{.ID}}">Upload a new version</a></div></div>{{end}}</div>{{end}}{{end}}
 
 {{define "another"}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>{{if .AgainUntil}}Only someone else can release your file again{{else}}Someone else has to release your file{{end}}</strong></div></div>{{end}}

@@ -317,23 +317,25 @@ func TestReleasedFile(t *testing.T) {
 		"expired": {aRevoker, "EXPIRED", "200 " + rel("expired", forOps+`1,"downloadable":false,"expires_at":"2026-12-28T11:30:00Z"`+removed), step("RELEASED", "EXPIRED", "2026-12-28T11:30:00Z", "system", ""),
 			[]string{"Expired 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET Downloads 1 lab Still available"}, []string{"Main"}},
 		"the uploader": {aSubmitter, "RELEASED", "200 " + rel("active", ""), "",
-			[]string{"Released by a person 12:00 Until 29 Dec 2026, 12:00 CET Main Since 28 Dec 2026, 12:00 Download"}, []string{"For ", "Reason", "Downloads", "Revoke"}},
+			[]string{"Released by a person 12:00 For You, Operations and 2 other people Until 29 Dec 2026, 12:00 CET Main Since 28 Dec 2026, 12:00 Download"}, []string{"Reason", "Downloads", "Revoke"}},
 		"revoked, for the uploader": {aSubmitter, "REVOKED", "200 " + rel("revoked", `,"downloadable":false`+removed), revoked,
-			[]string{"lab Still available"}, []string{"For ", "Until", "Main"}},
+			[]string{"For You, Operations and 2 other people lab Still available"}, []string{"Until", "Main"}},
 		"not for the uploader": {aSubmitter, "RELEASED", `404 {"code":"not_found","message":"x"}`, "",
-			[]string{"Not released to you"}, []string{"Download", "Until"}},
+			[]string{"Not released to you For You, Operations"}, []string{"Download", "Until"}},
 		"revoked, not for the uploader": {aSubmitter, "REVOKED", `404 {"code":"not_found","message":"x"}`, revoked,
-			nil, []string{"Not released to you"}},
+			[]string{"For You, Operations and 2 other people"}, []string{"Not released to you"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			history := grants(isReleased, hasStarted, needsApproval, scanned, received, started)
 			if c.last != "" {
 				history = grants(c.last, isReleased, hasStarted, needsApproval, scanned, received, started)
 			}
+			to := ""
 			if c.me == aSubmitter { // the API does not name people to the uploader
+				to = `,"released_to":{"uploader":true,"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}],"other_people":2}`
 				history = strings.ReplaceAll(regexp.MustCompile(`,"user":\{[^}]*\}`).ReplaceAllString(history, ""), `"Checked by hand"`, "null")
 			}
-			h, _, log := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneFile: "200 " + sub("sub_1", c.state, "a.bin", itsRelease), itsHistory: history, itsScans: grants(isClean), sameContent: noGrants, oneRelease: c.release, itsReleases: grants(rel("active", ""))})
+			h, _, log := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneFile: "200 " + sub("sub_1", c.state, "a.bin", itsRelease+to), itsHistory: history, itsScans: grants(isClean), sameContent: noGrants, oneRelease: c.release, itsReleases: grants(rel("active", ""))})
 			_, page, _ := strings.Cut(text(ask(h, "GET", "/files/sub_1")), "SHA-256")
 			has(t, "page", page, c.want...)
 			hasNot(t, "page", page, c.not...)

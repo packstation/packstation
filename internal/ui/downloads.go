@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -215,7 +216,7 @@ func (v *visit) released(f file) (*released, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &released{release: r, For: r.Audience.names(f, f.Uploader.ID == v.me.ID), Open: r.Downloadable && !v.me.Restoring}
+	out := &released{release: r, For: cmp.Or(r.Audience, f.ReleasedTo).names(f, f.Uploader.ID == v.me.ID), Open: r.Downloadable && !v.me.Restoring}
 	if r.Status != "revoked" {
 		out.Until = v.until(r.Ends)
 	}
