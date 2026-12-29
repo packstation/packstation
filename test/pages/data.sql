@@ -48,8 +48,8 @@ SELECT 'obj_' || id, id, encode(sha256(id::bytea), 'hex'), 1420000000, id FROM f
 INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_reason, state_changed_at) VALUES
   ('sub_more1', 'usr_tomas', '{staff}', 'driver-package-signed.exe', '{"groups": ["staff"]}', '{main}', now() - interval '28 hours', 'PENDING_RELEASE', NULL, now()),
   ('sub_more2', 'usr_james', '{finance}', U&'invoice\202Efdp.exe', '{"groups": ["finance"]}', '{main}', now() - interval '55 minutes', 'PENDING_RELEASE', NULL, now()),
-  ('sub_more3', 'usr_james', '{finance,finance-leads,staff,auditors,company/departments/very-long-department-name/platform-engineering-and-operations}', 'audit-evidence.zip', '{"uploader": true, "groups": ["auditors", "finance", "finance-leads", "research", "staff"]}', '{main}', now() - interval '3 hours', 'PENDING_RELEASE', NULL, now()),
-  ('sub_more4', 'usr_lena', '{staff}', 'nightly-build-4412.tar.zst', NULL, '{main}', now() - interval '8 minutes', 'PENDING_RELEASE', NULL, now()),
+  ('sub_more3', 'usr_lena', '{finance,finance-leads,staff,auditors,company/departments/very-long-department-name/platform-engineering-and-operations}', 'audit-evidence.zip', '{"uploader": true, "groups": ["auditors", "finance", "finance-leads", "research", "staff"]}', '{main}', now() - interval '3 hours', 'PENDING_RELEASE', NULL, now()),
+  ('sub_more4', 'usr_tomas', '{staff}', 'nightly-build-4412.tar.zst', NULL, '{main}', now() - interval '8 minutes', 'PENDING_RELEASE', NULL, now()),
   ('sub_more5', 'usr_tomas', '{staff}', 'terrain-maps-north.tar', '{"groups": ["research"]}', '{main}', now() - interval '6 hours', 'RELEASE_FAILED', 'The copy did not match.', now()),
   ('sub_more6', 'usr_james', '{finance}', 'helper.exe', '{"groups": ["finance"]}', '{main}', now() - interval '2 days', 'REJECTED', 'clamav found malware. The policy does not allow the release.', now()),
   ('sub_more7', 'usr_james', '{finance}', 'sensor-logs-2026-12.tar.gz', '{"groups": ["finance"]}', '{main}', now() - interval '4 hours', 'INSPECTION_FAILED', 'clamav could not scan the file.', now()),

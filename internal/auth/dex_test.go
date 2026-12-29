@@ -49,7 +49,7 @@ func TestDex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Token{Issuer: issuer, Subject: got.Subject, Name: "Ada Example", Email: "ada@example.org", Groups: []string{"research", "research/admins"}, ClientID: "cli"}
+	want := Token{Issuer: issuer, Claim: "sub", Subject: got.Subject, Name: "Ada Example", Email: "ada@example.org", Groups: []string{"research", "research/admins"}, ClientID: "cli"}
 	if age := time.Since(got.IssuedAt); age < -time.Second || age > time.Minute {
 		t.Errorf("person: issued at %v", got.IssuedAt)
 	}
