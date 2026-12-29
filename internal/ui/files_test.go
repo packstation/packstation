@@ -176,7 +176,7 @@ func TestShowFile(t *testing.T) {
 func TestWithdrawFile(t *testing.T) {
 	answers := map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + sub("sub_1", "QUARANTINED", "data.zip", ""), itsHistory: grants(received, started), itsScans: noGrants, cancelFile: "200 " + sub("sub_1", "CANCELLED", "data.zip", "")}
 	h, f, _ := newUI(t, answers)
-	has(t, "question", text(ask(h, "GET", "/files/sub_1?withdraw")), "Withdraw this file? data.zip This cannot be undone Withdraw file Keep file")
+	has(t, "question", text(ask(h, "GET", "/files/sub_1?withdraw")), "Withdraw this file? data.zip This cannot be undone Withdraw Keep")
 	if w := send(h, "/files/sub_1/withdraw", url.Values{}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/files/sub_1" {
 		t.Errorf("withdraw: %d to %q", w.Code, w.Header().Get("Location"))
 	}

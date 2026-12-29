@@ -1,11 +1,12 @@
 // Opens every page that a link leads to, as an administrator, a releaser, a submitter and signed out, and the answers to
-// forms. Fails if axe-core finds a violation, if something is cut off or if a page scrolls sideways. scripts/test-pages.sh
-// starts it.
+// forms. Fails if axe-core finds a violation, if something is cut off, if a word is broken or if a page scrolls sideways.
+// scripts/test-pages.sh starts it.
 import { execSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 const { CHROME, PROFILE, URL: base, AXE, RESTORE } = process.env; // PROFILE is an empty folder, RESTORE a command that turns on restore mode
 const LOOKS = ['light', 'dark'].flatMap((theme) => [[theme, 1280, 900], [theme, 320, 640]]);
+const NARROW = 721; // the smallest width where a table still has columns. Only the layout is checked there.
 const PER_KIND = 2; // pages that differ only in an ID
 const AT_LEAST = 60; // pages. Fewer mean that the check has lost its way.
 
@@ -82,6 +83,18 @@ const cutOff = () => {
   }
   return found;
 };
+// A long name can break anywhere, but a state or a heading never inside a word.
+const broken = () => [...document.querySelectorAll('.state, th')].flatMap((e) => {
+  const words = [], texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), range = document.createRange();
+  for (let text; (text = texts.nextNode());) {
+    for (const { 0: word, index } of text.data.matchAll(/\S+/g)) {
+      range.setStart(text, index);
+      range.setEnd(text, index + word.length);
+      if (new Set([...range.getClientRects()].map((r) => r.top)).size > 1) words.push(`broken word: "${word}"`);
+    }
+  }
+  return words;
+});
 const violations = async (part) => (await axe.run(part ?? document, {
   resultTypes: ['violations'],
   runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'],
@@ -95,6 +108,8 @@ const look = async (name, part) => {
     await cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     for (const what of [...await run(`(${cutOff})()`), ...await run(`(${violations})(${JSON.stringify(part)})`)]) problem(what, `${name} (${theme}, ${width} px)`);
   }
+  await cmd('Emulation.setDeviceMetricsOverride', { width: NARROW, height: 900, deviceScaleFactor: 1, mobile: false });
+  for (const what of [...await run(`(${cutOff})()`), ...await run(`(${broken})()`)]) problem(what, `${name} (${NARROW} px)`);
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 };
 

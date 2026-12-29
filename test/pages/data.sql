@@ -144,7 +144,7 @@ SELECT 'evt_' || w.id || n, w.created_at + (n - 1) * interval '1 minute', CASE W
     WHEN states[n] = 'RELEASING' THEN 'submission.release' WHEN states[n] = 'RELEASE_FAILED' THEN 'submission.fail_release'
     WHEN states[n] = 'REJECTED' THEN 'submission.reject' WHEN states[n] = 'CANCELLED' THEN 'submission.cancel'
     WHEN states[n] = 'REVOKED' THEN 'release.revoke' WHEN states[n] = 'EXPIRED' THEN 'release.expire' ELSE 'release.create' END,
-  CASE WHEN states[n] IN ('INSPECTION_FAILED', 'RELEASE_FAILED') THEN 'failed' ELSE 'ok' END, w.id, states[n - 1], states[n], CASE WHEN states[n - 1] = 'EVALUATING' THEN 'evl_' || w.id END,
+  'ok', w.id, states[n - 1], states[n], CASE WHEN states[n - 1] = 'EVALUATING' THEN 'evl_' || w.id END,
   CASE WHEN n = cardinality(states) THEN reason END, 'pages'
 FROM ways w, LATERAL generate_subscripts(states, 1) n,
   LATERAL (SELECT states[n] = 'REVOKED' OR coalesce(states[n - 1] = 'PENDING_RELEASE' OR states[n - 1] = 'INSPECTION_FAILED', false) AS by_person) p

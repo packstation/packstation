@@ -237,7 +237,8 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .table .end { text-align: end; padding-inline-end: 0; }
 .table .ends { justify-content: end; }
 .table small { display: block; font-size: var(--text-xs); color: var(--color-muted); }
-.table .state { white-space: normal; }
+.table .state { align-items: start; white-space: normal; }
+.table .state .icon { margin-top: 2px; }
 .table tbody .group th { padding-block: var(--space-lg) var(--space-xs); font-size: var(--text-sm); font-weight: 500; color: var(--color-ink); white-space: normal; }
 .table .group small { font-weight: 400; }
 .who { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-xs); }
@@ -360,6 +361,7 @@ html:has(.release) { scroll-padding-block: var(--space-md) 9rem; }
 .facts { display: grid; gap: var(--space-2xs); }
 .facts:empty { display: none; }
 .facts dt { flex: none; width: 9.5rem; }
+.answers dt { width: 15rem; } /* questions are longer than names */
 .facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .choose { display: grid; margin-top: var(--space-xs); padding: 0; list-style: none; }
 .choose li { padding-block: var(--space-sm); border-bottom: 1px solid var(--color-rule); overflow-wrap: anywhere; }
@@ -589,6 +591,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   /* Below 16px, phones zoom the page when a field gets focus. */
   .input { font-size: var(--text-md); }
   .facts div { display: block; }
+  .facts.facts dt { width: auto; }
   .foot { flex-wrap: wrap; }
   .path > li { grid-template-columns: 16px minmax(0, 1fr); }
   .stop-body { grid-column: 2; }
@@ -604,6 +607,12 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .part-picker .picker > label { margin-bottom: var(--space-2xs); }
   .part-end { padding-inline-start: 0; }
   .transfer > :nth-child(n+4) { grid-column: 1 / -1; justify-self: start; }
+}
+/* A state needs more room beside a second column or a button, or a word breaks. */
+@media (min-width: 45.01rem) and (max-width: 60rem) {
+  .w-file:has(~ .w-sides, ~ .w-act, ~ .w-wait) { width: 25%; }
+  .w-file ~ .w-sides { width: 38%; }
+  .table .out { padding-inline: var(--space-sm); }
 }
 /* What stands on the page of an entry leaves its row first. */
 @media (min-width: 45.01rem) and (max-width: 64rem) { .wide-only { display: none; } }
