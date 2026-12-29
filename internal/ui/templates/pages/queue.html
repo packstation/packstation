@@ -21,7 +21,7 @@
 <thead><tr><th scope="col" class="w-file">File</th><th scope="col">Uploaded by</th><th scope="col">Released by</th><th scope="col">For</th><th scope="col">Until</th></tr></thead><tbody>
 {{range .Releases}}<tr><td><a class="row-link" href="{{.File}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a><small class="value">{{.Size}}</small></td>
 <td data-label="Uploaded by"><span>{{if eq .Uploader.ID $.Me.ID}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{end}}</span></td>
-<td data-label="Released by"><span>{{with .By}}{{if eq .ID $.Me.ID}}You{{else}}{{visible .Name}}{{end}}{{else}}Policy{{end}}<small class="value">{{at .At}}</small></span></td>
+<td data-label="Released by"><span>{{with .By}}{{if eq .ID $.Me.ID}}You{{else}}{{visible .Name}}{{template "mark" .}}{{end}}{{else}}Policy{{end}}<small class="value">{{at .At}}</small></span></td>
 <td data-label="For"><span>{{.For}}</span></td><td data-label="Until"><span>{{until .Ends}}</span></td></tr>
 {{end}}</tbody></table>
 {{else if .Files}}<table class="table rows" data-live><caption class="vh">{{.Tab.Name}}, {{if .Tab.Waiting}}oldest{{else}}newest{{end}} upload first</caption>

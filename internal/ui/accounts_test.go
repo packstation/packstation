@@ -239,7 +239,7 @@ func TestGiveRoleToThisUser(t *testing.T) {
 		listGrants: grants(`{"id":"g-1","role":"self_release","user":{"id":"usr_2","name":"Jane"}}`),
 	})
 	page := ask(h, "GET", "/access/new?user=usr_1").Body.String()
-	has(t, "account", page, `value="user" checked`, `<li data-title="ci" data-service>`, `Service account</span>`)
+	has(t, "account", page, `value="user" checked`, `<li data-title="ci" data-mark="Service account" data-service>`, `Service account</span>`)
 	hasNot(t, "account", page, `value="releaser" checked`, "data-own=")
 	has(t, "own uploads", ask(h, "GET", "/access/new?user=usr_2").Body.String(), `data-own="no end"`)
 	if w := ask(h, "GET", "/access/new?user=usr_3"); w.Code != http.StatusNotFound {

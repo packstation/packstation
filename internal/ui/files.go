@@ -75,7 +75,7 @@ func (a *audience) short(uploader string) string {
 		}
 	}
 	for _, p := range a.Users {
-		names = append(names, visible(p.Name))
+		names = append(names, p.Full())
 	}
 	if len(names) > 3 && len(names)+a.Others > 4 {
 		names = append(names[:3:3], strconv.Itoa(len(names)-3+a.Others)+" more")
@@ -471,7 +471,7 @@ func (a *audience) names(f file, mine bool) string {
 		names = append(names, g.title())
 	}
 	for _, p := range a.Users {
-		names = append(names, visible(p.Name))
+		names = append(names, p.Full())
 	}
 	if a.Others > 0 {
 		names = append(names, a.others())
@@ -484,7 +484,7 @@ func (m *me) call(p person) string {
 	if p.ID == m.ID {
 		return "You"
 	}
-	return visible(p.Name)
+	return p.Full()
 }
 
 // stops turns the history into the steps that the page shows. A step that only leads to the next one is left out,

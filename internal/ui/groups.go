@@ -232,7 +232,7 @@ type member struct {
 // Name is what the page calls the member.
 func (m member) Name() string {
 	if m.User != nil {
-		return visible(m.User.Name)
+		return m.User.Full()
 	}
 	return m.Group.Title()
 }
@@ -396,7 +396,7 @@ func (u *ui) addMember(v *visit) error {
 	}
 	switch wrong := invalidFields(err); {
 	case no.Code == "already_exists":
-		p.Error = who.Title + " is a member already"
+		p.Error = who.Source.full(who.Title) + " is a member already"
 	case no.Code == "limit_reached":
 		p.Error = no.Message
 	case wrong != nil:

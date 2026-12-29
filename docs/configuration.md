@@ -158,7 +158,7 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.oidc.clientId` | `PACKSTATION_OIDC_CLIENT_ID` | | Client for sign-in with a browser. Without it, only tokens are accepted. |
 | `auth.oidc.clientSecret` | `PACKSTATION_OIDC_CLIENT_SECRET` | | Secret of this client |
 | `auth.oidc.scopes` | `PACKSTATION_OIDC_SCOPES` | `openid`, `profile`, `email`, `offline_access` | Scopes to request when a user signs in with a browser |
-| `auth.oidc.name` | `PACKSTATION_OIDC_NAME` | `single sign-on` | Name on the sign-in page |
+| `auth.oidc.name` | `PACKSTATION_OIDC_NAME` | `single sign-on` | Name on the sign-in page. With several providers, also shown next to users. |
 | `auth.oidc.groupPrefix` | `PACKSTATION_OIDC_GROUP_PREFIX` | | Text in front of the names of its groups, for example `partner:`. Up to 64 characters from `a-z`, `0-9` and `-`, then a colon. `local:`, `service:` and `ldap:` are reserved. |
 | `auth.oidc.everyone` | `PACKSTATION_OIDC_EVERYONE` | `true` with one provider | Whether its users are in the group [`local:everyone`](roles.md#default-role). Required with several providers. |
 | `auth.oidc.withoutEmail` | `PACKSTATION_OIDC_WITHOUT_EMAIL` | | With `separate`, users without an email address are treated as different people from the users of other providers. See [Users without an email address](sign-in.md#users-without-an-email-address). |

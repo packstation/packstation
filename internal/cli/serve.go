@@ -190,8 +190,12 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	}
 	log.Info("listening", "address", ln.Addr().String(), "tls", secure != nil, "version", Version)
 	if options.Browsers != nil {
+		names := map[string]string{}
+		for _, p := range cfg.Providers() {
+			names[p.Issuer] = p.Name
+		}
 		options.Pages = func(api http.Handler) http.Handler {
-			return ui.Handler(api, ui.Options{Zone: zone, MaxBytes: u.MaxBytes, KeepFinished: u.KeepFinished, Workers: ca != nil, Log: log})
+			return ui.Handler(api, ui.Options{Zone: zone, MaxBytes: u.MaxBytes, KeepFinished: u.KeepFinished, Workers: ca != nil, Providers: names, Log: log})
 		}
 	}
 	ports := []func(context.Context) error{func(ctx context.Context) error { return server.Run(ctx, ln, secure, server.Handler(options), log) }}

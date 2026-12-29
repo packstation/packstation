@@ -200,7 +200,7 @@ func TestTwoAdminsChangeThePolicy(t *testing.T) {
 		if f.ServeHTTP(w, r); r.Method == http.MethodPut {
 			answers[readPolicy] = after
 		}
-	}), Options{Zone: time.UTC})
+	}), Options{Zone: time.UTC, Providers: map[string]string{"https://sso": ""}})
 	answers[readPolicy], after = before, answers[readPolicy]
 	if w = send(between, edit, pressed(page, "save", draft18)); w.Code != http.StatusConflict || strings.Contains(w.Body.String(), "Save as") {
 		t.Errorf("in this moment: %d", w.Code)

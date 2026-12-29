@@ -396,7 +396,7 @@ func (v *visit) changeDraft(of *formOf) error {
 	outdated := func(title string) error {
 		d.Title, d.Changed = title, "Somebody else"
 		if f.SavedBy != nil {
-			d.Changed = visible(f.SavedBy.Name)
+			d.Changed = f.SavedBy.Full()
 		}
 		return v.drawDraft(http.StatusConflict, d, f)
 	}

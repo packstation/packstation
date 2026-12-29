@@ -157,7 +157,7 @@ func TestShowUser(t *testing.T) {
 	says, _ = page("", bothWays, "?code")
 	has(t, "new code", says, "New setup code? The password and the authenticator app stop working at once, and all sessions end")
 	says, _ = page("", bothWays, "?block")
-	has(t, "block", says, "Block Jane[U&#43;202E]? All sessions end at once This person has another account It is not blocked by this: Ada Block Back")
+	has(t, "block", says, "Block Jane[U&#43;202E] Local ? All sessions end at once This person has another account It is not blocked by this: Ada Block Back")
 	_, body = page("", noLocal, "?code")
 	hasNot(t, "turned off", body, "<dialog", "New setup code")
 	has(t, "turned off", body, "?block")

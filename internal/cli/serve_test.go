@@ -319,7 +319,7 @@ func TestFirstAdminWithAPrefix(t *testing.T) {
 			provider := authtest.New(t)
 			provider.Back = "https://p.example/sign-in/callback" + tt.back
 			provider.Access["groups"] = []string{"admins"}
-			settings := "{issuer: '" + provider.URL + "', apiAudiences: [packstation], allowHttp: true, clientId: ui, clientSecret: ui-secret, everyone: true, groupPrefix: 'corp:'"
+			settings := "{issuer: '" + provider.URL + "', apiAudiences: [packstation], allowHttp: true, clientId: ui, clientSecret: ui-secret, everyone: true, groupPrefix: 'corp:', name: Example Corp"
 			other := "{issuer: 'https://other.example', apiAudiences: [packstation], everyone: true"
 			var auth string
 			switch name {
@@ -393,6 +393,9 @@ func TestFirstAdminWithAPrefix(t *testing.T) {
 			_, session, body := get("/sign-in/callback"+tt.back+"?"+url.Values{"code": {code}, "state": {state}}.Encode(), begun)
 			if _, _, me := get("/api/v1/me", session); !strings.Contains(me, `"rbac:manage"`) {
 				t.Errorf("the first admin: %s after %s\n%s", me, body, logs)
+			}
+			if _, _, users := get("/access/users", session); strings.Contains(users, ">Example Corp</span>") != (name != "one provider") {
+				t.Errorf("the list of users needs the name of the provider only if there are several:\n%s", users)
 			}
 		})
 	}

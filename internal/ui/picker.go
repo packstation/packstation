@@ -15,7 +15,7 @@ type entry struct {
 	ID     string `json:"id"` // of a group: the name in tokens
 	Title  string `json:"title"`
 	Email  string `json:"email,omitempty"`
-	Source string `json:"source,omitempty"`
+	Source source `json:"source,omitzero"`
 	Unseen bool   `json:"unseen,omitempty"`
 	Own    string `json:"own,omitempty"`     // the grant for own uploads, if there is one
 	OwnEnd string `json:"own_end,omitempty"` // until when
@@ -29,7 +29,7 @@ func (e entry) Value() (string, error) {
 	return string(data), err
 }
 
-func (e entry) Mark() string { return person{Source: e.Source}.Mark() }
+func (e entry) Mark() string { return e.Source.Mark }
 
 // Name is the value of a group that is called something else.
 func (e entry) Name() string {
@@ -60,7 +60,7 @@ func (v *visit) readPicker(p *picker) error {
 	p.Text = strings.TrimSpace(v.r.PostForm.Get(p.Name))
 	for _, s := range v.r.PostForm[p.Name+"_chosen"] {
 		var e entry
-		if err := json.Unmarshal([]byte(s), &e); err == nil && e.ID != "" && (p.mixed() || e.Group == (p.Finds == "groups" || p.Finds == "audience")) {
+		if err := v.read([]byte(s), &e); err == nil && e.ID != "" && (p.mixed() || e.Group == (p.Finds == "groups" || p.Finds == "audience")) {
 			p.Chosen = append(p.Chosen, e)
 		}
 	}
@@ -135,7 +135,7 @@ func (v *visit) find(what, text string) ([]entry, error) {
 				return nil, err
 			}
 			for _, p := range users.Items {
-				if what == "people" && p.Source == service {
+				if what == "people" && p.Source.ID == service {
 					continue
 				}
 				found = append(found, entry{ID: p.ID, Title: visible(p.Name), Email: visible(p.Email), Source: p.Source})

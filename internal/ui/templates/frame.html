@@ -77,7 +77,7 @@
 
 {{define "block-or-not"}}{{if not .Blocked}}<a class="btn btn-stop" id="block" href="{{.Address}}?block">Block</a>{{else if not .OnHost}}<form method="post" action="{{.Address}}/unblock"><button class="btn" type="submit">Unblock</button></form>{{end}}{{end}}
 
-{{define "ask-block"}}<dialog open id="question" aria-labelledby="question-h" data-from="block"><form class="stack" method="post" action="{{.Address}}/block"><h2 id="question-h">{{if .Self}}Block yourself?{{else}}Block {{visible .Name}}?{{end}}</h2>
+{{define "ask-block"}}<dialog open id="question" aria-labelledby="question-h" data-from="block"><form class="stack" method="post" action="{{.Address}}/block"><h2 id="question-h">{{if .Self}}Block yourself?{{else}}Block {{visible .Name}}{{template "mark" .}}?{{end}}</h2>
 <p>{{if .Self}}You are signed out, and only another admin can unblock you{{else}}All sessions end at once{{end}}</p>
 {{with .Access.Others}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>This person has another account</strong><p>It is not blocked by this: {{template "accounts-of" .}}</p></div></div>{{end}}
 <div class="row"><button class="btn btn-stop" type="submit">Block</button><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></form></dialog>{{end}}

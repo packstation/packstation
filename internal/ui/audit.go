@@ -124,7 +124,7 @@ type event struct {
 		ID     string `json:"id"`
 		Type   string `json:"type"`
 		Name   string `json:"name"`
-		Source string `json:"source"`
+		Source source `json:"source"`
 	} `json:"actor"`
 	Action       string `json:"action"`
 	Result       string `json:"result"`
@@ -171,7 +171,7 @@ func (e event) Who() string {
 // Kind tells actors that are no users apart, whatever they are called.
 func (e event) Kind() string {
 	if e.Actor.Type == "user" {
-		return person{Source: e.Actor.Source}.Mark()
+		return e.Actor.Source.Mark
 	}
 	return map[string]string{"operator": "On the host", "worker": "Worker", "proxy": "Proxy"}[e.Actor.Type]
 }
@@ -195,7 +195,7 @@ func (e event) whom() string {
 	if e.About.Username != "" {
 		return e.About.Name + " (" + e.About.Username + ")"
 	}
-	return e.About.Name
+	return e.About.Full()
 }
 
 // Setting is what an event is about that is not about a file.
