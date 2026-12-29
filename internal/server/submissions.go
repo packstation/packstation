@@ -149,10 +149,8 @@ func (a *api) listSubmissions(w http.ResponseWriter, r *http.Request, c caller) 
 		States: q["state"], Uploader: q.Get("uploader"), Filename: q.Get("filename"), Digest: q.Get("digest"),
 		UploaderGroup: q.Get("uploader_group"), UploadedBy: q.Get("uploaded_by"), Destination: q.Get("requested_destination"), OldestFirst: q.Get("order") == "oldest",
 	}
-	for _, s := range f.States {
-		if !slices.Contains(workflow.States, workflow.State(s)) {
-			return badRequest(fmt.Sprintf("There is no state %q.", s))
-		}
+	if err := knownStates(f.States); err != nil {
+		return err
 	}
 	if f.Uploader == "me" {
 		f.Uploader = c.ID
@@ -181,6 +179,15 @@ func (a *api) listSubmissions(w http.ResponseWriter, r *http.Request, c caller) 
 	return nil
 }
 
+func knownStates(states []string) error {
+	for _, s := range states {
+		if !slices.Contains(workflow.States, workflow.State(s)) {
+			return badRequest(fmt.Sprintf("There is no state %q.", s))
+		}
+	}
+	return nil
+}
+
 func flag(r *http.Request, name string) (bool, error) {
 	switch value := r.URL.Query().Get(name); value {
 	case "", "false":
@@ -197,7 +204,11 @@ func (a *api) countSubmissions(w http.ResponseWriter, r *http.Request, c caller)
 	if err != nil {
 		return err
 	}
-	counts, err := a.Submissions.Count(r.Context(), c.User, only)
+	states := r.URL.Query()["state"]
+	if err := knownStates(states); err != nil {
+		return err
+	}
+	counts, err := a.Submissions.Count(r.Context(), c.User, states, only)
 	if err != nil {
 		return err
 	}

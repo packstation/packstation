@@ -142,17 +142,25 @@ func TestWhoCanRelease(t *testing.T) {
 
 func releasable(t *testing.T, db *pgxpool.Pool, u User) string {
 	t.Helper()
-	args := pgx.NamedArgs{}
-	rows, err := db.Query(t.Context(), "SELECT s.id FROM submissions s WHERE "+u.WhereReleasable(args), args)
-	if err != nil {
-		t.Fatal(err)
+	read := func(query string, args pgx.NamedArgs) string {
+		t.Helper()
+		rows, err := db.Query(t.Context(), query, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(list)
+		return strings.Join(list, " ")
 	}
-	list, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		t.Fatal(err)
+	args, joined := pgx.NamedArgs{}, pgx.NamedArgs{}
+	list := read("SELECT s.id FROM submissions s WHERE "+u.WhereReleasable(args), args)
+	if counted := read("SELECT s.id FROM submissions s"+JoinAccount+"WHERE "+u.WhereReleasableJoined(joined), joined); counted != list {
+		t.Errorf("a list has %q, but the counts have %q", list, counted)
 	}
-	slices.Sort(list)
-	return strings.Join(list, " ")
+	return list
 }
 
 // A person could otherwise upload a file and release it with an account.

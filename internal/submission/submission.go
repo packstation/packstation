@@ -360,20 +360,26 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 	return m.read(ctx, m.DB, user, args, strings.Join(where, " AND ")+" ORDER BY s.created_at "+order+", s.id "+order+" LIMIT @limit")
 }
 
-// Count returns how many submissions user can see in each state.
-func (m *Submissions) Count(ctx context.Context, user access.User, releasable bool) (map[workflow.State]int64, error) {
+// Count returns how many submissions user can see in each of these states, or in every state without any.
+func (m *Submissions) Count(ctx context.Context, user access.User, states []string, releasable bool) (map[workflow.State]int64, error) {
 	args := pgx.NamedArgs{}
 	where := user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)
-	if releasable {
-		where += " AND " + user.WhereReleasable(args)
+	if len(states) > 0 {
+		args["states"] = states
+		where += " AND s.state = ANY (@states)"
 	}
-	rows, err := m.DB.Query(ctx, "SELECT s.state, count(*) FROM submissions s WHERE "+where+" GROUP BY s.state", args)
+	if releasable {
+		where += " AND " + user.WhereReleasableJoined(args)
+	}
+	rows, err := m.DB.Query(ctx, "SELECT s.state, count(*) FROM submissions s"+access.JoinAccount+"WHERE "+where+" GROUP BY s.state", args)
 	if err != nil {
 		return nil, fmt.Errorf("count submissions: %w", err)
 	}
 	counts := map[workflow.State]int64{}
 	for _, s := range workflow.States {
-		counts[s] = 0
+		if len(states) == 0 || slices.Contains(states, string(s)) {
+			counts[s] = 0
+		}
 	}
 	var state workflow.State
 	var n int64
@@ -397,7 +403,7 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, ar
 			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until, v.expire_after,
 			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id), `+access.ResponsibleColumns+`,
 			z.id, z.audience, z.destination, z.expires_at
-		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN service_accounts a ON a.user_id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN LATERAL (SELECT id, authorization_id FROM releases WHERE submission_id = s.id ORDER BY seq DESC LIMIT 1) r ON true
+		FROM submissions s JOIN users u ON u.id = s.uploader`+access.JoinAccount+`LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN LATERAL (SELECT id, authorization_id FROM releases WHERE submission_id = s.id ORDER BY seq DESC LIMIT 1) r ON true
 			LEFT JOIN LATERAL `+policy.CurrentEvaluation("s.id")+` v ON true
 			LEFT JOIN LATERAL (
 				SELECT a.id, e.audience, e.destinations[1] AS destination, a.expires_at

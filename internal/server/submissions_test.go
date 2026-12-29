@@ -227,6 +227,21 @@ func TestListSubmissions(t *testing.T) {
 			t.Errorf("%s%s: %s, want %v", who, query, a.Body, want)
 		}
 	}
+	for query, want := range map[string]string{
+		"state=RECEIVING": "map[RECEIVING:1]", "state=RELEASED": "map[RELEASED:0]", "state=CANCELLED&state=QUARANTINED&state=CANCELLED": "map[CANCELLED:1 QUARANTINED:1]",
+		"state=CANCELLED&state=RECEIVING&releasable=true": "map[CANCELLED:1 RECEIVING:0]",
+	} {
+		who := admin
+		if strings.Contains(query, "releasable") {
+			who = "kim:some"
+		}
+		if a := call(t, h, who, "GET", submissions+"/counts?"+query, ""); fmt.Sprint(a.body["counts"]) != want {
+			t.Errorf("%s: %s, want %s", query, a.Body, want)
+		}
+	}
+	for _, query := range []string{"state=released", "state=RELEASED&state=x", "state=", "releasable=yes", "order=oldest"} {
+		expect(t, "counts with "+query, call(t, h, admin, "GET", submissions+"/counts?"+query, ""), 400, "bad_request")
+	}
 	expect(t, "without a role", call(t, h, "zoe", "GET", submissions, ""), 403, "forbidden")
 }
 

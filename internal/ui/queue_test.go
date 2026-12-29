@@ -10,8 +10,8 @@ import (
 const (
 	aReleaser = `200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read-own","submissions:read","submissions:retry","submissions:release","submissions:reject"],"uploads_from":null}`
 	aLimited  = `200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read-own","submissions:read","submissions:retry","submissions:release","submissions:reject"],"uploads_from":{"groups":[{"id":"grp_2","name":"finance","display_name":null}],"users":[{"id":"usr_7","name":"Bo"}]}}`
-	counts    = "GET /api/v1/submissions/counts?releasable=true"
-	someCount = `200 {"counts":{"PENDING_RELEASE":3,"INSPECTION_FAILED":1,"RELEASE_FAILED":4,"RELEASED":70}}`
+	counts    = "GET /api/v1/submissions/counts?releasable=true&state=PENDING_RELEASE&state=INSPECTION_FAILED&state=RELEASE_FAILED"
+	someCount = `200 {"counts":{"PENDING_RELEASE":3,"INSPECTION_FAILED":1,"RELEASE_FAILED":4}}`
 	toRelease = "GET /api/v1/submissions?limit=50&order=oldest&releasable=true&state=PENDING_RELEASE"
 	retries   = "GET /api/v1/submissions?limit=50&releasable=true&state=INSPECTION_FAILED&state=RELEASE_FAILED"
 	allFiles  = "GET /api/v1/submissions?limit=50&releasable=true"

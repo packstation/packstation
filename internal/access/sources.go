@@ -481,9 +481,11 @@ func notBack(group string) string {
 // too if it is from before an admin has confirmed who is responsible for the service account, see Confirm.
 //
 // The groups of Packstation with such a member are read once for a query and not for each file.
-var Away = "(" + sourceAway + " OR " + unconfirmed + ")"
+var Away = withAccount(away)
 
-const unconfirmed = "EXISTS (SELECT FROM service_accounts c WHERE c.user_id = s.uploader AND s.created_at < c.confirmed_at)"
+var away = "(" + sourceAway + " OR " + unconfirmed + ")"
+
+const unconfirmed = "coalesce(s.created_at < account.confirmed_at, false)"
 
 var sourceAway = `(EXISTS (SELECT FROM users w WHERE w.id = ANY (s.uploader || s.responsible_users || ` + ofAccount("responsible_users") + `) AND NOT ` + UserInUse + `)
 	OR EXISTS (SELECT FROM unnest(s.responsible_groups || ` + ofAccount("responsible_groups") + `) g WHERE CASE WHEN starts_with(g, 'local:')
@@ -500,6 +502,13 @@ var sourceAway = `(EXISTS (SELECT FROM users w WHERE w.id = ANY (s.uploader || s
 // awayConnections are the connections with an account from a source that is not in use. Local users are always in use.
 const awayConnections = connections + " o JOIN users w ON w.id = o.id AND NOT o.local AND NOT " + UserInUse
 
-func ofAccount(column string) string {
-	return "coalesce((SELECT " + column + " FROM service_accounts WHERE user_id = s.uploader), '{}')"
+// JoinAccount adds the service account that uploaded a submission s, if it was one. The conditions in this package read it
+// from there, also those that are only a part of WhereReleasable and Away.
+const JoinAccount = " LEFT JOIN service_accounts account ON account.user_id = s.uploader "
+
+// withAccount makes a condition complete, so that a query needs no JoinAccount for it.
+func withAccount(condition string) string {
+	return "EXISTS (SELECT FROM (SELECT) one" + JoinAccount + "WHERE " + condition + ")"
 }
+
+func ofAccount(column string) string { return "coalesce(account." + column + ", '{}')" }
