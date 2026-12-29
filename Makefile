@@ -12,7 +12,7 @@ GOLANGCILINT_VERSION ?= v2.16.0
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-ldap test-clamav test-signatures test-pages test-compose test-compose-alone test-kube test-vm test-restore test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve
+.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-ldap test-clamav test-signatures test-pages test-compose test-compose-alone test-trial test-kube test-vm test-restore test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve
 
 all: build
 
@@ -90,6 +90,10 @@ test-compose: image
 ## test-compose-alone: the same with a worker that is deployed on its own, as on another host (needs podman and 2 GB of memory)
 test-compose-alone: image
 	@GO="$(GO)" IMAGE="$(IMAGE)" scripts/test-compose.sh alone
+
+## test-trial: start the trial of docs/getting-started.md twice and check it (needs podman and 2 GB of memory)
+test-trial: image
+	@IMAGE="$(IMAGE)" ENGINE="$(ENGINE)" scripts/test-trial.sh
 
 ## test-kube: start the files in deploy/kube with podman kube play and check them (needs podman and 2 GB of memory)
 test-kube: image

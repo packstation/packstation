@@ -20,6 +20,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make e2e` | Tests the container image together with a worker, ClamAV, PostgreSQL, an S3 server and an identity provider. After a failure, the logs are in `dist/e2e`. | yes |
 | `make test-compose` | Starts the files in `deploy/compose`, scans files and checks the network access of the containers. To use Docker, add `ENGINE=docker`. | yes |
 | `make test-compose-alone` | The same with two separately deployed workers, as on other hosts | yes |
+| `make test-trial` | The trial from [Getting started](getting-started.md), started twice | yes |
 | `make test-kube` | Starts the files in `deploy/kube` with `podman kube play`, with the same checks and a restore | yes |
 | `make test-vm` | Follows the [guide](deployment.md) in a virtual machine with Fedora and SELinux, with Compose and with `podman kube play`, and restarts the machine. For one of them, add `MODE=compose` or `MODE=kube`. Needs KVM, QEMU, `jq` and 6 GB of memory. | yes |
 | `make test-restore` | Restores a backup of the database as described in [the guide](backup.md#restore), with `podman kube play`. Also needs `jq`. | yes |

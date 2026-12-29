@@ -62,6 +62,11 @@ allow_old_signatures() {
     fail "the policy does not say how old the signatures of clamav may be"
 }
 
+open_on() { # port; prints the addresses of the host where it is open
+  local a
+  for a in 127.0.0.1 $(hostname -I); do ! timeout 2 bash -c "</dev/tcp/$a/$1" 2>/dev/null || echo "$a"; done | paste -sd' '
+}
+
 answers() {
   local tries=0
   until curl -fs --fail-early "$url/readyz" "$dex/.well-known/openid-configuration" >/dev/null; do

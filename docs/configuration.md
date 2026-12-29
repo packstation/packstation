@@ -100,7 +100,13 @@ Packstation uses PostgreSQL with two database users: an owner for migrations, an
 | `database.url` | `PACKSTATION_DATABASE_URL` | | URL for the user the server runs as |
 | `database.migrationUrl` | `PACKSTATION_DATABASE_MIGRATION_URL` | | URL for the owner. Only `packstation migrate` uses it. Don't set it for the server. The server logs a warning if it is set. |
 
-See [Getting started](getting-started.md#start-packstation) for the commands that create both users.
+Create both users and the database as an administrator of PostgreSQL. Then run `packstation migrate`, now and after each update of Packstation. The server does not start with tables of another version.
+
+```sql
+CREATE ROLE packstation_owner LOGIN PASSWORD 'change-me-too';
+CREATE ROLE packstation LOGIN PASSWORD 'change-me';
+CREATE DATABASE packstation OWNER packstation_owner;
+```
 
 ### Encryption
 

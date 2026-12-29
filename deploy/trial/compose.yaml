@@ -1,0 +1,23 @@
+# What is different in a trial. Relative paths start in deploy/compose.
+name: packstation-trial
+
+services:
+  # Creates the first admin, the worker and the certificate. With each start, it prints a new setup code until it was used.
+  init:
+    extends: {file: compose.central.yaml, service: central}
+    command: init --trial --admin-user admin --worker trial --join-token-file /var/lib/packstation/worker/join-token
+    restart: "no"
+    volumes: ["worker:/var/lib/packstation/worker"]
+
+  central:
+    environment: {PACKSTATION_LISTEN: ":8443"}
+    ports: ["127.0.0.1:8443:8443"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+
+  worker:
+    environment: {PACKSTATION_WORKER_JOIN_TOKEN_FILE: /var/lib/packstation/worker/join-token}
+    depends_on:
+      init: {condition: service_completed_successfully}
+
+  nginx: {profiles: [none]} # not in the trial, Central Packstation has the port itself

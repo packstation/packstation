@@ -1369,6 +1369,101 @@ func TestInitWithAWorker(t *testing.T) {
 	}
 }
 
+func TestTrial(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	dir := t.TempDir()
+	cert, key, token := filepath.Join(dir, "trial.crt"), filepath.Join(dir, "trial.key"), filepath.Join(dir, "join-token")
+	for name, value := range map[string]string{
+		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "KEYS_DIR": dir, "INTERNAL_LISTEN": freeAddress(t), "LOCAL_ENABLED": "true",
+		"UI_PUBLIC_URL": "https://localhost:8443", "TLS_CERT_FILE": cert, "TLS_KEY_FILE": key,
+	} {
+		t.Setenv("PACKSTATION_"+name, value)
+	}
+	if _, err := run(t, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	trial := func() (string, error) {
+		return run(t, "init", "--trial", "--admin-user", "admin", "--worker", "trial", "--join-token-file", token)
+	}
+	for name, value := range map[string]string{
+		"UI_PUBLIC_URL": "https://localhost.example.org", "OIDC_ISSUER": "https://sso.example.org", "TLS_KEY_FILE": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("PACKSTATION_"+name, value)
+			if _, err := trial(); err == nil || !strings.Contains(err.Error(), "--trial") {
+				t.Errorf("init --trial: %v", err)
+			}
+		})
+	}
+	if _, err := os.Stat(cert); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a trial that was refused has a certificate: %v", err)
+	}
+
+	out, err := trial()
+	if err != nil || !strings.Contains(out, "setup code: ") {
+		t.Fatalf("the first start: %q, %v", out, err)
+	}
+	pair, err := tls.LoadX509KeyPair(cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(pair.Leaf)
+	for _, host := range []string{"localhost", "127.0.0.1"} {
+		if _, err := pair.Leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: host}); err != nil {
+			t.Errorf("the certificate for %s: %v", host, err)
+		}
+	}
+	files := func() (all string) {
+		for _, path := range []string{cert, key, token, filepath.Join(dir, "ca.pem"), filepath.Join(dir, "local.key")} {
+			content, err := os.ReadFile(path) //nolint:gosec // a file of this test
+			if err != nil {
+				t.Error(err)
+			}
+			all += string(content)
+		}
+		return all
+	}
+	before := files()
+
+	conn, err := pgx.Connect(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	state := func() (s string) {
+		if err := conn.QueryRow(t.Context(), "SELECT concat_ws(' ', (SELECT count(*) FROM local_users), (SELECT count(*) FROM components), (SELECT count(*) FROM join_tokens), (SELECT count(*) FROM grants), (SELECT count(*) FROM policy_versions), (SELECT max(setups) FROM local_users))").Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	again, err := trial()
+	if err != nil || !strings.Contains(again, "setup code: ") || again == out {
+		t.Errorf("before the setup: %q, %v", again, err)
+	}
+	if got := state(); got != "1 1 1 1 1 1" {
+		t.Errorf("users, workers, tokens, grants, policies and setup codes: %s", got)
+	}
+	if _, err := conn.Exec(t.Context(), "UPDATE local_users SET password = 'x', secret = 'x', setup_hash = NULL, setup_expires_at = NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := trial(); err != nil || !strings.Contains(again, "nothing was changed") {
+		t.Errorf("after the setup: %q, %v", again, err)
+	}
+	if got := state(); got != "1 1 1 1 1 1" {
+		t.Errorf("after the setup, there are %s", got)
+	}
+	if files() != before {
+		t.Error("a file has changed")
+	}
+	if err := os.Remove(key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := trial(); err == nil || !strings.Contains(err.Error(), "or neither") {
+		t.Errorf("a certificate without its key: %v", err)
+	}
+}
+
 func TestOnePortEndsTheOther(t *testing.T) {
 	lost := errors.New("the port is lost")
 	fails := func(context.Context) error { return lost }
