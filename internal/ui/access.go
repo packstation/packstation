@@ -187,7 +187,7 @@ func (u *ui) showAccess(v *visit) error {
 			page.Revoke = v.revocation(grants[at], grants)
 		}
 	}
-	return v.show(http.StatusOK, "access", "Access", page)
+	return v.show(http.StatusOK, "access", "Roles", page)
 }
 
 // revocation says what else changes when g is revoked.

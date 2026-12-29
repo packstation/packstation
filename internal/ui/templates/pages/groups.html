@@ -1,5 +1,4 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Access</h1><a class="btn" id="add" href="{{.AddLink}}">Add a group</a></div>
-{{template "tabs" "groups"}}
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Groups</h1><a class="btn" id="add" href="{{.AddLink}}">Add a group</a></div>
 {{with .Add}}<dialog open id="question" aria-labelledby="question-h" data-from="add"><form class="stack kinds" method="post" action="/access/groups" novalidate>
 <h2 id="question-h">Add a group</h2>
 <div class="checks" role="radiogroup" aria-labelledby="question-h"><label class="check"><input type="radio" name="kind" value="local"{{if not .Directory}} checked{{end}}><span>Packstation group</span><span class="help">You choose the members</span></label><label class="check"><input type="radio" name="kind" value="directory"{{if .Directory}} checked{{end}}><span>Directory group</span><span class="help">Single sign-on decides who is in it</span></label></div>

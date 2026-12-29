@@ -12,9 +12,8 @@ for (const look of looks) {
   });
 }
 
-// The menu closes like any other menu.
-const menu = document.querySelector('.menu');
-if (menu) {
+// The menus close like any other menu.
+for (const menu of document.querySelectorAll('.menu, .pick')) {
   menu.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); }
   });

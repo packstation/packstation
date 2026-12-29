@@ -487,21 +487,33 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 @media (hover: hover) {
   .side a:hover { color: var(--color-ink); }
 }
-.nav-head { padding: var(--space-md) var(--space-md) var(--space-2xs); border-top: 1px solid var(--color-rule); margin-top: var(--space-xs); font-size: var(--text-xs); color: var(--color-muted); }
+.side > div, .pick nav > div { display: grid; gap: 2px; align-content: start; }
+.side > div + div { margin-top: var(--space-lg); }
+.nav-head { padding: 0 var(--space-sm) var(--space-2xs); font-size: var(--text-xs); color: var(--color-muted); }
+/* On a small screen the menu of the administration is a line that opens. */
+.pick { display: none; }
+.pick summary { display: flex; align-items: center; gap: var(--space-xs); min-height: 2.75rem; padding-inline: var(--gutter); cursor: pointer; list-style: none; }
+.pick summary::-webkit-details-marker { display: none; }
+.pick summary:focus-visible { outline-offset: -2px; }
+.pick summary .icon { margin-inline-start: auto; color: var(--color-muted); }
+.pick[open] summary .icon { transform: scaleY(-1); }
+.pick nav { position: absolute; z-index: 10; inset-inline: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-md); padding: var(--space-sm) calc(var(--gutter) - var(--space-sm)) var(--space-md); border-block: 1px solid var(--color-outline); background: var(--color-paper-2); }
+.pick a { display: flex; align-items: center; min-height: 2.75rem; padding-inline: var(--space-sm); color: var(--color-ink); text-decoration: none; }
+.pick a[aria-current] { color: var(--color-accent-ink); font-weight: 500; }
 dialog { width: min(480px, calc(100% - 32px)); padding: var(--space-lg); border: 1px solid var(--color-outline); border-radius: var(--radius); background: var(--color-paper-2); color: var(--color-ink); }
 
 /* Without scripts, the question stands on the page and not over it. */
 dialog[open]:not(:modal) { position: static; margin-bottom: var(--space-lg); }
 dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
-@media (max-width: 72rem) {
+@media (max-width: 72rem) { .admin { grid-template-columns: 10rem minmax(0, 1fr); gap: var(--space-lg); } }
+@media (max-width: 60rem) {
   .admin { display: block; }
-  .side { position: static; display: flex; gap: var(--space-lg); padding: 0; margin: 0; border-bottom: 1px solid var(--color-rule); }
-  .side a { padding-inline: 0; border-bottom: 2px solid transparent; border-radius: 0; }
-  .side a[aria-current] { background: none; border-color: var(--color-accent); font-weight: 400; }
-  .admin main { padding-top: var(--space-lg); }
+  .side { display: none; }
+  .pick { display: block; position: relative; margin-inline: calc(-1 * var(--gutter)); border-bottom: 1px solid var(--color-rule); }
 }
 @media (max-width: 40rem) {
-  .side { display: none; }
+  .pick nav { grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); }
+  .pick a { min-height: 2.5rem; }
 }
 @media (max-width: 60rem) {
   .front { grid-template-columns: minmax(0, 32rem); gap: var(--space-lg); }
@@ -515,7 +527,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .front main { padding: var(--space-lg) var(--gutter) var(--space-xl); border-inline: 0; border-radius: 0; }
 }
 @media (max-width: 60rem) { .split, .editor { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 60rem) {
+@media (max-width: 40rem) {
   .topbar .wrap > .nav { display: none; }
   .menu-list .nav { display: grid; height: auto; gap: 0; }
   .menu-list .nav a { min-height: 2.75rem; padding-inline: var(--space-md); border: 0; color: var(--color-ink); }
@@ -567,10 +579,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 }
 /* Two fields side by side would cut a date or a long choice. */
 @media (max-width: 28rem) { .audit-filters > .field:nth-child(3), .audit-filters > .field:nth-child(4) { grid-column: 1 / -1; } }
-@media (max-width: 22rem) {
-  .filters { grid-template-columns: minmax(0, 1fr); }
-  .tabs { column-gap: var(--space-sm); } /* the four of Access fit at 320px */
-}
+@media (max-width: 22rem) { .filters { grid-template-columns: minmax(0, 1fr); } }
 @media (forced-colors: active) {
   .check input { appearance: auto; }
   progress { forced-color-adjust: none; border: 1px solid CanvasText; background: Canvas; }

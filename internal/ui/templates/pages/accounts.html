@@ -1,5 +1,4 @@
-{{define "content"}}<div class="page-head"><h1>Access</h1><a class="btn btn-primary" href="/access/accounts/new">Create a service account</a></div>
-{{template "tabs" "accounts"}}
+{{define "content"}}<div class="page-head"><h1>Service accounts</h1><a class="btn btn-primary" href="/access/accounts/new">Create a service account</a></div>
 {{if .Page}}<table class="table rows"><caption class="vh">Service accounts</caption>
 <thead><tr><th scope="col" class="w-file">Name</th><th scope="col">State</th><th scope="col">Responsible</th><th scope="col">Role</th><th scope="col" class="w-wait">Last used</th></tr></thead><tbody>
 {{range .Page}}<tr><td><a class="row-link" href="{{.Address}}"><span class="name">{{visible .Name}}</span></a>{{with .Description}}<small>{{visible .}}</small>{{end}}</td>

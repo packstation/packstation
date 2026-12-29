@@ -421,6 +421,8 @@ func all[T any](v *visit, path string) ([]T, error) {
 type link struct {
 	Name, Path string
 	Current    bool
+
+	needs string // the permission
 }
 
 // places lists the pages for daily work.
@@ -430,9 +432,8 @@ func (v *visit) places() []link {
 	}
 	var links []link
 	if v.me.has("submissions:release") {
-		links = append(links, link{Name: "Shipments", Path: "/queue"})
+		links = append(links, link{Name: "Shipments", Path: "/queue", Current: v.under("/queue")})
 	}
-	links = v.mark(links)
 	// Everyone has it: what somebody can download depends on the releases, not on a role.
 	return append(links, link{Name: parcelsTitle, Path: parcelsPath, Current: v.under("/downloads") || v.under("/files")})
 }
@@ -446,32 +447,49 @@ func (v *visit) under(path string) bool {
 	return at == path || strings.HasPrefix(at, path+"/")
 }
 
-func (v *visit) mark(links []link) []link {
-	for i, l := range links {
-		links[i].Current = v.under(l.Path)
-	}
-	return links
+// section is a part of the administration in the menu.
+type section struct {
+	Name  string
+	Links []link
 }
 
 // administration lists the pages that this person may open.
-func (v *visit) administration() []link {
+func (v *visit) administration() []section {
 	if v.me == nil {
 		return nil
 	}
-	var links []link
-	if v.me.can("rbac:manage") {
-		links = append(links, link{Name: "Access", Path: "/access"})
+	var all []section
+	current := "" // the longest address that fits, because all pages about users are below /access
+	add := func(name string, links ...link) {
+		s := section{Name: name}
+		for _, l := range links {
+			if !v.me.can(l.needs) {
+				continue
+			}
+			s.Links = append(s.Links, l)
+			if v.under(l.Path) && len(l.Path) > len(current) {
+				current = l.Path
+			}
+		}
+		if len(s.Links) > 0 {
+			all = append(all, s)
+		}
 	}
-	if v.me.can("audit:read") {
-		links = append(links, link{Name: "Audit", Path: "/audit"})
+	add("User Management",
+		link{Name: "Users", Path: "/access/users", needs: "rbac:manage"},
+		link{Name: "Groups", Path: "/access/groups", needs: "rbac:manage"},
+		link{Name: "Service accounts", Path: "/access/accounts", needs: "rbac:manage"},
+		link{Name: "Roles", Path: "/access", needs: "rbac:manage"})
+	add("Rules", link{Name: "Compliance form", Path: "/compliance", needs: "compliance:manage"})
+	add("System",
+		link{Name: "Workers", Path: "/workers", needs: "components:manage"},
+		link{Name: "Audit", Path: "/audit", needs: "audit:read"})
+	for _, s := range all {
+		for i := range s.Links {
+			s.Links[i].Current = s.Links[i].Path == current
+		}
 	}
-	if v.me.can("compliance:manage") {
-		links = append(links, link{Name: "Compliance form", Path: "/compliance"})
-	}
-	if v.me.can("components:manage") {
-		links = append(links, link{Name: "Workers", Path: "/workers"})
-	}
-	return v.mark(links)
+	return all
 }
 
 // view is what every template gets.
@@ -479,18 +497,28 @@ type view struct {
 	Title string
 	Me    *me
 	Main  []link
-	Admin []link
+	Admin []section
 	Page  any
 
 	EndRestore string // where restore mode ends, empty: it is off, or this is that page
 }
 
 // OnePage reports whether this person has a single page of the administration. It then stands alone in the top bar.
-func (v view) OnePage() bool { return len(v.Admin) == 1 }
+func (v view) OnePage() bool { return len(v.Admin) == 1 && len(v.Admin[0].Links) == 1 }
 
-// InAdmin reports whether this page has the panel of the administration beside it.
-func (v view) InAdmin() bool {
-	return !v.OnePage() && slices.ContainsFunc(v.Admin, func(l link) bool { return l.Current })
+// InAdmin reports whether this page has the menu of the administration beside it.
+func (v view) InAdmin() bool { return !v.OnePage() && v.Here() != "" }
+
+// Here names the page of the administration with its section, or is empty on any other page.
+func (v view) Here() string {
+	for _, s := range v.Admin {
+		for _, l := range s.Links {
+			if l.Current {
+				return s.Name + " / " + l.Name
+			}
+		}
+	}
+	return ""
 }
 
 func (v *visit) show(status int, page, title string, data any) error {
@@ -529,7 +557,9 @@ func (v *visit) goTo(path string) error {
 func (u *ui) home(v *visit) error {
 	links := v.places()
 	if len(links) == 1 && !v.me.can("submissions:read-own") {
-		links = append(v.administration(), links...)
+		if admin := v.administration(); len(admin) > 0 {
+			links = admin[0].Links
+		}
 	}
 	return v.goTo(links[0].Path)
 }

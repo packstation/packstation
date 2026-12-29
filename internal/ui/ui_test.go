@@ -130,7 +130,7 @@ func TestFrame(t *testing.T) {
 		}
 	}
 	page := w.Body.String()
-	has(t, "frame", page, `<title>Access, Packstation</title>`, "Ada Example", "Groups: Research admins", `<a href="/access" aria-current="page">Access</a>`)
+	has(t, "frame", page, `<title>Roles, Packstation</title>`, "Ada Example", "Groups: Research admins", `<a href="/access" aria-current="page">Roles</a>`)
 	hasNot(t, "frame", page, "<style", "style=", "onclick", "javascript:", "http://", "https://", "Everyone who signs in</strong>")
 	for _, script := range regexp.MustCompile(`(?s)<script.*?</script>`).FindAllString(page, -1) {
 		if !strings.Contains(script, "></script>") {
@@ -187,7 +187,7 @@ func TestAssets(t *testing.T) {
 }
 
 func TestHome(t *testing.T) {
-	for who, want := range map[string]string{anAdmin: "/access", anAuditor: "/audit", aSubmitter: "/parcels", aReleaser: "/queue", aUser: "/parcels"} {
+	for who, want := range map[string]string{anAdmin: "/access/users", anAuditor: "/audit", aSubmitter: "/parcels", aReleaser: "/queue", aUser: "/parcels"} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": who})
 		if w := ask(h, "GET", "/"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != want {
 			t.Errorf("%s: %d to %q", who, w.Code, w.Header().Get("Location"))
@@ -199,6 +199,25 @@ func TestHome(t *testing.T) {
 	hasNot(t, "auditor", page, "Administration")
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser, myDownloads: noGrants})
 	hasNot(t, "user", ask(h, "GET", "/downloads").Body.String(), "Administration", "/access")
+}
+
+// The menu of the administration has the pages that somebody may open, and marks the one that they look at.
+func TestAdministration(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/grants": noGrants, "GET /api/v1/service-accounts": noGrants, "GET /api/v1/events": noGrants})
+	for path, want := range map[string]string{
+		"/access":              `<a href="/access" aria-current="page">Roles</a>`,
+		"/access/new":          `<a href="/access" aria-current="page">Roles</a>`,
+		"/access/accounts":     `<a href="/access/accounts" aria-current="page">Service accounts</a>`,
+		"/access/accounts/new": `<a href="/access/accounts" aria-current="page">Service accounts</a>`,
+		"/audit":               `<summary>System / Audit`,
+	} {
+		page := ask(h, "GET", path).Body.String()
+		has(t, path, page, want, "User Management", `<a href="/access/users">Users</a>`, `<a href="/access/users" aria-current="true">Administration</a>`)
+		hasNot(t, path, page, "Workers", "Rules") // this admin may not manage them
+		if n := strings.Count(page, `aria-current="page"`); n != 2 { // the menu is there twice, for large and small screens
+			t.Errorf("%s: %d pages are marked", path, n)
+		}
+	}
 }
 
 func TestAccess(t *testing.T) {

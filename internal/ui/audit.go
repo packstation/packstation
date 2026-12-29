@@ -46,7 +46,7 @@ var actions = []actionGroup{
 		{"release.confirm", "Confirmed after a restore"},
 		{"release.file_missing", "File missing"},
 	}},
-	{"Access", []action{
+	{"User Management", []action{
 		{"grant.create", "Role granted"},
 		{"grant.update", "Role changed"},
 		{"grant.delete", "Role revoked"},
@@ -69,7 +69,7 @@ var actions = []actionGroup{
 		{"session.create", "Sign-in"},
 		{"session.end", "Sign-out"},
 	}},
-	{"Setup", []action{
+	{"System", []action{
 		{"policy.save", "Policy saved"},
 		{"form.save", "Form saved"},
 		{"component.create", "Worker added"},
