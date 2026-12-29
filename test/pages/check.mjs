@@ -12,7 +12,8 @@ const AT_LEAST = 60; // pages. Fewer mean that the check has lost its way.
 
 // --- Chrome, driven through a pipe
 
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-pipe', '--ignore-certificate-errors', '--hide-scrollbars',
+// After a second sign-in in the same profile, Chrome stops passing keys to the page.
+const chrome = spawn(CHROME, ['--headless=new', '--incognito', '--remote-debugging-pipe', '--ignore-certificate-errors', '--hide-scrollbars',
   '--no-first-run', '--disable-background-networking', '--disable-gpu', `--user-data-dir=${PROFILE}`, 'about:blank'],
 { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
 process.on('exit', () => chrome.kill());
@@ -136,6 +137,10 @@ const walk = async (who, ...paths) => {
     // A download is a file and not a page.
     paths.push(...await run(`[...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin && !a.pathname.startsWith('/sign-in') && !a.pathname.startsWith('/downloads/')).map((a) => a.pathname + a.search)`));
     await look(`${who}: ${path}`);
+    if (!await run(`!!document.querySelector('dialog:modal:not([data-secret])')`)) continue;
+    for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    const at = await run(`new Promise((done) => { setTimeout(() => done(document.querySelector('dialog:modal') ? 'the dialog' : document.activeElement.getAttribute('href') ?? document.activeElement.localName), 100); })`);
+    if (at !== path) problem(`Escape leads to ${at}, not to the link that opened the dialog`, `${who}: ${path}`);
   }
 };
 
