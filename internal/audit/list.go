@@ -160,9 +160,10 @@ func (e Event) named() (ids []string) {
 		}
 	}
 	audience, _ := e.Details["audience"].(map[string]any)
+	limit, _ := e.Details["uploads_from"].(map[string]any)
 	for _, v := range []any{
 		e.Details["user_id"], e.Details["member_user_id"], e.Details["same_person"], e.Details["same_address_as"],
-		e.Details["member_user_ids"], e.Details["responsible_user_ids"], e.Details["blocked_user_ids"], audience["users"],
+		e.Details["member_user_ids"], e.Details["responsible_user_ids"], e.Details["blocked_user_ids"], audience["users"], limit["users"],
 	} {
 		if all, ok := v.([]any); ok {
 			for _, one := range all {
