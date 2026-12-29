@@ -119,6 +119,19 @@ type User struct {
 // Group is a group of the directory.
 type Group struct{ ID, Name, DN string }
 
+// Place is the DN of the entry that the group is in.
+func (g Group) Place() string {
+	for i := 0; i < len(g.DN); i++ {
+		switch g.DN[i] {
+		case '\\':
+			i++
+		case ',':
+			return strings.TrimSpace(g.DN[i+1:])
+		}
+	}
+	return ""
+}
+
 // Lockout says when the directory locks an account.
 type Lockout struct {
 	Threshold int // wrong passwords. 0: never

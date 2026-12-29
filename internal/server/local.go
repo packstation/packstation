@@ -102,7 +102,7 @@ func (a *api) signInPassword(w http.ResponseWriter, r *http.Request) error {
 	case *source != directorySource:
 		return invalid(field{"source", "Use local or default."})
 	case a.DirectoryUsers == nil:
-		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no LDAP directory."}
+		return noDirectory()
 	case in.Code != "":
 		return invalid(field{"code", "Only local users have a code."})
 	}
@@ -112,13 +112,29 @@ func (a *api) signInPassword(w http.ResponseWriter, r *http.Request) error {
 	return a.signInDirectory(w, r, in)
 }
 
+// directoryUsers returns the sign-in for the LDAP directory.
+func (a *api) directoryUsers(source audit.Source) (*signin.Users, error) {
+	if a.DirectoryUsers == nil {
+		return nil, noDirectory()
+	}
+	users := a.DirectoryUsers()
+	if users == nil {
+		a.Log.Error("the directory cannot be used, because it has not answered yet", "correlation_id", source.CorrelationID)
+		return nil, unavailable()
+	}
+	return users, nil
+}
+
+func noDirectory() error {
+	return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no LDAP directory."}
+}
+
 // signInDirectory signs a user of the LDAP directory in.
 func (a *api) signInDirectory(w http.ResponseWriter, r *http.Request, in typedSignIn) error {
 	source := audit.Source{CorrelationID: correlationID(r), IP: clientIP(r, a.Proxies)}
-	users := a.DirectoryUsers()
-	if users == nil {
-		a.Log.Error("nobody can sign in with the directory, because it has not answered yet", "correlation_id", source.CorrelationID)
-		return unavailable()
+	users, err := a.directoryUsers(source)
+	if err != nil {
+		return err
 	}
 	got, err := users.SignIn(r.Context(), signin.Attempt{Username: in.Username, Password: in.Password, Known: cookieValue(r, knownInDirectory), Session: sessionID(r)}, source)
 	var no *signin.RefusedError

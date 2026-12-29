@@ -43,6 +43,7 @@ type memory struct {
 	mu     sync.Mutex
 	users  map[string]*entry // by username
 	groups []string          // that can be found
+	names  map[string]string // of groups
 	sent   []string          // the entries for which a password came
 	places chan struct{}
 	early  bool // the directory was asked without a place
@@ -133,9 +134,18 @@ func (m *memory) ReadGroup(_ context.Context, id string) (directory.Group, error
 		return directory.Group{}, m.group
 	}
 	if slices.Contains(m.groups, id) {
-		return directory.Group{ID: id}, nil
+		return directory.Group{ID: id, Name: m.names[id], DN: "CN=" + m.names[id] + ",OU=Lab,DC=example"}, nil
 	}
 	return directory.Group{}, directory.ErrNotFound
+}
+
+func (m *memory) SearchGroups(_ context.Context, text string) (found []directory.Group, more bool, err error) {
+	for _, id := range m.groups {
+		if strings.Contains(m.names[id], text) {
+			found = append(found, directory.Group{ID: id, Name: m.names[id], DN: "CN=" + m.names[id] + ",OU=Lab,DC=example"})
+		}
+	}
+	return found, len(found) > 2, m.group
 }
 
 type place struct {

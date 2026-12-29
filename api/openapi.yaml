@@ -632,6 +632,8 @@ paths:
       description: |
         A `name` that starts with `local:` creates a Packstation group, whose members you manage here. After `local:`, use 1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`, and start with a letter or digit. The name cannot be changed or used again.
 
+        A `name` that starts with `ldap:` adds a group of the LDAP directory, after Packstation has read it there. Get the name from `searchDirectoryGroups`. Without a `display_name`, the group gets its name from the directory. If the directory has replaced another one, this request also makes it the directory in use, like the first sign-in. If it is a copy of the previous one, the request fails with `previous_directory`.
+
         Any other name registers a group of the identity provider before one of its members has signed in, so that an audience can contain it. Groups in a token or a grant are registered automatically and cannot be deleted.
       x-permission: rbac:manage
       parameters:
@@ -654,6 +656,46 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "409": {$ref: "#/components/responses/Conflict"}
         "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/directory-groups:
+    get:
+      tags: [Grants]
+      operationId: searchDirectoryGroups
+      summary: Search the groups of the LDAP directory
+      description: Searches the names of the groups in the directory, so that you can add one with `createGroup`. `not_found` if there is no directory, `unavailable` if it doesn't answer.
+      x-permission: rbac:manage
+      parameters:
+        - name: source
+          in: query
+          required: true
+          description: The directory
+          schema: {type: string, enum: [default]}
+        - name: q
+          in: query
+          required: true
+          description: Part of the name, at least two characters
+          schema: {type: string, minLength: 2, maxLength: 255}
+      responses:
+        "200":
+          description: Up to 200 groups, sorted by name
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, more]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 200
+                    items: {$ref: "#/components/schemas/DirectoryGroup"}
+                  more: {type: boolean, description: Whether the directory has more groups with this text. Search for a longer one.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/Failed"}
 
   /api/v1/groups/{id}:
@@ -2829,6 +2871,14 @@ components:
               uniqueItems: true
               items: {type: string, enum: [grant, policy, release, service_account]}
               description: What names the group and prevents its deletion. Not set for a group that cannot be deleted at all, such as `local:everyone` or a group of the identity provider.
+    DirectoryGroup:
+      type: object
+      required: [name, display_name, place, added]
+      properties:
+        name: {type: string, description: "The name of the group in Packstation: `ldap:` and its permanent ID", examples: ["ldap:6f1c2b9e-0d54-4a7b-9b0e-5a4c1f7e2d30"]}
+        display_name: {type: string, description: Its name in the directory. Several groups can have the same one., examples: [Lab operators]}
+        place: {type: string, description: The DN of the entry that contains the group, examples: ["OU=Lab,OU=Groups,DC=lab,DC=example"]}
+        added: {type: boolean, description: Whether the group was added in Packstation}
     KnownGroup:
       allOf:
         - $ref: "#/components/schemas/Group"

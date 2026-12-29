@@ -1309,3 +1309,19 @@ func TestALargePacketBeforeTLS(t *testing.T) {
 		t.Errorf("it took %d MB", n>>20)
 	}
 }
+
+func TestPlaceOfAGroup(t *testing.T) {
+	for dn, want := range map[string]string{
+		"CN=Lab,OU=Groups,DC=example":           "OU=Groups,DC=example",
+		`CN=Lab\, night,OU=Groups,DC=example`:   "OU=Groups,DC=example",
+		`CN=Lab\\,OU=Groups,DC=example`:         "OU=Groups,DC=example",
+		`CN=Lab\2C night, OU=Groups,DC=example`: "OU=Groups,DC=example",
+		"CN=Lab":                                "",
+		`CN=Lab\`:                               "",
+		"":                                      "",
+	} {
+		if got := (directory.Group{DN: dn}).Place(); got != want {
+			t.Errorf("%s: got %q, want %q", dn, got, want)
+		}
+	}
+}

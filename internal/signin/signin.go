@@ -67,6 +67,7 @@ type Source interface {
 	CheckPassword(ctx context.Context, id, password string) (changed time.Time, err error)
 	ReadForSignIn(ctx context.Context, id string) (directory.User, []string, error)
 	ReadGroup(ctx context.Context, id string) (directory.Group, error)
+	SearchGroups(ctx context.Context, text string) (groups []directory.Group, more bool, err error)
 }
 
 // Settings are the settings of a sign-in with one directory.
@@ -253,7 +254,7 @@ func (s *Users) signIn(ctx context.Context, try Attempt, by audit.Source, rules 
 	// The answer can be from another server with another date. The session has to be as new as the stored answer, or it ends.
 	found.PasswordChanged = changed
 	if person.Successor {
-		if err := s.takeOver(ctx, by); err != nil {
+		if err := s.takeOver(ctx, by, func(change func(pgx.Tx) error) error { return pgx.BeginFunc(ctx, s.DB, change) }); err != nil {
 			return r, err
 		}
 	}
@@ -371,8 +372,9 @@ func (s *Users) record(ctx context.Context, by audit.Source, reason string) erro
 }
 
 // takeOver gives the names of the groups to this directory, which has replaced the previous one. If it has one of the previous
-// groups, it is a copy with the same users. Then a command on the host is right, and nobody can sign in before it.
-func (s *Users) takeOver(ctx context.Context, by audit.Source) error {
+// groups, it is a copy with the same users. Then a command on the host is right, and nobody can sign in before it. run runs the
+// change in a transaction.
+func (s *Users) takeOver(ctx context.Context, by audit.Source, run func(change func(pgx.Tx) error) error) error {
 	by.Actor = audit.Actor{Type: audit.System}
 	for range 3 { // groups can be added during the search
 		groups, err := access.GroupsToSearch(ctx, s.DB, s.Provider)
@@ -390,11 +392,11 @@ func (s *Users) takeOver(ctx context.Context, by audit.Source) error {
 			}
 			if err == nil || errors.Is(err, directory.ErrAmbiguous) {
 				s.Log.Error("nobody can sign in with the directory, because it is a copy of the previous one. Run packstation move-sign-in and restart the server.", "group", name, "directory", s.Provider.Issuer)
-				err = errors.New("the directory is a copy of the previous one")
+				err = ErrCopy
 			}
 			return unavailable(err)
 		}
-		err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		err = run(func(tx pgx.Tx) error {
 			inForce, err := policy.InForce(ctx, tx)
 			if err != nil {
 				return err
