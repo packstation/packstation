@@ -548,6 +548,9 @@ func (v *visit) show(status int, page, title string, data any) error {
 	return v.write(status, page, "frame.html", all)
 }
 
+// writeTimeout is for sending a whole page, see the server package.
+const writeTimeout = time.Minute
+
 // write answers with a template of a page.
 func (v *visit) write(status int, page, name string, data any) error {
 	var body bytes.Buffer // so that a mistake in a template does not end in half a page
@@ -560,6 +563,7 @@ func (v *visit) write(status int, page, name string, data any) error {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin") // without one, browsers would send no Origin with a form
 	h.Set("Cache-Control", "no-store")
+	_ = http.NewResponseController(v.w).SetWriteDeadline(time.Now().Add(writeTimeout)) // fails only in tests without a connection
 	v.w.WriteHeader(status)
 	_, _ = v.w.Write(body.Bytes())
 	return nil

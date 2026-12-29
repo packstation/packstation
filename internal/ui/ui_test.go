@@ -349,6 +349,7 @@ func TestFailures(t *testing.T) {
 		"no rights":          {"/access", session, map[string]string{"GET /api/v1/me": aUser, "GET /api/v1/grants": "403 " + refused}, 403, "No access"},
 		"blocked":            {"/access", session, map[string]string{"GET /api/v1/me": "403 " + refused}, 403, "No access"},
 		"database down":      {"/access", session, map[string]string{"GET /api/v1/me": `503 {"code":"unavailable","correlation_id":"req-1"}`}, 503, "This page could not be loaded Something Packstation needs is not available Request req-1 Retry"},
+		"too many at once":   {"/access", session, map[string]string{"GET /api/v1/me": `429 {"code":"limit_reached","limit":{"name":"running_requests","max":10,"used":10},"correlation_id":"req-1"}`}, 429, "Too many requests at the same time Retry"},
 		"mistake in the API": {"/access", session, map[string]string{"GET /api/v1/me": "500 oops"}, 500, "This page could not be loaded Retry"},
 		"unreadable answer":  {"/access", session, map[string]string{"GET /api/v1/me": "200 oops"}, 500, "This page could not be loaded"},
 		"no such page":       {"/nothing", nil, nil, 404, "There is nothing here"},
@@ -381,6 +382,9 @@ func TestFailures(t *testing.T) {
 	}
 	w := ask(h, "POST", "http://p/access/everyone", append(session, "Referer", "http://p/access?a=b")...)
 	has(t, "form", w.Body.String(), `href="/sign-in?return_to=%2Faccess%3Fa%3Db"`)
+	busy, _, _ := newUI(t, map[string]string{"GET /api/v1/me": `429 {"code":"limit_reached","limit":{"name":"running_requests","max":10,"used":10}}`})
+	w = ask(busy, "POST", "http://p/access/everyone", append(session, "Referer", "http://p/access?a=b")...)
+	has(t, "change with too many at once", text(w), "Not saved, too many requests at the same time Back")
 	for _, from := range []string{"http://evil/access", "http://p//evil/x", `http://p/?\evil`, "http://p", "://"} {
 		w = ask(h, "POST", "http://p/access/everyone", append(session, "Referer", from)...)
 		has(t, "form on "+from, w.Body.String(), `href="/sign-in?return_to=%2F"`)

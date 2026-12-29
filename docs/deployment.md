@@ -229,6 +229,10 @@ The two ways have different volumes. To change from one to the other, make a [ba
 
 ## Limits for requests
 
+Each user can run 10 requests at the same time, not counting uploads and downloads. All tokens of a service account share this limit. Further requests wait up to 5 seconds and then get `429` with `Retry-After`.
+
+A client has 60 seconds to receive a response, not counting downloads. Then the connection is closed.
+
 Packstation does not limit the number of requests per minute. nginx does it, with [deploy/nginx.conf](../deploy/nginx.conf):
 
 | Limit for one address | Value | Above it |

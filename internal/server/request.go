@@ -39,6 +39,7 @@ const (
 	maxParameter  = 255     // characters in the query
 	maxCursor     = 8192
 	signInTimeout = 20 * time.Second // to check who calls; the provider and the database have shorter limits
+	waitTime      = 5 * time.Second  // for other requests of the same user to finish
 )
 
 var bodyTimeout = 30 * time.Second // to send a request; an upload sets its own
@@ -80,10 +81,10 @@ func correlationID(r *http.Request) string {
 func (a *api) signedIn(rt route) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// A caller who hangs up must not get around the record of a refused attempt.
+		c, err := a.admit(w, r, rt)
+		c.route = rt
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
 		defer cancel()
-		c, err := a.identify(ctx, r)
-		c.route = rt
 		if err == nil && c.Restoring && (rt.paused || c.Source == access.Service || !c.Can(access.RBACManage)) {
 			err = database.ErrRestoring
 		}
@@ -103,6 +104,36 @@ func (a *api) signedIn(rt route) http.HandlerFunc {
 			a.fail(w, r, err)
 		}
 	}
+}
+
+// admit identifies the caller and waits for a place if too many of their requests are running.
+func (a *api) admit(w http.ResponseWriter, r *http.Request, rt route) (caller, error) {
+	identify := func() (caller, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
+		defer cancel()
+		return a.identify(ctx, r)
+	}
+	c, err := identify()
+	if err != nil {
+		return c, err
+	}
+	if waited, err := a.takePlace(w, r, rt, c.ID); err != nil || !waited {
+		return c, err
+	}
+	return identify() // the rights can have changed in the meantime
+}
+
+// takePlace waits until the user has less than maxUserRequests running.
+func (a *api) takePlace(w http.ResponseWriter, r *http.Request, rt route, user string) (waited bool, err error) {
+	p, _ := r.Context().Value(placeKey{}).(*place)
+	if rt.ownLimit {
+		p.free() // a page has taken one to find out who asks
+		return false, nil
+	}
+	if waited, err = p.take(r.Context(), user); errors.As(err, new(*problem)) {
+		w.Header().Set("Retry-After", "1")
+	}
+	return waited, err
 }
 
 // refuse records an attempt without the permission and returns the answer to it: forbidden, or not found if it is about
@@ -448,19 +479,31 @@ func databaseDown(err error) bool {
 	return errors.As(err, &connect) || errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "57") || strings.HasPrefix(pg.Code, "53")) // ended by the server or by the time limit, or out of resources
 }
 
-func write(w http.ResponseWriter, status int, body any) {
-	data, err := json.Marshal(body)
+func write(w http.ResponseWriter, status int, body any) { writeJSON(w, status, encoded(body)) }
+
+func encoded(v any) []byte {
+	data, err := json.Marshal(v)
 	if err != nil {
 		panic(err) // a type in this package that JSON cannot express
 	}
-	writeJSON(w, status, data)
+	return data
 }
 
+// writeTimeout is for sending a whole answer. A client that does not read it would keep it in memory, and with it the
+// place of the request. The next request on the connection starts without a limit.
+const writeTimeout = time.Minute
+
 func writeJSON(w http.ResponseWriter, status int, data []byte) {
+	begin(w, status)
+	_, _ = w.Write(data) //nolint:gosec // it is JSON, see begin
+}
+
+// begin sends the header of an answer in JSON.
+func begin(w http.ResponseWriter, status int) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(writeTimeout)) // fails only in tests and for a page, without a connection
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_, _ = w.Write(data)
 }
 
 // decode reads a JSON object into v and returns its bytes.
@@ -580,29 +623,27 @@ func (a *api) once(w http.ResponseWriter, r *http.Request, c caller, body []byte
 	return nil
 }
 
-// page is one page of a list.
-type page[T any] struct {
-	Items []T     `json:"items"`
-	Next  *string `json:"next_cursor"`
-}
-
 // writePage answers with up to limit items. The caller asks for one more than that, to know whether there is a next
-// page. position returns what the next page starts after.
+// page. position returns what the next page starts after. A page can have many megabytes, so only one item at a time is
+// turned into JSON.
 func writePage[T, P any](w http.ResponseWriter, items []T, limit int, position func(last T) P) {
-	p := page[T]{Items: items}
+	var next *string
 	if len(items) > limit {
-		p.Items = items[:limit]
-		data, err := json.Marshal(position(items[limit-1]))
-		if err != nil {
-			panic(err)
+		items = items[:limit]
+		cursor := base64.RawURLEncoding.EncodeToString(encoded(position(items[limit-1])))
+		next = &cursor
+	}
+	begin(w, http.StatusOK)
+	_, _ = io.WriteString(w, `{"items":[`)
+	for i, item := range items {
+		if i > 0 {
+			_, _ = io.WriteString(w, ",")
 		}
-		next := base64.RawURLEncoding.EncodeToString(data)
-		p.Next = &next
+		if _, err := w.Write(encoded(item)); err != nil { //nolint:gosec // it is JSON, see begin
+			return // the client is gone, or it took too long
+		}
 	}
-	if p.Items == nil {
-		p.Items = []T{}
-	}
-	write(w, http.StatusOK, p)
+	_, _ = fmt.Fprintf(w, `],"next_cursor":%s}`, encoded(next))
 }
 
 // paging reads limit and cursor. The position is nil for the first page.

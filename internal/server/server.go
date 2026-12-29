@@ -53,7 +53,8 @@ type Options struct {
 	Pages func(api http.Handler) http.Handler
 	Log   *slog.Logger
 
-	places  *places       // the running ones, by user ID
+	places  *places       // the running downloads, by user ID
+	waiting time.Duration // for tests: see waitTime
 	stalled time.Duration // for tests: see stallTime
 	recheck time.Duration // for tests: see recheckTime
 	longest time.Duration // for tests: see longestDownload
@@ -70,6 +71,8 @@ type route struct {
 	query   []string // the parameters it takes; any other one is refused
 	handler handler
 	public  http.HandlerFunc // instead of handler, for an endpoint without sign-in
+	// ownLimit is set for uploads and downloads. They do not count as running requests.
+	ownLimit bool
 	// paused endpoints do not work in restore mode. The others work for admins only.
 	paused bool
 }
@@ -150,12 +153,12 @@ func (a *api) routes() []route {
 		{pattern: "POST /api/v1/submissions/{id}/retry", action: "submission.retry", handler: a.retrySubmission, needs: []access.Permission{access.SubmissionsRetry}, paused: true},
 		{pattern: "POST /api/v1/submissions/{id}/release", action: "submission.release", handler: a.releaseSubmission, needs: []access.Permission{access.SubmissionsRelease}, paused: true},
 		{pattern: "POST /api/v1/submissions/{id}/reject", action: "submission.reject", handler: a.rejectSubmission, needs: []access.Permission{access.SubmissionsReject}},
-		{pattern: "PUT /api/v1/submissions/{id}/content", action: "submission.store", handler: a.uploadContent, needs: []access.Permission{access.SubmissionsCreate}, paused: true},
+		{pattern: "PUT /api/v1/submissions/{id}/content", action: "submission.store", handler: a.uploadContent, needs: []access.Permission{access.SubmissionsCreate}, ownLimit: true, paused: true},
 		{pattern: "POST /api/v1/submissions/{id}/cancel", action: "submission.cancel", handler: a.cancelSubmission, needs: []access.Permission{access.SubmissionsCancelOwn}},
 
 		{pattern: "GET /api/v1/releases", action: "release.list", query: []string{"submission_id", "status", "downloadable", "releasable", "limit", "cursor"}, handler: a.listReleases},
 		{pattern: "GET /api/v1/releases/{id}", action: "release.read", handler: a.readRelease},
-		{pattern: "GET /api/v1/releases/{id}/content", action: "release.download", handler: a.download, paused: true},
+		{pattern: "GET /api/v1/releases/{id}/content", action: "release.download", handler: a.download, ownLimit: true, paused: true},
 		{pattern: "HEAD /api/v1/releases/{id}/content", action: "release.download", handler: a.checkDownload, paused: true},
 		{pattern: "POST /api/v1/releases/confirm", action: "release.confirm", handler: a.confirmReleases, needs: []access.Permission{access.ReleasesConfirmAll}, paused: true},
 		{pattern: "POST /api/v1/releases/{id}/confirm", action: "release.confirm", handler: a.confirmRelease, needs: []access.Permission{access.SubmissionsRelease}, paused: true},
@@ -184,6 +187,9 @@ func Handler(o Options) http.Handler {
 	if o.longest == 0 {
 		o.longest = longestDownload
 	}
+	if o.waiting == 0 {
+		o.waiting = waitTime
+	}
 	a := &api{o}
 	mux := http.NewServeMux()
 	for _, r := range a.routes() {
@@ -197,7 +203,7 @@ func Handler(o Options) http.Handler {
 	if o.Pages != nil {
 		h = o.Pages(h)
 	}
-	return withCorrelationID(h)
+	return withCorrelationID(withPlace(&running{of: map[string]*slots{}, wait: o.waiting}, h))
 }
 
 // answer lets a public handler return its error.
