@@ -210,7 +210,7 @@ func readDisplayName(s *string) (string, []field) {
 		return "", nil
 	}
 	if !access.ValidDisplayName(*s) {
-		return "", []field{{"display_name", "Use 1 to 255 visible characters, without spaces at the start or end, and not local: or service: at the start."}}
+		return "", []field{{"display_name", "Use 1 to 255 visible characters, without spaces at the start or end, and not local:, service: or ldap: at the start."}}
 	}
 	return *s, nil
 }
@@ -237,7 +237,7 @@ func groupProblem(err error, nameField string) error {
 	case errors.Is(err, access.ErrIsID):
 		return invalid(field{nameField, "This is an ID. Use the name of the group."})
 	case errors.Is(err, access.ErrReserved):
-		return invalid(field{nameField, "Names that start with service: are reserved for Packstation. For a group of Packstation, use local: in lower case."})
+		return invalid(field{nameField, "Names that start with service: or ldap: are reserved for Packstation. For a group of Packstation, use local: in lower case."})
 	case errors.Is(err, access.ErrLocalName):
 		return invalid(field{nameField, "After local: use 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and start with a letter or digit."})
 	case errors.Is(err, access.ErrNoLocalGroup):

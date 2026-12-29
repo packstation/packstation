@@ -154,7 +154,7 @@ func TestSeen(t *testing.T) {
 func TestReservedNames(t *testing.T) {
 	db := dbtest.New(t)
 	for name, want := range map[string]error{
-		"service:a": ErrReserved, " local:a": ErrReserved, "LOCAL:a": ErrReserved,
+		"service:a": ErrReserved, "ldap:a": ErrReserved, "Ldap:a": ErrReserved, " local:a": ErrReserved, "LOCAL:a": ErrReserved,
 		"local:": ErrLocalName, "local:A": ErrLocalName, "local:-a": ErrLocalName, "local:a b": ErrLocalName, "local:\u00e4": ErrLocalName,
 		"local:a\n": ErrLocalName, "local:" + strings.Repeat("a", 65): ErrLocalName,
 		"local:" + strings.Repeat("a", 64): nil, "local:0a._-": nil, Everyone: ErrGroupExists,
@@ -163,7 +163,7 @@ func TestReservedNames(t *testing.T) {
 			t.Errorf("register %q: %v, want %v", name, err, want)
 		}
 	}
-	for _, name := range []string{"service:a", "LOCAL:a", "local:unknown"} {
+	for _, name := range []string{"service:a", "ldap:a", "LOCAL:a", "local:unknown"} {
 		if _, err := grant(t, db, NewGrant{Role: "auditor", Group: name}); !errors.Is(err, ErrNoLocalGroup) {
 			t.Errorf("grant %q: %v", name, err)
 		}
@@ -222,7 +222,7 @@ func TestSameDisplayNameAtOnce(t *testing.T) {
 func TestValidDisplayName(t *testing.T) {
 	for name, want := range map[string]bool{
 		"Research": true, "Forschung & Entwicklung (Köln)": true, "\u7814\u7a76": true, strings.Repeat("ö", 255): true,
-		"local:x": false, "LOCAL:x": false, "service:x": false, "local": true, "": false, " ": false, "a ": false, "\ta": false, "a\nb": false, "a\u202eb": false, "a\u200bb": false, "a\u2028b": false, strings.Repeat("ö", 256): false,
+		"local:x": false, "LOCAL:x": false, "service:x": false, "ldap:x": false, "local": true, "": false, " ": false, "a ": false, "\ta": false, "a\nb": false, "a\u202eb": false, "a\u200bb": false, "a\u2028b": false, strings.Repeat("ö", 256): false,
 	} {
 		if ValidDisplayName(name) != want {
 			t.Errorf("%q: want %v", name, want)

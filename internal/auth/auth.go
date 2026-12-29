@@ -28,10 +28,10 @@ const (
 )
 
 // Reserved reports whether a name looks like one that only Packstation gives to its own users and groups. The provider
-// must not put a user into such a group.
+// must not put a user into such a group. "ldap:" is not used yet.
 func Reserved(name string) bool {
 	name = strings.ToLower(strings.TrimLeftFunc(name, unicode.IsSpace))
-	return strings.HasPrefix(name, "local:") || strings.HasPrefix(name, "service:")
+	return strings.HasPrefix(name, "local:") || strings.HasPrefix(name, "service:") || strings.HasPrefix(name, "ldap:")
 }
 
 // ErrUnavailable means that a token cannot be checked, because the provider does not answer.

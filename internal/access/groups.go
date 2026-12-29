@@ -29,7 +29,7 @@ var (
 	// ErrIsDisplayName means that a name was given that is the display name of another group.
 	ErrIsDisplayName = errors.New("this is the display name of a group, not its name in the token")
 	// ErrReserved means that only Packstation itself uses such a name.
-	ErrReserved = errors.New("a name that starts with local: or service: cannot come from the identity provider")
+	ErrReserved = errors.New("a name that starts with local:, service: or ldap: cannot come from the identity provider")
 	// ErrIsID means that an ID was given instead of a name.
 	ErrIsID = errors.New("this is an ID, not the name of a group")
 	// ErrLocalName means that a group of Packstation cannot have this name.
