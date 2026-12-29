@@ -20,6 +20,7 @@ CREATE TABLE sources (
     prefix text UNIQUE,  -- of the names of its groups. Null: a command gave it to another provider.
     since  timestamptz,  -- when it got the prefix from another one. Before that, the groups with these names were not its own.
     claim  text,         -- the user ID claim that is configured now, null if the source is not in use
+    separate boolean NOT NULL DEFAULT false, -- its people without an email address have no account of another source
     CHECK (prefix IS NOT NULL OR claim IS NULL)
 );
 
@@ -49,6 +50,7 @@ CREATE TABLE user_addresses (
     PRIMARY KEY (address, user_id)
 );
 CREATE INDEX ON user_addresses (user_id);
+CREATE INDEX ON users USING gin (token_groups); -- the known members of a group
 
 -- Groups of the identity provider: seen in a token, granted a role, or registered by an admin. And groups of
 -- Packstation, whose names start with local:.

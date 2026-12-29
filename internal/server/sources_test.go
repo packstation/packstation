@@ -35,6 +35,8 @@ func TestReleaseAfterAnotherProvider(t *testing.T) {
 	s.reasonOptional()
 	first, second := s.waiting("CLEAN"), s.waiting("CLEAN")
 	paused, _ := s.publish("paused", "data", toStaff, noReason)
+	signIn(t, s.db, "ada", "ada@example.org")
+	signIn(t, s.db, "bob", "bob@example.org")
 	old := s.user("ada:leads")
 	s.replaced(old)
 	if s.user("ada:leads") == old {

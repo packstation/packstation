@@ -109,14 +109,27 @@ func (f file) away() bool { return f.own() && f.OwnReason == "source_not_in_use"
 // that of the person who asks.
 func (f file) unconnected() bool { return f.own() && f.OwnReason == "connection_not_in_use" }
 
+// shared reports whether it counts as an own upload because an account with the same email address uploaded it.
+func (f file) shared() bool { return f.own() && f.OwnReason == "same_address" }
+
+// unknown reports whether it counts as an own upload because an account without an email address could be another one of
+// the person who asks.
+func (f file) unknown() bool { return f.own() && f.OwnReason == "no_address" }
+
 // mine reports whether it is known to be an upload of the person who asks.
-func (f file) mine() bool { return f.own() && !f.away() && !f.unconnected() }
+func (f file) mine() bool {
+	return f.own() && !f.away() && !f.shared() && !f.unknown() && !f.unconnected()
+}
 
 // whyNot says why an own upload was refused.
 func (f file) whyNot(what string) string {
 	switch {
 	case f.away():
 		return "only someone with the role Own uploads can " + what
+	case f.shared():
+		return "it belongs to an account with your email address, so someone else has to " + what
+	case f.unknown():
+		return "an email address is missing for the uploader or for you, so someone else has to " + what
 	case f.unconnected():
 		return needsConnection + what
 	}
@@ -159,6 +172,10 @@ func (p filePage) Risk() string {
 	switch {
 	case p.away():
 		return "The identity provider of the uploader was removed or changed"
+	case p.shared():
+		return "The file belongs to an account with your email address"
+	case p.unknown():
+		return "An email address is missing for the uploader or for you"
 	case p.unconnected():
 		return "The identity provider of your other account was removed or changed"
 	}

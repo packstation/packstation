@@ -157,6 +157,8 @@ func (a *api) refuseOwnUpload(r *http.Request, c caller, f access.File) error {
 		return err
 	}
 	switch c.WhyOwn(f) {
+	case access.OwnUnknown: // not whose address it is
+		return &problem{status: http.StatusForbidden, code: "own_upload", message: "One of your accounts, or an account of the uploader or of somebody responsible for the service account, has no email address, so this could be your own upload. Somebody else has to release it, or you need the `self_release` role."}
 	case access.OwnConnection:
 		return &problem{status: http.StatusForbidden, code: "own_upload", message: "Your user is connected with an account that hasn't signed in since the identity provider was removed or changed, so this could be your own upload. Ask an admin to connect your new account. Releasing this file requires the `self_release` role."}
 	case access.OwnAddress:

@@ -12,7 +12,9 @@ INSERT INTO sources (issuer, prefix, claim) VALUES ('https://sso.example.org', '
 INSERT INTO users (id, issuer, subject, name, email) VALUES
   ('usr_lena', 'https://old.example.org', 'lena', 'Lena Vogt', NULL), -- this provider is not configured any more
   ('usr_james', 'https://sso.example.org', 'james', 'James Okafor', 'james.okafor@finance.example'),
-  ('usr_tomas', 'https://sso.example.org', 'tomas', 'Tomás Oliveira', NULL);
+  ('usr_robert', 'https://sso.example.org', 'robert', 'Robert Klein', 'Rob@example.org'), -- the same person as the releaser
+  ('usr_tomas', 'https://sso.example.org', 'tomas', 'Tomás Oliveira', NULL); -- without an address, this can be anybody
+INSERT INTO user_addresses (address, user_id) SELECT lower(email), id FROM users WHERE email IS NOT NULL ON CONFLICT DO NOTHING;
 INSERT INTO groups (name, id, display_name, seen) VALUES
   ('finance', 'grp_finance', NULL, true), ('finance-leads', 'grp_leads', 'Finance leads', true),
   ('staff', 'grp_staff', NULL, true), ('auditors', 'grp_auditors', NULL, true),
@@ -46,10 +48,11 @@ SELECT 'obj_' || id, id, encode(sha256(id::bytea), 'hex'), 1420000000, id FROM f
 
 -- More for Shipments: other uploaders, a misleading name, no audience, many groups, every result of a scan.
 INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_reason, state_changed_at) VALUES
+  ('sub_more0', 'usr_robert', '{staff}', 'badge-photos.zip', '{"groups": ["staff"]}', '{main}', now() - interval '9 hours', 'PENDING_RELEASE', NULL, now()),
   ('sub_more1', 'usr_tomas', '{staff}', 'driver-package-signed.exe', '{"groups": ["staff"]}', '{main}', now() - interval '28 hours', 'PENDING_RELEASE', NULL, now()),
   ('sub_more2', 'usr_james', '{finance}', U&'invoice\202Efdp.exe', '{"groups": ["finance"]}', '{main}', now() - interval '55 minutes', 'PENDING_RELEASE', NULL, now()),
   ('sub_more3', 'usr_lena', '{finance,finance-leads,staff,auditors,company/departments/very-long-department-name/platform-engineering-and-operations}', 'audit-evidence.zip', '{"uploader": true, "groups": ["auditors", "finance", "finance-leads", "research", "staff"]}', '{main}', now() - interval '3 hours', 'PENDING_RELEASE', NULL, now()),
-  ('sub_more4', 'usr_tomas', '{staff}', 'nightly-build-4412.tar.zst', NULL, '{main}', now() - interval '8 minutes', 'PENDING_RELEASE', NULL, now()),
+  ('sub_more4', 'usr_james', '{staff}', 'nightly-build-4412.tar.zst', NULL, '{main}', now() - interval '8 minutes', 'PENDING_RELEASE', NULL, now()),
   ('sub_more5', 'usr_tomas', '{staff}', 'terrain-maps-north.tar', '{"groups": ["research"]}', '{main}', now() - interval '6 hours', 'RELEASE_FAILED', 'The copy did not match.', now()),
   ('sub_more6', 'usr_james', '{finance}', 'helper.exe', '{"groups": ["finance"]}', '{main}', now() - interval '2 days', 'REJECTED', 'clamav found malware. The policy does not allow the release.', now()),
   ('sub_more7', 'usr_james', '{finance}', 'sensor-logs-2026-12.tar.gz', '{"groups": ["finance"]}', '{main}', now() - interval '4 hours', 'INSPECTION_FAILED', 'clamav could not scan the file.', now()),

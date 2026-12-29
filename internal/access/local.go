@@ -326,7 +326,16 @@ type account struct {
 	Since, Until time.Time // the uploads that it counts for: all, or those from the time of connections that have ended
 	Away         bool      // it is from a source that is not in use
 	SameAddress  bool      // an email address connects the two, and not only an admin
+	origin
 }
+
+// origin is what person asks about an account of the releaser.
+type origin struct {
+	Source    string // empty if it is a local user, or from a source that is not in use
+	NoAddress bool
+}
+
+const originColumns = "CASE WHEN " + fromSource + " THEN w.issuer ELSE '' END, " + noAddress
 
 func (a account) counts(upload time.Time) bool {
 	return !upload.Before(a.Since) && upload.Before(a.Until)
@@ -392,7 +401,7 @@ func otherAccounts(ctx context.Context, db querier, user string) ([]account, err
 		)
 		SELECT w.id, ARRAY(SELECT unnest(w.token_groups) UNION SELECT group_name FROM group_members m WHERE m.user_id = w.id OR m.member_group = ANY (w.token_groups)) ||
 				CASE WHEN w.token_groups IS NULL AND w.issuer NOT IN ('local', 'service') THEN `+missingGroups+` END,
-			o.since, o.until, NOT `+UserInUse+`, o.same_address
+			o.since, o.until, NOT `+UserInUse+`, o.same_address, `+originColumns+`
 		FROM other o JOIN users w ON w.id = o.id WHERE o.id <> $1
 		ORDER BY o.same_address, o.local, o.until < $3, o.since DESC`, user, always, never)
 	if err != nil {

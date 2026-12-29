@@ -3212,8 +3212,9 @@ components:
             - `account`: it was uploaded with your account, another account of yours or a service account you are responsible for.
             - `same_address`: it was uploaded with an account that has or had the same email address as one of your accounts, or with a service account that such an account is responsible for.
             - `source_not_in_use`: the uploader, or a user or group responsible for the service account, belongs to an identity provider that isn't configured any more, or hasn't signed in since the address of the provider was changed. Accounts that are connected with them count too. Such a file counts as an own upload of every user.
+            - `no_address`: the uploader, or a user or group responsible for the service account, comes from another identity provider than one of your accounts, and one of these accounts has no email address. So it could be your own upload.
             - `connection_not_in_use`: your local user is connected with an account of such an identity provider, so the file could be an upload of your new account there. This applies until an admin connects the new account. If the connection was removed, it only applies to files from before.
-          examples: [account, same_address, source_not_in_use, connection_not_in_use]
+          examples: [account, same_address, source_not_in_use, no_address, connection_not_in_use]
         release_id:
           description: The newest release, also if it has ended; `null` until the file is released
           oneOf:
