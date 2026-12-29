@@ -4,7 +4,7 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
 
 ## What you need
 
-- Podman or Docker, and Compose v2. Run Podman as a normal user, without root. The files were tested this way with Podman 4.9 and 5.7, and with Docker. They were not tested with SELinux.
+- Podman or Docker, and Compose v2. Run Podman as a normal user, without root. The files were tested this way with Podman 4.9 and 5.7, with Podman 6.1 and SELinux on Fedora 45, and with Docker.
 - 10 GB of memory with a worker, or 3 GB without.
 - 20 GB of disk space, and more for the files.
 - A host name for Packstation, and a certificate for it.
@@ -91,10 +91,10 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
 1. **Register the worker** at **Administration > Workers** with the scanner `clamav`. Save the join token:
 
     ```bash
-    install -m 644 /dev/stdin secrets/join-token
+    install -T -m 644 /dev/stdin secrets/join-token
     ```
 
-    Paste the token, press Enter and then Ctrl+D.
+    Paste the token, press Enter and then Ctrl+D. If you see `cannot overwrite directory`, the worker was started without the token, and Compose created an empty directory with its name. Remove it with `rmdir secrets/join-token`, and repeat the command.
 
 2. **Add its address** to `.env`. On the same host, this is the name of the container:
 
@@ -134,10 +134,10 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
 
     ```bash
     mkdir -m 700 secrets
-    install -m 644 /dev/stdin secrets/join-token
+    install -T -m 644 /dev/stdin secrets/join-token
     ```
 
-    Paste the token, press Enter and then Ctrl+D.
+    Paste the token, press Enter and then Ctrl+D. If you see `cannot overwrite directory`, the worker was started without the token, and Compose created an empty directory with its name. Remove it with `rmdir secrets/join-token`, and repeat the command.
 6. Start the worker and check its log:
 
     ```bash
@@ -161,7 +161,7 @@ When a worker stops, the others do its scans. To let one worker scan more files 
 
 ## Use podman kube play
 
-The files in [deploy/kube](../deploy/kube) start the same containers with `podman kube play`, without Compose. They were tested with Podman 4.9 and 5.7 without root, but not with SELinux. Settings, secrets and the versions of the images stay in `deploy/compose`, so keep both directories.
+The files in [deploy/kube](../deploy/kube) start the same containers with `podman kube play`, without Compose. They were tested without root with Podman 4.9 and 5.7, and with Podman 6.1 and SELinux on Fedora 45. Settings, secrets and the versions of the images stay in `deploy/compose`, so keep both directories.
 
 1. **Prepare the host** with steps 1 to 6 of [Start Packstation](#start-packstation). Make changes for `compose.main.yaml` in `deploy/kube/main.yaml`.
 

@@ -55,7 +55,7 @@ TEXT
   mkdir -m 700 secrets
   read -r id join <<<"$(register "scanner-$n")"
   ids+=("$id")
-  install -m 644 /dev/stdin secrets/join-token <<<"$join"
+  install -T -m 644 /dev/stdin secrets/join-token <<<"$join"
   # For the test: only the new signatures, which take a third of the memory, and no downloads
   cat >test-worker.yaml <<'TEXT'
 services:

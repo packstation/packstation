@@ -20,11 +20,12 @@ services:
       PACKSTATION_WORKER_JOIN_TOKEN_FILE: /run/secrets/join-token
       PACKSTATION_WORKER_DIR: /var/lib/packstation/worker
       PACKSTATION_WORKER_CLAMAV: tcp://clamav:3310
-    secrets: [join-token]
     depends_on: [gate]
     networks: [gate, scan]
     dns: 127.0.0.1 # no name server there, so it only finds the other containers
-    volumes: ["worker:/var/lib/packstation/worker"]
+    volumes:
+      - ./secrets/join-token:/run/secrets/join-token:ro,z
+      - worker:/var/lib/packstation/worker
     mem_limit: 256m
     cpus: 1
     pids_limit: 100
@@ -87,9 +88,6 @@ services:
     mem_limit: 2g
     cpus: 1
     pids_limit: 20
-
-secrets:
-  join-token: {file: ./secrets/join-token}
 
 networks:
   main: # to the main instance; together with compose.main.yaml, it has no way to the internet

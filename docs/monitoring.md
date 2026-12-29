@@ -62,6 +62,21 @@ If a reverse proxy has TLS, there is no `tls`. Monitor the certificate of the pr
 | `packstation_scan_duration_seconds` | `scanner` | Histogram of the scan times |
 | `packstation_certificate_remaining_seconds` | `certificate`: `worker` | Time until the certificate of this worker expires |
 
+### Worker in a container
+
+The worker from [deploy](../deploy) has only internal networks, so it cannot publish a port. Prometheus must run in a container on the same host:
+
+1. **Turn on the metrics** in `compose.worker.yaml` or `deploy/kube/worker.yaml`: set the variable `PACKSTATION_METRICS_LISTEN` to `:9090`.
+2. **Add the Prometheus container** to the network of the gate, next to its own network. Do not add the worker to another network, because that can give it a way to the internet.
+
+| | Network | Target |
+|---|---|---|
+| Compose | `packstation_gate` | `worker:9090` |
+| `podman kube play` | `packstation-gate` | `packstation-worker:9090` |
+
+> [!WARNING]
+> An attacker who controls the worker can then reach every open port of the Prometheus container. Open only the port of Prometheus there.
+
 ## Alerts
 
 These rules are a start. Save them as a file, and add it to `rule_files` in `prometheus.yml`:

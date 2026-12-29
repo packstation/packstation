@@ -79,6 +79,15 @@ project() { env -u COMPOSE_PROJECT_NAME PACKSTATION_IMAGE=x PACKSTATION_WORKER_U
 main_only=$(project -f deploy/compose/compose.main.yaml) both=$(project -f deploy/compose/compose.main.yaml -f deploy/compose/compose.worker.yaml)
 [ "$main_only" = "$both" ] || fail "with the worker, the project has the name $both and not $main_only"
 
+# With SELinux, a container can read a file of the host only with a label, and Compose sets none for "secrets" or without create_host_path.
+unlabeled=$(PACKSTATION_IMAGE=x PACKSTATION_WORKER_URL=x "${compose[@]}" -f deploy/compose/compose.main.yaml -f deploy/compose/compose.worker.yaml config --format json | python3 -c '
+import json, sys
+for name, s in json.load(sys.stdin)["services"].items():
+    for m in s.get("secrets", []) + [v for v in s.get("volumes", []) if v["type"] == "bind"]:
+        b = m.get("bind", {})
+        if b.get("selinux") != "z" or b.get("create_host_path") is False: print(name, m["source"])')
+[ -z "$unlabeled" ] || fail "no label for SELinux: $unlabeled"
+
 # What the guide tells to prepare
 cp -r deploy "$dir/deploy"
 cd "$dir/deploy/compose"
@@ -107,7 +116,7 @@ if [ "$mode" = alone ]; then
   grep -q "^    ports: \\[\"$host:$worker_port:9443\"\\]" compose.main.yaml || fail "compose.main.yaml has no port to turn on"
   c up -d dex
 else
-  # Docker refuses to start it, and with Podman, the worker itself stops.
+  # Compose creates a directory in the place of the file, and the worker stops.
   c up -d worker 2>"$dir/out" || true
   sleep 1
   c logs worker >>"$dir/out" 2>&1 || true
