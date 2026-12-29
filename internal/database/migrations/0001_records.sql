@@ -169,6 +169,8 @@ CREATE TABLE directory_attempts (
     used      integer NOT NULL DEFAULT 0, -- wrong ones since the last quiet time, with the one that is running
     strangers integer NOT NULL DEFAULT 0, -- of these, from browsers that are not known
     until     timestamptz NOT NULL DEFAULT clock_timestamp(), -- one can reach the directory until then. In the future: it is running.
+    allowed   integer NOT NULL DEFAULT 0, -- the rules of the last attempt
+    quiet     interval NOT NULL DEFAULT '0',
     PRIMARY KEY (directory, entry)
 );
 

@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/attempts"
 	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
 const block, unblock = `{"blocked":true}`, `{"blocked":false}`
@@ -162,4 +166,61 @@ func TestBlockEndsSessionsAndRunningRequests(t *testing.T) {
 	}
 	expect(t, "unblock", call(t, h, "root:i:admins", "PATCH", "/api/v1/users/"+ada, unblock), 200, "")
 	expect(t, "the old session", j.call(t, s, "GET", "/api/v1/me"), 401, "unauthenticated")
+}
+
+func TestResetFailedSignIns(t *testing.T) {
+	h, db := newAPI(t)
+	me := call(t, h, admin, "GET", "/api/v1/me", "").body["id"]
+	dbtest.AsOwner(t, db, "INSERT INTO users (id, issuer, claim, subject, name) VALUES ('usr_01JBZ0000000000000000000AN', 'd1', 'entryUUID', 'ann', 'Ann')")
+	const path = "/api/v1/users/usr_01JBZ0000000000000000000AN"
+	begin := func() *attempts.Attempt {
+		t.Helper()
+		a, err := attempts.Entries{DB: db}.Begin(t.Context(), "d1", "ann", false, attempts.Rules{Attempts: 3, Quiet: time.Hour})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	read := func() any {
+		t.Helper()
+		a := call(t, h, admin, "GET", path+"/access", "")
+		expect(t, "read", a, 200, "")
+		return a.body["failed_sign_ins"]
+	}
+	if got := read(); got != nil {
+		t.Errorf("none: %v", got)
+	}
+	for range 2 {
+		if err := begin().Wrong(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := read().(map[string]any); got["count"] != 2.0 || got["sign_in"] != "known_browser" || got["until"] == nil {
+		t.Errorf("two: %v", got)
+	}
+
+	const reset = path + "/failed-sign-ins"
+	expect(t, "no admin", call(t, h, "ada:staff", "DELETE", reset, ""), 403, "forbidden")
+	expect(t, "without a token", call(t, h, "", "DELETE", reset, ""), 401, "unauthenticated")
+	expect(t, "unknown", call(t, h, admin, "DELETE", "/api/v1/users/usr_X/failed-sign-ins", ""), 404, "not_found")
+	if a := call(t, h, admin, "DELETE", reset, ""); a.Code != 200 || a.body["failed_sign_ins"] != nil {
+		t.Errorf("reset: %d %s", a.Code, a.Body)
+	}
+	expect(t, "again", call(t, h, admin, "DELETE", reset, ""), 200, "")
+	begin()
+	expect(t, "running", call(t, h, admin, "DELETE", reset, ""), 409, "sign_in_running")
+
+	events, err := audit.List(t.Context(), db, audit.Filter{Result: audit.OK}, nil, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range events {
+		if e.Action == "user.reset_failed_sign_ins" {
+			got = append(got, fmt.Sprint(e.Actor.ID, " ", e.Details["user_id"], " ", e.Details["count"]))
+		}
+	}
+	if want := []string{fmt.Sprint(me, " usr_01JBZ0000000000000000000AN 2")}; !slices.Equal(got, want) {
+		t.Errorf("events %q, want %q", got, want)
+	}
 }

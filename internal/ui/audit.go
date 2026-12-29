@@ -68,6 +68,7 @@ var actions = []actionGroup{
 		{"local_user.setup", "Account set up"},
 		{"user.block", "User blocked"},
 		{"user.unblock", "User unblocked"},
+		{"user.reset_failed_sign_ins", "Failed sign-ins reset"},
 		{"user.add_email", "New email address"},
 		{"session.create", "Sign-in"},
 		{"session.end", "Sign-out"},

@@ -76,8 +76,8 @@ func (e Entries) Begin(ctx context.Context, directory, entry string, known bool,
 			if !ok {
 				return ErrNoneLeft
 			}
-			return tx.QueryRow(ctx, "UPDATE directory_attempts SET used = $3, strangers = $4, until = clock_timestamp() + $5 WHERE directory = $1 AND entry = $2 RETURNING until",
-				directory, entry, next.used, next.strangers, reserved).Scan(&a.until)
+			return tx.QueryRow(ctx, "UPDATE directory_attempts SET used = $3, strangers = $4, until = clock_timestamp() + $5, allowed = $6, quiet = $7 WHERE directory = $1 AND entry = $2 RETURNING until",
+				directory, entry, next.used, next.strangers, reserved, r.Attempts, r.Quiet).Scan(&a.until)
 		})
 		switch {
 		case errors.Is(err, ErrAnother), errors.Is(err, ErrNoneLeft):
