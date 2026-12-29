@@ -2,10 +2,12 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -27,7 +29,9 @@ import (
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/release"
 	"github.com/packstation/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 const releases = "/api/v1/releases"
@@ -463,6 +467,119 @@ func TestPagesOfReceivedReleases(t *testing.T) {
 			}
 			if !slices.Equal(got, all) {
 				t.Errorf("%s, %d at a time:\n%v, want\n%v", query, limit, got, all)
+			}
+		}
+	}
+}
+
+// The list of a releaser has two queries. This compares its pages with the rules, for random releases and for every kind of limit.
+func TestReleasesOfAReleaser(t *testing.T) {
+	s := newScanning(t)
+	r := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // the same in each run
+	groups, uploaders := []string{"red", "green", "blue", "local:everyone"}, []string{s.user("una:x"), s.user("ugo:x"), s.user("uma:x")}
+	people := []struct {
+		who, id    string
+		groups     []string
+		all        bool     // can read every release
+		fromGroups []string // or those of these uploaders
+		fromUsers  []string
+	}{
+		{who: "bob:leads", groups: []string{"leads"}, all: true},
+		{who: "pat:some", groups: []string{"some"}, fromGroups: []string{"red"}},
+		{who: "pam:both", groups: []string{"both"}, fromGroups: []string{"green", "blue"}, fromUsers: uploaders[:1]},
+		{who: "sam:some,both,red", groups: []string{"some", "both", "red"}, fromGroups: []string{"red", "green", "blue"}, fromUsers: uploaders[:1]},
+		{who: "una:other", groups: []string{"other"}, fromUsers: uploaders[:2]}, // also for their own, which they cannot release
+	}
+	dbtest.AsOwner(t, s.db, fmt.Sprintf(`INSERT INTO grants (id, role, group_name, from_groups, from_users) VALUES
+		('grt_some', 'releaser', 'some', '{red}', '{}'), ('grt_both', 'releaser', 'both', '{green,blue}', '{%s}'), ('grt_other', 'releaser', 'other', '{}', '{%s,%s}')`, uploaders[0], uploaders[0], uploaders[1]))
+	for i := range people {
+		people[i].id = s.user(people[i].who)
+		people[i].groups = append(people[i].groups, "local:everyone")
+	}
+	some := func(of []string) (picked []string) {
+		for _, one := range of {
+			if r.IntN(3) == 0 {
+				picked = append(picked, one)
+			}
+		}
+		return picked
+	}
+	list := func(of []string) string { return "{" + strings.Join(of, ",") + "}" }
+	type file struct {
+		id, uploader, status   string
+		from, toUsers, toGroup []string
+		at                     int
+		toUploader, ended      bool
+	}
+	var files []file
+	var sql strings.Builder
+	for i := range 200 {
+		f := file{
+			id: fmt.Sprintf("rel_%03d", i), uploader: uploaders[r.IntN(3)], status: release.Statuses[r.IntN(4)], from: some(groups[:3]), toGroup: some(append(groups[:3:3], "leads")),
+			at: r.IntN(60), toUploader: r.IntN(4) == 0, ended: r.IntN(4) == 0,
+		}
+		if f.at >= 35 && r.IntN(4) > 0 { // most of the newest ones, many more than a page: una has to look at more
+			f.uploader = uploaders[0]
+		}
+		f.toUsers = some([]string{people[1].id, people[4].id})
+		if f.status == release.Expired {
+			f.ended = true
+		}
+		audience, err := json.Marshal(workflow.Audience{Uploader: f.toUploader, Users: f.toUsers, Groups: f.toGroup})
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := "1 day"
+		if f.ended {
+			end = "-1 day"
+		}
+		fmt.Fprintf(&sql, `
+			INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_%[1]d', '%[2]s', '%[3]s', 'f', '{central}', now(), 'RELEASED', now());
+			INSERT INTO objects (id, submission_id, storage_key, digest, bytes) VALUES ('obj_%[1]d', 'sub_%[1]d', 'a%[1]d', repeat('a', 64), 1);
+			INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, evaluated_at, expire_after)
+				SELECT 'evl_r%[1]d', 'sub_%[1]d', false, max(version), repeat('a', 64), '{}', '{}', '%[4]s', '{central}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400 FROM policy_versions;
+			INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_r%[1]d', 'evl_r%[1]d', 'r', now() + interval '%[5]s');
+			INSERT INTO releases (id, submission_id, authorization_id, storage_key, status, released_at, expires_at)
+				SELECT '%[6]s', 'sub_%[1]d', id, 'b%[1]d', '%[7]s', '2026-01-01'::timestamptz + interval '%[8]d minutes', expires_at FROM authorizations WHERE id = 'aut_r%[1]d';`,
+			i, f.uploader, list(f.from), audience, end, f.id, f.status, f.at)
+		if f.ended && (f.status == release.Active || f.status == release.Paused) {
+			f.status = release.Expired
+		}
+		files = append(files, f)
+	}
+	dbtest.AsOwner(t, s.db, sql.String())
+	slices.SortFunc(files, func(a, b file) int { return cmp.Or(cmp.Compare(b.at, a.at), cmp.Compare(b.id, a.id)) })
+
+	both := func(a, b []string) bool {
+		return slices.ContainsFunc(a, func(s string) bool { return slices.Contains(b, s) })
+	}
+	for _, p := range people {
+		for _, status := range append([]string{"", "releasable"}, release.Statuses...) {
+			var want, got []string
+			for _, f := range files {
+				received := f.toUploader && f.uploader == p.id || slices.Contains(f.toUsers, p.id) || both(f.toGroup, p.groups)
+				limit := p.all || slices.Contains(p.fromUsers, f.uploader) || both(p.fromGroups, f.from)
+				if status == "releasable" && limit && f.uploader != p.id || (limit || received && f.status == release.Active) && (status == "" || status == f.status) {
+					want = append(want, f.id)
+				}
+			}
+			query := "?limit=7"
+			if status == "releasable" {
+				query += "&releasable=true"
+			} else if status != "" {
+				query += "&status=" + status
+			}
+			for next, more := "", true; more && len(got) <= len(files); {
+				a := call(t, s, p.who, "GET", releases+query+next, "")
+				if a.Code != 200 {
+					t.Fatalf("%s: %s", p.who, a.Body)
+				}
+				got = append(got, strings.Fields(names(a, "id"))...)
+				next, more = a.body["next_cursor"].(string)
+				next = "&cursor=" + next
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s, status %q: %d releases, want %d\n%v\n%v", p.who, status, len(got), len(want), got, want)
 			}
 		}
 	}
