@@ -346,6 +346,8 @@ func localUserProblem(err error) error {
 		return &problem{status: http.StatusConflict, code: "already_exists", message: "This username is taken, or was used before."}
 	case errors.Is(err, access.ErrHostBlock):
 		return hostBlock()
+	case errors.Is(err, access.ErrOwnBlock):
+		return invalid(field{"email", "This address belongs to a blocked account, so it would block your own."})
 	case errors.Is(err, access.ErrUnknownUser):
 		return invalid(field{"same_person", "There is no such user. A user must have used Packstation once."})
 	case errors.Is(err, access.ErrNotOfProvider):

@@ -64,7 +64,7 @@ var (
 type Moved struct {
 	Users, Sessions int64
 	Groups          []string // Replace: what applies to the groups of NEW with these names, such as "admin: ops"
-	Blocked         []string // Replace: names of the blocked users of OLD. Their new accounts are not blocked.
+	Blocked         []string // Replace: names of the blocked users of OLD. Their new accounts are blocked only with the same email address.
 	Connected       []string // Replace: names of the local users who are connected with an account of OLD
 }
 

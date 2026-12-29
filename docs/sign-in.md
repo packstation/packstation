@@ -182,6 +182,8 @@ The old password and app stop working at once. All sessions of the user end, and
 
 If a local user also has an account at your identity provider, select it under **Other account** when you create or edit the user. In the API, set `same_person` to the user ID of that account. Files that one of the accounts uploads then count as their own uploads for all of them, so they cannot release them without the role `self_release`. The accounts do not share roles or groups.
 
+Accounts with the same email address also count as one person for own uploads, without a connection. Upper and lower case don't matter, and earlier addresses of an account count too. Pages and API list only connected accounts.
+
 If the provider of the other account isn't configured any more, or `userIdClaim` was changed, the local user needs `self_release` to release any file, because it could be an upload of their new account. Select the new account under **Other account**. If you remove the connection first, this still applies to files from before.
 
 ### Failed sign-ins
@@ -256,6 +258,12 @@ The user can be an email address, a Packstation user ID, a username, or the user
 
 After a block is undone, the user has to sign in again in the browser.
 
+### Accounts with the same email address
+
+A block applies to one account. An account that gets its first email address is also blocked if this address belongs to a blocked account. This applies to new and to existing accounts. The page of the user and `blocked_for` in the API show which account has the same address, and the audit event `user.block` has its ID in `same_address_as`.
+
+An admin can unblock the account. It then stays unblocked, even if the other account is blocked again. If the only admin is blocked this way, run `packstation unblock-user` on the host.
+
 ## Change the address of the provider
 
 If your provider gets a new issuer URL, for example because of a new host name, users keep their roles and files when you do this:
@@ -300,7 +308,7 @@ Use this to replace the provider, or to go from a test provider to the real one.
 What changes:
 
 - **Users of the old provider** can't sign in any more. Their files can only be released with the `self_release` role. This also applies to files of local users who are [connected](#connect-the-accounts-of-one-person) to one of them. Roles granted to single users don't apply to the new accounts.
-- **Blocked users** get a new account that isn't blocked. Block them at the new provider, or again in Packstation after their first sign-in.
+- **Blocked users** get a new account. It is only blocked if the new provider sends the [same email address](#accounts-with-the-same-email-address). Otherwise block them at the new provider, or again in Packstation after their first sign-in.
 - **Files of service accounts** from before the change also require `self_release` if a group of the provider is responsible for the account. If a user of the old provider is responsible, this also applies to new files, until you name someone else.
 - **Local users and service accounts** can sign in and upload as before.
 

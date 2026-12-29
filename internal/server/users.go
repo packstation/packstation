@@ -92,6 +92,7 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 		Blocked     bool                `json:"blocked"`
 		BlockedAt   *time.Time          `json:"blocked_at"`
 		BlockedBy   *access.Person      `json:"blocked_by"`
+		BlockedFor  *access.Found       `json:"blocked_for"`
 		Disabled    bool                `json:"disabled"`
 		Groups      []access.Group      `json:"groups"`
 		GroupsAt    *time.Time          `json:"groups_as_of"`
@@ -99,7 +100,7 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 		Uploads     any                 `json:"uploads_from,omitempty"`
 		Grants      []access.Grant      `json:"grants"`
 	}{
-		o.User, o.Email, o.UsedAt, o.Accounts, o.BlockedAt != nil, o.BlockedAt, o.BlockedBy, o.Disabled, append([]access.Group{}, o.Groups...), o.GroupsAt, append([]access.Permission{}, o.Rights.Permissions...),
+		o.User, o.Email, o.UsedAt, o.Accounts, o.BlockedAt != nil, o.BlockedAt, o.BlockedBy, o.BlockedFor, o.Disabled, append([]access.Group{}, o.Groups...), o.GroupsAt, append([]access.Permission{}, o.Rights.Permissions...),
 		uploadsFrom(o.Rights, o.Uploads), o.Grants,
 	})
 	return nil

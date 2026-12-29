@@ -34,11 +34,21 @@ CREATE TABLE users (
     token_at     timestamptz, -- when that token was issued
     moved_at     timestamptz, -- set: the address of the provider was changed, and no token has come from the new one since
     blocked_at timestamptz,   -- set: every request is refused
-    blocked_by text REFERENCES users, -- null: a command on the host, and only there it can be undone
+    blocked_by text REFERENCES users, -- null: a command on the host, and only there it can be undone. Or blocked_for is set.
+    blocked_for text REFERENCES users, -- set: nobody did it, but this blocked account has the same email address
     used_at    timestamptz,   -- last request, exact to a minute. Without an index: it is written often and the list is read rarely.
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (issuer, claim, subject)
 );
+
+-- Every email address that a user has ever had here, in lower case. Accounts with the same one count as one person for own
+-- uploads.
+CREATE TABLE user_addresses (
+    address text NOT NULL,
+    user_id text NOT NULL REFERENCES users,
+    PRIMARY KEY (address, user_id)
+);
+CREATE INDEX ON user_addresses (user_id);
 
 -- Groups of the identity provider: seen in a token, granted a role, or registered by an admin. And groups of
 -- Packstation, whose names start with local:.

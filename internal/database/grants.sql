@@ -6,14 +6,14 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {{user}};
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO {{user}};
 
 GRANT INSERT ON
-    sources, users, groups, group_members, grants, policy_versions, form_versions, approval_form_versions, submissions, objects, jobs, evidence, evaluations,
+    sources, users, user_addresses, groups, group_members, grants, policy_versions, form_versions, approval_form_versions, submissions, objects, jobs, evidence, evaluations,
     evaluation_evidence, authorizations, releases, audit_events, audit_export, idempotency_keys,
     sessions, service_accounts, service_tokens, local_users, same_persons, components, join_tokens
 TO {{user}};
 
 GRANT UPDATE (cluster_id, database_id, table_id, restored_at, finished_at) ON instance TO {{user}};
 GRANT UPDATE (issuer, prefix, since, claim) ON sources TO {{user}};
-GRANT UPDATE (issuer, moved_at, name, email, token_groups, token_at, blocked_at, blocked_by, used_at) ON users TO {{user}};
+GRANT UPDATE (issuer, moved_at, name, email, token_groups, token_at, blocked_at, blocked_by, blocked_for, used_at) ON users TO {{user}};
 GRANT UPDATE (display_name, seen, deleted_at) ON groups TO {{user}};
 GRANT UPDATE (expires_at) ON grants TO {{user}};
 GRANT UPDATE (state, state_reason, state_changed_at, before_restore) ON submissions TO {{user}};

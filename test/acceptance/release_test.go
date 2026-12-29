@@ -60,9 +60,12 @@ func TestNobodyReleasesTheirOwnUpload(t *testing.T) {
 			if n := len(events.items()); n != 2 {
 				t.Errorf("the audit trail has %d refused attempts, want 2", n)
 			}
-			// Another person can have the same name and email.
+			// Another account with the same email address counts as the same person, but people can have the same name.
+			other := newPerson(t, "releaser")
+			other.email = strings.ToUpper(p.email)
+			release(t, other, id, audience("everyone"), "reason", "Urgent").want(t, http.StatusForbidden, "own_upload")
 			namesake := newPerson(t, "releaser")
-			namesake.name, namesake.email = p.name, p.email
+			namesake.name = p.name
 			release(t, namesake, id, audience("everyone")).want(t, http.StatusAccepted)
 		})
 	}

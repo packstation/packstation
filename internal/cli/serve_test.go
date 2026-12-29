@@ -731,7 +731,7 @@ func TestReplaceProviderAsks(t *testing.T) {
 		root.SetErr(&out)
 		root.SetArgs([]string{"move-sign-in", "--new-users", "https://a", "https://b"})
 		err := root.ExecuteContext(t.Context())
-		if yes := tt.holds == "https://b"; (err == nil) != yes || !strings.Contains(out.String(), "2 users of https://a can't sign in any more.\nThese 2 roles, memberships and policy rules then apply to users of https://b in a group with the same name:\n  \"admin: admins\"\n  \"policy rule builds: build\"\nThese 1 users are blocked. Their new accounts are not, so block them at the provider, or again after their first sign-in:\n  \"Eve <eve@a>\"\nThese 1 local users are connected with one of them. To release files, they need the role self_release until you connect them with their new accounts:\n  \"ada-local\"\nFiles") {
+		if yes := tt.holds == "https://b"; (err == nil) != yes || !strings.Contains(out.String(), "2 users of https://a can't sign in any more.\nThese 2 roles, memberships and policy rules then apply to users of https://b in a group with the same name:\n  \"admin: admins\"\n  \"policy rule builds: build\"\nThese 1 users are blocked. A new account of theirs is blocked only if it has the same email address. Otherwise block them at the provider, or again after their first sign-in:\n  \"Eve <eve@a>\"\nThese 1 local users are connected with one of them. To release files, they need the role self_release until you connect them with their new accounts:\n  \"ada-local\"\nFiles") {
 			t.Errorf("%q: %v, %s", tt.answer, err, &out)
 		}
 		var holds string

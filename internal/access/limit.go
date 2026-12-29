@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -221,9 +222,10 @@ func LockFile(ctx context.Context, tx pgx.Tx, u User, submission string) (User, 
 }
 
 // OwnUpload reports whether a release needs submissions:release-own: the user has uploaded the file, also with another
-// account of theirs, or is responsible for the service account that did. If a token did not name the groups, a group that
-// it could have named counts too: otherwise leaving out the claim would be a way around the rule. A file from a source that
-// is not in use counts for everybody, and every file for a user whose own account there is not in use. It is only known for a user with SubmissionsRelease.
+// account of theirs or one with the same email address, or is responsible for the service account that did. If a token did
+// not name the groups, a group that it could have named counts too: otherwise leaving out the claim would be a way around
+// the rule. A file from a source that is not in use counts for everybody, and every file for a user whose own account there
+// is not in use. It is only known for a user with SubmissionsRelease.
 func (u User) OwnUpload(f File) bool { return u.WhyOwn(f) != "" }
 
 // Own is why a file counts as an own upload. More reasons can follow.
@@ -232,15 +234,17 @@ type Own string
 // The reasons, or empty if it does not count.
 const (
 	OwnAccount    Own = "account"               // the user uploaded it, also through another account or a service account
+	OwnAddress    Own = "same_address"          // an account with the same email address did, see otherAccounts
 	OwnSource     Own = "source_not_in_use"     // see Away
 	OwnConnection Own = "connection_not_in_use" // see unknownUntil
 )
 
 // unknownUntil is about a user whose newest connection is with an account from a source that is not in use. They can have
 // another account there now, and nobody knows which one, so every file from before this time can be their own. A newer
-// connection says which one it is. Without such a connection, it is the zero time.
+// connection says which one it is. Without such a connection, it is the zero time. An email address is no connection: after a
+// change of the provider, most people have an old account with theirs.
 func (u User) unknownUntil() (until time.Time) {
-	if len(u.accounts) > 0 && u.accounts[0].Away {
+	if len(u.accounts) > 0 && u.accounts[0].Away && !u.accounts[0].SameAddress {
 		until = u.accounts[0].Until
 	}
 	return until
@@ -254,11 +258,18 @@ func (u User) WhyOwn(f File) Own {
 				return slices.Contains(groups, g) || kind(g) == "directory" && slices.Contains(groups, anyDirectory)
 			})
 	}
+	another := func(sameAddress bool) bool {
+		return slices.ContainsFunc(u.accounts, func(a account) bool {
+			return a.SameAddress == sameAddress && a.counts(f.CreatedAt) && own(a.ID, a.Groups)
+		})
+	}
 	switch {
-	case own(u.ID, slices.Concat(u.Groups, u.missing)), slices.ContainsFunc(u.accounts, func(a account) bool { return a.counts(f.CreatedAt) && own(a.ID, a.Groups) }):
+	case own(u.ID, slices.Concat(u.Groups, u.missing)), another(false):
 		return OwnAccount
-	case f.SourceAway:
+	case f.SourceAway: // before the address: nobody without the role can release it, not only this user
 		return OwnSource
+	case another(true):
+		return OwnAddress
 	case f.CreatedAt.Before(u.unknownUntil()):
 		return OwnConnection
 	}
@@ -277,39 +288,48 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 	if u.Can(SubmissionsReleaseOwn) {
 		return where
 	}
-	args["access_user"], args["access_groups"] = u.ID, slices.Concat([]string{}, u.Groups, u.missing) // not null, or nothing would match
-	where += ` AND NOT ` + Away + ` AND s.uploader <> @access_user AND @access_user <> ALL (s.responsible_users) AND NOT s.responsible_groups && @access_groups
-		AND NOT EXISTS (SELECT FROM service_accounts a WHERE a.user_id = s.uploader AND (@access_user = ANY (a.responsible_users) OR a.responsible_groups && @access_groups))`
-	const directoryResponsible = `EXISTS (SELECT FROM unnest(s.responsible_groups || coalesce((SELECT responsible_groups FROM service_accounts WHERE user_id = s.uploader), '{}')) g WHERE NOT starts_with(g, 'local:'))`
-	if slices.Contains(u.missing, anyDirectory) {
-		where += " AND NOT " + directoryResponsible
-	}
+	where += " AND NOT " + Away
 	if until := u.unknownUntil(); !until.IsZero() {
 		args["access_unknown_until"] = until
 		where += " AND s.created_at >= @access_unknown_until"
 	}
-	if len(u.accounts) > 0 {
-		var values []string
-		var isGroup []bool
-		var since, until []time.Time
-		for _, a := range u.accounts {
-			for i, value := range append([]string{a.ID}, a.Groups...) {
-				values, isGroup = append(values, value), append(isGroup, i > 0)
-				since, until = append(since, a.Since), append(until, a.Until)
-			}
+	for i, p := range u.people() {
+		n := strconv.Itoa(i)
+		args["access_since"+n], args["access_until"+n], args["access_users"+n], args["access_groups"+n] = p.since, p.until, p.users, p.groups
+		users, groups := "@access_users"+n+"::text[]", "@access_groups"+n+"::text[]"
+		where += ` AND NOT (s.created_at >= @access_since` + n + ` AND s.created_at < @access_until` + n + ` AND (
+			s.uploader = ANY (` + users + `) OR s.responsible_users && ` + users + ` OR s.responsible_groups && ` + groups + `
+			OR EXISTS (SELECT FROM service_accounts a WHERE a.user_id = s.uploader AND (a.responsible_users && ` + users + ` OR a.responsible_groups && ` + groups + `))`
+		if slices.Contains(p.groups, anyDirectory) {
+			where += ` OR EXISTS (SELECT FROM unnest(s.responsible_groups || ` + ofAccount("responsible_groups") + `) g WHERE NOT starts_with(g, 'local:'))`
 		}
-		args["access_other"], args["access_other_group"] = values, isGroup
-		args["access_since"], args["access_until"] = since, until
-		where += `
-			AND NOT EXISTS (
-				SELECT FROM unnest(@access_other::text[], @access_other_group::boolean[], @access_since::timestamptz[], @access_until::timestamptz[])
-					o (value, is_group, since, until)
-					LEFT JOIN service_accounts a ON a.user_id = s.uploader
-				WHERE s.created_at >= o.since AND s.created_at < o.until AND CASE WHEN o.is_group
-					THEN o.value = ANY (s.responsible_groups || coalesce(a.responsible_groups, '{}')) OR o.value = '` + anyDirectory + `' AND ` + directoryResponsible + `
-					ELSE o.value = s.uploader OR o.value = ANY (s.responsible_users || coalesce(a.responsible_users, '{}')) END)`
+		where += "))"
 	}
 	return "(" + where + ")"
+}
+
+// people is what WhyOwn asks for one account after the other, for a list: the accounts of this person with all their
+// groups. Those that count for the same uploads are together, because a list compares each file with each of these.
+func (u User) people() (all []people) {
+	accounts := append([]account{{ID: u.ID, Groups: slices.Concat(u.Groups, u.missing), Since: always, Until: never}}, u.accounts...)
+	for _, a := range accounts {
+		i := slices.IndexFunc(all, func(p people) bool { return p.since.Equal(a.Since) && p.until.Equal(a.Until) })
+		if i < 0 {
+			i, all = len(all), append(all, people{since: a.Since, until: a.Until, groups: []string{}}) // not null, or nothing would match
+		}
+		all[i].users, all[i].groups = append(all[i].users, a.ID), append(all[i].groups, a.Groups...)
+	}
+	for i := range all {
+		slices.Sort(all[i].users)
+		slices.Sort(all[i].groups)
+		all[i].users, all[i].groups = slices.Compact(all[i].users), slices.Compact(all[i].groups)
+	}
+	return all
+}
+
+type people struct {
+	since, until  time.Time
+	users, groups []string
 }
 
 // CanOn reports whether the user has at least one of the permissions for this file. If not, the file does not exist for
