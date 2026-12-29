@@ -164,15 +164,16 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 			return fmt.Errorf("auth.local.keyFile: %w", err)
 		}
 	}
-	tokens := auth.New(auth.Config{
+	provider := auth.New(auth.Config{
 		Issuer: cfg.Auth.OIDC.Issuer, Audiences: cfg.Auth.OIDC.APIAudiences,
 		UserIDClaim: cfg.Auth.OIDC.UserIDClaim, GroupsClaim: cfg.Auth.OIDC.GroupsClaim, AllowHTTP: cfg.Auth.OIDC.AllowHTTP, Log: log,
 	})
-	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Releases: releases, Ready: ready, Proxies: proxies, Log: log}
-	if !cfg.HasProvider() {
-		options.Tokens = noProvider{}
+	tokens := auth.Verifiers{}
+	if cfg.HasProvider() {
+		tokens = auth.Verifiers{provider}
 	}
-	if options.Browsers = browsers(cfg, tokens, db, log); key != nil {
+	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Releases: releases, Ready: ready, Proxies: proxies, Log: log}
+	if options.Browsers = browsers(cfg, provider, db, log); key != nil {
 		address, _ := url.Parse(cfg.UI.PublicURL) // it was checked
 		if options.Local, err = local.New(db, options.Browsers.Sessions, key, address.Hostname(), nil); err != nil {
 			return err
@@ -185,7 +186,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		if !cfg.HasProvider() {
 			return
 		}
-		if err := tokens.Connect(ctx); err != nil && ctx.Err() == nil {
+		if err := provider.Connect(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("nobody can sign in yet", "error", err)
 		}
 	}()
@@ -299,15 +300,8 @@ func useProvider(ctx context.Context, db *pgxpool.Pool, cfg *config.Config, log 
 	return new(true), err
 }
 
-// noProvider refuses all access tokens: there is nobody who could have issued them.
-type noProvider struct{}
-
-func (noProvider) Verify(context.Context, string) (auth.Token, error) {
-	return auth.Token{}, errors.New("no identity provider is configured")
-}
-
 // browsers returns the sign-in with a browser, or nil if it is not configured.
-func browsers(cfg config.Config, tokens *auth.Verifier, db *pgxpool.Pool, log *slog.Logger) *server.Browsers {
+func browsers(cfg config.Config, provider *auth.Verifier, db *pgxpool.Pool, log *slog.Logger) *server.Browsers {
 	o := cfg.Auth.OIDC
 	if o.ClientID == "" && !cfg.Auth.Local.Enabled {
 		return nil
@@ -320,7 +314,7 @@ func browsers(cfg config.Config, tokens *auth.Verifier, db *pgxpool.Pool, log *s
 		},
 	}
 	if o.ClientID != "" { // else sessions of the provider from an earlier configuration end
-		b.Provider = tokens.Browser(o.ClientID, o.ClientSecret, server.CallbackURL(cfg.UI.PublicURL), o.Scopes)
+		b.Provider = provider.Browser(o.ClientID, o.ClientSecret, server.CallbackURL(cfg.UI.PublicURL), o.Scopes)
 		b.Sessions.Issuer, b.Sessions.Refresher = o.Issuer, b.Provider
 	}
 	return b

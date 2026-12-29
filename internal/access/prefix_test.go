@@ -259,6 +259,70 @@ func TestGroupsAndAddresses(t *testing.T) {
 		"by-ada": OwnAccount, "of-ops": OwnAccount, "of-bob": OwnAccount, "of-mute": OwnAccount, "of-mute-and-first": OwnAccount,
 		"by-ada-first": OwnAddress, "of-first": OwnAddress, "by-bob": OwnSource, "by-mute": OwnSource,
 	})
+
+	// Her third account is at a provider in use, so for somebody else without an address, this is the reason.
+	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://third', 'third:', $1)", claim); err != nil {
+		t.Fatal(err)
+	}
+	user("https://third", "ada", "ada@x", []string{})
+	files = map[string]string{"by-mute-first": muteFirst, "by-bob-first": bobFirst}
+	for name, uploader := range files {
+		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+			VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("a third account", identifyLocal(t, db, desk), map[string]Own{"by-mute-first": OwnUnknown, "by-bob-first": OwnConnection})
+}
+
+// Two accounts from two providers belong to one person. Each provider counts for the files of the other one, so a list has to
+// ask for both. Either the accounts have no address, or the uploaders.
+func TestAccountsOfTwoProviders(t *testing.T) {
+	t.Run("accounts without an address", func(t *testing.T) { accountsOfTwoProviders(t, "", "uploader@x") })
+	t.Run("uploaders without an address", func(t *testing.T) { accountsOfTwoProviders(t, "ada@y", "") })
+}
+
+func accountsOfTwoProviders(t *testing.T, account, uploader string) {
+	t.Helper()
+	db := dbtest.New(t)
+	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://sso', '', 'sub'), ('https://first', 'first:', 'sub')"); err != nil {
+		t.Fatal(err)
+	}
+	var locals []string
+	for issuer, prefix := range map[string]string{"https://sso": "", "https://first": "first:"} {
+		user := func(name, address string) string {
+			t.Helper()
+			u, err := Identify(t.Context(), db, auth.Token{Issuer: issuer, Claim: "sub", Prefix: prefix, Subject: name, Email: address, Groups: []string{}}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return u.ID
+		}
+		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+			VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, issuer, user("uploader", uploader)); err != nil {
+			t.Fatal(err)
+		}
+		local, address, other := localUser(t, db, "local-"+strings.TrimPrefix(issuer, "https://"), ""), "ada@x", user("ada", account)
+		change(t, db, func(tx pgx.Tx) error {
+			_, err := ChangeLocalUser(t.Context(), tx, local, LocalUserChange{Email: &address, SamePerson: &other}, operator)
+			return err
+		})
+		if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: local}); err != nil {
+			t.Fatal(err)
+		}
+		locals = append(locals, local)
+	}
+	for _, local := range locals {
+		u := identifyLocal(t, db, local)
+		if list := releasable(t, db, u); list != "" {
+			t.Errorf("%s: in the list: %s", u.Name, list)
+		}
+		for _, file := range []string{"https://sso", "https://first"} {
+			if f, err := ReadFile(t.Context(), db, file); err != nil || u.WhyOwn(f) != OwnUnknown {
+				t.Errorf("%s, a file from %s: %q, %v", u.Name, file, u.WhyOwn(f), err)
+			}
+		}
+	}
 }
 
 // The prefix belongs to the provider, and only a command passes it on.
