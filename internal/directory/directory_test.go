@@ -81,6 +81,7 @@ type server struct {
 	searches    []string // base and filter
 	connections int
 	listener    net.Listener
+	down        bool // It takes no new connection.
 	open        []net.Conn
 	bind        func(name, password string) reply
 	search      func(base, filter string) reply
@@ -161,7 +162,12 @@ func serve(t *testing.T, scheme, name string) *server {
 			if err != nil {
 				return
 			}
-			s.locked(func() { s.connections++; s.open = append(s.open, c) })
+			down := false
+			s.locked(func() { s.connections++; s.open = append(s.open, c); down = s.down })
+			if down {
+				_ = c.Close()
+				continue
+			}
 			all.Go(func() {
 				defer func() { _ = c.Close() }()
 				if scheme == "ldaps" {
@@ -926,6 +932,119 @@ func TestTheServerThatRefusesTheSearchAccount(t *testing.T) {
 	}
 	if _, _, n := second.got(); n != 0 {
 		t.Errorf("%d connections to the second server", n)
+	}
+}
+
+// The second address belongs to another directory, which refuses the search account. A short outage of the right server must
+// not turn off the directory for longer.
+func TestARefusalDuringAnOutage(t *testing.T) {
+	right, wrong := serve(t, "ldaps", "localhost"), otherDirectory(t)
+	wrong.bind = func(string, string) reply { return reply{code: 49} }
+	d := open(t, func(c *directory.Settings) { c.CAFile = together(t, right, wrong) }, right, wrong)
+	u, err := d.Find(t.Context(), "jane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	right.locked(func() { right.down = true })
+	right.cut()
+	var all sync.WaitGroup
+	for range 8 {
+		all.Go(func() {
+			if err := d.CheckPassword(t.Context(), u, secret); !errors.Is(err, directory.ErrNoAnswer) {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	_, _, before := wrong.got()
+	for range 5 {
+		_, err := d.Find(t.Context(), "jane")
+		_, _, err2 := d.Read(t.Context(), janeID)
+		for _, err := range []error{err, err2, d.CheckPassword(t.Context(), u, secret)} {
+			if !errors.Is(err, directory.ErrNoAnswer) || errors.Is(err, directory.ErrSearchAccount) || !strings.Contains(err.Error(), strings.TrimPrefix(wrong.address, "ldaps://")) {
+				t.Error(err)
+			}
+		}
+	}
+	right.locked(func() { right.down = false })
+	if _, err := d.Find(t.Context(), "jane"); err != nil {
+		t.Error(err)
+	}
+	if err := d.CheckPassword(t.Context(), u, secret); err != nil {
+		t.Error(err)
+	}
+	if binds, _, n := wrong.got(); len(binds) != 1 || n != before {
+		t.Errorf("%q, %d connections, %d of them at the start", binds, n, before)
+	}
+}
+
+// The password of the search account is changed in the directory while Packstation has the old one.
+func TestAChangedPasswordOfTheSearchAccount(t *testing.T) {
+	for servers, want := range map[int]int{1: 1, 2: 2, 3: 2} {
+		var all []*server
+		for range servers {
+			all = append(all, serve(t, "ldaps", "localhost"))
+		}
+		d := open(t, func(c *directory.Settings) { c.CAFile = together(t, all...) }, all...)
+		u, err := d.Find(t.Context(), "jane")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range all {
+			s.locked(func() {
+				s.binds = nil
+				s.bind = func(name, password string) reply {
+					if name == "cn=search" && password == "new password" {
+						return reply{}
+					}
+					return reply{code: 49}
+				}
+			})
+			s.cut()
+		}
+		attempts := func() (n int) {
+			for _, s := range all {
+				binds, _, _ := s.got()
+				n += len(binds)
+			}
+			return n
+		}
+		var wait sync.WaitGroup
+		for range 8 {
+			wait.Go(func() {
+				if _, err := d.Find(t.Context(), "jane"); !errors.Is(err, directory.ErrSearchAccount) {
+					t.Errorf("%d servers: %v", servers, err)
+				}
+			})
+			wait.Go(func() {
+				if err := d.CheckPassword(t.Context(), u, secret); !errors.Is(err, directory.ErrSearchAccount) {
+					t.Errorf("%d servers: %v", servers, err)
+				}
+			})
+		}
+		wait.Wait()
+		if n := attempts(); n != want {
+			t.Errorf("%d servers: %d attempts", servers, n)
+		}
+		d.SetPassword("new password")
+		if _, err := d.Find(t.Context(), "jane"); err != nil {
+			t.Errorf("%d servers: %v", servers, err)
+		}
+	}
+}
+
+func TestWithoutAPassword(t *testing.T) {
+	s := serve(t, "ldaps", "localhost")
+	var log strings.Builder
+	d := open(t, func(c *directory.Settings) { c.Log = slog.New(slog.NewTextHandler(&log, nil)) }, s)
+	d.SetPassword("")
+	_, err := d.Find(t.Context(), "jane")
+	err2 := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret)
+	if !errors.Is(err, directory.ErrSearchAccount) || !errors.Is(err2, directory.ErrSearchAccount) || strings.Contains(err.Error(), "localhost") {
+		t.Errorf("%v, %v", err, err2)
+	}
+	if _, _, n := s.got(); n != 0 || log.Len() != 0 {
+		t.Errorf("%d connections, %s", n, log.String())
 	}
 }
 

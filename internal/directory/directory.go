@@ -124,7 +124,9 @@ type Directory struct {
 	binding    chan struct{} // held while the password of the search account is sent
 	mu         sync.Mutex
 	password   string
-	generation int // of the password
+	generation int       // of the password
+	accepted   bool      // the password, by any server
+	refused    []*server // the password. They are not asked again.
 }
 
 var attribute = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,99}$`)
@@ -225,12 +227,14 @@ func (d *Directory) tls(name string) *tls.Config {
 }
 
 // SetPassword sets the password of the search account. After the directory has refused it, nothing is sent until the next
-// SetPassword: each attempt counts, and enough of them lock the account for every program that uses it.
+// SetPassword: each attempt counts, and enough of them lock the account for every program that uses it. If one server has
+// accepted the password and another refuses it, only that one is left out until then.
 func (d *Directory) SetPassword(password string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.password = password
 	d.generation++
+	d.accepted, d.refused = false, nil
 }
 
 // Close closes the connections that nobody uses. The directory cannot be used after it.
