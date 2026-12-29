@@ -38,10 +38,14 @@ func (d Database) Add(ctx context.Context, s Session, old []byte, created, seen 
 		if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE id_hash = $1 OR created_at <= $2 OR seen_at <= $3", old, created, seen); err != nil {
 			return audit.Event{}, err
 		}
+		var changed *time.Time
+		if !s.PasswordChanged.IsZero() {
+			changed = &s.PasswordChanged
+		}
 		_, err := tx.Exec(ctx, `
-			INSERT INTO sessions (id_hash, user_id, client_id, token_groups, token_at, token_expires_at, refresh_token, created_at, seen_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			s.hash, s.UserID, s.Token.ClientID, s.Token.Groups, s.Token.IssuedAt, s.Token.Expires, s.refresh, s.Created, s.Seen)
+			INSERT INTO sessions (id_hash, user_id, client_id, token_groups, token_at, token_expires_at, refresh_token, created_at, seen_at, password_changed_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			s.hash, s.UserID, s.Token.ClientID, s.Token.Groups, s.Token.IssuedAt, s.Token.Expires, s.refresh, s.Created, s.Seen, changed)
 		return audit.Event{Source: by, Action: "session.create", Result: audit.OK}, err
 	})
 	return wrap("start session", err)

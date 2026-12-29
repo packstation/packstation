@@ -18,6 +18,7 @@ import (
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/compliance"
 	"github.com/packstation/packstation/internal/local"
+	"github.com/packstation/packstation/internal/lookup"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/release"
 	"github.com/packstation/packstation/internal/submission"
@@ -39,6 +40,8 @@ type Options struct {
 	Browsers *Browsers
 	// Local is nil if local users are turned off. It needs Browsers.
 	Local *local.Users
+	// Directories are the LDAP directories in use. Nil: there is none. Sessions.Directory has to know the same ones.
+	Directories *lookup.Sources
 	// CA is nil if there is no internal port, so no component can join.
 	CA *pki.CA
 	// Submissions are the uploaded files.

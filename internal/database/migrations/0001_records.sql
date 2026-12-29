@@ -122,9 +122,17 @@ CREATE TABLE sessions (
     token_expires_at timestamptz NOT NULL,
     refresh_token    bytea, -- encrypted with a key made from the ID. Null: the provider gave none.
     created_at       timestamptz NOT NULL,
-    seen_at          timestamptz NOT NULL -- last request, exact to a minute
+    seen_at          timestamptz NOT NULL, -- last request, exact to a minute
+    password_changed_at timestamptz -- of a user of a directory: what it said at the sign-in, null if it did not say it
 );
 CREATE INDEX ON sessions (user_id);
+
+-- Users of a directory. Their groups are in users.token_groups, and token_at is the start of the lookup that found them.
+CREATE TABLE directory_users (
+    user_id   text PRIMARY KEY REFERENCES users,
+    looked_at timestamptz NOT NULL, -- start of the last lookup with an answer. An earlier one never replaces it.
+    state     text NOT NULL CHECK (state IN ('active', 'not_found', 'disabled', 'expired'))
+);
 
 -- Successful answers to requests with an Idempotency-Key, to answer a repeat the same way. Kept for 24 hours.
 CREATE TABLE idempotency_keys (

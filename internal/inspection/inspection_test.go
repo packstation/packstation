@@ -261,6 +261,8 @@ func TestUnknownGroupInADenyRule(t *testing.T) {
 	e.exec("INSERT INTO sources (issuer, prefix, directory) VALUES ('d', 'ldap:', true)")
 	e.exec("INSERT INTO groups (id, name, seen, directory) VALUES ('grp_1', $1, true, 'd')", group)
 	upload("RELEASING", "ALLOW_AUTOMATIC rule fast")
+	e.exec("UPDATE sources SET prefix = NULL, former_prefix = 'ldap:' WHERE issuer = 'd'") // another directory has replaced it
+	upload("PENDING_RELEASE", "REQUIRE_APPROVAL deny_group_unknown no")
 }
 
 func TestWhatIsStored(t *testing.T) {

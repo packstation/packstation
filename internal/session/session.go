@@ -35,7 +35,8 @@ type Session struct {
 	UserID, UserName string
 	Token            auth.Token // without name and email
 	Created, Seen    time.Time
-	Setups           int // of a local user, to notice a new setup code while a request is running
+	Setups           int       // of a local user, to notice a new setup code while a request is running
+	PasswordChanged  time.Time // of a user of a directory, as it was at the sign-in. Zero if the directory did not say it.
 
 	hash    []byte // of the ID
 	refresh []byte // encrypted, nil if there is none
@@ -72,6 +73,7 @@ type Sessions struct {
 	// Refreshers has the identity providers by issuer. A refresh token only goes to the one that it is from. Sessions of
 	// all others have ended.
 	Refreshers map[string]Refresher
+	Directory  func(source string) bool // whether users of this LDAP directory can be signed in; nil: there is none
 	Log        *slog.Logger
 	Now        func() time.Time // for tests; nil: the clock
 
@@ -101,6 +103,14 @@ func (m *Sessions) StartLocal(ctx context.Context, userID, old string, claim Cla
 	id, now := rand.Text(), m.now().UTC().Truncate(time.Microsecond) // as the database returns it
 	s := Session{UserID: userID, Token: auth.Token{Issuer: access.Local, IssuedAt: now, Expires: now.Add(m.Max)}, Created: now, Seen: now, hash: hash(id)}
 	return id, s, m.Store.Add(ctx, s, hash(old), now.Add(-m.Max), now.Add(-m.Idle), claim, by)
+}
+
+// StartDirectory signs a user of a directory in. As for a local user, there is no token. passwordChanged is from before the
+// password was checked. So a change at the same time ends the session.
+func (m *Sessions) StartDirectory(ctx context.Context, source, userID string, passwordChanged time.Time, old string, by audit.Source) (string, error) {
+	id, now := rand.Text(), m.now()
+	s := Session{UserID: userID, Token: auth.Token{Issuer: source, IssuedAt: now, Expires: now.Add(m.Max)}, Created: now, Seen: now, PasswordChanged: passwordChanged, hash: hash(id)}
+	return id, m.Store.Add(ctx, s, hash(old), now.Add(-m.Max), now.Add(-m.Idle), nil, by)
 }
 
 // Ends returns when the session ends without another request, and when it ends at the latest.
@@ -168,7 +178,7 @@ func (m *Sessions) accepts(source string) bool {
 	if source == access.Local {
 		return m.Local
 	}
-	return m.Refreshers[source] != nil
+	return m.Refreshers[source] != nil || m.Directory != nil && m.Directory(source)
 }
 
 func (m *Sessions) remove(ctx context.Context, s Session) error {

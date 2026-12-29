@@ -21,6 +21,7 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/lookup"
 	"github.com/packstation/packstation/internal/release"
 )
 
@@ -431,7 +432,13 @@ func (a *api) watchDownload(ctx context.Context, c caller, id string) error {
 		case <-tick.C:
 		}
 		check, cancel := context.WithTimeout(ctx, signInTimeout)
-		err := a.Releases.StillAllowed(check, c.User, id)
+		var err error
+		if d := a.Directories.Of(c.Source); d != nil { // before the transaction of the check, because it can take seconds
+			_, err = d.Current(check, c.ID)
+		}
+		if err == nil {
+			err = a.Releases.StillAllowed(check, c.User, id)
+		}
 		cancel()
 		switch {
 		case ctx.Err() != nil:
@@ -444,13 +451,16 @@ func (a *api) watchDownload(ctx context.Context, c caller, id string) error {
 			return ended("The release was paused by a restore.")
 		case errors.Is(err, release.ErrNotFound) || errors.Is(err, release.ErrNotInAudience):
 			return ended("The user is no longer in the audience.")
-		case errors.Is(err, access.ErrBlocked):
+		case errors.Is(err, access.ErrBlocked) || errors.Is(err, access.ErrNoSource):
 			return ended("The user was blocked, or their sign-in is no longer valid.")
 		case errors.Is(err, database.ErrRestoring) || errors.Is(err, database.ErrRestored):
 			return ended("Restore mode was turned on.")
 		default:
 			if unanswered++; unanswered == maxUnanswered {
 				a.Log.Error("a download was cut, because it could not be checked for too long", "release_id", id, "correlation_id", c.source.CorrelationID, "error", err)
+				if errors.Is(err, lookup.ErrUnavailable) {
+					return ended("The directory did not answer.")
+				}
 				return ended("The database did not answer.")
 			}
 		}

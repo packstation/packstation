@@ -30,6 +30,7 @@ import (
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/lookup"
 	"github.com/packstation/packstation/internal/session"
 	"github.com/packstation/packstation/internal/workflow"
 )
@@ -288,10 +289,28 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 		return caller{}, err
 	}
 	var user access.User
-	if open != nil && open.Token.Issuer == access.Local {
+	switch d := a.Directories.Of(token.Issuer); {
+	case open != nil && token.Issuer == access.Local:
 		user, err = access.IdentifyLocal(ctx, a.DB, open.UserID, open.Setups, background(r))
-	} else {
+	case open != nil && d != nil:
+		var asked bool
+		if asked, err = d.Current(ctx, open.UserID); err == nil && asked {
+			_, err = a.Browsers.Sessions.Open(ctx, sessionID(r), background(r)) // a new password ends it
+			if errors.Is(err, session.ErrEnded) {
+				return caller{}, a.unauthenticated(source, err.Error())
+			}
+		}
+		if err == nil {
+			user, err = access.IdentifyDirectory(ctx, a.DB, open.UserID, background(r))
+		}
+	default:
 		user, err = access.Identify(ctx, a.DB, token, background(r))
+	}
+	if errors.Is(err, lookup.ErrUnavailable) { // Lookups has logged why
+		return caller{}, unavailable()
+	}
+	if errors.Is(err, access.ErrNotActive) {
+		return caller{}, a.unauthenticated(source, err.Error(), "user_id", user.ID)
 	}
 	if errors.Is(err, access.ErrBlocked) {
 		return caller{}, a.unauthenticated(source, "blocked", "user_id", user.ID)

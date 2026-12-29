@@ -1,0 +1,186 @@
+package access
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/packstation/packstation/internal/audit"
+)
+
+// ErrNotActive means that the directory of a user does not have them any more, or that they are disabled or expired there.
+var ErrNotActive = errors.New("the user is not active in the directory")
+
+// LookupState is what a directory says about a user.
+type LookupState string
+
+// The states. A user who is left out by the filter is NotFound.
+const (
+	Active   LookupState = "active"
+	NotFound LookupState = "not_found"
+	Disabled LookupState = "disabled"
+	Expired  LookupState = "expired"
+)
+
+// Lookup is a complete answer of a directory about one of its users. An error is not an answer and is never stored.
+type Lookup struct {
+	Start time.Time // when the directory was asked, by the clock of the database
+	State LookupState
+
+	// Only of an active user:
+	Name            string
+	Emails          []string
+	Groups          []string  // with the prefix
+	PasswordChanged time.Time // zero if the directory does not say it
+	MustChange      bool      // the password, at the next sign-in
+}
+
+// LastLookup is what Packstation remembers about a user of a directory.
+type LastLookup struct {
+	Source, Subject string
+	State           LookupState // empty if there was no lookup yet
+	Now             time.Time   // the clock of the database
+	Age             time.Duration
+	Groups          bool // whether there are groups that a lookup should see: stored with the user, or seen in the directory
+}
+
+// ReadLookup returns the last lookup of a user. The error is ErrNoSource if the directory is not in use, or if the user has
+// to sign in again because the directory was moved.
+func ReadLookup(ctx context.Context, db querier, user string) (l LastLookup, err error) {
+	var at *time.Time
+	rows, err := db.Query(ctx, `
+		SELECT w.issuer, w.subject, coalesce(d.state, ''), clock_timestamp(), d.looked_at,
+			coalesce(cardinality(w.token_groups), 0) > 0 OR EXISTS (SELECT FROM groups g WHERE g.directory = w.issuer AND g.seen)
+		FROM users w LEFT JOIN directory_users d ON d.user_id = w.id
+		WHERE w.id = $1 AND EXISTS (SELECT FROM sources WHERE issuer = w.issuer AND directory) AND `+UserInUse, user)
+	if err != nil {
+		return l, fmt.Errorf("read lookup: %w", err)
+	}
+	if !rows.Next() {
+		rows.Close()
+		return l, cmp.Or(rows.Err(), ErrNoSource)
+	}
+	err = rows.Scan(&l.Source, &l.Subject, &l.State, &l.Now, &at, &l.Groups)
+	rows.Close()
+	if err = cmp.Or(err, rows.Err()); err != nil {
+		return l, fmt.Errorf("read lookup: %w", err)
+	}
+	if at != nil {
+		l.Age = l.Now.Sub(*at)
+	}
+	return l, nil
+}
+
+// StoreLookup stores an answer of the directory source about a user, and ends their sessions if it says so. It is stored
+// completely or not at all. It does nothing if there is one from a later start: a slow answer must not bring back a right.
+//
+// The error is ErrNoSource if the user or the groups belong to another directory by now, and ErrOtherDirectory if one of the
+// groups does, see ErrOtherDirectory. A lookup is not a sign-in: after Move, it does not show that the directory is the same.
+func StoreLookup(ctx context.Context, db *pgxpool.Pool, source, user string, l Lookup) error {
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		// The order of the locks is the one of lockUser. Changes that the user has begun are finished first.
+		if err := lockUser(ctx, tx, user, false); err != nil {
+			return err
+		}
+		if l.State == Active {
+			if err := addGroupsOf(ctx, tx, source, l.Groups); err != nil {
+				return err
+			}
+		}
+		var name, email string
+		// Move and Replace lock the users too. So the source is still the same when this is stored.
+		err := tx.QueryRow(ctx, "SELECT coalesce(w.name, ''), coalesce(w.email, '') FROM users w WHERE w.id = $1 AND w.issuer = $2 FOR NO KEY UPDATE", user, source).Scan(&name, &email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNoSource
+		} else if err != nil {
+			return err
+		}
+		var inUse bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM users w WHERE w.id = $1 AND "+UserInUse+")", user).Scan(&inUse); err != nil {
+			return err
+		} else if !inUse {
+			return ErrNoSource
+		}
+		var changed *time.Time
+		if !l.PasswordChanged.IsZero() {
+			changed = &l.PasswordChanged
+		}
+		// One in the future is from before the clock was set back, and would stop all others until then.
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO directory_users (user_id, looked_at, state) VALUES ($1, $2, $3)
+			ON CONFLICT (user_id) DO UPDATE SET looked_at = excluded.looked_at, state = excluded.state
+				WHERE directory_users.looked_at < excluded.looked_at OR directory_users.looked_at > clock_timestamp()`, user, l.Start, l.State)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		by := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}
+		if l.State != Active {
+			return endSessionsBecause(ctx, tx, user, "The user is "+strings.ReplaceAll(string(l.State), "_", " ")+" in the directory.", by, "true")
+		}
+		if err := addEmails(ctx, tx, user, l.Emails, by); err != nil {
+			return err
+		}
+		if !slices.Contains(l.Emails, email) { // a directory has no order for them, and it should not change each time
+			email = ""
+			if len(l.Emails) > 0 {
+				email = l.Emails[0]
+			}
+		}
+		if _, err := tx.Exec(ctx, "UPDATE users SET name = nullif($2, ''), email = coalesce(nullif($3, ''), email), token_groups = $4, token_at = $5 WHERE id = $1",
+			user, cmp.Or(l.Name, name), email, append([]string{}, l.Groups...), l.Start); err != nil {
+			return err
+		}
+		if l.MustChange {
+			return endSessionsBecause(ctx, tx, user, "The password has to be changed.", by, "true")
+		}
+		// A server that is behind has an earlier time or none, and ends nothing.
+		return endSessionsBecause(ctx, tx, user, "The password was changed.", by, "$2::timestamptz IS NOT NULL AND (password_changed_at IS NULL OR password_changed_at < $2)", changed)
+	})
+	if err != nil {
+		return fmt.Errorf("store lookup: %w", err)
+	}
+	return nil
+}
+
+func endSessionsBecause(ctx context.Context, tx pgx.Tx, user, reason string, by audit.Source, which string, args ...any) error {
+	tag, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = $1 AND "+which, append([]any{user}, args...)...)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "session.end", Result: audit.OK, Reason: reason, Details: map[string]any{"user_id": user, "ended_sessions": tag.RowsAffected()}})
+}
+
+// IdentifyDirectory returns a user of a directory with the permissions they have right now, from the last lookup. The caller
+// has made sure that it is not too old. background marks a request that the person did not make.
+func IdentifyDirectory(ctx context.Context, db *pgxpool.Pool, user string, background bool) (User, error) {
+	u := User{ID: user}
+	var blocked, used, active bool
+	err := db.QueryRow(ctx, `
+		SELECT coalesce(w.name, ''), w.issuer, coalesce(w.token_groups, '{}'), w.blocked_at IS NOT NULL, coalesce(w.used_at > clock_timestamp() - make_interval(secs => $2), false), d.state = 'active'
+		FROM users w JOIN directory_users d ON d.user_id = w.id WHERE w.id = $1 AND `+UserInUse, user, usedStep.Seconds()).
+		Scan(&u.Name, &u.Source, &u.Directory, &blocked, &used, &active)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return u, ErrNoSource
+	case err != nil:
+		return User{}, fmt.Errorf("identify user: %w", err)
+	case blocked:
+		return u, ErrBlocked
+	case !active:
+		return u, ErrNotActive
+	}
+	if !used && !background {
+		if _, err := db.Exec(ctx, markUsed, user); err != nil {
+			return User{}, fmt.Errorf("identify user: %w", err)
+		}
+	}
+	return u, u.readRights(ctx, db)
+}
