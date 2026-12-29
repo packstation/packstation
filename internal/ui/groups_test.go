@@ -250,10 +250,12 @@ func TestRemoveYourself(t *testing.T) {
 // deadlines is an answer on a connection with a time limit.
 type deadlines struct {
 	*httptest.ResponseRecorder
-	last *time.Time
+	last  *time.Time
+	write time.Time
 }
 
-func (d *deadlines) SetReadDeadline(t time.Time) error { d.last = &t; return nil }
+func (d *deadlines) SetReadDeadline(t time.Time) error  { d.last = &t; return nil }
+func (d *deadlines) SetWriteDeadline(t time.Time) error { d.write = t; return nil }
 
 // The time limit is for sending the form. If it ended later, it would hit the next requests on the connection.
 func TestFormEndsTheTimeLimit(t *testing.T) {
@@ -263,5 +265,18 @@ func TestFormEndsTheTimeLimit(t *testing.T) {
 	f, err := (&visit{w: w, r: r}).form()
 	if err != nil || f.Get("a") != "b" || w.last == nil || !w.last.IsZero() {
 		t.Errorf("%v, %v, the limit is %v", f, err, w.last)
+	}
+}
+
+func TestPageHasToBeTaken(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin})
+	for _, path := range []string{"/access", "/no-such-page"} {
+		w := &deadlines{ResponseRecorder: httptest.NewRecorder()}
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		r.Header.Set("Accept", "text/html")
+		h.ServeHTTP(w, r)
+		if left := time.Until(w.write); left < 50*time.Second || left > time.Minute {
+			t.Errorf("%s: %d, %s to take the page", path, w.Code, left)
+		}
 	}
 }

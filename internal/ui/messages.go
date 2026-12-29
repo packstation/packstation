@@ -89,6 +89,11 @@ func (v *visit) explain(no *refusal) error {
 			return v.drawSignIn(no.Status, m, down, signInForm{Back: ownPath(q.Get("return_to"))})
 		}
 		m.Heading, m.Text, m.To = "Sign-in is not available", "Packstation can't reach single sign-on", v.signInAddress("/")
+	case no.Limit.Name == "running_requests":
+		m.Heading, m.Request = "Too many requests at the same time", ""
+		if !reading {
+			m.Heading, m.Action = "Not saved, too many requests at the same time", "Back"
+		}
 	case no.Code == "forbidden":
 		m = message{Heading: "No access", Text: "Access comes from your groups. Ask an administrator."}
 	case no.Status == http.StatusNotFound:
