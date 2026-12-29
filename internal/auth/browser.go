@@ -115,6 +115,9 @@ func (b *Browser) SignOutURL() string {
 // Issuer returns the issuer of the provider.
 func (b *Browser) Issuer() string { return b.tokens.cfg.Issuer }
 
+// Prefix returns what is in front of the names of its groups, see Config.
+func (b *Browser) Prefix() string { return b.tokens.cfg.Prefix }
+
 // Finish trades the code that the browser brought back for the tokens of the person. issuer is the one that the answer
 // names, or empty. With another one, the code is not sent: it could be from another provider.
 func (b *Browser) Finish(ctx context.Context, code, issuer string, a Attempt) (Grant, error) {

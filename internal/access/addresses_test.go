@@ -414,14 +414,14 @@ func TestEndedConnections(t *testing.T) {
 // condition for lists are written separately.
 func TestNoAddress(t *testing.T) {
 	db := dbtest.New(t)
-	if _, err := db.Exec(t.Context(), `INSERT INTO sources (issuer, prefix, claim, separate) VALUES
-		('sso', '', 'sub', false), ('dir', 'dir:', 'sub', false), ('closed', 'closed:', 'sub', true), ('old', NULL, NULL, false)`); err != nil {
+	if _, err := db.Exec(t.Context(), `INSERT INTO sources (issuer, prefix, claim, separate, former_prefix) VALUES
+		('sso', '', 'sub', false, NULL), ('dir', 'dir:', 'sub', false, NULL), ('closed', 'closed:', 'sub', true, NULL), ('old', NULL, NULL, false, 'old:')`); err != nil {
 		t.Fatal(err)
 	}
 	sources := map[string]string{"s": "sso", "d": "dir", "c": "closed", "o": "old"}
 	prefixes := map[string]string{"s": "", "d": "dir:", "c": "closed:"}
 	token := func(name string) auth.Token {
-		return auth.Token{Issuer: sources[name[:1]], Claim: "sub", Subject: name, Groups: []string{prefixes[name[:1]] + "of-" + name, prefixes[name[:1]] + "old-" + name}}
+		return auth.Token{Issuer: sources[name[:1]], Prefix: prefixes[name[:1]], Claim: "sub", Subject: name, Groups: []string{prefixes[name[:1]] + "of-" + name, prefixes[name[:1]] + "old-" + name}}
 	}
 	all := map[string]string{}
 	for _, name := range []string{"s1", "s0", "d1", "d0", "c1", "c0"} { // 1: with an address

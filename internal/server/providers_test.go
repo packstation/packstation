@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/auth/authtest"
 	"github.com/packstation/packstation/internal/session"
@@ -19,17 +20,22 @@ func withTwoProviders(t *testing.T) (s *site, two *authtest.Provider) {
 	s, two = newSite(t), authtest.New(t)
 	log := slog.New(slog.NewTextHandler(s.log, nil))
 	var all auth.Verifiers
+	var sources []access.Provider
 	s.options.Browsers.Providers, s.sessions.Refreshers = nil, map[string]session.Refresher{}
 	for id, p := range map[string]*authtest.Provider{"one": s.provider, "two": two} {
 		c := auth.Config{Issuer: p.URL, Audiences: []string{"packstation"}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: true, Log: log}
 		if id == "two" {
 			c.Prefix = "two:"
 		}
+		sources = append(sources, access.Provider{Issuer: c.Issuer, Claim: c.UserIDClaim, Prefix: c.Prefix})
 		p.Back = CallbackURL(publicURL, id)
 		v := auth.New(c)
 		b := v.Browser(authtest.ClientID, authtest.Secret, p.Back, []string{"openid"})
 		all, s.sessions.Refreshers[p.URL] = append(all, v), b
 		s.options.Browsers.Providers = append(s.options.Browsers.Providers, Provider{id, b})
+	}
+	if refused, err := access.UseProviders(t.Context(), s.db, nil, operator, sources...); err != nil || len(refused) != 0 {
+		t.Fatal(refused, err)
 	}
 	s.options.Tokens = all
 	s.Handler = checkContract(t, Handler(s.options))
@@ -100,6 +106,31 @@ func TestSessionAfterAnotherProviderWasAdded(t *testing.T) {
 	}
 }
 
+// A server is started with another prefix while somebody is signed in. The groups in the session have the old one, and must
+// not count as groups of the provider without a prefix.
+func TestSessionWithAnotherPrefix(t *testing.T) {
+	s, second := withTwoProviders(t)
+	j := jar{}
+	expect(t, "sign in", j.call(t, s, "GET", "/sign-in/callback/two?"+j.answerOf(t, s, "two", second).Encode()), http.StatusSeeOther, "")
+	before := j.call(t, s, "GET", "/api/v1/me")
+	if expect(t, "before", before, http.StatusOK, ""); !strings.Contains(before.Body.String(), `"two:staff"`) {
+		t.Errorf("before: %s", before.Body)
+	}
+	right := s.sessions.Refreshers[second.URL]
+	for _, prefix := range []string{"", "other:"} {
+		s.sessions.Refreshers[second.URL] = auth.New(auth.Config{Issuer: second.URL, Prefix: prefix, AllowHTTP: true, Log: s.options.Log}).Browser(authtest.ClientID, authtest.Secret, second.Back, nil)
+		expect(t, "with the prefix "+prefix, j.call(t, s, "GET", "/api/v1/me"), http.StatusUnauthorized, "unauthenticated")
+		s.sessions.Refreshers[second.URL] = right
+		expect(t, "turned off by "+prefix, j.call(t, s, "GET", "/api/v1/me"), http.StatusUnauthorized, "unauthenticated")
+		if _, err := s.db.Exec(t.Context(), "UPDATE sources SET claim = 'sub' WHERE issuer = $1", second.URL); err != nil { // as the next start does
+			t.Fatal(err)
+		}
+		if after := j.call(t, s, "GET", "/api/v1/me"); text(after, "id") != text(before, "id") || !strings.Contains(after.Body.String(), `"two:staff"`) {
+			t.Errorf("started again after %q: %d %s", prefix, after.Code, after.Body)
+		}
+	}
+}
+
 // One provider passes on its answer as that of another, or the other way round. The code must not get to the wrong one.
 func TestAnswerOfAnotherProvider(t *testing.T) {
 	for name, tt := range map[string]struct {
@@ -142,6 +173,34 @@ func TestSignInWithoutTheProvider(t *testing.T) {
 	for _, query := range []string{"", "?provider=three"} {
 		if a := (jar{}).call(t, s, "GET", "/sign-in"+query); !strings.HasPrefix(a.Header().Get("Location"), s.provider.URL+"/authorize?") {
 			t.Errorf("one provider, %q: %d, to %s", query, a.Code, a.Header().Get("Location"))
+		}
+	}
+}
+
+// With two providers, a rule for everyone releases nothing by itself. It stays like that if one is turned off by a mistake.
+func TestRulesWhileAProviderIsTurnedOff(t *testing.T) {
+	s := newScanning(t)
+	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1))
+	first, second := access.Provider{Issuer: "i"}, access.Provider{Issuer: "second", Prefix: "second:"}
+	s.exec("INSERT INTO users (id, issuer, claim, subject) VALUES ('usr_second', 'second', '', 'bob')")
+	for _, tt := range []struct {
+		name    string
+		all     []access.Provider
+		refused int
+		want    string
+	}{
+		{"one", []access.Provider{first}, 0, "RELEASING"},
+		{"two", []access.Provider{first, second}, 0, "PENDING_RELEASE"},
+		{"one of two is turned off", []access.Provider{first, {Issuer: "second", Prefix: "wrong:"}}, 1, "PENDING_RELEASE"},
+		{"one is taken out", []access.Provider{first}, 0, "RELEASING"},
+	} {
+		if refused, err := access.UseProviders(t.Context(), s.db, nil, operator, tt.all...); err != nil || len(refused) != tt.refused {
+			t.Fatalf("%s: %v, %v", tt.name, refused, err)
+		}
+		id := s.stored()
+		s.scan("CLEAN")
+		if got := s.state(id); got != tt.want {
+			t.Errorf("%s: %s, want %s", tt.name, got, tt.want)
 		}
 	}
 }

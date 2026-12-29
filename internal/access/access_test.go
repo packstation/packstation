@@ -82,7 +82,7 @@ func TestIdentify(t *testing.T) {
 	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://other', 'other', '')"); err != nil {
 		t.Fatal(err)
 	}
-	other, err := Identify(t.Context(), db, auth.Token{Issuer: "https://other", Subject: "ada"}, false)
+	other, err := Identify(t.Context(), db, auth.Token{Issuer: "https://other", Prefix: "other", Subject: "ada"}, false)
 	if err != nil || other.ID == first.ID {
 		t.Errorf("the same subject at another provider: %+v, %v", other, err)
 	}

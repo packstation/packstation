@@ -19,6 +19,8 @@ type Provider struct {
 	Issuer string
 	Claim  string // the user ID claim
 	Prefix string // of the names of its groups, see auth.Config
+	// Separate means that its people without an email address have no other account here.
+	Separate bool
 }
 
 // SourceError means that the configured provider cannot be used, because the names of the groups belong to another one.
@@ -28,41 +30,155 @@ func (e *SourceError) Error() string {
 	return fmt.Sprintf("the groups in the database belong to the issuer %s, but %s is configured", e.Expected, e.Configured)
 }
 
-// UseProvider records which source is in use from now on: p, or none if it is nil. Everybody from another one is away, see
-// Away. With a SourceError, no source is in use, and p must not sign anybody in: a group with the same name would get the
-// roles of the old one.
+// PrefixError means that the groups of the configured provider have another prefix in this database. This one stays.
+type PrefixError struct{ Remembered string }
+
+func (e *PrefixError) Error() string {
+	return fmt.Sprintf("the groups of this identity provider have the prefix %q in the database", e.Remembered)
+}
+
+// source is a row of the table.
+type source struct {
+	Issuer         string
+	Prefix, Former *string
+	Passed         bool // a command has passed on the prefix to it
+	Used           bool // it has users
+	Named          bool `db:"-"` // Packstation knows a group with its prefix, see groupsWith
+}
+
+// loose means that nobody has signed in yet, so the row follows the configuration. A typing mistake leaves nothing behind.
+// But the prefix stays if it is Named: without an owner, a provider without a prefix could name these groups.
+func (s *source) loose() bool { return s != nil && s.Prefix != nil && !s.Passed && !s.Used }
+
+// UseProviders records which sources are in use from now on. Everybody from another one is away, see Away. refused says by
+// issuer why a provider is not in use. It must not sign anybody in: a group with the same name would get the roles of
+// another source. inPolicy has the groups that the policy in force names.
 //
-// A new provider is not recorded here but when the first person signs in, so a typing mistake leaves nothing behind.
-func UseProvider(ctx context.Context, db *pgxpool.Pool, p *Provider) error {
-	var issuer, claim, prefix *string
-	if p != nil {
-		issuer, claim, prefix = &p.Issuer, &p.Claim, &p.Prefix
-	}
-	// Not in one transaction with the check: the old source is away in any case.
-	if _, err := db.Exec(ctx, "UPDATE sources SET claim = CASE WHEN issuer = $1 AND prefix = $3 THEN $2 END", issuer, claim, prefix); err != nil {
-		return fmt.Errorf("record the identity provider: %w", err)
-	}
-	if p == nil {
+// Several providers are remembered here, and so is one with a prefix: an admin can give their groups a role before anybody has
+// signed in. A single one without a prefix is remembered at the first sign-in.
+func UseProviders(ctx context.Context, db *pgxpool.Pool, inPolicy []string, by audit.Source, all ...Provider) (refused map[string]error, err error) {
+	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		refused = map[string]error{}
+		// A first sign-in locks its row, see Identify. It has to be before this or after it.
+		if _, err := tx.Exec(ctx, "LOCK TABLE sources IN EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE sources SET claim = NULL"); err != nil {
+			return err
+		}
+		rows, _ := tx.Query(ctx, "SELECT issuer, prefix, former_prefix, since IS NOT NULL, EXISTS (SELECT FROM users u WHERE u.issuer = s.issuer) FROM sources s")
+		known, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByPos[source])
+		if err != nil {
+			return err
+		}
+		find := func(fits func(*source) bool) *source {
+			if i := slices.IndexFunc(known, fits); i >= 0 {
+				return known[i]
+			}
+			return nil
+		}
+		configured := func(s *source) bool {
+			return slices.ContainsFunc(all, func(p Provider) bool { return p.Issuer == s.Issuer })
+		}
+		for _, s := range known {
+			if s.loose() && *s.Prefix != "" { // without one, it is as if it had never been remembered
+				if s.Named, err = groupsWith(ctx, tx, *s.Prefix, inPolicy); err != nil {
+					return err
+				}
+			}
+		}
+		var fresh []Provider
+		gone := map[string]bool{}
+		for _, p := range all {
+			own := find(func(s *source) bool { return s.Issuer == p.Issuer })
+			holder := find(func(s *source) bool { return s.Prefix != nil && *s.Prefix == p.Prefix })
+			switch {
+			case own != nil && own == holder:
+				continue
+			case own != nil && own.Former != nil && *own.Former != p.Prefix:
+				refused[p.Issuer] = &PrefixError{*own.Former}
+				continue
+			case own != nil && own.Prefix != nil && (!own.loose() || own.Named):
+				refused[p.Issuer] = &PrefixError{*own.Prefix}
+				continue
+			case holder != nil && (!holder.loose() || holder.Named && configured(holder)):
+				refused[p.Issuer] = &SourceError{holder.Issuer, p.Issuer}
+				continue
+			case holder != nil: // the issuer was corrected
+				gone[holder.Issuer] = true
+				if err := audit.Record(ctx, tx, audit.Event{Source: by, Action: "identity_provider.move", Result: audit.OK, Details: map[string]any{
+					"previous_issuer": holder.Issuer, "issuer": p.Issuer, "ended_sessions": 0, "users": 0,
+				}}); err != nil {
+					return err
+				}
+			case p.Prefix != "":
+				if used, err := groupsWith(ctx, tx, p.Prefix, inPolicy); err != nil {
+					return err
+				} else if used {
+					refused[p.Issuer] = ErrPrefixUsed
+					continue
+				}
+			case len(all) == 1 && own == nil:
+				continue
+			}
+			if own != nil {
+				gone[own.Issuer] = true
+			}
+			fresh = append(fresh, p)
+		}
+		for _, s := range known {
+			if s.loose() && !s.Named && !configured(s) {
+				gone[s.Issuer] = true
+			}
+		}
+		for issuer, really := range gone {
+			if _, err := tx.Exec(ctx, "DELETE FROM sources WHERE issuer = $1 AND $2", issuer, really); err != nil {
+				return err
+			}
+		}
+		for _, p := range fresh {
+			if _, err := tx.Exec(ctx, "INSERT INTO sources (issuer, prefix) VALUES ($1, $2)", p.Issuer, p.Prefix); err != nil {
+				return err
+			}
+		}
+		// A refused one can have no row. A directory is a source too, so it has to count here as soon as there can be one.
+		if _, err := tx.Exec(ctx, "UPDATE instance SET several_sources = $1", len(all) > 1); err != nil {
+			return err
+		}
+		for _, p := range all {
+			if refused[p.Issuer] != nil {
+				continue
+			}
+			if _, err := tx.Exec(ctx, "UPDATE sources SET claim = $2, separate = $3 WHERE issuer = $1", p.Issuer, p.Claim, p.Separate); err != nil {
+				return err
+			}
+		}
 		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("record the identity providers: %w", err)
 	}
-	var other string
-	err := db.QueryRow(ctx, "SELECT issuer FROM sources WHERE prefix = $2 AND issuer <> $1 UNION ALL SELECT issuer FROM sources WHERE issuer = $1 AND prefix <> $2 LIMIT 1", issuer, prefix).Scan(&other)
-	switch {
-	case other == p.Issuer:
-		return ErrOtherPrefix
-	case errors.Is(err, pgx.ErrNoRows):
-		return nil
-	case err != nil:
-		return fmt.Errorf("record the identity provider: %w", err)
+	return refused, nil
+}
+
+// groupsWith reports whether Packstation knows a group with this prefix, or names has one. Otherwise what was given to it
+// before would apply to the people of a new provider. A name is in groups before it is stored anywhere else, and stays there.
+// Only the policy does not add its names.
+func groupsWith(ctx context.Context, tx pgx.Tx, prefix string, names []string) (found bool, err error) {
+	if slices.ContainsFunc(names, func(g string) bool { return strings.HasPrefix(g, prefix) }) {
+		return true, nil
 	}
-	return &SourceError{other, p.Issuer}
+	err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE starts_with(name, $1))", prefix).Scan(&found)
+	return found, err
 }
 
 var (
 	// ErrNoSource means that a token is from a provider that is not in use, or that cannot have users in this database.
 	ErrNoSource = errors.New("the identity provider is not in use")
-	// ErrOtherPrefix means that the groups of the configured provider have another prefix in this database.
-	ErrOtherPrefix = errors.New("this identity provider was used with another prefix for its groups")
+	// ErrPrefixUsed means that the prefix of a new provider is not free.
+	ErrPrefixUsed = errors.New("there are groups in the database whose names begin with this prefix")
+	// ErrFormerPrefix means that NEW had its own prefix before, and that OLD has another one.
+	ErrFormerPrefix = errors.New("this issuer has passed on another prefix, and can only get that one back")
 	// ErrUnknownSource and ErrSourceExists are about the addresses for Move and Replace.
 	ErrUnknownSource = errors.New("nobody has signed in with this issuer, or another one has replaced it")
 	ErrSourceExists  = errors.New("this issuer is already in the database")
@@ -100,13 +216,16 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 	} else if err != nil {
 		return fail(err)
 	}
-	var known, replaced bool
-	err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM sources WHERE issuer = $1) OR EXISTS (SELECT FROM users WHERE issuer = $1), EXISTS (SELECT FROM sources WHERE issuer = $1 AND prefix IS NULL)", to).Scan(&known, &replaced)
+	var known bool
+	var former *string // of NEW, if it has passed on its prefix
+	err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM sources WHERE issuer = $1) OR EXISTS (SELECT FROM users WHERE issuer = $1), (SELECT former_prefix FROM sources WHERE issuer = $1)", to).Scan(&known, &former)
 	if err != nil {
 		return fail(err)
 	}
-	if known && (!replace || !replaced) {
+	if known && (!replace || former == nil) {
 		return Moved{}, ErrSourceExists
+	} else if known && *former != prefix {
+		return Moved{}, ErrFormerPrefix
 	}
 	// A sign-in that is not finished has to be before this or after it, or its session would stay.
 	if _, err := tx.Exec(ctx, "SELECT FROM users WHERE issuer = $1 FOR UPDATE", from); err != nil {
@@ -127,12 +246,12 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 		}
 		m.Users = tag.RowsAffected()
 	} else {
-		if _, err := tx.Exec(ctx, "UPDATE sources SET prefix = NULL, claim = NULL WHERE issuer = $1", from); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE sources SET former_prefix = prefix, prefix = NULL, claim = NULL WHERE issuer = $1", from); err != nil {
 			return fail(err)
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO sources (issuer, prefix, since) VALUES ($1, $2, clock_timestamp())
-			ON CONFLICT (issuer) DO UPDATE SET prefix = excluded.prefix, since = excluded.since`, to, prefix); err != nil {
+			ON CONFLICT (issuer) DO UPDATE SET prefix = excluded.prefix, former_prefix = NULL, since = excluded.since`, to, prefix); err != nil {
 			return fail(err)
 		}
 		if err := tx.QueryRow(ctx, "SELECT count(*) FROM users WHERE issuer = $1", from).Scan(&m.Users); err != nil {
@@ -197,11 +316,11 @@ func ofSource(groups []string, prefix string, prefixes []string) []string {
 }
 
 // UnknownSources selects the prefixes of the providers whose groups a user w can be in, although the last token did not name
-// them. That is their own provider. Nobody knows what its prefix was after another one has got it, so these are all.
-const UnknownSources = `ARRAY(SELECT prefix FROM sources WHERE prefix IS NOT NULL AND (issuer = w.issuer OR NOT ` + hasPrefix + `)
-	UNION SELECT '' WHERE NOT ` + hasPrefix + `)`
+// them. Those are of their own provider, also after another one has got its prefix. Without a row, they can be of any.
+const UnknownSources = `ARRAY(SELECT coalesce(prefix, former_prefix) FROM sources WHERE issuer = w.issuer
+	UNION SELECT coalesce(prefix, '') FROM sources WHERE NOT ` + hasRow + ` UNION SELECT '' WHERE NOT ` + hasRow + `)`
 
-const hasPrefix = "EXISTS (SELECT FROM sources WHERE issuer = w.issuer AND prefix IS NOT NULL)"
+const hasRow = "EXISTS (SELECT FROM sources WHERE issuer = w.issuer)"
 
 // Conditions for a user w and for the name of a group: the source is in use. Without a row for it, it is not. After Move,
 // nobody knows whether the provider is still the same until the user has signed in again.

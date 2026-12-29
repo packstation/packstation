@@ -15,15 +15,18 @@ CREATE TABLE instance (
 INSERT INTO instance (cluster_id, database_id, table_id)
 SELECT system_identifier, (SELECT oid FROM pg_database WHERE datname = current_database()), 'instance'::regclass FROM pg_control_system();
 
--- Identity providers that somebody has signed in with. The start of the server writes which one is configured now.
+-- Identity providers. The start of the server writes which ones are configured now, and adds those of a list. Another one is
+-- added at the first sign-in.
 CREATE TABLE sources (
     issuer text PRIMARY KEY,
     prefix text UNIQUE,  -- of the names of its groups. Null: a command gave it to another provider.
+    former_prefix text,  -- the one that it had before that. It never gets another one.
     since  timestamptz,  -- when it got the prefix from another one. Before that, the groups with these names were not its own.
     claim  text,         -- the user ID claim that is configured now, null if the source is not in use
     separate boolean NOT NULL DEFAULT false, -- its people without an email address have no account of another source
     everyone boolean,    -- its people are in local:everyone. Null: not set, so they are unless there are several sources.
-    CHECK (prefix IS NOT NULL OR claim IS NULL)
+    CHECK (prefix IS NOT NULL OR claim IS NULL),
+    CHECK ((prefix IS NULL) = (former_prefix IS NOT NULL))
 );
 
 CREATE TABLE users (

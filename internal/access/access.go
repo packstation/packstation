@@ -132,23 +132,30 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 	}
 	err := read()
 	if errors.Is(err, pgx.ErrNoRows) {
-		// It does nothing if the groups belong to another source. Then this one cannot have users.
-		if _, err := db.Exec(ctx, "INSERT INTO sources (issuer, prefix, claim) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", t.Issuer, t.Prefix, t.Claim); err != nil {
+		// Only a single provider without a prefix is not remembered at the start, see UseProviders. It does nothing if
+		// another one is in use or has the groups: this server has an older configuration.
+		if _, err := db.Exec(ctx, `
+			INSERT INTO sources (issuer, prefix, claim)
+			SELECT $1, '', $2 WHERE $3 = '' AND NOT EXISTS (SELECT FROM sources WHERE claim IS NOT NULL)
+			ON CONFLICT DO NOTHING`, t.Issuer, t.Claim, t.Prefix); err != nil {
 			return User{}, fmt.Errorf("remember the identity provider: %w", err)
 		}
 		_, err = db.Exec(ctx, `
 			INSERT INTO users (id, issuer, claim, subject, name, email)
-			SELECT $1, $2, $3, $4, $5, nullif($6, '') FROM sources WHERE issuer = $2 AND claim = $3 FOR SHARE
-			ON CONFLICT (issuer, claim, subject) DO NOTHING`, id.New("usr"), t.Issuer, t.Claim, t.Subject, cmp.Or(t.Name, t.Subject), t.Email)
+			SELECT $1, $2, $3, $4, $5, nullif($6, '') FROM sources WHERE issuer = $2 AND claim = $3 AND prefix = $7 FOR SHARE
+			ON CONFLICT (issuer, claim, subject) DO NOTHING`, id.New("usr"), t.Issuer, t.Claim, t.Subject, cmp.Or(t.Name, t.Subject), t.Email, t.Prefix)
 		if err == nil {
 			err = read() // another request may have been faster
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
-			return User{}, ErrNoSource
+			return User{}, checkPrefix(ctx, db, t)
 		}
 	}
 	if err != nil {
 		return User{}, fmt.Errorf("identify user: %w", err)
+	}
+	if inUse && t.Prefix != prefix {
+		return User{}, checkPrefix(ctx, db, t)
 	}
 	if inUse && t.Email != "" && !slices.Contains(addresses, sameAddress(t.Email)) { // also of a blocked user: it blocks their next account
 		if blocked, err = signedInWith(ctx, db, u.ID, t.Email); err != nil {
@@ -180,15 +187,16 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 		}
 		u.Name = name
 	}
+	// Before they are stored with the user, see groupsWith.
+	if err := rememberGroups(ctx, db, t.Groups); err != nil {
+		return User{}, fmt.Errorf("remember groups: %w", err)
+	}
 	// A person can use an older token of another application at the same time. Only the newest one is kept. One that does
 	// not name the groups says nothing about them.
 	if at := issuedAt(t, time.Now()); t.Groups != nil && (tokenAt == nil || at.After(*tokenAt) || at.Equal(*tokenAt) && !slices.Equal(t.Groups, tokenGroups)) {
 		if _, err := db.Exec(ctx, "UPDATE users SET token_groups = $2, token_at = $3 WHERE id = $1 AND (token_at IS NULL OR token_at <= $3)", u.ID, t.Groups, at); err != nil {
 			return User{}, fmt.Errorf("identify user: %w", err)
 		}
-	}
-	if err := rememberGroups(ctx, db, t.Groups); err != nil {
-		return User{}, fmt.Errorf("remember groups: %w", err)
 	}
 	return u, u.readRights(ctx, db)
 }
@@ -467,4 +475,19 @@ func Block(ctx context.Context, db *pgxpool.Pool, who string, block bool, by aud
 		return nil, fmt.Errorf("%s: %w", action, err)
 	}
 	return found, nil
+}
+
+// checkPrefix is for a token that this server must not accept. If the reason is that it was started with another prefix than
+// the one in the database, the source is turned off as at a start: the names of the groups would be wrong, and people would
+// seem to be in none.
+func checkPrefix(ctx context.Context, db *pgxpool.Pool, t auth.Token) error {
+	var remembered string
+	err := db.QueryRow(ctx, "UPDATE sources SET claim = NULL WHERE issuer = $1 AND prefix <> $2 RETURNING prefix", t.Issuer, t.Prefix).Scan(&remembered)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrNoSource
+	case err != nil:
+		return fmt.Errorf("check the prefix: %w", err)
+	}
+	return fmt.Errorf("%w: %w", ErrNoSource, &PrefixError{remembered})
 }

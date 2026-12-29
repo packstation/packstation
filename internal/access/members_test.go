@@ -299,6 +299,9 @@ func TestEveryoneOfEachProvider(t *testing.T) {
 		"ada": {Issuer: first, Claim: claim, Subject: "ada", Email: "ada@x"},
 		"bob": {Issuer: second, Claim: claim, Prefix: "second:", Subject: "bob", Email: "bob@x", Groups: []string{"second:staff"}},
 	}
+	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ($1, '', $3), ($2, 'second:', $3)", first, second, claim); err != nil {
+		t.Fatal(err)
+	}
 	ids := map[string]string{"kim": localUser(t, db, "kim", "")}
 	for name, tk := range tokens {
 		u, err := Identify(t.Context(), db, tk, false)
