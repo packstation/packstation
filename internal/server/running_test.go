@@ -156,7 +156,7 @@ func TestPlaceOfARequest(t *testing.T) {
 
 // A request whose body has not arrived yet holds a place, but no connection to the database.
 func TestRequestsAtTheSameTime(t *testing.T) {
-	plain, db := newAPIThatWaits(t, 2*time.Second)
+	plain, db := newAPIThatWaits(t, 100*time.Millisecond)
 	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return policy.Init(t.Context(), tx, operator) }); err != nil { // the upload needs one
 		t.Fatal(err)
 	}
@@ -169,12 +169,12 @@ func TestRequestsAtTheSameTime(t *testing.T) {
 	expect(t, "grant", call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":"submitter","user_id":%q}`, account)), 201, "")
 
 	var all sync.WaitGroup
-	hang := func(token string) (end func()) {
+	hang := func(at http.Handler, token string) (end func()) {
 		body, in := io.Pipe()
 		all.Go(func() {
 			r := httptest.NewRequestWithContext(t.Context(), "POST", submissions, body)
 			r.Header.Set("Authorization", "Bearer "+token)
-			plain.ServeHTTP(httptest.NewRecorder(), r)
+			at.ServeHTTP(httptest.NewRecorder(), r)
 			_ = body.Close()
 		})
 		_, _ = in.Write([]byte("{")) // returns when it is read
@@ -182,7 +182,7 @@ func TestRequestsAtTheSameTime(t *testing.T) {
 	}
 	var ends []func()
 	for i := range maxUserRequests {
-		ends = append(ends, hang("ann:staff"), hang([]string{first, second}[i%2]))
+		ends = append(ends, hang(plain, "ann:staff"), hang(plain, []string{first, second}[i%2]))
 	}
 	for who, token := range map[string]string{"the same user": "ann:staff", "another token of the account": first} {
 		a := call(t, h, token, "GET", "/api/v1/me", "")
@@ -195,13 +195,18 @@ func TestRequestsAtTheSameTime(t *testing.T) {
 	expect(t, "an upload", call(t, h, "ann:staff", "PUT", contentOf(id), "abc", "Content-Type", "application/octet-stream"), 200, "")
 	expect(t, "a download", call(t, h, "ann:staff", "GET", "/api/v1/releases/rel_none/content", ""), 404, "not_found")
 
-	// The rights are read again after the wait.
+	// The rights are read again after the wait. Nobody waits in vain on this server, however slow the computer is.
+	patient := handlerThatWaits(db, time.Hour)
+	filled := len(ends)
+	for range maxUserRequests {
+		ends = append(ends, hang(patient, "ann:staff"))
+	}
 	late := make(chan answer)
-	go func() { late <- call(t, plain, "ann:staff", "GET", "/api/v1/me", "") }()
+	go func() { late <- call(t, patient, "ann:staff", "GET", "/api/v1/me", "") }()
 	found, _ := call(t, h, admin, "GET", "/api/v1/users?q=ann", "").items()[0].(map[string]any)
 	time.Sleep(200 * time.Millisecond) // it waits for a place by now
 	expect(t, "block", call(t, h, admin, "PATCH", "/api/v1/users/"+fmt.Sprint(found["id"]), `{"blocked":true}`), 200, "")
-	ends[0]()
+	ends[filled]()
 	if a := <-late; a.Code == 200 || a.Code == 429 {
 		t.Errorf("a user who was blocked while the request waited: %d %s", a.Code, a.Body)
 	}
