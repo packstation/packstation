@@ -568,6 +568,70 @@ func TestDropAScannerDuringScans(t *testing.T) {
 	t.Log(s.value("SELECT string_agg(status || ' ' || n, ', ') FROM (SELECT status, count(*) n FROM jobs WHERE scanner = 'clamv' GROUP BY status) x"))
 }
 
+// A scan that has begun when its scanner is dropped is not cancelled. A result counts, and an attempt that fails is not
+// repeated, unless it was the last one: then the inspection has failed.
+func TestDropAScannerWhileItScans(t *testing.T) {
+	for name, tt := range map[string]struct {
+		failures      int // before the policy drops the scanner
+		verdict, want string
+	}{
+		"clean":                {0, "CLEAN", "PENDING_RELEASE"},
+		"malware":              {0, "MALICIOUS", "REJECTED"},
+		"failed":               {0, "", "PENDING_RELEASE"},
+		"failed the last time": {1, "", "INSPECTION_FAILED"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScanning(t)
+			by := audit.Source{Actor: audit.Actor{Type: audit.Worker, ID: "cmp_2", Name: "scan-2"}, CorrelationID: "scan"}
+			take := func() queue.Job {
+				t.Helper()
+				s.exec("UPDATE jobs SET run_after = now()")
+				j, err := s.inspections.Queue.TakeScan(t.Context(), []string{"clamv"}, by)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return j
+			}
+			fail := func(j queue.Job) {
+				t.Helper()
+				if _, err := s.inspections.Queue.Fail(t.Context(), j.Hold, "the scan took too long", by); err != nil {
+					t.Fatal(err)
+				}
+			}
+			expect(t, "two scanners", s.save(both), 200, "")
+			id := s.stored()
+			s.scan("CLEAN")
+			for range tt.failures {
+				fail(take())
+			}
+			j := take()
+			expect(t, "one scanner", s.save(byHand), 200, "")
+			s.apply(0)
+			if got := s.value("SELECT status FROM jobs WHERE id = $1", j.Job); got != "running" || s.state(id) != "INSPECTING" {
+				t.Fatalf("the scan is %s, the file %s", got, s.state(id))
+			}
+			if tt.verdict == "" {
+				fail(j)
+				if _, err := s.releases.ApplyPolicy(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				o, err := s.inspections.Queue.Object(t.Context(), j.Hold)
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now()
+				if err := s.inspections.Submit(t.Context(), j.Hold, inspection.Report{Verdict: tt.verdict, Digest: o.Digest, Bytes: o.Bytes, AdapterVersion: "1", SignatureTime: &now}, by); err != nil {
+					t.Fatalf("result: %v", err)
+				}
+			}
+			if got := s.state(id); got != tt.want {
+				t.Errorf("at the end: %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestScannersWithoutWorker(t *testing.T) {
 	s := newScanning(t)
 	missing := func(a answer) string {

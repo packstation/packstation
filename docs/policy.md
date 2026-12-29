@@ -112,7 +112,7 @@ Packstation evaluates the waiting files and the failed releases in the backgroun
 
 Active releases and copies in progress don't change. To end a release, [revoke it](release-queue.md#revoke-a-release).
 
-If the new policy doesn't require a scanner anymore, files stop waiting for it.
+If the new policy doesn't require a scanner anymore, files stop waiting for it. A scan that is already running isn't cancelled, and its result still counts. If it fails and was the last attempt, the file moves to `INSPECTION_FAILED` and you have to retry it.
 
 If `maxSignatureAge` is too short, files move to `INSPECTION_FAILED` after the new scan. They stay there after you correct the policy. Select **Scan again** for each file, or call `POST /api/v1/submissions/{id}/retry`.
 
