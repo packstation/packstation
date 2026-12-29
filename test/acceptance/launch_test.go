@@ -48,7 +48,7 @@ type options struct {
 	clientID, clientSecret string // for the sign-in with a browser
 }
 
-// launch starts a main instance with the first policy of a new installation. This is the only file here to
+// launch starts a Central Packstation with the first policy of a new installation. This is the only file here to
 // change while the server grows.
 //
 // The scanner is a stand-in named clamav. The first word of a file tells it what to report, see the verdict

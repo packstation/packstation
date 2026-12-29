@@ -45,7 +45,7 @@ rules:
   - name: builds
     uploaderGroups: [/build]
     audienceGroups: [/qa]
-    destinations: [main]
+    destinations: [central]
     release: automatic
 ```
 
@@ -55,7 +55,7 @@ rules:
 | `audienceGroups` | Files for these groups |
 | `users: true` | Files for individual users |
 | `uploader: true` | Files for the uploader |
-| `destinations` | Release destinations, currently only `main` |
+| `destinations` | Release destinations, currently only `central` |
 
 `release` is `automatic`, `approval` or `deny`:
 

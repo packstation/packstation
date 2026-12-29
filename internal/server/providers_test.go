@@ -205,7 +205,7 @@ func TestSignInWithoutTheProvider(t *testing.T) {
 // With two providers, a rule for everyone releases nothing by itself. It stays like that if one is turned off by a mistake.
 func TestRulesWhileAProviderIsTurnedOff(t *testing.T) {
 	s := newScanning(t)
-	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1))
+	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1))
 	first, second := access.Provider{Issuer: "i"}, access.Provider{Issuer: "second", Prefix: "second:"}
 	s.exec("INSERT INTO users (id, issuer, claim, subject) VALUES ('usr_second', 'second', '', 'bob')")
 	for _, tt := range []struct {

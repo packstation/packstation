@@ -24,7 +24,7 @@ const (
 	itsReleases = "GET /api/v1/releases?submission_id=sub_1&limit=200"
 	revokeIt    = "POST /api/v1/releases/rel_1/revoke"
 	forOps      = `,"audience":{"uploader":true,"users":[],"groups":[{"id":"grp_2","name":"ops","display_name":"Operations"}]},"reason":"Checked by hand","download_count":`
-	onMain      = `,"destinations":[{"name":"main","available_at":"2026-12-28T11:00:00Z","removed_at":null}]`
+	onCentral   = `,"destinations":[{"name":"central","available_at":"2026-12-28T11:00:00Z","removed_at":null}]`
 )
 
 var (
@@ -36,7 +36,7 @@ var (
 
 // rel is a release of a file of Ada. rest wins over the fields before it.
 func rel(status, rest string) string {
-	return `{"id":"rel_1","submission_id":"sub_1","status":"` + status + `","downloadable":true,"filename":"a.bin","digest":{"algorithm":"sha256","value":"` + aDigest + `"},"bytes":48210932,"uploader":{"id":"usr_1","name":"Ada","source":"https://sso"},"released_at":"2026-12-28T11:00:00Z","expires_at":"2026-12-29T11:00:00Z"` + onMain + rest + `}`
+	return `{"id":"rel_1","submission_id":"sub_1","status":"` + status + `","downloadable":true,"filename":"a.bin","digest":{"algorithm":"sha256","value":"` + aDigest + `"},"bytes":48210932,"uploader":{"id":"usr_1","name":"Ada","source":"https://sso"},"released_at":"2026-12-28T11:00:00Z","expires_at":"2026-12-29T11:00:00Z"` + onCentral + rest + `}`
 }
 
 func TestDownloads(t *testing.T) {
@@ -298,30 +298,30 @@ func TestDamagedDownload(t *testing.T) {
 }
 
 func TestReleasedFile(t *testing.T) {
-	const removed = `,"destinations":[{"name":"main","available_at":"2026-12-28T11:00:00Z","removed_at":"2026-12-28T11:30:00Z"},{"name":"lab","available_at":"2026-12-28T11:00:00Z","removed_at":null},{"name":"far","available_at":null,"removed_at":null}]`
+	const removed = `,"destinations":[{"name":"central","available_at":"2026-12-28T11:00:00Z","removed_at":"2026-12-28T11:30:00Z"},{"name":"lab","available_at":"2026-12-28T11:00:00Z","removed_at":null},{"name":"far","available_at":null,"removed_at":null}]`
 	revoked := byUser(step("RELEASED", "REVOKED", "2026-12-28T11:30:00Z", "person", "Wrong version"), "usr_9", "Rob")
 	for name, c := range map[string]struct {
 		me, state, release, last string
 		want, not                []string
 	}{
 		"released": {aRevoker, "RELEASED", "200 " + rel("active", forOps+"6"), "",
-			[]string{`Released by Sam 12:00 "Checked by hand" For Ada (uploader) and Operations Until 29 Dec 2026, 12:00 CET Downloads 6 Main Since 28 Dec 2026, 12:00 Download Revoke`}, []string{"Requested", "Copying"}},
+			[]string{`Released by Sam 12:00 "Checked by hand" For Ada (uploader) and Operations Until 29 Dec 2026, 12:00 CET Downloads 6 Central Packstation Since 28 Dec 2026, 12:00 Download Revoke`}, []string{"Requested", "Copying"}},
 		"answers": {aRevoker, "RELEASED", "200 " + rel("active", forOps+`6,"compliance":{"form_version":"approval-2","answers":[{"field_id":"a","label":"Ticket <b>","type":"text","value":"T-1"},{"field_id":"b","label":"Checked","type":"yes_no","value":true},{"field_id":"c","label":"Note","type":"text","value":null}]}`), "",
 			[]string{"12:00 CET Ticket &lt;b&gt; T-1 Checked Yes Note No answer Downloads 6"}, nil},
 		"restoring": {strings.Replace(aRevoker, `"permissions"`, `"restoring":true,"permissions"`, 1), "RELEASED", "200 " + rel("active", forOps+"6"), "",
-			[]string{"Downloads 6 Main Since 28 Dec 2026, 12:00"}, []string{"12:00 Download"}},
+			[]string{"Downloads 6 Central Packstation Since 28 Dec 2026, 12:00"}, []string{"12:00 Download"}},
 		"to others": {aRevoker, "RELEASED", "200 " + rel("active", forOps+`0,"downloadable":false`), "",
-			[]string{"Downloads 0 Main Since 28 Dec 2026, 12:00 Revoke"}, []string{"Download Revoke"}},
+			[]string{"Downloads 0 Central Packstation Since 28 Dec 2026, 12:00 Revoke"}, []string{"Download Revoke"}},
 		"on its way": {aRevoker, "RELEASED", "200 " + rel("active", `,"downloadable":false,"destinations":[{"name":"lab","available_at":null,"removed_at":null}]`), "",
 			[]string{"lab On its way"}, nil},
 		"revoked": {aRevoker, "REVOKED", "200 " + rel("revoked", forOps+`1,"downloadable":false`+removed), revoked,
-			[]string{`Revoked by you 12:30 "Wrong version" For Ada (uploader) and Operations Downloads 1 lab Still available far Never available`}, []string{"Revoke ", "Download Revoke", "Until", "Main"}},
+			[]string{`Revoked by you 12:30 "Wrong version" For Ada (uploader) and Operations Downloads 1 lab Still available far Never available`}, []string{"Revoke ", "Download Revoke", "Until", "Central Packstation"}},
 		"expired": {aRevoker, "EXPIRED", "200 " + rel("expired", forOps+`1,"downloadable":false,"expires_at":"2026-12-28T11:30:00Z"`+removed), step("RELEASED", "EXPIRED", "2026-12-28T11:30:00Z", "system", ""),
-			[]string{"Expired 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET Downloads 1 lab Still available"}, []string{"Main"}},
+			[]string{"Expired 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET Downloads 1 lab Still available"}, []string{"Central Packstation"}},
 		"the uploader": {aSubmitter, "RELEASED", "200 " + rel("active", ""), "",
-			[]string{"Released by a person 12:00 For You, Operations and 2 other people Until 29 Dec 2026, 12:00 CET Main Since 28 Dec 2026, 12:00 Download"}, []string{"Reason", "Downloads", "Revoke"}},
+			[]string{"Released by a person 12:00 For You, Operations and 2 other people Until 29 Dec 2026, 12:00 CET Central Packstation Since 28 Dec 2026, 12:00 Download"}, []string{"Reason", "Downloads", "Revoke"}},
 		"revoked, for the uploader": {aSubmitter, "REVOKED", "200 " + rel("revoked", `,"downloadable":false`+removed), revoked,
-			[]string{"For You, Operations and 2 other people lab Still available"}, []string{"Until", "Main"}},
+			[]string{"For You, Operations and 2 other people lab Still available"}, []string{"Until", "Central Packstation"}},
 		"not for the uploader": {aSubmitter, "RELEASED", `404 {"code":"not_found","message":"x"}`, "",
 			[]string{"Not released to you For You, Operations"}, []string{"Download", "Until"}},
 		"revoked, not for the uploader": {aSubmitter, "REVOKED", `404 {"code":"not_found","message":"x"}`, revoked,

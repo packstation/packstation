@@ -11,7 +11,7 @@ import (
 // its old connections in that time.
 const Overlap = 10 * time.Minute
 
-// Certificate is what the main instance remembers about a certificate it has issued.
+// Certificate is what Central Packstation remembers about a certificate it has issued.
 type Certificate struct {
 	Number      int64       `json:"number"` // goes up with every certificate of a registration, see next
 	Join        int64       `json:"join"`   // the number of the certificate from the last join

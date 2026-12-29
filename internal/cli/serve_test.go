@@ -249,7 +249,7 @@ func TestServeWithSeveralProviders(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = policy.Save(t.Context(), tx, now.Document+"\nrules: [{name: builds, uploaderGroups: ['in-policy:build'], audienceGroups: [build], destinations: [main], release: automatic}]\n", now.Number, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"})
+		_, err = policy.Save(t.Context(), tx, now.Document+"\nrules: [{name: builds, uploaderGroups: ['in-policy:build'], audienceGroups: [build], destinations: [central], release: automatic}]\n", now.Number, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -496,7 +496,7 @@ func TestServeUsesTheSettings(t *testing.T) {
 	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
 	for _, sql := range []string{
 		"INSERT INTO users (id, issuer, subject) VALUES ('usr_1', 'i', 's')",
-		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_1', 'usr_1', '{}', 'f', '{main}', now(), 'INSPECTING', now())",
+		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('sub_1', 'usr_1', '{}', 'f', '{central}', now(), 'INSPECTING', now())",
 		"INSERT INTO jobs (id, submission_id, uploader, kind, scanner, status, attempts, holder, taken_at, held_until) VALUES ('job_1', 'sub_1', 'usr_1', 'scan', 'clamav', 'running', 1, 'w', now(), now())",
 	} {
 		if _, err := conn.Exec(t.Context(), sql); err != nil {
@@ -624,7 +624,7 @@ func read(t *testing.T, url string) string {
 }
 
 // workerMetrics starts a worker without a scanner, and reads the metrics of both.
-func workerMetrics(t *testing.T, conn *pgx.Conn, ca *pki.CA, workers, main string) {
+func workerMetrics(t *testing.T, conn *pgx.Conn, ca *pki.CA, workers, central string) {
 	t.Helper()
 	var token component.Token
 	err := pgx.BeginFunc(t.Context(), conn, func(tx pgx.Tx) (err error) {
@@ -655,17 +655,17 @@ func workerMetrics(t *testing.T, conn *pgx.Conn, ca *pki.CA, workers, main strin
 			t.Errorf("the worker does not have %s:\n%s", want, own)
 		}
 	}
-	all := read(t, "http://"+main+"/metrics")
+	all := read(t, "http://"+central+"/metrics")
 	for _, want := range []string{
 		`packstation_dependency_up{dependency="database"} 1`, `packstation_dependency_up{dependency="quarantine"} 1`, `packstation_dependency_up{dependency="release"} 1`,
 		`packstation_certificate_remaining_seconds{certificate="ca"} `, `packstation_certificate_remaining_seconds{certificate="worker"} `, `packstation_workers{state="in_contact"} 1`,
 		`packstation_job_failed_attempts_total{kind="scan",scanner="clamav"} 1`, `packstation_identity_provider_up{provider="default"} 1`,
 	} {
 		if !strings.Contains(all, "\n"+want) {
-			t.Errorf("the main instance does not have %s:\n%s", want, all)
+			t.Errorf("Central Packstation does not have %s:\n%s", want, all)
 		}
 	}
-	if n := status(t, "http://"+main+"/readyz"); n != http.StatusNotFound {
+	if n := status(t, "http://"+central+"/readyz"); n != http.StatusNotFound {
 		t.Errorf("the port for metrics answers /readyz with %d", n)
 	}
 }
@@ -858,9 +858,9 @@ func TestHostCommands(t *testing.T) {
 		{"revoke rel_1", "reason", false},
 		{"revoke rel_1 --reason=", "cannot be empty", false},
 		{"revoke rel_1 --reason stolen", `no release "rel_1"`, false},
-		{`!INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, state, created_at, state_changed_at) SELECT 'sub_' || i, 'usr_1', '{}', 'a.zip', '{main}', 'RELEASED', now(), now() FROM generate_series(1, 2) i;
+		{`!INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, state, created_at, state_changed_at) SELECT 'sub_' || i, 'usr_1', '{}', 'a.zip', '{central}', 'RELEASED', now(), now() FROM generate_series(1, 2) i;
 			INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, evaluated_at, expire_after)
-				SELECT 'evl_' || i, 'sub_' || greatest(i, 1), true, 1, repeat('a', 64), '{}', '{}', '{"uploader": true, "users": [], "groups": []}', '{main}', 'REQUIRE_APPROVAL', 'default', now(), 86400 FROM generate_series(0, 2) i;
+				SELECT 'evl_' || i, 'sub_' || greatest(i, 1), true, 1, repeat('a', 64), '{}', '{}', '{"uploader": true, "users": [], "groups": []}', '{central}', 'REQUIRE_APPROVAL', 'default', now(), 86400 FROM generate_series(0, 2) i;
 			INSERT INTO authorizations (id, evaluation_id, releaser, expires_at) VALUES ('aut_0', 'evl_0', 'usr_1', now()), ('aut_1', 'evl_1', 'usr_1', now() + interval '1 day'), ('aut_2', 'evl_2', 'usr_1', now());
 			INSERT INTO releases (id, submission_id, authorization_id, storage_key, status) VALUES ('rel_0', 'sub_1', 'aut_0', 'c', 'expired');
 			INSERT INTO releases (id, submission_id, authorization_id, storage_key) VALUES ('rel_1', 'sub_1', 'aut_1', 'a'), ('rel_2', 'sub_2', 'aut_2', 'b')`, "", true},
@@ -931,7 +931,7 @@ func TestReplaceProviderAsks(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = policy.Save(t.Context(), tx, now.Document+"\nrules: [{name: builds, uploaderGroups: [build], audienceGroups: [build], destinations: [main], release: automatic}]\n", now.Number, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"})
+		_, err = policy.Save(t.Context(), tx, now.Document+"\nrules: [{name: builds, uploaderGroups: [build], audienceGroups: [build], destinations: [central], release: automatic}]\n", now.Number, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"})
 		return err
 	}); err != nil {
 		t.Fatal(err)

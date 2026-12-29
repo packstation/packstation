@@ -304,7 +304,7 @@ func TestClientsOfTheInternalPort(t *testing.T) {
 		"not valid yet":          show(ca.client(t, worker, start.Add(time.Hour))),
 		"an ECDSA key":           show(ca.foreign(t, x509.ExtKeyUsageClientAuth, "", ec)),
 		"a smaller key":          show(ca.foreign(t, x509.ExtKeyUsageClientAuth, "", newKey(t, mldsa.MLDSA44()))),
-		"for servers":            show(ca.foreign(t, x509.ExtKeyUsageServerAuth, MainName, newKey(t, mldsa.MLDSA65()))),
+		"for servers":            show(ca.foreign(t, x509.ExtKeyUsageServerAuth, CentralName, newKey(t, mldsa.MLDSA65()))),
 		"classical key exchange": with(func(c *tls.Config) { c.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256} }),
 		"other hybrid exchange":  with(func(c *tls.Config) { c.CurvePreferences = []tls.CurveID{tls.SecP256r1MLKEM768} }),
 		"TLS 1.2":                with(func(c *tls.Config) { c.MinVersion, c.MaxVersion = tls.VersionTLS12, tls.VersionTLS12 }),
@@ -315,7 +315,7 @@ func TestClientsOfTheInternalPort(t *testing.T) {
 	}
 }
 
-func TestMainInstancesThatAComponentRefuses(t *testing.T) {
+func TestCentralPackstationsThatAComponentRefuses(t *testing.T) {
 	ca, other := newCA(t), newCA(t)
 	now := at(start)
 	mine := ClientTLS(ca.Certificate, showing(ca.client(t, worker, start)), now)
@@ -336,8 +336,8 @@ func TestMainInstancesThatAComponentRefuses(t *testing.T) {
 		"another CA":             other.ServerTLS(now, silent),
 		"a component":            show(component),
 		"another name":           show(ca.foreign(t, x509.ExtKeyUsageServerAuth, "somebody", newKey(t, mldsa.MLDSA65()))),
-		"an ECDSA key":           show(ca.foreign(t, x509.ExtKeyUsageServerAuth, MainName, ec)),
-		"for clients, same name": show(ca.foreign(t, x509.ExtKeyUsageClientAuth, MainName, newKey(t, mldsa.MLDSA65()))),
+		"an ECDSA key":           show(ca.foreign(t, x509.ExtKeyUsageServerAuth, CentralName, ec)),
+		"for clients, same name": show(ca.foreign(t, x509.ExtKeyUsageClientAuth, CentralName, newKey(t, mldsa.MLDSA65()))),
 		"expired": with(func(c *tls.Config) {
 			c.GetCertificate = ca.ServerTLS(at(start.Add(-Lifetime-time.Hour)), silent).GetCertificate
 		}),
@@ -368,7 +368,7 @@ func TestMainInstancesThatAComponentRefuses(t *testing.T) {
 func TestJoinChecksTheChain(t *testing.T) {
 	ca, other := newCA(t), newCA(t)
 	now := at(start)
-	fake, err := other.issueMain(start)
+	fake, err := other.issueCentral(start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,10 +404,10 @@ func TestCertificateExpiresOnAnOpenConnection(t *testing.T) {
 	}
 }
 
-func TestMainCertificateRenewsItself(t *testing.T) {
+func TestCentralCertificateRenewsItself(t *testing.T) {
 	ca := newCA(t)
 	now := start
-	m := &mainCertificate{ca: ca, now: func() time.Time { return now }, log: silent, issue: ca.issueMain}
+	m := &centralCertificate{ca: ca, now: func() time.Time { return now }, log: silent, issue: ca.issueCentral}
 	get := func() *tls.Certificate {
 		t.Helper()
 		c, err := m.get()
@@ -442,7 +442,7 @@ func TestMainCertificateRenewsItself(t *testing.T) {
 	if _, err := m.get(); !errors.Is(err, fail) {
 		t.Errorf("an expired certificate is used: %v", err)
 	}
-	m.issue = ca.issueMain
+	m.issue = ca.issueCentral
 	second := get()
 	if second == first || !second.Leaf.NotAfter.Equal(now.Add(Lifetime)) {
 		t.Errorf("not renewed: %v", second.Leaf.NotAfter)

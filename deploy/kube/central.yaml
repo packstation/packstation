@@ -1,8 +1,8 @@
-# The main instance. "play.sh run" uses this file too, with another command and without a network.
+# Central Packstation. "play.sh run" uses this file too, with another command and without a network.
 apiVersion: v1
 kind: Pod
 metadata:
-  name: ${PACKSTATION_NAME}-main
+  name: ${PACKSTATION_NAME}-central
   annotations:
     io.podman.annotations.pids-limit/packstation: "200"
 spec:

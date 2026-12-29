@@ -96,7 +96,7 @@ const (
 	tables = `releases r JOIN authorizations z ON z.id = r.authorization_id JOIN evaluations v ON v.id = z.evaluation_id
 		JOIN submissions s ON s.id = r.submission_id JOIN objects o ON o.submission_id = s.id`
 	status = "CASE WHEN r.status IN ('active', 'paused') AND z.expires_at <= clock_timestamp() THEN 'expired' ELSE r.status END"
-	here   = "'" + access.Main + "' = ANY (v.destinations)"
+	here   = "'" + access.Central + "' = ANY (v.destinations)"
 )
 
 // inAudience is the condition for users who can download a release while it is active. No role has a part in it, and neither

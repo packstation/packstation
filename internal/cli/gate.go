@@ -15,8 +15,8 @@ import (
 func newGateCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "gate",
-		Short: "pass the connection of a worker on to the main instance",
-		Long:  "Pass the connection of a worker on to the main instance in PACKSTATION_WORKER_URL, and to nothing else. The gate listens on port 9443. It reads no other settings, and has no key for what it passes on.",
+		Short: "pass the connection of a worker on to Central Packstation",
+		Long:  "Pass the connection of a worker on to Central Packstation in PACKSTATION_WORKER_URL, and to nothing else. The gate listens on port 9443. It reads no other settings, and has no key for what it passes on.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			target, err := link.Host(os.Getenv("PACKSTATION_WORKER_URL"))
@@ -28,7 +28,7 @@ func newGateCommand() *cobra.Command {
 				return err
 			}
 			log := newLogger(cmd.ErrOrStderr(), config.Log{})
-			log.Info("the gate is open", "address", l.Addr().String(), "main", target)
+			log.Info("the gate is open", "address", l.Addr().String(), "central", target)
 			return gate.Run(cmd.Context(), l, target, log)
 		},
 	}

@@ -748,12 +748,12 @@ func TestRemovedComponent(t *testing.T) {
 func TestKindOfAComponent(t *testing.T) {
 	p := newPort(t)
 	w := p.joined("edge")
-	if _, err := p.db.Exec(t.Context(), "UPDATE components SET kind = 'proxy', scanners = '{}'"); err != nil {
+	if _, err := p.db.Exec(t.Context(), "UPDATE components SET kind = 'substation', scanners = '{}'"); err != nil {
 		t.Fatal(err)
 	}
-	w.use("a proxy", w.cert, "forbidden")
+	w.use("a Substation", w.cert, "forbidden")
 	e := p.events("component.renew")
-	if len(e) != 1 || e[0].Result != audit.Refused || e[0].Actor != (audit.Actor{Type: audit.Proxy, ID: w.id, Name: "edge"}) {
+	if len(e) != 1 || e[0].Result != audit.Refused || e[0].Actor != (audit.Actor{Type: audit.Substation, ID: w.id, Name: "edge"}) {
 		t.Errorf("recorded: %+v", e)
 	}
 }

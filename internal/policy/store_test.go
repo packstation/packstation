@@ -94,7 +94,7 @@ func TestPreview(t *testing.T) {
 	evaluate := func(id, sub string, forRelease bool, when time.Time, evidence ...string) {
 		t.Helper()
 		run(`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
-			VALUES ($1, $2, $3, 1, $4, '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', $5, 86400)`, id, sub, forRelease, strings.Repeat("a", 64), when)
+			VALUES ($1, $2, $3, 1, $4, '{}', '{}', '{central}', 'REQUIRE_APPROVAL', 'default', $5, 86400)`, id, sub, forRelease, strings.Repeat("a", 64), when)
 		for _, e := range evidence {
 			run("INSERT INTO evaluation_evidence (evaluation_id, evidence_id) VALUES ($1, $2)", id, e)
 		}
@@ -103,7 +103,7 @@ func TestPreview(t *testing.T) {
 	add := func(id, state, audience string, age time.Duration, verdicts ...string) {
 		t.Helper()
 		run(`INSERT INTO submissions (id, uploader, uploader_groups, uploader_groups_unknown, filename, requested_audience, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, 'usr_1', '{staff}', $1 = 'failed', 'f', nullif($2, '')::jsonb, '{main}', now(), $3, now())`, id, audience, state)
+			VALUES ($1, 'usr_1', '{staff}', $1 = 'failed', 'f', nullif($2, '')::jsonb, '{central}', now(), $3, now())`, id, audience, state)
 		var evidence []string
 		for i, v := range verdicts {
 			scanner := []string{"clamav", "second"}[i]
@@ -136,7 +136,7 @@ func TestPreview(t *testing.T) {
 	evaluate("evl_attempt", "automatic", true, at)
 
 	p := parse(t, head+`rules:
-  - {name: a, uploaderGroups: [staff], audienceGroups: [research], destinations: [main], release: automatic}
+  - {name: a, uploaderGroups: [staff], audienceGroups: [research], destinations: [central], release: automatic}
   - {name: b, audienceGroups: [external], release: deny}
 `)
 	got, err := p.Preview(t.Context(), db, at)
@@ -145,7 +145,7 @@ func TestPreview(t *testing.T) {
 		t.Errorf("got %v, %v, want %v", got, err, want)
 	}
 	guests := parse(t, head+`rules:
-  - {name: a, audienceGroups: [research], destinations: [main], release: automatic}
+  - {name: a, audienceGroups: [research], destinations: [central], release: automatic}
   - {name: b, uploaderGroups: [guests], release: deny}
 `)
 	got, err = guests.Preview(t.Context(), db, at)
@@ -161,7 +161,7 @@ func TestPreview(t *testing.T) {
 		t.Errorf("deny everything: got %v, %v, want %v", got, err, want)
 	}
 	// With a second provider in use, a rule for all does not release a file, and one for a group does.
-	forAll := parse(t, head+"rules: [{name: a, audienceGroups: [research], destinations: [main], release: automatic}]\n")
+	forAll := parse(t, head+"rules: [{name: a, audienceGroups: [research], destinations: [central], release: automatic}]\n")
 	for other, want := range map[string]map[Outcome]int{
 		"NULL": {AllowAutomatic: 2, RequireApproval: 2, Deny: 2, Indeterminate: 1},
 		"''":   {AllowAutomatic: 0, RequireApproval: 4, Deny: 2, Indeterminate: 1},
@@ -193,14 +193,14 @@ func TestPreviewKnowsTheMembers(t *testing.T) {
 		"INSERT INTO groups (id, name, seen) VALUES ('grp_1', 'local:a', true), ('grp_2', 'local:b', true), ('grp_3', 'local:c', true)",
 		"INSERT INTO group_members (id, group_name, user_id) VALUES ('mbr_1', 'local:a', 'usr_1'), ('mbr_2', 'local:b', 'usr_1')",
 		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_changed_at)
-			SELECT 'sub_' || g, 'usr_1', '{}', 'f', jsonb_build_object('uploader', false, 'users', '[]'::jsonb, 'groups', jsonb_build_array(g)), '{main}', now(), 'PENDING_RELEASE', now()
+			SELECT 'sub_' || g, 'usr_1', '{}', 'f', jsonb_build_object('uploader', false, 'users', '[]'::jsonb, 'groups', jsonb_build_array(g)), '{central}', now(), 'PENDING_RELEASE', now()
 			FROM unnest(ARRAY['local:b', 'local:c', 'research']) g`,
 		"INSERT INTO policy_versions (version, document) VALUES (1, '')",
 		"INSERT INTO jobs (id, submission_id, uploader, kind, scanner) SELECT 'job_' || id, id, uploader, 'scan', 'clamav' FROM submissions",
 		`INSERT INTO evidence (id, job_id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, signature_time, started_at, finished_at)
 			SELECT 'evd_' || id, 'job_' || id, 'CLEAN', '[]', '{}', repeat('a', 64), 1, '1', now(), now(), now() FROM submissions`,
 		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
-			SELECT 'evl_' || id, id, false, 1, repeat('a', 64), '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', now(), 86400 FROM submissions`,
+			SELECT 'evl_' || id, id, false, 1, repeat('a', 64), '{}', '{}', '{central}', 'REQUIRE_APPROVAL', 'default', now(), 86400 FROM submissions`,
 		"INSERT INTO evaluation_evidence (evaluation_id, evidence_id) SELECT 'evl_' || id, 'evd_' || id FROM submissions",
 	} {
 		if _, err := db.Exec(t.Context(), sql); err != nil {

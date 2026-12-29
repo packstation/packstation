@@ -1007,7 +1007,7 @@ func TestEventsOfAFile(t *testing.T) {
 	for i, name := range []string{"Report 100%.pdf", "report_2.pdf", "other.txt"} {
 		sub := fmt.Sprintf("sub_%d", i)
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, $2, '{}', $3, '{main}', now(), 'RECEIVING', now())`, sub, uploader, name); err != nil {
+			VALUES ($1, $2, '{}', $3, '{central}', now(), 'RECEIVING', now())`, sub, uploader, name); err != nil {
 			t.Fatal(err)
 		}
 		if err := audit.Record(t.Context(), db, audit.Event{Source: audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"}, Action: "submission.create", Result: audit.OK, SubmissionID: sub}); err != nil {
@@ -1032,7 +1032,7 @@ func TestEventsOfAFile(t *testing.T) {
 
 	// With very many matching files the search takes another way.
 	if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-		SELECT 'sub_more' || i, $1, '{}', 'report', '{main}', now(), 'RECEIVING', now() FROM generate_series(1, 1200) i`, uploader); err != nil {
+		SELECT 'sub_more' || i, $1, '{}', 'report', '{central}', now(), 'RECEIVING', now() FROM generate_series(1, 1200) i`, uploader); err != nil {
 		t.Fatal(err)
 	}
 	if err := audit.Record(t.Context(), db, audit.Event{Source: audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"}, Action: "submission.create", Result: audit.OK, SubmissionID: "sub_more1200"}); err != nil {

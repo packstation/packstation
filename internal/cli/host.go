@@ -76,7 +76,7 @@ func newInitCommand() *cobra.Command {
 	cmd := hostCommand(&cobra.Command{
 		Use:   "init (--admin-group NAME | --admin-user NAME)",
 		Short: "prepare a new installation",
-		Long:  "Create the default policy, and the CA for workers and proxies if keysDir is set, and grant the admin role to a group of the identity provider, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy and CA.",
+		Long:  "Create the default policy, and the CA for workers and Substations if keysDir is set, and grant the admin role to a group of the identity provider, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy and CA.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if group == "" && name == "" {
@@ -161,7 +161,7 @@ func rememberProvider(ctx context.Context, tx pgx.Tx, cfg config.Config, group s
 	return nil
 }
 
-// initKeys creates the CA for workers and proxies, and says what it did. It keeps a CA that is there.
+// initKeys creates the CA for workers and Substations, and says what it did. It keeps a CA that is there.
 func initKeys(dir string, registered bool) (string, error) {
 	if dir == "" {
 		return "", nil
@@ -186,8 +186,8 @@ func newCACommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "ca", Short: "manage the internal CA", Args: cobra.NoArgs}
 	cmd.AddCommand(hostCommand(&cobra.Command{
 		Use:   "create",
-		Short: "create the CA for workers and proxies, unless there is one",
-		Long:  "Create the CA for workers and proxies in keysDir, or keep the one that is there. packstation init does this too.\nUse it if packstation serve has to start before packstation init, for example in an init container.\nRun it after packstation migrate, as the user that runs Packstation.",
+		Short: "create the CA for workers and Substations, unless there is one",
+		Long:  "Create the CA for workers and Substations in keysDir, or keep the one that is there. packstation init does this too.\nUse it if packstation serve has to start before packstation init, for example in an init container.\nRun it after packstation migrate, as the user that runs Packstation.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, _ audit.Source, _ []string) error {
 		if cfg.KeysDir == "" {

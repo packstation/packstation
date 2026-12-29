@@ -38,7 +38,7 @@ const automatic = `
 scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}
 suspicious: review
 unknown: review
-rules: [{name: fast, audienceGroups: [research], destinations: [main], release: automatic}]
+rules: [{name: fast, audienceGroups: [research], destinations: [central], release: automatic}]
 default: approval
 expireAfter: 24h
 `
@@ -102,7 +102,7 @@ func (e env) file() (submission, key string) {
 	err := pgx.BeginFunc(ctx, e.DB, func(tx pgx.Tx) (err error) {
 		submission, err = workflow.Create(ctx, tx, workflow.Submission{
 			Source:         audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada", Source: "i"}, CorrelationID: "c"},
-			UploaderGroups: []string{"staff"}, Filename: "a.zip", Audience: &workflow.Audience{Groups: []string{"research"}}, Destinations: []string{"main"},
+			UploaderGroups: []string{"staff"}, Filename: "a.zip", Audience: &workflow.Audience{Groups: []string{"research"}}, Destinations: []string{"central"},
 		})
 		if err != nil {
 			return err
@@ -150,7 +150,7 @@ func (m *Releases) attempt(ctx context.Context, holder string) (bool, error) {
 
 func (e env) attempt(want bool) {
 	e.Helper()
-	if ok, err := e.Releases.attempt(e.Context(), "main-test"); err != nil || ok != want {
+	if ok, err := e.Releases.attempt(e.Context(), "central-test"); err != nil || ok != want {
 		e.Fatalf("the attempt returned %t, %v", ok, err)
 	}
 }
@@ -300,7 +300,7 @@ func copyAndCrash() int {
 	}
 	c.n.Store(at)
 	m := &Releases{DB: db, Queue: queue.New(db, queue.Config{Hold: time.Minute, Attempts: 5}), Quarantine: crashStore{from, c}, Store: crashStore{to, c}, Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
-	if ok, err := m.attempt(context.Background(), "main-crash"); !ok || err != nil {
+	if ok, err := m.attempt(context.Background(), "central-crash"); !ok || err != nil {
 		fmt.Fprintln(os.Stderr, "the attempt failed:", err)
 		return 1
 	}
@@ -349,7 +349,7 @@ func TestCrash(t *testing.T) {
 						// and its commit can still arrive.
 						e.wait("the next attempt", func() bool {
 							e.expire()
-							_, err := e.Releases.attempt(t.Context(), "main-next")
+							_, err := e.Releases.attempt(t.Context(), "central-next")
 							if err != nil && !errors.Is(err, queue.ErrEmpty) {
 								t.Fatal(err)
 							}
@@ -524,7 +524,7 @@ func TestTheConnectionBreaksAtTheCommit(t *testing.T) {
 			defer db.Close()
 			m := *e.Releases
 			m.DB = db
-			ok, err := m.attempt(t.Context(), "main-test")
+			ok, err := m.attempt(t.Context(), "central-test")
 			if err != nil || ok != arrives || armed.Load() {
 				t.Fatalf("attempt: %t, %v, armed: %t", ok, err, armed.Load())
 			}
@@ -589,7 +589,7 @@ func TestUnclearCommit(t *testing.T) {
 			defer db.Close()
 			m := *e.Releases
 			m.DB = db
-			if ok, err := m.attempt(t.Context(), "main-test"); err != nil || ok == away || armed.Load() {
+			if ok, err := m.attempt(t.Context(), "central-test"); err != nil || ok == away || armed.Load() {
 				t.Fatalf("the attempt returned %t, %v, armed: %t", ok, err, armed.Load())
 			}
 			e.wait("the commit", func() bool { return e.state(submission) == "RELEASED" })
@@ -719,7 +719,7 @@ func TestTheHoldOfACopy(t *testing.T) {
 		m := *e.Releases
 		m.Store = store
 		var work sync.WaitGroup
-		work.Go(func() { _, _ = m.attempt(t.Context(), "main-test") })
+		work.Go(func() { _, _ = m.attempt(t.Context(), "central-test") })
 		<-started
 		begin := time.Now()
 		for range 5 { // longer than the hold
@@ -748,7 +748,7 @@ func TestTheHoldOfACopy(t *testing.T) {
 		m.Log = slog.New(slog.NewTextHandler(&log, nil))
 		var ok bool
 		done := make(chan struct{})
-		go func() { defer close(done); ok, _ = m.attempt(t.Context(), "main-slow") }()
+		go func() { defer close(done); ok, _ = m.attempt(t.Context(), "central-slow") }()
 		<-started
 		e.expire()
 		e.attempt(true) // by another server
@@ -797,7 +797,7 @@ func TestWrongClock(t *testing.T) {
 				return errors.Join(ctx.Err(), e.Store.Create(ctx, key, r))
 			}}
 			begin := time.Now()
-			ok, err := m.attempt(t.Context(), "main-test")
+			ok, err := m.attempt(t.Context(), "central-test")
 			if e.state(submission) != "RELEASED" {
 				skipIfClockSet(t, begin)
 			}
@@ -855,7 +855,7 @@ func TestFailedExtensions(t *testing.T) {
 					return e.Store.Create(ctx, key, r)
 				}
 			}}
-			if _, err := m.attempt(t.Context(), "main-test"); err != nil {
+			if _, err := m.attempt(t.Context(), "central-test"); err != nil {
 				t.Fatal(err)
 			}
 			if name == "all" {
@@ -890,7 +890,7 @@ func TestSlowExtension(t *testing.T) {
 		return ctx.Err()
 	}}
 	begin := time.Now()
-	if _, err := m.attempt(t.Context(), "main-test"); err != nil {
+	if _, err := m.attempt(t.Context(), "central-test"); err != nil {
 		t.Fatal(err)
 	}
 	// Asked for after a third of the first hold, so the job ends one hold later. From the answer, it would be 1.5 s more.
@@ -908,12 +908,12 @@ func TestOnlyTheHolderRecords(t *testing.T) {
 	m.Store = &faulty{Store: e.Store, create: func(ctx context.Context, key string, r io.Reader) error {
 		err := e.Store.Create(ctx, key, r)
 		e.expire()
-		if _, err := e.Queue.TakeRelease(ctx, "main-other"); err != nil { // and it is still copying
+		if _, err := e.Queue.TakeRelease(ctx, "central-other"); err != nil { // and it is still copying
 			t.Error(err)
 		}
 		return err
 	}}
-	if _, err := m.attempt(t.Context(), "main-slow"); err != nil {
+	if _, err := m.attempt(t.Context(), "central-slow"); err != nil {
 		t.Fatal(err)
 	}
 	if e.state(submission) != "RELEASING" || len(e.files()) != 0 {
@@ -1008,7 +1008,7 @@ func TestRestoreDuringACopy(t *testing.T) {
 				}
 				return err
 			}}
-			if _, err := m.attempt(t.Context(), "main-test"); err != nil {
+			if _, err := m.attempt(t.Context(), "central-test"); err != nil {
 				t.Fatal(err)
 			}
 			got := e.value("SELECT concat_ws(' ', s.state, j.status, (SELECT count(*) FROM releases), s.state_reason) FROM submissions s JOIN jobs j ON j.submission_id = s.id AND j.kind = 'release' WHERE s.id = $1", submission)
@@ -1030,7 +1030,7 @@ func TestRestoreModeDuringACopy(t *testing.T) {
 		e.exec("UPDATE instance SET restored_at = clock_timestamp()")
 		return err
 	}}
-	if ok, err := m.attempt(t.Context(), "main-test"); !ok || err != nil { // the stores work
+	if ok, err := m.attempt(t.Context(), "central-test"); !ok || err != nil { // the stores work
 		t.Fatalf("the attempt returned %t, %v", ok, err)
 	}
 	got := e.value("SELECT concat_ws(' ', s.state, j.status, j.attempts - j.returned, (SELECT count(*) FROM releases)) FROM submissions s JOIN jobs j ON j.submission_id = s.id AND j.kind = 'release' WHERE s.id = $1", submission)
@@ -1051,7 +1051,7 @@ func TestExpiryDuringACopy(t *testing.T) {
 		dbtest.AsOwner(t, e.DB, "UPDATE authorizations SET expires_at = clock_timestamp()")
 		return err
 	}}
-	if ok, err := m.attempt(t.Context(), "main-test"); !ok || err != nil { // the stores work
+	if ok, err := m.attempt(t.Context(), "central-test"); !ok || err != nil { // the stores work
 		t.Fatalf("the attempt returned %t, %v", ok, err)
 	}
 	got := e.value("SELECT concat_ws(' ', s.state, j.status, j.attempts, s.state_reason) FROM submissions s JOIN jobs j ON j.submission_id = s.id AND j.kind = 'release' WHERE s.id = $1", submission)
@@ -1075,7 +1075,7 @@ func TestCleanDuringACopy(t *testing.T) {
 	m.Store = &faulty{Store: e.Store, create: func(ctx context.Context, key string, r io.Reader) error {
 		return e.Store.Create(ctx, key, io.MultiReader(r, clean)) // not complete yet
 	}, open: func(r io.Reader) io.Reader { return io.MultiReader(r, clean) }}
-	if ok, err := m.attempt(t.Context(), "main-test"); !ok || err != nil {
+	if ok, err := m.attempt(t.Context(), "central-test"); !ok || err != nil {
 		t.Fatalf("the attempt returned %t, %v", ok, err)
 	}
 	e.released(submission)

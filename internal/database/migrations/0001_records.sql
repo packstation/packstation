@@ -133,7 +133,7 @@ CREATE TABLE idempotency_keys (
 );
 CREATE INDEX ON idempotency_keys (created_at);
 
--- People who sign in with a password, on the main instance only. Their issuer is "local", and the subject is their username.
+-- People who sign in with a password, on Central Packstation only. Their issuer is "local", and the subject is their username.
 CREATE TABLE local_users (
     user_id          text PRIMARY KEY REFERENCES users,
     setup_hash       bytea UNIQUE,         -- SHA-256 of the setup code. Null: it was used.
@@ -198,10 +198,10 @@ CREATE TABLE service_tokens (
 );
 CREATE INDEX ON service_tokens (user_id, created_at, id);
 
--- Workers and proxies. The record stays after a removal, because events and evidence name it.
+-- Workers and Substations. The record stays after a removal, because events and evidence name it.
 CREATE TABLE components (
     id                     text PRIMARY KEY,
-    kind                   text NOT NULL CHECK (kind IN ('worker', 'proxy')),
+    kind                   text NOT NULL CHECK (kind IN ('worker', 'substation')),
     name                   text NOT NULL,
     scanners               text[] NOT NULL, -- whose jobs a worker gets
     created_at             timestamptz NOT NULL,
@@ -412,7 +412,7 @@ CREATE TABLE audit_events (
     seq            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     id             text NOT NULL UNIQUE,
     time           timestamptz NOT NULL,
-    actor_type     text NOT NULL CHECK (actor_type IN ('user', 'worker', 'proxy', 'system', 'operator')),
+    actor_type     text NOT NULL CHECK (actor_type IN ('user', 'worker', 'substation', 'system', 'operator')),
     actor_id       text,
     actor_name     text,
     actor_source   text, -- where a user signed in

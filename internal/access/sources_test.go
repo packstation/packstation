@@ -44,7 +44,7 @@ func TestSourceNotInUse(t *testing.T) {
 	insert := func(name, uploader string, at Limit) {
 		t.Helper()
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at, responsible_groups, responsible_users)
-			VALUES ($1, $2, '{}', 'f', '{main}', now(), 'PENDING_RELEASE', now(), $3, $4)`, name, uploader, append([]string{}, at.Groups...), append([]string{}, at.Users...)); err != nil {
+			VALUES ($1, $2, '{}', 'f', '{central}', now(), 'PENDING_RELEASE', now(), $3, $4)`, name, uploader, append([]string{}, at.Groups...), append([]string{}, at.Users...)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -217,7 +217,7 @@ func TestMoveSource(t *testing.T) {
 		"for-eve": service(t, db, "for-eve", Limit{Groups: []string{"local:eve"}}).ID, "for-ops": service(t, db, "for-ops", Limit{Groups: []string{"ops"}}).ID,
 	} {
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, $2, '{}', 'f', '{main}', now(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
+			VALUES ($1, $2, '{}', 'f', '{central}', now(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -365,7 +365,7 @@ func TestReplaceSource(t *testing.T) {
 				groups = []string{"ops"}
 			}
 			if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, responsible_groups, filename, requested_destinations, created_at, state, state_changed_at)
-				VALUES ($1, $2, '{}', $3, 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+"-"+name, uploader, groups); err != nil {
+				VALUES ($1, $2, '{}', $3, 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+"-"+name, uploader, groups); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -499,7 +499,7 @@ func TestSourceOfAConnectedAccount(t *testing.T) {
 			for name, user := range local {
 				for id, uploader := range map[string]string{name: user, "user-" + name: accounts["user-"+name], "group-" + name: accounts["group-"+name]} {
 					if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-						VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, id, uploader); err != nil {
+						VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, id, uploader); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -583,7 +583,7 @@ func TestReleaserWithAConnectedAccount(t *testing.T) {
 				t.Helper()
 				files = append(files, id)
 				if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-					VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, id, uploader); err != nil {
+					VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, id, uploader); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -650,7 +650,7 @@ func TestReleaserWithAConnectedAccount(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ('x', $1, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, carl); err != nil {
+			VALUES ('x', $1, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, carl); err != nil {
 			t.Fatal(err)
 		}
 		list := func(what, want string) {

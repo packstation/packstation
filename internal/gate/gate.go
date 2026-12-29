@@ -1,4 +1,4 @@
-// Package gate passes the connections of a worker on to the main instance, and to nothing else. TLS stays between the two:
+// Package gate passes the connections of a worker on to Central Packstation, and to nothing else. TLS stays between the two:
 // the gate has no key, and cannot read what it passes on.
 package gate
 
@@ -66,18 +66,18 @@ type gate struct {
 // pass connects client to the target, and returns when both directions have ended.
 func (g *gate) pass(ctx context.Context, client net.Conn) {
 	defer client.Close() //nolint:errcheck // nothing is left to do
-	main, err := dialTarget(ctx, g.target)
+	central, err := dialTarget(ctx, g.target)
 	if ctx.Err() == nil {
 		g.report(err)
 	}
 	if err != nil {
 		return
 	}
-	defer main.Close() //nolint:errcheck // nothing is left to do
-	closeBoth := func() { _, _ = client.Close(), main.Close() }
+	defer central.Close() //nolint:errcheck // nothing is left to do
+	closeBoth := func() { _, _ = client.Close(), central.Close() }
 	defer context.AfterFunc(ctx, closeBoth)()
 	var both sync.WaitGroup
-	for _, d := range []struct{ from, to net.Conn }{{client, main}, {main, client}} {
+	for _, d := range []struct{ from, to net.Conn }{{client, central}, {central, client}} {
 		both.Go(func() {
 			// One side can close for writing and still wait for an answer.
 			if _, err := io.Copy(d.to, d.from); err != nil || closeWrite(d.to) != nil {
@@ -90,15 +90,15 @@ func (g *gate) pass(ctx context.Context, client net.Conn) {
 
 func closeWrite(c net.Conn) error { return c.(*net.TCPConn).CloseWrite() }
 
-// report logs that the main instance is away or back, and not each connection.
+// report logs that Central Packstation is away or back, and not each connection.
 func (g *gate) report(err error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch {
 	case err != nil && !g.away:
-		g.log.Error("the main instance is not reachable", "error", err)
+		g.log.Error("Central Packstation is not reachable", "error", err)
 	case err == nil && g.away:
-		g.log.Info("the main instance is reachable again")
+		g.log.Info("Central Packstation is reachable again")
 	}
 	g.away = err != nil
 }

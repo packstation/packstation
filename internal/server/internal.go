@@ -37,7 +37,7 @@ const maxJoins = 2
 type InternalOptions struct {
 	DB *pgxpool.Pool // with InternalConns connections, not the pool of the public port
 	CA *pki.CA
-	// Jobs is how long and how often a scan is tried, as for the queue of the main instance.
+	// Jobs is how long and how often a scan is tried, as for the queue of Central Packstation.
 	Jobs  queue.Config
 	Store storage.Store // the quarantine
 	Log   *slog.Logger
@@ -46,7 +46,7 @@ type InternalOptions struct {
 	checkEvery time.Duration // for tests
 }
 
-// internal is the port for workers and proxies. It has no endpoint for users, and the public port has none of these.
+// internal is the port for workers and Substations. It has no endpoint for users, and the public port has none of these.
 type internal struct {
 	api         // for the answers
 	jobs        *queue.Queue

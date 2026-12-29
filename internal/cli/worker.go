@@ -24,8 +24,8 @@ func newWorkerCommand() *cobra.Command {
 	var path string
 	cmd := &cobra.Command{
 		Use:   "worker",
-		Short: "scan files for a main instance",
-		Long:  "Scan files for a main instance with ClamAV. Register the worker there first, and start this command with its join token.",
+		Short: "scan files for Central Packstation",
+		Long:  "Scan files for Central Packstation with ClamAV. Register the worker there first, and start this command with its join token.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := config.Load(path, os.LookupEnv)
@@ -57,26 +57,26 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	starting, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
-	main, err := link.Open(starting, link.Options{URL: c.URL, Dir: c.Dir, Token: c.JoinToken, Log: log})
+	central, err := link.Open(starting, link.Options{URL: c.URL, Dir: c.Dir, Token: c.JoinToken, Log: log})
 	if err != nil {
 		return err
 	}
-	defer main.Close() //nolint:errcheck // the process ends
-	if !slices.Contains(main.Scanners(), engine.Name()) {
-		return fmt.Errorf("the worker %s is not registered for the scanner %s: remove it and register it again", main.Name(), engine.Name())
+	defer central.Close() //nolint:errcheck // the process ends
+	if !slices.Contains(central.Scanners(), engine.Name()) {
+		return fmt.Errorf("the worker %s is not registered for the scanner %s: remove it and register it again", central.Name(), engine.Name())
 	}
-	log.Info("worker started", "name", main.Name(), "version", Version)
+	log.Info("worker started", "name", central.Name(), "version", Version)
 	var renewing sync.WaitGroup
 	defer renewing.Wait()
-	renewing.Go(func() { main.Run(ctx) })
-	w := &worker.Worker{Main: main, Engine: engine, Parallel: int(c.Parallel), ScanTime: c.MaxScanTime, Version: Version, Log: log}
+	renewing.Go(func() { central.Run(ctx) })
+	w := &worker.Worker{Central: central, Engine: engine, Parallel: int(c.Parallel), ScanTime: c.MaxScanTime, Version: Version, Log: log}
 	if measured == nil {
 		w.Run(ctx)
 		return nil
 	}
 	log.Info("listening for metrics", "address", measured.Addr().String())
 	show := func(_ context.Context, p *metrics.Page) {
-		metrics.Certificates(p, map[string]time.Time{"worker": main.Expires()})
+		metrics.Certificates(p, map[string]time.Time{"worker": central.Expires()})
 		w.Metrics(p)
 	}
 	return together(ctx,

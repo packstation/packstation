@@ -42,7 +42,7 @@ func receiving(t *testing.T) (*Submissions, access.User, string) {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-		VALUES ('sub_1', 'usr_1', '{}', 'f', '{main}', now(), 'RECEIVING', now())`); err != nil {
+		VALUES ('sub_1', 'usr_1', '{}', 'f', '{central}', now(), 'RECEIVING', now())`); err != nil {
 		t.Fatal(err)
 	}
 	return &Submissions{DB: db, Store: store, Log: slog.New(slog.DiscardHandler), MaxBytes: 100, MaxOpen: 10, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 100}, access.User{ID: "usr_1", Permissions: []access.Permission{access.SubmissionsReadOwn}}, "sub_1"
@@ -255,7 +255,7 @@ func TestNoDeadlineAfterARead(t *testing.T) {
 func TestCancelLateStopsTheUpload(t *testing.T) {
 	m, user, _ := receiving(t)
 	if _, err := m.DB.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-		VALUES ('sub_late', 'usr_1', '{}', 'f', '{main}', now() - interval '61 minutes', 'RECEIVING', now())`); err != nil {
+		VALUES ('sub_late', 'usr_1', '{}', 'f', '{central}', now() - interval '61 minutes', 'RECEIVING', now())`); err != nil {
 		t.Fatal(err)
 	}
 	stopped := 0
@@ -534,7 +534,7 @@ func TestStoredBytesOfOthersCount(t *testing.T) {
 	m.MaxTotalBytes = 8
 	if _, err := m.DB.Exec(t.Context(), `INSERT INTO users (id, issuer, subject, name) VALUES ('usr_2', 'i', 'bob', 'Bob');
 		INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-		VALUES ('sub_2', 'usr_2', '{}', 'f', '{main}', now(), 'RECEIVING', now())`); err != nil {
+		VALUES ('sub_2', 'usr_2', '{}', 'f', '{central}', now(), 'RECEIVING', now())`); err != nil {
 		t.Fatal(err)
 	}
 	content := Content{Body: strings.NewReader("12345"), Length: 5, Deadline: func(time.Time) {}}

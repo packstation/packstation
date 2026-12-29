@@ -84,7 +84,7 @@ func (e env) fileOf(groupsUnknown bool, audience *workflow.Audience, scanners ..
 	e.in(func(tx pgx.Tx) (err error) {
 		submission, err = workflow.Create(e.Context(), tx, workflow.Submission{
 			Source:         audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Name: "Ada", Source: "i"}, CorrelationID: "c"},
-			UploaderGroups: []string{"staff"}, GroupsUnknown: groupsUnknown, Filename: "a.zip", Audience: audience, Destinations: []string{"main"},
+			UploaderGroups: []string{"staff"}, GroupsUnknown: groupsUnknown, Filename: "a.zip", Audience: audience, Destinations: []string{"central"},
 		})
 		if err != nil {
 			return err
@@ -132,7 +132,7 @@ func (e env) state(submission, want string) {
 	}
 }
 
-const automatic = "rules: [{name: fast, audienceGroups: [research], destinations: [main], release: automatic}]\n"
+const automatic = "rules: [{name: fast, audienceGroups: [research], destinations: [central], release: automatic}]\n"
 
 // Without a person, the time in the policy says when the release ends, counted from the decision.
 func TestAutomaticReleasesEnd(t *testing.T) {
@@ -219,7 +219,7 @@ func TestNoRuleReleasesAFileFromBeforeARestore(t *testing.T) {
 // The mark of the submission reaches the policy and is stored with the evaluation. The members of a group of
 // Packstation count as they are at that moment.
 func TestUnknownGroupsOfTheUploader(t *testing.T) {
-	e := setup(t, "clamav", "rules: [{name: no, uploaderGroups: ['local:guests'], release: deny}, {name: fast, audienceGroups: [research], destinations: [main], release: automatic}]\n")
+	e := setup(t, "clamav", "rules: [{name: no, uploaderGroups: ['local:guests'], release: deny}, {name: fast, audienceGroups: [research], destinations: [central], release: automatic}]\n")
 	e.exec("INSERT INTO groups (id, name, seen) VALUES ('grp_1', 'local:guests', false), ('grp_2', 'partners', false)")
 	upload := func(unknown bool, state, want string) {
 		t.Helper()
@@ -264,7 +264,7 @@ func TestWhatIsStored(t *testing.T) {
 	if got := text(t, e.DB, `
 		SELECT concat_ws('|', for_release, policy_version, uploader_groups, group_members, audience->'groups', destinations, reason_scanner, valid_until > now() + interval '71 hours',
 			(SELECT count(*) FROM evaluation_evidence WHERE evaluation_id = e.id)) FROM evaluations e WHERE submission_id = $1`, sub); got !=
-		`f|1|{staff}|{"local:team": {"users": ["usr_1"], "groups": []}, "local:guests": {"users": [], "groups": []}}|["local:team"]|{main}|clamav|t|1` {
+		`f|1|{staff}|{"local:team": {"users": ["usr_1"], "groups": []}, "local:guests": {"users": [], "groups": []}}|["local:team"]|{central}|clamav|t|1` {
 		t.Errorf("evaluation: %s", got)
 	}
 	if got := text(t, e.DB, `

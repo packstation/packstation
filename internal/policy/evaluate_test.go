@@ -40,7 +40,7 @@ func groups(names ...string) *workflow.Audience { return &workflow.Audience{Grou
 
 const (
 	denyExternal = "rules: [{name: never-external, audienceGroups: [external], release: deny}]\n"
-	autoStaff    = "rules: [{name: staff, uploaderGroups: [staff], audienceGroups: [research, lab], destinations: [main, zone], release: automatic}]\n"
+	autoStaff    = "rules: [{name: staff, uploaderGroups: [staff], audienceGroups: [research, lab], destinations: [central, zone], release: automatic}]\n"
 )
 
 // both is a policy that requires two scanners, with this age of the signatures for the second one.
@@ -127,12 +127,12 @@ func TestTheOrder(t *testing.T) {
 		{"5 a deny rule after an automatic one", head + autoStaff + "  # the same document\n", []Evidence{scan("clamav", "CLEAN")}, "ALLOW_AUTOMATIC rule staff"},
 		{"5 deny comes first", head + strings.Replace(autoStaff, "}]", "}, {name: no, release: deny}]", 1), []Evidence{scan("clamav", "CLEAN")}, "DENY rule no"},
 		{"6 automatic", head + autoStaff, []Evidence{scan("clamav", "CLEAN")}, "ALLOW_AUTOMATIC rule staff"},
-		{"6 the first rule", head + strings.Replace(autoStaff, "[{", "[{name: ask, audienceGroups: [research], destinations: [main], release: approval}, {", 1), []Evidence{scan("clamav", "CLEAN")}, "REQUIRE_APPROVAL rule ask"},
+		{"6 the first rule", head + strings.Replace(autoStaff, "[{", "[{name: ask, audienceGroups: [research], destinations: [central], release: approval}, {", 1), []Evidence{scan("clamav", "CLEAN")}, "REQUIRE_APPROVAL rule ask"},
 		{"7 approval", head, []Evidence{scan("clamav", "CLEAN")}, "REQUIRE_APPROVAL default "},
 		{"7 deny", defaultDeny(head), []Evidence{scan("clamav", "CLEAN")}, "DENY default "},
 	} {
 		p := parse(t, tt.policy)
-		in := Input{Evidence: tt.evidence, Uploader: "usr_1", UploaderGroups: []string{"staff"}, Audience: groups("research"), Destinations: []string{"main"}, At: now}
+		in := Input{Evidence: tt.evidence, Uploader: "usr_1", UploaderGroups: []string{"staff"}, Audience: groups("research"), Destinations: []string{"central"}, At: now}
 		d := p.Evaluate(in)
 		if got := string(d.Outcome) + " " + d.Code + " " + d.Scanner + d.Rule; got != tt.want {
 			t.Errorf("%s: got %q, want %q", tt.name, got, tt.want)
@@ -152,7 +152,7 @@ func TestRules(t *testing.T) {
 	me := &workflow.Audience{Uploader: true}
 	byID := &workflow.Audience{Users: []string{"usr_1"}} // the uploader, named as a user
 	user := &workflow.Audience{Users: []string{"usr_2"}}
-	main := []string{"main"}
+	central := []string{"central"}
 	for _, tt := range []struct {
 		name         string
 		rule         string
@@ -160,43 +160,43 @@ func TestRules(t *testing.T) {
 		destinations []string
 		match        bool
 	}{
-		{"deny: the group", "audienceGroups: [external], release: deny", groups("external"), main, true},
-		{"deny: one more group does not avoid it", "audienceGroups: [external], release: deny", groups("research", "external"), main, true},
-		{"deny: the uploader too does not avoid it", "audienceGroups: [external], release: deny", &workflow.Audience{Uploader: true, Users: []string{"usr_2"}, Groups: []string{"external"}}, main, true},
-		{"deny: one more destination does not avoid it", "audienceGroups: [external], destinations: [zone, lab], release: deny", groups("external"), []string{"main", "zone"}, true},
-		{"deny: another group", "audienceGroups: [external], release: deny", groups("research"), main, false},
-		{"deny: upper case is another group", "audienceGroups: [external], release: deny", groups("External"), main, false},
-		{"deny: another destination", "audienceGroups: [external], destinations: [zone], release: deny", groups("external"), main, false},
-		{"deny: no audience asked for yet", "audienceGroups: [external], release: deny", nil, main, false},
+		{"deny: the group", "audienceGroups: [external], release: deny", groups("external"), central, true},
+		{"deny: one more group does not avoid it", "audienceGroups: [external], release: deny", groups("research", "external"), central, true},
+		{"deny: the uploader too does not avoid it", "audienceGroups: [external], release: deny", &workflow.Audience{Uploader: true, Users: []string{"usr_2"}, Groups: []string{"external"}}, central, true},
+		{"deny: one more destination does not avoid it", "audienceGroups: [external], destinations: [zone, lab], release: deny", groups("external"), []string{"central", "zone"}, true},
+		{"deny: another group", "audienceGroups: [external], release: deny", groups("research"), central, false},
+		{"deny: upper case is another group", "audienceGroups: [external], release: deny", groups("External"), central, false},
+		{"deny: another destination", "audienceGroups: [external], destinations: [zone], release: deny", groups("external"), central, false},
+		{"deny: no audience asked for yet", "audienceGroups: [external], release: deny", nil, central, false},
 		{"deny: a rule for a destination only", "destinations: [zone], release: deny", nil, []string{"zone"}, true},
-		{"deny: a rule for everything", "release: deny", nil, main, true},
-		{"deny: fields that are false are not given", "uploader: false, users: false, release: deny", groups("research"), main, true},
-		{"deny: users", "users: true, release: deny", user, main, true},
-		{"deny: users, but only groups asked for", "users: true, release: deny", groups("research"), main, false},
-		{"deny: the uploader", "uploader: true, release: deny", me, main, true},
-		{"deny: the uploader, named by ID", "uploader: true, release: deny", byID, main, true},
-		{"deny: the uploader, but another user asked for", "uploader: true, release: deny", user, main, false},
-		{"deny: group of the uploader", "uploaderGroups: [guests, staff], release: deny", groups("research"), main, true},
-		{"deny: another group of uploaders", "uploaderGroups: [guests], release: deny", groups("research"), main, false},
+		{"deny: a rule for everything", "release: deny", nil, central, true},
+		{"deny: fields that are false are not given", "uploader: false, users: false, release: deny", groups("research"), central, true},
+		{"deny: users", "users: true, release: deny", user, central, true},
+		{"deny: users, but only groups asked for", "users: true, release: deny", groups("research"), central, false},
+		{"deny: the uploader", "uploader: true, release: deny", me, central, true},
+		{"deny: the uploader, named by ID", "uploader: true, release: deny", byID, central, true},
+		{"deny: the uploader, but another user asked for", "uploader: true, release: deny", user, central, false},
+		{"deny: group of the uploader", "uploaderGroups: [guests, staff], release: deny", groups("research"), central, true},
+		{"deny: another group of uploaders", "uploaderGroups: [guests], release: deny", groups("research"), central, false},
 
-		{"automatic: everything is listed", "audienceGroups: [a, b], destinations: [main, zone], release: automatic", groups("b"), main, true},
-		{"automatic: one group more", "audienceGroups: [a, b], destinations: [main], release: automatic", groups("a", "c"), main, false},
-		{"automatic: one destination more", "audienceGroups: [a], destinations: [main], release: automatic", groups("a"), []string{"main", "zone"}, false},
-		{"automatic: the uploader is not listed", "audienceGroups: [a], destinations: [main], release: automatic", &workflow.Audience{Uploader: true, Groups: []string{"a"}}, main, false},
-		{"automatic: the uploader is listed", "uploader: true, destinations: [main], release: automatic", me, main, true},
-		{"automatic: users are not listed", "audienceGroups: [a], uploader: true, destinations: [main], release: automatic", user, main, false},
-		{"automatic: users are listed", "users: true, destinations: [main], release: automatic", user, main, true},
-		{"automatic: the uploader by ID needs both", "users: true, destinations: [main], release: automatic", byID, main, false},
-		{"automatic: no audience", "audienceGroups: [a], destinations: [main], release: automatic", nil, main, false},
-		{"automatic: an empty audience", "audienceGroups: [a], destinations: [main], release: automatic", &workflow.Audience{}, main, false},
-		{"automatic: another uploader", "uploaderGroups: [guests], audienceGroups: [a], destinations: [main], release: automatic", groups("a"), main, false},
+		{"automatic: everything is listed", "audienceGroups: [a, b], destinations: [central, zone], release: automatic", groups("b"), central, true},
+		{"automatic: one group more", "audienceGroups: [a, b], destinations: [central], release: automatic", groups("a", "c"), central, false},
+		{"automatic: one destination more", "audienceGroups: [a], destinations: [central], release: automatic", groups("a"), []string{"central", "zone"}, false},
+		{"automatic: the uploader is not listed", "audienceGroups: [a], destinations: [central], release: automatic", &workflow.Audience{Uploader: true, Groups: []string{"a"}}, central, false},
+		{"automatic: the uploader is listed", "uploader: true, destinations: [central], release: automatic", me, central, true},
+		{"automatic: users are not listed", "audienceGroups: [a], uploader: true, destinations: [central], release: automatic", user, central, false},
+		{"automatic: users are listed", "users: true, destinations: [central], release: automatic", user, central, true},
+		{"automatic: the uploader by ID needs both", "users: true, destinations: [central], release: automatic", byID, central, false},
+		{"automatic: no audience", "audienceGroups: [a], destinations: [central], release: automatic", nil, central, false},
+		{"automatic: an empty audience", "audienceGroups: [a], destinations: [central], release: automatic", &workflow.Audience{}, central, false},
+		{"automatic: another uploader", "uploaderGroups: [guests], audienceGroups: [a], destinations: [central], release: automatic", groups("a"), central, false},
 
-		{"deny: no destination by mistake", "audienceGroups: [a], destinations: [main], release: deny", groups("a"), nil, true},
-		{"automatic: no destination by mistake", "audienceGroups: [a], destinations: [main], release: automatic", groups("a"), nil, false},
-		{"approval: no destination by mistake", "audienceGroups: [a], destinations: [main], release: approval", groups("a"), []string{}, false},
+		{"deny: no destination by mistake", "audienceGroups: [a], destinations: [central], release: deny", groups("a"), nil, true},
+		{"automatic: no destination by mistake", "audienceGroups: [a], destinations: [central], release: automatic", groups("a"), nil, false},
+		{"approval: no destination by mistake", "audienceGroups: [a], destinations: [central], release: approval", groups("a"), []string{}, false},
 
-		{"approval: no audience", "audienceGroups: [a], destinations: [main], release: approval", nil, main, true},
-		{"approval: one group more", "audienceGroups: [a], destinations: [main], release: approval", groups("a", "b"), main, false},
+		{"approval: no audience", "audienceGroups: [a], destinations: [central], release: approval", nil, central, true},
+		{"approval: one group more", "audienceGroups: [a], destinations: [central], release: approval", groups("a", "b"), central, false},
 	} {
 		p := parse(t, head+"rules: [{name: r, "+tt.rule+"}]\n")
 		in := Input{Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", UploaderGroups: []string{"staff"}, Audience: tt.audience, Destinations: tt.destinations, At: now}
@@ -233,13 +233,13 @@ func TestMembers(t *testing.T) {
 		{"local:a", "local:left-out", true}, // by mistake
 		{"local:left-out", "research", true},
 	} {
-		in := Input{Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", Audience: groups("other", tt.asked), Members: members, Destinations: []string{"main"}, At: now}
+		in := Input{Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", Audience: groups("other", tt.asked), Members: members, Destinations: []string{"central"}, At: now}
 		if d := parse(t, head+"rules: [{name: r, audienceGroups: ["+tt.of+"], release: deny}]\n").Evaluate(in); (d.Outcome == Deny) != tt.denied {
 			t.Errorf("deny %s, asked for %s: %+v", tt.of, tt.asked, d)
 		}
 		// What is allowed is only the group itself.
 		in.Audience = groups(tt.asked)
-		if d := parse(t, head+"rules: [{name: r, audienceGroups: ["+tt.of+"], destinations: [main], release: automatic}]\n").Evaluate(in); (d.Outcome == AllowAutomatic) != (tt.of == tt.asked) {
+		if d := parse(t, head+"rules: [{name: r, audienceGroups: ["+tt.of+"], destinations: [central], release: automatic}]\n").Evaluate(in); (d.Outcome == AllowAutomatic) != (tt.of == tt.asked) {
 			t.Errorf("allow %s, asked for %s: %+v", tt.of, tt.asked, d)
 		}
 	}
@@ -254,10 +254,10 @@ func TestUnknownGroupsOfTheUploader(t *testing.T) {
 	}
 	const (
 		deny      = "{name: no, uploaderGroups: [%s], release: deny}"
-		ask       = "{name: ask, uploaderGroups: [%s], audienceGroups: [research], destinations: [main], release: approval}"
-		auto      = "{name: fast, audienceGroups: [research], destinations: [main], release: automatic}"
-		all       = "{name: all, audienceGroups: [research], destinations: [main], release: approval}"
-		autoStaff = "{name: staff, uploaderGroups: [staff], audienceGroups: [research], destinations: [main], release: automatic}"
+		ask       = "{name: ask, uploaderGroups: [%s], audienceGroups: [research], destinations: [central], release: approval}"
+		auto      = "{name: fast, audienceGroups: [research], destinations: [central], release: automatic}"
+		all       = "{name: all, audienceGroups: [research], destinations: [central], release: approval}"
+		autoStaff = "{name: staff, uploaderGroups: [staff], audienceGroups: [research], destinations: [central], release: automatic}"
 		held      = "REQUIRE_APPROVAL uploader_groups_unknown "
 		released  = "ALLOW_AUTOMATIC rule fast"
 	)
@@ -290,7 +290,7 @@ func TestUnknownGroupsOfTheUploader(t *testing.T) {
 		{"approval before, a group with only users", head, []string{of(ask, "local:users"), auto}, clean, released},
 		{"approval before, a group that the uploader is in anyway", head, []string{of(ask, "local:mine"), auto}, clean, "REQUIRE_APPROVAL rule ask"},
 		{"approval before, another audience", head, []string{strings.Replace(of(ask, "external"), "research", "lab", 1), auto}, clean, released},
-		{"approval before, another destination", head, []string{strings.Replace(of(ask, "external"), "main", "zone", 1), auto}, clean, released},
+		{"approval before, another destination", head, []string{strings.Replace(of(ask, "external"), "central", "zone", 1), auto}, clean, released},
 		{"approval after", head, []string{auto, of(ask, "external")}, clean, released},
 
 		{"an automatic rule gives no right", head, []string{autoStaff}, clean, "REQUIRE_APPROVAL default "},
@@ -311,7 +311,7 @@ func TestUnknownGroupsOfTheUploader(t *testing.T) {
 		p := parse(t, tt.head+"rules: ["+strings.Join(tt.rules, ", ")+"]\n")
 		in := Input{
 			Evidence: []Evidence{tt.evidence}, Uploader: "usr_1", UploaderGroups: []string{"local:everyone", "local:mine"}, UploaderGroupsUnknown: true,
-			Audience: groups("research"), Members: members, Destinations: []string{"main"}, At: now,
+			Audience: groups("research"), Members: members, Destinations: []string{"central"}, At: now,
 		}
 		unknown, known, differs := strings.Cut(tt.want, "/")
 		if !differs {
@@ -329,7 +329,7 @@ func TestUnknownGroupsOfTheUploader(t *testing.T) {
 
 // Only the groups of the provider of the uploader are unknown.
 func TestUnknownGroupsOfOneProvider(t *testing.T) {
-	p := parse(t, head+"rules: [{name: no, uploaderGroups: ['first:external', 'local:mixed'], release: deny}, {name: fast, audienceGroups: [research], destinations: [main], release: automatic}]\n")
+	p := parse(t, head+"rules: [{name: no, uploaderGroups: ['first:external', 'local:mixed'], release: deny}, {name: fast, audienceGroups: [research], destinations: [central], release: automatic}]\n")
 	for _, tt := range []struct {
 		name    string
 		sources []string
@@ -344,7 +344,7 @@ func TestUnknownGroupsOfOneProvider(t *testing.T) {
 	} {
 		d := p.Evaluate(Input{
 			Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", UploaderGroupsUnknown: true, UploaderSources: tt.sources, Prefixes: []string{"", "first:"},
-			Audience: groups("research"), Members: map[string]access.MemberList{"local:mixed": {Groups: []string{tt.member}}}, Destinations: []string{"main"}, At: now,
+			Audience: groups("research"), Members: map[string]access.MemberList{"local:mixed": {Groups: []string{tt.member}}}, Destinations: []string{"central"}, At: now,
 		})
 		if d.Outcome != tt.want {
 			t.Errorf("%s: %s, want %s", tt.name, d.Outcome, tt.want)
@@ -355,8 +355,8 @@ func TestUnknownGroupsOfOneProvider(t *testing.T) {
 // With several providers, only a rule for certain groups releases a file. Everything else is the same.
 func TestRulesWithSeveralSources(t *testing.T) {
 	const (
-		auto  = "{name: fast, audienceGroups: [research], destinations: [main], release: automatic}"
-		some  = "{name: some, uploaderGroups: [%s], audienceGroups: [research], destinations: [main], release: automatic}"
+		auto  = "{name: fast, audienceGroups: [research], destinations: [central], release: automatic}"
+		some  = "{name: some, uploaderGroups: [%s], audienceGroups: [research], destinations: [central], release: automatic}"
 		held  = "REQUIRE_APPROVAL rule_for_everyone "
 		staff = "ALLOW_AUTOMATIC rule some"
 	)
@@ -387,7 +387,7 @@ func TestRulesWithSeveralSources(t *testing.T) {
 		for several, want := range map[bool]string{true: tt.several, false: tt.one} {
 			d := p.Evaluate(Input{
 				Evidence: []Evidence{scan("clamav", tt.verdict)}, Uploader: "usr_1", UploaderGroups: []string{"local:everyone", "local:mine", "staff"}, SeveralSources: several,
-				Audience: groups("research"), Destinations: []string{"main"}, At: now,
+				Audience: groups("research"), Destinations: []string{"central"}, At: now,
 			})
 			if got := string(d.Outcome) + " " + d.Code + " " + d.Scanner + d.Rule; got != want {
 				t.Errorf("%s: several sources %v: got %q, want %q", tt.name, several, got, want)
@@ -398,15 +398,15 @@ func TestRulesWithSeveralSources(t *testing.T) {
 
 // If a deny rule could apply, that is the reason, because a releaser has to know about it.
 func TestUnknownGroupsWithSeveralSources(t *testing.T) {
-	p := parse(t, head+"rules: [{name: no, uploaderGroups: [external], release: deny}, {name: fast, audienceGroups: [research], destinations: [main], release: automatic}]\n")
-	d := p.Evaluate(Input{Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", UploaderGroupsUnknown: true, SeveralSources: true, Audience: groups("research"), Destinations: []string{"main"}, At: now})
+	p := parse(t, head+"rules: [{name: no, uploaderGroups: [external], release: deny}, {name: fast, audienceGroups: [research], destinations: [central], release: automatic}]\n")
+	d := p.Evaluate(Input{Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", UploaderGroupsUnknown: true, SeveralSources: true, Audience: groups("research"), Destinations: []string{"central"}, At: now})
 	if d.Outcome != RequireApproval || d.Code != uploaderGroupsUnknown {
 		t.Errorf("got %+v", d)
 	}
 }
 
 func TestRulesByGroup(t *testing.T) {
-	p := parse(t, head+"rules: [{name: one, uploaderGroups: [a, b], audienceGroups: [b], destinations: [main], release: automatic}, {name: two, audienceGroups: [b], release: deny}, {name: all, release: deny}]\n")
+	p := parse(t, head+"rules: [{name: one, uploaderGroups: [a, b], audienceGroups: [b], destinations: [central], release: automatic}, {name: two, audienceGroups: [b], release: deny}, {name: all, release: deny}]\n")
 	if got := fmt.Sprint(p.RulesByGroup()); got != "map[a:[one] b:[one two]]" {
 		t.Error(got)
 	}
@@ -420,7 +420,7 @@ func TestGroupsOfThePolicy(t *testing.T) {
 }
 
 func TestTheFirstPolicyNeedsAPerson(t *testing.T) {
-	in := Input{Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", Audience: groups("research"), Destinations: []string{"main"}, At: now}
+	in := Input{Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", Audience: groups("research"), Destinations: []string{"central"}, At: now}
 	p := parse(t, First)
 	if d := p.Evaluate(in); d.Outcome != RequireApproval || d.Code != byDefault {
 		t.Errorf("a clean file: %+v", d)
@@ -432,7 +432,7 @@ func TestTheFirstPolicyNeedsAPerson(t *testing.T) {
 
 func TestValidUntil(t *testing.T) {
 	p := parse(t, both("48h"))
-	in := Input{At: now, Destinations: []string{"main"}}
+	in := Input{At: now, Destinations: []string{"central"}}
 	if d := p.Evaluate(in); d.ValidUntil != nil {
 		t.Errorf("without a result: %v", d.ValidUntil)
 	}

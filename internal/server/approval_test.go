@@ -151,7 +151,7 @@ func TestApprovalAnswers(t *testing.T) {
 func TestAutomaticReleaseAsksNobody(t *testing.T) {
 	s := newScanning(t)
 	s.approval(`{"reason_required":true,"fields":[{"id":"ticket","label":"Ticket","type":"text","required":true}]}`)
-	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1))
+	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1))
 	id := s.stored()
 	s.scan("CLEAN")
 	if z := s.read("bob:leads", id)["authorization"].(map[string]any); z["compliance"] != nil {

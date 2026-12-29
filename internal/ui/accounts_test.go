@@ -25,7 +25,7 @@ func acc(id, name, rest string) string {
 }
 
 func tok(id, name, state, end, rest string) string {
-	return `{"id":"` + id + `","name":"` + name + `","state":"` + state + `","destination":"main","networks":[],"created_at":"2026-11-01T10:00:00Z","expires_at":"` + end + `","last_used_at":null` + rest + `}`
+	return `{"id":"` + id + `","name":"` + name + `","state":"` + state + `","destination":"central","networks":[],"created_at":"2026-11-01T10:00:00Z","expires_at":"` + end + `","last_used_at":null` + rest + `}`
 }
 
 func TestCondition(t *testing.T) {
@@ -157,7 +157,7 @@ func TestShowAccount(t *testing.T) {
 	}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", accountPath)
-	has(t, "account", text(w), "nightly Main 10.0.0.0/8, 192.0.2.1/32 3 Jan 2027 11:05 spare Main 28 Mar 2027 Never ended Main Expired, 1 Dec 2026 Never About", "ops and Ada[U&#43;202E]", "Submitter, through local:team Auditor")
+	has(t, "account", text(w), "nightly Central Packstation 10.0.0.0/8, 192.0.2.1/32 3 Jan 2027 11:05 spare Central Packstation 28 Mar 2027 Never ended Central Packstation Expired, 1 Dec 2026 Never About", "ops and Ada[U&#43;202E]", "Submitter, through local:team Auditor")
 	has(t, "account", w.Body.String(), `<span class="state t-wait">`, `href="/access#g-1"`, `href="/access/new?user=usr_1"`, `href="/access/accounts/usr_1?revoke=tok_1"`)
 	hasNot(t, "account", w.Body.String(), "long gone", "taken back", "revoke=tok_3", "<dialog", "Not used")
 	has(t, "revoke", text(ask(h, "GET", accountPath+"?revoke=tok_1")), "Revoke token nightly? Last used 11:05")

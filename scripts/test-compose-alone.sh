@@ -25,21 +25,21 @@ scanned() { # start of the names; prints every file, its results and who made th
     FROM submissions s JOIN jobs j ON j.submission_id = s.id LEFT JOIN evidence e ON e.job_id = j.id LEFT JOIN components c ON c.id = j.holder
     WHERE s.filename LIKE '$1%' GROUP BY s.id) f"
 }
-running() { "$ENGINE" inspect "$(c ps -q main)" --format '{{.Id}} {{.State.StartedAt}}'; }
+running() { "$ENGINE" inspect "$(c ps -q central)" --format '{{.Id}} {{.State.StartedAt}}'; }
 
 before=$(running)
 (while sleep 0.5; do curl -fs -m 5 -o /dev/null "$url/readyz" || date +%T; done >"$dir/away") &
 watcher=$!
 
-# The workers are on the host of the main instance here. With Podman 5, they reach it only through a name of its own.
+# The workers are on the host of Central Packstation here. With Podman 5, they reach it only through a name of its own.
 probe() { "$ENGINE" run --rm --entrypoint sh "$("$ENGINE" inspect "$(c ps -q nginx)" --format '{{.Image}}')" -c "$1"; }
-main_name=$host
-main_address=$host
+central_name=$host
+central_address=$host
 if ! probe "nc -z -w 3 $host $worker_port"; then
-  main_name=host.containers.internal
-  main_address=$(probe "awk '/host.containers.internal/ {print \$1; exit}' /etc/hosts")
+  central_name=host.containers.internal
+  central_address=$(probe "awk '/host.containers.internal/ {print \$1; exit}' /etc/hosts")
 fi
-echo "      the workers use the address $main_name ($main_address)"
+echo "      the workers use the address $central_name ($central_address)"
 
 # What the guide tells to do on the host of a worker, in the directory compose
 ids=()
@@ -49,7 +49,7 @@ for n in 1 2; do
   cd "$dir/host-$n/deploy/compose"
   cat >.env <<TEXT
 PACKSTATION_IMAGE=$IMAGE
-PACKSTATION_WORKER_URL=https://$main_name:$worker_port
+PACKSTATION_WORKER_URL=https://$central_name:$worker_port
 COMPOSE_PROJECT_NAME=$name-worker-$n
 TEXT
   mkdir -m 700 secrets
@@ -76,22 +76,22 @@ echo "ok    workers on their own scan files"
 # Each target that it cannot reach has one next to it that it can, or a mistake here would look like a locked network.
 inside() { "$ENGINE" run --rm --network "container:$(w 1 ps -q "$1")" --entrypoint "$2" "$clamav_image" "${@:3}"; }
 clamav_image=$("$ENGINE" inspect "$(w 1 ps -q clamav)" --format '{{.Image}}')
-main_public=$("$ENGINE" inspect "$(c ps -q main)" --format "{{(index .NetworkSettings.Networks \"${name}_public\").IPAddress}}")
-[ -n "$main_public" ] || fail "main has no address"
-targets=(127.0.0.1:3310 clamav:3310 gate:9443 main:9443 "$main_address:$worker_port" "$main_address:5432" "$main_public:9443" "$main_public:8080" "$main_public:5432" database:5432 1.1.1.1:443)
+central_public=$("$ENGINE" inspect "$(c ps -q central)" --format "{{(index .NetworkSettings.Networks \"${name}_public\").IPAddress}}")
+[ -n "$central_public" ] || fail "central has no address"
+targets=(127.0.0.1:3310 clamav:3310 gate:9443 central:9443 "$central_address:$worker_port" "$central_address:5432" "$central_public:9443" "$central_public:8080" "$central_public:5432" database:5432 1.1.1.1:443)
 found=$(reached clamav "${targets[@]}")
 [ "$found" = "127.0.0.1:3310 clamav:3310" ] || fail "ClamAV reaches $found"
 found=$(reached worker "${targets[@]}")
 [ "$found" = "clamav:3310 gate:9443" ] || fail "the worker reaches $found"
-found=$(reached gate "$main_address:$worker_port" "$main_address:5432" database:5432)
-[ "$found" = "$main_address:$worker_port" ] || fail "the gate reaches $found"
+found=$(reached gate "$central_address:$worker_port" "$central_address:5432" database:5432)
+[ "$found" = "$central_address:$worker_port" ] || fail "the gate reaches $found"
 outside_names "$name-worker-1_scan" "$name-worker-1_gate"
 [ "$("$ENGINE" inspect "$(c ps -q database)" --format '{{.HostConfig.NetworkMode}}')" = none ] || fail "the database has a network"
 for s in worker gate clamav signatures; do
   "$ENGINE" inspect "$(w 1 ps -q "$s")" --format '{{range .Mounts}}{{println .Name .Source}}{{end}}' >"$dir/out"
-  ! grep -E "${name}_|$dir/deploy/" "$dir/out" || fail "$s has files of the main instance"
+  ! grep -E "${name}_|$dir/deploy/" "$dir/out" || fail "$s has files of Central Packstation"
 done
-echo "ok    a worker reaches the main instance only through the gate, and has no files of it"
+echo "ok    a worker reaches Central Packstation only through the gate, and has no files of it"
 
 # Uploads a file, and pauses the ClamAV of the first worker during its scan. A worker asks ClamAV before each scan, so the
 # scan has to begin first, and it takes only about two seconds. The database itself waits for it, because a new connection
@@ -155,6 +155,6 @@ w 1 restart worker
 scan
 echo "ok    a new worker replaces a removed one"
 
-[ "$(running)" = "$before" ] || fail "the main instance was started again"
-[ ! -s "$dir/away" ] || fail "the main instance did not answer at $(tr '\n' ' ' <"$dir/away")"
-echo "ok    the main instance kept running and answered all the time"
+[ "$(running)" = "$before" ] || fail "Central Packstation was started again"
+[ ! -s "$dir/away" ] || fail "Central Packstation did not answer at $(tr '\n' ' ' <"$dir/away")"
+echo "ok    Central Packstation kept running and answered all the time"

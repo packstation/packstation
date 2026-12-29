@@ -244,9 +244,9 @@ func TestAUsernameIsUsedOnce(t *testing.T) {
 		}
 	}
 	change(t, l, map[string]any{"username": "other"}).want(t, http.StatusUnprocessableEntity)
-	change(t, l, map[string]any{"destination": "main"}).want(t, http.StatusUnprocessableEntity)
-	// A password works on the main instance only, so there is nothing to choose.
-	call(t, admin, "POST", localUsers, map[string]any{"username": unique("jane"), "name": "Jane", "destination": "main"}).want(t, http.StatusUnprocessableEntity)
+	change(t, l, map[string]any{"destination": "central"}).want(t, http.StatusUnprocessableEntity)
+	// A password works on Central Packstation only, so there is nothing to choose.
+	call(t, admin, "POST", localUsers, map[string]any{"username": unique("jane"), "name": "Jane", "destination": "central"}).want(t, http.StatusUnprocessableEntity)
 }
 
 // An answer that says what was wrong helps to guess the rest.

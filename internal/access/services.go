@@ -27,8 +27,8 @@ const (
 	Service = "service"
 	// ServicePrefix starts every token of a service account.
 	ServicePrefix = "pks_"
-	// Main is the destination of this instance.
-	Main = "main"
+	// Central is the destination of Central Packstation.
+	Central = "central"
 	// MaxTokens is how many valid tokens a service account can have.
 	MaxTokens = 50
 	// MaxResponsible is how many groups, and how many users, can be responsible for a service account.
@@ -394,7 +394,7 @@ func IdentifyService(ctx context.Context, db *pgxpool.Pool, value, ip string) (U
 	}{
 		{revoked, "it was revoked"},
 		{expired, "it has expired"},
-		{destination != Main, "it is for another destination"},
+		{destination != Central, "it is for another destination"},
 		{!inside(networks, ip), "it is not allowed from this address"},
 		{disabled, "the service account is turned off"},
 		{blocked, "the service account is blocked"},

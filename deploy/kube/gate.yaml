@@ -1,4 +1,4 @@
-# The only way from the worker to the main instance. The worker still checks the certificate.
+# The only way from the worker to Central Packstation. The worker still checks the certificate.
 apiVersion: v1
 kind: Pod
 metadata:

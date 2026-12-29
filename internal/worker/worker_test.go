@@ -26,7 +26,7 @@ import (
 	"github.com/packstation/packstation/internal/scanner"
 )
 
-// fake is the main instance and the scanner in one. Each function can be replaced.
+// fake is Central Packstation and the scanner in one. Each function can be replaced.
 type fake struct {
 	mu      sync.Mutex
 	jobs    []job
@@ -151,7 +151,7 @@ func (b *buffer) String() string              { b.mu.Lock(); defer b.mu.Unlock()
 func start(t *testing.T, f *fake, change func(*Worker)) (log *buffer, stop func()) {
 	t.Helper()
 	log = &buffer{}
-	w := &Worker{Main: f, Engine: f, Parallel: 1, ScanTime: time.Minute, Version: "v1", Log: slog.New(slog.NewTextHandler(log, nil))}
+	w := &Worker{Central: f, Engine: f, Parallel: 1, ScanTime: time.Minute, Version: "v1", Log: slog.New(slog.NewTextHandler(log, nil))}
 	if change != nil {
 		change(w)
 	}
@@ -237,7 +237,7 @@ func TestNoSignatureTime(t *testing.T) {
 
 func TestTheNameOfTheEngine(t *testing.T) {
 	fast(t)
-	// The main instance of this test also reports a question for another scanner.
+	// Central Packstation of this test also reports a question for another scanner.
 	if call, _ := one(t, &fake{name: "other"}, nil); !strings.HasPrefix(call, "job_1/attempts/2/result ") {
 		t.Errorf("it reports %s", call)
 	}
@@ -565,14 +565,14 @@ func TestSendsTheResultAgain(t *testing.T) {
 	}
 }
 
-// The main instance has the result, so there is nothing to give back.
+// Central Packstation has the result, so there is nothing to give back.
 func TestStopAfterTheResult(t *testing.T) {
 	fast(t)
 	f := &fake{content: []byte("a file")}
 	ctx, cancel := context.WithCancel(t.Context())
 	f.answer = func(string) error { cancel(); return nil }
 	f.addJob("job_1", time.Hour)
-	w := &Worker{Main: f, Engine: f, Parallel: 1, ScanTime: time.Minute, Log: slog.New(slog.DiscardHandler)}
+	w := &Worker{Central: f, Engine: f, Parallel: 1, ScanTime: time.Minute, Log: slog.New(slog.DiscardHandler)}
 	w.Run(ctx)
 	if len(f.calls) != 1 || !strings.Contains(f.calls[0], "/result ") {
 		t.Errorf("it reports %q", f.calls)

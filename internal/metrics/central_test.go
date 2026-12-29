@@ -25,7 +25,7 @@ func exec(t *testing.T, db *pgxpool.Pool, sql string) {
 func fine(context.Context) error { return nil }
 
 // lines returns the values without the comments.
-func lines(t *testing.T, m *Main) string {
+func lines(t *testing.T, m *Central) string {
 	t.Helper()
 	var p Page
 	m.Write(t.Context(), &p)
@@ -33,7 +33,7 @@ func lines(t *testing.T, m *Main) string {
 }
 
 func TestNewInstallation(t *testing.T) {
-	m := &Main{DB: dbtest.New(t), Stores: map[string]Check{"quarantine": fine, "release": fine}, Failed: &Counter{}, Log: slog.New(slog.DiscardHandler)}
+	m := &Central{DB: dbtest.New(t), Stores: map[string]Check{"quarantine": fine, "release": fine}, Failed: &Counter{}, Log: slog.New(slog.DiscardHandler)}
 	want := `packstation_dependency_up{dependency="database"} 1
 packstation_dependency_up{dependency="quarantine"} 1
 packstation_dependency_up{dependency="release"} 1
@@ -66,11 +66,11 @@ func TestValues(t *testing.T) {
 		`INSERT INTO grants (id, role, group_name, user_id, expires_at) VALUES ('1', 'self_release', 'secret-group', NULL, NULL),
 			('2', 'self_release', NULL, 'usr_secret', now() + interval '1 day'), ('3', 'self_release', NULL, 'usr_secret', now() - interval '1 day'), ('4', 'admin', NULL, 'usr_secret', NULL)`,
 		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			SELECT 'sub_secret' || n, 'usr_secret', '{}', 'secret.txt', '{main}', now(), CASE WHEN n = 1 THEN 'INSPECTING' WHEN n < 4 THEN 'PENDING_RELEASE' ELSE 'REJECTED' END, now()
+			SELECT 'sub_secret' || n, 'usr_secret', '{}', 'secret.txt', '{central}', now(), CASE WHEN n = 1 THEN 'INSPECTING' WHEN n < 4 THEN 'PENDING_RELEASE' ELSE 'REJECTED' END, now()
 			FROM generate_series(1, 5) n`,
 		"INSERT INTO policy_versions (version, document) VALUES (1, 'secret')",
 		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
-			VALUES ('evl_secret', 'sub_secret2', false, 1, repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400)`,
+			VALUES ('evl_secret', 'sub_secret2', false, 1, repeat('a', 64), '{}', '{}', '{central}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400)`,
 		"INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_secret', 'evl_secret', 'secret', now() + interval '1 day')",
 		`INSERT INTO jobs (id, submission_id, uploader, kind, scanner, authorization_id, status, created_at, holder, taken_at, held_until) VALUES
 			('job_1', 'sub_secret1', 'usr_secret', 'scan', 'clamav', NULL, 'waiting', now() - interval '100 seconds', NULL, NULL, NULL),
@@ -94,7 +94,7 @@ func TestValues(t *testing.T) {
 	}
 	failed := &Counter{}
 	failed.Add(Labels("kind", "scan", "scanner", "clamav"), 2)
-	m := &Main{
+	m := &Central{
 		DB: db, Stores: map[string]Check{"quarantine": fine}, Failed: failed, Providers: map[string]bool{"default": false, "partner": true}, Log: slog.New(slog.DiscardHandler),
 		Certificates: map[string]func() time.Time{"ca": func() time.Time { return time.Now().Add(-time.Hour) }, "tls": func() time.Time { return time.Now().Add(time.Hour) }},
 	}
@@ -160,7 +160,7 @@ func TestDown(t *testing.T) {
 	var log bytes.Buffer
 	failed := &Counter{}
 	failed.Add("", 1)
-	m := &Main{
+	m := &Central{
 		DB: db, Failed: failed, Log: slog.New(slog.NewTextHandler(&log, nil)),
 		Stores:       map[string]Check{"quarantine": func(context.Context) error { return errors.New("no disk") }, "release": fine},
 		Certificates: map[string]func() time.Time{"tls": func() time.Time { return time.Now().Add(time.Hour) }},

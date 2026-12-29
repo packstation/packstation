@@ -70,7 +70,7 @@ func TestOwnUploadOfAnotherAccount(t *testing.T) {
 		t.Helper()
 		for name, uploader := range uploads {
 			if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-				VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+name, uploader); err != nil {
+				VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+name, uploader); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -138,7 +138,7 @@ func TestConnectionsAtDifferentTimes(t *testing.T) {
 	upload := func(when string) {
 		for name, u := range all {
 			if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-				VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+name, u); err != nil {
+				VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+name, u); err != nil {
 				t.Fatal(err)
 			}
 		}

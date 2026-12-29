@@ -1,4 +1,4 @@
-# The main instance with its database and nginx. See docs/deployment.md. Set PACKSTATION_IMAGE, for example in a file .env next to
+# Central Packstation with its database and nginx. See docs/deployment.md. Set PACKSTATION_IMAGE, for example in a file .env next to
 # this one. Secrets are files in the directory secrets. They are volumes, because files under "secrets:" get no label for SELinux.
 name: packstation
 
@@ -16,9 +16,9 @@ services:
   nginx:
     <<: *locked
     image: docker.io/library/nginx:1.31.0-alpine@sha256:2f07d83bf561b506400dc183b1b2003803e39efbd22451f848adaba14d28c7c7
-    user: "101:65532" # nginx, in the group of main, which owns the socket
-    network_mode: host # opens port 443. It reaches main over a Unix socket.
-    depends_on: [main]
+    user: "101:65532" # nginx, in the group of central, which owns the socket
+    network_mode: host # opens port 443. It reaches central over a Unix socket.
+    depends_on: [central]
     volumes:
       - ../nginx.conf:/etc/nginx/conf.d/default.conf:ro,z
       - ./secrets/tls:/etc/nginx/tls:ro,z
@@ -28,7 +28,7 @@ services:
     cpus: 1
     pids_limit: 50
 
-  main:
+  central:
     <<: *locked
     image: ${PACKSTATION_IMAGE:?}
     command: serve
@@ -46,7 +46,7 @@ services:
       migrate: {condition: service_completed_successfully}
     # Only for workers on other hosts. Use an address that the internet cannot reach.
     # ports: ["10.0.0.5:9443:9443"]
-    networks: [public, main]
+    networks: [public, central]
     volumes:
       - ./packstation.yaml:/etc/packstation/packstation.yaml:ro,z
       - ./secrets/local-key:/run/secrets/local-key:ro,z
@@ -109,7 +109,7 @@ services:
 
 networks:
   public: # for the identity provider, and for workers on other hosts
-  main: # for the gate of a worker on this host, see compose.worker.yaml
+  central: # for the gate of a worker on this host, see compose.worker.yaml
     internal: true
 
 volumes:

@@ -178,13 +178,13 @@ func TestUnfinishedReleases(t *testing.T) {
 		"INSERT INTO users (id, issuer, subject) VALUES ('usr_1', 'i', 'ada')",
 		"INSERT INTO policy_versions (version, document) VALUES (1, '')",
 		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			SELECT id, 'usr_1', '{}', 'f', '{main}', now(), state, now()
+			SELECT id, 'usr_1', '{}', 'f', '{central}', now(), state, now()
 			FROM (VALUES ('waits', 'RELEASING'), ('runs', 'RELEASING'), ('done', 'RELEASED'), ('failed', 'RELEASE_FAILED'), ('scans', 'INSPECTING')) s (id, state)`,
 		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
-			SELECT 'evl_' || id, id, false, 1, repeat('a', 64), '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', now(), 86400 FROM submissions`,
+			SELECT 'evl_' || id, id, false, 1, repeat('a', 64), '{}', '{}', '{central}', 'REQUIRE_APPROVAL', 'default', now(), 86400 FROM submissions`,
 		"INSERT INTO authorizations (id, evaluation_id, releaser, expires_at) SELECT 'aut_' || id, 'evl_' || id, 'usr_1', now() + interval '1 day' FROM submissions WHERE id <> 'scans'",
 		`INSERT INTO jobs (id, submission_id, uploader, kind, authorization_id, status, attempts, holder, taken_at, held_until)
-			SELECT 'job_' || s.id, s.id, 'usr_1', 'release', 'aut_' || s.id, status, 1, 'main-1', now(), now() + interval '1 hour'
+			SELECT 'job_' || s.id, s.id, 'usr_1', 'release', 'aut_' || s.id, status, 1, 'central-1', now(), now() + interval '1 hour'
 			FROM (VALUES ('waits', 'waiting'), ('runs', 'running'), ('done', 'finished'), ('failed', 'failed')) s (id, status)`,
 		"INSERT INTO jobs (id, submission_id, uploader, kind, scanner) VALUES ('job_scans', 'scans', 'usr_1', 'scan', 'clamav')",
 		"UPDATE instance SET table_id = 1",

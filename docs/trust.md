@@ -9,14 +9,14 @@ This page describes what each part of Packstation and each role can do, and what
 | Worker | Fetch every file that waits for one of its scanners and read it. Report any result, for example `CLEAN` for malware. Delay scans or make them fail. | See filenames or users, change or release a file, access the database or the storage |
 | ClamAV | Read the files it scans. Report any result to the worker. | Reach any network except the worker's |
 | nginx | Read and change all traffic: files, passwords and tokens. Act as any user who is signed in, including admins. Fake IP addresses in the audit log. Reach everything the host can reach. | Access the database or the storage directly |
-| `main` | Read and release all files, and grant roles. Add false audit events or leave events out. Use the CA for workers and the key for the second factors. | Change or delete existing audit events |
+| `central` | Read and release all files, and grant roles. Add false audit events or leave events out. Use the CA for workers and the key for the second factors. | Change or delete existing audit events |
 | Database admin | Change everything in the database: roles, results, releases, audit events. This includes access to every file through Packstation. | Read files from the database alone |
 | Storage admin | Read, replace and delete files | Replace a file unnoticed. See [Changed files](#changed-files). |
 | Identity provider | Sign in as any of its users with any of its groups, including those with the `admin` role | Sign in as a [local user](sign-in.md#local-users) |
 
-These have the same access as `main`, or more:
+These have the same access as `central`, or more:
 
-- **The host:** whoever controls it controls all parts on it. To separate a worker from the files of the main instance, run it on [another host](deployment.md#worker-on-another-host).
+- **The host:** whoever controls it controls all parts on it. To separate a worker from the files of Central Packstation, run it on [another host](deployment.md#worker-on-another-host).
 - **The image:** whoever can change the image or its tag controls the parts that use it. [Check a release](security.md#check-a-release) and use its digest.
 - **Backups** of the database together with the keys. Store the two [in different places](deployment.md#backup).
 
@@ -64,7 +64,7 @@ All of these are in the audit log.
 
 ## Detect misuse
 
-- **Export the [audit events](audit-events.md#export-events)** to a system that Packstation and database admins can't write to. Comparing the two then shows events that were changed or deleted in the database. If `main` is compromised, only trust the events from before the compromise.
+- **Export the [audit events](audit-events.md#export-events)** to a system that Packstation and database admins can't write to. Comparing the two then shows events that were changed or deleted in the database. If `central` is compromised, only trust the events from before the compromise.
 - **Watch the server log** for these messages:
 
   | Message | Meaning |

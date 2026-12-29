@@ -52,7 +52,7 @@ func (p *port) file(content []byte, scanners ...string) (submission string) {
 			}
 		}
 		submission, err = workflow.Create(ctx, tx, workflow.Submission{
-			Source: audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_file", Name: "Ada", Source: "i"}, CorrelationID: "c"}, Filename: "a.zip", Destinations: []string{"main"},
+			Source: audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_file", Name: "Ada", Source: "i"}, CorrelationID: "c"}, Filename: "a.zip", Destinations: []string{"central"},
 		})
 		if err != nil {
 			return err

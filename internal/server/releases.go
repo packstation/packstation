@@ -94,7 +94,7 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 	wrong = append(wrong, in.Audience.check("audience")...)
 	wrong = append(wrong, checkDestinations("destinations", in.Destinations)...)
 	wrong = append(wrong, checkEnd(in.ExpiresAt)...)
-	request := release.Request{Evaluation: in.Evaluation, Destinations: []string{access.Main}, ExpiresAt: in.ExpiresAt, After: in.After}
+	request := release.Request{Evaluation: in.Evaluation, Destinations: []string{access.Central}, ExpiresAt: in.ExpiresAt, After: in.After}
 	if in.Reason != nil {
 		wrong = append(wrong, checkReason(in.Reason)...)
 		request.Reason = *in.Reason

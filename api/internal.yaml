@@ -3,7 +3,7 @@ info:
   title: Packstation internal port
   version: v1
   description: |
-    Requests of workers to the main instance. Users never call them, and this port has nothing else.
+    Requests of workers to Central Packstation. Users never call them, and this port has nothing else.
 
     Every request needs TLS 1.3 with the key exchange X25519MLKEM768, and a client certificate that Packstation has issued. Only joining works without one.
 
@@ -15,7 +15,7 @@ paths:
       operationId: join
       summary: Get the first certificate
       description: |
-        Check the certificate of the main instance before you send the token: bytes 1 to 32 of the token, after `pkj_` and base64url, are the SHA-256 of the CA certificate. The main instance sends the CA certificate after its own.
+        Check the certificate of Central Packstation before you send the token: bytes 1 to 32 of the token, after `pkj_` and base64url, are the SHA-256 of the CA certificate. Central Packstation sends the CA certificate after its own.
 
         Joining ends all earlier certificates of the component.
       x-components: [none]
@@ -90,7 +90,7 @@ paths:
       description: |
         Name the scanners that work at the moment. You hold the job until `held_until`, and nobody else gets it before that.
 
-        Ask at least once a minute, also without work: this is how the main instance knows that the worker is running.
+        Ask at least once a minute, also without work: this is how Central Packstation knows that the worker is running.
       x-components: [worker]
       requestBody:
         required: true
@@ -151,7 +151,7 @@ paths:
     post:
       operationId: extendJob
       summary: Keep a job for longer
-      description: Do this well before `held_until`. A scan cannot be extended beyond its longest time, which the main instance sets.
+      description: Do this well before `held_until`. A scan cannot be extended beyond its longest time, which Central Packstation sets.
       x-components: [worker]
       parameters:
         - {name: id, in: path, required: true, schema: {type: string, pattern: "^job_[A-Za-z0-9]+$"}}
@@ -296,7 +296,7 @@ components:
             - `forbidden` (403): this kind of component cannot do this
             - `join_refused` (403): the join token is unknown, used, replaced or expired
             - `not_held` (409): the worker does not hold the job, or not any more. It can also mean that an earlier, identical result was stored and only its answer was lost. Go on with the next job.
-            - `restore_mode` (503): the main instance was restored from a backup, and an admin has to check it first. This comes before every other check. Try again later.
+            - `restore_mode` (503): Central Packstation was restored from a backup, and an admin has to check it first. This comes before every other check. Try again later.
             - `too_many_attempts` (429): another renewal with this certificate is running, or the file of this job is already being sent, or the worker reads too many files at the same time
           enum: [bad_request, certificate_required, certificate_replaced, not_registered, forbidden, join_refused, not_held, not_found, method_not_allowed, too_large, invalid, too_many_attempts, unavailable, restore_mode, internal]
         message: {type: string}

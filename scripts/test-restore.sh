@@ -18,10 +18,10 @@ cleanup() {
   status=$?
   trap '' TERM INT
   if [ "$status" != 0 ]; then
-    for c in db dex main; do echo "--- $c"; podman logs "$name-$c-$c" 2>&1 || true; done >dist/restore.log
+    for c in db dex central; do echo "--- $c"; podman logs "$name-$c-$c" 2>&1 || true; done >dist/restore.log
     echo "the logs of the containers are in dist/restore.log" >&2
   fi
-  podman pod rm -f -t 1 --ignore "$name-main" "$name-dex" "$name-db" >/dev/null
+  podman pod rm -f -t 1 --ignore "$name-central" "$name-dex" "$name-db" >/dev/null
   podman volume rm -f "$name-database" "$name-data" >/dev/null
   podman network rm -f "$name" >/dev/null
   rm -rf "$dir"
@@ -81,14 +81,14 @@ PACKSTATION_OIDC_ISSUER=$issuer
 PACKSTATION_OIDC_ALLOW_HTTP=true
 PACKSTATION_OIDC_API_AUDIENCES=packstation
 TEXT
-cat >"$dir/main.yaml" <<TEXT
+cat >"$dir/central.yaml" <<TEXT
 apiVersion: v1
 kind: Pod
-metadata: {name: $name-main}
+metadata: {name: $name-central}
 spec:
   restartPolicy: Never
   containers:
-    - name: main
+    - name: central
       image: $IMAGE
       imagePullPolicy: Never
       args: [serve]
@@ -113,10 +113,10 @@ CREATE ROLE packstation LOGIN PASSWORD 'test';
 CREATE DATABASE packstation OWNER packstation_owner;
 SQL
 }
-start_main() {
-  play --publish 127.0.0.1::8080 "$dir/main.yaml"
-  url=http://$(podman port "$name-main-main" 8080/tcp)
-  wait_for main curl -fs "$url/readyz"
+start_central() {
+  play --publish 127.0.0.1::8080 "$dir/central.yaml"
+  url=http://$(podman port "$name-central-central" 8080/tcp)
+  wait_for central curl -fs "$url/readyz"
 }
 token() { # person
   curl -fsS -u cli:cli-secret "$dex/token" -d grant_type=password -d "username=$1@example.org" -d password=password \
@@ -140,7 +140,7 @@ wait_for dex curl -fs "$dex/.well-known/openid-configuration"
 once -e PACKSTATION_DATABASE_MIGRATION_URL="postgres://packstation_owner:test$database" "$IMAGE" migrate
 once "$IMAGE" init --admin-group research/admins
 once "$IMAGE" grant --role submitter --group research
-start_main
+start_central
 answers "before the backup" uma None
 
 # A released file. The scan is only written into the database, because ClamAV needs 3 GB of memory. The copy is real.
@@ -151,7 +151,7 @@ sql packstation <<SQL
 BEGIN;
 DELETE FROM jobs WHERE submission_id = '$upload';
 INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, expire_after, evaluated_at)
-  SELECT 'evl_1', submission_id, false, (SELECT max(version) FROM policy_versions), digest, '{}', '{}', '{"uploader": true, "users": [], "groups": []}', '{main}', 'ALLOW_AUTOMATIC', 'rule', 86400, now() FROM objects WHERE submission_id = '$upload';
+  SELECT 'evl_1', submission_id, false, (SELECT max(version) FROM policy_versions), digest, '{}', '{}', '{"uploader": true, "users": [], "groups": []}', '{central}', 'ALLOW_AUTOMATIC', 'rule', 86400, now() FROM objects WHERE submission_id = '$upload';
 INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_1', 'evl_1', 'test', now() + interval '1 day');
 INSERT INTO jobs (id, submission_id, uploader, kind, authorization_id) SELECT 'job_1', id, uploader, 'release', 'aut_1' FROM submissions WHERE id = '$upload';
 UPDATE submissions SET state = 'RELEASING', state_changed_at = now() WHERE id = '$upload';
@@ -168,7 +168,7 @@ download() { # what, code
 download "before the backup" 200
 
 # The backup, and what happens after it
-events() { sleep 1.5; podman logs "$name-main-main" 2>/dev/null; } # the export looks for new events once a second
+events() { sleep 1.5; podman logs "$name-central-central" 2>/dev/null; } # the export looks for new events once a second
 events >"$dir/before.jsonl"
 podman exec "$name-db-db" pg_dump -Fc -h 127.0.0.1 -U postgres packstation >"$dir/packstation.dump"
 once "$IMAGE" block-user uma@example.org
@@ -178,19 +178,19 @@ answers "after the backup" uma unauthenticated
 events | tail -n +"$(($(wc -l <"$dir/before.jsonl") + 1))" >"$dir/events.jsonl"
 
 # The database is lost
-podman kube down "$dir/main.yaml" >/dev/null
+podman kube down "$dir/central.yaml" >/dev/null
 podman kube down --force "$dir/db.yaml" >/dev/null
 ! podman volume exists "$name-database" || fail "the volume of the database is still there"
 start_db
 podman exec -i "$name-db-db" pg_restore --exit-on-error -h 127.0.0.1 -U postgres -d packstation <"$dir/packstation.dump"
 once -e PACKSTATION_DATABASE_MIGRATION_URL="postgres://packstation_owner:test$database" "$IMAGE" migrate
-! once -v "$name-data:/var/lib/packstation" "$IMAGE" serve >"$dir/out" 2>&1 || fail "main starts with a restored database"
-grep -q 'run packstation restored first' "$dir/out" || fail "main with a restored database: $(cat "$dir/out")"
-echo "ok    main does not start with a restored database"
+! once -v "$name-data:/var/lib/packstation" "$IMAGE" serve >"$dir/out" 2>&1 || fail "central starts with a restored database"
+grep -q 'run packstation restored first' "$dir/out" || fail "central with a restored database: $(cat "$dir/out")"
+echo "ok    central does not start with a restored database"
 
 once "$IMAGE" restored --yes >"$dir/out"
 grep -q '"group research/admins"' "$dir/out" || fail "the admins are not listed: $(cat "$dir/out")"
-start_main
+start_central
 answers "in restore mode" uma restore_mode
 answers "in restore mode" ada None
 
@@ -215,9 +215,9 @@ download "after the confirmation" 200
 echo "ok    a released file waits for a confirmation"
 
 # Moved without a loss
-podman kube down "$dir/main.yaml" >/dev/null
+podman kube down "$dir/central.yaml" >/dev/null
 sql -c 'ALTER DATABASE packstation RENAME TO before' -c 'CREATE DATABASE packstation OWNER packstation_owner TEMPLATE before'
 once "$IMAGE" restored --moved
-start_main
+start_central
 answers "after the move" uma None
 echo "ok    a moved database works"

@@ -45,7 +45,7 @@ func TestRightsForAFile(t *testing.T) {
 	}
 	for name, f := range files {
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, $2, $3, 'f', '{main}', now(), 'PENDING_RELEASE', now())`, name, f.Uploader, f.UploaderGroups); err != nil {
+			VALUES ($1, $2, $3, 'f', '{central}', now(), 'PENDING_RELEASE', now())`, name, f.Uploader, f.UploaderGroups); err != nil {
 			t.Fatal(err)
 		}
 	}

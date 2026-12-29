@@ -69,7 +69,7 @@ func TestServiceAccount(t *testing.T) {
 		t.Errorf("account: %s", read.Body)
 	}
 	list := call(t, h, admin, "GET", services+"/"+id+"/tokens", "").items()
-	if one := list[0].(map[string]any); len(list) != 1 || one["state"] != "active" || one["last_used_from"] != "192.0.2.1" || one["destination"] != "main" || fmt.Sprint(one["networks"]) != "[]" {
+	if one := list[0].(map[string]any); len(list) != 1 || one["state"] != "active" || one["last_used_from"] != "192.0.2.1" || one["destination"] != "central" || fmt.Sprint(one["networks"]) != "[]" {
 		t.Errorf("tokens: %v", list)
 	}
 	if left := time.Until(expiry(t, list[0])); left < 89*24*time.Hour || left > 91*24*time.Hour {
@@ -224,7 +224,7 @@ func TestServiceTokenRefused(t *testing.T) {
 
 	sql("UPDATE service_tokens SET destination = 'plant' WHERE id = $1", token)
 	refused("for another destination", value, "", token, "another destination")
-	sql("UPDATE service_tokens SET destination = 'main', expires_at = now() WHERE id = $1", token)
+	sql("UPDATE service_tokens SET destination = 'central', expires_at = now() WHERE id = $1", token)
 	refused("expired", value, "", token, "expired")
 	sql("UPDATE service_tokens SET expires_at = now() + interval '1 hour' WHERE id = $1", token)
 	ok("valid again", value, "")
@@ -280,7 +280,7 @@ func TestManyServiceAccountsAndTokens(t *testing.T) {
 	for path, want := range map[string]int{services: 5, services + "/" + ids[0] + "/tokens": access.MaxTokens} {
 		if want > 5 {
 			if _, err := db.Exec(t.Context(), `INSERT INTO service_tokens (id, user_id, name, hash, destination, networks, created_at, expires_at)
-				SELECT 'tok_' || i, $1, 'n', sha256(i::text::bytea), 'main', '{}', now(), now() + interval '1 day' FROM generate_series(1, 49) i`, ids[0]); err != nil {
+				SELECT 'tok_' || i, $1, 'n', sha256(i::text::bytea), 'central', '{}', now(), now() + interval '1 day' FROM generate_series(1, 49) i`, ids[0]); err != nil {
 				t.Fatal(err)
 			}
 			token, _ := newToken(t, h, ids[0], "")

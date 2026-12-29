@@ -132,7 +132,7 @@ func TestAComponentIsCheckedBeforeItIsRegistered(t *testing.T) {
 	}
 	bad := map[string]map[string]any{
 		"no scanners": worker(unique("worker")), "too many scanners": worker(unique("worker"), many...), "a scanner twice": worker(unique("worker"), "clamav", "clamav"),
-		"a kind that does not exist": with("kind", "main"), "a kind that is not built": with("kind", "proxy"), "a field that does not exist": with("permissions", []string{"submissions:release"}),
+		"a kind that does not exist": with("kind", "central"), "a kind that is not built": with("kind", "substation"), "a field that does not exist": with("permissions", []string{"submissions:release"}),
 	}
 	for _, name := range []string{"", "ClamAV", "cl am", "-clamav", "clam\u00e4v", "clamav\n", strings.Repeat("a", 65)} {
 		bad["the name "+name] = worker(name, "clamav")

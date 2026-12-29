@@ -225,7 +225,7 @@ func (a *api) createToken(w http.ResponseWriter, r *http.Request, c caller) erro
 		return err
 	}
 	now := time.Now()
-	n := access.NewToken{Name: in.Name, ExpiresAt: now.AddDate(0, 0, tokenDays), Destination: access.Main}
+	n := access.NewToken{Name: in.Name, ExpiresAt: now.AddDate(0, 0, tokenDays), Destination: access.Central}
 	var wrong []field
 	if !visible(in.Name, 64) {
 		wrong = append(wrong, field{"name", "Use 1 to 64 visible characters, without spaces at the start or end."})
@@ -238,7 +238,7 @@ func (a *api) createToken(w http.ResponseWriter, r *http.Request, c caller) erro
 		}
 		n.ExpiresAt = *in.ExpiresAt
 	}
-	if in.Destination != nil && *in.Destination != access.Main {
+	if in.Destination != nil && *in.Destination != access.Central {
 		wrong = append(wrong, field{"destination", "There is no such destination."})
 	}
 	if in.Networks != nil {

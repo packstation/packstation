@@ -35,7 +35,7 @@ func identifyService(t *testing.T, db *pgxpool.Pool, user string) User {
 	t.Helper()
 	var value string
 	change(t, db, func(tx pgx.Tx) (err error) {
-		_, value, err = AddToken(t.Context(), tx, user, NewToken{Name: "t", ExpiresAt: time.Now().Add(time.Hour), Destination: Main}, operator)
+		_, value, err = AddToken(t.Context(), tx, user, NewToken{Name: "t", ExpiresAt: time.Now().Add(time.Hour), Destination: Central}, operator)
 		return err
 	})
 	u, _, err := IdentifyService(t.Context(), db, value, "192.0.2.1")
@@ -73,7 +73,7 @@ func TestWhoCanRelease(t *testing.T) {
 	insert := func(name, uploader, group string) {
 		t.Helper()
 		_, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at, responsible_groups, responsible_users)
-			SELECT $1, $2, ARRAY[$3], 'f', '{main}', now(), 'PENDING_RELEASE', now(), coalesce(a.responsible_groups, '{}'), coalesce(a.responsible_users, '{}')
+			SELECT $1, $2, ARRAY[$3], 'f', '{central}', now(), 'PENDING_RELEASE', now(), coalesce(a.responsible_groups, '{}'), coalesce(a.responsible_users, '{}')
 			FROM (SELECT) x LEFT JOIN service_accounts a ON a.user_id = $2`, name, uploader, group)
 		if err != nil {
 			t.Fatal(err)
@@ -178,7 +178,7 @@ func TestServiceAccountCannotRelease(t *testing.T) {
 		t.Errorf("self_release: %v", err)
 	}
 	if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-		VALUES ('ada', $1, '{}', 'f', '{main}', now(), 'PENDING_RELEASE', now())`, ada); err != nil {
+		VALUES ('ada', $1, '{}', 'f', '{central}', now(), 'PENDING_RELEASE', now())`, ada); err != nil {
 		t.Fatal(err)
 	}
 	u := identifyService(t, db, a.ID)

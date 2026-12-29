@@ -40,7 +40,7 @@ FROM users u, (VALUES
 WHERE u.email = 'uma@example.org';
 
 INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_reason, state_changed_at)
-SELECT id, uploader, '{research}', name, '{"uploader": true, "groups": ["research"]}', '{main}', created_at, state, reason, created_at + interval '9 minutes'
+SELECT id, uploader, '{research}', name, '{"uploader": true, "groups": ["research"]}', '{central}', created_at, state, reason, created_at + interval '9 minutes'
 FROM files;
 
 INSERT INTO objects (id, submission_id, digest, bytes, storage_key)
@@ -48,16 +48,16 @@ SELECT 'obj_' || id, id, encode(sha256(id::bytea), 'hex'), 1420000000, id FROM f
 
 -- More for Shipments: other uploaders, a misleading name, no audience, many groups, every result of a scan.
 INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_reason, state_changed_at) VALUES
-  ('sub_more0', 'usr_robert', '{staff}', 'badge-photos.zip', '{"groups": ["staff"]}', '{main}', now() - interval '9 hours', 'PENDING_RELEASE', NULL, now()),
-  ('sub_more1', 'usr_tomas', '{staff}', 'driver-package-signed.exe', '{"groups": ["staff"]}', '{main}', now() - interval '28 hours', 'PENDING_RELEASE', NULL, now()),
-  ('sub_more2', 'usr_james', '{finance}', U&'invoice\202Efdp.exe', '{"groups": ["finance"]}', '{main}', now() - interval '55 minutes', 'PENDING_RELEASE', NULL, now()),
-  ('sub_more3', 'usr_lena', '{finance,finance-leads,staff,auditors,company/departments/very-long-department-name/platform-engineering-and-operations}', 'audit-evidence.zip', '{"uploader": true, "groups": ["auditors", "finance", "finance-leads", "research", "staff"]}', '{main}', now() - interval '3 hours', 'PENDING_RELEASE', NULL, now()),
-  ('sub_more4', 'usr_james', '{staff}', 'nightly-build-4412.tar.zst', NULL, '{main}', now() - interval '8 minutes', 'PENDING_RELEASE', NULL, now()),
-  ('sub_more5', 'usr_james', '{staff}', 'terrain-maps-north.tar', '{"groups": ["research"]}', '{main}', now() - interval '6 hours', 'RELEASE_FAILED', 'The copy did not match.', now()),
-  ('sub_more6', 'usr_james', '{finance}', 'helper.exe', '{"groups": ["finance"]}', '{main}', now() - interval '2 days', 'REJECTED', 'clamav found malware. The policy does not allow the release.', now()),
-  ('sub_more7', 'usr_james', '{finance}', 'sensor-logs-2026-12.tar.gz', '{"groups": ["finance"]}', '{main}', now() - interval '4 hours', 'INSPECTION_FAILED', 'clamav could not scan the file.', now()),
-  ('sub_more8', 'usr_james', '{finance}', 'plate-scans.zip', '{"groups": ["finance"]}', '{main}', now() - interval '5 hours', 'INSPECTING', NULL, now()),
-  ('sub_more9', 'usr_james', '{finance}', 'ledger.ods', '{"groups": ["finance"]}', '{main}', now() - interval '7 hours', 'INSPECTION_FAILED', 'clamav scanned the file with signatures that are too old.', now());
+  ('sub_more0', 'usr_robert', '{staff}', 'badge-photos.zip', '{"groups": ["staff"]}', '{central}', now() - interval '9 hours', 'PENDING_RELEASE', NULL, now()),
+  ('sub_more1', 'usr_tomas', '{staff}', 'driver-package-signed.exe', '{"groups": ["staff"]}', '{central}', now() - interval '28 hours', 'PENDING_RELEASE', NULL, now()),
+  ('sub_more2', 'usr_james', '{finance}', U&'invoice\202Efdp.exe', '{"groups": ["finance"]}', '{central}', now() - interval '55 minutes', 'PENDING_RELEASE', NULL, now()),
+  ('sub_more3', 'usr_lena', '{finance,finance-leads,staff,auditors,company/departments/very-long-department-name/platform-engineering-and-operations}', 'audit-evidence.zip', '{"uploader": true, "groups": ["auditors", "finance", "finance-leads", "research", "staff"]}', '{central}', now() - interval '3 hours', 'PENDING_RELEASE', NULL, now()),
+  ('sub_more4', 'usr_james', '{staff}', 'nightly-build-4412.tar.zst', NULL, '{central}', now() - interval '8 minutes', 'PENDING_RELEASE', NULL, now()),
+  ('sub_more5', 'usr_james', '{staff}', 'terrain-maps-north.tar', '{"groups": ["research"]}', '{central}', now() - interval '6 hours', 'RELEASE_FAILED', 'The copy did not match.', now()),
+  ('sub_more6', 'usr_james', '{finance}', 'helper.exe', '{"groups": ["finance"]}', '{central}', now() - interval '2 days', 'REJECTED', 'clamav found malware. The policy does not allow the release.', now()),
+  ('sub_more7', 'usr_james', '{finance}', 'sensor-logs-2026-12.tar.gz', '{"groups": ["finance"]}', '{central}', now() - interval '4 hours', 'INSPECTION_FAILED', 'clamav could not scan the file.', now()),
+  ('sub_more8', 'usr_james', '{finance}', 'plate-scans.zip', '{"groups": ["finance"]}', '{central}', now() - interval '5 hours', 'INSPECTING', NULL, now()),
+  ('sub_more9', 'usr_james', '{finance}', 'ledger.ods', '{"groups": ["finance"]}', '{central}', now() - interval '7 hours', 'INSPECTION_FAILED', 'clamav scanned the file with signatures that are too old.', now());
 INSERT INTO objects (id, submission_id, digest, bytes, storage_key)
 SELECT 'obj_' || id, id, encode(sha256(id::bytea), 'hex'), 48210932, id FROM submissions WHERE id LIKE 'sub_more%';
 

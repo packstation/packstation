@@ -2,7 +2,7 @@
 # Starts the files in deploy/compose with the container image, scans files, and checks what the containers can reach.
 # Compose comes from an image, unless COMPOSE is another command, for example "docker compose". ENGINE is podman or docker.
 # With the argument "alone", there are two workers, each a project of its own, as on other hosts. They have only the files
-# that the guide tells to copy, and reach the main instance through the published port of the host.
+# that the guide tells to copy, and reach Central Packstation through the published port of the host.
 # After a failure, the log is in dist/compose.log, or dist/compose-alone.log.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,9 +27,9 @@ log=$PWD/dist/compose.log
 [ "$mode" = together ] || log=$PWD/dist/compose-$mode.log
 mkdir -p dist
 
-files=(-f "$dir/deploy/compose/compose.main.yaml" -f "$dir/deploy/compose/test.yaml")
+files=(-f "$dir/deploy/compose/compose.central.yaml" -f "$dir/deploy/compose/test.yaml")
 [ "$mode" = alone ] || files+=(-f "$dir/deploy/compose/compose.worker.yaml" -f "$dir/deploy/compose/test-worker.yaml")
-c() { PACKSTATION_IMAGE=$IMAGE PACKSTATION_WORKER_URL=https://main:9443 "${compose[@]}" --progress quiet -p "$name" "${files[@]}" "$@"; }
+c() { PACKSTATION_IMAGE=$IMAGE PACKSTATION_WORKER_URL=https://central:9443 "${compose[@]}" --progress quiet -p "$name" "${files[@]}" "$@"; }
 container() { c ps -a -q "$1"; }
 sql() { c exec -T database psql -At packstation -c "$1"; }
 w() { # number of the worker, then the command. The file .env has the name of the project.
@@ -74,13 +74,13 @@ if [ -z "${COMPOSE:-}" ]; then
 fi
 read -ra compose <<<"${COMPOSE:-$dir/docker-compose}"
 
-# The guide starts the main instance with one file, and then adds the worker with both. Another name would mean other volumes.
+# The guide starts Central Packstation with one file, and then adds the worker with both. Another name would mean other volumes.
 project() { env -u COMPOSE_PROJECT_NAME PACKSTATION_IMAGE=x PACKSTATION_WORKER_URL=x "${compose[@]}" "$@" config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])'; }
-main_only=$(project -f deploy/compose/compose.main.yaml) both=$(project -f deploy/compose/compose.main.yaml -f deploy/compose/compose.worker.yaml)
-[ "$main_only" = "$both" ] || fail "with the worker, the project has the name $both and not $main_only"
+central_only=$(project -f deploy/compose/compose.central.yaml) both=$(project -f deploy/compose/compose.central.yaml -f deploy/compose/compose.worker.yaml)
+[ "$central_only" = "$both" ] || fail "with the worker, the project has the name $both and not $central_only"
 
 # With SELinux, a container can read a file of the host only with a label, and Compose sets none for "secrets" or without create_host_path.
-unlabeled=$(PACKSTATION_IMAGE=x PACKSTATION_WORKER_URL=x "${compose[@]}" -f deploy/compose/compose.main.yaml -f deploy/compose/compose.worker.yaml config --format json | python3 -c '
+unlabeled=$(PACKSTATION_IMAGE=x PACKSTATION_WORKER_URL=x "${compose[@]}" -f deploy/compose/compose.central.yaml -f deploy/compose/compose.worker.yaml config --format json | python3 -c '
 import json, sys
 for name, s in json.load(sys.stdin)["services"].items():
     for m in s.get("secrets", []) + [v for v in s.get("volumes", []) if v["type"] == "bind"]:
@@ -112,8 +112,8 @@ if [ "$mode" = alone ]; then
   # Packstation on this host, without a worker. Another port than 9443, which can be in use here.
   host=$(ip route get 1.1.1.1 | sed -n 's/.* src \([^ ]*\).*/\1/p')
   worker_port=$((port - 10000))
-  sed -i "s/# ports: \\[\"10.0.0.5:9443:/ports: [\"$host:$worker_port:/" compose.main.yaml
-  grep -q "^    ports: \\[\"$host:$worker_port:9443\"\\]" compose.main.yaml || fail "compose.main.yaml has no port to turn on"
+  sed -i "s/# ports: \\[\"10.0.0.5:9443:/ports: [\"$host:$worker_port:/" compose.central.yaml
+  grep -q "^    ports: \\[\"$host:$worker_port:9443\"\\]" compose.central.yaml || fail "compose.central.yaml has no port to turn on"
   c up -d dex
 else
   # Compose creates a directory in the place of the file, and the worker stops.
@@ -126,22 +126,22 @@ else
   echo later >secrets/join-token
   c up -d dex clamav # ClamAV loads its signatures meanwhile
 fi
-c run --rm main init --admin-group research/admins
-c run --rm main grant --role submitter --group research
+c run --rm central init --admin-group research/admins
+c run --rm central grant --role submitter --group research
 allow_old_signatures
 c up -d nginx
 dex=http://$(c port dex 5556)/dex
 ready
-c stop -t 10 nginx main
-c start main nginx
+c stop -t 10 nginx central
+c start central nginx
 ready
-echo "ok    main starts at the first try, also after a stop"
+echo "ok    central starts at the first try, also after a stop"
 
 if [ "$ENGINE" = podman ]; then
   # After a restart of the host, podman-restart.service starts what has the policy "always", and knows no order.
   always() { podman ps -a -q --filter "label=com.docker.compose.project=$name" --filter "label=com.docker.compose.service=$1" --filter restart-policy=always; }
-  c stop -t 10 nginx main database
-  for s in nginx main database; do
+  c stop -t 10 nginx central database
+  for s in nginx central database; do
     [ -n "$(always "$s")" ] || fail "podman-restart.service does not start $s"
     podman start "$(always "$s")" >/dev/null
     sleep 1
@@ -161,34 +161,34 @@ echo "$join" >secrets/join-token
 c up -d worker
 
 check_addresses
-for s in nginx main migrate database worker gate clamav signatures; do check_locked "$s"; done
+for s in nginx central migrate database worker gate clamav signatures; do check_locked "$s"; done
 
 # Only migrate can log in as the owner.
-! c run --rm -T --no-deps -e PACKSTATION_DATABASE_MIGRATION_URL='postgres://packstation_owner@/packstation?host=/run/postgresql' main migrate 2>"$dir/out" ||
-  fail "main can log in as the owner of the database"
-grep -q 'Peer authentication failed for user "packstation_owner"' "$dir/out" || fail "main as the owner: $(cat "$dir/out")"
-echo "ok    main cannot log in as the owner of the database"
+! c run --rm -T --no-deps -e PACKSTATION_DATABASE_MIGRATION_URL='postgres://packstation_owner@/packstation?host=/run/postgresql' central migrate 2>"$dir/out" ||
+  fail "central can log in as the owner of the database"
+grep -q 'Peer authentication failed for user "packstation_owner"' "$dir/out" || fail "central as the owner: $(cat "$dir/out")"
+echo "ok    central cannot log in as the owner of the database"
 
 # What can be reached. Each part also has targets that it must reach, or the others say nothing.
 clamav_image=$("$ENGINE" inspect "$(c ps -q clamav)" --format '{{.Image}}')
 inside() { "$ENGINE" run --rm --network "container:$(c ps -q "$1")" --entrypoint "$2" "$clamav_image" "${@:3}"; }
-main=$("$ENGINE" inspect "$(c ps -q main)" --format "{{(index .NetworkSettings.Networks \"${name}_main\").IPAddress}}")
-main_public=$("$ENGINE" inspect "$(c ps -q main)" --format "{{(index .NetworkSettings.Networks \"${name}_public\").IPAddress}}")
-[ -n "$main" ] && [ -n "$main_public" ] || fail "main has no address"
-targets=(127.0.0.1:3310 clamav:3310 gate:9443 main:9443 "$main:9443" "$main_public:9443" "$main:8080" database:5432 dex:5556 1.1.1.1:443)
+central=$("$ENGINE" inspect "$(c ps -q central)" --format "{{(index .NetworkSettings.Networks \"${name}_central\").IPAddress}}")
+central_public=$("$ENGINE" inspect "$(c ps -q central)" --format "{{(index .NetworkSettings.Networks \"${name}_public\").IPAddress}}")
+[ -n "$central" ] && [ -n "$central_public" ] || fail "central has no address"
+targets=(127.0.0.1:3310 clamav:3310 gate:9443 central:9443 "$central:9443" "$central_public:9443" "$central:8080" database:5432 dex:5556 1.1.1.1:443)
 found=$(reached clamav "${targets[@]}")
 [ "$found" = "127.0.0.1:3310 clamav:3310" ] || fail "ClamAV reaches $found"
 found=$(reached worker "${targets[@]}")
 [ "$found" = "clamav:3310 gate:9443" ] || fail "the worker reaches $found"
-found=$(reached gate main:9443)
-[ "$found" = main:9443 ] || fail "the gate does not reach main"
+found=$(reached gate central:9443)
+[ "$found" = central:9443 ] || fail "the gate does not reach central"
 outside_names "${name}_scan" "${name}_gate"
 gate_buffers
 slow_clients
 echo "ok    ClamAV reaches nothing, and the worker only the gate and ClamAV"
 scan
 
-c up -d --force-recreate --no-deps main
+c up -d --force-recreate --no-deps central
 answers
 scan clean
-echo "ok    the worker goes on with a new container of main"
+echo "ok    the worker goes on with a new container of central"

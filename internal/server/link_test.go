@@ -35,7 +35,7 @@ func (p *port) mustOpen(dir, token string) *link.Link {
 	return l
 }
 
-// works makes a request that is wrong, so it changes nothing. The code says what the main instance thinks of the
+// works makes a request that is wrong, so it changes nothing. The code says what Central Packstation thinks of the
 // certificate.
 func (p *port) works(what string, l *link.Link, want string) {
 	p.Helper()
@@ -124,7 +124,7 @@ func TestLinkRenews(t *testing.T) {
 	p.works("the one before, after them", old, "certificate_replaced")
 	p.works("after a restart", p.mustOpen(dir, token), "invalid")
 
-	// The main instance was away for some days. The certificate lasts until the end.
+	// Central Packstation was away for some days. The certificate lasts until the end.
 	p.later(pki.Lifetime - time.Hour)
 	renew(l)
 	if p.works("renewed late", l, "invalid"); number() <= second {
@@ -140,15 +140,15 @@ func TestLinkKeepsTheToken(t *testing.T) {
 	p, other := newPort(t), newPort(t)
 	_, token := newWorker(t, p.public, "scan-1")
 
-	// Another main instance gets the connection, and must not get the token.
+	// Another Central Packstation gets the connection, and must not get the token.
 	mine := p.url
 	p.url = other.url
 	if _, err := p.open(t.TempDir(), token); err == nil || !strings.Contains(err.Error(), "another CA") {
-		t.Errorf("another main instance: %v", err)
+		t.Errorf("another Central Packstation: %v", err)
 	}
 	p.url = mine
 	if strings.Contains(other.log.String(), "refused") {
-		t.Errorf("the other main instance got a request: %s", other.log)
+		t.Errorf("the other Central Packstation got a request: %s", other.log)
 	}
 	readOnly := t.TempDir()
 	if err := os.Chmod(readOnly, 0o500); err != nil { //nolint:gosec // a directory

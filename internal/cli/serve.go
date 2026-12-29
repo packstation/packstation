@@ -129,7 +129,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	backgroundCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	background.Go(func() { audit.Export(backgroundCtx, db, events, log) })
-	values := &metrics.Main{
+	values := &metrics.Central{
 		DB: db, Stores: map[string]metrics.Check{"quarantine": quarantine.Check, "release": released.Check},
 		Certificates: map[string]func() time.Time{}, Failed: &metrics.Counter{}, Providers: providersUp, Log: log,
 	}

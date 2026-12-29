@@ -96,7 +96,7 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 		return err
 	}
 	wrong := checkFilename(in.Filename)
-	n := submission.New{Filename: in.Filename, Destinations: []string{access.Main}}
+	n := submission.New{Filename: in.Filename, Destinations: []string{access.Central}}
 	var sent audience // check removes what is there twice
 	if in.Audience != nil {
 		sent = *in.Audience
@@ -122,13 +122,13 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 	})
 }
 
-// checkDestinations accepts nil: then it is the main instance.
+// checkDestinations accepts nil: then it is Central Packstation.
 func checkDestinations(name string, destinations []string) (wrong []field) {
 	if destinations != nil && len(destinations) == 0 {
 		return []field{{name, "Name at least one destination."}}
 	}
 	for i, d := range destinations {
-		if d != access.Main {
+		if d != access.Central {
 			wrong = append(wrong, field{fmt.Sprintf("%s[%d]", name, i), "There is no such destination."})
 		} else if i > 0 {
 			wrong = append(wrong, field{fmt.Sprintf("%s[%d]", name, i), "This destination is there more than once."})

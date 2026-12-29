@@ -103,7 +103,7 @@ func TestGroupsOfTwoProviders(t *testing.T) {
 	accounts := map[string]string{"ops": "ops", "with-ops": "local:with-ops", "first": "first:ops", "with-first": "local:with-first"}
 	for name, group := range accounts {
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, responsible_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, $2, '{}', $3, 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, service(t, db, name, Limit{Groups: []string{group}}).ID, []string{group}); err != nil {
+			VALUES ($1, $2, '{}', $3, 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, service(t, db, name, Limit{Groups: []string{group}}).ID, []string{group}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -168,7 +168,7 @@ func TestGroupsOfTwoProviders(t *testing.T) {
 	})
 	accounts["only-carl"] = "local:only-carl"
 	if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-		VALUES ('only-carl', $1, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, service(t, db, "only-carl", Limit{Groups: []string{"local:only-carl"}}).ID); err != nil {
+		VALUES ('only-carl', $1, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, service(t, db, "only-carl", Limit{Groups: []string{"local:only-carl"}}).ID); err != nil {
 		t.Fatal(err)
 	}
 	replaceSource(t, db, first, "https://new")
@@ -213,7 +213,7 @@ func TestGroupsAndAddresses(t *testing.T) {
 	}
 	for name, uploader := range files {
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
+			VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -268,7 +268,7 @@ func TestGroupsAndAddresses(t *testing.T) {
 	files = map[string]string{"by-mute-first": muteFirst, "by-bob-first": bobFirst}
 	for name, uploader := range files {
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
+			VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -299,7 +299,7 @@ func accountsOfTwoProviders(t *testing.T, account, uploader string) {
 			return u.ID
 		}
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, issuer, user("uploader", uploader)); err != nil {
+			VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, issuer, user("uploader", uploader)); err != nil {
 			t.Fatal(err)
 		}
 		local, address, other := localUser(t, db, "local-"+strings.TrimPrefix(issuer, "https://"), ""), "ada@x", user("ada", account)

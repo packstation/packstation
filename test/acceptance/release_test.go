@@ -30,7 +30,7 @@ func TestAFileWithoutACleanScanIsNeverReleased(t *testing.T) {
 
 func TestNoPolicyReleasesMalware(t *testing.T) {
 	setPolicy(t, "scanners:\n  required: [clamav]\n  maxEvidenceAge: 72h\n  maxSignatureAge: {clamav: 48h}\nsuspicious: review\nunknown: review\nexpireAfter: 24h\n"+
-		"rules:\n  - name: all\n    audienceGroups: [everyone]\n    uploader: true\n    users: true\n    destinations: [main]\n    release: automatic\ndefault: approval\n")
+		"rules:\n  - name: all\n    audienceGroups: [everyone]\n    uploader: true\n    users: true\n    destinations: [central]\n    release: automatic\ndefault: approval\n")
 	uploader := newPerson(t, "submitter")
 	for verdict, state := range map[string]string{
 		verdictClean: "RELEASED", // proves that the rule works

@@ -1039,7 +1039,7 @@ paths:
                 name: {type: string, minLength: 1, maxLength: 64, description: "What the token is for", examples: [pipeline]}
                 expires_at: {type: string, format: date-time, description: "When it ends, at most 365 days from now. Default: in 90 days."}
                 destination:
-                  description: "The only place where the token works. Default: `main`."
+                  description: "The only place where the token works. Default: `central`."
                   allOf:
                     - $ref: "#/components/schemas/DestinationName"
                 networks: {$ref: "#/components/schemas/Networks"}
@@ -1485,7 +1485,7 @@ paths:
           schema: {type: string, minLength: 2, maxLength: 255, examples: [research]}
         - name: requested_destination
           in: query
-          schema: {type: string, minLength: 1, maxLength: 255, examples: [main]}
+          schema: {type: string, minLength: 1, maxLength: 255, examples: [central]}
         - name: releasable
           in: query
           description: With `true`, only submissions that your roles let you release, in any state. Your own are included only with `submissions:release-own`.
@@ -2786,10 +2786,10 @@ components:
               description: Whether the group was ever part of a token. If not, check the name for a typing error. Always `true` for a Packstation group.
     DestinationName:
       type: string
-      description: A named place that serves releases. `main` is this instance.
+      description: A named place that serves releases. `central` is Central Packstation.
       minLength: 1
       maxLength: 63
-      examples: [main]
+      examples: [central]
 
     State:
       type: string
@@ -3281,7 +3281,7 @@ components:
           type: array
           minItems: 1
           uniqueItems: true
-          default: [main]
+          default: [central]
           items: {$ref: "#/components/schemas/DestinationName"}
         compliance:
           $ref: "#/components/schemas/ComplianceRequest"
@@ -3731,7 +3731,7 @@ components:
           type: array
           minItems: 1
           uniqueItems: true
-          default: [main]
+          default: [central]
           items: {$ref: "#/components/schemas/DestinationName"}
         expires_at: {type: [string, "null"], format: date-time, description: "Downloads end at this time, at most 10 years from now. Without it, or with `null`, they end after the default time of the policy: `default_expires_after` of the evaluation. A time in the past is `invalid`. If the file is not copied by then, the release fails."}
         reason:
@@ -3948,7 +3948,7 @@ components:
             type:
               type: string
               description: "`operator` is a command on the host"
-              enum: [user, worker, proxy, system, operator]
+              enum: [user, worker, substation, system, operator]
             id: {type: [string, "null"]}
             name: {type: [string, "null"]}
             source:
@@ -4105,7 +4105,7 @@ components:
         uploader_groups: [{id: grp_7Fh2rT9cLm4J, name: staff, display_name: null, kind: directory}]
         object: null
         requested_audience: {uploader: true, users: [], groups: [{id: grp_3Pd8kV5wQx1B, name: research, display_name: Research, kind: directory}]}
-        requested_destinations: [main]
+        requested_destinations: [central]
         compliance:
           form_version: form-4
           answers:
@@ -4136,7 +4136,7 @@ components:
           digest: {algorithm: sha256, value: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
           bytes: 48210932
         requested_audience: {uploader: true, users: [], groups: [{id: grp_3Pd8kV5wQx1B, name: research, display_name: Research, kind: directory}]}
-        requested_destinations: [main]
+        requested_destinations: [central]
         compliance:
           form_version: form-4
           answers:
@@ -4151,7 +4151,7 @@ components:
           policy_version: policy-17
           evidence_ids: [evd_5Rn1jF8uMq6B]
           audience: {uploader: true, users: [], groups: [{id: grp_3Pd8kV5wQx1B, name: research, display_name: Research, kind: directory}]}
-          destinations: [main]
+          destinations: [central]
           evaluated_at: "2026-01-01T12:03:10Z"
           valid_until: "2026-01-04T12:03:08Z"
         authorization: null

@@ -575,7 +575,7 @@ func TestManageLocalUsers(t *testing.T) {
 		"upper case":           {`{"username":"Kim","name":"K"}`, "invalid", 422},
 		"no name":              {`{"username":"kim"}`, "invalid", 422},
 		"no email":             {`{"username":"kim","name":"K","email":"kim"}`, "invalid", 422},
-		"destination":          {`{"username":"kim","name":"K","destination":"main"}`, "invalid", 422},
+		"destination":          {`{"username":"kim","name":"K","destination":"central"}`, "invalid", 422},
 		"person unknown":       {`{"username":"kim","name":"K","same_person":"usr_x"}`, "invalid", 422},
 		"person is local":      {fmt.Sprintf(`{"username":"kim","name":"K","same_person":%q}`, jane), "invalid", 422},
 		"person is a program":  {fmt.Sprintf(`{"username":"kim","name":"K","same_person":%q}`, robot), "invalid", 422},
@@ -643,7 +643,7 @@ func TestManageLocalUsers(t *testing.T) {
 		}
 	}
 	expect(t, "other source", call(t, s, admin, "GET", "/api/v1/users?q=jane&source=x", ""), 400, "bad_request")
-	// They sign in on the main instance only, so nothing names a destination.
+	// They sign in on Central Packstation only, so nothing names a destination.
 	for _, path := range []string{path, localUsers, "/api/v1/users?q=jane&source=local", "/api/v1/events?action=local_user.create"} {
 		if a := call(t, s, admin, "GET", path, ""); a.Code != 200 || !strings.Contains(a.Body.String(), `"jane"`) || strings.Contains(a.Body.String(), "destination") {
 			t.Errorf("%s: %d %s", path, a.Code, a.Body)

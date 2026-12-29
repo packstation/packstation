@@ -36,7 +36,7 @@ var actors = map[string]audit.Actor{
 	"u": {Type: audit.User, ID: "usr_1", Name: "Kim", Source: "https://login.example.com"},
 	"w": {Type: audit.Worker, ID: "cmp_1"},
 	"s": {Type: audit.System},
-	"m": {Type: audit.Proxy, ID: "cmp_2"},
+	"m": {Type: audit.Substation, ID: "cmp_2"},
 	"o": {Type: audit.Operator},
 }
 
@@ -51,7 +51,7 @@ func create(t *testing.T, db *pgxpool.Pool) string {
 	}
 	var sub string
 	err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
-		sub, err = Create(t.Context(), tx, Submission{Source: by("u", "c0"), Filename: "a.txt", Destinations: []string{"main"}})
+		sub, err = Create(t.Context(), tx, Submission{Source: by("u", "c0"), Filename: "a.txt", Destinations: []string{"central"}})
 		return err
 	})
 	if err != nil {

@@ -95,10 +95,10 @@ func TestServeRefusesMissingConfig(t *testing.T) {
 	}
 }
 
-// The gate reads the address of the main instance, and nothing else.
+// The gate reads the address of Central Packstation, and nothing else.
 func TestGateSettings(t *testing.T) {
 	t.Setenv("PACKSTATION_CONFIG", "/does/not/exist")
-	for _, url := range []string{"", "http://main:9443"} {
+	for _, url := range []string{"", "http://central:9443"} {
 		t.Setenv("PACKSTATION_WORKER_URL", url)
 		if _, err := run(t, "gate"); err == nil || !strings.HasPrefix(err.Error(), "PACKSTATION_WORKER_URL: ") {
 			t.Errorf("%q: %v", url, err)

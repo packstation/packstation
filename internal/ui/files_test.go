@@ -24,7 +24,7 @@ const (
 func sub(id, state, name, rest string) string {
 	return `{"id":"` + id + `","state":"` + state + `","state_reason":null,"filename":"` + name + `","uploader":{"id":"usr_1","name":"Ada","source":"https://sso"},"uploader_groups":[],
 		"object":{"id":"obj_1","digest":{"algorithm":"sha256","value":"` + aDigest + `"},"bytes":48210932},"requested_audience":{"uploader":true,"users":[{"id":"usr_2","name":"Bo"}],"groups":[{"id":"grp_1","name":"research","display_name":"Research"}]},
-		"requested_destinations":["main"],"compliance":{"form_version":null,"answers":[]},"created_at":"2026-12-28T09:00:00Z"` + rest + `}`
+		"requested_destinations":["central"],"compliance":{"form_version":null,"answers":[]},"created_at":"2026-12-28T09:00:00Z"` + rest + `}`
 }
 
 // step is an entry of the history.
@@ -133,7 +133,7 @@ func TestShowFile(t *testing.T) {
 	}{
 		"waiting for the scan": {
 			sub("sub_1", "QUARANTINED", "data.zip", answered), grants(received, started),
-			[]string{"data.zip State Waiting for scan Size 48.2 MB", "Declared 28 Dec 2026, 10:00 Class &lt;b&gt; Internal Personal data? No Ticket No answer Received 10:04 SHA-256 9f86 d081", "Requested For You, Research and Bo Download from Main", "Withdraw file"},
+			[]string{"data.zip State Waiting for scan Size 48.2 MB", "Declared 28 Dec 2026, 10:00 Class &lt;b&gt; Internal Personal data? No Ticket No answer Received 10:04 SHA-256 9f86 d081", "Requested For You, Research and Bo Download from Central Packstation", "Withdraw file"},
 			[]string{"By", "Upload started", "<dialog"},
 		},
 		"without answers and audience": {

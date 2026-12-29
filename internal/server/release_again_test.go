@@ -122,7 +122,7 @@ func TestReleaseAgain(t *testing.T) {
 
 // After a new scan, a person decides, also if the policy would release the file.
 func TestScanAnExpiredFile(t *testing.T) {
-	fast := strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1)
+	fast := strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1)
 	s := newScanning(t)
 	s.policy(fast)
 	id := s.stored()

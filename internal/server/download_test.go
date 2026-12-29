@@ -212,7 +212,7 @@ func TestDownloadOfAnInactiveRelease(t *testing.T) {
 			expect(t, status, call(t, s, who, "GET", download(id), ""), 410, "release_inactive")
 			a := call(t, s, who, "GET", releases+"/"+id, "")
 			place := a.body["destinations"].([]any)[0].(map[string]any)
-			if a.body["status"] != status || a.body["downloadable"] != false || place["name"] != "main" || place["available_at"] == nil || place["removed_at"] == nil {
+			if a.body["status"] != status || a.body["downloadable"] != false || place["name"] != "central" || place["available_at"] == nil || place["removed_at"] == nil {
 				t.Errorf("%s for %s: %s", status, who, a.Body)
 			}
 		}

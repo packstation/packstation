@@ -61,7 +61,7 @@ func TestSameAddress(t *testing.T) {
 		t.Helper()
 		for name, uploader := range uploads {
 			if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-				VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+name, uploader); err != nil {
+				VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+name, uploader); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -345,7 +345,7 @@ func TestSameAddressAfterAnotherProvider(t *testing.T) {
 	}
 	for name, uploader := range map[string]string{"old": old, "other": other} {
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
+			VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -380,7 +380,7 @@ func TestEndedConnections(t *testing.T) {
 		t.Helper()
 		for name, uploader := range map[string]string{"second": second, "other": other} {
 			if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-				VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+name, uploader); err != nil {
+				VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+name, uploader); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -487,7 +487,7 @@ func TestNoAddress(t *testing.T) {
 				state = "EXPIRED"
 			}
 			if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at, responsible_users, responsible_groups)
-				VALUES ($1, $2, '{}', 'f', '{main}', clock_timestamp(), $5, now(), $3, $4)`, when+name, uploader, then, thenGroups, state); err != nil {
+				VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), $5, now(), $3, $4)`, when+name, uploader, then, thenGroups, state); err != nil {
 				t.Fatal(err)
 			}
 		}
