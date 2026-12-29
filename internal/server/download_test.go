@@ -351,8 +351,8 @@ func TestDamagedDownload(t *testing.T) {
 			if status, data, err := get(t, proto); err != nil || status != 200 || !bytes.Equal(data, random) {
 				t.Errorf("%s: afterwards: %d with %d bytes, %v", proto, status, len(data), err)
 			}
+			s.ended(id) // the client has the last byte before the download is counted
 		}
-		s.ended(id) // the client has the last byte before the download is counted
 		if n := s.value("SELECT downloads || status FROM releases WHERE id = $1", id); n != "2active" {
 			t.Errorf("downloads and status: %s", n)
 		}
