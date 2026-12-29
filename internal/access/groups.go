@@ -183,8 +183,15 @@ func checkName(ctx context.Context, db rower, name string, seen, ofDirectory boo
 }
 
 // NameProblem says why the policy cannot name this group. wrong is one of the errors above, or nil. A group of the identity
-// provider that nobody has been in yet is no problem.
+// provider that nobody has been in yet is no problem. Nor is one of a directory, so that a new installation can save its whole
+// policy at once, see UnknownGroups.
 func NameProblem(ctx context.Context, db rower, name string) (wrong, err error) {
+	if group, ok := strings.CutPrefix(name, "ldap:"); ok {
+		if !directoryGroup.MatchString(group) {
+			return ErrDirectoryGroup, nil
+		}
+		return nil, nil
+	}
 	exists, err := checkName(ctx, db, name, false, false)
 	for _, known := range []error{ErrLocalName, ErrReserved, ErrNameUsed, ErrIsID, ErrIsDisplayName} {
 		if errors.Is(err, known) {

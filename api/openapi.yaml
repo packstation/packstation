@@ -3726,9 +3726,10 @@ components:
             - `default`: no rule matched
             - `uploader_groups_unknown`: the token of the uploader did not contain the groups claim, so a rule for certain groups could apply. It could deny the release, or require a person where another rule would release the file.
             - `rule_for_everyone`: several identity providers are configured, and the policy rule that would release the file has no `uploaderGroups`, or `local:everyone` in them
-          enum: [malicious, evidence_missing, evidence_too_old, signatures_too_old, unknown, suspicious, rule, default, uploader_groups_unknown, rule_for_everyone]
+            - `deny_group_unknown`: a `deny` rule of the policy has a group of a directory that was never added or seen in a sign-in, or that belongs to a replaced directory. No file is released automatically until you add the unknown group, or change the rule or the Packstation group.
+          enum: [malicious, evidence_missing, evidence_too_old, signatures_too_old, unknown, suspicious, rule, default, uploader_groups_unknown, rule_for_everyone, deny_group_unknown]
         scanner: {type: [string, "null"]}
-        rule: {type: [string, "null"], description: "Name of the policy rule; `null` if none decided. With `rule_for_everyone`, the rule that would have released the file. Only with `submissions:read`."}
+        rule: {type: [string, "null"], description: "Name of the policy rule; `null` if none decided. With `rule_for_everyone`, the rule that would have released the file. With `deny_group_unknown`, the `deny` rule. Only with `submissions:read`."}
         message: {type: string, description: The same for people. It never names the rule.}
 
     ReleaseRequest:
@@ -3866,7 +3867,7 @@ components:
 
     PolicyPreview:
       type: object
-      required: [outcomes, scan_again, scanners_without_worker]
+      required: [outcomes, scan_again, unknown_groups, scanners_without_worker]
       properties:
         outcomes:
           type: object
@@ -3878,6 +3879,22 @@ components:
             DENY: {type: integer, minimum: 0, description: Rejected for good}
             INDETERMINATE: {type: integer, minimum: 0, description: "Can't be released yet. The files in `scan_again` are scanned again, the others move to `INSPECTION_FAILED`."}
         scan_again: {type: integer, minimum: 0, description: "Files in `INDETERMINATE` that are scanned again, because a scan result or its signatures are too old, or a required scanner hasn't scanned them"}
+        unknown_groups:
+          type: array
+          description: Groups in `deny` rules that prevent all automatic releases, see `deny_group_unknown`. A Packstation group is listed once for each such member.
+          items:
+            type: object
+            required: [rule, group, member, reason]
+            properties:
+              rule: {type: string, description: Name of the rule}
+              group: {type: string, description: The group as the rule names it}
+              member: {type: [string, "null"], description: "The directory group, if `group` is a Packstation group. Otherwise `null`."}
+              reason:
+                type: string
+                enum: [unknown, previous_directory]
+                description: |
+                  - `unknown`: the group was never added or seen in a sign-in. You can add it.
+                  - `previous_directory`: the group belongs to a replaced directory. It can't be added, so change the rule or the Packstation group.
         scanners_without_worker:
           type: array
           description: Required scanners that no registered worker has. Files wait for these scanners until you add a worker or change the policy.

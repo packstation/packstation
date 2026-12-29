@@ -44,6 +44,8 @@ type Input struct {
 	UploaderSources, Prefixes []string
 	// SeveralSources means that more than one provider is configured, see access.SeveralSources.
 	SeveralSources bool
+	// UnknownGroups are those of the policy that may not match everybody that they are meant for, see access.UnknownGroups.
+	UnknownGroups []access.UnknownGroup
 	// Members are those of the groups of Packstation that the request or the policy names, see Policy.Groups.
 	Members      map[string]access.MemberList
 	Audience     *workflow.Audience
@@ -64,6 +66,7 @@ const (
 
 	uploaderGroupsUnknown = "uploader_groups_unknown"
 	ruleForEveryone       = "rule_for_everyone"
+	denyGroupUnknown      = "deny_group_unknown"
 )
 
 // Decision is an outcome and what decided it.
@@ -71,7 +74,7 @@ type Decision struct {
 	Outcome    Outcome
 	Code       string
 	Scanner    string     // empty unless a scan result decided
-	Rule       string     // empty unless a rule decided, or would have released the file
+	Rule       string     // empty unless a rule decided, would have released the file, or prevents that
 	ValidUntil *time.Time // when the first required result becomes too old; nil if there is none
 }
 
@@ -151,6 +154,7 @@ func (p *Policy) Evaluate(in Input) Decision {
 			canDeny = true
 		}
 	}
+	blind := p.blind(in.UnknownGroups)
 	for _, r := range p.Rules {
 		switch {
 		case r.Release == deny || !r.covers(in):
@@ -162,6 +166,8 @@ func (p *Policy) Evaluate(in Input) Decision {
 			return d
 		case canDeny || canAsk && r.Release == automatic:
 			return decide(RequireApproval, uploaderGroupsUnknown, "", "")
+		case r.Release == automatic && blind != nil:
+			return decide(RequireApproval, denyGroupUnknown, "", blind.Name)
 		case r.Release == automatic && in.SeveralSources && r.forEveryone():
 			return decide(RequireApproval, ruleForEveryone, "", r.Name)
 		case r.Release == automatic:
@@ -180,6 +186,21 @@ func (p *Policy) Evaluate(in Input) Decision {
 	default:
 		return decide(RequireApproval, byDefault, "", "")
 	}
+}
+
+func (r *rule) names(group string) bool {
+	return slices.Contains(r.UploaderGroups, group) || slices.Contains(r.AudienceGroups, group)
+}
+
+// blind returns the first deny rule with a group that is not known. The rule may not apply to somebody it is meant for, and
+// nobody would notice. So no other rule releases a file until the group is known or the rule is changed.
+func (p *Policy) blind(unknown []access.UnknownGroup) *rule {
+	for i, r := range p.Rules {
+		if r.Release == deny && slices.ContainsFunc(unknown, func(u access.UnknownGroup) bool { return r.names(u.Group) }) {
+			return &p.Rules[i]
+		}
+	}
+	return nil
 }
 
 func overlap(a, b []string) bool {
@@ -372,5 +393,6 @@ func (d Decision) Message() string {
 
 		uploaderGroupsUnknown: "The groups of the uploader are not known.",
 		ruleForEveryone:       "With several identity providers, only a rule for certain groups releases a file.",
+		denyGroupUnknown:      "A deny rule has an unknown directory group.",
 	}[d.Code] + " " + then)
 }

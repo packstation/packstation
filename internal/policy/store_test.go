@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -211,11 +212,64 @@ func TestPreviewKnowsTheMembers(t *testing.T) {
 	if got, err := p.Preview(t.Context(), db, time.Now()); err != nil || got.Outcomes[Deny] != 1 || got.Outcomes[RequireApproval] != 2 {
 		t.Errorf("got %v, %v, want one of three files denied", got, err)
 	}
+	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('i', '', '')"); err != nil { // otherwise no rule releases a file
+		t.Fatal(err)
+	}
+	const fast = "rules: [{name: fast, audienceGroups: [research], destinations: [central], release: automatic}"
+	for rules, want := range map[string]int{
+		fast + "]\n": 1,
+		fast + ", {name: no, uploaderGroups: ['ldap:0f8fad5b-d9cb-469f-a165-70867728950e'], release: deny}]\n": 0,
+	} {
+		if got, err := parse(t, head+rules).Preview(t.Context(), db, time.Now()); err != nil || got.Outcomes[AllowAutomatic] != want || got.Outcomes[RequireApproval] != 3-want {
+			t.Errorf("%s: got %v, %v, want %d released", rules, got, err, want)
+		}
+	}
+}
+
+// A new installation can save its policy before the groups of the directory are known, but only with IDs that a group can have.
+func TestDirectoryGroupsInThePolicy(t *testing.T) {
+	db := dbtest.New(t)
+	const uuid = "ldap:0f8fad5b-d9cb-469f-a165-70867728950e"
+	for name, ok := range map[string]bool{
+		"ldap:S-1-5-21-1004336348-1177238915-682003330-1104": true, uuid: true, "ldap:S-1-5-21-0-0-0-513": true,
+		"ldap:S-1-5-32-544": false, "ldap:S-1-5-21-1-2-3": false, "ldap:S-1-5-21-1-2-3-4-5": false, "ldap:S-1-5-21-1-2-03-4": false, "ldap:S-1-1-0": false,
+		"ldap:s-1-5-21-1-2-3-1104": false, strings.ToUpper(uuid): false, "ldap:0F8FAD5B-D9CB-469F-A165-70867728950E": false, "ldap:0f8fad5bd9cb469fa16570867728950e": false,
+		"ldap:Guests": false, "ldap:": false, "ldap: " + uuid[5:]: false, uuid + " ": false, "ldap:cn=guests,dc=example,dc=org": false, "Ldap:" + uuid[5:]: false,
+	} {
+		_, err := Check(t.Context(), db, head+fmt.Sprintf("rules: [{name: no, uploaderGroups: [%q], release: deny}]\n", name))
+		if e := new(InvalidError); ok && err != nil || !ok && (!errors.As(err, &e) || len(e.Problems) != 1 || e.Problems[0].Field != "rules[0].uploaderGroups[0]") {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+
+	const other, replaced = "ldap:0f8fad5b-d9cb-469f-a165-70867728950f", "ldap:0f8fad5b-d9cb-469f-a165-70867728950d"
+	for _, sql := range []string{
+		"INSERT INTO sources (issuer, prefix, former_prefix, directory) VALUES ('d', 'ldap:', NULL, true), ('old', NULL, 'ldap:', true)",
+		"INSERT INTO groups (id, name, seen, directory) VALUES ('grp_1', '" + other + "', true, 'd'), ('grp_4', '" + replaced + "', true, 'old')",
+		"INSERT INTO groups (id, name, seen) VALUES ('grp_2', 'local:a', true), ('grp_3', 'local:b', true)",
+		"INSERT INTO group_members (id, group_name, member_group) VALUES ('mbr_1', 'local:a', '" + replaced + "'), ('mbr_2', 'local:b', '" + other + "')",
+	} {
+		if _, err := db.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := parse(t, head+fmt.Sprintf(`rules: [
+		{name: one, uploaderGroups: [%q, %q], audienceGroups: [staff, %q], release: deny},
+		{name: two, audienceGroups: ["local:a", "local:b"], release: deny},
+		{name: three, uploaderGroups: [%q], audienceGroups: [staff], destinations: [central], release: automatic}]`, uuid, other, uuid, uuid))
+	got, err := p.Preview(t.Context(), db, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _ := json.Marshal(got.UnknownGroups)
+	if want := `[{"rule":"one","group":"` + uuid + `","member":null,"reason":"unknown"},{"rule":"two","group":"local:a","member":"` + replaced + `","reason":"previous_directory"}]`; string(list) != want {
+		t.Errorf("got %+v, %v, want %v", got, err, want)
+	}
 }
 
 func TestPreviewOfNothing(t *testing.T) {
 	db := dbtest.New(t)
-	if got, err := parse(t, First).Preview(t.Context(), db, now); err != nil || len(got.Outcomes) != 4 || got.Outcomes[Deny] != 0 || got.ScanAgain != 0 {
+	if got, err := parse(t, First).Preview(t.Context(), db, now); err != nil || len(got.Outcomes) != 4 || got.Outcomes[Deny] != 0 || got.ScanAgain != 0 || got.UnknownGroups == nil {
 		t.Errorf("got %v, %v", got, err)
 	}
 }
