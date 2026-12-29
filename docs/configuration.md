@@ -219,7 +219,7 @@ There are no variables for the list. `auth.oidc` has to be set too. See [Several
 | Use it for | One server with a local disk | Files on another server, or more space than one disk |
 | You need | An existing directory | An existing bucket, used only for this store |
 
-If you are not sure, start with directories. The two stores must be separate: two directories that are not inside each other, or two buckets.
+For a trial, use directories. For production, decide before the first upload, because no command moves the files later. The two stores must be separate: two directories that are not inside each other, or two buckets.
 
 ### Directory
 
