@@ -177,6 +177,7 @@ func TestOutcomes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := env{t, e.Inspections}
+			dbtest.AsOwner(t, e.DB, "DELETE FROM refused_contents") // all cases have the same content, and some refuse it
 			sub := e.file(tt.audience, "clamav")
 			if err := e.Submit(t.Context(), e.take("clamav"), tt.report, worker); err != nil {
 				t.Fatal(err)
