@@ -156,9 +156,8 @@ type File struct {
 	CreatedAt                           time.Time
 }
 
-// ResponsibleColumns selects the ResponsibleGroups, ResponsibleUsers, ResponsibleSources, SourceAway, Unconfirmed and Origins of a File. It needs the tables submissions s and,
-// with a LEFT JOIN, service_accounts a.
-var ResponsibleColumns = "s.responsible_groups || coalesce(a.responsible_groups, '{}'), s.responsible_users || coalesce(a.responsible_users, '{}'), " +
+// ResponsibleColumns selects the ResponsibleGroups, ResponsibleUsers, ResponsibleSources, SourceAway, Unconfirmed and Origins of a File, for a submission s with JoinAccount.
+var ResponsibleColumns = "s.responsible_groups || " + ofAccount("responsible_groups") + ", s.responsible_users || " + ofAccount("responsible_users") + ", " +
 	"ARRAY(SELECT " + sourceOf("g") + directoryGroups + "), " + sourceAway + ", " + unconfirmed + ", " + origins
 
 // directoryGroups selects from the responsible groups g of a submission s that are not groups of Packstation.
@@ -168,7 +167,7 @@ var directoryGroups = " FROM unnest(s.responsible_groups || " + ofAccount("respo
 func ReadFile(ctx context.Context, db querier, submission string) (File, error) {
 	rows, err := db.Query(ctx, `
 		SELECT s.uploader, s.uploader_groups, `+ResponsibleColumns+`, s.created_at
-		FROM submissions s LEFT JOIN service_accounts a ON a.user_id = s.uploader WHERE s.id = $1`, submission)
+		FROM submissions s`+JoinAccount+`WHERE s.id = $1`, submission)
 	if err != nil {
 		return File{}, fmt.Errorf("read submission: %w", err)
 	}
@@ -303,13 +302,21 @@ func (u User) CanRelease(f File) bool {
 	return u.CanOn(f, SubmissionsRelease) && (u.Can(SubmissionsReleaseOwn) || !u.OwnUpload(f))
 }
 
-// WhereReleasable is CanRelease as a condition for a query on submissions s. It adds its values to args, as Where does.
+// WhereReleasable is CanRelease as a condition for a query on submissions s. It adds its values to args, as Where does. It
+// is for lists. The counts use WhereReleasableJoined.
 func (u User) WhereReleasable(args pgx.NamedArgs) string {
+	return withAccount(u.WhereReleasableJoined(args))
+}
+
+// WhereReleasableJoined is the same for a query with JoinAccount. The counts use it, because it is several times as fast for
+// all files. A list needs WhereReleasable: PostgreSQL expects the check to cost almost nothing after a join, and checks all
+// waiting files before it returns the first 50.
+func (u User) WhereReleasableJoined(args pgx.NamedArgs) string {
 	where := u.Where(args, SubmissionsRelease)
 	if u.Can(SubmissionsReleaseOwn) {
 		return where
 	}
-	where += " AND NOT " + Away
+	where += " AND NOT " + away
 	if until := u.unknownUntil(); !until.IsZero() {
 		args["access_unknown_until"] = until
 		where += " AND s.created_at >= @access_unknown_until"
@@ -320,7 +327,7 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 		users, groups := "@access_users"+n+"::text[]", "@access_groups"+n+"::text[]"
 		where += ` AND NOT (s.created_at >= @access_since` + n + ` AND s.created_at < @access_until` + n + ` AND (
 			s.uploader = ANY (` + users + `) OR s.responsible_users && ` + users + ` OR s.responsible_groups && ` + groups + `
-			OR EXISTS (SELECT FROM service_accounts a WHERE a.user_id = s.uploader AND (a.responsible_users && ` + users + ` OR a.responsible_groups && ` + groups + `))`
+			OR ` + ofAccount("responsible_users") + ` && ` + users + ` OR ` + ofAccount("responsible_groups") + ` && ` + groups
 		if len(p.unknown) > 0 {
 			args["access_unknown"+n] = p.unknown
 			where += " OR EXISTS (SELECT" + directoryGroups + " AND " + sourceOf("g") + " = ANY (@access_unknown" + n + "::text[]))"
