@@ -154,3 +154,27 @@ All certificates and join tokens from before stop working. If you still have `ca
 ## Remove a worker
 
 Select **Remove**, or send `DELETE /api/v1/components/{id}`. Packstation refuses the next request of the worker. If no other worker in contact has one of its scanners, the browser shows a warning.
+
+### If a worker was compromised
+
+Removing a worker doesn't invalidate its earlier results. Files that it scanned can still be released, and **Retry** doesn't scan them again.
+
+1. **Remove the worker.**
+2. **Get its ID** from the audit log:
+
+   ```bash
+   curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/events?action=component.delete' \
+     | jq '.items[] | {time, details}'
+   ```
+
+3. **List the files that it scanned** since the time you no longer trust it. If `next_cursor` isn't `null`, repeat the request with it as `cursor`:
+
+   ```bash
+   curl -s -H "Authorization: Bearer $token" \
+     "http://127.0.0.1:8080/api/v1/events?actor_id=$worker&action=submission.scan&since=2026-12-01T00:00:00Z&limit=200" \
+     | jq -r '.next_cursor, (.items[] | [.submission_id, .filename] | @tsv)'
+   ```
+
+4. **[Revoke](release-queue.md#revoke-a-release) the files that are released, and [reject](release-queue.md#reject-a-file) all others,** including [expired files that can be released again](release-queue.md#release-an-expired-file-again). Both are final, so ask the uploaders to upload the files again.
+
+The worker also had access to the content of these files. An option to distrust the results of a worker is planned.
