@@ -35,6 +35,11 @@ const statementTimeout = "10s"
 // and on a small host a few slow requests could then keep everybody waiting.
 const maxConns = 16
 
+// OwnPlan is the first argument of a query with optional filters: db.Query(ctx, sql, database.OwnPlan, args). Without it,
+// PostgreSQL can use one plan for all values from the sixth execution of a query on, and a search for a rare value then
+// reads the whole table. A short query for an ID doesn't need it, and is faster without.
+const OwnPlan = pgx.QueryExecModeCacheDescribe
+
 // Open connects as the user the server runs with. It fails if the schema is not the one this version needs, or if
 // the user could change audit events. The error is ErrRestored if the database came from a dump, also for a connection
 // that the pool opens later: when somebody replaces the database, all connections break.

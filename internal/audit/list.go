@@ -59,7 +59,7 @@ func List(ctx context.Context, db *pgxpool.Pool, f Filter, after *Position, limi
 		// Few files: look their events up by submission. Many: go through the events by time, which soon fills a page.
 		// PostgreSQL cannot tell the two apart and would search all events for a rare name.
 		const few = 1000
-		rows, err := db.Query(ctx, "SELECT id FROM submissions WHERE filename ILIKE $1 LIMIT $2", database.Contains(f.Filename), few+1)
+		rows, err := db.Query(ctx, "SELECT id FROM submissions WHERE filename ILIKE $1 LIMIT $2", database.OwnPlan, database.Contains(f.Filename), few+1)
 		if err != nil {
 			return nil, fmt.Errorf("find files by name: %w", err)
 		}
@@ -84,7 +84,7 @@ func List(ctx context.Context, db *pgxpool.Pool, f Filter, after *Position, limi
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
 	sql += fmt.Sprintf(" ORDER BY e.time DESC, e.seq DESC LIMIT %d", limit)
-	rows, err := db.Query(ctx, sql, args...)
+	rows, err := db.Query(ctx, sql, append([]any{database.OwnPlan}, args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("list audit events: %w", err)
 	}

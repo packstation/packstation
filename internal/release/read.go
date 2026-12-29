@@ -232,7 +232,7 @@ func stored(statuses []string) string {
 // Count returns how many releases List would return in all.
 func (m *Releases) Count(ctx context.Context, user access.User, f Filter) (n int64, err error) {
 	args := pgx.NamedArgs{}
-	if err := m.DB.QueryRow(ctx, "SELECT count(*) FROM "+tables+" WHERE "+f.where(user, args), args).Scan(&n); err != nil {
+	if err := m.DB.QueryRow(ctx, "SELECT count(*) FROM "+tables+" WHERE "+f.where(user, args), database.OwnPlan, args).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count releases: %w", err)
 	}
 	return n, nil
@@ -253,7 +253,7 @@ func (m *Releases) List(ctx context.Context, user access.User, f Filter, after *
 		args["after_time"], args["after_id"] = after.Time, after.ID
 		where += " AND (r.released_at, r.id) < (@after_time, @after_id)"
 	}
-	return read(ctx, m.DB, user, args, where+" ORDER BY r.released_at DESC, r.id DESC LIMIT @limit")
+	return read(ctx, m.DB, user, database.OwnPlan, args, where+" ORDER BY r.released_at DESC, r.id DESC LIMIT @limit")
 }
 
 // received is List for what somebody received. It finds the releases of the page first, and then reads only these.
@@ -262,7 +262,7 @@ func (m *Releases) received(ctx context.Context, user access.User, f Filter, aft
 	if after != nil {
 		args["after_rank"], args["after_time"], args["after_id"] = after.Rank, after.Time, after.ID
 	}
-	rows, err := m.DB.Query(ctx, f.recipients(user, args), args)
+	rows, err := m.DB.Query(ctx, f.recipients(user, args), database.OwnPlan, args)
 	if err != nil {
 		return nil, fmt.Errorf("list releases: %w", err)
 	}
@@ -274,7 +274,7 @@ func (m *Releases) received(ctx context.Context, user access.User, f Filter, aft
 		return nil, fmt.Errorf("list releases: %w", err)
 	}
 	args = pgx.NamedArgs{"ids": ids}
-	all, err := read(ctx, m.DB, user, args, "r.id = ANY (@ids) AND "+inAudience(user, args))
+	all, err := read(ctx, m.DB, user, pgx.QueryExecModeCacheStatement, args, "r.id = ANY (@ids) AND "+inAudience(user, args))
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +288,7 @@ func (m *Releases) received(ctx context.Context, user access.User, f Filter, aft
 // Read returns a release for its audience and for users with releases:read, whatever its status is.
 func (m *Releases) Read(ctx context.Context, db querier, user access.User, id string) (Info, error) {
 	args := pgx.NamedArgs{"id": id}
-	all, err := read(ctx, db, user, args, "r.id = @id AND ("+inAudience(user, args)+" OR "+user.Where(args, access.ReleasesRead)+")")
+	all, err := read(ctx, db, user, pgx.QueryExecModeCacheStatement, args, "r.id = @id AND ("+inAudience(user, args)+" OR "+user.Where(args, access.ReleasesRead)+")")
 	if err != nil {
 		return Info{}, err
 	}
@@ -312,12 +312,12 @@ func (m *Releases) Read(ctx context.Context, db querier, user access.User, id st
 	return all[0], nil
 }
 
-func read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs, condition string) ([]Info, error) {
+func read(ctx context.Context, db querier, user access.User, mode pgx.QueryExecMode, args pgx.NamedArgs, condition string) ([]Info, error) {
 	rows, err := db.Query(ctx, `
 		SELECT r.id, s.id, `+status+`, `+here+" AND "+inAudience(user, args)+`, `+status+" = 'paused' AND "+user.WhereReleasable(args)+`, s.filename, o.digest, o.bytes, `+access.PersonColumns("u")+`,
 			v.destinations[1], r.released_at, z.expires_at, CASE WHEN r.status = 'revoked' THEN r.status_changed_at END, `+user.Where(args, access.ReleasesRead)+`,
 			v.audience, v.id, v.policy_version, `+access.PersonColumns("p")+`, z.policy_rule, z.own_upload, z.reason, r.downloads, z.id
-		FROM `+tables+` JOIN users u ON u.id = s.uploader LEFT JOIN users p ON p.id = z.releaser WHERE `+condition, args)
+		FROM `+tables+` JOIN users u ON u.id = s.uploader LEFT JOIN users p ON p.id = z.releaser WHERE `+condition, mode, args)
 	if err != nil {
 		return nil, fmt.Errorf("read releases: %w", err)
 	}
