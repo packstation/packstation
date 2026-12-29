@@ -50,6 +50,9 @@ func UseProvider(ctx context.Context, db *pgxpool.Pool, p *Provider) error {
 	return &SourceError{other, p.Issuer}
 }
 
+// ErrNoSource means that a token is from a provider that is not in use, or that cannot have users in this database.
+var ErrNoSource = errors.New("the identity provider is not in use")
+
 // Conditions for a user w and for the name of a group: the source is in use. Without a row for it, it is not.
 const (
 	UserInUse  = "(w.issuer IN ('" + Local + "', '" + Service + "') OR EXISTS (SELECT FROM sources x WHERE x.issuer = w.issuer AND x.claim = w.claim))"

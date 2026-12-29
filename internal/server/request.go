@@ -265,6 +265,9 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 	if errors.Is(err, access.ErrBlocked) {
 		return caller{}, a.unauthenticated(source, "blocked", "user_id", user.ID)
 	}
+	if errors.Is(err, access.ErrNoSource) {
+		return caller{}, a.unauthenticated(source, err.Error(), "issuer", token.Issuer)
+	}
 	if err != nil {
 		return caller{}, err
 	}

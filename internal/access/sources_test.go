@@ -134,7 +134,55 @@ func TestFirstSignInRemembersTheProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The same text in another claim is somebody else.
-	if u := identify(t, db, oid); u.ID == first.ID || identify(t, db, oid).ID != u.ID || identify(t, db, sub).ID != first.ID {
+	u := identify(t, db, oid)
+	if u.ID == first.ID || identify(t, db, oid).ID != u.ID {
 		t.Error("the claim does not count")
+	}
+	if err := UseProvider(t.Context(), db, &Provider{"https://sso", "sub"}); err != nil {
+		t.Fatal(err)
+	}
+	if identify(t, db, sub).ID != first.ID {
+		t.Error("the claim is back, but not the user")
+	}
+}
+
+// Two servers can start with different providers before anybody has signed in. The first user decides.
+func TestIdentifyWithTwoProviders(t *testing.T) {
+	db := dbtest.New(t)
+	first, second := Provider{"https://sso", "sub"}, Provider{"https://second", "sub"} // identify uses the first
+	token := func(p Provider, claim string) auth.Token {
+		return auth.Token{Issuer: p.Issuer, Claim: claim, Subject: "ada", Groups: []string{"ops"}}
+	}
+	for _, p := range []Provider{first, second} {
+		if err := UseProvider(t.Context(), db, &p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := grant(t, db, NewGrant{Role: "releaser", Group: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what string, token auth.Token) {
+		t.Helper()
+		if u, err := Identify(t.Context(), db, token, false); !errors.Is(err, ErrNoSource) || len(u.Permissions) != 0 {
+			t.Errorf("%s: %+v, %v", what, u, err)
+		}
+	}
+	ada := identify(t, db, token(first, "sub")).ID
+	refused("the other provider", token(second, "sub"))
+	refused("another claim", token(first, "oid"))
+	var n int
+	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM users").Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d users, %v", n, err)
+	}
+	// A server that was started before still accepts its tokens.
+	if err := UseProvider(t.Context(), db, nil); err != nil {
+		t.Fatal(err)
+	}
+	refused("turned off", token(first, "sub"))
+	if err := UseProvider(t.Context(), db, &first); err != nil {
+		t.Fatal(err)
+	}
+	if u := identify(t, db, token(first, "sub")); u.ID != ada {
+		t.Errorf("back again: %s, want %s", u.ID, ada)
 	}
 }

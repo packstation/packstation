@@ -26,6 +26,11 @@ See [Configuration](configuration.md#sign-in) for all settings.
 > [!NOTE]
 > For Entra ID, set `auth.oidc.userIdClaim` to `oid`. Its `sub` claim is different in every application.
 
+Choose `issuer` and `userIdClaim` before the first sign-in:
+
+- **After a change of `userIdClaim`,** each user gets a new account at the next sign-in. Roles granted to a group still apply. Grant roles to single users again, and block users again who were blocked. Files that were uploaded with the old accounts can only be released with the `self_release` role.
+- **After a change of `issuer`,** users of the provider can't sign in, and the log shows both issuers. Local users and service accounts still work.
+
 ### Tokens without groups
 
 If a token does not contain the groups claim, Packstation does not know the groups of the user from the provider. The user gets no rights from groups of the provider, but restrictions for them apply:

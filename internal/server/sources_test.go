@@ -122,3 +122,30 @@ func TestRetryAfterAnotherProvider(t *testing.T) {
 	}
 	expect(t, "by a person", s.retry(admin, byPerson), 200, "")
 }
+
+// Another server was started with another configuration, and this one still runs.
+func TestTokenAfterTheProviderWasTurnedOff(t *testing.T) {
+	s, j := newSite(t), jar{}
+	session := signedInBrowser(t, s)
+	o := s.options
+	o.Tokens = tokens{} // of "i", another provider
+	h := Handler(o)
+	expect(t, "token of another provider", call(t, h, "ada:admins", "GET", "/api/v1/me", ""), 401, "unauthenticated")
+	callback := j.start(t, s, "/sign-in")
+	if _, err := s.db.Exec(t.Context(), "UPDATE sources SET claim = NULL"); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "sign in", j.call(t, s, "GET", callback), 400, "sign_in_failed")
+	expect(t, "session", session.call(t, s, "GET", "/api/v1/me"), 401, "unauthenticated")
+	if !strings.Contains(s.log.String(), "the identity provider is not in use") || s.count(t) != 1 {
+		t.Errorf("%d sessions, log %s", s.count(t), s.log)
+	}
+	if _, err := s.db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('i', 'i:', '')"); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "in use", call(t, h, "ada:admins", "GET", "/api/v1/me", ""), 200, "")
+	if _, err := s.db.Exec(t.Context(), "UPDATE sources SET claim = NULL"); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "turned off", call(t, h, "ada:admins", "GET", "/api/v1/me", ""), 401, "unauthenticated")
+}

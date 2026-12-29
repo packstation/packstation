@@ -136,6 +136,9 @@ func TestBlockEndsSessionsAndRunningRequests(t *testing.T) {
 	o := s.options
 	o.Tokens = tokens{}
 	h := checkContract(t, Handler(o)) // the same database, for the other admin
+	if _, err := s.db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('i', 'other', '')"); err != nil {
+		t.Fatal(err)
+	}
 
 	r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/grants", &slowly{strings.NewReader(`{"role":"auditor","group":"g1"}`), func() {
 		expect(t, "block", call(t, h, admin, "PATCH", "/api/v1/users/"+ada, block), 200, "")
