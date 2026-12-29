@@ -54,6 +54,6 @@ If ClamAV cannot download signatures, for example behind a proxy, see [Closed ne
 ## Next steps
 
 - See [Deployment](deployment.md) to install Packstation on Kubernetes or on a server.
-- See [Sign-in](sign-in.md) to connect your identity provider.
+- See [Sign-in](sign-in.md) to connect your identity provider or LDAP directory.
 - See [Roles](roles.md) to give other users access, and [Policy](policy.md) to decide which files need an approval.
 - See [Development](development.md#run-a-local-instance) to run Packstation from the source code.

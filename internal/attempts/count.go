@@ -118,7 +118,7 @@ func (d *Domain) Rules(ctx context.Context) (Rules, error) {
 			d.rules = d.Configured
 		}
 		d.err, d.next = nil, now().Add(readAgain)
-		d.Log.Warn("the directory does not say when it locks an account", "attempts", d.rules.Attempts, "quiet", d.rules.Quiet)
+		d.Log.Warn("the directory does not provide its lockout policy, so auth.ldap.failedSignIns applies", "attempts", d.rules.Attempts, "quiet", d.rules.Quiet)
 	case d.rules != (Rules{}):
 		d.next = now().Add(retryKnown)
 	case ctx.Err() != nil: // this person has left, and the directory can be fine

@@ -45,7 +45,7 @@ func newRootCommand() *cobra.Command {
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
-	root.AddCommand(newServeCommand(), newWorkerCommand(), newGateCommand(), newMigrateCommand(), newInitCommand(), newCACommand(), newGrantCommand(), newSetupCodeCommand(), newBlockCommand(true), newBlockCommand(false), newMoveSignInCommand(), newRevokeCommand(), newRestoredCommand(), newVersionCommand())
+	root.AddCommand(newServeCommand(), newWorkerCommand(), newGateCommand(), newMigrateCommand(), newInitCommand(), newCACommand(), newGrantCommand(), newSetupCodeCommand(), newBlockCommand(true), newBlockCommand(false), newMoveSignInCommand(), newRevokeCommand(), newRestoredCommand(), newRetrySearchAccountCommand(), newVersionCommand())
 	return root
 }
 

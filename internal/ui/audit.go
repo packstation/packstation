@@ -69,6 +69,7 @@ var actions = []actionGroup{
 		{"user.block", "User blocked"},
 		{"user.unblock", "User unblocked"},
 		{"user.reset_failed_sign_ins", "Failed sign-ins reset"},
+		{"directory.retry_search_account", "Search account tried again"},
 		{"user.add_email", "New email address"},
 		{"session.create", "Sign-in"},
 		{"session.end", "Sign-out"},

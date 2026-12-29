@@ -208,7 +208,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [providers, local]
+                required: [providers, directories, local]
                 properties:
                   providers:
                     type: array
@@ -219,6 +219,16 @@ paths:
                       properties:
                         id: {type: string, description: "The `id` in the configuration, or `default` for `auth.oidc`"}
                         name: {type: string, description: To show to the user}
+                  directories:
+                    type: array
+                    description: "The LDAP directory, if one is configured. Send the username and the password to `POST /api/v1/session` with the `id` as `source`."
+                    items:
+                      type: object
+                      required: [id, name, available]
+                      properties:
+                        id: {type: string, description: "`default`"}
+                        name: {type: string, description: To show to the user}
+                        available: {type: boolean, description: "`false`: the directory hasn't answered since the start, so its users can't sign in yet. A later outage isn't shown here."}
                   local: {type: boolean, description: "With a username and a password. Send them to `POST /api/v1/session`."}
         default: {$ref: "#/components/responses/Failed"}
 
@@ -2942,9 +2952,9 @@ components:
     UserSource:
       type: string
       description: |
-        Where the user comes from: the issuer URL of the identity provider, `local` for a local user, or `service` for a service account.
+        Where the user comes from: the issuer URL of the identity provider, the permanent ID of the LDAP directory, `local` for a local user, or `service` for a service account.
 
-        Show it next to the name if there can be more than one source. A name from the identity provider can be any text, for example `local:jane`.
+        Show it next to the name if there can be more than one source. A name from the identity provider or the directory can be any text, for example `local:jane`.
       examples: ["https://sso.example.org"]
 
     ServiceTokenId: {type: string, pattern: "^tok_[A-Za-z0-9]+$", examples: [tok_4Rk8sW2mZe6B]}

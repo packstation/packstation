@@ -81,6 +81,14 @@ type NewGrant struct {
 // grantsLock is the advisory lock that lets one transaction at a time add grants. The number has no meaning.
 const grantsLock = 7225_8473
 
+// LockGrants takes this lock before AddGroup, if a grant for the group follows in the same transaction.
+func LockGrants(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
+		return fmt.Errorf("lock grants: %w", err)
+	}
+	return nil
+}
+
 var selectGrants = `
 	SELECT g.id, g.role, r.id, r.name, r.display_name, ` + PersonColumns("u") + `, ` + fmt.Sprintf(selectUploads, "g.from_groups", "g.from_users") + `,
 		g.expires_at, g.created_at, ` + PersonColumns("c") + `

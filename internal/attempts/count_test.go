@@ -143,7 +143,7 @@ func TestDomain(t *testing.T) {
 	now = now.Add(readAgain)
 	answer, err = directory.Lockout{Threshold: 1, Window: time.Minute}, nil
 	check("one attempt", Rules{1, time.Hour}, false, 5)
-	if s := log.String(); !strings.Contains(s, "cannot prevent it") || !strings.Contains(s, "does not say when") {
+	if s := log.String(); !strings.Contains(s, "cannot prevent it") || !strings.Contains(s, "does not provide its lockout policy") {
 		t.Error(s)
 	}
 

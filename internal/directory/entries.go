@@ -326,6 +326,14 @@ func (d *Directory) rawID(id string) (string, bool) {
 	return string(b), true
 }
 
+// rawGroupID returns the ID of a group as the directory has it.
+func (d *Directory) rawGroupID(id string) (string, bool) {
+	if d.ActiveDirectory {
+		return sidBytes(id)
+	}
+	return id, validUUID(id)
+}
+
 // sid returns the text of a security identifier, such as S-1-5-21-1-2-3-513.
 func sid(b []byte) (string, bool) {
 	if len(b) < 8 || b[0] != 1 || len(b) != 8+4*int(b[1]) {

@@ -64,7 +64,7 @@ TLS 1.2 and 1.3 are supported.
 
 ### Trust a private CA
 
-Packstation trusts the public CAs in its image. If your identity provider or S3 server has a certificate from a private CA, for example the CA of your company, add this CA. Otherwise the connection fails with `certificate signed by unknown authority`.
+Packstation trusts the public CAs in its image. If your identity provider, LDAP server or S3 server has a certificate from a private CA, for example the CA of your company, add this CA. Otherwise the connection fails with `certificate signed by unknown authority`.
 
 1. **Save the CA certificate** as a PEM file. With Compose and `podman kube play`, use the directory `site/ca`, for example `site/ca/company-ca.crt`. All users need read permission for the file. It is not a secret.
 2. **Restart Packstation.** It reads the certificates only at the start, so restart it after every change in the directory.
@@ -204,7 +204,7 @@ Each instance opens up to 16 connections, and 4 more for workers if `internal.li
 | `auth.local.enabled` | `PACKSTATION_LOCAL_ENABLED` | `false` | Turns on [local users](sign-in.md#local-users). Also needs `ui.publicUrl`, and `tls.certFile` or `trustedProxies`. Without `auth.oidc.issuer`, only they and service accounts can sign in. |
 | `auth.local.keyFile` | `PACKSTATION_LOCAL_KEY_FILE` | `local.key` in `keysDir` | File with the key for the secrets of the authenticator apps: 32 bytes as base64. Required for local users without `keysDir`. |
 
-Set up an identity provider, local users, or both. See [Sign-in](sign-in.md).
+Set up an identity provider, an LDAP directory or local users. You can combine them. See [Sign-in](sign-in.md).
 
 ### HTTP proxy
 
@@ -223,7 +223,7 @@ http://user:password@proxy.example.org:3128
 - Write special characters in the password as in a URL, for example `%23` for `#` and `%25` for `%`.
 - The proxy applies to all identity providers. To connect to one of them directly, add its host name to `NO_PROXY`, for example `NO_PROXY=sso.example.org`.
 - Packstation does not support proxies with NTLM or Kerberos.
-- Connections to S3, the database and ClamAV never use a proxy, and neither do workers.
+- Connections to LDAP servers, S3, the database and ClamAV never use a proxy, and neither do workers.
 
 ### Additional identity providers
 
@@ -231,11 +231,36 @@ http://user:password@proxy.example.org:3128
 
 There are no variables for the list. `auth.oidc` has to be set too. See [Several identity providers](sign-in.md#several-identity-providers) for an example.
 
+### LDAP directory
+
+There are no variables for these settings. Packstation supports one directory. See [LDAP](sign-in.md#ldap) for an example.
+
+| Setting | Variable | Default | Description |
+|---|---|---|---|
+| `auth.ldap.type` | | | `activeDirectory`, or `other` for all other servers. Required. |
+| `auth.ldap.addresses` | | | Servers of the directory, for example `[ldaps://dc1.example.org, ldaps://dc2.example.org]`. If one doesn't respond, Packstation uses the next one. `ldap://` always uses StartTLS. Required. |
+| `auth.ldap.searchAccount` | | | DN of an account that can read users and groups, also known as the bind DN. Active Directory also accepts `user@domain`. Required. |
+| `auth.ldap.searchPasswordFile` | | | File with the password of this account. Packstation reads it again every 30 seconds. Required. |
+| `auth.ldap.baseDn` | | | Where to search for users, for example `dc=example,dc=org`. Required. |
+| `auth.ldap.name` | | `Directory` | Name on the sign-in page |
+| `auth.ldap.usernameAttribute` | | `sAMAccountName` for Active Directory, otherwise `uid` | Attribute with the username |
+| `auth.ldap.emailAttribute` | | `mail` | Attribute with the email address |
+| `auth.ldap.userFilter` | | All users | Only users who match this filter can sign in |
+| `auth.ldap.groupBaseDn` | | `baseDn` | Where to search for groups |
+| `auth.ldap.groupFilter` | | `(objectClass=groupOfNames)` | Filter for groups, for example `(objectClass=groupOfUniqueNames)`. Not for Active Directory. |
+| `auth.ldap.memberAttribute` | | `member` | Attribute with the DNs of the members, `uniqueMember` for `groupOfUniqueNames`. Not for Active Directory. |
+| `auth.ldap.everyone` | | `true` without an identity provider | Same as [`auth.oidc.everyone`](#sign-in). Required if an identity provider is configured too. |
+| `auth.ldap.withoutEmail` | | | Same as [`auth.oidc.withoutEmail`](#sign-in) |
+| `auth.ldap.failedSignIns.max` | | `3` | Wrong passwords per user that Packstation sends to the directory, from 1 to 100. See [Account lockout](sign-in.md#account-lockout). |
+| `auth.ldap.failedSignIns.resetAfter` | | `1h` | Time without a failed sign-in after which they no longer count, from `1m` to `24h` |
+
+`posixGroup` with `memberUid` isn't supported, because the attribute contains usernames instead of DNs.
+
 ## Browser
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `ui.publicUrl` | `PACKSTATION_UI_PUBLIC_URL` | | Address that users open, for example `https://packstation.example.org`. Required with `auth.oidc.clientId` and `auth.local.enabled`. Use HTTPS, lower case, and no port 443 or slash at the end. |
+| `ui.publicUrl` | `PACKSTATION_UI_PUBLIC_URL` | | Address that users open, for example `https://packstation.example.org`. Required with `auth.oidc.clientId`, `auth.local.enabled` and `auth.ldap`. Use HTTPS, lower case, and no port 443 or slash at the end. |
 | `ui.timeZone` | `PACKSTATION_UI_TIME_ZONE` | `UTC` | Time zone for times and dates on pages, for example `Europe/Berlin` |
 
 ## Storage

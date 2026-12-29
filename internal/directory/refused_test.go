@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/packstation/packstation/internal/attempts"
+	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/directory"
 )
@@ -170,6 +173,80 @@ func TestAfterTheQuietTime(t *testing.T) {
 	}
 }
 
+// packstation retry-search-account runs in another process.
+func TestRetryTheSearchAccount(t *testing.T) {
+	db := dbtest.New(t)
+	r := attempts.SearchAccounts{DB: db, Quiet: time.Hour}
+	first, second := serve(t, "ldaps", "localhost"), serve(t, "ldaps", "localhost")
+	all := []*server{first, second}
+	for _, s := range all {
+		refusesAll(s)
+	}
+	d := restarted(t, r, "password", all...)
+	find := func(what string, want error, attempts int) {
+		t.Helper()
+		for range 3 {
+			if _, err := d.Find(t.Context(), "jane"); !errors.Is(err, want) || (err == nil) != (want == nil) {
+				t.Errorf("%s: %v, want %v", what, err, want)
+			}
+		}
+		if got := searches(all...); got != attempts {
+			t.Errorf("%s: %d attempts, want %d", what, got, attempts)
+		}
+	}
+	read := func() {
+		t.Helper()
+		if err := d.ReadRefusals(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retry := func(account string) (servers []string) {
+		t.Helper()
+		if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
+			servers, err = attempts.RetrySearchAccount(t.Context(), tx, account, audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "corr"})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return servers
+	}
+	events := func() (n int) {
+		t.Helper()
+		if err := db.QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE action = 'directory.retry_search_account' AND details->>'account' = 'cn=search' AND jsonb_array_length((details->'servers')::jsonb) = 2").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	read() // nothing was refused yet
+	find("refused", directory.ErrSearchAccount, 1)
+	read()
+	find("without the command", directory.ErrSearchAccount, 1)
+	if got := retry("cn=other"); len(got) != 0 || events() != 0 {
+		t.Errorf("another account: %q, %d events", got, events())
+	}
+	read()
+	find("the command for another account", directory.ErrSearchAccount, 1)
+
+	if got := retry("cn=search"); len(got) != 2 || events() != 1 {
+		t.Errorf("servers: %q, %d events", got, events())
+	}
+	read()
+	find("the command, but it is still wrong", directory.ErrSearchAccount, 2)
+	read()
+	find("only once", directory.ErrSearchAccount, 2)
+
+	for _, s := range all {
+		acceptsOnly(s, "password")
+	}
+	retry("cn=search")
+	read()
+	find("the account was unlocked", nil, 3)
+	if got := retry("cn=search"); len(got) != 0 || events() != 2 {
+		t.Errorf("nothing is refused: %q, %d events", got, events())
+	}
+}
+
 // The window of the domain is longer than the configured quiet time. It is known from before the restart.
 func TestARestartInADomainWithALongWindow(t *testing.T) {
 	db := dbtest.New(t)
@@ -322,4 +399,57 @@ func (c *changeInWait) Wait(ctx context.Context, server, account, password strin
 	wait, stored, err := c.Refusals.Wait(ctx, server, account, password)
 	c.change()
 	return wait, stored, err
+}
+
+// The password is changed while a server refuses the old one. The refusal still counts: a restart can bring the old one back.
+func TestANewPasswordDuringTheRefusal(t *testing.T) {
+	r := attempts.SearchAccounts{DB: dbtest.New(t), Quiet: time.Hour}
+	s := serve(t, "ldaps", "localhost")
+	d := restarted(t, r, "old password", s)
+	s.locked(func() {
+		s.bind = func(string, string) reply {
+			d.SetPassword("new password")
+			return reply{code: 49}
+		}
+	})
+	if _, err := d.Find(t.Context(), "jane"); !errors.Is(err, directory.ErrNoAnswer) || errors.Is(err, directory.ErrSearchAccount) {
+		t.Errorf("during the change: %v", err)
+	}
+	if _, err := restarted(t, r, "old password", s).Find(t.Context(), "jane"); !errors.Is(err, directory.ErrSearchAccount) {
+		t.Errorf("the old one after a restart: %v", err)
+	}
+	if got := searches(s); got != 1 {
+		t.Errorf("the old password was sent %d times", got)
+	}
+}
+
+// The password was right once, and all servers refuse it now. After the quiet time, that costs one attempt and not two.
+func TestOneAttemptAfterTheQuietTime(t *testing.T) {
+	const quiet = 2 * time.Second
+	r := attempts.SearchAccounts{DB: dbtest.New(t), Quiet: quiet}
+	one, two := serve(t, "ldaps", "localhost"), serve(t, "ldaps", "localhost")
+	d := restarted(t, r, "search password", one, two)
+	if err := d.KeepQuiet(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Find(t.Context(), "jane"); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []*server{one, two} {
+		refusesAll(s)
+		s.cut()
+	}
+	for i, want := range []int{3, 4} { // the first one was accepted, and the next two ask both servers
+		if i > 0 {
+			time.Sleep(quiet + 100*time.Millisecond)
+		}
+		for range 3 {
+			if _, err := d.Find(t.Context(), "jane"); !errors.Is(err, directory.ErrSearchAccount) {
+				t.Error(err)
+			}
+		}
+		if got := searches(one, two); got != want {
+			t.Fatalf("round %d: %d attempts, want %d", i, got, want)
+		}
+	}
 }

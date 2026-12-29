@@ -52,8 +52,11 @@ type Options struct {
 	Workers      bool // workers can join
 	// Providers has the name of each configured identity provider by its issuer, empty: it has none.
 	Providers map[string]string
-	Log       *slog.Logger
-	Now       func() time.Time // nil: the clock
+	// DirectoryName is empty without an LDAP directory. IsDirectory says whether an ID is the one of the directory that is in use.
+	DirectoryName string
+	IsDirectory   func(id string) bool
+	Log           *slog.Logger
+	Now           func() time.Time // nil: the clock
 }
 
 type ui struct {

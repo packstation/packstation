@@ -30,7 +30,7 @@ const (
 	maxUsername = 256
 	maxFound    = 200 // groups in one answer
 	maxDepth    = 10  // groups inside groups
-	perSearch   = 50  // members in one filter
+	perSearch   = 50  // members or groups in one filter
 )
 
 var (
@@ -47,7 +47,7 @@ var (
 	// ErrNotSent means that the password of a user was not sent, so the directory has counted nothing.
 	ErrNotSent = errors.New("the password was not sent to the directory")
 	// ErrLockoutUnknown means that the search account cannot read when the directory locks an account.
-	ErrLockoutUnknown = errors.New("the directory does not say when it locks an account")
+	ErrLockoutUnknown = errors.New("the directory does not provide its lockout policy")
 )
 
 // AttributeError means that an entry has no usable value for an attribute that decides something. Most often the search
@@ -65,7 +65,8 @@ func (e *OtherError) Error() string {
 	return e.Address + " is a server of another directory, with the ID " + e.ID
 }
 
-// Settings are the settings of a directory. New fills in the ones that can be empty.
+// Settings are the settings of a directory. New fills in the ones that can be empty. Its errors use the names in the
+// configuration file.
 type Settings struct {
 	Addresses       []string // ldaps://, or ldap:// which always uses StartTLS. All are servers of the same directory.
 	CAFile          string   // empty: the CAs of the system
@@ -188,7 +189,7 @@ func New(s Settings) (*Directory, error) {
 		d.Log = slog.Default()
 	}
 	if s.SearchDN == "" {
-		return nil, errors.New("searchDN: missing")
+		return nil, errors.New("searchAccount is not set")
 	}
 	or := func(value *string, other string) {
 		if *value == "" {
@@ -212,9 +213,9 @@ func New(s Settings) (*Directory, error) {
 		or(&d.GroupFilter, "(objectClass=groupOfNames)")
 		or(&d.MemberAttribute, "member")
 	}
-	for name, dn := range map[string]string{"baseDN": d.BaseDN, "groupBaseDN": d.GroupBaseDN} {
-		if p, err := ldap.ParseDN(dn); err != nil || len(p.RDNs) == 0 {
-			return nil, fmt.Errorf("%s: %q must be like dc=example,dc=com", name, dn)
+	for _, base := range [][2]string{{"baseDn", d.BaseDN}, {"groupBaseDn", d.GroupBaseDN}} { // in this order: the second one can be the first
+		if p, err := ldap.ParseDN(base[1]); err != nil || len(p.RDNs) == 0 {
+			return nil, fmt.Errorf("%s: %q must be like dc=example,dc=com", base[0], base[1])
 		}
 	}
 	for name, a := range map[string]string{"usernameAttribute": d.UsernameAttribute, "emailAttribute": d.EmailAttribute, "nameAttribute": d.NameAttribute, "memberAttribute": d.MemberAttribute} {
@@ -222,7 +223,7 @@ func New(s Settings) (*Directory, error) {
 			return nil, fmt.Errorf("%s: %q is not the name of an attribute", name, a)
 		}
 	}
-	for name, f := range map[string]string{"filter": d.Filter, "groupFilter": d.GroupFilter} {
+	for name, f := range map[string]string{"userFilter": d.Filter, "groupFilter": d.GroupFilter} {
 		if _, err := ldap.CompileFilter(f); err != nil { // so it cannot end early and turn into "or"
 			return nil, fmt.Errorf("%s: %q is not a filter: %w", name, f, err)
 		}
@@ -288,6 +289,44 @@ func (d *Directory) Close() {
 	d.SetPassword("")
 	d.users.clear()
 	d.looks.clear()
+}
+
+// Identities asks each address for the permanent ID of its directory. found has the addresses by ID. silent has an error for each
+// address without an ID. After ErrSearchAccount, no other address gets the password.
+func (d *Directory) Identities(ctx context.Context) (found map[string][]string, silent []error, err error) {
+	found = map[string][]string{}
+	for i, s := range d.servers {
+		id, err := d.identity(ctx, s)
+		switch {
+		case errors.Is(err, ErrSearchAccount):
+			return nil, nil, err
+		case err != nil:
+			silent = append(silent, fmt.Errorf("%s: %w", d.Addresses[i], err))
+		default:
+			found[id] = append(found[id], d.Addresses[i])
+		}
+	}
+	return found, silent, nil
+}
+
+func (d *Directory) identity(ctx context.Context, s *server) (string, error) {
+	if err := d.mayNotSend(s); err != nil {
+		return "", noAnswer(err)
+	}
+	c, err := d.dial(ctx, s)
+	if err != nil {
+		return "", noAnswer(err)
+	}
+	defer c.close()
+	err = d.check(ctx, c, s)
+	if other := (*OtherError)(nil); errors.As(err, &other) {
+		return other.ID, nil
+	} else if err != nil {
+		return "", noAnswer(err)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.ID, nil
 }
 
 // Identity returns the permanent ID of the top entry. Another directory has another one, also with the same names.
@@ -474,10 +513,7 @@ func (d *Directory) SearchGroups(ctx context.Context, text string) (groups []Gro
 
 // ReadGroup returns the group with an ID.
 func (d *Directory) ReadGroup(ctx context.Context, id string) (g Group, err error) {
-	raw, ok := id, validUUID(id)
-	if d.ActiveDirectory {
-		raw, ok = sidBytes(id)
-	}
+	raw, ok := d.rawGroupID(id)
 	if !ok {
 		return g, ErrNotFound
 	}
@@ -498,4 +534,37 @@ func (d *Directory) ReadGroup(ctx context.Context, id string) (g Group, err erro
 		return err
 	})
 	return g, err
+}
+
+// AnyGroup returns one of these IDs that belongs to a group of the directory, or "" if none does. It needs one search for 50 of
+// them, so with thousands it is much faster than ReadGroup. progress gets the IDs of each search that has found nothing.
+func (d *Directory) AnyGroup(ctx context.Context, ids []string, progress func(none []string)) (found string, err error) {
+	for part := range slices.Chunk(ids, perSearch) {
+		var filter strings.Builder
+		for _, id := range part {
+			if raw, ok := d.rawGroupID(id); ok {
+				filter.WriteString("(" + d.groupID() + "=" + ldap.EscapeFilter(raw) + ")")
+			}
+		}
+		if filter.Len() > 0 {
+			err := d.with(ctx, d.users, func(c *conn) error {
+				entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, "(&"+d.GroupFilter+"(|"+filter.String()+"))", 0, d.groupID(), d.groupName())
+				if err != nil {
+					return noAnswer(err)
+				}
+				if len(entries) == 0 {
+					_, err := d.top(c)
+					return err
+				}
+				g, err := d.group(entries[0])
+				found = g.ID
+				return err
+			})
+			if err != nil || found != "" {
+				return found, err
+			}
+		}
+		progress(part)
+	}
+	return "", nil
 }

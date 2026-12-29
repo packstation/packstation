@@ -46,6 +46,7 @@ type Options struct {
 	// DirectoryUsers returns the sign-in for an LDAP directory, or nil as long as it has not answered. Nil: there is no directory.
 	// It needs Browsers and Directories.
 	DirectoryUsers func() *signin.Users
+	DirectoryName  string // on the sign-in page
 	// CA is nil if there is no internal port, so no component can join.
 	CA *pki.CA
 	// Submissions are the uploaded files.

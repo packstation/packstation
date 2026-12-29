@@ -7,7 +7,7 @@ ui:
 auth:
   local:
     enabled: true
-  # To sign in with an identity provider, see docs/sign-in.md.
+  # To sign in with an identity provider or an LDAP directory, see docs/sign-in.md.
   # oidc:
   #   issuer: https://sso.example.org
   #   apiAudiences: [packstation]

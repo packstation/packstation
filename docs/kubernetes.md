@@ -19,7 +19,7 @@ NetworkPolicies limit each pod to these ports. To limit the addresses too, for e
 
 | Namespace | Pod | Can connect to |
 |---|---|---|
-| `packstation` | Central Packstation, one pod | The database, the identity provider and S3 |
+| `packstation` | Central Packstation, one pod | The database, the identity provider or LDAP directory, and S3 |
 | `packstation-worker` | Worker | The gate and ClamAV |
 | `packstation-worker` | Gate | Central Packstation on port 9443 |
 | `packstation-worker` | ClamAV | Nothing |

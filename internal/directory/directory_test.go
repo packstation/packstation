@@ -956,6 +956,119 @@ func TestGroupsWithoutACompleteAnswer(t *testing.T) {
 		if g, err := d.ReadGroup(t.Context(), janeID); !errors.Is(err, directory.ErrNoAnswer) || g.ID != "" {
 			t.Errorf("%d: %+v, %v", code, g, err)
 		}
+		if id, err := d.AnyGroup(t.Context(), []string{janeID}, func([]string) { t.Errorf("%d: progress", code) }); !errors.Is(err, directory.ErrNoAnswer) || id != "" {
+			t.Errorf("%d: %q, %v", code, id, err)
+		}
+	}
+}
+
+func TestIdentities(t *testing.T) {
+	const first, second = "99999999-2222-3333-4444-555555555555", "88888888-2222-3333-4444-555555555555"
+	other := func() *server {
+		return changed(t, func(b, f string, r reply) reply {
+			if b == base && f == "(objectClass=*)" {
+				r.entries[0].attributes = attributes{"entryUUID": {second}}
+			}
+			return r
+		})
+	}
+	down := func() *server {
+		s := serve(t, "ldaps", "localhost")
+		s.locked(func() { s.down = true })
+		return s
+	}
+	refuses := func() *server {
+		s := serve(t, "ldaps", "localhost")
+		s.locked(func() { s.bind = func(string, string) reply { return reply{code: 49} } })
+		return s
+	}
+	same := func() *server { return serve(t, "ldaps", "localhost") }
+	for name, tt := range map[string]struct {
+		servers []*server
+		first   []int // which of them have this ID
+		second  []int
+		silent  int
+		refused bool
+		binds   []int
+	}{
+		"the same":              {servers: []*server{same(), same()}, first: []int{0, 1}, binds: []int{1, 1}},
+		"different":             {servers: []*server{same(), other(), same()}, first: []int{0, 2}, second: []int{1}, binds: []int{1, 1, 1}},
+		"one is down":           {servers: []*server{down(), other()}, second: []int{1}, silent: 1, binds: []int{0, 1}},
+		"all are down":          {servers: []*server{down(), down()}, silent: 2, binds: []int{0, 0}},
+		"refused":               {servers: []*server{refuses(), same()}, refused: true, binds: []int{1, 0}},
+		"refused after another": {servers: []*server{same(), refuses(), same()}, first: []int{0, 2}, silent: 1, binds: []int{1, 1, 1}},
+		"refused by two":        {servers: []*server{same(), refuses(), refuses(), same()}, refused: true, binds: []int{1, 1, 1, 0}},
+	} {
+		d := open(t, func(c *directory.Settings) { c.CAFile = together(t, tt.servers...) }, tt.servers...)
+		found, silent, err := d.Identities(t.Context())
+		if errors.Is(err, directory.ErrSearchAccount) != tt.refused || (err == nil) == tt.refused || len(silent) != tt.silent {
+			t.Errorf("%s: %v, silent: %v", name, err, silent)
+		}
+		for id, want := range map[string][]int{first: tt.first, second: tt.second} {
+			var addresses []string
+			for _, i := range want {
+				addresses = append(addresses, tt.servers[i].address)
+			}
+			if !slices.Equal(found[id], addresses) {
+				t.Errorf("%s: %s is at %q, want %q", name, id, found[id], addresses)
+			}
+		}
+		for i, s := range tt.servers {
+			if binds, _, _ := s.got(); len(binds) != tt.binds[i] {
+				t.Errorf("%s: server %d got the password %d times, want %d", name, i, len(binds), tt.binds[i])
+			}
+		}
+	}
+}
+
+func TestAnyGroup(t *testing.T) {
+	var ids []string
+	for i := range 120 {
+		ids = append(ids, fmt.Sprintf("cccccccc-2222-3333-4444-%012x", i))
+	}
+	for name, tt := range map[string]struct {
+		has      []string // the IDs of the groups in the directory
+		hidden   bool     // the search account cannot read the top entry any more
+		ids      []string
+		want     string
+		wantErr  error
+		searches int
+		progress int
+	}{
+		"none":                {ids: ids, searches: 3, progress: 120},
+		"in the first part":   {has: []string{ids[49]}, ids: ids, want: ids[49], searches: 1},
+		"in the last part":    {has: []string{ids[119]}, ids: ids, want: ids[119], searches: 3, progress: 100},
+		"two entries":         {has: []string{ids[50], ids[50]}, ids: ids, want: ids[50], searches: 2, progress: 50},
+		"hidden":              {hidden: true, ids: ids, wantErr: directory.ErrNoAnswer, searches: 1},
+		"IDs of another kind": {ids: []string{"S-1-5-21-1-2-3-4", "x)(cn=*", ""}, progress: 3},
+		"one of them":         {ids: []string{"S-1-5-21-1-2-3-4", ids[0]}, has: []string{ids[0]}, want: ids[0], searches: 1},
+		"no IDs":              {},
+	} {
+		searches := 0
+		d := open(t, nil, changed(t, func(b, f string, r reply) reply {
+			switch {
+			case tt.hidden && searches > 0 && b == base && f == "(objectClass=*)":
+				return reply{}
+			case !strings.Contains(f, "(entryUUID="):
+				return r
+			}
+			searches++
+			r = reply{}
+			if !strings.HasPrefix(f, "(&(objectClass=groupOfNames)(|(entryUUID=") || strings.Count(f, "(entryUUID=") > 50 {
+				t.Errorf("%s: filter %s", name, f)
+			}
+			for i, id := range tt.has {
+				if strings.Contains(f, "(entryUUID="+id+")") {
+					r.entries = append(r.entries, entry{fmt.Sprintf("cn=%d,%s", i, base), attributes{"cn": {"staff"}, "entryUUID": {id}}})
+				}
+			}
+			return r
+		}))
+		progress := 0
+		id, err := d.AnyGroup(t.Context(), tt.ids, func(none []string) { progress += len(none) })
+		if id != tt.want || !errors.Is(err, tt.wantErr) || (err == nil) != (tt.wantErr == nil) || searches != tt.searches || progress != tt.progress {
+			t.Errorf("%s: %q, %v after %d searches, %d without a group", name, id, err, searches, progress)
+		}
 	}
 }
 

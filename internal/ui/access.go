@@ -78,7 +78,7 @@ func (u *ui) read(data []byte, out any) error {
 	})))
 }
 
-// mark names the source of a user. That of the only identity provider needs none.
+// mark names the source of a user. That of the only identity provider or directory needs none.
 func (u *ui) mark(id string) string {
 	switch id {
 	case "":
@@ -89,7 +89,14 @@ func (u *ui) mark(id string) string {
 		return "Service account"
 	}
 	name, configured := u.Providers[id]
-	if configured && len(u.Providers) == 1 {
+	sources := len(u.Providers)
+	if u.DirectoryName != "" {
+		sources++
+		if u.IsDirectory(id) {
+			name, configured = u.DirectoryName, true
+		}
+	}
+	if configured && sources == 1 {
 		return ""
 	}
 	return visible(cmp.Or(name, id))

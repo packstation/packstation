@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -82,7 +83,17 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	}
 	defer db.Close()
 	// Before the first job: which files can be released depends on it.
-	providers, providersUp, err := useProviders(starting, db, cfg, log)
+	var ldap *ldapDirectory
+	var ldapID, ldapKnown string
+	if cfg.Auth.LDAP != nil {
+		if ldap, err = newDirectory(*cfg.Auth.LDAP, db, log); err != nil {
+			return err
+		}
+		if ldapID, ldapKnown, err = ldap.identify(starting); err != nil {
+			ldap.report(err)
+		}
+	}
+	providers, providersUp, err := useProviders(starting, db, cfg, ldap, ldapID, log)
 	if err != nil {
 		return err
 	}
@@ -187,6 +198,23 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 			log.Error("local users cannot sign in", "error", err)
 		}
 	}
+	if ldap != nil {
+		ldap.sessions = options.Browsers.Sessions
+		ldap.sessions.Directory = ldap.sources.Has
+		if id := cmp.Or(ldapID, ldapKnown); id != "" { // without an answer, the sessions of the last one stay
+			if err := ldap.use(starting, id, ldapID != ""); err != nil {
+				return err
+			}
+		}
+		options.Directories, options.DirectoryUsers, options.DirectoryName = &ldap.sources, ldap.users.Load, ldap.Name
+		values.Lookups, values.Outdated, values.Passwords = ldap.lookups, ldap.sources.Outdated, ldap.checks
+		background.Go(func() {
+			ldap.run(backgroundCtx, directoryPause, func(ctx context.Context, id string) error {
+				_, _, err := useProviders(ctx, db, cfg, ldap, id, slog.New(slog.DiscardHandler)) // the others were logged at the start
+				return err
+			})
+		})
+	}
 	for i, p := range providers { // not needed to start, but a mistake in the configuration shows at once
 		go func() {
 			if err := tokens[i].Connect(ctx); err != nil && ctx.Err() == nil {
@@ -205,7 +233,11 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 			names[p.Issuer] = p.Name
 		}
 		options.Pages = func(api http.Handler) http.Handler {
-			return ui.Handler(api, ui.Options{Zone: zone, MaxBytes: u.MaxBytes, KeepFinished: u.KeepFinished, Workers: ca != nil, Providers: names, Log: log})
+			o := ui.Options{Zone: zone, MaxBytes: u.MaxBytes, KeepFinished: u.KeepFinished, Workers: ca != nil, Providers: names, Log: log}
+			if ldap != nil {
+				o.DirectoryName, o.IsDirectory = ldap.Name, ldap.sources.Has
+			}
+			return ui.Handler(api, o)
 		}
 	}
 	ports := []func(context.Context) error{func(ctx context.Context) error { return server.Run(ctx, ln, secure, server.Handler(options), log) }}
@@ -294,14 +326,26 @@ func watchCA(ctx context.Context, ca *pki.CA, log *slog.Logger) {
 
 // useProviders records which identity providers are in use, and returns them. If one does not fit to the database, only its
 // users cannot sign in. up has all of them by their ID.
-func useProviders(ctx context.Context, db *pgxpool.Pool, cfg config.Config, log *slog.Logger) (used []config.AdditionalProvider, up map[string]bool, err error) {
+//
+// ldap can be nil. ldapID is empty if it has not answered.
+func useProviders(ctx context.Context, db *pgxpool.Pool, cfg config.Config, ldap *ldapDirectory, ldapID string, log *slog.Logger) (used []config.AdditionalProvider, up map[string]bool, err error) {
 	inPolicy, err := policyGroups(ctx, db)
 	if err != nil {
 		return nil, nil, err
 	}
-	refused, err := access.UseProviders(ctx, db, inPolicy, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}, configured(cfg)...)
+	all := configured(cfg)
+	if ldap != nil {
+		all = append(all, ldap.provider(ldapID))
+	}
+	refused, err := access.UseProviders(ctx, db, inPolicy, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}, all...)
 	if err != nil {
 		return nil, nil, err
+	}
+	if replaced := (*access.ReplacedError)(nil); errors.As(refused[ldapID], &replaced) {
+		ldap.log.Warn("the LDAP directory was replaced by another one. It takes over at its first sign-in. The users, groups and roles of the previous one don't apply to it. If it is a copy of the previous one, run packstation move-sign-in and restart the server.",
+			"previous", replaced.Previous, "directory", ldapID)
+	} else if err := refused[ldapID]; err != nil {
+		return nil, nil, fmt.Errorf("auth.ldap: %w", err)
 	}
 	up = map[string]bool{}
 	for _, p := range cfg.Providers() {
@@ -385,7 +429,7 @@ func browsers(cfg config.Config, providers []config.AdditionalProvider, tokens a
 		b.Providers = append(b.Providers, server.Provider{ID: id, Name: p.Title(), Browser: browser})
 		b.Sessions.Refreshers[p.Issuer] = browser
 	}
-	if len(b.Providers) == 0 && !cfg.Auth.Local.Enabled {
+	if len(b.Providers) == 0 && !cfg.Auth.Local.Enabled && cfg.Auth.LDAP == nil {
 		return nil
 	}
 	return b

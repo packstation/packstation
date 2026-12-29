@@ -1,0 +1,48 @@
+dn: dc=example,dc=test
+objectClass: domain
+dc: example
+
+dn: cn=search,dc=example,dc=test
+objectClass: applicationProcess
+objectClass: simpleSecurityObject
+cn: search
+userPassword: PASSWORD
+
+dn: uid=ada,dc=example,dc=test
+objectClass: inetOrgPerson
+uid: ada
+cn: Ada Example
+sn: Example
+mail: ada@example.org
+userPassword: PASSWORD
+
+dn: uid=rob,dc=example,dc=test
+objectClass: inetOrgPerson
+uid: rob
+cn: Rob Example
+sn: Example
+mail: rob@example.org
+userPassword: PASSWORD
+
+dn: uid=uma,dc=example,dc=test
+objectClass: inetOrgPerson
+uid: uma
+cn: Uma Example
+sn: Example
+mail: uma@example.org
+userPassword: PASSWORD
+
+dn: cn=admins,dc=example,dc=test
+objectClass: groupOfNames
+cn: admins
+member: uid=ada,dc=example,dc=test
+
+dn: cn=releasers,dc=example,dc=test
+objectClass: groupOfNames
+cn: releasers
+member: uid=rob,dc=example,dc=test
+
+dn: cn=research,dc=example,dc=test
+objectClass: groupOfNames
+cn: research
+member: uid=uma,dc=example,dc=test
