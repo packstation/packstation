@@ -62,8 +62,8 @@ if ! openssl x509 -in "$dir/tls.crt" -noout -checkend 86400 >/dev/null 2>&1; the
   }
 fi
 
-ids+=("$(podman run -d --rm --name packstation-dev-db --label dev.pid=$$ -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=dev "$POSTGRES" -c fsync=off)")
-ids+=("$(podman run -d --rm --name packstation-dev-dex --label dev.pid=$$ -p "127.0.0.1:$dex_port:5556" -v "$dir/dex.yaml:/etc/dex/config.yaml:ro,z" "$DEX" dex serve /etc/dex/config.yaml)")
+ids+=("$(podman run -d --rm --name packstation-dev-db --memory 1g --label dev.pid=$$ -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=dev "$POSTGRES" -c fsync=off)")
+ids+=("$(podman run -d --rm --name packstation-dev-dex --memory 256m --label dev.pid=$$ -p "127.0.0.1:$dex_port:5556" -v "$dir/dex.yaml:/etc/dex/config.yaml:ro,z" "$DEX" dex serve /etc/dex/config.yaml)")
 # Over TCP: while the image sets itself up, the server listens on its socket only.
 wait_for PostgreSQL packstation-dev-db podman exec packstation-dev-db pg_isready -q -h 127.0.0.1 -U postgres
 wait_for Dex packstation-dev-dex curl -fs "$PACKSTATION_OIDC_ISSUER/.well-known/openid-configuration"

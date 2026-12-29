@@ -86,7 +86,7 @@ grep -q "nginx does not start.*bind() to .*:$port failed" "$dir/out" || fail "pl
 echo "ok    play.sh main says why nginx does not start"
 kube down # the networks stay, as play.sh created them
 
-podman run -d --name "$name-dex" --network "$name-public:alias=dex" -p 127.0.0.1::5556 -v "$PWD/dex.yaml:/etc/dex/config.yaml:ro,z" "$DEX" dex serve /etc/dex/config.yaml >/dev/null
+podman run -d --name "$name-dex" --memory 256m --network "$name-public:alias=dex" -p 127.0.0.1::5556 -v "$PWD/dex.yaml:/etc/dex/config.yaml:ro,z" "$DEX" dex serve /etc/dex/config.yaml >/dev/null
 dex=http://$(podman port "$name-dex" 5556)/dex
 ! kube run no-such-command 2>"$dir/out" || fail "a command that fails has the exit code 0"
 grep -q 'no-such-command' "$dir/out" || fail "the message of a command is lost: $(cat "$dir/out")"

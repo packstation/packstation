@@ -23,8 +23,8 @@ sed "s#^  - url: /\$#  - url: http://127.0.0.1:$mock_port#" api/openapi.yaml >"$
 grep -q "http://127.0.0.1:$mock_port" "$dir/openapi.yaml" || { echo "api/openapi.yaml: server entry not found" >&2; exit 1; }
 chmod 755 "$dir"
 
-ids+=("$(podman run -d -p "127.0.0.1:$mock_port:4010" -v "$dir:/api:ro,z" "$PRISM" mock -h 0.0.0.0 /api/openapi.yaml)")
-ids+=("$(podman run -d -p "127.0.0.1:$docs_port:8080" -v "$dir:/api:ro,z" \
+ids+=("$(podman run -d --memory 512m -p "127.0.0.1:$mock_port:4010" -v "$dir:/api:ro,z" "$PRISM" mock -h 0.0.0.0 /api/openapi.yaml)")
+ids+=("$(podman run -d --memory 256m -p "127.0.0.1:$docs_port:8080" -v "$dir:/api:ro,z" \
   -e SWAGGER_JSON=/api/openapi.yaml -e PERSIST_AUTHORIZATION=true "$SWAGGER_UI")")
 
 for url in "http://127.0.0.1:$mock_port/healthz" "http://127.0.0.1:$docs_port/openapi.yaml"; do
