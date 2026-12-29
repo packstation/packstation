@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -110,7 +111,7 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request) error {
 	}
 	// None of this is a secret from the person, and stored here, everybody could fill the database.
 	encode := base64.RawURLEncoding.EncodeToString
-	value := strings.Join([]string{at.State, at.Nonce, at.Verifier, encode([]byte(provider.Issuer())), encode([]byte(back))}, ".")
+	value := strings.Join([]string{at.State, at.Nonce, at.Verifier, shortIssuer(provider.Issuer()), encode([]byte(back))}, ".")
 	forgetAttempts(w, r)
 	http.SetCookie(w, cookie(attemptName(at.State), value, attemptTime))
 	seeOther(w, to)
@@ -148,6 +149,12 @@ func localPath(s string) string {
 	return s
 }
 
+// shortIssuer stands for an issuer in a cookie. Issuers can be long, and there can be several of these cookies.
+func shortIssuer(issuer string) string {
+	sum := sha256.Sum256([]byte(issuer))
+	return base64.RawURLEncoding.EncodeToString(sum[:12])
+}
+
 func attemptName(state string) string { return attemptCookie + state[:min(8, len(state))] }
 
 func seeOther(w http.ResponseWriter, to string) {
@@ -167,15 +174,15 @@ func (a *api) finishSignIn(w http.ResponseWriter, r *http.Request) error {
 		return signInFailed()
 	}
 	q := r.URL.Query()
-	at, issuer, back, ok := attempt(r, q.Get("state"))
+	at, startedAt, back, ok := attempt(r, q.Get("state"))
 	if !ok {
 		return refuse("no sign-in was started in this browser, or it took too long")
 	}
 	http.SetCookie(w, cookie(attemptName(at.State), "", 0)) // it is for one try
 	provider := a.Browsers.find(func(p Provider) bool { return p.ID == r.PathValue("provider") })
 	switch {
-	case provider == nil || provider.Issuer() != issuer:
-		return refuse("the answer came to the address of another identity provider", "issuer", short(issuer))
+	case provider == nil || shortIssuer(provider.Issuer()) != startedAt:
+		return refuse("the answer came to the address of another identity provider", "provider", short(r.PathValue("provider")))
 	case q.Has("error"):
 		return refuse("refused by the identity provider", "error", short(q.Get("error")), "description", short(q.Get("error_description")))
 	case q.Get("code") == "":
@@ -215,7 +222,7 @@ func (a *api) finishSignIn(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// attempt reads what signIn stored in the browser.
+// attempt reads what signIn stored in the browser. issuer is the shortIssuer.
 func attempt(r *http.Request, state string) (at auth.Attempt, issuer, back string, ok bool) {
 	c, err := r.Cookie(attemptName(state))
 	if err != nil {
@@ -225,10 +232,9 @@ func attempt(r *http.Request, state string) (at auth.Attempt, issuer, back strin
 	if len(parts) != 5 || parts[0] != state || state == "" {
 		return auth.Attempt{}, "", "", false
 	}
-	from, wrong := base64.RawURLEncoding.DecodeString(parts[3])
 	path, err := base64.RawURLEncoding.DecodeString(parts[4])
 	back = localPath(string(path))
-	return auth.Attempt{State: state, Nonce: parts[1], Verifier: parts[2]}, string(from), back, wrong == nil && err == nil && back != ""
+	return auth.Attempt{State: state, Nonce: parts[1], Verifier: parts[2]}, parts[3], back, err == nil && back != ""
 }
 
 // short keeps a line of the log readable. The text comes from the address, so it can be anything.
