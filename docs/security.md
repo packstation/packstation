@@ -26,6 +26,10 @@ gh attestation verify packstation_0.1.0_linux_amd64.tar.gz --repo packstation/pa
 
 A tag can be moved to another image. To run exactly the image that you checked, use its digest in `PACKSTATION_IMAGE`: `ghcr.io/packstation/packstation@sha256:...`. The first command shows the digest.
 
+### Preview images
+
+Images with a tag like `preview-20261229-4a472b5` are built from `main`, to try changes before a release. They don't get security fixes, so don't use them in production. To check one, use the same command with `preview.yml` instead of `release.yml`.
+
 ## Licenses
 
 Packstation is licensed under the Apache License 2.0. The licenses of everything it contains are in `licenses/` in an archive, and in `/licenses` in the image.
