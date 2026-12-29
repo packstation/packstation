@@ -67,10 +67,14 @@ type usersPage struct {
 	Provider []user // only those who match, because there can be very many
 	More     bool   // and not all of these
 	Asked    bool   // the search is long enough for the API
+	Add      *userForm
 }
 
 func (u *ui) showUsers(v *visit) error {
-	page := usersPage{Search: strings.TrimSpace(v.r.URL.Query().Get("q"))}
+	return u.drawUsers(v, http.StatusOK, usersPage{Search: strings.TrimSpace(v.r.URL.Query().Get("q"))})
+}
+
+func (u *ui) drawUsers(v *visit, status int, page usersPage) error {
 	page.Asked = utf8.RuneCountInString(page.Search) >= 2
 	locals, err := all[localUser](v, "/api/v1/local-users")
 	if err != nil {
@@ -104,7 +108,7 @@ func (u *ui) showUsers(v *visit) error {
 	for _, l := range locals {
 		page.Local = append(page.Local, userRow{l, u.conditionOf(l)})
 	}
-	return v.show(http.StatusOK, "users", "Users", page)
+	return v.show(status, "users", "Users", page)
 }
 
 func byName(a, b user) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) }
@@ -119,11 +123,12 @@ type userForm struct {
 	Same                    string // no or yes
 	SameError               string
 	Person                  picker
+	firstRole
 }
 
 func (f *userForm) Mistakes() []Mistake {
 	var all []Mistake
-	for _, m := range []Mistake{{"username", f.UsernameError}, {"name", f.NameError}, {"email", f.EmailError}, {"alone", f.SameError}, {f.Person.Name, f.Person.Error}} {
+	for _, m := range []Mistake{{"name", f.NameError}, {"username", f.UsernameError}, {"email", f.EmailError}, {"alone", f.SameError}, {f.Person.Name, f.Person.Error}, {"role", f.RoleError}} {
 		if m.Text != "" {
 			all = append(all, m)
 		}
@@ -141,26 +146,17 @@ func (v *visit) newUserForm(of *localUser) (*userForm, error) {
 	}
 	return &userForm{
 		Of: of, AskSame: m.Provider || of != nil && of.SamePerson != nil,
-		Person: picker{Name: "same_person", Label: "User", Finds: "provider", One: true},
+		Person:    picker{Name: "same_person", Label: "User", Finds: "provider", One: true},
+		firstRole: firstRole{Roles: assignable()},
 	}, nil
 }
 
-func (f *userForm) title() string {
-	if f.Of == nil {
-		return "Create a local user"
-	}
-	return "Edit " + visible(f.Of.Name)
-}
-
 func (u *ui) showUserForm(v *visit) error {
-	if !v.me.can("rbac:manage") {
-		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
-	}
 	f, err := v.newUserForm(nil)
 	if err != nil {
 		return err
 	}
-	return v.show(http.StatusOK, "user-form", f.title(), f)
+	return u.drawUsers(v, http.StatusOK, usersPage{Add: f})
 }
 
 func (v *visit) readLocalUser() (localUser, error) {
@@ -182,7 +178,7 @@ func (u *ui) showUserChange(v *visit) error {
 	if p := l.SamePerson; p != nil {
 		f.Same, f.Person.Chosen = "yes", []entry{{ID: p.ID, Title: visible(p.Name), Source: p.Source}}
 	}
-	return v.show(http.StatusOK, "user-form", f.title(), f)
+	return u.drawUser(v, http.StatusOK, userPage{localUser: l, Edit: f})
 }
 
 func (u *ui) createUser(v *visit) error { return u.saveUser(v, nil) }
@@ -212,6 +208,7 @@ func (u *ui) saveUser(v *visit, of *localUser) error {
 		if f.Username = strings.TrimSpace(in.Get("username")); f.Username == "" {
 			f.UsernameError = "Enter a username"
 		}
+		f.read(in)
 	}
 	if f.Name == "" {
 		f.NameError = "Enter a name"
@@ -224,7 +221,12 @@ func (u *ui) saveUser(v *visit, of *localUser) error {
 	case len(f.Person.Chosen) == 0:
 		f.Person.Error = cmp.Or(f.Person.Error, "Choose a user")
 	}
-	again := func(status int) error { return v.show(status, "user-form", f.title(), f) }
+	again := func(status int) error {
+		if of == nil {
+			return u.drawUsers(v, status, usersPage{Add: f})
+		}
+		return u.drawUser(v, status, userPage{localUser: *of, Edit: f})
+	}
 	if len(f.Mistakes()) > 0 {
 		return again(http.StatusUnprocessableEntity)
 	}
@@ -250,7 +252,7 @@ func (u *ui) saveUser(v *visit, of *localUser) error {
 	err = v.call(method, path, request, &saved)
 	switch {
 	case err == nil && of == nil:
-		return u.showCode(v, saved.localUser, saved.SetupCode)
+		return u.showCode(v, userPage{localUser: saved.localUser, Shown: saved.SetupCode, NoRole: !u.giveFirst(v, f.firstRole, saved.ID)})
 	case err == nil:
 		return v.goTo(saved.Address())
 	case isRefusal(err, "already_exists"):
@@ -281,7 +283,9 @@ type userPage struct {
 	Access  userAccess
 	Codes   bool // setup codes can be created
 	Shown   string
+	NoRole  bool // the user is there, but the role is not
 	Alone   bool // nothing else could be read
+	Edit    *userForm
 	Renew   bool // the questions
 	Block   bool
 	Self    bool
@@ -369,10 +373,10 @@ func (u *ui) showUser(v *visit) error {
 		return err
 	}
 	q := v.r.URL.Query()
-	return u.drawUser(v, userPage{localUser: l, Renew: q.Has("code") && !l.Blocked, Block: q.Has("block") && !l.Blocked})
+	return u.drawUser(v, http.StatusOK, userPage{localUser: l, Renew: q.Has("code") && !l.Blocked, Block: q.Has("block") && !l.Blocked})
 }
 
-func (u *ui) drawUser(v *visit, page userPage) error {
+func (u *ui) drawUser(v *visit, status int, page userPage) error {
 	m, err := v.methods()
 	if err != nil {
 		return err
@@ -382,17 +386,16 @@ func (u *ui) drawUser(v *visit, page userPage) error {
 	}
 	page.Codes, page.Renew, page.Self = m.Local, page.Renew && m.Local, page.ID == v.me.ID
 	page.Expired = u.setupEnded(page.localUser)
-	return v.show(http.StatusOK, "user", visible(page.Name), page)
+	return v.show(status, "user", visible(page.Name), page)
 }
 
 // showCode shows the page of a user with a new setup code.
-func (u *ui) showCode(v *visit, l localUser, code string) error {
-	page := userPage{localUser: l, Shown: code}
+func (u *ui) showCode(v *visit, page userPage) error {
 	// This is the only answer with the code, so it has to come even if the rest of the page does not.
-	if err := u.drawUser(v, page); err != nil {
+	if err := u.drawUser(v, http.StatusOK, page); err != nil {
 		u.Log.Warn("page after a new setup code", "error", err)
 		page.Alone = true
-		return v.show(http.StatusOK, "user", visible(l.Name), page)
+		return v.show(http.StatusOK, "user", visible(page.Name), page)
 	}
 	return nil
 }
@@ -410,7 +413,7 @@ func (u *ui) renewCode(v *visit) error {
 		return err
 	}
 	l.State, l.SetupEnds = "not_set_up", created.ExpiresAt
-	return u.showCode(v, l, created.SetupCode)
+	return u.showCode(v, userPage{localUser: l, Shown: created.SetupCode})
 }
 
 func (u *ui) blockUser(blocked bool) func(*visit) error {

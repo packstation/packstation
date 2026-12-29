@@ -500,7 +500,16 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .pick nav { position: absolute; z-index: 10; inset-inline: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-md); padding: var(--space-sm) calc(var(--gutter) - var(--space-sm)) var(--space-md); border-block: 1px solid var(--color-outline); background: var(--color-paper-2); }
 .pick a { display: flex; align-items: center; min-height: 2.75rem; padding-inline: var(--space-sm); color: var(--color-ink); text-decoration: none; }
 .pick a[aria-current] { color: var(--color-accent-ink); font-weight: 500; }
-dialog { width: min(480px, calc(100% - 32px)); padding: var(--space-lg); border: 1px solid var(--color-outline); border-radius: var(--radius); background: var(--color-paper-2); color: var(--color-ink); }
+/* Forms in a dialog */
+.asks { gap: var(--space-md); }
+.asks .two { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-md); }
+.asks .field { align-content: start; }
+.asks legend { font-weight: 400; margin-bottom: var(--space-2xs); }
+.asks .for-same { margin-top: var(--space-xs); }
+/* The options push the rest down, because a dialog would cut them off. */
+.asks .find .options { position: static; max-height: 11rem; border-top: 0; }
+dialog.large { width: min(560px, calc(100% - 32px)); }
+dialog { width: min(480px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; padding: var(--space-lg); border: 1px solid var(--color-outline); border-radius: var(--radius); background: var(--color-paper-2); color: var(--color-ink); }
 
 /* Without scripts, the question stands on the page and not over it. */
 dialog[open]:not(:modal) { position: static; margin-bottom: var(--space-lg); }

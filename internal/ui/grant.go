@@ -53,12 +53,42 @@ func (u *ui) newGrantForm() *grantForm {
 		Users:  picker{Name: "user", Label: "User", Finds: "users", One: true},
 		From:   picker{Name: "from", Label: "Groups or users", Finds: "all"},
 		Zone:   u.Zone.String(),
-	}
-	for _, id := range []string{"submitter", "releaser", "auditor", "security_officer", "admin"} {
-		all := roles()
-		f.Roles = append(f.Roles, all[slices.IndexFunc(all, func(r role) bool { return r.ID == id })])
+		Roles:  assignable(),
 	}
 	return f
+}
+
+// assignable lists the roles to choose from, those with the fewest rights first. The right for own uploads is no role.
+func assignable() []role {
+	all, some := roles(), []role{}
+	for _, id := range []string{"submitter", "releaser", "auditor", "security_officer", "admin"} {
+		some = append(some, all[slices.IndexFunc(all, func(r role) bool { return r.ID == id })])
+	}
+	return some
+}
+
+// firstRole is the role that a new user or service account can get at once.
+type firstRole struct {
+	Roles           []role
+	Role, RoleError string
+}
+
+func (f *firstRole) read(in url.Values) {
+	if f.Role = in.Get("role"); f.Role != "" && !slices.ContainsFunc(f.Roles, func(r role) bool { return r.ID == f.Role }) {
+		f.RoleError = "Choose a role"
+	}
+}
+
+// giveFirst gives the role to a user who was just added, and reports whether that worked. The user is there in any case.
+func (u *ui) giveFirst(v *visit, f firstRole, id string) bool {
+	if f.Role == "" {
+		return true
+	}
+	err := v.call(http.MethodPost, "/api/v1/grants", grantRequest{Role: f.Role, UserID: id}, nil)
+	if err != nil {
+		u.Log.Warn("role of a new user", "user", id, "role", f.Role, "error", err)
+	}
+	return err == nil
 }
 
 func (u *ui) showGrantForm(v *visit) error {

@@ -1,4 +1,4 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Groups</h1><a class="btn" id="add" href="{{.AddLink}}">Add a group</a></div>
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Groups</h1><a class="btn btn-primary" id="add" href="{{.AddLink}}">Add a group</a></div>
 {{with .Add}}<dialog open id="question" aria-labelledby="question-h" data-from="add"><form class="stack kinds" method="post" action="/access/groups" novalidate>
 <h2 id="question-h">Add a group</h2>
 <div class="checks" role="radiogroup" aria-labelledby="question-h"><label class="check"><input type="radio" name="kind" value="local"{{if not .Directory}} checked{{end}}><span>Packstation group</span><span class="help">You choose the members</span></label><label class="check"><input type="radio" name="kind" value="directory"{{if .Directory}} checked{{end}}><span>Directory group</span><span class="help">Single sign-on decides who is in it</span></label></div>
@@ -11,7 +11,7 @@
 <div class="row"><button class="btn btn-primary" type="submit">Add</button><a class="btn" href="{{$.Page.Back}}" data-close>Back</a></div>
 </form></dialog>{{end}}
 {{with .Naming}}{{template "naming" .}}{{end}}
-<form class="filters" role="search" action="/access/groups"><div class="field"><label for="q">Name or value</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><div class="row"><button class="btn btn-primary" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/groups">Clear</a>{{end}}</div></form>
+<form class="filters" role="search" action="/access/groups"><div class="field"><label for="q">Name or value</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="2" maxlength="255" value="{{.Search}}"></div><div class="row"><button class="btn" type="submit">Search</button>{{if .Search}}<a class="btn" href="/access/groups">Clear</a>{{end}}</div></form>
 {{if .Parts}}<table class="table"><caption class="vh">Groups</caption>
 <thead><tr><th scope="col" class="w-name">Display name</th><th scope="col">Value</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead>
 {{range .Parts}}<tbody><tr class="group"><th colspan="3" scope="rowgroup">{{.Name}}<small>{{.What}}</small></th></tr>

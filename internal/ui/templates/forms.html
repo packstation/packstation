@@ -1,0 +1,35 @@
+{{define "first-role"}}<div class="field"><label for="role">Role</label><select class="input" id="role" name="role"{{if .RoleError}} aria-invalid="true" aria-describedby="role-error" autofocus{{end}}><option value="">None yet</option>
+{{- range .Roles}}<option value="{{.ID}}"{{if eq .ID $.Role}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+{{with .RoleError}}<span class="error" id="role-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{end}}
+
+{{define "no-role"}}<div class="notice t-stop" role="alert">{{template "icon" "alert"}}<div><strong>The role is not assigned</strong></div></div>{{end}}
+
+{{define "ask-user"}}<dialog open id="question" class="large" aria-labelledby="question-h" data-from="{{if .Of}}edit{{else}}add{{end}}"><form class="stack form asks" method="post" action="{{if .Of}}{{.Of.Address}}/edit{{else}}/access/users/new{{end}}" novalidate><h2 id="question-h">{{if .Of}}Edit {{visible .Of.Name}}{{else}}Add a local user{{end}}</h2>
+<div class="two"><div class="field"><label for="name">Name</label><input class="input" id="name" name="name" type="text" autocomplete="off" maxlength="255" value="{{.Name}}"{{if .NameError}} aria-invalid="true" aria-describedby="name-error"{{end}}{{if or .NameError (not .Mistakes)}} autofocus{{end}}>
+{{with .NameError}}<span class="error" id="name-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+{{if not .Of}}<div class="field"><label for="username">Username</label><input class="input value" id="username" name="username" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" value="{{.Username}}" aria-describedby="username-help{{if .UsernameError}} username-error" aria-invalid="true" autofocus="{{end}}"><span class="help" id="username-help">Cannot be changed later</span>
+{{with .UsernameError}}<span class="error" id="username-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{end}}</div>
+<div class="field"><label for="email">Email, optional</label><input class="input" id="email" name="email" type="email" autocomplete="off" maxlength="255" value="{{.Email}}"{{if .EmailError}} aria-invalid="true" aria-describedby="email-error" autofocus{{end}}>
+{{with .EmailError}}<span class="error" id="email-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+{{if .AskSame}}<fieldset{{if .SameError}} aria-describedby="same-error"{{end}}><legend>Other account</legend>
+<div class="checks"><label class="check"><input type="radio" name="same" id="alone" value="no"{{if eq .Same "no"}} checked{{end}}{{if .SameError}} autofocus{{end}}><span>None</span></label><label class="check"><input type="radio" name="same" value="yes"{{if eq .Same "yes"}} checked{{end}}><span>Same person as a user of single sign-on</span><span class="help">Neither account can then release what the other uploads</span></label></div>
+<div class="for-same">{{template "picker" .Person}}</div>
+{{with .SameError}}<span class="error" id="same-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</fieldset>{{end}}
+{{if not .Of}}{{template "first-role" .}}{{end}}
+<div class="row"><button class="btn btn-primary" type="submit">{{if .Of}}Save{{else}}Add{{end}}</button><a class="btn" href="{{if .Of}}{{.Of.Address}}{{else}}/access/users{{end}}" data-close>Back</a></div></form></dialog>{{end}}
+
+{{define "ask-account"}}<dialog open id="question" class="large" aria-labelledby="question-h" data-from="{{if .Of}}edit{{else}}add{{end}}"><form class="stack form asks" method="post" action="{{if .Of}}{{.Of.Address}}/edit{{else}}/access/accounts/new{{end}}" novalidate><h2 id="question-h">{{if .Of}}Edit {{visible .Name}}{{else}}Add a service account{{end}}</h2>
+{{if not .Of}}<div class="field"><label for="name">Name</label><input class="input value" id="name" name="name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" value="{{.Name}}"{{if or .NameError (not .Mistakes)}} autofocus{{end}} aria-describedby="name-help{{if .NameError}} name-error" aria-invalid="true{{end}}"><span class="help" id="name-help">Cannot be changed later</span>
+{{with .NameError}}<span class="error" id="name-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+{{end}}<div class="field"><label for="description">Used for, optional</label><input class="input" id="description" name="description" type="text" autocomplete="off" maxlength="255" value="{{.Description}}"{{if .DescriptionError}} aria-invalid="true" aria-describedby="description-error"{{end}}{{if or .DescriptionError (and .Of (not .Mistakes))}} autofocus{{end}}>
+{{with .DescriptionError}}<span class="error" id="description-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+{{template "picker" .Responsible}}
+{{if not .Of}}{{template "first-role" .}}{{end}}
+<div class="row"><button class="btn btn-primary" type="submit">{{if .Of}}Save{{else}}Add{{end}}</button><a class="btn" href="{{if .Of}}{{.Of.Address}}{{else}}/access/accounts{{end}}" data-close>Back</a></div></form></dialog>{{end}}
+
+{{define "ask-worker"}}<dialog open id="question" aria-labelledby="question-h" data-from="add"><form class="stack asks" method="post" action="/workers/new" novalidate><h2 id="question-h">Add a worker</h2>
+<div class="field"><label for="name">Name</label><input class="input value" id="name" name="name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" value="{{.Name}}"{{if .NameError}} aria-invalid="true" aria-describedby="name-error"{{end}}{{if or .NameError (not .Mistakes)}} autofocus{{end}}>
+{{with .NameError}}<span class="error" id="name-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+<div class="field"><label for="scanners">Scanners</label><input class="input value" id="scanners" name="scanners" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="1400" value="{{.Scanners}}" aria-describedby="scanners-help{{if .ScannersError}} scanners-error" aria-invalid="true" autofocus="{{end}}"><span class="help" id="scanners-help">As in the policy, separated by commas. Cannot be changed later.</span>
+{{with .ScannersError}}<span class="error" id="scanners-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+<div class="row"><button class="btn btn-primary" type="submit">Get join token</button><a class="btn" href="/workers" data-close>Back</a></div></form></dialog>{{end}}

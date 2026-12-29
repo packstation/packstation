@@ -122,13 +122,14 @@ type workersPage struct {
 	Rows   []workerRow
 	Renew  *worker // the question before a token that works is replaced
 	Remove *removal
+	Add    *workerForm
 	Shown  *joinToken
 	Alone  bool // nothing else could be read
 }
 
-func (u *ui) showWorkers(v *visit) error { return u.drawWorkers(v, workersPage{}) }
+func (u *ui) showWorkers(v *visit) error { return u.drawWorkers(v, http.StatusOK, workersPage{}) }
 
-func (u *ui) drawWorkers(v *visit, page workersPage) error {
+func (u *ui) drawWorkers(v *visit, status int, page workersPage) error {
 	workers, err := all[worker](v, "/api/v1/components")
 	if err != nil {
 		return err
@@ -145,12 +146,12 @@ func (u *ui) drawWorkers(v *visit, page workersPage) error {
 			page.Remove = u.removal(w, workers)
 		}
 	}
-	return v.show(http.StatusOK, "workers", "Workers", page)
+	return v.show(status, "workers", "Workers", page)
 }
 
 // showJoinToken answers with the only page that has the value, so it has to come even if the list does not.
 func (u *ui) showJoinToken(v *visit, t *joinToken) error {
-	if err := u.drawWorkers(v, workersPage{Shown: t}); err != nil {
+	if err := u.drawWorkers(v, http.StatusOK, workersPage{Shown: t}); err != nil {
 		u.Log.Warn("page after a new join token", "error", err)
 		return v.show(http.StatusOK, "workers", "Workers", workersPage{Shown: t, Alone: true})
 	}
@@ -174,13 +175,10 @@ func (f *workerForm) Mistakes() []Mistake {
 }
 
 func (u *ui) showWorkerForm(v *visit) error {
-	if !v.me.can("components:manage") {
-		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
-	}
 	if !u.Workers {
 		return v.goTo("/workers")
 	}
-	return v.show(http.StatusOK, "worker-form", "Add a worker", &workerForm{Scanners: "clamav"})
+	return u.drawWorkers(v, http.StatusOK, workersPage{Add: &workerForm{Scanners: "clamav"}})
 }
 
 func (u *ui) addWorker(v *visit) error {
@@ -189,7 +187,7 @@ func (u *ui) addWorker(v *visit) error {
 		return err
 	}
 	f := &workerForm{Name: strings.TrimSpace(in.Get("name")), Scanners: strings.TrimSpace(in.Get("scanners"))}
-	again := func(status int) error { return v.show(status, "worker-form", "Add a worker", f) }
+	again := func(status int) error { return u.drawWorkers(v, status, workersPage{Add: f}) }
 	scanners := []string{}
 	for s := range strings.SplitSeq(f.Scanners, ",") {
 		if s = strings.TrimSpace(s); s != "" && !slices.Contains(scanners, s) {

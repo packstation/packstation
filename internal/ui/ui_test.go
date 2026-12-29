@@ -213,7 +213,7 @@ func TestAdministration(t *testing.T) {
 	} {
 		page := ask(h, "GET", path).Body.String()
 		has(t, path, page, want, "User Management", `<a href="/access/users">Users</a>`, `<a href="/access/users" aria-current="true">Administration</a>`)
-		hasNot(t, path, page, "Workers", "Rules") // this admin may not manage them
+		hasNot(t, path, page, "Workers", "Rules")                    // this admin may not manage them
 		if n := strings.Count(page, `aria-current="page"`); n != 2 { // the menu is there twice, for large and small screens
 			t.Errorf("%s: %d pages are marked", path, n)
 		}

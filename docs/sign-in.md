@@ -130,7 +130,7 @@ If you have an identity provider, use it for everyone in it. When a person leave
 
 Requires the `admin` role.
 
-**In the browser,** open **Administration > Users** and select **Create a local user**.
+**In the browser,** open **Administration > Users** and select **Add a local user**.
 
 **With the API:**
 
@@ -193,7 +193,7 @@ The sign-in page shows how long the user has to wait, but not what was wrong. Th
 
 Create a service account for automation, such as a CI job that uploads files. It uses the API with tokens from Packstation. Requires the `admin` role.
 
-**In the browser,** open **Administration > Service accounts** and select **Create a service account**. On the page of the account, select **New token** and **Assign Role**. **Edit** changes the description and who is responsible. The list shows accounts without a valid token, tokens that end within 14 days, and accounts that were not used for 90 days.
+**In the browser,** open **Administration > Service accounts** and select **Add a service account**. On the page of the account, select **New token** and **Assign Role**. **Edit** changes the description and who is responsible. The list shows accounts without a valid token, tokens that end within 14 days, and accounts that were not used for 90 days.
 
 **With the API:**
 
