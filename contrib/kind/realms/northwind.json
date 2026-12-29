@@ -1,0 +1,67 @@
+{
+  "realm": "northwind",
+  "enabled": true,
+  "accessTokenLifespan": 600,
+  "groups": [
+    {
+      "name": "staff"
+    }
+  ],
+  "users": [
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "username": "pat",
+      "enabled": true,
+      "firstName": "Pat",
+      "lastName": "Partner",
+      "email": "pat@northwind.example",
+      "emailVerified": true,
+      "groups": [
+        "/staff"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "@user-pat@",
+          "temporary": false
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "packstation-ui",
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "@client-northwind@",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "@APP@/sign-in/callback/northwind"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "packstation",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ]
+}

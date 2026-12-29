@@ -1,0 +1,14 @@
+# The storage class of the tests of the charts: its volumes respect fsGroup, those of the default class of kind don't.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata: {name: test, annotations: {defaultVolumeType: local}}
+provisioner: rancher.io/local-path
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: v1
+kind: Service
+metadata: {name: packstation-nodeport, namespace: packstation}
+spec:
+  type: NodePort
+  selector: {app.kubernetes.io/name: packstation, app.kubernetes.io/instance: packstation}
+  ports: [{port: 8443, targetPort: 8443, nodePort: 30443}]

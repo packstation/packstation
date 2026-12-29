@@ -1,6 +1,7 @@
 .git
 .local
 dist
+contrib
 coverage.out
 *.md
 website

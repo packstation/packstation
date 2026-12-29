@@ -1,0 +1,133 @@
+{
+  "realm": "example-corp",
+  "enabled": true,
+  "accessTokenLifespan": 600,
+  "groups": [
+    {
+      "name": "packstation-admins"
+    },
+    {
+      "name": "uploaders"
+    },
+    {
+      "name": "releasers"
+    },
+    {
+      "name": "project-team"
+    }
+  ],
+  "users": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "username": "anna",
+      "enabled": true,
+      "firstName": "Anna",
+      "lastName": "Admin",
+      "email": "anna@example-corp.example",
+      "emailVerified": true,
+      "groups": [
+        "/packstation-admins"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "@user-anna@",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "username": "uwe",
+      "enabled": true,
+      "firstName": "Uwe",
+      "lastName": "Uploader",
+      "email": "uwe@example-corp.example",
+      "emailVerified": true,
+      "groups": [
+        "/uploaders"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "@user-uwe@",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "username": "rita",
+      "enabled": true,
+      "firstName": "Rita",
+      "lastName": "Releaser",
+      "email": "rita@example-corp.example",
+      "emailVerified": true,
+      "groups": [
+        "/releasers"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "@user-rita@",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "username": "carl",
+      "enabled": true,
+      "firstName": "Carl",
+      "lastName": "Recipient",
+      "email": "carl@example-corp.example",
+      "emailVerified": true,
+      "groups": [
+        "/project-team"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "@user-carl@",
+          "temporary": false
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "packstation-ui",
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "@client-default@",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "@APP@/sign-in/callback"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "packstation",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ]
+}

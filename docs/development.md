@@ -51,6 +51,17 @@ To try [local users](sign-in.md#local-users), create one with the token of `ada`
 
 Press Ctrl+C to stop it. The next start begins with an empty database.
 
+## Run a cluster
+
+To test Central Packstation and a worker in Kubernetes, with Keycloak and S3 storage, start a [kind](https://kind.sigs.k8s.io) cluster. It needs about 5 GB of free memory.
+
+```bash
+contrib/kind/up.sh     # start, or update after a change
+contrib/kind/down.sh   # remove everything
+```
+
+See [contrib/kind](https://github.com/packstation/packstation/tree/main/contrib/kind) for the users and settings.
+
 ## Tests for one package
 
 ```bash
