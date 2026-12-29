@@ -530,6 +530,38 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/users/{id}/failed-sign-ins:
+    delete:
+      tags: [Grants]
+      operationId: resetFailedSignIns
+      summary: Reset the failed sign-ins of a user
+      description: |
+        For users of the LDAP directory. The user can sign in again at once. For all others, and without failed sign-ins, nothing changes.
+
+        The directory has its own count, so more failed sign-ins can lock the account there.
+
+        `sign_in_running`: the directory checks a password of this user right now. This takes 30 seconds at most.
+      x-permission: rbac:manage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/UserId"}
+      responses:
+        "200":
+          description: The access of the user after the change
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UserAccess"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/roles:
     get:
       tags: [Grants]
@@ -2669,7 +2701,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Conflict:
-      description: "`state_conflict`, `evaluation_outdated`, `file_removed`, `file_missing`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `limit_reached`, `policy_outdated`, `form_outdated`, `responsible_outdated`, `previous_directory` or `idempotency_key_reused`"
+      description: "`state_conflict`, `evaluation_outdated`, `file_removed`, `file_missing`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `limit_reached`, `policy_outdated`, `form_outdated`, `responsible_outdated`, `previous_directory`, `sign_in_running` or `idempotency_key_reused`"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -3124,7 +3156,7 @@ components:
 
     UserAccess:
       type: object
-      required: [user, email, earlier_emails, last_used_at, other_accounts, blocked, blocked_at, blocked_by, blocked_for, disabled, groups, groups_as_of, permissions, grants]
+      required: [user, email, earlier_emails, last_used_at, other_accounts, blocked, blocked_at, blocked_by, blocked_for, disabled, groups, groups_as_of, permissions, grants, failed_sign_ins]
       properties:
         user: {$ref: "#/components/schemas/User"}
         email: {type: [string, "null"]}
@@ -3163,6 +3195,22 @@ components:
           type: array
           description: The grants that give these permissions, newest first. Expired grants are missing.
           items: {$ref: "#/components/schemas/Grant"}
+        failed_sign_ins:
+          description: Failed sign-ins of a user of the LDAP directory. `null` if there are none, and for all other users.
+          oneOf:
+            - $ref: "#/components/schemas/FailedSignIns"
+            - type: "null"
+
+    FailedSignIns:
+      type: object
+      required: [count, until, sign_in]
+      properties:
+        count: {type: integer, minimum: 1}
+        until: {type: string, format: date-time, description: "Without another failed sign-in, they are over then"}
+        sign_in:
+          type: string
+          enum: [possible, known_browser, impossible]
+          description: "Where the user can sign in until then. `known_browser`: only in a browser in which the user has signed in before."
 
     UploadsFrom:
       type: object
@@ -4092,6 +4140,7 @@ components:
             - not_found
             - method_not_allowed
             - state_conflict
+            - sign_in_running
             - evaluation_outdated
             - file_removed
             - upload_in_progress

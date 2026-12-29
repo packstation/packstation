@@ -171,7 +171,7 @@ func TestRightsOfTheServer(t *testing.T) {
 		"local_users":            "SELECT INSERT UPDATE(password,secret,setup_expires_at,setup_hash,setup_secret,setups,used_step)",
 		"user_addresses":         "SELECT INSERT",
 		"same_persons":           "SELECT INSERT UPDATE(until)",
-		"directory_attempts":     "SELECT INSERT UPDATE(strangers,until,used)",
+		"directory_attempts":     "SELECT INSERT UPDATE(allowed,quiet,strangers,until,used)",
 		"search_accounts":        "SELECT INSERT UPDATE(hash_byte,quiet,refused_at,salt)",
 		"directory_users":        "SELECT INSERT UPDATE(looked_at,password_changed_at,state) DELETE",
 		"service_accounts":       "SELECT INSERT UPDATE(confirmed_at,description,disabled_at,move_confirmed_at,responsible_groups,responsible_users)",

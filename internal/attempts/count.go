@@ -53,12 +53,17 @@ type count struct {
 	until           time.Time // the last moment at which an attempt could reach the directory
 }
 
+// none reports that no attempt is left.
+func (c count) none(r Rules, known bool) bool {
+	return c.used >= r.Attempts || !known && c.strangers >= r.strangers()
+}
+
 // add counts one more attempt, or reports that there is none left. until stays.
 func (c count) add(now time.Time, r Rules, known bool) (count, bool) {
 	if now.Sub(c.until) >= r.Quiet {
 		c.used, c.strangers = 0, 0
 	}
-	if c.used >= r.Attempts || !known && c.strangers >= r.strangers() {
+	if c.none(r, known) {
 		return c, false
 	}
 	c.used++

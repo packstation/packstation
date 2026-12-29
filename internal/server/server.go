@@ -104,6 +104,7 @@ func (a *api) routes() []route {
 		{pattern: "GET /api/v1/users", action: "user.list", query: []string{"q", "source", "group", "limit", "cursor"}, handler: a.searchUsers, needs: []access.Permission{access.SubmissionsRelease, access.AuditRead, access.RBACManage}},
 		{pattern: "PATCH /api/v1/users/{id}", action: "user.block", handler: a.updateUser, needs: []access.Permission{access.RBACManage}},
 		{pattern: "GET /api/v1/users/{id}/access", action: "user.read_access", handler: a.userAccess, needs: []access.Permission{access.RBACManage}},
+		{pattern: "DELETE /api/v1/users/{id}/failed-sign-ins", action: "user.reset_failed_sign_ins", handler: a.resetFailedSignIns, needs: []access.Permission{access.RBACManage}},
 		{pattern: "GET /api/v1/roles", action: "role.list", handler: listRoles},
 		{pattern: "GET /api/v1/groups", action: "group.list", query: []string{"q", "limit", "cursor"}, handler: a.searchGroups, needs: []access.Permission{access.SubmissionsCreate, access.SubmissionsRelease, access.RBACManage}},
 		{pattern: "POST /api/v1/groups", action: "group.create", handler: a.createGroup, needs: []access.Permission{access.RBACManage}},

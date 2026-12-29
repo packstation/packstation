@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/attempts"
 )
 
 func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
@@ -76,11 +77,28 @@ func (a *api) updateUser(w http.ResponseWriter, r *http.Request, c caller) error
 	return a.userAccess(w, r, c)
 }
 
+func (a *api) resetFailedSignIns(w http.ResponseWriter, r *http.Request, c caller) error {
+	err := a.change(r, c, func(tx pgx.Tx) error {
+		return attempts.ResetFailed(r.Context(), tx, r.PathValue("id"), c.source)
+	})
+	if errors.Is(err, attempts.ErrRunning) {
+		return &problem{status: http.StatusConflict, code: "sign_in_running", message: "The user is signing in right now. Try again in 30 seconds."}
+	}
+	if err != nil {
+		return err
+	}
+	return a.userAccess(w, r, c)
+}
+
 func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error {
 	o, err := access.ReadOverview(r.Context(), a.DB, r.PathValue("id"))
 	if errors.Is(err, access.ErrUnknownUser) {
 		return noSuchUser()
 	}
+	if err != nil {
+		return err
+	}
+	failed, err := attempts.ReadFailed(r.Context(), a.DB, r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -100,9 +118,10 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 		Permissions []access.Permission `json:"permissions"`
 		Uploads     any                 `json:"uploads_from,omitempty"`
 		Grants      []access.Grant      `json:"grants"`
+		Failed      *attempts.Failed    `json:"failed_sign_ins"`
 	}{
 		o.User, o.Email, o.Earlier, o.UsedAt, o.Accounts, o.BlockedAt != nil, o.BlockedAt, o.BlockedBy, o.BlockedFor, o.Disabled, append([]access.Group{}, o.Groups...), o.GroupsAt, append([]access.Permission{}, o.Rights.Permissions...),
-		uploadsFrom(o.Rights, o.Uploads), o.Grants,
+		uploadsFrom(o.Rights, o.Uploads), o.Grants, failed,
 	})
 	return nil
 }

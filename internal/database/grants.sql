@@ -25,7 +25,7 @@ GRANT UPDATE (client_id, token_groups, token_at, token_expires_at, refresh_token
 
 GRANT UPDATE (setup_hash, setup_expires_at, setup_secret, password, secret, setups, used_step) ON local_users TO {{user}};
 GRANT UPDATE (until) ON same_persons TO {{user}};
-GRANT UPDATE (used, strangers, until) ON directory_attempts TO {{user}};
+GRANT UPDATE (used, strangers, until, allowed, quiet) ON directory_attempts TO {{user}};
 GRANT UPDATE (quiet, refused_at, salt, hash_byte) ON search_accounts TO {{user}};
 GRANT UPDATE (looked_at, state, password_changed_at) ON directory_users TO {{user}};
 GRANT UPDATE (description, responsible_groups, responsible_users, disabled_at, confirmed_at, move_confirmed_at) ON service_accounts TO {{user}};
