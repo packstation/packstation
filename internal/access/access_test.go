@@ -480,7 +480,8 @@ func TestSearch(t *testing.T) {
 	for _, name := range []string{"Bea", "Abe_100%", "abel", "Carl"} {
 		identify(t, db, auth.Token{Subject: name, Name: name, Email: name + "@x", Groups: []string{"team " + name}})
 	}
-	for text, want := range map[string]int{"abe": 2, "BE": 3, "0%": 1, "_": 1, `\`: 0, "x": 0, "a%l": 0} {
+	identify(t, db, auth.Token{Subject: "dora", Name: "Dora"}) // no email address
+	for text, want := range map[string]int{"abe": 2, "BE": 3, "0%": 1, "_": 1, `\`: 0, "@X": 4, "carl@": 1, "dor": 1, "a%l": 0, "x%": 0} {
 		users, err := SearchUsers(t.Context(), db, UserFilter{Text: text}, nil, 10)
 		if err != nil || len(users) != want {
 			t.Errorf("%q finds %d users, %v, want %d", text, len(users), err, want)
@@ -510,7 +511,7 @@ func TestSearch(t *testing.T) {
 		}
 		after = &UserPosition{ID: page[1].ID, Name: page[1].Name}
 	}
-	if slices.Sort(all); strings.Join(all, " ") != "Abe_100% Bea abel" {
+	if slices.Sort(all); strings.Join(all, " ") != "Abe_100% Bea Carl abel" { // Carl by the address
 		t.Errorf("page by page: %q", all)
 	}
 }

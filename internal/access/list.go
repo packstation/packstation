@@ -35,7 +35,7 @@ type ListedUser struct {
 
 // UserFilter says which users to return. An empty field leaves nobody out.
 type UserFilter struct {
-	Text   string // in the name or the username
+	Text   string // in the name, the username or the email address
 	Source string // SourceProvider, SourcePeople, Local or Service
 	Group  string // the name of a group they are in
 }
@@ -70,7 +70,7 @@ func selectUsers(ctx context.Context, db querier, f UserFilter, after *UserPosit
 	args := pgx.NamedArgs{"text": database.Contains(f.Text), "source": f.Source, "group": f.Group, "limit": limit}
 	where, order := "true", "coalesce(u.used_at, "+neverUsed+") DESC, u.id DESC"
 	if f.Text != "" {
-		where, order = "(u.name ILIKE @text OR u.issuer = 'local' AND u.subject ILIKE @text)", "u.name, u.id"
+		where, order = "(u.name ILIKE @text OR u.email ILIKE @text OR u.issuer = 'local' AND u.subject ILIKE @text)", "u.name, u.id"
 	}
 	switch f.Source {
 	case "":
