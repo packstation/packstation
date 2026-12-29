@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	myDownloads = "GET /api/v1/releases?downloadable=true&limit=50"
+	myDownloads = "GET /api/v1/releases?current=true&limit=50&received=true"
 	oneRelease  = "GET /api/v1/releases/rel_1"
 	itsContent  = "GET /api/v1/releases/rel_1/content"
 	itsReleases = "GET /api/v1/releases?submission_id=sub_1&limit=200"
@@ -61,7 +61,7 @@ func TestDownloads(t *testing.T) {
 		hasNot(t, name, page, c.not...)
 	}
 
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser, "GET /api/v1/releases?cursor=c2&downloadable=true&limit=50": grants(rel("active", ""))})
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser, "GET /api/v1/releases?current=true&cursor=c2&limit=50&received=true": grants(rel("active", ""))})
 	has(t, "next page", ask(h, "GET", "/downloads?cursor=c2").Body.String(), `href="/downloads/rel_1"`, `href="/downloads">Newest files`, `id="sha-rel_1"`, `data-copies="sha-rel_1"`, `id="sha-row-rel_1"`, `data-copies="sha-row-rel_1"`)
 }
 
@@ -97,9 +97,10 @@ func TestDownload(t *testing.T) {
 
 // My Parcels opens what was received. If that is nothing, it opens the own uploads of those who have them.
 func TestParcels(t *testing.T) {
-	const first = "GET /api/v1/releases?downloadable=true&limit=1"
+	const first = "GET /api/v1/releases?current=true&limit=1&received=true"
 	for name, c := range map[string]struct{ me, releases, want string }{
 		"received":         {aSubmitter, grants(rel("active", "")), "/downloads"},
+		"ended":            {aSubmitter, grants(rel("revoked", hasEnded)), "/downloads"},
 		"only sent":        {aSubmitter, noGrants, "/files"},
 		"cannot upload":    {anAuditor, "", "/downloads"}, // without a question to the API
 		"while restoring":  {restoringAdmin, grants(rel("active", "")), "/downloads"},
@@ -392,4 +393,55 @@ func TestRevokeRelease(t *testing.T) {
 func revokeAnswers(count string) map[string]string {
 	return map[string]string{"GET /api/v1/me": aRevoker, oneFile: "200 " + sub("sub_1", "RELEASED", "a.bin", itsRelease), itsHistory: grants(isReleased, hasStarted, needsApproval, scanned, received, started), itsScans: grants(isClean), sameContent: noGrants,
 		oneRelease: "200 " + rel("active", forOps+count), itsReleases: grants(rel("active", forOps+count)), revokeIt: "200 " + rel("revoked", forOps+count)}
+}
+
+func TestReceived(t *testing.T) {
+	const revoked = `,"revoked_at":"2026-12-22T14:31:00Z","revocation_reason":"Use b\u202e.bin instead"`
+	const sums = "SHA-256 9f86 d081 884c 7d65 9a2f eaa0 c55a d015 a3bf 4f1b 2b0b 822c d15d 6c15 b0f0 0a08"
+	for name, c := range map[string]struct {
+		me, release string
+		want, not   []string
+	}{
+		"available": {aUser, rel("active", ""), []string{"My Parcels a.bin State Released Uploaded by Ada Size 48.2 MB Times Europe/Berlin Released 28 Dec 2026, 12:00 Until 29 Dec 2026, 12:00 CET " + sums + " Download Compare the SHA-256"}, []string{"Reason", "Expired", "Revoked"}},
+		"revoked":   {aUser, rel("revoked", revoked), []string{"State Revoked Uploaded by Ada Size 48.2 MB Times Europe/Berlin Revoked 22 Dec 2026, 15:31 Reason Use b[U&#43;202E].bin instead Released 28 Dec 2026, 12:00 " + sums}, []string{"Until", "Download", "Expired"}},
+		"expired":   {aUser, rel("expired", ""), []string{"State Expired Uploaded by Ada Size 48.2 MB Times Europe/Berlin Expired 29 Dec 2026, 12:00 Released 28 Dec 2026, 12:00 " + sums}, []string{"Until", "Download", "Reason"}},
+		"paused":    {aUser, rel("paused", ""), []string{"State Paused after a restore", "A releaser has to confirm it"}, []string{"Download Compare"}},
+		"restoring": {restoringAdmin, rel("active", ""), []string{"State Released"}, []string{"Download Compare"}},
+		"elsewhere": {aUser, strings.Replace(rel("active", ""), `"downloadable":true`, `"downloadable":false`, 1), []string{"State Released"}, []string{"Download Compare"}},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneRelease: "200 " + c.release})
+		w := ask(h, "GET", "/received/rel_1")
+		has(t, name, text(w), c.want...)
+		has(t, name, w.Body.String(), `<a href="/parcels" aria-current="page">`)
+		hasNot(t, name, text(w), c.not...)
+	}
+
+	// The uploader and those who can view all files get the page with everything.
+	const oneSubmission = "GET /api/v1/submissions/sub_1"
+	uploader := strings.Replace(aSubmitter, "u-2", "usr_1", 1)
+	for name, c := range map[string]struct{ me, file, want string }{
+		"the uploader":             {uploader, "200 " + sub("sub_1", "RELEASED", "a.bin", ""), "/files/sub_1?received"},
+		"a releaser":               {aReleaser, "200 " + sub("sub_1", "RELEASED", "a.bin", ""), "/files/sub_1?received"},
+		"a releaser for others":    {aReleaser, "404 {\"code\":\"not_found\"}", ""},
+		"the API does not respond": {aReleaser, "503 {}", ""},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneRelease: "200 " + rel("active", ""), oneSubmission: c.file})
+		if w := ask(h, "GET", "/received/rel_1"); w.Header().Get("Location") != c.want || c.want == "" && (w.Code == 200) != strings.HasPrefix(c.file, "404") {
+			t.Errorf("%s: %d to %q", name, w.Code, w.Header().Get("Location"))
+		}
+	}
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser})
+	if w := ask(h, "GET", "/received/rel_1"); w.Code != http.StatusNotFound {
+		t.Errorf("released to others: %d", w.Code)
+	}
+}
+
+// Files that have ended stay in the list, without what is only useful for a download.
+func TestEndedInReceived(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser, myDownloads: grants(
+		rel("active", ""), rel("revoked", `,"id":"rel_2","filename":"b.bin","revoked_at":"2026-12-28T14:31:00Z"`), rel("expired", `,"id":"rel_3","filename":"c.bin","expires_at":"2026-12-27T23:00:00Z"`), rel("paused", `,"id":"rel_4","filename":"d.bin"`))})
+	w := ask(h, "GET", "/downloads")
+	has(t, "list", text(w), "b.bin 48.2 MB Ada 28 Dec 2026, 12:00 28 Dec 2026 Revoked c.bin 48.2 MB Ada 28 Dec 2026, 12:00 27 Dec 2026 Expired d.bin", "Paused after a restore")
+	has(t, "list", w.Body.String(), `<a class="row-link" href="/received/rel_1">`, `<a class="row-link" href="/received/rel_2">`)
+	hasNot(t, "list", w.Body.String(), "/downloads/rel_2", "/downloads/rel_3", "/downloads/rel_4", "sha-rel_2")
 }

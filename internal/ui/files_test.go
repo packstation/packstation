@@ -11,7 +11,7 @@ import (
 
 const (
 	aSubmitter  = `200 {"id":"usr_1","name":"Ada","source":"https://sso","permissions":["submissions:create","submissions:read-own","submissions:cancel-own"]}`
-	myFiles     = "GET /api/v1/submissions?limit=50&uploader=me"
+	myFiles     = "GET /api/v1/submissions?current=true&limit=50&uploader=me"
 	oneFile     = "GET /api/v1/submissions/sub_1"
 	itsHistory  = "GET /api/v1/submissions/sub_1/history"
 	itsScans    = "GET /api/v1/submissions/sub_1/inspections"
@@ -57,7 +57,7 @@ func TestShowFiles(t *testing.T) {
 			sub("sub_8", "RELEASE_FAILED", "h.bin", ""),
 			sub("sub_9", "REJECTED", "i.bin", `,"requested_audience":null`),
 		}, ",") + `],"next_cursor":"n+1"}`,
-		"GET /api/v1/submissions?cursor=n%2B1&limit=50&uploader=me": `200 {"items":[` + sub("sub_9", "EXPIRED", "old.bin", "") + `],"next_cursor":null}`,
+		"GET /api/v1/submissions?current=true&cursor=n%2B1&limit=50&uploader=me": `200 {"items":[` + sub("sub_9", "EXPIRED", "old.bin", "") + `],"next_cursor":null}`,
 	}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/files")

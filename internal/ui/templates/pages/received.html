@@ -1,0 +1,10 @@
+{{define "content"}}{{with .Page}}<a class="back" href="/downloads">{{template "icon" "back"}}My Parcels</a>
+<header class="title"><h1><bdi>{{visible .Name}}</bdi></h1><dl class="meta"><div><dt class="vh">State</dt><dd>{{template "state" .Condition}}</dd></div>
+<div><dt>Uploaded by</dt><dd>{{visible .Uploader.Name}}{{template "mark" .Uploader}}</dd></div><div><dt>Size</dt><dd class="value">{{.Size}}</dd></div><div><dt>Times</dt><dd>{{zone}}</dd></div></dl></header>
+<div class="note"><section class="request" aria-label="Release"><dl class="facts">
+{{- with .Revoked}}<div><dt>Revoked</dt><dd class="value">{{at .}}</dd></div>{{end}}{{with .Why}}<div><dt>Reason</dt><dd>{{visible .}}</dd></div>{{end}}
+{{- if eq .Status "expired"}}<div><dt>Expired</dt><dd class="value">{{at .Ends}}</dd></div>{{end}}<div><dt>Released</dt><dd class="value">{{at .Since}}</dd></div>
+{{- if not .Over}}<div><dt>Until</dt><dd>{{until .Ends}}</dd></div>{{end}}
+<div><dt>SHA-256</dt><dd><span class="value digest">{{range fours .Digest.Value}}<span>{{.}}</span><wbr>{{end}}</span></dd></div></dl>
+{{if eq .Status "paused"}}<p>A releaser has to confirm it before it can be downloaded again</p>{{else if and .Downloadable (not .Over) (not $.Me.Restoring)}}<div class="row"><a class="btn btn-primary" href="{{.Address}}">{{template "icon" "download"}}Download</a></div>{{end}}
+{{template "compare"}}</section></div>{{end}}{{end}}

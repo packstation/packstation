@@ -100,6 +100,7 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("GET "+parcelsPath, u.page(u.showParcels))
 	mux.HandleFunc("GET /downloads", u.page(u.showDownloads))
 	mux.HandleFunc("GET /downloads/{id}", u.page(u.download))
+	mux.HandleFunc("GET /received/{id}", u.page(u.showReceived))
 	mux.HandleFunc("GET /access", u.page(u.showAccess))
 	mux.HandleFunc("GET /access/new", u.page(u.showGrantForm))
 	mux.HandleFunc("POST /access/new", u.page(u.giveRole))
@@ -198,6 +199,7 @@ func (u *ui) parse() map[string]*template.Template {
 		"asset":   func(name string) string { return u.assets + name },
 		"day":     u.day,
 		"until":   u.until,
+		"ended":   u.ended,
 		"clock":   func(t time.Time) string { return t.In(u.Zone).Format(time.TimeOnly) },
 		"facts":   func(e event) []fact { return e.Facts(u) },
 		"visible": visible,
@@ -459,7 +461,7 @@ func (v *visit) places() []link {
 		links = append(links, link{Name: "Shipments", Path: "/queue", Current: v.under("/queue")})
 	}
 	// Everyone has it: what somebody can download depends on the releases, not on a role.
-	return append(links, link{Name: parcelsTitle, Path: parcelsPath, Current: v.under("/downloads") || v.under("/files")})
+	return append(links, link{Name: parcelsTitle, Path: parcelsPath, Current: v.under("/downloads") || v.under("/received") || v.under("/files")})
 }
 
 // under reports whether the page belongs to this path in the menu.

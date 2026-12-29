@@ -311,7 +311,7 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .row-link[aria-expanded='true'] .icon { transform: scaleY(-1); }
 .row-link::after { content: ''; position: absolute; inset: 0; }
 a.above { position: relative; z-index: 1; width: fit-content; }
-.table.rows .btn { position: relative; z-index: 1; } /* or the link of the row gets the click */
+.table.rows :is(.btn, .sha) { position: relative; z-index: 1; } /* or the link of the row gets the click */
 .row-link:focus-visible { outline: none; }
 .row-link:focus-visible::after { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .only { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); padding-block: var(--space-md); }
@@ -350,7 +350,7 @@ a.above { position: relative; z-index: 1; width: fit-content; }
 .digest span { margin-inline-end: 1ch; }
 .rule { margin-inline-start: var(--space-lg); border-top: 2px solid currentColor; }
 .request { display: grid; gap: var(--space-md); padding: var(--space-md) var(--space-lg) var(--space-lg); }
-.request h2, .request .facts { margin: 0; }
+.request h2, .request .facts, .request .gap-over { margin: 0; }
 .request .facts dt { width: calc(15rem + 24px); }
 .risk { display: flex; align-items: center; gap: var(--space-xs); }
 .same-file { display: grid; gap: var(--space-2xs); padding-bottom: var(--space-md); border-bottom: 1px solid var(--color-rule); overflow-wrap: anywhere; }
