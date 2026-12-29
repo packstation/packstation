@@ -344,6 +344,8 @@ func (u *ui) retryFile(v *visit) error {
 			problem = "Not released, the file is checked again"
 		case f.State == "QUARANTINED" || f.State == "INSPECTING":
 			problem = "A new scan has already started"
+		case f.State == "PENDING_RELEASE": // after a change of the policy or a restore, the server evaluates a failed release on its own
+			problem = "Not started, the file waits for a decision"
 		}
 		return u.drawFile(v, http.StatusConflict, drawing{Problem: problem})
 	}

@@ -114,4 +114,6 @@ Active releases and copies in progress don't change. To end a release, [revoke i
 
 If the new policy doesn't require a scanner anymore, files stop waiting for it.
 
+If `maxSignatureAge` is too short, files move to `INSPECTION_FAILED` after the new scan. They stay there after you correct the policy. Select **Scan again** for each file, or call `POST /api/v1/submissions/{id}/retry`.
+
 If you change only comments or the layout, the files aren't evaluated again.

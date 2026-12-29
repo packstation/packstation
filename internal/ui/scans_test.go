@@ -150,7 +150,7 @@ func TestScanAgain(t *testing.T) {
 	}
 
 	answers[retryFile] = `409 {"code":"state_conflict","message":"x"}`
-	for state, want := range map[string]string{"INSPECTING": "A new scan has already started", "CANCELLED": "Not started, the file no longer needs it"} {
+	for state, want := range map[string]string{"INSPECTING": "A new scan has already started", "PENDING_RELEASE": "Not started, the file waits for a decision", "CANCELLED": "Not started, the file no longer needs it"} {
 		answers[oneFile] = file(state)
 		w := send(h, "/files/sub_1/retry", url.Values{})
 		if has(t, state, text(w), want); w.Code != http.StatusConflict {

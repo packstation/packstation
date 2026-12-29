@@ -234,7 +234,7 @@ func TestSaveOfTheSame(t *testing.T) {
 	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { _, _, err := Skip(t.Context(), tx, 100); return err }); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := Current(t.Context(), db); err != nil || v.Number != 105 || v.Settings != 5 {
+	if v, err := Current(t.Context(), db); err != nil || v.Number != 105 || v.Settings != 105 {
 		t.Errorf("after a restore: %+v, %v", v, err)
 	}
 }

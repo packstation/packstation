@@ -373,15 +373,61 @@ func TestPolicyIsApplied(t *testing.T) {
 	}
 }
 
-// The policy that a restore brings back can be another one than a file was evaluated with.
-func TestRestoreBeforeThePolicyIsApplied(t *testing.T) {
+// A file was rejected after the backup, and the restore has lost that. A script that still has the evaluation from before
+// must not release the file. Whoever reads the file after the restore can.
+func TestOldEvaluationAfterARestore(t *testing.T) {
 	s := newScanning(t)
+	expect(t, "save", s.save(fastPolicy), 200, "")
+	first, second, stale, failed := s.stored(), s.stored(), s.stored(), s.stored()
 	expect(t, "save", s.save(byHand), 200, "")
-	id := s.waiting("CLEAN")
-	expect(t, "save", s.save(strings.Replace(byHand, "suspicious: review", "suspicious: deny", 1)), 200, "")
+	for range 4 {
+		s.scan("CLEAN")
+	}
+	expect(t, "release", s.release("bob:leads", failed, toStaff, ""), 202, "")
+	expect(t, "save", s.save(fastPolicy+"# the policy at the backup\n"), 200, "")
+	dbtest.AsOwner(t, s.db, "UPDATE evaluations SET policy_version = (SELECT max(version) FROM policy_versions)") // as if it was applied
+	dbtest.AsOwner(t, s.db, "UPDATE evidence SET finished_at = finished_at - interval '100 hours', started_at = started_at - interval '100 hours' WHERE job_id IN (SELECT id FROM jobs WHERE submission_id = $1)", stale)
+	seen := map[string]string{first: s.evaluation(first), second: s.evaluation(second)}
 	s.finish(s.restore())
-	expect(t, "release", s.release("bob:leads", id, toStaff, ""), 409, "evaluation_outdated")
-	expect(t, "release after another look", s.release("bob:leads", id, toStaff, ""), 202, "")
+
+	with := func(id string) answer {
+		return call(t, s, "bob:leads", "POST", submissions+"/"+id+"/release", fmt.Sprintf(`{"evaluation_id":%q,"audience":%s,"reason":"Now"}`, seen[id], toStaff))
+	}
+	expect(t, "before the background task", with(first), 409, "evaluation_outdated")
+	s.apply(3)
+	s.apply(0)
+	expect(t, "again", with(first), 409, "evaluation_outdated")
+	expect(t, "after the background task", with(second), 409, "evaluation_outdated")
+	if got := s.states(first, second, stale, failed); got != "PENDING_RELEASE PENDING_RELEASE QUARANTINED PENDING_RELEASE" {
+		t.Errorf("after the restore: %s", got)
+	}
+	expect(t, "retry", s.retry("bob:leads", failed), 409, "state_conflict")
+	s.scan("CLEAN")
+	if got := s.state(stale); got != "PENDING_RELEASE" {
+		t.Errorf("an old result, after the new scan: %s", got)
+	}
+	for _, id := range []string{first, second, stale, failed} {
+		expect(t, "release after another look", s.release("bob:leads", id, toStaff, ""), 202, "")
+	}
+}
+
+// Signatures that are too old for a policy fail the inspection. The next policy does not bring such a file back.
+func TestInspectionFailedStays(t *testing.T) {
+	s := newScanning(t)
+	id := s.waiting("CLEAN")
+	expect(t, "too short", s.save(strings.Replace(byHand, "{clamav: 48h}", "{clamav: 1ns}", 1)), 200, "")
+	s.apply(1)
+	s.scan("CLEAN")
+	expect(t, "corrected", s.save(byHand), 200, "")
+	s.apply(0)
+	if got := s.state(id); got != "INSPECTION_FAILED" {
+		t.Errorf("after the correction: %s", got)
+	}
+	expect(t, "retry", s.retry("bob:leads", id), 200, "")
+	s.scan("CLEAN")
+	if got := s.state(id); got != "PENDING_RELEASE" {
+		t.Errorf("after the retry: %s", got)
+	}
 }
 
 // A rule releases what was uploaded after a restore, but not what the restore brought back.
