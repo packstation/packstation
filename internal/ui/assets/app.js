@@ -27,6 +27,7 @@ document.querySelectorAll('[data-copies]').forEach((b) => { b.hidden = false; })
 const question = document.getElementById('question');
 if (question) {
   const row = document.getElementById(question.dataset.from);
+  const opener = row?.matches('.btn') ? row : [...row?.querySelectorAll('a.btn') ?? []].find((a) => a.href === location.href) ?? row?.querySelector('.btn');
   question.removeAttribute('open');
   row?.scrollIntoView({ block: 'center' });
   question.showModal();
@@ -38,7 +39,7 @@ if (question) {
   }
   question.addEventListener('close', () => {
     history.replaceState(null, '', question.querySelector('[data-close]').href); // so a reload does not ask again
-    (row?.matches('.btn') ? row : row?.querySelector('.btn'))?.focus();
+    opener?.focus();
   });
 }
 

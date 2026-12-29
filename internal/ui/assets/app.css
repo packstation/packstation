@@ -298,6 +298,7 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .row-link[aria-expanded='true'] .icon { transform: scaleY(-1); }
 .row-link::after { content: ''; position: absolute; inset: 0; }
 a.above { position: relative; z-index: 1; width: fit-content; }
+.table.rows .btn { position: relative; z-index: 1; } /* or the link of the row gets the click */
 .row-link:focus-visible { outline: none; }
 .row-link:focus-visible::after { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .only { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); padding-block: var(--space-md); }
@@ -652,16 +653,17 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 }
 @media (max-width: 22rem) { .filters { grid-template-columns: minmax(0, 1fr); } }
 @media (forced-colors: active) {
-  .check input { appearance: auto; }
+  .check input, select.input { appearance: auto; }
+  .busy { color: CanvasText; }
   progress { forced-color-adjust: none; border: 1px solid CanvasText; background: Canvas; }
   progress::-webkit-progress-bar { background: Canvas; }
   progress::-webkit-progress-value { background: Highlight; }
   progress::-moz-progress-bar { background: Highlight; }
   .check input:checked::before { content: none; }
   .options [aria-selected='true'] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
-  .choice input:checked + span { forced-color-adjust: none; background: Highlight; color: HighlightText; }
-  .nav a:not([aria-current]), .tabs a:not([aria-current]), .side a:not([aria-current]) { border-color: Canvas; }
-  .nav a[aria-current], .tabs a[aria-current], .side a[aria-current] { border-block-color: Canvas Highlight; }
+  .choice input:checked + span, .side a[aria-current] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .nav a:not([aria-current]), .tabs a:not([aria-current]) { border-color: Canvas; }
+  .nav a[aria-current], .tabs a[aria-current] { border-block-color: Canvas Highlight; }
 }
 @media (prefers-reduced-motion: reduce) {
   .btn { transition: none; }
