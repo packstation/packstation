@@ -252,7 +252,7 @@ func TestMoved(t *testing.T) {
 func TestOutside(t *testing.T) {
 	db := dbtest.New(t)
 	begin(t, db)
-	var running, starts, most atomic.Int32
+	var running, starts, stops, most atomic.Int32
 	ctx, end := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -261,6 +261,7 @@ func TestOutside(t *testing.T) {
 			starts.Add(1)
 			most.Store(max(most.Load(), running.Add(1)))
 			<-ctx.Done()
+			stops.Add(1)
 			time.Sleep(100 * time.Millisecond) // it ends its work first
 			running.Add(-1)
 		})
@@ -284,11 +285,10 @@ func TestOutside(t *testing.T) {
 	}
 	becomes("after it", 1, 1)
 	begin(t, db)
-	for running.Load() == 1 && ctx.Err() == nil && read(t, db).On { // it is over while the work still ends
-		time.Sleep(20 * time.Millisecond)
-		if err := finish(t, db, *read(t, db).RestoredAt); err != nil {
-			t.Fatal(err)
-		}
+	for end := time.Now().Add(10 * time.Second); stops.Load() == 0 && time.Now().Before(end); time.Sleep(time.Millisecond) {
+	}
+	if err := finish(t, db, *read(t, db).RestoredAt); err != nil { // it is over while the work still ends
+		t.Fatal(err)
 	}
 	becomes("after a short one", 1, 2)
 	if n := most.Load(); n != 1 {
