@@ -7,7 +7,7 @@ export default {
     { type: 'doc', id: 'README', label: 'Overview' },
     section('Set up', ['getting-started', 'deployment', 'configuration', 'sign-in', 'workers']),
     section('Use', ['uploads', 'files', 'release-queue', 'downloads']),
-    section('Administer', ['roles', 'policy', 'compliance-form', 'audit-events', 'monitoring', 'trust', 'security']),
+    section('Administer', ['roles', 'policy', 'compliance-form', 'audit-events', 'monitoring', 'debugging', 'trust', 'security']),
     section('Develop', ['api', 'development']),
   ],
 };
