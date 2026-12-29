@@ -196,12 +196,12 @@ func TestCentralMoves(t *testing.T) {
 	original := dialTarget
 	t.Cleanup(func() { dialTarget = original })
 	dialTarget = func(ctx context.Context, target string) (net.Conn, error) {
-		if target != "main.test:9443" {
+		if target != "central.test:9443" {
 			t.Errorf("the gate connects to %s", target)
 		}
 		return original(ctx, *now.Load())
 	}
-	address, _, stop := start(t, "main.test:9443")
+	address, _, stop := start(t, "central.test:9443")
 	for want, l := range map[string]net.Listener{"first": first, "second": second} {
 		a := l.Addr().String()
 		now.Store(&a)

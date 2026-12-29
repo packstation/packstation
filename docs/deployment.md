@@ -10,7 +10,7 @@ Run Packstation, its database and a worker on one host with Compose. To run the 
 | Hosts | 1 with 10 GB of memory | 1 with 3 GB of memory, and 1 for each worker. See [Set up ClamAV](workers.md#set-up-clamav) for its memory. |
 | Open ports | 443 | 443, and 9443 only for the hosts of the workers |
 
-Central Packstation is the server with the web interface and the API. Its container is called `main`. In the diagrams, names in a fixed-width font are names of containers.
+Central Packstation is the server with the web interface and the API. Its container is called `central`. In the diagrams, names in a fixed-width font are names of containers.
 
 [![One host runs Central Packstation and a worker. Browsers and scripts connect to nginx on port 443, and nginx passes the requests to Central Packstation. Central Packstation connects to the database, the quarantine and the released files, and optionally to an identity provider outside the host. The worker connects to the gate and to clamav. The gate connects to Central Packstation on port 9443 with mutual TLS. The container signatures downloads virus signatures from the ClamAV update server for clamav.](images/one-host.svg)](images/one-host.svg)
 
@@ -69,14 +69,14 @@ Central Packstation is the server with the web interface and the API. Its contai
     install -m 644 /path/to/privkey.pem secrets/tls/tls.key
     ```
 
-    When you renew the certificate, repeat the last two commands and run `docker compose -f compose.main.yaml exec nginx nginx -s reload`.
+    When you renew the certificate, repeat the last two commands and run `docker compose -f compose.central.yaml exec nginx nginx -s reload`.
 
-6. **Set the address** `ui.publicUrl` in `packstation.yaml`. To sign in with an identity provider, add `auth.oidc` there and remove the comments in front of `oidc-client-secret` in `compose.main.yaml`. See [Sign-in](sign-in.md) and [Configuration](configuration.md).
+6. **Set the address** `ui.publicUrl` in `packstation.yaml`. To sign in with an identity provider, add `auth.oidc` there and remove the comments in front of `oidc-client-secret` in `compose.central.yaml`. See [Sign-in](sign-in.md) and [Configuration](configuration.md).
 
 7. **Create the first admin:**
 
     ```bash
-    docker compose -f compose.main.yaml run --rm main init --admin-user ada
+    docker compose -f compose.central.yaml run --rm central init --admin-user ada
     ```
 
     This starts the database, creates the tables and the CA for workers, and prints a setup code. With an identity provider, use `--admin-group` and the name of a group instead.
@@ -84,7 +84,7 @@ Central Packstation is the server with the web interface and the API. Its contai
 8. **Start Packstation:**
 
     ```bash
-    docker compose -f compose.main.yaml up -d
+    docker compose -f compose.central.yaml up -d
     ```
 
 9. **Start the containers after a reboot.** Docker does this itself. With Podman, turn on its service for your user:
@@ -111,19 +111,19 @@ Central Packstation is the server with the web interface and the API. Its contai
 2. **Add its address** to `.env`. On the same host, this is the name of the container:
 
     ```bash
-    PACKSTATION_WORKER_URL=https://main:9443
+    PACKSTATION_WORKER_URL=https://central:9443
     ```
 
 3. **Start everything together.** Use both files in every command from now on.
 
     ```bash
-    docker compose -f compose.main.yaml -f compose.worker.yaml up -d
+    docker compose -f compose.central.yaml -f compose.worker.yaml up -d
     ```
 
 4. **Check the log:**
 
     ```bash
-    docker compose -f compose.main.yaml -f compose.worker.yaml logs -f worker
+    docker compose -f compose.central.yaml -f compose.worker.yaml logs -f worker
     ```
 
     After about a minute, it shows `the scanner works`. Until then, the worker logs that it cannot reach ClamAV.
@@ -132,7 +132,7 @@ Central Packstation is the server with the web interface and the API. Its contai
 
 [![Host A runs nginx, Central Packstation, the database, the quarantine and the released files. Hosts B and C each run a worker with its own gate, clamav and signatures. Each gate connects to Central Packstation on host A on port 9443 with mutual TLS. The container signatures on each host connects to the ClamAV update server.](images/worker-hosts.svg)](images/worker-hosts.svg)
 
-1. In `compose.main.yaml`, remove the comment in front of `ports`. Use an address that only the other host can reach. Run `docker compose -f compose.main.yaml up -d` again.
+1. In `compose.central.yaml`, remove the comment in front of `ports`. Use an address that only the other host can reach. Run `docker compose -f compose.central.yaml up -d` again.
 2. Copy `deploy` to the other host, and run the next commands there in its directory `compose`.
 3. Make the image available on that host: use a registry, or copy it with `docker save` and `docker load`.
 4. Create `.env`. The URL uses a host name or IP address of Central Packstation. The certificate doesn't need to include it:
@@ -180,7 +180,7 @@ When a worker stops, the others take over its scans. To let one worker scan more
 
 The files in [deploy/kube](../deploy/kube) start the same containers with `podman kube play`, without Compose. They were tested without root with Podman 4.9 and 5.7, and with Podman 6.1 and SELinux on Fedora 45. Settings, secrets and the versions of the images stay in `deploy/compose`, so keep both directories.
 
-1. **Prepare the host** with steps 1 to 6 of [Start Packstation](#start-packstation). Where those steps change `compose.main.yaml`, change `deploy/kube/main.yaml` instead.
+1. **Prepare the host** with steps 1 to 6 of [Start Packstation](#start-packstation). Where those steps change `compose.central.yaml`, change `deploy/kube/central.yaml` instead.
 
 2. **Create the first admin.** Run this and the next commands in `deploy/kube`:
 
@@ -191,7 +191,7 @@ The files in [deploy/kube](../deploy/kube) start the same containers with `podma
 3. **Start Packstation:**
 
     ```bash
-    ./play.sh main
+    ./play.sh central
     ```
 
 4. **Add a worker.** Register it and set its address with steps 1 and 2 of [Add a worker](#add-a-worker). Then start it and check its log:
@@ -207,16 +207,16 @@ For the other parts of this guide, use these commands:
 
 | Compose | `podman kube play` |
 |---|---|
-| `up -d` | `./play.sh main`, `./play.sh worker` or both |
-| `run --rm main ...` | `./play.sh run ...` |
+| `up -d` | `./play.sh central`, `./play.sh worker` or both |
+| `run --rm central ...` | `./play.sh run ...` |
 | `down` | `./play.sh down` |
 | `up -d --wait database` | `./play.sh database` |
 | `exec -T database ...` | `podman exec -i packstation-database-postgres ...` |
 | `exec nginx nginx -s reload` | `podman exec packstation-nginx-nginx nginx -s reload` |
-| `ports` in `compose.main.yaml` | `ports` in `main.yaml` |
+| `ports` in `compose.central.yaml` | `ports` in `central.yaml` |
 | `COMPOSE_PROJECT_NAME` in `.env` | `PACKSTATION_NAME` in `.env` |
 
-`./play.sh main` starts the database, `main` and nginx again, also when nothing has changed. This stops running uploads and downloads. `./play.sh down` removes the containers and keeps the volumes.
+`./play.sh central` starts the database, `central` and nginx again, also when nothing has changed. This stops running uploads and downloads. `./play.sh down` removes the containers and keeps the volumes.
 
 For a second instance on the same host, set another `PACKSTATION_NAME` in its `.env`. Otherwise it replaces the containers of the first one.
 
@@ -257,16 +257,16 @@ Make sure that your proxy passes uploads and downloads on without storing them f
 | Container | Reaches |
 |---|---|
 | `nginx` | Everything that the host reaches, because it uses the network of the host |
-| `main` | The internet, for your identity provider, and the worker |
+| `central` | The internet, for your identity provider, and the worker |
 | `worker` | ClamAV and `gate` |
-| `gate` | `main`. It passes the connection of the worker on. On a host of its own, it could also reach the internet. |
+| `gate` | `central`. It passes the connection of the worker on. On a host of its own, it could also reach the internet. |
 | `clamav` | The worker |
 | `signatures` | The internet, to download signatures |
 | `database`, `migrate` | No network |
 
-nginx reaches `main` over a Unix socket. Only nginx can use this socket, so `main` trusts the client address that nginx sends.
+nginx reaches `central` over a Unix socket. Only nginx can use this socket, so `central` trusts the client address that nginx sends.
 
-`main` and `migrate` reach the database over another socket. PostgreSQL checks the user of the operating system, so there is no password. Only `migrate` can log in as the owner of the tables. `main` cannot change audit events.
+`central` and `migrate` reach the database over another socket. PostgreSQL checks the user of the operating system, so there is no password. Only `migrate` can log in as the owner of the tables. `central` cannot change audit events.
 
 All containers run without root and capabilities, and their file systems are read-only.
 
@@ -303,27 +303,27 @@ Back up the database first, and the files after it. This way, the backup contain
 
 ```bash
 umask 077 # only you can read the new file
-docker compose -f compose.main.yaml exec -T database pg_dump -Fc packstation > packstation.dump
+docker compose -f compose.central.yaml exec -T database pg_dump -Fc packstation > packstation.dump
 ```
 
 ## Restore
 
 A restored database is out of date: users that you blocked after the backup can sign in again, and revoked tokens work again. In restore mode, only admins can use Packstation until you have repeated these changes. You need the [exported audit events](audit-events.md#export-events) and `jq`.
 
-1. **Restore the database** into an empty volume. Remove the containers first, so that a reboot does not start `main` too early:
+1. **Restore the database** into an empty volume. Remove the containers first, so that a reboot does not start `central` too early:
 
     ```bash
-    docker compose -f compose.main.yaml down
-    docker compose -f compose.main.yaml up -d --wait database
-    docker compose -f compose.main.yaml exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
+    docker compose -f compose.central.yaml down
+    docker compose -f compose.central.yaml up -d --wait database
+    docker compose -f compose.central.yaml exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
     ```
 
     Restore the other volumes too. Use the newest copy of the two keys.
 
-2. **Turn on restore mode** before you start `main`:
+2. **Turn on restore mode** before you start `central`:
 
     ```bash
-    docker compose -f compose.main.yaml run --rm main restored
+    docker compose -f compose.central.yaml run --rm central restored
     ```
 
     The command asks for confirmation before it changes anything. In a script, use `--yes`. With `podman kube play`, always use it: `./play.sh run restored --yes`, because that container can't prompt you. The command invalidates all browser sessions, join tokens and setup codes, stops unfinished releases, and pauses all other releases. The output lists the admins of the restored database.
@@ -331,13 +331,13 @@ A restored database is out of date: users that you blocked after the backup can 
 3. **Block former admins.** An admin that you removed after the backup is an admin again. Repeat for each one:
 
     ```bash
-    docker compose -f compose.main.yaml run --rm main block-user ada@example.org
+    docker compose -f compose.central.yaml run --rm central block-user ada@example.org
     ```
 
 4. **Start Packstation:**
 
     ```bash
-    docker compose -f compose.main.yaml up -d
+    docker compose -f compose.central.yaml up -d
     ```
 
     Everyone except admins gets a notice that Packstation was restored. Their API requests, and those of service accounts, get `503` with `restore_mode`. Uploads, scans, releases and downloads are paused, also for admins.
@@ -377,23 +377,23 @@ A restored database is out of date: users that you blocked after the backup can 
 
     In the event `instance.restore`, `paused_releases` also counts releases that have expired since the backup. You don't need to confirm these. `paused_releases_expired` contains their number.
 
-**If the log shows that more than 100 files have no record in the database,** `main` was not running in the week after step 6, or the storage does not belong to this database. Packstation then deletes none of these files. Check first that the volumes and the database are the right ones. Then let Packstation delete them after one more day:
+**If the log shows that more than 100 files have no record in the database,** `central` was not running in the week after step 6, or the storage does not belong to this database. Packstation then deletes none of these files. Check first that the volumes and the database are the right ones. Then let Packstation delete them after one more day:
 
 ```bash
-docker compose -f compose.main.yaml exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
+docker compose -f compose.central.yaml exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
 ```
 
 Restore mode should not last longer than a week. Workers cannot renew their certificates meanwhile, and have to join again if one expires.
 
 > [!WARNING]
-> If you skip step 2, `main` does not start: `the database was restored from a dump or moved to another server: run packstation restored first`. Packstation does not detect a restored copy of the volume or a snapshot of the host. In those cases, always run step 2 before `main` starts.
+> If you skip step 2, `central` does not start: `the database was restored from a dump or moved to another server: run packstation restored first`. Packstation does not detect a restored copy of the volume or a snapshot of the host. In those cases, always run step 2 before `central` starts.
 
 ### Move the database
 
-Packstation treats a dump and restore for a new server or a new major version of PostgreSQL like a restore, and `pg_upgrade` too. Remove the containers with `docker compose -f compose.main.yaml down` before you begin. Then run this instead of step 2:
+Packstation treats a dump and restore for a new server or a new major version of PostgreSQL like a restore, and `pg_upgrade` too. Remove the containers with `docker compose -f compose.central.yaml down` before you begin. Then run this instead of step 2:
 
 ```bash
-docker compose -f compose.main.yaml run --rm main restored --moved
+docker compose -f compose.central.yaml run --rm central restored --moved
 ```
 
 This doesn't invalidate or stop anything, and restore mode stays off. You don't need to run a command when a standby takes over.
@@ -401,9 +401,9 @@ This doesn't invalidate or stop anything, and restore mode stays off. You don't 
 ## Update
 
 1. Back up the database.
-2. Copy the new `deploy` over the old one, and keep `packstation.yaml`, `.env`, `secrets` and your changes in `compose.main.yaml` and `nginx.conf`.
+2. Copy the new `deploy` over the old one, and keep `packstation.yaml`, `.env`, `secrets` and your changes in `compose.central.yaml` and `nginx.conf`.
 3. Set the new version of the image in `.env`.
-4. Run `docker compose -f compose.main.yaml -f compose.worker.yaml up -d`, or without `compose.worker.yaml` if you do not use it on this host. `migrate` updates the tables before `main` starts.
+4. Run `docker compose -f compose.central.yaml -f compose.worker.yaml up -d`, or without `compose.worker.yaml` if you do not use it on this host. `migrate` updates the tables before `central` starts.
 5. Update the workers on other hosts one by one. Copy the new `deploy` there too, set the new version in `.env`, and run `docker compose -f compose.worker.yaml up -d`. Wait until the log shows `the scanner works` before you update the next one.
 
 Always update Central Packstation first. A worker from the previous release keeps working, but update it soon: it can miss things that a newer worker reports.

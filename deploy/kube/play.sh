@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts Packstation with podman kube play. See docs/deployment.md.
 #
-#   ./play.sh main                start Central Packstation with its database and nginx, or start it again after a change
+#   ./play.sh central             start Central Packstation with its database and nginx, or start it again after a change
 #   ./play.sh worker              the same for a worker with ClamAV
 #   ./play.sh database            start only the database
 #   ./play.sh run COMMAND...      run a command of packstation, for example: ./play.sh run init --admin-user ada
@@ -45,7 +45,7 @@ play() { # file, options of podman kube play
   yaml=${yaml//'${PACKSTATION_WORKER_URL}'/"$url"}
   for part in postgres nginx clamav; do yaml=${yaml//"\${${part^^}_IMAGE}"/"$(image "$part")"}; done
   if [ -n "$args" ]; then # one command of packstation, next to the pod that serves
-    yaml=${yaml/"name: $name-main"/"name: $name-run"}
+    yaml=${yaml/"name: $name-central"/"name: $name-run"}
     yaml=${yaml/'args: [serve]'/"args: [$args]"}
     yaml=${yaml/'restartPolicy: Always'/'restartPolicy: Never'}
     yaml=$(sed '/^ *ports:/d' <<<"$yaml")
@@ -92,26 +92,26 @@ internal() { # A network that is there already keeps its settings, and could lea
 }
 
 case ${1:-} in
-  main)
+  central)
     network "$name-public" # for the identity provider, and for workers on other hosts
-    internal "$name-main"  # for the gate of a worker on this host
+    internal "$name-central"  # for the gate of a worker on this host
     database
     once migrate migrate
-    play main --network "$name-public" --network "$name-main:alias=main"
+    play central --network "$name-public" --network "$name-central:alias=central"
     nginx
     ;;
   worker)
     url=$(setting PACKSTATION_WORKER_URL)
     case $url in
-      https://main:*) to_main=$name-main && internal "$to_main" ;;
-      *) to_main=$name-worker && network "$to_main" ;;
+      https://central:*) to_central=$name-central && internal "$to_central" ;;
+      *) to_central=$name-worker && network "$to_central" ;;
     esac
     internal "$name-gate"
     internal "$name-scan"
     network "$name-updates"
     play signatures --network "$name-updates"
     play clamav --network "$name-scan:alias=clamav"
-    play gate --network "$to_main" --network "$name-gate:alias=gate"
+    play gate --network "$to_central" --network "$name-gate:alias=gate"
     play worker --network "$name-gate" --network "$name-scan"
     ;;
   database) database ;;
@@ -121,10 +121,10 @@ case ${1:-} in
     [ "$(podman pod inspect "$name-database" --format '{{.State}}' 2>/dev/null)" = Running ] || database
     once migrate migrate
     args=$(printf '%s\n' "${@:2}" | sed 's/[\\"]/\\&/g; s/.*/"&"/' | paste -sd, -)
-    once run main
+    once run central
     ;;
   down)
-    pods=("$name-nginx" "$name-worker" "$name-gate" "$name-clamav" "$name-signatures" "$name-main" "$name-migrate" "$name-run")
+    pods=("$name-nginx" "$name-worker" "$name-gate" "$name-clamav" "$name-signatures" "$name-central" "$name-migrate" "$name-run")
     podman pod stop --ignore "${pods[@]}" >/dev/null
     podman pod stop --ignore "$name-database" >/dev/null
     podman pod rm --ignore "${pods[@]}" "$name-database" >/dev/null

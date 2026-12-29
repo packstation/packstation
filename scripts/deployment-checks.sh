@@ -46,7 +46,7 @@ answers() {
 ready() {
   answers
   # If it cannot open its socket, it is started again, and then it can work by luck.
-  [ "$("$ENGINE" inspect "$(container main)" --format '{{.RestartCount}}')" = 0 ] || fail "main needed another start: $("$ENGINE" logs "$(container main)" 2>&1 | grep 'error:')"
+  [ "$("$ENGINE" inspect "$(container central)" --format '{{.RestartCount}}')" = 0 ] || fail "central needed another start: $("$ENGINE" logs "$(container central)" 2>&1 | grep 'error:')"
 }
 
 token() { # person
@@ -86,7 +86,7 @@ if not any(o.startswith("no-new-privileges") for o in h["SecurityOpt"]): problem
 if user.split(":")[0] in ("", "0", "root"): problems.append("runs as root")
 if h["Memory"] <= 0 or not h["PidsLimit"] or h["PidsLimit"] < 0: problems.append("has no limits")
 if any((h["PortBindings"] or {}).values()): problems.append("has an open port")
-if s in ("main", "worker", "gate") and any("BEGIN" in e or os.environ["JOIN"] in e for e in c["Config"]["Env"]): problems.append("has a secret in a variable")
+if s in ("central", "worker", "gate") and any("BEGIN" in e or os.environ["JOIN"] in e for e in c["Config"]["Env"]): problems.append("has a secret in a variable")
 if s == "gate" and c["Mounts"]: problems.append("has files")
 sys.exit(f"{s} " + ", ".join(problems) if problems else 0)' || fail "see above"
   echo "ok    $1 is locked"
@@ -107,7 +107,7 @@ gate_buffers() { # the sizes from the deployment files, or slow clients can fill
 slow_clients() (
   net=$name-slow
   # shellcheck disable=SC2329 # the trap calls it
-  end() { "$ENGINE" rm -f "$net-main" "$net-gate" && "$ENGINE" network rm "$net"; }
+  end() { "$ENGINE" rm -f "$net-central" "$net-gate" && "$ENGINE" network rm "$net"; }
   trap 'end >/dev/null 2>&1 || true' EXIT
   read -r memory image < <("$ENGINE" inspect "$(container gate)" --format '{{.HostConfig.Memory}} {{.Config.Image}}')
   options=()
@@ -115,11 +115,11 @@ slow_clients() (
     options+=(--sysctl "net.ipv4.$buffer=$(inside gate cat "/proc/sys/net/ipv4/$buffer" | tr '\t' ' ')")
   done
   "$ENGINE" network create --internal "$net" >/dev/null
-  "$ENGINE" run -d --name "$net-main" --memory 256m --network "$net" --network-alias main --entrypoint nc "$clamav_image" -lk -p 9443 -e cat /dev/zero >/dev/null
+  "$ENGINE" run -d --name "$net-central" --memory 256m --network "$net" --network-alias central --entrypoint nc "$clamav_image" -lk -p 9443 -e cat /dev/zero >/dev/null
   "$ENGINE" run -d --name "$net-gate" --network "$net" --network-alias gate --memory "$memory" --memory-swap "$memory" "${options[@]}" \
-    -e PACKSTATION_WORKER_URL=https://main:9443 "$image" gate >/dev/null
+    -e PACKSTATION_WORKER_URL=https://central:9443 "$image" gate >/dev/null
   sleep 1
-  # All at once, which needs the most memory. nc as main drops some of them, so a client connects again until all are open, also at the end.
+  # All at once, which needs the most memory. nc as central drops some of them, so a client connects again until all are open, also at the end.
   # shellcheck disable=SC2016 # the shell in the container has the variables
   open=$("$ENGINE" run --rm --memory 256m --network "$net" --entrypoint sh "$clamav_image" -c '
     open() { netstat -tn | grep -c ":9443 *ESTABLISHED"; }

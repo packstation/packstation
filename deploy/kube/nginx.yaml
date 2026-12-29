@@ -1,4 +1,4 @@
-# nginx opens port 443, and reaches main over a Unix socket. It uses the network of the host. Behind a published port, Podman
+# nginx opens port 443, and reaches central over a Unix socket. It uses the network of the host. Behind a published port, Podman
 # without root gives it one address for all clients, and the limits for one address would then stop everybody.
 apiVersion: v1
 kind: Pod
@@ -12,7 +12,7 @@ spec:
   containers:
     - name: nginx
       image: "${NGINX_IMAGE}"
-      # nginx, in the group of main, which owns the socket
+      # nginx, in the group of central, which owns the socket
       securityContext: {runAsUser: 101, runAsGroup: 65532, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
       resources: {limits: {memory: 256Mi, cpu: "1"}}
       volumeMounts:

@@ -41,7 +41,7 @@ updates:
       images:
         patterns: ["*"]
 
-  # It finds files with names such as compose.main.yaml, and cannot update an image behind a YAML anchor.
+  # It finds files with names such as compose.central.yaml, and cannot update an image behind a YAML anchor.
   - package-ecosystem: docker-compose
     directory: /deploy/compose
     cooldown:

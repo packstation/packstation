@@ -2,7 +2,7 @@
 apiVersion: v1
 kind: Pod
 metadata:
-  name: ${PACKSTATION_NAME}-main
+  name: ${PACKSTATION_NAME}-central
   annotations:
     io.podman.annotations.pids-limit/packstation: "200"
 spec:

@@ -79,7 +79,7 @@ ssh_port=$((port - 10000)) dex_port=$((port + 10000)) dex=http://127.0.0.1:$((po
 sed -i 's#- cp /etc/clamav/packstation\.\* .*#- "rm -f /var/lib/clamav/main* \&\& cp /etc/clamav/packstation.* /var/lib/clamav/ \&\& exec sleep infinity"#' compose.worker.yaml ../kube/signatures.yaml
 [ "$(grep -l 'sleep infinity' compose.worker.yaml ../kube/signatures.yaml | wc -l)" = 2 ] || fail "the updates still download signatures"
 [[ $IMAGE = */* ]] || IMAGE=localhost/$IMAGE
-printf '%s\n' "PACKSTATION_IMAGE=$IMAGE" PACKSTATION_WORKER_URL=https://main:9443 >.env
+printf '%s\n' "PACKSTATION_IMAGE=$IMAGE" PACKSTATION_WORKER_URL=https://central:9443 >.env
 cd "$root"
 
 # The machine
@@ -121,22 +121,22 @@ if [ "$mode" = compose ]; then
   podman cp "$id:/docker-compose" "$dir/docker-compose"
   podman rm "$id" >/dev/null
   vm 'cat >docker-compose && chmod 755 docker-compose && systemctl --user enable --now podman.socket' <"$dir/docker-compose" 2>/dev/null
-  c() { vm "cd deploy/compose && DOCKER_HOST=unix://\$XDG_RUNTIME_DIR/podman/podman.sock ~/docker-compose --progress quiet -f compose.main.yaml $*" </dev/null; }
-  run() { c run --rm main "$@"; }
-  start_main() { c up -d; }
+  c() { vm "cd deploy/compose && DOCKER_HOST=unix://\$XDG_RUNTIME_DIR/podman/podman.sock ~/docker-compose --progress quiet -f compose.central.yaml $*" </dev/null; }
+  run() { c run --rm central "$@"; }
+  start_central() { c up -d; }
   start_worker() { c -f compose.worker.yaml up -d; }
   network=packstation_public
 else
   play() { vm "cd deploy/kube && ./play.sh $*" </dev/null; }
   run() { play run "$@"; }
-  start_main() { play main; }
+  start_central() { play central; }
   start_worker() { play worker; }
   network=packstation-public
 fi
 run init --admin-group research/admins
 run grant --role submitter --group research
 run grant --role releaser --group research/releasers
-start_main
+start_central
 # The identity provider is a part of the test, and has to come back too.
 vm "podman run -d --name dex --restart always --network $network:alias=dex -p $dex_port:5556 -v ~/deploy/compose/dex.yaml:/etc/dex/config.yaml:ro,Z $DEX dex serve /etc/dex/config.yaml" </dev/null >/dev/null
 # shellcheck disable=SC2317,SC2329 # wait_for calls it
@@ -144,7 +144,7 @@ serves() { curl -fs -m 5 --fail-early "$url/readyz" "$dex/.well-known/openid-con
 api() { # person, path, options of curl
   curl -fsS -H "Authorization: Bearer $(token "$1")" "${@:3}" "$url/api/v1$2"
 }
-# Main can start before the identity provider, and then asks it again after a pause.
+# central can start before the identity provider, and then asks it again after a pause.
 # shellcheck disable=SC2317,SC2329 # wait_for calls it
 signed_in() { api uma /me >/dev/null 2>&1; }
 wait_for 120 "Central Packstation is ready" serves

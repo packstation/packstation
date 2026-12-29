@@ -2,7 +2,7 @@
 # example in a file .env next to this one:
 #   PACKSTATION_IMAGE       the image of Packstation. Update Central Packstation first, and then the workers.
 #   PACKSTATION_WORKER_URL  https://<host of Central Packstation>:9443, for the gate
-name: packstation # as in compose.main.yaml, so that both files together are one project
+name: packstation # as in compose.central.yaml, so that both files together are one project
 
 x-locked: &locked
   read_only: true
@@ -37,7 +37,7 @@ services:
     command: gate
     environment:
       PACKSTATION_WORKER_URL: ${PACKSTATION_WORKER_URL:?}
-    networks: [gate, main]
+    networks: [gate, central]
     # The buffers of the network count for the limit: 64 connections on each side, with at most 3 MB each, are 384 MB.
     mem_limit: 512m
     sysctls:
@@ -90,7 +90,7 @@ services:
     pids_limit: 20
 
 networks:
-  main: # to Central Packstation; together with compose.main.yaml, it has no way to the internet
+  central: # to Central Packstation; together with compose.central.yaml, it has no way to the internet
   gate:
     internal: true
   updates: # to the servers with the signatures

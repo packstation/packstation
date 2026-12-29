@@ -1,4 +1,4 @@
-# Creates or updates the tables before every start of main. Only this container can log in as the owner of the database.
+# Creates or updates the tables before every start of central. Only this container can log in as the owner of the database.
 # It has no network.
 apiVersion: v1
 kind: Pod
