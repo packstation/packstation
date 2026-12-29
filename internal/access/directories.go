@@ -27,6 +27,15 @@ var (
 	ErrDirectory = errors.New("a new directory replaces the previous one at the first sign-in, without this command")
 )
 
+// OtherDirectoryError is ErrOtherDirectory with the group.
+type OtherDirectoryError struct{ Group, Directory string }
+
+func (e *OtherDirectoryError) Error() string {
+	return fmt.Sprintf("the group %s belongs to the directory %s", e.Group, e.Directory)
+}
+
+func (e *OtherDirectoryError) Unwrap() error { return ErrOtherDirectory }
+
 // ReplacedError means that another directory has the groups in the database. The new one gets the prefix at the first
 // sign-in, or when an admin adds one of its groups, see TakeOver. A wrong address that is corrected before leaves nothing.
 type ReplacedError struct{ Previous, ID string }

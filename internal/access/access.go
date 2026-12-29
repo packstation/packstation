@@ -378,6 +378,7 @@ func Recheck(ctx context.Context, tx pgx.Tx, u User, needs ...Permission) error 
 	var blocked bool
 	if err := tx.QueryRow(ctx, `
 		SELECT blocked_at IS NOT NULL OR EXISTS (SELECT FROM service_accounts WHERE user_id = $1 AND disabled_at IS NOT NULL)
+			OR EXISTS (SELECT FROM directory_users WHERE user_id = $1 AND state <> 'active')
 		FROM users WHERE id = $1`, u.ID).Scan(&blocked); err != nil {
 		return fmt.Errorf("check user: %w", err)
 	}

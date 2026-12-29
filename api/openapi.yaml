@@ -4039,6 +4039,7 @@ components:
             - A local user finished the setup: `user_id` and `username`
             - A user was blocked or unblocked: `user_id`, and `same_address_as`, the ID of the blocked account with the same email address, if that is why
             - A user signed in with another email address for the first time: `user_id` and `email`. The first address of an account is no event.
+            - The sessions of a user ended because the user or the password was changed in the LDAP directory: `user_id` and `ended_sessions`. `reason` says what was changed.
             - The address of the identity provider was changed: `previous_issuer` and `issuer`, and the numbers of its `users` and of `ended_sessions`
             - Another identity provider replaced it: `previous_issuer` and `issuer`, the numbers of `users` who stay behind and of `ended_sessions`, `groups`, the roles and memberships that groups of the same name now have, and `service_accounts`, the names of the service accounts that an admin has to confirm
             - A release was started: `expires_at`, also if the policy started it

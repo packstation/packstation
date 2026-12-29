@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -81,20 +82,41 @@ func signedInWith(ctx context.Context, db *pgxpool.Pool, user string, addresses 
 			return err
 		}
 		by := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}
-		later, err := addAddresses(ctx, tx, user, addresses, by)
-		if err != nil {
+		if err := addNewAddresses(ctx, tx, user, addresses, by); err != nil {
 			return err
-		}
-		if later {
-			for _, address := range addresses {
-				if err := audit.Record(ctx, tx, audit.Event{Source: by, Action: "user.add_email", Result: audit.OK, Details: map[string]any{"user_id": user, "email": address}}); err != nil {
-					return err
-				}
-			}
 		}
 		return tx.QueryRow(ctx, "SELECT blocked_at IS NOT NULL FROM users WHERE id = $1", user).Scan(&blocked)
 	})
 	return blocked, err
+}
+
+func addNewAddresses(ctx context.Context, tx pgx.Tx, user string, addresses []string, by audit.Source) error {
+	later, err := addAddresses(ctx, tx, user, addresses, by)
+	if err != nil || !later {
+		return err
+	}
+	for _, address := range addresses {
+		if err := audit.Record(ctx, tx, audit.Event{Source: by, Action: "user.add_email", Result: audit.OK, Details: map[string]any{"user_id": user, "email": address}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addEmails is addNewAddresses for a list that can have addresses that are known.
+func addEmails(ctx context.Context, tx pgx.Tx, user string, addresses []string, by audit.Source) error {
+	rows, err := tx.Query(ctx, "SELECT address FROM user_addresses WHERE user_id = $1", user)
+	if err != nil {
+		return err
+	}
+	known, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if addresses = slices.DeleteFunc(slices.Clone(addresses), func(a string) bool { return slices.Contains(known, sameAddress(a)) }); len(addresses) == 0 {
+		return nil
+	}
+	return addNewAddresses(ctx, tx, user, addresses, by)
 }
 
 // Without an email address, nobody knows whether two accounts from different sources are the same person. So a file counts

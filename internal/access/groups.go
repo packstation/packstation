@@ -298,74 +298,79 @@ func (g *Group) rename(ctx context.Context, tx pgx.Tx, displayName string, by au
 // has the name that another group is displayed with, the other one loses its display name: the token cannot be refused,
 // and the two must not be confused.
 func rememberGroups(ctx context.Context, db *pgxpool.Pool, t auth.Token) error {
-	names := t.Groups
-	missing := func(q interface {
-		Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	}) ([]string, error) {
-		rows, err := q.Query(ctx, "SELECT unnest($1::text[]) EXCEPT SELECT name FROM groups WHERE name = ANY ($1) AND seen", names)
-		if err != nil {
-			return nil, err
-		}
-		return pgx.CollectRows(rows, pgx.RowTo[string])
-	}
-	if found, err := missing(db); err != nil || len(found) == 0 {
+	if found, err := notSeen(ctx, db, t.Groups); err != nil || len(found) == 0 {
 		return err
 	}
-	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		if err := lockGroups(ctx, tx); err != nil {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error { return addGroupsOf(ctx, tx, t.Issuer, t.Groups) })
+}
+
+func notSeen(ctx context.Context, db querier, names []string) ([]string, error) {
+	rows, err := db.Query(ctx, "SELECT unnest($1::text[]) EXCEPT SELECT name FROM groups WHERE name = ANY ($1) AND seen", names)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// addGroupsOf is rememberGroups for the groups of a source, in a transaction.
+func addGroupsOf(ctx context.Context, tx pgx.Tx, source string, names []string) error {
+	if found, err := notSeen(ctx, tx, names); err != nil || len(found) == 0 {
+		return err
+	}
+	if err := lockGroups(ctx, tx); err != nil {
+		return err
+	}
+	// Another provider may have got the groups since the token was checked. Nobody from there has been in them.
+	var directory *string
+	err := tx.QueryRow(ctx, "SELECT CASE WHEN directory THEN issuer END FROM sources WHERE issuer = $1 AND prefix IS NOT NULL", source).Scan(&directory)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNoSource
+	} else if err != nil {
+		return err
+	}
+	added, err := notSeen(ctx, tx, names) // another request may have been faster
+	if err != nil {
+		return err
+	}
+	if directory != nil { // TakeOver has set seen back, so a group of the previous directory is always among them
+		var other OtherDirectoryError
+		err := tx.QueryRow(ctx, "SELECT name, coalesce(directory, '') FROM groups WHERE name = ANY ($1) AND directory IS DISTINCT FROM $2 ORDER BY name LIMIT 1", added, directory).Scan(&other.Group, &other.Directory)
+		if err == nil {
+			return &other
+		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		// Another provider may have got the groups since the token was checked. Nobody from there has been in them.
-		var directory *string
-		err := tx.QueryRow(ctx, "SELECT CASE WHEN directory THEN issuer END FROM sources WHERE issuer = $1 AND prefix IS NOT NULL", t.Issuer).Scan(&directory)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNoSource
-		} else if err != nil {
-			return err
+		// All at once, because there can be hundreds. An ID is never the display name of another group, see ValidDisplayName.
+		ids := make([]string, len(added))
+		for i := range ids {
+			ids[i] = id.New("grp")
 		}
-		added, err := missing(tx) // another request may have been faster
+		_, err = tx.Exec(ctx, `
+			INSERT INTO groups (name, id, seen, directory, added) SELECT name, id, true, $3, false FROM unnest($1::text[], $2::text[]) n (name, id)
+			ON CONFLICT (name) DO UPDATE SET seen = true, orphaned = false`, added, ids, directory)
+		return err
+	}
+	for _, name := range added {
+		registered, err := tx.Exec(ctx, "UPDATE groups SET seen = true, orphaned = false WHERE name = $1", name)
 		if err != nil {
 			return err
 		}
-		if directory != nil { // TakeOver has set seen back, so a group of the previous directory is always among them
-			var other bool
-			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE name = ANY ($1) AND directory IS DISTINCT FROM $2)", added, directory).Scan(&other); err != nil {
-				return err
-			} else if other {
-				return ErrOtherDirectory
-			}
-			// All at once, because there can be hundreds. An ID is never the display name of another group, see ValidDisplayName.
-			ids := make([]string, len(added))
-			for i := range ids {
-				ids[i] = id.New("grp")
-			}
-			_, err := tx.Exec(ctx, `
-				INSERT INTO groups (name, id, seen, directory, added) SELECT name, id, true, $3, false FROM unnest($1::text[], $2::text[]) n (name, id)
-				ON CONFLICT (name) DO UPDATE SET seen = true, orphaned = false`, added, ids, directory)
+		if registered.RowsAffected() > 0 {
+			continue
+		}
+		var other Group
+		err = tx.QueryRow(ctx, "SELECT id, name, display_name FROM groups WHERE "+fmt.Sprintf(same, "display_name"), name).Scan(&other.ID, &other.Name, &other.DisplayName)
+		if err == nil {
+			err = other.rename(ctx, tx, "", audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()})
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		for _, name := range added {
-			registered, err := tx.Exec(ctx, "UPDATE groups SET seen = true, orphaned = false WHERE name = $1", name)
-			if err != nil {
-				return err
-			}
-			if registered.RowsAffected() > 0 {
-				continue
-			}
-			var other Group
-			err = tx.QueryRow(ctx, "SELECT id, name, display_name FROM groups WHERE "+fmt.Sprintf(same, "display_name"), name).Scan(&other.ID, &other.Name, &other.DisplayName)
-			if err == nil {
-				err = other.rename(ctx, tx, "", audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()})
-			}
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			if _, err := insertGroup(ctx, tx, name, "", true); err != nil {
-				return err
-			}
+		if _, err := insertGroup(ctx, tx, name, "", true); err != nil {
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // Groups returns the groups with these names, in the same order. Names that Packstation does not know are left out.

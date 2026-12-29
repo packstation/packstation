@@ -26,6 +26,8 @@ type Central struct {
 	Certificates map[string]func() time.Time // when they end. The ones of workers are in the database.
 	Failed       *Counter                    // attempts, with the labels kind and scanner
 	Providers    map[string]bool             // by the ID of each identity provider, whether it is in use
+	Outdated     func() map[string]float64   // by the name of each LDAP directory, see lookup.Lookups
+	Lookups      *Counter                    // failed ones, with the labels source and reason
 	Log          *slog.Logger
 }
 
@@ -74,6 +76,14 @@ func (m *Central) Write(ctx context.Context, p *Page) {
 	}
 	if len(m.Providers) > 0 {
 		p.Gauge("packstation_identity_provider_up", "Whether the identity provider is in use. It is not if it does not fit to the database, and the log says why.", by("provider", ones(m.Providers))...)
+	}
+	if m.Outdated != nil {
+		if values := m.Outdated(); len(values) > 0 {
+			p.Gauge("packstation_directory_users_outdated", "Users with a request in the last 5 minutes whose last answer from the LDAP directory is older than 5 minutes.", by("source", values)...)
+		}
+	}
+	if m.Lookups != nil {
+		p.Counter("packstation_directory_lookup_errors_total", "Lookups of users in the LDAP directory that have failed.", m.Lookups)
 	}
 	p.Counter("packstation_job_failed_attempts_total", "Attempts of jobs that have failed.", m.Failed)
 }

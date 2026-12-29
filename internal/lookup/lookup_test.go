@@ -1,0 +1,431 @@
+package lookup
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/directory"
+	"github.com/packstation/packstation/internal/metrics"
+)
+
+// memory is a directory that a test can change.
+type memory struct {
+	mu     sync.Mutex
+	user   directory.User
+	groups []string
+	err    error
+	hold   chan struct{} // set: an answer waits until it is closed
+	asked  int
+	most   int // at the same time
+	now    int
+}
+
+func (m *memory) set(f func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f()
+}
+
+func (m *memory) Read(ctx context.Context, _ string) (directory.User, []string, error) {
+	m.mu.Lock()
+	m.asked++
+	m.now++
+	m.most = max(m.most, m.now)
+	hold := m.hold
+	m.mu.Unlock()
+	defer m.set(func() { m.now-- })
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return directory.User{}, nil, ctx.Err()
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.user, m.groups, m.err
+}
+
+func (m *memory) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.asked
+}
+
+type place struct {
+	*Lookups
+	*testing.T
+	dir  *memory
+	db   *pgxpool.Pool
+	user string
+	log  *safeBuffer
+	at   time.Time // added to the clock
+}
+
+type safeBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *safeBuffer) take() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	defer b.b.Reset()
+	return b.b.String()
+}
+
+var source = access.Provider{Issuer: "d1", Claim: "entryUUID", Prefix: "ldap:", Directory: true}
+
+func signIn(t *testing.T, db *pgxpool.Pool, source access.Provider, name string, groups ...string) string {
+	t.Helper()
+	u, err := access.Identify(t.Context(), db, auth.Token{Issuer: source.Issuer, Claim: source.Claim, Prefix: source.Prefix, Subject: name, Groups: groups}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.ID
+}
+
+func use(t *testing.T, db *pgxpool.Pool, source access.Provider) {
+	t.Helper()
+	if _, err := access.UseProviders(t.Context(), db, nil, audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}, source); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newPlace(t *testing.T) *place {
+	t.Helper()
+	p := &place{T: t, dir: &memory{groups: []string{"g1"}}, db: dbtest.New(t), log: &safeBuffer{}, at: time.Now()}
+	use(t, p.db, source)
+	p.user = signIn(t, p.db, source, "ann", "ldap:g1")
+	p.Lookups = New(Settings{DB: p.db, Directory: p.dir, ID: "d1", Prefix: "ldap:", Name: "default", Errors: &metrics.Counter{}, Log: slog.New(slog.NewTextHandler(p.log, nil))})
+	p.now = func() time.Time { return p.at }
+	t.Cleanup(p.Close)
+	return p
+}
+
+// age makes the last lookup older, and lets the pause after an error pass.
+func (p *place) age(d time.Duration) {
+	p.Helper()
+	p.mu.Lock()
+	p.at = p.at.Add(time.Minute)
+	p.mu.Unlock()
+	if _, err := p.db.Exec(p.Context(), "UPDATE directory_users SET looked_at = clock_timestamp() - make_interval(secs => $1)", d.Seconds()); err != nil {
+		p.Fatal(err)
+	}
+}
+
+// rights is what a request of the user gets.
+func (p *place) rights() string {
+	p.Helper()
+	if _, err := p.Current(p.Context(), p.user); err != nil {
+		return err.Error()
+	}
+	u, err := access.IdentifyDirectory(p.Context(), p.db, p.user, true)
+	if err != nil {
+		return err.Error()
+	}
+	return fmt.Sprint(u.Directory)
+}
+
+func (p *place) want(name, want string, asked int) {
+	p.Helper()
+	before := p.dir.count()
+	if got := p.rights(); got != want {
+		p.Errorf("%s: got %s, want %s", name, got, want)
+	}
+	if n := p.dir.count() - before; n != asked {
+		p.Errorf("%s: the directory was asked %d times, want %d", name, n, asked)
+	}
+}
+
+// Another server has another directory. It must not be asked about this user.
+func TestUserOfAnotherDirectory(t *testing.T) {
+	p := newPlace(t)
+	p.ID = "d2"
+	p.want("another directory", access.ErrNoSource.Error(), 0)
+}
+
+func TestAge(t *testing.T) {
+	p := newPlace(t)
+	p.want("the first request", "[ldap:g1]", 1)
+	p.dir.set(func() { p.dir.groups = []string{"g2", "g3"} })
+	p.want("again", "[ldap:g1]", 0)
+	p.age(current - 5*time.Second)
+	p.want("almost 5 minutes", "[ldap:g1]", 0)
+	p.age(current)
+	p.want("5 minutes", "[ldap:g2 ldap:g3]", 1)
+
+	p.dir.set(func() { p.dir.err = directory.ErrNoAnswer })
+	p.age(longest - 5*time.Second)
+	p.want("no answer for almost an hour", "[ldap:g2 ldap:g3]", 1)
+	p.want("the next request", "[ldap:g2 ldap:g3]", 0)
+	p.age(longest)
+	p.want("no answer for an hour", ErrUnavailable.Error(), 1)
+	p.age(-time.Hour)
+	p.want("one from the future", ErrUnavailable.Error(), 1)
+	p.dir.set(func() { p.dir.err = nil })
+	p.want("in the pause", ErrUnavailable.Error(), 0)
+	p.mu.Lock()
+	p.at = p.at.Add(p.pause)
+	p.mu.Unlock()
+	p.want("after the pause", "[ldap:g2 ldap:g3]", 1)
+}
+
+func TestAnswers(t *testing.T) {
+	inactive := access.ErrNotActive.Error()
+	for _, tt := range []struct {
+		name string
+		user directory.User
+		err  error
+		want string
+		log  string // part of it. Empty: nothing is logged
+	}{
+		{"not found", directory.User{}, fmt.Errorf("read: %w", directory.ErrNotFound), inactive, ""},
+		{"disabled", directory.User{Disabled: true, NoGroupsVisible: true}, nil, inactive, ""},
+		{"expired", directory.User{Expired: true, NoGroupsVisible: true}, nil, inactive, ""},
+		{"no group is visible", directory.User{NoGroupsVisible: true}, nil, "[ldap:g1]", "level=WARN msg=\"cannot look up users in the directory\" source=default reason=no_groups"},
+		{"another directory", directory.User{}, fmt.Errorf("%w: %w", directory.ErrNoAnswer, &directory.OtherError{Address: "a", ID: "d2"}), "[ldap:g1]", "reason=other_directory"},
+		{"search account", directory.User{}, directory.ErrSearchAccount, "[ldap:g1]", "reason=search_account"},
+		{"attribute", directory.User{}, &directory.AttributeError{Name: "x"}, "[ldap:g1]", "reason=attribute"},
+		{"down", directory.User{}, directory.ErrNoAnswer, "[ldap:g1]", "reason=no_answer"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newPlace(t)
+			p.want("before", "[ldap:g1]", 1)
+			p.age(10 * time.Minute)
+			p.dir.set(func() { p.dir.user, p.dir.err, p.dir.groups = tt.user, tt.err, nil })
+			p.want("after", tt.want, 1)
+			log := p.log.take()
+			if tt.log == "" && log != "" || !strings.Contains(log, tt.log) {
+				t.Errorf("log: %s", log)
+			}
+			if tt.log != "" {
+				p.age(longest)
+				p.want("after an hour", ErrUnavailable.Error(), 1)
+			}
+		})
+	}
+}
+
+// A user without any group, and a directory without any that Packstation has seen: nothing is missing.
+func TestNoGroupsAtAll(t *testing.T) {
+	p := newPlace(t)
+	dbtest.AsOwner(t, p.db, "UPDATE users SET token_groups = NULL; UPDATE groups SET seen = false")
+	p.dir.set(func() { p.dir.user.NoGroupsVisible, p.dir.groups = true, nil })
+	p.want("no group", "[]", 1)
+	p.age(10 * time.Minute)
+	signIn(t, p.db, source, "bob", "ldap:g1")
+	p.want("another user has one", "[]", 1)
+	if got := p.log.take(); !strings.Contains(got, "reason=no_groups") {
+		t.Errorf("log: %s", got)
+	}
+}
+
+func TestSlowDirectory(t *testing.T) {
+	p := newPlace(t)
+	p.wait = 200 * time.Millisecond
+	p.want("before", "[ldap:g1]", 1)
+	p.age(10 * time.Minute)
+	hold := make(chan struct{})
+	p.dir.set(func() { p.dir.hold, p.dir.groups = hold, []string{"g2"} })
+
+	begin := time.Now()
+	var all sync.WaitGroup
+	for range 20 {
+		all.Go(func() {
+			if got := p.rights(); got != "[ldap:g1]" {
+				t.Errorf("without an answer: %s", got)
+			}
+		})
+	}
+	all.Wait()
+	if d := time.Since(begin); d < p.wait || d > 10*p.wait {
+		t.Errorf("the requests took %s", d)
+	}
+	if n := p.dir.count(); n != 2 {
+		t.Errorf("asked %d times, want one for all requests", n-1)
+	}
+	if n := p.Outdated(); n != 1 {
+		t.Errorf("%d users are outdated", n)
+	}
+	p.mu.Lock()
+	p.at = p.at.Add(p.wait)
+	p.mu.Unlock()
+	begin = time.Now()
+	p.rights()
+	if d := time.Since(begin); d > p.wait/2 {
+		t.Errorf("a later request waited for %s", d)
+	}
+	close(hold)
+	for end := time.Now().Add(10 * time.Second); p.rights() != "[ldap:g2]" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+	p.want("the answer came after the requests", "[ldap:g2]", 0)
+	if n := p.Outdated(); n != 0 {
+		t.Errorf("%d users are outdated", n)
+	}
+}
+
+func TestLimitOfALookup(t *testing.T) {
+	p := newPlace(t)
+	p.limit = 50 * time.Millisecond
+	p.dir.hold = make(chan struct{})
+	p.want("no answer", ErrUnavailable.Error(), 1)
+	if got := p.log.take(); !strings.Contains(got, "reason=no_answer") {
+		t.Errorf("log: %s", got)
+	}
+}
+
+func TestCloseDuringALookup(t *testing.T) {
+	p := newPlace(t)
+	p.dir.hold = make(chan struct{})
+	done := make(chan string)
+	go func() { done <- p.rights() }()
+	for p.dir.count() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	p.Close()
+	if got := <-done; got != ErrUnavailable.Error() {
+		t.Errorf("got %s", got)
+	}
+	p.want("after it", ErrUnavailable.Error(), 0)
+	if got := p.log.take(); got != "" {
+		t.Errorf("log: %s", got)
+	}
+}
+
+// The directory is a copy of the previous one. Its groups must not give the rights that the others had, and an earlier
+// result does not count either.
+func TestGroupOfThePreviousDirectory(t *testing.T) {
+	p := newPlace(t)
+	operator := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
+	if err := pgx.BeginFunc(t.Context(), p.db, func(tx pgx.Tx) error {
+		_, err := access.AddGrant(t.Context(), tx, access.NewGrant{Role: "auditor", Group: "ldap:g1"}, operator)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next := source
+	next.Issuer = "d2"
+	use(t, p.db, next)
+	if err := pgx.BeginFunc(t.Context(), p.db, func(tx pgx.Tx) error {
+		return access.TakeOver(t.Context(), tx, next, []string{"ldap:g1"}, nil, operator)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Current(t.Context(), p.user); !errors.Is(err, access.ErrNoSource) {
+		t.Errorf("a user of the previous one: %v", err)
+	}
+	p.user, p.ID = signIn(t, p.db, next, "bob", "ldap:n"), "d2"
+	p.dir.set(func() { p.dir.groups = []string{"n"} })
+	p.want("before", "[ldap:n]", 1)
+	p.dir.set(func() { p.dir.groups = []string{"n", "g1"} })
+	p.age(10 * time.Minute)
+	p.want("after", ErrUnavailable.Error(), 1)
+	p.want("in the pause", ErrUnavailable.Error(), 0)
+	log := p.log.take()
+	for _, part := range []string{"level=ERROR", "reason=group_of_other_directory", "group=ldap:g1", "previous=d1", "directory=d2", "groupFilter"} {
+		if !strings.Contains(log, part) {
+			t.Errorf("%s is missing in the log: %s", part, log)
+		}
+	}
+
+	// groupFilter leaves the group out. It gives no right then, and a rule of the policy still knows that it is unknown.
+	p.age(10 * time.Minute)
+	p.dir.set(func() { p.dir.groups = []string{"n"} })
+	p.want("without the group", "[ldap:n]", 1)
+	if p.users[p.user].refused {
+		t.Error("an earlier result still does not count")
+	}
+	if u, err := access.IdentifyDirectory(t.Context(), p.db, p.user, false); err != nil || u.Can(access.AuditRead) {
+		t.Errorf("a right from the group: %+v, %v", u, err)
+	}
+	unknown, err := access.UnknownGroups(t.Context(), p.db, []string{"ldap:g1", "ldap:n"})
+	if err != nil || len(unknown) != 1 || unknown[0].Group != "ldap:g1" || unknown[0].Reason != access.PreviousDirectory {
+		t.Errorf("unknown groups: %+v, %v", unknown, err)
+	}
+}
+
+func TestLogAndMetrics(t *testing.T) {
+	p := newPlace(t)
+	p.want("before", "[ldap:g1]", 1)
+	fail := func() {
+		p.age(10 * time.Minute)
+		p.rights()
+	}
+	p.dir.set(func() { p.dir.err = directory.ErrNoAnswer })
+	fail()
+	fail()
+	if got := p.log.take(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=WARN") {
+		t.Errorf("two errors: %s", got)
+	}
+	p.mu.Lock()
+	p.at = p.at.Add(reminder)
+	p.mu.Unlock()
+	fail()
+	if got := p.log.take(); strings.Count(got, "\n") != 1 {
+		t.Errorf("after an hour: %s", got)
+	}
+	p.dir.set(func() { p.dir.err = &directory.AttributeError{Name: "x"} })
+	fail()
+	p.log.take()
+	p.dir.set(func() { p.dir.err = nil })
+	fail()
+	if got := p.log.take(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=INFO msg=\"lookups in the directory work again\" source=default reasons=[no_answer]") {
+		t.Errorf("it works again: %s", got)
+	}
+	fail()
+	p.dir.set(func() { p.dir.err = &directory.AttributeError{Name: "x"} })
+	fail()
+	if got := p.log.take(); got != "" { // this is about one user, so another one with success does not end it
+		t.Errorf("the same problem of one user: %s", got)
+	}
+	sources := &Sources{}
+	sources.Add(p.Lookups)
+	central := &metrics.Central{DB: p.db, Failed: &metrics.Counter{}, Outdated: sources.Outdated, Lookups: p.Errors, Log: p.Lookups.Log}
+	response := httptest.NewRecorder()
+	metrics.Handler(central.Write).ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil))
+	page := response.Body.String()
+	for _, line := range []string{
+		`packstation_directory_users_outdated{source="default"} 1`,
+		`packstation_directory_lookup_errors_total{source="default",reason="no_answer"} 3`,
+		`packstation_directory_lookup_errors_total{source="default",reason="attribute"} 2`,
+		`packstation_directory_lookup_errors_total{source="default",reason="database"} 0`,
+	} {
+		if !strings.Contains(page, line+"\n") {
+			t.Errorf("%s is missing in %s", line, page)
+		}
+	}
+	p.mu.Lock()
+	p.at = p.at.Add(current)
+	p.mu.Unlock()
+	if n := p.Outdated(); n != 0 {
+		t.Errorf("%d users are outdated without a request", n)
+	}
+	signIn(t, p.db, source, "bob")
+	p.user = signIn(t, p.db, source, "bob")
+	p.rights()
+	if len(p.users) != 1 {
+		t.Errorf("%d users are in memory", len(p.users))
+	}
+}
