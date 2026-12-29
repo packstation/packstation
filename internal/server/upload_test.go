@@ -500,7 +500,7 @@ func TestRunningUploads(t *testing.T) {
 	three := start("eve:staff")
 	a = next("kim:staff")
 	expect(t, "fourth of all", a, 503, "unavailable")
-	if a.Header().Get("Retry-After") == "" || !strings.Contains(u.log.String(), "maxRunning") {
+	if a.Header().Get("Retry-After") != "10" || !strings.Contains(u.log.String(), "maxRunning") {
 		t.Errorf("Retry-After %q, log %s", a.Header().Get("Retry-After"), u.log)
 	}
 	expect(t, "one", one(), 200, "")

@@ -2040,7 +2040,7 @@ paths:
           description: "`unavailable`: 200 downloads are already running, or something Packstation needs is down"
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
-            Retry-After: {description: "Seconds to wait, if it is known", schema: {type: integer, minimum: 1}}
+            Retry-After: {required: true, description: Seconds to wait, schema: {type: integer, minimum: 1}}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -2784,7 +2784,7 @@ components:
     Failed:
       description: "`unavailable` (503): something Packstation needs is down, try again later. `restore_mode` (503): only admins can work, and this is paused for them too. `storage_full` (503): no space for new uploads. `internal` (500): a fault in Packstation. `limit_reached` (429): too many of your requests are running at the same time."
       headers:
-        Retry-After: {description: "Seconds to wait, only with `restore_mode` and `limit_reached`, or with `unavailable` if it is known", schema: {type: integer, minimum: 1}}
+        Retry-After: {description: "Seconds to wait, only with `restore_mode`, `limit_reached` and `unavailable`", schema: {type: integer, minimum: 1}}
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
         application/json:

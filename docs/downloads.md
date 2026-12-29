@@ -64,7 +64,7 @@ A `HEAD` request returns the same headers without the file, and does not count a
 | `409 release_paused` | Packstation was restored from a backup, and a releaser has to [confirm the release](release-queue.md#confirm-releases-after-a-restore) first. Try again later. |
 | `410 release_inactive` | The release was revoked or has expired |
 | `429 limit_reached` | You already have 100 downloads running |
-| `503 unavailable` | 200 downloads are already running, or the storage or the database is down. Retry later. |
+| `503 unavailable` | 200 downloads are already running, or the storage or the database is down. Wait for the time in `Retry-After`, then try again. |
 
 If the server log shows `a released file is damaged`, the file in the release store is not the one that was released. Check the [storage](configuration.md#storage). The release stays active, but no download of it completes.
 

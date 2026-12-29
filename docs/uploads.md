@@ -57,7 +57,7 @@ Send the whole file again to the same submission. You have one hour after you cr
 | `413 too_large` | The file is larger than `uploads.maxBytes` |
 | `422 digest_mismatch` | The file differs from `X-Checksum-Sha256` |
 | `429 limit_reached` | You have too many open submissions, too many bytes in quarantine or too many running uploads. The field `limit` shows the limit that you reached. |
-| `503 unavailable` | Too many uploads are running, or a service that Packstation depends on is down. Wait for the time in `Retry-After`, if there is one. |
+| `503 unavailable` | Too many uploads are running, or a service that Packstation depends on is down. Wait for the time in `Retry-After`, then try again. |
 | `503 storage_full` | The quarantine has no space for new files. Retry later. |
 
 See [Configuration](configuration.md#uploads) for the limits.
