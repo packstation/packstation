@@ -63,6 +63,7 @@ type Grant struct {
 	Role      string     `json:"role"`
 	Group     *Group     `json:"group"`
 	User      *Person    `json:"user"`
+	Blocked   bool       `json:"blocked"`      // the user is blocked, so this gives no rights
 	Uploads   *Uploads   `json:"uploads_from"` // nil: all uploads
 	ExpiresAt *time.Time `json:"expires_at"`
 	CreatedAt time.Time  `json:"created_at"`
@@ -90,14 +91,14 @@ func LockGrants(ctx context.Context, tx pgx.Tx) error {
 }
 
 var selectGrants = `
-	SELECT g.id, g.role, r.id, r.name, r.display_name, ` + PersonColumns("u") + `, ` + fmt.Sprintf(selectUploads, "g.from_groups", "g.from_users") + `,
+	SELECT g.id, g.role, r.id, r.name, r.display_name, ` + PersonColumns("u") + `, u.blocked_at IS NOT NULL, ` + fmt.Sprintf(selectUploads, "g.from_groups", "g.from_users") + `,
 		g.expires_at, g.created_at, ` + PersonColumns("c") + `
 	FROM grants g LEFT JOIN groups r ON r.name = g.group_name LEFT JOIN users u ON u.id = g.user_id LEFT JOIN users c ON c.id = g.created_by`
 
 func scanGrant(row pgx.CollectableRow) (Grant, error) {
 	var g Grant
 	var group, groupName, displayName, user, name, source, username, by, byName, bySource, byUsername *string
-	err := row.Scan(&g.ID, &g.Role, &group, &groupName, &displayName, &user, &name, &source, &username, &g.Uploads, &g.ExpiresAt, &g.CreatedAt, &by, &byName, &bySource, &byUsername)
+	err := row.Scan(&g.ID, &g.Role, &group, &groupName, &displayName, &user, &name, &source, &username, &g.Blocked, &g.Uploads, &g.ExpiresAt, &g.CreatedAt, &by, &byName, &bySource, &byUsername)
 	g.Uploads.setKinds()
 	if group != nil {
 		g.Group = &Group{ID: *group, Name: *groupName, DisplayName: displayName, Kind: kind(*groupName)}

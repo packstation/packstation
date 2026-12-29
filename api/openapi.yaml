@@ -4197,7 +4197,7 @@ components:
 
     Grant:
       type: object
-      required: [id, role, group, user, uploads_from, expires_at, created_at, created_by]
+      required: [id, role, group, user, blocked, uploads_from, expires_at, created_at, created_by]
       properties:
         id: {$ref: "#/components/schemas/GrantId"}
         role: {$ref: "#/components/schemas/Role"}
@@ -4211,6 +4211,9 @@ components:
           oneOf:
             - $ref: "#/components/schemas/User"
             - type: "null"
+        blocked:
+          type: boolean
+          description: The user is blocked, so this grant gives no rights. `false` for a group.
         uploads_from:
           description: Whose files the grant is for. `null` means all.
           oneOf:
