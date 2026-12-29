@@ -29,8 +29,10 @@ const (
 	maxHashing     = 4               // passwords at the same time, 19 MiB each
 	maxHashingFrom = 2               // of these from one network
 	hashWait       = 3 * time.Second // for one of these places
-	// failures are answered at the next multiple of this time, so that the time does not say what was wrong.
-	failureStep = 250 * time.Millisecond
+	// Failures are answered at a multiple of this time, so that the time does not say what was wrong. It has to be far above the
+	// work, which takes up to 0.3 seconds with maxHashing passwords on one slow CPU. Otherwise a small difference between two
+	// kinds of failures can become a whole step.
+	failureStep = time.Second
 )
 
 var (
@@ -173,6 +175,8 @@ func (l *Users) SignIn(ctx context.Context, try Attempt, by audit.Source) (strin
 	began := time.Now()
 	id, s, err := l.signIn(ctx, try, limits, by)
 	if no := (*RefusedError)(nil); errors.As(err, &no) {
+		// Only the event below takes longer for a user who exists. So the time of the answer is set before it, with enough left.
+		answer := began.Add((time.Since(began) + failureStep/2).Truncate(failureStep) + failureStep)
 		if no.UserID != "" { // for others there is only the log, or a stranger could fill the audit trail
 			by.Actor = audit.Actor{Type: audit.User, ID: no.UserID, Name: no.Name, Source: access.Local}
 			e := audit.Event{Source: by, Action: "session.create", Result: audit.Refused, Reason: no.Reason}
@@ -180,7 +184,7 @@ func (l *Users) SignIn(ctx context.Context, try Attempt, by audit.Source) (strin
 				return "", session.Session{}, err
 			}
 		}
-		time.Sleep(failureStep - time.Since(began)%failureStep)
+		time.Sleep(time.Until(answer))
 	}
 	return id, s, err
 }
