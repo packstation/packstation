@@ -222,7 +222,7 @@ func TestTokenAfterTheProviderWasTurnedOff(t *testing.T) {
 	s, j := newSite(t), jar{}
 	session := signedInBrowser(t, s)
 	o := s.options
-	o.Tokens = tokens{} // of "i", another provider
+	o.Tokens = tokens{"i:"} // of "i", another provider
 	h := Handler(o)
 	expect(t, "token of another provider", call(t, h, "ada:admins", "GET", "/api/v1/me", ""), 401, "unauthenticated")
 	callback := j.start(t, s, "/sign-in")

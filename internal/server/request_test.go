@@ -34,9 +34,9 @@ import (
 )
 
 // tokens accepts "NAME" or "NAME:GROUP" as a token.
-type tokens struct{}
+type tokens struct{ prefix string }
 
-func (tokens) Verify(_ context.Context, raw string) (auth.Token, error) {
+func (k tokens) Verify(_ context.Context, raw string) (auth.Token, error) {
 	name, groups, _ := strings.Cut(raw, ":")
 	switch name {
 	case "bad":
@@ -44,7 +44,7 @@ func (tokens) Verify(_ context.Context, raw string) (auth.Token, error) {
 	case "down":
 		return auth.Token{}, auth.ErrUnavailable
 	}
-	t := auth.Token{Issuer: "i", Subject: name, Name: name, ClientID: "cli"}
+	t := auth.Token{Issuer: "i", Prefix: k.prefix, Subject: name, Name: name, ClientID: "cli"}
 	if groups != "" {
 		t.Groups = strings.Split(groups, ",")
 	}

@@ -176,7 +176,7 @@ func TestServeWithAnotherIssuer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
-	if _, err := conn.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://old.example', '', 'sub')"); err != nil {
+	if _, err := conn.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://old.example', '', 'sub'); INSERT INTO users (id, issuer, claim, subject) VALUES ('usr_1', 'https://old.example', 'sub', 'ada')"); err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(t.Context())

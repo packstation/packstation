@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -287,10 +288,16 @@ func watchCA(ctx context.Context, ca *pki.CA, log *slog.Logger) {
 // useProvider records which identity provider is in use. If the database belongs to another one, cfg has none afterwards:
 // everybody else can still work. up is nil if none is configured.
 func useProvider(ctx context.Context, db *pgxpool.Pool, cfg *config.Config, log *slog.Logger) (up *bool, err error) {
+	by := audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}
 	if !cfg.HasProvider() {
-		return nil, access.UseProvider(ctx, db, nil)
+		_, err := access.UseProviders(ctx, db, nil, by)
+		return nil, err
 	}
-	err = access.UseProvider(ctx, db, &access.Provider{Issuer: cfg.Auth.OIDC.Issuer, Claim: cfg.Auth.OIDC.UserIDClaim})
+	refused, err := access.UseProviders(ctx, db, nil, by, access.Provider{Issuer: cfg.Auth.OIDC.Issuer, Claim: cfg.Auth.OIDC.UserIDClaim})
+	if err != nil {
+		return nil, err
+	}
+	err = refused[cfg.Auth.OIDC.Issuer]
 	if other := (*access.SourceError)(nil); errors.As(err, &other) {
 		log.Error("nobody can sign in with the identity provider, because this database was used with another issuer. Local users and service accounts still work. If it is the same provider with a new address, run packstation move-sign-in and restart the server. For another provider, add --new-users.",
 			"setting", "auth.oidc.issuer", "expected", other.Expected, "configured", other.Configured)

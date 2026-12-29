@@ -57,6 +57,8 @@ type Store interface {
 // Refresher gets new tokens from the identity provider.
 type Refresher interface {
 	Refresh(ctx context.Context, refresh string) (auth.Grant, error)
+	// Prefix is that of the names of its groups, see auth.Token. It is not stored with a session.
+	Prefix() string
 }
 
 // Claim runs in the transaction that stores a new session. With an error, there is no session.
@@ -155,6 +157,9 @@ func (m *Sessions) read(ctx context.Context, id string) (Session, error) {
 	}
 	if idle, _ := m.Ends(s); !m.now().Before(idle) || !m.accepts(s.Token.Issuer) {
 		return Session{}, m.remove(ctx, s)
+	}
+	if provider := m.Refreshers[s.Token.Issuer]; provider != nil {
+		s.Token.Prefix = provider.Prefix()
 	}
 	return s, nil
 }

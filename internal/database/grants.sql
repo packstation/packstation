@@ -11,8 +11,8 @@ GRANT INSERT ON
     sessions, service_accounts, service_tokens, local_users, same_persons, components, join_tokens
 TO {{user}};
 
-GRANT UPDATE (cluster_id, database_id, table_id, restored_at, finished_at) ON instance TO {{user}};
-GRANT UPDATE (issuer, prefix, since, claim) ON sources TO {{user}};
+GRANT UPDATE (cluster_id, database_id, table_id, restored_at, finished_at, several_sources) ON instance TO {{user}};
+GRANT UPDATE (issuer, prefix, former_prefix, since, claim, separate) ON sources TO {{user}};
 GRANT UPDATE (issuer, moved_at, name, email, token_groups, token_at, blocked_at, blocked_by, blocked_for, used_at) ON users TO {{user}};
 GRANT UPDATE (display_name, seen, deleted_at) ON groups TO {{user}};
 GRANT UPDATE (expires_at) ON grants TO {{user}};
@@ -29,4 +29,4 @@ GRANT UPDATE (revoked_at, used_at, used_from) ON service_tokens TO {{user}};
 GRANT UPDATE (removed_at, joined_at, certificates, certificate_expires_at, refused_at, used_at, used_from) ON components TO {{user}};
 GRANT UPDATE (used_at, replaced_at) ON join_tokens TO {{user}};
 
-GRANT DELETE ON grants, group_members, audit_export, idempotency_keys, sessions TO {{user}};
+GRANT DELETE ON sources, grants, group_members, audit_export, idempotency_keys, sessions TO {{user}};

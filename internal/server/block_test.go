@@ -134,7 +134,7 @@ func TestBlockEndsSessionsAndRunningRequests(t *testing.T) {
 	j := signedInBrowser(t, s)
 	ada := text(j.call(t, s, "GET", "/api/v1/me"), "id")
 	o := s.options
-	o.Tokens = tokens{}
+	o.Tokens = tokens{"i:"}
 	h := checkContract(t, Handler(o)) // the same database, for the other admin
 	for _, q := range []string{
 		"INSERT INTO sources (issuer, prefix, claim) VALUES ('i', 'i:', '')",

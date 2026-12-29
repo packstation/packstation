@@ -28,6 +28,8 @@ func (r noRefresher) Refresh(context.Context, string) (auth.Grant, error) {
 	return auth.Grant{}, auth.ErrRefused
 }
 
+func (noRefresher) Prefix() string { return "" }
+
 func (l *late) Remove(context.Context, []byte, *audit.Source) error { return nil }
 
 func TestAnotherRequestHasRefreshed(t *testing.T) {

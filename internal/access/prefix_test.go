@@ -16,7 +16,7 @@ import (
 
 func TestSourceOf(t *testing.T) {
 	db := dbtest.New(t)
-	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix) VALUES ('https://sso', ''), ('https://first', 'first:'), ('https://gone', NULL)"); err != nil {
+	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, former_prefix) VALUES ('https://sso', '', NULL), ('https://first', 'first:', NULL), ('https://gone', NULL, 'gone:')"); err != nil {
 		t.Fatal(err)
 	}
 	var prefixes []string
@@ -63,6 +63,7 @@ func TestGroupsOfTwoProviders(t *testing.T) {
 		return u
 	}
 
+	start(t, db, provider(sso, ""), provider(first, "first:"))
 	me, bob := user(sso, "me", nil).ID, user(first, "bob", nil).ID
 	for _, tt := range []struct {
 		issuer      string
@@ -187,15 +188,14 @@ func TestGroupsAndAddresses(t *testing.T) {
 	user := func(issuer, name, address string, groups []string) User {
 		t.Helper()
 		token := auth.Token{Issuer: issuer, Claim: claim, Subject: name, Email: address, Groups: groups}
-		if issuer == first {
-			token.Prefix = "first:"
-		}
+		token.Prefix = map[string]string{first: "first:", "https://third": "third:"}[issuer]
 		u, err := Identify(t.Context(), db, token, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return u
 	}
+	start(t, db, provider(sso, ""), provider(first, "first:"))
 	ada, adaFirst := user(sso, "ada", "ada@x", nil).ID, user(first, "ada", "ada@x", nil).ID
 	bob, bobFirst := user(sso, "bob", "bob@x", []string{"with-bob"}).ID, user(first, "bob", "bob@first", nil).ID
 	mute, muteFirst := user(sso, "mute", "", []string{"with-mute"}).ID, user(first, "mute", "", nil).ID
@@ -328,7 +328,7 @@ func accountsOfTwoProviders(t *testing.T, account, uploader string) {
 // The prefix belongs to the provider, and only a command passes it on.
 func TestProviderWithAnotherPrefix(t *testing.T) {
 	db := dbtest.New(t)
-	p := Provider{"https://first", "sub", "first:"}
+	p := Provider{Issuer: "https://first", Claim: "sub", Prefix: "first:"}
 	token := auth.Token{Issuer: p.Issuer, Claim: p.Claim, Prefix: p.Prefix, Subject: "bob", Groups: []string{"first:ops"}}
 	use := func(p Provider) error { return UseProvider(t.Context(), db, &p) }
 	if err := use(p); err != nil {
@@ -338,14 +338,14 @@ func TestProviderWithAnotherPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, prefix := range []string{"", "other:"} {
-		if err := use(Provider{p.Issuer, p.Claim, prefix}); !errors.Is(err, ErrOtherPrefix) {
-			t.Errorf("%q: %v", prefix, err)
+		if other := (*PrefixError)(nil); !errors.As(use(Provider{Issuer: p.Issuer, Claim: p.Claim, Prefix: prefix}), &other) || other.Remembered != p.Prefix {
+			t.Errorf("%q: %v", prefix, other)
 		}
 		if _, err := Identify(t.Context(), db, token, false); !errors.Is(err, ErrNoSource) {
 			t.Errorf("%q: signed in, %v", prefix, err)
 		}
 	}
-	if other := (*SourceError)(nil); !errors.As(use(Provider{"https://second", "sub", p.Prefix}), &other) || other.Expected != p.Issuer {
+	if other := (*SourceError)(nil); !errors.As(use(Provider{Issuer: "https://second", Claim: "sub", Prefix: p.Prefix}), &other) || other.Expected != p.Issuer {
 		t.Errorf("another provider with this prefix: %v", other)
 	}
 	if err := use(p); err != nil {
