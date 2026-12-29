@@ -36,7 +36,7 @@ func (a account) ResponsibleNames() string {
 		names = append(names, g.title())
 	}
 	for _, p := range a.Responsible.Users {
-		names = append(names, visible(p.Name))
+		names = append(names, p.Full())
 	}
 	return list(names)
 }

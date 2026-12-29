@@ -36,7 +36,7 @@
 
 {{define "last-day"}}{{if .Expired}}<span class="state t-closed">{{template "icon" "clock"}}Expired, {{until .ExpiresAt}}</span>{{else if .ExpiresAt}}<span>{{until .ExpiresAt}}</span>{{else}}<span>No end</span>{{end}}{{end}}
 
-{{define "revokes"}}Revoke {{.RoleName}} from {{.Name}}{{with .From}}, uploads from {{.}}{{end}}{{end}}
+{{define "revokes"}}Revoke {{.RoleName}} from {{if .User}}{{.User.Full}}{{else}}{{.Name}}{{end}}{{with .From}}, uploads from {{.}}{{end}}{{end}}
 
 {{define "ask-revoke"}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}"><form class="stack" method="post" action="/access/grants/{{.ID}}/revoke">
 <h2 id="question-h">Revoke this role?</h2>

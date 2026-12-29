@@ -148,6 +148,9 @@ for (const box of document.querySelectorAll('[data-shows]')) {
   field.form.addEventListener('submit', () => { field.type = 'password'; }); // browsers may keep what stands in a text field
 }
 
+// The name for a sentence, with the source if the page shows one.
+const full = ({ dataset: { title, mark } }) => mark ? `${title} (${mark})` : title;
+
 // A search box shows what matches while somebody types. The server draws the options, see /access/find.
 function startPicker(picker) {
   const box = picker.querySelector('input'), picked = picker.querySelector('.picked'), one = 'single' in picker.dataset;
@@ -186,25 +189,27 @@ function startPicker(picker) {
     [...list.children].forEach((o, i) => { o.id = `${list.id}-${i}`; if (chosen.includes(o.dataset.value)) o.remove(); });
     open(list.children.length > 0);
     // With an unknown name in the list, only a full match is marked: Enter must not choose another group by accident.
-    const same = [...list.children].find((o) => !o.querySelector('.typed') && o.dataset.title.toLowerCase() === q.toLowerCase());
-    mark(same ?? (list.querySelector('.typed') ? null : list.firstElementChild));
+    // Nor one of two people with the same name.
+    const called = (title) => [...list.children].filter((o) => !o.querySelector('.typed') && o.dataset.title.toLowerCase() === title.toLowerCase());
+    const same = called(q), first = same[0] ?? (list.querySelector('.typed') ? null : list.firstElementChild);
+    mark(first && called(first.dataset.title).length > 1 ? null : first);
   };
 
   const tidy = () => { box.hidden = one && picked.children.length > 0; picker.dispatchEvent(new Event('picked', { bubbles: true })); };
   const addRemove = (li) => {
     const b = document.createElement('button');
-    b.type = 'button'; b.setAttribute('aria-label', `Remove ${li.dataset.title}`);
+    b.type = 'button'; b.setAttribute('aria-label', `Remove ${full(li)}`);
     b.innerHTML = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
-    b.addEventListener('click', () => { li.remove(); tidy(); said.textContent = `${li.dataset.title} removed`; box.focus(); });
+    b.addEventListener('click', () => { li.remove(); tidy(); said.textContent = `${full(li)} removed`; box.focus(); });
     li.append(b);
   };
   const choose = (option) => {
     const li = document.createElement('li'), value = document.createElement('input');
-    for (const k of ['title', 'own', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
+    for (const k of ['title', 'mark', 'own', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
     value.type = 'hidden'; value.name = `${box.name}_chosen`; value.value = option.dataset.value;
     li.append(option.firstElementChild, value); addRemove(li); picked.append(li);
     asked++; box.value = ''; box.removeAttribute('aria-invalid'); picker.querySelector('.error')?.remove(); open(false); tidy();
-    said.textContent = `${li.dataset.title} added`; (one ? li.querySelector('button') : box).focus();
+    said.textContent = `${full(li)} added`; (one ? li.querySelector('button') : box).focus();
     const form = picker.closest('form');
     if ('atOnce' in form.dataset) form.requestSubmit();
   };
@@ -233,7 +238,7 @@ const release = document.querySelector('form.release');
 if (release) {
   const sum = release.querySelector('.sum'), until = release.elements.until, late = document.getElementById('until-late');
   const say = () => {
-    const names = [...release.querySelectorAll('[name=uploader]:checked, .picked > li')].map((x) => x.dataset.title);
+    const names = [...release.querySelectorAll('[name=uploader]:checked, .picked > li')].map(full);
     const some = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
     const day = until.value && new Date(`${until.value}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     sum.textContent = !names.length ? 'No audience yet' : [some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0], ...(day ? [`until ${day}`] : [])].join(', ');

@@ -202,7 +202,7 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) er
 	if g := ownUploads(grants, holder); g != nil {
 		own = g.ID
 	}
-	giveOwn := f.Own && own == "" && holder.Source != service // they cannot have it
+	giveOwn := f.Own && own == "" && holder.Source.ID != service // they cannot have it
 	// Only somebody who has seen the tick can take it out.
 	revokeOwn := !f.Own && (f.Role == "releaser" || f.Role == "admin") && own != "" && own == holder.Own
 
@@ -213,7 +213,7 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) er
 	already := isRefusal(err, "already_exists")
 	if err != nil && (!already || !giveOwn && !revokeOwn) {
 		name := roles()[slices.IndexFunc(roles(), func(r role) bool { return r.ID == f.Role })].Name
-		return u.notGiven(v, f, err, holder.Title+" already has the role "+name)
+		return u.notGiven(v, f, err, holder.Source.full(holder.Title)+" already has the role "+name)
 	}
 
 	switch {

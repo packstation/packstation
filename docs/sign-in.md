@@ -138,6 +138,8 @@ If the issuer or the prefix doesn't match the database, or if Packstation alread
 
 **An outage** of one provider doesn't affect the others.
 
+**Users can have the same name** at two providers. With several providers, the pages show the `name` of the provider next to each user. They show the issuer if `name` isn't set or the provider isn't configured any more. The API returns the issuer in `source`.
+
 ### Users with accounts at several providers
 
 Each account has its own roles and files. Accounts with the [same email address](#connect-the-accounts-of-one-person) count as one person for own uploads.

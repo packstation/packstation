@@ -319,7 +319,7 @@ func TestFirstAdminWithAPrefix(t *testing.T) {
 			provider := authtest.New(t)
 			provider.Back = "https://p.example/sign-in/callback" + tt.back
 			provider.Access["groups"] = []string{"admins"}
-			settings := "{issuer: '" + provider.URL + "', apiAudiences: [packstation], allowHttp: true, clientId: ui, clientSecret: ui-secret, everyone: true, groupPrefix: 'corp:'"
+			settings := "{issuer: '" + provider.URL + "', apiAudiences: [packstation], allowHttp: true, clientId: ui, clientSecret: ui-secret, everyone: true, groupPrefix: 'corp:', name: Example Corp"
 			other := "{issuer: 'https://other.example', apiAudiences: [packstation], everyone: true"
 			var auth string
 			switch name {
@@ -393,6 +393,9 @@ func TestFirstAdminWithAPrefix(t *testing.T) {
 			_, session, body := get("/sign-in/callback"+tt.back+"?"+url.Values{"code": {code}, "state": {state}}.Encode(), begun)
 			if _, _, me := get("/api/v1/me", session); !strings.Contains(me, `"rbac:manage"`) {
 				t.Errorf("the first admin: %s after %s\n%s", me, body, logs)
+			}
+			if _, _, users := get("/access/users", session); strings.Contains(users, ">Example Corp</span>") != (name != "one provider") {
+				t.Errorf("the list of users needs the name of the provider only if there are several:\n%s", users)
 			}
 		})
 	}
@@ -756,12 +759,37 @@ func TestServeWithTLS(t *testing.T) {
 	}
 }
 
+// A role for one of its groups would block the prefix of a provider that is configured later.
+func TestFirstAdminNeedsAProvider(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	if _, err := run(t, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PACKSTATION_OIDC_API_AUDIENCES", "packstation")
+	for _, group := range []string{"admins", "corp:admins"} {
+		if out, err := run(t, "init", "--admin-group", group); err == nil || !strings.Contains(err.Error(), "set auth.oidc.issuer") || strings.Contains(out, "are admins now") {
+			t.Errorf("%s: %q, %v", group, out, err)
+		}
+	}
+	if _, err := run(t, "init", "--admin-group", "local:admins"); err == nil || !strings.Contains(err.Error(), "no such group of Packstation") {
+		t.Errorf("a group of Packstation needs no provider: %v", err)
+	}
+	// The attempts stored nothing, otherwise there would be an admin already.
+	if out, err := run(t, "init", "--admin-user", "jane"); err != nil {
+		t.Errorf("a local user: %q, %v", out, err)
+	}
+}
+
 func TestHostCommands(t *testing.T) {
 	server, owner := dbtest.Empty(t)
 	t.Setenv("PACKSTATION_DATABASE_URL", server)
 	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
 	t.Setenv("PACKSTATION_KEYS_DIR", filepath.Join(t.TempDir(), "keys"))
 	t.Setenv("SUDO_USER", "kim")
+	t.Setenv("PACKSTATION_OIDC_ISSUER", "https://sso.example")
+	t.Setenv("PACKSTATION_OIDC_API_AUDIENCES", "packstation")
 	conn, err := pgx.Connect(t.Context(), owner)
 	if err != nil {
 		t.Fatal(err)
@@ -855,6 +883,7 @@ func TestHostCommands(t *testing.T) {
 		}
 	}
 	// With components, a missing CA is not replaced, and nothing else is changed either.
+	t.Setenv("PACKSTATION_OIDC_ISSUER", "https://b") // the users have been moved
 	t.Setenv("PACKSTATION_KEYS_DIR", t.TempDir())
 	for _, sql := range []string{"DELETE FROM grants WHERE role = 'admin'", "INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_1', 'worker', 'w', '{clamav}', now())"} {
 		if _, err := conn.Exec(t.Context(), sql); err != nil {
@@ -880,6 +909,8 @@ func TestReplaceProviderAsks(t *testing.T) {
 	server, owner := dbtest.Empty(t)
 	t.Setenv("PACKSTATION_DATABASE_URL", server)
 	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	t.Setenv("PACKSTATION_OIDC_ISSUER", "https://sso.example")
+	t.Setenv("PACKSTATION_OIDC_API_AUDIENCES", "packstation")
 	if _, err := run(t, "migrate"); err != nil {
 		t.Fatal(err)
 	}

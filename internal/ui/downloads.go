@@ -78,7 +78,7 @@ func (u *ui) drawDownloads(v *visit, status int, problem string) error {
 	if err := v.call(http.MethodGet, "/api/v1/releases?"+q.Encode(), nil, &found); err != nil {
 		return err
 	}
-	page := downloadsPage{parcels: v.parcels(false), Files: found.Items, Problem: problem, NoGroups: v.me.GroupNames() == "" && v.me.Source != "local"}
+	page := downloadsPage{parcels: v.parcels(false), Files: found.Items, Problem: problem, NoGroups: v.me.GroupNames() == "" && v.me.Source.ID != "local"}
 	if found.Next != nil {
 		page.Older = "/downloads?" + url.Values{"cursor": {*found.Next}}.Encode()
 	}

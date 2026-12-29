@@ -334,7 +334,7 @@ func (f *releaseForm) named(field string) string {
 	for _, e := range f.People.Chosen {
 		if e.Group == (kind == "groups") {
 			if n == 0 {
-				return e.Title
+				return e.Source.full(e.Title)
 			}
 			n--
 		}
@@ -394,7 +394,7 @@ const removed = "the file has been deleted"
 func (m *me) late(f file, last change, form *releaseForm, now time.Time) (problem, details string, mine bool) {
 	who, mine := "Somebody else", false
 	if last.User != nil {
-		who, mine = visible(last.User.Name), last.User.ID == m.ID
+		who, mine = last.User.Full(), last.User.ID == m.ID
 	}
 	switch f.State {
 	case "PENDING_RELEASE", "EXPIRED":

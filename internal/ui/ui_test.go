@@ -69,13 +69,18 @@ var testNow = time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 
 func newUI(t *testing.T, answers map[string]string) (http.Handler, *fake, *bytes.Buffer) {
 	t.Helper()
+	return newUIFor(t, map[string]string{"https://sso": "Example"}, answers)
+}
+
+func newUIFor(t *testing.T, providers, answers map[string]string) (http.Handler, *fake, *bytes.Buffer) {
+	t.Helper()
 	zone, err := time.LoadLocation("Europe/Berlin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	log := &bytes.Buffer{}
 	f := &fake{t: t, answers: answers}
-	return Handler(f, Options{Zone: zone, MaxBytes: 2_000_000_000, KeepFinished: 7 * 24 * time.Hour, Workers: true, Log: slog.New(slog.NewTextHandler(log, nil)), Now: func() time.Time { return testNow }}), f, log
+	return Handler(f, Options{Zone: zone, MaxBytes: 2_000_000_000, KeepFinished: 7 * 24 * time.Hour, Workers: true, Providers: providers, Log: slog.New(slog.NewTextHandler(log, nil)), Now: func() time.Time { return testNow }}), f, log
 }
 
 func ask(h http.Handler, method, path string, headers ...string) *httptest.ResponseRecorder {
@@ -244,7 +249,7 @@ func TestAccess(t *testing.T) {
 		"new_role ops")
 	hasNot(t, "page", got, "Releases own uploads", "Uploads files and sees their own Nobody")
 	hasNot(t, "page", w.Body.String(), "<script>alert", "<dialog")
-	has(t, "page", w.Body.String(), `aria-label="Revoke Releaser from [U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt;, uploads from b, Team A and Uma"`, `href="/access?revoke=g-1"`,
+	has(t, "page", w.Body.String(), `aria-label="Revoke Releaser from [U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; (Local), uploads from b, Team A and Uma"`, `href="/access?revoke=g-1"`,
 		`<a class="name" href="/access/groups/grp_2">late</a>`, `<a class="name" href="/access/users/u-9">`)
 }
 

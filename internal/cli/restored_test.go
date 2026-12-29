@@ -193,13 +193,13 @@ func TestMovedDatabase(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	dbtest.Backup(t, server)()
-	if _, err := run(t, "init", "--admin-group", "admins"); err == nil || !strings.Contains(err.Error(), "restored first") {
+	if _, err := run(t, "init", "--admin-user", "jane"); err == nil || !strings.Contains(err.Error(), "restored first") {
 		t.Errorf("before: %v", err)
 	}
 	if out, err := run(t, "restored", "--moved"); err != nil || !strings.Contains(out, "at its new place") {
 		t.Errorf("%v\n%s", err, out)
 	}
-	if _, err := run(t, "init", "--admin-group", "admins"); err != nil {
+	if _, err := run(t, "init", "--admin-user", "jane"); err != nil {
 		t.Errorf("after: %v", err)
 	}
 }

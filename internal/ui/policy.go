@@ -128,7 +128,7 @@ func (d *policyDraft) By() string {
 	if d.Now.SavedBy == nil {
 		return "Somebody else"
 	}
-	return visible(d.Now.SavedBy.Name)
+	return d.Now.SavedBy.Full()
 }
 
 func (d *policyDraft) Lines() int { return min(max(strings.Count(d.Document, "\n")+2, 12), 40) }

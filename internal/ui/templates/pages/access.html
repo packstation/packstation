@@ -12,6 +12,6 @@
 
 {{define "grant"}}<tr id="{{.ID}}"><td><span class="who">{{if .User}}{{template "icon" "person"}}{{else}}{{template "icon" "group"}}{{end}}<span>{{if .Address}}<a class="name" href="{{.Address}}">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}{{template "mark" .User}}{{with .Value}}<small class="value">{{.}}</small>{{end}}{{with .From}}<small>Uploads from {{.}}</small>{{end}}</span></span></td>
 <td data-label="Last day"{{if not .ExpiresAt}} class="usual"{{end}}>{{template "last-day" .}}</td>
-<td data-label="Assigned by"><span>{{with .CreatedBy}}{{visible .Name}}{{else}}Set up on the host{{end}}<small>{{day .CreatedAt}}</small></span></td>
+<td data-label="Assigned by"><span>{{with .CreatedBy}}{{visible .Name}}{{template "mark" .}}{{else}}Set up on the host{{end}}<small>{{day .CreatedAt}}</small></span></td>
 <td class="end"><a class="btn away" href="/access?revoke={{.ID}}" aria-label="{{template "revokes" .}}" title="{{template "revokes" .}}">{{template "icon" "bin"}}</a></td></tr>
 {{end}}

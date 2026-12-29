@@ -615,7 +615,7 @@ func (c Config) CheckProviders() error {
 	}
 	ids := map[string]bool{DefaultProvider: true}
 	issuers, prefixes, names := map[string]bool{o.Issuer: true}, map[string]bool{o.GroupPrefix: true}, map[string]bool{}
-	if o.ClientID != "" {
+	if o.ClientID != "" || o.Name != "" {
 		names[o.Title()] = true
 	}
 	for _, p := range more {
@@ -634,14 +634,14 @@ func (c Config) CheckProviders() error {
 			err = errors.New("groupPrefix: another provider has it too, and only one can have none")
 		case p.Everyone == nil:
 			err = errors.New(both)
-		case p.ClientID != "" && names[p.Title()]:
-			err = fmt.Errorf("name: the sign-in page has a button for %q already", p.Title())
+		case names[p.Title()] && (p.ClientID != "" || p.Name != ""):
+			err = fmt.Errorf("name: another provider is called %q too", p.Title())
 		}
 		if err != nil {
 			return fmt.Errorf("auth.additionalProviders: %q: %w", p.ID, err)
 		}
 		ids[p.ID], issuers[p.Issuer], prefixes[p.GroupPrefix] = true, true, true
-		if p.ClientID != "" {
+		if p.ClientID != "" || p.Name != "" {
 			names[p.Title()] = true
 		}
 	}

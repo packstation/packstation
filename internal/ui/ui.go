@@ -50,8 +50,10 @@ type Options struct {
 	// another one.
 	KeepFinished time.Duration
 	Workers      bool // workers can join
-	Log          *slog.Logger
-	Now          func() time.Time // nil: the clock
+	// Providers has the name of each configured identity provider by its issuer, empty: it has none.
+	Providers map[string]string
+	Log       *slog.Logger
+	Now       func() time.Time // nil: the clock
 }
 
 type ui struct {
@@ -247,7 +249,7 @@ type visit struct {
 type me struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
-	Source      string   `json:"source"`
+	Source      source   `json:"source"`
 	Groups      []group  `json:"groups"`
 	Permissions []string `json:"permissions"`
 	Uploads     *uploads `json:"uploads_from"` // nil: of everyone, for those who release files
@@ -367,7 +369,7 @@ func (v *visit) send(method, path string, in, out any) (http.Header, error) {
 	if out == nil {
 		return a.header, nil
 	}
-	if err := json.Unmarshal(a.body.Bytes(), out); err != nil {
+	if err := v.read(a.body.Bytes(), out); err != nil {
 		return nil, fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	return a.header, nil

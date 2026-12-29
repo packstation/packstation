@@ -116,7 +116,7 @@ func (u *ui) drawUsers(v *visit, status int, page usersPage) error {
 		at.Set("cursor", *next)
 		page.Older = "/access/users?" + at.Encode()
 	}
-	page.Off = !page.Methods.Local && slices.ContainsFunc(page.Rows, func(l listedUser) bool { return l.Source == "local" })
+	page.Off = !page.Methods.Local && slices.ContainsFunc(page.Rows, func(l listedUser) bool { return l.Source.ID == "local" })
 	return v.show(status, "users", "Users", page)
 }
 
@@ -130,7 +130,7 @@ func (u *ui) listUsers(v *visit, q url.Values) ([]listedUser, *string, error) {
 		return nil, nil, err
 	}
 	states := map[string]*condition{}
-	if slices.ContainsFunc(found.Items, func(l listedUser) bool { return l.Source == "local" }) {
+	if slices.ContainsFunc(found.Items, func(l listedUser) bool { return l.Source.ID == "local" }) {
 		locals, err := all[localUser](v, "/api/v1/local-users") // only this says who has not set up the account
 		if err != nil {
 			return nil, nil, err
@@ -458,7 +458,7 @@ func (u *ui) showOther(v *visit) error {
 	if err != nil {
 		return err
 	}
-	if a.User.Source == service {
+	if a.User.Source.ID == service {
 		return v.goTo(account{person: a.User}.Address())
 	}
 	page := otherPage{person: a.User, blocking: a.blocking, Access: a, Block: v.r.URL.Query().Has("block") && !a.Blocked, Self: a.User.ID == v.me.ID}

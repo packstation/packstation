@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"cmp"
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"net/http"
 	"net/url"
 	"slices"
@@ -43,12 +46,53 @@ func (g group) Address() string {
 type person struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
-	Source string `json:"source"`
+	Source source `json:"source"`
 }
 
-// Mark names users who do not come from the identity provider. Names cannot be trusted for that.
-func (p person) Mark() string {
-	return map[string]string{"local": "Local", service: "Service account"}[p.Source]
+func (p person) Mark() string { return p.Source.Mark }
+
+// Full is the name for a sentence.
+func (p person) Full() string { return p.Source.full(visible(p.Name)) }
+
+// source is where a user signs in.
+type source struct {
+	ID   string // the issuer, or local, or service
+	Mark string // says where a user is from if that is not clear. A name cannot be trusted for that. See ui.read.
+}
+
+func (s source) full(name string) string {
+	if s.Mark == "" {
+		return name
+	}
+	return name + " (" + s.Mark + ")"
+}
+
+func (s source) MarshalJSON() ([]byte, error) { return json.Marshal(s.ID) }
+
+// read reads an answer of the API, or an entry that a form has sent back. It adds the marks.
+func (u *ui) read(data []byte, out any) error {
+	return jsonv2.Unmarshal(data, out, json.DefaultOptionsV1(), jsonv2.WithUnmarshalers(jsonv2.UnmarshalFunc(func(data []byte, s *source) error {
+		err := json.Unmarshal(data, &s.ID)
+		s.Mark = u.mark(s.ID)
+		return err
+	})))
+}
+
+// mark names the source of a user. That of the only identity provider needs none.
+func (u *ui) mark(id string) string {
+	switch id {
+	case "":
+		return ""
+	case "local":
+		return "Local"
+	case service:
+		return "Service account"
+	}
+	name, configured := u.Providers[id]
+	if configured && len(u.Providers) == 1 {
+		return ""
+	}
+	return visible(cmp.Or(name, id))
 }
 
 // uploads limits a releaser to the files of these groups and users.
@@ -67,7 +111,7 @@ func (from *uploads) names() string {
 		names = append(names, g.title())
 	}
 	for _, p := range from.Users {
-		names = append(names, visible(p.Name))
+		names = append(names, p.Full())
 	}
 	return list(names)
 }
@@ -222,7 +266,7 @@ func (v *visit) revocation(g grant, grants []grant) *revocation {
 	r.OwnUploads = g.canRelease() && others(func(o grant) bool { return o.Role == "self_release" && o.sameHolder(g) }) &&
 		!others(func(o grant) bool { return o.canRelease() && o.sameHolder(g) })
 	// A service account cannot sign in to give the role back.
-	r.LastAdmin = g.Role == "admin" && !others(func(o grant) bool { return o.Role == "admin" && (o.User == nil || o.User.Source != service) })
+	r.LastAdmin = g.Role == "admin" && !others(func(o grant) bool { return o.Role == "admin" && (o.User == nil || o.User.Source.ID != service) })
 	r.Mine = !r.LastAdmin && v.me.holds(g) && !others(func(o grant) bool { return o.Role == g.Role && v.me.holds(o) })
 	return r
 }

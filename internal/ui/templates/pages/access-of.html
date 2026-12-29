@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access/users">{{template "icon" "back"}}Users</a>
-<div class="page-head"><h1>{{visible .Name}}</h1>
+<div class="page-head"><h1>{{visible .Name}}{{template "mark" .}}</h1>
 <div class="row"><a class="btn btn-primary" href="/access/new?user={{.ID}}">Assign Role</a>{{template "block-or-not" .}}</div></div>
 {{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .}}</strong></div></div>{{end}}
 {{if .Block}}{{template "ask-block" .}}{{end}}
