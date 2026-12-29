@@ -299,6 +299,26 @@ await run(`new Promise((done) => {
 })`);
 if (!await run(`document.querySelectorAll('main .notice li').length`)) problem('does not name the mistakes', here);
 await look('uma: mistakes in /files/new');
+// Two clicks in a row send a file once, also after an attempt that has failed.
+await open('/files/new');
+await run(`{
+  const send = fetch, form = document.querySelector('main form'), box = form.querySelector('[type=file]'), files = new DataTransfer();
+  window.sent = 0;
+  window.fetch = (...what) => (sent++ ? send(...what) : Promise.reject(new TypeError('no network')));
+  files.items.add(new File(['twice'], 'twice.txt'));
+  box.files = files.files;
+  box.dispatchEvent(new Event('change'));
+  form.querySelectorAll('select').forEach((s) => { s.selectedIndex = 1; });
+}`);
+const twice = `for (let i = 0; i < 2; i++) document.querySelector('main form').requestSubmit();`;
+const tried = await run(`new Promise((done) => {
+  new MutationObserver(() => done(sent)).observe(document.getElementById('silent'), { attributes: true });
+  ${twice}
+})`);
+if (tried !== 1) problem(`two clicks send ${tried} requests`, here);
+await loads(() => run(twice)); // opens the page of the file
+const uploads = await run(`fetch('/files?q=twice.txt').then((a) => a.text()).then((t) => t.split('<bdi>twice.txt</bdi>').length - 1)`);
+if (uploads !== 1) problem(`two clicks upload a file ${uploads} times`, '/files/new');
 await walk('uma', '/', '/queue/retry', '/queue/all', '/parcels', '/downloads', '/files', '/files/new', '/files/sub_receiving/upload');
 
 await cmd('Network.clearBrowserCookies');
