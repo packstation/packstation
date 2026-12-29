@@ -94,6 +94,8 @@ type Auth struct {
 	OIDC OIDC `yaml:"oidc"` // can be left out with local users
 	// AdditionalProviders are more identity providers beside OIDC. There are no variables for them.
 	AdditionalProviders []AdditionalProvider `yaml:"additionalProviders"`
+	// LDAP is an LDAP directory, or nil. There are no variables for it.
+	LDAP *LDAP `yaml:"ldap"`
 
 	// Proxy is the URL of the HTTP proxy for all identity providers, from HTTPS_PROXY_FILE. Without it, HTTPS_PROXY applies.
 	Proxy string `yaml:"-"`
@@ -101,6 +103,40 @@ type Auth struct {
 	Local   Local   `yaml:"local"`
 	Session Session `yaml:"session"`
 }
+
+// LDAP is a directory whose users sign in with their password there.
+type LDAP struct {
+	Type          string   `yaml:"type"`      // ActiveDirectory or OtherDirectory. A wrong guess would skip the check for disabled users.
+	Addresses     []string `yaml:"addresses"` // ldaps://, or ldap:// which always uses StartTLS. All are servers of the same directory.
+	SearchAccount string   `yaml:"searchAccount"`
+	// SearchPasswordFile is read again while the server runs, see Password.
+	SearchPasswordFile string `yaml:"searchPasswordFile"`
+	BaseDN             string `yaml:"baseDn"`
+
+	Name              string `yaml:"name"`              // on the sign-in page
+	UsernameAttribute string `yaml:"usernameAttribute"` // for the empty ones here and below, see directory.New
+	EmailAttribute    string `yaml:"emailAttribute"`
+	UserFilter        string `yaml:"userFilter"`
+	GroupBaseDN       string `yaml:"groupBaseDn"`
+	GroupFilter       string `yaml:"groupFilter"` // not for Active Directory, as the next one
+	MemberAttribute   string `yaml:"memberAttribute"`
+	Everyone          *bool  `yaml:"everyone"`     // as in OIDC
+	WithoutEmail      string `yaml:"withoutEmail"` // as in OIDC
+
+	FailedSignIns FailedSignIns `yaml:"failedSignIns"`
+}
+
+// FailedSignIns says how many wrong passwords of a user can reach the directory. Stricter rules of the directory count instead.
+type FailedSignIns struct {
+	Max        int           `yaml:"max"`
+	ResetAfter time.Duration `yaml:"resetAfter"` // without another one
+}
+
+// The values of LDAP.Type.
+const (
+	ActiveDirectory = "activeDirectory"
+	OtherDirectory  = "other"
+)
 
 // Local is for users who sign in with a password in Packstation.
 type Local struct {
@@ -248,6 +284,11 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		if err := cfg.Auth.AdditionalProviders[i].complete(); err != nil {
 			return Config{}, fmt.Errorf("auth.additionalProviders: %q: %w", cfg.Auth.AdditionalProviders[i].ID, err)
 		}
+	}
+	if l := cfg.Auth.LDAP; l != nil {
+		l.Name = cmp.Or(l.Name, "Directory")
+		l.FailedSignIns.Max = cmp.Or(l.FailedSignIns.Max, 3)
+		l.FailedSignIns.ResetAfter = cmp.Or(l.FailedSignIns.ResetAfter, time.Hour)
 	}
 	for name, field := range map[string]*string{
 		"LISTEN":                   &cfg.Listen,
@@ -510,8 +551,11 @@ func (c Config) CheckServe() error {
 	}
 	if l := c.Auth.Local; l.Enabled && (l.KeyFile == "" && c.KeysDir == "" || c.UI.PublicURL == "") {
 		return errors.New("auth.local: local users also need ui.publicUrl, and keysDir or auth.local.keyFile")
-	} else if l.Enabled && c.TLS.CertFile == "" && len(c.TrustedProxies) == 0 && c.Socket() == "" {
+	} else if (l.Enabled || c.Auth.LDAP != nil) && c.TLS.CertFile == "" && len(c.TrustedProxies) == 0 && c.Socket() == "" {
 		// Browsers use HTTPS, so there is a proxy. All users would have its address, and one could make all of them wait.
+		if c.Auth.LDAP != nil {
+			return errors.New("auth.ldap: set tls.certFile, or trustedProxies if a reverse proxy has TLS")
+		}
 		return errors.New("auth.local: local users need tls.certFile, or trustedProxies if a reverse proxy has TLS")
 	}
 	if s := c.Auth.Session; s.Idle < 5*time.Minute || s.Max < s.Idle {
@@ -611,24 +655,40 @@ var (
 	groupPrefix = regexp.MustCompile(`^[a-z0-9-]{1,64}:$`)
 )
 
-// CheckProviders finds mistakes in the settings of the identity providers.
+// CheckProviders finds mistakes in the settings of the identity providers and of the directory. The ones about its entries are
+// found by directory.New.
 func (c Config) CheckProviders() error {
 	more := c.Auth.AdditionalProviders
 	o := c.Auth.OIDC
-	if len(more) == 0 && c.Auth.Local.Enabled && o.Issuer == "" && len(o.APIAudiences) == 0 && o.ClientID == "" && o.ClientSecret == "" {
+	ldap := c.Auth.LDAP
+	if ldap != nil {
+		if err := ldap.check(c.UI.PublicURL); err != nil {
+			return fmt.Errorf("auth.ldap: %w", err)
+		}
+	}
+	if len(more) == 0 && (c.Auth.Local.Enabled || ldap != nil) && o.Issuer == "" && len(o.APIAudiences) == 0 && o.ClientID == "" && o.ClientSecret == "" {
 		return nil
 	}
 	if err := o.check(c.UI.PublicURL); err != nil {
 		return fmt.Errorf("auth.oidc: %w", err)
 	}
 	const both = "everyone: with several providers, set for each one whether its users are in local:everyone"
-	if len(more) > 0 && o.Everyone == nil {
+	if (len(more) > 0 || ldap != nil) && o.Everyone == nil {
 		return errors.New("auth.oidc: " + both)
+	}
+	if ldap != nil && ldap.Everyone == nil {
+		return errors.New("auth.ldap: " + both)
 	}
 	ids := map[string]bool{DefaultProvider: true}
 	issuers, prefixes, names := map[string]bool{o.Issuer: true}, map[string]bool{o.GroupPrefix: true}, map[string]bool{}
 	if o.ClientID != "" || o.Name != "" {
 		names[o.Title()] = true
+	}
+	if ldap != nil {
+		if names[ldap.Name] {
+			return fmt.Errorf("auth.ldap: name: use another name, the provider in auth.oidc is called %q too", ldap.Name)
+		}
+		names[ldap.Name] = true
 	}
 	for _, p := range more {
 		err := p.check(c.UI.PublicURL)
@@ -695,12 +755,51 @@ func (o OIDC) check(publicURL string) error {
 		return fmt.Errorf("groupPrefix: %q is not like partner: with 1 to 64 characters from a-z, 0-9 and hyphen, and a colon at the end", o.GroupPrefix)
 	case slices.Contains([]string{"local:", "service:", "ldap:"}, o.GroupPrefix):
 		return fmt.Errorf("groupPrefix: %s is reserved for Packstation", o.GroupPrefix)
-	case o.WithoutEmail != "" && o.WithoutEmail != Separate:
-		return fmt.Errorf("withoutEmail: %q is not separate", o.WithoutEmail)
-	case utf8.RuneCountInString(o.Name) > 64 || strings.ContainsFunc(o.Name, func(r rune) bool { return !unicode.IsPrint(r) }) || strings.TrimSpace(o.Name) != o.Name:
+	}
+	return checkSource(o.Name, o.WithoutEmail)
+}
+
+func checkSource(name, withoutEmail string) error {
+	if withoutEmail != "" && withoutEmail != Separate {
+		return fmt.Errorf("withoutEmail: %q is not separate", withoutEmail)
+	}
+	if utf8.RuneCountInString(name) > 64 || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) || strings.TrimSpace(name) != name {
 		return errors.New("name: use at most 64 characters, without a space at the start or the end")
 	}
 	return nil
+}
+
+func (l LDAP) check(publicURL string) error {
+	switch {
+	case l.Type != ActiveDirectory && l.Type != OtherDirectory:
+		return fmt.Errorf("type: set %s or %s, not %q", ActiveDirectory, OtherDirectory, l.Type)
+	case len(l.Addresses) == 0:
+		return errors.New("set addresses, for example [ldaps://dc1.example.org]")
+	case l.SearchAccount == "":
+		return errors.New("set searchAccount to the DN of an account that can read users and groups. Active Directory also takes user@domain")
+	case l.SearchPasswordFile == "":
+		return errors.New("set searchPasswordFile to a file with the password of searchAccount")
+	case l.BaseDN == "":
+		return errors.New("set baseDn, for example dc=example,dc=org")
+	case l.Type == ActiveDirectory && (l.GroupFilter != "" || l.MemberAttribute != ""):
+		return errors.New("remove groupFilter and memberAttribute, they can't be used with Active Directory")
+	case publicURL == "":
+		return errors.New("set ui.publicUrl, users of a directory sign in with a browser")
+	case l.FailedSignIns.Max < 1 || l.FailedSignIns.Max > 100:
+		return errors.New("set failedSignIns.max from 1 to 100")
+	case l.FailedSignIns.ResetAfter < time.Minute || l.FailedSignIns.ResetAfter > 24*time.Hour:
+		return errors.New("set failedSignIns.resetAfter from 1m to 24h")
+	}
+	return checkSource(l.Name, l.WithoutEmail)
+}
+
+// Password reads the password of the search account.
+func (l LDAP) Password() (string, error) {
+	password, err := secret(l.SearchPasswordFile)
+	if err != nil {
+		return "", fmt.Errorf("auth.ldap.searchPasswordFile: %w", err)
+	}
+	return password, nil
 }
 
 // Proxies returns the trusted proxies as networks.

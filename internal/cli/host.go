@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/attempts"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/config"
@@ -74,12 +75,12 @@ func hostUser() string {
 }
 
 func newInitCommand() *cobra.Command {
-	var group, name, worker, tokenFile string
+	var group, groupName, name, worker, tokenFile string
 	var trial bool
 	cmd := hostCommand(&cobra.Command{
 		Use:   "init (--admin-group NAME | --admin-user NAME) [--worker NAME]",
 		Short: "prepare a new installation",
-		Long:  "Create the default policy, and the CA for workers and the key for local users if keysDir is set, and grant the admin role to a group of the identity provider, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy, CA and key.\nWith --worker, it also registers a worker with the scanners that the policy requires, and prints its join token. The token works once and for one hour.",
+		Long:  "Create the default policy, and the CA for workers and the key for local users if keysDir is set, and grant the admin role to a group of the identity provider or of the LDAP directory, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy, CA and key.\nWith --worker, it also registers a worker with the scanners that the policy requires, and prints its join token. The token works once and for one hour.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if group == "" && name == "" {
@@ -119,7 +120,7 @@ func newInitCommand() *cobra.Command {
 				return nil
 			}
 		}
-		if len(cfg.Providers()) > 0 {
+		if len(cfg.Providers()) > 0 || cfg.Auth.LDAP != nil {
 			if err := cfg.CheckProviders(); err != nil {
 				return err
 			}
@@ -127,7 +128,7 @@ func newInitCommand() *cobra.Command {
 		var g access.Grant
 		var code, keys string
 		var token component.Token
-		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
+		err := withGroup(ctx, cfg, db, group, groupName, by, func(tx pgx.Tx) (err error) {
 			if name != "" {
 				g, code, err = access.InitLocal(ctx, tx, name, by)
 			} else if err = rememberProvider(ctx, tx, cfg, group); err == nil {
@@ -178,7 +179,8 @@ func newInitCommand() *cobra.Command {
 		fmt.Fprintf(cmd.OutOrStdout(), "members of the group %q are admins now (%s)\n", group, g.ID)
 		return nil
 	})
-	cmd.Flags().StringVar(&group, "admin-group", "", "group of the first admins, exactly as the identity provider names it, with its groupPrefix in front")
+	cmd.Flags().StringVar(&group, "admin-group", "", "group of the first admins, exactly as the identity provider names it, with its groupPrefix in front, or ldap: and the permanent ID of a group in the LDAP directory")
+	cmd.Flags().StringVar(&groupName, "group-name", "", groupNameUsage)
 	cmd.Flags().StringVar(&name, "admin-user", "", "username of a new local user, for an installation without an identity provider")
 	cmd.Flags().StringVar(&worker, "worker", "", "name of a first worker, with the scanners that the policy requires")
 	cmd.Flags().StringVar(&tokenFile, "join-token-file", "", "write the join token of the worker to this new file and do not print it")
@@ -230,7 +232,13 @@ func rememberProvider(ctx context.Context, tx pgx.Tx, cfg config.Config, group s
 	if admins, err := access.Admins(ctx, tx); err != nil || len(admins) > 0 {
 		return err
 	}
+	if strings.HasPrefix(group, directoryPrefix) { // see withGroup
+		return nil
+	}
 	if len(cfg.Providers()) == 0 && !strings.HasPrefix(group, "local:") {
+		if cfg.Auth.LDAP != nil {
+			return fmt.Errorf("no identity provider is configured: use a group of the LDAP directory, which begins with %s, or create a local user with --admin-user", directoryPrefix)
+		}
 		return errors.New("no identity provider is configured: set auth.oidc.issuer, or create a local user with --admin-user")
 	}
 	inPolicy, err := policyGroups(ctx, tx)
@@ -396,8 +404,11 @@ func newSetupCodeCommand() *cobra.Command {
 	})
 }
 
+const groupNameUsage = "name in Packstation for a group that is added from the LDAP directory (default: its name in the directory)"
+
 func newGrantCommand() *cobra.Command {
 	var n access.NewGrant
+	var groupName string
 	var from access.Limit
 	var lasts time.Duration
 	cmd := hostCommand(&cobra.Command{
@@ -405,7 +416,7 @@ func newGrantCommand() *cobra.Command {
 		Short: "give a role to a group or a user",
 		Long:  "Give a role to a group or a user, for example after a mistake left nobody with the admin role.\nIf the role is already granted, the command changes when the grant ends. A grant with a different limit is a different grant.",
 		Args:  cobra.NoArgs,
-	}, func(ctx context.Context, cmd *cobra.Command, _ config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
+	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if !access.IsRole(n.Role) {
 			return fmt.Errorf("there is no role %q", n.Role)
 		}
@@ -424,7 +435,7 @@ func newGrantCommand() *cobra.Command {
 		}
 		var g, before access.Grant
 		var exists bool
-		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
+		err := withGroup(ctx, cfg, db, n.Group, groupName, by, func(tx pgx.Tx) (err error) {
 			g, err = access.AddGrant(ctx, tx, n, by)
 			if exists = errors.Is(err, access.ErrGrantExists); exists {
 				before, g, err = access.ChangeEnd(ctx, tx, n, by)
@@ -445,7 +456,8 @@ func newGrantCommand() *cobra.Command {
 		return nil
 	})
 	cmd.Flags().StringVar(&n.Role, "role", "", "submitter, releaser, auditor, security_officer, admin or self_release")
-	cmd.Flags().StringVar(&n.Group, "group", "", "group, exactly as the identity provider names it")
+	cmd.Flags().StringVar(&n.Group, "group", "", "group, exactly as the identity provider names it, or ldap: and the permanent ID of a group in the LDAP directory")
+	cmd.Flags().StringVar(&groupName, "group-name", "", groupNameUsage)
 	cmd.Flags().StringVar(&n.UserID, "user", "", "user ID, such as usr_7Qk2mX9aLr4T")
 	cmd.Flags().StringArrayVar(&from.Groups, "uploads-from-group", nil, "limit a releaser to uploads of this group, can be repeated (default: all uploads)")
 	cmd.Flags().StringArrayVar(&from.Users, "uploads-from-user", nil, "limit a releaser to uploads of this user ID, can be repeated")
@@ -461,6 +473,32 @@ func end(g access.Grant) string {
 		return "never"
 	}
 	return g.ExpiresAt.Format(time.RFC3339)
+}
+
+func newRetrySearchAccountCommand() *cobra.Command {
+	return hostCommand(&cobra.Command{
+		Use:   "retry-search-account",
+		Short: "try the refused password of the LDAP search account again",
+		Long:  "Let the server try the password of auth.ldap.searchAccount once more, after the LDAP directory has refused it. Use it after the account was unlocked, or after its password was set to the one in auth.ldap.searchPasswordFile.\nPackstation tries it within 30 seconds. If it is still wrong, the directory counts one more failed sign-in, and Packstation waits again.\nA new password in the file needs no command.",
+		Args:  cobra.NoArgs,
+	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
+		if cfg.Auth.LDAP == nil {
+			return errors.New("auth.ldap is not set")
+		}
+		var servers []string
+		if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
+			servers, err = attempts.RetrySearchAccount(ctx, tx, cfg.Auth.LDAP.SearchAccount, by)
+			return err
+		}); err != nil {
+			return err
+		}
+		if len(servers) == 0 {
+			fmt.Fprintln(cmd.OutOrStdout(), "the search account was not refused, nothing was changed")
+			return nil
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "the server tries the search account %q again within 30 seconds (%s)\n", cfg.Auth.LDAP.SearchAccount, strings.Join(servers, ", "))
+		return nil
+	})
 }
 
 func newBlockCommand(block bool) *cobra.Command {

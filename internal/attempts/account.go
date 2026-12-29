@@ -6,11 +6,14 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/argon2"
+
+	"github.com/packstation/packstation/internal/audit"
 )
 
 // SearchAccounts remembers that an LDAP server has refused the password of the search account. Otherwise each restart sends
@@ -83,6 +86,20 @@ func (s SearchAccounts) Accepted(ctx context.Context, server, account string) er
 		return fmt.Errorf("forget a refusal of the search account: %w", err)
 	}
 	return nil
+}
+
+// RetrySearchAccount forgets that servers have refused the password of an account, and records it if one had. It returns them.
+// The password itself is not known here: the running server tries it once more.
+func RetrySearchAccount(ctx context.Context, tx pgx.Tx, account string, by audit.Source) (servers []string, err error) {
+	rows, _ := tx.Query(ctx, "UPDATE search_accounts SET salt = NULL, hash_byte = NULL, refused_at = NULL WHERE account = $1 AND refused_at IS NOT NULL RETURNING server", account)
+	if servers, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		return nil, fmt.Errorf("forget the refusals of the search account: %w", err)
+	}
+	if len(servers) == 0 {
+		return nil, nil
+	}
+	slices.Sort(servers)
+	return servers, audit.Record(ctx, tx, audit.Event{Source: by, Action: "directory.retry_search_account", Result: audit.OK, Details: map[string]any{"account": account, "servers": servers}})
 }
 
 // KeepQuiet stores the quiet time that follows from the lockout settings of the directory. They cannot be read any more when

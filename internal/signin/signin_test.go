@@ -139,6 +139,25 @@ func (m *memory) ReadGroup(_ context.Context, id string) (directory.Group, error
 	return directory.Group{}, directory.ErrNotFound
 }
 
+func (m *memory) AnyGroup(_ context.Context, ids []string, progress func([]string)) (string, error) {
+	for part := range slices.Chunk(ids, 2) {
+		m.searched = append(m.searched, part...)
+		if m.searching != nil {
+			m.searching()
+		}
+		if m.group != nil {
+			return "", m.group
+		}
+		for _, id := range part {
+			if slices.Contains(m.groups, id) {
+				return id, nil
+			}
+		}
+		progress(part)
+	}
+	return "", nil
+}
+
 func (m *memory) SearchGroups(_ context.Context, text string) (found []directory.Group, more bool, err error) {
 	for _, id := range m.groups {
 		if strings.Contains(m.names[id], text) {
@@ -298,6 +317,7 @@ func count(yes bool) int {
 
 // Whatever the reason is, a stranger sees the same, and at the same time.
 func TestRefusedAlike(t *testing.T) {
+	const step = 600 * time.Millisecond // half of it is the room for a busy computer
 	for name, tt := range map[string]struct {
 		change func(*place)
 		user   string
@@ -319,6 +339,7 @@ func TestRefusedAlike(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := newPlace(t)
+			p.step = step
 			if tt.change != nil {
 				tt.change(p)
 			}
@@ -774,7 +795,6 @@ func TestSignInAfterAnotherDirectory(t *testing.T) {
 
 	for name, change := range map[string]func(*place){
 		"a copy":            func(p *place) { p.dir.groups = []string{"g1"} },
-		"two such groups":   func(p *place) { p.dir.group = directory.ErrAmbiguous },
 		"an error is no no": func(p *place) { p.dir.group = directory.ErrNoAnswer },
 	} {
 		p := replaced(t)
@@ -795,28 +815,28 @@ func TestSignInAfterAnotherDirectory(t *testing.T) {
 
 	// The time was not enough for all groups. The next sign-in goes on with the rest.
 	p = replaced(t)
-	dbtest.AsOwner(t, p.db, "INSERT INTO groups (name, id, seen, directory) VALUES ('ldap:g0', 'grp_0', true, 'd1'), ('ldap:g3', 'grp_3', true, 'd1')")
+	dbtest.AsOwner(t, p.db, "INSERT INTO groups (name, id, seen, directory) VALUES ('ldap:g0', 'grp_0', true, 'd1'), ('ldap:g3', 'grp_3', true, 'd1'), ('ldap:g4', 'grp_4', true, 'd1')")
 	p.dir.searching = func() {
 		p.dir.group = nil
-		if len(p.dir.searched) == 2 {
+		if len(p.dir.searched) == 4 {
 			p.dir.group = directory.ErrNoAnswer
 		}
 	}
 	p.want("too many groups for one sign-in", "jane", right, "", "192.0.2.1", "unavailable")
 	p.want("the rest", "jane", right, "", "192.0.2.1", "ok")
-	if want := []string{"g0", "g1", "g1", "g3"}; !slices.Equal(p.dir.searched, want) {
+	if want := []string{"g0", "g1", "g3", "g4", "g3", "g4"}; !slices.Equal(p.dir.searched, want) {
 		t.Errorf("searched %q, want %q", p.dir.searched, want)
 	}
 
 	// A restart forgets what was not found: the directory can have the group by now.
 	p = replaced(t)
-	dbtest.AsOwner(t, p.db, "INSERT INTO groups (name, id, seen, directory) VALUES ('ldap:g3', 'grp_3', true, 'd1')")
+	dbtest.AsOwner(t, p.db, "INSERT INTO groups (name, id, seen, directory) VALUES ('ldap:g3', 'grp_3', true, 'd1'), ('ldap:g4', 'grp_4', true, 'd1')")
 	p.dir.searching = func() {
-		if len(p.dir.searched) == 2 {
+		if len(p.dir.searched) == 3 {
 			p.dir.group = directory.ErrNoAnswer
 		}
 	}
-	p.want("only the first group", "jane", right, "", "192.0.2.1", "unavailable")
+	p.want("only the first two groups", "jane", right, "", "192.0.2.1", "unavailable")
 	p.dir.group, p.dir.groups = nil, []string{"g1"}
 	p.start("d2", nil)
 	p.want("it has the group now", "jane", right, "", "192.0.2.1", "unavailable")

@@ -66,4 +66,8 @@
 
 {{define "held"}}<span>{{range .}}<span class="line">{{.Name}}</span>{{with .Small}}<small>{{.}}</small>{{end}}{{else}}<span class="muted">None</span>{{end}}</span>{{end}}
 
+{{define "unknown-groups"}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>No file is released automatically</strong>{{range .Parts}}
+<p>{{.Text}} {{if .Add}}Add {{.Add}} under <a href="/access/groups">Groups</a>, or change{{else}}Change{{end}} {{.Change}}.</p><dl class="unknown">
+{{- range .Groups}}<div><dt>{{visible .Rule}}</dt><dd>{{if .Member}}<span class="value">{{visible .Member}}</span><br>Member of <a class="value" href="/access/groups?q={{.Group}}">{{visible .Group}}</a>{{else}}<span class="value">{{visible .Group}}</span>{{end}}</dd></div>{{end}}</dl>{{end}}</div></div>{{end}}
+
 {{define "no-worker"}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>No worker scans with {{.Any}}</strong><p>Files wait until one does. <a href="/workers">Workers</a></p></div></div>{{end}}

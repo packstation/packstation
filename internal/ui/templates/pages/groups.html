@@ -1,4 +1,5 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Groups</h1><a class="btn btn-primary" id="add" href="{{.With "add" ""}}">Add a group</a></div>
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Groups</h1><div class="row">{{with .Directory}}<a class="btn" href="/access/groups/directory">Add from {{.}}</a>{{end}}<a class="btn btn-primary" id="add" href="{{.With "add" ""}}">Add a group</a></div></div>
+{{if .Added}}<div class="notice t-ok gap-under" role="status">{{template "icon" "tick"}}<div><strong>Added: {{range $i, $g := .Added}}{{if $i}}, {{end}}<a href="{{.Address}}">{{.Title}}</a>{{end}}{{if gt .Rest 0}} and {{.Rest}} more{{end}}</strong></div></div>{{end}}
 {{with .Add}}<dialog open id="question" aria-labelledby="question-h" data-from="add"><form class="stack kinds" method="post" action="/access/groups" novalidate>
 <h2 id="question-h">Add a group</h2>
 <div class="checks" role="radiogroup" aria-labelledby="question-h"><label class="check"><input type="radio" name="kind" value="local"{{if not .Directory}} checked{{end}}><span>Packstation group</span><span class="help">You choose the members</span></label><label class="check"><input type="radio" name="kind" value="directory"{{if .Directory}} checked{{end}}><span>Directory group</span><span class="help">Single sign-on decides who is in it</span></label></div>
@@ -13,9 +14,9 @@
 {{template "search" .}}
 {{if .Groups}}<table class="table rows"><caption class="vh">Groups</caption>
 <thead><tr><th scope="col" class="w-group">Name</th><th scope="col">Role</th><th scope="col" class="w-sides">Members</th></tr></thead><tbody>
-{{range .Groups}}<tr id="{{.ID}}"><td>{{if .Address}}<a class="row-link" href="{{.Address}}"><span class="name">{{.Title}}</span></a>{{else}}<span class="name">{{.Title}}</span>{{end}}{{if and .Named .Address}}<small class="value">{{visible .Name}}</small>{{end}}{{if and (not .Seen) (not .Local)}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}</td>
+{{range .Groups}}<tr id="{{.ID}}"><td>{{if .Address}}<a class="row-link" href="{{.Address}}"><span class="name">{{.Title}}</span></a>{{else}}<span class="name">{{.Title}}</span>{{end}}{{if and .Named .Address}}<small class="value">{{visible .Name}}</small>{{end}}{{if and (not .Seen) (not .Local) (not .FromDirectory)}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}</td>
 <td data-label="Role">{{template "held" .Roles}}</td>
-<td data-label="Members">{{if .Everyone}}{{else if .Local}}{{with .Count}}{{.}}{{end}}{{else}}<span class="muted">From single sign-on</span>{{end}}</td></tr>
+<td data-label="Members">{{if .Everyone}}{{else if .Local}}{{with .Count}}{{.}}{{end}}{{else}}<span class="muted">From {{if .FromDirectory}}{{or $.Page.Directory "the directory"}}{{else}}single sign-on{{end}}</span>{{end}}</td></tr>
 {{end}}</tbody></table>
 {{template "turn" .}}
 {{else}}<div class="blank"><h2>Nothing found</h2></div>{{end}}{{end}}{{end}}

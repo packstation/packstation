@@ -88,7 +88,7 @@ After a change, run `docker compose up -d`. If you only changed `packstation.yam
 - **Image:** if you use a registry, reference the image by its digest: `registry.example.org/packstation@sha256:...`.
 - **Secrets:** the user in the container has a different ID than your user, so the files in `secrets` must be world-readable. The permissions of the directory protect them on the host.
 - **New certificate:** replace both files in `secrets/tls` with `install -m 644`, and run `docker compose exec nginx nginx -s reload`.
-- **First admin from an identity provider:** configure the provider before you run `init`, and use `--admin-group` with the name of a group instead of `--admin-user`.
+- **First admin from an identity provider:** configure the provider before you run `init`, and use `--admin-group` with the name of a group instead of `--admin-user`. For an [LDAP directory](sign-in.md#connect-the-directory), use `ldap:` and the permanent ID of the group.
 
 ### Port 443
 
@@ -293,7 +293,7 @@ For Kubernetes, see [What runs where](kubernetes.md#what-runs-where).
 | Container | Reaches |
 |---|---|
 | `nginx` | Everything that the host reaches, because it uses the network of the host |
-| `central` | The internet, for your identity provider, and the worker |
+| `central` | The internet, for your identity provider or LDAP directory, and the worker |
 | `worker` | ClamAV and `gate` |
 | `gate` | `central`. It passes the connection of the worker on. On a host of its own, it could also reach the internet. |
 | `clamav` | The worker |

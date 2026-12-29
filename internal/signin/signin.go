@@ -67,6 +67,7 @@ type Source interface {
 	CheckPassword(ctx context.Context, id, password string) (changed time.Time, err error)
 	ReadForSignIn(ctx context.Context, id string) (directory.User, []string, error)
 	ReadGroup(ctx context.Context, id string) (directory.Group, error)
+	AnyGroup(ctx context.Context, ids []string, progress func(none []string)) (found string, err error)
 	SearchGroups(ctx context.Context, text string) (groups []directory.Group, more bool, err error)
 }
 
@@ -95,7 +96,7 @@ type Users struct {
 	names    attempts.Names
 	entries  attempts.Entries
 	events   *events
-	searched sync.Map      // names of groups that takeOver has not found, until a restart. With many, it needs more than one sign-in.
+	searched sync.Map      // IDs of groups that takeOver has not found, until a restart. With many, it needs more than one sign-in.
 	step     time.Duration // failureStep, shorter in tests
 }
 
@@ -381,20 +382,24 @@ func (s *Users) takeOver(ctx context.Context, by audit.Source, run func(change f
 		if err != nil {
 			return err
 		}
+		var ids []string
 		for _, name := range groups {
-			if _, done := s.searched.Load(name); done || s.OwnGroups {
-				continue
+			id := strings.TrimPrefix(name, s.Provider.Prefix)
+			if _, done := s.searched.Load(id); !done && !s.OwnGroups {
+				ids = append(ids, id)
 			}
-			_, err := s.Directory.ReadGroup(ctx, strings.TrimPrefix(name, s.Provider.Prefix))
-			if errors.Is(err, directory.ErrNotFound) {
-				s.searched.Store(name, true)
-				continue
+		}
+		found, err := s.Directory.AnyGroup(ctx, ids, func(none []string) {
+			for _, id := range none {
+				s.searched.Store(id, true)
 			}
-			if err == nil || errors.Is(err, directory.ErrAmbiguous) {
-				s.Log.Error("nobody can sign in with the directory, because it is a copy of the previous one. Run packstation move-sign-in and restart the server.", "group", name, "directory", s.Provider.Issuer)
-				err = ErrCopy
-			}
+		})
+		if err != nil {
 			return unavailable(err)
+		}
+		if found != "" {
+			s.Log.Error("nobody can sign in with the directory, because it is a copy of the previous one. Run packstation move-sign-in and restart the server.", "group", s.Provider.Prefix+found, "directory", s.Provider.Issuer)
+			return unavailable(ErrCopy)
 		}
 		err = run(func(tx pgx.Tx) error {
 			inForce, err := policy.InForce(ctx, tx)

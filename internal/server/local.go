@@ -51,7 +51,15 @@ func (a *api) signInMethods(w http.ResponseWriter, r *http.Request) error {
 			providers = append(providers, provider{p.id(), p.Name})
 		}
 	}
-	write(w, http.StatusOK, map[string]any{"providers": providers, "local": a.Local != nil})
+	type directory struct {
+		provider
+		Available bool `json:"available"`
+	}
+	directories := []directory{}
+	if a.DirectoryUsers != nil {
+		directories = append(directories, directory{provider{directorySource, a.DirectoryName}, a.DirectoryUsers() != nil})
+	}
+	write(w, http.StatusOK, map[string]any{"providers": providers, "directories": directories, "local": a.Local != nil})
 	return nil
 }
 

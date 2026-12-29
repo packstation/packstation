@@ -2,7 +2,7 @@
 
 Packstation uses an OpenID Connect provider such as Keycloak, Entra ID or Authentik. API requests carry an access token from the provider, and Packstation reads the user and groups from it.
 
-For users who are not in your provider, or if you have none, use [local users](#local-users).
+Packstation can also check passwords with an [LDAP directory](#ldap) such as Active Directory. For users who are in neither of them, use [local users](#local-users).
 
 ## Set up the provider
 
@@ -151,7 +151,7 @@ If the issuer or the prefix doesn't match the database, or if Packstation alread
 
 **An outage** of one provider doesn't affect the others.
 
-**Users can have the same name** at two providers. With several providers, the pages show the `name` of the provider next to each user. They show the issuer if `name` isn't set or the provider isn't configured any more. The API returns the issuer in `source`.
+**Users can have the same name** at two providers. With several providers, or a provider and an LDAP directory, the pages show the `name` of the source next to each user. They show the issuer if `name` isn't set or the provider isn't configured any more. The API returns the issuer in `source`.
 
 ### Users with accounts at several providers
 
@@ -166,9 +166,95 @@ If a provider sends no email address for a user, Packstation can't check whether
 
 ## LDAP
 
-Packstation does not connect to LDAP directly. Use a provider that supports it, such as Keycloak or [Dex](https://dexidp.io/docs/connectors/ldap/). If you only need LDAP, Dex is the smaller option.
+Users sign in with their username and password from Active Directory, OpenLDAP or another LDAP server. Packstation reads users and groups with a search account, and never writes to the directory.
 
-With Dex, register a client `packstation` and add the clients that call the API to its `trustedPeers`. They request the scope `audience:server:client_id:packstation`. See [scripts/dex.yaml](../scripts/dex.yaml) for an example.
+If you already have an identity provider that uses the directory, connect the provider instead. It can require a second factor, and Packstation never gets the passwords. Users of the directory can only sign in with a browser. For the API, use a [service account](#service-accounts).
+
+### Connect the directory
+
+1. **Set up HTTPS** and a separate host name for Packstation, as for [sign-in with a browser](#sign-in-with-a-browser). Packstation also needs its own certificate in [`tls`](configuration.md#server), or `trustedProxies` if a reverse proxy handles HTTPS.
+2. **Create a search account** in the directory that can only read users and groups. Give it a long random password, because Packstation stores a small part of its hash after the directory refuses it.
+3. **Save the password** in a file that only Packstation can read. With Compose and `podman kube play`, it is `site/secrets/central/ldap-password`.
+4. **Configure Packstation** in `packstation.yaml`:
+
+    ```yaml
+    auth:
+      ldap:
+        type: activeDirectory
+        addresses: [ldaps://dc1.example.org, ldaps://dc2.example.org]
+        searchAccount: packstation@example.org
+        searchPasswordFile: /etc/packstation/secrets/ldap-password
+        baseDn: dc=example,dc=org
+    ui:
+      publicUrl: https://packstation.example.org
+    ```
+
+    For OpenLDAP, use `type: other` and the DN of the search account, for example `cn=packstation,dc=example,dc=org`. See [LDAP directory](configuration.md#ldap-directory) for all settings.
+
+5. **Trust the CA** of the LDAP servers if it is a [private one](configuration.md#trust-a-private-ca). Packstation only connects with TLS and always checks the certificate.
+6. **Assign the first admin.** Use `ldap:` and the permanent ID of a group:
+
+    ```bash
+    packstation init --admin-group ldap:S-1-5-21-1004336348-1177238915-682003330-1105
+    ```
+
+    If Packstation is already set up, use `packstation grant --role admin --group` with the same ID.
+
+7. **Start Packstation.** The log shows `users of the LDAP directory can sign in`. Otherwise it shows the reason, and Packstation tries again every 30 seconds.
+
+To find the ID of a group:
+
+- **Active Directory:** `(Get-ADGroup "Packstation Admins").SID.Value` in PowerShell.
+- **OpenLDAP:** the attribute `entryUUID`, for example with `ldapsearch ... '(cn=packstation-admins)' entryUUID`.
+
+### Groups of the directory
+
+Groups count with their members and nested groups. Packstation identifies them by their permanent ID, so roles still apply after a group is renamed.
+
+Before you can grant a role to a group, an admin has to add it in **Administration > Groups** or with the API. See [Groups of an LDAP directory](roles.md#groups-of-an-ldap-directory). `packstation init` and `packstation grant` add the group themselves. If its name is already used in Packstation, choose another one with `--group-name`. The name in Packstation doesn't change if the group is renamed in the directory.
+
+A group that `groupFilter` or `groupBaseDn` excludes doesn't count. If it is a member of another group, its users aren't members of that group either.
+
+### Changes in the directory
+
+Packstation reads users and their groups again every 5 minutes while they use it. When a user is removed or disabled, expires, or changes the password, their sessions end.
+
+- **Disabled users:** only Active Directory has a common attribute for them. For other servers, exclude them with `userFilter`, for example `(!(employeeType=disabled))`.
+- **Changed passwords:** with OpenLDAP, this needs the overlay `ppolicy`. Without it, sessions continue after a password change.
+- **Several domain controllers:** a change can take some minutes to reach all of them.
+- **Outage:** users can't sign in. Open sessions use the last known groups for up to one hour.
+
+### Account lockout
+
+Packstation sends only a few wrong passwords per user to the directory, so that an attacker can't lock accounts with it. After that, sign-in is blocked for this user until the failed attempts expire. A browser in which the user has signed in before has an attempt of its own.
+
+With Active Directory, you normally don't need `failedSignIns`. Packstation reads the lockout policy of the domain and stays below its threshold. OpenLDAP doesn't provide its policy this way. If yours locks accounts after 3 or fewer wrong passwords, or counts them for longer than an hour, change [`failedSignIns`](configuration.md#ldap-directory).
+
+If a user is blocked by failed sign-ins, the page of the user in **Administration > Users** shows it, and an admin can select **Reset** there. In the API, it is `DELETE /api/v1/users/{id}/failed-sign-ins`.
+
+> [!IMPORTANT]
+> Wrong passwords at Packstation can still lock an account in Active Directory that has its own password policy, if this policy has a threshold of 1 or 2, or counts wrong passwords for longer than the domain.
+
+### If the search account is refused
+
+Packstation sends a refused password only once, so that it doesn't lock the search account. The log shows `the directory refuses the search account` and the time of the next attempt.
+
+- **Wrong password:** correct the file. Packstation picks up the change within 30 seconds.
+- **Locked or disabled account:** unlock it in the directory, then run this on the host. Packstation tries the same password once more:
+
+    ```bash
+    packstation retry-search-account
+    ```
+
+### Replace the directory
+
+Packstation reads the ID of the directory at the start. If all addresses belong to another directory than before, the log shows a warning. The new directory takes over at its first sign-in. Its users get new accounts, and the roles of the previous users and groups don't apply to them.
+
+If the new directory is a copy with the same IDs, move the users before the first sign-in, and restart Packstation. Use the two IDs from the log:
+
+```bash
+packstation move-sign-in OLD NEW
+```
 
 ## Local users
 

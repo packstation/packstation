@@ -66,6 +66,15 @@ func resolve(all []Provider, known []*source) (resolved []Provider) {
 	return resolved
 }
 
+// KnownDirectory returns the ID of the directory with a prefix that the last start found, or "" if none has ever answered.
+func KnownDirectory(ctx context.Context, db rower, prefix string) (id string, err error) {
+	err = db.QueryRow(ctx, "SELECT coalesce(successor, issuer) FROM sources WHERE directory AND prefix = $1", prefix).Scan(&id)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("read the directory: %w", err)
+	}
+	return id, nil
+}
+
 // GroupsToSearch returns the names of the groups that belong to the directory that p replaces, for TakeOver. It is empty if
 // p replaces none.
 func GroupsToSearch(ctx context.Context, db querier, p Provider) ([]string, error) {

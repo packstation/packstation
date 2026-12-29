@@ -245,6 +245,93 @@ func TestAdditionalProviders(t *testing.T) {
 	}
 }
 
+func TestLDAP(t *testing.T) {
+	dir := t.TempDir()
+	passwordFile, file := filepath.Join(dir, "password"), filepath.Join(dir, "packstation.yaml")
+	if err := os.WriteFile(passwordFile, []byte("geheim\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func(settings string) (Config, error) {
+		if err := os.WriteFile(file, []byte("ui: {publicUrl: 'https://p.example.org'}\nauth: {"+settings+"}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(file, func(string) (string, bool) { return "", false })
+	}
+	needed := "type: activeDirectory, addresses: ['ldaps://dc1.example.org'], searchAccount: p@example.org, searchPasswordFile: '" + passwordFile + "', baseDn: 'dc=example,dc=org'"
+	cfg, err := load("ldap: {" + needed + "}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := LDAP{Type: "activeDirectory", Addresses: []string{"ldaps://dc1.example.org"}, SearchAccount: "p@example.org", SearchPasswordFile: passwordFile, BaseDN: "dc=example,dc=org", Name: "Directory", FailedSignIns: FailedSignIns{Max: 3, ResetAfter: time.Hour}}
+	if got := *cfg.Auth.LDAP; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if err := cfg.CheckProviders(); err != nil {
+		t.Errorf("only the directory: %v", err)
+	}
+	if got, err := cfg.Auth.LDAP.Password(); err != nil || got != "geheim" {
+		t.Errorf("password: %q, %v", got, err)
+	}
+	if err := os.Remove(passwordFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Auth.LDAP.Password(); err == nil || !strings.Contains(err.Error(), "auth.ldap.searchPasswordFile: cannot read the file") {
+		t.Errorf("no password file: %v", err)
+	}
+	other, err := load("ldap: {type: other, addresses: ['ldap://a', 'ldap://b'], searchAccount: 'cn=p,dc=example', searchPasswordFile: /p, baseDn: 'dc=example', name: Lab, usernameAttribute: cn, emailAttribute: email, userFilter: '(a=b)', groupBaseDn: 'ou=g,dc=example', groupFilter: '(c=d)', memberAttribute: uniqueMember, everyone: false, withoutEmail: separate, failedSignIns: {max: 1, resetAfter: 2h}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = LDAP{"other", []string{"ldap://a", "ldap://b"}, "cn=p,dc=example", "/p", "dc=example", "Lab", "cn", "email", "(a=b)", "ou=g,dc=example", "(c=d)", "uniqueMember", new(false), "separate", FailedSignIns{1, 2 * time.Hour}}
+	if got := *other.Auth.LDAP; !reflect.DeepEqual(got, want) || other.CheckProviders() != nil {
+		t.Errorf("got %+v, %v\nwant %+v", got, other.CheckProviders(), want)
+	}
+	if _, err := load("ldap: {" + needed + ", bindDn: x}"); err == nil || !strings.Contains(err.Error(), "bindDn") {
+		t.Errorf("an unknown setting: %v", err)
+	}
+
+	oidc := func(name string) OIDC {
+		return OIDC{Issuer: "https://sso", APIAudiences: []string{"a"}, UserIDClaim: "sub", GroupsClaim: "groups", Name: name, Everyone: new(true)}
+	}
+	for name, tt := range map[string]struct {
+		change func(*Config, *LDAP)
+		want   string // empty: no error
+	}{
+		"no type":                   {func(_ *Config, l *LDAP) { l.Type = "" }, `auth.ldap: type: set activeDirectory or other, not ""`},
+		"type in lower case":        {func(_ *Config, l *LDAP) { l.Type = "activedirectory" }, "set activeDirectory or other"},
+		"no addresses":              {func(_ *Config, l *LDAP) { l.Addresses = nil }, "set addresses"},
+		"no account":                {func(_ *Config, l *LDAP) { l.SearchAccount = "" }, "set searchAccount"},
+		"no password":               {func(_ *Config, l *LDAP) { l.SearchPasswordFile = "" }, "set searchPasswordFile"},
+		"no base":                   {func(_ *Config, l *LDAP) { l.BaseDN = "" }, "set baseDn"},
+		"group filter":              {func(_ *Config, l *LDAP) { l.GroupFilter = "(a=b)" }, "can't be used with Active Directory"},
+		"member attribute":          {func(_ *Config, l *LDAP) { l.MemberAttribute = "member" }, "can't be used with Active Directory"},
+		"no address of the pages":   {func(c *Config, _ *LDAP) { c.UI.PublicURL = "" }, "ui.publicUrl"},
+		"no attempts":               {func(_ *Config, l *LDAP) { l.FailedSignIns.Max = -1 }, "failedSignIns.max"},
+		"too many attempts":         {func(_ *Config, l *LDAP) { l.FailedSignIns.Max = 101 }, "failedSignIns.max"},
+		"short time":                {func(_ *Config, l *LDAP) { l.FailedSignIns.ResetAfter = time.Second }, "failedSignIns.resetAfter"},
+		"long time":                 {func(_ *Config, l *LDAP) { l.FailedSignIns.ResetAfter = 25 * time.Hour }, "failedSignIns.resetAfter"},
+		"without email":             {func(_ *Config, l *LDAP) { l.WithoutEmail = "same" }, "auth.ldap: withoutEmail"},
+		"line in the name":          {func(_ *Config, l *LDAP) { l.Name = "a\nb" }, "auth.ldap: name: use"},
+		"with a provider":           {func(c *Config, l *LDAP) { c.Auth.OIDC, l.Everyone = oidc(""), new(false) }, ""},
+		"everyone of the directory": {func(c *Config, _ *LDAP) { c.Auth.OIDC = oidc("") }, "auth.ldap: everyone"},
+		"everyone of the provider":  {func(c *Config, l *LDAP) { c.Auth.OIDC, l.Everyone = oidc(""), new(false); c.Auth.OIDC.Everyone = nil }, "auth.oidc: everyone"},
+		"name of the provider":      {func(c *Config, l *LDAP) { c.Auth.OIDC, l.Everyone = oidc("Directory"), new(false) }, `auth.ldap: name: use another name, the provider in auth.oidc is called "Directory" too`},
+		"name of the other provider": {func(c *Config, l *LDAP) {
+			c.Auth.OIDC, l.Everyone = oidc(""), new(false)
+			c.Auth.AdditionalProviders = []AdditionalProvider{{ID: "b", OIDC: oidc("Directory")}}
+			c.Auth.AdditionalProviders[0].Issuer, c.Auth.AdditionalProviders[0].GroupPrefix = "https://b", "b:"
+		}, `called "Directory" too`},
+		"half of a provider": {func(c *Config, _ *LDAP) { c.Auth.OIDC.ClientID = "ui" }, "auth.oidc: set issuer"},
+	} {
+		c, l := cfg, *cfg.Auth.LDAP
+		c.Auth.LDAP = &l
+		tt.change(&c, &l)
+		if err := c.CheckProviders(); (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestProxyAddress(t *testing.T) {
 	check := func(proxy string) error {
 		cfg, err := Load("", func(string) (string, bool) { return "", false })
@@ -484,6 +571,27 @@ func TestCheckServe(t *testing.T) {
 }
 
 // Browsers without Sec-Fetch-Site are recognized by their Origin header, so the address has to be the same.
+func TestCheckServeWithADirectory(t *testing.T) {
+	c := Config{
+		Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC", PublicURL: "https://p.example.org"}, Database: Database{URL: "postgres://a@db/p"},
+		Auth: Auth{Session: sessions, OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups"}, LDAP: &LDAP{
+			Type: OtherDirectory, Addresses: []string{"ldaps://a"}, SearchAccount: "cn=p", SearchPasswordFile: "/p", BaseDN: "dc=example", FailedSignIns: FailedSignIns{3, time.Hour},
+		}},
+		Storage: Storage{Quarantine: Store{Path: "/q"}, Release: Store{Path: "/r"}},
+	}
+	if err := c.CheckServe(); err == nil || !strings.Contains(err.Error(), "auth.ldap: set tls.certFile, or trustedProxies") {
+		t.Errorf("without TLS: %v", err)
+	}
+	c.TrustedProxies = []string{"10.0.0.1"}
+	if err := c.CheckServe(); err != nil {
+		t.Errorf("behind a proxy: %v", err)
+	}
+	c.TrustedProxies, c.TLS = nil, TLS{CertFile: "/c", KeyFile: "/k"}
+	if err := c.CheckServe(); err != nil {
+		t.Errorf("with TLS: %v", err)
+	}
+}
+
 func TestPublicURL(t *testing.T) {
 	for address, want := range map[string]bool{
 		"https://packstation.example.org": true, "https://p.example.org:8443": true, "https://p": true, "https://xn--mnchen-3ya.example": true, "https://10.0.0.5": true,

@@ -30,9 +30,9 @@ build:
 image:
 	$(ENGINE) build --build-arg VERSION=$(VERSION) -t $(IMAGE) -f Containerfile .
 
-## dev: run Packstation with a new database and test users (needs podman; PORT=8080)
+## dev: run Packstation with a new database and test users (needs podman; PORT=8080, LDAP=activeDirectory or other for an LDAP directory)
 dev: build
-	@PORT="$(PORT)" scripts/dev.sh
+	@PORT="$(PORT)" LDAP="$(LDAP)" scripts/dev.sh
 
 ## token: print an access token for make dev (WHO=ada, rob or uma)
 token:
@@ -63,7 +63,7 @@ test-db-login:
 test-dex:
 	@GO="$(GO)" scripts/test-dex.sh $(RACE)
 
-## test-ldap: read users and groups from Samba (as Active Directory) and OpenLDAP in containers (needs podman)
+## test-ldap: read users and groups, and sign in, with Samba (as Active Directory) and OpenLDAP in containers (needs podman)
 test-ldap:
 	@GO="$(GO)" scripts/test-ldap.sh $(RACE)
 

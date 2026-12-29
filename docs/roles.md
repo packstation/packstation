@@ -122,6 +122,35 @@ Names that start with `local:`, `service:` or `ldap:` are reserved. If a token c
 
 Requires the `admin` role. Grants, audiences and the policy always use the name from the token, not the display name.
 
+## Groups of an LDAP directory
+
+To grant a role to a group of the directory or to release files to it, add the group to Packstation first.
+
+**In the browser:**
+
+1. Open **Administration > Groups** and select **Add from** with the name of your directory.
+2. Search for a part of the name with at least 2 characters. The results show where each group is in the directory.
+3. Select the groups, then **Add**.
+
+Each display name can exist only once. If the name of a group is taken, Packstation suggests one with its place in the directory, for example `Lab operators (Site B)`. You can change it.
+
+**With the API:**
+
+1. **Search for the group:**
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/directory-groups?source=default&q=lab' | jq
+    ```
+
+    The response contains up to 200 groups. If `more` is `true`, use a longer search text.
+
+2. **Add the group** with its `name` from the response. `display_name` is optional, the default is the name in the directory.
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+      http://127.0.0.1:8080/api/v1/groups -d '{"name": "ldap:6f1c2b9e-0d54-4a7b-9b0e-5a4c1f7e2d30", "display_name": "Lab operators"}' | jq
+    ```
+
 ## Packstation groups
 
 If you cannot change the groups of your identity provider, create a group in Packstation. Its name starts with `local:`.

@@ -322,6 +322,17 @@ func (p passwords) ReadGroup(_ context.Context, id string) (directory.Group, err
 	return directory.Group{}, directory.ErrNotFound
 }
 
+func (p passwords) AnyGroup(_ context.Context, ids []string, _ func([]string)) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, id := range ids {
+		if _, ok := p.names[id]; ok || p.err != nil {
+			return id, p.err
+		}
+	}
+	return "", nil
+}
+
 func (p passwords) SearchGroups(_ context.Context, text string) (found []directory.Group, more bool, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -352,9 +363,18 @@ func TestSignInWithADirectory(t *testing.T) {
 	})
 	var answered *signin.Users
 	s.options.Directories, s.sessions.Directory, s.options.DirectoryUsers = all, all.Has, func() *signin.Users { return answered }
+	s.options.DirectoryName = "Lab"
 	s.Handler = checkContract(t, Handler(s.options))
 	expect(t, "before the directory has answered", post(jar{}, `{"source":"default","username":"ann","password":"right"}`), 503, "unavailable")
+	methods := func(want string) {
+		t.Helper()
+		if a := call(t, s, "", "GET", "/api/v1/sign-in-methods", ""); a.Code != 200 || !strings.Contains(a.Body.String(), `"directories":`+want) {
+			t.Errorf("sign-in methods: %d %s, want %s", a.Code, a.Body, want)
+		}
+	}
+	methods(`[{"id":"default","name":"Lab","available":false}]`)
 	answered = users
+	methods(`[{"id":"default","name":"Lab","available":true}]`)
 
 	for body, code := range map[string]int{
 		`{"username":"ann","password":"right","code":"123456"}`:                    404, // local users are turned off, and the password goes nowhere else

@@ -1,0 +1,19 @@
+{{define "content"}}{{with .Page}}<a class="back" href="{{.ToGroups}}">{{template "icon" "back"}}Groups</a>
+<div class="page-head"><h1>Add groups from {{.From}}</h1></div>
+{{if not .Rename}}{{template "search" .}}{{end}}
+{{if .Done}}<div class="notice t-ok gap-under" role="status">{{template "icon" "tick"}}<div><p>Added: {{range $i, $g := .Done}}{{if $i}}, {{end}}{{.Title}}{{end}}</p></div></div>{{end}}
+{{range .Not}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>Not added: {{range $i, $title := .Titles}}{{if $i}}, {{end}}{{$title}}{{end}}</strong><p>{{.Why}}</p></div></div>
+{{end}}{{if .Down}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>Connection to {{.From}} failed</strong><p>Try again later</p></div></div>{{end}}
+{{if .Rename}}<form class="stack renames" method="post" action="{{.Path}}" novalidate><input type="hidden" name="q" value="{{.Search}}">{{range .Done}}<input type="hidden" name="added" value="{{.Name}}">{{end}}
+{{range $i, $g := .Rename}}<div class="field"><input type="hidden" name="group" value="{{.Name}}"><label for="name-{{$i}}">Display name</label>
+<input class="input" id="name-{{$i}}" name="display_name" type="text" autocomplete="off" maxlength="255" value="{{.Text}}" aria-describedby="{{if .Error}}error-{{$i}} {{end}}help-{{$i}}"{{if .Error}} aria-invalid="true"{{end}}{{if eq $i $.Page.Focus}} autofocus{{end}}>
+{{with .Error}}<span class="error" id="error-{{$i}}">{{template "icon" "alert"}}{{.}}</span>{{end}}<span class="help" id="help-{{$i}}">{{if .Taken}}{{.Title}} is taken<br>{{end}}<span class="value">{{visible .Place}}</span></span></div>
+{{end}}<div class="row"><button class="btn btn-primary" type="submit">Add</button><a class="btn" href="{{.ToGroups}}">Back</a></div></form>
+{{else if .Found}}{{if .None}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>Choose at least one group</strong></div></div>{{end}}
+{{if .More}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>Only the first {{len .Found}} groups are shown</strong><p>Enter more letters</p></div></div>{{end}}
+<form method="post" action="{{.Path}}"><input type="hidden" name="q" value="{{.Search}}">
+<table class="table"><caption class="vh">Groups of {{.From}}</caption><thead><tr><th scope="col">Group</th></tr></thead><tbody>
+{{range .Found}}<tr><td>{{if .Added}}<span class="who">{{template "icon" "tick"}}<span><span class="name">{{.Title}}</span> <span class="muted">Added</span><small class="value">{{visible .Place}}</small></span></span>{{else}}<label class="check"><input type="checkbox" name="group" value="{{.Name}}"><span class="name">{{.Title}}</span><span class="help value">{{visible .Place}}</span></label>{{end}}</td></tr>
+{{end}}</tbody></table>
+<div class="row under-list"><button class="btn btn-primary" type="submit">Add</button></div></form>
+{{else if and .Search (not .TooShort) (not .Down)}}<div class="blank"><h2>Nothing found</h2></div>{{end}}{{end}}{{end}}

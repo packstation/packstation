@@ -426,6 +426,13 @@ func TestOpenLDAP(t *testing.T) {
 			t.Errorf("%+v, %v", g, err)
 		}
 	}
+	none := func([]string) {}
+	if id, err := o.AnyGroup(t.Context(), []string{"cccccccc-2222-3333-4444-555555555555", ids[1]}, none); err != nil || id != ids[1] {
+		t.Errorf("one of two IDs: %q, %v", id, err)
+	}
+	if id, err := d.AnyGroup(t.Context(), ids, none); err != nil || id != "" {
+		t.Errorf("groups that the filter leaves out: %q, %v", id, err)
+	}
 
 	// A reset by an administrator: the password works once, and only to change it.
 	admin.set(jane, "userPassword", "Only-for-tests-3")

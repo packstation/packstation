@@ -345,6 +345,31 @@ func (d *Directory) remembered(ctx context.Context, s *server, password string, 
 	return r, nil
 }
 
+// ReadRefusals reads the stored refusals again, because packstation retry-search-account forgets them while the server runs.
+func (d *Directory) ReadRefusals(ctx context.Context) error {
+	d.mu.Lock()
+	password, generation := d.password, d.generation
+	waiting := map[*server]*refusal{}
+	for s, r := range d.refused {
+		if r.stored && time.Now().Before(r.until) {
+			waiting[s] = r
+		}
+	}
+	d.mu.Unlock()
+	for s, r := range waiting {
+		wait, _, err := d.Refusals.Wait(ctx, s.address, d.SearchDN, password)
+		if err != nil {
+			return err
+		}
+		d.mu.Lock()
+		if wait <= 0 && d.generation == generation && d.refused[s] == r {
+			delete(d.refused, s)
+		}
+		d.mu.Unlock()
+	}
+	return nil
+}
+
 // refuse decides what follows when a server refuses the search account. If another one has accepted the same password, this
 // one probably belongs to another directory, and only this one is left out. A second refusal says that the password was
 // changed. Then no server gets it, also not after a restart. So it costs two attempts at most, whatever the number of servers.
@@ -422,7 +447,7 @@ func (e *waitError) Error() string {
 	if time.Until(e.next) > forEver/2 {
 		return ErrSearchAccount.Error() + ". Packstation does not try this password again. Set another one, it is tried at once."
 	}
-	return ErrSearchAccount.Error() + ". The same password is tried again at " + e.next.UTC().Format("2006-01-02 15:04 UTC") + ", and another one at once."
+	return ErrSearchAccount.Error() + ". The same password is tried again at " + e.next.UTC().Format("2006-01-02 15:04 UTC") + " or after packstation retry-search-account, and another one at once."
 }
 
 func (e *waitError) Unwrap() error { return ErrSearchAccount }

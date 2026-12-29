@@ -28,6 +28,7 @@ type activePolicy struct {
 	Evaluate int       `json:"files_to_evaluate"` // waiting files that it has not reached yet
 	Scan     int       `json:"files_to_scan"`     // waiting files that it needs new results of
 	NoWorker scanners  `json:"scanners_without_worker"`
+	Unknown  unknown   `json:"unknown_groups"`
 
 	Saved string `json:"-"` // when
 }
@@ -36,6 +37,54 @@ type scanners []string
 
 // Any names them for a sentence that says "none of these".
 func (s scanners) Any() string { return visible(strings.Join(s, " or ")) }
+
+// unknown are the groups in deny rules that prevent all automatic releases.
+type unknown []struct {
+	Rule   string  `json:"rule"`
+	Group  string  `json:"group"`  // as the rule names it
+	Member *string `json:"member"` // the group of the directory, if Group is one of Packstation
+	Reason string  `json:"reason"`
+}
+
+// unknownPart is what has the same reason, and so the same advice.
+type unknownPart struct {
+	Text   string
+	Add    string // what to add under Groups, empty: that is not possible
+	Change string
+	Groups unknown
+}
+
+func (all unknown) Parts() []unknownPart {
+	var parts []unknownPart
+	for _, reason := range []string{"unknown", "previous_directory"} {
+		p := unknownPart{Text: "A deny rule has an unknown group.", Add: "it", Change: "the rule"}
+		inside := false // a group of Packstation
+		for _, g := range all {
+			if g.Reason == reason {
+				p.Groups, inside = append(p.Groups, g), inside || g.Member != nil
+			}
+		}
+		many := len(p.Groups) > 1
+		switch {
+		case len(p.Groups) == 0:
+			continue
+		case reason == "unknown" && many:
+			p.Text, p.Add = "Deny rules have unknown groups.", "them"
+		case reason != "unknown" && many:
+			p.Text, p.Add = "Deny rules have groups of the previous directory.", ""
+		case reason != "unknown":
+			p.Text, p.Add = "A deny rule has a group of the previous directory.", ""
+		}
+		if many {
+			p.Change = "the rules"
+		}
+		if inside {
+			p.Change += " or the Packstation group"
+		}
+		parts = append(parts, p)
+	}
+	return parts
+}
 
 // FromInstallation reports whether nobody has changed the policy yet.
 func (p activePolicy) FromInstallation() bool { return p.SavedBy == nil && p.Version == "policy-1" }
@@ -80,6 +129,7 @@ type effect struct {
 	} `json:"outcomes"`
 	ScanAgain int      `json:"scan_again"`
 	NoWorker  scanners `json:"scanners_without_worker"`
+	Unknown   unknown  `json:"unknown_groups"`
 }
 
 // count is a row of the preview. Before is the number that the person has seen, if it was another one.

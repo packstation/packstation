@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the tests of the directory and of the sign-in against Samba as an Active Directory domain controller and against OpenLDAP, each in a container.
+# Runs the tests of the directory, of the sign-in and of the start against Samba as an Active Directory domain controller and against OpenLDAP, each in a container.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -48,5 +48,5 @@ for i in 0 1; do
   done
 done
 if [ -n "${KEEP:-}" ]; then env | grep '^PACKSTATION_TEST_'; echo "Enter stops the containers"; read -r _; exit; fi
-# One after the other: the first makes the top entry of OpenLDAP, and both change the domain.
-${GO:-go} test -count=1 -p 1 "$@" ./internal/directory/ ./internal/signin/ -run 'ActiveDirectory|OpenLDAP'
+# One after the other: the first makes the top entry of OpenLDAP, and all change the domain.
+${GO:-go} test -count=1 -p 1 "$@" ./internal/directory/ ./internal/signin/ ./internal/cli/ -run 'ActiveDirectory|OpenLDAP'

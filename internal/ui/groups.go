@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -47,8 +48,11 @@ type nameForm struct {
 
 type groupsPage struct {
 	listing
-	Groups []knownGroup
-	Add    *groupForm
+	Groups    []knownGroup
+	Add       *groupForm
+	Directory string       // the name of the LDAP directory, empty: there is none
+	Added     []knownGroup // from the directory, just now
+	Rest      int          // added groups that are not in Added
 }
 
 func (u *ui) showGroups(v *visit) error {
@@ -76,6 +80,16 @@ func (u *ui) drawGroups(v *visit, status int, page groupsPage) error {
 		}
 		return cmp.Or(first(a)-first(b), strings.Compare(strings.ToLower(a.Title()), strings.ToLower(b.Title())))
 	})
+	if page.Directory, err = v.directory(); err != nil {
+		return err
+	}
+	q := v.r.URL.Query()
+	for _, g := range groups {
+		if slices.Contains(q["added"], g.Name) {
+			page.Added = append(page.Added, g)
+		}
+	}
+	page.Rest, _ = strconv.Atoi(q.Get("more"))
 	page.listing = v.list("/access/groups", "Name", "groups")
 	groups = cut(&page.listing, groups, func(g knownGroup) []string { return []string{g.Title(), g.Name} })
 	for i, g := range groups {
@@ -130,8 +144,11 @@ func (u *ui) addGroup(v *visit) error {
 		if err == nil {
 			return v.goTo("/access/groups/" + url.PathEscape(made.ID))
 		}
+		var no *refusal
 		if isRefusal(err, "already_exists") {
 			f.NameError = "This group exists already"
+		} else if isRefusal(err, "previous_directory") && errors.As(err, &no) {
+			f.NameError = no.Message
 		} else if no := invalidFields(err); no != nil {
 			f.NameError, f.DisplayError = no["name"], no["display_name"]
 		}
@@ -226,6 +243,7 @@ type groupPage struct {
 	Uses    []use
 	Add     picker
 	Naming  *nameForm
+	From    string  // the name of the LDAP directory, if the group is from there
 	Remove  *member // the question before it is removed
 	Delete  bool
 	InUse   string // why it cannot be deleted
@@ -255,6 +273,12 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 		page.Add = newMember()
 	}
 	var err error
+	if page.FromDirectory() {
+		if page.From, err = v.directory(); err != nil {
+			return err
+		}
+		page.From = cmp.Or(page.From, "the directory") // it may be turned off
+	}
 	if page.Local() {
 		page.Members, err = all[member](v, "/api/v1/groups/"+url.PathEscape(page.ID)+"/members")
 	} else {

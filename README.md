@@ -26,7 +26,7 @@ Read it at [packstation.github.io/packstation](https://packstation.github.io/pac
 - [Getting started](docs/getting-started.md): try Packstation on your computer.
 - [Deployment](docs/deployment.md): run Packstation on Kubernetes, or on a server with Compose.
 - [Configuration](docs/configuration.md): all settings.
-- [Sign-in](docs/sign-in.md): connect your identity provider, or create local users.
+- [Sign-in](docs/sign-in.md): connect your identity provider or LDAP directory, or create local users.
 - [Roles](docs/roles.md): roles and how to grant them.
 - [Uploads](docs/uploads.md): upload files in the browser or with the API.
 - [Policy](docs/policy.md): decide which files are released, rejected or need an approval.

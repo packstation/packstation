@@ -15,6 +15,8 @@ import (
 type methods struct {
 	Providers []struct{ ID, Name string } `json:"providers"`
 	Local     bool                        `json:"local"`
+
+	Directories []struct{ ID, Name string } `json:"directories"`
 }
 
 // choice reports whether there is a page for it. A single identity provider needs none.

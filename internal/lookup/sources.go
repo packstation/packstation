@@ -19,6 +19,17 @@ func (s *Sources) Add(m *Lookups) {
 	s.all[m.ID] = m
 }
 
+// Remove closes a directory that is not in use any more, because another one has answered.
+func (s *Sources) Remove(id string) {
+	s.mu.Lock()
+	m := s.all[id]
+	delete(s.all, id)
+	s.mu.Unlock()
+	if m != nil {
+		m.Close()
+	}
+}
+
 // Of returns the Lookups for the users of a source, or nil if it is not a directory.
 func (s *Sources) Of(source string) *Lookups {
 	if s == nil {

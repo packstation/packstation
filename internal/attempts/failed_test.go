@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database/dbtest"
@@ -115,5 +116,60 @@ func TestFailedSignIns(t *testing.T) {
 	cancel()
 	if _, err := ReadFailed(ended, e.db, "usr_jane"); err == nil {
 		t.Error("no error without the database")
+	}
+}
+
+// between runs something before the first change in a transaction.
+type between struct {
+	pgx.Tx
+	run func()
+}
+
+func (b *between) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if b.run != nil {
+		b.run()
+		b.run = nil
+	}
+	return b.Tx.Exec(ctx, sql, args...)
+}
+
+// Its password is on the way to the directory, so it has to be counted.
+func TestASignInDuringTheReset(t *testing.T) {
+	e := newEntries(t)
+	dbtest.AsOwner(t, e.db, "INSERT INTO users (id, issuer, claim, subject, name) VALUES ('usr_jane', 'dir', 'entryUUID', 'jane', 'Jane')")
+	e.end(e.begin("before", false, nil).Wrong)
+
+	var a *Attempt
+	begun := make(chan error, 1)
+	signIn := func() {
+		go func() {
+			var err error
+			a, err = e.Begin(t.Context(), "dir", "jane", false, usual)
+			begun <- err
+		}()
+		for end := time.Now().Add(20 * time.Second); len(begun) == 0; time.Sleep(5 * time.Millisecond) {
+			var waits bool
+			if err := e.db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").Scan(&waits); err != nil || time.Now().After(end) {
+				t.Fatalf("the sign-in has neither begun nor does it wait: %v", err)
+			}
+			if waits {
+				return
+			}
+		}
+	}
+	if err := pgx.BeginFunc(t.Context(), e.db, func(tx pgx.Tx) error {
+		return ResetFailed(t.Context(), &between{tx, signIn}, "usr_jane", audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "corr"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-begun; err != nil {
+		t.Fatal(err)
+	}
+	if got := e.stored(); got != "1 1 t" {
+		t.Errorf("while it runs: %s", got)
+	}
+	e.end(a.Wrong)
+	if got := e.stored(); got != "1 1 f" {
+		t.Errorf("after a wrong password: %s", got)
 	}
 }
