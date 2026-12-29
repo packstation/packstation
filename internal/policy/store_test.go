@@ -146,6 +146,14 @@ func TestPreview(t *testing.T) {
 	if err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("got %v, %v, want %v", got, err, want)
 	}
+	// A rule does not release content that was refused before.
+	run("INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ('obj_1', 'automatic', repeat('b', 64), 1, 'k1'), ('obj_2', 'failed', repeat('c', 64), 1, 'k2')")
+	run("INSERT INTO refused_contents (digest) VALUES (repeat('b', 64)), (repeat('d', 64))")
+	got, err = p.Preview(t.Context(), db, at)
+	if want := (map[Outcome]int{AllowAutomatic: 1, RequireApproval: 2, Deny: 3, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) {
+		t.Errorf("refused content: got %v, %v, want %v", got, err, want)
+	}
+	dbtest.AsOwner(t, db, "DELETE FROM refused_contents")
 	guests := parse(t, head+`rules:
   - {name: a, audienceGroups: [research], destinations: [central], release: automatic}
   - {name: b, uploaderGroups: [guests], release: deny}

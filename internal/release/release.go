@@ -365,7 +365,7 @@ func (m *Releases) Clean(ctx context.Context) error {
 
 // Retry copies a file again after the copy has failed, with the same authorization. If that does not hold any more,
 // refused is ErrOutdated, as for Release. That is always so for a file from before a restore: the release can have been
-// revoked after the backup. It is also so for the release by a rule if the uploader is away, see access.Away. The caller has locked the submission and checked the rights.
+// revoked after the backup. It is also so for the release by a rule if the uploader is away, see access.Away, or if the same content was refused since then. The caller has locked the submission and checked the rights.
 func (m *Releases) Retry(ctx context.Context, tx pgx.Tx, id string, by audit.Source) (refused, err error) {
 	state, err := m.Current(ctx, tx, id, by.CorrelationID)
 	if err != nil {
@@ -379,7 +379,7 @@ func (m *Releases) Retry(ctx context.Context, tx pgx.Tx, id string, by audit.Sou
 	var settings int
 	var byRule, over bool
 	err = tx.QueryRow(ctx, `
-		SELECT a.id, v.id, `+policy.Settings("v.policy_version")+`, v.audience, v.destinations, a.policy_rule IS NOT NULL, a.expires_at <= clock_timestamp() OR s.before_restore OR a.policy_rule IS NOT NULL AND `+access.Away+`
+		SELECT a.id, v.id, `+policy.Settings("v.policy_version")+`, v.audience, v.destinations, a.policy_rule IS NOT NULL, a.expires_at <= clock_timestamp() OR s.before_restore OR a.policy_rule IS NOT NULL AND (`+access.Away+` OR `+policy.Refused+`)
 		FROM jobs j JOIN authorizations a ON a.id = j.authorization_id JOIN evaluations v ON v.id = a.evaluation_id JOIN submissions s ON s.id = j.submission_id
 		WHERE j.submission_id = $1 ORDER BY j.seq DESC LIMIT 1`, id).
 		Scan(&authorization, &evaluation, &settings, &r.Audience, &r.Destinations, &byRule, &over)

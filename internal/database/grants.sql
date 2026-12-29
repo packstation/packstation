@@ -9,7 +9,7 @@ GRANT INSERT ON
     sources, users, user_addresses, groups, group_members, grants, policy_versions, form_versions, approval_form_versions, submissions, objects, jobs, evidence, evaluations,
     evaluation_evidence, authorizations, releases, audit_events, audit_export, idempotency_keys,
     sessions, service_accounts, service_tokens, local_users, same_persons, components, join_tokens,
-    directory_attempts, directory_users, search_accounts
+    directory_attempts, directory_users, search_accounts, refused_contents
 TO {{user}};
 
 GRANT UPDATE (cluster_id, database_id, table_id, restored_at, finished_at, several_sources) ON instance TO {{user}};

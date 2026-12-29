@@ -1264,6 +1264,7 @@ func TestTheEndOfAPausedRelease(t *testing.T) {
 func TestRevokeWhileItExpires(t *testing.T) {
 	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})
 	for i := range 10 {
+		dbtest.AsOwner(t, e.DB, "DELETE FROM refused_contents") // all rounds have the same content, and a rule has to release it
 		submission, _ := e.file()
 		e.attempt(true)
 		e.ends(submission, 25*time.Millisecond)

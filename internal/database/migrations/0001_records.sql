@@ -326,6 +326,12 @@ CREATE TABLE objects (
 CREATE INDEX ON objects (digest);
 CREATE INDEX ON objects (submission_id) INCLUDE (bytes) WHERE removed_at IS NULL; -- to count the bytes in quarantine
 
+-- Content that a person has rejected or revoked, or in which a scanner found malware. No rule releases it. One row for each,
+-- because a lookup through all files with the same content is slow for an empty file.
+CREATE TABLE refused_contents (
+    digest text PRIMARY KEY CHECK (digest ~ '^[0-9a-f]{64}$')
+);
+
 CREATE TABLE jobs (
     id            text PRIMARY KEY,
     submission_id text NOT NULL REFERENCES submissions,

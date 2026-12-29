@@ -41,8 +41,9 @@ var States = []State{
 }
 
 // ReasonHidden reports whether the reason for this state is only for users who can read all submissions of the uploader. The
-// reason of a release can say something about a scan result or about other people.
-func (s State) ReasonHidden() bool { return s == Releasing || s == Released }
+// reason of a release can say something about a scan result or about other people, and the one for waiting something about the
+// file of somebody else.
+func (s State) ReasonHidden() bool { return s == PendingRelease || s == Releasing || s == Released }
 
 // The events of a release by a person, also of a refused one. The second is for a file that was released before.
 const (
@@ -248,5 +249,18 @@ func Move(ctx context.Context, tx pgx.Tx, s Step) error {
 			return fmt.Errorf("cancel jobs: %w", err)
 		}
 	}
+	if e.Digest != "" && (s.To == Revoked || s.To == Rejected && s.Source.Actor.Type != audit.System) { // the policy can reject because of the audience
+		if err := Refuse(ctx, tx, e.Digest); err != nil {
+			return err
+		}
+	}
 	return audit.Record(ctx, tx, e)
+}
+
+// Refuse notes that no rule may release this content again, in any submission.
+func Refuse(ctx context.Context, tx pgx.Tx, digest string) error {
+	if _, err := tx.Exec(ctx, "INSERT INTO refused_contents (digest) VALUES ($1) ON CONFLICT DO NOTHING", digest); err != nil {
+		return fmt.Errorf("note refused content: %w", err)
+	}
+	return nil
 }
