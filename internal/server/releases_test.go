@@ -22,7 +22,7 @@ import (
 	"github.com/packstation/packstation/internal/workflow"
 )
 
-const byHand = "scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: 48h}\nsuspicious: review\nunknown: review\ndefault: approval\n"
+const byHand = "scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\nsuspicious: review\nunknown: review\ndefault: approval\nexpireAfter: 24h\n"
 
 // policy puts a document in force, without an evaluation of the files that wait.
 func (s scanning) policy(document string) {
@@ -233,7 +233,7 @@ func TestReleaseDeniedByPolicy(t *testing.T) {
 			expect(t, name, s.release("bob:leads", id, tt.audience, ""), 409, "evaluation_outdated")
 		} else {
 			// What the uploader asked for is denied now, so ask for something that is not.
-			s.exec("INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at) SELECT 'evl_' || md5(id), submission_id, false, (SELECT max(version) FROM policy_versions), digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, clock_timestamp() FROM evaluations WHERE submission_id = $1", id)
+			s.exec("INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at, expire_after) SELECT 'evl_' || md5(id), submission_id, false, (SELECT max(version) FROM policy_versions), digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, clock_timestamp(), expire_after FROM evaluations WHERE submission_id = $1", id)
 		}
 		before := s.evaluation(id)
 		a := s.release("bob:leads", id, tt.audience, "")
@@ -328,7 +328,7 @@ func TestReleaseOutdated(t *testing.T) {
 	})
 	// The policy has changed, and the file was not evaluated again yet. The new policy decides at once.
 	fast := strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1)
-	for want, document := range map[string]string{"PENDING_RELEASE": byHand, "REJECTED": strings.Replace(byHand, "approval", "deny", 1), "RELEASING": fast, "INSPECTION_FAILED": strings.Replace(byHand, "[clamav]", "[clamav, other]", 1)} {
+	for want, document := range map[string]string{"PENDING_RELEASE": byHand, "REJECTED": strings.Replace(byHand, "approval", "deny", 1), "RELEASING": fast, "INSPECTION_FAILED": strings.NewReplacer("[clamav]", "[clamav, other]", "{clamav: 48h}", "{clamav: 48h, other: 48h}").Replace(byHand)} {
 		t.Run("new policy, "+want, func(t *testing.T) {
 			s := newScanning(t)
 			id := s.waiting("CLEAN")
@@ -700,6 +700,87 @@ func TestEnds(t *testing.T) {
 	if got := s.value("SELECT string_agg(DISTINCT details->>'expires_at', ' ') FROM audit_events WHERE details->>'expires_at' <> ''"); got != good.UTC().Format(time.RFC3339) {
 		t.Errorf("events: %s", got)
 	}
+}
+
+// Every release ends. Without a time from the releaser, the policy says when.
+func TestEveryReleaseEnds(t *testing.T) {
+	s := newScanning(t)
+	two := strings.Replace(byHand, "24h", "2h", 1)
+	five := strings.Replace(byHand, "24h", "5h", 1)
+	s.policy(two)
+	lasts := func(id string) string {
+		s.Helper()
+		return s.value("SELECT date_trunc('second', a.expires_at - a.created_at) FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = $1 ORDER BY a.created_at DESC LIMIT 1", id)
+	}
+	check := func(what, id string) (end time.Time) {
+		t.Helper()
+		expires, _ := s.read("bob:leads", id)["authorization"].(map[string]any)["expires_at"].(string)
+		event := s.value("SELECT details->>'expires_at' FROM audit_events WHERE submission_id = $1 AND new_state = 'RELEASING' ORDER BY seq DESC LIMIT 1", id)
+		s.copied(id, "RELEASED")
+		a := call(t, s, "eve:staff", "GET", releases+"/"+s.newest(id), "")
+		if expires == "" || event != expires || a.body["expires_at"] != expires {
+			t.Errorf("%s: during the copy %q, in the event %q, of the release %v", what, expires, event, a.body["expires_at"])
+		}
+		end, _ = time.Parse(time.RFC3339Nano, expires)
+		return end
+	}
+	var first string
+	for _, more := range []string{"", `,"expires_at":null`} {
+		first = s.waiting("CLEAN")
+		expect(t, "release"+more, s.release("bob:leads", first, toStaff, more), 202, "")
+		if got := lasts(first); got != "02:00:00" {
+			t.Errorf("%q ends after %s", more, got)
+		}
+		check("release"+more, first)
+	}
+	for _, after := range []time.Duration{time.Hour, 48 * time.Hour} {
+		id := s.waiting("CLEAN")
+		want := time.Now().Add(after).UTC().Truncate(time.Second)
+		expect(t, "release", s.release("bob:leads", id, toStaff, fmt.Sprintf(`,"expires_at":%q`, want.Format(time.RFC3339))), 202, "")
+		if end := check(after.String(), id); !end.Equal(want) {
+			t.Errorf("ends at %s, want %s", end, want)
+		}
+	}
+
+	// The default is for those who may see the policy that was applied.
+	id := s.waiting("CLEAN")
+	evaluation := func(who string) map[string]any { return s.read(who, id)["evaluation"].(map[string]any) }
+	if got := evaluation("bob:leads")["default_expires_after"]; got != float64(7200) {
+		t.Errorf("releaser: %v", got)
+	}
+	if got, there := evaluation("ada:staff")["default_expires_after"]; there {
+		t.Errorf("uploader: %v", got)
+	}
+
+	// A new policy is for later releases. No releaser gets another end than the page has shown.
+	s.policy(five)
+	if got := lasts(first); got != "02:00:00" {
+		t.Errorf("the active release ends after %s", got)
+	}
+	expect(t, "after a new policy", s.release("bob:leads", id, toStaff, ""), 409, "evaluation_outdated")
+	if got := evaluation("bob:leads")["default_expires_after"]; got != float64(18000) {
+		t.Errorf("after the new evaluation: %v", got)
+	}
+	expect(t, "again", s.release("bob:leads", id, toStaff, ""), 202, "")
+	if got := lasts(id); got != "05:00:00" {
+		t.Errorf("ends after %s", got)
+	}
+
+	// The store was down for so long that the end of an automatic release has passed. A retry decides again, with a new end.
+	s.copied(id, "RELEASED")
+	s.policy(strings.Replace(five, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1))
+	auto := s.stored()
+	key := s.value("SELECT storage_key FROM objects WHERE submission_id = $1", auto)
+	s.store.put(key, []byte("evil"), time.Now())
+	s.scan("CLEAN")
+	s.copied(auto, "RELEASE_FAILED")
+	s.store.put(key, []byte("data"), time.Now())
+	dbtest.AsOwner(t, s.db, "UPDATE authorizations SET expires_at = clock_timestamp() WHERE id IN (SELECT authorization_id FROM jobs WHERE submission_id = $1)", auto)
+	expect(t, "retry", s.retry("bob:leads", auto), 409, "evaluation_outdated")
+	if got := s.state(auto) + " " + lasts(auto); got != "RELEASING 05:00:00" {
+		t.Errorf("retry: %s", got)
+	}
+	check("the new end", auto)
 }
 
 func TestReasons(t *testing.T) {

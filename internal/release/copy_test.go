@@ -35,11 +35,12 @@ import (
 )
 
 const automatic = `
-scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: 48h}
+scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}
 suspicious: review
 unknown: review
 rules: [{name: fast, audienceGroups: [research], destinations: [main], release: automatic}]
 default: approval
+expireAfter: 24h
 `
 
 const data = "The bytes that were uploaded."

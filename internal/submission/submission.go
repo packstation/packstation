@@ -144,6 +144,7 @@ type Evaluation struct {
 	Destinations  []string       `json:"destinations"`
 	EvaluatedAt   time.Time      `json:"evaluated_at"`
 	ValidUntil    *time.Time     `json:"valid_until"`
+	ExpireAfter   *int64         `json:"default_expires_after,omitempty"` // seconds; left out if the caller must not see it
 
 	audience *workflow.Audience
 }
@@ -345,7 +346,7 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, ar
 		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.created_at, s.state_changed_at, `+waitsUntil+`,
 			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), r.id,
 			CASE WHEN s.state = 'EXPIRED' AND o.removed_at IS NULL AND s.state_changed_at > clock_timestamp() - make_interval(secs => @keep) THEN s.state_changed_at + make_interval(secs => @keep) END,
-			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until,
+			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until, v.expire_after,
 			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id), `+access.ResponsibleColumns+`,
 			z.id, z.audience, z.destinations, z.expires_at
 		FROM submissions s JOIN users u ON u.id = s.uploader LEFT JOIN service_accounts a ON a.user_id = s.uploader LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN LATERAL (SELECT id FROM releases WHERE submission_id = s.id ORDER BY seq DESC LIMIT 1) r ON true
@@ -382,7 +383,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	var z Authorization
 	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt, &s.CancelledAfter,
 		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID, &s.ReleaseAgain,
-		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers,
+		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.ExpireAfter, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers,
 		&authorization, &z.audience, &z.Destinations, &z.ExpiresAt)
 	if err != nil {
 		return s, err
@@ -415,6 +416,8 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 		v.Reason.Message = d.Message()
 		if full {
 			v.Reason.Rule, v.PolicyVersion = &rule, fmt.Sprintf("policy-%d", *version)
+		} else {
+			v.ExpireAfter = nil
 		}
 		s.Evaluation = &v
 	}

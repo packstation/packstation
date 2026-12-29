@@ -135,7 +135,7 @@ func pause(ctx context.Context, tx pgx.Tx, by audit.Source) (n, expired int, err
 	rows, err := tx.Query(ctx, `
 		UPDATE releases r SET status = 'paused', status_changed_at = clock_timestamp() FROM authorizations z, objects o
 		WHERE r.status = 'active' AND z.id = r.authorization_id AND o.submission_id = r.submission_id
-		RETURNING r.id, r.submission_id, o.digest, coalesce(z.expires_at <= clock_timestamp(), false)`)
+		RETURNING r.id, r.submission_id, o.digest, z.expires_at <= clock_timestamp()`)
 	if err != nil {
 		return 0, 0, fmt.Errorf("pause releases: %w", err)
 	}

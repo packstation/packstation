@@ -42,6 +42,7 @@ type evaluation struct {
 	Policy     string     `json:"policy_version"`
 	Audience   *struct{}  `json:"audience"`
 	ValidUntil *time.Time `json:"valid_until"`
+	EndsAfter  int64      `json:"default_expires_after"` // seconds
 }
 
 // because says what decided. It is empty if the result of the scan did, which is shown above it.

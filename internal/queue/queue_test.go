@@ -503,9 +503,9 @@ func authorize(t *testing.T, db *pgxpool.Pool, sub string) (authorization string
 		t.Fatal(err)
 	}
 	authorization = "aut_" + sub
-	exec(t, db, `INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
-		VALUES ('evl_' || $1::text, $1, true, 1, repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'default', now())`, sub)
-	exec(t, db, "INSERT INTO authorizations (id, evaluation_id, policy_rule) VALUES ($1, 'evl_' || $2::text, 'r')", authorization, sub)
+	exec(t, db, `INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
+		VALUES ('evl_' || $1::text, $1, true, 1, repeat('a', 64), '{}', '{}', '{main}', 'ALLOW_AUTOMATIC', 'default', now(), 86400)`, sub)
+	exec(t, db, "INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ($1, 'evl_' || $2::text, 'r', now() + interval '1 day')", authorization, sub)
 	return authorization
 }
 

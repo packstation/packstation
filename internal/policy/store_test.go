@@ -92,8 +92,8 @@ func TestPreview(t *testing.T) {
 	}
 	evaluate := func(id, sub string, forRelease bool, when time.Time, evidence ...string) {
 		t.Helper()
-		run(`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
-			VALUES ($1, $2, $3, 1, $4, '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', $5)`, id, sub, forRelease, strings.Repeat("a", 64), when)
+		run(`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
+			VALUES ($1, $2, $3, 1, $4, '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', $5, 86400)`, id, sub, forRelease, strings.Repeat("a", 64), when)
 		for _, e := range evidence {
 			run("INSERT INTO evaluation_evidence (evaluation_id, evidence_id) VALUES ($1, $2)", id, e)
 		}
@@ -178,8 +178,8 @@ func TestPreviewKnowsTheMembers(t *testing.T) {
 		"INSERT INTO jobs (id, submission_id, uploader, kind, scanner) SELECT 'job_' || id, id, uploader, 'scan', 'clamav' FROM submissions",
 		`INSERT INTO evidence (id, job_id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, signature_time, started_at, finished_at)
 			SELECT 'evd_' || id, 'job_' || id, 'CLEAN', '[]', '{}', repeat('a', 64), 1, '1', now(), now(), now() FROM submissions`,
-		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
-			SELECT 'evl_' || id, id, false, 1, repeat('a', 64), '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', now() FROM submissions`,
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
+			SELECT 'evl_' || id, id, false, 1, repeat('a', 64), '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', now(), 86400 FROM submissions`,
 		"INSERT INTO evaluation_evidence (evaluation_id, evidence_id) SELECT 'evl_' || id, 'evd_' || id FROM submissions",
 	} {
 		if _, err := db.Exec(t.Context(), sql); err != nil {

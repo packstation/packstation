@@ -65,7 +65,7 @@ type Request struct {
 	After        *string // the ID of the newest release; an expired file needs it
 	Audience     workflow.Audience
 	Destinations []string
-	ExpiresAt    *time.Time
+	ExpiresAt    *time.Time // nil: after the time in the policy
 	Reason       string
 }
 
@@ -147,12 +147,11 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 	}
 
 	s = Started{Submission: id, State: workflow.Releasing}
-	s.Authorization, err = inspection.Authorize(ctx, tx, id, inspection.Authorization{Evaluation: e.ID, Releaser: user.ID, OwnUpload: own, Reason: r.Reason, ExpiresAt: r.ExpiresAt})
+	s.Authorization, details["expires_at"], err = inspection.Authorize(ctx, tx, id, inspection.Authorization{
+		Evaluation: e.ID, Releaser: user.ID, OwnUpload: own, Reason: r.Reason, ExpiresAt: r.ExpiresAt, ExpireAfter: e.Policy.ExpireAfter,
+	})
 	if err != nil {
 		return s, nil, err
-	}
-	if r.ExpiresAt != nil {
-		details["expires_at"] = r.ExpiresAt
 	}
 	return s, nil, workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Releasing, EvaluationID: e.ID, Reason: r.Reason, Details: details})
 }
@@ -239,7 +238,7 @@ func (m *Releases) Retry(ctx context.Context, tx pgx.Tx, id string, by audit.Sou
 	var version int
 	var byRule, over bool
 	err = tx.QueryRow(ctx, `
-		SELECT a.id, v.id, v.policy_version, v.audience, v.destinations, a.policy_rule IS NOT NULL, coalesce(a.expires_at <= clock_timestamp(), false)
+		SELECT a.id, v.id, v.policy_version, v.audience, v.destinations, a.policy_rule IS NOT NULL, a.expires_at <= clock_timestamp()
 		FROM jobs j JOIN authorizations a ON a.id = j.authorization_id JOIN evaluations v ON v.id = a.evaluation_id
 		WHERE j.submission_id = $1 ORDER BY j.seq DESC LIMIT 1`, id).
 		Scan(&authorization, &evaluation, &version, &r.Audience, &r.Destinations, &byRule, &over)

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -19,7 +20,7 @@ const (
 
 // evaluated is what the policy said. It stays with the file in every later state.
 func evaluated(id, code, policy string) string {
-	return `,"evaluation":{"id":"` + id + `","reason":{"code":"` + code + `","rule":null},"policy_version":"` + policy + `","audience":{"uploader":true,"users":[],"groups":[]},"valid_until":"2026-12-31T09:06:00Z"}`
+	return `,"evaluation":{"id":"` + id + `","reason":{"code":"` + code + `","rule":null},"policy_version":"` + policy + `","audience":{"uploader":true,"users":[],"groups":[]},"valid_until":"2026-12-31T09:06:00Z","default_expires_after":5400}`
 }
 
 var (
@@ -91,12 +92,23 @@ func TestReleaseForm(t *testing.T) {
 				hasNot(t, "page", w.Body.String(), "/release", `name="evaluation"`)
 				return
 			}
-			has(t, "form", text(w), c.form, "Research", "Last day, optional", "Until the end of the day, Europe/Berlin")
+			has(t, "form", text(w), c.form, "Research", "Last day, optional", "Until the end of the day, Europe/Berlin. If empty, 90 minutes after the release")
 			has(t, "form", w.Body.String(), `name="evaluation" value="evl_1"`, `name="policy" value="policy-17"`, `name="audience_chosen"`, `data-title="Ada" checked`, `max="2036-12-27"`)
 			if got := strings.Contains(w.Body.String(), `<textarea class="input" id="reason"`); got != c.reason {
 				t.Errorf("asks for a reason: %v", got)
 			}
 		})
+	}
+}
+
+func TestPeriod(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		time.Hour: "1 hour", 24 * time.Hour: "24 hours", 47 * time.Hour: "47 hours", 48 * time.Hour: "2 days", 49 * time.Hour: "49 hours",
+		168 * time.Hour: "7 days", 87600 * time.Hour: "3650 days", 90 * time.Minute: "90 minutes", time.Hour + 900*time.Millisecond: "1 hour",
+	} {
+		if got := period(d); got != want {
+			t.Errorf("%v: %q, want %q", d, got, want)
+		}
 	}
 }
 

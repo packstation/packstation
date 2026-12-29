@@ -179,9 +179,9 @@ func TestEarlierReleases(t *testing.T) {
 	}
 	has(t, "waiting", page, "Release Reject Earlier releases 28 Dec 2026, 12:00 Ada (uploader) and Operations Released by you, until 28 Dec 2026, 12:30, downloaded once, &#34;Checked by hand&#34; "+sams)
 
-	// The policy has released it, nobody has downloaded it, and it had no end.
-	answers[itsReleases] = grants(rel("expired", forOps+"0"))
-	has(t, "by policy", text(ask(h, "GET", "/files/sub_1")), "Earlier release 28 Dec 2026, 12:00 Ada (uploader) and Operations Released by policy, no end, never downloaded")
+	// The policy has released it, and nobody has downloaded it.
+	answers[itsReleases] = grants(rel("expired", forOps+"0"+hasEnded))
+	has(t, "by policy", text(ask(h, "GET", "/files/sub_1")), "Earlier release 28 Dec 2026, 12:00 Ada (uploader) and Operations Released by policy, until 28 Dec 2026, 12:30, never downloaded")
 
 	// The end of a revoked release never came.
 	answers[itsReleases] = grants(rel("revoked", forOps+"1"+hasEnded+robs))

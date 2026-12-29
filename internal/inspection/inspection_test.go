@@ -17,7 +17,12 @@ import (
 	"github.com/packstation/packstation/internal/workflow"
 )
 
-const head = "scanners: {required: [%s], maxEvidenceAge: 72h, maxSignatureAge: 48h}\nsuspicious: review\nunknown: deny\ndefault: approval\n"
+const head = "scanners: {required: [%s], maxEvidenceAge: 72h, maxSignatureAge: {%s}}\nsuspicious: review\nunknown: deny\ndefault: approval\nexpireAfter: 24h\n"
+
+// document is a policy that requires these scanners.
+func document(scanners string) string {
+	return fmt.Sprintf(head, scanners, strings.ReplaceAll(scanners, ",", ": 48h,")+": 48h")
+}
 
 var (
 	digest = strings.Repeat("a", 64)
@@ -35,7 +40,7 @@ func setup(t *testing.T, scanners, rules string) env {
 	db := dbtest.New(t)
 	e := env{t, &inspection.Inspections{DB: db, Queue: queue.New(db, queue.Config{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 0})}}
 	e.exec("INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 's', 'Ada')")
-	e.policy(fmt.Sprintf(head, scanners) + rules)
+	e.policy(document(scanners) + rules)
 	return e
 }
 
@@ -127,6 +132,24 @@ func (e env) state(submission, want string) {
 }
 
 const automatic = "rules: [{name: fast, audienceGroups: [research], destinations: [main], release: automatic}]\n"
+
+// Without a person, the time in the policy says when the release ends, counted from the decision.
+func TestAutomaticReleasesEnd(t *testing.T) {
+	e := setup(t, "clamav", "")
+	e.policy(strings.Replace(document("clamav"), "24h", "2h", 1) + automatic)
+	sub := e.file(&workflow.Audience{Groups: []string{"research"}}, "clamav")
+	e.scan("clamav", "CLEAN")
+	e.state(sub, "RELEASING")
+	if got := text(t, e.DB, "SELECT expires_at - created_at FROM authorizations"); got != "02:00:00" {
+		t.Errorf("it ends after %s", got)
+	}
+	if got := text(t, e.DB, "SELECT (details->>'expires_at')::timestamptz = (SELECT expires_at FROM authorizations) FROM audit_events WHERE new_state = 'RELEASING'"); got != "true" {
+		t.Errorf("the event has the same end: %s", got)
+	}
+	if got := text(t, e.DB, "SELECT expire_after FROM evaluations"); got != "7200" {
+		t.Errorf("the evaluation has %s", got)
+	}
+}
 
 func TestOutcomes(t *testing.T) {
 	e := setup(t, "clamav", automatic)
@@ -283,14 +306,14 @@ func TestEveryRequiredScannerHasToAnswer(t *testing.T) {
 func TestAScannerThatWasAddedLater(t *testing.T) {
 	e := setup(t, "clamav", "")
 	sub := e.file(nil, "clamav")
-	e.policy(fmt.Sprintf(head, "clamav, second"))
+	e.policy(document("clamav, second"))
 	e.scan("clamav", "CLEAN")
 	e.state(sub, "INSPECTION_FAILED")
 }
 
 func TestOldResults(t *testing.T) {
 	e := setup(t, "clamav, second", "")
-	e.policy(strings.Replace(fmt.Sprintf(head, "clamav, second"), "72h", "1s", 1))
+	e.policy(strings.Replace(document("clamav, second"), "72h", "1s", 1))
 	sub := e.file(nil, "clamav", "second")
 	again := func() {
 		e.Helper()

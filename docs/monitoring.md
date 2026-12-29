@@ -113,6 +113,6 @@ groups:
         annotations: {summary: "Audit events are not exported"}
 ```
 
-- **Signatures:** the default policy does not accept a scan with signatures older than 48 hours. If you change `maxSignatureAge`, change the alert too.
+- **Signatures:** the default policy does not accept a scan with signatures older than 48 hours. If you change `scanners.maxSignatureAge.clamav`, change the alert too.
 - **Certificates:** a worker renews its certificate 10 days before the end, so an alert means that this does not work. See [Replace the CA](workers.md#replace-the-ca) for the CA.
 - **Own uploads:** if this must never be possible, also alert on `packstation_self_release_grants > 0`.

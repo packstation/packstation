@@ -57,7 +57,7 @@ func end(ctx context.Context, tx pgx.Tx, id string, s workflow.Step) error {
 	// Nothing revokes what has expired, also if that is not recorded yet.
 	done, err := tx.Exec(ctx, `
 		UPDATE releases r SET status = $2, status_changed_at = clock_timestamp() FROM authorizations z
-		WHERE r.id = $1 AND z.id = r.authorization_id AND r.status IN ('active', 'paused') AND ($2 = 'expired') = coalesce(z.expires_at <= clock_timestamp(), false)`, id, status)
+		WHERE r.id = $1 AND z.id = r.authorization_id AND r.status IN ('active', 'paused') AND ($2 = 'expired') = (z.expires_at <= clock_timestamp())`, id, status)
 	if err != nil {
 		return fmt.Errorf("end release: %w", err)
 	}

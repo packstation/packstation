@@ -176,9 +176,9 @@ func TestUnfinishedReleases(t *testing.T) {
 		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
 			SELECT id, 'usr_1', '{}', 'f', '{main}', now(), state, now()
 			FROM (VALUES ('waits', 'RELEASING'), ('runs', 'RELEASING'), ('done', 'RELEASED'), ('failed', 'RELEASE_FAILED'), ('scans', 'INSPECTING')) s (id, state)`,
-		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at)
-			SELECT 'evl_' || id, id, false, 1, repeat('a', 64), '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', now() FROM submissions`,
-		"INSERT INTO authorizations (id, evaluation_id, releaser) SELECT 'aut_' || id, 'evl_' || id, 'usr_1' FROM submissions WHERE id <> 'scans'",
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
+			SELECT 'evl_' || id, id, false, 1, repeat('a', 64), '{}', '{}', '{main}', 'REQUIRE_APPROVAL', 'default', now(), 86400 FROM submissions`,
+		"INSERT INTO authorizations (id, evaluation_id, releaser, expires_at) SELECT 'aut_' || id, 'evl_' || id, 'usr_1', now() + interval '1 day' FROM submissions WHERE id <> 'scans'",
 		`INSERT INTO jobs (id, submission_id, uploader, kind, authorization_id, status, attempts, holder, taken_at, held_until)
 			SELECT 'job_' || s.id, s.id, 'usr_1', 'release', 'aut_' || s.id, status, 1, 'main-1', now(), now() + interval '1 hour'
 			FROM (VALUES ('waits', 'waiting'), ('runs', 'running'), ('done', 'finished'), ('failed', 'failed')) s (id, status)`,

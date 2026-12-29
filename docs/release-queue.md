@@ -21,7 +21,7 @@ Select a file to see its uploader, SHA-256, scan results, history and the reques
 
 1. Select the file, then **Release**. The form starts with the requested audience.
 2. Under **Who**, select the uploader, or add users and groups.
-3. Optional: set the last day.
+3. Optional: set the last day. Without one, the release ends after the time the form shows, by default 24 hours.
 4. Enter a reason, if the form asks for one. Your own uploads and files with the result Suspicious or Not fully scanned need one.
 5. Select **Release File**.
 
@@ -54,7 +54,7 @@ A release applies to the scan result and policy version on the page. If one of t
    ```
 
 - `audience` can contain `groups`, `users` and `"uploader": true`. It replaces the audience the uploader requested.
-- `expires_at` is optional, and at most 10 years ahead. If it passes before the copy is complete, the file is not released and the state changes to `RELEASE_FAILED`.
+- `expires_at` is optional, and at most 10 years ahead. Without it, the release ends after `default_expires_after` seconds, a value of the `evaluation`. If the time passes before the copy is complete, the file is not released and the state changes to `RELEASE_FAILED`.
 - `reason` is required for a file that a scanner did not find clean, and for your own uploads. Your own uploads also require the `self_release` role. Only users with the permission `submissions:read` can read the reason.
 
 | Status | `code` | Meaning |
@@ -101,7 +101,11 @@ If you cannot sign in, run the command on the host. It takes the ID of the relea
 packstation revoke rel_... --reason "Wrong version"
 ```
 
-A release with `expires_at` ends by itself at that time. Its state changes to `EXPIRED` within about a minute, but downloads are refused from the exact time.
+## When a release ends
+
+Every release ends by itself. Its state changes to `EXPIRED` within about a minute, but downloads are refused from the exact time.
+
+The default is `expireAfter` in the policy, 24 hours in a new installation. It can be from `1h` to `87600h` (10 years). A releaser can choose another end for a release. An automatic release always has the default. A new policy does not change the end of a release that has already started.
 
 Packstation deletes the file of a revoked or expired release after [`uploads.keepFinished`](configuration.md#uploads). The record of the release and its history stay.
 

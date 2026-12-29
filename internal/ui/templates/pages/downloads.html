@@ -5,7 +5,7 @@
 {{range .Files}}<tr><td><span class="fn"><bdi>{{visible .Name}}</bdi></span><small class="value">{{.Size}}</small></td>
 <td data-label="Uploaded by"><span>{{if eq .Uploader.ID $.Me.ID}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{end}}</span></td>
 <td data-label="SHA-256"><details class="sha"><summary class="value">{{.Short}}</summary><span class="value digest" id="sha-{{.ID}}">{{range fours .Digest.Value}}<span>{{.}}</span><wbr>{{end}}</span><button class="btn" type="button" data-copies="sha-{{.ID}}" hidden><span aria-live="polite">Copy</span></button></details></td>
-<td data-label="Until"><span>{{with .Ends}}{{until .}}{{else}}No end{{end}}</span></td>
+<td data-label="Until"><span>{{until .Ends}}</span></td>
 <td class="end">{{if not $.Me.Restoring}}<a class="btn" href="{{.Address}}">{{template "icon" "download"}}Download<span class="vh">: {{visible .Name}}</span></a>{{end}}</td></tr>
 {{end}}</tbody></table>
 <details class="help gap-over"><summary>Compare the SHA-256</summary><p>Linux: <span class="value">sha256sum FILE</span></p><p>macOS: <span class="value">shasum -a 256 FILE</span></p><p>Windows: <span class="value">Get-FileHash FILE</span></p></details>

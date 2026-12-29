@@ -150,9 +150,9 @@ curl -fsS -X PUT -H "Authorization: Bearer $(token uma)" -H 'Content-Type: appli
 sql packstation <<SQL
 BEGIN;
 DELETE FROM jobs WHERE submission_id = '$upload';
-INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, evaluated_at)
-  SELECT 'evl_1', submission_id, false, (SELECT max(version) FROM policy_versions), digest, '{}', '{}', '{"uploader": true, "users": [], "groups": []}', '{main}', 'ALLOW_AUTOMATIC', 'rule', now() FROM objects WHERE submission_id = '$upload';
-INSERT INTO authorizations (id, evaluation_id, policy_rule) VALUES ('aut_1', 'evl_1', 'test');
+INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, expire_after, evaluated_at)
+  SELECT 'evl_1', submission_id, false, (SELECT max(version) FROM policy_versions), digest, '{}', '{}', '{"uploader": true, "users": [], "groups": []}', '{main}', 'ALLOW_AUTOMATIC', 'rule', 86400, now() FROM objects WHERE submission_id = '$upload';
+INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_1', 'evl_1', 'test', now() + interval '1 day');
 INSERT INTO jobs (id, submission_id, uploader, kind, authorization_id) SELECT 'job_1', id, uploader, 'release', 'aut_1' FROM submissions WHERE id = '$upload';
 UPDATE submissions SET state = 'RELEASING', state_changed_at = now() WHERE id = '$upload';
 COMMIT;

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,10 +21,12 @@ const First = `# Every file needs a clean scan and a person who releases it.
 scanners:
   required: [clamav]
   maxEvidenceAge: 72h
-  maxSignatureAge: 48h
+  maxSignatureAge:
+    clamav: 48h
 suspicious: deny
 unknown: deny
 default: approval
+expireAfter: 24h
 `
 
 // What a setting or a rule can say.
@@ -32,19 +35,24 @@ const (
 	approval  = "approval"
 	review    = "review"
 	deny      = "deny"
+	ignore    = "ignore" // the age of signatures
 )
+
+const maxExpireAfter = 10 * 365 * 24 * time.Hour
 
 // Policy is a valid policy document. Only Parse makes one.
 type Policy struct {
 	Scanners struct {
-		Required        []string      `yaml:"required"`
-		MaxEvidenceAge  time.Duration `yaml:"maxEvidenceAge"`
-		MaxSignatureAge time.Duration `yaml:"maxSignatureAge"`
+		Required        []string          `yaml:"required"`
+		MaxEvidenceAge  time.Duration     `yaml:"maxEvidenceAge"`
+		MaxSignatureAge map[string]string `yaml:"maxSignatureAge"` // by scanner, see signatureLimit
 	} `yaml:"scanners"`
 	Suspicious string `yaml:"suspicious"`
 	Unknown    string `yaml:"unknown"`
 	Rules      []rule `yaml:"rules"`
 	Default    string `yaml:"default"`
+
+	ExpireAfter time.Duration `yaml:"expireAfter"` // when a release ends, unless its releaser says something else
 }
 
 type rule struct {
@@ -59,6 +67,20 @@ type rule struct {
 
 // namesAudience reports whether the rule is about certain audiences only.
 func (r rule) namesAudience() bool { return len(r.AudienceGroups) > 0 || r.Uploader || r.Users }
+
+// signatureLimit says how old the signatures of a scanner may be, and whether that is enforced. Without a usable entry,
+// which Parse does not accept, it is enforced and no signatures are new enough.
+func (p *Policy) signatureLimit(scanner string) (limit time.Duration, enforced bool) {
+	value := p.Scanners.MaxSignatureAge[scanner]
+	if value == ignore {
+		return 0, false
+	}
+	limit, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, true
+	}
+	return limit, true
+}
 
 // Groups returns the names of all groups in the rules.
 func (p *Policy) Groups() []string {
@@ -176,12 +198,22 @@ func (p *Policy) check(e *InvalidError) {
 	if p.Scanners.MaxEvidenceAge <= 0 {
 		e.add("scanners.maxEvidenceAge", "Set a time such as 72h.")
 	}
-	if p.Scanners.MaxSignatureAge <= 0 {
-		e.add("scanners.maxSignatureAge", "Set a time such as 48h.")
+	for _, s := range p.Scanners.Required {
+		if limit, enforced := p.signatureLimit(s); enforced && limit <= 0 {
+			e.add("scanners.maxSignatureAge."+s, "Set a time such as 48h, or ignore.")
+		}
+	}
+	for _, s := range slices.Sorted(maps.Keys(p.Scanners.MaxSignatureAge)) {
+		if !slices.Contains(p.Scanners.Required, s) {
+			e.add("scanners.maxSignatureAge."+s, "This scanner is not in scanners.required.")
+		}
 	}
 	oneOf("suspicious", p.Suspicious, deny, review)
 	oneOf("unknown", p.Unknown, deny, review)
 	oneOf("default", p.Default, approval, deny)
+	if p.ExpireAfter < time.Hour || p.ExpireAfter > maxExpireAfter {
+		e.add("expireAfter", "Set a time from 1h to 87600h, such as 24h.")
+	}
 	names := map[string]bool{}
 	for i, r := range p.Rules {
 		at := fmt.Sprintf("rules[%d].", i)

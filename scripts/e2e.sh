@@ -104,7 +104,7 @@ once -e PACKSTATION_DATABASE_MIGRATION_URL='postgres://packstation_owner:e2e@db/
 once "$IMAGE" init --admin-group research/admins
 once "$IMAGE" grant --role submitter --group research
 # The signatures in the image are as old as the image. A real installation updates them.
-sql packstation -c "INSERT INTO policy_versions (version, document) SELECT version + 1, regexp_replace(document, 'maxSignatureAge: [0-9]+h', 'maxSignatureAge: 87600h') FROM policy_versions"
+sql packstation -c "INSERT INTO policy_versions (version, document) SELECT version + 1, regexp_replace(document, 'clamav: [0-9]+h', 'clamav: ignore') FROM policy_versions"
 
 start main --network "$name-data" --network "$name-scan" -p 127.0.0.1::8080 "${main[@]}" "$IMAGE" serve
 url=http://$(podman port "$name-main" 8080/tcp)
