@@ -119,6 +119,7 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /access/users/{id}/code", u.page(u.renewCode))
 	mux.HandleFunc("POST /access/users/{id}/block", u.page(u.blockUser(true)))
 	mux.HandleFunc("POST /access/users/{id}/unblock", u.page(u.blockUser(false)))
+	mux.HandleFunc("POST /access/users/{id}/reset", u.page(u.resetSignIns))
 	mux.HandleFunc("GET /access/accounts", u.page(u.showAccounts))
 	mux.HandleFunc("GET /access/accounts/new", u.page(u.showAccountForm))
 	mux.HandleFunc("POST /access/accounts/new", u.page(u.createAccount))
