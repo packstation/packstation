@@ -74,15 +74,25 @@ func hostUser() string {
 }
 
 func newInitCommand() *cobra.Command {
-	var group, name string
+	var group, name, worker, tokenFile string
 	cmd := hostCommand(&cobra.Command{
-		Use:   "init (--admin-group NAME | --admin-user NAME)",
+		Use:   "init (--admin-group NAME | --admin-user NAME) [--worker NAME]",
 		Short: "prepare a new installation",
-		Long:  "Create the default policy, and the CA for workers and the key for local users if keysDir is set, and grant the admin role to a group of the identity provider, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy, CA and key.",
+		Long:  "Create the default policy, and the CA for workers and the key for local users if keysDir is set, and grant the admin role to a group of the identity provider, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy, CA and key.\nWith --worker, it also registers a worker with the scanners that the policy requires, and prints its join token. The token works once and for one hour.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if group == "" && name == "" {
 			return errors.New("--admin-group or --admin-user cannot be empty")
+		}
+		if cmd.Flags().Changed("worker") {
+			if !component.ValidName(worker) {
+				return errors.New("--worker: use 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and start with a letter or digit")
+			}
+			if cfg.KeysDir == "" {
+				return errors.New("--worker: set internal.listen and keysDir, because workers cannot join without them")
+			}
+		} else if tokenFile != "" {
+			return errors.New("--join-token-file needs --worker")
 		}
 		if len(cfg.Providers()) > 0 {
 			if err := cfg.CheckProviders(); err != nil {
@@ -91,6 +101,7 @@ func newInitCommand() *cobra.Command {
 		}
 		var g access.Grant
 		var code, keys string
+		var token component.Token
 		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
 			if name != "" {
 				g, code, err = access.InitLocal(ctx, tx, name, by)
@@ -103,9 +114,15 @@ func newInitCommand() *cobra.Command {
 			if err := policy.Init(ctx, tx, by); err != nil {
 				return err
 			}
-			keys, err = createKeys(ctx, tx, cfg) // last, because it cannot be rolled back
+			if keys, err = createKeys(ctx, tx, cfg); err != nil || worker == "" { // late, because it cannot be rolled back
+				return err
+			}
+			token, err = firstWorker(ctx, tx, cfg.KeysDir, worker, tokenFile, by)
 			return err
 		})
+		if err != nil && token.Value != "" && tokenFile != "" { // nothing was saved, and the next attempt creates the file again
+			err = errors.Join(err, os.Remove(tokenFile))
+		}
 		if errors.Is(err, access.ErrUsernameTaken) {
 			user, err := access.FindLocalUser(ctx, db, name)
 			if err != nil {
@@ -117,6 +134,9 @@ func newInitCommand() *cobra.Command {
 			return err
 		}
 		fmt.Fprint(cmd.OutOrStdout(), keys)
+		if worker != "" {
+			showJoinToken(cmd, worker, tokenFile, token)
+		}
 		if name != "" {
 			fmt.Fprintf(cmd.OutOrStdout(), "the local user %q (%s) is an admin now (%s)\n", name, g.User.ID, g.ID)
 			showSetupCode(cmd, code)
@@ -130,9 +150,47 @@ func newInitCommand() *cobra.Command {
 	})
 	cmd.Flags().StringVar(&group, "admin-group", "", "group of the first admins, exactly as the identity provider names it, with its groupPrefix in front")
 	cmd.Flags().StringVar(&name, "admin-user", "", "username of a new local user, for an installation without an identity provider")
+	cmd.Flags().StringVar(&worker, "worker", "", "name of a first worker, with the scanners that the policy requires")
+	cmd.Flags().StringVar(&tokenFile, "join-token-file", "", "write the join token of the worker to this new file and do not print it")
 	cmd.MarkFlagsOneRequired("admin-group", "admin-user")
 	cmd.MarkFlagsMutuallyExclusive("admin-group", "admin-user")
 	return cmd
+}
+
+// firstWorker registers a worker with the scanners of the policy in force. It writes the join token to tokenFile, if that is
+// set, and never replaces a file. It returns a token only if it has created the file.
+func firstWorker(ctx context.Context, tx pgx.Tx, keysDir, name, tokenFile string, by audit.Source) (component.Token, error) {
+	ca, err := pki.Load(filepath.Join(keysDir, pki.File))
+	if err != nil {
+		return component.Token{}, fmt.Errorf("keysDir: %w", err)
+	}
+	current, err := policy.Current(ctx, tx)
+	if err != nil {
+		return component.Token{}, err
+	}
+	p, err := policy.Parse(current.Document)
+	if err != nil {
+		return component.Token{}, fmt.Errorf("%s: %w", current.Name(), err)
+	}
+	_, token, err := component.AddWorker(ctx, tx, name, p.Scanners.Required, pki.Fingerprint(ca.Certificate), by)
+	if err != nil {
+		return component.Token{}, fmt.Errorf("--worker %s: %w", name, err)
+	}
+	if tokenFile != "" {
+		if err := pki.CreatePrivate(tokenFile, []byte(token.Value+"\n")); err != nil {
+			return component.Token{}, fmt.Errorf("--join-token-file: %w", err)
+		}
+	}
+	return token, nil
+}
+
+func showJoinToken(cmd *cobra.Command, worker, file string, token component.Token) {
+	const valid = "It is valid for one hour and one use"
+	if file != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "registered the worker %q, its join token is in %s\n%s.\n", worker, file, valid)
+		return
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "registered the worker %q\njoin token: %s\n%s, and is not shown again.\n", worker, token.Value, valid)
 }
 
 // rememberProvider makes sure that the members of the first admin group can sign in, unless there is an admin already.

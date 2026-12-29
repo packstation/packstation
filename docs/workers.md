@@ -16,6 +16,12 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   -d '{"kind": "worker", "name": "scanner-1", "scanners": ["clamav"]}' | jq
 ```
 
+**With the first admin,** add `--worker` to `packstation init`. It registers a worker with the scanners that the policy requires, and prints the join token. With `--join-token-file`, it writes the token to a new file instead:
+
+```bash
+packstation init --admin-user ada --worker scanner-1
+```
+
 - The names of the scanners must match the policy. A worker only gets jobs for its own scanners.
 - The name and the scanners cannot be changed. Remove the worker and register it again.
 - A join token works once and for one hour.
