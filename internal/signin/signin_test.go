@@ -413,6 +413,73 @@ func TestLimitsShowNothing(t *testing.T) {
 	p.want("somebody else", "eve", right, "", "198.51.100.2", "ok")
 }
 
+// An attempt that is not checked says how long the wait really is, and the same for a username that does not exist.
+func TestLongerWait(t *testing.T) {
+	p := newPlace(t)
+	known := p.want("eve", "eve", right, "", "192.0.2.1", "ok").Known
+	wait := func(username, known, ip string) time.Duration {
+		_, err := p.SignIn(t.Context(), Attempt{Username: username, Password: "x", Known: known}, audit.Source{IP: ip, CorrelationID: "corr"})
+		if e := (*WaitError)(nil); errors.As(err, &e) {
+			return e.Wait
+		}
+		return 0
+	}
+	for i, name := range []string{"jane", "nobody"} {
+		stranger, employee := fmt.Sprintf("192.0.2.%d", 10+i), fmt.Sprintf("192.0.2.%d", 20+i)
+		for range attempts.Free {
+			p.signIn(name, "x", "", stranger)
+		}
+		if got := wait(name, "", stranger); got < 59*time.Minute || got > time.Hour {
+			t.Errorf("%s: %s", name, got)
+		}
+		for range attempts.Free {
+			p.signIn(name, "x", known, employee)
+		}
+		if got := wait(name, known, employee); got < 59*time.Minute || got > time.Hour {
+			t.Errorf("%s, in the browser of somebody else: %s", name, got)
+		}
+		p.start("d1", nil)
+	}
+
+	// The wait for the username is almost over, but the short one is not.
+	for _, name := range []string{"jane", "nobody"} {
+		var later time.Duration
+		p.start("d1", func() time.Time { return time.Now().Add(later) })
+		for range attempts.Free {
+			p.signIn(name, "x", "", "192.0.2.30")
+		}
+		later = time.Hour - 3*time.Second
+		_, err := p.SignIn(t.Context(), Attempt{Username: name, Password: "x"}, audit.Source{IP: "192.0.2.30", CorrelationID: "corr"})
+		if no := (*RefusedError)(nil); !errors.As(err, &no) || no.Wait < 8*time.Second || no.Wait > 10*time.Second {
+			t.Errorf("%s, at the end of the wait: %v, %+v", name, err, no)
+		}
+	}
+	p.start("d1", nil)
+
+	// The longer wait only shows where this username was tried.
+	p.step = time.Nanosecond
+	for range attempts.Free {
+		for _, name := range []string{"jane", "nobody"} {
+			p.signIn(name, "x", "", "192.0.2.40")
+			p.signIn(name, "x", known, "192.0.2.41")
+		}
+	}
+	for i := range 100 {
+		p.signIn(fmt.Sprintf("nobody%d", i), "x", "", "198.51.100.1")
+	}
+	for range attempts.Free {
+		p.signIn("other", "x", known, "198.51.100.2")
+	}
+	for _, name := range []string{"jane", "nobody", "somebody"} {
+		if got := wait(name, "", "198.51.100.1"); got <= 0 || got > 5*time.Second {
+			t.Errorf("%s, from another network: %s", name, got)
+		}
+		if got := wait(name, known, "198.51.100.2"); got <= 0 || got > 5*time.Second {
+			t.Errorf("%s, in another browser: %s", name, got)
+		}
+	}
+}
+
 func TestKnownBrowser(t *testing.T) {
 	p := newPlace(t)
 	janes := p.want("jane", "jane", right, "", "192.0.2.1", "ok").Known

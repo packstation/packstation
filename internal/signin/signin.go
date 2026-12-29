@@ -169,13 +169,20 @@ func (s *Users) SignIn(ctx context.Context, try Attempt, by audit.Source) (Resul
 		return Result{}, err
 	}
 	r, err := s.signIn(ctx, try, by, rules, browser, known, limits, strangers)
+	// The longer wait, as in a refusal. It only shows where this username was tried: the first of strangers is the counter for
+	// this username from this network. Anybody else gets the short one.
+	if short := (*WaitError)(nil); errors.As(err, &short) && s.memory.Waiting(strangers[:1]) > 0 {
+		short.Wait = max(short.Wait, s.names.Wait(try.Username, known, rules))
+	}
 	no := (*RefusedError)(nil)
 	if !errors.As(err, &no) {
 		end(nil)
 		return r, err
 	}
 	// A valid cookie counts here, also if it is for somebody else: only the entry could tell, and that must not show.
-	no.Wait = s.names.Failed(try.Username, known, rules)
+	if no.Wait = s.names.Failed(try.Username, known, rules); no.Wait > 0 {
+		no.Wait = max(no.Wait, s.memory.Waiting(limits))
+	}
 	s.pause(began)
 	end(no) // after the pause: the second click gets the answer at the same time
 	return Result{}, no

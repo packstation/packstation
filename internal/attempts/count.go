@@ -151,10 +151,7 @@ type typed struct {
 func (n *Names) Failed(name string, known bool, r Rules) time.Duration {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	now := time.Now()
-	if n.Now != nil {
-		now = n.Now()
-	}
+	now := n.now()
 	if n.all == nil {
 		n.all = map[key]typed{}
 	}
@@ -166,7 +163,7 @@ func (n *Names) Failed(name string, known bool, r Rules) time.Duration {
 			}
 		}
 	}
-	k := keyOf("typed", strings.ToLower(name))
+	k := typedKey(name)
 	t, counted := n.all[k]
 	if (!counted || !known && t.strangers.used == 0) && len(n.all) >= maxTypedNames { // then the page says nothing, for all new names alike
 		return 0
@@ -178,12 +175,34 @@ func (n *Names) Failed(name string, known bool, r Rules) time.Duration {
 		}
 	}
 	add(&t.all)
-	shown := &t.all
 	if !known {
 		add(&t.strangers)
-		shown = &t.strangers
 	}
 	n.all[k] = t
+	return t.wait(now, known, r)
+}
+
+// Wait returns what Failed has returned for this name, less the time since then. It counts nothing.
+func (n *Names) Wait(name string, known bool, r Rules) time.Duration {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.all[typedKey(name)].wait(n.now(), known, r)
+}
+
+func (n *Names) now() time.Time {
+	if n.Now != nil {
+		return n.Now()
+	}
+	return time.Now()
+}
+
+func typedKey(name string) key { return keyOf("typed", strings.ToLower(name)) }
+
+func (t typed) wait(now time.Time, known bool, r Rules) time.Duration {
+	shown := t.all
+	if !known {
+		shown = t.strangers
+	}
 	if _, ok := shown.add(now, r, known); ok {
 		return 0
 	}
