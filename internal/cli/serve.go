@@ -93,7 +93,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 			ldap.report(err)
 		}
 	}
-	providers, providersUp, err := useProviders(starting, db, cfg, ldap, ldapID, log)
+	providers, providersUp, refused, err := useProviders(starting, db, cfg, ldap, ldapID, log)
 	if err != nil {
 		return err
 	}
@@ -189,6 +189,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	}
 	tokens := verifiers(providers, cfg.Auth.Proxy, log)
 	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Releases: releases, Ready: ready, Proxies: proxies, Log: log}
+	options.SignInSources = signInSources(cfg, ldap, refused)
 	if options.Browsers = browsers(cfg, providers, tokens, db, log); key != nil {
 		address, _ := url.Parse(cfg.UI.PublicURL) // it was checked
 		if options.Local, err = local.New(db, options.Browsers.Sessions, key, address.Hostname(), nil); err != nil {
@@ -210,7 +211,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		values.Lookups, values.Outdated, values.Passwords = ldap.lookups, ldap.sources.Outdated, ldap.checks
 		background.Go(func() {
 			ldap.run(backgroundCtx, directoryPause, func(ctx context.Context, id string) error {
-				_, _, err := useProviders(ctx, db, cfg, ldap, id, slog.New(slog.DiscardHandler)) // the others were logged at the start
+				_, _, _, err := useProviders(ctx, db, cfg, ldap, id, slog.New(slog.DiscardHandler)) // the others were logged at the start
 				return err
 			})
 		})
@@ -325,27 +326,27 @@ func watchCA(ctx context.Context, ca *pki.CA, log *slog.Logger) {
 }
 
 // useProviders records which identity providers are in use, and returns them. If one does not fit to the database, only its
-// users cannot sign in. up has all of them by their ID.
+// users cannot sign in. up has all of them by their ID, and refused has the reasons by issuer.
 //
 // ldap can be nil. ldapID is empty if it has not answered.
-func useProviders(ctx context.Context, db *pgxpool.Pool, cfg config.Config, ldap *ldapDirectory, ldapID string, log *slog.Logger) (used []config.AdditionalProvider, up map[string]bool, err error) {
+func useProviders(ctx context.Context, db *pgxpool.Pool, cfg config.Config, ldap *ldapDirectory, ldapID string, log *slog.Logger) (used []config.AdditionalProvider, up map[string]bool, refused map[string]error, err error) {
 	inPolicy, err := policyGroups(ctx, db)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	all := configured(cfg)
 	if ldap != nil {
 		all = append(all, ldap.provider(ldapID))
 	}
-	refused, err := access.UseProviders(ctx, db, inPolicy, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}, all...)
+	refused, err = access.UseProviders(ctx, db, inPolicy, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: rand.Text()}, all...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if replaced := (*access.ReplacedError)(nil); errors.As(refused[ldapID], &replaced) {
 		ldap.log.Warn("the LDAP directory was replaced by another one. It takes over at its first sign-in. The users, groups and roles of the previous one don't apply to it. If it is a copy of the previous one, run packstation move-sign-in and restart the server.",
 			"previous", replaced.Previous, "directory", ldapID)
 	} else if err := refused[ldapID]; err != nil {
-		return nil, nil, fmt.Errorf("auth.ldap: %w", err)
+		return nil, nil, nil, fmt.Errorf("auth.ldap: %w", err)
 	}
 	up = map[string]bool{}
 	for _, p := range cfg.Providers() {
@@ -372,13 +373,13 @@ func useProviders(ctx context.Context, db *pgxpool.Pool, cfg config.Config, ldap
 				"setting", setting+".groupPrefix", "configured", p.GroupPrefix, "error", why)
 		}
 	}
-	return used, up, nil
+	return used, up, refused, nil
 }
 
 // configured returns the identity providers in the configuration.
 func configured(cfg config.Config) (all []access.Provider) {
 	for _, p := range cfg.Providers() {
-		all = append(all, access.Provider{Issuer: p.Issuer, Claim: p.UserIDClaim, Prefix: p.GroupPrefix, Separate: p.WithoutEmail == config.Separate, Everyone: p.Everyone})
+		all = append(all, access.Provider{Issuer: p.Issuer, Name: shownName(p.OIDC), Claim: p.UserIDClaim, Prefix: p.GroupPrefix, Separate: p.WithoutEmail == config.Separate, Everyone: p.Everyone})
 	}
 	return all
 }

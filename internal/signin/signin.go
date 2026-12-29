@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -97,7 +98,17 @@ type Users struct {
 	entries  attempts.Entries
 	events   *events
 	searched sync.Map      // IDs of groups that takeOver has not found, until a restart. With many, it needs more than one sign-in.
+	copied   atomic.Int64  // see CopySince, in seconds
 	step     time.Duration // failureStep, shorter in tests
+}
+
+// CopySince returns when Packstation noticed that this directory is a copy of the previous one, so that nobody can sign in
+// before packstation move-sign-in. It is zero if it did not notice that.
+func (s *Users) CopySince() time.Time {
+	if at := s.copied.Load(); at != 0 {
+		return time.Unix(at, 0)
+	}
+	return time.Time{}
 }
 
 // New returns the sign-in for the users of a directory.
@@ -399,6 +410,7 @@ func (s *Users) takeOver(ctx context.Context, by audit.Source, run func(change f
 		}
 		if found != "" {
 			s.Log.Error("nobody can sign in with the directory, because it is a copy of the previous one. Run packstation move-sign-in and restart the server.", "group", s.Provider.Prefix+found, "directory", s.Provider.Issuer)
+			s.copied.CompareAndSwap(0, time.Now().Unix())
 			return unavailable(ErrCopy)
 		}
 		err = run(func(tx pgx.Tx) error {
@@ -412,6 +424,9 @@ func (s *Users) takeOver(ctx context.Context, by audit.Source, run func(change f
 			}
 			return access.TakeOver(ctx, tx, s.Provider, groups, p.RulesByGroup(), by)
 		})
+		if err == nil {
+			s.copied.Store(0) // the group was removed from it
+		}
 		if !errors.Is(err, access.ErrNotSearched) {
 			return err
 		}

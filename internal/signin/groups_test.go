@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -94,9 +95,19 @@ func TestAddAGroupAfterAnotherDirectory(t *testing.T) {
 	}
 
 	p = replaced(t)
+	if at := p.CopySince(); !at.IsZero() {
+		t.Errorf("a copy since %v, before anything was searched", at)
+	}
 	p.dir.groups = append(p.dir.groups, "g1")
 	if _, runs, err := p.add("ldap:g2", ""); !errors.Is(err, ErrCopy) || !errors.Is(err, ErrUnavailable) || runs != 0 || p.text(holder) != "d1" {
 		t.Errorf("a copy: %d runs, %v, %s", runs, err, p.text(holder))
+	}
+	if at := p.CopySince(); time.Since(at) > time.Minute {
+		t.Errorf("a copy since %v", at)
+	}
+	p.dir.groups = []string{"g2"}
+	if _, _, err := p.add("ldap:g2", ""); err != nil || !p.CopySince().IsZero() {
+		t.Errorf("without the group: %v, a copy since %v", err, p.CopySince())
 	}
 
 	// The change is one transaction: if the group cannot be added, the previous directory stays.

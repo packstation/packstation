@@ -910,6 +910,9 @@ func TestAttributesThatAreMissing(t *testing.T) {
 	if l, err := d.Lockout(t.Context()); err != nil || l != (directory.Lockout{Threshold: 5, Window: 30 * time.Minute}) {
 		t.Errorf("%+v, %v", l, err)
 	}
+	if l, err := d.Answers(t.Context()); err != nil || l == nil || *l != (directory.Lockout{Threshold: 5, Window: 30 * time.Minute}) {
+		t.Errorf("answers: %+v, %v", l, err)
+	}
 	for name, values := range map[string][]string{"objectGUID": {"short"}, "objectSid": {"x"}, "userAccountControl": {"x"}, "accountExpires": {"", "-1"}, "tokenGroups": {"x", sid(21, 1)[:11]}} {
 		for _, value := range append(values, "missing") {
 			_, u, groups, err := read(func(user, groups, _ attributes) {
@@ -935,9 +938,12 @@ func TestAttributesThatAreMissing(t *testing.T) {
 		if l, err := d.Lockout(t.Context()); !errors.Is(err, directory.ErrLockoutUnknown) {
 			t.Errorf("%s: %+v, %v", name, l, err)
 		}
+		if l, err := d.Answers(t.Context()); err != nil || l != nil {
+			t.Errorf("%s: answers %+v, %v", name, l, err)
+		}
 	}
 	d, _, _, _ = read(func(_, _, top attributes) { top["lockOutObservationWindow"] = []string{"-9223372036854775808"} })
-	if l, err := d.Lockout(t.Context()); err != nil || l.Window < 1000*time.Hour {
+	if l, err := d.Lockout(t.Context()); err != nil || l.Window != directory.ForEver {
 		t.Errorf("a window that never ends: %+v, %v", l, err)
 	}
 }

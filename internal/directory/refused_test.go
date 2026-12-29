@@ -453,3 +453,29 @@ func TestOneAttemptAfterTheQuietTime(t *testing.T) {
 		}
 	}
 }
+
+func TestAnswers(t *testing.T) {
+	s := serve(t, "ldaps", "localhost")
+	r := attempts.SearchAccounts{DB: dbtest.New(t), Quiet: time.Hour}
+	d := restarted(t, r, "search password", s)
+	if l, err := d.Answers(t.Context()); err != nil || l != nil {
+		t.Errorf("another directory than Active Directory: %+v, %v", l, err)
+	}
+	refusesAll(s)
+	d.SetPassword("wrong")
+	_, err := d.Answers(t.Context())
+	if next := time.Until(directory.NextTry(err)); !errors.Is(err, directory.ErrSearchAccount) || next < 23*time.Hour || next > 25*time.Hour { // a day, because its rule was never read
+		t.Errorf("refused: %v, again in %v", err, next)
+	}
+	sent := searches(s)
+	if _, err := d.Answers(t.Context()); !errors.Is(err, directory.ErrSearchAccount) || searches(s) != sent {
+		t.Errorf("the refused password was sent again: %v", err)
+	}
+	d.SetPassword("")
+	if _, err := d.Answers(t.Context()); !errors.Is(err, directory.ErrSearchAccount) || !directory.NextTry(err).IsZero() {
+		t.Errorf("no password: %v", err)
+	}
+	if !directory.NextTry(directory.ErrNoAnswer).IsZero() {
+		t.Error("another error has a time")
+	}
+}

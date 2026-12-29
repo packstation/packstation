@@ -257,6 +257,9 @@ func TestActiveDirectory(t *testing.T) {
 		if got, err := d.Lockout(t.Context()); err != nil || got != want {
 			t.Errorf("%+v, %v; want %+v", got, err, want)
 		}
+		if got, err := d.Answers(t.Context()); err != nil || got == nil || *got != want {
+			t.Errorf("answers: %+v, %v; want %+v", got, err, want)
+		}
 	}
 	admin.set(base, "lockoutThreshold", "0")
 

@@ -141,7 +141,7 @@ func TakeOver(ctx context.Context, tx pgx.Tx, p Provider, searched []string, inP
 	if _, err := change(ctx, tx, previous, p.Issuer, true, inPolicy, by); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE sources SET claim = $2, separate = $3, everyone = $4 WHERE issuer = $1", p.Issuer, p.Claim, p.Separate, p.Everyone); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE sources SET claim = $2, separate = $3, everyone = $4, configured_name = nullif($5, '') WHERE issuer = $1", p.Issuer, p.Claim, p.Separate, p.Everyone, p.Name); err != nil {
 		return fail(err)
 	}
 	return nil
@@ -155,7 +155,7 @@ func AddGroup(ctx context.Context, tx pgx.Tx, p Provider, name, displayName stri
 	if err := lockGroups(ctx, tx); err != nil {
 		return fail(err)
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO sources (issuer, prefix, directory) VALUES ($1, $2, true) ON CONFLICT DO NOTHING", p.Issuer, p.Prefix); err != nil {
+	if _, err := tx.Exec(ctx, "INSERT INTO sources (issuer, prefix, directory, configured_name) VALUES ($1, $2, true, nullif($3, '')) ON CONFLICT DO NOTHING", p.Issuer, p.Prefix, p.Name); err != nil {
 		return fail(err)
 	}
 	var holds bool

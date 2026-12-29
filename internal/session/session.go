@@ -122,6 +122,12 @@ func (m *Sessions) Ends(s Session) (idle, latest time.Time) {
 	return idle, latest
 }
 
+// Oldest returns when a session that is still open was created, and when it had its last request, at the earliest.
+func (m *Sessions) Oldest() (created, seen time.Time) {
+	now := m.now()
+	return now.Add(-m.Max), now.Add(-m.Idle)
+}
+
 // Open returns the session with this ID and a token that is valid now. The error is auth.ErrUnavailable if that needs
 // the provider and it does not answer. background marks a request that the person did not make.
 func (m *Sessions) Open(ctx context.Context, id string, background bool) (Session, error) {

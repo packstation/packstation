@@ -47,6 +47,8 @@ type Options struct {
 	// It needs Browsers and Directories.
 	DirectoryUsers func() *signin.Users
 	DirectoryName  string // on the sign-in page
+	// SignInSources returns the configured identity providers and directories with their state. It must not wait for anything.
+	SignInSources func() []SignInSource
 	// CA is nil if there is no internal port, so no component can join.
 	CA *pki.CA
 	// Submissions are the uploaded files.
@@ -102,6 +104,7 @@ func (a *api) routes() []route {
 		{pattern: "DELETE /api/v1/session", public: a.answer(a.signOut)},
 
 		{pattern: "GET /api/v1/me", action: "user.read", handler: a.me},
+		{pattern: "GET /api/v1/sign-in-sources", action: "sign_in_source.list", handler: a.listSignInSources, needs: []access.Permission{access.AccessManage}},
 		{pattern: "GET /api/v1/users", action: "user.list", query: []string{"q", "source", "group", "limit", "cursor"}, handler: a.searchUsers, needs: []access.Permission{access.SubmissionsRelease, access.AuditRead, access.AccessManage}},
 		{pattern: "PATCH /api/v1/users/{id}", action: "user.block", handler: a.updateUser, needs: []access.Permission{access.AccessManage}},
 		{pattern: "GET /api/v1/users/{id}/access", action: "user.read_access", handler: a.userAccess, needs: []access.Permission{access.AccessManage}},

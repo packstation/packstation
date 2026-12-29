@@ -451,3 +451,12 @@ func (e *waitError) Error() string {
 }
 
 func (e *waitError) Unwrap() error { return ErrSearchAccount }
+
+// NextTry returns when the directory gets the password of the search account again after an ErrSearchAccount. It is zero if
+// only another password helps.
+func NextTry(err error) time.Time {
+	if e := (*waitError)(nil); errors.As(err, &e) && time.Until(e.next) <= forEver/2 {
+		return e.next
+	}
+	return time.Time{}
+}

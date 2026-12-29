@@ -31,6 +31,9 @@ type network struct {
 	refuse bool
 	sent   []string // the passwords of the search account
 	asked  int
+	probes int            // see Answers
+	silent bool           // no answer before the end of the context
+	read   error          // for each user
 	open   map[string]int // directories by ID that were not closed
 }
 
@@ -67,6 +70,37 @@ func (f *fakeServer) Identities(context.Context) (map[string][]string, []error, 
 		return nil, nil, directory.ErrSearchAccount
 	}
 	return found, silent, nil
+}
+
+func (f *fakeServer) Read(context.Context, string) (directory.User, []string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return directory.User{}, nil, f.read
+}
+
+func (f *fakeServer) AnyGroup(context.Context, []string, func([]string)) (string, error) {
+	return "g1", nil
+}
+
+func (f *fakeServer) Answers(ctx context.Context) (*directory.Lockout, error) {
+	f.mu.Lock()
+	f.probes++
+	silent := f.silent
+	f.mu.Unlock()
+	if silent {
+		<-ctx.Done()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.refuse {
+		return nil, directory.ErrSearchAccount
+	}
+	for _, a := range f.Addresses {
+		if f.ids[a] == f.ID && ctx.Err() == nil {
+			return &directory.Lockout{Threshold: 5, Window: 30 * time.Minute}, nil
+		}
+	}
+	return nil, errors.Join(directory.ErrNoAnswer, ctx.Err())
 }
 
 func (f *fakeServer) SetPassword(password string) {
@@ -112,7 +146,7 @@ func newDirectoryTest(t *testing.T, db *pgxpool.Pool, n *network) *directoryTest
 }
 
 func (d *directoryTest) sources(ctx context.Context, id string) error {
-	_, _, err := useProviders(ctx, d.db, config.Config{}, d.ldapDirectory, id, d.ldapDirectory.log)
+	_, _, _, err := useProviders(ctx, d.db, config.Config{}, d.ldapDirectory, id, d.ldapDirectory.log)
 	return err
 }
 

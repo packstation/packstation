@@ -139,6 +139,9 @@ type Lockout struct {
 	Window    time.Duration
 }
 
+// ForEver is the Window of a directory that never forgets a wrong password.
+const ForEver time.Duration = 1<<63 - 1
+
 // Directory is an LDAP directory.
 type Directory struct {
 	Settings
@@ -348,18 +351,39 @@ func (d *Directory) Lockout(ctx context.Context) (l Lockout, err error) {
 	}
 	err = d.with(ctx, d.users, func(c *conn) error {
 		top, err := d.top(c)
-		if err != nil {
+		if err == nil {
+			l, err = lockout(top)
+		}
+		return err
+	})
+	return l, err
+}
+
+// lockout reads the rule from the top entry of an Active Directory.
+func lockout(top *ldap.Entry) (Lockout, error) {
+	threshold, ok := number(top, "lockoutThreshold")
+	window, ok2 := number(top, "lockOutObservationWindow")
+	if !ok || !ok2 || threshold < 0 || threshold > 1<<16 || window > 0 {
+		return Lockout{}, ErrLockoutUnknown
+	}
+	// It is a negative number of 100 nanoseconds. The lowest one means for ever.
+	l := Lockout{Threshold: int(threshold), Window: ForEver}
+	if window > -(1<<63-1)/100 {
+		l.Window = time.Duration(-window) * 100
+	}
+	return l, nil
+}
+
+// Answers checks that the directory answers and accepts the search account, with one small search. It also returns when the
+// directory locks an account, or nil if that is not known. It uses the connections of Read.
+func (d *Directory) Answers(ctx context.Context) (l *Lockout, err error) {
+	err = d.with(ctx, d.looks, func(c *conn) error {
+		top, err := d.top(c)
+		if err != nil || !d.ActiveDirectory {
 			return err
 		}
-		threshold, ok := number(top, "lockoutThreshold")
-		window, ok2 := number(top, "lockOutObservationWindow")
-		if !ok || !ok2 || threshold < 0 || threshold > 1<<16 || window > 0 {
-			return ErrLockoutUnknown
-		}
-		// It is a negative number of 100 nanoseconds. The lowest one means for ever.
-		l = Lockout{Threshold: int(threshold), Window: 1<<63 - 1}
-		if window > -(1<<63-1)/100 {
-			l.Window = time.Duration(-window) * 100
+		if known, err := lockout(top); err == nil {
+			l = &known
 		}
 		return nil
 	})
