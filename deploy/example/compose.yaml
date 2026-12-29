@@ -1,0 +1,7 @@
+# Your changes to the files in deploy/compose. Relative paths start in that directory, for example ../../site/nginx.conf.
+name: packstation # as in those files. With another name, Compose uses other volumes.
+
+# services:
+#   # For workers on other hosts. Use an address that the internet cannot reach.
+#   central:
+#     ports: ["10.0.0.5:9443:9443"]

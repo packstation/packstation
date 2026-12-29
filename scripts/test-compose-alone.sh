@@ -41,28 +41,23 @@ if ! probe "nc -z -w 3 $host $worker_port"; then
 fi
 echo "      the workers use the address $central_name ($central_address)"
 
-# What the guide tells to do on the host of a worker, in the directory compose
+# What the guide tells to do on the host of a worker
 ids=()
 for n in 1 2; do
   mkdir "$dir/host-$n"
   cp -r "$root/deploy" "$dir/host-$n/deploy"
-  cd "$dir/host-$n/deploy/compose"
-  cat >.env <<TEXT
-PACKSTATION_IMAGE=$IMAGE
-PACKSTATION_WORKER_URL=https://$central_name:$worker_port
-COMPOSE_PROJECT_NAME=$name-worker-$n
-TEXT
-  mkdir -m 700 secrets
+  cd "$dir/host-$n"
+  cp -r deploy/example site
+  cd site
+  chmod 700 secrets
+  parts worker
+  setting COMPOSE_PROJECT_NAME "$name-worker-$n"
+  setting PACKSTATION_IMAGE "$IMAGE"
+  setting PACKSTATION_CENTRAL_URL "https://$central_name:$worker_port"
   read -r id join <<<"$(register "scanner-$n")"
   ids+=("$id")
-  install -T -m 644 /dev/stdin secrets/join-token <<<"$join"
-  # For the test: only the new signatures, which take a third of the memory, and no downloads
-  cat >test-worker.yaml <<'TEXT'
-services:
-  signatures:
-    entrypoint: [sh, -c, "rm -f /var/lib/clamav/main* && cp /etc/clamav/packstation.* /var/lib/clamav/ && exec sleep infinity"]
-    stop_signal: SIGKILL
-TEXT
+  install -T -m 644 /dev/stdin secrets/worker/join-token <<<"$join"
+  { echo services: && no_downloads "$only_new"; } >compose.yaml
   workers="$workers $n"
   w "$n" up -d
 done
@@ -89,7 +84,7 @@ outside_names "$name-worker-1_scan" "$name-worker-1_gate"
 [ "$("$ENGINE" inspect "$(c ps -q database)" --format '{{.HostConfig.NetworkMode}}')" = none ] || fail "the database has a network"
 for s in worker gate clamav signatures; do
   "$ENGINE" inspect "$(w 1 ps -q "$s")" --format '{{range .Mounts}}{{println .Name .Source}}{{end}}' >"$dir/out"
-  ! grep -E "${name}_|$dir/deploy/" "$dir/out" || fail "$s has files of Central Packstation"
+  ! grep -E "${name}_|$dir/site/" "$dir/out" || fail "$s has files of Central Packstation"
 done
 echo "ok    a worker reaches Central Packstation only through the gate, and has no files of it"
 
@@ -149,8 +144,7 @@ echo "ok    a worker goes on after a restart"
 curl -fsS -o /dev/null -X DELETE -H "Authorization: Bearer $(token ada)" "$url/api/v1/components/${ids[0]}"
 wait_for 30 "the removed worker is refused" logs 1 'not registered any more'
 read -r _ join <<<"$(register scanner-3)"
-cd "$dir/host-1/deploy/compose"
-echo "$join" >secrets/join-token
+echo "$join" >"$dir/host-1/site/secrets/worker/join-token"
 w 1 restart worker
 scan
 echo "ok    a new worker replaces a removed one"
@@ -158,3 +152,6 @@ echo "ok    a new worker replaces a removed one"
 [ "$(running)" = "$before" ] || fail "Central Packstation was started again"
 [ ! -s "$dir/away" ] || fail "Central Packstation did not answer at $(tr '\n' ' ' <"$dir/away")"
 echo "ok    Central Packstation kept running and answered all the time"
+for n in deploy host-1/deploy host-2/deploy; do
+  diff -r "$root/deploy" "$dir/$n" || fail "the test has changed a file that an update replaces"
+done

@@ -126,6 +126,39 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestClientSecretFile(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	one, two := write("one", "geheim-1\n"), write("two", "geheim-2\n")
+	const name = "PACKSTATION_OIDC_CLIENT_SECRET"
+	for what, tt := range map[string]struct {
+		oidc      string
+		env       map[string]string
+		want, err string
+	}{
+		"from the file":              {"clientSecretFile: " + one, nil, "geheim-1", ""},
+		"a variable comes first":     {"clientSecretFile: " + one, map[string]string{name: "geheim-3"}, "geheim-3", ""},
+		"so does one with a file":    {"clientSecretFile: " + one, map[string]string{name + "_FILE": two}, "geheim-2", ""},
+		"and the other is not read":  {"clientSecretFile: /not-there", map[string]string{name + "_FILE": two}, "geheim-2", ""},
+		"missing":                    {"clientSecretFile: /not-there", nil, "", "auth.oidc: clientSecretFile"},
+		"both":                       {"clientSecretFile: " + one + ", clientSecret: geheim-4", nil, "", "not both"},
+		"the secret instead of file": {"clientSecretFile: geheim-5", nil, "", "auth.oidc: clientSecretFile"},
+	} {
+		cfg, err := Load(write("packstation.yaml", "auth: {oidc: {"+tt.oidc+"}}\n"), func(k string) (string, bool) { v, ok := tt.env[k]; return v, ok })
+		if tt.err == "" && (err != nil || cfg.Auth.OIDC.ClientSecret != tt.want) {
+			t.Errorf("%s: got %q, %v", what, cfg.Auth.OIDC.ClientSecret, err)
+		} else if tt.err != "" && (err == nil || !strings.Contains(err.Error(), tt.err) || strings.Contains(err.Error(), "geheim")) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}
+
 func TestAdditionalProviders(t *testing.T) {
 	dir := t.TempDir()
 	secretFile, file := filepath.Join(dir, "secret"), filepath.Join(dir, "packstation.yaml")
@@ -146,7 +179,7 @@ func TestAdditionalProviders(t *testing.T) {
 	}
 	want := []AdditionalProvider{
 		{ID: "default", OIDC: OIDC{Issuer: "https://sso", APIAudiences: []string{"a"}, UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes, Name: "Example Corp", Everyone: new(true)}},
-		{ID: "partner", ClientSecretFile: secretFile, OIDC: OIDC{Issuer: "https://b", APIAudiences: []string{"b"}, UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes, GroupPrefix: "partner:", ClientID: "ui", ClientSecret: "geheim", Everyone: new(false)}},
+		{ID: "partner", OIDC: OIDC{ClientSecretFile: secretFile, Issuer: "https://b", APIAudiences: []string{"b"}, UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes, GroupPrefix: "partner:", ClientID: "ui", ClientSecret: "geheim", Everyone: new(false)}},
 		{ID: "2", OIDC: OIDC{Issuer: "https://c", APIAudiences: []string{"c"}, UserIDClaim: "oid", GroupsClaim: "roles", Scopes: []string{"openid"}, GroupPrefix: "2:", Name: "C", WithoutEmail: "separate", Everyone: new(true)}},
 	}
 	if got := cfg.Providers(); !reflect.DeepEqual(got, want) {

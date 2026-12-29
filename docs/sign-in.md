@@ -57,11 +57,12 @@ Users open `/sign-in` and sign in at the provider. The browser then has a sessio
     auth:
       oidc:
         clientId: packstation-ui
+        clientSecretFile: /etc/packstation/secrets/oidc-client-secret
     ui:
       publicUrl: https://packstation.example.org
     ```
 
-4. **Set the client secret** in `PACKSTATION_OIDC_CLIENT_SECRET`.
+4. **Save the client secret** in this file. With Compose and `podman kube play`, it is `site/secrets/central/oidc-client-secret`.
 5. **Give Packstation its own host name.** Browsers send cookies to all ports of a host, so another service there would receive the session cookie.
 6. **Check the tokens of this client.** Its access tokens need the audience of Packstation and the groups, and its ID tokens need the claim in `auth.oidc.userIdClaim`.
 
@@ -108,7 +109,7 @@ auth:
       issuer: https://login.northwind.example
       apiAudiences: [packstation]
       clientId: packstation-ui
-      clientSecretFile: /etc/packstation/partner-secret
+      clientSecretFile: /etc/packstation/secrets/partner-secret
       groupPrefix: "partner:"
       everyone: false
 ```

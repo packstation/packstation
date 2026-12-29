@@ -1,5 +1,5 @@
-# Central Packstation with its database and nginx. See docs/deployment.md. Set PACKSTATION_IMAGE, for example in a file .env next to
-# this one. Secrets are files in the directory secrets. They are volumes, because files under "secrets:" get no label for SELinux.
+# Central Packstation with its database and nginx. See docs/deployment.md. Do not change this file: an update replaces it. Your
+# settings are in the directory site, see deploy/example. Secrets are volumes, because files under "secrets:" get no label for SELinux.
 name: packstation
 
 x-locked: &locked
@@ -21,7 +21,7 @@ services:
     depends_on: [central]
     volumes:
       - ../nginx.conf:/etc/nginx/conf.d/default.conf:ro,z
-      - ./secrets/tls:/etc/nginx/tls:ro,z
+      - ../../site/secrets/tls:/etc/nginx/tls:ro,z
       - web-socket:/run/packstation:ro
     tmpfs: ["/var/cache/nginx:size=16m,mode=1777", "/run:size=1m,mode=1777"]
     mem_limit: 256m
@@ -30,27 +30,25 @@ services:
 
   central:
     <<: *locked
-    image: ${PACKSTATION_IMAGE:?}
+    image: ${PACKSTATION_IMAGE:?set it in site/.env}
     command: serve
     environment:
       PACKSTATION_CONFIG: /etc/packstation/packstation.yaml
       PACKSTATION_LISTEN: unix:///run/packstation/http.sock
       PACKSTATION_INTERNAL_LISTEN: ":9443"
       PACKSTATION_KEYS_DIR: /var/lib/packstation/keys
-      PACKSTATION_LOCAL_KEY_FILE: /run/secrets/local-key
+      PACKSTATION_LOCAL_KEY_FILE: /etc/packstation/secrets/local-key
       PACKSTATION_QUARANTINE_PATH: /var/lib/packstation/quarantine
       PACKSTATION_RELEASE_PATH: /var/lib/packstation/release
       PACKSTATION_DATABASE_URL: *database-url
-      # PACKSTATION_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-secret
+      SSL_CERT_DIR: /etc/packstation/ca # in addition to the public CAs
     depends_on:
       migrate: {condition: service_completed_successfully}
-    # Only for workers on other hosts. Use an address that the internet cannot reach.
-    # ports: ["10.0.0.5:9443:9443"]
     networks: [public, central]
     volumes:
-      - ./packstation.yaml:/etc/packstation/packstation.yaml:ro,z
-      - ./secrets/local-key:/run/secrets/local-key:ro,z
-      # - ./secrets/oidc-client-secret:/run/secrets/oidc-client-secret:ro,z
+      - ../../site/packstation.yaml:/etc/packstation/packstation.yaml:ro,z
+      - ../../site/secrets/central:/etc/packstation/secrets:ro,z
+      - ../../site/ca:/etc/packstation/ca:ro,z
       - keys:/var/lib/packstation/keys
       - quarantine:/var/lib/packstation/quarantine
       - release:/var/lib/packstation/release
@@ -63,7 +61,7 @@ services:
   # Creates or updates the tables before every start. Only this container can log in as the owner of the database.
   migrate:
     <<: *locked
-    image: ${PACKSTATION_IMAGE:?}
+    image: ${PACKSTATION_IMAGE:?set it in site/.env}
     command: migrate
     user: "65533:65533" # packstation-owner in postgres/passwd
     restart: "no"

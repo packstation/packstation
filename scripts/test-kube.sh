@@ -9,7 +9,6 @@ root=$PWD
 
 export PACKSTATION_IMAGE=${IMAGE:?set it to the image to test}
 export PACKSTATION_NAME=packstation-kube-$$ # not the names of a real one
-export PACKSTATION_WORKER_URL=https://central:9443
 ENGINE=podman
 DEX=ghcr.io/dexidp/dex:v2.46.1
 
@@ -53,14 +52,20 @@ wait_for() { # seconds, what, a command that succeeds then
     sleep 0.5
   done
 }
+open_on() { # port; prints the addresses of the host where it is open
+  local a
+  for a in 127.0.0.1 $(hostname -I); do ! timeout 2 bash -c "</dev/tcp/$a/$1" 2>/dev/null || echo "$a"; done | paste -sd' '
+}
 works() { podman logs "$1" 2>&1 | grep 'the scanner works' >/dev/null; }
 
+other=$(open_on 9443) # another program can use it here
+
 cp -r deploy "$dir/deploy"
-cd "$dir/deploy/compose"
+cd "$dir"
 prepare http://dex:5556/dex
 # For the test: only the new signatures, which take a third of the memory, and no downloads
-sed -i 's#- cp /etc/clamav/packstation\.\* .*#- "rm -f /var/lib/clamav/main* \&\& cp /etc/clamav/packstation.* /var/lib/clamav/ \&\& exec sleep infinity"#; s/^  restartPolicy: Always/&\n  terminationGracePeriodSeconds: 0/' ../kube/signatures.yaml
-grep -q 'sleep infinity' ../kube/signatures.yaml || fail "signatures.yaml still downloads"
+sed -i 's#- cp /etc/clamav/packstation\.\* .*#- "rm -f /var/lib/clamav/main* \&\& cp /etc/clamav/packstation.* /var/lib/clamav/ \&\& exec sleep infinity"#; s/^  restartPolicy: Always/&\n  terminationGracePeriodSeconds: 0/' ../deploy/kube/signatures.yaml
+grep -q 'sleep infinity' ../deploy/kube/signatures.yaml || fail "signatures.yaml still downloads"
 
 # What must stop play.sh before it starts anything
 export args='"version"' # it has a variable with this name
@@ -69,14 +74,22 @@ refuses() { # what, the message, command
   grep -q "$2" "$dir/out" || fail "play.sh says about $1: $(cat "$dir/out")"
   [ -z "$(podman pod ls -q --filter "name=^$name-")" ] || fail "play.sh starts pods with $1"
 }
-refuses "a worker without the address of central" "set PACKSTATION_WORKER_URL" env -u PACKSTATION_WORKER_URL "$dir/deploy/kube/play.sh" worker
+sed -i '/^PACKSTATION_CENTRAL_URL=/d' .env
+refuses "a worker without the address of central" "set PACKSTATION_CENTRAL_URL" kube worker
+setting PACKSTATION_CENTRAL_URL https://central:9443
 for part in central gate scan; do
   podman network create "$name-$part" >/dev/null
   refuses "a network that is not internal" "$name-$part is not internal" kube worker
   podman network rm "$name-$part" >/dev/null
 done
 refuses "a line break" "line break" kube run version $'a\nb'
-echo "ok    play.sh refuses a network that is not internal, a worker without an address, and a line break"
+mkdir kube # files that the site has changed
+for args_line in '# args: [serve]\n\1args:\n\1  - serve' 'args: ["serve"] # was args: [serve]'; do
+  sed "s/^\( *\)args: \[serve\]/\1$args_line/" ../deploy/kube/central.yaml >kube/central.yaml
+  refuses "a changed file that would start the server" 'site/kube/central.yaml needs the line "args: \[serve\]"' kube run restored --yes
+done
+rm kube/central.yaml
+echo "ok    play.sh refuses a network that is not internal, a worker without an address, a line break, and a file that would start the server"
 
 python3 -c 'import socket, sys, time
 s = socket.create_server(("", int(sys.argv[1]))); time.sleep(300)' "$port" & holder=$!
@@ -106,6 +119,7 @@ ready
 kube central
 ready
 echo "ok    central starts at the first try, also after a change"
+[ "$(open_on 9443)" = "$other" ] || fail "without PLAY_CENTRAL_OPTIONS, port 9443 is open on $(open_on 9443), and before the test on ${other:-none}"
 
 # After a restart of the host, podman-restart.service starts everything at once. The order can be the wrong one.
 always() { podman ps -a -q --filter "name=^$name-$1-" --filter restart-policy=always; }
@@ -119,8 +133,11 @@ answers
 echo "ok    the containers find each other when they start in the wrong order"
 
 read -r _ join <<<"$(register scanner-1)"
-echo "$join" >secrets/join-token
-kube worker
+echo "$join" >secrets/worker/join-token
+sed 's/memory: 256Mi/memory: 300Mi/' ../deploy/kube/worker.yaml >kube/worker.yaml
+kube worker 2>"$dir/out"
+grep -q 'site/kube/worker.yaml' "$dir/out" || fail "play.sh does not say that it uses site/kube/worker.yaml: $(cat "$dir/out")"
+[ "$(podman inspect "$(container worker)" --format '{{.HostConfig.Memory}}')" = $((300 << 20)) ] || fail "play.sh does not use the file in site/kube"
 podman pod stop -t 1 "$name-central" >/dev/null # and the worker starts without it
 podman restart -t 1 "$(container worker)" >/dev/null
 sleep 2
@@ -130,7 +147,7 @@ wait_for 120 "the scanner works" works "$(container worker)"
 check_addresses
 
 for s in "${services[@]}"; do check_locked "$s"; done
-grep -vE 'readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: \{drop: \[ALL\]\}' ../kube/migrate.yaml | grep securityContext && fail "migrate is not locked"
+grep -vE 'readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: \{drop: \[ALL\]\}' ../deploy/kube/migrate.yaml | grep securityContext && fail "migrate is not locked"
 
 # Only migrate can log in as the owner.
 ! podman run --rm --network none --user 65532:65532 -v "$name-database-socket:/run/postgresql" -e PACKSTATION_DATABASE_URL='postgres://packstation@/packstation?host=/run/postgresql' \
@@ -179,22 +196,25 @@ kube run restored --moved >/dev/null
 # A worker on another host, here with another copy of the files and another name
 host=$(ip route get 1.1.1.1 | sed -n 's/.* src \([^ ]*\).*/\1/p')
 worker_port=$((port - 10000))
-sed -i "s/# ports: \\(.*\\)hostPort: 9443, hostIP: 10.0.0.5/ports: \\1hostPort: $worker_port, hostIP: $host/" ../kube/central.yaml
-grep -q "^      ports: .*hostPort: $worker_port, hostIP: $host" ../kube/central.yaml || fail "central.yaml has no port to turn on"
+setting PLAY_CENTRAL_OPTIONS "--publish $host:$worker_port:9443"
 kube run version >/dev/null
 kube central
 ready
+[ "$(open_on "$worker_port")" = "$host" ] || fail "the port for workers is open on $(open_on "$worker_port"), not only on $host"
+echo "ok    the port for workers is closed, and with PLAY_CENTRAL_OPTIONS open only on one address"
 found=$(sql "SELECT count(*) FROM components")
 [ "$found" = 1 ] || fail "after the restore, the database has $found workers"
 podman run --rm --entrypoint nc "$clamav_image" -z -w 3 "$host" "$worker_port" || host=host.containers.internal # Podman 5
-cp -r "$root/deploy" "$dir/other"
-cp ../kube/signatures.yaml "$dir/other/kube/"
-cd "$dir/other/compose"
-mkdir -m 700 secrets
+mkdir "$dir/other"
+cp -r "$dir/deploy" "$dir/other/deploy"
+cd "$dir/other"
+cp -r deploy/example site
+cd site
+chmod 700 secrets
 read -r _ join <<<"$(register scanner-2)"
-echo "$join" >secrets/join-token
-printf '%s\n' "PACKSTATION_IMAGE=\"$IMAGE\"" "PACKSTATION_WORKER_URL='https://$host:$worker_port'" "PACKSTATION_NAME=$name-2" >.env
-env -u PACKSTATION_IMAGE -u PACKSTATION_NAME -u PACKSTATION_WORKER_URL ../kube/play.sh worker
+echo "$join" >secrets/worker/join-token
+printf '%s\n' "PACKSTATION_IMAGE=\"$IMAGE\"" "PACKSTATION_CENTRAL_URL='https://$host:$worker_port'" "PACKSTATION_NAME=$name-2" >.env
+env -u PACKSTATION_IMAGE -u PACKSTATION_NAME ../deploy/kube/play.sh worker
 wait_for 120 "the scanner of the second worker works" works "$name-2-worker-packstation"
 scan clean
 echo "ok    a worker of its own scans files"

@@ -7,8 +7,8 @@
 #   ./play.sh run COMMAND...      run a command of packstation, for example: ./play.sh run init --admin-user ada
 #   ./play.sh down                remove the containers of all parts. The volumes stay.
 #
-# The settings PACKSTATION_IMAGE and PACKSTATION_WORKER_URL come from ../compose/.env. PACKSTATION_NAME is the start of all
-# names, by default packstation.
+# The settings are in site/.env, see deploy/example: PACKSTATION_IMAGE, PACKSTATION_CENTRAL_URL for a worker, PACKSTATION_NAME as
+# the start of all names (default: packstation), and PLAY_CENTRAL_OPTIONS with more options of podman kube play for "central".
 set -euo pipefail
 cd "$(dirname "$0")"
 args= # for "run"; the shell can have a variable with this name
@@ -20,12 +20,12 @@ podman() { command podman "$@" 9<&-; }
 
 setting() { # name, default. A variable of the shell comes before the file.
   local value=${!1:-}
-  if [ -z "$value" ] && [ -e ../compose/.env ]; then
-    value=$(sed -n "s/^$1=//p" ../compose/.env | tail -1)
+  if [ -z "$value" ] && [ -e ../../site/.env ]; then
+    value=$(sed -n "s/^$1=//p" ../../site/.env | tail -1)
     case $value in \"*\" | \'*\') value=${value:1:-1} ;; esac # as Compose does
   fi
   value=${value:-${2:-}}
-  [ -n "$value" ] || { echo "set $1 in deploy/compose/.env" >&2; return 1; }
+  [ -n "$value" ] || [ $# = 2 ] || { echo "set $1 in site/.env" >&2; return 1; }
   printf '%s' "$value"
 }
 name=$(setting PACKSTATION_NAME packstation)
@@ -37,20 +37,39 @@ image() { sed -n "s#^ *image: \(.*/$1:.*\)#\1#p" ../compose/compose.*.yaml | sor
 # shellcheck disable=SC2016 # the files have the variables, not this script
 play() { # file, options of podman kube play
   local yaml image='' url='' part
-  yaml=$(cat "$1.yaml")
+  local file=$1.yaml
+  [ ! -e "../../site/kube/$file" ] || { file=../../site/kube/$file && echo "using your file site/kube/$1.yaml" >&2; }
+  yaml=$(cat "$file")
   case $yaml in *'${PACKSTATION_IMAGE}'*) image=$(setting PACKSTATION_IMAGE) ;; esac
-  case $yaml in *'${PACKSTATION_WORKER_URL}'*) url=$(setting PACKSTATION_WORKER_URL) ;; esac
+  case $yaml in *'${PACKSTATION_CENTRAL_URL}'*) url=$(setting PACKSTATION_CENTRAL_URL) ;; esac
   yaml=${yaml//'${PACKSTATION_NAME}'/"$name"}
   yaml=${yaml//'${PACKSTATION_IMAGE}'/"$image"}
-  yaml=${yaml//'${PACKSTATION_WORKER_URL}'/"$url"}
+  yaml=${yaml//'${PACKSTATION_CENTRAL_URL}'/"$url"}
+  [ "$1" != nginx ] || [ ! -e ../../site/nginx.conf ] || {
+    yaml=${yaml/'path: ../nginx.conf'/'path: ../../site/nginx.conf'}
+    echo "using your file site/nginx.conf" >&2
+  }
   for part in postgres nginx clamav; do yaml=${yaml//"\${${part^^}_IMAGE}"/"$(image "$part")"}; done
-  if [ -n "$args" ]; then # one command of packstation, next to the pod that serves
+  if [ -n "$args" ]; then # one command of packstation, next to the pod that serves. can_run has checked these texts.
+    yaml=$(sed '/^ *#/d' <<<"$yaml")
     yaml=${yaml/"name: $name-central"/"name: $name-run"}
     yaml=${yaml/'args: [serve]'/"args: [$args]"}
     yaml=${yaml/'restartPolicy: Always'/'restartPolicy: Never'}
     yaml=$(sed '/^ *ports:/d' <<<"$yaml")
   fi
   podman kube play --quiet --replace "${@:2}" - <<<"$yaml" >/dev/null
+}
+
+can_run() { # "run" replaces these texts. Without one of them, it could start the server instead of the command.
+  local text yaml file=central.yaml
+  [ ! -e "../../site/kube/$file" ] || file=../../site/kube/$file
+  yaml=$(sed '/^ *#/d' "$file")
+  yaml=${yaml//'${PACKSTATION_NAME}'/"$name"}
+  for text in "name: $name-central" 'args: [serve]' 'restartPolicy: Always'; do
+    # once in the file, and as a whole line
+    [ "$(grep -cF "$text" <<<"$yaml") $(sed 's/^ *//' <<<"$yaml" | grep -cFx "$text")" = '1 1' ] ||
+      { echo "${file#../../} needs the line \"$text\" exactly once, because play.sh run replaces it" >&2; return 1; }
+  done
 }
 
 once() { # pod, file
@@ -97,11 +116,12 @@ case ${1:-} in
     internal "$name-central"  # for the gate of a worker on this host
     database
     once migrate migrate
-    play central --network "$name-public" --network "$name-central:alias=central"
+    read -ra options <<<"$(setting PLAY_CENTRAL_OPTIONS '')"
+    play central --network "$name-public" --network "$name-central:alias=central" "${options[@]}"
     nginx
     ;;
   worker)
-    url=$(setting PACKSTATION_WORKER_URL)
+    url=$(setting PACKSTATION_CENTRAL_URL)
     case $url in
       https://central:*) to_central=$name-central && internal "$to_central" ;;
       *) to_central=$name-worker && network "$to_central" ;;
@@ -118,6 +138,7 @@ case ${1:-} in
   run)
     [ $# -gt 1 ] || { echo "name a command, for example: ./play.sh run init --admin-user ada" >&2; exit 2; }
     case "$*" in *$'\n'*) echo "an argument cannot have a line break" >&2; exit 2 ;; esac
+    can_run
     [ "$(podman pod inspect "$name-database" --format '{{.State}}' 2>/dev/null)" = Running ] || database
     once migrate migrate
     args=$(printf '%s\n' "${@:2}" | sed 's/[\\"]/\\&/g; s/.*/"&"/' | paste -sd, -)

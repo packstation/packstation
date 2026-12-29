@@ -2,15 +2,15 @@
 
 Back up Packstation, restore it, move its database and update it. The steps use Compose. For Kubernetes, see [Back up](#back-up-on-kubernetes), [Restore](#restore-on-kubernetes) and [Update](#update-on-kubernetes).
 
-Run the commands for Compose in `deploy/compose`, those for `podman kube play` in `deploy/kube`, and those for Kubernetes in a copy of the [repository with the charts](https://github.com/packstation/charts).
+Run the commands for Compose and `podman kube play` in the directory [`site`](deployment.md#start-packstation), and those for Kubernetes in a copy of the [repository with the charts](https://github.com/packstation/charts).
 
 ## Commands
 
 | | Compose | `podman kube play` | Kubernetes |
 |---|---|---|---|
-| Stop Packstation | `down` | `./play.sh down` | `kubectl scale deployment/packstation --replicas 0` |
-| Run a command while it is stopped | `run --rm central restored` | `./play.sh run restored --yes` | `helm upgrade ... --set 'command={restored,--yes}'` |
-| Start it again | `up -d` | `./play.sh central` | `helm upgrade ...` without `command` |
+| Stop Packstation | `down` | `../deploy/kube/play.sh down` | `kubectl scale deployment/packstation --replicas 0` |
+| Run a command while it is stopped | `run --rm central restored` | `../deploy/kube/play.sh run restored --yes` | `helm upgrade ... --set 'command={restored,--yes}'` |
+| Start it again | `up -d` | `../deploy/kube/play.sh central` | `helm upgrade ...` without `command` |
 
 ## Backup
 
@@ -21,16 +21,17 @@ Packstation isn't a long-term storage. It deletes a file some time after its rel
 | Database | `pg_dump`, see below | Users, rights, policies and audit events are lost |
 | Files | Volumes `quarantine` and `release` | Released files are lost |
 | CA for workers | Volume `keys` | [Every worker has to join again](workers.md#replace-the-ca) |
-| Key for local users | `secrets/local-key`, or the Secret `packstation-local-key` on Kubernetes | All local users need a new setup code |
+| Key for local users | `secrets/central/local-key`, or the Secret `packstation-local-key` on Kubernetes | All local users need a new setup code |
+| Settings | Directory `site` without `secrets/central/local-key`, or `values.yaml` and the other Secrets on Kubernetes | You have to set up the address, the sign-in, the certificate and your own changes again |
 
 > [!WARNING]
-> Keep the two keys in another place than the database. Together, `local-key` and the database contain the second factor of every local user.
+> Keep the two keys in another place than the database. Together, `local-key` and the database contain the second factor of every local user. `site/secrets` also contains the private key of the certificate and the client secret, so protect its backup too.
 
 Back up the database first, and the files after it. This way, the backup contains every file that the database references.
 
 ```bash
 umask 077 # only you can read the new file
-docker compose -f compose.central.yaml exec -T database pg_dump -Fc packstation > packstation.dump
+docker compose exec -T database pg_dump -Fc packstation > packstation.dump
 ```
 
 ### Back up on Kubernetes
@@ -62,12 +63,14 @@ Back up the database first, and the files after it. Packstation can keep running
 
 A restored database is out of date: users that you blocked after the backup can sign in again, and revoked tokens work again. In restore mode, only admins can use Packstation until you have repeated these changes. You need the [exported audit events](audit-events.md#export-events) and `jq`.
 
+On a new host, first copy the backup of `site` and the `deploy` of the same version to it, and save `local-key` in `site/secrets/central` again.
+
 1. **Restore the database** into an empty volume. Remove the containers first, so that a reboot does not start `central` too early:
 
     ```bash
-    docker compose -f compose.central.yaml down
-    docker compose -f compose.central.yaml up -d --wait database
-    docker compose -f compose.central.yaml exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
+    docker compose down
+    docker compose up -d --wait database
+    docker compose exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
     ```
 
     Restore the other volumes too. Use the newest copy of the two keys.
@@ -75,21 +78,21 @@ A restored database is out of date: users that you blocked after the backup can 
 2. **Turn on restore mode** before you start `central`:
 
     ```bash
-    docker compose -f compose.central.yaml run --rm central restored
+    docker compose run --rm central restored
     ```
 
-    The command asks for confirmation before it changes anything. In a script, use `--yes`. With `podman kube play`, always use it: `./play.sh run restored --yes`, because that container can't prompt you. The command invalidates all browser sessions, join tokens and setup codes, stops unfinished releases, and pauses all other releases. The output lists the admins of the restored database.
+    The command asks for confirmation before it changes anything. In a script, use `--yes`. With `podman kube play`, always use it: `../deploy/kube/play.sh run restored --yes`, because that container can't prompt you. The command invalidates all browser sessions, join tokens and setup codes, stops unfinished releases, and pauses all other releases. The output lists the admins of the restored database.
 
 3. **Block former admins.** An admin that you removed after the backup is an admin again. Repeat for each one:
 
     ```bash
-    docker compose -f compose.central.yaml run --rm central block-user ada@example.org
+    docker compose run --rm central block-user ada@example.org
     ```
 
 4. **Start Packstation:**
 
     ```bash
-    docker compose -f compose.central.yaml up -d
+    docker compose up -d
     ```
 
     Everyone except admins gets a notice that Packstation was restored. Their API requests, and those of service accounts, get `503` with `restore_mode`. Uploads, scans, releases and downloads are paused, also for admins.
@@ -132,7 +135,7 @@ A restored database is out of date: users that you blocked after the backup can 
 **If the log shows that more than 100 files have no record in the database,** `central` was not running in the week after step 6, or the storage does not belong to this database. Packstation then deletes none of these files. Check first that the volumes and the database are the right ones. Then let Packstation delete them after one more day:
 
 ```bash
-docker compose -f compose.central.yaml exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
+docker compose exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
 ```
 
 Restore mode should not last longer than a week. Workers cannot renew their certificates meanwhile, and have to join again if one expires.
@@ -142,10 +145,10 @@ Restore mode should not last longer than a week. Workers cannot renew their cert
 
 ### Move the database
 
-Packstation treats a dump and restore for a new server or a new major version of PostgreSQL like a restore, and `pg_upgrade` too. Remove the containers with `docker compose -f compose.central.yaml down` before you begin. Then run this instead of step 2:
+Packstation treats a dump and restore for a new server or a new major version of PostgreSQL like a restore, and `pg_upgrade` too. Remove the containers with `docker compose down` before you begin. Then run this instead of step 2:
 
 ```bash
-docker compose -f compose.central.yaml run --rm central restored --moved
+docker compose run --rm central restored --moved
 ```
 
 This doesn't invalidate or stop anything, and restore mode stays off. You don't need to run a command when a standby takes over.
@@ -204,10 +207,25 @@ Then continue with step 5 of [Restore](#restore), "Find the lost changes". The t
 ## Update
 
 1. Back up the database.
-2. Copy the new `deploy` over the old one, and keep `packstation.yaml`, `.env`, `secrets` and your changes in `compose.central.yaml` and `nginx.conf`.
-3. Set the new version of the image in `.env`.
-4. Run `docker compose -f compose.central.yaml -f compose.worker.yaml up -d`, or without `compose.worker.yaml` if you do not use it on this host. `migrate` updates the tables before `central` starts.
-5. Update the workers on other hosts one by one. Copy the new `deploy` there too, set the new version in `.env`, and run `docker compose -f compose.worker.yaml up -d`. Wait until the log shows `the scanner works` before you update the next one.
+2. Replace `deploy` with the new one. Delete the old one first. Your settings are in `site`, so there is nothing to keep:
+
+    ```bash
+    cd /opt/packstation
+    rm -r deploy
+    cp -r /path/to/the/new/deploy deploy
+    ```
+
+3. If you have your own copies of files in `site`, for example `nginx.conf` or files in `kube`, compare them with the new files in `deploy`.
+4. Set the new version of the image in `site/.env`.
+5. Start all containers again in `site`, so that they use the new files. Packstation is not available for a moment, because the database is restarted too. `migrate` updates the tables before `central` starts.
+
+    ```bash
+    docker compose up -d --force-recreate
+    ```
+
+    With `podman kube play`, use `../deploy/kube/play.sh central`, and `../deploy/kube/play.sh worker` for a worker.
+
+6. Update the workers on other hosts one by one, with steps 2 to 5. Wait until the log shows `the scanner works` before you update the next one.
 
 Always update Central Packstation first. A worker from the previous release keeps working, but update it soon: it can miss things that a newer worker reports.
 

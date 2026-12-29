@@ -27,13 +27,11 @@ log=$PWD/dist/compose.log
 [ "$mode" = together ] || log=$PWD/dist/compose-$mode.log
 mkdir -p dist
 
-files=(-f "$dir/deploy/compose/compose.central.yaml" -f "$dir/deploy/compose/test.yaml")
-[ "$mode" = alone ] || files+=(-f "$dir/deploy/compose/compose.worker.yaml" -f "$dir/deploy/compose/test-worker.yaml")
-c() { PACKSTATION_IMAGE=$IMAGE PACKSTATION_WORKER_URL=https://central:9443 "${compose[@]}" --progress quiet -p "$name" "${files[@]}" "$@"; }
+c() { (cd "$dir/site" && "${compose[@]}" --progress quiet "$@"); }
 container() { c ps -a -q "$1"; }
 sql() { c exec -T database psql -At packstation -c "$1"; }
-w() { # number of the worker, then the command. The file .env has the name of the project.
-  (cd "$dir/host-$1/deploy/compose" && "${compose[@]}" --progress quiet -f compose.worker.yaml -f test-worker.yaml "${@:2}")
+w() { # number of the worker, then the command
+  (cd "$dir/host-$1/site" && "${compose[@]}" --progress quiet "${@:2}")
 }
 cleanup() {
   status=$?
@@ -75,12 +73,12 @@ fi
 read -ra compose <<<"${COMPOSE:-$dir/docker-compose}"
 
 # The guide starts Central Packstation with one file, and then adds the worker with both. Another name would mean other volumes.
-project() { env -u COMPOSE_PROJECT_NAME PACKSTATION_IMAGE=x PACKSTATION_WORKER_URL=x "${compose[@]}" "$@" config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])'; }
+project() { env -u COMPOSE_PROJECT_NAME PACKSTATION_IMAGE=x PACKSTATION_CENTRAL_URL=x "${compose[@]}" "$@" config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])'; }
 central_only=$(project -f deploy/compose/compose.central.yaml) both=$(project -f deploy/compose/compose.central.yaml -f deploy/compose/compose.worker.yaml)
 [ "$central_only" = "$both" ] || fail "with the worker, the project has the name $both and not $central_only"
 
 # With SELinux, a container can read a file of the host only with a label, and Compose sets none for "secrets" or without create_host_path.
-unlabeled=$(PACKSTATION_IMAGE=x PACKSTATION_WORKER_URL=x "${compose[@]}" -f deploy/compose/compose.central.yaml -f deploy/compose/compose.worker.yaml config --format json | python3 -c '
+unlabeled=$(PACKSTATION_IMAGE=x PACKSTATION_CENTRAL_URL=x "${compose[@]}" -f deploy/compose/compose.central.yaml -f deploy/compose/compose.worker.yaml config --format json | python3 -c '
 import json, sys
 for name, s in json.load(sys.stdin)["services"].items():
     for m in s.get("secrets", []) + [v for v in s.get("volumes", []) if v["type"] == "bind"]:
@@ -90,40 +88,36 @@ for name, s in json.load(sys.stdin)["services"].items():
 
 # What the guide tells to prepare
 cp -r deploy "$dir/deploy"
-cd "$dir/deploy/compose"
+cd "$dir"
 prepare http://dex:5556/dex
-cat >test-worker.yaml <<'TEXT'
+setting PACKSTATION_IMAGE "$IMAGE"
+setting COMPOSE_PROJECT_NAME "$name"
+cat >compose.yaml <<TEXT
 services:
-  signatures:
-    entrypoint: [sh, -c, "cp /etc/clamav/packstation.* /var/lib/clamav/ && exec sleep infinity"]
-    stop_signal: SIGKILL
-TEXT
-cat >test.yaml <<TEXT
-services:
+  nginx:
+    volumes: ["../../site/nginx.conf:/etc/nginx/conf.d/default.conf:ro,z"]
   dex:
     image: $DEX
     command: dex serve /etc/dex/config.yaml
     networks: [public]
     ports: ["127.0.0.1::5556"]
-    volumes: ["./dex.yaml:/etc/dex/config.yaml:ro,z"]
+    volumes: ["../../site/dex.yaml:/etc/dex/config.yaml:ro,z"]
 TEXT
 
 if [ "$mode" = alone ]; then
   # Packstation on this host, without a worker. Another port than 9443, which can be in use here.
   host=$(ip route get 1.1.1.1 | sed -n 's/.* src \([^ ]*\).*/\1/p')
   worker_port=$((port - 10000))
-  sed -i "s/# ports: \\[\"10.0.0.5:9443:/ports: [\"$host:$worker_port:/" compose.central.yaml
-  grep -q "^    ports: \\[\"$host:$worker_port:9443\"\\]" compose.central.yaml || fail "compose.central.yaml has no port to turn on"
+  printf '  central:\n    ports: ["%s:%s:9443"]\n' "$host" "$worker_port" >>compose.yaml
   c up -d dex
 else
-  # Compose creates a directory in the place of the file, and the worker stops.
-  c up -d worker 2>"$dir/out" || true
+  parts central worker
+  no_downloads '' >>compose.yaml
+  c up -d worker # without its join token
   sleep 1
-  c logs worker >>"$dir/out" 2>&1 || true
-  grep -qE 'PACKSTATION_WORKER_JOIN_TOKEN_FILE|secrets/join-token' "$dir/out" || fail "the worker does not miss its join token: $(cat "$dir/out")"
-  c rm -f -s worker >/dev/null 2>&1
-  [ ! -d secrets/join-token ] || rmdir secrets/join-token
-  echo later >secrets/join-token
+  c logs worker >"$dir/out" 2>&1
+  grep -q PACKSTATION_WORKER_JOIN_TOKEN_FILE "$dir/out" || fail "the worker does not miss its join token: $(cat "$dir/out")"
+  c stop -t 1 worker
   c up -d dex clamav # ClamAV loads its signatures meanwhile
 fi
 c run --rm central init --admin-group research/admins
@@ -157,7 +151,7 @@ if [ "$mode" = alone ]; then
 fi
 
 read -r _ join <<<"$(register scanner-1)"
-echo "$join" >secrets/join-token
+echo "$join" >secrets/worker/join-token
 c up -d worker
 
 check_addresses
@@ -192,3 +186,4 @@ c up -d --force-recreate --no-deps central
 answers
 scan clean
 echo "ok    the worker goes on with a new container of central"
+diff -r "$root/deploy" "$dir/deploy" || fail "the test has changed a file that an update replaces"

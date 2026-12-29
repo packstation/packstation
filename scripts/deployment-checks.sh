@@ -5,19 +5,20 @@
 #   inside SERVICE COMMAND...   runs a command of the ClamAV image in the network of a service. Other images have no nc.
 fail() { echo "FAIL  $*" >&2; exit 1; }
 
-# The rest of what the guide tells to prepare, in the directory with packstation.yaml. For the test: other ports, an
-# identity provider for tokens, and no downloads of signatures.
+# What the guide tells to prepare, next to the directory deploy. Goes to the new directory site. For the test: other ports, and
+# an identity provider for tokens.
 prepare() { # issuer
-  mkdir -m 700 secrets
-  mkdir secrets/tls
-  openssl rand -base64 32 >secrets/local-key
+  cp -r deploy/example site
+  cd site
+  chmod 700 secrets
+  openssl rand -base64 32 >secrets/central/local-key
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -keyout secrets/tls/tls.key -out secrets/tls/tls.crt \
     -subj /CN=localhost -addext subjectAltName=DNS:localhost 2>/dev/null
-  chmod 644 secrets/local-key secrets/tls/*
+  chmod 644 secrets/central/local-key secrets/tls/*
   sed "s#^issuer: .*#issuer: $1#" "$root/scripts/dex.yaml" >dex.yaml
   port=$((20000 + $$ % 10000))
-  sed -i "s/listen 443/listen $port/; s/listen \[::\]:443/listen [::]:$port/" ../nginx.conf
-  chmod 755 "$dir" && chmod 644 dex.yaml
+  sed "s/listen 443/listen $port/; s/listen \[::\]:443/listen [::]:$port/" ../deploy/nginx.conf >nginx.conf
+  chmod 755 "$dir" && chmod 644 dex.yaml nginx.conf
   cat >>packstation.yaml <<TEXT
   oidc:
     issuer: $1
@@ -29,6 +30,24 @@ TEXT
   export CURL_CA_BUNDLE=$PWD/secrets/tls/tls.crt SSL_CERT_FILE=$PWD/secrets/tls/tls.crt
   url=https://localhost:$port
 }
+
+setting() { # name, value. Changes it in the file .env.
+  sed -i "/^$1=/d" .env
+  echo "$1=$2" >>.env
+}
+parts() { # central, worker or both: what Compose starts here
+  local files=
+  for part; do files+=../deploy/compose/compose.$part.yaml:; done
+  setting COMPOSE_FILE "${files}compose.yaml"
+}
+no_downloads() { # for the file compose.yaml. The argument is a command for the signatures of the image.
+  cat <<TEXT
+  signatures:
+    entrypoint: [sh, -c, "$1 cp /etc/clamav/packstation.* /var/lib/clamav/ && exec sleep infinity"]
+    stop_signal: SIGKILL
+TEXT
+}
+only_new='rm -f /var/lib/clamav/main* &&' # they take a third of the memory
 
 # The signatures in the image are as old as the image.
 allow_old_signatures() {
@@ -117,7 +136,7 @@ slow_clients() (
   "$ENGINE" network create --internal "$net" >/dev/null
   "$ENGINE" run -d --name "$net-central" --memory 256m --network "$net" --network-alias central --entrypoint nc "$clamav_image" -lk -p 9443 -e cat /dev/zero >/dev/null
   "$ENGINE" run -d --name "$net-gate" --network "$net" --network-alias gate --memory "$memory" --memory-swap "$memory" "${options[@]}" \
-    -e PACKSTATION_WORKER_URL=https://central:9443 "$image" gate >/dev/null
+    -e PACKSTATION_CENTRAL_URL=https://central:9443 "$image" gate >/dev/null
   sleep 1
   # All at once, which needs the most memory. nc as central drops some of them, so a client connects again until all are open, also at the end.
   # shellcheck disable=SC2016 # the shell in the container has the variables

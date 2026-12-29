@@ -65,19 +65,10 @@ TLS 1.2 and 1.3 are supported.
 
 Packstation trusts the public CAs in its image. If your identity provider or S3 server has a certificate from a private CA, for example the CA of your company, add this CA. Otherwise the connection fails with `certificate signed by unknown authority`.
 
-1. **Save the CA certificate** as a PEM file in a directory of its own, for example `deploy/compose/ca/company-ca.crt`. All users need read permission for the directory and the file. It is not a secret.
-2. **Mount the directory and set `SSL_CERT_DIR`.** For Compose, add these two entries to the service `central` in `compose.central.yaml`:
+1. **Save the CA certificate** as a PEM file. With Compose and `podman kube play`, use the directory `site/ca`, for example `site/ca/company-ca.crt`. All users need read permission for the file. It is not a secret.
+2. **Restart Packstation.** It reads the certificates only at the start, so restart it after every change in the directory.
 
-    ```yaml
-    environment:
-      SSL_CERT_DIR: /etc/packstation/ca
-    volumes:
-      - ./ca:/etc/packstation/ca:ro,z
-    ```
-
-    For `podman kube play`, add the same variable and volume to `kube/central.yaml`.
-
-3. **Restart Packstation.** It reads the certificates only at the start, so restart it after every change in the directory.
+Without these files, use a directory of its own and set the environment variable `SSL_CERT_DIR` to its path.
 
 The public CAs stay trusted, unless you also set `SSL_CERT_FILE`.
 
@@ -179,6 +170,7 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.oidc.groupsClaim` | `PACKSTATION_OIDC_GROUPS_CLAIM` | `groups` | Claim with the groups of the user |
 | `auth.oidc.clientId` | `PACKSTATION_OIDC_CLIENT_ID` | | Client for sign-in with a browser. Without it, only tokens are accepted. |
 | `auth.oidc.clientSecret` | `PACKSTATION_OIDC_CLIENT_SECRET` | | Secret of this client |
+| `auth.oidc.clientSecretFile` | `PACKSTATION_OIDC_CLIENT_SECRET_FILE` | | File with this secret. Can be used instead of `clientSecret`. |
 | `auth.oidc.scopes` | `PACKSTATION_OIDC_SCOPES` | `openid`, `profile`, `email`, `offline_access` | Scopes to request when a user signs in with a browser |
 | `auth.oidc.name` | `PACKSTATION_OIDC_NAME` | `single sign-on` | Name on the sign-in page. With several providers, also shown next to users. |
 | `auth.oidc.groupPrefix` | `PACKSTATION_OIDC_GROUP_PREFIX` | | Text in front of the names of its groups, for example `partner:`. Up to 64 characters from `a-z`, `0-9` and `-`, then a colon. `local:`, `service:` and `ldap:` are reserved. |
@@ -194,12 +186,7 @@ Set up an identity provider, local users, or both. See [Sign-in](sign-in.md).
 
 ### Additional identity providers
 
-`auth.additionalProviders` is a list. Each entry has the settings of `auth.oidc` and these:
-
-| Setting | Description |
-|---|---|
-| `id` | Required. Part of the redirect URI. Up to 64 characters from `a-z`, `0-9` and `-`, but not `default`. |
-| `clientSecretFile` | File with the client secret. Can be used instead of `clientSecret`. |
+`auth.additionalProviders` is a list. Each entry has the settings of `auth.oidc` and an `id`. The `id` is required and is a part of the redirect URI. It can have up to 64 characters from `a-z`, `0-9` and `-`, but it can't be `default`.
 
 There are no variables for the list. `auth.oidc` has to be set too. See [Several identity providers](sign-in.md#several-identity-providers) for an example.
 

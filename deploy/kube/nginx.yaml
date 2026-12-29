@@ -23,5 +23,5 @@ spec:
   volumes:
     - {name: nginx, hostPath: {path: nginx.conf, type: File}}
     - {name: site, hostPath: {path: ../nginx.conf, type: File}}
-    - {name: tls, hostPath: {path: ../compose/secrets/tls, type: Directory}}
+    - {name: tls, hostPath: {path: ../../site/secrets/tls, type: Directory}}
     - {name: web-socket, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-web-socket"}}
