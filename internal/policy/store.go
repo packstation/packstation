@@ -235,6 +235,17 @@ func ReadProgress(ctx context.Context, db rower) (p Progress, err error) {
 	return p, nil
 }
 
+// WithoutWorker returns the required scanners that no registered worker has. Files wait for them.
+func (p *Policy) WithoutWorker(ctx context.Context, db rower) (missing []string, err error) {
+	err = db.QueryRow(ctx, `
+		SELECT ARRAY(SELECT scanner FROM unnest($1::text[]) WITH ORDINALITY r (scanner, n)
+			WHERE NOT EXISTS (SELECT FROM components WHERE removed_at IS NULL AND scanner = ANY (scanners)) ORDER BY n)`, p.Scanners.Required).Scan(&missing)
+	if err != nil {
+		return nil, fmt.Errorf("find scanners without a worker: %w", err)
+	}
+	return missing, nil
+}
+
 // Preview is what would happen to the files that wait for a release.
 type Preview struct {
 	Outcomes  map[Outcome]int `json:"outcomes"`

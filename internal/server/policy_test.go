@@ -2,14 +2,18 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/inspection"
 	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/queue"
 )
 
 const policyPath = "/api/v1/policy"
@@ -390,5 +394,157 @@ func TestSaveAfterARestore(t *testing.T) {
 	s.apply(2)
 	if got := s.state(old) + " " + s.state(fresh); got != "PENDING_RELEASE RELEASING" {
 		t.Errorf("after the save: %s", got)
+	}
+}
+
+// both requires the scanner of the tests and one that no worker has.
+var both = strings.NewReplacer("[clamav]", "[clamav, clamv]", "{clamav: 48h}", "{clamav: 48h, clamv: 48h}").Replace(byHand)
+
+func (s scanning) states(ids ...string) string {
+	s.Helper()
+	var all []string
+	for _, id := range ids {
+		all = append(all, s.state(id))
+	}
+	return strings.Join(all, " ")
+}
+
+// The name of a scanner is wrong in a policy. Once it is corrected, no file waits for it any more.
+func TestMistypedScanner(t *testing.T) {
+	s := newScanning(t)
+	expect(t, "first", s.save(byHand), 200, "")
+	old := s.waiting("CLEAN")
+	back := s.waiting("CLEAN")
+	expect(t, "mistake", s.save(both), 200, "")
+	s.apply(2)
+	fresh, last := s.stored(), s.stored()
+	expect(t, "sooner", s.retry("bob:leads", back), 200, "")
+	for range 2 {
+		s.scan("CLEAN")
+	}
+	if got := s.states(old, back, fresh, last); strings.Count(got, "INSPECTING") != 2 || strings.Count(got, "QUARANTINED") != 2 {
+		t.Fatalf("with the mistake: %s", got)
+	}
+	s.apply(0)
+	expect(t, "correction", s.save(byHand), 200, "")
+	s.apply(2)
+	s.apply(0)
+	if n := s.value("SELECT count(*) FROM jobs WHERE scanner = 'clamv' AND status <> 'cancelled'"); n != "0" {
+		t.Errorf("%s scans still wait for the wrong name", n)
+	}
+	if got := s.states(old, back, fresh, last); strings.Count(got, "PENDING_RELEASE") != 2 || strings.Count(got, "QUARANTINED") != 2 {
+		t.Errorf("after the correction: %s", got)
+	}
+	for range 2 {
+		s.scan("CLEAN")
+	}
+	if got := s.states(old, back, fresh, last); strings.Count(got, "PENDING_RELEASE") != 4 {
+		t.Errorf("after the other scans: %s", got)
+	}
+}
+
+// Only the wrong name was required, so there is nothing else to wait for: the results from before still count, with all
+// other rules.
+func TestOnlyAMistypedScanner(t *testing.T) {
+	s := newScanning(t)
+	only := strings.ReplaceAll(byHand, "clamav", "clamv")
+	expect(t, "first", s.save(byHand), 200, "")
+	restored := s.waiting("CLEAN")
+	s.finish(s.restore())
+	good, stale := s.waiting("CLEAN"), s.waiting("CLEAN")
+	dbtest.AsOwner(t, s.db, "UPDATE evidence SET finished_at = finished_at - interval '100 hours', started_at = started_at - interval '100 hours' WHERE job_id IN (SELECT id FROM jobs WHERE submission_id = $1)", stale)
+	expect(t, "mistake", s.save(only), 200, "")
+	s.apply(3)
+	fresh := s.stored()
+	if got := s.states(restored, good, stale, fresh); got != "QUARANTINED QUARANTINED QUARANTINED QUARANTINED" {
+		t.Fatalf("with the mistake: %s", got)
+	}
+	expect(t, "correction", s.save(fastPolicy), 200, "")
+	s.apply(4)
+	if got := s.states(restored, good, stale, fresh); got != "PENDING_RELEASE RELEASING QUARANTINED QUARANTINED" {
+		t.Errorf("after the correction: %s", got)
+	}
+	if got := s.value("SELECT string_agg(submission_id || ' ' || scanner, ', ') FROM jobs WHERE later AND status = 'waiting'"); got != stale+" clamav" {
+		t.Errorf("postponed: %s, want only the scan of %s", got, stale)
+	}
+	for range 2 {
+		s.scan("CLEAN")
+	}
+	if got := s.states(stale, fresh); got != "RELEASING RELEASING" {
+		t.Errorf("after the scans: %s", got)
+	}
+}
+
+// Workers take and finish scans for a scanner while a policy drops it. No file is lost, and none has a scan left.
+func TestDropAScannerDuringScans(t *testing.T) {
+	s := newScanning(t)
+	expect(t, "two scanners", s.save(both), 200, "")
+	var ids []string
+	for range 12 {
+		ids = append(ids, s.stored())
+		s.scan("CLEAN")
+	}
+	expect(t, "one scanner", s.save(byHand), 200, "")
+	by := audit.Source{Actor: audit.Actor{Type: audit.Worker, ID: "cmp_2", Name: "scan-2"}, CorrelationID: "scan"}
+	var all sync.WaitGroup
+	for range 3 {
+		all.Go(func() {
+			for {
+				j, err := s.inspections.Queue.TakeScan(t.Context(), []string{"clamv"}, by)
+				if errors.Is(err, queue.ErrEmpty) {
+					return
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				o, err := s.inspections.Queue.Object(t.Context(), j.Hold)
+				now := time.Now()
+				if err == nil {
+					err = s.inspections.Submit(t.Context(), j.Hold, inspection.Report{Verdict: "CLEAN", Digest: o.Digest, Bytes: o.Bytes, AdapterVersion: "1", SignatureTime: &now}, by)
+				}
+				if err != nil {
+					t.Errorf("a scan that has begun must be able to end: %v", err)
+				}
+			}
+		})
+	}
+	all.Go(func() {
+		if _, err := s.releases.ApplyPolicy(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+	all.Wait()
+	s.apply(0)
+	if got := s.states(ids...); strings.Count(got, "PENDING_RELEASE") != 12 {
+		t.Errorf("states: %s", got)
+	}
+	t.Log(s.value("SELECT string_agg(status || ' ' || n, ', ') FROM (SELECT status, count(*) n FROM jobs WHERE scanner = 'clamv' GROUP BY status) x"))
+}
+
+func TestScannersWithoutWorker(t *testing.T) {
+	s := newScanning(t)
+	missing := func(a answer) string {
+		s.Helper()
+		expect(t, "answer", a, 200, "")
+		return fmt.Sprint(a.body["scanners_without_worker"])
+	}
+	read := func() string { return missing(call(t, s, admin, "GET", policyPath, "")) }
+	if got := read(); got != "[clamav]" {
+		t.Errorf("without a worker: %s", got)
+	}
+	dbtest.AsOwner(t, s.db, "INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_1', 'worker', 'clamv', '{clamav,other}', now())")
+	if got := read(); got != "[]" {
+		t.Errorf("with a worker: %s", got)
+	}
+	if got := missing(call(t, s, admin, "POST", policyPath+"/preview", both)); got != "[clamv]" {
+		t.Errorf("preview: %s", got)
+	}
+	if got := missing(s.save(both)); got != "[clamv]" {
+		t.Errorf("save: %s", got)
+	}
+	dbtest.AsOwner(t, s.db, "UPDATE components SET removed_at = now()")
+	if got := read(); got != "[clamav clamv]" {
+		t.Errorf("after the worker was removed: %s", got)
 	}
 }

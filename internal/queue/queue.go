@@ -103,6 +103,25 @@ func postpone(ctx context.Context, tx pgx.Tx, submission string, later bool) (bo
 	return tag.RowsAffected() > 0, nil
 }
 
+// Unneeded is the SQL condition for a waiting scan for a scanner that is not in the parameter. Running ones end on their own.
+func Unneeded(required string) string {
+	return "kind = 'scan' AND status = 'waiting' AND scanner <> ALL (" + required + ")"
+}
+
+// Drop cancels the scans of a submission that are Unneeded. It reports whether that ended its last open job, and whether
+// a scan was postponed. The caller has locked the submission.
+func Drop(ctx context.Context, tx pgx.Tx, submission string, required []string) (last, postponed bool, err error) {
+	var dropped int
+	err = tx.QueryRow(ctx, "WITH dropped AS (UPDATE jobs SET status = 'cancelled' WHERE submission_id = $1 AND "+Unneeded("$2")+" RETURNING later) SELECT count(*), coalesce(bool_or(later), false) FROM dropped", submission, required).Scan(&dropped, &postponed)
+	if err == nil && dropped > 0 {
+		err = tx.QueryRow(ctx, "SELECT NOT EXISTS (SELECT FROM jobs WHERE submission_id = $1 AND status IN ('waiting', 'running'))", submission).Scan(&last)
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("cancel scans: %w", err)
+	}
+	return last, postponed, nil
+}
+
 // AddRelease adds the job that copies a file for an authorization. It goes into the transaction that moves the submission
 // to Releasing.
 func AddRelease(ctx context.Context, tx pgx.Tx, submission, authorization string) error {

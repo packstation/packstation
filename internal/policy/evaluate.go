@@ -295,8 +295,9 @@ func (d Decision) Next(h History) (next Next, reason string) {
 		return Reject, ""
 	}
 	// A result is missing if the policy asks for another scanner than at the time of the scan. Signatures that were new enough
-	// then can be too old for another policy. Without a change, another scan at once would have the same ones.
-	if (d.TooOld() || d.Code == evidenceMissing || d.Code == signaturesTooOld && h.Changed) && !h.Repeated {
+	// then can be too old for another policy. Without a change, another scan at once would have the same ones, and a second
+	// scan in a row would not help either.
+	if (d.TooOld() || d.Code == evidenceMissing || d.Code == signaturesTooOld) && h.Changed || (d.TooOld() || d.Code == evidenceMissing) && !h.Repeated {
 		return ScanAgain, ""
 	}
 	return Fail, ""
