@@ -117,6 +117,7 @@ jobs:
       - name: install podman
         run: sudo apt-get update -qq && sudo apt-get install -y -qq podman uidmap
       - run: make test-dex
+      - run: make test-ldap
 
   scanner:
     runs-on: ubuntu-latest

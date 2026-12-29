@@ -12,7 +12,7 @@ GOLANGCILINT_VERSION ?= v2.16.0
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-clamav test-pages test-compose test-compose-alone test-kube test-vm test-restore test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve
+.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-ldap test-clamav test-pages test-compose test-compose-alone test-kube test-vm test-restore test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve
 
 all: build
 
@@ -40,7 +40,7 @@ token:
 
 ## check: the code checks and tests of CI, several at a time (needs podman)
 check:
-	@$(MAKE) --no-print-directory -j4 -Otarget fmt-check tidy-check vet lint test test-db test-db-login test-s3 test-dex test-clamav
+	@$(MAKE) --no-print-directory -j4 -Otarget fmt-check tidy-check vet lint test test-db test-db-login test-s3 test-dex test-ldap test-clamav
 	@echo "all checks passed"
 
 ## test: unit tests with the race detector and coverage
@@ -62,6 +62,10 @@ test-db-login:
 ## test-dex: sign-in with a real identity provider in a container (needs podman)
 test-dex:
 	@GO="$(GO)" scripts/test-dex.sh $(RACE)
+
+## test-ldap: read users and groups from Samba (as Active Directory) and OpenLDAP in containers (needs podman)
+test-ldap:
+	@GO="$(GO)" scripts/test-ldap.sh $(RACE)
 
 ## test-clamav: scan files with a real ClamAV daemon in a container (needs podman and 1.5 GB of memory)
 test-clamav:
