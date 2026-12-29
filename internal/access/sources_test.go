@@ -316,11 +316,7 @@ func TestMoveSourceDuringASignIn(t *testing.T) {
 				return err
 			})
 		}()
-		for end, waits := time.Now().Add(20*time.Second), false; !waits; time.Sleep(10 * time.Millisecond) {
-			if err := db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").Scan(&waits); err != nil || time.Now().After(end) {
-				t.Fatalf("%s does not wait for the sign-in, %v", name, err)
-			}
-		}
+		waitForLock(t, db, name+" does not wait for the sign-in")
 		if err := signIn.Commit(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -674,4 +670,59 @@ func TestReleaserWithAConnectedAccount(t *testing.T) {
 		}
 		list("signed in at the new address", "x")
 	})
+}
+
+// The first token from the new address removes the mark. One that comes while the provider moves on to a third address does
+// not: nobody has seen a token from there.
+func TestSignInDuringTheNextMove(t *testing.T) {
+	db := dbtest.New(t)
+	const claim = "sub"
+	use := func(issuer string) {
+		t.Helper()
+		if err := UseProvider(t.Context(), db, &Provider{issuer, claim, ""}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	use("https://sso")
+	ada := identify(t, db, auth.Token{Claim: claim, Subject: "ada"}).ID
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		_, err := Move(t.Context(), tx, "https://sso", "https://second", operator)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	use("https://second")
+	next, err := db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Rollback(context.Background()) //nolint:errcheck // done before, if the test has passed
+	if _, err := Move(t.Context(), next, "https://second", "https://third", operator); err != nil {
+		t.Fatal(err)
+	}
+	signedIn := make(chan error, 1)
+	go func() {
+		_, err := Identify(t.Context(), db, auth.Token{Issuer: "https://second", Claim: claim, Subject: "ada"}, false)
+		signedIn <- err
+	}()
+	waitForLock(t, db, "the sign-in does not wait for the move")
+	if err := next.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-signedIn; err != nil { // it began before the move
+		t.Error(err)
+	}
+	var marked bool
+	if err := db.QueryRow(t.Context(), "SELECT moved_at IS NOT NULL FROM users WHERE id = $1 AND issuer = 'https://third'", ada).Scan(&marked); err != nil || !marked {
+		t.Errorf("the mark for the third address: %v, %v", marked, err)
+	}
+}
+
+func waitForLock(t *testing.T, db *pgxpool.Pool, otherwise string) {
+	t.Helper()
+	for end, waits := time.Now().Add(20*time.Second), false; !waits; time.Sleep(10 * time.Millisecond) {
+		if err := db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").Scan(&waits); err != nil || time.Now().After(end) {
+			t.Fatalf("%s, %v", otherwise, err)
+		}
+	}
 }
