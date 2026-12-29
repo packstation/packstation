@@ -21,6 +21,27 @@ for (const menu of document.querySelectorAll('.menu, .pick')) {
   document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) menu.open = false; });
 }
 
+// The Back link of a file leads to the list that the person came from, with its search. If that is not known, it stays as it is.
+const backLink = document.querySelector('a.back'), fileOf = location.pathname.match(/^\/(files\/sub|received\/[a-z]{3})_[^/]+/)?.[0];
+const lists = [[/^\/queue(\/(retry|paused|all))?$/, 'Shipments'], [/^\/(files|downloads)$/, 'My Parcels'], [/^\/audit$/, 'Audit']];
+const listAt = (address) => {
+  const to = address && new URL(address), name = to && to.origin === location.origin && lists.find(([path]) => path.test(to.pathname))?.[1];
+  if (!name) return null;
+  to.searchParams.delete('again'); // the note about a retry is over
+  return { file: fileOf, name, to: to.pathname + to.search, events: to.searchParams.has('submission') }; // the events of one file are no list to go back to
+};
+try {
+  if (backLink && fileOf) {
+    const last = listAt(document.referrer), before = JSON.parse(sessionStorage.getItem('list')), known = before?.file === fileOf && before;
+    const from = known && (!last || last.events) ? known : last; // after a button, the page before is the file itself
+    if (from) {
+      sessionStorage.setItem('list', JSON.stringify(from));
+      backLink.href = from.to;
+      backLink.lastChild.data = from.name;
+    }
+  } else if (!document.querySelector('.topbar') || listAt(location.href)?.events === false) sessionStorage.removeItem('list'); // another person may sign in, or this one looks elsewhere
+} catch { /* no storage: the link stays as it is */ }
+
 document.querySelectorAll('[data-copies]').forEach((b) => { b.hidden = false; }); // before a dialog looks where the focus goes
 
 // A question that the server has put on the page becomes a dialog over it.
