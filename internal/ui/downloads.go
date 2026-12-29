@@ -73,7 +73,7 @@ type downloadsPage struct {
 func (u *ui) showDownloads(v *visit) error { return u.drawDownloads(v, http.StatusOK, "") }
 
 func (u *ui) drawDownloads(v *visit, status int, problem string) error {
-	page := downloadsPage{parcels: v.parcels(false), listing: v.list("/downloads", "Filename", ""), Problem: problem, NoGroups: v.me.GroupNames() == "" && v.me.Source.ID != "local"}
+	page := downloadsPage{parcels: v.parcels(false), listing: v.list("/downloads", "Filename", ""), Problem: problem, NoGroups: v.me.GroupNames() == "" && v.me.OtherGroups == 0 && v.me.Source.ID != "local"}
 	page.First, page.More = "Newest files", "Older files"
 	var found struct {
 		Items []release `json:"items"`

@@ -14,7 +14,7 @@ import (
 )
 
 func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
-	groups, err := access.Groups(r.Context(), a.DB, c.Groups)
+	groups, others, err := access.ShownGroups(r.Context(), a.DB, c.Groups)
 	if err != nil {
 		return err
 	}
@@ -28,10 +28,11 @@ func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
 		Source      string              `json:"source"`
 		Username    string              `json:"username,omitempty"`
 		Groups      []access.Group      `json:"groups"`
+		OtherGroups int                 `json:"other_groups"`
 		Permissions []access.Permission `json:"permissions"`
 		Uploads     any                 `json:"uploads_from,omitempty"`
 		Restoring   bool                `json:"restoring"`
-	}{c.ID, c.Name, c.Source, c.Username, append([]access.Group{}, groups...), append([]access.Permission{}, c.Permissions...), uploadsFrom(c.User, uploads), c.Restoring})
+	}{c.ID, c.Name, c.Source, c.Username, append([]access.Group{}, groups...), others, append([]access.Permission{}, c.Permissions...), uploadsFrom(c.User, uploads), c.Restoring})
 	return nil
 }
 

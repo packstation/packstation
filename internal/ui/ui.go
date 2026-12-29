@@ -252,6 +252,7 @@ type me struct {
 	Name        string   `json:"name"`
 	Source      source   `json:"source"`
 	Groups      []group  `json:"groups"`
+	OtherGroups int      `json:"other_groups"` // of the directory, that no admin has added
 	Permissions []string `json:"permissions"`
 	Uploads     *uploads `json:"uploads_from"` // nil: of everyone, for those who release files
 	Restoring   bool     `json:"restoring"`    // restore mode is on

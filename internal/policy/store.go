@@ -258,16 +258,37 @@ func (p *Policy) WithoutWorker(ctx context.Context, db Reader) (missing []string
 
 // Preview is what would happen to the files that wait for a release.
 type Preview struct {
-	Outcomes  map[Outcome]int `json:"outcomes"`
-	ScanAgain int             `json:"scan_again"` // of those that are Indeterminate
-	// UnknownGroups are the groups of deny rules that stop all automatic releases, see access.UnknownGroups.
-	UnknownGroups []RuleGroup `json:"unknown_groups"`
+	Outcomes      map[Outcome]int `json:"outcomes"`
+	ScanAgain     int             `json:"scan_again"`     // of those that are Indeterminate
+	UnknownGroups []RuleGroup     `json:"unknown_groups"` // see Policy.UnknownGroups
 }
 
 // RuleGroup is such a group in a rule.
 type RuleGroup struct {
 	Rule string `json:"rule"`
 	access.UnknownGroup
+}
+
+// UnknownGroups returns the groups of deny rules that stop all automatic releases, see access.UnknownGroups.
+func (p *Policy) UnknownGroups(ctx context.Context, db *pgxpool.Pool) ([]RuleGroup, error) {
+	unknown, err := access.UnknownGroups(ctx, db, p.Groups())
+	if err != nil {
+		return nil, err
+	}
+	return p.denied(unknown), nil
+}
+
+// denied returns the unknown groups that a deny rule names.
+func (p *Policy) denied(unknown []access.UnknownGroup) []RuleGroup {
+	all := []RuleGroup{}
+	for _, r := range p.Rules {
+		for _, u := range unknown {
+			if r.Release == deny && r.names(u.Group) {
+				all = append(all, RuleGroup{r.Name, u})
+			}
+		}
+	}
+	return all
 }
 
 // Preview applies the policy to the files that wait for a release, at the given time. It changes nothing.
@@ -302,14 +323,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*
 		return nil, fmt.Errorf("preview policy: %w", err)
 	}
 	defer rows.Close()
-	all := &Preview{Outcomes: map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 0, Indeterminate: 0}, UnknownGroups: []RuleGroup{}}
-	for _, r := range p.Rules {
-		for _, u := range unknownGroups {
-			if r.Release == deny && r.names(u.Group) {
-				all.UnknownGroups = append(all.UnknownGroups, RuleGroup{r.Name, u})
-			}
-		}
-	}
+	all := &Preview{Outcomes: map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 0, Indeterminate: 0}, UnknownGroups: p.denied(unknownGroups)}
 
 	last, in, history := "", Input{}, History{}
 	done := func() {

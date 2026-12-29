@@ -50,6 +50,7 @@ func TestDownloads(t *testing.T) {
 		"more":        {aUser, `200 {"items":[` + rel("active", "") + `],"next_cursor":"c2"}`, []string{"Older files"}, []string{"Newest files"}},
 		"none":        {anAdmin, noGrants, []string{"Nothing released to you"}, []string{nothing}},
 		"no groups":   {anAuditor, noGrants, []string{"Nothing released to you " + nothing}, nil},
+		"not added":   {strings.Replace(anAuditor, `"name"`, `"other_groups":2,"name"`, 1), noGrants, []string{"Nothing released to you"}, []string{nothing}},
 		"local user":  {strings.Replace(anAuditor, `"name"`, `"source":"local","name"`, 1), noGrants, []string{"Nothing released to you"}, []string{nothing}},
 		"restoring":   {restoringAdmin, grants(rel("active", "")), []string{"a.bin 48.2 MB"}, []string{"Download : a.bin"}},
 		"wrong place": {aUser, "400 {}", []string{"This page"}, []string{"Nothing released"}},

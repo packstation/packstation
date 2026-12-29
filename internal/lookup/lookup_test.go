@@ -320,6 +320,9 @@ func TestGroupOfThePreviousDirectory(t *testing.T) {
 	p := newPlace(t)
 	operator := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
 	if err := pgx.BeginFunc(t.Context(), p.db, func(tx pgx.Tx) error {
+		if _, err := access.AddGroup(t.Context(), tx, source, "ldap:g1", "", operator); err != nil {
+			return err
+		}
 		_, err := access.AddGrant(t.Context(), tx, access.NewGrant{Role: "auditor", Group: "ldap:g1"}, operator)
 		return err
 	}); err != nil {

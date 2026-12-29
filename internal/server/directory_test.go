@@ -507,3 +507,74 @@ func TestAddAGroupOfANewDirectory(t *testing.T) {
 	l.set(func() { delete(l.names, "old") })
 	expect(t, "another directory", call(t, h, admin, "POST", "/api/v1/groups", `{"name":"ldap:g2"}`), 201, "")
 }
+
+// Only an admin decides which groups of the directory are shown. Files for the others arrive too.
+func TestFilesForAGroupThatIsNotAdded(t *testing.T) {
+	s := newScanning(t)
+	if err := pgx.BeginFunc(t.Context(), s.db, func(tx pgx.Tx) error {
+		_, err := access.AddGrant(t.Context(), tx, access.NewGrant{Role: "auditor", UserID: s.user("bob:leads")}, operator)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l := &ldap{groups: []string{"g1"}}
+	user, all := withDirectory(t, s.db, l, access.Provider{Issuer: "i"})
+	sessions := &session.Sessions{Store: session.Database{Pool: s.db}, Idle: twoHours, Max: 12 * time.Hour, Directory: all.Has, Log: slog.New(slog.DiscardHandler)}
+	id, _, err := sessions.StartDirectory(t.Context(), "d1", user, time.Time{}, "", operator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := all.Of("d1").Current(t.Context(), user); err != nil {
+		t.Fatal(err)
+	}
+	file, _ := s.publish("a", "data", `{"groups":["ldap:g1"]}`, "")
+	h := checkContract(t, Handler(Options{DB: s.db, Submissions: s.files, Releases: s.releases, Tokens: tokens{}, Browsers: &Browsers{PublicURL: publicURL, Sessions: sessions}, Directories: all, Log: slog.New(slog.DiscardHandler)}))
+	cookie := []string{"Cookie", sessionCookie + "=" + id}
+	for _, tt := range []struct {
+		what   string
+		added  string
+		others float64
+	}{{"not added", "false", 1}, {"added", "true", 0}} {
+		dbtest.AsOwner(t, s.db, "UPDATE groups SET added = "+tt.added+" WHERE name = 'ldap:g1'")
+		me := call(t, h, "", "GET", "/api/v1/me", "", cookie...)
+		if me.Code != 200 || me.body["other_groups"] != tt.others || strings.Contains(me.Body.String(), "ldap:g1") != (tt.others == 0) {
+			t.Errorf("%s: me: %s", tt.what, me.Body)
+		}
+		if a := call(t, h, "", "GET", releases, "", cookie...); len(a.items()) != 1 {
+			t.Errorf("%s: releases: %s", tt.what, a.Body)
+		}
+		if a := call(t, h, "", "GET", download(file), "", cookie...); a.Code != 200 || a.Body.String() != "data" {
+			t.Errorf("%s: download: %d %s", tt.what, a.Code, a.Body)
+		}
+		if a := call(t, h, "bob:leads", "GET", releases+"/"+file, ""); a.Code != 200 || !strings.Contains(a.Body.String(), "ldap:g1") {
+			t.Errorf("%s: the audience is not complete: %s", tt.what, a.Body)
+		}
+		grant := call(t, h, admin, "POST", "/api/v1/grants", `{"role":"auditor","group":"ldap:g1"}`)
+		if want := map[bool]int{true: 422, false: 201}[tt.others == 1]; grant.Code != want || want == 422 && !strings.Contains(grant.Body.String(), "Add this group of the directory first.") {
+			t.Errorf("%s: grant: %d %s", tt.what, grant.Code, grant.Body)
+		}
+	}
+}
+
+func TestUnknownGroupsOfThePolicy(t *testing.T) {
+	h, db := newAPI(t)
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return policy.Init(t.Context(), tx, operator) }); err != nil {
+		t.Fatal(err)
+	}
+	read := func(what, want string) string {
+		t.Helper()
+		a := call(t, h, admin, "GET", "/api/v1/policy", "")
+		if a.Code != 200 || !strings.Contains(a.Body.String(), `"unknown_groups":`+want) {
+			t.Errorf("%s: %d %s", what, a.Code, a.Body)
+		}
+		return text(a, "version")
+	}
+	version := read("the first policy", "[]")
+	const group = "ldap:0f8fad5b-d9cb-469f-a165-70867728950e"
+	document := "scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\nsuspicious: deny\nunknown: deny\ndefault: approval\nexpireAfter: 24h\nrules: [{name: no, uploaderGroups: ['" + group + "'], release: deny}]\n"
+	want := `[{"rule":"no","group":"` + group + `","member":null,"reason":"unknown"}]`
+	if a := call(t, h, admin, "PUT", "/api/v1/policy?replaces="+version, document, "Content-Type", "application/yaml"); a.Code != 200 || !strings.Contains(a.Body.String(), `"unknown_groups":`+want) {
+		t.Errorf("save: %d %s", a.Code, a.Body)
+	}
+	read("a rule with an unknown group", want)
+}

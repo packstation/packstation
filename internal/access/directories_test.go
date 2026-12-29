@@ -124,6 +124,11 @@ func TestTakeOver(t *testing.T) {
 	if _, err := signIn(t, db, d1, "ann", "ldap:g1", "ldap:g2"); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"ldap:g1", "ldap:g2"} {
+		if _, err := addGroup(t, db, d1, name, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: "ldap:g1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +200,9 @@ func TestTakeOver(t *testing.T) {
 	setResponsible(t, db, ci, Limit{Groups: []string{"local:team"}})
 	if err := confirm(t, db, ci, version(t, db, ci)); !errors.As(err, new(*PreviousGroupsError)) {
 		t.Errorf("confirmed with an old group inside: %v", err)
+	}
+	if _, err := addGroup(t, db, d2, "ldap:n1", ""); err != nil {
+		t.Fatal(err)
 	}
 	setResponsible(t, db, ci, Limit{Groups: []string{"ldap:n1"}})
 	if err := confirm(t, db, ci, version(t, db, ci)); err != nil {
@@ -520,6 +528,7 @@ func TestUnknownGroups(t *testing.T) {
 	if _, err := signIn(t, db, d1, "ann", "ldap:seen"); err != nil {
 		t.Fatal(err)
 	}
+	dbtest.AsOwner(t, db, "UPDATE groups SET added = true") // or it cannot be a member
 	for name, member := range map[string]string{"local:with": "ldap:known", "local:without": "ldap:seen"} {
 		id := create(t, db, name).ID
 		if _, err := addMember(t, db, id, "", member); err != nil {
@@ -531,6 +540,7 @@ func TestUnknownGroups(t *testing.T) {
 			}
 		}
 	}
+	dbtest.AsOwner(t, db, "UPDATE groups SET added = false WHERE name = 'ldap:seen'")
 	create(t, db, "local:nobody")
 	if _, err := signIn(t, db, other, "eve", "site:seen"); err != nil { // otherwise its row goes away when it is turned off
 		t.Fatal(err)
@@ -549,4 +559,55 @@ func TestUnknownGroups(t *testing.T) {
 	}
 	all = append(all, "ldap:new")
 	unknown("a group of the other directory", "ldap:known(old) ldap:none ldap:seen(old) local:with=ldap:known(old) local:with=ldap:seen(old) local:without=ldap:seen(old) site:none")
+}
+
+// A directory has too many groups to show all. That is only about pages: the rights come from all of them.
+func TestGroupsThatAreNotAdded(t *testing.T) {
+	db := dbtest.New(t)
+	d := directory("d1")
+	start(t, db, d)
+	if _, err := addGroup(t, db, d, "ldap:g1", "Lab"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := grant(t, db, NewGrant{Role: "auditor", Group: "ldap:g1"}); err != nil {
+		t.Fatal(err)
+	}
+	shown := func(what, want string, others int) User {
+		t.Helper()
+		u, err := signIn(t, db, d, "ann", "ldap:g1", "ldap:g2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		groups, n, err := ShownGroups(t.Context(), db, u.Groups)
+		if err != nil || strings.Join(names(groups), " ") != want || n != others {
+			t.Errorf("%s: own groups %q and %d others, %v", what, names(groups), n, err)
+		}
+		if got := names(overview(t, db, u.ID).Groups); strings.Join(got, " ") != want {
+			t.Errorf("%s: groups on the page of the user: %q", what, got)
+		}
+		found, err := SearchGroups(t.Context(), db, "", nil, 10)
+		if err != nil || strings.Join(names(found), " ") != want {
+			t.Errorf("%s: found %q, %v", what, names(found), err)
+		}
+		return u
+	}
+	before := shown("one is added", "ldap:g1 local:everyone", 1)
+	for name, err := range map[string]error{
+		"grant": func() error { _, err := grant(t, db, NewGrant{Role: "auditor", Group: "ldap:g2"}); return err }(),
+		"limit": func() error {
+			_, err := grant(t, db, NewGrant{Role: "releaser", Group: "ldap:g1", Limit: &Limit{Groups: []string{"ldap:g2"}}})
+			return err
+		}(),
+		"member": func() error { _, err := addMember(t, db, create(t, db, "local:team").ID, "", "ldap:g2"); return err }(),
+	} {
+		if !errors.Is(err, ErrNotAdded) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	dbtest.AsOwner(t, db, "DELETE FROM groups WHERE name = 'local:team'")
+	dbtest.AsOwner(t, db, "UPDATE groups SET added = false WHERE name = 'ldap:g1'")
+	after := shown("none is added", "local:everyone", 2)
+	if !slices.Equal(before.Groups, after.Groups) || !slices.Equal(before.Permissions, after.Permissions) || !after.Can(AuditRead) {
+		t.Errorf("rights: %q %q, before %q %q", after.Groups, after.Permissions, before.Groups, before.Permissions)
+	}
 }
