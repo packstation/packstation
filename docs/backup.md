@@ -2,7 +2,7 @@
 
 Back up Packstation, restore it, move its database and update it. The steps use Compose. For Kubernetes, see [Back up](#back-up-on-kubernetes), [Restore](#restore-on-kubernetes) and [Update](#update-on-kubernetes).
 
-Run the commands for Compose and `podman kube play` in the directory [`site`](deployment.md#start-packstation), and those for Kubernetes in a copy of the [repository with the charts](https://github.com/packstation/charts).
+Run the commands for Compose and `podman kube play` in the directory [`site`](compose.md#start-packstation), and those for Kubernetes in a copy of the [repository with the charts](https://github.com/packstation/charts).
 
 ## Commands
 
@@ -21,7 +21,7 @@ Packstation isn't a long-term storage. It deletes a file some time after its rel
 | Database | `pg_dump`, see below | Users, rights, policies and audit events are lost |
 | Files | Volumes `quarantine` and `release` | Released files are lost |
 | CA for workers | `ca.pem` in the volume `keys` | [Every worker has to join again](workers.md#replace-the-ca) |
-| Key for local users | `local.key` in the volume `keys`, or the Secret `packstation-local-key` on Kubernetes | [All local users need a new setup code](sign-in.md#if-the-key-is-lost) |
+| Key for local users | `local.key` in the volume `keys`, or your own Secret on Kubernetes | [All local users need a new setup code](sign-in.md#if-the-key-is-lost) |
 | Settings | Directory `site`, or `values.yaml` and the other Secrets on Kubernetes | You have to set up the address, the sign-in, the certificate and your own changes again |
 
 > [!WARNING]
@@ -57,7 +57,9 @@ Back up the database first, and the files after it. Packstation can keep running
     kubectl delete pod volumes
     ```
 
-3. **Secrets.** A backup of the volumes does not contain them. Keep the value of `packstation-local-key` in another place than the database.
+    `volumes.tar` contains the CA for workers and the key for local users. Move it to another place than `packstation.dump`: together they contain the second factor of every local user.
+
+3. **Secrets,** if you set `secrets.localKey`. The key for local users is then not in the backup of the volumes. Save the value of the Secret in another place than the database.
 
 > [!WARNING]
 > A tool that saves all volumes in one step can save the files before the database. Files that were uploaded in between are then missing after a restore. Start the tool after the backup of the database.
@@ -165,7 +167,7 @@ This doesn't invalidate or stop anything, and restore mode stays off. You don't 
 
 These steps restore Packstation in a new namespace. Use the versions of the chart and of Packstation that you used for the backup, and update afterwards.
 
-1. **Create the namespace and the Secrets** as for the first installation, with the old value of `local-key`.
+1. **Create the namespace and the Secrets** as for the first installation. If you set `secrets.localKey`, use the old value of `local-key`.
 
 2. **Restore the database** into an empty one:
 
@@ -210,7 +212,7 @@ These steps restore Packstation in a new namespace. Use the versions of the char
 
 Then continue with step 5 of [Restore](#restore), "Find the lost changes". The time for `since` is in the log of step 3. Workers connect again automatically, because the CA is the same.
 
-**If the volume `keys` is lost,** run `helm upgrade` with `--set 'command={ca,replace}'` before step 6. Then every worker has to join again.
+**If the volume `keys` is lost,** run `helm upgrade` with `--set 'command={ca,replace}'` before step 6. Then every worker has to join again. Unless the key for local users is in a Secret, also run it with `--set 'command={setup-code,ada}'` for each local user with an authenticator app, and give them the new setup codes.
 
 ## Update
 

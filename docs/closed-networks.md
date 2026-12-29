@@ -20,7 +20,7 @@ The files in `deploy` pin each image by its digest. List the images in `site`:
 sed -n 's/^ *image: \(docker.*\)/\1/p' ../deploy/compose/*.yaml | sort -u
 ```
 
-The image of Packstation is not on Docker Hub. See [step 3 of the installation](deployment.md#start-packstation).
+The image of Packstation is not on Docker Hub. See [step 3 of the installation](compose.md#start-packstation).
 
 If your registry is not a mirror of Docker Hub, copy the images into it. Use the digest without the tag for the source, and `--all`. Without `--all`, the copy has another digest:
 

@@ -82,8 +82,17 @@ If a sign-in fails, the page shows a request ID. Search the server log for it to
 
 **Keycloak**
 
+Add the audience and the groups to the access tokens with a client scope:
+
+1. **Create the scope.** Open **Client scopes**, create one with the name `packstation`, and open its tab **Mappers**.
+2. **Add the audience** with **Add mapper > By configuration > Audience**. Set **Included Custom Audience** to `packstation`, the value in `auth.oidc.apiAudiences`, and turn on **Add to access token**.
+3. **Add the groups** with a mapper of the type **Group Membership**. Set **Token Claim Name** to `groups`, and turn on **Add to access token**.
+4. **Add the scope to each client** that signs users in to Packstation or calls its API, as a default scope.
+
+Also note:
+
 - Remove `offline_access` from `auth.oidc.scopes`. With it, Keycloak issues an offline token, which [stays valid after the user signs out](https://www.keycloak.org/docs/latest/server_admin/index.html#offline-access) at Keycloak.
-- With the default "Full group path" setting of the group mapper, group names start with a slash, such as `/finance`. Use the same name in roles, releases and the policy.
+- With **Full group path** in the group mapper, which is on by default, group names start with a slash, such as `/finance`. Turn it off to get `finance`. Use the same name in roles, releases and the policy.
 - Keycloak omits the groups claim for users without any group. Packstation then treats their groups as [unknown](#tokens-without-groups). Add these users to a group to avoid this.
 - If Keycloak gets its users from LDAP, keep "Import users" turned on. Without it, the user ID contains the username, so a new user with the username of a former one gets the same account in Packstation.
 
@@ -93,7 +102,7 @@ If a sign-in fails, the page shows a request ID. Search the server log for it to
 
 ## Several identity providers
 
-Use this if your users come from different providers, for example yours and a partner's. The provider in `auth.oidc` stays as it is. Add the others to `auth.additionalProviders`:
+Use this if your company has several providers, for example one for employees and one for external staff. The provider in `auth.oidc` stays as it is. Add the others to `auth.additionalProviders`:
 
 ```yaml
 auth:
@@ -104,30 +113,33 @@ auth:
     name: Example Corp
     everyone: true
   additionalProviders:
-    - id: partner
-      name: Northwind
-      issuer: https://login.northwind.example
+    - id: external
+      name: External staff
+      issuer: https://sso.example.org/realms/external
       apiAudiences: [packstation]
       clientId: packstation-ui
-      clientSecretFile: /etc/packstation/secrets/partner-secret
-      groupPrefix: "partner:"
+      clientSecretFile: /etc/packstation/secrets/external-secret
+      groupPrefix: "external:"
       everyone: false
 ```
+
+> [!NOTE]
+> You can also connect the provider of another company. Its admins decide who can sign in there and which groups they are in, so do this only if you trust them. Set `everyone: false`, and give roles only to the groups that need them. For a few people, [local users](#local-users) are simpler.
 
 1. **Register a client** at the new provider. Its redirect URI ends with the `id`. Enter exactly this one, without a wildcard. Otherwise a sign-in response for one provider could be sent to another:
 
     ```text
-    https://packstation.example.org/sign-in/callback/partner
+    https://packstation.example.org/sign-in/callback/external
     ```
 
-2. **Choose a `groupPrefix`.** Packstation puts it in front of the group names in the token, so `admins` of this provider is `partner:admins` in roles, releases, the policy and `packstation init --admin-group`. Only one provider can have no prefix.
+2. **Choose a `groupPrefix`.** Packstation puts it in front of the group names in the token, so `admins` of this provider is `external:admins` in roles, releases, the policy and `packstation init --admin-group`. Only one provider can have no prefix.
 
     Before you leave out the prefix of a provider, check the roles of groups without a prefix, for example those from `packstation init --admin-group admins`. These roles apply to the provider's groups with the same names.
-3. **Set `everyone` for each provider.** Without it, Packstation doesn't start. `everyone: true` keeps the users of your first provider in `local:everyone`, with its roles and the files released to it. With `everyone: false`, users of a partner don't get them.
+3. **Set `everyone` for each provider.** Without it, Packstation doesn't start. `everyone: true` keeps the users of your first provider in `local:everyone`, with its roles and the files released to it. With `everyone: false`, the users of a provider don't get them.
 4. **Check the [policy](policy.md#several-identity-providers).** With several providers, automatic releases need a rule for certain groups.
-5. **Restart Packstation.** The sign-in page has a button for each provider with a `clientId`. A link to `/sign-in?provider=partner` skips the page. `default` is the ID of `auth.oidc`.
+5. **Restart Packstation.** The sign-in page has a button for each provider with a `clientId`. A link to `/sign-in?provider=external` skips the page. `default` is the ID of `auth.oidc`.
 
-After the restart, you can grant roles to groups such as `partner:uploaders`, also before the first user signs in. Before the restart, the provider isn't registered in Packstation yet, and a role for one of its groups would block the prefix. Only `packstation init --admin-group` can run earlier.
+After the restart, you can grant roles to groups such as `external:uploaders`, also before the first user signs in. Before the restart, the provider isn't registered in Packstation yet, and a role for one of its groups would block the prefix. Only `packstation init --admin-group` can run earlier.
 
 **The prefix is final** after the first sign-in at the provider or the first role for one of its groups, also if one of its groups only appears in the policy. An empty prefix is final, too. Before that, you can correct it in the configuration. Stop the server first, because a sign-in at a server with the old configuration disables the provider.
 

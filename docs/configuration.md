@@ -51,7 +51,7 @@ Over a Unix socket, Packstation takes the address of the client from the last en
 Without TLS, Packstation serves plain HTTP, so tokens and files are sent unencrypted. In production, use one of these options:
 
 - **TLS in Packstation:** set both files.
-- **TLS in a reverse proxy:** add the proxy to `trustedProxies`. Otherwise audit events contain the IP address of the proxy instead of the client. See [Use your own reverse proxy](deployment.md#use-your-own-reverse-proxy). If the proxy supports it, turn on the key exchange `X25519MLKEM768`.
+- **TLS in a reverse proxy:** add the proxy to `trustedProxies`. Otherwise audit events contain the IP address of the proxy instead of the client. See [Use your own reverse proxy](compose.md#use-your-own-reverse-proxy). If the proxy supports it, turn on the key exchange `X25519MLKEM768`.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
@@ -165,7 +165,22 @@ Run `packstation migrate` as `packstation-admin` and the server as `packstation`
 
 Each instance opens up to 16 connections, and 4 more for workers if `internal.listen` is set. Make sure `max_connections` in PostgreSQL allows them. To change the 16, add `pool_max_conns` to `database.url`. The 4 for workers are separate, so that workers never slow down users.
 
-Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add it to `ignore_startup_parameters`.
+**PgBouncer:** most installations do not need it, because Packstation has its own connection pool. If you use it:
+
+1. Allow the two parameters that Packstation sets when it connects. Otherwise PgBouncer refuses the connection:
+
+    ```ini
+    ignore_startup_parameters = statement_timeout, jit
+    ```
+
+2. PgBouncer ignores them, so set them for the user of the server in PostgreSQL:
+
+    ```sql
+    ALTER ROLE packstation SET statement_timeout = '10s';
+    ALTER ROLE packstation SET jit = off;
+    ```
+
+3. Use the address of PostgreSQL, not of PgBouncer, in `database.migrationUrl`. `packstation migrate` uses a lock for its whole session, which does not work with transaction pooling.
 
 ## Sign-in
 
@@ -180,7 +195,7 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 | `auth.oidc.clientSecretFile` | `PACKSTATION_OIDC_CLIENT_SECRET_FILE` | | File with this secret. Can be used instead of `clientSecret`. |
 | `auth.oidc.scopes` | `PACKSTATION_OIDC_SCOPES` | `openid`, `profile`, `email`, `offline_access` | Scopes to request when a user signs in with a browser |
 | `auth.oidc.name` | `PACKSTATION_OIDC_NAME` | `single sign-on` | Name on the sign-in page. With several providers, also shown next to users. |
-| `auth.oidc.groupPrefix` | `PACKSTATION_OIDC_GROUP_PREFIX` | | Text in front of the names of its groups, for example `partner:`. Up to 64 characters from `a-z`, `0-9` and `-`, then a colon. `local:`, `service:` and `ldap:` are reserved. |
+| `auth.oidc.groupPrefix` | `PACKSTATION_OIDC_GROUP_PREFIX` | | Text in front of the names of its groups, for example `external:`. Up to 64 characters from `a-z`, `0-9` and `-`, then a colon. `local:`, `service:` and `ldap:` are reserved. |
 | `auth.oidc.everyone` | `PACKSTATION_OIDC_EVERYONE` | `true` with one provider | Whether its users are in the group [`local:everyone`](roles.md#default-role). Required with several providers. |
 | `auth.oidc.withoutEmail` | `PACKSTATION_OIDC_WITHOUT_EMAIL` | | With `separate`, users without an email address are treated as different people from the users of other providers. See [Users without an email address](sign-in.md#users-without-an-email-address). |
 | `auth.session.idle` | `PACKSTATION_SESSION_IDLE` | `1h` | A browser session ends after this time without a request. At least `5m`. |

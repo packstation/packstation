@@ -22,7 +22,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make test-compose-alone` | The same with two separately deployed workers, as on other hosts | yes |
 | `make test-trial` | The trial from [Getting started](getting-started.md), started twice | yes |
 | `make test-kube` | Starts the files in `deploy/kube` with `podman kube play`, with the same checks and a restore | yes |
-| `make test-vm` | Follows the [guide](deployment.md) in a virtual machine with Fedora and SELinux, with Compose and with `podman kube play`, and restarts the machine. For one of them, add `MODE=compose` or `MODE=kube`. Needs KVM, QEMU, `jq` and 6 GB of memory. | yes |
+| `make test-vm` | Follows the [guide](compose.md) in a virtual machine with Fedora and SELinux, with Compose and with `podman kube play`, and restarts the machine. For one of them, add `MODE=compose` or `MODE=kube`. Needs KVM, QEMU, `jq` and 6 GB of memory. | yes |
 | `make test-restore` | Restores a backup of the database as described in [the guide](backup.md#restore), with `podman kube play`. Also needs `jq`. | yes |
 | `make test-pages` | Checks every page of the web interface in Chrome with [axe-core](https://github.com/dequelabs/axe-core). Also needs Node.js and Chrome. | yes |
 | `make test-release` | Tests the scripts of a release without publishing anything. Also needs Node.js. | |

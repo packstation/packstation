@@ -27,7 +27,7 @@ Select a file to see its uploader, SHA-256, scan results, history and the reques
 4. Enter a reason and answer the questions, if there are any. The [Approval Form](compliance-form.md#approval-form) can make the reason optional, except for your own uploads and files with the result Suspicious or Not fully scanned.
 5. Select **Release File**.
 
-**Release Anyway** means that the scan result is Suspicious or Not fully scanned.
+**Release Anyway** means that the scan result is Suspicious or Not fully scanned. For your own uploads, the buttons are called **Release Your Own File**.
 
 Packstation evaluates the policy again with this audience, then copies the file to the release store. It compares the SHA-256 of the copy with the upload. The state changes from `RELEASING` to `RELEASED` when the copy is complete.
 
@@ -56,7 +56,7 @@ A release applies to the scan result and policy version on the page. If one of t
      -d '{"evaluation_id": "evl_...", "audience": {"groups": ["research"]}, "expires_at": "2027-01-31T00:00:00Z", "reason": "Requested by the project lead"}' | jq
    ```
 
-- `audience` can contain `groups`, `users` and `"uploader": true`. It replaces the audience the uploader requested.
+- `audience` can contain `groups`, `users` and `"uploader": true`. It replaces the audience the uploader requested. Packstation must know the groups: a group of your identity provider is added when one of its members signs in for the first time. To use it earlier, [add it](roles.md#display-names-for-groups).
 - `expires_at` is optional, and at most 10 years ahead. Without it, the release ends after `default_expires_after` seconds, a value of the `evaluation`. If the time passes before the copy is complete, the file is not released and the state changes to `RELEASE_FAILED`.
 - `reason` is required, unless the [Approval Form](compliance-form.md#approval-form) makes it optional. It is always required for your own uploads and for files that a scanner didn't find clean. Your own uploads also require the `self_release` role. Only users with the permission `submissions:read` can read the reason.
 - `compliance` contains the answers to the Approval Form, for example `{"form_version": "approval-2", "answers": {"change_ticket": "CHG-2041"}}`. It is only required if the form has required questions. Set `form_version` to make sure that the questions haven't changed since you read them.
@@ -68,7 +68,7 @@ A release applies to the scan result and policy version on the page. If one of t
 | `409` | `state_conflict` | The file cannot be released in its current state, for example because another releaser was faster. An expired file needs `after_release_id`. |
 | `409` | `form_outdated` | The approval form has changed since the version in `form_version`. Read it again. |
 | `409` | `file_removed` | The release has expired, and the file is no longer in quarantine. Upload it again. |
-| `422` | `invalid` | The reason or a required answer is missing. `fields` contains its name, for example `compliance.answers.change_ticket`. |
+| `422` | `invalid` | The reason or a required answer is missing, or Packstation does not know a group or user of the audience. `fields` contains the place, for example `compliance.answers.change_ticket` or `audience.groups[0]`. |
 | `422` | `policy_denied` | The policy denies this audience. `rule` is the name of the rule, and `fields` lists the denied users and groups. |
 
 ## Reject a file

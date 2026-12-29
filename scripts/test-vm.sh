@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Follows docs/deployment.md in a virtual machine with Fedora, SELinux and Podman without root: starts Packstation, scans and
+# Follows docs/compose.md in a virtual machine with Fedora, SELinux and Podman without root: starts Packstation, scans and
 # releases a file, and restarts the machine. Without a login, it must then scan again and still have the file.
 #
 #   IMAGE=packstation:dev scripts/test-vm.sh compose|kube
@@ -79,6 +79,7 @@ ssh_port=$((port - 10000)) dex_port=$((port + 10000)) dex=http://127.0.0.1:$((po
 no_downloads "$only_new" >/dev/null # for play.sh
 [[ $IMAGE = */* ]] || IMAGE=localhost/$IMAGE
 setting PACKSTATION_IMAGE "$IMAGE"
+parts central
 cat >compose.yaml <<TEXT
 services:
   nginx:
