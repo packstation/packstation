@@ -89,7 +89,7 @@ func (a *api) routes() []route {
 		{pattern: "DELETE /api/v1/session", public: a.answer(a.signOut)},
 
 		{pattern: "GET /api/v1/me", action: "user.read", handler: a.me},
-		{pattern: "GET /api/v1/users", action: "user.list", query: []string{"q", "source", "limit", "cursor"}, handler: a.searchUsers, needs: []access.Permission{access.SubmissionsRelease, access.AuditRead, access.RBACManage}},
+		{pattern: "GET /api/v1/users", action: "user.list", query: []string{"q", "source", "group", "limit", "cursor"}, handler: a.searchUsers, needs: []access.Permission{access.SubmissionsRelease, access.AuditRead, access.RBACManage}},
 		{pattern: "PATCH /api/v1/users/{id}", action: "user.block", handler: a.updateUser, needs: []access.Permission{access.RBACManage}},
 		{pattern: "GET /api/v1/users/{id}/access", action: "user.read_access", handler: a.userAccess, needs: []access.Permission{access.RBACManage}},
 		{pattern: "GET /api/v1/roles", action: "role.list", handler: listRoles},

@@ -679,13 +679,13 @@ func TestBackgroundIsNoUse(t *testing.T) {
 	s.now = s.now.Add(30 * time.Second)
 	j := jar{}
 	expect(t, "sign in", j.send(t, s, "POST", sessions, credentials("jane", password, otp(t, secret, s.now))), 201, "")
-	if _, err := s.db.Exec(t.Context(), "UPDATE local_users SET used_at = NULL"); err != nil {
+	if _, err := s.db.Exec(t.Context(), "UPDATE users SET used_at = NULL"); err != nil {
 		t.Fatal(err)
 	}
 	for _, background := range []string{"true", "false"} {
 		expect(t, "me", j.call(t, s, "GET", "/api/v1/me", "X-Packstation-Background", background), 200, "")
 		var used bool
-		if err := s.db.QueryRow(t.Context(), "SELECT used_at IS NOT NULL FROM local_users").Scan(&used); err != nil || used == (background == "true") {
+		if err := s.db.QueryRow(t.Context(), "SELECT used_at IS NOT NULL FROM users WHERE issuer = 'local'").Scan(&used); err != nil || used == (background == "true") {
 			t.Errorf("background %s: used %v, %v", background, used, err)
 		}
 	}

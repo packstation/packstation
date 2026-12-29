@@ -204,11 +204,16 @@ func (a *api) change(r *http.Request, c caller, f func(tx pgx.Tx) error) error {
 		return a.unauthenticated(c.source, "blocked", "user_id", c.ID)
 	}
 	if errors.Is(err, access.ErrNotPermitted) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
-		defer cancel()
-		return a.refuse(ctx, r, c)
+		return a.refuseLater(r, c)
 	}
 	return err
+}
+
+// refuseLater is for a refusal that only the handler can decide. It is recorded also if the client has hung up.
+func (a *api) refuseLater(r *http.Request, c caller) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout)
+	defer cancel()
+	return a.refuse(ctx, r, c)
 }
 
 // refusedDetails names what somebody tried to reach.
@@ -255,7 +260,7 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 	if open != nil && open.Token.Issuer == access.Local {
 		user, err = access.IdentifyLocal(ctx, a.DB, open.UserID, open.Setups, background(r))
 	} else {
-		user, err = access.Identify(ctx, a.DB, token)
+		user, err = access.Identify(ctx, a.DB, token, background(r))
 	}
 	if errors.Is(err, access.ErrBlocked) {
 		return caller{}, a.unauthenticated(source, "blocked", "user_id", user.ID)

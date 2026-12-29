@@ -361,15 +361,29 @@ paths:
     get:
       tags: [You]
       operationId: searchUsers
-      summary: Search users
-      description: Finds local users, service accounts, and people who have signed in at least once, to choose an audience or to look up their events. `q` is a part of the name or the username. Others cannot be named in an audience yet; release to one of their groups instead.
+      summary: Search or list users
+      description: |
+        Returns local users, service accounts, and users of the identity provider who have signed in at least once. To release a file to a user who hasn't signed in yet, use one of their groups.
+
+        - With `q`, the results are sorted by name.
+        - Without `q`, returns all users, sorted by `last_used_at`, newest first. Requires `rbac:manage`. The order can change between two pages, because users who send a request move to the top.
       x-permission: submissions:release or audit:read or rbac:manage
       parameters:
-        - $ref: "#/components/parameters/Search"
+        - name: q
+          in: query
+          description: Part of the name or the username, at least two characters
+          schema: {type: string, minLength: 2, maxLength: 255}
         - name: source
           in: query
-          description: "`provider`: only users of the identity provider. `local`: only local users. `service`: only service accounts."
-          schema: {type: string, enum: [provider, local, service]}
+          description: "`provider`: only users of the identity provider. `local`: only local users. `service`: only service accounts. `people`: everyone except service accounts."
+          schema: {type: string, enum: [provider, local, service, people]}
+        - name: group
+          in: query
+          description: |
+            Only members of the group with this ID. Requires `rbac:manage`.
+
+            Packstation reads the members of an identity provider group from the newest token of each user, see `groups_as_of`. Members who haven't signed in yet are missing.
+          schema: {$ref: "#/components/schemas/GroupId"}
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -385,11 +399,12 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: {$ref: "#/components/schemas/FoundUser"}
+                    items: {$ref: "#/components/schemas/ListedUser"}
                   next_cursor: {$ref: "#/components/schemas/NextCursor"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/Failed"}
 
   /api/v1/users/{id}:
@@ -515,7 +530,7 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: {$ref: "#/components/schemas/KnownGroup"}
+                    items: {$ref: "#/components/schemas/ListedGroup"}
                   next_cursor: {$ref: "#/components/schemas/NextCursor"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
@@ -2322,12 +2337,6 @@ components:
       in: query
       description: "`next_cursor` of the previous page. Keep the other parameters the same."
       schema: {type: string, minLength: 1, maxLength: 8192}
-    Search:
-      name: q
-      in: query
-      required: true
-      description: Part of the name, at least two characters
-      schema: {type: string, minLength: 2, maxLength: 255}
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -2563,9 +2572,23 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Group"
             - type: "null"
-    GroupDetails:
+    ListedGroup:
       allOf:
         - $ref: "#/components/schemas/KnownGroup"
+        - type: object
+          description: These fields require `rbac:manage`.
+          properties:
+            member_count:
+              type: [integer, "null"]
+              minimum: 0
+              description: Number of direct members, users and groups. `null` for `local:everyone` and for identity provider groups, because Packstation doesn't have the full list of members.
+            grants:
+              type: array
+              description: Active grants of this group, newest first. Includes grants of Packstation groups that have this group as a member, see `group` in each grant. Grants of `local:everyone` are not included.
+              items: {$ref: "#/components/schemas/Grant"}
+    GroupDetails:
+      allOf:
+        - $ref: "#/components/schemas/ListedGroup"
         - type: object
           properties:
             used_by:
@@ -2837,9 +2860,12 @@ components:
 
     UserAccess:
       type: object
-      required: [user, blocked, blocked_at, blocked_by, disabled, groups, groups_as_of, permissions, grants]
+      required: [user, email, last_used_at, other_accounts, blocked, blocked_at, blocked_by, disabled, groups, groups_as_of, permissions, grants]
       properties:
         user: {$ref: "#/components/schemas/User"}
+        email: {type: [string, "null"]}
+        last_used_at: {$ref: "#/components/schemas/LastUsedAt"}
+        other_accounts: {$ref: "#/components/schemas/OtherAccounts"}
         blocked: {type: boolean, description: "`true`: every request of the user is refused, whatever the permissions say"}
         blocked_at: {type: [string, "null"], format: date-time}
         blocked_by:
@@ -2950,6 +2976,29 @@ components:
           allOf:
             - $ref: "#/components/schemas/DestinationName"
         email: {type: [string, "null"], description: Tells people with the same name apart. It can change; use `id` in requests.}
+
+    ListedUser:
+      allOf:
+        - $ref: "#/components/schemas/FoundUser"
+        - type: object
+          description: These fields require `rbac:manage`.
+          properties:
+            blocked: {type: boolean}
+            last_used_at: {$ref: "#/components/schemas/LastUsedAt"}
+            groups_as_of:
+              type: [string, "null"]
+              format: date-time
+              description: When the newest token with the groups claim was issued. `grants` is based on the groups in this token. `null` if there was no such token yet.
+            grants:
+              type: array
+              description: Active grants of the user and their groups, newest first
+              items: {$ref: "#/components/schemas/Grant"}
+            other_accounts: {$ref: "#/components/schemas/OtherAccounts"}
+    LastUsedAt: {type: [string, "null"], format: date-time, description: "Time of the last request, accurate to about a minute. Background requests of an open page don't count. `null` if there was no request yet."}
+    OtherAccounts:
+      type: array
+      description: Other accounts of the same person
+      items: {$ref: "#/components/schemas/User"}
 
     Digest:
       type: object

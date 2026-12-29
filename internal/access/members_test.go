@@ -147,7 +147,7 @@ func TestMembersWithTheSameName(t *testing.T) {
 	if err != nil || len(members) != 3 {
 		t.Fatalf("%+v, %v", members, err)
 	}
-	found, err := SearchUsers(t.Context(), db, "jane", "", nil, 10)
+	found, err := SearchUsers(t.Context(), db, UserFilter{Text: "jane"}, nil, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

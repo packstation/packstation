@@ -24,6 +24,7 @@ CREATE TABLE users (
     token_at     timestamptz, -- when that token was issued
     blocked_at timestamptz,   -- set: every request is refused
     blocked_by text REFERENCES users, -- null: a command on the host, and only there it can be undone
+    used_at    timestamptz,   -- last request, exact to a minute. Without an index: it is written often and the list is read rarely.
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (issuer, subject)
 );
@@ -112,7 +113,6 @@ CREATE TABLE local_users (
     secret           bytea,                -- of the second factor. Both are encrypted with a key that is not in the database.
     setups           integer NOT NULL DEFAULT 0, -- how often there was a new setup code. It ends the requests from before, too.
     used_step        bigint NOT NULL DEFAULT 0, -- time step of the newest code that was used, so that each works once
-    used_at          timestamptz,          -- last request, exact to a minute
     CHECK ((password IS NULL) = (secret IS NULL)),
     CHECK ((setup_hash IS NULL) = (setup_expires_at IS NULL)),
     CHECK ((setup_hash IS NULL) = (password IS NOT NULL))

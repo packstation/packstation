@@ -58,6 +58,24 @@ Both show the roles of a user and the grants they come from. The groups are thos
 
 `GET /api/v1/roles` lists the permissions of each role.
 
+## List users and their roles
+
+Requires the `admin` role. List all users, last used first, or only the members of a group:
+
+```bash
+curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/users?source=people' | jq
+curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/users?group=grp_3Pd8kV5wQx1B' | jq
+```
+
+| Field or parameter | Description |
+|---|---|
+| `grants` | All active roles of the user. `group` is the group a role comes from, `uploads_from` the [limit of a releaser](#limit-a-releaser) |
+| `other_accounts` | [Connected accounts](sign-in.md#connect-the-accounts-of-one-person) of the same user |
+| `source=people` | Excludes service accounts |
+| `group` | ID of a group. For identity provider groups, members who haven't signed in yet are missing |
+
+`GET /api/v1/groups` returns the `grants` of each group, including those of Packstation groups it is a member of.
+
 ## Limit a releaser
 
 By default, a releaser can view and release the files of all users. Set `uploads_from` to limit a grant to the files of certain groups or users:

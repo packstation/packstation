@@ -159,7 +159,7 @@ func (a *api) finishSignIn(w http.ResponseWriter, r *http.Request) error {
 		a.Log.Error("sign-in failed", "error", err, "correlation_id", source.CorrelationID)
 		return unavailable()
 	}
-	user, err := access.Identify(ctx, a.DB, grant.Token)
+	user, err := access.Identify(ctx, a.DB, grant.Token, false)
 	var id string
 	if err == nil {
 		source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name, Source: user.Source}

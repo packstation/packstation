@@ -1,0 +1,224 @@
+package access
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/packstation/packstation/internal/database"
+)
+
+// Found is a user in a list from which one is chosen. The email address tells users with the same name apart.
+type Found struct {
+	ID     string  `json:"id"`
+	Name   string  `json:"name"`
+	Source string  `json:"source"`
+	Email  *string `json:"email"`
+	// Username and Destination are only for local users.
+	Username    *string `json:"username,omitempty"`
+	Destination *string `json:"destination,omitempty"`
+}
+
+// ListedUser is a user as only an admin sees them.
+type ListedUser struct {
+	Found
+	Blocked  bool       `json:"blocked"`
+	UsedAt   *time.Time `json:"last_used_at"`
+	GroupsAt *time.Time `json:"groups_as_of"`
+	Grants   []Grant    `json:"grants"`
+	Accounts []Person   `json:"other_accounts"`
+}
+
+// UserFilter says which users to return. An empty field leaves nobody out.
+type UserFilter struct {
+	Text   string // in the name or the username
+	Source string // SourceProvider, SourcePeople, Local or Service
+	Group  string // the name of a group they are in
+}
+
+// Values of UserFilter.Source that are not the source of a user.
+const (
+	SourceProvider = "provider" // everybody from the identity provider
+	SourcePeople   = "people"   // everybody except service accounts
+)
+
+// UserPosition is where a page ends.
+type UserPosition struct {
+	ID     string
+	Name   string     `json:",omitempty"`
+	UsedAt *time.Time `json:",omitempty"`
+}
+
+// SearchUsers returns users: with a text sorted by name, otherwise those who were here last come first. after is where the
+// page before has ended.
+func SearchUsers(ctx context.Context, db querier, f UserFilter, after *UserPosition, limit int) ([]Found, error) {
+	rows, err := selectUsers(ctx, db, f, after, limit, "")
+	if err != nil {
+		return nil, fmt.Errorf("search users: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Found])
+}
+
+// neverUsed stands for the last use of a user who was never here.
+const neverUsed = "timestamptz '0001-01-01 00:00:00+00'"
+
+func selectUsers(ctx context.Context, db querier, f UserFilter, after *UserPosition, limit int, more string) (pgx.Rows, error) {
+	args := pgx.NamedArgs{"text": database.Contains(f.Text), "source": f.Source, "group": f.Group, "limit": limit}
+	where, order := "true", "coalesce(u.used_at, "+neverUsed+") DESC, u.id DESC"
+	if f.Text != "" {
+		where, order = "(u.name ILIKE @text OR u.issuer = 'local' AND u.subject ILIKE @text)", "u.name, u.id"
+	}
+	switch f.Source {
+	case "":
+	case SourcePeople:
+		where += " AND u.issuer <> 'service'"
+	case SourceProvider:
+		where += " AND u.issuer NOT IN ('local', 'service')"
+	default:
+		where += " AND u.issuer = @source"
+	}
+	switch f.Group { // the same as readGroups, the other way round
+	case "":
+	case Everyone:
+		where += " AND u.issuer <> 'service'"
+	default:
+		where += ` AND (u.token_groups && (ARRAY[@group] || ARRAY(SELECT member_group FROM group_members WHERE group_name = @group AND member_group IS NOT NULL))
+			OR u.id = ANY (ARRAY(SELECT user_id FROM group_members WHERE group_name = @group AND user_id IS NOT NULL)))`
+	}
+	if after != nil {
+		args["id"], args["name"], args["used"] = after.ID, after.Name, after.UsedAt
+		if f.Text != "" {
+			where += " AND (u.name, u.id) > (@name, @id)"
+		} else {
+			where += " AND (coalesce(u.used_at, " + neverUsed + "), u.id) < (coalesce(@used::timestamptz, " + neverUsed + "), @id)"
+		}
+	}
+	return db.Query(ctx, `
+		SELECT u.id, coalesce(u.name, ''), u.issuer, u.email, CASE WHEN u.issuer = 'local' THEN u.subject END, l.destination`+more+`
+		FROM users u LEFT JOIN local_users l ON l.user_id = u.id WHERE `+where+" ORDER BY "+order+" LIMIT @limit", args)
+}
+
+// ListUsers returns the same users as SearchUsers, with what only an admin may see. The number of queries does not depend
+// on the number of users. Like in an Overview, the groups of the identity provider are those of the newest token.
+func ListUsers(ctx context.Context, db *pgxpool.Pool, f UserFilter, after *UserPosition, limit int) (list []ListedUser, err error) {
+	err = snapshot(ctx, db, func(tx pgx.Tx) error {
+		rows, err := selectUsers(ctx, tx, f, after, limit, ", u.blocked_at IS NOT NULL, u.used_at, u.token_at, u.token_groups")
+		if err != nil {
+			return err
+		}
+		var users []*User
+		if list, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (u ListedUser, err error) {
+			rights := &User{}
+			err = row.Scan(&u.ID, &u.Name, &u.Source, &u.Email, &u.Username, &u.Destination, &u.Blocked, &u.UsedAt, &u.GroupsAt, &rights.Directory)
+			rights.ID, rights.Source = u.ID, u.Source
+			users = append(users, rights)
+			return u, err
+		}); err != nil {
+			return err
+		}
+		if err := readGroups(ctx, tx, users...); err != nil {
+			return err
+		}
+		grants, err := grantsOf(ctx, tx, users...)
+		if err != nil {
+			return err
+		}
+		ids := make([]string, len(list))
+		for i := range list {
+			ids[i] = list[i].ID
+		}
+		accounts, err := connected(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
+		for i := range list {
+			list[i].Grants, list[i].Accounts = grants[i], append([]Person{}, accounts[ids[i]]...)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	return list, nil
+}
+
+// snapshot gives all queries of f the same state of the database, so that what they return fits together.
+func snapshot(ctx context.Context, db *pgxpool.Pool, f func(tx pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, f)
+}
+
+// grantsOf returns the grants that are in force for each of the users, the newest first. It needs their groups.
+func grantsOf(ctx context.Context, db querier, users ...*User) ([][]Grant, error) {
+	var ids, groups []string
+	for _, u := range users {
+		ids, groups = append(ids, u.ID), append(groups, u.Groups...)
+	}
+	slices.Sort(groups)
+	rows, err := db.Query(ctx, selectGrants+`
+		WHERE (g.group_name = ANY ($1) OR g.user_id = ANY ($2)) AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp())
+		ORDER BY g.created_at DESC, g.id DESC`, slices.Compact(groups), ids)
+	if err != nil {
+		return nil, fmt.Errorf("read grants: %w", err)
+	}
+	all, err := pgx.CollectRows(rows, scanGrant)
+	if err != nil {
+		return nil, fmt.Errorf("read grants: %w", err)
+	}
+	of := make([][]Grant, len(users))
+	for i, u := range users {
+		of[i] = []Grant{}
+		for _, g := range all {
+			if g.User != nil && g.User.ID == u.ID || g.Group != nil && slices.Contains(u.Groups, g.Group.Name) {
+				of[i] = append(of[i], g)
+			}
+		}
+	}
+	return of, nil
+}
+
+// ListedGroup is a group as only an admin sees it.
+type ListedGroup struct {
+	Group
+	Members *int    `json:"member_count"` // direct ones. Nil: Packstation does not decide who is in it.
+	Grants  []Grant `json:"grants"`       // of the group, and of the groups of Packstation that have it as a member
+}
+
+// DescribeGroups adds to groups what only an admin may see. The number of queries does not depend on the number of groups.
+func DescribeGroups(ctx context.Context, db *pgxpool.Pool, groups []Group) ([]ListedGroup, error) {
+	list, users, names := make([]ListedGroup, len(groups)), make([]*User, len(groups)), make([]string, len(groups))
+	for i, g := range groups {
+		list[i].Group, names[i] = g, g.Name
+		users[i] = &User{Source: Service, Directory: names[i : i+1]} // somebody who is only in this group
+	}
+	err := snapshot(ctx, db, func(tx pgx.Tx) error {
+		if err := readGroups(ctx, tx, users...); err != nil {
+			return err
+		}
+		grants, err := grantsOf(ctx, tx, users...)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, "SELECT count(m.id) FROM unnest($1::text[]) WITH ORDINALITY n (name, i) LEFT JOIN group_members m ON m.group_name = n.name GROUP BY n.i ORDER BY n.i", names)
+		if err != nil {
+			return err
+		}
+		members, err := pgx.CollectRows(rows, pgx.RowTo[int])
+		if err != nil {
+			return err
+		}
+		for i, g := range groups {
+			if list[i].Grants = grants[i]; g.Managed() {
+				list[i].Members = &members[i]
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("describe groups: %w", err)
+	}
+	return list, nil
+}
