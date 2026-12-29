@@ -177,12 +177,35 @@ func (d *Directory) groupsOf(c *conn, u User) ([]string, error) {
 	if err := d.same(entries, u); err != nil {
 		return nil, err
 	}
+	if len(seen) == 0 {
+		if err := d.membersVisible(c); err != nil {
+			return nil, err
+		}
+	}
 	groups := make([]string, 0, len(seen))
 	for id := range seen {
 		groups = append(groups, id)
 	}
 	slices.Sort(groups)
 	return groups, nil
+}
+
+// membersVisible checks that the search account can see a member of any group. Without the right, a search finds nothing and
+// says that all went well. It cannot notice single groups that are hidden.
+func (d *Directory) membersVisible(c *conn) error {
+	for _, filter := range []string{"(&" + d.GroupFilter + "(" + d.MemberAttribute + "=*))", d.GroupFilter} {
+		entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, filter, 1, "entryUUID")
+		if err != nil && !ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
+			return noAnswer(err)
+		}
+		if len(entries) > 0 {
+			if filter == d.GroupFilter {
+				return &AttributeError{d.MemberAttribute}
+			}
+			return nil
+		}
+	}
+	return nil // There are no groups.
 }
 
 // same checks that a DN still belongs to the user.
