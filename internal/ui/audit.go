@@ -146,18 +146,29 @@ type event struct {
 			Value any    `json:"value"`
 		} `json:"answers"`
 	} `json:"compliance"`
-	Details map[string]any `json:"details"`
-	About   *struct {      // the user that the details name with an ID
-		person
-		Username string `json:"username"`
-	} `json:"about"`
-	Reason   string `json:"reason"`
-	Request  string `json:"correlation_id"`
-	SourceIP string `json:"source_ip"`
-	ClientID string `json:"client_id"`
+	Details  map[string]any `json:"details"`
+	About    *namedUser     `json:"about"` // the user that the event as a whole is about
+	Users    []namedUser    `json:"users"` // all that the details name with an ID
+	Reason   string         `json:"reason"`
+	Request  string         `json:"correlation_id"`
+	SourceIP string         `json:"source_ip"`
+	ClientID string         `json:"client_id"`
 
 	Link string `json:"-"` // opens or closes it
 	Open bool   `json:"-"`
+}
+
+// namedUser is a user that the details of an event name with an ID.
+type namedUser struct {
+	person
+	Username string `json:"username"` // of a local user
+}
+
+func (n namedUser) called() string {
+	if n.Username != "" {
+		return n.Name + " (" + n.Username + ")"
+	}
+	return n.Full()
 }
 
 // Who is the name of the actor.
@@ -195,10 +206,7 @@ func (e event) whom() string {
 	if e.About == nil || e.About.Name == "" {
 		return cmp.Or(e.text("user_id"), e.text("member_user_id"))
 	}
-	if e.About.Username != "" {
-		return e.About.Name + " (" + e.About.Username + ")"
-	}
-	return e.About.Full()
+	return e.About.called()
 }
 
 // Setting is what an event is about that is not about a file.
@@ -240,7 +248,61 @@ func (e event) Setting() string {
 
 type fact struct {
 	Name, Value string
-	ID          bool // something to copy, not to read
+	ID          bool      // something to copy, not to read
+	Lines, More []entryOf // of a list, and the rest of a long one. A name can have a comma, so each one has its own line.
+}
+
+// entryOf is an entry of a list. Several users can have the same name, so they also have their ID. It stands alone if there is no name.
+type entryOf struct{ Name, ID string }
+
+// severalUsers are the details with a list of user IDs, and what the page calls them.
+var severalUsers = map[string]string{"member_user_ids": "Members", "responsible_user_ids": "Responsible", "blocked_user_ids": "Blocked users"}
+
+// listed returns the entries of a detail, and whether it is a list, with the names of users. Only these keys have the ID of a user:
+// a group can have any name, also one that looks like an ID.
+func (u *ui) listed(key string, v any, names map[string]string) ([]entryOf, bool) {
+	var all []entryOf
+	_, ok := v.([]any)
+	add := func(v any, change func(string) entryOf) {
+		some, _ := v.([]any)
+		for _, one := range some {
+			if s := u.detail(one); s != "" {
+				all = append(all, change(s))
+			}
+		}
+	}
+	users := func(v any) { // by name, those without one at the end
+		first := len(all)
+		add(v, func(id string) entryOf { return entryOf{names[id], id} })
+		slices.SortFunc(all[first:], func(a, b entryOf) int {
+			if (a.Name == "") != (b.Name == "") {
+				return strings.Compare(b.Name, a.Name)
+			}
+			return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.ID, b.ID))
+		})
+	}
+	switch which, _ := v.(map[string]any); {
+	case key == "audience" || key == "uploads_from":
+		ok = true
+		if which["uploader"] == true {
+			all = append(all, entryOf{Name: "Uploader"})
+		}
+		add(which["groups"], func(s string) entryOf { return entryOf{Name: group{Name: s}.title()} })
+		users(which["users"])
+		if some, _ := which["groups"].([]any); slices.Contains(some, any(everyone)) { // first, so that a long list does not hide it
+			title := entryOf{Name: group{Name: everyone}.title()}
+			at := slices.Index(all, title)
+			all = slices.Insert(slices.Delete(all, at, at+1), 0, title)
+		}
+	case severalUsers[key] != "":
+		users(v)
+	case key == "same_person" || key == "same_address_as":
+		ok = true
+		users([]any{v})
+	default:
+		add(v, func(s string) entryOf { return entryOf{Name: s} })
+	}
+	return all, ok
 }
 
 // File is the page of the file that the event is about.
@@ -262,7 +324,7 @@ func (e event) Facts(u *ui) []fact {
 	var facts []fact
 	add := func(name, value string, id bool) {
 		if value != "" {
-			facts = append(facts, fact{name, value, id})
+			facts = append(facts, fact{Name: name, Value: value, ID: id})
 		}
 	}
 	switch from, to := stateNames[e.OldState], stateNames[e.NewState]; {
@@ -287,13 +349,29 @@ func (e event) Facts(u *ui) []fact {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
+	names := map[string]string{}
+	for _, n := range e.Users {
+		if n.Name != "" {
+			names[n.ID] = n.called()
+		}
+	}
 	for _, key := range keys {
+		if all, ok := u.listed(key, e.Details[key], names); ok {
+			if len(all) == 0 {
+				continue
+			}
+			f := fact{Name: factName(key), Lines: all}
+			if len(all) > shortList+1 {
+				f.Lines, f.More = all[:shortList], all[shortList:]
+			}
+			facts = append(facts, f)
+			continue
+		}
 		value := u.detail(e.Details[key])
 		if key == "expires_at" && e.Details[key] == nil {
 			value = "No end"
 		}
-		name := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSuffix(key, "_at"), "_id", " ID"), "_", " ")
-		add(strings.ToUpper(name[:1])+name[1:], value, strings.HasSuffix(key, "_id") || strings.HasSuffix(key, "_version"))
+		add(factName(key), value, strings.HasSuffix(key, "_id") || strings.HasSuffix(key, "_version"))
 	}
 	add("Submission", e.SubmissionID, true)
 	add("Release", e.ReleaseID, true)
@@ -302,6 +380,17 @@ func (e event) Facts(u *ui) []fact {
 	add("Event", e.ID, true)
 	add("Request", e.Request, true)
 	return facts
+}
+
+func factName(key string) string {
+	if key == "audience" {
+		return "For"
+	}
+	if name := severalUsers[key]; name != "" {
+		return name
+	}
+	name := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSuffix(key, "_at"), "_id", " ID"), "_", " ")
+	return strings.ToUpper(name[:1]) + name[1:]
 }
 
 // detail writes a value from the API in words.
@@ -327,12 +416,8 @@ func (u *ui) detail(v any) string {
 		return strings.Join(all, ", ")
 	case map[string]any:
 		var all []string
-		for key, one := range v {
-			if yes, ok := one.(bool); ok && key == "uploader" { // of an audience
-				if yes {
-					all = append(all, "Uploader")
-				}
-			} else if s := u.detail(one); s != "" {
+		for _, one := range v {
+			if s := u.detail(one); s != "" {
 				all = append(all, s)
 			}
 		}
