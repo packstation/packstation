@@ -156,6 +156,50 @@ func TestDownloadForTheUploader(t *testing.T) {
 	}
 }
 
+// With a second provider, nobody of the first one gets what is for everyone, until an admin sets it.
+func TestEveryoneAfterASecondProvider(t *testing.T) {
+	s := newScanning(t)
+	s.grant("submitter", "local:everyone", "")
+	id, submission := s.publish("a", "data", `{"groups":["local:everyone"]}`, "")
+	check := func(what string, in bool) {
+		t.Helper()
+		found, read, uploaded, listed := 404, 404, 403, 0
+		if in {
+			found, read, uploaded, listed = 200, 200, 201, 1
+		}
+		if a := call(t, s, "kim:other", "GET", download(id), ""); a.Code != found {
+			t.Errorf("%s: download: %d %s", what, a.Code, a.Body)
+		}
+		if a := call(t, s, "kim:other", "GET", releases+"/"+id, ""); a.Code != read {
+			t.Errorf("%s: release: %d %s", what, a.Code, a.Body)
+		}
+		if n := len(call(t, s, "kim:other", "GET", releases, "").items()); n != listed {
+			t.Errorf("%s: %d releases in the list", what, n)
+		}
+		if a := call(t, s, "kim:other", "POST", submissions, `{"filename":"b"}`); a.Code != uploaded {
+			t.Errorf("%s: upload: %d %s", what, a.Code, a.Body)
+		}
+		if a := call(t, s, "ada:staff", "GET", submissions+"/"+submission, ""); a.Code != 200 { // their own
+			t.Errorf("%s: uploader: %d %s", what, a.Code, a.Body)
+		}
+	}
+	several := func(yes bool) { dbtest.AsOwner(t, s.db, "UPDATE instance SET several_sources = $1", yes) }
+	check("one provider", true)
+	several(true)
+	check("the second provider has no row", false)
+	several(false)
+	check("one provider again", true)
+	s.exec("INSERT INTO sources (issuer, prefix, claim) VALUES ('second', 'second:', '')")
+	check("two providers", false)
+	s.exec("UPDATE sources SET claim = NULL WHERE issuer = 'second'")
+	several(true)
+	check("the second provider is turned off", false)
+	dbtest.AsOwner(t, s.db, "UPDATE sources SET everyone = true WHERE issuer = 'i'")
+	check("set", true)
+	dbtest.AsOwner(t, s.db, "UPDATE sources SET everyone = false WHERE issuer = 'i'")
+	check("turned off", false)
+}
+
 func TestDownloadOfAnInactiveRelease(t *testing.T) {
 	s := newScanning(t)
 	revoked, _ := s.publish("a", "data", toStaff, "")

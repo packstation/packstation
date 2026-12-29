@@ -213,7 +213,9 @@ func readGroups(ctx context.Context, db querier, users ...*User) error {
 	for _, u := range users {
 		ids, directory = append(ids, u.ID), append(directory, u.Directory...)
 	}
-	rows, err := db.Query(ctx, "SELECT group_name, user_id, member_group FROM group_members WHERE user_id = ANY ($1) OR member_group = ANY ($2)", ids, directory)
+	rows, err := db.Query(ctx, `
+		SELECT group_name, user_id, member_group FROM group_members WHERE user_id = ANY ($1) OR member_group = ANY ($2)
+		UNION ALL SELECT '`+Everyone+`', w.id, NULL FROM users w WHERE w.id = ANY ($1) AND `+inEveryone("w"), ids, directory)
 	if err != nil {
 		return fmt.Errorf("read groups: %w", err)
 	}
@@ -234,9 +236,6 @@ func readGroups(ctx context.Context, db querier, users ...*User) error {
 		u.Groups = slices.Concat(u.Directory, ofUser[u.ID])
 		for _, d := range u.Directory {
 			u.Groups = append(u.Groups, ofGroup[d]...)
-		}
-		if u.Source != Service {
-			u.Groups = append(u.Groups, Everyone)
 		}
 		slices.Sort(u.Groups)
 		u.Groups = slices.Compact(u.Groups)

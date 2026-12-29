@@ -62,8 +62,14 @@ type Group struct {
 	Seen        *bool   `json:"seen,omitempty"` // only where a group is looked for or managed: it was in a token
 }
 
-// Everyone is the group that every user is in.
+// Everyone is the group with every user, except for service accounts and the people of a provider that leaves them out.
 const Everyone = "local:everyone"
+
+// inEveryone is a condition for a user. If a provider does not say whether its people are in the group, they are only if
+// there is no other one: a new provider must not get everything that was released to everyone before.
+func inEveryone(user string) string {
+	return "(" + user + ".issuer = '" + Local + "' OR EXISTS (SELECT FROM sources x WHERE x.issuer = " + user + ".issuer AND coalesce(x.everyone, NOT " + SeveralSources + ")))"
+}
 
 const local = "local:"
 

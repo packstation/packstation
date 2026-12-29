@@ -42,6 +42,8 @@ type Input struct {
 	// UploaderSources are the prefixes of the providers that these groups can be from, see access.UnknownSources, and Prefixes
 	// those of all providers. Without them, it can be any group.
 	UploaderSources, Prefixes []string
+	// SeveralSources means that more than one provider is configured, see access.SeveralSources.
+	SeveralSources bool
 	// Members are those of the groups of Packstation that the request or the policy names, see Policy.Groups.
 	Members      map[string]access.MemberList
 	Audience     *workflow.Audience
@@ -61,6 +63,7 @@ const (
 	byDefault        = "default"
 
 	uploaderGroupsUnknown = "uploader_groups_unknown"
+	ruleForEveryone       = "rule_for_everyone"
 )
 
 // Decision is an outcome and what decided it.
@@ -68,7 +71,7 @@ type Decision struct {
 	Outcome    Outcome
 	Code       string
 	Scanner    string     // empty unless a scan result decided
-	Rule       string     // empty unless a rule decided
+	Rule       string     // empty unless a rule decided, or would have released the file
 	ValidUntil *time.Time // when the first required result becomes too old; nil if there is none
 }
 
@@ -159,6 +162,8 @@ func (p *Policy) Evaluate(in Input) Decision {
 			return d
 		case canDeny || canAsk && r.Release == automatic:
 			return decide(RequireApproval, uploaderGroupsUnknown, "", "")
+		case r.Release == automatic && in.SeveralSources && r.forEveryone():
+			return decide(RequireApproval, ruleForEveryone, "", r.Name)
 		case r.Release == automatic:
 			return decide(AllowAutomatic, byRule, "", r.Name)
 		default:
@@ -187,6 +192,12 @@ func within(part, all []string) bool {
 
 func (r rule) appliesTo(uploaderGroups []string) bool {
 	return r.UploaderGroups == nil || overlap(r.UploaderGroups, uploaderGroups)
+}
+
+// forEveryone reports whether the rule applies to all people. With several providers, it never releases a file: the people of
+// a new one would get that by themselves, and somebody who is denied could use their second account.
+func (r rule) forEveryone() bool {
+	return r.UploaderGroups == nil || slices.Contains(r.UploaderGroups, access.Everyone)
 }
 
 // canApplyTo reports whether the rule could apply if the token of the uploader had named the groups. A group of
@@ -360,5 +371,6 @@ func (d Decision) Message() string {
 		byDefault:        "No rule matched.",
 
 		uploaderGroupsUnknown: "The groups of the uploader are not known.",
+		ruleForEveryone:       "With several identity providers, only a rule for certain groups releases a file.",
 	}[d.Code] + " " + then)
 }

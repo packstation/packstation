@@ -352,6 +352,59 @@ func TestUnknownGroupsOfOneProvider(t *testing.T) {
 	}
 }
 
+// With several providers, only a rule for certain groups releases a file. Everything else is the same.
+func TestRulesWithSeveralSources(t *testing.T) {
+	const (
+		auto  = "{name: fast, audienceGroups: [research], destinations: [main], release: automatic}"
+		some  = "{name: some, uploaderGroups: [%s], audienceGroups: [research], destinations: [main], release: automatic}"
+		held  = "REQUIRE_APPROVAL rule_for_everyone "
+		staff = "ALLOW_AUTOMATIC rule some"
+	)
+	of := func(groups string) string { return strings.Replace(some, "%s", groups, 1) }
+	review := strings.Replace(head, "suspicious: deny", "suspicious: review", 1)
+	for _, tt := range []struct {
+		name, head string
+		rules      []string
+		verdict    string
+		several    string
+		one        string
+	}{
+		{"for all", head, []string{auto}, "CLEAN", held + "fast", "ALLOW_AUTOMATIC rule fast"},
+		{"for everyone", head, []string{of("'local:everyone'")}, "CLEAN", held + "some", staff},
+		{"for everyone and a group", head, []string{of("staff, 'local:everyone'")}, "CLEAN", held + "some", staff},
+		{"for a group", head, []string{of("staff")}, "CLEAN", staff, staff},
+		{"for a group of Packstation", head, []string{of("'local:mine'")}, "CLEAN", staff, staff},
+		{"for a group, before one for all", head, []string{of("staff"), auto}, "CLEAN", staff, staff},
+		{"for all, before one for a group", head, []string{auto, of("staff")}, "CLEAN", held + "fast", "ALLOW_AUTOMATIC rule fast"},
+		{"for another group, before one for all", head, []string{of("guests"), auto}, "CLEAN", held + "fast", "ALLOW_AUTOMATIC rule fast"},
+		{"approval for all", head, []string{strings.Replace(auto, "automatic", "approval", 1)}, "CLEAN", "REQUIRE_APPROVAL rule fast", "REQUIRE_APPROVAL rule fast"},
+		{"denied for all", head, []string{auto, "{name: no, release: deny}"}, "CLEAN", "DENY rule no", "DENY rule no"},
+		{"denied for everyone", head, []string{auto, "{name: no, uploaderGroups: ['local:everyone'], release: deny}"}, "CLEAN", "DENY rule no", "DENY rule no"},
+		{"another audience", head, []string{strings.Replace(auto, "research", "lab", 1)}, "CLEAN", "REQUIRE_APPROVAL default ", "REQUIRE_APPROVAL default "},
+		{"suspicious", review, []string{auto}, "SUSPICIOUS", "REQUIRE_APPROVAL suspicious clamav", "REQUIRE_APPROVAL suspicious clamav"},
+	} {
+		p := parse(t, tt.head+"rules: ["+strings.Join(tt.rules, ", ")+"]\n")
+		for several, want := range map[bool]string{true: tt.several, false: tt.one} {
+			d := p.Evaluate(Input{
+				Evidence: []Evidence{scan("clamav", tt.verdict)}, Uploader: "usr_1", UploaderGroups: []string{"local:everyone", "local:mine", "staff"}, SeveralSources: several,
+				Audience: groups("research"), Destinations: []string{"main"}, At: now,
+			})
+			if got := string(d.Outcome) + " " + d.Code + " " + d.Scanner + d.Rule; got != want {
+				t.Errorf("%s: several sources %v: got %q, want %q", tt.name, several, got, want)
+			}
+		}
+	}
+}
+
+// If a deny rule could apply, that is the reason, because a releaser has to know about it.
+func TestUnknownGroupsWithSeveralSources(t *testing.T) {
+	p := parse(t, head+"rules: [{name: no, uploaderGroups: [external], release: deny}, {name: fast, audienceGroups: [research], destinations: [main], release: automatic}]\n")
+	d := p.Evaluate(Input{Evidence: []Evidence{scan("clamav", "CLEAN")}, Uploader: "usr_1", UploaderGroupsUnknown: true, SeveralSources: true, Audience: groups("research"), Destinations: []string{"main"}, At: now})
+	if d.Outcome != RequireApproval || d.Code != uploaderGroupsUnknown {
+		t.Errorf("got %+v", d)
+	}
+}
+
 func TestRulesByGroup(t *testing.T) {
 	p := parse(t, head+"rules: [{name: one, uploaderGroups: [a, b], audienceGroups: [b], destinations: [main], release: automatic}, {name: two, audienceGroups: [b], release: deny}, {name: all, release: deny}]\n")
 	if got := fmt.Sprint(p.RulesByGroup()); got != "map[a:[one] b:[one two]]" {
@@ -400,10 +453,11 @@ func TestValidUntil(t *testing.T) {
 
 func TestMessage(t *testing.T) {
 	for want, d := range map[string]Decision{
-		"clamav scanned the file with signatures that are too old.":                                   {Outcome: Indeterminate, Code: signaturesTooOld, Scanner: "clamav"},
-		"clamav found malware. The policy does not allow the release.":                                {Outcome: Deny, Code: malicious, Scanner: "clamav"},
-		"clamav did not scan all of the file. The policy does not allow the release.":                 {Outcome: Deny, Code: unknown, Scanner: "clamav"},
-		"The groups of the uploader are not known. The policy requires a person to release the file.": {Outcome: RequireApproval, Code: uploaderGroupsUnknown},
+		"clamav scanned the file with signatures that are too old.":                                                                          {Outcome: Indeterminate, Code: signaturesTooOld, Scanner: "clamav"},
+		"clamav found malware. The policy does not allow the release.":                                                                       {Outcome: Deny, Code: malicious, Scanner: "clamav"},
+		"clamav did not scan all of the file. The policy does not allow the release.":                                                        {Outcome: Deny, Code: unknown, Scanner: "clamav"},
+		"The groups of the uploader are not known. The policy requires a person to release the file.":                                        {Outcome: RequireApproval, Code: uploaderGroupsUnknown},
+		"With several identity providers, only a rule for certain groups releases a file. The policy requires a person to release the file.": {Outcome: RequireApproval, Code: ruleForEveryone, Rule: "fast"},
 	} {
 		if got := d.Message(); got != want {
 			t.Errorf("%q, want %q", got, want)

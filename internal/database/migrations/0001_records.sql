@@ -9,6 +9,7 @@ CREATE TABLE instance (
     table_id    oid NOT NULL,    -- of this table
     restored_at timestamptz,     -- the last time
     finished_at timestamptz,     -- when an admin ended restore mode
+    several_sources boolean NOT NULL DEFAULT false, -- several identity providers are configured, also if one of them is not in use because of a mistake
     restoring   boolean NOT NULL GENERATED ALWAYS AS (restored_at IS NOT NULL AND finished_at IS NULL) STORED
 );
 INSERT INTO instance (cluster_id, database_id, table_id)
@@ -21,6 +22,7 @@ CREATE TABLE sources (
     since  timestamptz,  -- when it got the prefix from another one. Before that, the groups with these names were not its own.
     claim  text,         -- the user ID claim that is configured now, null if the source is not in use
     separate boolean NOT NULL DEFAULT false, -- its people without an email address have no account of another source
+    everyone boolean,    -- its people are in local:everyone. Null: not set, so they are unless there are several sources.
     CHECK (prefix IS NOT NULL OR claim IS NULL)
 );
 
