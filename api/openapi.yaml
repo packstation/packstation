@@ -4230,7 +4230,7 @@ components:
 
     Event:
       type: object
-      required: [id, time, actor, action, result, submission_id, release_id, digest, filename, old_state, new_state, evaluation_id, compliance, about, details, reason, correlation_id, source_ip, client_id]
+      required: [id, time, actor, action, result, submission_id, release_id, digest, filename, old_state, new_state, evaluation_id, compliance, about, details, reason, correlation_id, source_ip, client_id, users]
       properties:
         id: {$ref: "#/components/schemas/EventId"}
         time: {type: string, format: date-time}
@@ -4287,6 +4287,10 @@ components:
           oneOf:
             - $ref: "#/components/schemas/User"
             - type: "null"
+        users:
+          description: "All users that `details` names with an ID, with the current name, for example those in the `audience` of a release. Not part of exported events."
+          type: array
+          items: {$ref: "#/components/schemas/User"}
         details:
           type: [object, "null"]
           description: |
@@ -4305,7 +4309,7 @@ components:
             - A user signed in with another email address for the first time: `user_id` and `email`. The first address of an account is no event.
             - The sessions of a user ended because the user or the password was changed in the LDAP directory: `user_id` and `ended_sessions`. `reason` says what was changed.
             - The address of the identity provider was changed: `previous_issuer` and `issuer`, and the numbers of its `users` and of `ended_sessions`
-            - Another identity provider replaced it: `previous_issuer` and `issuer`, the numbers of `users` who stay behind and of `ended_sessions`, `groups`, the roles and memberships that groups of the same name now have, and `service_accounts`, the names of the service accounts that an admin has to confirm
+            - Another identity provider replaced it: `previous_issuer` and `issuer`, the numbers of `users` who stay behind and of `ended_sessions`, `groups`, the roles and memberships that groups of the same name now have, and `service_accounts`, the names of the service accounts that an admin has to confirm, and `blocked_user_ids`, the blocked users who stay behind
             - A release was started: `expires_at`, also if the policy started it. If a releaser started it, also `audience`, `destination` and `own_upload`.
             - A policy was saved: `policy_version`
             - A compliance form or an approval form was saved: `form_version`, such as `form-4` or `approval-2`; for an approval form also `reason_required`

@@ -79,7 +79,7 @@ func List(ctx context.Context, db *pgxpool.Pool, f Filter, after *Position, limi
 	if after != nil {
 		add("(e.time, e.seq) < ($%d, $%d)", after.Time, after.Seq)
 	}
-	sql := "SELECT " + shown + " FROM audit_events e"
+	sql := "SELECT " + columns + " FROM audit_events e"
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -88,38 +88,101 @@ func List(ctx context.Context, db *pgxpool.Pool, f Filter, after *Position, limi
 	if err != nil {
 		return nil, fmt.Errorf("list audit events: %w", err)
 	}
-	events, err := pgx.CollectRows(rows, scanShown)
+	events, err := pgx.CollectRows(rows, scan)
 	if err != nil {
 		return nil, fmt.Errorf("list audit events: %w", err)
 	}
-	return events, nil
+	return events, addNames(ctx, db, events)
 }
 
 // Read returns one event, or ErrNoEvent.
 func Read(ctx context.Context, db *pgxpool.Pool, id string) (Event, error) {
-	rows, err := db.Query(ctx, "SELECT "+shown+" FROM audit_events e WHERE e.id = $1", id)
+	rows, err := db.Query(ctx, "SELECT "+columns+" FROM audit_events e WHERE e.id = $1", id)
 	if err != nil {
 		return Event{}, fmt.Errorf("read audit event: %w", err)
 	}
-	e, err := pgx.CollectExactlyOneRow(rows, scanShown)
+	e, err := pgx.CollectExactlyOneRow(rows, scan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Event{}, ErrNoEvent
 	}
 	if err != nil {
 		return Event{}, fmt.Errorf("read audit event: %w", err)
 	}
-	return e, nil
+	one := []Event{e}
+	err = addNames(ctx, db, one)
+	return one[0], err
 }
 
 // ErrNoEvent means that there is no event with this ID.
 var ErrNoEvent = errors.New("no such event")
 
-// shown selects an event e for scanShown.
-const shown = columns + `,
-	(SELECT jsonb_build_object('id', u.id, 'name', u.name, 'source', u.issuer, 'username', CASE WHEN u.issuer = 'local' THEN u.subject END)
-		FROM users u WHERE u.id = coalesce(e.details ->> 'member_user_id', e.details ->> 'user_id'))`
+func scan(row pgx.CollectableRow) (e Event, err error) { return e, row.Scan(e.targets()...) }
 
-func scanShown(row pgx.CollectableRow) (Event, error) {
-	e := Event{shown: true}
-	return e, row.Scan(append(e.targets(), &e.about)...)
+// addNames looks up the users in the details of all events at once.
+func addNames(ctx context.Context, db *pgxpool.Pool, events []Event) error {
+	var ids []string
+	named := make([][]string, len(events))
+	for i, e := range events {
+		named[i] = e.named()
+		ids = append(ids, named[i]...)
+	}
+	found := map[string]Person{}
+	if len(ids) > 0 {
+		rows, _ := db.Query(ctx, "SELECT id, name, issuer, CASE WHEN issuer = 'local' THEN subject END FROM users WHERE id = ANY ($1)", ids)
+		users, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Person])
+		if err != nil {
+			return fmt.Errorf("find the users of audit events: %w", err)
+		}
+		for _, u := range users {
+			found[u.ID] = u
+		}
+	}
+	for i := range events {
+		e := &events[i]
+		e.shown, e.users = true, []Person{}
+		for _, id := range named[i] {
+			if u, ok := found[id]; ok {
+				e.users = append(e.users, u)
+			}
+		}
+	}
+	return nil
+}
+
+// named returns the IDs of users in the details, each one once. It looks only at keys with such an ID: a name or a group can be
+// any text, also one that looks like an ID.
+func (e Event) named() (ids []string) {
+	seen := map[string]bool{} // a group can have thousands of members
+	add := func(v any) {
+		if id, ok := v.(string); ok && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	audience, _ := e.Details["audience"].(map[string]any)
+	for _, v := range []any{
+		e.Details["user_id"], e.Details["member_user_id"], e.Details["same_person"], e.Details["same_address_as"],
+		e.Details["member_user_ids"], e.Details["responsible_user_ids"], e.Details["blocked_user_ids"], audience["users"],
+	} {
+		if all, ok := v.([]any); ok {
+			for _, one := range all {
+				add(one)
+			}
+		} else {
+			add(v)
+		}
+	}
+	return ids
+}
+
+// about returns the user that the event as a whole is about.
+func (e Event) about() *Person {
+	for _, key := range []string{"member_user_id", "user_id"} {
+		for i, u := range e.users {
+			if u.ID == e.Details[key] {
+				return &e.users[i]
+			}
+		}
+	}
+	return nil
 }

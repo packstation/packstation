@@ -2,7 +2,10 @@ package server
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/packstation/packstation/internal/audit"
 )
 
 func TestEventShowsWhomItIsAbout(t *testing.T) {
@@ -45,5 +48,46 @@ func TestEventShowsWhomItIsAbout(t *testing.T) {
 	}
 	for _, id := range []string{"evt_x", ada} {
 		expect(t, id, call(t, s, admin, "GET", "/api/v1/events/"+id, ""), 404, "not_found")
+	}
+}
+
+func TestEventNamesTheUsersInItsDetails(t *testing.T) {
+	s := newLocalSite(t)
+	ada, bob := text(call(t, s, "ada:staff", "GET", "/api/v1/me", ""), "id"), text(call(t, s, "bob:staff", "GET", "/api/v1/me", ""), "id")
+	jane, _ := newLocalUser(t, s, "jane", "")
+	for _, tt := range []struct {
+		what    string
+		details map[string]any
+		want    string
+	}{
+		{"nothing", nil, ""},
+		{"nobody", map[string]any{"policy_version": "policy-2", "same_person": nil, "audience": nil}, ""},
+		{"a release", map[string]any{"audience": map[string]any{"uploader": true, "users": []string{jane, ada}, "groups": []string{bob}}, "destination": "central"}, "Jane Doe ada"},
+		{"a release for groups", map[string]any{"audience": map[string]any{"uploader": false, "users": []string{}, "groups": []string{"staff"}}}, ""},
+		{"a deleted group", map[string]any{"group": "local:desk", "member_user_ids": []string{ada, bob}, "member_groups": []string{}}, "ada bob"},
+		{"a member", map[string]any{"group": "local:desk", "member_user_id": ada}, "ada"},
+		{"a service account", map[string]any{"user_id": jane, "responsible_user_ids": []string{bob, ada, bob}}, "Jane Doe bob ada"},
+		{"a replaced provider", map[string]any{"users": 3, "blocked_user_ids": []string{bob}}, "bob"},
+		{"a connected user", map[string]any{"user_id": jane, "same_person": ada}, "Jane Doe ada"},
+		{"a blocked address", map[string]any{"user_id": ada, "same_address_as": bob}, "ada bob"},
+		{"names that look like an ID", map[string]any{"group": ada, "display_name": bob, "name": jane}, ""},
+		{"an unknown ID", map[string]any{"user_id": "usr_NONE", "same_person": ada}, "ada"},
+	} {
+		if err := audit.Record(t.Context(), s.db, audit.Event{Source: audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}, Action: "test." + strings.ReplaceAll(tt.what, " ", "_"), Result: audit.OK, Details: tt.details}); err != nil {
+			t.Fatal(err)
+		}
+		items := call(t, s, admin, "GET", "/api/v1/events?limit=2", "").items()
+		e, _ := items[0].(map[string]any)
+		var names []string
+		users, ok := e["users"].([]any)
+		for _, u := range users {
+			names = append(names, fmt.Sprint(u.(map[string]any)["name"]))
+		}
+		if got := strings.Join(names, " "); !ok || got != tt.want {
+			t.Errorf("%s: %q, want %q, in %v", tt.what, got, tt.want, e)
+		}
+		if one := call(t, s, admin, "GET", "/api/v1/events/"+fmt.Sprint(e["id"]), ""); fmt.Sprint(one.body) != fmt.Sprint(e) {
+			t.Errorf("alone: %v\nin the list: %v", one.body, e)
+		}
 	}
 }
