@@ -159,6 +159,9 @@ If the main instance is on this host too, and Podman 5 runs as a normal user, se
 
 When a worker stops, the others do its scans. To let one worker scan more files instead, see [Files at the same time](workers.md#files-at-the-same-time).
 
+> [!NOTE]
+> The main instance doesn't support multiple replicas yet, so run only one. Rate limits and session refresh still rely on in-memory state. Replica support is planned.
+
 ## Use podman kube play
 
 The files in [deploy/kube](../deploy/kube) start the same containers with `podman kube play`, without Compose. They were tested without root with Podman 4.9 and 5.7, and with Podman 6.1 and SELinux on Fedora 45. Settings, secrets and the versions of the images stay in `deploy/compose`, so keep both directories.
