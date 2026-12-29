@@ -20,11 +20,51 @@ type worker struct {
 	CertificateEnd *time.Time `json:"certificate_expires_at"`
 	UsedAt         *time.Time `json:"last_used_at"`
 	UsedFrom       *string    `json:"last_used_from"`
+	Said           []said     `json:"scanner_states"`
+}
+
+// said is the last answer of a worker about one of its scanners.
+type said struct {
+	Scanner    string     `json:"scanner"`
+	State      string     `json:"state"`
+	Signatures *time.Time `json:"signature_time"`
 }
 
 func (w worker) Joined() bool { return w.State == "joined" }
 
-func (w worker) ScannerNames() string { return strings.Join(w.Scanners, ", ") }
+// in returns the scanners of the worker that are in this state.
+func (w worker) in(state string) (names []string) {
+	for _, s := range w.Said {
+		if s.State == state {
+			names = append(names, s.Scanner)
+		}
+	}
+	return names
+}
+
+// waits reports whether a scanner gets no files.
+func (w worker) waits(scanner string) bool {
+	return slices.ContainsFunc(w.Said, func(s said) bool { return s.Scanner == scanner && s.State != "ready" })
+}
+
+// unready says why scanners get no files, the first reason that applies first.
+func (w worker) unready() (reasons []string) {
+	for _, r := range []struct{ state, text string }{
+		{"not_ready", "Scanner not ready"}, {"signatures_undated", "Signatures without a date"}, {"signatures_too_old", "Signatures too old"},
+	} {
+		names := visible(strings.Join(w.in(r.state), ", "))
+		switch {
+		case names == "":
+		case len(w.Scanners) == 1:
+			reasons = append(reasons, r.text)
+		case reasons == nil:
+			reasons = append(reasons, r.text, names)
+		default:
+			reasons = append(reasons, r.text+": "+names)
+		}
+	}
+	return reasons
+}
 
 // Contact is the last time that Packstation heard from the worker.
 func (w worker) Contact() *time.Time {
@@ -47,8 +87,15 @@ func (u *ui) silent(w worker) bool {
 	return w.Joined() && (last == nil || u.Now().Sub(*last) > silence)
 }
 
+// shownScanner is a scanner in the row of its worker.
+type shownScanner struct {
+	Name, Signatures string // the day of its signatures, empty if that is not known
+	Old              bool
+}
+
 type workerRow struct {
 	worker
+	Shown       []shownScanner
 	Condition   condition
 	Notes       []string
 	LastContact string
@@ -60,6 +107,19 @@ func (u *ui) workerRow(w worker) workerRow {
 	if last := w.Contact(); last != nil {
 		row.LastContact = u.at(*last, u.Now())
 	}
+	var unready []string
+	if w.Joined() && !u.silent(w) { // the last answer of the others may be long over
+		unready = w.unready()
+	}
+	for _, name := range w.Scanners {
+		s := shownScanner{Name: name}
+		for _, last := range w.Said {
+			if last.Scanner == name && last.Signatures != nil {
+				s.Signatures, s.Old = u.day(*last.Signatures), unready != nil && last.State == "signatures_too_old"
+			}
+		}
+		row.Shown = append(row.Shown, s)
+	}
 	ends := w.Joined() && w.CertificateEnd != nil && w.CertificateEnd.Sub(u.Now()) < renewed
 	switch {
 	case w.State == "expired":
@@ -70,6 +130,8 @@ func (u *ui) workerRow(w worker) workerRow {
 		row.Condition = condition{"clock", "", "Waiting to join"}
 	case u.silent(w):
 		row.Condition = condition{"warn", "wait", "No contact"}
+	case unready != nil:
+		row.Condition, row.Notes = condition{"warn", "wait", unready[0]}, unready[1:]
 	case ends:
 		row.Condition = condition{"warn", "wait", "Certificate not renewed"}
 	default:
@@ -77,7 +139,7 @@ func (u *ui) workerRow(w worker) workerRow {
 	}
 	if ends {
 		what := "It"
-		if u.silent(w) {
+		if u.silent(w) || unready != nil {
 			what = "Certificate"
 		}
 		row.Notes = append(row.Notes, what+" ends on "+u.day(*w.CertificateEnd))
@@ -102,7 +164,7 @@ func (u *ui) removal(w worker, all []worker) *removal {
 	var only []string
 	for _, s := range w.Scanners {
 		if !slices.ContainsFunc(all, func(o worker) bool {
-			return o.ID != w.ID && o.Joined() && !u.silent(o) && slices.Contains(o.Scanners, s)
+			return o.ID != w.ID && o.Joined() && !u.silent(o) && slices.Contains(o.Scanners, s) && !o.waits(s)
 		}) {
 			only = append(only, s)
 		}

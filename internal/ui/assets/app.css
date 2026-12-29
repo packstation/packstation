@@ -431,6 +431,9 @@ textarea.code { width: 100%; max-width: none; padding: var(--space-md); white-sp
 .line { display: block; }
 a.line { width: fit-content; padding-block: 2px; } /* 24px for a finger */
 .line > a { display: inline-block; padding-block: 2px; }
+.table small.t-wait { color: var(--color-wait); }
+.scanner { display: block; }
+.scanner + .scanner { margin-top: var(--space-2xs); }
 .table small + .line { margin-top: var(--space-2xs); }
 .gap-over { margin-top: var(--space-lg); }
 .ways { display: grid; gap: var(--space-sm); width: 100%; }

@@ -244,3 +244,32 @@ func TestAt(t *testing.T) {
 		}
 	}
 }
+
+func TestFileWaitsForScanner(t *testing.T) {
+	const waits = `,"waiting_for_scanner":true`
+	inspecting := step("QUARANTINED", "INSPECTING", "2026-12-28T09:05:00Z", "system", "")
+	again := grants(step("INSPECTION_FAILED", "QUARANTINED", "2026-12-28T10:40:00Z", "person", "Please scan it once more"), step("INSPECTING", "INSPECTION_FAILED", "2026-12-28T09:20:00Z", "system", "x"), inspecting, received, started)
+	clean, waiting := aScan("clamav", "2026-12-28T09:04:00Z", "finished", found("CLEAN", "2026-12-28T09:06:00Z", "")), aScan("yara", "2026-12-28T09:04:00Z", "waiting", `"error":null,"evidence":null`)
+	const starts, continues = "No scanner is ready. The scan starts automatically.", "A scanner is not ready. The scan continues automatically."
+	for name, c := range map[string]struct {
+		state, rest, history, scans, want string
+		busy                              bool
+	}{
+		"first scan":         {"QUARANTINED", waits, grants(received, started), noGrants, "0a08 Waiting for scan " + starts + " Requested", false},
+		"its turn comes":     {"QUARANTINED", "", grants(received, started), noGrants, "0a08 Requested", true},
+		"new scan":           {"QUARANTINED", waits, again, noGrants, `Waiting for a new scan 11:40 "Please scan it once more" ` + starts, false},
+		"one scanner":        {"INSPECTING", waits, grants(inspecting, received, started), grants(clean, waiting), "Scanning 10:05 " + continues + " clamav Nothing found", false},
+		"the other one runs": {"INSPECTING", waits, grants(inspecting, received, started), grants(strings.Replace(waiting, `"waiting"`, `"running"`, 1), waiting), "Scanning 10:05 " + continues, true},
+		"scanning":           {"INSPECTING", "", grants(inspecting, received, started), grants(waiting), "Scanning 10:05 Requested", true},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + sub("sub_1", c.state, "data.zip", c.rest), itsHistory: c.history, itsScans: c.scans, sameContent: noGrants})
+		w := ask(h, "GET", "/files/sub_1")
+		has(t, name, text(w), c.want)
+		if busy := strings.Contains(w.Body.String(), `class="icon busy"`); busy != c.busy {
+			t.Errorf("%s: busy is %t", name, busy)
+		}
+		if c.rest == "" {
+			hasNot(t, name, text(w), "automatically")
+		}
+	}
+}

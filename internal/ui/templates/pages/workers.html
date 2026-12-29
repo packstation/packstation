@@ -15,7 +15,7 @@
 {{if .Rows}}<table class="table"><caption class="vh">Workers</caption>
 <thead><tr><th scope="col">Name</th><th scope="col">Scanners</th><th scope="col">State</th><th scope="col">Last contact</th><th scope="col" class="w-sides"><span class="vh">Actions</span></th></tr></thead><tbody>
 {{range .Rows}}<tr id="{{.ID}}"><td><span class="name">{{visible .Name}}</span>{{with .Events}}<small><a href="{{.}}">Show in Audit</a></small>{{end}}</td>
-<td data-label="Scanners"><span>{{visible .ScannerNames}}</span></td>
+<td data-label="Scanners"><span>{{range .Shown}}<span class="scanner">{{visible .Name}}{{if .Signatures}} <small{{if .Old}} class="t-wait"{{end}}>Signatures {{.Signatures}}</small>{{end}}</span>{{end}}</span></td>
 <td data-label="State"><span>{{template "state" .Condition}}{{range .Notes}}<small>{{.}}</small>{{end}}</span></td>
 {{if .Contact}}<td data-label="Last contact"><span><span class="value">{{.LastContact}}</span>{{with .UsedFrom}}<small class="value">{{visible .}}</small>{{end}}</span></td>{{else}}<td></td>{{end}}
 <td class="end"><div class="row ends">{{if $.Page.Off}}{{else if .TokenEnd}}<a class="btn" href="{{$.Page.With "token" .ID}}" aria-label="New join token for {{visible .Name}}">New join token</a>{{else}}<form method="post" action="/workers/{{.ID}}/token{{$.Page.Here}}"><button class="btn" type="submit" aria-label="New join token for {{visible .Name}}">New join token</button></form>{{end}}<a class="btn away" href="{{$.Page.With "remove" .ID}}" aria-label="Remove {{visible .Name}}" title="Remove {{visible .Name}}">{{template "icon" "bin"}}</a></div></td></tr>

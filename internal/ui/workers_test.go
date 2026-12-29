@@ -41,7 +41,7 @@ func TestShowWorkers(t *testing.T) {
 		"silent and expires": {`,"certificate_expires_at":"2027-01-02T12:00:00Z","last_used_at":"2026-12-27T12:00:00Z"`, "No contact Certificate ends on 2 Jan 2027 27 Dec 2026, 13:00"},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "scanner-1", "clamav yara", tt.rest))})
-		has(t, name, text(ask(h, "GET", "/workers")), "Actions scanner-1 Show in Audit clamav, yara "+tt.want)
+		has(t, name, text(ask(h, "GET", "/workers")), "Actions scanner-1 Show in Audit clamav yara "+tt.want)
 	}
 
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_2", "b", "clamav", ""), wrk("cmp_1", "a", "clamav", pending))})
@@ -173,5 +173,53 @@ func TestChangeWorker(t *testing.T) {
 	hasNot(t, "alone", w.Body.String(), "/workers/new", "without a worker", "cannot join")
 	if w.Code != http.StatusOK || !strings.Contains(log.String(), "page after a new join token") || strings.Contains(log.String(), joinValue) {
 		t.Errorf("alone: %d %s", w.Code, log)
+	}
+}
+
+// says is what a worker answered about its scanners: NAME STATE DAY, or without a day.
+func says(answers ...string) string {
+	var all []string
+	for _, a := range answers {
+		p := append(strings.Fields(a), "null")
+		if p[2] != "null" {
+			p[2] = `"` + p[2] + `T10:00:00Z"`
+		}
+		all = append(all, `{"scanner":"`+p[0]+`","state":"`+p[1]+`","signature_time":`+p[2]+`}`)
+	}
+	return `,"scanner_states":[` + strings.Join(all, ",") + `]`
+}
+
+func TestScannersOfWorkers(t *testing.T) {
+	const (
+		silent = `,"last_used_at":"2026-12-28T11:00:00Z"`
+		ending = `,"certificate_expires_at":"2027-01-02T12:00:00Z"`
+	)
+	for name, tt := range map[string]struct{ scanners, rest, want, amber string }{
+		"ready":              {"clamav", says("clamav ready 2026-12-28"), "clamav Signatures 28 Dec 2026 Joined 12:59", ""},
+		"too old":            {"clamav", says("clamav signatures_too_old 2026-12-24"), "clamav Signatures 24 Dec 2026 Signatures too old 12:59", "24 Dec 2026"},
+		"undated":            {"macros", says("macros signatures_undated"), "macros Signatures without a date 12:59", ""},
+		"not asked yet":      {"clamav", says("clamav not_ready"), "clamav Scanner not ready 12:59", ""},
+		"one of two":         {"clamav yara", says("clamav ready 2026-12-28", "yara not_ready 2026-12-21"), "clamav Signatures 28 Dec 2026 yara Signatures 21 Dec 2026 Scanner not ready yara 12:59", ""},
+		"every reason":       {"a b c", says("a signatures_too_old 2026-12-24", "b signatures_undated", "c not_ready"), "Scanner not ready c Signatures without a date: b Signatures too old: a 12:59", "24 Dec 2026"},
+		"no contact":         {"clamav", silent + says("clamav signatures_too_old 2026-12-24"), "clamav Signatures 24 Dec 2026 No contact 12:00", ""},
+		"expired":            {"clamav", `,"state":"expired"` + says("clamav not_ready 2026-12-24"), "clamav Signatures 24 Dec 2026 Certificate expired 12:59", ""},
+		"not joined":         {"clamav", fresh + pending + says("clamav not_ready"), "clamav Waiting to join Join token works", ""},
+		"certificate, ready": {"clamav", ending + says("clamav ready 2026-12-28"), "Certificate not renewed It ends on 2 Jan 2027", ""},
+		"certificate, not":   {"clamav", ending + says("clamav not_ready"), "Scanner not ready Certificate ends on 2 Jan 2027", ""},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "a", tt.scanners, tt.rest))})
+		w := ask(h, "GET", "/workers")
+		has(t, name, text(w), tt.want)
+		if tt.amber != "" {
+			has(t, name, w.Body.String(), `<small class="t-wait">Signatures `+tt.amber)
+		} else {
+			hasNot(t, name, w.Body.String(), `<small class="t-wait">`)
+		}
+	}
+	for state, alone := range map[string]bool{"ready 2026-12-28": false, "not_ready": true, "signatures_too_old 2026-12-24": true} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "a", "clamav", says("clamav ready 2026-12-28")), wrk("cmp_2", "b", "clamav", says("clamav "+state)))})
+		if page := text(ask(h, "GET", "/workers?remove=cmp_1")); strings.Contains(page, "No other worker scans with clamav") != alone {
+			t.Errorf("the other one is %s: %s", state, page)
+		}
 	}
 }
