@@ -61,7 +61,8 @@ type Component struct {
 
 	Said map[string]Said `json:"-"` // by scanner. One that is missing has not been asked about yet.
 	// Shown is for the policy in force, which decides what is too old: the package policy fills it in.
-	Shown []Scanner `json:"scanner_states" db:"-"`
+	Shown     []Scanner `json:"scanner_states" db:"-"`
+	InContact bool      `json:"in_contact" db:"-"` // filled in with Shown, because it needs the time of the database
 }
 
 // Said is what a worker has said about one of its scanners.
@@ -77,12 +78,12 @@ type Scanner struct {
 	Signatures *time.Time `json:"signature_time"`
 }
 
-// silence is after how much time without a request a worker counts as gone. It asks for jobs all the time, and says at
-// least once a minute that it still scans. The pages use the same time.
-const silence = 10 * time.Minute
+// silence is after how much time without a request a worker counts as gone. It sends one at least once a minute,
+// and usedStep adds up to another minute.
+const silence = 3 * time.Minute
 
-// InContact reports whether a worker has a certificate and has used it lately.
-func (c Component) InContact(now time.Time) bool {
+// Heard reports whether a worker has a certificate and has used it lately.
+func (c Component) Heard(now time.Time) bool {
 	last := c.JoinedAt
 	if c.UsedAt != nil {
 		last = c.UsedAt

@@ -25,6 +25,7 @@ var (
 	pause     = 5 * time.Second // before the next question, if there was no work or something failed
 	maxPause  = 5 * time.Minute // while everything fails
 	testPause = time.Minute     // from one test of the scanner to the next. A test costs as much as a large file.
+	contact   = time.Minute     // from one request to the next while this worker takes no job. Central Packstation notices a longer silence.
 	again     = time.Hour       // from one check of a scanner that works to the next. A check costs almost nothing.
 )
 
@@ -81,10 +82,7 @@ func (w *Worker) Run(ctx context.Context) {
 				if !w.next(ctx) {
 					sleep(ctx, pause)
 				}
-				w.mu.Lock()
-				resume := w.resume
-				w.mu.Unlock()
-				sleep(ctx, time.Until(resume))
+				w.rest(ctx)
 			}
 		})
 	}
@@ -96,6 +94,40 @@ func sleep(ctx context.Context, d time.Duration) {
 	case <-ctx.Done():
 	case <-time.After(d):
 	}
+}
+
+// rest waits until the pause after failures has ended.
+func (w *Worker) rest(ctx context.Context) {
+	for ctx.Err() == nil {
+		w.mu.Lock()
+		left := time.Until(w.resume)
+		w.mu.Unlock()
+		if left <= 0 {
+			return
+		}
+		if left > contact {
+			w.tell(ctx, w.state.Load().since)
+		}
+		sleep(ctx, min(left, contact))
+	}
+}
+
+// tell lets Central Packstation know that this worker is there but takes no jobs now. An error changes nothing: the next
+// question for a job has it too, and logs it.
+func (w *Worker) tell(ctx context.Context, signatures time.Time) {
+	if j, err := w.ask(ctx, false, signatures); err == nil && j.ID != "" {
+		w.Log.Error("Central Packstation gave a job to a scanner that is not ready", "job_id", j.ID)
+	}
+}
+
+// ask asks for a job. The ID is empty if there is none.
+func (w *Worker) ask(ctx context.Context, works bool, signatures time.Time) (j job, err error) {
+	said := map[string]any{"name": w.Engine.Name(), "works": works}
+	if !signatures.IsZero() {
+		said["signature_time"] = signatures
+	}
+	err = w.Central.Call(ctx, http.MethodPost, "/internal/v1/jobs", map[string]any{"scanners": []any{said}}, &j)
+	return j, err
 }
 
 type job struct {
@@ -121,12 +153,7 @@ func (w *Worker) next(ctx context.Context) bool {
 	}
 	w.engine.report(w.Log, "the scanner does not work, so this worker takes no jobs", err)
 	// Ask in any case: Central Packstation gives no job to a scanner that is not ready, and knows that this worker is there.
-	said := map[string]any{"name": w.Engine.Name(), "works": err == nil}
-	if !version.SignatureTime.IsZero() {
-		said["signature_time"] = version.SignatureTime
-	}
-	var j job
-	err = w.Central.Call(ctx, http.MethodPost, "/internal/v1/jobs", map[string]any{"scanners": []any{said}}, &j)
+	j, err := w.ask(ctx, err == nil, version.SignatureTime)
 	if ctx.Err() != nil {
 		return false
 	}
@@ -154,7 +181,7 @@ func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error)
 	}
 	if w.tested == versions {
 		w.checked = time.Now()
-		if w.testErr = w.Engine.Check(ctx); w.testErr != nil {
+		if w.testErr = w.test(ctx, version, w.Engine.Check); w.testErr != nil {
 			w.tested, w.nextTest = "", time.Now().Add(testPause)
 		}
 		return version, w.testErr
@@ -165,7 +192,7 @@ func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error)
 		}
 		return version, errWait
 	}
-	w.testErr = w.Engine.Test(ctx)
+	w.testErr = w.test(ctx, version, w.Engine.Test)
 	w.nextTest = time.Now().Add(testPause)
 	if w.testErr != nil {
 		return version, w.testErr
@@ -173,6 +200,23 @@ func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error)
 	w.tested, w.checked = versions, time.Now()
 	w.Log.Info("the scanner works", "version", version.Engine, "signatures", version.Signatures, "signature_time", version.SignatureTime)
 	return version, nil
+}
+
+// test runs a test, which can take minutes, and says meanwhile that this worker is there.
+func (w *Worker) test(ctx context.Context, version scanner.Version, run func(context.Context) error) error {
+	testing, end := context.WithCancel(ctx)
+	var telling sync.WaitGroup
+	defer telling.Wait() // else it could arrive after the next question, and the scanner would count as not ready during a whole scan
+	defer end()
+	telling.Go(func() {
+		for {
+			if sleep(testing, contact); testing.Err() != nil {
+				return
+			}
+			w.tell(ctx, version.SignatureTime)
+		}
+	})
+	return run(ctx)
 }
 
 func (w *Worker) testAgain() {
@@ -212,11 +256,12 @@ func (w *Worker) do(ctx context.Context, j job, version scanner.Version) {
 	path := fmt.Sprintf("/internal/v1/jobs/%s/attempts/%d", j.ID, j.Attempt)
 	start := time.Now()
 	stopping := ctx
-	ctx, end := context.WithCancelCause(ctx)
+	working, done := context.WithCancel(ctx)
+	ctx, end := context.WithCancelCause(working) // ends when the job is lost
 	var extending sync.WaitGroup
 	defer extending.Wait()
-	defer end(nil)
-	extending.Go(func() { w.extend(ctx, path, j.Until, log, end) })
+	defer done()
+	extending.Go(func() { w.extend(working, path, j.Until, log, end) })
 
 	result, err := w.scan(stopping, ctx, path, j)
 	took := time.Since(start)
@@ -297,12 +342,17 @@ func message(err error) string {
 	return "The scanner reported an error. The log of the worker has the details."
 }
 
-// extend keeps the job until ctx ends.
+// extend keeps the job until ctx ends. If it is lost, the scanner can still be busy with the file for long. So this goes on
+// then, only to stay in contact.
 func (w *Worker) extend(ctx context.Context, path string, until time.Time, log *slog.Logger, end context.CancelCauseFunc) {
 	var central trouble
+	lost := false
 	for {
-		// At least once a minute, in case the clocks are not the same.
-		sleep(ctx, min(max(time.Until(until)/3, time.Second), time.Minute))
+		wait := contact // not longer, in case the clocks are not the same
+		if !lost {
+			wait = min(max(time.Until(until)/3, time.Second), contact)
+		}
+		sleep(ctx, wait)
 		if ctx.Err() != nil {
 			return
 		}
@@ -313,9 +363,12 @@ func (w *Worker) extend(ctx context.Context, path string, until time.Time, log *
 		switch {
 		case ctx.Err() != nil:
 			return
+		case lost:
+			continue
 		case hasCode(err, "not_held"):
 			end(errLost)
-			return
+			lost = true
+			continue
 		case err == nil:
 			until = answer.Until
 		}

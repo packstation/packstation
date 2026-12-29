@@ -21,7 +21,7 @@ func (a *api) listComponents(w http.ResponseWriter, r *http.Request, _ caller) e
 	if err != nil {
 		return err
 	}
-	if _, err := policy.ShowScanners(r.Context(), a.DB, components); err != nil {
+	if err := policy.ShowScanners(r.Context(), a.DB, components); err != nil {
 		return err
 	}
 	writePage(w, components, limit, func(last component.Component) component.Component {
@@ -36,7 +36,7 @@ func (a *api) readComponent(w http.ResponseWriter, r *http.Request, _ caller) er
 		return componentProblem(err)
 	}
 	shown := []component.Component{c}
-	if _, err := policy.ShowScanners(r.Context(), a.DB, shown); err != nil {
+	if err := policy.ShowScanners(r.Context(), a.DB, shown); err != nil {
 		return err
 	}
 	write(w, http.StatusOK, shown[0])
@@ -91,7 +91,7 @@ func (a *api) createComponent(w http.ResponseWriter, r *http.Request, c caller) 
 		var added [1]component.Component
 		added[0], created.Token, err = component.AddWorker(r.Context(), tx, in.Name, in.Scanners, pki.Fingerprint(a.CA.Certificate), c.source)
 		if err == nil {
-			_, err = policy.ShowScanners(r.Context(), tx, added[:])
+			err = policy.ShowScanners(r.Context(), tx, added[:])
 		}
 		created.Component = added[0]
 		return err

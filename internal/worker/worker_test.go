@@ -37,18 +37,21 @@ type fake struct {
 	content []byte
 	calls   []string // without the ones that extend a job or got none
 	asked   int      // with a scanner that works
-	said    string   // about the scanner, in the last question for a job
+	resting int      // questions with one that does not work
+	extends int
+	said    string // about the scanner, in the last question for a job
 	tests   int
 
-	get     func(ctx context.Context) (io.ReadCloser, error)
-	read    func() (io.ReadCloser, error)
-	name    string // of the scanner, if it is not clamav
-	undated bool   // the scanner does not say how old its signatures are
-	version func() error
-	number  atomic.Int32 // of the signatures, on top of 28210
-	test    func() error
-	scan    func(ctx context.Context, file io.Reader) (scanner.Result, error)
-	answer  func(what string) error // of extend, result and failure
+	get      func(ctx context.Context) (io.ReadCloser, error)
+	read     func() (io.ReadCloser, error)
+	name     string // of the scanner, if it is not clamav
+	careless bool   // it gives jobs to a scanner that does not work
+	undated  bool   // the scanner does not say how old its signatures are
+	version  func() error
+	number   atomic.Int32 // of the signatures, on top of 28210
+	test     func() error
+	scan     func(ctx context.Context, file io.Reader) (scanner.Result, error)
+	answer   func(what string) error // of extend, result and failure
 }
 
 var signatures = time.Date(2026, 12, 13, 6, 26, 32, 0, time.UTC)
@@ -65,11 +68,13 @@ func (f *fake) Call(ctx context.Context, method, path string, in, out any) error
 		works := strings.Contains(f.said, `"works":true`)
 		if works {
 			f.asked++
+		} else {
+			f.resting++
 		}
 		if method != http.MethodPost || !strings.Contains(f.said, `"name":"`+f.Name()+`"`) {
 			f.calls = append(f.calls, "asks for "+f.said)
 		}
-		if len(f.jobs) > 0 && works {
+		if len(f.jobs) > 0 && (works || f.careless) {
 			*out.(*job) = f.jobs[0]
 			f.jobs = f.jobs[1:]
 		}
@@ -80,6 +85,7 @@ func (f *fake) Call(ctx context.Context, method, path string, in, out any) error
 		Until time.Time `json:"held_until"`
 	}); ok {
 		out.Until = time.Now().Add(3 * time.Second)
+		f.extends++
 	} else {
 		body, _ := json.Marshal(in)
 		f.calls = append(f.calls, strings.TrimPrefix(path, "/internal/v1/jobs/")+" "+string(body))
@@ -185,9 +191,9 @@ func start(t *testing.T, f *fake, change func(*Worker)) (log *buffer, stop func(
 
 func fast(t *testing.T) {
 	t.Helper()
-	p, mp, tp, a := pause, maxPause, testPause, again
+	p, mp, tp, a, c := pause, maxPause, testPause, again, contact
 	pause, maxPause, testPause = 5*time.Millisecond, 40*time.Millisecond, 50*time.Millisecond
-	t.Cleanup(func() { pause, maxPause, testPause, again = p, mp, tp, a })
+	t.Cleanup(func() { pause, maxPause, testPause, again, contact = p, mp, tp, a, c })
 }
 
 func until(t *testing.T, what string, ok func() bool) {
@@ -521,9 +527,12 @@ func TestLostJob(t *testing.T) {
 	log, stop := start(t, f, nil)
 	<-extended
 	asked, _, _ := f.count()
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(1200 * time.Millisecond)
 	if now, _, _ := f.count(); now != asked {
 		t.Error("it takes another job while the scanner is busy")
+	}
+	if n := len(extended); n != 0 {
+		t.Errorf("it says %d times in a second that it is still there, not once a minute", n)
 	}
 	close(answer)
 	until(t, "the next question", func() bool { now, _, _ := f.count(); return now > asked })
@@ -531,6 +540,138 @@ func TestLostJob(t *testing.T) {
 	if len(f.calls) != 0 || strings.Contains(log.String(), "level=ERROR") {
 		t.Errorf("it reports %q and logs %s", f.calls, log)
 	}
+}
+
+// Meanwhile, Central Packstation has to know that the worker is there: its own limit for the silence is short.
+func TestInContactAfterALostJob(t *testing.T) {
+	for name, answer := range map[string]error{"not held": refused(409, "not_held"), "no connection": errors.New("connection lost")} {
+		t.Run(name, func(t *testing.T) {
+			fast(t)
+			contact = 10 * time.Millisecond
+			var lost atomic.Bool
+			f := &fake{content: []byte("a file")}
+			f.answer = func(what string) error {
+				if what == "extend" && lost.Swap(true) {
+					return answer
+				}
+				return refused(409, "not_held")
+			}
+			extends := func() int { f.mu.Lock(); defer f.mu.Unlock(); return f.extends }
+			f.scan = func(_ context.Context, file io.Reader) (scanner.Result, error) {
+				_, _ = io.Copy(io.Discard, file)
+				until(t, "contact during the scan", func() bool { return extends() >= 5 })
+				return scanner.Result{Verdict: "CLEAN"}, nil
+			}
+			f.addJob("job_1", 0)
+			log, stop := start(t, f, nil)
+			until(t, "the next question", func() bool { asked, _, _ := f.count(); return asked > 1 })
+			after := extends()
+			time.Sleep(5 * contact)
+			if extends() != after {
+				t.Error("it extends the job after the scan has ended")
+			}
+			stop()
+			if len(f.calls) != 0 || f.resting != 0 || strings.Contains(log.String(), "level=ERROR") || strings.Count(log.String(), "the job has ended without this worker") != 1 {
+				t.Errorf("it reports %q, says %d times that the scanner does not work, and logs %s", f.calls, f.resting, log)
+			}
+		})
+	}
+}
+
+// A worker that takes no jobs for long says so. Its scanner does not count as ready meanwhile.
+func TestInContactWithoutWork(t *testing.T) {
+	resting := func(f *fake) int { f.mu.Lock(); defer f.mu.Unlock(); return f.resting }
+	for name, prepare := range map[string]func(t *testing.T, f *fake){
+		"test": func(t *testing.T, f *fake) {
+			f.test = func() error {
+				until(t, "contact", func() bool { return resting(f) >= 3 })
+				return nil
+			}
+		},
+		"check": func(t *testing.T, f *fake) {
+			again = 20 * time.Millisecond
+			var once atomic.Bool
+			f.check = func() error {
+				if !once.Swap(true) {
+					until(t, "contact", func() bool { return resting(f) >= 3 })
+				}
+				return nil
+			}
+		},
+		"pause": func(t *testing.T, f *fake) {
+			pause, maxPause = 200*time.Millisecond, 200*time.Millisecond
+			var once atomic.Bool
+			f.read = func() (io.ReadCloser, error) {
+				if !once.Swap(true) {
+					return nil, refused(503, "unavailable")
+				}
+				if n := resting(f); n < 3 {
+					t.Errorf("it said %d times during the pause that it is there", n)
+				}
+				return io.NopCloser(bytes.NewReader(f.content)), nil
+			}
+			f.addJob("job_0", time.Hour)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fast(t)
+			contact = 10 * time.Millisecond
+			f := &fake{content: []byte("a file")}
+			prepare(t, f)
+			log, stop := start(t, f, nil)
+			until(t, "the end of it", func() bool { asked, _, _ := f.count(); return asked > 0 && resting(f) >= 3 })
+			f.addJob("job_1", time.Hour)
+			until(t, "a scan", func() bool { return strings.Contains(log.String(), "file scanned") })
+			until(t, "a question", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return strings.Contains(f.said, `"works":true`) })
+			stop()
+			if !strings.Contains(f.said, `"signature_time":"2026-12-13T06:26:32Z"`) {
+				t.Errorf("it says %s", f.said)
+			}
+		})
+	}
+}
+
+// What it says meanwhile has the time of the signatures, or the page would lose it.
+func TestTell(t *testing.T) {
+	f := &fake{careless: true}
+	var log buffer
+	w := &Worker{Central: f, Engine: f, Log: slog.New(slog.NewTextHandler(&log, nil))}
+	w.tell(t.Context(), signatures)
+	if want := `{"scanners":[{"name":"clamav","signature_time":"2026-12-13T06:26:32Z","works":false}]}`; f.said != want || log.String() != "" {
+		t.Errorf("it says %s and logs %s", f.said, &log)
+	}
+	f.addJob("job_1", time.Hour)
+	w.tell(t.Context(), signatures)
+	if !strings.Contains(log.String(), "level=ERROR") || !strings.Contains(log.String(), "job_1") || len(f.calls) != 0 {
+		t.Errorf("with a job: it reports %q and logs %s", f.calls, &log)
+	}
+}
+
+// A worker that hangs must not look as if it were there.
+func TestNoContactWhileItHangs(t *testing.T) {
+	fast(t)
+	contact = 5 * time.Millisecond
+	hangs, end := make(chan bool), make(chan bool)
+	var once atomic.Bool
+	f := &fake{}
+	f.version = func() error {
+		if !once.Swap(true) {
+			close(hangs)
+			<-end
+		}
+		return nil
+	}
+	_, stop := start(t, f, nil)
+	<-hangs
+	time.Sleep(10 * contact)
+	f.mu.Lock()
+	if n := f.asked + f.resting; n != 0 {
+		t.Errorf("%d requests", n)
+	}
+	f.mu.Unlock()
+	close(end)
+	until(t, "the next question", func() bool { asked, _, _ := f.count(); return asked > 0 })
+	stop()
 }
 
 // A file that the scanner does not have yet is not sent to the end.

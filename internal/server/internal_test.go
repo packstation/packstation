@@ -310,6 +310,15 @@ func TestJoin(t *testing.T) {
 		t.Errorf("joined: %s", a.Body)
 	}
 	w := &worker{port: p, id: id, key: key, cert: p.certificate(a, key)}
+	inContact := func(when string, want bool) {
+		t.Helper()
+		one := call(t, p.public, admin, "GET", components+"/"+id, "").body["in_contact"]
+		all := call(t, p.public, admin, "GET", components, "").body["items"].([]any)[0].(map[string]any)["in_contact"]
+		if one != want || all != want {
+			t.Errorf("%s: in contact is %v, in the list %v, want %v", when, one, all, want)
+		}
+	}
+	inContact("before the first request", true)
 	w.use("the new certificate", w.cert, "")
 
 	c := call(t, p.public, admin, "GET", components+"/"+id, "").body
@@ -317,6 +326,21 @@ func TestJoin(t *testing.T) {
 	if c["state"] != "joined" || c["join_token_expires_at"] != nil || c["joined_at"] == nil || !end.Equal(w.cert.Leaf.NotAfter) || c["last_used_from"] != "127.0.0.1" || c["last_used_at"] == nil {
 		t.Errorf("the API shows %v", c)
 	}
+	for ago, want := range map[string]bool{"170 seconds": true, "181 seconds": false} {
+		if _, err := p.db.Exec(t.Context(), "UPDATE components SET used_at = now() - $1::text::interval", ago); err != nil {
+			t.Fatal(err)
+		}
+		inContact("last request "+ago+" ago", want)
+	}
+	// This is what a worker sends during a long test or pause.
+	expect(t, "no job", p.send(w.cert, "POST", jobs, `{"scanners":[{"name":"clamav","works":false}]}`), 204, "")
+	inContact("without a scanner that works", true)
+	// A job that is lost is contact too.
+	if _, err := p.db.Exec(t.Context(), "UPDATE components SET used_at = now() - interval '181 seconds'"); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "a lost job", p.send(w.cert, "POST", jobs+"/job_1/attempts/1/extend", ""), 409, "not_held")
+	inContact("after a lost job", true)
 	// The time of the last request is written once a minute, and not for each one.
 	for _, tt := range []struct {
 		ago  string

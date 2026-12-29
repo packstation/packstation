@@ -182,8 +182,7 @@ func workers(ctx context.Context, db *pgxpool.Pool) (all []Sample, err error) {
 	if err != nil {
 		return nil, err
 	}
-	now, err := policy.ShowScanners(ctx, db, found)
-	if err != nil {
+	if err := policy.ShowScanners(ctx, db, found); err != nil {
 		return nil, err
 	}
 	states := []string{"waiting", "expired", "no_contact", string(policy.ScannerNotReady), string(policy.SignaturesUndated), string(policy.SignaturesTooOld), string(policy.ScannerReady)}
@@ -192,7 +191,7 @@ func workers(ctx context.Context, db *pgxpool.Pool) (all []Sample, err error) {
 		if w.Kind != component.Worker {
 			continue
 		}
-		has := map[string]bool{string(policy.ScannerReady): true, "no_contact": !w.InContact(now), w.State: true}
+		has := map[string]bool{string(policy.ScannerReady): true, "no_contact": !w.InContact, w.State: true}
 		for _, s := range w.Shown {
 			has[s.State] = true
 		}

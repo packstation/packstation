@@ -84,9 +84,9 @@ func TestValues(t *testing.T) {
 			('job_6', 'sub_secret2', 'usr_secret', 'release', NULL, 'aut_secret', 'waiting', now() - interval '20 seconds', NULL, NULL, NULL)`,
 		`INSERT INTO components (id, kind, name, scanners, created_at, removed_at, joined_at, certificate_expires_at, used_at, used_from) VALUES
 			('cmp_secret1', 'worker', 'secret-new', '{clamav}', now(), NULL, NULL, NULL, NULL, NULL),
-			('cmp_secret2', 'worker', 'secret-good', '{clamav,other}', now(), NULL, now() - interval '1 day', now() + interval '1 day', now() - interval '9 minutes', '10.9.8.7'),
-			('cmp_secret3', 'worker', 'secret-silent', '{clamav}', now(), NULL, now() - interval '1 day', now() + interval '2 days', now() - interval '11 minutes', '10.9.8.7'),
-			('cmp_secret4', 'worker', 'secret-never', '{clamav}', now(), NULL, now() - interval '11 minutes', now() + interval '2 days', NULL, NULL),
+			('cmp_secret2', 'worker', 'secret-good', '{clamav,other}', now(), NULL, now() - interval '1 day', now() + interval '1 day', now() - interval '2 minutes', '10.9.8.7'),
+			('cmp_secret3', 'worker', 'secret-silent', '{clamav}', now(), NULL, now() - interval '1 day', now() + interval '2 days', now() - interval '4 minutes', '10.9.8.7'),
+			('cmp_secret4', 'worker', 'secret-never', '{clamav}', now(), NULL, now() - interval '4 minutes', now() + interval '2 days', NULL, NULL),
 			('cmp_secret5', 'worker', 'secret-started', '{clamav}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),
 			('cmp_secret6', 'worker', 'secret-removed', '{gone}', now(), now(), now(), now() + interval '1 hour', now(), NULL),
 			('cmp_secret7', 'worker', 'secret-old', '{clamav}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),

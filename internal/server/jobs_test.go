@@ -470,9 +470,9 @@ func TestWaitingForAScanner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	last("11 minutes")
+	last("181 seconds")
 	waits("it has no contact", true)
-	last("9 minutes")
+	last("170 seconds")
 	waits("it has contact again", false)
 	ends := func(in string) {
 		t.Helper()

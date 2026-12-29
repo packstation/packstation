@@ -26,25 +26,25 @@ func Now(ctx context.Context, db Reader) (p *Policy, now time.Time, err error) {
 	return p, now, nil
 }
 
-// ShowScanners fills in the states of the scanners of workers, for the policy in force. It returns the time that it has
-// used, or zero without a worker.
-func ShowScanners(ctx context.Context, db Reader, workers []component.Component) (now time.Time, err error) {
+// ShowScanners fills in whether workers are in contact and the states of their scanners, for the policy in force.
+func ShowScanners(ctx context.Context, db Reader, workers []component.Component) error {
 	if len(workers) == 0 {
-		return now, nil
+		return nil
 	}
 	p, now, err := Now(ctx, db)
 	if err != nil {
-		return now, err
+		return err
 	}
 	for i := range workers {
 		w := &workers[i]
+		w.InContact = w.Heard(now)
 		w.Shown = make([]component.Scanner, len(w.Scanners))
 		for j, name := range w.Scanners {
 			said := w.Said[name] // without a word about it, it is not ready
 			w.Shown[j] = component.Scanner{Name: name, State: string(p.ScannerState(name, said.Works, said.Signatures, now)), Signatures: said.Signatures}
 		}
 	}
-	return now, nil
+	return nil
 }
 
 // readyScanners returns the scanners that at least one worker in contact has ready.
@@ -56,14 +56,13 @@ func readyScanners(ctx context.Context, db interface {
 	if err != nil {
 		return nil, err
 	}
-	now, err := ShowScanners(ctx, db, workers)
-	if err != nil {
+	if err := ShowScanners(ctx, db, workers); err != nil {
 		return nil, err
 	}
 	ready := map[string]bool{}
 	for _, w := range workers {
 		for _, s := range w.Shown {
-			if w.InContact(now) && s.State == string(ScannerReady) {
+			if w.InContact && s.State == string(ScannerReady) {
 				ready[s.Name] = true
 			}
 		}
