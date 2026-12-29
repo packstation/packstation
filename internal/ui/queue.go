@@ -77,6 +77,9 @@ type queuePage struct {
 	Groups        []choice // the search fits several
 	Files         []queued
 	Releases      []pausedRelease // instead of files
+	All           *allPaused      // nil for who cannot confirm them all at once
+	Confirmed     *confirmed      // what has just been confirmed
+	Problem       string
 	Older, Newest string
 	Everywhere    string // the same search in all files
 	Here          string // this page, to come back to
@@ -84,11 +87,13 @@ type queuePage struct {
 
 var queueFields = []string{"file", "group", "state"}
 
-func (u *ui) showQueue(v *visit) error {
+func (u *ui) showQueue(v *visit) error { return u.drawQueue(v, http.StatusOK, queuePage{}) }
+
+func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	if !v.me.has("submissions:release") {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
-	page := queuePage{Tabs: queueTabs(), Search: map[string]string{}, From: v.me.Uploads.names()}
+	page.Tabs, page.Search, page.From = queueTabs(), map[string]string{}, v.me.Uploads.names()
 	at := slices.IndexFunc(page.Tabs, func(t queueTab) bool { return t.Path == v.r.URL.Path })
 	page.Tabs[at].Current = true
 
@@ -115,7 +120,7 @@ func (u *ui) showQueue(v *visit) error {
 	page.Tab, page.Here = page.Tabs[at], v.r.URL.RequestURI()
 	page.Tabs = slices.DeleteFunc(page.Tabs, func(t queueTab) bool { return t.paused && !t.Current && found.Paused == 0 }) // most sites never see it
 	if page.Tab.paused {
-		return u.showPaused(v, page)
+		return u.showPaused(v, status, page)
 	}
 	for _, id := range fileStates {
 		page.States = append(page.States, action{id, stateOf(id).Text})

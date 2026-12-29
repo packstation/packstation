@@ -132,6 +132,14 @@ document.addEventListener('submit', (e) => {
 });
 addEventListener('pageshow', () => document.querySelectorAll('form').forEach((f) => delete f.dataset.sent));
 
+// The button says that a long request is at work.
+for (const form of document.querySelectorAll('[data-long]')) {
+  const [name, busy] = form.querySelectorAll('[type=submit] > span');
+  const say = (working) => { name.hidden = working; busy.hidden = !working; form.querySelector('[role=status]').textContent = working ? busy.textContent : ''; };
+  form.addEventListener('submit', () => say(true));
+  addEventListener('pageshow', () => say(false));
+}
+
 // A new password can be checked before it is saved.
 for (const box of document.querySelectorAll('[data-shows]')) {
   const field = document.getElementById(box.dataset.shows);

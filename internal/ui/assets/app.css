@@ -209,6 +209,7 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .state { display: inline-flex; align-items: center; gap: var(--space-xs); white-space: nowrap; }
 /* Without scripts the page does not keep up with the work, so nothing turns. */
 .busy { color: var(--color-accent); }
+.btn .busy { margin-inline-end: var(--space-xs); color: inherit; vertical-align: -3px; }
 @keyframes turn { to { transform: rotate(1turn); } }
 @media (scripting: enabled) and (prefers-reduced-motion: no-preference) { .busy { animation: turn 1.2s linear infinite; } }
 .t-ok { color: var(--color-ok); }
@@ -285,6 +286,9 @@ select.input option { background: var(--color-paper-2); color: var(--color-ink);
 input[type='date'].input { appearance: none; min-width: 0; }
 .input::-webkit-date-and-time-value { text-align: start; }
 .input:focus-visible { outline-offset: -2px; }
+
+.why { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); margin-block: var(--space-md) var(--space-lg); }
+.why p { margin: 0; }
 
 /* Events. The time is a link that covers the row. */
 .fn { display: block; min-width: 0; font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }
