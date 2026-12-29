@@ -40,14 +40,22 @@ parts() { # central, worker or both: what Compose starts here
   for part; do files+=../deploy/compose/compose.$part.yaml:; done
   setting COMPOSE_FILE "${files}compose.yaml"
 }
-no_downloads() { # for the file compose.yaml. The argument is a command for the signatures of the image.
-  cat <<TEXT
-  signatures:
-    entrypoint: [sh, -c, "$1 cp /etc/clamav/packstation.* /var/lib/clamav/ && exec sleep infinity"]
-    stop_signal: SIGKILL
+no_downloads() { # a command for the signatures of the image. Prints a part for the file compose.yaml.
+  cat >signatures.sh <<TEXT
+#!/bin/sh
+$1
+cp /etc/clamav/packstation.* /var/lib/clamav/
+date '+ClamAV-VDB:%d %b %Y' >/var/lib/clamav/daily.ctd # clamav.sh waits for signatures of today
+trap 'exit 0' TERM
+sleep infinity & wait
 TEXT
+  chmod 644 signatures.sh
+  mkdir -p kube
+  sed 's#path: ../signatures.sh#path: ../../site/signatures.sh#' ../deploy/kube/signatures.yaml >kube/signatures.yaml
+  grep -q 'site/signatures.sh' kube/signatures.yaml || fail "signatures.yaml still downloads"
+  echo '  signatures: {volumes: ["../../site/signatures.sh:/etc/clamav/signatures.sh:ro,z"]}'
 }
-only_new='rm -f /var/lib/clamav/main* &&' # they take a third of the memory
+only_new='rm -f /var/lib/clamav/main*' # they take a third of the memory
 
 # The signatures in the image are as old as the image.
 allow_old_signatures() {

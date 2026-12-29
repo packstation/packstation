@@ -245,6 +245,32 @@ func TestAdditionalProviders(t *testing.T) {
 	}
 }
 
+func TestProxyAddress(t *testing.T) {
+	check := func(proxy string) error {
+		cfg, err := Load("", func(string) (string, bool) { return "", false })
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Auth.Proxy = proxy
+		cfg.Database.URL, cfg.Auth.OIDC.Issuer, cfg.Auth.OIDC.APIAudiences = "postgres://db", "https://sso.example.org", []string{"packstation"}
+		cfg.Storage.Quarantine.Path, cfg.Storage.Release.Path = "/q", "/r"
+		return cfg.CheckServe()
+	}
+	for _, good := range []string{"", "http://proxy.example.org:3128", "http://proxy.example.org:3128/", "http://scan:a%23b%25@proxy.example.org:3128", "https://proxy.example.org"} {
+		if err := check(good); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+	for _, bad := range []string{
+		"scan:geheim@proxy.example.org:3128", "http://scan:geheim#1@proxy.example.org:3128", "http://scan:geheim%@proxy.example.org:3128", "http://scan:geheim/1@proxy.example.org:3128",
+		"http://scan:geheim@proxy.example.org:port", "socks5://scan:geheim@proxy.example.org:1080", "http://scan:geheim@:3128", "http://scan:geheim@proxy.example.org:3128/geheim", "http://scan:geheim?1@proxy.example.org:3128", "geheim",
+	} {
+		if err := check(bad); err == nil || !strings.HasPrefix(err.Error(), "HTTPS_PROXY_FILE: want ") || strings.Contains(err.Error(), "geheim") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
 func TestSecretFiles(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {
@@ -262,6 +288,7 @@ func TestSecretFiles(t *testing.T) {
 		"PACKSTATION_DATABASE_URL":             func(c Config) string { return c.Database.URL },
 		"PACKSTATION_DATABASE_MIGRATION_URL":   func(c Config) string { return c.Database.MigrationURL },
 		"PACKSTATION_OIDC_CLIENT_SECRET":       func(c Config) string { return c.Auth.OIDC.ClientSecret },
+		"HTTPS_PROXY":                          func(c Config) string { return c.Auth.Proxy },
 		"PACKSTATION_WORKER_JOIN_TOKEN":        func(c Config) string { return c.Worker.JoinToken },
 		"PACKSTATION_QUARANTINE_S3_ACCESS_KEY": func(c Config) string { return c.Storage.Quarantine.S3.AccessKey },
 		"PACKSTATION_QUARANTINE_S3_SECRET_KEY": func(c Config) string { return c.Storage.Quarantine.S3.SecretKey },
@@ -280,6 +307,12 @@ func TestSecretFiles(t *testing.T) {
 		if got := field(cfg); got != name+" " {
 			t.Errorf("%s_FILE: got %q", name, got)
 		}
+	}
+
+	// Podman passes HTTPS_PROXY of the shell to the container.
+	env = map[string]string{"HTTPS_PROXY": "http://shell", "HTTPS_PROXY_FILE": write("proxy", "http://file\n")}
+	if cfg, err := load(""); err != nil || cfg.Auth.Proxy != "http://file" {
+		t.Errorf("HTTPS_PROXY and HTTPS_PROXY_FILE: got %q, %v", cfg.Auth.Proxy, err)
 	}
 
 	const name = "PACKSTATION_DATABASE_URL"

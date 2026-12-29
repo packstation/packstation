@@ -53,10 +53,16 @@ func New(cfg Config) (*Store, error) {
 	if region == "" {
 		region = "us-east-1"
 	}
+	transport, err := minio.DefaultTransport(u.Scheme == "https")
+	if err != nil {
+		return nil, fmt.Errorf("s3: %w", err)
+	}
+	transport.Proxy = nil // HTTPS_PROXY is for the identity provider. Every file would go through it.
 	client, err := minio.NewCore(u.Host, &minio.Options{
-		Creds:  credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
-		Secure: u.Scheme == "https",
-		Region: region,
+		Creds:     credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
+		Secure:    u.Scheme == "https",
+		Region:    region,
+		Transport: transport,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("s3: %w", err)

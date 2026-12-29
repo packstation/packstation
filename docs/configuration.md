@@ -24,9 +24,10 @@ These settings support it:
 | `storage.release.s3.accessKey` | `PACKSTATION_RELEASE_S3_ACCESS_KEY_FILE` |
 | `storage.release.s3.secretKey` | `PACKSTATION_RELEASE_S3_SECRET_KEY_FILE` |
 | `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN_FILE` |
+| [HTTP proxy](#http-proxy) | `HTTPS_PROXY_FILE` |
 
 - A trailing newline in the file is ignored.
-- Packstation does not start if the file is missing or empty, or if the variable without `_FILE` is set too.
+- Packstation does not start if the file is missing or empty, or if the variable without `_FILE` is set too. Only `HTTPS_PROXY` can be set as well, and is then ignored.
 - Packstation reads the files when it starts. Restart it after you change a secret.
 
 ## Server
@@ -184,6 +185,25 @@ Packstation sets `statement_timeout` when it connects. If you use PgBouncer, add
 
 Set up an identity provider, local users, or both. See [Sign-in](sign-in.md).
 
+### HTTP proxy
+
+If Packstation can reach the identity provider only through an HTTP proxy, set `HTTPS_PROXY`:
+
+```bash
+HTTPS_PROXY=http://proxy.example.org:3128
+```
+
+If the proxy needs a password, save the URL in a file instead, and set `HTTPS_PROXY_FILE` to its path:
+
+```text
+http://user:password@proxy.example.org:3128
+```
+
+- Write special characters in the password as in a URL, for example `%23` for `#` and `%25` for `%`.
+- The proxy applies to all identity providers. To connect to one of them directly, add its host name to `NO_PROXY`, for example `NO_PROXY=sso.example.org`.
+- Packstation does not support proxies with NTLM or Kerberos.
+- Connections to S3, the database and ClamAV never use a proxy, and neither do workers.
+
 ### Additional identity providers
 
 `auth.additionalProviders` is a list. Each entry has the settings of `auth.oidc` and an `id`. The `id` is required and is a part of the redirect URI. It can have up to 64 characters from `a-z`, `0-9` and `-`, but it can't be `default`.
@@ -278,7 +298,7 @@ These settings are for `packstation worker`. The worker reads only these setting
 | `worker.dir` | `PACKSTATION_WORKER_DIR` | | Directory for the certificate. It contains a private key. |
 | `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN` | | Join token. Needed for the first start, and to join again. |
 | `worker.clamav` | `PACKSTATION_WORKER_CLAMAV` | | Address of ClamAV, for example `tcp://127.0.0.1:3310` or `unix:///run/clamav/clamd.sock` |
-| `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `2` | Files to scan at the same time, from 1 to 8. Above 3, also increase `MaxThreads` in `clamd.conf`. See [Files at the same time](workers.md#files-at-the-same-time). |
+| `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `2` | Files to scan at the same time, from 1 to 8. ClamAV needs more memory for more files. See [Files at the same time](workers.md#files-at-the-same-time). |
 | `worker.maxScanTime` | `PACKSTATION_WORKER_MAX_SCAN_TIME` | `21m` | How long to wait for ClamAV. Set it longer than `MaxScanTime` in `clamd.conf`, and shorter than `jobs.maxScanTime`. |
 
 ## Health checks

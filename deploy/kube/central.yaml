@@ -20,6 +20,7 @@ spec:
         - {name: PACKSTATION_QUARANTINE_PATH, value: /var/lib/packstation/quarantine}
         - {name: PACKSTATION_RELEASE_PATH, value: /var/lib/packstation/release}
         - {name: PACKSTATION_DATABASE_URL, value: "postgres://packstation@/packstation?host=/run/postgresql"}
+        - {name: HTTPS_PROXY_FILE, value: /etc/packstation/secrets/proxy}
         - {name: SSL_CERT_DIR, value: /etc/packstation/ca} # in addition to the public CAs
       securityContext: {runAsUser: 65532, runAsGroup: 65532, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
       resources: {limits: {memory: 1Gi, cpu: "2"}}

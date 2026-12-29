@@ -64,8 +64,7 @@ cp -r deploy "$dir/deploy"
 cd "$dir"
 prepare http://dex:5556/dex
 # For the test: only the new signatures, which take a third of the memory, and no downloads
-sed -i 's#- cp /etc/clamav/packstation\.\* .*#- "rm -f /var/lib/clamav/main* \&\& cp /etc/clamav/packstation.* /var/lib/clamav/ \&\& exec sleep infinity"#; s/^  restartPolicy: Always/&\n  terminationGracePeriodSeconds: 0/' ../deploy/kube/signatures.yaml
-grep -q 'sleep infinity' ../deploy/kube/signatures.yaml || fail "signatures.yaml still downloads"
+no_downloads "$only_new" >/dev/null
 
 # What must stop play.sh before it starts anything
 export args='"version"' # it has a variable with this name
@@ -83,7 +82,7 @@ for part in central gate scan; do
   podman network rm "$name-$part" >/dev/null
 done
 refuses "a line break" "line break" kube run version $'a\nb'
-mkdir kube # files that the site has changed
+# Files that the site has changed
 for args_line in '# args: [serve]\n\1args:\n\1  - serve' 'args: ["serve"] # was args: [serve]'; do
   sed "s/^\( *\)args: \[serve\]/\1$args_line/" ../deploy/kube/central.yaml >kube/central.yaml
   refuses "a changed file that would start the server" 'site/kube/central.yaml needs the line "args: \[serve\]"' kube run restored --yes
@@ -211,6 +210,7 @@ cd "$dir/other"
 cp -r deploy/example site
 cd site
 chmod 700 secrets
+no_downloads "$only_new" >/dev/null
 read -r _ join <<<"$(register scanner-2)"
 echo "$join" >secrets/worker/join-token
 printf '%s\n' "PACKSTATION_IMAGE=\"$IMAGE\"" "PACKSTATION_CENTRAL_URL='https://$host:$worker_port'" "PACKSTATION_NAME=$name-2" >.env
@@ -218,3 +218,4 @@ env -u PACKSTATION_IMAGE -u PACKSTATION_NAME ../deploy/kube/play.sh worker
 wait_for 120 "the scanner of the second worker works" works "$name-2-worker-packstation"
 scan clean
 echo "ok    a worker of its own scans files"
+diff -r "$root/deploy" "$dir/deploy" || fail "the test has changed a file that an update replaces"

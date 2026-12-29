@@ -188,7 +188,7 @@ The container of Central Packstation is called `central`. In the diagrams, names
     docker compose logs -f worker
     ```
 
-    After about a minute, it shows `the scanner works`. Until then, the worker logs that it cannot reach ClamAV.
+    It shows `the scanner works` when the new signatures are loaded, usually after one to two minutes. Until then, the worker logs that it cannot reach ClamAV. Without a download, ClamAV starts after 3 minutes with the old signatures of its image, and files wait. See [Closed networks](closed-networks.md).
 
 ### Worker on another host
 
@@ -365,7 +365,7 @@ nginx reaches `central` over a Unix socket. Only nginx can use this socket, so `
 
 All containers run without root and capabilities, and their file systems are read-only.
 
-If a host has no access to the internet, copy `daily.cvd`, `main.cvd` and `bytecode.cvd` into the volume `signatures` at least every two days.
+For a mirror or a proxy, see [Closed networks](closed-networks.md).
 
 ## Before production
 

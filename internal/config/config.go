@@ -99,6 +99,9 @@ type Auth struct {
 	// AdditionalProviders are more identity providers beside OIDC. There are no variables for them.
 	AdditionalProviders []AdditionalProvider `yaml:"additionalProviders"`
 
+	// Proxy is the URL of the HTTP proxy for all identity providers, from HTTPS_PROXY_FILE. Without it, HTTPS_PROXY applies.
+	Proxy string `yaml:"-"`
+
 	Local   Local   `yaml:"local"`
 	Session Session `yaml:"session"`
 }
@@ -295,6 +298,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"PACKSTATION_DATABASE_URL":             &cfg.Database.URL,
 		"PACKSTATION_DATABASE_MIGRATION_URL":   &cfg.Database.MigrationURL,
 		"PACKSTATION_OIDC_CLIENT_SECRET":       &cfg.Auth.OIDC.ClientSecret,
+		"HTTPS_PROXY":                          &cfg.Auth.Proxy,
 		"PACKSTATION_WORKER_JOIN_TOKEN":        &cfg.Worker.JoinToken,
 		"PACKSTATION_QUARANTINE_S3_ACCESS_KEY": &cfg.Storage.Quarantine.S3.AccessKey,
 		"PACKSTATION_QUARANTINE_S3_SECRET_KEY": &cfg.Storage.Quarantine.S3.SecretKey,
@@ -305,7 +309,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		if !ok {
 			continue
 		}
-		if _, both := env(name); both {
+		if _, both := env(name); both && name != "HTTPS_PROXY" { // Podman passes that one of the shell to its containers
 			return Config{}, fmt.Errorf("set %s or %s_FILE, not both", name, name)
 		}
 		v, err := secret(path)
@@ -505,6 +509,12 @@ func (c Config) CheckServe() error {
 	}
 	if err := c.UI.check(); err != nil {
 		return fmt.Errorf("ui: %w", err)
+	}
+	if p := c.Auth.Proxy; p != "" {
+		// Without the reason, because it can contain the password.
+		if u, err := url.Parse(p); err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("HTTPS_PROXY_FILE: want http://user:password@host:port, with special characters written as in a URL, for example %23 for #")
+		}
 	}
 	if l := c.Auth.Local; l.Enabled && (l.KeyFile == "" || c.UI.PublicURL == "") {
 		return errors.New("auth.local: local users also need keyFile and ui.publicUrl")

@@ -5,3 +5,11 @@ name: packstation # as in those files. With another name, Compose uses other vol
 #   # For workers on other hosts. Use an address that the internet cannot reach.
 #   central:
 #     ports: ["10.0.0.5:9443:9443"]
+#     # The proxy to reach the identity provider, in secrets/central/proxy
+#     environment: {HTTPS_PROXY_FILE: /etc/packstation/secrets/proxy}
+#   signatures:
+#     # The proxy to download signatures, in secrets/updates/proxy
+#     environment: {HTTPS_PROXY_FILE: /etc/packstation/secrets/proxy}
+#   clamav:
+#     mem_limit: 7g # for PACKSTATION_WORKER_PARALLEL=4
+#     cpus: 4

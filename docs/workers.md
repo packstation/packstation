@@ -42,30 +42,31 @@ With other settings, ClamAV reports some files as clean although it has not scan
 
 ## Files at the same time
 
-A worker scans 2 files at the same time. To change this, set [`worker.parallel`](configuration.md#worker) together with these values for its ClamAV:
+A worker scans 2 files at the same time. To change this, set `PACKSTATION_WORKER_PARALLEL` in `site/.env`:
 
-| `worker.parallel` | `MaxThreads` in `clamd.conf` | Memory for ClamAV | Disk for ClamAV |
-|---|---|---|---|
-| 1 | 4 | 4 GB | 16 GB |
-| 2 | 4 | 5 GB | 16 GB |
-| 3 | 4 | 6 GB | 16 GB |
-| 4 | 5 | 7 GB | 20 GB |
-| 6 | 7 | 10 GB | 28 GB |
-| 8 | 9 | 12 GB | 36 GB |
+```bash
+PACKSTATION_WORKER_PARALLEL=4
+```
 
-`MaxThreads` must be higher than `worker.parallel`, because a scan can keep running in ClamAV after the worker was restarted. With Compose, change both in `site/compose.yaml`, and mount your own copy of `clamd.conf` for more than 3 files:
+ClamAV then needs more memory and disk. With `podman kube play`, the limits change automatically. With Compose, set them in `site/compose.yaml`:
 
 ```yaml
 services:
-  worker:
-    environment: {PACKSTATION_WORKER_PARALLEL: 4}
   clamav:
     mem_limit: 7g
     cpus: 4
-    volumes: ["../../site/clamd.conf:/etc/clamav/clamd.conf:ro,z"]
 ```
 
-With `podman kube play`, change the same settings in [your copies of worker.yaml and clamav.yaml](deployment.md#use-podman-kube-play).
+| Files | Memory for ClamAV | Disk for ClamAV |
+|---|---|---|
+| 1 | 4 GB | 16 GB |
+| 2 | 5 GB | 16 GB |
+| 3 | 6 GB | 16 GB |
+| 4 | 7 GB | 20 GB |
+| 6 | 10 GB | 28 GB |
+| 8 | 12 GB | 36 GB |
+
+Without these files, set [`worker.parallel`](configuration.md#worker), and `MaxThreads` in `clamd.conf` to at least one more, but not below 4. A scan can keep running in ClamAV after the worker was restarted.
 
 [Add another worker](deployment.md#more-workers) instead if the host has no more memory or processors, or if scans must continue while a worker is updated or fails.
 
