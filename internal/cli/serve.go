@@ -42,7 +42,7 @@ import (
 	"github.com/packstation/packstation/internal/ui"
 )
 
-const startTimeout = 30 * time.Second
+var startTimeout = 30 * time.Second // changed only in tests
 
 func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.Logger) error {
 	if err := cfg.CheckServe(); err != nil {

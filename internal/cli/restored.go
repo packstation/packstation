@@ -48,6 +48,7 @@ Use --moved after a dump and restore, or pg_upgrade, for a new server or a new v
 		if !yes && !confirmed(cmd, "Only admins can work after this, and every active release is paused until a releaser confirms it.") {
 			return errors.New("nothing was changed: answer y, or use --yes if nobody can answer")
 		}
+		ctx = cmd.Context() // without the time limit of other commands: this one can take long, and the answer too
 		var r restore.Report
 		if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
 			r, err = restore.Begin(ctx, tx, by)
