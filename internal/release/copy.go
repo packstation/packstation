@@ -130,7 +130,7 @@ func (m *Releases) copy(ctx context.Context, j queue.Job, asked time.Time) (ok b
 		log.Warn("the copy of a failed release stays in the release store until the next cleanup", "error", lost)
 	}
 	if errors.Is(err, queue.ErrNotHeld) {
-		log.Warn("the copy of a file took too long and was given up")
+		log.Warn("the copy of a file was given up: the file was rejected, or the copy took too long")
 		return true
 	}
 	if errors.Is(err, errExpired) { // so another attempt would be too late as well

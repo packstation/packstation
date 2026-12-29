@@ -1619,7 +1619,9 @@ paths:
       operationId: rejectSubmission
       summary: Reject
       description: |
-        Final. Works in `PENDING_RELEASE`, `INSPECTION_FAILED` and `RELEASE_FAILED`, and in `EXPIRED` until `release_again_until`.
+        Final. Works in `PENDING_RELEASE`, `INSPECTION_FAILED`, `RELEASING` and `RELEASE_FAILED`, and in `EXPIRED` until `release_again_until`.
+
+        In `RELEASING`, this stops the release. If the file is already released, the request returns `state_conflict`. Revoke the release instead.
 
         An expired file can then no longer be released again. Its release stays `expired`. After `release_again_until`, you get `file_removed`.
       x-permission: submissions:reject

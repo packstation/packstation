@@ -585,7 +585,7 @@ func (m *Submissions) Cancel(ctx context.Context, tx pgx.Tx, user access.User, i
 	return m.Read(ctx, tx, user, id)
 }
 
-// Reject ends a submission that waits for a person, or whose release has expired. Whether user may do this is checked by the caller. The error can be
+// Reject ends a submission that waits for a person, whose release is being copied, or whose release has expired. Whether user may do this is checked by the caller. The error can be
 // workflow.ErrNotAllowed.
 func (m *Submissions) Reject(ctx context.Context, tx pgx.Tx, user access.User, id, reason string, by audit.Source) (Submission, error) {
 	if err := workflow.Move(ctx, tx, workflow.Step{Source: by, Submission: id, To: workflow.Rejected, Reason: reason}); err != nil {

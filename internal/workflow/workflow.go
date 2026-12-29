@@ -88,6 +88,7 @@ var transitions = []struct {
 
 	{Releasing, Released, audit.System, "release.create"},
 	{Releasing, ReleaseFailed, audit.System, "submission.fail_release"},
+	{Releasing, Rejected, audit.User, "submission.reject"}, // ends the copy, see Move
 	{ReleaseFailed, Releasing, audit.User, "submission.retry"},
 	{ReleaseFailed, Rejected, audit.User, "submission.reject"},
 	{ReleaseFailed, Evaluating, audit.System, "submission.evaluate"},       // policy changed, or the release would have ended

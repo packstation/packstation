@@ -936,7 +936,8 @@ default:`, 1))
 	})
 }
 
-// Whatever happens at the same moment, the file is released once or not at all, and state and records agree.
+// Whatever happens at the same moment, the file is released once or not at all, and state and records agree. Only a reject can
+// also be accepted after a release: it stops the release.
 func TestReleaseAtTheSameMoment(t *testing.T) {
 	s := newScanning(t)
 	s.grant("releaser", "some", "")
@@ -980,16 +981,20 @@ func TestReleaseAtTheSameMoment(t *testing.T) {
 				t.Errorf("%s: release answered %d %s", name, answers[i].Code, answers[i].Body)
 			}
 		}
-		if (name == "release" || name == "cancel" || name == "reject") && answers[1].Code < 300 {
+		state := s.state(id)
+		stopped := name == "reject" && accepted == 1 && answers[1].Code == 200 && state == "REJECTED"
+		if (name == "release" || name == "cancel" || name == "reject" && !stopped) && answers[1].Code < 300 {
 			accepted++
 		}
 		if accepted > 1 || accepted == 0 && name != "block" && name != "a new policy" {
 			t.Errorf("%s: %d were accepted", name, accepted)
 		}
-		state := s.state(id)
 		counts := s.value("SELECT count(*) FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = $1", id) + s.value("SELECT count(*) FROM jobs WHERE submission_id = $1 AND kind = 'release'", id)
-		if want := map[bool]string{true: "11", false: "00"}[state == "RELEASING"]; counts != want {
+		if want := map[bool]string{true: "11", false: "00"}[state == "RELEASING" || stopped]; counts != want {
 			t.Errorf("%s: state %s with %s authorizations and jobs", name, state, counts)
+		}
+		if n := s.value("SELECT count(*) FROM jobs WHERE submission_id = $1 AND status IN ('waiting', 'running')", id); state != "RELEASING" && n != "0" {
+			t.Errorf("%s: state %s with %s open jobs", name, state, n)
 		}
 		if state == "RELEASING" {
 			s.copied(id, string(workflow.Released))
