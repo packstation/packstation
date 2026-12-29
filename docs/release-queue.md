@@ -72,9 +72,9 @@ A release applies to the scan result and policy version on the page. If one of t
 
 ## Reject a file
 
-Select **Reject** and enter a reason. The uploader can read it. You can reject files in the states `PENDING_RELEASE`, `INSPECTION_FAILED` and `RELEASE_FAILED`, and [expired files](#release-an-expired-file-again) that can still be released again. This cannot be undone, but the file can be uploaded again.
+Select **Reject** and enter a reason. The uploader can read it. You can reject files in the states `PENDING_RELEASE`, `INSPECTION_FAILED`, `RELEASING` and `RELEASE_FAILED`, and [expired files](#release-an-expired-file-again) that can still be released again. This cannot be undone, but the file can be uploaded again.
 
-With the API, you can also reject a file in the state `RELEASING`, for example if the release store is down. This stops the release and deletes the copy. If the request returns `409`, the file is already released. [Revoke the release](#revoke-a-release) instead.
+Rejecting a file in the state `RELEASING` stops the release and deletes the copy, for example if the release store is down. If the page says that the file is already released, or the API returns `409`, [revoke the release](#revoke-a-release) instead.
 
 With the API:
 

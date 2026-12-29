@@ -103,7 +103,7 @@ func (f file) newest() string {
 func (f file) own() bool { return f.OwnUpload != nil && *f.OwnUpload }
 
 func (m *me) canReject(f file) bool {
-	return (f.undecided() || f.State == "INSPECTION_FAILED" || f.State == "RELEASE_FAILED") && m.can("submissions:reject") && m.Uploads.covers(f)
+	return (f.undecided() || slices.Contains([]string{"INSPECTION_FAILED", "RELEASING", "RELEASE_FAILED"}, f.State)) && m.can("submissions:reject") && m.Uploads.covers(f)
 }
 
 // Risk is what a releaser has to know before anything else.
@@ -322,6 +322,8 @@ func (f *releaseForm) invalid(no *refusal) {
 
 const questionsChanged = "Not released, the questions have changed"
 
+const notWaiting = "Not rejected, the file is no longer waiting"
+
 // removed is said when somebody wants to do something with an expired file that has left quarantine.
 const removed = "the file has been deleted"
 
@@ -384,7 +386,7 @@ func (u *ui) rejectFile(v *visit) error {
 		return u.drawFile(v, http.StatusConflict, drawing{Problem: "Not rejected, " + removed})
 	}
 	if isRefusal(err, "state_conflict") {
-		return u.drawFile(v, http.StatusConflict, drawing{Problem: "Not rejected, the file is no longer waiting"})
+		return u.drawFile(v, http.StatusConflict, drawing{Problem: notWaiting})
 	}
 	if text, ok := invalidFields(err)["reason"]; ok {
 		f.Error = text
