@@ -250,6 +250,13 @@ if (kinds.length) {
   document.querySelectorAll('.for-group, .for-user').forEach((p) => p.addEventListener('picked', tick));
 }
 
+// The numbers of a preview are only true for the text that was previewed.
+const previewed = document.querySelector('[data-previewed]');
+if (previewed) document.getElementById('document').addEventListener('input', () => {
+  document.getElementById('preview').hidden = false;
+  document.querySelectorAll('[data-previewed]').forEach((e) => e.remove());
+}, { once: true });
+
 // A form with questions. The kind of answer decides which fields a question has.
 document.querySelectorAll('[data-kind]').forEach((select) => select.addEventListener('change', () => {
   select.closest('.edit').querySelectorAll('[data-for]').forEach((e) => { e.hidden = e.dataset.for !== select.value; });

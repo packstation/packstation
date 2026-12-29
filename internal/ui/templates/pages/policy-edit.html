@@ -1,0 +1,26 @@
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Policy</h1></div>
+{{if .Refused}}<div class="notice t-stop gap-under" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>{{.Refused}}</strong></div></div>
+{{else if .Mistakes}}<div class="notice t-stop gap-under" id="mistakes" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>This policy has mistakes</strong><ul>
+{{- range .Mistakes}}<li>{{with .Field}}<span class="value">{{visible .}}</span>{{end}}{{with .Rule}} in {{visible .}}{{end}}{{if .Field}}: {{end}}{{visible .Text}}</li>{{end}}</ul></div></div>
+{{else if .Overtaken}}<div class="notice t-wait gap-under" role="alert"{{if .NotSaved}} tabindex="-1" autofocus{{end}}>{{template "icon" "alert"}}<div><strong>{{if .NotSaved}}Not saved, {{end}}{{.By}} has changed the policy</strong><p>Saving your draft undoes what changed in <span class="version">{{.Now.Version}}</span></p></div></div>{{end}}
+<div class="editor"><form class="field" id="draft" method="post" action="/policy/edit" novalidate{{if .Differs}} data-unsaved{{end}}>
+<label class="muted" for="document">Draft to replace <span class="version">{{.Now.Version}},</span> lost when you leave this page</label>
+<textarea class="input code" id="document" name="document" rows="{{.Lines}}" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"{{if .Mistakes}} aria-invalid="true" aria-describedby="mistakes"{{end}}>
+{{.Document}}</textarea>
+<textarea name="start" hidden>
+{{.Start}}</textarea><input type="hidden" name="base" value="{{.Now.Version}}">
+{{- with .Effect}}<input type="hidden" name="previewed" value="{{$.Page.Print}}">{{range .Counts}}{{with .Tone}}<input type="hidden" name="seen.{{.}}" value="{{$.Page.Seen .}}">{{end}}{{end}}{{end}}</form>
+<div class="stack">{{if .Overtaken}}<section class="stack" aria-label="Policy in force"><p class="muted">{{.Now.Version}}, saved{{with .Now.SavedBy}} by {{visible .Name}}{{template "mark" .}}{{end}} on <span class="value">{{.Now.Saved}}</span></p>
+<pre class="code" tabindex="0" aria-label="{{.Now.Version}}">{{range .Theirs}}{{if eq .Change "new"}}<ins>{{visible .Text}}</ins>{{else if eq .Change "gone"}}<del>{{visible .Text}}</del>{{else}}{{visible .Text}}{{end}}
+{{end}}</pre></section>{{end}}
+<section class="panel" aria-labelledby="waiting"><h2 id="waiting">Waiting files</h2>
+{{with .Effect}}<dl class="counts" data-previewed{{if not (or $.Page.Question $.Page.Refused)}} tabindex="-1" autofocus{{end}} aria-labelledby="waiting">{{template "counts" .Counts}}</dl>{{end}}
+{{if .Unchanged}}<p class="muted" role="status">Nothing has changed yet</p>{{end}}
+<div class="row"><button class="btn btn-primary" id="preview" form="draft" name="do" value="preview"{{if .Effect}} hidden{{end}}>Preview</button>
+{{- if .Effect}}<button class="btn btn-primary" id="save" form="draft" name="do" value="save" data-previewed>Save as {{.Next}}</button>{{end}}<a class="btn btn-stop" href="/policy">Discard draft</a></div></section></div></div>
+{{if .Asks}}<dialog open id="question" aria-labelledby="question-h" data-from="save"><div class="stack"><h2 id="question-h">Save {{.Next}}?</h2>
+{{with .Question}}<dl class="counts">{{template "counts" .}}</dl>{{end}}
+{{if .Overtaken}}<p>Undoes what {{.By}} changed in <span class="version">{{.Now.Version}}</span></p>{{end}}
+<div class="row"><button class="btn btn-stop" form="draft" name="do" value="sure">Save</button><button class="btn" form="draft" name="do" value="preview" data-close autofocus>Back</button></div></div></dialog>{{end}}{{end}}{{end}}
+
+{{define "counts"}}{{range .}}<div class="{{if .N}}{{.Tone}}{{else}}none{{end}}"><dt>{{.Name}}{{with .Before}}<small>{{.}} in the preview</small>{{end}}</dt><dd>{{.N}}</dd></div>{{end}}{{end}}

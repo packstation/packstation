@@ -70,13 +70,14 @@ for (const domain of ['Page', 'Runtime', 'Network']) await cmd(`${domain}.enable
 const axe = readFileSync(AXE, 'utf8');
 let pages = 0;
 
+// Fields and the policy scroll by themselves.
 const cutOff = () => {
   const root = document.querySelector('dialog:modal') ?? document.body;
   const found = document.documentElement.scrollWidth > innerWidth ? ['the page scrolls sideways'] : [];
   for (const e of root.querySelectorAll('*')) {
     const box = e.getBoundingClientRect(), style = getComputedStyle(e);
     if (!e.getClientRects().length || e.closest('svg, .vh, thead') || style.visibility === 'hidden') continue;
-    const inside = !e.matches('input, select') && style.display !== 'inline' && e.scrollWidth > e.clientWidth + 1;
+    const inside = !e.matches('input, select, .code') && style.display !== 'inline' && e.scrollWidth > e.clientWidth + 1;
     if (inside || box.right > innerWidth + 1 || box.left < -1) found.push(`cut off: ${e.localName}.${e.className} "${e.textContent.trim().slice(0, 40)}"`);
   }
   return found;
@@ -153,7 +154,19 @@ await save('/workers/new', { name: 'scan-5', scanners: 'clamav' }); // shows the
 await save('/access/users/new', { username: 'lena', name: 'Lena Local', same: 'no' }); // shows the setup code
 const code = await run(`document.getElementById('secret').textContent`);
 await save('/access/accounts/new', { name: 'build-server', responsible: 'research' });
-await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?group=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
+await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?group=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
+await open('/policy/edit');
+const write = (from, to) => run(`(() => { const e = document.getElementById('document'); e.value = e.value.replace(${JSON.stringify(from)}, ${JSON.stringify(to)}); })()`);
+const press = (what) => loads(() => run(`document.querySelector('button[value="${what}"]').click()`));
+await write('suspicious: deny', 'suspicious: allow');
+await press('preview');
+await look('ada: mistakes in the policy');
+await write('suspicious: allow', 'suspicious: review');
+await write('default: approval', 'default: deny'); // rejects the files that wait
+await press('preview');
+await look('ada: preview of a policy');
+await press('save');
+await look('ada: a policy that rejects files', 'dialog');
 await open('/approval/edit');
 await open('/compliance/edit');
 for (const button of ['edit.0', 'add', 'save']) await loads(() => run(`document.querySelector('button[value="${button}"]').click()`)); // the new question is empty

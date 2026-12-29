@@ -2,7 +2,7 @@
 
 The policy decides what happens to a file after its scan: it is rejected, released, or waits in [Shipments](release-queue.md) for a releaser. It is a YAML document. Packstation keeps every version.
 
-Requires the `admin` role. You can change the policy with the API only.
+To change the policy, you need the `admin` role.
 
 ## Settings
 
@@ -71,6 +71,16 @@ Use the group names from the token of your identity provider, or `local:NAME` fo
 > [!WARNING]
 > A new policy also applies to waiting files. If it denies one, the file is rejected for good.
 
+### In the browser
+
+1. Open **Administration > Policy** and select **Change the policy**.
+2. Edit the document and select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. If the document has mistakes, they are listed above it.
+3. Select **Save as policy-2**. If the policy rejects or releases files, Packstation counts them again and asks you to confirm.
+
+The draft is only on this page. If you leave the page, it is lost. If another admin saves the policy in the meantime, your draft isn't saved. You see their version with the changed lines marked. Copy their changes into your draft if you want to keep them, then preview it again.
+
+### With the API
+
 1. **Read the policy** and save it to a file. Keep the version for step 3:
 
     ```bash
@@ -105,7 +115,7 @@ If `scanners_without_worker` in the response isn't empty, no worker has these sc
 
 ## Waiting files after a change
 
-Packstation evaluates the waiting files and the failed releases in the background. 10,000 files take about two minutes. `GET /api/v1/policy` shows the progress:
+Packstation evaluates the waiting files and the failed releases in the background. 10,000 files take about two minutes. The page **Policy** shows the progress. In the API, it is in `GET /api/v1/policy`:
 
 - `files_to_evaluate`: files that still have to be evaluated. They can't be released until then.
 - `files_to_scan`: files that need a new scan, for example because you added a scanner. New uploads are scanned first. To scan a file sooner, call `POST /api/v1/submissions/{id}/retry`.
