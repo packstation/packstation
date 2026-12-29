@@ -34,6 +34,8 @@ Set `$token` to an access token of your identity provider or to the token of a s
 
     To search, add `filename` with a part of the filename.
 
+    To list paused, expired and revoked releases too, use `received=true` instead of `downloadable=true`. Add `current=true` to leave out those that ended more than 30 days ago, or `current=false` to list only those. For a revoked release, `GET /api/v1/releases/{id}` returns the reason as `revocation_reason`.
+
 2. **Download one.** `$id` is the `id` of the release:
 
     ```bash

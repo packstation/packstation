@@ -1,6 +1,7 @@
 package release
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -52,10 +53,13 @@ type Info struct {
 	Destination  string                 `json:"destination"`
 	ReleasedAt   time.Time              `json:"released_at"`
 	ExpiresAt    time.Time              `json:"expires_at"`
+	RevokedAt    *time.Time             `json:"revoked_at"`
+	RevokedFor   **string               `json:"revocation_reason,omitempty"` // left out in a list, where long ones would fill the memory
 	*Decision                           // nil without releases:read
 	ReleasedTo   *submission.ReleasedTo `json:"released_to,omitempty"` // only for the uploader
 
 	audience *workflow.Audience
+	rank     int // see Position
 }
 
 // Decision is who released a file, to whom and why.
@@ -77,20 +81,22 @@ type Decision struct {
 
 // Position is where a page of the list ends.
 type Position struct {
+	Rank int       `json:"rank,omitempty"` // only for the list of what somebody received
 	Time time.Time `json:"time"`
 	ID   string    `json:"id"`
 }
 
 // Position returns the position of a release in the list.
-func (i Info) Position() Position { return Position{i.ReleasedAt, i.ID} }
+func (i Info) Position() Position { return Position{i.rank, i.ReleasedAt, i.ID} }
 
 // The tables that all queries for releases use, and what they make of them. A release that has expired counts as such at
 // once, and not only when the system has recorded it.
 const (
 	tables = `releases r JOIN authorizations z ON z.id = r.authorization_id JOIN evaluations v ON v.id = z.evaluation_id
 		JOIN submissions s ON s.id = r.submission_id JOIN objects o ON o.submission_id = s.id`
-	status = "CASE WHEN r.status IN ('active', 'paused') AND z.expires_at <= clock_timestamp() THEN 'expired' ELSE r.status END"
-	here   = "'" + access.Central + "' = ANY (v.destinations)"
+	status  = "CASE WHEN r.status IN ('active', 'paused') AND z.expires_at <= clock_timestamp() THEN 'expired' ELSE r.status END"
+	endTime = "CASE WHEN r.status = 'revoked' THEN r.status_changed_at ELSE z.expires_at END" // in the future if it has not
+	here    = "'" + access.Central + "' = ANY (v.destinations)"
 )
 
 // inAudience is the condition for users who can download a release while it is active. No role has a part in it, and neither
@@ -111,17 +117,78 @@ type Filter struct {
 	Filename     string // a part of it
 	Statuses     []string
 	Downloadable bool
-	Releasable   bool // of files that the user may release
+	Received     bool  // with the user in the audience, also those that have ended
+	Current      *bool // whether it has not ended, or not long ago: see submission.CurrentTime
+	Releasable   bool  // of files that the user may release
+}
+
+// parts is the table of recipients in parts, without what is stored as expired. live: has not ended yet. shown: the status
+// that a user sees. rank: see Position.
+const parts = `(VALUES ('active', true, 'active', 0), ('paused', true, 'paused', 1), ('active', false, 'expired', 2), ('paused', false, 'expired', 2),
+	('revoked', false, 'revoked', 2)) part (status, live, shown, rank)`
+
+// recipients is a query for one page of the releases that somebody received, from the table that is only for this. It has the
+// ID and the rank of each one: what can be downloaded comes first, and what has ended last. A person can have received very
+// many, so it reads only the first ones of each recipient and part, in the order of an index. The time is the same for all
+// parts, so that a release that expires now is in one of them only.
+func (f Filter) recipients(user access.User, args pgx.NamedArgs) string {
+	who := []string{"user:" + user.ID}
+	for _, g := range user.Groups {
+		who = append(who, "group:"+g)
+	}
+	args["recipients"], args["statuses"] = who, f.Statuses
+	where := ""
+	if f.Downloadable {
+		where += " AND c.status = 'active' AND c.ends_at > statement_timestamp() AND c.destination = '" + access.Central + "'"
+	}
+	if f.Filename != "" {
+		args["filename"] = database.Contains(f.Filename)
+		where += " AND c.filename ILIKE @filename"
+	}
+	if f.Current != nil {
+		args["current_time"] = submission.CurrentTime.Seconds()
+		is := map[bool]string{true: ">", false: "<="}[*f.Current]
+		where += " AND c.ends_at " + is + " statement_timestamp() - make_interval(secs => @current_time)"
+	}
+	if f.Submission != "" {
+		args["submission"] = f.Submission
+		where += " AND (c.released_at, c.release_id) IN (SELECT released_at, id FROM releases WHERE submission_id = @submission)"
+	}
+	if f.Releasable {
+		where += " AND EXISTS (SELECT FROM releases r JOIN submissions s ON s.id = r.submission_id WHERE r.id = c.release_id AND " + user.WhereReleasable(args) + ")"
+	}
+	const order = " ORDER BY c.released_at DESC, c.release_id DESC LIMIT @limit"
+	next := func(rank string) string { // after the position, as a range of the index
+		return " AND (c.released_at, c.release_id) < (CASE WHEN " + rank + " = @after_rank THEN @after_time::timestamptz ELSE 'infinity' END, @after_id)"
+	}
+	status := func(shown string) string {
+		if len(f.Statuses) == 0 {
+			return ""
+		}
+		return " AND " + shown + " = ANY (@statuses)"
+	}
+	var all string
+	if f.Current != nil && *f.Current && !f.Downloadable {
+		// Few of all releases are current, and an index has them by the time of their end.
+		all = `SELECT c.* FROM (SELECT c.release_id, c.released_at, CASE WHEN c.status IN ('active', 'paused') AND c.ends_at <= statement_timestamp() THEN 'expired' ELSE c.status END AS shown
+				FROM release_recipients c WHERE c.recipient = ANY (@recipients)` + where + `) c`
+		all = "SELECT c.release_id, c.released_at, CASE c.shown WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END AS rank FROM (" + all + ") c WHERE true" + status("c.shown")
+		all = "SELECT c.* FROM (" + all + ") c WHERE c.rank >= @after_rank" + next("c.rank")
+	} else {
+		all = `SELECT c.release_id, c.released_at, part.rank FROM unnest(@recipients::text[]) who CROSS JOIN ` + parts + ` CROSS JOIN LATERAL (
+				SELECT c.release_id, c.released_at FROM release_recipients c WHERE c.recipient = who AND c.status <> 'expired' AND c.status = part.status
+				AND (c.status <> 'revoked' AND c.ends_at > statement_timestamp()) = part.live` + where + next("part.rank") + order + `) c
+			WHERE part.rank >= @after_rank` + status("part.shown") + `
+			UNION ALL SELECT c.release_id, c.released_at, 2 FROM unnest(@recipients::text[]) who CROSS JOIN LATERAL (
+				SELECT c.release_id, c.released_at FROM release_recipients c WHERE c.recipient = who AND c.status = 'expired'` + where + next("2") + order + `) c
+			WHERE true` + status("'expired'")
+	}
+	return "SELECT c.release_id, c.rank FROM (SELECT DISTINCT * FROM (" + all + ") c) c ORDER BY c.rank, c.released_at DESC, c.release_id DESC LIMIT @limit"
 }
 
 // where is the condition for the releases that user can download, and those that they can read with releases:read.
 func (f Filter) where(user access.User, args pgx.NamedArgs) string {
-	where := "(" + status + " = 'active' AND " + here + " AND " + inAudience(user, args)
-	if f.Downloadable {
-		where += ")"
-	} else {
-		where += " OR " + user.Where(args, access.ReleasesRead) + ")"
-	}
+	where := "(" + status + " = 'active' AND " + here + " AND " + inAudience(user, args) + " OR " + user.Where(args, access.ReleasesRead) + ")"
 	if f.Submission != "" {
 		args["submission"] = f.Submission
 		where += " AND r.submission_id = @submission"
@@ -133,6 +200,10 @@ func (f Filter) where(user access.User, args pgx.NamedArgs) string {
 	if len(f.Statuses) > 0 {
 		args["statuses"] = f.Statuses
 		where += " AND " + status + " = ANY (@statuses) AND " + stored(f.Statuses)
+	}
+	if f.Current != nil {
+		args["current"], args["current_time"] = *f.Current, submission.CurrentTime.Seconds()
+		where += " AND (" + endTime + " > clock_timestamp() - make_interval(secs => @current_time)) = @current"
 	}
 	if f.Releasable {
 		where += " AND " + user.WhereReleasable(args)
@@ -167,8 +238,15 @@ func (m *Releases) Count(ctx context.Context, user access.User, f Filter) (n int
 	return n, nil
 }
 
-// List returns these releases, newest first. after is nil for the first page.
+// List returns these releases, newest first. With Received, those that can be downloaded come before all others, and paused
+// ones before those that have ended. after is nil for the first page.
 func (m *Releases) List(ctx context.Context, user access.User, f Filter, after *Position, limit int) ([]Info, error) {
+	if !f.Received && !user.Can(access.ReleasesRead) {
+		f.Downloadable = true
+	}
+	if f.Received || f.Downloadable {
+		return m.received(ctx, user, f, after, limit)
+	}
 	args := pgx.NamedArgs{"limit": limit}
 	where := f.where(user, args)
 	if after != nil {
@@ -176,6 +254,35 @@ func (m *Releases) List(ctx context.Context, user access.User, f Filter, after *
 		where += " AND (r.released_at, r.id) < (@after_time, @after_id)"
 	}
 	return read(ctx, m.DB, user, args, where+" ORDER BY r.released_at DESC, r.id DESC LIMIT @limit")
+}
+
+// received is List for what somebody received. It finds the releases of the page first, and then reads only these.
+func (m *Releases) received(ctx context.Context, user access.User, f Filter, after *Position, limit int) ([]Info, error) {
+	args := pgx.NamedArgs{"limit": limit, "after_rank": -1, "after_time": nil, "after_id": ""}
+	if after != nil {
+		args["after_rank"], args["after_time"], args["after_id"] = after.Rank, after.Time, after.ID
+	}
+	rows, err := m.DB.Query(ctx, f.recipients(user, args), args)
+	if err != nil {
+		return nil, fmt.Errorf("list releases: %w", err)
+	}
+	var ids []string
+	ranks := map[string]int{}
+	var id string
+	var rank int
+	if _, err := pgx.ForEachRow(rows, []any{&id, &rank}, func() error { ids, ranks[id] = append(ids, id), rank; return nil }); err != nil {
+		return nil, fmt.Errorf("list releases: %w", err)
+	}
+	args = pgx.NamedArgs{"ids": ids}
+	all, err := read(ctx, m.DB, user, args, "r.id = ANY (@ids) AND "+inAudience(user, args))
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		all[i].rank = ranks[all[i].ID]
+	}
+	slices.SortFunc(all, func(a, b Info) int { return cmp.Compare(slices.Index(ids, a.ID), slices.Index(ids, b.ID)) })
+	return all, nil
 }
 
 // Read returns a release for its audience and for users with releases:read, whatever its status is.
@@ -188,6 +295,13 @@ func (m *Releases) Read(ctx context.Context, db querier, user access.User, id st
 	if len(all) == 0 {
 		return Info{}, ErrNotFound
 	}
+	var why *string // a submission whose release was revoked never leaves that state
+	if all[0].RevokedAt != nil {
+		if err := db.QueryRow(ctx, "SELECT state_reason FROM submissions WHERE id = $1", all[0].Submission).Scan(&why); err != nil {
+			return Info{}, fmt.Errorf("read release: %w", err)
+		}
+	}
+	all[0].RevokedFor = &why
 	if d := all[0].Decision; d != nil {
 		answers, err := compliance.Of(ctx, db, compliance.Approval, d.authorization)
 		if err != nil {
@@ -201,7 +315,7 @@ func (m *Releases) Read(ctx context.Context, db querier, user access.User, id st
 func read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs, condition string) ([]Info, error) {
 	rows, err := db.Query(ctx, `
 		SELECT r.id, s.id, `+status+`, `+here+" AND "+inAudience(user, args)+`, `+status+" = 'paused' AND "+user.WhereReleasable(args)+`, s.filename, o.digest, o.bytes, `+access.PersonColumns("u")+`,
-			v.destinations[1], r.released_at, z.expires_at, `+user.Where(args, access.ReleasesRead)+`,
+			v.destinations[1], r.released_at, z.expires_at, CASE WHEN r.status = 'revoked' THEN r.status_changed_at END, `+user.Where(args, access.ReleasesRead)+`,
 			v.audience, v.id, v.policy_version, `+access.PersonColumns("p")+`, z.policy_rule, z.own_upload, z.reason, r.downloads, z.id
 		FROM `+tables+` JOIN users u ON u.id = s.uploader LEFT JOIN users p ON p.id = z.releaser WHERE `+condition, args)
 	if err != nil {
@@ -237,7 +351,7 @@ func scan(row pgx.CollectableRow, user access.User) (i Info, err error) {
 	var d Decision
 	var version int
 	err = row.Scan(&i.ID, &i.Submission, &i.Status, &member, &i.Confirmable, &i.Filename, &i.Digest.Value, &i.Bytes, &uploader[0], &uploader[1], &uploader[2], &uploader[3],
-		&i.Destination, &i.ReleasedAt, &i.ExpiresAt, &full,
+		&i.Destination, &i.ReleasedAt, &i.ExpiresAt, &i.RevokedAt, &full,
 		&audience, &d.Evaluation, &version, &releaser[0], &releaser[1], &releaser[2], &releaser[3], &d.PolicyRule, &d.SelfRelease, &d.Reason, &d.Downloads, &d.authorization)
 	if err != nil {
 		return i, err

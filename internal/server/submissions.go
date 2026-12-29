@@ -171,6 +171,9 @@ func (a *api) listSubmissions(w http.ResponseWriter, r *http.Request, c caller) 
 	if f.Releasable, err = flag(r, "releasable"); err != nil {
 		return err
 	}
+	if f.Current, err = choice(r, "current"); err != nil {
+		return err
+	}
 	all, err := a.Submissions.List(r.Context(), c.User, f, after, limit+1)
 	if err != nil {
 		return err
@@ -197,6 +200,15 @@ func flag(r *http.Request, name string) (bool, error) {
 	default:
 		return false, badRequest(name + " must be true or false, not " + strconv.Quote(value) + ".")
 	}
+}
+
+// choice is a flag that makes a difference if it is false. nil: it is not there.
+func choice(r *http.Request, name string) (*bool, error) {
+	if r.URL.Query().Get(name) == "" {
+		return nil, nil
+	}
+	value, err := flag(r, name)
+	return &value, err
 }
 
 func (a *api) countSubmissions(w http.ResponseWriter, r *http.Request, c caller) error {

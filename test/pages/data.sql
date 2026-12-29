@@ -133,10 +133,12 @@ SELECT 'evl_' || submission, 'evd_' || submission || round || scanner FROM scans
 
 INSERT INTO authorizations (id, evaluation_id, releaser, expires_at)
 SELECT 'aut_' || id, 'evl_' || id, 'usr_james', now() + interval '30 days' FROM submissions WHERE state IN ('RELEASING', 'RELEASE_FAILED');
+SET session_replication_role = origin; -- a trigger lists the releases for each recipient
 INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at)
 SELECT 'aut_' || id, 'evl_' || id, 'research-to-itself', now() + interval '30 days' FROM submissions WHERE state = 'RELEASED';
 INSERT INTO releases (id, submission_id, authorization_id, storage_key, released_at)
 SELECT 'rel_' || replace(id, '_', ''), id, 'aut_' || id, 'none/' || id, created_at + interval '8 minutes' FROM submissions WHERE state = 'RELEASED';
+SET session_replication_role = replica;
 
 -- The last change is by a person if only a person can make it, and so is a new scan.
 INSERT INTO audit_events (id, time, actor_type, actor_id, actor_name, actor_source, action, result, submission_id, old_state, new_state, evaluation_id, reason, correlation_id)

@@ -1586,6 +1586,10 @@ paths:
           in: query
           description: With `true`, only submissions that your roles let you release, in any state. Your own are included only with `submissions:release-own`.
           schema: {type: boolean, default: false}
+        - name: current
+          in: query
+          description: With `true`, only submissions that are in progress or released, or were rejected, cancelled, revoked or expired in the last 30 days. With `false`, only those that ended earlier.
+          schema: {type: boolean}
         - name: order
           in: query
           description: Sort by creation time
@@ -1910,7 +1914,7 @@ paths:
       tags: [Releases]
       operationId: listReleases
       summary: List releases
-      description: Lists the active releases you can download, newest first. With `releases:read` it lists all releases, also paused, revoked and expired ones. A releaser who is limited to some uploaders sees only releases of their files.
+      description: Lists the active releases you can download, newest first. With `received=true`, also those that are paused, revoked or expired. With `releases:read` it lists all releases. A releaser who is limited to some uploaders sees only releases of their files.
       x-permission: none
       parameters:
         - name: submission_id
@@ -1931,6 +1935,14 @@ paths:
           in: query
           description: "`true` lists only releases you can download"
           schema: {type: boolean, default: false}
+        - name: received
+          in: query
+          description: With `true`, only releases with you in the audience, whatever your roles are and whatever their status is. Active releases come first, then paused ones, then those that have ended.
+          schema: {type: boolean, default: false}
+        - name: current
+          in: query
+          description: With `true`, only releases that have not ended, or ended in the last 30 days. With `false`, only those that ended earlier.
+          schema: {type: boolean}
         - name: releasable
           in: query
           description: With `true`, only releases of files that your roles let you release. Your own are included only with `submissions:release-own`.
@@ -3935,6 +3947,7 @@ components:
         - destination
         - released_at
         - expires_at
+        - revoked_at
       properties:
         id: {$ref: "#/components/schemas/ReleaseId"}
         submission_id: {$ref: "#/components/schemas/SubmissionId"}
@@ -3974,6 +3987,8 @@ components:
         download_count: {type: integer, minimum: 0, description: Downloads from this instance that were sent completely. Only with `releases:read`.}
         released_at: {type: string, format: date-time}
         expires_at: {type: string, format: date-time, description: When downloads end}
+        revoked_at: {type: [string, "null"], format: date-time, description: "`null` if it was not revoked"}
+        revocation_reason: {type: [string, "null"], description: "Why it was revoked; `null` if it was not. Everybody who can read the release can read this. Only returned for a single release, not in lists."}
 
     UnknownGroups:
       type: array

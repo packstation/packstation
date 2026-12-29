@@ -207,6 +207,7 @@ func TestDownloadOfAnInactiveRelease(t *testing.T) {
 	expired, _ := s.publish("b", "data", toStaff, "")
 	// Its time has just ended, and no job has seen it yet.
 	dbtest.AsOwner(t, s.db, "UPDATE authorizations SET expires_at = now() WHERE id = (SELECT authorization_id FROM releases WHERE id = $1)", expired)
+	dbtest.AsOwner(t, s.db, "UPDATE releases SET status = status WHERE id = $1", expired) // the list has a copy of the time
 	for id, status := range map[string]string{revoked: "revoked", expired: "expired"} {
 		for _, who := range []string{"eve:staff", "bob:leads"} {
 			expect(t, status, call(t, s, who, "GET", download(id), ""), 410, "release_inactive")
@@ -263,6 +264,10 @@ func TestListReleases(t *testing.T) {
 		{"eve:other", "?filename=ir", ""},
 		{"bob:leads", "?filename=i&downloadable=true", third},
 		{"kim:finance-leads", "?filename=ir", ""},
+		{"bob:leads", "?received=true", third + " " + second}, // the role adds none
+		{admin, "?received=true", ""},
+		{admin, "?received=false&current=true", third + " " + second + " " + first},
+		{admin, "?current=false", ""},
 	} {
 		a := call(t, s, tt.who, "GET", releases+tt.query, "")
 		expect(t, tt.who, a, 200, "")
@@ -289,9 +294,250 @@ func TestListReleases(t *testing.T) {
 	if strings.Join(got, " ") != third+" "+second+" "+first {
 		t.Errorf("pages: %v", got)
 	}
-	for _, query := range []string{"?status=gone", "?downloadable=1", "?releasable=1", "?limit=0", "?cursor=x", "?filename=", "?filename=a&filename=b", "?filename=" + strings.Repeat("a", 256), "?uploader=me", "?downloadable=true&downloadable=true"} {
+	for _, query := range []string{"?status=gone", "?downloadable=1", "?releasable=1", "?limit=0", "?cursor=x", "?filename=", "?filename=a&filename=b", "?filename=" + strings.Repeat("a", 256), "?uploader=me", "?downloadable=true&downloadable=true", "?received=1", "?current=yes", "?current=true&current=false"} {
 		expect(t, query, call(t, s, admin, "GET", releases+query, ""), 400, "bad_request")
 	}
+}
+
+func TestReceivedReleases(t *testing.T) {
+	s := newScanning(t)
+	kim := s.user("kim:other")
+	set := func(id, release, authorization string) {
+		t.Helper()
+		dbtest.AsOwner(t, s.db, "UPDATE authorizations SET "+authorization+" WHERE id = (SELECT authorization_id FROM releases WHERE id = '"+id+"'); UPDATE releases SET "+release+" WHERE id = '"+id+"'")
+	}
+	const same, later = "status = status", "expires_at = now() + interval '1 year'"
+	short := []string{}
+	add := func(name, audience string) string {
+		t.Helper()
+		id, _ := s.publish(name, name, audience, `,"reason":"About Eve"`)
+		short = append(short, id, name)
+		return id
+	}
+	// Released in this order. The end of the old ones is just outside of the 30 days, the one of the others just inside.
+	set(add("old-revoked", toStaff), "status = 'revoked', status_changed_at = now() - interval '30 days 1 minute'", later)
+	set(add("old-expired", toStaff), "status = 'expired', status_changed_at = now()", "expires_at = now() - interval '30 days 1 minute'") // recorded late
+	active := add("active", toStaff)
+	set(active, same, later)
+	paused := add("paused", toStaff)
+	set(paused, "status = 'paused'", later)
+	set(add("expired", toStaff), same, "expires_at = now() - interval '29 days 23 hours'") // nothing has recorded it
+	revoked := add("revoked", fmt.Sprintf(`{"groups":["staff"],"users":[%q]}`, kim))
+	expect(t, "revoke", call(t, s, "bob:leads", "POST", releases+"/"+revoked+"/revoke", `{"reason":"Use the next one"}`), 200, "")
+	add("others", `{"groups":["leads"]}`)
+	add("own", `{"uploader":true}`)
+	last := add("last", toStaff)
+	named := strings.NewReplacer(short...)
+
+	const now, before = "last active paused revoked expired", "old-expired old-revoked"
+	for _, tt := range []struct{ who, query, want string }{
+		{"eve:staff", "", "last active"},
+		{"eve:staff", "?current=true", "last active"},
+		{"eve:staff", "?current=false", ""},
+		{"eve:staff", "?received=true", now + " " + before},
+		{"eve:staff", "?received=true&current=true", now},
+		{"eve:staff", "?received=true&current=false", before},
+		{"eve:staff", "?received=true&status=revoked", "revoked old-revoked"},
+		{"eve:staff", "?received=true&status=expired&status=paused", "paused expired old-expired"},
+		{"eve:staff", "?received=true&current=false&status=expired", "old-expired"},
+		{"eve:staff", "?received=true&current=true&status=expired&status=active", "last active expired"},
+		{"eve:staff", "?received=true&filename=OLD", before},
+		{"eve:staff", "?received=true&downloadable=true", "last active"},
+		{"eve:other", "?received=true", ""}, // left the group
+		{"kim:other", "?received=true", "revoked"},
+		{"ada:other", "?received=true", "own"},
+		{"bob:leads", "?received=true", "others"},
+		{"bob:leads,staff", "?received=true&current=true", "last others active paused revoked expired"},
+		{"ada:leads", "?received=true", "own others"},
+		{"ada:leads", "?received=true&releasable=true", ""}, // all of them are own uploads
+		{"bob:leads,staff", "?received=true&releasable=true&status=active", "last others active"},
+		{"eve:staff", "?received=true&submission_id=" + s.value("SELECT submission_id FROM releases WHERE id = $1", active), "active"},
+		{"bob:leads", "?current=false", before},
+		{"bob:leads", "?current=true", "last own others revoked expired paused active"},
+	} {
+		a := call(t, s, tt.who, "GET", releases+tt.query, "")
+		if got := named.Replace(names(a, "id")); a.Code != 200 || got != tt.want {
+			t.Errorf("%s %s: %d %s, want %s", tt.who, tt.query, a.Code, got, tt.want)
+		}
+		if strings.Contains(a.Body.String(), "Use the next one") || !strings.Contains(tt.who, "leads") && strings.Contains(a.Body.String(), "About Eve") {
+			t.Errorf("%s %s: a reason is in the list: %s", tt.who, tt.query, a.Body)
+		}
+	}
+
+	// The table for the list is never the reason to show a release. And one for another place is there, but not to download.
+	dbtest.AsOwner(t, s.db, "INSERT INTO release_recipients SELECT 'group:other', released_at, release_id, destination, status, ends_at, filename FROM release_recipients WHERE release_id = '"+last+"'")
+	if a := call(t, s, "eve:other", "GET", releases+"?received=true", ""); a.Code != 200 || len(a.items()) != 0 {
+		t.Errorf("not in the audience: %s", a.Body)
+	}
+	const place = "UPDATE evaluations SET destinations = '{%[1]s}' WHERE audience->'users' ? '%[2]s'; UPDATE release_recipients SET destination = '%[1]s' WHERE recipient = 'user:%[2]s'"
+	elsewhere := add("elsewhere", fmt.Sprintf(`{"users":[%q]}`, kim))
+	dbtest.AsOwner(t, s.db, fmt.Sprintf(place, "lab", kim))
+	for query, want := range map[string]string{"?received=true": "elsewhere revoked", "?downloadable=true": "", "": ""} {
+		if a := call(t, s, "kim:other", "GET", releases+query, ""); strings.NewReplacer(short...).Replace(names(a, "id")) != want {
+			t.Errorf("%s for another place than %s: %s, want %s", query, elsewhere, a.Body, want)
+		}
+	}
+	dbtest.AsOwner(t, s.db, fmt.Sprintf(place, "central", kim))
+
+	// One at a time. In between, one that is not on a page yet expires: it is still there, only later.
+	var got []string
+	for path := releases + "?received=true&limit=1"; ; {
+		a := call(t, s, "eve:staff", "GET", path, "")
+		got = append(got, names(a, "id"))
+		next, more := a.body["next_cursor"].(string)
+		if !more || len(got) > 9 {
+			break
+		}
+		if len(got) == 1 {
+			set(active, same, "expires_at = now()")
+		}
+		path = releases + "?received=true&limit=1&cursor=" + next
+	}
+	if got := named.Replace(strings.Join(got, " ")); got != "last paused revoked expired active "+before {
+		t.Errorf("pages: %s", got)
+	}
+
+	// Everybody who can read the release can read why it was revoked, but not by whom.
+	for _, who := range []string{"eve:staff", "kim:other", "bob:leads"} {
+		a := call(t, s, who, "GET", releases+"/"+revoked, "")
+		at, err := time.Parse(time.RFC3339, text(a, "revoked_at"))
+		if a.body["revocation_reason"] != "Use the next one" || err != nil || time.Since(at).Abs() > time.Minute || a.body["downloadable"] != false {
+			t.Errorf("%s: %s", who, a.Body)
+		}
+		if who != "bob:leads" && (strings.Contains(a.Body.String(), "bob") || strings.Contains(a.Body.String(), "About Eve") || strings.Contains(a.Body.String(), "audience")) {
+			t.Errorf("%s: %s", who, a.Body)
+		}
+	}
+	// The file of one that has expired was rejected later. That reason is not about the release.
+	dbtest.AsOwner(t, s.db, "UPDATE submissions SET state = 'REJECTED', state_reason = 'Not any more' WHERE id = (SELECT submission_id FROM releases WHERE id = '"+active+"')")
+	for _, id := range []string{last, paused, active} {
+		a := call(t, s, "eve:staff", "GET", releases+"/"+id, "")
+		reason, there := a.body["revocation_reason"]
+		at, also := a.body["revoked_at"]
+		if !there || !also || reason != nil || at != nil {
+			t.Errorf("not revoked: %s", a.Body)
+		}
+	}
+	expect(t, "somebody else", call(t, s, "eve:other", "GET", releases+"/"+revoked, ""), 404, "not_found")
+}
+
+// Every page size gives the same list: all parts in their order, each release once, also with the same time and for two groups.
+func TestPagesOfReceivedReleases(t *testing.T) {
+	s := newScanning(t)
+	kim := s.user("kim:staff,leads")
+	want := map[string][]string{}
+	for i, status := range []string{"active", "expired", "paused", "revoked", "late", "active", "paused", "expired", "revoked", "late while paused", "active", "paused"} {
+		id, _ := s.publish("a", "data", []string{fmt.Sprintf(`{"groups":["staff","leads"],"users":[%q]}`, kim), `{"groups":["leads"]}`, toStaff}[i%3], "")
+		end, stored, part := "1 year", status, status
+		switch status {
+		case "expired":
+			end, part = "-1 day", "ended"
+		case "late": // it has expired, and nothing has recorded it
+			end, stored, part = "-1 day", "active", "ended"
+		case "late while paused":
+			end, stored, part = "-1 day", "paused", "ended"
+		case "revoked":
+			part = "ended"
+		}
+		// Three at the same time. The table for the list has the time in its key, so it gets new rows.
+		dbtest.AsOwner(t, s.db, fmt.Sprintf(`DELETE FROM release_recipients WHERE release_id = '%[1]s';
+			UPDATE authorizations SET expires_at = now() + interval '%[2]s' WHERE id = (SELECT authorization_id FROM releases WHERE id = '%[1]s');
+			UPDATE releases SET status = '%[3]s', released_at = '2026-01-01'::timestamptz + interval '%[4]d hours' WHERE id = '%[1]s'`, id, end, stored, i/3))
+		want[part] = append(want[part], fmt.Sprintf("%d %s", i/3, id))
+	}
+	all := []string{}
+	for _, part := range []string{"active", "paused", "ended"} {
+		slices.Sort(want[part])
+		slices.Reverse(want[part])
+		for _, r := range want[part] {
+			all = append(all, r[2:])
+		}
+	}
+	for _, query := range []string{"?received=true", "?received=true&current=true", "?received=true&filename=a", "?received=true&status=active&status=paused&status=revoked&status=expired"} {
+		for _, limit := range []int{1, 2, 3, 5, 11, 12, 50} {
+			var got []string
+			for next, more := "", true; more && len(got) <= len(all); {
+				a := call(t, s, "kim:staff,leads", "GET", fmt.Sprintf("%s%s&limit=%d%s", releases, query, limit, next), "")
+				got = append(got, strings.Fields(names(a, "id"))...)
+				next, more = a.body["next_cursor"].(string)
+				next = "&cursor=" + next
+			}
+			if !slices.Equal(got, all) {
+				t.Errorf("%s, %d at a time:\n%v, want\n%v", query, limit, got, all)
+			}
+		}
+	}
+}
+
+// The list of received files has a table of its own, and a download asks for the audience of the release. This compares the
+// two for every way to be in an audience and for every status.
+func TestListAndDownloadAgree(t *testing.T) {
+	s := newScanning(t)
+	sql := func(sql string) { t.Helper(); dbtest.AsOwner(t, s.db, sql) }
+	kim, zoe := s.user("kim:other"), s.user("zoe:none")
+	group := text(call(t, s, admin, "POST", "/api/v1/groups", `{"name":"local:board"}`), "id")
+	for _, member := range []string{fmt.Sprintf(`{"user_id":%q}`, kim), `{"group":"staff"}`} {
+		expect(t, "member", call(t, s, admin, "POST", "/api/v1/groups/"+group+"/members", member), 201, "")
+	}
+	name := map[string]string{}
+	for _, audience := range []struct{ name, value string }{
+		{"uploader", `{"uploader":true}`}, {"user", fmt.Sprintf(`{"users":[%q,%q]}`, kim, zoe)}, {"group", `{"groups":["staff"]}`}, {"board", `{"groups":["local:board"]}`},
+		{"everyone", `{"groups":["local:everyone"]}`}, {"mixed", fmt.Sprintf(`{"uploader":true,"users":[%q],"groups":["staff","leads"]}`, zoe)},
+	} {
+		for _, status := range []string{"active", "paused", "revoked", "expired", "unrecorded"} {
+			id, _ := s.publish(audience.name, "data", audience.value, "")
+			name[id] = audience.name + " " + status
+			if status == "expired" || status == "unrecorded" {
+				sql("UPDATE authorizations SET expires_at = now() WHERE id = (SELECT authorization_id FROM releases WHERE id = '" + id + "')")
+			}
+			if status == "unrecorded" {
+				status = "active"
+			}
+			sql("UPDATE releases SET status = '" + status + "' WHERE id = '" + id + "'")
+		}
+	}
+
+	people := map[string]string{ // and how many audiences each one is in
+		"ada:staff": "5", "ada:other": "3", "eve:staff": "4", "eve:": "1", "kim:other": "3", "kim:staff": "5", "zoe:none": "3", "bob:leads": "2", "bob:board": "1", "eve:STAFF": "1", admin: "1", "zed:user": "1", "zed:" + kim: "1",
+	}
+	check := func(what string, blocked bool) {
+		t.Helper()
+		for who, want := range people {
+			listed, active := map[string]bool{}, map[string]bool{}
+			for query, ids := range map[string]map[string]bool{"received": listed, "downloadable": active} {
+				a := call(t, s, who, "GET", releases+"?limit=200&"+query+"=true", "")
+				if blocked && a.Code != 401 || !blocked && a.Code != 200 {
+					t.Errorf("%s, %s: list %d", what, who, a.Code)
+				}
+				for _, id := range strings.Fields(names(a, "id")) {
+					ids[id] = true
+				}
+			}
+			for id, name := range name {
+				read, get := call(t, s, who, "GET", releases+"/"+id, "").Code, call(t, s, who, "HEAD", download(id), "").Code
+				// Without releases:read, 404 is the answer to somebody who is not in the audience. With it, 403.
+				if in := get == 200 || get == 409 || get == 410 && listed[id]; listed[id] != in || active[id] != (get == 200) || listed[id] && read != 200 {
+					t.Errorf("%s, %s, %s: received %t, downloadable %t, but the release %d and its download %d", what, who, name, listed[id], active[id], read, get)
+				}
+				if get == 410 && !listed[id] && who != "bob:leads" && who != admin {
+					t.Errorf("%s, %s, %s: ended, and not in the list", what, who, name)
+				}
+			}
+			if got := fmt.Sprint(len(listed) / 5); !blocked && (got != want || len(listed)%5 != 0 || len(active)*5 != len(listed)) {
+				t.Errorf("%s, %s: %d received and %d to download, want %s of each status", what, who, len(listed), len(active), want)
+			}
+		}
+	}
+	check("at first", false)
+	s.exec("UPDATE users SET blocked_at = now()")
+	check("blocked", true)
+	s.exec("UPDATE users SET blocked_at = NULL")
+	check("not blocked any more", false)
+
+	// Who leaves a group of Packstation loses what it received, in both places.
+	sql("DELETE FROM group_members")
+	people = map[string]string{"kim:other": "2", "eve:staff": "3", "ada:other": "3"}
+	check("without the members", false)
 }
 
 type opener func(data []byte) (io.Reader, error)

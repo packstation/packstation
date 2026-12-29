@@ -53,6 +53,9 @@ const (
 // WhereOpen is a condition for submissions that somebody or something still has to work on. An index has the same one.
 const WhereOpen = "state NOT IN ('RELEASED', 'REJECTED', 'CANCELLED', 'REVOKED', 'EXPIRED')"
 
+// WhereAvailable is a condition for submissions that are open or released.
+const WhereAvailable = "s.state NOT IN ('REJECTED', 'CANCELLED', 'REVOKED', 'EXPIRED')"
+
 var (
 	// ErrNotFound means there is no such submission.
 	ErrNotFound = errors.New("submission not found")

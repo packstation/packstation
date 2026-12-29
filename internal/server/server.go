@@ -154,7 +154,7 @@ func (a *api) routes() []route {
 		{pattern: "POST /api/v1/submissions", action: "submission.create", handler: a.createSubmission, needs: []access.Permission{access.SubmissionsCreate}, paused: true},
 		{
 			pattern: "GET /api/v1/submissions", action: "submission.list", handler: a.listSubmissions, needs: seeSubmissions,
-			query: []string{"state", "uploader", "filename", "digest", "uploader_group", "uploaded_by", "requested_destination", "releasable", "order", "limit", "cursor"},
+			query: []string{"state", "uploader", "filename", "digest", "uploader_group", "uploaded_by", "requested_destination", "releasable", "current", "order", "limit", "cursor"},
 		},
 		{pattern: "GET /api/v1/submissions/counts", action: "submission.count", query: []string{"state", "releasable"}, handler: a.countSubmissions, needs: seeSubmissions},
 		{pattern: "GET /api/v1/submissions/{id}", action: "submission.read", handler: a.readSubmission, needs: seeSubmissions},
@@ -166,7 +166,7 @@ func (a *api) routes() []route {
 		{pattern: "PUT /api/v1/submissions/{id}/content", action: "submission.store", handler: a.uploadContent, needs: []access.Permission{access.SubmissionsCreate}, ownLimit: true, paused: true},
 		{pattern: "POST /api/v1/submissions/{id}/cancel", action: "submission.cancel", handler: a.cancelSubmission, needs: []access.Permission{access.SubmissionsCancelOwn}},
 
-		{pattern: "GET /api/v1/releases", action: "release.list", query: []string{"submission_id", "filename", "status", "downloadable", "releasable", "limit", "cursor"}, handler: a.listReleases},
+		{pattern: "GET /api/v1/releases", action: "release.list", query: []string{"submission_id", "filename", "status", "downloadable", "received", "current", "releasable", "limit", "cursor"}, handler: a.listReleases},
 		{pattern: "GET /api/v1/releases/{id}", action: "release.read", handler: a.readRelease},
 		{pattern: "GET /api/v1/releases/{id}/content", action: "release.download", handler: a.download, ownLimit: true, paused: true},
 		{pattern: "HEAD /api/v1/releases/{id}/content", action: "release.download", handler: a.checkDownload, paused: true},
