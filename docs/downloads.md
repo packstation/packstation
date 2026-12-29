@@ -47,7 +47,7 @@ In filenames, `/`, `\`, `"`, invisible characters and a dot at the start are rep
 
 Packstation checks each running download every minute. If you are blocked, are no longer in the audience, or the release has ended, the connection closes. Packstation uses the identity provider groups from your last sign-in. A download continues after a session or an access token ends. It stops when a service account token expires or is revoked.
 
-The connection also closes if the database does not respond for 5 minutes, or if [restore mode](deployment.md#restore) begins. One download can take up to 12 hours.
+The connection also closes if the database does not respond for 5 minutes, or if [restore mode](backup.md#restore) begins. One download can take up to 12 hours.
 
 An interrupted download starts again from the beginning: range requests are not supported.
 

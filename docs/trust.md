@@ -18,7 +18,7 @@ These have the same access as `central`, or more:
 
 - **The host:** whoever controls it controls all parts on it. To separate a worker from the files of Central Packstation, run it on [another host](deployment.md#worker-on-another-host).
 - **The image:** whoever can change the image or its tag controls the parts that use it. [Check a release](security.md#check-a-release) and use its digest.
-- **Backups** of the database together with the keys. Store the two [in different places](deployment.md#backup).
+- **Backups** of the database together with the keys. Store the two [in different places](backup.md#backup).
 
 The token of a [service account](sign-in.md#service-accounts) grants all the permissions of the account, until it expires or is revoked.
 

@@ -29,7 +29,7 @@ expireAfter: 24h
 | `unknown` | The same for files that were not fully scanned |
 | `rules` | Optional, see [Rules](#rules) |
 | `default` | If no rule matches: `approval` or `deny` |
-| `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `87600h` (10 years). A long time doesn't make Packstation an archive: [keep the original](deployment.md#backup). |
+| `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `87600h` (10 years). A long time doesn't make Packstation an archive: [keep the original](backup.md#backup). |
 
 Files with the result `MALICIOUS` are always rejected.
 
@@ -62,7 +62,7 @@ rules:
 - **`deny`** matches if any part of the audience is in the rule, or if a group shares members with a group in the rule. Packstation checks these rules first, also when a releaser releases a file.
 - **`automatic` and `approval`** match only if the rule lists the whole audience. The first one that matches applies. Both need `destinations` and an audience.
 
-`automatic` only applies to clean files. A file that was released before, or that is older than a [restore](deployment.md#restore), always needs an approval.
+`automatic` only applies to clean files. A file that was released before, or that is older than a [restore](backup.md#restore), always needs an approval.
 
 Use the group names from the token of your identity provider, or `local:NAME` for a [Packstation group](roles.md#packstation-groups), not display names.
 

@@ -5,9 +5,9 @@ const section = (label, items) => ({ type: 'category', label, collapsible: false
 export default {
   docs: [
     { type: 'doc', id: 'README', label: 'Overview' },
-    section('Set up', ['getting-started', 'deployment', 'configuration', 'sign-in', 'workers']),
+    section('Set up', ['getting-started', 'deployment', 'kubernetes', 'configuration', 'sign-in', 'workers']),
     section('Use', ['uploads', 'files', 'release-queue', 'downloads']),
-    section('Administer', ['roles', 'policy', 'compliance-form', 'audit-events', 'monitoring', 'debugging', 'trust', 'security']),
+    section('Administer', ['roles', 'policy', 'compliance-form', 'audit-events', 'monitoring', 'backup', 'debugging', 'trust', 'security']),
     section('Develop', ['api', 'development']),
   ],
 };

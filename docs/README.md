@@ -19,5 +19,5 @@ Every step is recorded as an [audit event](audit-events.md).
 ## Where to start
 
 - [Getting started](getting-started.md): run Packstation locally.
-- [Deployment](deployment.md): run Packstation on a server with Compose.
+- [Deployment](deployment.md): run Packstation on Kubernetes, or on a server with Compose.
 - [Sign-in](sign-in.md): connect your identity provider, or create local users.

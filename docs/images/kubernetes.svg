@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 636" width="800" height="636" role="img" aria-labelledby="title">
+  <title id="title">Packstation in a Kubernetes cluster with two namespaces. In the namespace packstation, one pod runs Central Packstation with the volumes keys, quarantine and release. Browsers and scripts connect to it on port 443. It connects to PostgreSQL and, if they are used, to an identity provider and to S3. In the namespace packstation-worker, the worker connects to its gate and to ClamAV, and the gate connects to Central Packstation on port 9443 with mutual TLS. ClamAV has no outgoing connections. Only the pod signatures connects to the ClamAV update server, and shares a volume with ClamAV.</title>
+  <style>
+    text { font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; fill: #121316; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+    .label { font-size: 13px; fill: #5b5c60; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .main { font-weight: 600; }
+    .page { fill: #f7f6f3; }
+    .host { fill: #fff; stroke: #85868a; }
+    .group { fill: none; stroke: #c4c4c2; }
+    .box { fill: #fff; stroke: #55565b; }
+    .outside { fill: none; stroke: #85868a; stroke-dasharray: 4 3; }
+    .accent { stroke: #1f6fe0; stroke-width: 2; }
+    .stop { stroke: #b3261e; }
+    .line { fill: none; stroke: #55565b; stroke-width: 1.5; }
+    .head { fill: #55565b; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="head" d="M0 0 8 4 0 8Z"/></marker>
+  </defs>
+  <rect class="page" width="800" height="636" rx="4"/>
+  <rect class="outside" x="48" y="16" width="104" height="48" rx="2"/>
+  <text class="middle" x="100.0" y="36">Browsers</text>
+  <text class="middle" x="100.0" y="54">and scripts</text>
+  <rect class="host" x="16" y="100" width="768" height="388" rx="2"/>
+  <text class="label" x="32" y="122">Cluster</text>
+  <rect class="group" x="32" y="132" width="330" height="340" rx="2"/>
+  <text class="label end" x="346" y="154">Namespace <tspan class="mono">packstation</tspan></text>
+  <rect class="group" x="492" y="132" width="276" height="340" rx="2"/>
+  <text class="label end" x="754" y="154">Namespace <tspan class="mono">packstation-worker</tspan></text>
+  <path class="line" d="M100 64V165" marker-end="url(#arrow)"/>
+  <text class="label" x="110" y="88">443, directly or through an Ingress</text>
+  <rect class="box" x="48" y="168" width="104" height="48" rx="2"/>
+  <text class="middle mono" x="100.0" y="189">packstation</text>
+  <text class="middle label" x="100.0" y="206">Service</text>
+  <rect class="box" x="168" y="168" width="178" height="48" rx="2"/>
+  <text class="middle mono" x="257.0" y="189">packstation-internal</text>
+  <text class="middle label" x="257.0" y="206">Service</text>
+  <path class="line" d="M100 216V265" marker-end="url(#arrow)"/>
+  <path class="line" d="M257 216V265" marker-end="url(#arrow)"/>
+  <rect class="box accent" x="48" y="268" width="298" height="56" rx="2"/>
+  <text class="middle main" x="197" y="292">Central Packstation</text>
+  <text class="middle mono" x="197" y="311">packstation</text>
+  <rect class="box" x="48" y="408" width="90" height="48" rx="2"/>
+  <text class="middle mono" x="93.0" y="429">keys</text>
+  <text class="middle label" x="93.0" y="446">Volume</text>
+  <path class="line" d="M93 324V405" marker-end="url(#arrow)"/>
+  <rect class="box" x="152" y="408" width="90" height="48" rx="2"/>
+  <text class="middle mono" x="197.0" y="429">quarantine</text>
+  <text class="middle label" x="197.0" y="446">Volume</text>
+  <path class="line" d="M197 324V405" marker-end="url(#arrow)"/>
+  <rect class="box" x="256" y="408" width="90" height="48" rx="2"/>
+  <text class="middle mono" x="301.0" y="429">release</text>
+  <text class="middle label" x="301.0" y="446">Volume</text>
+  <path class="line" d="M301 324V405" marker-end="url(#arrow)"/>
+  <path class="line" d="M145 324V512H68V533" marker-end="url(#arrow)"/>
+  <path class="line" d="M145 512H200V533" marker-end="url(#arrow)"/>
+  <path class="line" d="M249 324V512H322V533" marker-end="url(#arrow)"/>
+  <rect class="outside" x="16" y="536" width="104" height="48" rx="2"/>
+  <text class="middle" x="68.0" y="565">PostgreSQL</text>
+  <rect class="outside" x="144" y="536" width="112" height="48" rx="2"/>
+  <text class="middle" x="200.0" y="556">Identity</text>
+  <text class="middle" x="200.0" y="574">provider</text>
+  <text class="label middle" x="200" y="602">optional</text>
+  <rect class="outside" x="280" y="536" width="84" height="48" rx="2"/>
+  <text class="middle" x="322.0" y="565">S3</text>
+  <text class="label" x="280" y="602">optional, instead of the volumes</text>
+  <text class="label" x="280" y="619"><tspan class="mono">quarantine</tspan> and <tspan class="mono">release</tspan></text>
+  <rect class="box" x="506" y="168" width="248" height="48" rx="2"/>
+  <text class="middle mono" x="630.0" y="197">packstation-worker-gate</text>
+  <rect class="box accent" x="506" y="248" width="248" height="48" rx="2"/>
+  <text class="middle mono main" x="630.0" y="277">packstation-worker</text>
+  <rect class="box" x="506" y="328" width="248" height="48" rx="2"/>
+  <text class="middle mono" x="630.0" y="349">packstation-worker-clamav</text>
+  <text class="middle label" x="630.0" y="366">No outgoing connections</text>
+  <rect class="box" x="506" y="408" width="248" height="48" rx="2"/>
+  <text class="middle mono" x="630.0" y="437">packstation-worker-signatures</text>
+  <path class="line" d="M506 192H349" marker-end="url(#arrow)"/>
+  <text class="label middle" x="427" y="184">9443, mutual TLS</text>
+  <path class="line" d="M630 248V219" marker-end="url(#arrow)"/>
+  <path class="line" d="M630 296V325" marker-end="url(#arrow)"/>
+  <path class="line" d="M630 408V376"/>
+  <text class="label" x="640" y="397">shared volume</text>
+  <path class="line" d="M630 456V533" marker-end="url(#arrow)"/>
+  <rect class="outside" x="568" y="536" width="124" height="48" rx="2"/>
+  <text class="middle" x="630.0" y="556">ClamAV</text>
+  <text class="middle" x="630.0" y="574">update server</text>
+</svg>

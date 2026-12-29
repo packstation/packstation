@@ -76,6 +76,6 @@ With the API, call `POST /api/v1/submissions/{id}/cancel`.
 
 ## Files that wait for too long
 
-If nothing happens to a file for 30 days, Packstation cancels it, and the uploader can read the reason. The page of the file shows the date, and [Shipments](release-queue.md) shows the remaining time when it is less than 7 days. This applies in the states Waiting for scan, Scan incomplete, Waiting for release and Release failed. Every state change starts a new period. After a [restore](deployment.md#restore), the period begins at the end of restore mode.
+If nothing happens to a file for 30 days, Packstation cancels it, and the uploader can read the reason. The page of the file shows the date, and [Shipments](release-queue.md) shows the remaining time when it is less than 7 days. This applies in the states Waiting for scan, Scan incomplete, Waiting for release and Release failed. Every state change starts a new period. After a [restore](backup.md#restore), the period begins at the end of restore mode.
 
 An admin can change the time with [`uploads.keepWaiting`](configuration.md#uploads). With the API, `cancelled_after` of the submission is the time at which the file is cancelled.
