@@ -46,12 +46,16 @@ func Export(ctx context.Context, db *pgxpool.Pool, w io.Writer, log *slog.Logger
 func exportBatch(ctx context.Context, db *pgxpool.Pool, w io.Writer) (n int, err error) {
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		// The rows come back if the transaction fails, so an event leaves the list only after it was written.
-		rows, err := tx.Query(ctx, `
-			WITH due AS (
-				DELETE FROM audit_export WHERE seq IN (SELECT seq FROM audit_export ORDER BY seq LIMIT $1) RETURNING seq
-			)
-			SELECT `+columns+`
-			FROM audit_events e JOIN due USING (seq) ORDER BY seq`, batch)
+		rows, err := tx.Query(ctx, "DELETE FROM audit_export WHERE seq IN (SELECT seq FROM audit_export ORDER BY seq LIMIT $1) RETURNING seq", batch)
+		if err != nil {
+			return err
+		}
+		due, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil || len(due) == 0 {
+			return err
+		}
+		// Not a join with the list: PostgreSQL then reads all events, however few are due.
+		rows, err = tx.Query(ctx, "SELECT "+columns+" FROM audit_events e WHERE e.seq = ANY ($1) ORDER BY e.seq", due)
 		if err != nil {
 			return err
 		}
@@ -62,8 +66,11 @@ func exportBatch(ctx context.Context, db *pgxpool.Pool, w io.Writer) (n int, err
 			n++
 			return enc.Encode(e)
 		})
-		if err != nil || n == 0 {
+		if err != nil {
 			return err
+		}
+		if n != len(due) { // or the others would leave the list without being written
+			return fmt.Errorf("found %d of %d events", n, len(due))
 		}
 		if _, err := w.Write(lines.Bytes()); err != nil {
 			return fmt.Errorf("write: %w", err)

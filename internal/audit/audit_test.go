@@ -166,25 +166,105 @@ func TestExportKeepsWhatItCannotWrite(t *testing.T) {
 	if err := audit.Record(t.Context(), db, event("kept")); err != nil {
 		t.Fatal(err)
 	}
-	tried := make(chan struct{}, 1)
-	ctx, cancel := context.WithCancel(t.Context())
-	stopped := make(chan struct{})
-	go func() {
-		audit.Export(ctx, db, &output{broken: true}, slog.New(slog.NewTextHandler(signal(tried), nil)))
-		close(stopped)
-	}()
-	select {
-	case <-tried: // it has logged the error
-	case <-time.After(10 * time.Second):
-		t.Error("no error was logged")
-	}
-	cancel()
-	<-stopped
+	fails(t, db, &output{broken: true})
 	if n := count(t, db, "audit_export"); n != 1 {
 		t.Fatalf("%d events wait for the export, want 1", n)
 	}
 	o := &output{}
 	export(t, db, o, func() bool { return len(o.reasons(t)) == 1 })
+}
+
+// breaks is an output that fails after a number of writes.
+type breaks struct {
+	*output
+	after int
+}
+
+func (b *breaks) Write(p []byte) (int, error) {
+	if b.after--; b.after < 0 {
+		return 0, io.ErrClosedPipe
+	}
+	return b.output.Write(p)
+}
+
+// add adds events with the reasons 1 to n. The last one is the first row in the table.
+func add(t *testing.T, db *pgxpool.Pool, n int) {
+	t.Helper()
+	dbtest.AsOwner(t, db, fmt.Sprintf(`
+		INSERT INTO audit_events (seq, id, time, actor_type, action, result, reason, correlation_id) OVERRIDING SYSTEM VALUE
+			SELECT n, 'evt_' || n, now(), 'system', 'test.run', 'ok', n::text, 'c1' FROM generate_series(%d, 1, -1) n;
+		INSERT INTO audit_export SELECT seq FROM audit_events`, n))
+}
+
+// fails runs an export until it has logged an error.
+func fails(t *testing.T, db *pgxpool.Pool, w io.Writer) {
+	t.Helper()
+	tried := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() {
+		audit.Export(ctx, db, w, slog.New(slog.NewTextHandler(signal(tried), nil)))
+		close(stopped)
+	}()
+	select {
+	case <-tried:
+	case <-time.After(10 * time.Second):
+		t.Error("no error was logged")
+	}
+	cancel()
+	<-stopped
+}
+
+func TestExportContinuesInOrder(t *testing.T) {
+	for _, tt := range []struct{ events, writes, written int }{{500, 0, 0}, {501, 1, 500}, {1200, 1, 500}} { // a batch has 500
+		db := dbtest.New(t)
+		add(t, db, tt.events)
+		o := &output{}
+		fails(t, db, &breaks{output: o, after: tt.writes})
+		if n, left := len(o.reasons(t)), count(t, db, "audit_export"); n != tt.written || n+left != tt.events {
+			t.Errorf("%d of %d events are exported and %d wait, want %d exported", n, tt.events, left, tt.written)
+		}
+		export(t, db, o, func() bool { return count(t, db, "audit_export") == 0 })
+		all := o.reasons(t)
+		if len(all) != tt.events {
+			t.Fatalf("%d events are exported, want %d", len(all), tt.events)
+		}
+		for i, n := range all {
+			if n != fmt.Sprint(i+1) {
+				t.Fatalf("event %s is number %d of the export", n, i+1)
+			}
+		}
+	}
+}
+
+func TestTwoExports(t *testing.T) {
+	db := dbtest.New(t)
+	add(t, db, 3000)
+	o := &output{}
+	done := func() bool { return count(t, db, "audit_export") == 0 }
+	var wg sync.WaitGroup
+	wg.Go(func() { export(t, db, o, done) })
+	export(t, db, o, done)
+	wg.Wait()
+	seen := map[string]bool{}
+	for _, n := range o.reasons(t) {
+		seen[n] = true
+	}
+	if n := len(o.reasons(t)); n != 3000 || len(seen) != 3000 {
+		t.Errorf("%d events are exported, %d of them different, want 3000", n, len(seen))
+	}
+}
+
+// The server cannot delete an event. This is only for the case that one is missing.
+func TestExportKeepsTheListIfAnEventIsMissing(t *testing.T) {
+	db := dbtest.New(t)
+	add(t, db, 3)
+	dbtest.AsOwner(t, db, "ALTER TABLE audit_export DROP CONSTRAINT audit_export_seq_fkey; DELETE FROM audit_events WHERE seq = 2")
+	o := &output{}
+	fails(t, db, o)
+	if n, left := len(o.reasons(t)), count(t, db, "audit_export"); n != 0 || left != 3 {
+		t.Errorf("%d events are exported and %d wait, want 0 and 3", n, left)
+	}
 }
 
 type signal chan struct{}
