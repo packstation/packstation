@@ -347,7 +347,8 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 			return fail(err)
 		}
 		m.Users = tag.RowsAffected()
-		if _, err := tx.Exec(ctx, "UPDATE sources SET moved = $2 WHERE issuer = $1", to, m.Users > 0); err != nil {
+		// Later than each confirmation, also if the clock has stepped back: an admin has confirmed the provider before this.
+		if _, err := tx.Exec(ctx, "UPDATE sources SET moved_at = CASE WHEN $2 THEN greatest(clock_timestamp(), (SELECT max(move_confirmed_at) FROM service_accounts) + interval '1 microsecond') END WHERE issuer = $1", to, m.Users > 0); err != nil {
 			return fail(err)
 		}
 	} else {
@@ -445,7 +446,14 @@ const (
 )
 
 func groupInUse(group, when string) string {
-	return "EXISTS (SELECT FROM sources x WHERE x.claim IS NOT NULL AND NOT x.moved AND x.prefix = " + sourceOf(group) + when + ")"
+	return "EXISTS (SELECT FROM sources x WHERE x.claim IS NOT NULL AND x.prefix = " + sourceOf(group) + when + ")"
+}
+
+// notBack is a condition for a submission s: the group is of a provider that was moved, and none of its users has signed in
+// since. Nobody knows whether it is the same provider. An admin can confirm it for a service account and its later files.
+func notBack(group string) string {
+	return "EXISTS (SELECT FROM sources x WHERE x.moved_at IS NOT NULL AND x.prefix = " + sourceOf(group) + ` AND NOT EXISTS (SELECT FROM service_accounts c
+		WHERE c.user_id = s.uploader AND c.move_confirmed_at >= x.moved_at AND s.created_at >= c.move_confirmed_at))`
 }
 
 // Away is a condition for a submission s: its uploader, or somebody responsible for the service account that uploaded it,
@@ -468,10 +476,12 @@ var sourceAway = `(EXISTS (SELECT FROM users w WHERE w.id = ANY (s.uploader || s
 	OR EXISTS (SELECT FROM unnest(s.responsible_groups || ` + ofAccount("responsible_groups") + `) g WHERE CASE WHEN starts_with(g, 'local:')
 		THEN g = ANY (ARRAY(SELECT m.group_name FROM group_members m LEFT JOIN users w ON w.id = m.user_id
 			WHERE CASE WHEN m.member_group IS NULL THEN NOT ` + UserInUse + ` ELSE NOT ` + groupInUse("m.member_group", "") + ` END))
+			OR g = ANY (ARRAY(SELECT m.group_name FROM group_members m JOIN sources x ON x.prefix = ` + sourceOf("m.member_group") + ` WHERE x.moved_at IS NOT NULL))
+				AND EXISTS (SELECT FROM group_members m WHERE m.group_name = g AND ` + notBack("m.member_group") + `)
 			OR s.created_at < (SELECT max(since) FROM sources) AND g = ANY (ARRAY(SELECT m.group_name FROM group_members m JOIN sources x ON x.prefix = ` + sourceOf("m.member_group") + ` WHERE x.since IS NOT NULL))
 			OR g = ANY (ARRAY(SELECT m.group_name FROM ` + awayConnections + ` JOIN group_members m ON m.user_id = o.one))
 				AND EXISTS (SELECT FROM ` + awayConnections + ` JOIN group_members m ON m.user_id = o.one WHERE m.group_name = g AND s.created_at >= o.since AND s.created_at < o.until)
-		ELSE NOT ` + groupInUse("g", ofItsTime) + ` END)
+		ELSE NOT ` + groupInUse("g", ofItsTime) + ` OR ` + notBack("g") + ` END)
 	OR EXISTS (SELECT FROM ` + awayConnections + ` WHERE o.one = ANY (s.uploader || s.responsible_users || ` + ofAccount("responsible_users") + `) AND s.created_at >= o.since AND s.created_at < o.until))`
 
 // awayConnections are the connections with an account from a source that is not in use. Local users are always in use.

@@ -366,11 +366,15 @@ type secret struct{ Name, Value string }
 
 // confirmation is who is responsible for an account, for an admin who has to confirm it.
 type confirmation struct {
+	Reason  string             `json:"reason"`
 	Version string             `json:"version"`
 	Groups  []responsibleGroup `json:"groups"`
 	Users   []person           `json:"users"`
 	Changed bool               `json:"-"` // since the admin saw the page
 }
+
+// Moved says that the provider is meant to be the same as before.
+func (c confirmation) Moved() bool { return c.Reason == "provider_moved" }
 
 type responsibleGroup struct {
 	knownGroup

@@ -160,7 +160,7 @@ func TestRightsOfTheServer(t *testing.T) {
 	want := map[string]string{
 		"schema_migrations":      "SELECT",
 		"instance":               "SELECT UPDATE(cluster_id,database_id,finished_at,restored_at,several_sources,table_id)",
-		"sources":                "SELECT INSERT UPDATE(claim,everyone,former_prefix,issuer,moved,prefix,separate,since,successor) DELETE",
+		"sources":                "SELECT INSERT UPDATE(claim,everyone,former_prefix,issuer,moved_at,prefix,separate,since,successor) DELETE",
 		"users":                  "SELECT INSERT UPDATE(blocked_at,blocked_by,blocked_for,email,issuer,moved_at,name,token_at,token_groups,used_at)",
 		"groups":                 "SELECT INSERT UPDATE(added,deleted_at,display_name,orphaned,seen)",
 		"group_members":          "SELECT INSERT DELETE",
@@ -172,7 +172,7 @@ func TestRightsOfTheServer(t *testing.T) {
 		"user_addresses":         "SELECT INSERT",
 		"same_persons":           "SELECT INSERT UPDATE(until)",
 		"directory_attempts":     "SELECT INSERT UPDATE(strangers,until,used)",
-		"service_accounts":       "SELECT INSERT UPDATE(confirmed_at,description,disabled_at,responsible_groups,responsible_users)",
+		"service_accounts":       "SELECT INSERT UPDATE(confirmed_at,description,disabled_at,move_confirmed_at,responsible_groups,responsible_users)",
 		"service_tokens":         "SELECT INSERT UPDATE(revoked_at,used_at,used_from)",
 		"components":             "SELECT INSERT UPDATE(certificate_expires_at,certificates,joined_at,refused_at,removed_at,used_at,used_from)",
 		"join_tokens":            "SELECT INSERT UPDATE(replaced_at,used_at)",

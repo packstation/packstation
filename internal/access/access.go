@@ -172,7 +172,7 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 	t.Groups = ofSource(t.Groups, prefix, prefixes)
 	u.Directory = t.Groups
 	if moved { // the provider has the same person at the new address
-		if _, err := db.Exec(ctx, "UPDATE sources SET moved = false WHERE issuer = $1 AND moved", t.Issuer); err != nil {
+		if _, err := db.Exec(ctx, "UPDATE sources SET moved_at = NULL WHERE issuer = $1 AND moved_at IS NOT NULL", t.Issuer); err != nil {
 			return User{}, fmt.Errorf("identify user: %w", err)
 		}
 		if _, err := db.Exec(ctx, "UPDATE users SET moved_at = NULL WHERE id = $1 AND issuer = $2", u.ID, t.Issuer); err != nil {

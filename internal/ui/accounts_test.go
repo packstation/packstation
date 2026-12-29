@@ -329,6 +329,12 @@ func TestConfirmAccount(t *testing.T) {
 	if w.Code != http.StatusConflict {
 		t.Errorf("changed: %d", w.Code)
 	}
+	answers["GET /api/v1/service-accounts/usr_1/confirmation"] = `200 {"waiting":true,"reason":"provider_moved","version":"v-2","groups":[],"users":[]}`
+	h, _, _ = newUI(t, answers)
+	w = ask(h, "GET", accountPath)
+	has(t, "another address", text(w), "The address of the identity provider was changed. This notice disappears when a user who signed in before the change signs in again", "Files uploaded before you confirm")
+	hasNot(t, "another address", text(w), "was replaced")
+
 	answers[oneAccount] = "200 " + acc("usr_1", "ci", "")
 	h, _, _ = newUI(t, answers)
 	hasNot(t, "another admin was faster", send(h, accountPath+"/confirm", values(t, "version=v-1")).Body.String(), "confirm")

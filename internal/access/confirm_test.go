@@ -484,6 +484,221 @@ func TestGroupsAfterMove(t *testing.T) {
 	free("the first user is back again", "1-direct 1-team 2-direct 2-team")
 }
 
+// If none of the users comes back, an admin can confirm an account. The other accounts still wait for a user or an admin.
+func TestConfirmAfterMove(t *testing.T) {
+	old, now := provider("old", ""), provider("new", "")
+	prepare := func(t *testing.T) (db *pgxpool.Pool, direct, team string, free func(what, want string)) {
+		db = dbtest.New(t)
+		start(t, db, old)
+		if _, err := signIn(t, db, old, "ann", "devs"); err != nil {
+			t.Fatal(err)
+		}
+		rob := localUser(t, db, "rob", "")
+		if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: rob}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := addMember(t, db, create(t, db, "local:team").ID, "", "devs"); err != nil {
+			t.Fatal(err)
+		}
+		direct, team = service(t, db, "direct", Limit{Groups: []string{"devs"}}).ID, service(t, db, "team", Limit{Groups: []string{"local:team"}}).ID
+		return db, direct, team, func(what, want string) {
+			t.Helper()
+			if got := releasable(t, db, identifyLocal(t, db, rob)); got != want {
+				t.Errorf("%s: %q, want %q", what, got, want)
+			}
+		}
+	}
+	move := func(t *testing.T, db *pgxpool.Pool, from, to string) {
+		t.Helper()
+		change(t, db, func(tx pgx.Tx) error { _, err := Move(t.Context(), tx, from, to, operator); return err })
+		start(t, db, provider(to, ""))
+	}
+	must := func(t *testing.T, db *pgxpool.Pool, id string) {
+		t.Helper()
+		if err := confirm(t, db, id, version(t, db, id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func(t *testing.T, db *pgxpool.Pool, what, want string) {
+		t.Helper()
+		if got := waiting(t, db); got != want {
+			t.Errorf("%s: waiting %q, want %q", what, got, want)
+		}
+	}
+
+	t.Run("one after the other", func(t *testing.T) {
+		db, direct, team, free := prepare(t)
+		state(t, db, "before", "")
+		upload(t, db, "1-direct", direct)
+		upload(t, db, "1-team", team)
+		move(t, db, "old", "new")
+		if _, err := signIn(t, db, now, "bob", "devs"); err != nil { // the only earlier user has left
+			t.Fatal(err)
+		}
+		state(t, db, "after the move", "direct team")
+		if c, err := ReadConfirmation(t.Context(), db, direct); err != nil || !c.Waiting || c.Reason == nil || *c.Reason != ProviderMoved {
+			t.Errorf("%+v, %v", c, err)
+		}
+		must(t, db, direct)
+		upload(t, db, "2-direct", direct)
+		upload(t, db, "2-team", team)
+		free("one is confirmed", "2-direct")
+		state(t, db, "one is confirmed", "team")
+		must(t, db, team)
+		upload(t, db, "3-team", team)
+		free("both are confirmed", "2-direct 3-team")
+		state(t, db, "both are confirmed", "")
+		must(t, db, direct) // again, which changes nothing
+		start(t, db, now)
+		free("confirmed again, and a restart", "2-direct 3-team")
+		if _, err := signIn(t, db, now, "ann", "devs"); err != nil {
+			t.Fatal(err)
+		}
+		free("the earlier user is back", "1-direct 1-team 2-direct 2-team 3-team")
+	})
+	t.Run("another claim at the same time", func(t *testing.T) {
+		db, direct, _, free := prepare(t)
+		change(t, db, func(tx pgx.Tx) error { _, err := Move(t.Context(), tx, "old", "new", operator); return err })
+		other := now
+		other.Claim = "oid"
+		start(t, db, other)
+		if _, err := signIn(t, db, other, "ann", "devs"); err != nil {
+			t.Fatal(err)
+		}
+		state(t, db, "a new account of the same person", "direct team")
+		must(t, db, direct)
+		upload(t, db, "1", direct)
+		free("confirmed", "1")
+	})
+	t.Run("each move asks again", func(t *testing.T) {
+		db, direct, team, free := prepare(t)
+		page := version(t, db, direct)
+		move(t, db, "old", "new")
+		if err := confirm(t, db, direct, page); !errors.Is(err, ErrOtherResponsible) {
+			t.Errorf("a page from before the move: %v", err)
+		}
+		must(t, db, direct)
+		must(t, db, team)
+		first := version(t, db, direct)
+		for _, to := range []string{"third", "new"} {
+			page = version(t, db, direct)
+			move(t, db, map[string]string{"third": "new", "new": "third"}[to], to)
+			state(t, db, "moved to "+to, "direct team")
+			if err := confirm(t, db, direct, page); !errors.Is(err, ErrOtherResponsible) {
+				t.Errorf("moved to %s, a page from before: %v", to, err)
+			}
+			must(t, db, direct)
+			state(t, db, "moved to "+to+" and confirmed", "team")
+			upload(t, db, to, team)
+		}
+		free("not confirmed after the last move", "")
+		move(t, db, "new", "fourth")
+		move(t, db, "fourth", "new")
+		if err := confirm(t, db, direct, first); !errors.Is(err, ErrOtherResponsible) {
+			t.Errorf("a page from the first time at this address: %v", err)
+		}
+	})
+	t.Run("after the clock has stepped back", func(t *testing.T) {
+		db, direct, team, _ := prepare(t)
+		move(t, db, "old", "new")
+		must(t, db, direct)
+		must(t, db, team)
+		dbtest.AsOwner(t, db, "UPDATE service_accounts SET move_confirmed_at = move_confirmed_at + interval '1 hour'")
+		move(t, db, "new", "third")
+		state(t, db, "the next move", "direct team")
+		must(t, db, direct)
+		state(t, db, "confirmed", "team")
+	})
+	t.Run("a move does not confirm a new provider", func(t *testing.T) {
+		db, direct, _, free := prepare(t)
+		replaceSource(t, db, "old", "new")
+		start(t, db, now)
+		if _, err := signIn(t, db, now, "bob", "others"); err != nil {
+			t.Fatal(err)
+		}
+		move(t, db, "new", "third")
+		if c, err := ReadConfirmation(t.Context(), db, direct); err != nil || c.Reason == nil || *c.Reason != ProviderReplaced {
+			t.Errorf("%+v, %v", c, err)
+		}
+		if _, err := signIn(t, db, provider("third", ""), "bob", "others"); err != nil {
+			t.Fatal(err)
+		}
+		state(t, db, "a user is back", "direct team")
+		upload(t, db, "1", direct)
+		free("not confirmed", "")
+		move(t, db, "third", "fourth")
+		must(t, db, direct) // both at once
+		state(t, db, "confirmed", "team")
+		upload(t, db, "2", direct)
+		free("confirmed", "2")
+	})
+	t.Run("not for other groups", func(t *testing.T) {
+		db, direct, team, free := prepare(t)
+		upload(t, db, "0", direct)
+		move(t, db, "old", "new")
+		must(t, db, direct)
+		must(t, db, team)
+		upload(t, db, "1", direct)
+		setResponsible(t, db, direct, Limit{Groups: []string{"qa"}})
+		state(t, db, "another group is responsible", "direct")
+		upload(t, db, "2", direct)
+		free("another group is responsible", "")
+		var group string
+		if err := db.QueryRow(t.Context(), "SELECT id FROM groups WHERE name = 'local:team'").Scan(&group); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := addMember(t, db, group, "", "ops"); err != nil {
+			t.Fatal(err)
+		}
+		state(t, db, "another member", "direct team")
+		service(t, db, "new", Limit{Groups: []string{"devs"}})
+		state(t, db, "a new account", "direct team new")
+	})
+	t.Run("a group of nobody else", func(t *testing.T) {
+		db, direct, _, free := prepare(t)
+		move(t, db, "old", "new")
+		must(t, db, direct)
+		upload(t, db, "1", direct)
+		dbtest.AsOwner(t, db, "UPDATE submissions SET responsible_groups = '{devs}'")
+		setResponsible(t, db, direct, Limit{Users: []string{localUser(t, db, "sam", "")}})
+		state(t, db, "a local user is responsible", "team")
+		upload(t, db, "2", direct)
+		free("a local user is responsible", "1 2")
+	})
+}
+
+// Only the accounts of the provider that was moved wait, and only its last move counts.
+func TestConfirmAfterMoveOfOneProvider(t *testing.T) {
+	db := dbtest.New(t)
+	start(t, db, provider("a", ""), provider("b", "b:"))
+	for p, group := range map[Provider]string{provider("a", ""): "devs", provider("b", "b:"): "b:devs"} {
+		if _, err := signIn(t, db, p, "ann", group); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one := service(t, db, "of-a", Limit{Groups: []string{"devs"}}).ID
+	service(t, db, "of-b", Limit{Groups: []string{"b:devs"}})
+	service(t, db, "of-nobody", Limit{Users: []string{localUser(t, db, "rob", "")}})
+	service(t, db, "of-local", Limit{Groups: []string{create(t, db, "local:team").Name}})
+	change(t, db, func(tx pgx.Tx) error { _, err := Move(t.Context(), tx, "a", "a2", operator); return err })
+	start(t, db, provider("a2", ""), provider("b", "b:"))
+	if got := waiting(t, db); got != "of-a" {
+		t.Errorf("a moved: %q", got)
+	}
+	if err := confirm(t, db, one, version(t, db, one)); err != nil {
+		t.Fatal(err)
+	}
+	change(t, db, func(tx pgx.Tx) error { _, err := Move(t.Context(), tx, "b", "b2", operator); return err })
+	start(t, db, provider("a2", ""), provider("b2", "b:"))
+	if got := waiting(t, db); got != "of-b" {
+		t.Errorf("b moved: %q", got)
+	}
+	upload(t, db, "1", one)
+	if f, err := ReadFile(t.Context(), db, "1"); err != nil || f.SourceAway || f.Unconfirmed {
+		t.Errorf("%+v, %v", f, err)
+	}
+}
+
 // Without users, nobody could come back.
 func TestMoveWithoutUsers(t *testing.T) {
 	db := dbtest.New(t)
