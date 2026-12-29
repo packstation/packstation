@@ -69,6 +69,14 @@ func TestShowScans(t *testing.T) {
 			"PENDING_RELEASE", decided("rule_for_everyone", "null", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", ""))),
 			[]string{"policy-17 The rule is for everyone Requested"}, nil,
 		},
+		"unknown group in a deny rule": {
+			"PENDING_RELEASE", decided("deny_group_unknown", "no-guests", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", ""))),
+			[]string{"Nothing found 10:06", "Needs approval 10:06, policy-17 Rule no-guests has an unknown group Requested"}, []string{"No rule matches"},
+		},
+		"unknown group in a deny rule, without its name": {
+			"PENDING_RELEASE", decided("deny_group_unknown", "null", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", ""))),
+			[]string{"policy-17 A rule has an unknown group Requested"}, nil,
+		},
 		"suspicious": {
 			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", suspicious))),
 			[]string{"Suspicious 10:06 Finding Heuristics.&lt;b&gt; Scanner", "Needs approval 10:06, policy-17 Requested"}, []string{"Nothing found", "did not scan all"},
@@ -186,11 +194,11 @@ func TestQueueScans(t *testing.T) {
 	answers := map[string]string{
 		"GET /api/v1/me": aReleaser, counts: someCount,
 		toRelease: listOf(sub("sub_1", "PENDING_RELEASE", "a.bin", decided("suspicious", "null", "")), sub("sub_2", "PENDING_RELEASE", "b.bin", decided("unknown", "null", "")),
-			sub("sub_3", "PENDING_RELEASE", "c.bin", decided("rule", "r", "")), sub("sub_4", "PENDING_RELEASE", "d.bin", decided("other", "null", "")), sub("sub_8", "PENDING_RELEASE", "h.bin", decided("uploader_groups_unknown", "null", "")), sub("sub_9", "PENDING_RELEASE", "i.bin", decided("rule_for_everyone", "r", ""))),
+			sub("sub_3", "PENDING_RELEASE", "c.bin", decided("rule", "r", "")), sub("sub_4", "PENDING_RELEASE", "d.bin", decided("other", "null", "")), sub("sub_8", "PENDING_RELEASE", "h.bin", decided("uploader_groups_unknown", "null", "")), sub("sub_9", "PENDING_RELEASE", "i.bin", decided("rule_for_everyone", "r", "")), sub("sub_10", "PENDING_RELEASE", "j.bin", decided("deny_group_unknown", "r", ""))),
 		retries: listOf(sub("sub_5", "INSPECTION_FAILED", "e.bin", from), sub("sub_6", "RELEASE_FAILED", "f.bin", from), sub("sub_7", "INSPECTION_FAILED", "g.bin", "")),
 	}
 	h, _, _ := newUI(t, answers)
-	has(t, "queue", text(ask(h, "GET", "/queue")), "a.bin 48.2 MB Suspicious Ada", "b.bin 48.2 MB Not fully scanned Ada", "c.bin 48.2 MB Nothing found Ada", "d.bin 48.2 MB Ada", "h.bin 48.2 MB Nothing found Ada", "i.bin 48.2 MB Nothing found Ada")
+	has(t, "queue", text(ask(h, "GET", "/queue")), "a.bin 48.2 MB Suspicious Ada", "b.bin 48.2 MB Not fully scanned Ada", "c.bin 48.2 MB Nothing found Ada", "d.bin 48.2 MB Ada", "h.bin 48.2 MB Nothing found Ada", "i.bin 48.2 MB Nothing found Ada", "j.bin 48.2 MB Nothing found Ada")
 
 	w := ask(h, "GET", "/queue/retry?file=")
 	has(t, "retry", text(w), "Scan again : e.bin", "Scan again : g.bin")

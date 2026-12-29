@@ -160,6 +160,9 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 	if in.Audience != nil {
 		groups = slices.Concat(groups, in.Audience.Groups)
 	}
+	if in.UnknownGroups, err = access.UnknownGroups(ctx, tx, p.Groups()); err != nil {
+		return fail(err)
+	}
 	if in.Members, err = access.Members(ctx, tx, groups); err != nil {
 		return fail(err)
 	}

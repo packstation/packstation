@@ -255,6 +255,14 @@ func (p *Policy) WithoutWorker(ctx context.Context, db Reader) (missing []string
 type Preview struct {
 	Outcomes  map[Outcome]int `json:"outcomes"`
 	ScanAgain int             `json:"scan_again"` // of those that are Indeterminate
+	// UnknownGroups are the groups of deny rules that stop all automatic releases, see access.UnknownGroups.
+	UnknownGroups []RuleGroup `json:"unknown_groups"`
+}
+
+// RuleGroup is such a group in a rule.
+type RuleGroup struct {
+	Rule string `json:"rule"`
+	access.UnknownGroup
 }
 
 // Preview applies the policy to the files that wait for a release, at the given time. It changes nothing.
@@ -268,6 +276,10 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*
 		return nil, fmt.Errorf("preview policy: %w", err)
 	}
 	members, err := access.Members(ctx, db, slices.Concat(local, p.Groups()))
+	if err != nil {
+		return nil, fmt.Errorf("preview policy: %w", err)
+	}
+	unknownGroups, err := access.UnknownGroups(ctx, db, p.Groups())
 	if err != nil {
 		return nil, fmt.Errorf("preview policy: %w", err)
 	}
@@ -285,7 +297,15 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*
 		return nil, fmt.Errorf("preview policy: %w", err)
 	}
 	defer rows.Close()
-	all := &Preview{Outcomes: map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 0, Indeterminate: 0}}
+	all := &Preview{Outcomes: map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 0, Indeterminate: 0}, UnknownGroups: []RuleGroup{}}
+	for _, r := range p.Rules {
+		for _, u := range unknownGroups {
+			if r.Release == deny && r.names(u.Group) {
+				all.UnknownGroups = append(all.UnknownGroups, RuleGroup{r.Name, u})
+			}
+		}
+	}
+
 	last, in, history := "", Input{}, History{}
 	done := func() {
 		if last == "" {
@@ -303,7 +323,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*
 		}
 	}
 	for rows.Next() {
-		next := Input{At: at, Members: members}
+		next := Input{At: at, Members: members, UnknownGroups: unknownGroups}
 		var submission string
 		var evidence, scanner, verdict *string
 		var finished, signatures *time.Time

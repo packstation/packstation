@@ -60,6 +60,10 @@ func (e *evaluation) because() string {
 		return "Rule " + e.Reason.Rule + " is for everyone"
 	case e.Reason.Code == "rule_for_everyone":
 		return "The rule is for everyone"
+	case e.Reason.Code == "deny_group_unknown" && e.Reason.Rule != "":
+		return "Rule " + e.Reason.Rule + " has an unknown group"
+	case e.Reason.Code == "deny_group_unknown":
+		return "A rule has an unknown group"
 	}
 	return ""
 }
@@ -70,7 +74,7 @@ func (f file) Scan() *condition {
 	if !f.undecided() || f.Evaluation == nil {
 		return nil
 	}
-	verdict := map[string]string{"suspicious": "SUSPICIOUS", "unknown": "UNKNOWN", "rule": "CLEAN", "default": "CLEAN", "uploader_groups_unknown": "CLEAN", "rule_for_everyone": "CLEAN"}[f.Evaluation.Reason.Code]
+	verdict := map[string]string{"suspicious": "SUSPICIOUS", "unknown": "UNKNOWN", "rule": "CLEAN", "default": "CLEAN", "uploader_groups_unknown": "CLEAN", "rule_for_everyone": "CLEAN", "deny_group_unknown": "CLEAN"}[f.Evaluation.Reason.Code]
 	if verdict == "" {
 		return nil
 	}

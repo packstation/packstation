@@ -477,3 +477,66 @@ func TestFirstAdminDuringASignIn(t *testing.T) {
 		})
 	}
 }
+
+func TestUnknownGroups(t *testing.T) {
+	db := dbtest.New(t)
+	d1 := directory("d1")
+	other := Provider{Issuer: "e1", Claim: "entryUUID", Prefix: "site:", Directory: true}
+	all := []string{"ldap:known", "ldap:seen", "ldap:none", "site:none", "staff", "p:staff", "local:everyone", "local:with", "local:without", "local:nobody", "local:gone"}
+	unknown := func(what, want string) {
+		t.Helper()
+		groups, err := UnknownGroups(t.Context(), db, all)
+		var got []string
+		for _, g := range groups {
+			name := g.Group
+			if g.Member != nil {
+				name += "=" + *g.Member
+			}
+			if g.Reason == PreviousDirectory {
+				name += "(old)"
+			}
+			got = append(got, name)
+		}
+		if err != nil || strings.Join(got, " ") != want {
+			t.Errorf("%s: %q, %v, want %q", what, got, err, want)
+		}
+	}
+	// Before the first start, "site:" can be a group of the identity provider.
+	unknown("no directory yet", "ldap:known ldap:none ldap:seen")
+	start(t, db, provider("main", ""), provider("partner", "p:"), d1, other)
+	if _, err := addGroup(t, db, d1, "ldap:known", "Known"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signIn(t, db, d1, "ann", "ldap:seen"); err != nil {
+		t.Fatal(err)
+	}
+	for name, member := range map[string]string{"local:with": "ldap:known", "local:without": "ldap:seen"} {
+		id := create(t, db, name).ID
+		if _, err := addMember(t, db, id, "", member); err != nil {
+			t.Fatal(err)
+		}
+		if name == "local:with" { // two members
+			if _, err := addMember(t, db, id, "", "ldap:seen"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	create(t, db, "local:nobody")
+	if _, err := signIn(t, db, other, "eve", "site:seen"); err != nil { // otherwise its row goes away when it is turned off
+		t.Fatal(err)
+	}
+	unknown("one added, one seen", "ldap:none site:none")
+	start(t, db, provider("main", ""))
+	unknown("the directory is turned off", "ldap:none site:none")
+
+	startWith(t, db, provider("main", ""), directory("d2"))
+	if err := takeOver(t, db, directory("d2")); err != nil {
+		t.Fatal(err)
+	}
+	unknown("another directory", "ldap:known(old) ldap:none ldap:seen(old) local:with=ldap:known(old) local:with=ldap:seen(old) local:without=ldap:seen(old) site:none")
+	if _, err := signIn(t, db, directory("d2"), "bob", "ldap:new"); err != nil {
+		t.Fatal(err)
+	}
+	all = append(all, "ldap:new")
+	unknown("a group of the other directory", "ldap:known(old) ldap:none ldap:seen(old) local:with=ldap:known(old) local:with=ldap:seen(old) local:without=ldap:seen(old) site:none")
+}

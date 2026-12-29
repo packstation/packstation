@@ -405,6 +405,48 @@ func TestUnknownGroupsWithSeveralSources(t *testing.T) {
 	}
 }
 
+// While a deny rule has a group that is not known, no rule releases a file. Everything else is the same.
+func TestDenyRuleWithAnUnknownGroup(t *testing.T) {
+	const (
+		fast    = "{name: fast, audienceGroups: [research], destinations: [central], release: automatic}"
+		no      = "{name: no, uploaderGroups: [gone], release: deny}"
+		blocked = "REQUIRE_APPROVAL deny_group_unknown no"
+		allowed = "ALLOW_AUTOMATIC rule fast"
+	)
+	unclear := strings.Replace(head, "suspicious: deny", "suspicious: review", 1)
+	for _, tt := range []struct {
+		name, head string
+		rules      []string
+		verdict    string
+		unknown    string
+		known      string
+	}{
+		{"of the uploader", head, []string{fast, no}, "CLEAN", blocked, allowed},
+		{"with a known one", head, []string{fast, "{name: no, uploaderGroups: [guests, gone], release: deny}"}, "CLEAN", blocked, allowed},
+		{"of the audience", head, []string{fast, "{name: no, audienceGroups: [gone], release: deny}"}, "CLEAN", blocked, allowed},
+		{"for other files", head, []string{fast, "{name: no, uploaderGroups: [gone], audienceGroups: [lab], release: deny}"}, "CLEAN", blocked, allowed},
+		{"the second deny rule", head, []string{"{name: other, uploaderGroups: [guests], release: deny}", fast, no}, "CLEAN", blocked, allowed},
+		{"another one denies", head, []string{fast, no, "{name: always, release: deny}"}, "CLEAN", "DENY rule always", "DENY rule always"},
+		{"approval", head, []string{strings.Replace(fast, "automatic", "approval", 1), no}, "CLEAN", "REQUIRE_APPROVAL rule fast", "REQUIRE_APPROVAL rule fast"},
+		{"no rule matches", head, []string{no}, "CLEAN", "REQUIRE_APPROVAL default ", "REQUIRE_APPROVAL default "},
+		{"in an automatic rule", head, []string{"{name: some, uploaderGroups: [gone], audienceGroups: [research], destinations: [central], release: automatic}", fast}, "CLEAN", allowed, allowed},
+		{"in an approval rule", head, []string{"{name: some, uploaderGroups: [gone], audienceGroups: [research], destinations: [central], release: approval}", fast}, "CLEAN", allowed, allowed},
+		{"suspicious", unclear, []string{fast, no}, "SUSPICIOUS", "REQUIRE_APPROVAL suspicious clamav", "REQUIRE_APPROVAL suspicious clamav"},
+		{"malicious", head, []string{fast, no}, "MALICIOUS", "DENY malicious clamav", "DENY malicious clamav"},
+	} {
+		p := parse(t, tt.head+"rules: ["+strings.Join(tt.rules, ", ")+"]\n")
+		for unknown, want := range map[string]string{"gone": tt.unknown, "other": tt.known} {
+			d := p.Evaluate(Input{
+				Evidence: []Evidence{scan("clamav", tt.verdict)}, Uploader: "usr_1", UploaderGroups: []string{"staff"}, UnknownGroups: []access.UnknownGroup{{Group: unknown, Reason: access.NotAdded}},
+				Audience: groups("research"), Destinations: []string{"central"}, At: now,
+			})
+			if got := string(d.Outcome) + " " + d.Code + " " + d.Scanner + d.Rule; got != want {
+				t.Errorf("%s, unknown %q: got %q, want %q", tt.name, unknown, got, want)
+			}
+		}
+	}
+}
+
 func TestRulesByGroup(t *testing.T) {
 	p := parse(t, head+"rules: [{name: one, uploaderGroups: [a, b], audienceGroups: [b], destinations: [central], release: automatic}, {name: two, audienceGroups: [b], release: deny}, {name: all, release: deny}]\n")
 	if got := fmt.Sprint(p.RulesByGroup()); got != "map[a:[one] b:[one two]]" {
@@ -458,6 +500,7 @@ func TestMessage(t *testing.T) {
 		"clamav did not scan all of the file. The policy does not allow the release.":                                                        {Outcome: Deny, Code: unknown, Scanner: "clamav"},
 		"The groups of the uploader are not known. The policy requires a person to release the file.":                                        {Outcome: RequireApproval, Code: uploaderGroupsUnknown},
 		"With several identity providers, only a rule for certain groups releases a file. The policy requires a person to release the file.": {Outcome: RequireApproval, Code: ruleForEveryone, Rule: "fast"},
+		"A deny rule has an unknown directory group. The policy requires a person to release the file.":                                      {Outcome: RequireApproval, Code: denyGroupUnknown, Rule: "no"},
 	} {
 		if got := d.Message(); got != want {
 			t.Errorf("%q, want %q", got, want)

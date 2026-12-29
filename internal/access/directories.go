@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -171,4 +172,43 @@ func ofPrevious(ctx context.Context, tx pgx.Tx, groups []string) ([]string, erro
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// ErrDirectoryGroup means that the name of a group of a directory is not a permanent ID.
+var ErrDirectoryGroup = errors.New("a directory group needs its ID after ldap:, for example ldap:S-1-5-21-1-2-3-1104 or ldap:0f8fad5b-d9cb-469f-a165-70867728950e")
+
+// directoryGroup is the ID that a group can have: of a domain, but not one that is the same in every domain, or a UUID.
+var directoryGroup = regexp.MustCompile(`^(S-1-5-21(-(0|[1-9][0-9]{0,9})){4}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$`)
+
+// UnknownGroup is a group that is not certain to match everybody that it is meant for, see UnknownGroups.
+type UnknownGroup struct {
+	Group  string        `json:"group"`
+	Member *string       `json:"member"` // the group of a directory, if Group is one of Packstation
+	Reason UnknownReason `json:"reason"`
+}
+
+// UnknownReason says what an admin can do: only a group with NotAdded can be added.
+type UnknownReason string
+
+const (
+	NotAdded          UnknownReason = "unknown"            // it has no row
+	PreviousDirectory UnknownReason = "previous_directory" // its directory was replaced
+)
+
+// UnknownGroups returns which of these groups are not certain to match everybody that they are meant for: a group of a
+// directory that has no row, or that belongs to a directory that was replaced. A group of Packstation is there once for each
+// such member. A group of an identity provider never is, because the provider cannot be asked whether its name is right.
+func UnknownGroups(ctx context.Context, db querier, names []string) ([]UnknownGroup, error) {
+	rows, err := db.Query(ctx, `
+		SELECT DISTINCT n.named, nullif(n.name, n.named), CASE WHEN g.name IS NULL THEN $2 ELSE $3 END FROM (
+			SELECT g, g FROM unnest($1::text[]) g UNION ALL
+			SELECT group_name, member_group FROM group_members WHERE group_name = ANY ($1) AND member_group IS NOT NULL) n (named, name)
+		LEFT JOIN groups g ON g.name = n.name LEFT JOIN sources d ON d.issuer = g.directory
+		WHERE g.directory IS NOT NULL AND d.prefix IS NULL
+			OR g.name IS NULL AND (starts_with(n.name, 'ldap:') OR EXISTS (SELECT FROM sources s WHERE s.directory AND s.prefix = `+sourceOf("n.name")+`))
+		ORDER BY 1, 2`, names, NotAdded, PreviousDirectory)
+	if err != nil {
+		return nil, fmt.Errorf("look for unknown groups: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[UnknownGroup])
 }

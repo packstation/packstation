@@ -244,6 +244,25 @@ func TestUnknownGroupsOfTheUploader(t *testing.T) {
 	upload(true, "RELEASING", "ALLOW_AUTOMATIC rule t")
 }
 
+// A deny rule stops all automatic releases until its group is known.
+func TestUnknownGroupInADenyRule(t *testing.T) {
+	const group = "ldap:0f8fad5b-d9cb-469f-a165-70867728950e"
+	e := setup(t, "clamav", "rules: [{name: no, uploaderGroups: ['"+group+"'], release: deny}, {name: fast, audienceGroups: [research], destinations: [central], release: automatic}]\n")
+	upload := func(state, want string) {
+		t.Helper()
+		sub := e.file(&workflow.Audience{Groups: []string{"research"}}, "clamav")
+		e.scan("clamav", "CLEAN")
+		e.state(sub, state)
+		if got := text(t, e.DB, "SELECT concat_ws(' ', outcome, reason_code, reason_rule) FROM evaluations WHERE submission_id = $1", sub); got != want {
+			t.Errorf("the evaluation is %q, not %q", got, want)
+		}
+	}
+	upload("PENDING_RELEASE", "REQUIRE_APPROVAL deny_group_unknown no")
+	e.exec("INSERT INTO sources (issuer, prefix, directory) VALUES ('d', 'ldap:', true)")
+	e.exec("INSERT INTO groups (id, name, seen, directory) VALUES ('grp_1', $1, true, 'd')", group)
+	upload("RELEASING", "ALLOW_AUTOMATIC rule fast")
+}
+
 func TestWhatIsStored(t *testing.T) {
 	e := setup(t, "clamav", "rules: [{name: no, audienceGroups: ['local:guests'], release: deny}]\n")
 	e.exec("INSERT INTO groups (id, name, seen) VALUES ('grp_1', 'local:team', false), ('grp_2', 'local:guests', false)")
