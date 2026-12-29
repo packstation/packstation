@@ -13,7 +13,9 @@ import (
 
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/directory"
 	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/signin"
 )
 
 func (a *api) searchGroups(w http.ResponseWriter, r *http.Request, c caller) error {
@@ -103,10 +105,68 @@ func (a *api) createGroup(w http.ResponseWriter, r *http.Request, c caller) erro
 	if wrong = append(wrong, problem...); len(wrong) > 0 {
 		return invalid(wrong...)
 	}
+	if strings.HasPrefix(in.Name, "ldap:") && a.DirectoryUsers != nil {
+		return a.addDirectoryGroup(w, r, c, body, in.Name, displayName)
+	}
 	return a.once(w, r, c, body, http.StatusCreated, func(tx pgx.Tx) (any, error) {
 		g, err := access.RegisterGroup(r.Context(), tx, in.Name, displayName, c.source)
 		return g, groupProblem(err, "name")
 	})
+}
+
+func (a *api) addDirectoryGroup(w http.ResponseWriter, r *http.Request, c caller, body []byte, name, displayName string) error {
+	users, err := a.directoryUsers(c.source)
+	if err != nil {
+		return err
+	}
+	err = users.AddGroup(r.Context(), name, displayName, c.source, func(add func(pgx.Tx) (access.Group, error)) error {
+		return a.once(w, r, c, body, http.StatusCreated, func(tx pgx.Tx) (any, error) {
+			g, err := add(tx)
+			return g, groupProblem(err, "name")
+		})
+	})
+	switch {
+	case errors.Is(err, directory.ErrNotFound):
+		return invalid(field{"name", "The directory has no such group. Use the name from the search in the directory."})
+	case errors.Is(err, signin.ErrDisplayName):
+		return invalid(field{"display_name", "The name of this group in the directory cannot be used here. Choose a display name."})
+	case errors.Is(err, signin.ErrCopy):
+		return &problem{status: http.StatusConflict, code: "previous_directory", message: "This directory is a copy of the previous one. Run packstation move-sign-in on the host, then add the group."}
+	case errors.Is(err, signin.ErrUnavailable) || errors.Is(err, access.ErrNoSource):
+		a.Log.Error("a group of the directory cannot be added", "error", err, "correlation_id", c.source.CorrelationID)
+		return unavailable()
+	}
+	return err
+}
+
+// searchDirectoryGroups looks for groups in the LDAP directory, so that an admin can add them.
+func (a *api) searchDirectoryGroups(w http.ResponseWriter, r *http.Request, c caller) error {
+	if r.URL.Query().Get("source") != directorySource {
+		return badRequest("source must be " + directorySource + ".")
+	}
+	if !r.URL.Query().Has("q") {
+		return badRequest("q is missing.")
+	}
+	text, err := a.searchText(r, c)
+	if err != nil {
+		return err
+	}
+	users, err := a.directoryUsers(c.source)
+	if err != nil {
+		return err
+	}
+	groups, more, err := users.SearchGroups(r.Context(), text)
+	if errors.Is(err, signin.ErrUnavailable) {
+		a.Log.Error("the groups of the directory cannot be searched", "error", err, "correlation_id", c.source.CorrelationID)
+		return unavailable()
+	} else if err != nil {
+		return err
+	}
+	write(w, http.StatusOK, struct {
+		Items []signin.Group `json:"items"`
+		More  bool           `json:"more"`
+	}{groups, more})
+	return nil
 }
 
 func (a *api) updateGroup(w http.ResponseWriter, r *http.Request, c caller) error {
@@ -234,6 +294,8 @@ func groupProblem(err error, nameField string) error {
 	switch {
 	case errors.Is(err, access.ErrNoGroup):
 		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such group."}
+	case errors.Is(err, access.ErrOtherDirectory):
+		return &problem{status: http.StatusConflict, code: "previous_directory", message: "This group belongs to the previous directory, so it cannot be added."}
 	case errors.Is(err, access.ErrGroupExists):
 		return &problem{status: http.StatusConflict, code: "already_exists", message: "This group already exists. Search for it to change its display name."}
 	case errors.Is(err, access.ErrDisplayNameTaken):

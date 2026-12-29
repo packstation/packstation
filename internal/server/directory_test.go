@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/packstation/packstation/internal/directory"
 	"github.com/packstation/packstation/internal/lookup"
 	"github.com/packstation/packstation/internal/metrics"
+	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/session"
 	"github.com/packstation/packstation/internal/signin"
 )
@@ -31,7 +33,8 @@ type ldap struct {
 	user   directory.User
 	groups []string
 	err    error
-	silent bool // no answer before the end of the context
+	names  map[string]string // of groups that an admin can add, by ID
+	silent bool              // no answer before the end of the context
 	asked  int
 }
 
@@ -310,8 +313,25 @@ func (p passwords) ReadForSignIn(ctx context.Context, id string) (directory.User
 	return p.Read(ctx, id)
 }
 
-func (p passwords) ReadGroup(context.Context, string) (directory.Group, error) {
+func (p passwords) ReadGroup(_ context.Context, id string) (directory.Group, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if name, ok := p.names[id]; ok || p.err != nil {
+		return directory.Group{ID: id, Name: name}, p.err
+	}
 	return directory.Group{}, directory.ErrNotFound
+}
+
+func (p passwords) SearchGroups(_ context.Context, text string) (found []directory.Group, more bool, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id, name := range p.names {
+		if strings.Contains(name, text) {
+			found = append(found, directory.Group{ID: id, Name: name, DN: "CN=" + name + ",OU=Lab,DC=example"})
+		}
+	}
+	slices.SortFunc(found, func(a, b directory.Group) int { return strings.Compare(a.Name, b.Name) })
+	return found, text == "many", p.err
 }
 
 func TestSignInWithADirectory(t *testing.T) {
@@ -381,4 +401,109 @@ func TestSignInWithADirectory(t *testing.T) {
 	expect(t, "the known browser", post(jar{knownInDirectory: j[knownInDirectory]}, `{"source":"default","username":"ann","password":"right"}`), 201, "")
 	l.set(func() { l.err = directory.ErrNoAnswer })
 	expect(t, "down", post(jar{}, `{"source":"default","username":"ann","password":"right"}`), 503, "unavailable")
+}
+
+func TestAddGroupsOfADirectory(t *testing.T) {
+	db := dbtest.New(t)
+	if _, err := access.Init(t.Context(), db, "admins", operator); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	o := Options{DB: db, Submissions: files(db), Tokens: tokens{}, Log: slog.New(slog.NewTextHandler(&log, nil))}
+	const search = "/api/v1/directory-groups?source=default&q="
+	h := checkContract(t, Handler(o))
+	expect(t, "search without a directory", call(t, h, admin, "GET", search+"ab", ""), 404, "not_found")
+	expect(t, "add without a directory", call(t, h, admin, "POST", "/api/v1/groups", `{"name":"ldap:g1"}`), 422, "invalid")
+
+	l := &ldap{user: directory.User{ID: "ann", Name: "Ann"}, names: map[string]string{"g1": "Lab operators", "g2": "Lab operators", "g3": "Lab visitors", "g4": "local:lab"}}
+	withDirectory(t, db, l, access.Provider{Issuer: "i"})
+	if _, err := access.Identify(t.Context(), db, auth.Token{Issuer: "d1", Claim: "entryUUID", Prefix: "ldap:", Subject: "ann", Name: "Ann", Groups: []string{"ldap:g3"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	var answered *signin.Users
+	o.DirectoryUsers = func() *signin.Users { return answered }
+	h = checkContract(t, Handler(o))
+	expect(t, "search before the first answer", call(t, h, admin, "GET", search+"ab", ""), 503, "unavailable")
+	expect(t, "add before the first answer", call(t, h, admin, "POST", "/api/v1/groups", `{"name":"ldap:g1"}`), 503, "unavailable")
+	answered = signin.New(signin.Settings{DB: db, Directory: passwords{l}, Provider: access.Provider{Issuer: "d1", Claim: "entryUUID", Prefix: "ldap:", Directory: true}, Errors: &metrics.Counter{}, Log: o.Log})
+
+	for _, path := range []string{"/api/v1/directory-groups?q=ab", "/api/v1/directory-groups?source=other&q=ab", "/api/v1/directory-groups?source=default", search + "a"} {
+		expect(t, path, call(t, h, admin, "GET", path, ""), 400, "bad_request")
+	}
+	expect(t, "somebody else", call(t, h, "bob", "GET", search+"ab", ""), 403, "forbidden")
+	expect(t, "somebody else adds", call(t, h, "bob", "POST", "/api/v1/groups", `{"name":"ldap:g1"}`), 403, "forbidden")
+
+	add := func(what, body string, status int, code string, headers ...string) answer {
+		t.Helper()
+		a := call(t, h, admin, "POST", "/api/v1/groups", body, headers...)
+		expect(t, what, a, status, code)
+		return a
+	}
+	first := add("the name of the directory", `{"name":"ldap:g1"}`, 201, "", "Idempotency-Key", "one")
+	if text(first, "display_name") != "Lab operators" || text(first, "name") != "ldap:g1" {
+		t.Errorf("added: %s", first.Body)
+	}
+	if again := add("the same request", `{"name":"ldap:g1"}`, 201, "", "Idempotency-Key", "one"); again.Body.String() != first.Body.String() {
+		t.Errorf("repeated: %s", again.Body)
+	}
+	add("again", `{"name":"ldap:g1"}`, 409, "already_exists")
+	for _, tt := range []struct{ what, body, field string }{
+		{"a name that is taken", `{"name":"ldap:g2"}`, "display_name"},
+		{"a name that is not allowed", `{"name":"ldap:g4"}`, "display_name"},
+		{"not in the directory", `{"name":"ldap:g9"}`, "name"},
+	} {
+		if a := add(tt.what, tt.body, 422, "invalid"); !strings.Contains(a.Body.String(), `"field":"`+tt.field+`"`) {
+			t.Errorf("%s: %s", tt.what, a.Body)
+		}
+	}
+	add("another display name", `{"name":"ldap:g2","display_name":"Night shift"}`, 201, "")
+
+	want := `{"items":[{"name":"ldap:g1","display_name":"Lab operators","place":"OU=Lab,DC=example","added":true},{"name":"ldap:g3","display_name":"Lab visitors","place":"OU=Lab,DC=example","added":false}],"more":false}`
+	l.set(func() { delete(l.names, "g2") })
+	if a := call(t, h, admin, "GET", search+"Lab", ""); a.Code != 200 || strings.TrimSpace(a.Body.String()) != want {
+		t.Errorf("search: %d %s", a.Code, a.Body)
+	}
+	if a := call(t, h, admin, "GET", search+"many", ""); a.Code != 200 || strings.TrimSpace(a.Body.String()) != `{"items":[],"more":true}` {
+		t.Errorf("no groups: %d %s", a.Code, a.Body)
+	}
+	add("a group from a sign-in", `{"name":"ldap:g3"}`, 201, "")
+
+	l.set(func() { l.err = directory.ErrNoAnswer })
+	expect(t, "search without an answer", call(t, h, admin, "GET", search+"Lab", ""), 503, "unavailable")
+	add("no answer", `{"name":"ldap:g5"}`, 503, "unavailable")
+	add("a group of another provider", `{"name":"staff"}`, 201, "")
+	l.set(func() { l.err, l.names["old"] = nil, "Old" })
+	dbtest.AsOwner(t, db, "INSERT INTO sources (issuer, former_prefix, directory) VALUES ('d0', 'ldap:', true)")
+	dbtest.AsOwner(t, db, "INSERT INTO groups (name, id, seen, directory, added) VALUES ('ldap:old', 'grp_old', true, 'd0', false)")
+	add("of the previous directory", `{"name":"ldap:old"}`, 409, "previous_directory")
+	if got := strings.Count(log.String(), "cannot be"); got != 4 {
+		t.Errorf("%d errors in the log: %s", got, log.String())
+	}
+}
+
+// A directory that replaces another one is in use as soon as one of its groups is added.
+func TestAddAGroupOfANewDirectory(t *testing.T) {
+	db := dbtest.New(t)
+	if _, err := access.Init(t.Context(), db, "admins", operator); err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return policy.Init(t.Context(), tx, operator) }); err != nil {
+		t.Fatal(err)
+	}
+	l := &ldap{names: map[string]string{"g2": "New", "old": "Old"}}
+	withDirectory(t, db, l, access.Provider{Issuer: "i"})
+	dbtest.AsOwner(t, db, "INSERT INTO groups (name, id, seen, directory) VALUES ('ldap:old', 'grp_old', true, 'd1')")
+	d2 := access.Provider{Issuer: "d2", Claim: "entryUUID", Prefix: "ldap:", Directory: true}
+	if _, err := access.UseProviders(t.Context(), db, nil, operator, access.Provider{Issuer: "i"}, d2); err != nil {
+		t.Fatal(err)
+	}
+	users := signin.New(signin.Settings{DB: db, Directory: passwords{l}, Provider: d2, Errors: &metrics.Counter{}, Log: slog.New(slog.DiscardHandler)})
+	h := checkContract(t, Handler(Options{DB: db, Submissions: files(db), Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), DirectoryUsers: func() *signin.Users { return users }}))
+	a := call(t, h, admin, "POST", "/api/v1/groups", `{"name":"ldap:g2"}`)
+	expect(t, "a copy", a, 409, "previous_directory")
+	if !strings.Contains(text(a, "message"), "packstation move-sign-in") {
+		t.Errorf("message: %s", a.Body)
+	}
+	l.set(func() { delete(l.names, "old") })
+	expect(t, "another directory", call(t, h, admin, "POST", "/api/v1/groups", `{"name":"ldap:g2"}`), 201, "")
 }

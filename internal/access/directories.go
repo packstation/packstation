@@ -76,6 +76,28 @@ func GroupsToSearch(ctx context.Context, db querier, p Provider) ([]string, erro
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// IsSuccessor reports whether p was found by the last start and has not replaced the previous directory yet, see TakeOver.
+func IsSuccessor(ctx context.Context, db rower, p Provider) (is bool, err error) {
+	if err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM sources WHERE prefix = $1 AND successor = $2)", p.Prefix, p.Issuer).Scan(&is); err != nil {
+		return false, fmt.Errorf("read the directory: %w", err)
+	}
+	return is, nil
+}
+
+// AddedGroups returns which of these groups of a directory an admin has added.
+func AddedGroups(ctx context.Context, db querier, p Provider, names []string) (map[string]bool, error) {
+	rows, err := db.Query(ctx, "SELECT name FROM groups WHERE name = ANY ($1) AND directory = $2 AND added", names, p.Issuer)
+	if err != nil {
+		return nil, fmt.Errorf("read the groups of the directory: %w", err)
+	}
+	added := map[string]bool{}
+	var name string
+	if _, err := pgx.ForEachRow(rows, []any{&name}, func() error { added[name] = true; return nil }); err != nil {
+		return nil, fmt.Errorf("read the groups of the directory: %w", err)
+	}
+	return added, nil
+}
+
 // TakeOver gives the prefix to a directory that replaces another one, with everything that Replace does. It does nothing if
 // the directory has it already. Only the directory that the last start has found can get it, so a server that still runs with
 // the old one cannot take it back.
