@@ -115,13 +115,13 @@ slow_clients() (
     options+=(--sysctl "net.ipv4.$buffer=$(inside gate cat "/proc/sys/net/ipv4/$buffer" | tr '\t' ' ')")
   done
   "$ENGINE" network create --internal "$net" >/dev/null
-  "$ENGINE" run -d --name "$net-main" --network "$net" --network-alias main --entrypoint nc "$clamav_image" -lk -p 9443 -e cat /dev/zero >/dev/null
+  "$ENGINE" run -d --name "$net-main" --memory 256m --network "$net" --network-alias main --entrypoint nc "$clamav_image" -lk -p 9443 -e cat /dev/zero >/dev/null
   "$ENGINE" run -d --name "$net-gate" --network "$net" --network-alias gate --memory "$memory" --memory-swap "$memory" "${options[@]}" \
     -e PACKSTATION_WORKER_URL=https://main:9443 "$image" gate >/dev/null
   sleep 1
   # All at once, which needs the most memory. nc as main drops some of them, so a client connects again until all are open, also at the end.
   # shellcheck disable=SC2016 # the shell in the container has the variables
-  open=$("$ENGINE" run --rm --network "$net" --entrypoint sh "$clamav_image" -c '
+  open=$("$ENGINE" run --rm --memory 256m --network "$net" --entrypoint sh "$clamav_image" -c '
     open() { netstat -tn | grep -c ":9443 *ESTABLISHED"; }
     i=0; while [ $i -lt 64 ]; do while :; do nc gate 9443 -e cat /dev/zero 2>/dev/null; sleep 1; done & i=$((i + 1)); done
     all() { i=0; while [ $i -lt 20 ] && [ "$(open)" -lt 64 ]; do sleep 1; i=$((i + 1)); done; }
