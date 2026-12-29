@@ -44,7 +44,7 @@ var errExpired = errors.New("the release has expired")
 // until ctx ends.
 func (m *Releases) Run(ctx context.Context) {
 	var all sync.WaitGroup
-	all.Go(func() { m.copyAll(ctx) })
+	all.Go(func() { m.CopyAll(ctx) })
 	all.Go(func() { m.followPolicy(ctx) })
 	all.Go(func() {
 		submission.Every(ctx, expireInterval, m.Log, "cannot record the end of releases", func(ctx context.Context) error {
@@ -61,7 +61,8 @@ func (m *Releases) Run(ctx context.Context) {
 	all.Wait()
 }
 
-func (m *Releases) copyAll(ctx context.Context) {
+// CopyAll is the part of Run that copies files.
+func (m *Releases) CopyAll(ctx context.Context) {
 	holder := "main-" + rand.Text()
 	slots := make(chan struct{}, parallel)
 	var running sync.WaitGroup
