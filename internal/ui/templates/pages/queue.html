@@ -1,14 +1,22 @@
 {{define "content"}}{{with .Page}}<div class="page-head"><h1>Shipments</h1>{{with .From}}<p class="muted">Uploads from {{.}}</p>{{end}}</div>
 <nav class="tabs" aria-label="Files by state">{{range .Tabs}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}{{with .Count}} <span class="value">{{.}}</span>{{end}}</a>{{end}}</nav>
-<form class="filters" role="search" action="{{.Tab.Path}}">
+{{if .Tab.Paused}}{{if .Releases}}<p>They could have been revoked since the backup</p>{{end}}
+{{else}}<form class="filters" role="search" action="{{.Tab.Path}}">
   <div class="field"><label for="file">Filename or full SHA-256</label><input class="input" id="file" name="file" type="search" enterkeyhint="search" autocomplete="off" maxlength="255" value="{{.Search.file}}"></div>
   <div class="field"><label for="group">Uploader's group</label><input class="input" id="group" name="group" type="search" enterkeyhint="search" autocomplete="off" maxlength="255" value="{{.Search.group}}"></div>
   {{if .Tab.All}}<div class="field"><label for="state">State</label><select class="input" id="state" name="state"><option value="">Any</option>
 {{- range .States}}<option value="{{.ID}}"{{if eq .ID $.Page.Search.state}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>{{end}}
   <div class="row"><button class="btn btn-primary" type="submit">Search</button>{{if .Searching}}<a class="btn" href="{{.Tab.Path}}">Clear</a>{{end}}</div>
-</form>
+</form>{{end}}
 {{if .Groups}}<h2>Several groups match</h2>
 <ul class="choose">{{range .Groups}}<li><a href="{{.Link}}">{{.Name}}</a>{{with .Value}}<small class="value">{{visible .}}</small>{{end}}</li>{{end}}</ul>
+{{else if .Releases}}<table class="table rows"><caption class="vh">Paused releases, newest first</caption>
+<thead><tr><th scope="col" class="w-file">File</th><th scope="col">Uploaded by</th><th scope="col">Released by</th><th scope="col">For</th><th scope="col">Until</th></tr></thead><tbody>
+{{range .Releases}}<tr><td><a class="row-link" href="{{.File}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a><small class="value">{{.Size}}</small></td>
+<td data-label="Uploaded by"><span>{{if eq .Uploader.ID $.Me.ID}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{end}}</span></td>
+<td data-label="Released by"><span>{{with .By}}{{if eq .ID $.Me.ID}}You{{else}}{{visible .Name}}{{end}}{{else}}Policy{{end}}<small class="value">{{at .At}}</small></span></td>
+<td data-label="For"><span>{{.For}}</span></td><td data-label="Until"><span>{{until .Ends}}</span></td></tr>
+{{end}}</tbody></table>
 {{else if .Files}}<table class="table rows" data-live><caption class="vh">{{.Tab.Name}}, {{if .Tab.Waiting}}oldest{{else}}newest{{end}} upload first</caption>
 <thead><tr><th scope="col" class="w-file">File</th>{{if .Tab.Waiting}}<th scope="col">Scan</th><th scope="col">Uploaded by</th><th scope="col">Requested for</th><th scope="col" class="w-wait end">Waiting</th>
 {{- else if .Tab.All}}<th scope="col" class="w-sides" colspan="2">State</th><th scope="col">Uploaded by</th><th scope="col" class="w-mid end">Uploaded</th>
@@ -19,7 +27,7 @@
 {{- else}}<td data-label="State"><span>{{template "state" .Condition}}{{with .Soon}}<small><span class="t-wait">Cancelled in {{.}}</span></small>{{end}}</span></td><td{{if .Reason}} data-label="Went wrong"{{end}}>{{with .Reason}}<span>{{visible .}}</span>{{end}}</td>{{template "uploader" .}}<td class="end">{{if .Again}}<form method="post" action="{{.Address}}/retry"><input type="hidden" name="back" value="{{$.Page.Here}}"><button class="btn" type="submit">{{.Again}}<span class="vh">: {{visible .Name}}</span></button></form>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table>
 {{else if .Searching}}<div class="blank"><h2>Nothing found</h2>{{with .Everywhere}}<a class="btn" href="{{.}}">Search all files</a>{{end}}</div>
-{{else}}<div class="blank"><h2>{{if .Tab.Waiting}}Nothing to release{{else if .Tab.All}}No files yet{{else}}Nothing to retry{{end}}</h2></div>{{end}}
+{{else}}<div class="blank"><h2>{{if .Tab.Waiting}}Nothing to release{{else if .Tab.All}}No files yet{{else if .Tab.Paused}}Nothing is paused{{else}}Nothing to retry{{end}}</h2></div>{{end}}
 {{if or .Older .Newest}}<p class="foot">{{if .Newest}}<a class="btn" href="{{.Newest}}">{{if .Tab.Waiting}}Oldest{{else}}Newest{{end}} files</a>{{end}}{{if .Older}}<a class="btn older" href="{{.Older}}">{{if .Tab.Waiting}}Newer{{else}}Older{{end}} files</a>{{end}}</p>{{end}}{{end}}{{end}}
 
 {{define "uploader"}}<td data-label="Uploaded by"><span>{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}<small>{{.}}</small>{{end}}</span></td>{{end}}

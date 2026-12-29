@@ -15,6 +15,7 @@ type release struct {
 	ID           string `json:"id"`
 	Status       string `json:"status"`
 	Downloadable bool   `json:"downloadable"`
+	Confirmable  bool   `json:"confirmable"`
 	Name         string `json:"filename"`
 	Bytes        int64  `json:"bytes"`
 	Digest       struct {
@@ -170,12 +171,15 @@ func (u *ui) download(v *visit) error {
 		return u.drawDownloads(v, no.Status, fmt.Sprintf("Not downloaded, %d of your downloads are running", no.Limit.Max))
 	case no.Status == http.StatusServiceUnavailable:
 		return u.drawDownloads(v, no.Status, "Not downloaded, try again later")
-	case no.Status != http.StatusGone && no.Status != http.StatusForbidden:
+	case no.Status != http.StatusGone && no.Status != http.StatusForbidden && no.Code != "release_paused":
 		return no
 	}
 	var file release
 	if err := v.call(http.MethodGet, path, nil, &file); err != nil {
 		return err
+	}
+	if no.Code == "release_paused" {
+		return u.drawDownloads(v, no.Status, visible(file.Name)+" is paused. A releaser has to confirm it.")
 	}
 	if no.Status == http.StatusForbidden {
 		return u.drawDownloads(v, no.Status, visible(file.Name)+" was not released to you")
@@ -191,6 +195,11 @@ type released struct {
 	Where  []row  // not where it has been removed
 	Open   bool   // for a download now
 	Revoke bool   // it can be revoked
+
+	Paused  bool // since a restore
+	Confirm bool // the person who asks can end the pause
+	Own     bool // it is their upload: they need a reason, or somebody else
+	Another bool // only somebody else can end the pause
 }
 
 // released reads the release of a file. It is nil if there is none that this person may see.
@@ -210,6 +219,13 @@ func (v *visit) released(f file) (*released, error) {
 	if r.Status != "revoked" {
 		out.Until = v.until(r.Ends)
 	}
+	if out.Paused = r.Status == "paused"; out.Paused {
+		releaser := v.me.can("submissions:release")
+		out.Own = f.own() || f.Uploader.ID == v.me.ID
+		out.Confirm = releaser && r.Confirmable
+		out.Another = releaser && out.Own && !r.Confirmable
+		r.Places = nil // it is available nowhere
+	}
 	for _, p := range r.Places {
 		if p.Removed != nil {
 			continue
@@ -225,7 +241,7 @@ func (v *visit) released(f file) (*released, error) {
 		}
 		out.Where = append(out.Where, row{Name: place(p.Name), State: &state})
 	}
-	out.Revoke = r.Status == "active" && v.me.can("releases:revoke") && v.me.Uploads.covers(f)
+	out.Revoke = (r.Status == "active" || out.Paused) && v.me.can("releases:revoke") && v.me.Uploads.covers(f)
 	return out, nil
 }
 

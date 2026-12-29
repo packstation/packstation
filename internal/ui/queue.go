@@ -21,18 +21,25 @@ type queueTab struct {
 	Count  string   // of the files in it
 	states []string // none: all
 	oldest bool     // first
+	paused bool     // releases, not files in a state
 }
 
 // Waiting reports whether the files wait for a decision.
 func (t queueTab) Waiting() bool { return t.oldest }
 
 // All reports whether the tab has files in every state.
-func (t queueTab) All() bool { return t.states == nil }
+func (t queueTab) All() bool { return t.states == nil && !t.paused }
+
+// Paused reports whether the tab has the releases that wait for a confirmation after a restore.
+func (t queueTab) Paused() bool { return t.paused }
+
+const pausedPath = "/queue/paused"
 
 func queueTabs() []queueTab {
 	return []queueTab{
 		{link: link{Name: "Waiting for release", Path: "/queue"}, states: []string{"PENDING_RELEASE"}, oldest: true},
 		{link: link{Name: "Needs a retry", Path: "/queue/retry"}, states: []string{"INSPECTION_FAILED", "RELEASE_FAILED"}},
+		{link: link{Name: "Paused", Path: pausedPath}, paused: true},
 		{link: link{Name: "All files", Path: "/queue/all"}},
 	}
 }
@@ -89,6 +96,7 @@ type queuePage struct {
 	States        []action
 	Groups        []choice // the search fits several
 	Files         []queued
+	Releases      []pausedRelease // instead of files
 	Older, Newest string
 	Everywhere    string // the same search in all files
 	Here          string // this page, to come back to
@@ -106,6 +114,7 @@ func (u *ui) showQueue(v *visit) error {
 
 	var found struct {
 		Counts map[string]int `json:"counts"`
+		Paused int            `json:"paused_releases"`
 	}
 	if err := v.call(http.MethodGet, "/api/v1/submissions/counts?releasable=true", nil, &found); err != nil {
 		return err
@@ -118,9 +127,16 @@ func (u *ui) showQueue(v *visit) error {
 		for _, state := range t.states {
 			n += found.Counts[state]
 		}
+		if t.paused {
+			n = found.Paused
+		}
 		page.Tabs[i].Count = strconv.Itoa(n)
 	}
 	page.Tab, page.Here = page.Tabs[at], v.r.URL.RequestURI()
+	page.Tabs = slices.DeleteFunc(page.Tabs, func(t queueTab) bool { return t.paused && !t.Current && found.Paused == 0 }) // most sites never see it
+	if page.Tab.paused {
+		return u.showPaused(v, page)
+	}
 	for _, id := range fileStates {
 		page.States = append(page.States, action{id, stateOf(id).Text})
 	}
