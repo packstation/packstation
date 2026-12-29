@@ -20,19 +20,22 @@ Packstation isn't a long-term storage. It deletes a file some time after its rel
 |---|---|---|
 | Database | `pg_dump`, see below | Users, rights, policies and audit events are lost |
 | Files | Volumes `quarantine` and `release` | Released files are lost |
-| CA for workers | Volume `keys` | [Every worker has to join again](workers.md#replace-the-ca) |
-| Key for local users | `secrets/central/local-key`, or the Secret `packstation-local-key` on Kubernetes | All local users need a new setup code |
-| Settings | Directory `site` without `secrets/central/local-key`, or `values.yaml` and the other Secrets on Kubernetes | You have to set up the address, the sign-in, the certificate and your own changes again |
+| CA for workers | `ca.pem` in the volume `keys` | [Every worker has to join again](workers.md#replace-the-ca) |
+| Key for local users | `local.key` in the volume `keys`, or the Secret `packstation-local-key` on Kubernetes | [All local users need a new setup code](sign-in.md#if-the-key-is-lost) |
+| Settings | Directory `site`, or `values.yaml` and the other Secrets on Kubernetes | You have to set up the address, the sign-in, the certificate and your own changes again |
 
 > [!WARNING]
-> Keep the two keys in another place than the database. Together, `local-key` and the database contain the second factor of every local user. `site/secrets` also contains the private key of the certificate and the client secret, so protect its backup too.
+> Keep the two keys in another place than the database. Together, the key for local users and the database contain the second factor of every local user. `site/secrets` also contains the private key of the certificate and the client secret, so protect its backup too.
 
 Back up the database first, and the files after it. This way, the backup contains every file that the database references.
 
 ```bash
-umask 077 # only you can read the new file
+umask 077 # only you can read the new files
 docker compose exec -T database pg_dump -Fc packstation > packstation.dump
+docker compose cp central:/var/lib/packstation/keys keys # move it to another place than the database
 ```
+
+With `podman kube play`, use `podman cp packstation-central-packstation:/var/lib/packstation/keys keys` for the keys.
 
 ### Back up on Kubernetes
 
@@ -63,7 +66,7 @@ Back up the database first, and the files after it. Packstation can keep running
 
 A restored database is out of date: users that you blocked after the backup can sign in again, and revoked tokens work again. In restore mode, only admins can use Packstation until you have repeated these changes. You need the [exported audit events](audit-events.md#export-events) and `jq`.
 
-On a new host, first copy the backup of `site` and the `deploy` of the same version to it, and save `local-key` in `site/secrets/central` again.
+On a new host, first copy the backup of `site` and the `deploy` of the same version to it.
 
 1. **Restore the database** into an empty volume. Remove the containers first, so that a reboot does not start `central` too early:
 
@@ -73,7 +76,12 @@ On a new host, first copy the backup of `site` and the `deploy` of the same vers
     docker compose exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
     ```
 
-    Restore the other volumes too. Use the newest copy of the two keys.
+    Restore the other volumes too. Use the newest copy of the two keys. This command copies `keys` into its volume and sets the owner. With `podman kube play`, the volume is `packstation-keys`:
+
+    ```bash
+    docker run --rm -v packstation_keys:/new -v "$PWD/keys:/old:ro,z" busybox \
+      sh -c 'cp /old/* /new/ && chown -R 65532:65532 /new && chmod 600 /new/*'
+    ```
 
 2. **Turn on restore mode** before you start `central`:
 

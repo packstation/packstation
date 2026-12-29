@@ -23,6 +23,7 @@ import (
 	"github.com/packstation/packstation/internal/config"
 	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/directory"
+	"github.com/packstation/packstation/internal/local"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/release"
@@ -77,7 +78,7 @@ func newInitCommand() *cobra.Command {
 	cmd := hostCommand(&cobra.Command{
 		Use:   "init (--admin-group NAME | --admin-user NAME)",
 		Short: "prepare a new installation",
-		Long:  "Create the default policy, and the CA for workers if keysDir is set, and grant the admin role to a group of the identity provider, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy and CA.",
+		Long:  "Create the default policy, and the CA for workers and the key for local users if keysDir is set, and grant the admin role to a group of the identity provider, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy, CA and key.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if group == "" && name == "" {
@@ -102,11 +103,7 @@ func newInitCommand() *cobra.Command {
 			if err := policy.Init(ctx, tx, by); err != nil {
 				return err
 			}
-			registered, err := component.Any(ctx, tx)
-			if err != nil {
-				return err
-			}
-			keys, err = initKeys(cfg.KeysDir, registered) // last, because it cannot be rolled back
+			keys, err = createKeys(ctx, tx, cfg) // last, because it cannot be rolled back
 			return err
 		})
 		if errors.Is(err, access.ErrUsernameTaken) {
@@ -119,9 +116,7 @@ func newInitCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if keys != "" {
-			fmt.Fprintln(cmd.OutOrStdout(), keys)
-		}
+		fmt.Fprint(cmd.OutOrStdout(), keys)
 		if name != "" {
 			fmt.Fprintf(cmd.OutOrStdout(), "the local user %q (%s) is an admin now (%s)\n", name, g.User.ID, g.ID)
 			showSetupCode(cmd, code)
@@ -162,11 +157,46 @@ func rememberProvider(ctx context.Context, tx pgx.Tx, cfg config.Config, group s
 	return nil
 }
 
-// initKeys creates the CA for workers and Substations, and says what it did. It keeps a CA that is there.
-func initKeys(dir string, registered bool) (string, error) {
-	if dir == "" {
+// createKeys creates the files in keysDir that are not there yet, and says what it did.
+func createKeys(ctx context.Context, tx pgx.Tx, cfg config.Config) (said string, err error) {
+	if cfg.KeysDir == "" {
 		return "", nil
 	}
+	registered, err := component.Any(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	if said, err = initKeys(cfg.KeysDir, registered); err != nil || cfg.Auth.Local.KeyFile != "" {
+		return said + "\n", err
+	}
+	names, err := local.NeedKey(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	key, err := initLocalKey(filepath.Join(cfg.KeysDir, local.KeyFile), names)
+	return said + "\n" + key + "\n", err
+}
+
+// initLocalKey creates the key for local users, and says what it did. It keeps a key that is there. names are the users who
+// need the one from before.
+func initLocalKey(path string, names []string) (string, error) {
+	if _, err := os.Stat(path); len(names) > 0 && errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%s is missing, but local users have an authenticator app: restore it from your backup. If it is lost, run packstation setup-code for each of them, and then packstation ca create: %s", path, strings.Join(names, ", "))
+	}
+	switch err := local.CreateKey(path); {
+	case err == nil:
+		return "created the key for local users: " + path, nil
+	case !errors.Is(err, fs.ErrExist):
+		return "", fmt.Errorf("keysDir: %w", err)
+	}
+	if _, err := local.ReadKey(path); err != nil {
+		return "", fmt.Errorf("keysDir: %w", err)
+	}
+	return "kept the key for local users: " + path, nil
+}
+
+// initKeys creates the CA for workers and Substations, and says what it did. It keeps a CA that is there.
+func initKeys(dir string, registered bool) (string, error) {
 	path := filepath.Join(dir, pki.File)
 	if _, err := os.Stat(path); registered && errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("%s is missing, but workers are registered: restore it from your backup, or run packstation ca replace, and every worker has to join again", path)
@@ -190,26 +220,22 @@ func newCACommand() *cobra.Command {
 	}
 	cmd.AddCommand(hostCommand(&cobra.Command{
 		Use:   "create",
-		Short: "create the CA for workers, unless there is one",
-		Long:  "Create the CA for workers in keysDir, or keep the one that is there. packstation init does this too.\nUse it if packstation serve has to start before packstation init, for example in an init container.\nRun it after packstation migrate, as the user that runs Packstation.",
+		Short: "create the CA for workers and the key for local users, unless they are there",
+		Long:  "Create the CA for workers and the key for local users in keysDir, or keep the ones that are there. The key is not created if auth.local.keyFile is set. packstation init does this too.\nUse it if packstation serve has to start before packstation init, for example in an init container.\nRun it after packstation migrate, as the user that runs Packstation.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, _ audit.Source, _ []string) error {
 		if cfg.KeysDir == "" {
 			return errors.New("keysDir is not set")
 		}
-		var registered bool
+		var keys string
 		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
-			registered, err = component.Any(ctx, tx)
+			keys, err = createKeys(ctx, tx, cfg)
 			return err
 		})
 		if err != nil {
 			return err
 		}
-		keys, err := initKeys(cfg.KeysDir, registered)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintln(cmd.OutOrStdout(), keys)
+		fmt.Fprint(cmd.OutOrStdout(), keys)
 		return nil
 	}), hostCommand(&cobra.Command{
 		Use:   "replace",

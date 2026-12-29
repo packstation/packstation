@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/attempts"
 	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/session"
 )
 
@@ -37,7 +39,7 @@ var (
 	// ErrSetupCode means that a setup code is unknown, used or too old, or that the user is blocked.
 	ErrSetupCode = errors.New("the setup code is not valid")
 
-	errOtherKey = errors.New("the second factor cannot be decrypted: auth.local.keyFile is not the key it was stored with")
+	errOtherKey = errors.New("the second factor cannot be decrypted: the key in auth.local.keyFile, or in keysDir, is not the one it was stored with")
 )
 
 // RefusedError is a failed sign-in. The reason is only for the log and the audit trail.
@@ -69,6 +71,22 @@ type Users struct {
 	now      func() time.Time
 	attempts *attempts.Memory
 	hashing  places
+}
+
+// KeyFile is the name of the key in keysDir.
+const KeyFile = "local.key"
+
+// CreateKey writes a new key that ReadKey can read. It never replaces a file: the error is then fs.ErrExist.
+func CreateKey(path string) error {
+	key := make([]byte, 32)
+	_, _ = rand.Read(key) // it never fails
+	return pki.CreatePrivate(path, []byte(base64.StdEncoding.EncodeToString(key)+"\n"))
+}
+
+// NeedKey returns the usernames whose second factor is encrypted with the key.
+func NeedKey(ctx context.Context, tx pgx.Tx) ([]string, error) {
+	rows, _ := tx.Query(ctx, "SELECT u.subject FROM local_users l JOIN users u ON u.id = l.user_id WHERE l.secret IS NOT NULL OR l.setup_secret IS NOT NULL ORDER BY 1")
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // ReadKey reads the key for the secrets of the second factors: 32 random bytes as base64.

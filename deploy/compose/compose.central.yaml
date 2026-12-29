@@ -37,7 +37,6 @@ services:
       PACKSTATION_LISTEN: unix:///run/packstation/http.sock
       PACKSTATION_INTERNAL_LISTEN: ":9443"
       PACKSTATION_KEYS_DIR: /var/lib/packstation/keys
-      PACKSTATION_LOCAL_KEY_FILE: /etc/packstation/secrets/local-key
       PACKSTATION_QUARANTINE_PATH: /var/lib/packstation/quarantine
       PACKSTATION_RELEASE_PATH: /var/lib/packstation/release
       PACKSTATION_DATABASE_URL: *database-url

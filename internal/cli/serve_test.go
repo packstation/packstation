@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -34,6 +33,7 @@ import (
 	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/config"
 	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/local"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/policy"
 )
@@ -159,14 +159,11 @@ func TestMigrateAndServe(t *testing.T) {
 // The groups in the database belong to another provider. Then its people cannot sign in, and everybody else can.
 func TestServeWithAnotherIssuer(t *testing.T) {
 	server, owner := dbtest.Empty(t)
-	addr, metrics, key := freeAddress(t), freeAddress(t), filepath.Join(t.TempDir(), "local.key")
-	if err := os.WriteFile(key, []byte(base64.StdEncoding.EncodeToString(make([]byte, 32))), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	addr, metrics, keys := freeAddress(t), freeAddress(t), t.TempDir()
 	for name, value := range map[string]string{
 		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "QUARANTINE_PATH": t.TempDir(), "RELEASE_PATH": t.TempDir(), "LISTEN": addr, "METRICS_LISTEN": metrics,
 		"OIDC_ISSUER": "https://new.example", "OIDC_API_AUDIENCES": "packstation", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "UI_PUBLIC_URL": "https://p.example",
-		"LOCAL_ENABLED": "true", "LOCAL_KEY_FILE": key, "TRUSTED_PROXIES": "127.0.0.1",
+		"LOCAL_ENABLED": "true", "KEYS_DIR": keys, "INTERNAL_LISTEN": freeAddress(t), "TRUSTED_PROXIES": "127.0.0.1",
 	} {
 		t.Setenv("PACKSTATION_"+name, value)
 	}
@@ -180,6 +177,15 @@ func TestServeWithAnotherIssuer(t *testing.T) {
 	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
 	if _, err := conn.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://old.example', '', 'sub'); INSERT INTO users (id, issuer, claim, subject) VALUES ('usr_1', 'https://old.example', 'sub', 'ada')"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := pki.Create(filepath.Join(keys, pki.File), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "serve"); err == nil || !strings.Contains(err.Error(), "local.key") || !strings.Contains(err.Error(), "Run packstation ca create") {
+		t.Fatalf("without the key for local users: %v", err)
+	}
+	if out, err := run(t, "ca", "create"); err != nil {
+		t.Fatalf("ca create: %v\n%s", err, out)
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	logs := &lockedBuffer{}
@@ -865,7 +871,7 @@ func TestHostCommands(t *testing.T) {
 		{"init", "admin-group", false},
 		{"init --admin-group grp_K5XJDQ7RZT2WNVH3MBYCPLF6GA", "this is an ID", false},
 		// The attempt before it failed and created nothing, else this one would keep the CA.
-		{"init --admin-group admins", "created the internal CA: " + filepath.Join(os.Getenv("PACKSTATION_KEYS_DIR"), "ca.pem") + "\nmembers of the group \"admins\" are admins now", true},
+		{"init --admin-group admins", "created the internal CA: " + filepath.Join(os.Getenv("PACKSTATION_KEYS_DIR"), "ca.pem") + "\ncreated the key for local users: " + filepath.Join(os.Getenv("PACKSTATION_KEYS_DIR"), "local.key") + "\nmembers of the group \"admins\" are admins now", true},
 		{"init --admin-group others", "already is an admin", false},
 		{"init --admin-user jane", "already is an admin", false},
 		{"!DELETE FROM grants", "", true},
@@ -1128,7 +1134,7 @@ func TestCreateCA(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, pki.File)
 	t.Setenv("PACKSTATION_KEYS_DIR", dir)
-	if out, err := run(t, "ca", "create"); err != nil || out != "created the internal CA: "+path+"\n" {
+	if out, err := run(t, "ca", "create"); err != nil || out != "created the internal CA: "+path+"\ncreated the key for local users: "+filepath.Join(dir, "local.key")+"\n" {
 		t.Fatalf("the first time: %q, %v", out, err)
 	}
 	first, err := pki.Load(path)
@@ -1169,9 +1175,6 @@ func TestCreateCA(t *testing.T) {
 }
 
 func TestInitKeys(t *testing.T) {
-	if said, err := initKeys("", true); said != "" || err != nil {
-		t.Errorf("without a directory: %q, %v", said, err)
-	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ca.pem")
 	if _, err := initKeys(dir, true); err == nil || !strings.Contains(err.Error(), "restore it from your backup") {
@@ -1189,6 +1192,79 @@ func TestInitKeys(t *testing.T) {
 	}
 	if _, err := initKeys(path, false); err == nil || !strings.Contains(err.Error(), "keysDir") {
 		t.Errorf("a file as the directory: %v", err)
+	}
+}
+
+func TestCreateLocalKey(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "local.key")
+	t.Setenv("PACKSTATION_KEYS_DIR", dir)
+	t.Setenv("PACKSTATION_INTERNAL_LISTEN", freeAddress(t))
+	if _, err := run(t, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PACKSTATION_LOCAL_KEY_FILE", filepath.Join(dir, "another.key"))
+	if out, err := run(t, "ca", "create"); err != nil || strings.Contains(out, "local users") {
+		t.Errorf("with keyFile: %q, %v", out, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("with keyFile, there is a key in keysDir: %v", err)
+	}
+	t.Setenv("PACKSTATION_LOCAL_KEY_FILE", "")
+	if out, err := run(t, "init", "--admin-user", "jane"); err != nil || !strings.Contains(out, "created the key for local users: "+path+"\n") {
+		t.Fatalf("init: %q, %v", out, err)
+	}
+	first, err := local.ReadKey(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the mode of the key: %v, %v", info.Mode(), err)
+	}
+	if out, err := run(t, "ca", "create"); err != nil || !strings.Contains(out, "kept the key for local users: "+path+"\n") {
+		t.Errorf("again: %q, %v", out, err)
+	}
+	if now, err := local.ReadKey(path); err != nil || !bytes.Equal(now, first) {
+		t.Errorf("again: another key, %v", err)
+	}
+
+	conn, err := pgx.Connect(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	for what, change := range map[string]string{
+		"a second factor":              "password = 'x', secret = 'x', setup_hash = NULL, setup_expires_at = NULL",
+		"a second factor in the setup": "setup_secret = 'x'",
+	} {
+		if _, err := conn.Exec(t.Context(), "UPDATE local_users SET "+change); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run(t, "ca", "create"); err == nil || !strings.Contains(err.Error(), "restore it from your backup") || !strings.HasSuffix(err.Error(), ": jane") {
+			t.Errorf("lost, with %s: %v", what, err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("lost, with %s: a file was written: %v", what, err)
+		}
+		// The way that the error names
+		if _, err := run(t, "setup-code", "jane"); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := run(t, "ca", "create"); err != nil || !strings.Contains(out, "created the key for local users") {
+			t.Errorf("after a new setup code, with %s: %q, %v", what, out, err)
+		}
+	}
+	if err := os.WriteFile(path, []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "ca", "create"); err == nil || !strings.Contains(err.Error(), "keysDir: "+path) {
+		t.Errorf("a broken key: %v", err)
 	}
 }
 

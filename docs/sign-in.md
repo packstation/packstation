@@ -169,20 +169,12 @@ If you have an identity provider, use it for everyone who has an account there. 
 ### Turn on local users
 
 1. **Set up HTTPS** and a separate host name for Packstation, as for [sign-in with a browser](#sign-in-with-a-browser).
-2. **Create a key.** Packstation encrypts the secrets of the authenticator apps with it.
-
-    ```bash
-    openssl rand -base64 32 > local.key
-    chmod 600 local.key
-    ```
-
-3. **Configure Packstation:**
+2. **Configure Packstation:**
 
     ```yaml
     auth:
       local:
         enabled: true
-        keyFile: /etc/packstation/local.key
     ui:
       publicUrl: https://packstation.example.org
     ```
@@ -191,7 +183,17 @@ If you have an identity provider, use it for everyone who has an account there. 
 
     Packstation also needs its own certificate in [`tls`](configuration.md#server), or `trustedProxies` if a reverse proxy handles HTTPS. Otherwise it does not start: all users would share the address of the proxy, and failed sign-ins of one user would block the others.
 
-4. **Back up the key,** but not together with the database. If you lose it, all local users need a new setup code.
+3. **Back up the key,** but not together with the database. Packstation encrypts the secrets of the authenticator apps with it. `packstation init` creates it as `local.key` in [`keysDir`](configuration.md#internal-port).
+
+    To use your own key, or without `keysDir`, create it with `openssl rand -base64 32` and set [`auth.local.keyFile`](configuration.md#sign-in).
+
+#### If the key is lost
+
+Packstation does not start without the key. If you have no backup:
+
+1. Run `packstation setup-code` for each local user. `packstation ca create` lists the names.
+2. Create a new key with `packstation ca create`.
+3. Start Packstation, and give each user the new setup code.
 
 ### Create a local user
 

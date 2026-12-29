@@ -166,8 +166,14 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 
 	var key []byte
 	if cfg.Auth.Local.Enabled {
-		if key, err = local.ReadKey(cfg.Auth.Local.KeyFile); err != nil {
-			return fmt.Errorf("auth.local.keyFile: %w", err)
+		if path := cfg.Auth.Local.KeyFile; path != "" {
+			if key, err = local.ReadKey(path); err != nil {
+				return fmt.Errorf("auth.local.keyFile: %w", err)
+			}
+		} else if key, err = local.ReadKey(filepath.Join(cfg.KeysDir, local.KeyFile)); errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("keysDir: %w. Run packstation ca create, or restore the file from your backup", err)
+		} else if err != nil {
+			return fmt.Errorf("keysDir: %w", err)
 		}
 	}
 	tokens := verifiers(providers, cfg.Auth.Proxy, log)

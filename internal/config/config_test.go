@@ -469,6 +469,10 @@ func TestCheckServe(t *testing.T) {
 	if err := errors.Join(onlyLocal.CheckServe(), withTLS.CheckServe()); err != nil {
 		t.Errorf("without a provider: %v", err)
 	}
+	onlyLocal.Auth.Local.KeyFile, onlyLocal.KeysDir, onlyLocal.Internal.Listen = "", "/k", ":9443"
+	if err := onlyLocal.CheckServe(); err != nil {
+		t.Errorf("local users with the key in keysDir: %v", err)
+	}
 	good.TLS = TLS{CertFile: "/c", KeyFile: "/k"}
 	good.UI.PublicURL, good.Auth.OIDC.ClientID, good.Auth.OIDC.ClientSecret, good.Auth.OIDC.Scopes = "https://p.example.org:8443", "ui", "s", scopes
 	good.TrustedProxies = []string{"10.0.0.0/8", "192.168.1.5", "2001:db8::/32", "::ffff:10.1.0.0/112", "::ffff:10.2.0.1"}
