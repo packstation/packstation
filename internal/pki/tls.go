@@ -93,7 +93,7 @@ func (ca *CA) issueCentral(now time.Time) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
-	leaf, err := ca.issue(pkix.Name{CommonName: MainName}, []string{MainName}, x509.ExtKeyUsageServerAuth, key.Public(), now)
+	leaf, err := ca.issue(pkix.Name{CommonName: CentralName}, []string{CentralName}, x509.ExtKeyUsageServerAuth, key.Public(), now)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +119,7 @@ func Component(s *tls.ConnectionState, now time.Time) (Identity, *x509.Certifica
 // used without a restart.
 func ClientTLS(ca *x509.Certificate, certificate func() (*tls.Certificate, error), now func() time.Time) *tls.Config {
 	c := base(now)
-	c.ServerName = MainName
+	c.ServerName = CentralName
 	c.RootCAs = x509.NewCertPool()
 	c.RootCAs.AddCert(ca)
 	c.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return certificate() }
@@ -130,7 +130,7 @@ func ClientTLS(ca *x509.Certificate, certificate func() (*tls.Certificate, error
 // anything is sent if Central Packstation has another one. The CA is then the last of the PeerCertificates.
 func JoinTLS(fingerprint [sha256.Size]byte, now func() time.Time) *tls.Config {
 	c := base(now)
-	c.ServerName = MainName
+	c.ServerName = CentralName
 	c.InsecureSkipVerify = true //nolint:gosec // VerifyConnection checks the same, with the CA from the fingerprint
 	c.VerifyConnection = func(s tls.ConnectionState) error {
 		if len(s.PeerCertificates) != 2 || Fingerprint(s.PeerCertificates[1]) != fingerprint {
@@ -139,7 +139,7 @@ func JoinTLS(fingerprint [sha256.Size]byte, now func() time.Time) *tls.Config {
 		roots := x509.NewCertPool()
 		roots.AddCert(s.PeerCertificates[1])
 		if _, err := s.PeerCertificates[0].Verify(x509.VerifyOptions{
-			DNSName: MainName, Roots: roots, CurrentTime: now(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			DNSName: CentralName, Roots: roots, CurrentTime: now(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		}); err != nil {
 			return err
 		}

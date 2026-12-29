@@ -25,8 +25,8 @@ const (
 	// File is the name of the file with the CA.
 	File = "ca.pem"
 
-	// MainName is in the certificate of every Central Packstation. Components check it instead of an address.
-	MainName = "packstation-main"
+	// CentralName is in the certificate of every Central Packstation. Components check it instead of an address.
+	CentralName = "packstation-central"
 
 	// Lifetime of a certificate. It is renewed once RenewBefore is left.
 	Lifetime    = 30 * 24 * time.Hour

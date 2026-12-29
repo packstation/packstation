@@ -304,7 +304,7 @@ func TestClientsOfTheInternalPort(t *testing.T) {
 		"not valid yet":          show(ca.client(t, worker, start.Add(time.Hour))),
 		"an ECDSA key":           show(ca.foreign(t, x509.ExtKeyUsageClientAuth, "", ec)),
 		"a smaller key":          show(ca.foreign(t, x509.ExtKeyUsageClientAuth, "", newKey(t, mldsa.MLDSA44()))),
-		"for servers":            show(ca.foreign(t, x509.ExtKeyUsageServerAuth, MainName, newKey(t, mldsa.MLDSA65()))),
+		"for servers":            show(ca.foreign(t, x509.ExtKeyUsageServerAuth, CentralName, newKey(t, mldsa.MLDSA65()))),
 		"classical key exchange": with(func(c *tls.Config) { c.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256} }),
 		"other hybrid exchange":  with(func(c *tls.Config) { c.CurvePreferences = []tls.CurveID{tls.SecP256r1MLKEM768} }),
 		"TLS 1.2":                with(func(c *tls.Config) { c.MinVersion, c.MaxVersion = tls.VersionTLS12, tls.VersionTLS12 }),
@@ -336,8 +336,8 @@ func TestCentralPackstationsThatAComponentRefuses(t *testing.T) {
 		"another CA":             other.ServerTLS(now, silent),
 		"a component":            show(component),
 		"another name":           show(ca.foreign(t, x509.ExtKeyUsageServerAuth, "somebody", newKey(t, mldsa.MLDSA65()))),
-		"an ECDSA key":           show(ca.foreign(t, x509.ExtKeyUsageServerAuth, MainName, ec)),
-		"for clients, same name": show(ca.foreign(t, x509.ExtKeyUsageClientAuth, MainName, newKey(t, mldsa.MLDSA65()))),
+		"an ECDSA key":           show(ca.foreign(t, x509.ExtKeyUsageServerAuth, CentralName, ec)),
+		"for clients, same name": show(ca.foreign(t, x509.ExtKeyUsageClientAuth, CentralName, newKey(t, mldsa.MLDSA65()))),
 		"expired": with(func(c *tls.Config) {
 			c.GetCertificate = ca.ServerTLS(at(start.Add(-Lifetime-time.Hour)), silent).GetCertificate
 		}),
