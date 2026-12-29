@@ -139,6 +139,11 @@ func newInitCommand() *cobra.Command {
 			if err := policy.Init(ctx, tx, by); err != nil {
 				return err
 			}
+			if trial { // there is nobody else who could release the files of the admin
+				if _, err := access.AddGrant(ctx, tx, access.NewGrant{Role: "self_release", UserID: g.User.ID}, by); err != nil {
+					return err
+				}
+			}
 			if keys, err = createKeys(ctx, tx, cfg); err != nil || worker == "" { // late, because it cannot be rolled back
 				return err
 			}
@@ -177,7 +182,7 @@ func newInitCommand() *cobra.Command {
 	cmd.Flags().StringVar(&name, "admin-user", "", "username of a new local user, for an installation without an identity provider")
 	cmd.Flags().StringVar(&worker, "worker", "", "name of a first worker, with the scanners that the policy requires")
 	cmd.Flags().StringVar(&tokenFile, "join-token-file", "", "write the join token of the worker to this new file and do not print it")
-	cmd.Flags().BoolVar(&trial, "trial", false, "for a trial on localhost: create a certificate too, and end without an error if there already is an admin")
+	cmd.Flags().BoolVar(&trial, "trial", false, "for a trial on localhost: create a certificate too, let the admin release their own uploads, and end without an error if there already is an admin")
 	cmd.MarkFlagsMutuallyExclusive("trial", "admin-group")
 	cmd.MarkFlagsOneRequired("admin-group", "admin-user")
 	cmd.MarkFlagsMutuallyExclusive("admin-group", "admin-user")

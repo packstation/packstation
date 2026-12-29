@@ -1441,8 +1441,12 @@ func TestTrial(t *testing.T) {
 	if err != nil || !strings.Contains(again, "setup code: ") || again == out {
 		t.Errorf("before the setup: %q, %v", again, err)
 	}
-	if got := state(); got != "1 1 1 1 1 1" {
+	if got := state(); got != "1 1 1 2 1 1" {
 		t.Errorf("users, workers, tokens, grants, policies and setup codes: %s", got)
+	}
+	var roles string
+	if err := conn.QueryRow(t.Context(), "SELECT string_agg(g.role, ' ' ORDER BY g.role) FROM grants g JOIN local_users u USING (user_id) WHERE g.expires_at IS NULL").Scan(&roles); err != nil || roles != "admin self_release" {
+		t.Errorf("the roles of the admin: %q, %v", roles, err)
 	}
 	if _, err := conn.Exec(t.Context(), "UPDATE local_users SET password = 'x', secret = 'x', setup_hash = NULL, setup_expires_at = NULL"); err != nil {
 		t.Fatal(err)
@@ -1450,7 +1454,7 @@ func TestTrial(t *testing.T) {
 	if again, err := trial(); err != nil || !strings.Contains(again, "nothing was changed") {
 		t.Errorf("after the setup: %q, %v", again, err)
 	}
-	if got := state(); got != "1 1 1 1 1 1" {
+	if got := state(); got != "1 1 1 2 1 1" {
 		t.Errorf("after the setup, there are %s", got)
 	}
 	if files() != before {
