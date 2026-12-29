@@ -31,6 +31,7 @@ Read it at [packstation.github.io/packstation](https://packstation.github.io/pac
 - [Workers](docs/workers.md): scan files with ClamAV.
 - [Audit events](docs/audit-events.md): search and export events.
 - [Monitoring](docs/monitoring.md): metrics for Prometheus, and alerts.
+- [Trust model](docs/trust.md): what each part and each role can do.
 - [Security](docs/security.md): report a vulnerability, and check a release.
 - [API](docs/api.md): Swagger UI and a mock server.
 - [Development](docs/development.md): build, test and lint.
