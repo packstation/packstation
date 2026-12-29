@@ -36,7 +36,7 @@ func (a *api) signInMethods(w http.ResponseWriter, r *http.Request) error {
 	if err := checkQuery(r, nil); err != nil {
 		return err
 	}
-	write(w, http.StatusOK, map[string]bool{"provider": a.Browsers != nil && a.Browsers.Provider != nil, "local": a.Local != nil})
+	write(w, http.StatusOK, map[string]bool{"provider": a.Browsers != nil && len(a.Browsers.Providers) > 0, "local": a.Local != nil})
 	return nil
 }
 

@@ -80,8 +80,9 @@ func (a *api) routes() []route {
 		{pattern: "GET /healthz", public: health},
 		{pattern: "GET /readyz", public: a.readiness},
 
-		{pattern: "GET /sign-in", query: []string{"return_to"}, public: a.answer(a.signIn)},
+		{pattern: "GET /sign-in", query: []string{"return_to", "provider"}, public: a.answer(a.signIn)},
 		{pattern: "GET " + callbackPath, public: a.answer(a.finishSignIn)},
+		{pattern: "GET " + callbackPath + "/{provider}", public: a.answer(a.finishSignIn)},
 		{pattern: "GET /api/v1/session", action: "session.read", handler: a.readSession},
 		{pattern: "POST /api/v1/session", public: a.answer(a.signInLocal)},
 		{pattern: "GET /api/v1/sign-in-methods", public: a.answer(a.signInMethods)},

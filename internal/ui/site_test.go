@@ -47,8 +47,8 @@ func TestWithTheServer(t *testing.T) {
 	t.Cleanup(s.Close)
 	s.Config.Handler = server.Handler(server.Options{
 		DB: db, Tokens: tokens, Log: log,
-		Browsers: &server.Browsers{PublicURL: s.URL, Provider: browser, Sessions: &session.Sessions{
-			Store: session.Database{Pool: db}, Idle: time.Hour, Max: time.Hour, Issuer: provider.URL, Refresher: browser, Log: log,
+		Browsers: &server.Browsers{PublicURL: s.URL, Providers: []server.Provider{{Browser: browser}}, Sessions: &session.Sessions{
+			Store: session.Database{Pool: db}, Idle: time.Hour, Max: time.Hour, Refreshers: map[string]session.Refresher{provider.URL: browser}, Log: log,
 		}},
 		Pages: func(api http.Handler) http.Handler { return ui.Handler(api, ui.Options{Zone: time.UTC, Log: log}) },
 	})

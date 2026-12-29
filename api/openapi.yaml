@@ -106,13 +106,17 @@ paths:
           in: query
           description: Where to go afterwards, a path on this instance such as `/downloads?q=report`. Without it, `/`.
           schema: {type: string, minLength: 1, maxLength: 1024, pattern: "^/"}
+        - name: provider
+          in: query
+          description: The `id` of the identity provider in the configuration. Not needed if there is only one.
+          schema: {type: string}
       responses:
         "303":
-          description: To the identity provider
+          description: To the identity provider. If there are several and `provider` is not one of them, to the sign-in page.
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
             Location: {required: true, schema: {type: string}}
-            Set-Cookie: {required: true, schema: {type: string}}
+            Set-Cookie: {description: Not on the way to the sign-in page, schema: {type: string}}
         "400": {$ref: "#/components/responses/BadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/Failed"}
@@ -142,6 +146,41 @@ paths:
               schema: {type: string}
         "400":
           description: "`sign_in_failed`: the identity provider refused, more than 10 minutes have passed, or a different browser started. Start again at `/sign-in`."
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /sign-in/callback/{provider}:
+    get:
+      tags: [Sign-in]
+      operationId: finishSignInAtProvider
+      summary: Return from one of several identity providers
+      description: Only the identity provider sends browsers here. Register this address there as redirect URI. Each provider has its own. Parameters that are not listed are ignored.
+      x-permission: none
+      security: []
+      parameters:
+        - {name: provider, in: path, required: true, description: The `id` of the identity provider in the configuration, schema: {type: string}}
+        - {name: state, in: query, schema: {type: string}}
+        - {name: code, in: query, schema: {type: string}}
+        - {name: error, in: query, description: Why the identity provider refused, schema: {type: string}}
+        - {name: iss, in: query, description: The issuer. It must be the configured one., schema: {type: string}}
+      responses:
+        "303":
+          description: Signed in, to the address in `return_to`
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Location: {required: true, schema: {type: string}}
+            Set-Cookie:
+              required: true
+              description: The session cookie `__Host-packstation`
+              schema: {type: string}
+        "400":
+          description: "`sign_in_failed`: the identity provider refused, more than 10 minutes have passed, a different browser started, or the sign-in started at another provider. Start again at `/sign-in`."
           headers:
             X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
           content:

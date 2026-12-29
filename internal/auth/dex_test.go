@@ -109,7 +109,7 @@ func testDexBrowser(t *testing.T, v *Verifier) {
 	if back == nil || back.Query().Get("state") != at.State {
 		t.Fatalf("Dex did not send the browser back, but to %v", back)
 	}
-	g, err := b.Finish(t.Context(), back.Query().Get("code"), at)
+	g, err := b.Finish(t.Context(), back.Query().Get("code"), back.Query().Get("iss"), at)
 	if err != nil || g.Token.Name != "Kilgore Trout" || !reflect.DeepEqual(g.Token.Groups, []string{"authors"}) || g.Refresh == "" {
 		t.Fatalf("got %+v, %v", g, err)
 	}

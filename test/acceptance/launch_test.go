@@ -83,8 +83,8 @@ func launch(o options) (url string, stop func(), err error) {
 	}
 	log := slog.New(slog.DiscardHandler)
 	tokens := auth.New(auth.Config{Issuer: o.issuer, Audiences: []string{o.apiAudience}, UserIDClaim: "sub", GroupsClaim: "groups", AllowHTTP: true, Log: log})
-	provider := tokens.Browser(o.clientID, o.clientSecret, server.CallbackURL(o.publicURL), []string{"openid", "profile", "email", "offline_access"})
-	sessions := &session.Sessions{Store: session.Database{Pool: db}, Idle: time.Hour, Max: 12 * time.Hour, Issuer: o.issuer, Refresher: provider, Local: true, Log: log}
+	provider := tokens.Browser(o.clientID, o.clientSecret, server.CallbackURL(o.publicURL, ""), []string{"openid", "profile", "email", "offline_access"})
+	sessions := &session.Sessions{Store: session.Database{Pool: db}, Idle: time.Hour, Max: 12 * time.Hour, Refreshers: map[string]session.Refresher{o.issuer: provider}, Local: true, Log: log}
 	users, err := localusers.New(db, sessions, []byte(strings.Repeat("k", 32)), "packstation.example", nil)
 	if err != nil {
 		db.Close()
@@ -121,7 +121,7 @@ func launch(o options) (url string, stop func(), err error) {
 	srv := httptest.NewServer(server.Handler(server.Options{
 		CA: ca, DB: db, Log: log, Ready: db.Ping, Tokens: tokens, Local: users,
 		Submissions: files, Releases: releases,
-		Browsers: &server.Browsers{PublicURL: o.publicURL, Provider: provider, Sessions: sessions},
+		Browsers: &server.Browsers{PublicURL: o.publicURL, Providers: []server.Provider{{Browser: provider}}, Sessions: sessions},
 	}))
 	work, stopWork := context.WithCancel(ctx)
 	var working sync.WaitGroup
