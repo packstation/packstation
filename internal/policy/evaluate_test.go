@@ -48,6 +48,34 @@ func both(second string) string {
 	return strings.NewReplacer("[clamav]", "[clamav, second]", "48h}", "48h, second: "+second+"}").Replace(head)
 }
 
+func TestScannerState(t *testing.T) {
+	p := parse(t, strings.Replace(strings.Replace(head, "[clamav]", "[clamav, second]", 1), "clamav: 48h", "clamav: 48h, second: ignore", 1))
+	at := func(age time.Duration) *time.Time { from := now.Add(-age); return &from }
+	for name, tt := range map[string]struct {
+		scanner string
+		works   bool
+		from    *time.Time
+		want    ScannerState
+	}{
+		"new":                       {"clamav", true, at(time.Hour), ScannerReady},
+		"just in time":              {"clamav", true, at(48 * time.Hour), ScannerReady},
+		"too old":                   {"clamav", true, at(48*time.Hour + time.Millisecond), SignaturesTooOld},
+		"from the future":           {"clamav", true, at(-time.Hour), ScannerReady},
+		"undated":                   {"clamav", true, nil, SignaturesUndated},
+		"old, ignored":              {"second", true, at(9999 * time.Hour), ScannerReady},
+		"undated, ignored":          {"second", true, nil, ScannerReady},
+		"old, not required":         {"extra", true, at(9999 * time.Hour), ScannerReady},
+		"undated, not required":     {"extra", true, nil, ScannerReady},
+		"does not work":             {"clamav", false, at(time.Hour), ScannerNotReady},
+		"does not work and too old": {"clamav", false, at(49 * time.Hour), ScannerNotReady},
+		"does not work, ignored":    {"second", false, nil, ScannerNotReady},
+	} {
+		if got := p.ScannerState(tt.scanner, tt.works, tt.from, now); got != tt.want {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
 func TestTheOrder(t *testing.T) {
 	review := strings.NewReplacer("suspicious: deny", "suspicious: review", "unknown: deny", "unknown: review").Replace(head)
 	onlySuspiciousDenies := strings.Replace(review, "suspicious: review", "suspicious: deny", 1)

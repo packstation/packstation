@@ -86,6 +86,7 @@ func newPort(t *testing.T) *port {
 	if p.store, err = filesystem.New(p.dir); err != nil {
 		t.Fatal(err)
 	}
+	p.policy("required: [clamav], maxSignatureAge: {clamav: 48h}")
 	p.start()
 	return p
 }

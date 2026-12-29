@@ -172,8 +172,8 @@ func TestOutcomes(t *testing.T) {
 			return r
 		}(), "REJECTED", "DENY unknown"},
 		"not scanned in full":  {research, result("UNKNOWN", "Limit"), "REJECTED", "DENY unknown"},
-		"old signatures":       {research, func() inspection.Report { r := result("CLEAN"); r.SignatureTime = &old; return r }(), "INSPECTION_FAILED", "INDETERMINATE signatures_too_old"},
-		"no age of signatures": {research, func() inspection.Report { r := result("CLEAN"); r.SignatureTime = nil; return r }(), "INSPECTION_FAILED", "INDETERMINATE signatures_too_old"},
+		"old signatures":       {research, func() inspection.Report { r := result("CLEAN"); r.SignatureTime = &old; return r }(), "QUARANTINED", "INDETERMINATE signatures_too_old"},
+		"no age of signatures": {research, func() inspection.Report { r := result("CLEAN"); r.SignatureTime = nil; return r }(), "QUARANTINED", "INDETERMINATE signatures_too_old"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := env{t, e.Inspections}
@@ -192,6 +192,11 @@ func TestOutcomes(t *testing.T) {
 			if got := text(t, e.DB, `SELECT (SELECT count(*) FROM jobs WHERE submission_id = $1 AND kind = 'release') || ' ' ||
 				(SELECT count(*) FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = $1 AND policy_rule = 'fast')`, sub); got != released {
 				t.Errorf("release jobs and authorizations: %s, not %s", got, released)
+			}
+			// It waits for another scan, which must not go to the next case.
+			again := map[bool]int64{true: 1}[tt.state == "QUARANTINED"]
+			if tag, err := e.DB.Exec(t.Context(), "UPDATE jobs SET status = 'cancelled' WHERE submission_id = $1 AND kind = 'scan' AND status = 'waiting'", sub); err != nil || tag.RowsAffected() != again {
+				t.Errorf("%d scans wait, not %d, %v", tag.RowsAffected(), again, err)
 			}
 		})
 	}

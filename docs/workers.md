@@ -37,7 +37,7 @@ With other settings, ClamAV reports some files as clean although it has not scan
 
 - **Memory:** 1 GB, 1.2 GB more for each file that is scanned at the same time, and 1 GB more while ClamAV loads new signatures. For `worker.parallel` 2, plan 5 GB. With less, a single small archive can stop ClamAV.
 - **Disk:** 4 GB for each of the `MaxThreads` in `clamd.conf`, so 16 GB. When the temporary directory is full, ClamAV can report a RAR archive as clean although it could not unpack it. Put this directory on a disk, not in memory. Set `TMPDIR` to change it.
-- **Signatures:** run `freshclam` at least once a day. The default policy does not accept a scan with signatures older than 48 hours.
+- **Signatures:** run `freshclam` at least once a day. The default policy does not accept a scan with signatures older than 48 hours. While they are older, files wait for their scan.
 - **Network:** ClamAV and the worker process files from users you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. `clamd` has no password, so do not open its port to other hosts.
 
 ## Files at the same time
@@ -71,7 +71,7 @@ packstation worker
 
 The worker joins and stores its certificate in the directory. Every worker needs a directory of its own. The join token is not needed after that, but it can stay in the settings.
 
-Before it takes files, the worker tests ClamAV with five files. The log shows `the scanner works`, or the ClamAV setting that is wrong. The worker repeats the test when ClamAV was not reachable, had an error or has new signatures, but not more than once a minute. Until ClamAV works, the worker takes no files and appears as **No contact** after 10 minutes.
+Before it takes files, the worker tests ClamAV with five files. The log shows `the scanner works`, or the ClamAV setting that is wrong. The worker repeats the test when ClamAV was not reachable, had an error or has new signatures, but not more than once a minute. Until ClamAV works, the worker takes no files. They wait, and this does not count as a failed attempt. The reason is in the log of the worker.
 
 If the storage or ClamAV fails during a scan, the worker waits before it takes the next file: first 5 seconds, then longer each time, up to 5 minutes. A successful scan ends this.
 
@@ -132,7 +132,7 @@ In HTML and script files above 500 MB, ClamAV does not detect obfuscated code.
 | Waiting to join | `waiting` | The join token has not been used yet |
 | Join token expired | `waiting`, `join_token_expires_at` is `null` | Create a new join token |
 | Joined | `joined` | The worker has a valid certificate and is in contact |
-| No contact | `joined` | The last request is more than 10 minutes old. The worker is down, cannot reach Packstation, or its scanner does not work. |
+| No contact | `joined` | The last request is more than 10 minutes old. The worker is down or cannot reach Packstation. |
 | Certificate not renewed | `joined` | The certificate ends in less than 7 days. A worker renews it 10 days before the end. |
 | Certificate expired | `expired` | Create a new join token |
 

@@ -45,7 +45,6 @@ func (p *port) file(content []byte, scanners ...string) (submission string) {
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) (err error) {
 		for _, sql := range []string{
 			"INSERT INTO users (id, issuer, subject, name) VALUES ('usr_file', 'i', 'file', 'Ada') ON CONFLICT DO NOTHING",
-			`INSERT INTO policy_versions (version, document) VALUES (1, E'scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\nsuspicious: deny\nunknown: deny\ndefault: approval\nexpireAfter: 24h\n') ON CONFLICT DO NOTHING`,
 		} {
 			if _, err := tx.Exec(ctx, sql); err != nil {
 				return err
@@ -86,8 +85,20 @@ const jobs = "/internal/v1/jobs"
 
 func (w *worker) take(want int) (path string, a answer) {
 	w.Helper()
-	a = w.send(w.cert, "POST", jobs, `{"scanners":["clamav"]}`)
-	expect(w.T, "take a job", a, want, "")
+	return w.takeWith("clamav", `"works":true,"signature_time":"`+signed(0)+`"`, want)
+}
+
+// signed is the time of signatures that are this old.
+func signed(age time.Duration) string { return time.Now().Add(-age).UTC().Format(time.RFC3339) }
+
+// takeWith asks with what the worker says about its scanner.
+func (w *worker) takeWith(scanner, says string, want int) (path string, a answer) {
+	w.Helper()
+	if says != "" {
+		says = "," + says
+	}
+	a = w.send(w.cert, "POST", jobs, `{"scanners":[{"name":"`+scanner+`"`+says+`}]}`)
+	expect(w.T, "take a job, "+scanner+says, a, want, "")
 	return fmt.Sprintf("%s/%s/attempts/%v", jobs, text(a, "job_id"), a.body["attempt"]), a
 }
 
@@ -319,19 +330,95 @@ func TestJobOfAnotherWorker(t *testing.T) {
 	expect(t, "the right one", w.send(w.cert, "POST", path+"/result", report(content, nil)), 204, "")
 }
 
+// policy puts a policy in force that has these scanners.
+func (p *port) policy(scanners string) {
+	p.Helper()
+	if _, err := p.db.Exec(p.Context(), "INSERT INTO policy_versions (version, document) SELECT coalesce(max(version), 0) + 1, $1 FROM policy_versions",
+		"scanners: {maxEvidenceAge: 72h, "+scanners+"}\nsuspicious: deny\nunknown: deny\ndefault: approval\nexpireAfter: 24h\n"); err != nil {
+		p.Fatal(err)
+	}
+}
+
+// untouched checks that a file waits as if no worker had asked for it.
+func (p *port) untouched(submission string) {
+	p.Helper()
+	p.state(submission, "QUARANTINED")
+	var attempts int
+	if err := p.db.QueryRow(p.Context(), "SELECT sum(attempts) FROM jobs WHERE submission_id = $1", submission).Scan(&attempts); err != nil || attempts != 0 {
+		p.Errorf("%d attempts, %v", attempts, err)
+	}
+}
+
+// A scan with old signatures would not count, so the file waits for a worker that has newer ones.
+func TestFilesWaitForAScanner(t *testing.T) {
+	p := newPort(t)
+	w, behind := p.joined("scan-1"), p.joined("scan-2")
+	sub := p.file([]byte("x"), "clamav")
+	for _, says := range []string{
+		`"works":true,"signature_time":"` + signed(48*time.Hour+time.Minute) + `"`, `"works":true`, `"works":true,"signature_time":null`,
+		`"works":false,"signature_time":"` + signed(0) + `"`, `"works":false`, `"signature_time":"` + signed(0) + `"`, "",
+	} {
+		behind.takeWith("clamav", says, 204)
+	}
+	p.untouched(sub)
+	p.later(49 * time.Hour) // of this process. An evaluation uses the clock of the database.
+	path, _ := w.takeWith("clamav", `"works":true,"signature_time":"`+signed(48*time.Hour-time.Minute)+`"`, 200)
+	expect(t, "the result", w.send(w.cert, "POST", path+"/result", report([]byte("x"), nil)), 204, "")
+	p.state(sub, "PENDING_RELEASE")
+}
+
+func TestThePolicyDecidesWhichSignaturesAreTooOld(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("scan-1")
+	sub := p.file([]byte("x"), "clamav")
+	day := `"works":true,"signature_time":"` + signed(24*time.Hour) + `"`
+	p.policy("required: [clamav], maxSignatureAge: {clamav: 12h}")
+	w.takeWith("clamav", day, 204)
+	p.untouched(sub)
+	p.policy("required: [clamav], maxSignatureAge: {clamav: 25h}")
+	w.takeWith("clamav", day, 200)
+
+	p.file([]byte("y"), "clamav")
+	p.policy("required: [clamav], maxSignatureAge: {clamav: 12h}")
+	w.takeWith("clamav", day, 204)
+	p.policy("required: [clamav], maxSignatureAge: {clamav: ignore}")
+	w.takeWith("clamav", `"works":false`, 204)
+	w.takeWith("clamav", `"works":true`, 200)
+
+	p.file([]byte("z"), "clamav")
+	p.policy("required: [second], maxSignatureAge: {second: 12h}")
+	w.takeWith("clamav", day, 200)
+}
+
+func TestSignaturesThatAreTooOldAfterTheScan(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("scan-1")
+	content := []byte("x")
+	sub := p.file(content, "clamav")
+	old := map[string]any{"signature_time": signed(49 * time.Hour)}
+	path, _ := w.take(200)
+	expect(t, "the result", w.send(w.cert, "POST", path+"/result", report(content, old)), 204, "")
+	p.state(sub, "QUARANTINED")
+	w.takeWith("clamav", `"works":true,"signature_time":"`+signed(49*time.Hour)+`"`, 204)
+	path, _ = w.take(200)
+	expect(t, "the second result", w.send(w.cert, "POST", path+"/result", report(content, old)), 204, "")
+	p.state(sub, "INSPECTION_FAILED")
+	w.take(204)
+}
+
 func TestScannerOfAnotherWorker(t *testing.T) {
 	p := newPort(t)
 	w := p.joined("scan-1")
 	p.file([]byte("x"), "second")
 	w.take(204)
-	expect(t, "another scanner", w.send(w.cert, "POST", jobs, `{"scanners":["clamav","second"]}`), 403, "forbidden")
+	expect(t, "another scanner", w.send(w.cert, "POST", jobs, `{"scanners":[{"name":"clamav","works":true},{"name":"second"}]}`), 403, "forbidden")
 	expect(t, "no scanner", w.send(w.cert, "POST", jobs, `{"scanners":[]}`), 422, "invalid")
-	expect(t, "the same again", w.send(w.cert, "POST", jobs, `{"scanners":["second"]}`), 403, "forbidden")
+	expect(t, "the same again", w.send(w.cert, "POST", jobs, `{"scanners":[{"name":"second"}]}`), 403, "forbidden")
 	if e := p.events("job.take"); len(e) != 1 || e[0].Result != audit.Refused || e[0].Actor.ID != w.id {
 		t.Errorf("recorded: %+v", e)
 	}
 	other := p.joined("scan-2")
-	expect(t, "another worker", other.send(other.cert, "POST", jobs, `{"scanners":["second"]}`), 403, "forbidden")
+	expect(t, "another worker", other.send(other.cert, "POST", jobs, `{"scanners":[{"name":"second"}]}`), 403, "forbidden")
 	if e := p.events("job.take"); len(e) != 2 {
 		t.Errorf("recorded for two workers: %+v", e)
 	}
@@ -762,7 +849,7 @@ func TestLosesTheJobDuringADownload(t *testing.T) {
 // A worker that hangs up before it has a job does not cost an attempt. Without the check, this needs the queue.
 func TestHangsUpBeforeItHasAJob(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	r := httptest.NewRequestWithContext(ctx, "POST", jobs, strings.NewReader(`{"scanners":["clamav"]}`))
+	r := httptest.NewRequestWithContext(ctx, "POST", jobs, strings.NewReader(`{"scanners":[{"name":"clamav","works":true,"signature_time":"`+signed(0)+`"}]}`))
 	r.Header.Set("Content-Type", "application/json")
 	cancel()
 	err := (&internal{}).takeJob(httptest.NewRecorder(), r, peer{Component: component.Component{Scanners: []string{"clamav"}}})

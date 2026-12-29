@@ -110,12 +110,14 @@ func (w *Worker) next(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	// Without a scanner, do not even ask: the job would lose an attempt.
-	if w.engine.report(w.Log, "the scanner does not work, so this worker takes no jobs", err); err != nil {
-		return false
+	w.engine.report(w.Log, "the scanner does not work, so this worker takes no jobs", err)
+	// Ask in any case: Central Packstation gives no job to a scanner that is not ready, and knows that this worker is there.
+	said := map[string]any{"name": w.Engine.Name(), "works": err == nil}
+	if !version.SignatureTime.IsZero() {
+		said["signature_time"] = version.SignatureTime
 	}
 	var j job
-	err = w.Central.Call(ctx, http.MethodPost, "/internal/v1/jobs", map[string]any{"scanners": []string{w.Engine.Name()}}, &j)
+	err = w.Central.Call(ctx, http.MethodPost, "/internal/v1/jobs", map[string]any{"scanners": []any{said}}, &j)
 	if ctx.Err() != nil {
 		return false
 	}

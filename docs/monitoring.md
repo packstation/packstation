@@ -102,7 +102,7 @@ groups:
         annotations: {summary: "Many {{ $labels.kind }} jobs fail"}
       - alert: PackstationWorkerNoContact
         expr: packstation_workers{state=~"no_contact|expired"} > 0
-        annotations: {summary: "A worker is down, cannot reach Packstation, or its scanner does not work"}
+        annotations: {summary: "A worker is down or cannot reach Packstation"}
       - alert: PackstationSignaturesOld
         expr: packstation_signature_age_seconds > 36 * 3600
         annotations: {summary: "The signatures of {{ $labels.scanner }} are not updated"}
@@ -114,6 +114,6 @@ groups:
         annotations: {summary: "Audit events are not exported"}
 ```
 
-- **Signatures:** the default policy does not accept a scan with signatures older than 48 hours. If you change `scanners.maxSignatureAge.clamav`, change the alert too.
+- **Signatures:** the default policy does not accept a scan with signatures older than 48 hours. With older ones, files wait. If you change `scanners.maxSignatureAge.clamav`, change the alert too.
 - **Certificates:** a worker renews its certificate 10 days before the end, so an alert means that the renewal fails. See [Replace the CA](workers.md#replace-the-ca) for the CA.
 - **Own uploads:** if users must never be able to release their own uploads, also alert on `packstation_self_release_grants > 0`.
