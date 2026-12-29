@@ -12,10 +12,12 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
 	"math/big"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -39,15 +41,29 @@ import (
 	"github.com/packstation/packstation/internal/policy"
 )
 
+// freeAddress returns an address that stays free until the server of the test listens. The system gives out ports from 32768 on
+// by itself, to any program and at any time, so this one is below. The UDP port with the same number is held until the test
+// ends: it keeps the port from other tests, also in another process, and does not stop the server from using TCP.
 func freeAddress(t *testing.T) string {
 	t.Helper()
 	var lc net.ListenConfig
-	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		address := fmt.Sprintf("127.0.0.1:%d", 20000+mathrand.IntN(12000)) //nolint:gosec // not a secret
+		held, err := lc.ListenPacket(t.Context(), "udp", address)
+		if err != nil { // another test has it
+			continue
+		}
+		ln, err := lc.Listen(t.Context(), "tcp", address)
+		if err != nil { // a program that has nothing to do with the tests
+			_ = held.Close()
+			continue
+		}
+		_ = ln.Close()
+		t.Cleanup(func() { _ = held.Close() })
+		return address
 	}
-	defer func() { _ = ln.Close() }()
-	return ln.Addr().String()
+	t.Fatal("found no free port")
+	return ""
 }
 
 func status(t *testing.T, url string) int {
