@@ -234,6 +234,14 @@ func TestUnknownGroupsOfTheUploader(t *testing.T) {
 	e.exec("INSERT INTO group_members (id, group_name, member_group) VALUES ('mbr_1', 'local:guests', 'partners')")
 	upload(true, "PENDING_RELEASE", "REQUIRE_APPROVAL uploader_groups_unknown t")
 	upload(false, "RELEASING", "ALLOW_AUTOMATIC rule f")
+
+	// The token of one provider cannot name the groups of another one.
+	e.exec("INSERT INTO sources (issuer, prefix) VALUES ('https://first', 'first:')")
+	upload(true, "PENDING_RELEASE", "REQUIRE_APPROVAL uploader_groups_unknown t")
+	e.exec("INSERT INTO groups (id, name, seen) VALUES ('grp_3', 'first:partners', false)")
+	e.exec("DELETE FROM group_members")
+	e.exec("INSERT INTO group_members (id, group_name, member_group) VALUES ('mbr_2', 'local:guests', 'first:partners')")
+	upload(true, "RELEASING", "ALLOW_AUTOMATIC rule t")
 }
 
 func TestWhatIsStored(t *testing.T) {

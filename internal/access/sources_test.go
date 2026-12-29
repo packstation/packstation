@@ -22,7 +22,7 @@ import (
 func TestSourceNotInUse(t *testing.T) {
 	db := dbtest.New(t)
 	const sso, claim = "https://sso", "sub"
-	if err := UseProvider(t.Context(), db, &Provider{sso, claim}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{sso, claim, ""}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://first', 'first:', NULL)"); err != nil {
@@ -92,11 +92,11 @@ func TestSourceNotInUse(t *testing.T) {
 		other string // the issuer that the database belongs to
 		want  string
 	}{
-		{"in use", &Provider{sso, claim}, "", ""},
-		{"another claim: other people, the same groups", &Provider{sso, "oid"}, "", people},
-		{"in use again", &Provider{sso, claim}, "", ""},
-		{"another provider", &Provider{"https://new", claim}, sso, everything},
-		{"the first one is back", &Provider{sso, claim}, "", ""},
+		{"in use", &Provider{sso, claim, ""}, "", ""},
+		{"another claim: other people, the same groups", &Provider{sso, "oid", ""}, "", people},
+		{"in use again", &Provider{sso, claim, ""}, "", ""},
+		{"another provider", &Provider{"https://new", claim, ""}, sso, everything},
+		{"the first one is back", &Provider{sso, claim, ""}, "", ""},
 		{"no provider", nil, "", everything},
 	} {
 		err := UseProvider(t.Context(), db, tt.p)
@@ -127,16 +127,16 @@ func TestSourceNotInUse(t *testing.T) {
 func TestFirstSignInRemembersTheProvider(t *testing.T) {
 	db := dbtest.New(t)
 	for _, issuer := range []string{"https://mistake", "https://sso"} {
-		if err := UseProvider(t.Context(), db, &Provider{issuer, "sub"}); err != nil {
+		if err := UseProvider(t.Context(), db, &Provider{issuer, "sub", ""}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	sub, oid := auth.Token{Claim: "sub", Subject: "ada"}, auth.Token{Claim: "oid", Subject: "ada"}
 	first := identify(t, db, sub)
-	if other := (*SourceError)(nil); !errors.As(UseProvider(t.Context(), db, &Provider{"https://mistake", "sub"}), &other) {
+	if other := (*SourceError)(nil); !errors.As(UseProvider(t.Context(), db, &Provider{"https://mistake", "sub", ""}), &other) {
 		t.Error("two providers for the same groups")
 	}
-	if err := UseProvider(t.Context(), db, &Provider{"https://sso", "oid"}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{"https://sso", "oid", ""}); err != nil {
 		t.Fatal(err)
 	}
 	// The same text in another claim is somebody else.
@@ -144,7 +144,7 @@ func TestFirstSignInRemembersTheProvider(t *testing.T) {
 	if u.ID == first.ID || identify(t, db, oid).ID != u.ID {
 		t.Error("the claim does not count")
 	}
-	if err := UseProvider(t.Context(), db, &Provider{"https://sso", "sub"}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{"https://sso", "sub", ""}); err != nil {
 		t.Fatal(err)
 	}
 	if identify(t, db, sub).ID != first.ID {
@@ -155,7 +155,7 @@ func TestFirstSignInRemembersTheProvider(t *testing.T) {
 // Two servers can start with different providers before anybody has signed in. The first user decides.
 func TestIdentifyWithTwoProviders(t *testing.T) {
 	db := dbtest.New(t)
-	first, second := Provider{"https://sso", "sub"}, Provider{"https://second", "sub"} // identify uses the first
+	first, second := Provider{"https://sso", "sub", ""}, Provider{"https://second", "sub", ""} // identify uses the first
 	token := func(p Provider, claim string) auth.Token {
 		return auth.Token{Issuer: p.Issuer, Claim: claim, Subject: "ada", Groups: []string{"ops"}}
 	}
@@ -198,7 +198,7 @@ func TestIdentifyWithTwoProviders(t *testing.T) {
 func TestMoveSource(t *testing.T) {
 	db := dbtest.New(t)
 	const from, to, claim = "https://sso", "https://new", "sub"
-	if err := UseProvider(t.Context(), db, &Provider{from, claim}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{from, claim, ""}); err != nil {
 		t.Fatal(err)
 	}
 	token := func(issuer, name string) auth.Token {
@@ -267,7 +267,7 @@ func TestMoveSource(t *testing.T) {
 		}
 	}
 	list("before the restart", "jane")
-	if err := UseProvider(t.Context(), db, &Provider{to, claim}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{to, claim, ""}); err != nil {
 		t.Fatal(err)
 	}
 	list("after the restart", "for-ops jane")
@@ -292,7 +292,7 @@ func TestMoveSourceDuringASignIn(t *testing.T) {
 		},
 	} {
 		db := dbtest.New(t)
-		if err := UseProvider(t.Context(), db, &Provider{"https://sso", "sub"}); err != nil {
+		if err := UseProvider(t.Context(), db, &Provider{"https://sso", "sub", ""}); err != nil {
 			t.Fatal(err)
 		}
 		ada := identify(t, db, auth.Token{Claim: "sub", Subject: "ada"}).ID
@@ -316,11 +316,7 @@ func TestMoveSourceDuringASignIn(t *testing.T) {
 				return err
 			})
 		}()
-		for end, waits := time.Now().Add(20*time.Second), false; !waits; time.Sleep(10 * time.Millisecond) {
-			if err := db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").Scan(&waits); err != nil || time.Now().After(end) {
-				t.Fatalf("%s does not wait for the sign-in, %v", name, err)
-			}
-		}
+		waitForLock(t, db, name+" does not wait for the sign-in")
 		if err := signIn.Commit(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -335,7 +331,7 @@ func TestMoveSourceDuringASignIn(t *testing.T) {
 func TestReplaceSource(t *testing.T) {
 	db := dbtest.New(t)
 	const from, to, claim = "https://sso", "https://new", "sub"
-	use := func(issuer string) error { return UseProvider(t.Context(), db, &Provider{issuer, claim}) }
+	use := func(issuer string) error { return UseProvider(t.Context(), db, &Provider{issuer, claim, ""}) }
 	token := func(issuer, name string) auth.Token {
 		return auth.Token{Issuer: issuer, Claim: claim, Subject: name, Groups: []string{"ops"}}
 	}
@@ -538,7 +534,7 @@ func TestSourceOfAConnectedAccount(t *testing.T) {
 
 func useSource(t *testing.T, db *pgxpool.Pool, issuer, claim string) {
 	t.Helper()
-	if err := UseProvider(t.Context(), db, &Provider{issuer, claim}); err != nil {
+	if err := UseProvider(t.Context(), db, &Provider{issuer, claim, ""}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -632,6 +628,15 @@ func TestReleaserWithAConnectedAccount(t *testing.T) {
 			list("removed, and connected later", later, "1-carl 3-carl", OwnAccount)
 			connect(direct, u.ID)
 			list("connected with the new account", direct, "1-carl 3-carl", OwnAccount)
+
+			// The newest of two connections decides, also when both have ended.
+			connect(later, account)
+			connect(later, "")
+			list("the newest one was with the old account", later, "", OwnConnection)
+			connect(direct, account)
+			connect(direct, u.ID)
+			connect(direct, "")
+			list("the newest one was with the new account", direct, "1-carl 2-bob 3-carl", "")
 		})
 	}
 
@@ -665,4 +670,59 @@ func TestReleaserWithAConnectedAccount(t *testing.T) {
 		}
 		list("signed in at the new address", "x")
 	})
+}
+
+// The first token from the new address removes the mark. One that comes while the provider moves on to a third address does
+// not: nobody has seen a token from there.
+func TestSignInDuringTheNextMove(t *testing.T) {
+	db := dbtest.New(t)
+	const claim = "sub"
+	use := func(issuer string) {
+		t.Helper()
+		if err := UseProvider(t.Context(), db, &Provider{issuer, claim, ""}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	use("https://sso")
+	ada := identify(t, db, auth.Token{Claim: claim, Subject: "ada"}).ID
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		_, err := Move(t.Context(), tx, "https://sso", "https://second", operator)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	use("https://second")
+	next, err := db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Rollback(context.Background()) //nolint:errcheck // done before, if the test has passed
+	if _, err := Move(t.Context(), next, "https://second", "https://third", operator); err != nil {
+		t.Fatal(err)
+	}
+	signedIn := make(chan error, 1)
+	go func() {
+		_, err := Identify(t.Context(), db, auth.Token{Issuer: "https://second", Claim: claim, Subject: "ada"}, false)
+		signedIn <- err
+	}()
+	waitForLock(t, db, "the sign-in does not wait for the move")
+	if err := next.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-signedIn; err != nil { // it began before the move
+		t.Error(err)
+	}
+	var marked bool
+	if err := db.QueryRow(t.Context(), "SELECT moved_at IS NOT NULL FROM users WHERE id = $1 AND issuer = 'https://third'", ada).Scan(&marked); err != nil || !marked {
+		t.Errorf("the mark for the third address: %v, %v", marked, err)
+	}
+}
+
+func waitForLock(t *testing.T, db *pgxpool.Pool, otherwise string) {
+	t.Helper()
+	for end, waits := time.Now().Add(20*time.Second), false; !waits; time.Sleep(10 * time.Millisecond) {
+		if err := db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").Scan(&waits); err != nil || time.Now().After(end) {
+			t.Fatalf("%s, %v", otherwise, err)
+		}
+	}
 }

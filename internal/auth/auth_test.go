@@ -182,6 +182,28 @@ func TestOtherClaims(t *testing.T) {
 	}
 }
 
+// The provider cannot get around its prefix, and names of Packstation stay reserved behind it.
+func TestPrefixOfTheGroups(t *testing.T) {
+	p := newProvider(t)
+	cfg := p.config()
+	cfg.Prefix = "first:"
+	long := strings.Repeat("g", MaxLength-len(cfg.Prefix))
+	for _, tt := range []struct {
+		groups any
+		want   []string
+	}{
+		{[]string{"ops", "first:ops", "local:ops", "a:b", long, long + "g"}, []string{"first:a:b", "first:first:ops", "first:" + long, "first:ops"}},
+		{"ops", []string{"first:ops"}},
+		{[]string{}, []string{}},
+		{nil, nil},
+	} {
+		got, err := New(cfg).Verify(t.Context(), p.token(t, map[string]any{"groups": tt.groups}))
+		if err != nil || got.Prefix != cfg.Prefix || !reflect.DeepEqual(got.Groups, tt.want) {
+			t.Errorf("%v: got %+v, %v", tt.groups, got, err)
+		}
+	}
+}
+
 func TestProviderOutage(t *testing.T) {
 	p := newProvider(t)
 	v := New(p.config())

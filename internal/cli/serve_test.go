@@ -715,10 +715,10 @@ func TestReplaceProviderAsks(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec(t.Context(), "INSERT INTO users (id, issuer, claim, subject, name, email, blocked_at) VALUES ('usr_1', 'https://a', 'sub', '1', 'Eve', 'eve@a', now()), ('usr_2', 'https://a', 'sub', '2', 'Ada', NULL, NULL), ('usr_3', 'https://z', 'sub', '3', 'Zoe', NULL, now()), ('usr_4', 'local', '', 'ada-local', 'Ada', NULL, NULL)"); err != nil {
+	if _, err := conn.Exec(t.Context(), "INSERT INTO users (id, issuer, claim, subject, name, email, blocked_at) VALUES ('usr_1', 'https://a', 'sub', '1', 'Eve', 'eve@a', now()), ('usr_2', 'https://a', 'sub', '2', 'Ada', NULL, NULL), ('usr_3', 'https://z', 'sub', '3', 'Zoe', NULL, now()), ('usr_4', 'local', '', 'ada-local', 'Ada', NULL, NULL), ('usr_5', 'local', '', 'bob-local', 'Bob', NULL, NULL)"); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"INSERT INTO local_users (user_id, password, secret) VALUES ('usr_4', 'x', 'x')", "INSERT INTO same_persons (local_user, user_id, since) VALUES ('usr_4', 'usr_2', now())"} {
+	for _, q := range []string{"INSERT INTO local_users (user_id, password, secret) VALUES ('usr_4', 'x', 'x'), ('usr_5', 'x', 'x')", "INSERT INTO same_persons (local_user, user_id, since, until) VALUES ('usr_4', 'usr_2', now(), NULL), ('usr_5', 'usr_2', now() - interval '1 hour', now())"} {
 		if _, err := conn.Exec(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}

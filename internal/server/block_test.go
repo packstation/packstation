@@ -136,12 +136,18 @@ func TestBlockEndsSessionsAndRunningRequests(t *testing.T) {
 	o := s.options
 	o.Tokens = tokens{}
 	h := checkContract(t, Handler(o)) // the same database, for the other admin
-	if _, err := s.db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('i', 'other', '')"); err != nil {
-		t.Fatal(err)
+	for _, q := range []string{
+		"INSERT INTO sources (issuer, prefix, claim) VALUES ('i', 'i:', '')",
+		"INSERT INTO groups (name, id, seen) VALUES ('i:admins', 'grp_i', true)",
+		"INSERT INTO grants (id, role, group_name) VALUES ('grt_i', 'admin', 'i:admins')",
+	} {
+		if _, err := s.db.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/grants", &slowly{strings.NewReader(`{"role":"auditor","group":"g1"}`), func() {
-		expect(t, "block", call(t, h, admin, "PATCH", "/api/v1/users/"+ada, block), 200, "")
+		expect(t, "block", call(t, h, "root:i:admins", "PATCH", "/api/v1/users/"+ada, block), 200, "")
 	}})
 	for name, value := range j {
 		r.Header.Add("Cookie", name+"="+value)
@@ -154,6 +160,6 @@ func TestBlockEndsSessionsAndRunningRequests(t *testing.T) {
 	if n := s.count(t); n != 0 {
 		t.Errorf("%d sessions are left", n)
 	}
-	expect(t, "unblock", call(t, h, admin, "PATCH", "/api/v1/users/"+ada, unblock), 200, "")
+	expect(t, "unblock", call(t, h, "root:i:admins", "PATCH", "/api/v1/users/"+ada, unblock), 200, "")
 	expect(t, "the old session", j.call(t, s, "GET", "/api/v1/me"), 401, "unauthenticated")
 }

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,6 +18,7 @@ import (
 type Provider struct {
 	Issuer string
 	Claim  string // the user ID claim
+	Prefix string // of the names of its groups, see auth.Config
 }
 
 // SourceError means that the configured provider cannot be used, because the names of the groups belong to another one.
@@ -30,20 +34,22 @@ func (e *SourceError) Error() string {
 //
 // A new provider is not recorded here but when the first person signs in, so a typing mistake leaves nothing behind.
 func UseProvider(ctx context.Context, db *pgxpool.Pool, p *Provider) error {
-	var issuer, claim *string
+	var issuer, claim, prefix *string
 	if p != nil {
-		issuer, claim = &p.Issuer, &p.Claim
+		issuer, claim, prefix = &p.Issuer, &p.Claim, &p.Prefix
 	}
 	// Not in one transaction with the check: the old source is away in any case.
-	if _, err := db.Exec(ctx, "UPDATE sources SET claim = CASE WHEN issuer = $1 AND prefix IS NOT NULL THEN $2 END", issuer, claim); err != nil {
+	if _, err := db.Exec(ctx, "UPDATE sources SET claim = CASE WHEN issuer = $1 AND prefix = $3 THEN $2 END", issuer, claim, prefix); err != nil {
 		return fmt.Errorf("record the identity provider: %w", err)
 	}
 	if p == nil {
 		return nil
 	}
 	var other string
-	err := db.QueryRow(ctx, "SELECT issuer FROM sources WHERE prefix = '' AND issuer <> $1", issuer).Scan(&other)
+	err := db.QueryRow(ctx, "SELECT issuer FROM sources WHERE prefix = $2 AND issuer <> $1 UNION ALL SELECT issuer FROM sources WHERE issuer = $1 AND prefix <> $2 LIMIT 1", issuer, prefix).Scan(&other)
 	switch {
+	case other == p.Issuer:
+		return ErrOtherPrefix
 	case errors.Is(err, pgx.ErrNoRows):
 		return nil
 	case err != nil:
@@ -55,6 +61,8 @@ func UseProvider(ctx context.Context, db *pgxpool.Pool, p *Provider) error {
 var (
 	// ErrNoSource means that a token is from a provider that is not in use, or that cannot have users in this database.
 	ErrNoSource = errors.New("the identity provider is not in use")
+	// ErrOtherPrefix means that the groups of the configured provider have another prefix in this database.
+	ErrOtherPrefix = errors.New("this identity provider was used with another prefix for its groups")
 	// ErrUnknownSource and ErrSourceExists are about the addresses for Move and Replace.
 	ErrUnknownSource = errors.New("nobody has signed in with this issuer, or another one has replaced it")
 	ErrSourceExists  = errors.New("this issuer is already in the database")
@@ -140,9 +148,9 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 		}
 		rows, _ := tx.Query(ctx, `
 			SELECT role || ': ' || group_name FROM grants
-			WHERE NOT starts_with(group_name, 'local:') AND starts_with(group_name, $1) AND (expires_at IS NULL OR expires_at > clock_timestamp())
-			UNION SELECT 'member of ' || group_name || ': ' || member_group FROM group_members WHERE starts_with(member_group, $1)
-			UNION SELECT 'policy rule ' || rule || ': ' || g FROM unnest($2::text[], $3::text[]) p (g, rule) WHERE NOT starts_with(g, 'local:') AND starts_with(g, $1)
+			WHERE NOT starts_with(group_name, 'local:') AND `+sourceOf("group_name")+` = $1 AND (expires_at IS NULL OR expires_at > clock_timestamp())
+			UNION SELECT 'member of ' || group_name || ': ' || member_group FROM group_members WHERE `+sourceOf("member_group")+` = $1
+			UNION SELECT 'policy rule ' || rule || ': ' || g FROM unnest($2::text[], $3::text[]) p (g, rule) WHERE NOT starts_with(g, 'local:') AND `+sourceOf("g")+` = $1
 			ORDER BY 1`, prefix, named, rules)
 		if m.Groups, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return fail(err)
@@ -161,14 +169,51 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 	return m, audit.Record(ctx, tx, audit.Event{Source: by, Action: action, Result: audit.OK, Details: details})
 }
 
+// The name of a group of an identity provider begins with the prefix of the provider. A prefix ends with its only colon, so
+// none is the start of another. The names of the provider without a prefix are all others.
+
+// Prefixes selects those of all sources, also of those that are not in use.
+const Prefixes = "ARRAY(SELECT prefix FROM sources WHERE prefix IS NOT NULL)"
+
+// SourceOf returns the prefix of the provider that a group belongs to. It is not for groups of Packstation.
+func SourceOf(group string, prefixes []string) string {
+	if prefix := group[:strings.IndexByte(group, ':')+1]; slices.Contains(prefixes, prefix) {
+		return prefix
+	}
+	return ""
+}
+
+// sourceOf is SourceOf for SQL. No group, such as a member that is a user, has no source.
+func sourceOf(group string) string {
+	return "(CASE WHEN " + group + " IS NOT NULL THEN coalesce((SELECT prefix FROM sources WHERE prefix = left(" + group + ", strpos(" + group + ", ':'))), '') END)"
+}
+
+// ofSource leaves out the groups that a provider must not name, because they belong to another one or look like it. It
+// keeps nil, which means that the token does not name the groups.
+func ofSource(groups []string, prefix string, prefixes []string) []string {
+	return slices.DeleteFunc(slices.Clone(groups), func(g string) bool {
+		return SourceOf(strings.ToLower(strings.TrimLeftFunc(g, unicode.IsSpace)), prefixes) != prefix
+	})
+}
+
+// UnknownSources selects the prefixes of the providers whose groups a user w can be in, although the last token did not name
+// them. That is their own provider. Nobody knows what its prefix was after another one has got it, so these are all.
+const UnknownSources = `ARRAY(SELECT prefix FROM sources WHERE prefix IS NOT NULL AND (issuer = w.issuer OR NOT ` + hasPrefix + `)
+	UNION SELECT '' WHERE NOT ` + hasPrefix + `)`
+
+const hasPrefix = "EXISTS (SELECT FROM sources WHERE issuer = w.issuer AND prefix IS NOT NULL)"
+
 // Conditions for a user w and for the name of a group: the source is in use. Without a row for it, it is not. After Move,
 // nobody knows whether the provider is still the same until the user has signed in again.
 const (
 	UserInUse   = "(" + sourceInUse + " AND w.moved_at IS NULL)"
 	sourceInUse = "(w.issuer IN ('" + Local + "', '" + Service + "') OR EXISTS (SELECT FROM sources x WHERE x.issuer = w.issuer AND x.claim = w.claim))"
-	groupInUse  = "EXISTS (SELECT FROM sources x WHERE x.claim IS NOT NULL AND starts_with(%s, x.prefix)%s)"
 	ofItsTime   = " AND (x.since IS NULL OR s.created_at >= x.since)" // the group had its members from the same source as now
 )
+
+func groupInUse(group, when string) string {
+	return "EXISTS (SELECT FROM sources x WHERE x.claim IS NOT NULL AND x.prefix = " + sourceOf(group) + when + ")"
+}
 
 // Away is a condition for a submission s: its uploader, or somebody responsible for the service account that uploaded it,
 // is from a source that is not in use. They can have another account now, and nobody knows which one. So the file counts
@@ -184,11 +229,11 @@ const (
 var Away = `(EXISTS (SELECT FROM users w WHERE w.id = ANY (s.uploader || s.responsible_users || ` + ofAccount("responsible_users") + `) AND NOT ` + UserInUse + `)
 	OR EXISTS (SELECT FROM unnest(s.responsible_groups || ` + ofAccount("responsible_groups") + `) g WHERE CASE WHEN starts_with(g, 'local:')
 		THEN g = ANY (ARRAY(SELECT m.group_name FROM group_members m LEFT JOIN users w ON w.id = m.user_id
-			WHERE CASE WHEN m.member_group IS NULL THEN NOT ` + UserInUse + ` ELSE NOT ` + fmt.Sprintf(groupInUse, "m.member_group", "") + ` END))
-			OR s.created_at < (SELECT max(since) FROM sources) AND g = ANY (ARRAY(SELECT m.group_name FROM group_members m JOIN sources x ON starts_with(m.member_group, x.prefix) WHERE x.since IS NOT NULL))
+			WHERE CASE WHEN m.member_group IS NULL THEN NOT ` + UserInUse + ` ELSE NOT ` + groupInUse("m.member_group", "") + ` END))
+			OR s.created_at < (SELECT max(since) FROM sources) AND g = ANY (ARRAY(SELECT m.group_name FROM group_members m JOIN sources x ON x.prefix = ` + sourceOf("m.member_group") + ` WHERE x.since IS NOT NULL))
 			OR g = ANY (ARRAY(SELECT m.group_name FROM ` + awayConnections + ` JOIN group_members m ON m.user_id = o.one))
 				AND EXISTS (SELECT FROM ` + awayConnections + ` JOIN group_members m ON m.user_id = o.one WHERE m.group_name = g AND s.created_at >= o.since AND s.created_at < o.until)
-		ELSE NOT ` + fmt.Sprintf(groupInUse, "g", ofItsTime) + ` END)
+		ELSE NOT ` + groupInUse("g", ofItsTime) + ` END)
 	OR EXISTS (SELECT FROM ` + awayConnections + ` WHERE o.one = ANY (s.uploader || s.responsible_users || ` + ofAccount("responsible_users") + `) AND s.created_at >= o.since AND s.created_at < o.until))`
 
 // awayConnections are the connections with an account from a source that is not in use. Local users are always in use.

@@ -139,9 +139,9 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 	in := policy.Input{}
 	var digest string
 	err := tx.QueryRow(ctx, `
-		SELECT s.uploader, s.uploader_groups, s.uploader_groups_unknown, s.requested_audience, s.requested_destinations, o.digest, clock_timestamp()
-		FROM submissions s JOIN objects o ON o.submission_id = s.id WHERE s.id = $1 FOR UPDATE OF s`, submission).
-		Scan(&in.Uploader, &in.UploaderGroups, &in.UploaderGroupsUnknown, &in.Audience, &in.Destinations, &digest, &in.At)
+		SELECT s.uploader, s.uploader_groups, s.uploader_groups_unknown, `+access.UnknownSources+`, `+access.Prefixes+`, s.requested_audience, s.requested_destinations, o.digest, clock_timestamp()
+		FROM submissions s JOIN objects o ON o.submission_id = s.id JOIN users w ON w.id = s.uploader WHERE s.id = $1 FOR UPDATE OF s`, submission).
+		Scan(&in.Uploader, &in.UploaderGroups, &in.UploaderGroupsUnknown, &in.UploaderSources, &in.Prefixes, &in.Audience, &in.Destinations, &digest, &in.At)
 	if err != nil {
 		return fail(err)
 	}

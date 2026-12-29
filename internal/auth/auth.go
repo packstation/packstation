@@ -49,18 +49,20 @@ type Config struct {
 	Audiences   []string // a token has to name one of them
 	UserIDClaim string
 	GroupsClaim string
-	AllowHTTP   bool // also for the keys and for redirects
+	Prefix      string // in front of the name of each group, so that providers cannot name groups of each other. Empty for one of them.
+	AllowHTTP   bool   // also for the keys and for redirects
 	Log         *slog.Logger
 }
 
 // Token is what a valid token says about its owner.
 type Token struct {
 	Issuer   string
+	Prefix   string    // of the names of its groups
 	Claim    string    // name of the user ID claim
 	Subject  string    // its value
 	Name     string    // empty if there is none
 	Email    string    // empty if there is none
-	Groups   []string  // nil if the token does not name them. That is not the same as an empty list.
+	Groups   []string  // with the prefix; nil if the token does not name them. That is not the same as an empty list.
 	ClientID string    // the application it was issued to, empty if the provider does not say
 	IssuedAt time.Time // zero if the provider does not say
 	Expires  time.Time
@@ -192,7 +194,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 		return Token{}, errors.New("an ID token, not an access token")
 	}
 	token := Token{
-		Issuer: t.Issuer, Claim: v.cfg.UserIDClaim, Subject: text(v.cfg.UserIDClaim), Name: first("name", "preferred_username"), Email: text("email"),
+		Issuer: t.Issuer, Prefix: v.cfg.Prefix, Claim: v.cfg.UserIDClaim, Subject: text(v.cfg.UserIDClaim), Name: first("name", "preferred_username"), Email: text("email"),
 		ClientID: first("client_id", "azp", "cid", "appid"), IssuedAt: t.IssuedAt, Expires: t.Expiry,
 	}
 	if token.Subject == "" {
@@ -207,8 +209,11 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 		if reserved {
 			v.cfg.Log.Warn("ignored a group in a token, because its name is reserved for Packstation", "group", g, "subject", token.Subject)
 		}
-		return reserved
+		return reserved || tooLong(v.cfg.Prefix+g)
 	})
+	for i := range token.Groups {
+		token.Groups[i] = v.cfg.Prefix + token.Groups[i]
+	}
 	return token, nil
 }
 
