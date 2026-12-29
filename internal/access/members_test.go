@@ -290,6 +290,116 @@ func TestEveryone(t *testing.T) {
 	}
 }
 
+// Each provider says whether its people are in the group. Without that, they are only while no other one is in use. The groups
+// of a user, their roles and the filter for lists agree.
+func TestEveryoneOfEachProvider(t *testing.T) {
+	db := dbtest.New(t)
+	const first, second, claim = "https://first", "https://second", "sub"
+	tokens := map[string]auth.Token{
+		"ada": {Issuer: first, Claim: claim, Subject: "ada", Email: "ada@x"},
+		"bob": {Issuer: second, Claim: claim, Prefix: "second:", Subject: "bob", Email: "bob@x", Groups: []string{"second:staff"}},
+	}
+	ids := map[string]string{"kim": localUser(t, db, "kim", "")}
+	for name, tk := range tokens {
+		u, err := Identify(t.Context(), db, tk, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = u.ID
+	}
+	ids["robot"] = service(t, db, "robot", Limit{Users: []string{ids["ada"]}}).ID
+	if _, err := grant(t, db, NewGrant{Role: "submitter", Group: Everyone}); err != nil {
+		t.Fatal(err)
+	}
+	set := func(issuer, claim, everyone string) {
+		t.Helper()
+		dbtest.AsOwner(t, db, "UPDATE sources SET claim = "+claim+", everyone = "+everyone+" WHERE issuer = $1", issuer)
+	}
+	const used, unused = "'sub'", "NULL"
+	for _, tt := range []struct {
+		name                string
+		first, second       string // what they say
+		firstUse, secondUse string
+		several             bool // are configured
+		want                string
+	}{
+		{"both are in use, nothing is set", "NULL", "NULL", used, used, false, "kim"},
+		{"only the first one says yes", "true", "NULL", used, used, false, "ada kim"},
+		{"only the second one says yes", "NULL", "true", used, used, false, "bob kim"},
+		{"the first one says no", "false", "NULL", used, used, false, "kim"},
+		{"both say yes", "true", "true", used, used, false, "ada bob kim"},
+		{"yes and no", "true", "false", used, used, false, "ada kim"},
+		{"one is in use, nothing is set", "NULL", "false", used, unused, false, "ada kim"},
+		{"one is in use and says no", "false", "false", used, unused, false, "kim"},
+		{"one is in use, the other one said yes", "NULL", "true", used, unused, false, "ada bob kim"},
+		{"the second one is configured with a mistake, nothing is set", "NULL", "NULL", used, unused, true, "kim"},
+		{"the second one is configured with a mistake, the first one says yes", "true", "NULL", used, unused, true, "ada kim"},
+	} {
+		set(first, tt.firstUse, tt.first)
+		set(second, tt.secondUse, tt.second)
+		dbtest.AsOwner(t, db, "UPDATE instance SET several_sources = $1", tt.several)
+		var in []string
+		for _, u := range list(t, db, UserFilter{Group: Everyone}, nil, 100) {
+			in = append(in, map[string]string{ids["ada"]: "ada", ids["bob"]: "bob", ids["kim"]: "kim", ids["robot"]: "robot"}[u.ID])
+		}
+		slices.Sort(in)
+		if got := strings.Join(in, " "); got != tt.want {
+			t.Errorf("%s: the filter finds %q, want %q", tt.name, got, tt.want)
+		}
+		for name, id := range ids {
+			want := slices.Contains(strings.Fields(tt.want), name)
+			o := overview(t, db, id)
+			if slices.Contains(o.Rights.Groups, Everyone) != want || o.Rights.Can(SubmissionsCreate) != want || len(o.Grants) == 1 != want {
+				t.Errorf("%s: %s: groups %v, permissions %v, grants %v, want %v", tt.name, name, o.Rights.Groups, o.Rights.Permissions, o.Grants, want)
+			}
+			var u User
+			switch tk, ok := tokens[name]; {
+			case name == "robot", name == "bob" && tt.secondUse == unused:
+				continue
+			case ok:
+				var err error
+				if u, err = Identify(t.Context(), db, tk, false); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				u = identifyLocal(t, db, id)
+			}
+			if slices.Contains(u.Groups, Everyone) != want || u.Can(SubmissionsCreate) != want || name == "bob" && !slices.Contains(u.Groups, "second:staff") {
+				t.Errorf("%s: %s signs in: groups %v, permissions %v, want %v", tt.name, name, u.Groups, u.Permissions, want)
+			}
+		}
+	}
+
+	// A provider that was replaced is not in use. The new one says nothing yet.
+	set(second, unused, "NULL")
+	dbtest.AsOwner(t, db, "UPDATE instance SET several_sources = false")
+	const third = "https://third"
+	change(t, db, func(tx pgx.Tx) error { _, err := Replace(t.Context(), tx, first, third, nil, operator); return err })
+	set(third, used, "everyone")
+	carl := auth.Token{Issuer: third, Claim: claim, Subject: "carl", Email: "carl@x"}
+	for _, tt := range []struct {
+		second string
+		want   bool
+	}{{unused, true}, {used, false}} {
+		set(second, tt.second, "NULL")
+		if u, err := Identify(t.Context(), db, carl, false); err != nil || slices.Contains(u.Groups, Everyone) != tt.want {
+			t.Errorf("after the change, claim of the second one %s: %v, %v, want %v", tt.second, u.Groups, err, tt.want)
+		}
+	}
+
+	// A change that began before a second provider came is checked with the rights of now.
+	set(second, unused, "NULL")
+	u, err := Identify(t.Context(), db, carl, false)
+	if err != nil || !u.Can(SubmissionsCreate) {
+		t.Fatalf("one provider: %v, %v", u.Permissions, err)
+	}
+	set(second, used, "NULL")
+	err = pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return Recheck(t.Context(), tx, u, SubmissionsCreate) })
+	if !errors.Is(err, ErrNotPermitted) {
+		t.Errorf("a change of somebody who is not in the group any more: %v", err)
+	}
+}
+
 func TestDeleteGroup(t *testing.T) {
 	db := dbtest.New(t)
 	run := func(sql string, args ...any) {

@@ -160,6 +160,20 @@ func TestPreview(t *testing.T) {
 	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 6, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("deny everything: got %v, %v, want %v", got, err, want)
 	}
+	// With a second provider in use, a rule for all does not release a file, and one for a group does.
+	forAll := parse(t, head+"rules: [{name: a, audienceGroups: [research], destinations: [main], release: automatic}]\n")
+	for other, want := range map[string]map[Outcome]int{
+		"NULL": {AllowAutomatic: 2, RequireApproval: 2, Deny: 2, Indeterminate: 1},
+		"''":   {AllowAutomatic: 0, RequireApproval: 4, Deny: 2, Indeterminate: 1},
+	} {
+		run("INSERT INTO sources (issuer, prefix, claim) VALUES ('j', 'j:', " + other + ") ON CONFLICT (issuer) DO UPDATE SET claim = excluded.claim")
+		if got, err := forAll.Preview(t.Context(), db, at); err != nil || !maps.Equal(got.Outcomes, want) {
+			t.Errorf("a rule for all, claim of the second provider %s: got %v, %v, want %v", other, got, err, want)
+		}
+		if got, err := p.Preview(t.Context(), db, at); err != nil || got.Outcomes[AllowAutomatic] != 2 {
+			t.Errorf("a rule for a group, claim of the second provider %s: got %v, %v", other, got, err)
+		}
+	}
 	// Nothing is automatic for files of a provider that is not in use.
 	run("UPDATE sources SET claim = NULL")
 	got, err = p.Preview(t.Context(), db, at)

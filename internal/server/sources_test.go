@@ -138,7 +138,7 @@ func TestReleaseWithAnOldConnection(t *testing.T) {
 // No rule releases such a file.
 func TestNoAutomaticReleaseAfterAnotherProvider(t *testing.T) {
 	s := newScanning(t)
-	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1))
+	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, uploaderGroups: [staff], audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1))
 	id := s.stored()
 	s.replaced(s.user("ada:staff"))
 	s.scan("CLEAN")
@@ -150,6 +150,47 @@ func TestNoAutomaticReleaseAfterAnotherProvider(t *testing.T) {
 	s.scan("CLEAN")
 	if got := s.state(next); got != "RELEASING" {
 		t.Errorf("with the new account: %s", got)
+	}
+}
+
+// With a second provider, a rule releases files only of certain groups. The second one can be turned off because of a mistake, or
+// nobody has signed in with it yet.
+func TestNoAutomaticReleaseForEveryone(t *testing.T) {
+	s := newScanning(t)
+	rules := func(uploaders string) string {
+		return strings.Replace(byHand, "default:", "rules: [{name: fast, "+uploaders+"audienceGroups: [staff], users: true, destinations: [main], release: automatic}]\ndefault:", 1)
+	}
+	s.policy(rules(""))
+	upload := func() string {
+		t.Helper()
+		id := s.stored()
+		s.scan("CLEAN")
+		return id
+	}
+	if got := s.state(upload()); got != "RELEASING" {
+		t.Errorf("one provider: %s", got)
+	}
+	waits := func(what string) {
+		t.Helper()
+		if f := s.read(admin, upload()); f["state"] != "PENDING_RELEASE" || fmt.Sprint(f["evaluation"].(map[string]any)["reason"]) != "map[code:rule_for_everyone message:With several identity providers, only a rule for certain groups releases a file. The policy requires a person to release the file. rule:fast scanner:<nil>]" {
+			t.Errorf("%s: %v", what, f)
+		}
+	}
+	several := func(yes bool) { dbtest.AsOwner(t, s.db, "UPDATE instance SET several_sources = $1", yes) }
+	several(true)
+	waits("the second provider has no row")
+	several(false)
+	if got := s.state(upload()); got != "RELEASING" {
+		t.Errorf("one provider again: %s", got)
+	}
+	s.exec("INSERT INTO sources (issuer, prefix, claim) VALUES ('second', 'second:', '')")
+	waits("two providers")
+	s.exec("UPDATE sources SET claim = NULL WHERE issuer = 'second'")
+	several(true)
+	waits("the second provider is turned off")
+	s.policy(rules("uploaderGroups: [staff], "))
+	if got := s.state(upload()); got != "RELEASING" {
+		t.Errorf("a rule for a group: %s", got)
 	}
 }
 

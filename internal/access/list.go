@@ -83,7 +83,7 @@ func selectUsers(ctx context.Context, db querier, f UserFilter, after *UserPosit
 	switch f.Group { // the same as readGroups, the other way round
 	case "":
 	case Everyone:
-		where += " AND u.issuer <> 'service'"
+		where += " AND " + inEveryone("u")
 	default:
 		where += ` AND (u.token_groups && (ARRAY[@group] || ARRAY(SELECT member_group FROM group_members WHERE group_name = @group AND member_group IS NOT NULL))
 			OR u.id = ANY (ARRAY(SELECT user_id FROM group_members WHERE group_name = @group AND user_id IS NOT NULL)))`

@@ -108,8 +108,10 @@ const (
 	noAddress  = "EXISTS (SELECT FROM sources x WHERE x.issuer = w.issuer AND x.claim = w.claim AND NOT x.separate) AND NOT EXISTS (SELECT FROM user_addresses e WHERE e.user_id = w.id)"
 )
 
-// severalSources is false in most installations. Then nobody has to look at the people of a file.
-const severalSources = "(SELECT count(*) > 1 FROM sources WHERE claim IS NOT NULL)"
+// SeveralSources selects whether more than one provider is configured. One that is turned off because of a mistake counts, or
+// the mistake would turn off what applies to several. It is false in most installations. Then nobody has to look at the people
+// of a file.
+const SeveralSources = "((SELECT several_sources FROM instance) OR (SELECT count(*) > 1 FROM sources WHERE claim IS NOT NULL))"
 
 // The people of a submission s are the uploader and everybody responsible for the service account that uploaded it, with the
 // accounts that are connected with them now or were at the time of the upload. Of a group, only the members that have
@@ -121,7 +123,7 @@ const connectedThen = "NOT o.local AND s.created_at >= o.since AND s.created_at 
 var origins = func() string {
 	groups := "(s.responsible_groups || " + ofAccount("responsible_groups") + ")"
 	people := "s.uploader || s.responsible_users || " + ofAccount("responsible_users") + " || ARRAY(SELECT user_id FROM group_members WHERE group_name = ANY (" + groups + ") AND user_id IS NOT NULL)"
-	return "CASE WHEN " + severalSources + " THEN ARRAY(SELECT DISTINCT CASE WHEN " + noAddress + ` THEN '-' ELSE '+' END || w.issuer FROM users w WHERE ` + fromSource + ` AND w.id = ANY (` + people + `
+	return "CASE WHEN " + SeveralSources + " THEN ARRAY(SELECT DISTINCT CASE WHEN " + noAddress + ` THEN '-' ELSE '+' END || w.issuer FROM users w WHERE ` + fromSource + ` AND w.id = ANY (` + people + `
 		|| ARRAY(SELECT o.id FROM ` + connections + ` o WHERE o.one = ANY (` + people + `) AND ` + connectedThen + `)
 		|| ARRAY(SELECT id FROM users WHERE token_groups && (` + groups + ` || ARRAY(SELECT member_group FROM group_members WHERE group_name = ANY (` + groups + `) AND member_group IS NOT NULL))))) ELSE '{}' END`
 }()
@@ -134,7 +136,7 @@ func person(fits string) string {
 	once := func(condition string) string {
 		return "ARRAY(SELECT r.g FROM (" + usualGroups + ") r (g) WHERE " + condition + ")"
 	}
-	return severalSources + ` AND (EXISTS (SELECT FROM users w WHERE w.id = ANY ` + people + ` AND ` + fits + `)
+	return SeveralSources + ` AND (EXISTS (SELECT FROM users w WHERE w.id = ANY ` + people + ` AND ` + fits + `)
 		OR EXISTS (SELECT FROM ` + connections + ` o JOIN users w ON w.id = o.id WHERE o.one = ANY ` + people + ` AND ` + connectedThen + ` AND ` + fits + `)
 		OR EXISTS (SELECT FROM unnest(s.responsible_groups || ` + ofAccount("responsible_groups") + `) g WHERE g = ANY (` + once(member("r.g", fits)) + `)
 			OR g = ANY (` + once(connectedMember("r.g", fits, "NOT o.local")) + `) AND ` + connectedMember("g", fits, connectedThen) + `

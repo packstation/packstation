@@ -270,7 +270,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*
 	}
 	// The results are those of the current evaluation.
 	rows, err = db.Query(ctx, `
-		SELECT s.id, s.uploader, s.uploader_groups, s.uploader_groups_unknown, `+access.UnknownSources+`, `+access.Prefixes+`, s.requested_audience, s.requested_destinations,
+		SELECT s.id, s.uploader, s.uploader_groups, s.uploader_groups_unknown, `+access.UnknownSources+`, `+access.Prefixes+`, `+access.SeveralSources+`, s.requested_audience, s.requested_destinations,
 			v.id, j.scanner, v.verdict, v.finished_at, v.signature_time, cardinality(v.coverage_gaps) > 0, `+ReadHistory+`
 		FROM submissions s JOIN users w ON w.id = s.uploader
 		LEFT JOIN LATERAL `+CurrentEvaluation("s.id")+` c ON true
@@ -306,7 +306,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*
 		var finished, signatures *time.Time
 		var gaps *bool
 		var h History
-		if err := rows.Scan(&submission, &next.Uploader, &next.UploaderGroups, &next.UploaderGroupsUnknown, &next.UploaderSources, &next.Prefixes, &next.Audience, &next.Destinations,
+		if err := rows.Scan(&submission, &next.Uploader, &next.UploaderGroups, &next.UploaderGroupsUnknown, &next.UploaderSources, &next.Prefixes, &next.SeveralSources, &next.Audience, &next.Destinations,
 			&evidence, &scanner, &verdict, &finished, &signatures, &gaps, &h.Restored, &h.Released, &h.Decided, &h.Repeated, &h.Away); err != nil {
 			return nil, fmt.Errorf("preview policy: %w", err)
 		}
