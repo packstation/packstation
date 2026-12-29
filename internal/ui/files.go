@@ -353,6 +353,9 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 		return err
 	}
 	page := filePage{file: f, Mine: f.Uploader.ID == v.me.ID, Again: v.me.again(f, u.Now()), Problem: d.Problem, Details: d.Details}
+	if d.Problem == notWaiting && f.State == "RELEASED" { // the copy was faster
+		page.Problem = "Not rejected, the file is already released"
+	}
 	page.Open = f.open() || f.State == "EVALUATING" || f.State == "RELEASING" || f.State == "RELEASE_FAILED"
 	if page.Earlier, err = v.earlierReleases(f, page.Open); err != nil {
 		return err

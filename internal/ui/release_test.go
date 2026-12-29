@@ -370,7 +370,9 @@ func TestRejectFile(t *testing.T) {
 	if w = send(h, "/files/sub_1/reject", url.Values{"reason": {"x"}}); w.Code != http.StatusConflict {
 		t.Errorf("too late: %d", w.Code)
 	}
-	has(t, "too late", text(w), "Not rejected, the file is no longer waiting")
+	has(t, "too late", text(w), "Not rejected, the file is already released")
+	answers[oneFile] = "200 " + sub("sub_1", "CANCELLED", "a.bin", "")
+	has(t, "cancelled", text(send(h, "/files/sub_1/reject", url.Values{"reason": {"x"}})), "Not rejected, the file is no longer waiting")
 }
 
 func TestReleasing(t *testing.T) {
@@ -380,8 +382,9 @@ func TestReleasing(t *testing.T) {
 	answers[oneFile], answers[itsHistory] = "200 "+sub("sub_1", "RELEASING", "a.bin", nothing17+askedFor+allowed), grants(started2, needsApproval, scanned, received, started)
 	h, _, _ := newUI(t, answers)
 	page := text(ask(h, "GET", "/files/sub_1"))
-	has(t, "page", page, "Copying and checking the copy 12:00", "Approved by Sam For Operations Until 31 Dec 2026")
-	hasNot(t, "page", page, "Requested", "Reject")
+	has(t, "page", page, "Copying and checking the copy 12:00", "Approved by Sam For Operations Until 31 Dec 2026", "Reject")
+	hasNot(t, "page", page, "Requested", "Retry")
+	has(t, "stop", text(ask(h, "GET", "/files/sub_1?reject")), "Reject this file? a.bin This stops the release and cannot be undone Reason")
 
 	answers[oneFile] = "200 " + sub("sub_1", "RELEASE_FAILED", "a.bin", nothing17+askedFor+allowed)
 	answers[itsHistory] = grants(step("RELEASING", "RELEASE_FAILED", second, "system", "The copy did not match."), started2, needsApproval, scanned, received, started)
