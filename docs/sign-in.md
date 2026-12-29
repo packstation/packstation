@@ -200,7 +200,7 @@ If you already have an identity provider that uses the directory, connect the pr
 
     If Packstation is already set up, use `packstation grant --role admin --group` with the same ID.
 
-7. **Start Packstation.** The log shows `users of the LDAP directory can sign in`. Otherwise it shows the reason, and Packstation tries again every 30 seconds.
+7. **Start Packstation.** The log shows `users of the LDAP directory can sign in`. Otherwise it shows the reason, and Packstation tries again every 30 seconds. Until the directory has answered once, the sign-in page shows that sign-in with it is unavailable.
 
 To find the ID of a group:
 
@@ -260,7 +260,7 @@ packstation move-sign-in OLD NEW
 
 Local users sign in with a username and a password, then with a code from an authenticator app. Use them for external partners, or to run Packstation without an identity provider. They are turned off by default.
 
-If an identity provider is configured too, the sign-in page has both: a button for each provider and a form for local users.
+If an identity provider is configured too, the sign-in page has both: a button for each provider and a form for local users. With an [LDAP directory](#ldap), users select the directory or **Local user** above the form.
 
 If you have an identity provider, use it for everyone who has an account there. When a person leaves, you only need to block them there. Local users have to be blocked in Packstation.
 

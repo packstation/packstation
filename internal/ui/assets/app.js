@@ -105,23 +105,37 @@ for (const button of document.querySelectorAll('[data-copies]')) {
   });
 }
 
+// After a mistake, the sign-in page is the answer to its form. A reload must not send the password again: that counts as another attempt.
+const signIn = document.querySelector('form[action="/sign-in/local"]');
+if (signIn?.querySelector('.notice')) history.replaceState(null, '', `/sign-in/local?${new URLSearchParams({ return_to: signIn.elements.return_to.value })}`);
+
 // The code is asked for after the password, but everything is sent at once: the answer never says which part was wrong.
 const steps = document.querySelector('[data-at]');
 if (steps) {
   const form = steps.querySelector('form'), { username, password, code } = form.elements;
+  const local = () => form.elements.source.value === 'local'; // the others have no code
+  const choice = form.querySelector('[type=radio][value=local]'), whose = form.querySelector('[data-whose]');
   const back = form.querySelector('[type=button]'), button = form.querySelector('[type=submit]'), quiet = !button.matches('.btn-primary');
   const go = (step, field) => {
     steps.dataset.at = step;
     if (quiet) button.classList.toggle('btn-primary', step === '2');
+    if (whose) whose.querySelector('strong').textContent = username.value;
     field.focus();
   };
   back.hidden = false;
+  if (choice) {
+    whose.hidden = false;
+    // Local users find their choice again, also after a reload.
+    try { if (!location.search.includes('source=') && localStorage.getItem('source') === 'local') choice.checked = true; } catch { /* no storage */ }
+    form.addEventListener('submit', () => { try { localStorage.setItem('source', local() ? 'local' : ''); } catch { /* no storage */ } });
+    form.addEventListener('change', (e) => { if (e.target.name === 'source') form.querySelectorAll('.notice').forEach((n) => n.remove()); });
+  }
   back.addEventListener('click', () => go('1', password));
   form.addEventListener('submit', (e) => {
     const first = steps.dataset.at === '1', complete = (first ? [username, password] : [code]).every((field) => field.reportValidity());
-    if (complete && !first) return;
+    if (complete && !(first && local())) return;
     e.preventDefault();
-    e.stopPropagation(); // nothing is sent yet
+    e.stopImmediatePropagation(); // nothing is sent yet
     if (complete) go('2', code);
   });
 }

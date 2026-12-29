@@ -517,6 +517,8 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .single { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); justify-items: start; padding-block: 0; }
 /* The code comes after the password. Without scripts, both stand on one page. */
 @media (scripting: enabled) { [data-at='1'] [data-step='2'], [data-at='2'] [data-step='1'] { display: none; } }
+/* Only local users have a code. */
+.single:has([name='source']:not([value='local']):checked) [data-step='2'] { display: none; }
 .single form, .single > .notice { width: 100%; }
 .input[readonly] { padding-inline: 0; border-color: transparent; background: none; }
 .qr { max-width: 100%; height: auto; background: var(--color-qr-paper); fill: var(--color-qr-ink); shape-rendering: crispEdges; forced-color-adjust: none; }

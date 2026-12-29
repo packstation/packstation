@@ -75,7 +75,7 @@ func (v *visit) explain(no *refusal) error {
 	case strings.HasPrefix(v.r.URL.Path, "/sign-in") && no.Code == "forbidden":
 		m = message{Heading: "Your account is blocked", Text: "Ask an administrator", Request: no.Request, Alert: true}
 	case v.r.URL.Path == "/sign-in" && no.Status == http.StatusNotFound: // there is no identity provider
-		if m, err := v.methods(); err == nil && m.Local {
+		if m, err := v.methods(); err == nil && m.choice() {
 			return v.goTo(withReturn("/sign-in/local", v.r.URL.Query().Get("return_to")))
 		}
 		m = message{Heading: "There is nothing here"}
