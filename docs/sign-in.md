@@ -265,7 +265,7 @@ The sign-in page shows how long the user has to wait, but not the reason for the
 
 Create a service account for automation, such as a CI job that uploads files. It uses the API with tokens from Packstation. Requires the `admin` role.
 
-**In the browser,** open **Administration > Service accounts** and select **Add a service account**. On the page of the account, select **New token** and **Assign Role**. **Edit** changes the description and who is responsible. The list shows accounts without a valid token, tokens that end within 14 days, and accounts that were not used for 90 days.
+**In the browser,** open **Administration > Service accounts** and select **Add a service account**. On the page of the account, select **New token** and **Assign Role**. **Edit** changes the description and who is responsible. The list shows accounts without a valid token, tokens that end within 14 days, accounts that were not used for 90 days, and accounts that an admin has to [confirm](#confirm-service-accounts).
 
 **With the API:**
 
@@ -340,9 +340,11 @@ If your provider gets a new issuer URL, for example because of a new host name, 
 
 3. **Restart Packstation.**
 
-All users of the provider have to sign in again. Until the uploader of a file has signed in again, releasing the file requires the `self_release` role, and the policy doesn't release it automatically. If the uploader is a local user with a connected account at the provider, that account has to sign in again. The same applies when a connected local user releases any file.
+All users of the provider have to sign in again. Until the uploader of a file has signed in again, releasing the file requires the `self_release` role, and the policy doesn't release it automatically. If the uploader is a local user with a connected account at the provider, that account has to sign in again. If a group of the provider is responsible for a service account, this applies to the files of the account until the first user has signed in again. The same applies when a connected local user releases any file.
 
 If you restart first, users of the provider can't sign in, and the log shows both issuers. Run the command and restart again.
+
+If you also have to change `userIdClaim`, change the issuer first, wait until a user has signed in again, and then change the claim.
 
 > [!WARNING]
 > Use the command like this only if it's the same provider with the same users. Otherwise a user of the new provider with the same user ID gets the account of the old user. See [Change to another provider](#change-to-another-provider).
@@ -360,10 +362,11 @@ Use this to replace the provider, or to go from a test provider to the real one.
     packstation move-sign-in --new-users https://old.example.org https://sso.example.org
     ```
 
-    The command lists the roles, memberships and policy rules of groups, the blocked users and the connected local users, and asks before it changes anything. In a script, use `--yes`.
+    The command lists the roles, memberships and policy rules of groups, the blocked users, the connected local users and the service accounts to confirm, and asks before it changes anything. In a script, use `--yes`.
 
 3. **Restart Packstation.**
 4. **Connect the local users again.** If a local user is [connected](#connect-the-accounts-of-one-person) to an account of the old provider, select the new account under **Other account** as soon as it exists. Until then, the local user needs the `self_release` role to release any file.
+5. **[Confirm the service accounts](#confirm-service-accounts)** that the command has listed.
 
 > [!WARNING]
 > Groups are identified by name. Users in a group with the same name at the new provider get its roles, and can download files that were released to it. The rules of the [policy](policy.md) that name the group apply to them too, so their uploads can be released automatically. If the group `admins` has the role `admin`, check who is in `admins` at the new provider first.
@@ -372,12 +375,32 @@ What changes:
 
 - **Users of the old provider** can't sign in any more. Their files can only be released with the `self_release` role. This also applies to files of local users who are [connected](#connect-the-accounts-of-one-person) to one of them. Roles granted to single users don't apply to the new accounts.
 - **Blocked users** get a new account. It is only blocked if the new provider sends the [same email address](#accounts-with-the-same-email-address). Otherwise block them at the new provider, or again in Packstation after their first sign-in.
-- **Files of service accounts** from before the change also require `self_release` if a group of the provider is responsible for the account. If a user of the old provider is responsible, this also applies to new files, until you change who is responsible.
+- **Files of service accounts** from before the change also require `self_release` if a group of the provider is responsible for the account. If a user of the old provider is responsible, this also applies to new files, until you change who is responsible. If a group of the provider is responsible, it applies to new files until you [confirm the account](#confirm-service-accounts).
 - **Local users and service accounts** can sign in and upload as before.
 
-To go back, run the command again with the two issuers swapped, change the configuration and restart. The users of the first provider then have their accounts and roles again. Files that service accounts uploaded before that still require `self_release` if a group of the provider is responsible for the account.
+To go back, run the command again with the two issuers swapped, change the configuration and restart. The users of the first provider then have their accounts and roles again. Files that service accounts uploaded before that still require `self_release` if a group of the provider is responsible for the account, and you have to confirm these service accounts again.
 
 After you restore a backup from before the change, run the command again. In restore mode, run it after `packstation restored`.
+
+### Confirm service accounts
+
+The new provider can use other group names. A group that is responsible for a service account can then be empty, and a user with a token of the account could release their own upload. So an admin has to confirm each service account with a group of the provider as responsible, directly or as a member of a Packstation group. Until then, a release of its files requires the `self_release` role, and the policy doesn't release them automatically.
+
+**In the browser,** open **Administration > Service accounts**. Accounts to confirm have the state **Not confirmed**. The page of the account shows the responsible users and groups. **Never seen in a sign-in** means that no user of the new provider with this group has signed in yet. If the group is wrong, select **Edit** and replace it. Then select **Confirm**.
+
+**With the API,** read the responsible users and groups, and send the `version` from the response:
+
+```bash
+curl -s -H "Authorization: Bearer $token" \
+  http://127.0.0.1:8080/api/v1/service-accounts/usr_7Qk2mX9aLr4T/confirmation | jq
+curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/api/v1/service-accounts/usr_7Qk2mX9aLr4T/confirm \
+  -d '{"version": "..."}' | jq
+```
+
+If the responsible users, groups or members have changed in the meantime, the request returns `409` with `responsible_outdated`. Read them again and repeat the request with the new `version`.
+
+The confirmation applies to files that are uploaded afterwards. Changing the account doesn't confirm it. An account also has to be confirmed if you later make a group from before the change responsible, or add it to a responsible Packstation group, and no user of the new provider with this group has signed in yet.
 
 ## Provider outage
 

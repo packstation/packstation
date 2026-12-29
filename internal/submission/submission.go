@@ -431,7 +431,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	var z Authorization
 	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt, &s.CancelledAfter,
 		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &s.ReleaseID, &s.released, &s.ReleaseAgain,
-		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.ExpireAfter, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers, &file.ResponsibleSources, &file.SourceAway, &file.Origins,
+		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.ExpireAfter, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers, &file.ResponsibleSources, &file.SourceAway, &file.Unconfirmed, &file.Origins,
 		&authorization, &z.audience, &z.Destinations, &z.ExpiresAt)
 	if err != nil {
 		return s, err

@@ -126,6 +126,8 @@ func (a *api) routes() []route {
 		{pattern: "POST /api/v1/service-accounts", action: "service_account.create", handler: a.createService, needs: []access.Permission{access.RBACManage}},
 		{pattern: "GET /api/v1/service-accounts/{id}", action: "service_account.read", handler: a.readService, needs: []access.Permission{access.RBACManage}},
 		{pattern: "PATCH /api/v1/service-accounts/{id}", action: "service_account.update", handler: a.updateService, needs: []access.Permission{access.RBACManage}},
+		{pattern: "GET /api/v1/service-accounts/{id}/confirmation", action: "service_account.read", handler: a.readConfirmation, needs: []access.Permission{access.RBACManage}},
+		{pattern: "POST /api/v1/service-accounts/{id}/confirm", action: "service_account.confirm", handler: a.confirmService, needs: []access.Permission{access.RBACManage}},
 		{pattern: "GET /api/v1/service-accounts/{id}/tokens", action: "token.list", query: []string{"limit", "cursor"}, handler: a.listTokens, needs: []access.Permission{access.RBACManage}},
 		{pattern: "POST /api/v1/service-accounts/{id}/tokens", action: "token.create", handler: a.createToken, needs: []access.Permission{access.RBACManage}},
 		{pattern: "DELETE /api/v1/service-accounts/{id}/tokens/{token}", action: "token.revoke", handler: a.revokeToken, needs: []access.Permission{access.RBACManage}},

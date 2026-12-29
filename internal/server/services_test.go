@@ -353,3 +353,73 @@ func TestResponsibleGroupIsInUse(t *testing.T) {
 		t.Errorf("event: %+v, %v", last, err)
 	}
 }
+
+// Another identity provider has replaced the one from before, so an admin has to confirm who is responsible.
+func TestConfirmServiceAccount(t *testing.T) {
+	s := newScanning(t)
+	s.reasonOptional()
+	expect(t, "staff", call(t, s, "ada:staff", "GET", "/api/v1/me", ""), 200, "")
+	a := call(t, s, admin, "POST", services, `{"name":"build","responsible":{"groups":["staff"]}}`)
+	if expect(t, "create", a, 201, ""); a.body["waiting_for_confirmation"] != false {
+		t.Errorf("a new account: %s", a.Body)
+	}
+	id := text(a, "id")
+	file := s.waiting("CLEAN")
+	dbtest.AsOwner(t, s.db, "UPDATE submissions SET uploader = $1, uploader_groups = '{}' WHERE id = $2", id, file)
+	s.exec("UPDATE service_accounts SET confirmed_at = 'infinity'")
+	s.exec("UPDATE groups SET seen = false, orphaned = true WHERE name = 'staff'")
+
+	const reason = `,"reason":"Checked"`
+	refused := func(what string) {
+		t.Helper()
+		if f := s.read("bob:leads", file); f["own_upload"] != true || f["own_upload_reason"] != "service_account_not_confirmed" {
+			t.Errorf("%s: %v %v", what, f["own_upload"], f["own_upload_reason"])
+		}
+		a := s.release("bob:leads", file, toStaff, reason)
+		if expect(t, what, a, 403, "own_upload"); !strings.Contains(a.Body.String(), "The service account wasn't confirmed when this file was uploaded. Releasing this file requires the `self_release` role.") {
+			t.Errorf("%s: %s", what, a.Body)
+		}
+	}
+	refused("before the confirmation")
+	if a := call(t, s, admin, "GET", services, "").items()[0].(map[string]any); a["waiting_for_confirmation"] != true {
+		t.Errorf("list: %v", a)
+	}
+
+	path := services + "/" + id
+	read := func() answer {
+		t.Helper()
+		a := call(t, s, admin, "GET", path+"/confirmation", "")
+		expect(t, "read", a, 200, "")
+		return a
+	}
+	first := read()
+	if g := first.body["groups"].([]any)[0].(map[string]any); first.body["waiting"] != true || g["name"] != "staff" || g["seen"] != false || g["members"] != nil {
+		t.Errorf("confirmation: %s", first.Body)
+	}
+	confirm := func(token, version string) answer {
+		t.Helper()
+		return call(t, s, token, "POST", path+"/confirm", fmt.Sprintf(`{"version":%q}`, version))
+	}
+	expect(t, "without the permission", confirm("bob:leads", text(first, "version")), 403, "forbidden")
+	expect(t, "without the permission to read", call(t, s, "bob:leads", "GET", path+"/confirmation", ""), 403, "forbidden")
+	expect(t, "no version", call(t, s, admin, "POST", path+"/confirm", `{}`), 422, "invalid")
+	expect(t, "no account", call(t, s, admin, "POST", services+"/usr_none/confirm", `{"version":"x"}`), 404, "not_found")
+	expect(t, "no account to read", call(t, s, admin, "GET", services+"/usr_none/confirmation", ""), 404, "not_found")
+	expect(t, "somebody signs in", call(t, s, "ada:staff", "GET", "/api/v1/me", ""), 200, "")
+	expect(t, "outdated", confirm(admin, text(first, "version")), 409, "responsible_outdated")
+	now := read()
+	if g := now.body["groups"].([]any)[0].(map[string]any); g["seen"] != true {
+		t.Errorf("confirmation: %s", now.Body)
+	}
+	for range 2 {
+		if a := confirm(admin, text(now, "version")); a.Code != 200 || a.body["waiting_for_confirmation"] != false {
+			t.Errorf("confirm: %d %s", a.Code, a.Body)
+		}
+	}
+	if got := s.value("SELECT count(*)::text FROM audit_events WHERE action = 'service_account.confirm' AND result = 'ok' AND details->>'user_id' = $1", id); got != "1" {
+		t.Errorf("%s events", got)
+	}
+	refused("a file from before the confirmation")
+	dbtest.AsOwner(t, s.db, "UPDATE submissions SET created_at = clock_timestamp() WHERE id = $1", file)
+	expect(t, "a later file", s.release("bob:leads", file, toStaff, reason), 202, "")
+}

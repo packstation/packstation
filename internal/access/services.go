@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/audit"
@@ -70,17 +71,19 @@ type ServiceAccount struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	UsedAt      *time.Time `json:"last_used_at"`
 	NextExpiry  *time.Time `json:"next_expiry"`
+	Waiting     bool       `json:"waiting_for_confirmation"` // see Confirm
 }
 
 var selectServices = `
 	SELECT u.id, u.name, u.issuer, a.description, ` + fmt.Sprintf(selectUploads, "a.responsible_groups", "a.responsible_users") + `, a.disabled_at IS NOT NULL, u.blocked_at IS NOT NULL, u.created_at,
 		(SELECT max(used_at) FROM service_tokens t WHERE t.user_id = u.id),
-		(SELECT min(expires_at) FROM service_tokens t WHERE t.user_id = u.id AND revoked_at IS NULL AND expires_at > clock_timestamp())
+		(SELECT min(expires_at) FROM service_tokens t WHERE t.user_id = u.id AND revoked_at IS NULL AND expires_at > clock_timestamp()),
+		coalesce(a.confirmed_at = 'infinity', false)
 	FROM service_accounts a JOIN users u ON u.id = a.user_id`
 
 func scanService(row pgx.CollectableRow) (ServiceAccount, error) {
 	var a ServiceAccount
-	err := row.Scan(&a.ID, &a.Name, &a.Source, &a.Description, &a.Responsible, &a.Disabled, &a.Blocked, &a.CreatedAt, &a.UsedAt, &a.NextExpiry)
+	err := row.Scan(&a.ID, &a.Name, &a.Source, &a.Description, &a.Responsible, &a.Disabled, &a.Blocked, &a.CreatedAt, &a.UsedAt, &a.NextExpiry, &a.Waiting)
 	a.Responsible.setKinds()
 	return a, err
 }
@@ -179,6 +182,9 @@ func AddService(ctx context.Context, tx pgx.Tx, name, description string, respon
 	if err != nil {
 		return ServiceAccount{}, fmt.Errorf("add service account: %w", err)
 	}
+	if err := waitForAccount(ctx, tx, user); err != nil {
+		return ServiceAccount{}, fmt.Errorf("add service account: %w", err)
+	}
 	a, err := ReadService(ctx, tx, user)
 	if err != nil {
 		return ServiceAccount{}, err
@@ -208,7 +214,11 @@ func ChangeService(ctx context.Context, tx pgx.Tx, user string, c ServiceChange,
 	if err == nil && c.Responsible != nil {
 		if err = checkResponsible(ctx, tx, *c.Responsible); err == nil {
 			groups, users := c.Responsible.columns()
-			_, err = tx.Exec(ctx, "UPDATE service_accounts SET responsible_groups = $2, responsible_users = $3 WHERE user_id = $1", user, groups, users)
+			var tag pgconn.CommandTag // the same again changes nothing, so that a script does not end a confirmation
+			tag, err = tx.Exec(ctx, "UPDATE service_accounts SET responsible_groups = $2, responsible_users = $3 WHERE user_id = $1 AND (responsible_groups, responsible_users) IS DISTINCT FROM ($2, $3)", user, groups, users)
+			if err == nil && tag.RowsAffected() > 0 {
+				err = waitForAccount(ctx, tx, user)
+			}
 		}
 	}
 	if err == nil && c.Disabled != nil {

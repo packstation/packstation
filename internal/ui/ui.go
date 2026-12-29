@@ -125,6 +125,7 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("GET /access/accounts/{id}", u.page(u.showAccount))
 	mux.HandleFunc("GET /access/accounts/{id}/edit", u.page(u.showAccountChange))
 	mux.HandleFunc("POST /access/accounts/{id}/edit", u.page(u.changeAccount))
+	mux.HandleFunc("POST /access/accounts/{id}/confirm", u.page(u.confirmAccount))
 	mux.HandleFunc("POST /access/accounts/{id}/off", u.page(u.turnAccount(true)))
 	mux.HandleFunc("POST /access/accounts/{id}/on", u.page(u.turnAccount(false)))
 	mux.HandleFunc("POST /access/accounts/{id}/tokens", u.page(u.createToken))

@@ -151,15 +151,15 @@ type File struct {
 	// Who is responsible for a service account that uploaded the file: at the time of the upload, or now.
 	ResponsibleGroups, ResponsibleUsers []string
 	ResponsibleSources                  []string // prefixes of the providers that these groups are from
-	SourceAway                          bool     // see Away
+	SourceAway, Unconfirmed             bool     // see Away
 	Origins                             []string // of these people, see origins. Empty if only one source is in use.
 	CreatedAt                           time.Time
 }
 
-// ResponsibleColumns selects the ResponsibleGroups, ResponsibleUsers, ResponsibleSources, SourceAway and Origins of a File. It needs the tables submissions s and,
+// ResponsibleColumns selects the ResponsibleGroups, ResponsibleUsers, ResponsibleSources, SourceAway, Unconfirmed and Origins of a File. It needs the tables submissions s and,
 // with a LEFT JOIN, service_accounts a.
 var ResponsibleColumns = "s.responsible_groups || coalesce(a.responsible_groups, '{}'), s.responsible_users || coalesce(a.responsible_users, '{}'), " +
-	"ARRAY(SELECT " + sourceOf("g") + directoryGroups + "), " + Away + ", " + origins
+	"ARRAY(SELECT " + sourceOf("g") + directoryGroups + "), " + sourceAway + ", " + unconfirmed + ", " + origins
 
 // directoryGroups selects from the responsible groups g of a submission s that are not groups of Packstation.
 var directoryGroups = " FROM unnest(s.responsible_groups || " + ofAccount("responsible_groups") + ") g WHERE NOT starts_with(g, 'local:')"
@@ -239,11 +239,12 @@ type Own string
 
 // The reasons, or empty if it does not count.
 const (
-	OwnAccount    Own = "account"               // the user uploaded it, also through another account or a service account
-	OwnAddress    Own = "same_address"          // an account with the same email address did, see otherAccounts
-	OwnSource     Own = "source_not_in_use"     // see Away
-	OwnUnknown    Own = "no_address"            // see person
-	OwnConnection Own = "connection_not_in_use" // see unknownUntil
+	OwnAccount    Own = "account"                       // the user uploaded it, also through another account or a service account
+	OwnAddress    Own = "same_address"                  // an account with the same email address did, see otherAccounts
+	OwnSource     Own = "source_not_in_use"             // see Away
+	OwnUnclear    Own = "service_account_not_confirmed" // see Confirm
+	OwnUnknown    Own = "no_address"                    // see person
+	OwnConnection Own = "connection_not_in_use"         // see unknownUntil
 )
 
 // unknownUntil is about a user whose newest connection is with an account from a source that is not in use. They can have
@@ -284,6 +285,8 @@ func (u User) WhyOwn(f File) Own {
 		return OwnAccount
 	case f.SourceAway: // before the address: nobody without the role can release it, not only this user
 		return OwnSource
+	case f.Unconfirmed:
+		return OwnUnclear
 	case connected(true):
 		return OwnAddress
 	case u.canBeAnother(f):

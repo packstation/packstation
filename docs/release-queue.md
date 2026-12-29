@@ -62,7 +62,7 @@ A release applies to the scan result and policy version on the page. If one of t
 
 | Status | `code` | Meaning |
 |---|---|---|
-| `403` | `own_upload` | You uploaded the file, or you are responsible for the service account that did. Also returned if the uploader's identity provider isn't configured any more, or the uploader hasn't signed in since its address was changed: `own_upload_reason` of the submission is `source_not_in_use`, and the release requires the `self_release` role. With `connection_not_in_use`, this applies to the account that your local user is [connected](sign-in.md#connect-the-accounts-of-one-person) to. |
+| `403` | `own_upload` | You uploaded the file, or you are responsible for the service account that did. Also returned if the uploader's identity provider isn't configured any more, or the uploader hasn't signed in since its address was changed: `own_upload_reason` of the submission is `source_not_in_use`, and the release requires the `self_release` role. The same applies to `service_account_not_confirmed`, if the service account wasn't [confirmed](sign-in.md#confirm-service-accounts) when the file was uploaded. With `connection_not_in_use`, this applies to the account that your local user is [connected](sign-in.md#connect-the-accounts-of-one-person) to. |
 | `409` | `evaluation_outdated` | The evaluation, the policy or the age of the scan results changed. Read the file again before you decide. |
 | `409` | `state_conflict` | The file cannot be released in its current state, for example because another releaser was faster. An expired file needs `after_release_id`. |
 | `409` | `form_outdated` | The approval form has changed since the version in `form_version`. Read it again. |

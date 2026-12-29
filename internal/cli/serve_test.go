@@ -939,7 +939,9 @@ func TestReplaceProviderAsks(t *testing.T) {
 	if _, err := conn.Exec(t.Context(), "INSERT INTO users (id, issuer, claim, subject, name, email, blocked_at) VALUES ('usr_1', 'https://a', 'sub', '1', 'Eve', 'eve@a', now()), ('usr_2', 'https://a', 'sub', '2', 'Ada', NULL, NULL), ('usr_3', 'https://z', 'sub', '3', 'Zoe', NULL, now()), ('usr_4', 'local', '', 'ada-local', 'Ada', NULL, NULL), ('usr_5', 'local', '', 'bob-local', 'Bob', NULL, NULL)"); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"INSERT INTO local_users (user_id, password, secret) VALUES ('usr_4', 'x', 'x'), ('usr_5', 'x', 'x')", "INSERT INTO same_persons (local_user, user_id, since, until) VALUES ('usr_4', 'usr_2', now(), NULL), ('usr_5', 'usr_2', now() - interval '1 hour', now())"} {
+	for _, q := range []string{"INSERT INTO users (id, issuer, subject, name) VALUES ('usr_6', 'service', 'ci', 'ci'), ('usr_7', 'service', 'lab', 'lab')", "INSERT INTO groups (name, id, seen) VALUES ('build', 'grp_1', true)",
+		"INSERT INTO service_accounts (user_id, responsible_groups, responsible_users) VALUES ('usr_6', '{build}', '{}'), ('usr_7', '{}', '{usr_4}')",
+		"INSERT INTO local_users (user_id, password, secret) VALUES ('usr_4', 'x', 'x'), ('usr_5', 'x', 'x')", "INSERT INTO same_persons (local_user, user_id, since, until) VALUES ('usr_4', 'usr_2', now(), NULL), ('usr_5', 'usr_2', now() - interval '1 hour', now())"} {
 		if _, err := conn.Exec(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}
@@ -952,7 +954,9 @@ func TestReplaceProviderAsks(t *testing.T) {
 		root.SetErr(&out)
 		root.SetArgs([]string{"move-sign-in", "--new-users", "https://a", "https://b"})
 		err := root.ExecuteContext(t.Context())
-		if yes := tt.holds == "https://b"; (err == nil) != yes || !strings.Contains(out.String(), "2 users of https://a can't sign in any more.\nThese 2 roles, memberships and policy rules then apply to users of https://b in a group with the same name:\n  \"admin: admins\"\n  \"policy rule builds: build\"\nThese 1 users are blocked. A new account of theirs is blocked only if it has the same email address. Otherwise block them at the provider, or again after their first sign-in:\n  \"Eve <eve@a>\"\nThese 1 local users are connected with one of them. To release files, they need the role self_release until you connect them with their new accounts:\n  \"ada-local\"\nFiles") {
+		if yes := tt.holds == "https://b"; (err == nil) != yes || !strings.Contains(out.String(), "2 users of https://a can't sign in any more.\nThese 2 roles, memberships and policy rules then apply to users of https://b in a group with the same name:\n  \"admin: admins\"\n  \"policy rule builds: build\"\nThese 1 users are blocked. A new account of theirs is blocked only if it has the same email address. Otherwise block them at the provider, or again after their first sign-in:\n  \"Eve <eve@a>\"\nThese 1 local users are connected with one of them. To release files, they need the role self_release until you connect them with their new accounts:\n  \"ada-local\"\n"+
+			"An admin has to confirm these service accounts. Until then, releasing their files requires the role self_release:\n  \"ci\"\nFiles") ||
+			yes != strings.Contains(out.String(), "restart the server now\nconfirm these service accounts under Administration > Service accounts: ci\n") {
 			t.Errorf("%q: %v, %s", tt.answer, err, &out)
 		}
 		var holds string

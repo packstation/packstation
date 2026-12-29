@@ -255,17 +255,20 @@ type Moved struct {
 	Groups          []string // Replace: what applies to the groups of NEW with these names, such as "admin: ops"
 	Blocked         []string // Replace: names of the blocked users of OLD. Their new accounts are blocked only with the same email address.
 	Connected       []string // Replace: names of the local users who are connected with an account of OLD
+	Accounts        []string // Replace: names of the service accounts for which an admin has to confirm who is responsible
 }
 
 // Move gives a provider another address. Its users, groups and roles stay. Nobody can check that it is the same provider,
 // so everybody counts as away until a token comes from the new address. Their browser sessions end, because the refresh
-// tokens would go there. The source is not in use before the server starts with the new address.
+// tokens would go there. The source is not in use before the server starts with the new address. Its groups count as away
+// until the first of its users is back: at another provider, nobody is.
 func Move(ctx context.Context, tx pgx.Tx, from, to string, by audit.Source) (Moved, error) {
 	return change(ctx, tx, from, to, false, nil, by)
 }
 
 // Replace gives the names of the groups to another provider. All roles of groups stay, but its users are new ones, and
 // those of the old provider stay away. A file from before that stays away too if one of the groups is responsible for it.
+// Nobody at the new one has to be in a group of this name, so an admin has to confirm the service accounts, see Confirm.
 // The old provider can get the names back in the same way. Then its users are the same as before. inPolicy has the names of
 // the rules in the policy in force for each group that they name.
 func Replace(ctx context.Context, tx pgx.Tx, from, to string, inPolicy map[string][]string, by audit.Source) (Moved, error) {
@@ -274,6 +277,10 @@ func Replace(ctx context.Context, tx pgx.Tx, from, to string, inPolicy map[strin
 
 func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPolicy map[string][]string, by audit.Source) (m Moved, err error) {
 	fail := func(err error) (Moved, error) { return Moved{}, fmt.Errorf("change the identity provider: %w", err) }
+	// Before the accounts are read: somebody can be changing one, or a token of OLD can be marking groups as seen.
+	if err := lockGroups(ctx, tx); err != nil {
+		return fail(err)
+	}
 	var prefix string
 	err = tx.QueryRow(ctx, "SELECT prefix FROM sources WHERE issuer = $1 AND prefix IS NOT NULL FOR UPDATE", from).Scan(&prefix)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -310,6 +317,9 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 			return fail(err)
 		}
 		m.Users = tag.RowsAffected()
+		if _, err := tx.Exec(ctx, "UPDATE sources SET moved = $2 WHERE issuer = $1", to, m.Users > 0); err != nil {
+			return fail(err)
+		}
 	} else {
 		if _, err := tx.Exec(ctx, "UPDATE sources SET former_prefix = prefix, prefix = NULL, claim = NULL WHERE issuer = $1", from); err != nil {
 			return fail(err)
@@ -317,6 +327,13 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO sources (issuer, prefix, since) VALUES ($1, $2, clock_timestamp())
 			ON CONFLICT (issuer) DO UPDATE SET prefix = excluded.prefix, former_prefix = NULL, since = excluded.since`, to, prefix); err != nil {
+			return fail(err)
+		}
+		if _, err := tx.Exec(ctx, "UPDATE groups SET seen = false, orphaned = true WHERE NOT starts_with(name, 'local:') AND "+sourceOf("name")+" = $1", prefix); err != nil {
+			return fail(err)
+		}
+		rows, _ := tx.Query(ctx, "WITH a AS (UPDATE service_accounts SET confirmed_at = 'infinity' WHERE "+orphaned("responsible_groups", " AND "+sourceOf("name")+" = $1")+" RETURNING user_id) SELECT u.name FROM a JOIN users u ON u.id = a.user_id ORDER BY 1", prefix)
+		if m.Accounts, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return fail(err)
 		}
 		if err := tx.QueryRow(ctx, "SELECT count(*) FROM users WHERE issuer = $1", from).Scan(&m.Users); err != nil {
@@ -330,7 +347,7 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 				named, rules = append(named, g), append(rules, rule)
 			}
 		}
-		rows, _ := tx.Query(ctx, `
+		rows, _ = tx.Query(ctx, `
 			SELECT role || ': ' || group_name FROM grants
 			WHERE NOT starts_with(group_name, 'local:') AND `+sourceOf("group_name")+` = $1 AND (expires_at IS NULL OR expires_at > clock_timestamp())
 			UNION SELECT 'member of ' || group_name || ': ' || member_group FROM group_members WHERE `+sourceOf("member_group")+` = $1
@@ -347,7 +364,7 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 		if m.Connected, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return fail(err)
 		}
-		action, details["groups"] = "identity_provider.replace", m.Groups
+		action, details["groups"], details["service_accounts"] = "identity_provider.replace", m.Groups, m.Accounts
 	}
 	details["users"] = m.Users
 	return m, audit.Record(ctx, tx, audit.Event{Source: by, Action: action, Result: audit.OK, Details: details})
@@ -396,7 +413,7 @@ const (
 )
 
 func groupInUse(group, when string) string {
-	return "EXISTS (SELECT FROM sources x WHERE x.claim IS NOT NULL AND x.prefix = " + sourceOf(group) + when + ")"
+	return "EXISTS (SELECT FROM sources x WHERE x.claim IS NOT NULL AND NOT x.moved AND x.prefix = " + sourceOf(group) + when + ")"
 }
 
 // Away is a condition for a submission s: its uploader, or somebody responsible for the service account that uploaded it,
@@ -407,10 +424,15 @@ func groupInUse(group, when string) string {
 // connection does not say who has a new account there. For a group of Packstation, these are its members. The members of
 // a group of a provider are not known here, so accounts connected with them do not count.
 //
-// The name of a group says nothing about who was in it before Replace.
+// The name of a group says nothing about who was in it before Replace, and nothing about who is in it now. So a file counts
+// too if it is from before an admin has confirmed who is responsible for the service account, see Confirm.
 //
 // The groups of Packstation with such a member are read once for a query and not for each file.
-var Away = `(EXISTS (SELECT FROM users w WHERE w.id = ANY (s.uploader || s.responsible_users || ` + ofAccount("responsible_users") + `) AND NOT ` + UserInUse + `)
+var Away = "(" + sourceAway + " OR " + unconfirmed + ")"
+
+const unconfirmed = "EXISTS (SELECT FROM service_accounts c WHERE c.user_id = s.uploader AND s.created_at < c.confirmed_at)"
+
+var sourceAway = `(EXISTS (SELECT FROM users w WHERE w.id = ANY (s.uploader || s.responsible_users || ` + ofAccount("responsible_users") + `) AND NOT ` + UserInUse + `)
 	OR EXISTS (SELECT FROM unnest(s.responsible_groups || ` + ofAccount("responsible_groups") + `) g WHERE CASE WHEN starts_with(g, 'local:')
 		THEN g = ANY (ARRAY(SELECT m.group_name FROM group_members m LEFT JOIN users w ON w.id = m.user_id
 			WHERE CASE WHEN m.member_group IS NULL THEN NOT ` + UserInUse + ` ELSE NOT ` + groupInUse("m.member_group", "") + ` END))

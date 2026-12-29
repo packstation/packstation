@@ -171,6 +171,9 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 	t.Groups = ofSource(t.Groups, prefix, prefixes)
 	u.Directory = t.Groups
 	if moved { // the provider has the same person at the new address
+		if _, err := db.Exec(ctx, "UPDATE sources SET moved = false WHERE issuer = $1 AND moved", t.Issuer); err != nil {
+			return User{}, fmt.Errorf("identify user: %w", err)
+		}
 		if _, err := db.Exec(ctx, "UPDATE users SET moved_at = NULL WHERE id = $1 AND issuer = $2", u.ID, t.Issuer); err != nil {
 			return User{}, fmt.Errorf("identify user: %w", err)
 		}
@@ -188,7 +191,9 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 		u.Name = name
 	}
 	// Before they are stored with the user, see groupsWith.
-	if err := rememberGroups(ctx, db, t.Groups); err != nil {
+	if err := rememberGroups(ctx, db, t); errors.Is(err, ErrNoSource) {
+		return u, err
+	} else if err != nil {
 		return User{}, fmt.Errorf("remember groups: %w", err)
 	}
 	// A person can use an older token of another application at the same time. Only the newest one is kept. One that does

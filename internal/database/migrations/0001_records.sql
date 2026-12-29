@@ -26,6 +26,7 @@ CREATE TABLE sources (
     claim  text,         -- the user ID claim that is configured now, null if the source is not in use
     separate boolean NOT NULL DEFAULT false, -- its people without an email address have no account of another source
     everyone boolean,    -- its people are in local:everyone. Null: not set, so they are unless there are several sources.
+    moved  boolean NOT NULL DEFAULT false, -- its address was changed, and none of its users has signed in at the new one since
     CHECK (prefix IS NOT NULL OR claim IS NULL),
     CHECK ((prefix IS NULL) = (former_prefix IS NOT NULL))
 );
@@ -65,6 +66,7 @@ CREATE TABLE groups (
     id           text NOT NULL UNIQUE, -- for paths, because a name can contain a slash
     display_name text,                 -- for display only
     seen         boolean NOT NULL,     -- false: registered or granted a role, but never in a token
+    orphaned     boolean NOT NULL DEFAULT false, -- another provider has got the prefix since, and nobody from there was in it yet
     deleted_at   timestamptz,          -- only a group of Packstation. The row stays, so the name cannot be used again.
     created_at   timestamptz NOT NULL DEFAULT now()
 );
@@ -175,6 +177,9 @@ CREATE TABLE service_accounts (
     responsible_groups text[] NOT NULL,
     responsible_users  text[] NOT NULL,
     disabled_at        timestamptz, -- set: turned off by an admin
+    -- What it uploaded before this time counts as an own upload of everybody. Infinity: an admin has to confirm who is
+    -- responsible. Null: that was never needed.
+    confirmed_at       timestamptz,
     CHECK (cardinality(responsible_groups) + cardinality(responsible_users) > 0)
 );
 

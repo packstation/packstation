@@ -449,6 +449,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		"PATCH /api/v1/local-users/{id}": "local_user.update", "POST /api/v1/local-users/{id}/setup-code": "local_user.setup_code",
 		"GET /api/v1/service-accounts": "service_account.list", "POST /api/v1/service-accounts": "service_account.create",
 		"GET /api/v1/service-accounts/{id}": "service_account.read", "PATCH /api/v1/service-accounts/{id}": "service_account.update",
+		"GET /api/v1/service-accounts/{id}/confirmation": "service_account.read", "POST /api/v1/service-accounts/{id}/confirm": "service_account.confirm",
 		"GET /api/v1/service-accounts/{id}/tokens": "token.list", "POST /api/v1/service-accounts/{id}/tokens": "token.create",
 		"DELETE /api/v1/service-accounts/{id}/tokens/{token}": "token.revoke",
 		"GET /api/v1/components":                              "component.list", "POST /api/v1/components": "component.create", "GET /api/v1/components/{id}": "component.read",

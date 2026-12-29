@@ -25,6 +25,7 @@ type account struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsed   *time.Time `json:"last_used_at"`
 	NextExpiry *time.Time `json:"next_expiry"`
+	Waiting    bool       `json:"waiting_for_confirmation"`
 }
 
 func (a account) Address() string { return "/access/accounts/" + url.PathEscape(a.ID) }
@@ -55,6 +56,8 @@ func (u *ui) condition(a account) *condition {
 		return &condition{"slash", "stop", "Blocked"}
 	case a.Disabled:
 		return &condition{"minus", "closed", "Turned off"}
+	case a.Waiting:
+		return &condition{"warn", "wait", "Not confirmed"}
 	case a.NextExpiry == nil:
 		return &condition{"minus", "closed", "No token"}
 	}
@@ -125,6 +128,13 @@ func (u *ui) drawAccounts(v *visit, status int, page accountsPage) error {
 			return err
 		}
 	}
+	first := func(a account) int { // the ones that show "Not confirmed": after a change of the provider, there can be many
+		if a.Waiting && !a.Blocked && !a.Disabled {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(accounts, func(a, b account) int { return first(a) - first(b) })
 	for _, a := range accounts {
 		page.Rows = append(page.Rows, accountRow{a, list(held[a.ID]), u.condition(a)})
 	}
@@ -354,20 +364,48 @@ func (u *ui) newTokenForm() *tokenForm {
 // secret is shown once.
 type secret struct{ Name, Value string }
 
+// confirmation is who is responsible for an account, for an admin who has to confirm it.
+type confirmation struct {
+	Version string             `json:"version"`
+	Groups  []responsibleGroup `json:"groups"`
+	Users   []person           `json:"users"`
+	Changed bool               `json:"-"` // since the admin saw the page
+}
+
+type responsibleGroup struct {
+	knownGroup
+	Members *struct {
+		Users  int          `json:"users"`
+		Groups []knownGroup `json:"groups"`
+	} `json:"members"`
+}
+
+// People says how many users are in a group of Packstation. It is empty for none.
+func (g responsibleGroup) People() string {
+	switch {
+	case g.Members == nil || g.Members.Users == 0:
+		return ""
+	case g.Members.Users == 1:
+		return "1 user"
+	}
+	return strconv.Itoa(g.Members.Users) + " users"
+}
+
 type accountPage struct {
 	account
-	Unused string
-	Tokens []token
-	Uses   []use // the roles
-	Block  blocking
-	Edit   *accountForm
-	NoRole bool // the account was just added, but the role was not
-	New    *tokenForm
-	Shown  *secret
-	Alone  bool // nothing else could be read
-	Revoke *token
-	Off    bool // the question before the account is turned off
-	Zone   string
+	Confirm *confirmation
+	Unused  string
+	Tokens  []token
+	Uses    []use // the roles
+	Block   blocking
+	Edit    *accountForm
+	NoRole  bool // the account was just added, but the role was not
+	New     *tokenForm
+	Shown   *secret
+	Alone   bool // nothing else could be read
+	Revoke  *token
+	Off     bool // the question before the account is turned off
+	Zone    string
 }
 
 func (v *visit) readAccount() (account, error) {
@@ -405,6 +443,15 @@ func (u *ui) drawAccount(v *visit, status int, page accountPage) error {
 		if t.Active() && t.ID == revoke {
 			page.Revoke = &t
 		}
+	}
+	if page.Waiting {
+		c := confirmation{Changed: page.Confirm != nil}
+		if err := v.call(http.MethodGet, "/api/v1/service-accounts/"+url.PathEscape(page.ID)+"/confirmation", nil, &c); err != nil {
+			return err
+		}
+		page.Confirm = &c
+	} else {
+		page.Confirm = nil // another admin was faster
 	}
 	access, err := v.accessOf(page.ID)
 	if err != nil {
@@ -496,6 +543,26 @@ func (u *ui) revokeToken(v *visit) error {
 		return err
 	}
 	return v.goTo("/access/accounts" + address)
+}
+
+// confirmAccount records that the admin has checked who is responsible.
+func (u *ui) confirmAccount(v *visit) error {
+	in, err := v.form()
+	if err != nil {
+		return err
+	}
+	a, err := v.readAccount()
+	if err != nil {
+		return err
+	}
+	err = v.call(http.MethodPost, "/api/v1/service-accounts/"+url.PathEscape(a.ID)+"/confirm", map[string]string{"version": in.Get("version")}, nil)
+	if isRefusal(err, "responsible_outdated") {
+		return u.drawAccount(v, http.StatusConflict, accountPage{account: a, Confirm: &confirmation{}})
+	}
+	if err != nil {
+		return err
+	}
+	return v.goTo(a.Address())
 }
 
 // turnAccount turns the account off or on.
