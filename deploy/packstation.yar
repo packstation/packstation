@@ -12,12 +12,20 @@
 // bytes of a file. Nothing stops a rule that takes hours, so a million entries match without a look at them.
 
 // e: the end record. start: where the ZIP file starts. h: the header of an entry.
-rule Packstation_NotScanned_Zip_Header
+rule Packstation_NotScanned_Zip
 {
   strings:
     $entry = { 50 4B 01 02 }
     $end = { 50 4B 05 06 }
   condition:
+    // An end record in the comment of another: programs do not agree which one counts.
+    #end >= 1000000 or
+    for any i in (2..#end % 1000000) : (
+      @end[i] >= @end[i - 1] + 22 and @end[i] < @end[i - 1] + 22 + uint16(@end[i - 1] + 20) and
+      // It is a real one, and not only these four bytes in a program.
+      ( uint32(@end[i - 1] - uint32(@end[i - 1] + 12)) == 0x02014B50 or uint32(@end[i - 1] - 20) == 0x07064B50 or
+        @end[i - 1] + 22 + uint16(@end[i - 1] + 20) == filesize )
+    ) or
     $end and for any e in (@end[#end]) : (
       not uint32(e - 20) == 0x07064B50 and
       // The file starts or ends as a ZIP file, or the record has a directory. Otherwise, these are only four bytes.
@@ -41,16 +49,8 @@ rule Packstation_NotScanned_Zip_Header
           )
         )
       )
-    )
-}
-
-// The same for ZIP64. z: the ZIP64 end record, in front of its locator and the end record.
-rule Packstation_NotScanned_Zip64_Header
-{
-  strings:
-    $entry = { 50 4B 01 02 }
-    $end = { 50 4B 05 06 }
-  condition:
+    ) or
+    // The same for ZIP64. z: the ZIP64 end record, in front of its locator and the end record.
     $end and for any z in (@end[#end] - 76) : (
       uint32(z + 56) == 0x07064B50 and
       not (
@@ -73,21 +73,6 @@ rule Packstation_NotScanned_Zip64_Header
           )
         )
       )
-    )
-}
-
-// An end record in the comment of another: programs do not agree which one counts.
-rule Packstation_NotScanned_Zip_Two_Ends
-{
-  strings:
-    $end = { 50 4B 05 06 }
-  condition:
-    #end >= 1000000 or
-    for any i in (2..#end % 1000000) : (
-      @end[i] >= @end[i - 1] + 22 and @end[i] < @end[i - 1] + 22 + uint16(@end[i - 1] + 20) and
-      // It is a real one, and not only these four bytes in a program.
-      ( uint32(@end[i - 1] - uint32(@end[i - 1] + 12)) == 0x02014B50 or uint32(@end[i - 1] - 20) == 0x07064B50 or
-        @end[i - 1] + 22 + uint16(@end[i - 1] + 20) == filesize )
     )
 }
 

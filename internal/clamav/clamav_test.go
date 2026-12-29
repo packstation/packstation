@@ -106,29 +106,29 @@ func TestNew(t *testing.T) {
 
 func TestVerdicts(t *testing.T) {
 	for answer, want := range map[string]scanner.Result{
-		"stream: OK\x00":                                                      {Verdict: "CLEAN"},
-		"stream: Eicar-Test-Signature FOUND\x00":                              {Verdict: "MALICIOUS", Findings: []string{"Eicar-Test-Signature"}},
-		"stream: Win.Heuristics.Encrypted.Zip FOUND\x00":                      {Verdict: "MALICIOUS", Findings: []string{"Win.Heuristics.Encrypted.Zip"}},
-		"stream: Heuristics.Encrypted.Zip FOUND\x00":                          {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Encrypted.Zip"}, Gaps: []string{"Encrypted content"}},
-		"stream: Heuristics.Limits.Exceeded.MaxFiles FOUND\x00":               {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxFiles"}, Gaps: []string{"Too many files in the archive"}},
-		"stream: Heuristics.Limits.Exceeded.MaxScanSize FOUND\x00":            {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxScanSize"}, Gaps: []string{"Content above 2 GB"}},
-		"stream: Heuristics.Limits.Exceeded.MaxFileSize FOUND\x00":            {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxFileSize"}, Gaps: []string{"Content above 2 GB"}},
-		"stream: Heuristics.Limits.Exceeded.MaxRecursion FOUND\x00":           {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxRecursion"}, Gaps: []string{"Archives nested too deeply"}},
-		"stream: Heuristics.Limits.Exceeded.Other FOUND\x00":                  {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.Other"}, Gaps: []string{"A part of the file"}},
-		"stream: Heuristics.Limits.Exceeded.MaxScanTime FOUND\x00":            {}, // another attempt can work
-		"stream: Heuristics.Packstation.NotScanned.7z.UNOFFICIAL FOUND\x00":   {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Packstation.NotScanned.7z.UNOFFICIAL"}, Gaps: []string{"An archive that ClamAV cannot open completely"}},
-		"stream: YARA.Packstation_NotScanned_Zip_Header.UNOFFICIAL FOUND\x00": {Verdict: "UNKNOWN", Findings: []string{"YARA.Packstation_NotScanned_Zip_Header.UNOFFICIAL"}, Gaps: []string{"An archive that ClamAV cannot open completely"}},
-		"stream: YARA.Other.UNOFFICIAL FOUND\x00":                             {Verdict: "MALICIOUS", Findings: []string{"YARA.Other.UNOFFICIAL"}},
-		"stream: Heuristics.Phishing.Email.SSL-Spoof FOUND\x00":               {Verdict: "SUSPICIOUS", Findings: []string{"Heuristics.Phishing.Email.SSL-Spoof"}},
-		"stream: OK FOUND\x00":                                                {Verdict: "MALICIOUS", Findings: []string{"OK"}},
-		"stream: OK":                                                          {}, // cut off
-		"stream: OK\n\x00":                                                    {},
-		"stream: ok\x00":                                                      {},
-		"OK\x00":                                                              {},
-		"stream:  FOUND\x00":                                                  {},
-		"stream: Eicar-Test-Signature\x00":                                    {},
-		"INSTREAM size limit exceeded. ERROR\x00":                             {},
-		"stream: Can't allocate memory ERROR\x00":                             {},
+		"stream: OK\x00":                                                    {Verdict: "CLEAN"},
+		"stream: Eicar-Test-Signature FOUND\x00":                            {Verdict: "MALICIOUS", Findings: []string{"Eicar-Test-Signature"}},
+		"stream: Win.Heuristics.Encrypted.Zip FOUND\x00":                    {Verdict: "MALICIOUS", Findings: []string{"Win.Heuristics.Encrypted.Zip"}},
+		"stream: Heuristics.Encrypted.Zip FOUND\x00":                        {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Encrypted.Zip"}, Gaps: []string{"Encrypted content"}},
+		"stream: Heuristics.Limits.Exceeded.MaxFiles FOUND\x00":             {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxFiles"}, Gaps: []string{"Too many files in the archive"}},
+		"stream: Heuristics.Limits.Exceeded.MaxScanSize FOUND\x00":          {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxScanSize"}, Gaps: []string{"Content above 2 GB"}},
+		"stream: Heuristics.Limits.Exceeded.MaxFileSize FOUND\x00":          {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxFileSize"}, Gaps: []string{"Content above 2 GB"}},
+		"stream: Heuristics.Limits.Exceeded.MaxRecursion FOUND\x00":         {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxRecursion"}, Gaps: []string{"Archives nested too deeply"}},
+		"stream: Heuristics.Limits.Exceeded.Other FOUND\x00":                {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.Other"}, Gaps: []string{"A part of the file"}},
+		"stream: Heuristics.Limits.Exceeded.MaxScanTime FOUND\x00":          {}, // another attempt can work
+		"stream: Heuristics.Packstation.NotScanned.7z.UNOFFICIAL FOUND\x00": {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Packstation.NotScanned.7z.UNOFFICIAL"}, Gaps: []string{"An archive that ClamAV cannot open completely"}},
+		"stream: YARA.Packstation_NotScanned_Zip.UNOFFICIAL FOUND\x00":      {Verdict: "UNKNOWN", Findings: []string{"YARA.Packstation_NotScanned_Zip.UNOFFICIAL"}, Gaps: []string{"An archive that ClamAV cannot open completely"}},
+		"stream: YARA.Other.UNOFFICIAL FOUND\x00":                           {Verdict: "MALICIOUS", Findings: []string{"YARA.Other.UNOFFICIAL"}},
+		"stream: Heuristics.Phishing.Email.SSL-Spoof FOUND\x00":             {Verdict: "SUSPICIOUS", Findings: []string{"Heuristics.Phishing.Email.SSL-Spoof"}},
+		"stream: OK FOUND\x00":                                              {Verdict: "MALICIOUS", Findings: []string{"OK"}},
+		"stream: OK":                                                        {}, // cut off
+		"stream: OK\n\x00":                                                  {},
+		"stream: ok\x00":                                                    {},
+		"OK\x00":                                                            {},
+		"stream:  FOUND\x00":                                                {},
+		"stream: Eicar-Test-Signature\x00":                                  {},
+		"INSTREAM size limit exceeded. ERROR\x00":                           {},
+		"stream: Can't allocate memory ERROR\x00":                           {},
 		"\x00": {},
 		"":     {},
 		"stream: " + strings.Repeat("a", 1<<20) + " FOUND\x00": {}, // longer than any name
@@ -313,7 +313,7 @@ func TestTest(t *testing.T) {
 	smaller(t, 1<<20, 3<<20)
 	const virus, enc, size = "Eicar-Test-Signature", "Heuristics.Encrypted.Zip", "Heuristics.Limits.Exceeded.MaxScanSize"
 	const closed = "Heuristics.Packstation.NotScanned.Zip-Method.UNOFFICIAL"
-	const behind = "YARA.Packstation_NotScanned_Zip_Header.UNOFFICIAL"
+	const behind = "YARA.Packstation_NotScanned_Zip.UNOFFICIAL"
 	const disk, lzma = "Heuristics.Packstation.NotScanned.Virtual-Disk.UNOFFICIAL", "YARA.Packstation_NotScanned_LZMA.UNOFFICIAL"
 	for name, tt := range map[string]struct {
 		answers [8]string
@@ -659,8 +659,8 @@ func archives(t *testing.T, e *clamav.Engine) {
 		"exactly: another size and a byte behind": stored(otherSize, nil) + "\x00", "exactly: another size between other data": random(300) + stored(otherSize, nil) + random(300),
 		"exactly: another size and a wrong directory": stored(otherSize, map[int]byte{12: 5}), "exactly: another size and a wrong start": stored(otherSize, map[int]byte{19: 0x7f}),
 		"exactly: another size and an end in the comment": stored(otherSize, map[int]byte{20: 22}) + "PK\x05\x06" + at(18, ""), "exactly: a zip in the comment": random(300) + stored(otherSize, map[int]byte{20: byte(len(stored(nil, nil)))}) + stored(nil, nil), //nolint:gosec // small
-		"exactly: another size with ZIP64": zip64(stored(otherSize, nil)),
-		"bzip2 with an empty stream":       "BZh9\x17rE8P\x90", "lzma with another dictionary": "\x5d\x00\x10\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with other settings": "\x5e\x00\x00\x80\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00",
+		"exactly: another size with ZIP64": zip64(stored(otherSize, nil)), "exactly: another method with ZIP64": zip64(stored(map[int]byte{8: 8}, nil)),
+		"bzip2 with an empty stream": "BZh9\x17rE8P\x90", "lzma with another dictionary": "\x5d\x00\x10\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with other settings": "\x5e\x00\x00\x80\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00",
 		"lzma with other settings and a size": "\x00\x00\x00\x80\x00\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00", "lzma with a dictionary of 96 KiB": "\x5e\x00\x80\x01\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00",
 		"lzma with a dictionary of 24 MiB": "\x5e\x00\x00\x80\x01\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with the largest dictionary": "\x5e\xff\xff\xff\xff\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00",
 		"lzma with a dictionary of 20 MiB": "\x5d\x00\x00\x40\x01\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with a dictionary of 20 MiB and a size": "\x5d\x00\x00\x40\x01\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00", "lzma with other settings, 20 MiB and a size": "\x5e\x00\x00\x40\x01\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00",
