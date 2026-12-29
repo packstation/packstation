@@ -29,7 +29,7 @@ expireAfter: 24h
 | `unknown` | The same for files that were not fully scanned |
 | `rules` | Optional, see [Rules](#rules) |
 | `default` | If no rule matches: `approval` or `deny` |
-| `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `87600h` |
+| `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `87600h` (10 years). A long time doesn't make Packstation an archive: [keep the original](deployment.md#backup). |
 
 Files with the result `MALICIOUS` are always rejected.
 

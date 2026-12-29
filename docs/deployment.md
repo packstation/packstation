@@ -293,6 +293,8 @@ If you use a database or an S3 server on another host, also check that `sslmode`
 
 ## Backup
 
+Packstation isn't a long-term storage. It deletes a file some time after its release has ended, so keep the original somewhere else.
+
 | What | Where | Without it |
 |---|---|---|
 | Database | `pg_dump`, see below | Users, rights, policies and audit events are lost |
