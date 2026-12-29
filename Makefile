@@ -51,9 +51,9 @@ test:
 test-s3:
 	@GO="$(GO)" scripts/test-s3.sh $(RACE)
 
-## test-db: tests that need PostgreSQL, against a server in a container (needs podman; PKG=./internal/access for one package)
+## test-db: tests that need PostgreSQL, against a server in a container (needs podman; PKG=./internal/access for one package, PART=1/2 for the first half)
 test-db:
-	@GO="$(GO)" PKG="$(PKG)" scripts/test-db.sh $(RACE)
+	@GO="$(GO)" PKG="$(PKG)" PART="$(PART)" scripts/test-db.sh $(RACE)
 
 ## test-db-login: log in to PostgreSQL with a client certificate and over a Unix socket (needs podman and OpenSSL)
 test-db-login:

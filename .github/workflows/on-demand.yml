@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 jobs:
-  # Each target has its own result, and one that fails does not stop the others.
+  # A target that fails does not stop the others.
   make:
     name: ${{ matrix.target }}
     runs-on: ubuntu-latest
@@ -23,7 +23,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [fmt-check tidy-check vet, lint, test, test-db, test-db-login, test-s3, test-dex, test-ldap, test-clamav, test-signatures, test-pages, test-release, image, e2e, test-compose, test-compose ENGINE=docker, test-compose-alone, test-compose-alone ENGINE=docker, test-trial, test-trial ENGINE=docker, test-kube, test-restore, docs]
+        # Slow ones first, because GitHub does not start all jobs at once. Small ones share a job.
+        target:
+          - test-db PART=1/2
+          - test-db PART=2/2
+          - test-kube
+          - test-compose-alone
+          - test-compose-alone ENGINE=docker
+          - test
+          - test-compose
+          - test-compose ENGINE=docker
+          - test-pages
+          - test-trial
+          - test-trial ENGINE=docker
+          - lint
+          - test-ldap
+          - e2e
+          - test-restore test-release
+          - test-clamav test-signatures
+          - test-db-login test-dex
+          - test-s3 image
+          - fmt-check tidy-check vet docs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,7 +59,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           free -m
-          make $TARGET
+          make -k $TARGET
       - name: memory
         if: always()
         run: free -m && df -h . | tail -1

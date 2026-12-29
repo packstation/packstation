@@ -10,7 +10,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make check` | Runs the code checks and tests of CI in parallel | yes |
 | `make build` | Builds `dist/packstation` | |
 | `make test` | Runs the unit tests with the race detector. With `COVER=1`, it also measures the coverage. | |
-| `make test-db` | Runs the tests that need PostgreSQL, in a container | yes |
+| `make test-db` | Runs the tests that need PostgreSQL, in a container. `PART=1/2` runs the first half of them. | yes |
 | `make test-db-login` | Tests logins to PostgreSQL with client certificates and over a Unix socket. Also needs OpenSSL. | yes |
 | `make test-s3` | Runs the storage tests against an S3 server in a container | yes |
 | `make test-dex` | Tests the sign-in with a real identity provider in a container | yes |
