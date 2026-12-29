@@ -882,6 +882,53 @@ func TestAServerOfAnotherDirectory(t *testing.T) {
 	}
 }
 
+// A server that is starting or hangs takes a connection and does not answer. The next one has to be used.
+func TestAServerWithoutAnAnswer(t *testing.T) {
+	directory.SetAnswerTimeout(t, time.Second)
+	for name, change := range map[string]func(*server){
+		"busy":     func(s *server) { s.bind = func(string, string) reply { return reply{code: 51} } },
+		"hangs up": func(s *server) { s.bind = func(string, string) reply { return reply{hangUp: true} } },
+		"silent":   func(s *server) { s.bind = func(string, string) reply { return reply{silent: true} } },
+		"no top":   func(s *server) { s.search = func(string, string) reply { return reply{} } },
+		"no right": func(s *server) { s.search = func(string, string) reply { return reply{code: 50} } },
+	} {
+		first, second := serve(t, "ldaps", "localhost"), serve(t, "ldaps", "localhost")
+		first.locked(func() { change(first) })
+		d := open(t, func(c *directory.Settings) { c.CAFile = together(t, first, second) }, first, second)
+		if err := d.CheckPassword(t.Context(), directory.User{ID: janeID, DN: jane}, secret); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, _, err := d.Read(t.Context(), janeID); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if a, b := first.passwords(), second.passwords(); len(a) != 0 || len(b) != 1 {
+			t.Errorf("%s: %q, %q", name, a, b)
+		}
+		if _, _, n := first.got(); n != 1 {
+			t.Errorf("%s: %d connections to the first server, although it did not answer", name, n)
+		}
+	}
+}
+
+func TestTheServerThatRefusesTheSearchAccount(t *testing.T) {
+	first, second := serve(t, "ldaps", "localhost"), serve(t, "ldaps", "localhost")
+	first.bind = func(string, string) reply { return reply{code: 49} }
+	var log strings.Builder
+	d := open(t, func(c *directory.Settings) {
+		c.CAFile = together(t, first, second)
+		c.Log = slog.New(slog.NewTextHandler(&log, nil))
+	}, first, second)
+	_, err := d.Find(t.Context(), "jane")
+	for _, text := range []string{err.Error(), log.String()} {
+		if !errors.Is(err, directory.ErrSearchAccount) || !strings.Contains(text, strings.TrimPrefix(first.address, "ldaps://")) || strings.Contains(text, "search password") {
+			t.Error(text)
+		}
+	}
+	if _, _, n := second.got(); n != 0 {
+		t.Errorf("%d connections to the second server", n)
+	}
+}
+
 func TestTheIDInTheSettings(t *testing.T) {
 	right, wrong := serve(t, "ldaps", "localhost"), otherDirectory(t)
 	var log strings.Builder
@@ -967,7 +1014,7 @@ func TestMembersThatAreHidden(t *testing.T) {
 			if got != tt.want || u.ID != "" {
 				t.Errorf("%s: %+v, %v", name, u, err)
 			}
-		case err != nil || tt.want != "" || len(groups) != 0 || u.ID != janeID:
+		case err != nil || tt.want != "" || len(groups) != 0 || u.ID != janeID || u.NoGroupsVisible != (name == "no groups at all"):
 			t.Errorf("%s: %+v, %v, %v", name, u, groups, err)
 		}
 	}

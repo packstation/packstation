@@ -376,6 +376,21 @@ func TestOpenLDAP(t *testing.T) {
 		t.Errorf("hidden members: %v", err)
 	}
 
+	hidden.SearchDN = "cn=no-groups," + base
+	admin.add(hidden.SearchDN, map[string][]string{"objectClass": {"applicationProcess", "simpleSecurityObject"}, "cn": {"no-groups"}, "userPassword": {password}})
+	n, err := directory.New(hidden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	n.SetPassword(password)
+	if v, none, err := n.Read(t.Context(), u.ID); err != nil || len(none) != 0 || !v.NoGroupsVisible {
+		t.Errorf("hidden groups: %+v, %q, %v", v, none, err)
+	}
+	if v, _, err := d.Read(t.Context(), u.ID); err != nil || v.NoGroupsVisible {
+		t.Errorf("%+v, %v", v, err)
+	}
+
 	// The other class of groups has its members in another attribute. Both settings are needed for it.
 	unique := func(name, member string) string {
 		dn := "cn=" + name + "," + groups

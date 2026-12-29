@@ -99,6 +99,7 @@ type User struct {
 	Expired         bool
 	PasswordChanged time.Time // zero if the directory does not say it
 	MustChange      bool      // the password, at the next sign-in
+	NoGroupsVisible bool      // Read cannot see a single group. If there have been some, the search account has lost a right.
 	OwnPolicy       bool      // The rules for locking are not the ones that Lockout returns.
 }
 
@@ -349,7 +350,7 @@ func (d *Directory) Read(ctx context.Context, id string) (u User, groups []strin
 		if d.ActiveDirectory {
 			groups, err = d.tokenGroups(c, u)
 		} else {
-			groups, err = d.groupsOf(c, u)
+			groups, err = d.groupsOf(c, &u)
 		}
 		return err
 	})

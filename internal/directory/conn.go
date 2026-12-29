@@ -19,10 +19,11 @@ import (
 const (
 	connections    = 4 // at the same time, for each of the three uses
 	connectTimeout = 5 * time.Second
-	answerTimeout  = 10 * time.Second
 	maxAge         = time.Minute // of a connection. Then a server that is back is used again, and no firewall has forgotten it.
 	maxPacket      = 1 << 20     // bytes, for one entry or one answer
 )
+
+var answerTimeout = 10 * time.Second // a variable for the tests
 
 // The library allows 2 GB, and somebody on the line can send a packet before StartTLS.
 func init() { ber.MaxPacketLengthBytes = maxPacket }
@@ -55,7 +56,7 @@ func noAnswer(err error) error {
 }
 
 // connect returns a connection to the first server that can be reached and belongs to this directory. The search account is
-// signed in. Servers that could not be used in the last minute come last.
+// signed in. No password of a user has been sent yet, so the next server can be tried. Servers that could not be used in the last minute come last.
 func (d *Directory) connect(ctx context.Context) (*conn, error) {
 	servers := slices.Clone(d.servers)
 	recently := func(s *server) int {
@@ -74,10 +75,12 @@ func (d *Directory) connect(ctx context.Context) (*conn, error) {
 				return c, nil
 			}
 			c.close()
-			if other := new(OtherError); !errors.As(err, &other) {
-				return nil, err
+			if ctx.Err() == nil {
+				d.Log.LogAttrs(ctx, slog.LevelError, "LDAP server not used", slog.String("server", s.address), slog.Any("error", err))
 			}
-			d.Log.LogAttrs(ctx, slog.LevelError, "LDAP server not used", slog.Any("error", err))
+			if errors.Is(err, ErrSearchAccount) { // Each server would count it.
+				return nil, fmt.Errorf("%w (%s)", err, s.address)
+			}
 		}
 		if ctx.Err() != nil {
 			return nil, noAnswer(ctx.Err())
