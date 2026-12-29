@@ -1140,6 +1140,27 @@ func (e env) ends(submission string, after time.Duration) {
 	dbtest.AsOwner(e.T, e.DB, "UPDATE authorizations SET expires_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1", used, after.Seconds())
 }
 
+// The release and the list of its recipients have copies of the end of its authorization. Nothing can make them different.
+func TestTheEndIsTheSameEverywhere(t *testing.T) {
+	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})
+	submission, _ := e.file()
+	e.attempt(true)
+	e.released(submission)
+	const same = `SELECT concat_ws(' ', count(DISTINCT r.id), count(*) > 0) FROM releases r JOIN authorizations a ON a.id = r.authorization_id AND a.expires_at = r.expires_at
+		JOIN release_recipients c ON c.release_id = r.id AND c.ends_at = r.expires_at`
+	if got := e.value(same); got != "1 t" {
+		t.Errorf("a new release has another end than its authorization: %s", got)
+	}
+	dbtest.AsOwner(t, e.DB, `DO $$ BEGIN
+		UPDATE releases SET expires_at = expires_at + interval '1 day';
+		RAISE 'the release got another end';
+	EXCEPTION WHEN foreign_key_violation THEN END $$`)
+	e.ends(submission, time.Hour)
+	if got := e.value(same); got != "1 t" {
+		t.Errorf("a copy has kept the old end: %s", got)
+	}
+}
+
 func TestTheEndOfARelease(t *testing.T) {
 	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})
 	e.KeepEnded = time.Hour

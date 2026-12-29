@@ -94,8 +94,8 @@ func (i Info) Position() Position { return Position{i.rank, i.ReleasedAt, i.ID} 
 const (
 	tables = `releases r JOIN authorizations z ON z.id = r.authorization_id JOIN evaluations v ON v.id = z.evaluation_id
 		JOIN submissions s ON s.id = r.submission_id JOIN objects o ON o.submission_id = s.id`
-	status  = "CASE WHEN r.status IN ('active', 'paused') AND z.expires_at <= clock_timestamp() THEN 'expired' ELSE r.status END"
-	endTime = "CASE WHEN r.status = 'revoked' THEN r.status_changed_at ELSE z.expires_at END" // in the future if it has not
+	status  = "CASE WHEN r.status IN ('active', 'paused') AND r.expires_at <= clock_timestamp() THEN 'expired' ELSE r.status END"
+	endTime = "CASE WHEN r.status = 'revoked' THEN r.status_changed_at ELSE r.expires_at END" // in the future if it has not
 	here    = "'" + access.Central + "' = ANY (v.destinations)"
 )
 
@@ -315,7 +315,7 @@ func (m *Releases) Read(ctx context.Context, db querier, user access.User, id st
 func read(ctx context.Context, db querier, user access.User, mode pgx.QueryExecMode, args pgx.NamedArgs, condition string) ([]Info, error) {
 	rows, err := db.Query(ctx, `
 		SELECT r.id, s.id, `+status+`, `+here+" AND "+inAudience(user, args)+`, `+status+" = 'paused' AND "+user.WhereReleasable(args)+`, s.filename, o.digest, o.bytes, `+access.PersonColumns("u")+`,
-			v.destinations[1], r.released_at, z.expires_at, CASE WHEN r.status = 'revoked' THEN r.status_changed_at END, `+user.Where(args, access.ReleasesRead)+`,
+			v.destinations[1], r.released_at, r.expires_at, CASE WHEN r.status = 'revoked' THEN r.status_changed_at END, `+user.Where(args, access.ReleasesRead)+`,
 			v.audience, v.id, v.policy_version, `+access.PersonColumns("p")+`, z.policy_rule, z.own_upload, z.reason, r.downloads, z.id
 		FROM `+tables+` JOIN users u ON u.id = s.uploader LEFT JOIN users p ON p.id = z.releaser WHERE `+condition, mode, args)
 	if err != nil {

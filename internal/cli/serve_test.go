@@ -952,8 +952,8 @@ func TestHostCommands(t *testing.T) {
 			INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, evaluated_at, expire_after)
 				SELECT 'evl_' || i, 'sub_' || greatest(i, 1), true, 1, repeat('a', 64), '{}', '{}', '{"uploader": true, "users": [], "groups": []}', '{central}', 'REQUIRE_APPROVAL', 'default', now(), 86400 FROM generate_series(0, 2) i;
 			INSERT INTO authorizations (id, evaluation_id, releaser, expires_at) VALUES ('aut_0', 'evl_0', 'usr_1', now()), ('aut_1', 'evl_1', 'usr_1', now() + interval '1 day'), ('aut_2', 'evl_2', 'usr_1', now());
-			INSERT INTO releases (id, submission_id, authorization_id, storage_key, status) VALUES ('rel_0', 'sub_1', 'aut_0', 'c', 'expired');
-			INSERT INTO releases (id, submission_id, authorization_id, storage_key) VALUES ('rel_1', 'sub_1', 'aut_1', 'a'), ('rel_2', 'sub_2', 'aut_2', 'b')`, "", true},
+			INSERT INTO releases (id, submission_id, authorization_id, storage_key, status, expires_at)
+				SELECT rel, sub, id, rel, status, expires_at FROM (VALUES ('rel_0', 'sub_1', 'aut_0', 'expired'), ('rel_1', 'sub_1', 'aut_1', 'active'), ('rel_2', 'sub_2', 'aut_2', 'active')) r (rel, sub, id, status) JOIN authorizations USING (id)`, "", true},
 		{"revoke rel_0 --reason stolen", "rel_0 was already revoked or has expired", false}, // an earlier release of sub_1
 		{"revoke sub_1 --reason stolen", `revoked rel_1 filename="a.zip"`, true},
 		{"revoke rel_1 --reason stolen", "rel_1 was already revoked or has expired", false},

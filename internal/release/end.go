@@ -56,8 +56,8 @@ func end(ctx context.Context, tx pgx.Tx, id string, s workflow.Step) error {
 	}
 	// Nothing revokes what has expired, also if that is not recorded yet.
 	done, err := tx.Exec(ctx, `
-		UPDATE releases r SET status = $2, status_changed_at = clock_timestamp() FROM authorizations z
-		WHERE r.id = $1 AND z.id = r.authorization_id AND r.status IN ('active', 'paused') AND ($2 = 'expired') = (z.expires_at <= clock_timestamp())`, id, status)
+		UPDATE releases SET status = $2, status_changed_at = clock_timestamp()
+		WHERE id = $1 AND status IN ('active', 'paused') AND ($2 = 'expired') = (expires_at <= clock_timestamp())`, id, status)
 	if err != nil {
 		return fmt.Errorf("end release: %w", err)
 	}
@@ -72,8 +72,8 @@ func end(ctx context.Context, tx pgx.Tx, id string, s workflow.Step) error {
 func (m *Releases) expire(ctx context.Context, tx pgx.Tx, id, correlationID string) error {
 	_, err := tx.Exec(ctx, `
 		UPDATE objects o SET removed_at = clock_timestamp()
-		FROM releases r JOIN submissions s ON s.id = r.submission_id JOIN authorizations z ON z.id = r.authorization_id
-		WHERE r.id = $1 AND o.submission_id = s.id AND o.removed_at IS NULL AND z.expires_at >= s.state_changed_at + make_interval(secs => $2)`, id, m.KeepEnded.Seconds())
+		FROM releases r JOIN submissions s ON s.id = r.submission_id
+		WHERE r.id = $1 AND o.submission_id = s.id AND o.removed_at IS NULL AND r.expires_at >= s.state_changed_at + make_interval(secs => $2)`, id, m.KeepEnded.Seconds())
 	if err != nil {
 		return fmt.Errorf("end release: %w", err)
 	}
@@ -85,10 +85,13 @@ func (m *Releases) Expire(ctx context.Context) (n int, err error) {
 	errNone := errors.New("none left")
 	for {
 		err := pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
-			var id string // one that is locked is just being revoked, or it is there next time
+			// One that is locked is just being revoked, or it is there next time. PostgreSQL cannot use clock_timestamp() to
+			// search the index, and would read all active releases.
+			var id string
 			err := tx.QueryRow(ctx, `
-				SELECT r.id FROM submissions s JOIN releases r ON r.submission_id = s.id JOIN authorizations z ON z.id = r.authorization_id
-				WHERE s.state = 'RELEASED' AND r.status IN ('active', 'paused') AND z.expires_at <= clock_timestamp() LIMIT 1 FOR UPDATE OF s SKIP LOCKED`).Scan(&id)
+				SELECT r.id FROM releases r JOIN submissions s ON s.id = r.submission_id
+				WHERE s.state = 'RELEASED' AND r.status IN ('active', 'paused') AND r.expires_at <= statement_timestamp()
+				ORDER BY r.expires_at LIMIT 1 FOR UPDATE OF s SKIP LOCKED`).Scan(&id)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errNone
 			}

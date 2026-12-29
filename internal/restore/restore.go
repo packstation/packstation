@@ -142,9 +142,9 @@ func Begin(ctx context.Context, tx pgx.Tx, by audit.Source) (r Report, err error
 // without a record of it, because the clock can be wrong, and then they could be downloaded again later.
 func pause(ctx context.Context, tx pgx.Tx, by audit.Source) (n, expired int, err error) {
 	rows, err := tx.Query(ctx, `
-		UPDATE releases r SET status = 'paused', status_changed_at = clock_timestamp() FROM authorizations z, objects o
-		WHERE r.status = 'active' AND z.id = r.authorization_id AND o.submission_id = r.submission_id
-		RETURNING r.id, r.submission_id, o.digest, z.expires_at <= clock_timestamp()`)
+		UPDATE releases r SET status = 'paused', status_changed_at = clock_timestamp() FROM objects o
+		WHERE r.status = 'active' AND o.submission_id = r.submission_id
+		RETURNING r.id, r.submission_id, o.digest, r.expires_at <= clock_timestamp()`)
 	if err != nil {
 		return 0, 0, fmt.Errorf("pause releases: %w", err)
 	}

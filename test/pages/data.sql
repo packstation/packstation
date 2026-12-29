@@ -136,9 +136,9 @@ SELECT 'aut_' || id, 'evl_' || id, 'usr_james', now() + interval '30 days' FROM 
 SET session_replication_role = origin; -- a trigger lists the releases for each recipient
 INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at)
 SELECT 'aut_' || id, 'evl_' || id, 'research-to-itself', CASE state WHEN 'EXPIRED' THEN created_at ELSE now() END + interval '30 days' FROM submissions WHERE state IN ('RELEASED', 'REVOKED', 'EXPIRED');
-INSERT INTO releases (id, submission_id, authorization_id, storage_key, released_at, status, status_changed_at)
-SELECT 'rel_' || replace(id, '_', ''), id, 'aut_' || id, 'none/' || id, created_at + interval '8 minutes', CASE state WHEN 'RELEASED' THEN 'active' ELSE lower(state) END, state_changed_at
-FROM submissions WHERE state IN ('RELEASED', 'REVOKED', 'EXPIRED');
+INSERT INTO releases (id, submission_id, authorization_id, storage_key, released_at, status, status_changed_at, expires_at)
+SELECT 'rel_' || replace(s.id, '_', ''), s.id, a.id, 'none/' || s.id, s.created_at + interval '8 minutes', CASE s.state WHEN 'RELEASED' THEN 'active' ELSE lower(s.state) END, s.state_changed_at, a.expires_at
+FROM submissions s JOIN authorizations a ON a.id = 'aut_' || s.id WHERE s.state IN ('RELEASED', 'REVOKED', 'EXPIRED');
 SET session_replication_role = replica;
 
 -- The last change is by a person if only a person can make it, and so is a new scan.
