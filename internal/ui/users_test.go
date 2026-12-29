@@ -164,12 +164,17 @@ func TestShowUser(t *testing.T) {
 
 	says, body = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_by":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "?block&code")
 	has(t, "blocked", says, "Blocked on 4 Dec 2026 by Ada", "Unblock")
-	hasNot(t, "blocked", body, "<dialog", "New setup code", "Not set up yet")
-	says, _ = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z"`, bothWays, "")
+	hasNot(t, "blocked", body, "<dialog", "New setup code", "Not set up yet", "/unblock")
+	says, body = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_by":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "?unblock")
+	has(t, "unblock", says, "Unblock Jane[U&#43;202E] Local ? This user can sign in again and has the roles on this page Unblock Back")
+	has(t, "unblock", body, `action="`+janePath+`/unblock"`)
+	_, body = page("", bothWays, "?unblock")
+	hasNot(t, "unblock, not blocked", body, "<dialog")
+	says, _ = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z"`, bothWays, "?unblock")
 	has(t, "blocked on the host", says, "Blocked on 4 Dec 2026 by a command on the host")
 	hasNot(t, "blocked on the host", says, "Unblock")
-	says, _ = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_for":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "")
-	has(t, "blocked by address", says, "Blocked on 4 Dec 2026, same email address as Ada", "Unblock")
+	says, _ = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_for":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "?unblock")
+	has(t, "blocked by address", says, "Blocked on 4 Dec 2026, same email address as Ada", "The account stays unblocked, even if Ada is blocked again")
 	hasNot(t, "blocked by address", says, "on the host", " by ")
 }
 
@@ -272,6 +277,8 @@ func TestShowOtherUser(t *testing.T) {
 	has(t, "blocked on the host", says, "Jade Assign Role Blocked on 4 Dec 2026 by a command on the host Roles None")
 	hasNot(t, "blocked on the host", says, "Unblock", "Block Jade")
 	has(t, "blocked", page(jade+since+`,"blocked_by":{"id":"usr_9","name":"Root","source":"local"}}`), "Jade Assign Role Unblock Blocked on 4 Dec 2026 by Root Local Roles None")
+	has(t, "unblock", page(jade+since+`,"blocked_by":{"id":"usr_9","name":"Root","source":"local"}}`, "?unblock"), "Unblock Jade? This user can sign in again Unblock Back")
+	hasNot(t, "unblock, blocked on the host", page(jade+since+`}`, "?unblock"), "Unblock")
 
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, its: `200 {"user":{"id":"u-3","name":"ci","source":"service"},"groups":[],"grants":[]}`})
 	if w := ask(h, "GET", path); w.Header().Get("Location") != "/access/accounts/u-3" {

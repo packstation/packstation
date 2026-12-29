@@ -46,8 +46,8 @@ func TestShowWorkers(t *testing.T) {
 
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_2", "b", "clamav", ""), wrk("cmp_1", "a", "clamav", pending))})
 	page := ask(h, "GET", "/workers").Body.String()
-	has(t, "actions", page, `<a href="/workers" aria-current="page">Workers</a>`, `href="/workers/new"`, `href="/workers?token=cmp_1"`, `action="/workers/cmp_2/token"`, `href="/workers?remove=cmp_1"`, `href="/audit?actor=a&amp;actor_id=cmp_1&amp;actor_name=a"`)
-	hasNot(t, "actions", page, "<dialog", "cannot join", "without a worker", `action="/workers/cmp_1/token"`)
+	has(t, "actions", page, `<a href="/workers" aria-current="page">Workers</a>`, `href="/workers/new"`, `href="/workers?token=cmp_1"`, `href="/workers?token=cmp_2"`, `href="/workers?remove=cmp_1"`, `href="/audit?actor=a&amp;actor_id=cmp_1&amp;actor_name=a"`)
+	hasNot(t, "actions", page, "<dialog", "cannot join", "without a worker", "/token\"")
 	if strings.Index(page, `id="cmp_1"`) > strings.Index(page, `id="cmp_2"`) {
 		t.Error("not in the order of the names")
 	}
@@ -91,8 +91,10 @@ func TestWorkerQuestions(t *testing.T) {
 	}
 	one := wrk("cmp_1", "a", "clamav yara", "")
 	for name, tt := range map[string]struct{ got, want string }{
-		"new token":        {question("token=cmp_1", wrk("cmp_1", "a", "clamav", fresh+pending)), "New join token for a? The old one stops working New join token Back"},
-		"nothing to lose":  {question("token=cmp_1", one), ""},
+		"new token":        {question("token=cmp_1", wrk("cmp_1", "a", "clamav", fresh+pending)), "New join token for a? This worker needs it to join The old one stops working New join token Back"},
+		"token, joined":    {question("token=cmp_1", one), "New join token for a? Already joined. It only needs a token if you set it up again. New join token Back"},
+		"token, expired":   {question("token=cmp_1", wrk("cmp_1", "a", "clamav", `,"state":"expired"`)), "New join token for a? This worker needs it to join again New join token Back"},
+		"token, waiting":   {question("token=cmp_1", wrk("cmp_1", "a", "clamav", fresh)), "New join token for a? This worker needs it to join New join token Back"},
 		"the only one":     {question("remove=cmp_1", one), "Remove a? It gets no more files to scan No other worker scans with clamav or yara Remove Keep"},
 		"another for one":  {question("remove=cmp_1", one, wrk("cmp_2", "b", "clamav", "")), "Remove a? It gets no more files to scan No other worker scans with yara Remove Keep"},
 		"another for both": {question("remove=cmp_1", one, wrk("cmp_2", "b", "yara clamav", "")), "Remove a? It gets no more files to scan Remove Keep"},
