@@ -173,7 +173,7 @@ func TestComponentInvalid(t *testing.T) {
 	many := strings.Repeat(`"a",`, 20) + `"b"`
 	for body, wrong := range map[string]string{
 		`{}`: "kind name scanners",
-		`{"kind":"proxy","name":"a","scanners":["clamav"]}`:                           "kind",
+		`{"kind":"substation","name":"a","scanners":["clamav"]}`:                      "kind",
 		`{"kind":"worker","name":"Scan","scanners":["clamav"]}`:                       "name",
 		`{"kind":"worker","name":"a","scanners":[]}`:                                  "scanners",
 		`{"kind":"worker","name":"a","scanners":[` + many + `]}`:                      "scanners",

@@ -46,7 +46,7 @@ type InternalOptions struct {
 	checkEvery time.Duration // for tests
 }
 
-// internal is the port for workers and proxies. It has no endpoint for users, and the public port has none of these.
+// internal is the port for workers and Substations. It has no endpoint for users, and the public port has none of these.
 type internal struct {
 	api         // for the answers
 	jobs        *queue.Queue

@@ -16,11 +16,11 @@ import (
 
 // Types of actor.
 const (
-	User     = "user"
-	Worker   = "worker"
-	Proxy    = "proxy"
-	System   = "system"
-	Operator = "operator" // a command on the host
+	User       = "user"
+	Worker     = "worker"
+	Substation = "substation"
+	System     = "system"
+	Operator   = "operator" // a command on the host
 )
 
 // Results of an action.

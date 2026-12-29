@@ -3948,7 +3948,7 @@ components:
             type:
               type: string
               description: "`operator` is a command on the host"
-              enum: [user, worker, proxy, system, operator]
+              enum: [user, worker, substation, system, operator]
             id: {type: [string, "null"]}
             name: {type: [string, "null"]}
             source:

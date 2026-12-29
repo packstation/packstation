@@ -1,4 +1,4 @@
-// Package pki has the private CA of Central Packstation, the certificates of its workers and proxies, and the TLS settings
+// Package pki has the private CA of Central Packstation, the certificates of its workers and Substations, and the TLS settings
 // between them. Every key is ML-DSA-65, and the only key exchange is X25519MLKEM768. There is no fallback.
 package pki
 

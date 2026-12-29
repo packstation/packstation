@@ -174,7 +174,7 @@ func (e event) Kind() string {
 	if e.Actor.Type == "user" {
 		return e.Actor.Source.Mark
 	}
-	return map[string]string{"operator": "On the host", "worker": "Worker", "proxy": "Proxy"}[e.Actor.Type]
+	return map[string]string{"operator": "On the host", "worker": "Worker", "substation": "Substation"}[e.Actor.Type]
 }
 
 // What is the action, with its result unless that is a success or part of the name.

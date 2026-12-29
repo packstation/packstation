@@ -1,4 +1,4 @@
-// Package component has the workers and proxies that are registered with Central Packstation.
+// Package component has the workers and Substations that are registered with Central Packstation.
 package component
 
 import (
@@ -44,7 +44,7 @@ var name = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 // ValidName reports whether a component or a scanner can have this name.
 func ValidName(s string) bool { return name.MatchString(s) }
 
-// Component is a registered worker or proxy.
+// Component is a registered worker or Substation.
 type Component struct {
 	ID        string    `json:"id"`
 	Kind      string    `json:"kind"`
