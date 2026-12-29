@@ -150,7 +150,7 @@ func TestShowFileOfOthers(t *testing.T) {
 		itsHistory:       `200 {"items":[` + received + "," + started + `],"next_cursor":null}`,
 	})
 	w := ask(h, "GET", "/files/sub_1")
-	has(t, "file", text(w), "By Ada, finance", "Shipments a.bin")
+	has(t, "file", text(w), "Uploaded by Ada, finance", "Shipments a.bin")
 	has(t, "file", w.Body.String(), `class="back" href="/queue"`, `<a href="/queue" aria-current="page">`, `href="mailto:ada@example.org"`)
 	hasNot(t, "file", w.Body.String(), "Withdraw", `<a href="/files" aria-current="page">`)
 }

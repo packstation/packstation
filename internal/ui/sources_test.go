@@ -59,7 +59,7 @@ func TestSourceOfPeopleOfAFile(t *testing.T) {
 		oneFile: "200 " + sub("sub_1", "REJECTED", "a.bin", ""),
 	})
 	got := text(ask(h, http.MethodGet, "/files/sub_1"))
-	has(t, "file", got, "By Ada Berlin", "by Sam (Partner)")
+	has(t, "file", got, "Uploaded by Ada Berlin", "by Sam (Partner)")
 	if log.Len() > 0 {
 		t.Error(log)
 	}

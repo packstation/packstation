@@ -181,7 +181,7 @@ func TestShowFile(t *testing.T) {
 		},
 		"of another user": {
 			sub("sub_1", "QUARANTINED", "data.zip", `,"uploader":{"id":"usr_9","name":"Cy","source":"local"}`), grants(received, started),
-			[]string{"By Cy", "For Cy (uploader), Research and Bo"}, []string{"Withdraw file", "For You"},
+			[]string{"Uploaded by Cy", "For Cy (uploader), Research and Bo"}, []string{"Withdraw file", "For You"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
