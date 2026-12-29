@@ -225,7 +225,7 @@ func TestAccess(t *testing.T) {
 		"GET /api/v1/me": anAdmin,
 		"GET /api/v1/grants?limit=200": `200 {"next_cursor":"c&2","items":[` + strings.Join([]string{
 			g("g-1", "admin", "ops", `,"expires_at":"2026-12-31T23:00:00Z","created_by":{"id":"u-1","name":"Ada Example","source":"https://sso"}`),
-			g("g-2", "releaser", "late", `,"expires_at":"2026-12-01T09:30:00Z"`),
+			`{"id":"g-2","role":"releaser","group":{"id":"grp_2","name":"late"},"created_at":"2026-12-01T10:00:00Z","expires_at":"2026-12-01T09:30:00Z"}`,
 			`{"id":"g-3","role":"releaser","user":{"id":"u-9","name":"\u202e<script>alert(1)</script>","source":"local"},"created_at":"2026-12-01T10:00:00Z","uploads_from":{"groups":[{"name":"b"},{"name":"a","display_name":"Team A"}],"users":[{"id":"u-5","name":"Uma","source":"https://sso"}]}}`,
 		}, ",") + `]}`,
 		"GET /api/v1/grants?cursor=c%262&limit=200": grants(
@@ -235,16 +235,17 @@ func TestAccess(t *testing.T) {
 	w := ask(h, "GET", "/access")
 	got := text(w)
 	has(t, "page", got,
-		"Everything except releasing own uploads ops 31 Dec 2026 Ada Example 1 Dec 2026 Revoke",
-		"late Expired, 1 Dec 2026, 10:30 CET On the host",
-		"[U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; Local User Uploads from b, Team A and Uma No end",
-		"Auditors 0f-ee No end On the host 2 Dec 2026",
+		"Everything, including releasing files, except own uploads ops 31 Dec 2026 Ada Example 1 Dec 2026",
+		"late Expired, 1 Dec 2026, 10:30 CET Set up on the host",
+		"[U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; Local Uploads from b, Team A and Uma No end",
+		"Auditors 0f-ee No end Set up on the host 2 Dec 2026",
 		"Everyone who signs in Off Allow",
-		"Changes the compliance form and the questions for releasers None",
+		"Changes the compliance form and the questions for releasers Nobody",
 		"new_role ops")
-	hasNot(t, "page", got, "Releases own uploads", "Uploads files and sees their own None")
+	hasNot(t, "page", got, "Releases own uploads", "Uploads files and sees their own Nobody")
 	hasNot(t, "page", w.Body.String(), "<script>alert", "<dialog")
-	has(t, "page", w.Body.String(), `aria-label="Revoke Releaser from [U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt;, uploads from b, Team A and Uma"`, `href="/access?revoke=g-1"`)
+	has(t, "page", w.Body.String(), `aria-label="Revoke Releaser from [U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt;, uploads from b, Team A and Uma"`, `href="/access?revoke=g-1"`,
+		`<a class="name" href="/access/groups/grp_2">late</a>`, `<a class="name" href="/access/users/u-9">`)
 }
 
 func TestRevokeQuestion(t *testing.T) {

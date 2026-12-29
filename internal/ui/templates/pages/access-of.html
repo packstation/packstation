@@ -3,4 +3,5 @@
 <div class="row"><a class="btn btn-primary" href="/access/new?user={{.ID}}">Assign Role</a>{{template "block-or-not" .}}</div></div>
 {{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .}}</strong></div></div>{{end}}
 {{if .Block}}{{template "ask-block" .}}{{end}}
-<dl class="facts">{{template "access" .Access}}</dl>{{end}}{{end}}
+<div class="split">{{template "roles-of" .Access}}
+<section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts">{{template "groups-of" .Access}}</dl>{{with .Access.Events}}<a href="{{.}}">Show in Audit</a>{{end}}</section></div>{{end}}{{end}}

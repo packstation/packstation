@@ -21,7 +21,7 @@ Downloads do not need a role. They depend on the users and groups a file was rel
 Open **Administration > Roles**. The page lists all grants by role. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
 - **Assign Role** creates a grant for a group or a user.
-- **Revoke** deletes a grant. It has no effect on the other grants of the group or user.
+- The bin next to a grant revokes it, after a question. It has no effect on the other grants of the group or user.
 - **Allow** next to "Everyone who signs in" grants the `submitter` role to [every user](#default-role).
 
 In the form of **Assign Role**:

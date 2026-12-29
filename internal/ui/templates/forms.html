@@ -33,3 +33,27 @@
 <div class="field"><label for="scanners">Scanners</label><input class="input value" id="scanners" name="scanners" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="1400" value="{{.Scanners}}" aria-describedby="scanners-help{{if .ScannersError}} scanners-error" aria-invalid="true" autofocus="{{end}}"><span class="help" id="scanners-help">As in the policy, separated by commas. Cannot be changed later.</span>
 {{with .ScannersError}}<span class="error" id="scanners-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
 <div class="row"><button class="btn btn-primary" type="submit">Get join token</button><a class="btn" href="/workers" data-close>Back</a></div></form></dialog>{{end}}
+
+{{define "last-day"}}{{if .Expired}}<span class="state t-closed">{{template "icon" "clock"}}Expired, {{until .ExpiresAt}}</span>{{else if .ExpiresAt}}<span>{{until .ExpiresAt}}</span>{{else}}<span>No end</span>{{end}}{{end}}
+
+{{define "revokes"}}Revoke {{.RoleName}} from {{.Name}}{{with .From}}, uploads from {{.}}{{end}}{{end}}
+
+{{define "ask-revoke"}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}"><form class="stack" method="post" action="/access/grants/{{.ID}}/revoke">
+<h2 id="question-h">Revoke this role?</h2>
+<p><strong class="name">{{.Name}}</strong>{{template "mark" .User}}{{with .Value}}<br><span class="value">{{.}}</span>{{end}}<br>{{.RoleName}}{{with .From}}, uploads from {{.}}{{end}}{{with .ExpiresAt}}<br>{{if $.Expired}}Expired{{else}}Until{{end}} {{until .}}{{end}}</p>
+{{if .OwnUploads}}<p>The role Own uploads is revoked too</p>{{end}}
+{{if .LastAdmin}}<div class="notice t-stop">{{template "icon" "warn"}}<div><strong>This is the last admin</strong><p>Only a command on the host can give the role back</p></div></div>{{end}}
+{{if .Mine}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>You lose this role too</strong></div></div>{{end}}
+{{if ne .Back "/access"}}<input type="hidden" name="user" value="{{.User.ID}}">{{end}}
+<div class="row"><button class="btn btn-stop" type="submit">Revoke</button><a class="btn" href="{{.Back}}#{{.ID}}" data-close autofocus>Keep</a></div>
+</form></dialog>{{end}}
+
+{{define "roles-of"}}{{with .Revoke}}{{template "ask-revoke" .}}{{end}}<section class="sub" aria-labelledby="roles"><h2 id="roles">Roles</h2>
+{{if .Grants}}<table class="table"><caption class="vh">Roles</caption><thead><tr><th scope="col">Role</th><th scope="col">From</th><th scope="col" class="w-mid">Last day</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead><tbody>
+{{range .Grants}}<tr id="{{.ID}}"><td><span class="name">{{.RoleName}}</span>{{with .From}}<small>Uploads from {{.}}</small>{{end}}</td>
+<td data-label="From">{{if .User}}<span>Given to this user</span>{{else if .Address}}<span>Group <a href="{{.Address}}">{{.Name}}</a></span>{{else}}<span>{{.Name}}</span>{{end}}</td>
+<td data-label="Last day"{{if not .ExpiresAt}} class="usual"{{end}}>{{template "last-day" .}}</td>
+<td class="end">{{if .User}}<a class="btn away" href="{{.Address}}?revoke={{.ID}}" aria-label="{{template "revokes" .}}" title="{{template "revokes" .}}">{{template "icon" "bin"}}</a>{{end}}</td></tr>
+{{end}}</tbody></table>{{else}}<p class="muted">None</p>{{end}}</section>{{end}}
+
+{{define "groups-of"}}<div><dt>Groups</dt><dd>{{range .Names}}<span class="line">{{.}}</span>{{else}}<span class="muted">None</span>{{end}}{{with .GroupsAt}}<small>Single sign-on groups as of {{until .}}</small>{{end}}</dd></div>{{end}}

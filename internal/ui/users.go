@@ -297,9 +297,11 @@ type userAccess struct {
 	blocking
 	Groups   []group    `json:"groups"`
 	GroupsAt *time.Time `json:"groups_as_of"` // the groups of single sign-on are only known from a token
-	Grants   []grant    `json:"grants"`
+	Grants   []grant    `json:"grants"`       // sorted by role, in the order of the page Roles
 
-	Uses []use `json:"-"`
+	Uses   []use       `json:"-"`
+	Events string      `json:"-"` // what they did, empty: this person cannot read it
+	Revoke *revocation `json:"-"` // the question
 }
 
 // Names lists the groups. Everyone is left out, because it says nothing about one user.
@@ -319,11 +321,14 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 	if err := v.call(http.MethodGet, "/api/v1/users/"+url.PathEscape(id)+"/access", nil, &a); err != nil {
 		return a, err
 	}
+	var sorted []grant
 	for _, r := range roles() {
 		for _, g := range a.Grants {
 			if g.Role != r.ID {
 				continue
 			}
+			g.RoleName = r.Name
+			sorted = append(sorted, g)
 			text := r.Name
 			if from := g.From(); from != "" {
 				text += ", uploads from " + from
@@ -337,7 +342,28 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 			a.Uses = append(a.Uses, use{text, "/access#" + g.ID})
 		}
 	}
-	return a, nil
+	a.Grants = sorted
+	if v.me.can("audit:read") {
+		a.Events = auditLink(url.Values{"actor": {a.User.Name}, "actor_name": {a.User.Name}}, "actor_id", id)
+	}
+	err := v.askRevoke(&a)
+	return a, err
+}
+
+// askRevoke puts the question before one of the user's own roles is revoked on their page.
+func (v *visit) askRevoke(a *userAccess) error {
+	id := v.r.URL.Query().Get("revoke")
+	at := slices.IndexFunc(a.Grants, func(g grant) bool { return g.ID == id && g.User != nil })
+	if at < 0 {
+		return nil
+	}
+	all, err := v.grants()
+	if err != nil {
+		return err
+	}
+	a.Revoke = v.revocation(a.Grants[at], all)
+	a.Revoke.Back = userAddress(a.Grants[at].User.ID)
+	return nil
 }
 
 // otherPage is the page of a user who is not a local user.

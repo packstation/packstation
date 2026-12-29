@@ -1,24 +1,17 @@
 {{define "content"}}<div class="page-head"><h1>Roles</h1><a class="btn btn-primary" href="/access/new">Assign Role</a></div>
-{{with .Page.Revoke}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}"><form class="stack" method="post" action="/access/grants/{{.ID}}/revoke">
-<h2 id="question-h">Revoke this role?</h2>
-<p><strong class="name">{{.Name}}</strong>{{template "mark" .User}}{{with .Value}}<br><span class="value">{{.}}</span>{{end}}<br>{{.RoleName}}{{with .From}}, uploads from {{.}}{{end}}{{with .ExpiresAt}}<br>{{if $.Page.Revoke.Expired}}Expired{{else}}Until{{end}} {{until .}}{{end}}</p>
-{{if .OwnUploads}}<p>The role Own uploads is revoked too</p>{{end}}
-{{if .LastAdmin}}<div class="notice t-stop">{{template "icon" "warn"}}<div><strong>This is the last admin</strong><p>Only a command on the host can give the role back</p></div></div>{{end}}
-{{if .Mine}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>You lose this role too</strong></div></div>{{end}}
-<div class="row"><button class="btn btn-stop" type="submit">Revoke</button><a class="btn" href="/access#{{.ID}}" data-close autofocus>Keep</a></div>
-</form></dialog>{{end}}
+{{with .Page.Revoke}}{{template "ask-revoke" .}}{{end}}
 <table class="table"><caption class="vh">Roles and who has them</caption>
-<thead><tr><th scope="col" class="w-name">Group or user</th><th scope="col">Last day</th><th scope="col">Assigned by</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead>
+<thead><tr><th scope="col" class="w-name">Who</th><th scope="col">Last day</th><th scope="col">Assigned by</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead>
 {{range .Page.Roles}}<tbody>
 <tr class="group"><th colspan="4" scope="rowgroup">{{if .Risk}}<span class="state t-wait">{{template "icon" "warn"}}{{.Name}}</span>{{else}}{{.Name}}{{end}}{{with .What}}<small>{{.}}</small>{{end}}</th></tr>
-{{if .ForEveryone}}{{with .Everyone}}{{template "grant" .}}{{else}}<tr><td><span class="name">Everyone who signs in</span></td><td class="muted">Off</td><td></td>
+{{if .ForEveryone}}{{with .Everyone}}{{template "grant" .}}{{else}}<tr><td><span class="who">{{template "icon" "group"}}<span class="name">Everyone who signs in</span></span></td><td class="muted">Off</td><td></td>
 <td class="end"><form method="post" action="/access/everyone"><button class="btn" type="submit" aria-label="Allow uploads for everyone who signs in">Allow</button></form></td></tr>{{end}}
-{{end}}{{range .Grants}}{{template "grant" .}}{{else}}{{if not .ForEveryone}}<tr><td colspan="4" class="muted">None</td></tr>
+{{end}}{{range .Grants}}{{template "grant" .}}{{else}}{{if not .ForEveryone}}<tr><td colspan="4" class="muted">Nobody</td></tr>
 {{end}}{{end}}</tbody>
 {{end}}</table>{{end}}
 
-{{define "grant"}}<tr id="{{.ID}}"><td><span class="name">{{.Name}}</span>{{template "mark" .User}}{{with .Value}}<small class="value">{{.}}</small>{{end}}{{if .User}}<small>User</small>{{end}}{{with .From}}<small>Uploads from {{.}}</small>{{end}}</td>
-<td data-label="Last day">{{if .Expired}}<span class="state t-closed">{{template "icon" "clock"}}Expired, {{until .ExpiresAt}}</span>{{else if .ExpiresAt}}<span>{{until .ExpiresAt}}</span>{{else}}<span>No end</span>{{end}}</td>
-<td data-label="Assigned by"><span>{{with .CreatedBy}}{{visible .Name}}{{else}}On the host{{end}}<small>{{day .CreatedAt}}</small></span></td>
-<td class="end"><a class="btn" href="/access?revoke={{.ID}}" aria-label="Revoke {{.RoleName}} from {{.Name}}{{with .From}}, uploads from {{.}}{{end}}">Revoke</a></td></tr>
+{{define "grant"}}<tr id="{{.ID}}"><td><span class="who">{{if .User}}{{template "icon" "person"}}{{else}}{{template "icon" "group"}}{{end}}<span>{{if .Address}}<a class="name" href="{{.Address}}">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}{{template "mark" .User}}{{with .Value}}<small class="value">{{.}}</small>{{end}}{{with .From}}<small>Uploads from {{.}}</small>{{end}}</span></span></td>
+<td data-label="Last day"{{if not .ExpiresAt}} class="usual"{{end}}>{{template "last-day" .}}</td>
+<td data-label="Assigned by"><span>{{with .CreatedBy}}{{visible .Name}}{{else}}Set up on the host{{end}}<small>{{day .CreatedAt}}</small></span></td>
+<td class="end"><a class="btn away" href="/access?revoke={{.ID}}" aria-label="{{template "revokes" .}}" title="{{template "revokes" .}}">{{template "icon" "bin"}}</a></td></tr>
 {{end}}

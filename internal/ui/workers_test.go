@@ -68,7 +68,8 @@ func TestWorkersCannotJoin(t *testing.T) {
 	f := &fake{t: t, answers: map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "a", "clamav", pending))}}
 	h := Handler(f, Options{Zone: testNow.Location()})
 	page := ask(h, "GET", "/workers?token=cmp_1")
-	has(t, "off", text(page), "Workers cannot join Set internal.listen and keysDir in the configuration", "Remove")
+	has(t, "off", text(page), "Workers cannot join Set internal.listen and keysDir in the configuration")
+	has(t, "off", page.Body.String(), `aria-label="Remove a"`)
 	hasNot(t, "off", page.Body.String(), "/workers/new", "New join token", "<dialog")
 	f.answers[listWorkers] = noGrants
 	hasNot(t, "off and none", text(ask(h, "GET", "/workers")), "without a worker")
