@@ -130,7 +130,7 @@ func (d *Directory) tokenGroups(c *conn, u User) ([]string, error) {
 		if !ok {
 			return nil, &AttributeError{"tokenGroups"}
 		}
-		if ofDomain(id) {
+		if d.has(id) {
 			groups = append(groups, id)
 		}
 	}
@@ -233,7 +233,7 @@ func (d *Directory) group(e *ldap.Entry) (Group, error) {
 	if !ok {
 		return Group{}, &AttributeError{"objectSid"}
 	}
-	if !ofDomain(id) {
+	if !d.has(id) {
 		return Group{}, ErrNotFound
 	}
 	g.ID = id
@@ -333,12 +333,19 @@ func sid(b []byte) (string, bool) {
 	return s, true
 }
 
-// ofDomain reports whether an identifier belongs to one domain. The built-in ones are the same in every domain.
-func ofDomain(sid string) bool { return strings.HasPrefix(sid, "S-1-5-21-") }
+// has reports whether an identifier is from this domain: the one of the domain, and one more number. The built-in ones are the
+// same in every domain, and a user can also be in groups of another domain. A connection was checked before, so ID is known.
+func (d *Directory) has(sid string) bool {
+	d.mu.Lock()
+	domain := d.ID
+	d.mu.Unlock()
+	number, ok := strings.CutPrefix(sid, domain+"-")
+	return ok && domain != "" && !strings.Contains(number, "-")
+}
 
 func sidBytes(s string) (string, bool) {
 	rest, ok := strings.CutPrefix(s, "S-1-5-")
-	if !ok || !ofDomain(s) {
+	if !ok {
 		return "", false
 	}
 	parts := strings.Split(rest, "-")

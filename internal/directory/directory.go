@@ -301,46 +301,72 @@ func (d *Directory) Find(ctx context.Context, username string) (u User, err erro
 // CheckPassword sends a password to the directory once, on a new connection that is closed afterwards. ErrPassword is the only
 // "no". With another error than ErrNotSent, the directory may still have counted an attempt.
 //
-// Call Read with the ID from Find after it, and use only what that returns: Find was before the password.
-func (d *Directory) CheckPassword(ctx context.Context, u User, password string) error {
+// changed is when the password was set, or zero if the directory does not say it. It is read just before the password is sent,
+// from the same server: another one can have a newer password already, while this one still accepts the old one.
+//
+// id is from Find. Call ReadForSignIn with it afterwards, and use only what that returns: Find was before the password.
+func (d *Directory) CheckPassword(ctx context.Context, id, password string) (changed time.Time, err error) {
+	notSent := func(err error) (time.Time, error) { return time.Time{}, fmt.Errorf("%w: %w", ErrNotSent, err) }
 	// Many directories answer "yes" to an empty password, because they take it as a sign-in without a name.
-	if strings.TrimSpace(password) == "" || strings.ContainsRune(password, 0) || u.DN == "" {
-		return fmt.Errorf("%w: %w", ErrPassword, ErrNotSent)
+	if strings.TrimSpace(password) == "" || strings.ContainsRune(password, 0) {
+		return notSent(ErrPassword)
+	}
+	raw, ok := d.rawID(id)
+	if !ok {
+		return notSent(ErrNotFound)
 	}
 	select {
 	case d.passwords <- struct{}{}:
 		defer func() { <-d.passwords }()
 	case <-ctx.Done():
-		return fmt.Errorf("%w: %w", ErrNotSent, noAnswer(ctx.Err()))
+		return notSent(noAnswer(ctx.Err()))
 	}
 	c, err := d.connect(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrNotSent, err)
+		return notSent(err)
 	}
 	defer c.close()
 	defer context.AfterFunc(ctx, c.cut)()
+	e, err := d.find(c, d.idAttribute(), raw)
+	if err != nil {
+		return notSent(err)
+	}
+	u, err := d.user(e)
+	if err != nil {
+		return notSent(err)
+	}
 	result, err := c.bind(u.DN, password)
 	switch {
 	case ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials):
-		return ErrPassword
+		return time.Time{}, ErrPassword
 	case err != nil:
-		return noAnswer(err)
+		return time.Time{}, noAnswer(err)
 	}
 	// OpenLDAP says yes to a password that has to be changed, and allows nothing else then.
 	if p, ok := ldap.FindControl(result.Controls, ldap.ControlTypeBeheraPasswordPolicy).(*ldap.ControlBeheraPasswordPolicy); ok && p.Error >= 0 {
-		return ErrPassword
+		return time.Time{}, ErrPassword
 	}
-	return nil
+	return u.PasswordChanged, nil
 }
 
 // Read returns the user with an ID and the IDs of all groups, those that have the user through another group included.
 // ErrNotFound is a real "no": the search account can still read the top of the directory.
 func (d *Directory) Read(ctx context.Context, id string) (u User, groups []string, err error) {
+	return d.read(ctx, d.looks, id)
+}
+
+// ReadForSignIn is Read with the connections for sign-ins: somebody who keeps the form busy must not stop the others from
+// losing their rights.
+func (d *Directory) ReadForSignIn(ctx context.Context, id string) (u User, groups []string, err error) {
+	return d.read(ctx, d.users, id)
+}
+
+func (d *Directory) read(ctx context.Context, p *pool, id string) (u User, groups []string, err error) {
 	raw, ok := d.rawID(id)
 	if !ok {
 		return u, nil, ErrNotFound
 	}
-	err = d.with(ctx, d.looks, func(c *conn) error {
+	err = d.with(ctx, p, func(c *conn) error {
 		e, err := d.find(c, d.idAttribute(), raw)
 		if errors.Is(err, ErrNotFound) {
 			if _, topErr := d.top(c); topErr != nil {

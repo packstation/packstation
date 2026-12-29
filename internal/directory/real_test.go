@@ -133,10 +133,10 @@ func TestActiveDirectory(t *testing.T) {
 	if err != nil || u.Name != "The jane" || !slices.Equal(u.Emails, []string{"jane@example.com"}) || !strings.EqualFold(u.DN, janeDN) || u.Disabled || u.Expired || u.MustChange || u.OwnPolicy || time.Since(u.PasswordChanged).Abs() > 10*time.Minute {
 		t.Fatalf("%+v, %v", u, err)
 	}
-	if err := d.CheckPassword(t.Context(), u, password); err != nil {
+	if err := send(t.Context(), d, u.ID, password); err != nil {
 		t.Error(err)
 	}
-	if err := d.CheckPassword(t.Context(), u, "wrong"); !errors.Is(err, directory.ErrPassword) {
+	if err := send(t.Context(), d, u.ID, "wrong"); !errors.Is(err, directory.ErrPassword) {
 		t.Error(err)
 	}
 	names := func() (names []string) {
@@ -228,7 +228,7 @@ func TestActiveDirectory(t *testing.T) {
 		t.Errorf("%+v", v)
 	}
 	u.DN = moved
-	if err := d.CheckPassword(t.Context(), u, password); !errors.Is(err, directory.ErrPassword) {
+	if err := send(t.Context(), d, u.ID, password); !errors.Is(err, directory.ErrPassword) {
 		t.Errorf("a password that must be changed: %v", err)
 	}
 	if v := state("pwdLastSet", "-1"); v.MustChange || v.PasswordChanged.IsZero() {
@@ -238,7 +238,7 @@ func TestActiveDirectory(t *testing.T) {
 	user(`o'neil #1 (x)`)
 	if v, err := d.Find(t.Context(), `o'neil #1 (x)`); err != nil || v.Name != `The o'neil #1 (x)` {
 		t.Errorf("%+v, %v", v, err)
-	} else if err := d.CheckPassword(t.Context(), v, password); err != nil {
+	} else if err := send(t.Context(), d, v.ID, password); err != nil {
 		t.Error(err)
 	}
 	for _, name := range []string{"*", "o'neil*", "jane)(cn=*", "nobody", "staff"} {
@@ -315,10 +315,10 @@ func TestOpenLDAP(t *testing.T) {
 	if err != nil || u.Name != "Jane" || !slices.Equal(u.Emails, []string{"jane@example.com", "miller@example.com"}) || u.DN != jane || u.MustChange {
 		t.Fatalf("%+v, %v", u, err)
 	}
-	if err := d.CheckPassword(t.Context(), u, password); err != nil {
+	if err := send(t.Context(), d, u.ID, password); err != nil {
 		t.Error(err)
 	}
-	if err := d.CheckPassword(t.Context(), u, "wrong"); !errors.Is(err, directory.ErrPassword) {
+	if err := send(t.Context(), d, u.ID, "wrong"); !errors.Is(err, directory.ErrPassword) {
 		t.Error(err)
 	}
 	check := func(want ...string) (ids []string) {
@@ -430,7 +430,7 @@ func TestOpenLDAP(t *testing.T) {
 	// A reset by an administrator: the password works once, and only to change it.
 	admin.set(jane, "userPassword", "Only-for-tests-3")
 	admin.set(jane, "pwdReset", "TRUE")
-	if err := d.CheckPassword(t.Context(), u, "Only-for-tests-3"); !errors.Is(err, directory.ErrPassword) {
+	if err := send(t.Context(), d, u.ID, "Only-for-tests-3"); !errors.Is(err, directory.ErrPassword) {
 		t.Errorf("a password that must be changed: %v", err)
 	}
 	if v, _, err := d.Read(t.Context(), u.ID); err != nil || !v.MustChange || !v.PasswordChanged.After(u.PasswordChanged.Add(-time.Second)) {
