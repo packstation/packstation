@@ -64,6 +64,7 @@ func TestEventNamesTheUsersInItsDetails(t *testing.T) {
 		{"nobody", map[string]any{"policy_version": "policy-2", "same_person": nil, "audience": nil}, ""},
 		{"a release", map[string]any{"audience": map[string]any{"uploader": true, "users": []string{jane, ada}, "groups": []string{bob}}, "destination": "central"}, "Jane Doe ada"},
 		{"a release for groups", map[string]any{"audience": map[string]any{"uploader": false, "users": []string{}, "groups": []string{"staff"}}}, ""},
+		{"the limit of a releaser", map[string]any{"group": "staff", "role": "releaser", "uploads_from": map[string]any{"groups": []string{bob}, "users": []string{jane, ada}}}, "Jane Doe ada"},
 		{"a deleted group", map[string]any{"group": "local:desk", "member_user_ids": []string{ada, bob}, "member_groups": []string{}}, "ada bob"},
 		{"a member", map[string]any{"group": "local:desk", "member_user_id": ada}, "ada"},
 		{"a service account", map[string]any{"user_id": jane, "responsible_user_ids": []string{bob, ada, bob}}, "Jane Doe bob ada"},
