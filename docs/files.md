@@ -11,11 +11,7 @@ Both lists start with the current files, and those that ended in the last 30 day
 
 ## Files you sent
 
-Select a file to see its history: the answers given at the upload, its SHA-256, and each decision with its reason. If it was released to you, you can also download it there.
-
-**For** shows the audience you requested. After the release, it shows who can download the file: you, groups, and the number of other people. Releasers also see the names of these people, and the number of downloads.
-
-While Packstation scans, checks or copies a file, a spinner is shown next to the state, and the page updates automatically. While the file has to wait for its next scan, a clock is shown instead, and the page still updates.
+Open a file to track its status and to see its history: your answers, its SHA-256, and each decision with its reason. Files are addressed to users, groups or everyone. If a file was also released to you, you can download it there.
 
 ## States
 
@@ -43,7 +39,7 @@ If the audience includes single users, which only the API can set, the button is
 
 ## Scan results
 
-Open a file to see its scan results. With several scanners, the heading is the worst result and each scanner has its own line.
+Open a file to see its scan results. If several scanners checked it, the worst result counts, and each result is listed below it.
 
 All results of a file count, also those of earlier scans. If an earlier result is worse than the newest one of the same scanner, it stays visible as **earlier**, for example `clamav, earlier`. While the file waits for a release, **still counts** marks this result.
 

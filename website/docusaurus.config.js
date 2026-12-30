@@ -37,7 +37,7 @@ function repositoryLinks() {
 
 // One code theme for light and dark: the colours are variables in src/custom.css.
 const codeTheme = {
-  plain: { color: 'var(--ink)', backgroundColor: 'var(--paper-2)' },
+  plain: { color: 'var(--text)', backgroundColor: 'var(--paper-2)' },
   styles: [
     { types: ['comment', 'prolog'], style: { color: 'var(--muted)' } },
     { types: ['string', 'attr-value', 'url'], style: { color: 'var(--code-string)' } },
