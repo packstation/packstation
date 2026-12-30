@@ -270,3 +270,33 @@ func TestAfterAReset(t *testing.T) {
 		t.Errorf("the password after the reset did not count: %q", p.dir.sent)
 	}
 }
+
+// The guide says so: whoever has tried too often still has to wait there after the reset, but not anywhere else.
+func TestWaitsAfterAReset(t *testing.T) {
+	for _, from := range []string{"a new browser", "a known browser"} {
+		t.Run(from, func(t *testing.T) {
+			p := newPlace(t)
+			now := time.Now()
+			p.memory = attempts.NewMemory(func() time.Time { return now })
+			const here, elsewhere = "192.0.2.1", "192.0.2.2"
+			known, limits := "", attempts.Strangers("jane", here)
+			if from == "a known browser" {
+				known = p.want("before", "jane", right, "", here, "ok").Known
+				browser, _ := p.browsers.Read(known)
+				limits = browser.Limits()
+			}
+			for range 8 {
+				p.signIn("jane", "wrong", known, here)
+				now = now.Add(p.memory.Waiting(limits))
+			}
+			p.signIn("jane", "wrong", known, here)
+			if err := pgx.BeginFunc(t.Context(), p.db, func(tx pgx.Tx) error { return attempts.ResetFailed(t.Context(), tx, "d1", jane, operator) }); err != nil {
+				t.Fatal(err)
+			}
+			p.want("where there were too many", "jane", right, known, here, "limit")
+			p.want("elsewhere", "jane", right, "", elsewhere, "ok")
+			now = now.Add(15 * time.Minute)
+			p.want("after the wait", "jane", right, known, here, "ok")
+		})
+	}
+}

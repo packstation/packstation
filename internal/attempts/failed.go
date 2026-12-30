@@ -72,7 +72,8 @@ func ReadFailed(ctx context.Context, db rower, source, entry string) (*Failed, e
 // to exist: somebody can be blocked before their first sign-in. The directory still has its own count.
 //
 // Names keeps its count on purpose. If the waiting time on the page ended with the reset, a stranger who tries a username would
-// see that an admin has reset it, so that it exists. A correct password works at once anyway.
+// see that an admin has reset it, so that it exists. Memory keeps its counts for the same reason, and nobody knows from which
+// network the right person has tried. So a correct password works at once, except where there were too many attempts.
 func ResetFailed(ctx context.Context, tx pgx.Tx, source, entry string, by audit.Source) error {
 	var used int
 	var user *string
