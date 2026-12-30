@@ -342,3 +342,43 @@ func TestCountStopsReading(t *testing.T) {
 		}
 	}
 }
+
+// The rights are checked for one active release after another until the page is full, and not for all of them.
+func TestActiveReleasesStopReading(t *testing.T) {
+	db := dbtest.New(t)
+	me, eve := identify(t, db, auth.Token{Subject: "me"}), identify(t, db, auth.Token{Subject: "eve"})
+	dbtest.AsOwner(t, db, `INSERT INTO policy_versions (version, document) VALUES (1, ''); ALTER TABLE releases DISABLE TRIGGER USER`) // it takes long
+	for _, sql := range []string{                                                                                                      // 1 of 10 files is in the limit, and 1 of 20 releases is active
+		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+			SELECT i, $1, ARRAY['g' || i / 20 % 10], 'f', '{central}', now(), 'RELEASED', now() FROM generate_series(1, 20000) i`,
+		`INSERT INTO objects (id, submission_id, storage_key, digest, bytes) SELECT id, id, 'a' || id, repeat('a', 64), 1 FROM submissions WHERE uploader = $1`,
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, evaluated_at, expire_after)
+			SELECT id, id, false, 1, repeat('a', 64), '{}', '{}', '{"uploader":false,"users":[],"groups":[]}', '{central}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400 FROM submissions WHERE uploader = $1`,
+		`INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) SELECT id, id, 'r', now() + interval '1 day' FROM submissions WHERE uploader = $1`,
+		`INSERT INTO releases (id, submission_id, authorization_id, storage_key, status, released_at, expires_at)
+			SELECT id, id, id, 'b' || id, CASE id::int % 20 WHEN 0 THEN 'active' ELSE 'revoked' END, now() - id::int * interval '1 second', (SELECT max(expires_at) FROM authorizations) FROM submissions WHERE uploader = $1`,
+	} {
+		dbtest.AsOwner(t, db, sql, eve.ID)
+	}
+	dbtest.AsOwner(t, db, "ANALYZE")
+	one, read := reading(t, db)
+	defer func(few int) { Few = few }(Few)
+	Few = 100
+	u := me.WithoutRights().WithScope([]Limit{{Groups: []string{"g1"}}}, ReleasesRead)
+	releases, filter := &release.Releases{DB: one}, release.Filter{Statuses: []string{release.Active}}
+	var after *release.Position
+	for page := range 2 { // the second one starts where the first one ended
+		before := read()
+		l, err := releases.List(t.Context(), u, filter, after, 20)
+		if n := read() - before; err != nil || len(l) != 20 || n > 500 {
+			t.Fatalf("page %d: read %d files for %d releases (%v)", page+1, n, len(l), err)
+		}
+		for i, r := range l {
+			if want := fmt.Sprint((page*20+i)*200 + 20); r.ID != want {
+				t.Errorf("page %d has %s at %d, want %s", page+1, r.ID, i, want)
+			}
+		}
+		at := l[len(l)-1].Position()
+		after = &at
+	}
+}

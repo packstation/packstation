@@ -191,8 +191,8 @@ func (f Filter) recipients(user access.User, args pgx.NamedArgs) string {
 // from is the part of a query that finds the releases r that user can download, and those that they can read with
 // releases:read. The rights are in a query of their own that asks for one release at a time. In a join, PostgreSQL would
 // expect the wrong number of releases, and read millions of files and authorizations for one page. args needs a limit and a
-// position, see position.
-func (f Filter) from(ctx context.Context, db querier, user access.User, args pgx.NamedArgs) (string, error) {
+// position, see position. order is for a page, and empty to count.
+func (f Filter) from(ctx context.Context, db querier, user access.User, args pgx.NamedArgs, order string) (string, error) {
 	files, few := "", false
 	if f.Submission == "" {
 		var err error
@@ -224,6 +224,12 @@ func (f Filter) from(ctx context.Context, db querier, user access.User, args pgx
 	if f.Current != nil {
 		args["current"], args["current_time"] = *f.Current, submission.CurrentTime.Seconds()
 		where += " AND (" + endTime + " > statement_timestamp() - make_interval(secs => @current_time)) = @current"
+	}
+	if !few && joined == "" {
+		// The status and the order come first, and the rights for one release after another until the page is full. In one
+		// query, PostgreSQL expects to check the rights also of all releases with another status on the way. To avoid that, it
+		// checks those of every active release, and sorts them.
+		return "(SELECT * FROM releases r WHERE " + where + order + ") r WHERE (SELECT " + rights + file + ")", nil
 	}
 	if !few {
 		return "releases r" + joined + " WHERE " + where + " AND (SELECT " + rights + file + ")", nil
@@ -264,7 +270,7 @@ func shown(statuses ...string) string {
 func (m *Releases) Count(ctx context.Context, user access.User, f Filter) (n int64, err error) {
 	args := position(nil)
 	args["limit"] = nil
-	from, err := f.from(ctx, m.DB, user, args)
+	from, err := f.from(ctx, m.DB, user, args, "")
 	if err != nil {
 		return 0, fmt.Errorf("count releases: %w", err)
 	}
@@ -285,7 +291,8 @@ func (m *Releases) List(ctx context.Context, user access.User, f Filter, after *
 	}
 	args := position(after)
 	args["limit"] = limit
-	from, err := f.from(ctx, m.DB, user, args)
+	const order = " ORDER BY r.released_at DESC, r.id DESC"
+	from, err := f.from(ctx, m.DB, user, args, order)
 	if err != nil {
 		return nil, fmt.Errorf("list releases: %w", err)
 	}
@@ -293,7 +300,7 @@ func (m *Releases) List(ctx context.Context, user access.User, f Filter, after *
 	if after != nil {
 		sql += " AND (r.released_at, r.id) < (@after_time, @after_id)"
 	}
-	return m.page(ctx, user, sql+" ORDER BY r.released_at DESC, r.id DESC LIMIT @limit", args, readable)
+	return m.page(ctx, user, sql+order+" LIMIT @limit", args, readable)
 }
 
 // received is List for what somebody received.
