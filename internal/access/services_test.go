@@ -13,6 +13,7 @@ import (
 	. "github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/submission"
 )
 
 func change(t *testing.T, db *pgxpool.Pool, f func(tx pgx.Tx) error) {
@@ -159,6 +160,46 @@ func releasable(t *testing.T, db *pgxpool.Pool, u User) string {
 	list := read("SELECT s.id FROM submissions s WHERE "+u.WhereReleasable(args), args)
 	if counted := read("SELECT s.id FROM submissions s"+JoinAccount+"WHERE "+u.WhereReleasableJoined(joined), joined); counted != list {
 		t.Errorf("a list has %q, but the counts have %q", list, counted)
+	}
+
+	// With own uploads, no reason why they are own ones matters, only the limit and the uploader.
+	u.Permissions = append(slices.Clone(u.Permissions), SubmissionsReadOwn)
+	limited := u
+	limited.Uploads = &Limit{Groups: []string{"nobody"}}
+	reader := u
+	reader.Permissions = []Permission{SubmissionsRead, SubmissionsReadOwn}
+	for _, u := range []User{u, limited, reader} {
+		var want []string
+		for id := range strings.FieldsSeq(read("SELECT id FROM submissions", nil)) {
+			f, err := ReadFile(t.Context(), db, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if u.CanOn(f, SubmissionsRelease, SubmissionsReadOwn) {
+				want = append(want, id)
+			}
+		}
+		uploads := &submission.Submissions{DB: db}
+		all, err := uploads.List(t.Context(), u, submission.Filter{Releasable: true, IncludeOwn: true}, nil, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, s := range all {
+			got = append(got, s.ID)
+		}
+		slices.Sort(got)
+		counts, err := uploads.Count(t.Context(), u, nil, true, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counted := int64(0)
+		for _, n := range counts {
+			counted += n
+		}
+		if !slices.Equal(got, want) || counted != int64(len(want)) {
+			t.Errorf("with own uploads, limit %v, %v: a list has %q, and the counts %d, want %q", u.Uploads, u.Permissions, got, counted, want)
+		}
 	}
 	return list
 }

@@ -168,7 +168,7 @@ func (a *api) listSubmissions(w http.ResponseWriter, r *http.Request, c caller) 
 	if err != nil {
 		return err
 	}
-	if f.Releasable, err = flag(r, "releasable"); err != nil {
+	if f.Releasable, f.IncludeOwn, err = releasable(r); err != nil {
 		return err
 	}
 	if f.Current, err = choice(r, "current"); err != nil {
@@ -180,6 +180,20 @@ func (a *api) listSubmissions(w http.ResponseWriter, r *http.Request, c caller) 
 	}
 	writePage(w, all, limit, submission.Submission.Position)
 	return nil
+}
+
+// releasable reads the two parameters that lists and counts of submissions have for releasers.
+func releasable(r *http.Request) (only, includeOwn bool, err error) {
+	if only, err = flag(r, "releasable"); err != nil {
+		return false, false, err
+	}
+	if includeOwn, err = flag(r, "include_own"); err != nil {
+		return false, false, err
+	}
+	if includeOwn && !only {
+		return false, false, badRequest("include_own=true needs releasable=true.")
+	}
+	return only, includeOwn, nil
 }
 
 func knownStates(states []string) error {
@@ -212,7 +226,7 @@ func choice(r *http.Request, name string) (*bool, error) {
 }
 
 func (a *api) countSubmissions(w http.ResponseWriter, r *http.Request, c caller) error {
-	only, err := flag(r, "releasable")
+	only, includeOwn, err := releasable(r)
 	if err != nil {
 		return err
 	}
@@ -220,7 +234,7 @@ func (a *api) countSubmissions(w http.ResponseWriter, r *http.Request, c caller)
 	if err := knownStates(states); err != nil {
 		return err
 	}
-	counts, err := a.Submissions.Count(r.Context(), c.User, states, only)
+	counts, err := a.Submissions.Count(r.Context(), c.User, states, only, includeOwn)
 	if err != nil {
 		return err
 	}

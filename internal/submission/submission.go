@@ -326,6 +326,7 @@ type Filter struct {
 	UploadedBy    string // part of the name of the uploader or of one of their groups
 	Destination   string
 	Releasable    bool
+	IncludeOwn    bool  // with Releasable: also those left out only because they count as own uploads, and all uploads of the user
 	Current       *bool // whether it has not ended, or not long ago: see CurrentTime
 	OldestFirst   bool
 }
@@ -342,7 +343,7 @@ func (s Submission) Position() Position { return Position{s.CreatedAt, s.ID} }
 // List returns submissions that user can see. after is nil for the first page.
 func (m *Submissions) List(ctx context.Context, user access.User, f Filter, after *Position, limit int) ([]Submission, error) {
 	args := pgx.NamedArgs{"limit": limit}
-	from, where := "submissions s", []string{user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)}
+	from, where := "submissions s", []string{"true"}
 	add := func(condition, name string, value any) { where, args[name] = append(where, condition), value }
 	if len(f.States) > 0 {
 		add("s.state = ANY (@states)", "states", f.States)
@@ -366,12 +367,17 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 	if f.Destination != "" {
 		add("@destination = ANY (s.requested_destinations)", "destination", f.Destination)
 	}
-	if f.Releasable {
-		where = append(where, user.WhereReleasable(args))
-	}
 	if f.Current != nil {
 		args["current_time"] = CurrentTime.Seconds()
 		add("("+workflow.WhereAvailable+" OR s.state_changed_at > clock_timestamp() - make_interval(secs => @current_time)) = @current", "current", *f.Current)
+	}
+	// One list for each condition. An index has the order of each, but not of files that fit one or the other.
+	rights := []string{user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)}
+	switch {
+	case f.Releasable && f.IncludeOwn:
+		rights = []string{rights[0] + " AND " + user.Where(args, access.SubmissionsRelease), user.Where(args, access.SubmissionsReadOwn)}
+	case f.Releasable:
+		rights[0] += " AND " + user.WhereReleasable(args)
 	}
 	order, next := "DESC", "<"
 	if f.OldestFirst {
@@ -383,7 +389,11 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 	}
 	// Only the IDs. With all columns, PostgreSQL expects the checks of rights to cost so much that it joins the other tables
 	// without their indexes, and compares each submission with every object.
-	rows, err := m.DB.Query(ctx, "SELECT s.id FROM "+from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY s.created_at "+order+", s.id "+order+" LIMIT @limit", database.OwnPlan, args)
+	page := " ORDER BY s.created_at " + order + ", s.id " + order + " LIMIT @limit"
+	for i, right := range rights {
+		rights[i] = "(SELECT s.id, s.created_at FROM " + from + " WHERE " + right + " AND " + strings.Join(where, " AND ") + page + ")"
+	}
+	rows, err := m.DB.Query(ctx, "SELECT s.id FROM ("+strings.Join(rights, " UNION ")+") s"+page, database.OwnPlan, args)
 	if err != nil {
 		return nil, fmt.Errorf("list submissions: %w", err)
 	}
@@ -397,15 +407,19 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 	return all, err
 }
 
-// Count returns how many submissions user can see in each of these states, or in every state without any.
-func (m *Submissions) Count(ctx context.Context, user access.User, states []string, releasable bool) (map[workflow.State]int64, error) {
+// Count returns how many submissions user can see in each of these states, or in every state without any. For releasable and
+// includeOwn see Filter.
+func (m *Submissions) Count(ctx context.Context, user access.User, states []string, releasable, includeOwn bool) (map[workflow.State]int64, error) {
 	args := pgx.NamedArgs{}
 	where := user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)
 	if len(states) > 0 {
 		args["states"] = states
 		where += " AND s.state = ANY (@states)"
 	}
-	if releasable {
+	switch {
+	case releasable && includeOwn:
+		where += " AND " + user.Where(args, access.SubmissionsRelease, access.SubmissionsReadOwn)
+	case releasable:
 		where += " AND " + user.WhereReleasableJoined(args)
 	}
 	rows, err := m.DB.Query(ctx, "SELECT s.state, count(*) FROM submissions s"+access.JoinAccount+"WHERE "+where+" GROUP BY s.state", database.OwnPlan, args)
