@@ -8,5 +8,6 @@
 {{if .Reset}}<dialog open id="question" aria-labelledby="question-h" data-from="reset"><form class="stack" method="post" action="{{.Address}}/reset">{{template "reset-text" .Question}}{{if .Running}}{{template "reset-running"}}{{end}}
 <div class="row"><button class="btn btn-primary" type="submit"{{if .Running}} aria-describedby="reset-error" autofocus{{end}}>Reset</button><a class="btn" href="{{.Address}}" data-close{{if not .Running}} autofocus{{end}}>Back</a></div></form></dialog>{{end}}
 {{if .Block}}{{template "ask-block" .}}{{end}}{{if .Unblock}}{{template "ask-unblock" .}}{{end}}
+{{template "all-saved" .Access.Given}}
 <div class="split">{{template "roles-of" .Access}}
 {{template "about" .Access}}</div>{{end}}{{end}}

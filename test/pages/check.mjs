@@ -414,9 +414,9 @@ for (const path of ['/queue', '/access/new']) {
   if (!await run(`!!document.activeElement.closest('main')`)) problem('"Skip to content" does not lead to the content', path);
 }
 await open('/access/new');
-const right = await run(`(() => { document.querySelector('[name=role][value=releaser]').click(); const own = document.querySelector('[name=own][value=releaser]').getBoundingClientRect(); return { x: document.getElementById('role').getBoundingClientRect().right - 20, y: own.top + own.height / 2 }; })()`);
+const right = await run(`(() => { document.querySelector('[name=role][value=releaser]').click(); const own = document.querySelector('[name=own]').getBoundingClientRect(); return { x: document.getElementById('role').getBoundingClientRect().right - 20, y: own.top + own.height / 2 }; })()`);
 for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, ...right, button: 'left', clickCount: 1 });
-if (await run(`document.querySelector('[name=own][value=releaser]').checked`)) problem('a click next to a check box ticks it', here);
+if (await run(`document.querySelector('[name=own]').checked`)) problem('a click next to a check box ticks it', here);
 await offers('/files/new', 'groups');
 // A tick can add a line above the box. A second click on the same spot takes the tick back, and does not hit another box.
 for (const from of ['', '?from=releaser']) for (const block of ['nearest', 'center']) {

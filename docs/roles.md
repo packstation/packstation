@@ -31,7 +31,7 @@ Only grants of the same group or user count:
 
 Open **Administration > Roles**. The page lists the roles and how many groups and users have each of them. Select a role to see who has it. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
-- **Assign Role** creates a grant for a group or a user.
+- **Assign Role** gives one or more roles to a group or a user. It creates one grant for each role.
 - **To revoke grants,** select the role and then **Edit**. Select the bin next to each grant, then **Save**. Other grants of the group or user stay.
 - **To let all users upload files,** select **Submitter** and then **Edit**. **Everyone can upload files** grants the role to the group [`local:everyone`](#default-role).
 
@@ -39,10 +39,12 @@ In the form of **Assign Role**:
 
 - **Group** finds groups by name or display name. For a group that isn't in Packstation yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
 - **User** finds users who have signed in at least once, and service accounts.
-- **Own uploads** is available for every role that can release files. It grants `self_release` as a second grant with the same expiry. Clearing the check box of a group or user that has `self_release` revokes it.
-- **Automatic releases** is available for `security_officer` and custom roles that can change the policy. It grants `automatic_release` in the same way.
-- **Uploads from** [limits a releaser](#limit-a-releaser) to the files of certain groups or users.
-- **Last day** is the last day on which the grant is valid, in the zone of `ui.timeZone`.
+- **Own uploads** is available if a selected role can release files. It grants `self_release` as another grant with the same expiry. Clearing the check box of a group or user that has `self_release` revokes it.
+- **Automatic releases** is available if you select `security_officer` or a custom role that can change the policy. It grants `automatic_release` in the same way.
+- **Uploads from** [limits a releaser](#limit-a-releaser) to the files of certain groups or users. The form names the selected roles that this limit does not change.
+- **Last day** is the last day on which the grants are valid, in the zone of `ui.timeZone`. A role that the group or user already has keeps its own.
+
+The form saves one role after the other. If one fails, the page shows what is saved, and **Retry** sends only the rest.
 
 ## Grant a role to a group
 

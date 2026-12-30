@@ -436,6 +436,7 @@ type accountPage struct {
 	Unused  string
 	Tokens  []token
 	Uses    []use // the roles
+	Given   *allSaved
 	Block   blocking
 	Edit    *accountForm
 	NoRole  bool // the account was just added, but the role was not
@@ -498,7 +499,7 @@ func (u *ui) drawAccount(v *visit, status int, page accountPage) error {
 	if err != nil {
 		return err
 	}
-	page.Uses, page.Block = access.Uses, access.blocking
+	page.Uses, page.Given, page.Block = access.Uses, access.Given, access.blocking
 	page.Unblock = !page.On && v.r.URL.Query().Has("unblock") && access.Blocked && !access.OnHost()
 	if !page.Disabled && !page.Blocked {
 		page.Unused = u.unused(page.account)

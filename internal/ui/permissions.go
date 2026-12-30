@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 )
@@ -96,9 +97,18 @@ func (r role) Can() []permissions {
 
 // Does is what the role says about itself. Without a description, a custom one names its permissions, except those in Risks.
 func (r role) Does() string {
-	if r.What != "" {
-		return r.What
+	return cmp.Or(r.What, r.words())
+}
+
+// Allows names the permissions of a custom role with a description, which may not say everything. Does names them without one.
+func (r role) Allows() string {
+	if !r.Custom || r.What == "" {
+		return ""
 	}
+	return r.words()
+}
+
+func (r role) words() string {
 	var words []string
 	for _, p := range flat(r.Permissions) {
 		if p.Why == "" {

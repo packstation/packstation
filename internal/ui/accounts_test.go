@@ -170,6 +170,7 @@ func TestShowAccount(t *testing.T) {
 	has(t, "account", text(w), "nightly Central Packstation 10.0.0.0/8, 192.0.2.1/32 3 Jan 2027 28 Dec 2026, 11:05 spare Central Packstation 28 Mar 2027 Never ended Central Packstation Expired, 1 Dec 2026 Never About", "ops and Ada[U&#43;202E]", "Submitter, through local:team Auditor")
 	has(t, "account", w.Body.String(), `<span class="state t-wait">`, `href="/access/roles/submitter?entry=g-1#g-1"`, `href="/access/new?user=usr_1"`, `href="/access/accounts/usr_1?revoke=tok_1"`)
 	hasNot(t, "account", w.Body.String(), "long gone", "taken back", "revoke=tok_3", "<dialog", "Not used")
+	has(t, "after Assign Role", text(ask(h, "GET", accountPath+"?given=g-2")), "Assigned: Auditor (no end)")
 	has(t, "revoke", text(ask(h, "GET", accountPath+"?revoke=tok_1")), "Revoke token nightly? Last used 28 Dec 2026, 11:05")
 	has(t, "revoke", text(ask(h, "GET", accountPath+"?revoke=tok_2")), "Revoke token spare? Never used")
 	hasNot(t, "revoke an old one", ask(h, "GET", accountPath+"?revoke=tok_3").Body.String(), "<dialog")
