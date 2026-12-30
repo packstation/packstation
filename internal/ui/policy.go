@@ -98,6 +98,20 @@ func (p activePolicy) Shown() string {
 	return strings.Join(lines, "\n")
 }
 
+// Lasts is how long a release lasts if its releaser does not say it.
+func (p activePolicy) Lasts() string { return releasesLast(p.Document) }
+
+// releasesLast reads that from a policy. It is empty if the policy does not say it in a way that the API accepts.
+func releasesLast(document string) string {
+	var p struct {
+		For time.Duration `yaml:"expireAfter"`
+	}
+	if yaml.Unmarshal([]byte(document), &p) != nil || p.For <= 0 {
+		return ""
+	}
+	return period(p.For)
+}
+
 // unix makes the line breaks of a policy comparable. Browsers send those of Windows, and so can a file that was saved with the API.
 var unix = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
@@ -179,6 +193,14 @@ func (d *policyDraft) By() string {
 		return "Somebody else"
 	}
 	return d.Now.SavedBy.Full()
+}
+
+// Lasts is how long new releases will last, or empty if that stays as it is.
+func (d *policyDraft) Lasts() string {
+	if to := releasesLast(d.Document); to != d.Now.Lasts() {
+		return to
+	}
+	return ""
 }
 
 func (d *policyDraft) Lines() int { return min(max(strings.Count(d.Document, "\n")+2, 12), 40) }

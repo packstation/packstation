@@ -2,7 +2,7 @@
 <header class="title" data-live="{{.Address}}"><h1><bdi>{{visible .Name}}</bdi></h1><dl class="meta"><div><dt class="vh">State</dt><dd>{{template "state" .Condition}}</dd></div>{{if .Misleading}}<div><dt class="vh">Name</dt><dd class="t-wait">Misleading name</dd></div>{{end}}
 {{if not .Mine}}<div><dt>Uploaded by</dt><dd>{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}, {{.}}{{end}}</dd></div>
 {{with .Uploader.Email}}<div><dt class="vh">Email of the uploader</dt><dd><a href="mailto:{{.}}">{{visible .}}</a></dd></div>{{end}}{{end}}{{with .Size}}<div><dt>Size</dt><dd class="value">{{.}}</dd></div>{{end}}<div><dt>Times</dt><dd>{{zone}}</dd></div>{{with .Events}}<div><dt class="vh">Events</dt><dd><a href="{{.}}">Show in Audit</a></dd></div>{{end}}</dl></header>
-{{with .Problem}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong>{{with $.Page.Details}}<p>{{.}}</p>{{end}}</div></div>{{end}}
+{{with .Problem}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{template "says" .}}</strong>{{with $.Page.Details}}<p>{{.}}</p>{{end}}</div></div>{{end}}
 {{if .Withdraw}}<dialog open id="question" aria-labelledby="question-h" data-from="withdraw"><form class="stack" method="post" action="{{.Address}}/withdraw"><h2 id="question-h">Withdraw this file?</h2><p class="fn"><bdi>{{visible .Name}}</bdi></p><p>This cannot be undone</p>
 <div class="row"><button class="btn btn-stop" type="submit">Withdraw</button><a class="btn" href="{{.Address}}" data-close autofocus>Keep</a></div></form></dialog>{{end}}
 {{with .Reject}}<dialog open id="question" aria-labelledby="question-h" data-from="reject"><form class="stack" method="post" action="{{$.Page.Address}}/reject" novalidate><h2 id="question-h">Reject this file?</h2><p class="fn"><bdi>{{visible $.Page.Name}}</bdi></p><p>{{if $.Page.AgainUntil}}It can never be released again{{else if eq $.Page.State "RELEASING"}}This stops the release and cannot be undone{{else}}This cannot be undone{{end}}</p>
@@ -14,7 +14,7 @@
 <div class="note" data-live><section aria-labelledby="way"><h2 class="vh" id="way">What happened to this file</h2><ol class="path">
 {{range $n, $stop := .Stops}}<li><span class="mark{{with .Head.Tone}} t-{{.}}{{end}}">{{template "icon" .Head.Icon}}</span><div class="stop-head"><h3{{with .Head.Tone}}{{if ne . "ok"}} class="t-{{.}}"{{end}}{{end}}>{{.Head.Text}}</h3><span class="value">{{.Time}}{{with .Policy}}, {{visible .}}{{end}}</span></div>
 <div class="stop-body">{{with .Answers}}<dl class="facts answers">{{range .}}<div><dt>{{visible .Label}}</dt><dd>{{with .Value}}{{.}}{{else}}<span class="muted">No answer</span>{{end}}</dd></div>{{end}}</dl>{{end}}
-{{- with .Said}}<p>"{{visible .}}"</p>{{end}}{{with .Text}}<p>{{visible .}}</p>{{end}}
+{{- with .Said}}<p>"{{visible .}}"</p>{{end}}{{with .Text}}<p>{{visible .}}{{if $stop.Workers}} <a href="/workers">Workers</a>{{end}}</p>{{end}}
 {{- with .Digest}}<p class="muted">SHA-256</p><p><span class="value digest" id="sha-{{$n}}">{{range fours .}}<span>{{.}}</span><wbr>{{end}}</span>{{template "copy" (print "sha-" $n)}}</p>{{end}}
 {{- with .Before}}<p{{if .Bad}} class="t-wait"{{end}}>Uploaded {{.Times}} before: {{range $i, $f := .Files}}{{if $i}}, {{end}}<a href="{{.Address}}">{{.What}} on {{day .Changed}}</a>{{end}}</p>{{end}}
 {{- if .Refused}}<p class="t-wait">The same content was refused before</p>{{end}}
@@ -31,7 +31,7 @@
 {{- range .Answers}}<div><dt>{{visible .Label}}</dt><dd>{{with .Value}}{{.}}{{else}}<span class="muted">No answer</span>{{end}}</dd></div>{{end}}
 {{- with .Count}}<div><dt>Downloads</dt><dd class="value">{{.}}</dd></div>{{end}}</dl>
 {{template "rows" .Where}}
-{{if .Another}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>{{with $.Page.NotMine}}{{.}}{{else}}Someone else has to confirm the release of your file{{end}}</strong></div></div>
+{{if .Another}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>{{with $.Page.NotMine}}{{template "says" .}}{{else}}Someone else has to confirm the release of your file{{end}}</strong></div></div>
 {{else if .Confirm}}<p>It could have been revoked since the backup</p>
 <form class="stack" id="confirm" method="post" action="{{$.Page.Address}}/confirm" novalidate><input type="hidden" name="release" value="{{.ID}}">
 {{with $.Page.Confirm}}{{if or $.Page.Released.Own .Error}}<div class="field"><label for="sure">Reason{{if not $.Page.NotMine}} to confirm your own upload{{end}}</label><textarea class="input" id="sure" name="reason" maxlength="1000" aria-required="true"{{if .Error}} aria-invalid="true" aria-describedby="sure-error" autofocus{{end}}>{{.Reason}}</textarea>{{with .Error}}<span class="error" id="sure-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{end}}{{end}}</form>
@@ -45,7 +45,7 @@
 {{else if .Others}}<div class="rule t-{{.Condition.Tone}}"></div><section class="request" aria-label="Release">{{if eq .State "RELEASED"}}<h2>Not released to you</h2>{{end}}{{with .GoneTo}}<dl class="facts"><div><dt>For</dt><dd>{{.}}</dd></div></dl>{{end}}</section>
 {{else if .Replace}}<div class="rule t-stop"></div><div class="request"><div class="row"><a class="btn btn-primary" href="/files/new?from={{.ID}}">Upload a new version</a></div></div>{{end}}</div>{{end}}{{end}}
 
-{{define "another"}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>{{if .NotMine}}{{.NotMine}}{{else if .AgainUntil}}Only someone else can release your file again{{else}}Someone else has to release your file{{end}}</strong></div></div>{{end}}
+{{define "another"}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>{{if .NotMine}}{{template "says" .NotMine}}{{else if .AgainUntil}}Only someone else can release your file again{{else}}Someone else has to release your file{{end}}</strong></div></div>{{end}}
 
 {{define "decide"}}{{with .Again}}<form method="post" action="{{$.Address}}/retry"><button class="btn btn-primary" type="submit">{{.}}</button></form>{{end}}
 {{- if .Release}}<a class="btn{{if not .Risk}} btn-primary{{end}}" href="{{.Address}}?release#release">{{if or .Risk .AgainUntil}}{{.Go}}{{else}}Release{{end}}</a>{{end}}
@@ -61,7 +61,7 @@
 <div class="same-file"><p class="fn"><bdi>{{visible .Name}}</bdi></p>{{with .Object}}<p><span class="value digest" id="sha-release">{{range fours .Digest.Value}}<span>{{.}}</span><wbr>{{end}}</span>{{template "copy" "sha-release"}}</p>{{end}}</div>
 {{with .Form}}<input type="hidden" name="evaluation" value="{{.Evaluation}}"><input type="hidden" name="policy" value="{{.Policy}}"><input type="hidden" name="after" value="{{.After}}">
 {{with .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not released</strong><ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul></div></div>
-{{else}}{{if .Refused}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus{{with .Blocks}} data-blocks="{{.}}"{{end}}>{{template "icon" "alert"}}<div><strong>{{.Refused}}</strong>{{with .Details}}<p>{{.}}</p>{{end}}</div></div>{{end}}{{end}}
+{{else}}{{if .Refused}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus{{with .Blocks}} data-blocks="{{.}}"{{end}}>{{template "icon" "alert"}}<div><strong>{{template "says" .Refused}}</strong>{{with .Details}}<p>{{.}}</p>{{end}}</div></div>{{end}}{{end}}
 <div class="columns"><fieldset><legend>Who</legend><div class="stack">
   <label class="check"><input type="checkbox" name="uploader" value="yes" data-title="{{if $.Mine}}You{{else}}{{$.Uploader.Full}}{{end}}"{{if .Uploader}} checked{{end}}><span>{{if $.Mine}}You{{else}}{{visible $.Uploader.Name}}{{template "mark" $.Uploader}}{{end}}</span><span class="help">Uploader</span></label>
   {{template "picker" .People}}</div></fieldset>

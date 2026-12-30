@@ -15,7 +15,7 @@
 {{end}}</pre></section>{{end}}
 <section class="panel" aria-labelledby="waiting"><h2 id="waiting">Waiting files</h2>
 {{with .Effect}}<dl class="counts" data-previewed{{if not (or $.Page.Question $.Page.Refused)}} tabindex="-1" autofocus{{end}} aria-labelledby="waiting">{{template "counts" .Counts}}</dl>
-<p class="help" data-previewed>Files that are already released stay available</p>{{with .Unknown}}<div data-previewed>{{template "unknown-groups" .}}</div>{{end}}{{with .NoWorker}}<div data-previewed>{{template "no-worker" .}}</div>{{end}}{{end}}
+{{with $.Page.Lasts}}<p data-previewed>New releases last {{.}}{{with $.Page.Now.Lasts}}, not {{.}}{{end}}</p>{{end}}<p class="help" data-previewed>Files that are already released stay available</p>{{with .Unknown}}<div data-previewed>{{template "unknown-groups" .}}</div>{{end}}{{with .NoWorker}}<div data-previewed>{{template "no-worker" .}}</div>{{end}}{{end}}
 {{if .Unchanged}}<p class="muted" role="status">Nothing has changed yet</p>{{end}}
 <div class="row"><button class="btn btn-primary" id="preview" form="draft" name="do" value="preview"{{if .Effect}} hidden{{end}}>Preview</button>
 {{- if .Effect}}<button class="btn btn-primary" id="save" form="draft" name="do" value="save" data-saves data-previewed>Save as {{.Next}}</button>{{end}}<a class="btn btn-stop" href="/policy">Discard draft</a></div></section></div></div>

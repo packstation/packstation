@@ -82,7 +82,9 @@
 
 {{define "compare"}}<details class="help gap-over"><summary>Compare the SHA-256</summary><p>Linux: <span class="value">sha256sum FILE</span></p><p>macOS: <span class="value">shasum -a 256 FILE</span></p><p>Windows: <span class="value">Get-FileHash FILE</span></p></details>{{end}}
 
-{{define "blocked"}}Blocked{{with .BlockedAt}} on {{day .}}{{end}}{{if .BlockedFor}}, same email address as {{with .BlockedFor}}<a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{end}}{{else}} by {{with .BlockedBy}}{{visible .Name}}{{template "mark" .}}{{else}}a command on the host{{end}}{{end}}{{end}}
+{{define "says"}}{{with parts .}}{{.Before}}{{with .Name}}<em>{{.}}</em>{{end}}{{.After}}{{end}}{{end}}
+
+{{define "blocked"}}Blocked{{with .BlockedAt}} on {{day .}}{{end}}{{if .BlockedFor}}, same email address as {{with .BlockedFor}}<a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{end}}{{else}} by {{with .BlockedBy}}{{visible .Name}}{{template "mark" .}}{{else}}the Packstation CLI{{end}}{{end}}{{end}}
 
 {{define "block-or-not"}}{{if not .Blocked}}<a data-asks class="btn btn-stop" id="block" href="{{.Address}}?block">Block</a>{{else if not .OnHost}}<a data-asks class="btn" id="unblock" href="{{.Address}}?unblock">Unblock</a>{{end}}{{end}}
 
@@ -96,7 +98,11 @@
 {{define "ask-block"}}<dialog open id="question" aria-labelledby="question-h" data-from="block"><form class="stack" method="post" action="{{.Address}}/block"><h2 id="question-h">{{if .Self}}Block yourself?{{else}}Block {{visible .Name}}{{template "mark" .}}?{{end}}</h2>
 <p>{{if .Self}}You are signed out, and only another admin can unblock you{{else}}All sessions end at once{{end}}</p>
 {{with .Access.Others}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>Same email address</strong><p>Not blocked by this: {{template "accounts-of" .}}{{if $.Access.More}} and more{{end}}</p></div></div>{{end}}
+{{with .Access.Usable}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>Responsible for {{template "usable" .}}</strong><p>{{template "keep" .}}</p></div></div>{{end}}
 <div class="row"><button class="btn btn-stop" type="submit">Block</button><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></form></dialog>{{end}}
+
+{{define "usable"}}{{range $i, $a := .}}{{if $i}}, {{end}}<a href="{{.Address}}">{{visible .Name}}</a>{{end}}{{end}}
+{{define "keep"}}{{if eq (len .) 1}}Its{{else}}Their{{end}} tokens keep working{{end}}
 
 {{define "ask-unblock"}}<dialog open id="question" aria-labelledby="question-h" data-from="unblock"><form class="stack" method="post" action="{{.Address}}/unblock"><h2 id="question-h">Unblock {{visible .Name}}{{template "mark" .}}?</h2>
 <p>This user can sign in again{{if .Access.Grants}} and has the roles on this page{{end}}</p>{{with .BlockedFor}}

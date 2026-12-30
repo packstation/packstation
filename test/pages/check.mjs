@@ -650,7 +650,7 @@ await look('ada: menu', 'header'); // it covers a part of the page
 await signIn('rob');
 await walk('rob', '/', '/queue/retry', '/access');
 await open('/queue');
-for (const [name, by] of Object.entries({ 'calibration-tables.csv': 'You Someone else has to release it', 'badge-photos.zip': 'Someone else has to release it, same email address as yours', 'driver-package': 'Someone else has to release it, an email address is missing', 'audit-evidence.zip': 'Someone with the role Own uploads has to release it' })) {
+for (const [name, by] of Object.entries({ 'calibration-tables.csv': 'You Someone else has to release it', 'badge-photos.zip': 'Someone else has to release it, same email address as yours', 'driver-package': 'Someone else has to release it, an email address is missing', 'audit-evidence.zip': 'Someone with the permission Release own uploads has to release it' })) {
   const cell = await run(`[...document.querySelectorAll('main tbody tr')].find((r) => r.textContent.includes('${name}'))?.querySelector('[data-label="Uploaded by"]').innerText.replace(/\\s+/g, ' ')`);
   if (!cell?.includes(by)) problem('Shipments does not say why somebody cannot release a file', `${name}: ${cell}`);
 }
@@ -663,7 +663,7 @@ await look('rob: a scan that has started already');
 await send('rob', '/files/sub_more9'); // scans it again
 await send('rob', '/files/sub_more5'); // copies it again
 await says('Releasing');
-for (const [id, why] of Object.entries({ sub_more0: 'with your email address', sub_more1: 'email address is missing', sub_more2: '', sub_more3: 'role Own uploads' })) {
+for (const [id, why] of Object.entries({ sub_more0: 'with your email address', sub_more1: 'email address is missing', sub_more2: '', sub_more3: 'permission Release own uploads' })) {
   await open(`/files/${id}`);
   if (!await run(`document.querySelector('main').textContent.includes('${why}')`)) problem(`does not say: ${why}`, here); // why rob cannot release it
   await run(`document.querySelectorAll('main details').forEach((d) => { d.open = true; })`);

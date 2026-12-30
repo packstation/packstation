@@ -120,7 +120,7 @@ func TestPausedRelease(t *testing.T) {
 		"to confirm":            {aRevoker, "true", []string{"Paused after a restore", why, "Confirm Release", "Revoke"}, []string{own, others, wait, "Download "}},
 		"own upload":            {mine, "true", []string{why, own, "Confirm Release", "Revoke"}, []string{others, wait}},
 		"own, by someone else":  {mine, "false", []string{others, "Revoke"}, []string{own, "Confirm Release", wait}},
-		"old provider":          {aRevoker + away, "false", []string{"Only someone with the role Own uploads can confirm this release", "Revoke"}, []string{others, own, "Confirm Release", wait}},
+		"old provider":          {aRevoker + away, "false", []string{"Only someone with the permission Release own uploads can confirm this release", "Revoke"}, []string{others, own, "Confirm Release", wait}},
 		"old provider, allowed": {aRevoker + away, "true", []string{why, "Reason", "Confirm Release", "Revoke"}, []string{others, own, wait}},
 		"the uploader":          {aSubmitter, "false", []string{"Paused after a restore", wait}, []string{why, others, "Confirm Release", "Revoke"}},
 	} {

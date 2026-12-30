@@ -156,8 +156,8 @@ func TestQueueShowsOwnUploads(t *testing.T) {
 		"of a service":        {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"account"`, "Ada Someone else has to release it"},
 		"same address":        {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"same_address"`, "Ada Someone else has to release it, same email address as yours"},
 		"no address":          {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"no_address"`, "Ada Someone else has to release it, an email address is missing"},
-		"old provider":        {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"source_not_in_use"`, "Ada Someone with the role Own uploads has to release it"},
-		"service, unclear":    {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"service_account_not_confirmed"`, "Ada Someone with the role Own uploads has to release it"},
+		"old provider":        {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"source_not_in_use"`, "Ada Someone with the permission Release own uploads has to release it"},
+		"service, unclear":    {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"service_account_not_confirmed"`, "Ada Someone with the permission Release own uploads has to release it"},
 		"address, allowed":    {trusted, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"same_address"`, "Ada Uploader"},
 	} {
 		path, list := "/queue", toRelease
@@ -170,6 +170,19 @@ func TestQueueShowsOwnUploads(t *testing.T) {
 		if !strings.HasPrefix(c.want, "You") {
 			hasNot(t, name, page, " You ")
 		}
+	}
+}
+
+func TestPermissionInItalics(t *testing.T) {
+	away := `,"own_upload":true,"own_upload_reason":"source_not_in_use","evaluation":{"id":"evl_1"}`
+	h, _, _ := newUI(t, map[string]string{
+		"GET /api/v1/me": aReleaser, counts: someCount, toRelease: listOf(sub("sub_1", "PENDING_RELEASE", "a.bin", away)), oneFile: "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", away),
+		itsHistory: grants(received, started), itsScans: noGrants, sameContent: noGrants,
+	})
+	has(t, "list", ask(h, "GET", "/queue").Body.String(), "Someone with the permission <em>Release own uploads</em> has to release it")
+	has(t, "file", ask(h, "GET", "/files/sub_1").Body.String(), "Only someone with the permission <em>Release own uploads</em> can release this file")
+	if got := parts("Not released, the policy blocks <b>"); got != (sentence{Before: "Not released, the policy blocks <b>"}) {
+		t.Errorf("another sentence: %+v", got)
 	}
 }
 

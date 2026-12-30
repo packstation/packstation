@@ -131,6 +131,7 @@ body {
   font: 400 var(--text-sm) / 1.45 var(--font-body);
   font-synthesis: none;
 }
+em { font-synthesis: style; } /* the font has no italics of its own */
 h1, h2, p, fieldset { margin: 0; padding: 0; }
 fieldset { border: 0; min-width: 0; }
 h1, h2 { font-weight: 500; overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }

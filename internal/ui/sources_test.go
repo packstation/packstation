@@ -28,6 +28,7 @@ func TestSourceOfUsers(t *testing.T) {
 	has(t, "roles", text(w), "Jane Berlin &lt;b&gt; Uploads from Jane (https://b)", "Jane https:// gone 1 Dec 2026")
 	has(t, "roles", w.Body.String(), `aria-label="Revoke Releaser from Jane (Berlin &lt;b&gt;), uploads from Jane (https://b)"`)
 	answers["GET /api/v1/users/u-9/access"], answers["GET /api/v1/local-users/u-9"] = `200 {"user":`+jane("u-9", berlin)+`,"grants":[]}`, `404 {"code":"not_found","message":"x"}`
+	answers[listAccounts] = noGrants
 	has(t, "user", ask(h, "GET", "/access/users/u-9?block").Body.String(), "<h1>Jane"+mark+"Berlin &lt;b&gt;</span></h1>", "Block Jane"+mark+"Berlin &lt;b&gt;</span>?")
 
 	h, _, _ = newUIFor(t, one, answers)

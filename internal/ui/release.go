@@ -122,11 +122,26 @@ func (f file) mine() bool {
 	return f.own() && !f.away() && !f.unclear() && !f.shared() && !f.unknown()
 }
 
+// ownUploads is in the sentences about it. The template "says" writes the name in italics.
+const ownUploads = "permission Release own uploads"
+
+// sentence is a text in which the name of the permission stands out.
+type sentence struct{ Before, Name, After string }
+
+func parts(text string) sentence {
+	before, after, found := strings.Cut(text, ownUploads)
+	if !found {
+		return sentence{Before: text}
+	}
+	of, name, _ := strings.Cut(ownUploads, " ")
+	return sentence{before + of + " ", name, after}
+}
+
 // whyNot says why an own upload was refused.
 func (f file) whyNot(what string) string {
 	switch {
 	case f.away(), f.unclear():
-		return "only someone with the role Own uploads can " + what
+		return "only someone with the " + ownUploads + " can " + what
 	case f.shared():
 		return "it belongs to an account with your email address, so someone else has to " + what
 	case f.unknown():

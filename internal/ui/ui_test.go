@@ -301,8 +301,8 @@ func TestAccess(t *testing.T) {
 
 	for role, want := range map[string][]string{ // what the list leaves out
 		"admin":    {"ops 31 Dec 2026 Ada Example 1 Dec 2026"},
-		"releaser": {"late Expired, 1 Dec 2026, 10:30 CET Set up on the host", "[U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; Local Uploads from b, Team A and Uma No end"},
-		"auditor":  {"Auditors 0f-ee No end Set up on the host 2 Dec 2026"}, "submitter": {"Everyone Off"},
+		"releaser": {"late Expired, 1 Dec 2026, 10:30 CET Packstation CLI", "[U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; Local Uploads from b, Team A and Uma No end"},
+		"auditor":  {"Auditors 0f-ee No end Packstation CLI 2 Dec 2026"}, "submitter": {"Everyone Off"},
 	} {
 		has(t, role, text(ask(h, "GET", "/access/roles/"+role)), want...)
 	}

@@ -259,6 +259,7 @@ type stop struct {
 	Time    string
 	Said    string // the words of a person
 	Text    string // the words of Packstation
+	Workers bool   // with a link to them, because it waits for one
 	Policy  string // the version that decided
 	Answers []answered
 	Digest  string
@@ -549,6 +550,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 	}
 	next := nextScan(running)
 	pause := "Next scan after " + u.at(next)
+	noScanner := func(s *stop, then string) { s.Text, s.Workers = f.noScanner(then), who.can("components:manage") }
 	var stops []stop
 	var decided change // who started the release
 	for i, c := range changes {
@@ -582,7 +584,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 				s.Head.Text = "Waiting for a new scan"
 				s.Rows = progress(running)
 				if len(f.Missing) > 0 {
-					s.Text = f.noScanner("starts")
+					noScanner(&s, "starts")
 				} else if !next.IsZero() {
 					s.Text = pause
 				}
@@ -617,7 +619,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			if c.To == "INSPECTING" {
 				s.Rows = progress(running)
 				if len(f.Missing) > 0 {
-					s.Text = f.noScanner("continues")
+					noScanner(&s, "continues")
 				} else if !next.IsZero() {
 					s.Text = pause
 				}
@@ -658,7 +660,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 	if f.State == "QUARANTINED" && f.idle(scans) && len(stops) > 0 && stops[len(stops)-1].Digest != "" { // the first scan has no step yet
 		s := stop{Head: stateOf(f.State), Text: pause}
 		if len(f.Missing) > 0 {
-			s.Text = f.noScanner("starts")
+			noScanner(&s, "starts")
 		}
 		stops = append(stops, s)
 	}

@@ -112,6 +112,14 @@ func TestShipmentsWithMoreThanReleases(t *testing.T) {
 	answers[confirmable] = `200 {"counts":{},"paused_releases":0}`
 	hasNot(t, "nothing to confirm", text(ask(h, "GET", "/queue")), "Paused")
 
+	for _, more := range []string{"submissions:reject", "submissions:retry"} { // one of them is enough
+		h, _, _ := newUI(t, map[string]string{
+			"GET /api/v1/me": somebody("submissions:read submissions:release "+more, `{"permissions":["submissions:release"],`+fromFinance+`}`),
+			seenCounts:       someCount, seenWaiting: listOf(sub("sub_2", "PENDING_RELEASE", "b.bin", ofLab)),
+		})
+		has(t, "with "+more, text(ask(h, "GET", "/queue")), "b.bin")
+	}
+
 	// With the same limit for all of them, the list is that of a releaser.
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": aLimited, counts: someCount, toRelease: noGrants})
 	ask(h, "GET", "/queue")

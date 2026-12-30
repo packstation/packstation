@@ -62,6 +62,20 @@ func TestShowPolicy(t *testing.T) {
 	}
 }
 
+// The setting that says how long a release lasts has a name that not everybody understands.
+func TestHowLongReleasesLast(t *testing.T) {
+	const day, days = "expireAfter: 24h\n", "expireAfter: 168h\n"
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17+day, byElif, idle), previewIt: harmless})
+	has(t, "in force", text(ask(h, "GET", "/policy")), "Releases last 24 hours")
+	edit := ask(h, "GET", "/policy/edit")
+	hasNot(t, "before a preview", text(edit), "releases last")
+	has(t, "changed", text(send(h, "/policy/edit", pressed(edit, "preview", first17+days))), "New releases last 7 days, not 24 hours")
+	hasNot(t, "something else has changed", text(send(h, "/policy/edit", pressed(edit, "preview", draft18+day))), "releases last")
+
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle)})
+	hasNot(t, "not in the policy", text(ask(h, "GET", "/policy")), "last")
+}
+
 var (
 	hiddenField = regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`)
 	startField  = regexp.MustCompile(`(?s)<textarea name="start" hidden>\n(.*?)</textarea>`)

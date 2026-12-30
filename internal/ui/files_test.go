@@ -304,6 +304,21 @@ func TestFileWaitsForScanner(t *testing.T) {
 	}
 }
 
+func TestWaitingFileLeadsToWorkers(t *testing.T) {
+	for me, want := range map[string]bool{aReleaser: false, strings.Replace(aReleaser, `"submissions:read",`, `"submissions:read","components:manage",`, 1): true} {
+		for _, state := range []string{"QUARANTINED", "INSPECTING"} {
+			history := grants(received, started)
+			if state == "INSPECTING" {
+				history = grants(step("QUARANTINED", "INSPECTING", "2026-12-28T09:05:00Z", "system", ""), received, started)
+			}
+			h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": me, oneFile: "200 " + sub("sub_1", state, "a.bin", `,"missing_scanners":["yara"]`), itsHistory: history, itsScans: noGrants, sameContent: noGrants})
+			if page := ask(h, "GET", "/files/sub_1").Body.String(); strings.Contains(page, `automatically. <a href="/workers">Workers</a>`) != want {
+				t.Errorf("%s: want a link to Workers: %t", state, want)
+			}
+		}
+	}
+}
+
 func TestFileLeadsToItsEvents(t *testing.T) {
 	for me, want := range map[string]bool{aReleaser: false, strings.Replace(aReleaser, `"submissions:read",`, `"submissions:read","audit:read",`, 1): true} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": me, oneFile: "200 " + sub("sub_1", "QUARANTINED", "a.bin", `,"object":null`), itsHistory: grants(received, started), itsScans: noGrants})

@@ -75,7 +75,7 @@ func (m *me) whyNot(f file) string {
 	case f.State != "PENDING_RELEASE", !m.has("submissions:release"), f.OwnUpload != nil && (!f.own() || m.covers("submissions:release-own", f)):
 		return ""
 	case f.away(), f.unclear():
-		return "Someone with the role Own uploads has to release it"
+		return "Someone with the " + ownUploads + " has to release it"
 	case f.shared():
 		return other + ", same email address as yours"
 	case f.unknown():
