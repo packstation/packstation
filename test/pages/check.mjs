@@ -294,13 +294,14 @@ const offers = async (path, box) => {
   await opened('after Enter');
 };
 
-// presses a button whose answer takes the place of the page, without loading another one.
-const stay = async (button) => {
+// presses a button whose answer takes the place of the page, without loading another one. Several clicks come before any answer.
+const stay = async (button, clicks = 1) => {
   await run(`new Promise((done, fail) => {
     window.stays = true;
     new MutationObserver((_, all) => { if (!document.querySelector('[aria-busy=true]')) { all.disconnect(); done(0); } }).observe(document.querySelector('main'), { childList: true, subtree: true, attributes: true });
     setTimeout(() => fail(new Error('no answer to ${button}')), 10000);
-    document.querySelector('button[value="${button}"]').click();
+    const pressed = document.querySelector('button[value="${button}"]');
+    for (let i = 0; i < ${clicks}; i++) pressed.click();
   })`);
   if (!await run('!!window.stays')) problem(`${button} loads another page`, here);
 };
@@ -323,8 +324,8 @@ const troubles = async () => {
     if (now.sent !== 1 || now.says !== says || now.draft !== 'A long question' || now.inert) problem(`the draft after ${what}`, JSON.stringify(now));
   }
   await look('ada: a draft after the end of the session');
-  await run(`window.fetch = real; window.sent = 0; window.fetch = (...what) => { sent++; return real(...what); }; document.querySelector('button[value=add]').click(); 0`);
-  await stay('add'); // the second click
+  await run(`window.fetch = real; window.sent = 0; window.fetch = (...what) => { sent++; return real(...what); }; 0`);
+  await stay('add', 2);
   if (await run('sent') !== 1) problem('two clicks add two questions', here);
   await stay('add');
   const { x, y, before } = await run(`(() => { const b = document.querySelector('button[value="remove.0"]'); b.scrollIntoView({ block: 'center' }); const { left, top, width, height } = b.getBoundingClientRect(); sent = 0; return { x: left + width / 2, y: top + height / 2, before: document.querySelectorAll('button[value^="remove."]').length }; })()`);
