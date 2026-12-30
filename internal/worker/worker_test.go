@@ -191,9 +191,9 @@ func start(t *testing.T, f *fake, change func(*Worker)) (log *buffer, stop func(
 
 func fast(t *testing.T) {
 	t.Helper()
-	p, mp, tp, a, c := pause, maxPause, testPause, again, contact
+	p, mp, tp, an, a, c := pause, maxPause, testPause, answer, again, contact
 	pause, maxPause, testPause = 5*time.Millisecond, 40*time.Millisecond, 50*time.Millisecond
-	t.Cleanup(func() { pause, maxPause, testPause, again, contact = p, mp, tp, a, c })
+	t.Cleanup(func() { pause, maxPause, testPause, answer, again, contact = p, mp, tp, an, a, c })
 }
 
 func until(t *testing.T, what string, ok func() bool) {
@@ -647,10 +647,77 @@ func TestTell(t *testing.T) {
 	}
 }
 
+// A scanner that loads its signatures does not answer. That is no fault, and it must not look like one.
+func TestALateAnswer(t *testing.T) {
+	fast(t)
+	contact = 5 * time.Millisecond
+	f := &fake{}
+	var late atomic.Bool
+	waits, end := make(chan bool), make(chan bool)
+	f.version = func() error {
+		if late.CompareAndSwap(true, false) {
+			close(waits)
+			<-end
+		}
+		return nil
+	}
+	var worker *Worker
+	log, stop := start(t, f, func(w *Worker) { worker = w })
+	answers := sync.OnceFunc(func() { close(end) })
+	t.Cleanup(answers) // or a failure would wait for the worker
+	until(t, "a question with a scanner", func() bool { asked, _, _ := f.count(); return asked > 0 })
+	late.Store(true)
+	<-waits
+	f.mu.Lock()
+	before := f.resting
+	f.mu.Unlock()
+	until(t, "contact", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.resting >= before+3 })
+	f.mu.Lock()
+	if want := `{"scanners":[{"name":"clamav","signature_time":"2026-12-13T06:26:32Z","works":false}]}`; f.said != want {
+		t.Errorf("it says %s", f.said)
+	}
+	f.mu.Unlock()
+	if !worker.state.Load().works {
+		t.Error("the metric says that the scanner does not work")
+	}
+	answers()
+	asked, tests, _ := f.count()
+	until(t, "the next question", func() bool { n, _, _ := f.count(); return n > asked })
+	stop()
+	if _, n, _ := f.count(); n != tests || strings.Contains(log.String(), "takes no jobs") {
+		t.Errorf("%d more tests, and the log has %s", n-tests, log)
+	}
+}
+
+// timed records how long the scanner can take for its version.
+type timed struct {
+	*fake
+	left chan time.Duration
+}
+
+func (e timed) Version(ctx context.Context) (scanner.Version, error) {
+	end, _ := ctx.Deadline()
+	select {
+	case e.left <- time.Until(end):
+	default:
+	}
+	return e.fake.Version(ctx)
+}
+
+func TestTimeForAnAnswer(t *testing.T) {
+	fast(t)
+	left := make(chan time.Duration, 1)
+	_, stop := start(t, &fake{}, func(w *Worker) { w.Engine = timed{w.Engine.(*fake), left} })
+	defer stop()
+	if d := <-left; d > answer || d < answer-10*time.Second {
+		t.Errorf("the scanner has %s", d)
+	}
+}
+
 // A worker that hangs must not look as if it were there.
 func TestNoContactWhileItHangs(t *testing.T) {
 	fast(t)
-	contact = 5 * time.Millisecond
+	contact, answer = 5*time.Millisecond, 20*time.Millisecond
 	hangs, end := make(chan bool), make(chan bool)
 	var once atomic.Bool
 	f := &fake{}
@@ -663,12 +730,13 @@ func TestNoContactWhileItHangs(t *testing.T) {
 	}
 	_, stop := start(t, f, nil)
 	<-hangs
+	time.Sleep(2 * answer)
+	requests := func() int { f.mu.Lock(); defer f.mu.Unlock(); return f.asked + f.resting }
+	before := requests()
 	time.Sleep(10 * contact)
-	f.mu.Lock()
-	if n := f.asked + f.resting; n != 0 {
+	if n := requests() - before; n != 0 {
 		t.Errorf("%d requests", n)
 	}
-	f.mu.Unlock()
 	close(end)
 	until(t, "the next question", func() bool { asked, _, _ := f.count(); return asked > 0 })
 	stop()

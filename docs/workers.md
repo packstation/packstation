@@ -42,40 +42,43 @@ The rest of this page is for a worker without Compose.
 
 With other settings, ClamAV reports some files as clean although it has not scanned them completely.
 
-- **Memory:** 1 GB, 1.2 GB more for each file that is scanned at the same time, and 1 GB more while ClamAV loads new signatures. For `worker.parallel` 2, plan 5 GB. With less, a single small archive can stop ClamAV.
-- **Disk:** 4 GB for each of the `MaxThreads` in `clamd.conf`, so 16 GB. When the temporary directory is full, ClamAV can report a RAR archive as clean although it could not unpack it. Put this directory on a disk, not in memory. Set `TMPDIR` to change it.
+- **Memory:** 2 GB, and 4 GB for each file that is scanned at the same time, so 6 GB for one file. The size after unpacking counts, not the size of the upload. With less, a single small archive can stop ClamAV.
+- **Disk:** 6 GB for each file that is scanned at the same time, because a file that waits for ClamAV is already on this disk. When the temporary directory is full, ClamAV can report a RAR archive as clean although it could not unpack it. Put this directory on a disk, not in memory. Set `TMPDIR` to change it.
 - **Signatures:** run `freshclam` at least once a day. The default policy does not accept a scan with signatures older than 48 hours. While they are older, files wait for their scan.
 - **Network:** ClamAV and the worker process files from users you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. `clamd` has no password, so do not open its port to other hosts.
 
 ## Files at the same time
 
-A worker scans 2 files at the same time. To change this, set `PACKSTATION_WORKER_PARALLEL` in `site/.env`:
+A worker scans one file at a time. A large file can take 20 minutes, and the others wait for it.
+
+If your users send many or large files, [add another worker](compose.md#more-workers) with its own ClamAV. Scans then also continue while one worker is updated or fails. For a larger company, use at least two.
+
+To scan more files with one worker instead, set `PACKSTATION_WORKER_PARALLEL` in `site/.env`:
 
 ```bash
-PACKSTATION_WORKER_PARALLEL=4
+PACKSTATION_WORKER_PARALLEL=2
 ```
 
-ClamAV then needs more memory and disk. With `podman kube play`, the limits change automatically. With Compose, set them in `site/compose.yaml`:
+Each additional file needs 4 GB more memory and 6 GB more disk for ClamAV:
+
+| Files | Memory for ClamAV | Disk for ClamAV |
+|---|---|---|
+| 1 | 6 GB | 6 GB |
+| 2 | 10 GB | 12 GB |
+| 4 | 18 GB | 24 GB |
+
+With `podman kube play`, the limits change automatically. With Compose, set them in `site/compose.yaml`:
 
 ```yaml
 services:
   clamav:
-    mem_limit: 7g
-    cpus: 4
+    mem_limit: 10g
+    cpus: 2
 ```
 
-| Files | Memory for ClamAV | Disk for ClamAV |
-|---|---|---|
-| 1 | 4 GB | 16 GB |
-| 2 | 5 GB | 16 GB |
-| 3 | 6 GB | 16 GB |
-| 4 | 7 GB | 20 GB |
-| 6 | 10 GB | 28 GB |
-| 8 | 12 GB | 36 GB |
+ClamAV loads new signatures only when no scan runs. With more than one file at the same time, the worker may have to wait for a long scan before it can start the next one. Its scanner is shown as **Scanner not ready** meanwhile.
 
-Without these files, set [`worker.parallel`](configuration.md#worker), and `MaxThreads` in `clamd.conf` to at least one more, but not below 4. A scan can keep running in ClamAV after the worker was restarted.
-
-[Add another worker](compose.md#more-workers) instead if the host has no more memory or processors, or if scans must continue while a worker is updated or fails.
+Without these files, set [`worker.parallel`](configuration.md#worker) and `MaxThreads` in `clamd.conf` to the same number. With a higher `MaxThreads`, ClamAV can run out of memory after a restart of the worker, because the interrupted scan continues in ClamAV.
 
 ## Start a worker
 
@@ -99,6 +102,8 @@ Uploaders take turns: the next scan goes to the uploader with the fewest running
 
 You can restart a worker or ClamAV at any time. The worker returns its files, and the interrupted scans do not count as failed attempts. After 10 interruptions of the same file, they count.
 
+If you restart the worker during a long scan, ClamAV finishes that scan first. Until then, for up to 20 minutes, the scanner is `not_ready` and the log of the worker shows an error. The alert [`PackstationScannerNotReady`](monitoring.md#alerts) can fire.
+
 If ClamAV stops during a scan, for example because of too little memory, the reason can be any of the files it had. So each of them is scanned again alone: the worker finishes its other scans first and takes no other file meanwhile. A file that has waited for this for 5 minutes comes before all other files. If ClamAV also stops then, the file is tried once more after about 5 minutes. After that, the scan has failed, and a releaser can [scan the file again](files.md#scan-a-file-again) 20 minutes later.
 
 If ClamAV stopped during the scan of 3 files of one uploader within a day while each of them was alone, scans of their other files start only when no other file is waiting. From the third file on, each stop also pauses all their scans for 15 minutes, including those of new files. A file also counts if it was withdrawn after ClamAV had stopped.
@@ -119,7 +124,7 @@ See [Configuration](configuration.md#worker) for all settings.
 
 ClamAV reads at most 2 GB of an archive after unpacking it. A larger one is `UNKNOWN`. The policy decides what happens to each result, see [My Parcels](files.md#states).
 
-Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. On a slow computer, increase both times: `MaxScanTime` in `clamd.conf`, and `jobs.maxScanTime` of Central Packstation. `jobs.maxScanTime` also covers the time to send the file to the worker, so keep it at least 10 minutes longer.
+Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. On a slow computer, increase both times: `MaxScanTime` in `clamd.conf`, and `jobs.maxScanTime` of Central Packstation. Keep `jobs.maxScanTime` more than twice as long as `MaxScanTime`. It also covers the time to send the file to the worker, and to wait for an interrupted scan after a restart of the worker.
 
 ### Archives that ClamAV cannot open
 
@@ -146,7 +151,7 @@ Some normal files are `UNKNOWN` because of this:
 - Tar files with sparse files, very long names or many extended attributes.
 - Tar files in the old v7 format. Today's programs write newer ones.
 - A few files of numbers that begin like an `.lzma` file, for example some `.mat` files.
-- Files with more than a million ZIP or tar entries.
+- Files with more than a million ZIP entries.
 - Archives with broken ZIP files inside, for example the source code of Go with its tests.
 
 In HTML and script files above 500 MB, ClamAV does not detect obfuscated code.

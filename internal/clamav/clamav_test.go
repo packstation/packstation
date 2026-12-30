@@ -106,29 +106,29 @@ func TestNew(t *testing.T) {
 
 func TestVerdicts(t *testing.T) {
 	for answer, want := range map[string]scanner.Result{
-		"stream: OK\x00":                                                      {Verdict: "CLEAN"},
-		"stream: Eicar-Test-Signature FOUND\x00":                              {Verdict: "MALICIOUS", Findings: []string{"Eicar-Test-Signature"}},
-		"stream: Win.Heuristics.Encrypted.Zip FOUND\x00":                      {Verdict: "MALICIOUS", Findings: []string{"Win.Heuristics.Encrypted.Zip"}},
-		"stream: Heuristics.Encrypted.Zip FOUND\x00":                          {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Encrypted.Zip"}, Gaps: []string{"Encrypted content"}},
-		"stream: Heuristics.Limits.Exceeded.MaxFiles FOUND\x00":               {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxFiles"}, Gaps: []string{"Too many files in the archive"}},
-		"stream: Heuristics.Limits.Exceeded.MaxScanSize FOUND\x00":            {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxScanSize"}, Gaps: []string{"Content above 2 GB"}},
-		"stream: Heuristics.Limits.Exceeded.MaxFileSize FOUND\x00":            {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxFileSize"}, Gaps: []string{"Content above 2 GB"}},
-		"stream: Heuristics.Limits.Exceeded.MaxRecursion FOUND\x00":           {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxRecursion"}, Gaps: []string{"Archives nested too deeply"}},
-		"stream: Heuristics.Limits.Exceeded.Other FOUND\x00":                  {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.Other"}, Gaps: []string{"A part of the file"}},
-		"stream: Heuristics.Limits.Exceeded.MaxScanTime FOUND\x00":            {}, // another attempt can work
-		"stream: Heuristics.Packstation.NotScanned.7z.UNOFFICIAL FOUND\x00":   {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Packstation.NotScanned.7z.UNOFFICIAL"}, Gaps: []string{"An archive that ClamAV cannot open completely"}},
-		"stream: YARA.Packstation_NotScanned_Zip_Header.UNOFFICIAL FOUND\x00": {Verdict: "UNKNOWN", Findings: []string{"YARA.Packstation_NotScanned_Zip_Header.UNOFFICIAL"}, Gaps: []string{"An archive that ClamAV cannot open completely"}},
-		"stream: YARA.Other.UNOFFICIAL FOUND\x00":                             {Verdict: "MALICIOUS", Findings: []string{"YARA.Other.UNOFFICIAL"}},
-		"stream: Heuristics.Phishing.Email.SSL-Spoof FOUND\x00":               {Verdict: "SUSPICIOUS", Findings: []string{"Heuristics.Phishing.Email.SSL-Spoof"}},
-		"stream: OK FOUND\x00":                                                {Verdict: "MALICIOUS", Findings: []string{"OK"}},
-		"stream: OK":                                                          {}, // cut off
-		"stream: OK\n\x00":                                                    {},
-		"stream: ok\x00":                                                      {},
-		"OK\x00":                                                              {},
-		"stream:  FOUND\x00":                                                  {},
-		"stream: Eicar-Test-Signature\x00":                                    {},
-		"INSTREAM size limit exceeded. ERROR\x00":                             {},
-		"stream: Can't allocate memory ERROR\x00":                             {},
+		"stream: OK\x00":                                                    {Verdict: "CLEAN"},
+		"stream: Eicar-Test-Signature FOUND\x00":                            {Verdict: "MALICIOUS", Findings: []string{"Eicar-Test-Signature"}},
+		"stream: Win.Heuristics.Encrypted.Zip FOUND\x00":                    {Verdict: "MALICIOUS", Findings: []string{"Win.Heuristics.Encrypted.Zip"}},
+		"stream: Heuristics.Encrypted.Zip FOUND\x00":                        {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Encrypted.Zip"}, Gaps: []string{"Encrypted content"}},
+		"stream: Heuristics.Limits.Exceeded.MaxFiles FOUND\x00":             {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxFiles"}, Gaps: []string{"Too many files in the archive"}},
+		"stream: Heuristics.Limits.Exceeded.MaxScanSize FOUND\x00":          {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxScanSize"}, Gaps: []string{"Content above 2 GB"}},
+		"stream: Heuristics.Limits.Exceeded.MaxFileSize FOUND\x00":          {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxFileSize"}, Gaps: []string{"Content above 2 GB"}},
+		"stream: Heuristics.Limits.Exceeded.MaxRecursion FOUND\x00":         {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.MaxRecursion"}, Gaps: []string{"Archives nested too deeply"}},
+		"stream: Heuristics.Limits.Exceeded.Other FOUND\x00":                {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Limits.Exceeded.Other"}, Gaps: []string{"A part of the file"}},
+		"stream: Heuristics.Limits.Exceeded.MaxScanTime FOUND\x00":          {}, // another attempt can work
+		"stream: Heuristics.Packstation.NotScanned.7z.UNOFFICIAL FOUND\x00": {Verdict: "UNKNOWN", Findings: []string{"Heuristics.Packstation.NotScanned.7z.UNOFFICIAL"}, Gaps: []string{"An archive that ClamAV cannot open completely"}},
+		"stream: YARA.Packstation_NotScanned_Zip.UNOFFICIAL FOUND\x00":      {Verdict: "UNKNOWN", Findings: []string{"YARA.Packstation_NotScanned_Zip.UNOFFICIAL"}, Gaps: []string{"An archive that ClamAV cannot open completely"}},
+		"stream: YARA.Other.UNOFFICIAL FOUND\x00":                           {Verdict: "MALICIOUS", Findings: []string{"YARA.Other.UNOFFICIAL"}},
+		"stream: Heuristics.Phishing.Email.SSL-Spoof FOUND\x00":             {Verdict: "SUSPICIOUS", Findings: []string{"Heuristics.Phishing.Email.SSL-Spoof"}},
+		"stream: OK FOUND\x00":                                              {Verdict: "MALICIOUS", Findings: []string{"OK"}},
+		"stream: OK":                                                        {}, // cut off
+		"stream: OK\n\x00":                                                  {},
+		"stream: ok\x00":                                                    {},
+		"OK\x00":                                                            {},
+		"stream:  FOUND\x00":                                                {},
+		"stream: Eicar-Test-Signature\x00":                                  {},
+		"INSTREAM size limit exceeded. ERROR\x00":                           {},
+		"stream: Can't allocate memory ERROR\x00":                           {},
 		"\x00": {},
 		"":     {},
 		"stream: " + strings.Repeat("a", 1<<20) + " FOUND\x00": {}, // longer than any name
@@ -313,7 +313,7 @@ func TestTest(t *testing.T) {
 	smaller(t, 1<<20, 3<<20)
 	const virus, enc, size = "Eicar-Test-Signature", "Heuristics.Encrypted.Zip", "Heuristics.Limits.Exceeded.MaxScanSize"
 	const closed = "Heuristics.Packstation.NotScanned.Zip-Method.UNOFFICIAL"
-	const behind = "YARA.Packstation_NotScanned_Zip_Header.UNOFFICIAL"
+	const behind = "YARA.Packstation_NotScanned_Zip.UNOFFICIAL"
 	const disk, lzma = "Heuristics.Packstation.NotScanned.Virtual-Disk.UNOFFICIAL", "YARA.Packstation_NotScanned_LZMA.UNOFFICIAL"
 	for name, tt := range map[string]struct {
 		answers [8]string
@@ -659,8 +659,8 @@ func archives(t *testing.T, e *clamav.Engine) {
 		"exactly: another size and a byte behind": stored(otherSize, nil) + "\x00", "exactly: another size between other data": random(300) + stored(otherSize, nil) + random(300),
 		"exactly: another size and a wrong directory": stored(otherSize, map[int]byte{12: 5}), "exactly: another size and a wrong start": stored(otherSize, map[int]byte{19: 0x7f}),
 		"exactly: another size and an end in the comment": stored(otherSize, map[int]byte{20: 22}) + "PK\x05\x06" + at(18, ""), "exactly: a zip in the comment": random(300) + stored(otherSize, map[int]byte{20: byte(len(stored(nil, nil)))}) + stored(nil, nil), //nolint:gosec // small
-		"exactly: another size with ZIP64": zip64(stored(otherSize, nil)),
-		"bzip2 with an empty stream":       "BZh9\x17rE8P\x90", "lzma with another dictionary": "\x5d\x00\x10\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with other settings": "\x5e\x00\x00\x80\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00",
+		"exactly: another size with ZIP64": zip64(stored(otherSize, nil)), "exactly: another method with ZIP64": zip64(stored(map[int]byte{8: 8}, nil)),
+		"bzip2 with an empty stream": "BZh9\x17rE8P\x90", "lzma with another dictionary": "\x5d\x00\x10\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with other settings": "\x5e\x00\x00\x80\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00",
 		"lzma with other settings and a size": "\x00\x00\x00\x80\x00\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00", "lzma with a dictionary of 96 KiB": "\x5e\x00\x80\x01\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00",
 		"lzma with a dictionary of 24 MiB": "\x5e\x00\x00\x80\x01\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with the largest dictionary": "\x5e\xff\xff\xff\xff\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00",
 		"lzma with a dictionary of 20 MiB": "\x5d\x00\x00\x40\x01\xff\xff\xff\xff\xff\xff\xff\xff\x00", "lzma with a dictionary of 20 MiB and a size": "\x5d\x00\x00\x40\x01\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00", "lzma with other settings, 20 MiB and a size": "\x5e\x00\x00\x40\x01\x10\x27\x00\x00\x00\x00\x00\x00\x00\x00",
@@ -670,7 +670,8 @@ func archives(t *testing.T, e *clamav.Engine) {
 		"exactly: tar, size in a record": record(ustar, "size=304") + header("0", ustar, digits(0)) + packed + end, "exactly: tar, size in base 256": header("0", ustar, "\x80"+at(9, "\x01\x30")) + packed + end,
 		"exactly: tar, size behind a zero byte": header("0", ustar, "\x000000000460") + packed + end, "exactly: tar, size with ten digits": header("0", ustar, "0000000460") + packed + end,
 		"exactly: tar, size of 2 GB": header("0", ustar, digits(1<<31)) + packed + end, "exactly: tar, type A": header("A", ustar, digits(304)) + packed + end, "exactly: tar, directory with a size": header("5", ustar, digits(304)) + packed + end,
-		"exactly: tar, sparse file": record(ustar, "GNU.sparse.major=1") + header("0", ustar, digits(304)) + packed + end, "exactly: tar, long record": header("x", ustar, digits(1100)) + block("1100 path="+strings.Repeat("a", 1089)+"\n") + header("0", ustar, digits(304)) + packed + end,
+		"exactly: tar, sparse file": record(ustar, "GNU.sparse.major=1") + header("0", ustar, digits(304)) + packed + end, "exactly: tar, other data behind a file": header("0", ustar, digits(5)) + block("hello") + packed + end, "exactly: tar, type A behind another file": header("0", ustar, digits(3000)) + strings.Repeat(block("hello"), 6) + header("A", ustar, digits(304)) + packed + end,
+		"exactly: tar, long record":  header("x", ustar, digits(1100)) + block("1100 path="+strings.Repeat("a", 1089)+"\n") + header("0", ustar, digits(304)) + packed + end,
 		"exactly: tar, empty record": header("x", ustar, digits(0)) + header("0", ustar, digits(304)) + packed + end, "exactly: tar, behind an old header": header("0", "", digits(1)) + block("a") + record(ustar, "size=304") + header("0", ustar, digits(0)) + packed + end,
 		"exactly: old tar, size in a record": record("", "size=304") + header("0", "", digits(0)) + packed + end, "exactly: old tar, size behind a zero byte": header("0", "", "\x000000000460") + packed + end, "exactly: old tar, type A": header("A", "", digits(304)) + packed + end,
 		"exactly: tar, size in a record and a header as content": record(ustar, "size=512") + empty + empty + end, "exactly: tar, size in the second block of a record": longRecord("size=512") + empty + empty + end,
@@ -682,8 +683,8 @@ func archives(t *testing.T, e *clamav.Engine) {
 		"exactly: old tar, checksum of one digit": signedSum(header("A", "", digits(304)), "5\x00zzzzzz", 5) + packed + end, "exactly: old tar, checksum of two digits": signedSum(header("A", "", digits(304)), "57\x00zzzzz", 0o57) + packed + end,
 		"exactly: tar, tab before the checksum": checksum("\t%06o\x00", header("A", ustar, digits(304))) + packed + end, "exactly: tar, text behind the checksum": checksum("%05o\x00zz", header("A", ustar, digits(304))) + packed + end,
 		"exactly: tar, checksum in base 256": strings.Replace(binarySum(header("0", ustar, digits(304))), "\x80\x00", "\x81\x00", 1) + packed + end, "exactly: tar, behind an empty block": at(512, "") + header("0", ustar, digits(304)) + packed + end,
-		"exactly: too many words to look at": strings.Repeat("ustar", 1000000), "exactly: too many ends of a zip": strings.Repeat("PK\x05\x06", 1000000),
-		"SquashFS": "hsqs", "ext4": at(1080, "\x53\xef\x01\x00\x01\x00"), "FAT16": at(54, "FAT16   "), "FAT32": at(82, "FAT32   "), "NTFS": at(3, "NTFS    "), "XFS": "XFSB", "btrfs": at(65600, "_BHRfS_M"),
+		"exactly: too many ends of a zip": strings.Repeat("PK\x05\x06", 1000000),
+		"SquashFS":                        "hsqs", "ext4": at(1080, "\x53\xef\x01\x00\x01\x00"), "FAT16": at(54, "FAT16   "), "FAT32": at(82, "FAT32   "), "NTFS": at(3, "NTFS    "), "XFS": "XFSB", "btrfs": at(65600, "_BHRfS_M"),
 		"qcow2": "QFI\xfb", "VMDK": "KDMV", "VHDX": "vhdxfile", "VHD": "conectix", "VDI": at(64, "\x7f\x10\xda\xbe"),
 	} {
 		if !strings.HasPrefix(name, "exactly: ") {
@@ -719,7 +720,7 @@ func archives(t *testing.T, e *clamav.Engine) {
 		"tar with a record": record(ustar, "path=some/file") + header("0", ustar, digits(304)) + packed + end, "tar with a directory": header("5", ustar, digits(0)) + header("0", ustar, digits(304)) + packed + end, "tar of GNU": header("L", "ustar  \x00", digits(5)) + block("name") + header("0", "ustar  \x00", digits(304)) + packed + end,
 		"tar with spaces before the size": header("0", ustar, "        460 ") + packed + end, "tar with an empty file": header("0", ustar, digits(0)) + header("0", ustar, digits(0)) + end,
 		"tar with text behind the checksum": checksum("%05o\x00zz", header("0", ustar, digits(304))) + packed + end, "zero bytes": at(2048, ""), "numbers": strings.Repeat("1234567 ", 1000), "numbers with the last bits of a checksum": numbers, "a short file with numbers": strings.Repeat("7 ", 120), "one byte too short for a tar": strings.Repeat("7 ", 256)[:511], "one block of numbers": strings.Repeat("7 ", 256), "one byte more than a block": strings.Repeat("7 ", 256) + "7", "a few bytes": "\x01\x00\x00\x10\x00\x01", "old tar with a wrong checksum": header("0", "", digits(5))[:511] + "x" + block("hello") + end,
-		"tar with these words": tarred("a", strings.Repeat("ustar size=1 GNU.sparse.major=1 ", 1000)), "log file": strings.Repeat("GET /index.html 200 size=1234 ustar\n", 10000),
+		"only one word": strings.Repeat("ustar", 1000000), "tar with these words": tarred("a", strings.Repeat("ustar size=1 GNU.sparse.major=1 ", 1000)), "log file": strings.Repeat("GET /index.html 200 size=1234 ustar\n", 10000),
 		"text with a bracket in front": "]" + strings.Repeat(" some text,\n", 100), "Kotlin file": kotlin + random(100), "cache of Gradle": "\x44\x00\x00\x18\x10\xff\xff\xff\xff\xff\xff\xff\xff" + at(8, "\x04") + random(100),
 		"numbers with a bracket in front": "]\x00\x01\x00\x00\x10\x27\x00\x00\x00\x00\x00\x00\x00" + strings.Repeat("\xfe", 100), "a number and zero bytes": "\x00\x00\x00\x01" + at(100, ""),
 		"header of a tar at another place":    strings.Repeat("x", 100) + header("A", ustar, digits(304)) + packed + end,

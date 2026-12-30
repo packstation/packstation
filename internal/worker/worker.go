@@ -26,6 +26,7 @@ var (
 	maxPause  = 5 * time.Minute // while everything fails
 	testPause = time.Minute     // from one test of the scanner to the next. A test costs as much as a large file.
 	contact   = time.Minute     // from one request to the next while this worker takes no job. Central Packstation notices a longer silence.
+	answer    = 2 * time.Minute // for the version of the scanner. ClamAV does not answer while it loads signatures, and that took 40 seconds on a busy computer.
 	again     = time.Hour       // from one check of a scanner that works to the next. A check costs almost nothing.
 )
 
@@ -170,7 +171,16 @@ func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	defer func() { w.state.Store(&engineState{err == nil, version.SignatureTime}) }()
-	version, err = w.Engine.Version(ctx)
+	var last time.Time
+	if s := w.state.Load(); s != nil {
+		last = s.since
+	}
+	asking, end := context.WithTimeout(ctx, answer) // it also ends what this worker says meanwhile: one that hangs must not look as if it were there
+	defer end()
+	err = w.while(asking, last, func(ctx context.Context) (err error) {
+		version, err = w.Engine.Version(ctx)
+		return err
+	})
 	if err != nil {
 		w.tested, w.testErr = "", nil
 		return version, err
@@ -181,7 +191,7 @@ func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error)
 	}
 	if w.tested == versions {
 		w.checked = time.Now()
-		if w.testErr = w.test(ctx, version, w.Engine.Check); w.testErr != nil {
+		if w.testErr = w.while(ctx, version.SignatureTime, w.Engine.Check); w.testErr != nil {
 			w.tested, w.nextTest = "", time.Now().Add(testPause)
 		}
 		return version, w.testErr
@@ -192,7 +202,7 @@ func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error)
 		}
 		return version, errWait
 	}
-	w.testErr = w.test(ctx, version, w.Engine.Test)
+	w.testErr = w.while(ctx, version.SignatureTime, w.Engine.Test)
 	w.nextTest = time.Now().Add(testPause)
 	if w.testErr != nil {
 		return version, w.testErr
@@ -202,18 +212,18 @@ func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error)
 	return version, nil
 }
 
-// test runs a test, which can take minutes, and says meanwhile that this worker is there.
-func (w *Worker) test(ctx context.Context, version scanner.Version, run func(context.Context) error) error {
-	testing, end := context.WithCancel(ctx)
+// while runs a question to the scanner, which can take minutes, and says meanwhile that this worker is there.
+func (w *Worker) while(ctx context.Context, signatures time.Time, run func(context.Context) error) error {
+	running, end := context.WithCancel(ctx)
 	var telling sync.WaitGroup
 	defer telling.Wait() // else it could arrive after the next question, and the scanner would count as not ready during a whole scan
 	defer end()
 	telling.Go(func() {
 		for {
-			if sleep(testing, contact); testing.Err() != nil {
+			if sleep(running, contact); running.Err() != nil {
 				return
 			}
-			w.tell(ctx, version.SignatureTime)
+			w.tell(ctx, signatures)
 		}
 	})
 	return run(ctx)

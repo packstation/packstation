@@ -18,7 +18,7 @@ services:
       PACKSTATION_WORKER_JOIN_TOKEN_FILE: /etc/packstation/secrets/join-token
       PACKSTATION_WORKER_DIR: /var/lib/packstation/worker
       PACKSTATION_WORKER_CLAMAV: tcp://clamav:3310
-      PACKSTATION_WORKER_PARALLEL: ${PACKSTATION_WORKER_PARALLEL:-2}
+      PACKSTATION_WORKER_PARALLEL: ${PACKSTATION_WORKER_PARALLEL:-1}
     depends_on: [gate]
     networks: [gate, scan]
     dns: 127.0.0.1 # no name server there, so it only finds the other containers
@@ -54,7 +54,7 @@ services:
     environment:
       TMPDIR: /var/log/clamav # belongs to this user in the image. With Podman, /tmp would be in memory.
       TZ: UTC
-      PACKSTATION_WORKER_PARALLEL: ${PACKSTATION_WORKER_PARALLEL:-2}
+      PACKSTATION_WORKER_PARALLEL: ${PACKSTATION_WORKER_PARALLEL:-1}
     depends_on:
       signatures: {condition: service_healthy}
     networks: [scan]
@@ -65,8 +65,8 @@ services:
       - ../packstation.ldb:/etc/clamav/packstation.ldb:ro,z
       - ../packstation.yar:/etc/clamav/packstation.yar:ro,z
       - signatures:/var/lib/clamav:ro
-      - scanning:/var/log/clamav # the files while they are scanned, up to 16 GB
-    mem_limit: 5g
+      - scanning:/var/log/clamav # the files while they are scanned, up to 6 GB for each
+    mem_limit: 6g # 2 GB, and 4 GB for each file that is scanned at the same time
     cpus: 2
     pids_limit: 100
 

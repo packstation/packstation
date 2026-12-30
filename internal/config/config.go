@@ -261,10 +261,10 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			OIDC:    OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: defaultScopes()},
 			Session: Session{Idle: time.Hour, Max: 12 * time.Hour},
 		},
-		Jobs:    Jobs{MaxScanTime: 30 * time.Minute, Attempts: 3},
+		Jobs:    Jobs{MaxScanTime: 45 * time.Minute, Attempts: 3},
 		Uploads: Uploads{MaxBytes: maxFile, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, KeepFinished: 7 * 24 * time.Hour, KeepWaiting: 30 * 24 * time.Hour},
 		UI:      UI{TimeZone: "UTC"},
-		Worker:  Worker{Parallel: 2},
+		Worker:  Worker{Parallel: 1},
 	}
 	if path != "" {
 		data, err := os.ReadFile(path) // #nosec G304 -- the operator names the file

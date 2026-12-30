@@ -30,9 +30,8 @@ setting() { # name, default. A variable of the shell comes before the file.
   printf '%s' "$value"
 }
 name=$(setting PACKSTATION_NAME packstation)
-parallel=$(setting PACKSTATION_WORKER_PARALLEL 2)
+parallel=$(setting PACKSTATION_WORKER_PARALLEL 1)
 [ "${1:-}" = down ] || [[ $parallel = [1-8] ]] || { echo "PACKSTATION_WORKER_PARALLEL has to be a number from 1 to 8" >&2; exit 1; }
-memory=(4 5 6 7 9 10 11 12) # in GB for ClamAV, for each number, see docs/workers.md
 
 # The images of others have their versions in one place, the Compose files.
 image() { sed -n "s#^ *image: \(.*/$1:.*\)#\1#p" ../compose/compose.*.yaml | sort -u; }
@@ -51,7 +50,7 @@ play() { # file, options of podman kube play
   yaml=${yaml//'${PACKSTATION_CENTRAL_URL}'/"$url"}
   yaml=${yaml//'${CLAMAV_MIRROR}'/"$(setting CLAMAV_MIRROR '')"}
   yaml=${yaml//'${PACKSTATION_WORKER_PARALLEL}'/"$parallel"}
-  yaml=${yaml//'${CLAMAV_MEMORY}'/"${memory[parallel - 1]}Gi"}
+  yaml=${yaml//'${CLAMAV_MEMORY}'/"$((2 + 4 * parallel))Gi"} # see docs/workers.md
   yaml=${yaml//'${CLAMAV_CPUS}'/"$((parallel > 2 ? parallel : 2))"}
   case $1 in
     central) [ -e ../../site/secrets/central/proxy ] || yaml=$(sed /HTTPS_PROXY_FILE/d <<<"$yaml") ;;

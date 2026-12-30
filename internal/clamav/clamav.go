@@ -17,10 +17,9 @@ import (
 )
 
 const (
-	dialTimeout  = 10 * time.Second
-	shortTimeout = 30 * time.Second // for a question without a file. The daemon does not answer while it loads signatures.
-	maxAnswer    = 4 << 10
-	chunk        = 64 << 10
+	dialTimeout = 10 * time.Second
+	maxAnswer   = 4 << 10
+	chunk       = 64 << 10
 )
 
 // MaxFile is the largest file that the daemon can read. StreamMaxLength, MaxFileSize and MaxScanSize must all have this
@@ -60,8 +59,6 @@ func (*Engine) Name() string { return "clamav" }
 
 // Version asks the daemon for its version. A daemon without signatures finds nothing, so that is an error.
 func (e *Engine) Version(ctx context.Context) (scanner.Version, error) {
-	ctx, cancel := context.WithTimeout(ctx, shortTimeout)
-	defer cancel()
 	answer, err := e.ask(ctx, "VERSION", nil)
 	if err != nil {
 		return scanner.Version{}, err

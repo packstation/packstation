@@ -12,12 +12,20 @@
 // bytes of a file. Nothing stops a rule that takes hours, so a million entries match without a look at them.
 
 // e: the end record. start: where the ZIP file starts. h: the header of an entry.
-rule Packstation_NotScanned_Zip_Header
+rule Packstation_NotScanned_Zip
 {
   strings:
     $entry = { 50 4B 01 02 }
     $end = { 50 4B 05 06 }
   condition:
+    // An end record in the comment of another: programs do not agree which one counts.
+    #end >= 1000000 or
+    for any i in (2..#end % 1000000) : (
+      @end[i] >= @end[i - 1] + 22 and @end[i] < @end[i - 1] + 22 + uint16(@end[i - 1] + 20) and
+      // It is a real one, and not only these four bytes in a program.
+      ( uint32(@end[i - 1] - uint32(@end[i - 1] + 12)) == 0x02014B50 or uint32(@end[i - 1] - 20) == 0x07064B50 or
+        @end[i - 1] + 22 + uint16(@end[i - 1] + 20) == filesize )
+    ) or
     $end and for any e in (@end[#end]) : (
       not uint32(e - 20) == 0x07064B50 and
       // The file starts or ends as a ZIP file, or the record has a directory. Otherwise, these are only four bytes.
@@ -41,16 +49,8 @@ rule Packstation_NotScanned_Zip_Header
           )
         )
       )
-    )
-}
-
-// The same for ZIP64. z: the ZIP64 end record, in front of its locator and the end record.
-rule Packstation_NotScanned_Zip64_Header
-{
-  strings:
-    $entry = { 50 4B 01 02 }
-    $end = { 50 4B 05 06 }
-  condition:
+    ) or
+    // The same for ZIP64. z: the ZIP64 end record, in front of its locator and the end record.
     $end and for any z in (@end[#end] - 76) : (
       uint32(z + 56) == 0x07064B50 and
       not (
@@ -76,35 +76,21 @@ rule Packstation_NotScanned_Zip64_Header
     )
 }
 
-// An end record in the comment of another: programs do not agree which one counts.
-rule Packstation_NotScanned_Zip_Two_Ends
-{
-  strings:
-    $end = { 50 4B 05 06 }
-  condition:
-    #end >= 1000000 or
-    for any i in (2..#end % 1000000) : (
-      @end[i] >= @end[i - 1] + 22 and @end[i] < @end[i - 1] + 22 + uint16(@end[i - 1] + 20) and
-      // It is a real one, and not only these four bytes in a program.
-      ( uint32(@end[i - 1] - uint32(@end[i - 1] + 12)) == 0x02014B50 or uint32(@end[i - 1] - 20) == 0x07064B50 or
-        @end[i - 1] + 22 + uint16(@end[i - 1] + 20) == filesize )
-    )
-}
-
 // A tar file that ClamAV reads in another way than other programs, which then find files that it has not looked into. From
 // each header, the next block that ClamAV takes for a header must be one, or the end. b: the start of a header, n: of the
 // next one. In a header, 124 is the size, 148 the checksum, 156 the type and 257 the mark "ustar".
 //
-// "ustar" is also a normal word, so the place has to be right and the checksum has to look like one.
+// "ustar" is also a normal word, so the place has to be right and the checksum has to look like one. ClamAV keeps each place of
+// a string in memory, so this looks at the blocks and does not search for the word. $mark: see the last rule.
 rule Packstation_NotScanned_Tar_Header
 {
   strings:
-    $mark = "ustar"
+    $mark = "Packstation.NotScanned"
   condition:
-    #mark >= 1000000 or
-    for any i in (1..#mark % 1000000) : (
-      @mark[i] % 512 == 257 and
-      for any b in (@mark[i] - 257) : (
+    #mark >= 0 and filesize > 512 and
+    for any i in (0..(filesize - 1) \ 512) : (
+      uint32(i * 512 + 257) == 0x61747375 and uint8(i * 512 + 261) == 0x72 and
+      for any b in (i * 512) : (
         // The checksum: digits with a space or a zero byte behind them, or a number in base 256 or, with a plus, in base 64
         ( uint8(b + 148) >= 0x80 or for any k in (b + 148 .. b + 155) : ( uint8(k) == 0x2B or ( uint8(k) & 0xF8 == 0x30 and
           ( k == b + 155 or uint8(k + 1) == 0 or uint8(k + 1) == 0x20 or ( uint8(k + 1) >= 0x09 and uint8(k + 1) <= 0x0D ) ) ) ) ) and
@@ -163,7 +149,7 @@ rule Packstation_NotScanned_Tar_Size
 rule Packstation_NotScanned_Tar_Old
 {
   strings:
-    $mark = "Packstation.NotScanned" // see the next rule
+    $mark = "Packstation.NotScanned" // see the last rule
   condition:
     #mark >= 0 and not ( uint32(257) == 0x61747375 and uint8(261) == 0x72 ) and
     filesize > 512 and // the sum of a shorter file has no value and matches everything

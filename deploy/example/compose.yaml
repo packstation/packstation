@@ -11,5 +11,4 @@ name: packstation # as in those files. With another name, Compose uses other vol
 #     # The proxy to download signatures, in secrets/updates/proxy
 #     environment: {HTTPS_PROXY_FILE: /etc/packstation/secrets/proxy}
 #   clamav:
-#     mem_limit: 7g # for PACKSTATION_WORKER_PARALLEL=4
-#     cpus: 4
+#     mem_limit: 10g # for PACKSTATION_WORKER_PARALLEL=2
