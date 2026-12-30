@@ -11,7 +11,8 @@
 <script src="{{asset "app.js"}}" defer></script>
 </head>
 <body{{if not .Me}} class="front"{{end}}>
-{{if .Me}}<header class="topbar"><div class="wrap">
+{{if .Me}}<a class="btn skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap">
   <a class="brand" href="/">{{template "logo"}}</a>
   {{if or .Main .Admin}}<nav class="nav" aria-label="Main">{{template "links" .Main}}{{with .Admin}}{{template "to-admin" $}}{{end}}</nav>{{end}}
   <details class="menu"><summary>{{visible .Me.Name}}{{template "icon" "down"}}</summary><div class="menu-list">
@@ -25,8 +26,8 @@
 {{- with .EndRestore}}
 <section class="restoring t-wait" aria-label="Restore mode"><div class="wrap"><p>{{template "icon" "alert"}}<strong>Restore mode, only admins can work</strong></p><a class="btn" href="{{.}}">End restore mode</a></div></section>{{end}}
 {{- else}}<header><span class="brand">{{template "logo"}}</span></header>{{end}}
-{{if .InAdmin}}<div class="wrap admin"><nav class="side" aria-label="Administration">{{template "sections" .Admin}}</nav><details class="pick"><summary>{{.Here}}{{template "icon" "down"}}</summary><nav aria-label="Administration">{{template "sections" .Admin}}</nav></details><main>{{template "content" .}}</main></div>
-{{- else}}<main{{if .Me}} class="wrap"{{end}}>{{template "content" .}}</main>{{end}}
+{{if .InAdmin}}<div class="wrap admin"><nav class="side" aria-label="Administration">{{template "sections" .Admin}}</nav><details class="pick"><summary>{{.Here}}{{template "icon" "down"}}</summary><nav aria-label="Administration">{{template "sections" .Admin}}</nav></details><main id="content">{{template "content" .}}</main></div>
+{{- else}}<main{{if .Me}} class="wrap" id="content"{{end}}>{{template "content" .}}</main>{{end}}
 </body>
 </html>
 {{end}}
