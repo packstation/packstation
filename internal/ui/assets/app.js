@@ -361,11 +361,11 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
   const close = () => { wait(false); show(false); };
 
   let asked = 0, timer, old = false; // the list belongs to the text before
-  const search = async () => {
+  const search = async (entered) => {
     clearTimeout(timer); // Enter does not wait for it
     const mine = ++asked, q = box.value.trim(), short = [...q].length < 2;
     if (!q && !offers) return close();
-    if (q && short && finds !== 'groups') { wait(false); list.replaceChildren(); return show(false, 'Type 2 characters'); }
+    if (q && short && finds !== 'groups') { wait(false); list.replaceChildren(); return show(false, said.textContent = 'Type 2 characters'); }
     wait(true);
     try {
       const answer = await fetch(`/access/find?${new URLSearchParams({ in: finds, q })}`);
@@ -383,12 +383,13 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
       const text = q && short ? 'Type 2 characters' : more ? `Type ${q ? 'more ' : ''}to find others` : left ? '' : all ? 'Already chosen' : finds === 'groups' ? 'No group found' : 'Nothing found';
       found.classList.toggle('first', !left);
       show(options.length > 0, text);
-      said.textContent = text || (options.length ? `${options.length} found` : '');
+      said.textContent = text || (options.length === 1 && options[0].matches('[aria-disabled]') ? options[0].innerText.replace(/\s*\n\s*/g, ', ') : options.length ? `${options.length} found` : '');
       // Enter chooses what is marked: the only option, or a full name that nobody else has. Of several, nobody is chosen by accident.
       const called = options.filter((o) => !o.querySelector('.typed') && [o.dataset.title, o.dataset.called].some((name) => name?.toLowerCase() === q.toLowerCase()));
       const sure = users.length ? (users.length === 1 && users[0].isConnected ? users[0] : null) : called.length === 1 ? called[0] : options.length === 1 && !typed ? options[0] : null;
       if (kept) mark(options.find((o) => o.dataset.value === kept));
       else mark(free || !q || sure?.matches('[aria-disabled]') ? null : sure);
+      if (entered && active() && (users.length || called.length)) pick(active()); // Enter came before the list, after a full name
     } catch {
       if (mine === asked) { wait(false); list.replaceChildren(); show(false, said.textContent = 'The search did not work'); }
     }
@@ -406,13 +407,13 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
     timer = setTimeout(search, 150);
   });
   box.addEventListener('blur', () => { asked++; clearTimeout(timer); close(); });
-  if (offers) box.addEventListener('click', () => { if (!box.value && list.hidden) search(); }); // not when it only gets the focus: the list would cover what is below
+  if (!free) box.addEventListener('click', () => { if ((box.value || offers) && list.hidden) search(); }); // not when it only gets the focus: the list would cover what is below
   found.addEventListener('pointerdown', (e) => e.preventDefault()); // the box keeps the focus
   list.addEventListener('click', (e) => { const o = e.target.closest('[role=option]'); if (o) { if (old && o.querySelector('.typed')) search(); else pick(o); } }); // "Use exactly" is about the text before
   box.addEventListener('keydown', (e) => {
     const all = [...list.children], at = all.indexOf(active());
     if (e.key === 'Enter') {
-      if (at >= 0) { e.preventDefault(); pick(all[at]); } else if (free) close(); else { e.preventDefault(); search(); }
+      if (at >= 0) { e.preventDefault(); pick(all[at]); } else if (free) close(); else { e.preventDefault(); search(true); }
     }
     if (e.key === 'Escape' && (!found.hidden || box.value && !free)) { // a question closes only after that
       e.preventDefault(); asked++; clearTimeout(timer);

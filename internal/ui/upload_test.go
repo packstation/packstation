@@ -272,6 +272,7 @@ func TestUploadForPeople(t *testing.T) {
 		"max2": {aPerson("usr_19", "max2", "https://sso", ""), aPerson("usr_20", "Max", "https://sso", `,"username":"max2"`)},
 		"kit":  {aPerson("usr_21", "Kit", "https://sso", `,"username":"kit"`), aPerson("usr_22", "Kit", "local", `,"username":"kit"`), aPerson("usr_23", "Kit", "https://sso", `,"username":"kit3"`)},
 		"ada1": {aPerson("usr_24", "ada1", "https://sso", ""), aPerson("usr_1", "Ada", "https://sso", `,"username":"ada1"`)},
+		"ivy":  {aPerson("usr_25", "Ivy", "https://sso", `,"username":"ivy1","same_name":true`)}, // and the username, which nobody guarantees to be unique
 		"nob":  {},
 	} {
 		for _, q := range []string{q, strings.ToUpper(q[:1]) + q[1:]} {
@@ -289,6 +290,7 @@ func TestUploadForPeople(t *testing.T) {
 		"lin":  "Lin lin1 Lin lin2",
 		"pat":  "Pat pat1 Pat Several people have this name",
 		"eve":  "eve",
+		"ivy":  "Ivy ivy1 Several people have this name",
 		"kit":  "Kit Kit Local Kit kit3",
 		"ada1": "Me ada1",
 	} {
@@ -308,14 +310,17 @@ func TestUploadForPeople(t *testing.T) {
 		"typed username":      {"&for=jo.b", `["usr_4"]`, ""},
 		"typed, of two":       {"&for=lin2", `["usr_15"]`, ""},
 		"chosen of two":       {`&for_chosen={"id":"usr_14","title":"Lin"}`, `["usr_14"]`, ""},
-		"typed, also a name":  {"&for=max2", `["usr_20"]`, ""},
-		"typed, two sources":  {"&for=kit", "", "Choose one from the list, or enter the full name: &#34;kit&#34;"},
-		"typed, mine":         {"&for=ada1", `[]`, ""},
-		"typed, three of it":  {"&for=jo", "", "Choose one from the list, or enter the full name: &#34;jo&#34;"},
+		"typed, also a name":  {"&for=max2", "", "Choose one from the list: &#34;max2&#34;"},
+		"typed, two sources":  {"&for=kit", "", "Choose one from the list: &#34;kit&#34;"},
+		"typed, mine":         {"&for=ada1", "", "Choose one from the list: &#34;ada1&#34;"},
+		"typed, three of it":  {"&for=jo", "", "Choose one from the list: &#34;jo&#34;"},
 		"typed, no telling":   {"&for=sam", "", "Several people have the name &#34;sam&#34;"},
 		"typed, one unseen":   {"&for=max", "", "Several people have the name &#34;max&#34;"},
-		"my name, of two":     {"&for=ada", "", "Choose one from the list, or enter the full name: &#34;ada&#34;"},
+		"same username":       {"&for=ivy", "", "Several people have the name &#34;ivy&#34;"},
+		"chosen, same one":    {`&for_chosen={"id":"usr_25","title":"Ivy"}`, "", "Several people have the name &#34;Ivy&#34;"},
+		"my name, of two":     {"&for=ada", "", "Choose one from the list: &#34;ada&#34;"},
 		"chosen, no telling":  {`&for_chosen={"id":"usr_7","title":"Sam"}`, "", "Several people have the name &#34;Sam&#34;"},
+		"one letter":          {"&for=q", "", "Enter at least 2 characters: &#34;q&#34;"},
 		"gone":                {`&for_chosen={"id":"usr_11","title":"Nob"}&for_chosen=` + kim, "", "Not found: &#34;Nob&#34;"},
 		"forged name":         {`&for_chosen={"id":"usr_9","title":"Kim"}`, "", "Not found: &#34;Kim&#34;"},
 		"forged, called Me":   {`&for_chosen={"id":"usr_3","title":"Me"}`, "", "Not found: &#34;Me&#34;"},
@@ -375,6 +380,57 @@ func TestMorePeople(t *testing.T) {
 	has(t, "ten", ask(h, "GET", "/access/find?in=audience&q=lee").Body.String(), " data-more")
 	answers[people("lee")] = grants(ten[:9]...)
 	hasNot(t, "nine", ask(h, "GET", "/access/find?in=audience&q=lee").Body.String(), " data-more")
+}
+
+// Whoever was found by username can be chosen, also if a search for the name does not return them.
+func TestChosenByUsername(t *testing.T) {
+	var ten []string
+	for i := range 10 {
+		ten = append(ten, aPerson("usr_2"+strconv.Itoa(i), "Anna", "https://sso", `,"username":"anna.`+strconv.Itoa(i)+`"`))
+	}
+	const anna, q, renamed = `{"id":"usr_99","title":"Anna","username":"anna.z"}`, `{"id":"usr_98","title":"Q","username":"quinn"}`, `{"id":"usr_97","title":"Rita","username":"rita.old"}`
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, theForm: nothing1, newFile: "201 " + toUpload(""),
+		people("Anna"):     grants(ten...), // the API returns ten at most
+		people("anna.z"):   grants(aPerson("usr_99", "Anna", "https://sso", `,"username":"anna.z"`)),
+		people("quinn"):    grants(aPerson("usr_98", "Q", "https://sso", `,"username":"quinn"`)), // the name is too short for a search
+		people("rita.old"): grants(aPerson("usr_96", "Somebody new", "https://sso", `,"username":"rita.old"`)),
+		people("Rita"):     grants(aPerson("usr_97", "Rita", "https://sso", `,"username":"rita.new"`)),
+		people("sam.1"):    grants(aPerson("usr_95", "Sam", "https://sso", `,"username":"sam.1","same_name":true`)),
+	})
+	for chosen, id := range map[string]string{anna: "usr_99", q: "usr_98", renamed: "usr_97"} {
+		w := send(h, "/files/new", values(t, file1+"&for_chosen="+chosen))
+		if w.Code != http.StatusSeeOther {
+			t.Errorf("%s: status %d: %s", id, w.Code, text(w))
+			continue
+		}
+		has(t, id, f.bodies[len(f.bodies)-1], `"users":["`+id+`"]`)
+	}
+	w := send(h, "/files/new", values(t, file1+`&for_chosen={"id":"usr_95","title":"Sam","username":"sam.1"}`))
+	has(t, "same username", text(w), "Not uploaded Several people have the name &#34;Sam&#34;")
+}
+
+// Each person that was chosen is a search, so a form cannot ask for any number of them.
+func TestTooManyChosen(t *testing.T) {
+	answers, form := map[string]string{"GET /api/v1/me": aSubmitter, theForm: nothing1}, file1
+	for i := range mostPeople + 1 {
+		id, name := "usr_9"+strconv.Itoa(i), "p."+strconv.Itoa(i)
+		answers[people(name)] = grants(aPerson(id, "Lee", "https://sso", `,"username":"`+name+`"`))
+		form += `&for_chosen={"id":"` + id + `","title":"Lee","username":"` + name + `"}`
+	}
+	h, f, _ := newUI(t, answers)
+	has(t, "page", text(send(h, "/files/new", values(t, form))), "Not uploaded Choose at most 100 people")
+	searches := 0
+	for _, r := range f.got {
+		if r.URL.Path == "/api/v1/users" {
+			searches++
+		}
+		if r.Method == http.MethodPost {
+			t.Error("the file was created")
+		}
+	}
+	if searches != mostPeople {
+		t.Errorf("%d searches, want %d", searches, mostPeople)
+	}
 }
 
 // options are the texts of the entries in a list that was searched, in their order.

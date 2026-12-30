@@ -101,9 +101,6 @@ func (v *visit) readPicker(p *picker) error {
 	if exact := slices.IndexFunc(same, func(e entry) bool { return e.ID == p.Text }); exact >= 0 {
 		same = same[exact : exact+1]
 	}
-	if slices.ContainsFunc(same, func(e entry) bool { return e.signsInAs(p.Text) }) { // somebody else can have it as a name
-		same = slices.DeleteFunc(same, func(e entry) bool { return !e.signsInAs(p.Text) })
-	}
 	switch {
 	case slices.ContainsFunc(same, func(e entry) bool { return e.Twin }):
 		p.wrong(namesakes(visible(p.Text)))
@@ -112,10 +109,14 @@ func (v *visit) readPicker(p *picker) error {
 			p.Chosen = append(p.Chosen, same[0])
 		}
 		p.Text = ""
+	case len(same) > 1: // also if it is the username of one and the name of another
+		p.wrong(`Choose one from the list: "` + visible(p.Text) + `"`)
 	case slices.ContainsFunc(found, func(e entry) bool { return !e.Exact }):
 		p.wrong(`Choose one from the list, or enter the full name: "` + visible(p.Text) + `"`) // without scripts there is no list
 	case p.Finds == "groups":
 		p.wrong(`There is no group "` + visible(p.Text) + `"`)
+	case len([]rune(p.Text)) < 2:
+		p.wrong(`Enter at least 2 characters: "` + visible(p.Text) + `"`)
 	default:
 		p.wrong(`Not found: "` + visible(p.Text) + `"`)
 	}
@@ -162,16 +163,15 @@ func (v *visit) checkAudience(p *picker) error {
 				p.wrong("Choose at most " + strconv.Itoa(mostPeople) + " people")
 				break
 			}
-			found, _, err := v.findPeople(cmp.Or(e.Raw, e.Title))
+			now, err := v.findAgain(e)
 			if err != nil {
 				return err
 			}
-			i := slices.IndexFunc(found, e.same)
-			if i < 0 {
+			if now == nil {
 				p.wrong(`Not found: "` + visible(e.Title) + `"`)
 				continue
 			}
-			if e = found[i]; e.Twin {
+			if e = *now; e.Twin {
 				p.wrong(namesakes(e.Title))
 				continue
 			}
@@ -180,6 +180,21 @@ func (v *visit) checkAudience(p *picker) error {
 	}
 	p.Chosen = checked
 	return nil
+}
+
+// findAgain searches for somebody who was chosen, or returns nil. The username comes first: a name can be too short for a search, or
+// more people can have it than the API returns. The name finds whoever has another username since.
+func (v *visit) findAgain(e entry) (*entry, error) {
+	for _, text := range []string{e.Username, cmp.Or(e.Raw, e.Title)} {
+		found, _, err := v.findPeople(text)
+		if err != nil {
+			return nil, err
+		}
+		if i := slices.IndexFunc(found, e.same); i >= 0 {
+			return &found[i], nil
+		}
+	}
+	return nil, nil
 }
 
 // entry is p as an uploader sees them.
@@ -216,9 +231,8 @@ func (v *visit) findPeople(text string) (found []entry, more bool, err error) {
 		e := p.entry()
 		e.Twin = p.SameName
 		for j, o := range users.Items {
-			e.Twin = e.Twin || i != j && p.Source.ID == o.Source.ID && strings.EqualFold(p.Name, o.Name)
+			e.Twin = e.Twin || p.Username == "" && i != j && p.Source.ID == o.Source.ID && strings.EqualFold(p.Name, o.Name)
 		}
-		e.Twin = e.Twin && p.Username == "" // a username is unique in its source
 		found = append(found, e)
 	}
 	searches := v.me.can("submissions:release") || v.me.can("audit:read") || v.me.can("access:manage")
@@ -292,7 +306,7 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 				if g.Name == everyone && what != "audience" && what != "readers" || what == "members" && strings.HasPrefix(g.Name, localGroup) {
 					continue
 				}
-				e := entry{Group: true, ID: g.Name, Title: g.title(), Unseen: !g.Seen}
+				e := entry{Group: true, ID: g.Name, Title: g.title(), Unseen: !g.Seen && what != "audience"}
 				switch what {
 				case "all", "people", "readers":
 					e.Kind = "Group"
