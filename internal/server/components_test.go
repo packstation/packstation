@@ -50,7 +50,12 @@ func newPublicPort(t *testing.T) (h http.Handler, users, owner *pgxpool.Pool, ca
 		t.Fatal(err)
 	}
 	t.Cleanup(users.Close)
-	if owner, err = pgxpool.New(t.Context(), ownerURL); err != nil {
+	config, err := pgxpool.ParseConfig(ownerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.ConnConfig.RuntimeParams["jit"] = "off" // as database.Open does: some tests send requests with this pool
+	if owner, err = pgxpool.NewWithConfig(t.Context(), config); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.Close)
