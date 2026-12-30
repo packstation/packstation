@@ -125,6 +125,24 @@ func TestBusy(t *testing.T) {
 	}
 }
 
+// The API says when a file in this state is cancelled only while no scan runs. A list shows a clock then.
+func TestNoScanRuns(t *testing.T) {
+	const ends = `,"cancelled_after":"2027-01-26T11:28:00Z"`
+	for name, c := range map[string]struct{ state, more, want string }{
+		"no scan runs":     {"INSPECTING", ends, "soon"},
+		"scanning":         {"INSPECTING", `,"cancelled_after":null`, "busy"},
+		"waiting for scan": {"QUARANTINED", ends, "busy"},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, myFiles: grants(sub("sub_1", c.state, "a.bin", c.more))})
+		page := ask(h, "GET", "/files").Body.String()
+		for _, icon := range []string{"busy", "soon"} {
+			if got := strings.Contains(page, `class="icon `+icon+`"`); got != (icon == c.want) {
+				t.Errorf("%s: icon %s is %t", name, icon, got)
+			}
+		}
+	}
+}
+
 func TestShowFile(t *testing.T) {
 	answered := `,"compliance":{"form_version":"form-4","answers":[{"label":"Class <b>","value":"Internal"},{"label":"Personal data?","value":false},{"label":"Ticket","value":null}]}`
 	for name, c := range map[string]struct {
@@ -274,6 +292,7 @@ func TestFileWaitsForScanner(t *testing.T) {
 		"no scanner, pause":  {"QUARANTINED", waits, again, grants(paused("2026-12-28T11:00:30Z", "null")), `"Please scan it once more" ` + starts + " Requested", false},
 		"another one runs":   {"INSPECTING", "", grants(inspecting, received, started), grants(strings.Replace(waiting, `"waiting"`, `"running"`, 1), paused("2026-12-28T11:00:30Z", "null")), "Scanning 10:05 Requested", true},
 		"another one waits":  {"INSPECTING", "", grants(inspecting, received, started), grants(waiting, paused("2026-12-28T11:00:30Z", "null")), "Scanning 10:05 Requested", true},
+		"in the queue":       {"INSPECTING", `,"cancelled_after":"2027-01-26T11:28:00Z"`, grants(inspecting, received, started), grants(waiting), "Scanning 10:05 Requested", true},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + sub("sub_1", c.state, "data.zip", c.rest), itsHistory: c.history, itsScans: c.scans, sameContent: noGrants})
 		w := ask(h, "GET", "/files/sub_1")
