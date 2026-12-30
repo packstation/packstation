@@ -113,6 +113,7 @@ type queuePage struct {
 	Everywhere    string // the same search in all files
 	Here          string // this page, to come back to
 	Restarted     *restarted
+	NoWorker      scanners // only for who can do something about it
 }
 
 // restarted is the file that somebody has sent on its way again from this list. It may have arrived already.
@@ -185,6 +186,7 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		Counts map[string]int `json:"counts"`
 		More   []string       `json:"more"`
 		Paused int            `json:"paused_releases"`
+		Idle   scanners       `json:"scanners_not_ready"`
 	}
 	count := maps.Clone(decides) // only what the tabs show, because each file takes time
 	count.Set("max", strconv.Itoa(numbersMax))
@@ -201,6 +203,9 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		found.Paused, known = numbers.pausedReleases()
 	}
 	stop()
+	if v.me.can("components:manage") {
+		page.NoWorker = found.Idle
+	}
 	for i, t := range page.Tabs {
 		if t.All() || !known {
 			continue
