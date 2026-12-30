@@ -47,3 +47,5 @@ Read it at [packstation.github.io/packstation](https://packstation.github.io/pac
 ## License
 
 Packstation is licensed under the [Apache License 2.0](LICENSE).
+
+Packstation is not affiliated with DHL or Deutsche Post.
