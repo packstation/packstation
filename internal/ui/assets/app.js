@@ -53,7 +53,8 @@ document.addEventListener('submit', (e) => {
   if (e.defaultPrevented) return;
   if ('stays' in form.dataset || form.closest('#question')) { e.preventDefault(); send(form, e.submitter); } else if (form.id === 'draft') ask(false);
 });
-addEventListener('pageshow', () => { // also when the browser brings a page back from its memory
+addEventListener('pageshow', (e) => { // also when the browser brings a page back from its memory
+  if (e.persisted && document.querySelector('form[method=post][data-sent]')) location.reload(); // it shows what was before its form was sent
   document.querySelectorAll('form').forEach((f) => { delete f.dataset.sent; f.inert = false; });
   document.querySelectorAll('[aria-busy]').forEach((e) => e.removeAttribute('aria-busy'));
 });

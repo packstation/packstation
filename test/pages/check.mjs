@@ -522,6 +522,8 @@ await send('rob', '/files/sub_more2?release'); // mistakes
 await send('rob', '/files/sub_more1?reject');
 await send('rob', '/files/sub_more4?release', { uploader: true, reason: 'Checked' });
 await says('Releasing');
+await loads(() => run(`history.back()`)); // the page of the form comes from the server again
+if (await run(`!!document.querySelector('[name=reason]')`)) problem('Back shows a release form that was sent', here);
 await send('rob', '/files/sub_more1?reject', { reason: 'Wrong version' });
 await says('Rejected');
 
