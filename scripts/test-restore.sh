@@ -183,6 +183,11 @@ podman kube down --force "$dir/db.yaml" >/dev/null
 ! podman volume exists "$name-database" || fail "the volume of the database is still there"
 start_db
 podman exec -i "$name-db-db" pg_restore --exit-on-error -h 127.0.0.1 -U postgres -d packstation <"$dir/packstation.dump"
+sql packstation -c 'VACUUM ANALYZE'
+# For a table that the user must not touch, it only prints a warning.
+found=$(sql packstation -At -c 'SELECT relname FROM pg_stat_user_tables WHERE last_vacuum IS NULL OR last_analyze IS NULL')
+[ -z "$found" ] || fail "no statistics after the restore: $found"
+echo "ok    all tables have statistics after the restore"
 once -e PACKSTATION_DATABASE_MIGRATION_URL="postgres://packstation_owner:test$database" "$IMAGE" migrate
 ! once -v "$name-data:/var/lib/packstation" "$IMAGE" serve >"$dir/out" 2>&1 || fail "central starts with a restored database"
 grep -q 'run packstation restored first' "$dir/out" || fail "central with a restored database: $(cat "$dir/out")"

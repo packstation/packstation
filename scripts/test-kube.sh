@@ -190,6 +190,7 @@ podman volume rm "$name-database" "$name-keys" >/dev/null
 podman run --rm --memory 64m -v "$name-keys:/new" -v "$dir/keys:/old:ro,z" --user root --entrypoint sh "$clamav_image" -c 'cp /old/* /new/ && chown -R 65532:65532 /new && chmod 600 /new/*'
 kube database
 podman exec -i "$(container database)" pg_restore --exit-on-error -d packstation <"$dir/packstation.dump"
+podman exec -i "$(container database)" psql -q -d packstation -c 'VACUUM ANALYZE'
 kube run restored --moved >/dev/null
 kube run ca create >"$dir/out"
 [ "$(grep -c '^kept the' "$dir/out")" = 2 ] || fail "the restored keys are not used: $(cat "$dir/out")"
