@@ -17,7 +17,7 @@ The worker downloads a file from Packstation, sends it to the scanner and report
 
 With Compose and the Helm chart, there is also a `gate` container between the worker and Packstation. It uses the same image and forwards the connection. See [Why there is a gate](#why-there-is-a-gate). The Compose guide has diagrams for [one host](compose.md#choose-a-layout) and [several hosts](compose.md#worker-on-another-host).
 
-You need the `admin` role, the [internal port](configuration.md#internal-port) and ClamAV with scanner-clamav. Compose and `podman kube play` start both.
+You need the `admin` role, the [internal port](configuration.md#internal-port) and ClamAV with scanner-clamav. Compose, `podman kube play` and the Helm chart start both.
 
 ## Register a worker
 

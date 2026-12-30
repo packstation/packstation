@@ -302,6 +302,8 @@ For Kubernetes, see [What runs where](kubernetes.md#what-runs-where).
 | `signatures` | The internet, to download signatures |
 | `database`, `migrate` | No network |
 
+Containers that can reach other hosts can also reach open ports of their own host, such as SSH. These are `central`, `signatures`, and `gate` on a host of its own.
+
 nginx reaches `central` over a Unix socket. Only nginx can use this socket, so `central` trusts the client address that nginx sends.
 
 `central` and `migrate` reach the database over another socket. PostgreSQL checks the user of the operating system, so there is no password. Only `migrate` can log in as the owner of the tables. `central` cannot change audit events.
