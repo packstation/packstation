@@ -293,6 +293,7 @@ type filePage struct {
 	Decided  *authorized
 	Problem  string
 	Details  string
+	Events   string // the address of its events in Audit
 }
 
 // Condition is that of the file, or of its release if that is paused.
@@ -393,6 +394,9 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	page.Replace = page.Mine && f.State == "REJECTED" && v.me.can("submissions:create") &&
 		(f.Audience == nil || len(f.Audience.Users) == 0) // the form offers groups only
 	page.Release = v.me.canRelease(f, u.Now())
+	if v.me.can("audit:read") {
+		page.Events = auditLink(nil, "submission", f.ID)
+	}
 	page.Another = f.undecided() && (page.Mine || f.own()) && v.me.can("submissions:release") && !v.me.can("submissions:release-own")
 	switch {
 	case !page.Mine || page.Another:

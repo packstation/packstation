@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -197,11 +199,40 @@ func TestAuditNames(t *testing.T) {
 	}
 }
 
-func TestAuditAudience(t *testing.T) {
-	for uploader, want := range map[bool]string{true: "Uploader, research, usr_1", false: "research, usr_1"} {
-		got := (&ui{}).detail(map[string]any{"uploader": uploader, "groups": []any{"research"}, "users": []any{"usr_1"}})
-		if got != want {
-			t.Errorf("got %q, want %q", got, want)
-		}
+// The details name users with IDs. The page shows their names, but only where a user ID belongs.
+func TestAuditNamesUsersInDetails(t *testing.T) {
+	const users = `,"users":[{"id":"usr_1","name":"Jane\u202e","source":"local","username":"jane"},{"id":"usr_2","name":"Rob","source":"https://sso"},{"id":"usr_3","name":"CI","source":"service"}]`
+	var ids, named []string
+	for i := range 5000 {
+		ids = append(ids, fmt.Sprintf(`"m-%d"`, i))
+		named = append(named, fmt.Sprintf(`{"id":"m-%d","name":"member %04d","source":"https://sso"}`, i, i))
+	}
+	backwards := slices.Clone(ids)
+	slices.Reverse(backwards)
+	for name, c := range map[string]struct {
+		details, users string
+		want, not      []string
+	}{
+		"released to all kinds": {`"audience":{"uploader":true,"groups":["research","local:everyone"],"users":["usr_1","usr_2","usr_9"]},"destination":"central"`, users,
+			[]string{"For Everyone Uploader research Jane[U&#43;202E] (jane) usr_1 Rob usr_2 usr_9 Destination central"}, []string{"more"}},
+		"not to the uploader":     {`"audience":{"uploader":false,"groups":["usr_2"],"users":[]}`, users, []string{"For usr_2 "}, []string{"Uploader", "Rob"}},
+		"for nobody":              {`"audience":{"uploader":false,"groups":[],"users":[]}`, users, nil, []string{"For "}},
+		"limit of a releaser":     {`"uploads_from":{"groups":["ops"],"users":["usr_2"]}`, users, []string{"Uploads from ops Rob usr_2"}, nil},
+		"responsible":             {`"responsible_user_ids":["usr_9","usr_2","usr_0","usr_1"]`, users, []string{"Responsible Jane[U&#43;202E] (jane) usr_1 Rob usr_2 usr_0 usr_9"}, nil},
+		"blocked users":           {`"blocked_user_ids":["usr_3"]`, users, []string{"Blocked users CI (Service account) usr_3"}, nil},
+		"same person":             {`"same_person":"usr_2"`, users, []string{"Same person Rob usr_2"}, nil},
+		"same address, no name":   {`"same_address_as":"usr_9"`, users, []string{"Same address as usr_9"}, nil},
+		"nobody is the same":      {`"same_person":null`, users, nil, []string{"Same person"}},
+		"a name that looks so":    {`"display_name":"usr_2","member_groups":["usr_1"]`, users, []string{"Display name usr_2 Member groups usr_1"}, []string{"Rob", "Jane"}},
+		"an older server":         {`"member_user_ids":["usr_1"]`, "", []string{"Members usr_1"}, nil},
+		"a group of 11":           {`"member_user_ids":[` + strings.Join(ids[:11], ",") + `]`, `,"users":[` + strings.Join(named[:11], ",") + `]`, []string{"member 0009 m-9 member 0010 m-10"}, []string{"more"}},
+		"a group with many users": {`"member_user_ids":[` + strings.Join(backwards, ",") + `]`, `,"users":[` + strings.Join(named, ",") + `]`, []string{"Members member 0000 m-0 member 0001 m-1 ", "member 0009 m-9 4990 more member 0010 m-10 member 0011", "member 4999 m-4999"}, nil},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAuditor, events: grants(ev("e-1", "2026-12-28T10:00:00Z", "future.thing", "ok", `,"details":{`+c.details+`}`+c.users))})
+		w := ask(h, "GET", "/audit?event=e-1")
+		_, got, _ := strings.Cut(text(w), "future.thing")
+		has(t, name, got, c.want...)
+		hasNot(t, name, got, c.not...)
+		hasNot(t, name, w.Body.String(), "\u202e")
 	}
 }
