@@ -3663,6 +3663,7 @@ components:
             - `no_address`: the uploader, or a user or group responsible for the service account, comes from another identity provider than one of your accounts, and one of these accounts has no email address. So it could be your own upload.
             - `connection_not_in_use`: your local user is connected with an account of such an identity provider, so the file could be an upload of your new account there. This applies until an admin connects the new account. If the connection was removed, it only applies to files from before.
           examples: [account, same_address, source_not_in_use, service_account_not_confirmed, no_address, connection_not_in_use]
+        refused_before: {type: boolean, description: "Whether another file with the same content was refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. Only with `submissions:release` for this file, and not if `own_upload` is `true`. Left out if this file is `REJECTED` or `REVOKED` itself."}
         release_id:
           description: The newest release, also if it has ended; `null` until the file is released
           oneOf:

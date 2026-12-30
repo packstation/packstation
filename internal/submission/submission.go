@@ -101,16 +101,20 @@ type Submission struct {
 	Upload         *Upload             `json:"upload"`
 	Evaluation     *Evaluation         `json:"evaluation"`
 	// Authorization is left out if the caller must not see it, and null unless a release is in progress or has failed.
-	Authorization  **Authorization `json:"authorization,omitempty"`
-	OwnUpload      *bool           `json:"own_upload,omitempty"`        // left out if the caller cannot release the file
-	OwnReason      *access.Own     `json:"own_upload_reason,omitempty"` // left out if it is not
-	ReleaseID      *string         `json:"release_id"`
-	ReleasedTo     **ReleasedTo    `json:"released_to,omitempty"` // of the newest release. Left out if the caller is not the uploader, null without a release.
-	ReleaseAgain   *time.Time      `json:"release_again_until"`
-	CreatedAt      time.Time       `json:"created_at"`
-	StateChangedAt time.Time       `json:"state_changed_at"`
-	CancelledAfter *time.Time      `json:"cancelled_after"`               // null if it does not wait
-	NoScanner      *bool           `json:"waiting_for_scanner,omitempty"` // left out in a list
+	Authorization **Authorization `json:"authorization,omitempty"`
+	OwnUpload     *bool           `json:"own_upload,omitempty"`        // left out if the caller cannot release the file
+	OwnReason     *access.Own     `json:"own_upload_reason,omitempty"` // left out if it is not
+	// RefusedBefore says that the same content was refused in another submission. It is left out if the caller cannot release the
+	// file, if this submission was refused too, and for an own upload: nobody can find out with a copy what happened to the file of
+	// somebody else.
+	RefusedBefore  *bool        `json:"refused_before,omitempty"`
+	ReleaseID      *string      `json:"release_id"`
+	ReleasedTo     **ReleasedTo `json:"released_to,omitempty"` // of the newest release. Left out if the caller is not the uploader, null without a release.
+	ReleaseAgain   *time.Time   `json:"release_again_until"`
+	CreatedAt      time.Time    `json:"created_at"`
+	StateChangedAt time.Time    `json:"state_changed_at"`
+	CancelledAfter *time.Time   `json:"cancelled_after"`               // null if it does not wait
+	NoScanner      *bool        `json:"waiting_for_scanner,omitempty"` // left out in a list
 
 	groups   []string
 	audience *workflow.Audience
@@ -413,6 +417,10 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, mo
 	args["keep"] = m.KeepFinished.Seconds()
 	args["keep_waiting"] = m.KeepWaiting.Seconds()
 	args["me"] = user.ID
+	refused := "false"
+	if user.Can(access.SubmissionsRelease) {
+		refused = "EXISTS (SELECT FROM refused_contents WHERE digest = o.digest)"
+	}
 	rows, err := db.Query(ctx, `
 		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.created_at, s.state_changed_at, `+waitsUntil+`,
 			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), o.removed_at, r.id,
@@ -420,7 +428,7 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, mo
 			CASE WHEN s.state = 'EXPIRED' AND o.removed_at IS NULL AND s.state_changed_at > clock_timestamp() - make_interval(secs => @keep) THEN s.state_changed_at + make_interval(secs => @keep) END,
 			v.id, v.outcome, v.reason_code, v.reason_scanner, v.reason_rule, v.policy_version, v.audience, v.destinations, v.evaluated_at, v.valid_until, v.expire_after,
 			ARRAY(SELECT evidence_id FROM evaluation_evidence WHERE evaluation_id = v.id ORDER BY evidence_id), `+access.ResponsibleColumns+`,
-			z.id, z.audience, z.destination, z.expires_at
+			z.id, z.audience, z.destination, z.expires_at, `+refused+`
 		FROM submissions s JOIN users u ON u.id = s.uploader`+access.JoinAccount+`LEFT JOIN objects o ON o.submission_id = s.id LEFT JOIN LATERAL (SELECT id, authorization_id FROM releases WHERE submission_id = s.id ORDER BY seq DESC LIMIT 1) r ON true
 			LEFT JOIN LATERAL `+policy.CurrentEvaluation("s.id")+` v ON true
 			LEFT JOIN LATERAL (
@@ -446,7 +454,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	var digest string
 	var bytes int64
 	var deleted *time.Time
-	var full bool
+	var full, refused bool
 	var v Evaluation
 	var evaluation, outcome, code, rule *string // null without an evaluation
 	var version *int
@@ -457,7 +465,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.CreatedAt, &s.StateChangedAt, &s.CancelledAfter,
 		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &deleted, &s.ReleaseID, &s.released, &s.ReleaseAgain,
 		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.ExpireAfter, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers, &file.ResponsibleSources, &file.SourceAway, &file.Unconfirmed, &file.Origins,
-		&authorization, &z.audience, &z.Destination, &z.ExpiresAt)
+		&authorization, &z.audience, &z.Destination, &z.ExpiresAt, &refused)
 	if err != nil {
 		return s, err
 	}
@@ -481,6 +489,8 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 		s.OwnUpload = new(why != "")
 		if why != "" {
 			s.OwnReason = &why
+		} else if s.State != workflow.Rejected && s.State != workflow.Revoked {
+			s.RefusedBefore = &refused
 		}
 	}
 	if object != nil {

@@ -19,6 +19,8 @@ Open **Shipments** to see the files you may release. Requires the `releaser` or 
 
 Select a file to see its uploader, SHA-256, scan results, history and the requested audience. **Uploaded once before** links to an earlier upload of the same content.
 
+In the API, `refused_before` is `true` if the same content was [refused in another upload](policy.md#rules). For your own uploads, the field is missing.
+
 ## Release a file
 
 1. Select the file, then **Release**. The form starts with the requested audience.
