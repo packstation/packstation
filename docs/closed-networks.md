@@ -21,7 +21,7 @@ The files in `deploy` pin each image by its digest. List the images in `site`:
 sed -n 's/^ *image: \(docker.*\)/\1/p' ../deploy/compose/*.yaml | sort -u
 ```
 
-The image of Packstation is not on Docker Hub. See [step 3 of the installation](compose.md#start-packstation).
+The images of Packstation and [scanner-clamav](https://github.com/packstation/scanner-clamav) are not on Docker Hub. For Packstation, see [step 3 of the installation](compose.md#start-packstation). For scanner-clamav, `scripts/image.sh scanner-clamav` in the Packstation repository prints the image that `make image` builds. To load it from your registry, set `SCANNER_CLAMAV_IMAGE` in `site/.env`.
 
 If your registry is not a mirror of Docker Hub, copy the images into it. Use the digest without the tag for the source, and `--all`. Without `--all`, the copy has another digest:
 

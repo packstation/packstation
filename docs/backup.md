@@ -262,7 +262,7 @@ An installation with Compose or `podman kube play` has two directories. An updat
 |   |-- compose            files for Compose
 |   |-- kube               play.sh and files for podman kube play
 |   |-- example            what you copied to site at the start
-|   `-- ...                settings of nginx and ClamAV
+|   `-- ...                settings of nginx
 `-- site                   yours, kept by an update
     |-- .env               image and version
     |-- packstation.yaml   settings of Packstation
@@ -288,6 +288,8 @@ The database, the uploaded files and the keys are in volumes, not in these direc
     ```text
     PACKSTATION_IMAGE=packstation:1.1.0
     ```
+
+    The version of scanner-clamav is set in `deploy`. On a host with a worker, make its new image available too: `make image` builds both.
 
 4. **Only if you have your own `site/nginx.conf` or files in `site/kube`:** compare them with the new files in `deploy`.
 5. **Start all containers again,** so that they use the new files. Packstation is not available for a moment, because the database is restarted too. `migrate` updates the tables before `central` starts.

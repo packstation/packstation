@@ -59,7 +59,7 @@ The results must be `CLEAN`, `MALICIOUS` and `UNKNOWN`.
 
 1. **Register a worker.** Open **Administration > Workers**, select **Add a worker** and **Custom**, and enter a name for your scanner, for example `acme`. Copy the join token.
 
-2. **Start the worker** with the name and the address of your scanner instead of the address of ClamAV:
+2. **Start the worker** with the name and the address of your scanner:
 
     ```bash
     export PACKSTATION_WORKER_URL=https://packstation.internal:9443
