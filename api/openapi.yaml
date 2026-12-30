@@ -3940,14 +3940,14 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Authorization"
             - type: "null"
-        own_upload: {type: boolean, description: "Whether this counts as your own upload: you need `submissions:release-own` to release it. Also `true` if an account with the same email address uploaded it, or a service account you are responsible for, or could be responsible for if your token has no groups claim. Only with `submissions:release` for this file."}
+        own_upload: {type: boolean, description: "Whether this counts as your own upload: you need `submissions:release-own` to release it. Also `true` if an account with the same email address uploaded it, or a service account you are or were responsible for, or could be responsible for if your token has no groups claim. Only with `submissions:release` for this file."}
         own_upload_reason:
           type: string
           description: |
             Why `own_upload` is `true`, otherwise left out. More values can be added, so handle unknown ones like `account`.
 
-            - `account`: it was uploaded with your account or a service account you are responsible for.
-            - `same_address`: it was uploaded with an account that has or had the same email address as your account, or with a service account that such an account is responsible for.
+            - `account`: it was uploaded with your account or a service account you are or were responsible for.
+            - `same_address`: it was uploaded with an account that has or had the same email address as your account, or with a service account that such an account is or was responsible for.
             - `source_not_in_use`: the uploader, or a user or group responsible for the service account, belongs to an identity provider that isn't configured any more, or hasn't signed in since the address of the provider was changed. Such a file counts as an own upload of every user.
             - `service_account_not_confirmed`: the service account wasn't confirmed when the file was uploaded, see `confirmServiceAccount`. Such a file counts as an own upload of every user.
             - `no_address`: the uploader could be you, because the uploader's account or yours has no email address. This only applies with several identity providers, and only if you have no account with your current email address at the source of the uploader. Local users are a source too. For a service account, it applies to each user responsible for it.

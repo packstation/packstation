@@ -233,6 +233,17 @@ CREATE TABLE service_tokens (
 );
 CREATE INDEX ON service_tokens (user_id, created_at, id);
 
+-- Who is no longer responsible for a service account, directly or through a group of Packstation. They can still know a token from
+-- before that. A row stays, because a file from that time can be released later.
+CREATE TABLE former_responsible (
+    account    text NOT NULL REFERENCES service_accounts,
+    user_id    text REFERENCES users,
+    group_name text REFERENCES groups,
+    removed_at timestamptz NOT NULL, -- the last time, and not before the newest token that the account had then
+    CHECK ((user_id IS NULL) <> (group_name IS NULL)),
+    UNIQUE NULLS NOT DISTINCT (account, user_id, group_name)
+);
+
 -- Workers and Substations. The record stays after a removal, because events and evidence name it.
 CREATE TABLE components (
     id                     text PRIMARY KEY,

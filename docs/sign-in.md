@@ -500,7 +500,14 @@ To replace a token, create a new one, change the job, and then revoke the old on
 
 If a token is refused, the response is always the same `401`. The log shows the reason and the ID of the token.
 
-**Responsible users** cannot release files of the account without the role `self_release`, because these count as their own uploads. This also applies to users who were responsible at the time of the upload. With several identity providers, a single responsible user [without an email address](#users-without-an-email-address) is enough to require the role from the users of all other sources. When you change who is responsible, replace the tokens too. Otherwise a user who set up a token could still upload with it and release the file.
+**Responsible users** cannot release files of the account without the role `self_release`, because these count as their own uploads. This also applies to:
+
+- Users who were responsible at the time of the upload.
+- Users who are no longer responsible, as long as the account has a valid token from that time. Files that were uploaded until then stay their own uploads. Leaving a responsible Packstation group counts too.
+
+When you change who is responsible, replace the tokens too. Packstation can't recognize a former responsible user who has another account with a different email address, or who has left a group of your identity provider or LDAP directory.
+
+With several identity providers, a single responsible user [without an email address](#users-without-an-email-address) is enough to require the role from the users of all other sources.
 
 > [!IMPORTANT]
 > Make every user who has access to a token responsible for the account. A `releaser` who has the token but isn't responsible can upload a file with it and release the same file without a second review.
