@@ -259,7 +259,7 @@ const enters = async (path, box, text, options, sure = false) => { // options: 1
   if (await more() - taken !== 1) problem('the arrow key and Enter do not choose', what);
 };
 
-// Somebody with many own groups gets them offered as soon as the empty box has the focus. Nobody in the test data has that
+// Somebody with many own groups gets them offered after a click into the empty box. Nobody in the test data has that
 // many, so the box is started again as one that offers them. Of several, Enter chooses none here too.
 const offers = async (path, box) => {
   await open(path);
@@ -270,6 +270,7 @@ const offers = async (path, box) => {
     startPicker(fresh);
     window.stays = true;
     document.getElementById('${box}').focus();
+    document.getElementById('${box}').click();
   })`);
   const list = `document.getElementById('${box}-options')`, picker = `${list}.closest('.picker')`;
   const opened = async (when) => {
@@ -278,7 +279,7 @@ const offers = async (path, box) => {
     if (!now.stays || !now.open || now.options < 2 || now.marked || now.chosen || now.says !== `${now.options} found`) problem(`an empty box does not offer the groups ${when}`, `${path}, ${box}: ${JSON.stringify(now)}`);
   };
   await until(`${list}.children.length`);
-  await opened('with the focus');
+  await opened('after a click');
   await keys('Enter');
   await opened('after Enter');
 };
@@ -386,6 +387,10 @@ await enters('/access/new', 'user', 'robert', 1, true);
 await enters('/access/new', 'group', 'nobody-has-seen-it', 1); // "Use exactly ..."
 await enters('/files/new', 'groups', 'res', 2);
 await enters('/files/new', 'groups', 'staf', 1, true);
+// The line beside the button names everybody who gets the file, also a full name that was not chosen from the list.
+await open('/files/sub_pendingrelease?release');
+await run(`{ const box = document.getElementById('audience'); box.value = 'finance'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
+if (!await run(`document.querySelector('.sum').textContent.includes('"finance"')`)) problem('the line beside Release File leaves out a name', here);
 await enters('/files/sub_pendingrelease?release', 'audience', 'example', 3);
 for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
 if (!await run(`document.activeElement.matches('input, button, textarea, select, a')`)) problem('Tab from an open list loses the focus', here);
@@ -476,19 +481,33 @@ for (const [left, text] of [['resea', 'list'], ['', 'text'], [undefined, 'questi
   await run(`new Promise((done) => { setTimeout(done, 100); })`);
   if (await run(`document.querySelector('dialog [role=combobox]')?.value`) !== left) problem(`Escape does not take the ${text} next`, here);
 }
-// The list of a search box pushes the buttons of a question down. One click on them still does what it says.
+// The list of a search box lies over a question. Its buttons stay where they are, and one click on them does what it says.
 for (const [button, then] of [['[type=submit]', `document.querySelector('dialog .error')`], ['[data-close]', `!document.querySelector('dialog')`]]) {
   await open('/access/accounts');
   await run(`document.getElementById('add').click()`);
   await until(`document.querySelector('dialog:modal')`);
+  const middle = () => run(`(() => { const { left, top, width, height } = document.querySelector('dialog ${button}').getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`);
+  const { x, y } = await middle();
   await run(`document.querySelector('dialog [role=combobox]').focus()`);
-  await cmd('Input.insertText', { text: 'resea' });
+  await cmd('Input.insertText', { text: 'leads' }); // one option, so the buttons are free
   await until(`document.querySelector('dialog [role=option]')`);
-  const { x, y } = await run(`(() => { const { left, top, width, height } = document.querySelector('dialog ${button}').getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`);
+  if ((await middle()).y !== y) problem('a list moves the buttons of a question', button);
   for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
   await run(`new Promise((done) => { setTimeout(done, 500); })`);
   if (!await run(`!!(${then})`)) problem('a click next to an open list is lost', button);
 }
+// A long list scrolls and stays inside the window, also in a small one.
+for (const [width, height] of [[1280, 700], [320, 568]]) {
+  await open('/access/accounts');
+  await resize(width, height);
+  await run(`document.getElementById('add').click()`);
+  await until(`document.querySelector('dialog:modal')`);
+  await run(`{ const box = document.querySelector('dialog [role=combobox]'); box.focus(); box.scrollIntoView({ block: 'nearest' }); box.click(); }`);
+  await until(`document.querySelectorAll('dialog [role=option]').length > 5`);
+  const list = await run(`(() => { const list = document.querySelector('dialog [role=listbox]'), { left, top, right, bottom, height } = list.getBoundingClientRect(); list.scrollTop = 1e6; return { left, top, right, bottom, height, scrolls: list.scrollTop > 0, hit: list.contains(document.elementFromPoint((left + right) / 2, bottom - 8)) }; })()`);
+  if (list.left < 0 || list.top < 0 || list.right > width || list.bottom > height || list.height < 100 || !list.scrolls || !list.hit) problem('a long list does not fit', `${width}x${height}: ${JSON.stringify(list)}`);
+}
+await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 await questions('/workers', 'td a[data-asks]');
 // Back after a secret on a page with another address, also when that page was loaded again.
 await open('/access/users');

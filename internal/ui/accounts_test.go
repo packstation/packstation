@@ -109,8 +109,8 @@ func TestCreateAccount(t *testing.T) {
 		"no rights":   {"name=ci&responsible_chosen=" + adaEntry, "403 " + refused, `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 403, "No access"},
 	} {
 		h, f, _ := newUI(t, map[string]string{
-			"GET /api/v1/me": anAdmin, listAccounts: noGrants, create: tt.answer, listGroups: noGrants, findUsers + "?limit=200&q=ada": `200 {"items":[{"id":"u-1","name":"Ada"}]}`,
-			findUsers + "?limit=200&q=robot": `200 {"items":[{"id":"usr_5","name":"robot","source":"service"}]}`,
+			"GET /api/v1/me": anAdmin, listAccounts: noGrants, create: tt.answer, listGroups: noGrants, findUsers + "?limit=200&q=ada&source=people": `200 {"items":[{"id":"u-1","name":"Ada"}]}`,
+			findUsers + "?limit=200&q=robot&source=people": noGrants,
 		})
 		w := send(h, "/access/accounts/new", values(t, tt.form))
 		if w.Code != tt.status || tt.status == 303 && w.Header().Get("Location") != "/access/accounts/usr_9" {

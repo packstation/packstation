@@ -49,9 +49,9 @@ const maxYears = 10 // that the API accepts until a release ends
 // TooLate reports whether the file will have left quarantine by the end of the release.
 func (f *releaseForm) TooLate() bool { return f.Until >= f.Late }
 
-func (u *ui) newReleaseForm() *releaseForm {
+func (u *ui) newReleaseForm(v *visit) *releaseForm {
 	return &releaseForm{
-		People: picker{Name: "audience", Label: "People and groups", Finds: "readers", Help: "Only people who have signed in before"},
+		People: picker{Name: "audience", Label: "People and groups", Finds: "readers", Help: "Only people who have signed in before", Offers: v.me.can("access:manage")},
 		Zone:   u.Zone.String(),
 		Last:   u.Now().In(u.Zone).AddDate(maxYears, 0, -1).Format(time.DateOnly), // it counts as a whole
 		Late:   u.Now().Add(u.KeepFinished - 1).In(u.Zone).Format(time.DateOnly),
@@ -263,7 +263,7 @@ func (u *ui) releaseFile(v *visit) error {
 	if err := v.call(http.MethodGet, path, nil, &now); err != nil {
 		return err
 	}
-	f := u.newReleaseForm()
+	f := u.newReleaseForm(v)
 	f.Evaluation, f.Policy, f.Uploader = in.Get("evaluation"), in.Get("policy"), in.Has("uploader")
 	f.After = in.Get("after")
 	f.Until, f.Reason = in.Get("until"), strings.TrimSpace(in.Get("reason"))

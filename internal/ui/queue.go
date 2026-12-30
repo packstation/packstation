@@ -95,6 +95,8 @@ type queuePage struct {
 	Tab           queueTab
 	From          string // whose uploads this person decides about, empty for all
 	Search        map[string]string
+	By            string // the ID, if a user was chosen for the search
+	Suggests      bool   // this person can search users now
 	Searching     bool
 	Filters       int  // in use, without the filename
 	Limited       bool // this person cannot release every file
@@ -143,6 +145,7 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	}
 	page.Tabs, page.Search, page.From = queueTabs(), map[string]string{}, v.me.from("submissions:release").names()
 	page.Limited = v.me.from("submissions:release") != nil
+	page.Suggests = v.me.can("submissions:release") || v.me.can("access:manage")
 	at := slices.IndexFunc(page.Tabs, func(t queueTab) bool { return t.Path == v.r.URL.Path })
 	page.Tabs[at].Current = true
 
@@ -212,13 +215,20 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 			}
 		}
 	}
+	if id := in.Get("by_id"); id != "" && page.Search["by"] != "" && strings.TrimSpace(in.Get("by_name")) == page.Search["by"] {
+		page.By = id
+		kept.Set("by_id", id)
+		kept.Set("by_name", page.Search["by"])
+	}
 	if s := page.Search["state"]; s != "" {
 		q.Set("state", s)
 	}
 	if s := page.Search["file"]; s != "" {
 		q.Set(fileFilter(s))
 	}
-	if s := page.Search["by"]; strings.EqualFold(s, "you") { // as the list calls this account
+	if s := page.Search["by"]; page.By != "" {
+		q.Set("uploader", page.By)
+	} else if strings.EqualFold(s, "you") { // as the list calls this account
 		q.Set("uploader", v.me.ID)
 	} else if s != "" {
 		q.Set("uploaded_by", s)

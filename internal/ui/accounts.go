@@ -203,7 +203,7 @@ func (f *accountForm) Mistakes() []Mistake {
 
 func newAccountForm(roles []role) *accountForm {
 	return &accountForm{firstRole: firstRole{Roles: roles}, Responsible: picker{
-		Name: "responsible", Label: "Responsible", Finds: "people",
+		Name: "responsible", Label: "Responsible", Finds: "people", Offers: true,
 		Help: "Users or groups. They cannot release what this account uploads, as with their own uploads.",
 	}}
 }

@@ -253,7 +253,7 @@ type groupPage struct {
 }
 
 func newMember() picker {
-	return picker{Name: "who", Label: "Add a user or a directory group", Finds: "members", One: true}
+	return picker{Name: "who", Label: "Add a user or a directory group", Finds: "members", One: true, Offers: true}
 }
 
 func (u *ui) showGroup(v *visit) error {

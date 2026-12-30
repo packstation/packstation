@@ -45,7 +45,7 @@ func (e entry) Name() string {
 type picker struct {
 	Name   string // of the text field. What was chosen is sent as <Name>_chosen.
 	Label  string
-	Finds  string // groups, audience: groups that can get a file, users, all, people: all without service accounts, readers: whoever can get a file, or members: whoever can be in a group of Packstation
+	Finds  string // groups, audience: groups that can get a file, users, actors: users in a filter, all, people: all without service accounts, readers: whoever can get a file, or members: whoever can be in a group of Packstation
 	One    bool
 	Help   string
 	Text   string
@@ -55,7 +55,7 @@ type picker struct {
 }
 
 func (p *picker) mixed() bool {
-	return !slices.Contains([]string{"groups", "audience", "users"}, p.Finds)
+	return !slices.Contains([]string{"groups", "audience", "users", "actors"}, p.Finds)
 }
 
 // readPicker reads what was chosen. Text that was typed but not chosen counts if it names exactly one entry.
@@ -73,7 +73,7 @@ func (v *visit) readPicker(p *picker) error {
 	if p.Text == "" || p.One && len(p.Chosen) > 0 {
 		return nil
 	}
-	found, err := v.find(p.Finds, p.Text)
+	found, _, err := v.find(p.Finds, p.Text)
 	if err != nil {
 		return err
 	}
@@ -111,24 +111,31 @@ func (v *visit) ownGroups() (own []entry) {
 	return own
 }
 
-// find searches groups and users. For groups alone, it also offers a name that is not known yet.
-func (v *visit) find(what, text string) ([]entry, error) {
+// find searches groups and users, and reports whether the API has more. For groups alone, it also offers a name that is not known yet.
+// Without a text, groups come by name, and users by when they were here last.
+func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 	if what == "audience" && text == "" {
-		return v.ownGroups(), nil
+		return v.ownGroups(), false, nil
 	}
-	var found []entry
-	if len([]rune(text)) >= 2 { // the API needs two characters
-		q := "?" + url.Values{"q": {text}, "limit": {"200"}}.Encode()
-		if what != "users" {
+	if len([]rune(text)) >= 2 || text == "" && v.me.can("access:manage") { // the API searches for two characters, and lists everybody for admins only
+		ask := url.Values{"limit": {"200"}}
+		if text != "" {
+			ask.Set("q", text)
+		} else if what != "members" { // the API cannot leave out the groups of Packstation, so more are needed there
+			ask.Set("limit", "50")
+		}
+		if what != "users" && what != "actors" {
 			var groups struct {
 				Items []struct {
 					group
 					Seen bool `json:"seen"`
 				} `json:"items"`
+				Next *string `json:"next_cursor"`
 			}
-			if err := v.call(http.MethodGet, "/api/v1/groups"+q, nil, &groups); err != nil {
-				return nil, err
+			if err := v.call(http.MethodGet, "/api/v1/groups?"+ask.Encode(), nil, &groups); err != nil {
+				return nil, false, err
 			}
+			more = groups.Next != nil
 			for _, g := range groups.Items {
 				// Everyone has a row of their own on the page of the roles, and groups of Packstation cannot be members.
 				if g.Name == everyone && what != "audience" && what != "readers" || what == "members" && strings.HasPrefix(g.Name, localGroup) {
@@ -150,15 +157,17 @@ func (v *visit) find(what, text string) ([]entry, error) {
 		}
 		if what != "groups" && what != "audience" {
 			var users struct {
-				Items []user `json:"items"`
+				Items []user  `json:"items"`
+				Next  *string `json:"next_cursor"`
 			}
-			if err := v.call(http.MethodGet, "/api/v1/users"+q, nil, &users); err != nil {
-				return nil, err
+			if what == "people" {
+				ask.Set("source", "people")
 			}
+			if err := v.call(http.MethodGet, "/api/v1/users?"+ask.Encode(), nil, &users); err != nil {
+				return nil, false, err
+			}
+			more = more || users.Next != nil
 			for _, p := range users.Items {
-				if what == "people" && p.Source.ID == service {
-					continue
-				}
 				found = append(found, entry{ID: p.ID, Title: visible(p.Name), Email: visible(p.Email), Source: p.Source})
 			}
 		}
@@ -178,28 +187,33 @@ func (v *visit) find(what, text string) ([]entry, error) {
 	if what == "groups" && text != "" && text != everyone && !slices.ContainsFunc(found, func(e entry) bool { return e.ID == text }) {
 		found = append(found, entry{Group: true, ID: text, Title: visible(text), Unseen: true, Exact: true})
 	}
-	return found, nil
+	return found, more, nil
 }
 
 // showFound answers a search box with the entries that match.
 func (u *ui) showFound(v *visit) error {
 	q := v.r.URL.Query()
 	what := q.Get("in")
-	if !slices.Contains([]string{"groups", "audience", "users", "all", "people", "members", "readers"}, what) {
+	if !slices.Contains([]string{"groups", "audience", "users", "actors", "all", "people", "members", "readers"}, what) {
 		what = "all"
 	}
-	found, err := v.find(what, strings.TrimSpace(q.Get("q")))
+	found, more, err := v.find(what, strings.TrimSpace(q.Get("q")))
 	if err != nil {
 		return err
 	}
-	const most = 20 // the exact name comes last and always stays
-	if n := len(found); n > most {
-		last := found[n-1]
-		if found = found[:most]; last.Exact {
-			found = append(found, last)
-		}
+	most, shown := 50, map[bool]int{}
+	if (&picker{Finds: what}).mixed() {
+		most = 25 // of each, so that many groups do not hide the users
 	}
-	if what != "audience" && what != "readers" { // who uploads or releases cannot read the grants, and does not need them
+	found = slices.DeleteFunc(found, func(e entry) bool {
+		if e.Exact { // it always stays
+			return false
+		}
+		shown[e.Group]++
+		return shown[e.Group] > most
+	})
+	more = more || shown[true] > most || shown[false] > most
+	if what != "audience" && what != "readers" && what != "actors" { // who uploads, releases or reads the audit cannot read the grants, and does not need them
 		grants, err := v.grants()
 		if err != nil {
 			return err
@@ -208,7 +222,10 @@ func (u *ui) showFound(v *visit) error {
 			u.markOwn(&found[i], grants)
 		}
 	}
-	return v.write(http.StatusOK, "grant", "options", found)
+	return v.write(http.StatusOK, "grant", "options", struct {
+		Found []entry
+		More  bool
+	}{found, more})
 }
 
 // markOwn notes which extra rights e has already, for the ticks in the form. It leaves out a leftover, which the API deletes with the

@@ -330,7 +330,7 @@ func (u *ui) showFile(v *visit) error {
 	case q.Has("revoke"):
 		d.Revoke = &reasonForm{}
 	case q.Has("release"):
-		d.Form = u.newReleaseForm()
+		d.Form = u.newReleaseForm(v)
 	}
 	return u.drawFile(v, http.StatusOK, d)
 }

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -322,6 +323,49 @@ func TestTickOfAnExtraRight(t *testing.T) {
 	}
 }
 
+// Before something is typed, users come as the API has them, those who were here last first. Many groups do not hide them.
+func TestFindOffers(t *testing.T) {
+	list := func(item string, n int, next string) string {
+		var all []string
+		for i := range n {
+			all = append(all, fmt.Sprintf(item, i))
+		}
+		return `200 {"next_cursor":` + next + `,"items":[` + strings.Join(all, ",") + `]}`
+	}
+	const aGroup, aPerson = `{"name":"team-%02d","seen":true}`, `{"id":"u-%02[1]d","name":"Person %02[1]d","source":"https://sso"}`
+	for name, tt := range map[string]struct {
+		in, groups, users string
+		shown             [2]int // groups, users
+		more              bool
+	}{
+		"both":            {"people", list(aGroup, 50, `"c"`), list(aPerson, 50, `"c"`), [2]int{25, 25}, true},
+		"many groups":     {"people", list(aGroup, 26, "null"), list(aPerson, 3, "null"), [2]int{25, 3}, true},
+		"few":             {"people", list(aGroup, 25, "null"), list(aPerson, 25, "null"), [2]int{25, 25}, false},
+		"users":           {"users", "", list(aPerson, 50, `"c"`), [2]int{0, 50}, true},
+		"all users":       {"users", "", list(aPerson, 50, "null"), [2]int{0, 50}, false},
+		"groups":          {"groups", list(aGroup, 50, `"c"`), "", [2]int{50, 0}, true},
+		"members, groups": {"members", list(`{"name":"local:%02d","seen":true}`, 30, "null"), list(aPerson, 2, "null"), [2]int{0, 2}, false},
+	} {
+		groups, users := "?limit=50", "?limit=50"
+		switch tt.in {
+		case "people":
+			users += "&source=people"
+		case "members":
+			groups, users = "?limit=200", "?limit=200"
+		}
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: noGrants, findGroups + groups: tt.groups, findUsers + users: tt.users})
+		page := ask(h, "GET", "/access/find?in="+tt.in+"&q=").Body.String()
+		if got := [2]int{strings.Count(page, `data-title="team-`), strings.Count(page, `data-title="Person `)}; got != tt.shown || strings.Contains(page, "data-more") != tt.more {
+			t.Errorf("%s: %d groups and users, more: %v", name, got, !tt.more)
+		}
+	}
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: noGrants, findGroups + "?limit=50": noGrants, findUsers + "?limit=50": `200 {"items":[{"id":"u-2","name":"Zoe"},{"id":"u-1","name":"Ada"}]}`})
+	page := ask(h, "GET", "/access/find?in=all&q=").Body.String()
+	if zoe := strings.Index(page, "Zoe"); zoe < 0 || zoe > strings.Index(page, "Ada") {
+		t.Errorf("not in the order of the API: %s", page)
+	}
+}
+
 func TestFind(t *testing.T) {
 	h, f, _ := newUI(t, map[string]string{
 		"GET /api/v1/me": anAdmin, listGrants: grants(g("g-7", "self_release", "ops", "")),
@@ -346,6 +390,24 @@ func TestFind(t *testing.T) {
 	for _, r := range f.got[asked:] {
 		if r.URL.Path == "/api/v1/groups" {
 			t.Error("asks the API for one character, which it refuses")
+		}
+	}
+	h, f, _ = newUI(t, map[string]string{"GET /api/v1/me": aReleaser})
+	ask(h, "GET", "/access/find?in=readers&q=")
+	for _, r := range f.got {
+		if r.URL.Path == "/api/v1/groups" || r.URL.Path == "/api/v1/users" {
+			t.Error("asks for everybody without the right to see them")
+		}
+	}
+	// Who only reads the audit may not see the grants.
+	h, f, _ = newUI(t, map[string]string{"GET /api/v1/me": `200 {"id":"u-3","name":"Ida","permissions":["audit:read"]}`, "GET /api/v1/events": noGrants, listGrants: "403 " + refused, findGroups: "403 " + refused, findUsers + "?limit=200&q=ops": `200 {"items":[{"id":"u-1","name":"Ops","source":"https://sso"}]}`})
+	has(t, "audit", ask(h, "GET", "/audit").Body.String(), `data-suggests="actors"`)
+	if w := ask(h, "GET", "/access/find?in=actors&q=ops"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `data-title="Ops"`) {
+		t.Errorf("in the audit: %d %s", w.Code, w.Body)
+	}
+	for _, r := range f.got {
+		if r.URL.Path == "/api/v1/grants" || r.URL.Path == "/api/v1/groups" {
+			t.Errorf("in the audit: asks for %s", r.URL.Path)
 		}
 	}
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser})

@@ -192,7 +192,7 @@ With the API:
 ## Search
 
 - **Filename or full SHA-256:** a part of the filename, or all 64 characters of the SHA-256. Spaces in the SHA-256 are ignored.
-- **Uploaded by:** a part of the name or username of the uploader, or of the name of one of their groups at the time of the upload. At least 2 characters. An email address must be complete.
+- **Uploaded by:** a part of the name or username of the uploader, or of the name of one of their groups at the time of the upload. At least 2 characters. An email address must be complete. Choose a user from the list to find only their files.
 
 On a phone, the uploader and the state are under **More filters**.
 
