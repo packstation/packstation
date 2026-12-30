@@ -286,7 +286,7 @@ func (r role) Mark() string {
 	return ""
 }
 
-// Kind is the mark on the page of the role itself. The extra rights and unknown roles have none.
+// Kind is the mark on the page Roles and on that of the role itself. The extra rights and unknown roles have none.
 func (r role) Kind() string {
 	if !r.Custom && !r.Risk && r.place < len(defaultRoles()) {
 		return "Default"

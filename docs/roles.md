@@ -29,7 +29,7 @@ Only grants of the same group or user count:
 
 ## Manage roles in the browser
 
-Open **Administration > Roles**. The page lists the roles and who has them. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+Open **Administration > Roles**. The page lists the roles and how many groups and users have each of them. Select a role to see who has it. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
 - **Assign Role** creates a grant for a group or a user.
 - **To revoke grants,** select the role and then **Edit**. Select the bin next to each grant, then **Save**. Other grants of the group or user stay.
