@@ -201,10 +201,12 @@ func TestListSubmissions(t *testing.T) {
 	if a := call(t, h, admin, "GET", submissions+"/"+a2, ""); a.body["upload"] != nil || a.body["state_reason"] != "because" || fmt.Sprint(a.body["object"]) != "map[bytes:5 deleted_at:<nil> digest:map[algorithm:sha256 value:"+digest+"] id:obj_1]" {
 		t.Errorf("a stored file: %s", a.Body)
 	}
-	for _, order := range []string{"newest", "oldest"} {
+	for _, tt := range []struct{ who, order, want string }{
+		{admin, "newest", "e1 a2 a1"}, {admin, "oldest", "a1 a2 e1"}, {"ada:staff", "newest", "a2 a1"}, {"eve:staff", "oldest", "e1"}, {"kim:some", "oldest", "e1"},
+	} {
 		var got []string
 		for cursor, i := "", 0; i < 4; i++ {
-			page := call(t, h, admin, "GET", submissions+"?limit=1&order="+order+cursor, "")
+			page := call(t, h, tt.who, "GET", submissions+"?limit=1&order="+tt.order+cursor, "")
 			got = append(got, names(page, "id"))
 			next, _ := page.body["next_cursor"].(string)
 			if next == "" {
@@ -212,11 +214,8 @@ func TestListSubmissions(t *testing.T) {
 			}
 			cursor = "&cursor=" + next
 		}
-		if order == "oldest" {
-			slices.Reverse(got)
-		}
-		if short.Replace(strings.Join(got, " ")) != "e1 a2 a1" {
-			t.Errorf("%s first, one at a time: %v", order, got)
+		if short.Replace(strings.Join(got, " ")) != tt.want {
+			t.Errorf("%s, %s first, one at a time: %v, want %s", tt.who, tt.order, got, tt.want)
 		}
 	}
 	for who, want := range map[string][3]float64{admin + "|": {1, 1, 1}, "ada:staff|": {1, 1, 0}, "eve:staff|": {0, 0, 1}, "ada:staff|?releasable=true": {0, 0, 0}, "kim:some|?releasable=true": {0, 0, 1}} {

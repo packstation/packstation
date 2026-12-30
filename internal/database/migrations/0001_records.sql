@@ -310,6 +310,7 @@ CREATE INDEX ON submissions (created_at, id);
 CREATE INDEX ON submissions (uploader, created_at, id);
 CREATE INDEX ON submissions (state);
 CREATE INDEX ON submissions (uploader) WHERE state NOT IN ('RELEASED', 'REJECTED', 'CANCELLED', 'REVOKED', 'EXPIRED'); -- to count open ones
+CREATE INDEX ON submissions (created_at, id) WHERE state NOT IN ('RELEASED', 'REJECTED', 'CANCELLED', 'REVOKED', 'EXPIRED'); -- to list open ones
 CREATE EXTENSION IF NOT EXISTS pg_trgm; -- finds part of a filename with an index
 CREATE INDEX ON submissions USING gin (filename gin_trgm_ops);
 

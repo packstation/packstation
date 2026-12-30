@@ -2,6 +2,7 @@
 package submission
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -290,7 +291,7 @@ func Known(ctx context.Context, tx pgx.Tx, a *workflow.Audience) error {
 // Read returns a submission as user sees it, or ErrNotFound.
 func (m *Submissions) Read(ctx context.Context, db querier, user access.User, id string) (Submission, error) {
 	args := pgx.NamedArgs{"id": id}
-	all, err := m.read(ctx, db, user, pgx.QueryExecModeCacheStatement, args, "s.id = @id")
+	all, err := m.read(ctx, db, user, args, "s.id = @id")
 	if err != nil {
 		return Submission{}, err
 	}
@@ -341,7 +342,7 @@ func (s Submission) Position() Position { return Position{s.CreatedAt, s.ID} }
 // List returns submissions that user can see. after is nil for the first page.
 func (m *Submissions) List(ctx context.Context, user access.User, f Filter, after *Position, limit int) ([]Submission, error) {
 	args := pgx.NamedArgs{"limit": limit}
-	where := []string{"true"}
+	from, where := "submissions s", []string{user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)}
 	add := func(condition, name string, value any) { where, args[name] = append(where, condition), value }
 	if len(f.States) > 0 {
 		add("s.state = ANY (@states)", "states", f.States)
@@ -353,6 +354,7 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 		add("s.filename ILIKE @filename", "filename", database.Contains(f.Filename))
 	}
 	if f.Digest != "" {
+		from += " JOIN objects o ON o.submission_id = s.id"
 		add("o.digest = @digest", "digest", f.Digest)
 	}
 	if f.UploaderGroup != "" {
@@ -379,7 +381,20 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 		args["after_time"], args["after_id"] = after.Time, after.ID
 		where = append(where, "(s.created_at, s.id) "+next+" (@after_time, @after_id)")
 	}
-	return m.read(ctx, m.DB, user, database.OwnPlan, args, strings.Join(where, " AND ")+" ORDER BY s.created_at "+order+", s.id "+order+" LIMIT @limit")
+	// Only the IDs. With all columns, PostgreSQL expects the checks of rights to cost so much that it joins the other tables
+	// without their indexes, and compares each submission with every object.
+	rows, err := m.DB.Query(ctx, "SELECT s.id FROM "+from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY s.created_at "+order+", s.id "+order+" LIMIT @limit", database.OwnPlan, args)
+	if err != nil {
+		return nil, fmt.Errorf("list submissions: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list submissions: %w", err)
+	}
+	// The filters are not checked again: a page without a submission that has changed in between would look like the last page.
+	all, err := m.read(ctx, m.DB, user, pgx.NamedArgs{"ids": ids}, "s.id = ANY (@ids)")
+	slices.SortFunc(all, func(a, b Submission) int { return cmp.Compare(slices.Index(ids, a.ID), slices.Index(ids, b.ID)) })
+	return all, err
 }
 
 // Count returns how many submissions user can see in each of these states, or in every state without any.
@@ -413,7 +428,7 @@ func (m *Submissions) Count(ctx context.Context, user access.User, states []stri
 }
 
 // read returns the submissions that fit a condition and that user can see.
-func (m *Submissions) read(ctx context.Context, db querier, user access.User, mode pgx.QueryExecMode, args pgx.NamedArgs, condition string) ([]Submission, error) {
+func (m *Submissions) read(ctx context.Context, db querier, user access.User, args pgx.NamedArgs, condition string) ([]Submission, error) {
 	args["keep"] = m.KeepFinished.Seconds()
 	args["keep_waiting"] = m.KeepWaiting.Seconds()
 	args["me"] = user.ID
@@ -436,7 +451,7 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, mo
 				FROM jobs j JOIN authorizations a ON a.id = j.authorization_id JOIN evaluations e ON e.id = a.evaluation_id
 				WHERE s.state IN ('RELEASING', 'RELEASE_FAILED') AND j.submission_id = s.id ORDER BY j.seq DESC LIMIT 1
 			) z ON true
-		WHERE `+user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)+" AND "+condition, mode, args)
+		WHERE `+user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)+" AND "+condition, args)
 	if err != nil {
 		return nil, fmt.Errorf("read submissions: %w", err)
 	}
