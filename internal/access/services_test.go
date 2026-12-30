@@ -206,7 +206,7 @@ func releasable(t *testing.T, db *pgxpool.Pool, u User) string {
 			got = append(got, s.ID)
 		}
 		slices.Sort(got)
-		counts, err := uploads.Count(t.Context(), u, nil, true, true)
+		counts, _, err := uploads.Count(t.Context(), u, nil, true, true, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -10,7 +10,7 @@ import (
 const (
 	aReleaser = `200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read-own","submissions:read","submissions:retry","submissions:release","submissions:reject"],"limits":[]}`
 	aLimited  = `200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read-own","submissions:read","submissions:retry","submissions:release","submissions:reject"],"limits":[{"permissions":["submissions:read","submissions:retry","submissions:release","submissions:reject"],"uploads_from":{"groups":[{"id":"grp_2","name":"finance","display_name":null}],"users":[{"id":"usr_7","name":"Bo"}]}}]}`
-	counts    = "GET /api/v1/submissions/counts?include_own=true&releasable=true&state=PENDING_RELEASE&state=INSPECTION_FAILED&state=RELEASE_FAILED"
+	counts    = "GET /api/v1/submissions/counts?include_own=true&max=1000&releasable=true&state=PENDING_RELEASE&state=INSPECTION_FAILED&state=RELEASE_FAILED"
 	someCount = `200 {"counts":{"PENDING_RELEASE":3,"INSPECTION_FAILED":1,"RELEASE_FAILED":4}}`
 	toRelease = "GET /api/v1/submissions?include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE"
 	retries   = "GET /api/v1/submissions?include_own=true&limit=50&releasable=true&state=INSPECTION_FAILED&state=RELEASE_FAILED"
@@ -218,4 +218,60 @@ func TestCancelledSoon(t *testing.T) {
 		t.Errorf("%d files are cancelled soon, not 2: %s", n, page)
 	}
 	has(t, "retry", text(ask(h, "GET", "/queue/retry")), "Scan incomplete Cancelled in 2 h Ada")
+}
+
+// The numbers take longest when most files wait. The page must still show those.
+func TestQueueWithoutNumbers(t *testing.T) {
+	defer func(d time.Duration) { numbersWait = d }(numbersWait)
+	numbersWait = 10 * time.Millisecond
+	one := map[string]string{
+		"GET /api/v1/me": strings.Replace(aReleaser, `"submissions:reject"`, `"submissions:reject","releases:confirm-all"`, 1),
+		toRelease:        listOf(sub("sub_1", "PENDING_RELEASE", "a.bin", "")), retries: listOf(sub("sub_2", "RELEASE_FAILED", "b.bin", "")), allFiles: listOf(sub("sub_3", "RELEASED", "c.bin", "")),
+		listPaused: grants(rel("paused", `,"released_by":null`)), "GET /api/v1/restore": `200 {"restored_at":"2026-12-27T10:00:00Z"}`,
+	}
+	for what, answer := range map[string]string{"error": `500 {"code":"internal","message":"no","correlation_id":"req-1"}`, "time limit": `503 {"code":"unavailable","message":"no","correlation_id":"req-1"}`, "slow": ""} {
+		_, api, _ := newUI(t, one)
+		h := Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method+" "+r.URL.RequestURI() == counts && answer == "" {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(5 * time.Second):
+					t.Error("the page waits for the numbers")
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			api.ServeHTTP(w, r)
+		}), Options{Zone: time.UTC, Now: func() time.Time { return testNow }})
+		one[counts] = answer
+		for path, file := range map[string]string{"/queue": "a.bin", "/queue/retry": "b.bin", "/queue/all": "c.bin", "/queue/paused": "a.bin"} {
+			w := ask(h, "GET", path)
+			if has(t, what+path, text(w), "Waiting for release Needs a retry Paused All files", file); w.Code != http.StatusOK {
+				t.Errorf("%s, %s: %d", what, path, w.Code)
+			}
+		}
+		// Who confirms them all should know how many, also if that takes longer.
+		const question, exact = "/queue/paused?confirm=2026-12-27T10:00:00Z", "GET /api/v1/submissions/counts?max=1&releasable=true&state=RECEIVING"
+		one[exact] = `200 {"counts":{"RECEIVING":0},"more":[],"paused_releases":12}`
+		has(t, what, text(ask(h, "GET", question)), "Confirm 12 releases?")
+		delete(one, exact)
+		has(t, what, text(ask(h, "GET", question)), "Confirm all releases?")
+	}
+
+	for answer, want := range map[string]string{
+		`{"counts":{"PENDING_RELEASE":1000,"INSPECTION_FAILED":2,"RELEASE_FAILED":1},"more":["PENDING_RELEASE"]}`:          "Waiting for release 1000&#43; Needs a retry 3 All files",
+		`{"counts":{"PENDING_RELEASE":1000,"INSPECTION_FAILED":2,"RELEASE_FAILED":1000},"more":["RELEASE_FAILED"]}`:        "Waiting for release 1000 Needs a retry 1000&#43; All files",
+		`{"counts":{"PENDING_RELEASE":5,"INSPECTION_FAILED":1000,"RELEASE_FAILED":0},"more":["INSPECTION_FAILED"]}`:        "Waiting for release 5 Needs a retry 1000&#43; All files",
+		`{"counts":{"PENDING_RELEASE":0,"INSPECTION_FAILED":700,"RELEASE_FAILED":700},"more":[],"paused_releases":123456}`: "Waiting for release 0 Needs a retry 1000&#43; Paused 123456 All files",
+	} {
+		one[counts] = "200 " + answer
+		h, _, _ := newUI(t, one)
+		has(t, "numbers", text(ask(h, "GET", "/queue")), want)
+	}
+
+	one[counts], one["GET /api/v1/me"] = `401 `+noOne, `401 `+noOne
+	h, _, _ := newUI(t, one)
+	if w := ask(h, "GET", "/queue"); w.Code == http.StatusOK {
+		t.Errorf("not signed in: %d", w.Code)
+	}
 }

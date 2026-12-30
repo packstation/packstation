@@ -243,7 +243,13 @@ func (a *api) countSubmissions(w http.ResponseWriter, r *http.Request, c caller)
 	if slices.ContainsFunc(states, func(s string) bool { return !slices.Contains(workflow.Open, workflow.State(s)) }) {
 		return badRequest(fmt.Sprintf("Only files in these states can be counted: %s.", openStates))
 	}
-	counts, err := a.Submissions.Count(r.Context(), c.User, states, only, includeOwn)
+	most := 0
+	if value := r.URL.Query().Get("max"); value != "" {
+		if most, err = strconv.Atoi(value); err != nil || most < 1 || most > 10000 {
+			return badRequest("max must be a number from 1 to 10000.")
+		}
+	}
+	counts, more, err := a.Submissions.Count(r.Context(), c.User, states, only, includeOwn, most)
 	if err != nil {
 		return err
 	}
@@ -251,7 +257,7 @@ func (a *api) countSubmissions(w http.ResponseWriter, r *http.Request, c caller)
 	if err != nil {
 		return err
 	}
-	write(w, http.StatusOK, map[string]any{"counts": counts, "paused_releases": paused})
+	write(w, http.StatusOK, map[string]any{"counts": counts, "more": more, "paused_releases": paused})
 	return nil
 }
 

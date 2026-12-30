@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"slices"
@@ -129,6 +130,11 @@ const retryPath = "/queue/retry"
 
 var queueFields = []string{"file", "by", "state"}
 
+// The numbers on the tabs stop at numbersMax, and the page waits numbersWait for them.
+const numbersMax = 1000
+
+var numbersWait = 2 * time.Second
+
 func (u *ui) showQueue(v *visit) error { return u.drawQueue(v, http.StatusOK, queuePage{}) }
 
 func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
@@ -142,30 +148,39 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 
 	var found struct {
 		Counts map[string]int `json:"counts"`
+		More   []string       `json:"more"`
 		Paused int            `json:"paused_releases"`
 	}
-	count := url.Values{"releasable": {"true"}, "include_own": {"true"}} // only what the tabs show, because each file takes time
+	count := url.Values{"releasable": {"true"}, "include_own": {"true"}, "max": {strconv.Itoa(numbersMax)}} // only what the tabs show, because each file takes time
 	for _, t := range page.Tabs {
 		count["state"] = append(count["state"], t.states...)
 	}
-	if err := v.call(http.MethodGet, "/api/v1/submissions/counts?"+count.Encode(), nil, &found); err != nil {
-		return err
-	}
+	// The page also works without the numbers. They take longest when most files wait. An error that is not only about them comes
+	// back with the list.
+	ctx, stop := context.WithTimeout(v.r.Context(), numbersWait)
+	numbers := *v
+	numbers.r = v.r.WithContext(ctx)
+	known := numbers.call(http.MethodGet, "/api/v1/submissions/counts?"+count.Encode(), nil, &found) == nil
+	stop()
 	for i, t := range page.Tabs {
-		if t.All() {
+		if t.All() || !known {
 			continue
 		}
-		n := 0
+		n, more := 0, false
 		for _, state := range t.states {
-			n += found.Counts[state]
+			n, more = n+found.Counts[state], more || slices.Contains(found.More, state)
 		}
-		if t.paused {
-			n = found.Paused
+		switch {
+		case t.paused: // always exact
+			page.Tabs[i].Count = strconv.Itoa(found.Paused)
+		case more || n > numbersMax:
+			page.Tabs[i].Count = strconv.Itoa(numbersMax) + "+"
+		default:
+			page.Tabs[i].Count = strconv.Itoa(n)
 		}
-		page.Tabs[i].Count = strconv.Itoa(n)
 	}
 	page.Tab, page.Here = page.Tabs[at], v.r.URL.RequestURI()
-	page.Tabs = slices.DeleteFunc(page.Tabs, func(t queueTab) bool { return t.paused && !t.Current && found.Paused == 0 }) // most sites never see it
+	page.Tabs = slices.DeleteFunc(page.Tabs, func(t queueTab) bool { return t.paused && !t.Current && known && found.Paused == 0 }) // most sites never see it
 	if page.Tab.paused {
 		return u.showPaused(v, status, page)
 	}

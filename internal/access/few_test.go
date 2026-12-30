@@ -91,7 +91,10 @@ func TestListsWithSeveralLimits(t *testing.T) {
 							ids = append(ids, s.ID)
 						}
 						page, pageErr := submissions.List(t.Context(), u, f, nil, 2)
-						n, countErr := submissions.Count(t.Context(), u, nil, f.Releasable, f.IncludeOwn)
+						n, _, countErr := submissions.Count(t.Context(), u, nil, f.Releasable, f.IncludeOwn, 0)
+						if most, more, err := submissions.Count(t.Context(), u, nil, f.Releasable, f.IncludeOwn, 2); err != nil || most["PENDING_RELEASE"] != min(2, open[list]) || (len(more) == 1) != (open[list] > 2) {
+							t.Errorf("reads %s, releases %s: %s, counted up to 2: %v and more in %v (%v), want %d", read, rel, list, most, more, err, open[list])
+						}
 						check(list, ids, len(page), n["PENDING_RELEASE"], open[list], errors.Join(err, pageErr, countErr))
 					}
 					for list, f := range map[string]release.Filter{"releases": {}, "releasable releases": {Releasable: true}} {
@@ -238,6 +241,28 @@ func TestFilesInsideALimitComeFromAnIndex(t *testing.T) {
 	}
 }
 
+// reading returns one connection, and how many submissions it has read from the table.
+func reading(t *testing.T, db *pgxpool.Pool) (one *pgxpool.Pool, read func() int) {
+	t.Helper()
+	cfg := db.Config()
+	cfg.MaxConns = 1
+	one, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(one.Close)
+	return one, func() (n int) {
+		t.Helper()
+		if _, err := one.Exec(t.Context(), "SELECT pg_stat_force_next_flush()"); err != nil {
+			t.Fatal(err)
+		}
+		if err := one.QueryRow(t.Context(), "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_user_tables WHERE relname = 'submissions'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+}
+
 // My Parcels asks for the current files of a user. It must not read all files that they have ever uploaded.
 func TestCurrentFilesWithoutReadingTheOthers(t *testing.T) {
 	db := dbtest.New(t)
@@ -252,23 +277,7 @@ func TestCurrentFilesWithoutReadingTheOthers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg := db.Config()
-	cfg.MaxConns = 1 // which can say what it has read
-	one, err := pgxpool.NewWithConfig(t.Context(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer one.Close()
-	read := func() (n int) {
-		t.Helper()
-		if _, err := one.Exec(t.Context(), "SELECT pg_stat_force_next_flush()"); err != nil {
-			t.Fatal(err)
-		}
-		if err := one.QueryRow(t.Context(), "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_user_tables WHERE relname = 'submissions'").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
+	one, read := reading(t, db)
 	red := []Limit{{Groups: []string{"red"}}}
 	own := me.WithoutRights().WithScope(nil, SubmissionsReadOwn)
 	for name, tt := range map[string]struct {
@@ -307,6 +316,28 @@ func TestCurrentFilesWithoutReadingTheOthers(t *testing.T) {
 			// One that the user can't see must not take the place of another one: a short page is the last.
 			if page := list(2); strings.Count(page, ",") != min(1, strings.Count(tt.want, ",")) {
 				t.Errorf("%s, oldest first %t: a page of two has %q", name, oldest, page)
+			}
+		}
+	}
+}
+
+// With a maximum, the time must not grow with the number of open files.
+func TestCountStopsReading(t *testing.T) {
+	db := dbtest.New(t)
+	me, eve := identify(t, db, auth.Token{Subject: "me"}), identify(t, db, auth.Token{Subject: "eve"})
+	dbtest.AsOwner(t, db, `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+		SELECT i, $1, ARRAY['g' || i % 2], 'f', ARRAY['central'], now(), 'PENDING_RELEASE', now() FROM generate_series(1, 20000) i`, eve.ID)
+	dbtest.AsOwner(t, db, "ANALYZE submissions")
+	one, read := reading(t, db)
+	own := me.WithoutRights().WithScope(nil, SubmissionsReadOwn)
+	for name, u := range map[string]User{
+		"all files": own.WithScope(nil, SubmissionsRead, SubmissionsRelease), "half of them": own.WithScope([]Limit{{Groups: []string{"g1"}}}, SubmissionsRead, SubmissionsRelease),
+	} {
+		for _, includeOwn := range []bool{true, false} {
+			before := read()
+			counts, more, err := (&submission.Submissions{DB: one}).Count(t.Context(), u, nil, true, includeOwn, 100)
+			if n := read() - before; err != nil || counts["PENDING_RELEASE"] != 100 || len(more) != 1 || n > 1000 {
+				t.Errorf("%s, own ones too %t: read %d files for %v, more in %v (%v)", name, includeOwn, n, counts, more, err)
 			}
 		}
 	}

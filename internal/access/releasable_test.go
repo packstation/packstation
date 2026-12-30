@@ -137,7 +137,7 @@ func TestListAndFileAgree(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			counts, err := uploads.Count(t.Context(), u, nil, true, false)
+			counts, _, err := uploads.Count(t.Context(), u, nil, true, false, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
