@@ -602,7 +602,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 				s.Text = "" // the rows say it with the reason
 			}
 		case "EVALUATING":
-			if found := worst(done); i == ended && found != nil {
+			if found := f.deciding(done); i == ended && found != nil {
 				r := stop{Head: *found, Time: u.at(c.At)}
 				u.showScans(&r, done, true, full, f.undecided())
 				if e := f.Evaluation; full && f.State == "PENDING_RELEASE" && e != nil && e.ValidUntil != nil && len(r.Folded) > 0 {

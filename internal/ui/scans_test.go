@@ -180,6 +180,30 @@ func TestShowScans(t *testing.T) {
 	}
 }
 
+// The step of the scans is about the result that decided. It is not always the most serious one: each scanner has its own settings.
+func TestResultThatDecided(t *testing.T) {
+	const at = "2026-12-28T09:06:00Z"
+	by := func(scanner, code string) string {
+		return strings.Replace(decided(code, "null", ""), `"reason":{`, `"reason":{"scanner":"`+scanner+`",`, 1)
+	}
+	rejected := step("EVALUATING", "REJECTED", at, "policy", "")
+	const rows = " 28 Dec 2026, 10:06 acme Unsupported format clamav Suspicious"
+	for name, c := range map[string]struct{ state, evaluation, last, want string }{
+		"the less serious one":     {"REJECTED", by("acme", "unsupported"), rejected, "Unsupported format" + rows},
+		"the more serious one":     {"REJECTED", by("clamav", "suspicious"), rejected, "Suspicious" + rows},
+		"a person decides":         {"PENDING_RELEASE", by("clamav", "suspicious"), waits, "Suspicious" + rows},
+		"a rule":                   {"REJECTED", decided("rule", "no-exe", ""), rejected, "Suspicious" + rows},
+		"a result that is too old": {"REJECTED", by("acme", "evidence_too_old"), rejected, "Suspicious" + rows},
+		"not evaluated":            {"REJECTED", "", rejected, "Suspicious" + rows},
+	} {
+		h, _, _ := newUI(t, map[string]string{
+			"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", c.state, "a.bin", c.evaluation), itsHistory: grants(c.last, scanned, received, started), sameContent: noGrants,
+			itsScans: grants(aScan("acme", first, "finished", found("UNSUPPORTED", at, "")), aScan("clamav", first, "finished", found("SUSPICIOUS", at, ""))),
+		})
+		has(t, name, text(ask(h, "GET", "/files/sub_1")), "0a08 "+c.want)
+	}
+}
+
 func TestScanAgain(t *testing.T) {
 	file := func(state string) string { return "200 " + sub("sub_1", state, "a.bin", "") }
 	answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: file("INSPECTION_FAILED"), itsHistory: grants(failed, received, started), itsScans: grants(noAnswer), sameContent: noGrants, retryFile: file("QUARANTINED")}
