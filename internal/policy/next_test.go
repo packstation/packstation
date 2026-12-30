@@ -51,7 +51,7 @@ func TestCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule := func(groups string) string {
-		return head + "rules:\n  - {name: r, uploaderGroups: [staff], audienceGroups: [" + groups + "], destinations: [central], release: approval}\n"
+		return head + "rules:\n  - {name: r, from: {groups: [staff]}, to: {groups: [" + groups + "], destinations: [central]}, action: review}\n"
 	}
 	for _, document := range []string{First, rule("5f0c, 'local:team', 'local:everyone', nobody-was-here-yet, grp_ops")} {
 		if p, err := Check(t.Context(), db, document); err != nil || p == nil {
@@ -60,18 +60,18 @@ func TestCheck(t *testing.T) {
 	}
 	for document, want := range map[string]string{
 		strings.Replace(head, "deny", "x", 1):                            "suspicious",
-		strings.ReplaceAll(head, "clamav", "Clam"):                       "scanners.required[0]",
-		strings.ReplaceAll(head, "clamav", "cl am"):                      "scanners.required[0]",
-		rule("staff, 'local:none'"):                                      "rules[0].audienceGroups[1]: There is no such group of Packstation.",
-		rule("'local:gone'"):                                             "rules[0].audienceGroups[0]: A deleted group had this name",
-		rule("'local:Team'"):                                             "rules[0].audienceGroups[0]: After local:",
-		rule("'service:bot'"):                                            "rules[0].audienceGroups[0]: A name that starts with",
-		rule("research"):                                                 "rules[0].audienceGroups[0]: This is the display name",
-		rule("grp_ABCDEFGHIJKLMNOPQRSTUVWXYZ"):                           "rules[0].audienceGroups[0]: This is an ID",
-		strings.Replace(rule("staff"), "[staff]", "['local:none']", 1):   "rules[0].uploaderGroups[0]",
-		strings.Replace(rule("staff"), "[central]", "[central, lab]", 1): "rules[0].destinations[1]: There is no such destination.",
-		strings.Replace(rule("staff"), "[central]", "['Central']", 1):    "rules[0].destinations[0]: There is no such destination.",
-		head + "rules: [{name: a, release: deny}, {name: b, destinations: [lab], release: deny}]\n": "rules[1].destinations[0]: There is no such destination.",
+		strings.ReplaceAll(head, "clamav", "Clam"):                       "scanners.Clam: The name of a scanner has",
+		strings.ReplaceAll(head, "clamav", "cl am"):                      "scanners.cl am: The name of a scanner has",
+		rule("staff, 'local:none'"):                                      "rules[0].to.groups[1]: There is no such group of Packstation.",
+		rule("'local:gone'"):                                             "rules[0].to.groups[0]: A deleted group had this name",
+		rule("'local:Team'"):                                             "rules[0].to.groups[0]: After local:",
+		rule("'service:bot'"):                                            "rules[0].to.groups[0]: A name that starts with",
+		rule("research"):                                                 "rules[0].to.groups[0]: This is the display name",
+		rule("grp_ABCDEFGHIJKLMNOPQRSTUVWXYZ"):                           "rules[0].to.groups[0]: This is an ID",
+		strings.Replace(rule("staff"), "[staff]", "['local:none']", 1):   "rules[0].from.groups[0]",
+		strings.Replace(rule("staff"), "[central]", "[central, lab]", 1): "rules[0].to.destinations[1]: There is no such destination.",
+		strings.Replace(rule("staff"), "[central]", "['Central']", 1):    "rules[0].to.destinations[0]: There is no such destination.",
+		head + "rules: [{name: a, action: deny}, {name: b, to: {destinations: [lab]}, action: deny}]\n": "rules[1].to.destinations[0]: There is no such destination.",
 		"\xff\xfe" + First: "not UTF-8",
 	} {
 		p, err := Check(t.Context(), db, document)

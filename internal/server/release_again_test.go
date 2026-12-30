@@ -122,7 +122,7 @@ func TestReleaseAgain(t *testing.T) {
 
 // After a new scan, a person decides, also if the policy would release the file.
 func TestScanAnExpiredFile(t *testing.T) {
-	fast := strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1)
+	fast := strings.Replace(byHand, "default:", "rules: [{name: fast, to: {groups: [staff], users: true, destinations: [central]}, action: release}]\ndefault:", 1)
 	s := newScanning(t)
 	s.policy(fast)
 	id := s.stored()
@@ -147,7 +147,7 @@ func TestScanAnExpiredFile(t *testing.T) {
 	s.copied(id, "RELEASED")
 
 	s.over(id) // the retry records the end itself
-	s.policy(strings.Replace(byHand, "approval", "deny", 1))
+	s.policy(strings.Replace(byHand, "default: review", "default: deny", 1))
 	expect(t, "retry", s.retry("bob:leads", id), 200, "")
 	s.scan("CLEAN")
 	if got := s.state(id); got != "REJECTED" {
@@ -199,7 +199,7 @@ func TestReleaseAgainRefused(t *testing.T) {
 	refused("the uploader", s.again("ada:staff", id, toStaff, ""), 403, "forbidden")
 	refused("a releaser of others", s.again("kim:some", id, toStaff, ""), 404, "not_found")
 	refused("the audience", s.again("eve:staff", id, toStaff, ""), 404, "not_found")
-	s.policy(strings.Replace(byHand, "default:", "rules: [{name: never, audienceGroups: [external], release: deny}]\ndefault:", 1))
+	s.policy(strings.Replace(byHand, "default:", "rules: [{name: never, to: {groups: [external]}, action: deny}]\ndefault:", 1))
 	expect(t, "new policy", s.again("bob:leads", id, toStaff, ""), 409, "evaluation_outdated")
 	refused("policy", s.again("bob:leads", id, `{"groups":["external"]}`, ""), 422, "policy_denied")
 	if n := s.value("SELECT count(*) FROM releases"); n != "1" {

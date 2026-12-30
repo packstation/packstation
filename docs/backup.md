@@ -287,7 +287,7 @@ jq -c --arg since "$since" 'select(.time >= $since and .result == "ok"
 
 **Without exported events,** revoke all tokens of service accounts, create new setup codes for all local users, and check roles, groups and workers.
 
-**If your policy releases files automatically,** Packstation no longer knows which files were refused after the backup. If someone uploads one again, a rule could release it. Either change these rules to `approval`, or add the refused files to the database again. Packstation stores the SHA-256 of each. Run this in the same terminal, because it uses `since` from above:
+**If your policy releases files automatically,** Packstation no longer knows which files were refused after the backup. If someone uploads one again, a rule could release it. Either change these rules to `action: review`, or add the refused files to the database again. Packstation stores the SHA-256 of each. Run this in the same terminal, because it uses `since` from above:
 
 ```bash
 # 1. Write the SHA-256 of each refused file to refused.txt

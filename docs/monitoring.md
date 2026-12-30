@@ -137,7 +137,7 @@ groups:
         annotations: {summary: "Audit events are not exported"}
 ```
 
-- **Signatures:** the default policy does not accept a scan with signatures older than 48 hours. With older ones, files wait. If you change `scanners.maxSignatureAge.clamav`, change the alert too.
+- **Signatures:** the default policy does not accept a scan with signatures older than 48 hours. With older ones, files wait. If you change `scanners.clamav.maxSignatureAge`, change the alert too.
 - **Certificates:** a worker renews its certificate 10 days before the end, so an alert means that the renewal fails. See [Replace the CA](workers.md#replace-the-ca) for the CA.
 - **Cleanup:** if it keeps failing, old files are not deleted and the storage fills up. The log shows the reason. In [restore mode](backup.md#restore), nothing is deleted, so this alert fires too.
 - **Own uploads:** if users must never be able to release their own uploads, also alert on `packstation_self_release_grants > 0`.

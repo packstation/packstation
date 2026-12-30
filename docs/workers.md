@@ -186,7 +186,7 @@ In HTML and script files above 500 MB, ClamAV does not detect obfuscated code.
 | Joined | `ready` | The scanner gets scans |
 | Scanner not ready | `not_ready` | ClamAV is loading, down or failed its test, or the worker pauses because its last scans failed. The log of the worker has the reason. |
 | Signatures too old | `signatures_too_old` | The signatures are older than `maxSignatureAge` in the [policy](policy.md). Files wait until they are updated. |
-| Signatures without a date | `signatures_undated` | The scanner does not report the age of its signatures. It only gets scans if `maxSignatureAge` is `ignore`. |
+| Signatures without a date | `signatures_undated` | The scanner does not report the age of its signatures. It only gets scans if its `maxSignatureAge` is `any`. |
 
 ## Replace a join token
 

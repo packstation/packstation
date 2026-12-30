@@ -2,7 +2,7 @@
 
 The policy decides what happens to a file after its scan: it is rejected, released, or waits in [Shipments](release-queue.md) for a releaser. It is a YAML document. Packstation keeps every version.
 
-To change the policy, you need the `security_officer` or `admin` role. If the document contains a rule with `release: automatic`, a security officer also needs [`automatic_release`](roles.md), even if the rule was there before.
+To change the policy, you need the `security_officer` or `admin` role. If the document contains a rule with `action: release`, a security officer also needs [`automatic_release`](roles.md), even if the rule was there before.
 
 ## Settings
 
@@ -10,26 +10,29 @@ A new installation starts with this policy:
 
 ```yaml
 scanners:
-  required: [clamav]
-  maxEvidenceAge: 72h
-  maxSignatureAge:
-    clamav: 48h
-suspicious: deny
-unknown: deny
-default: approval
-expireAfter: 24h
+  clamav:
+    maxSignatureAge: 2d
+    maxResultAge: 3d
+    suspicious: deny
+    unknown: deny
+default: review
+expireAfter: 1d
 ```
 
 | Setting | Description |
 |---|---|
-| `scanners.required` | Scanners that must have scanned the file. The names must match those of your [workers](workers.md). |
-| `scanners.maxEvidenceAge` | Maximum age of a scan result. After that, the file is scanned again before a release. |
-| `scanners.maxSignatureAge` | For each required scanner, the maximum age of its signatures at the time of the scan, or `ignore`. While the signatures are older, files wait. |
-| `suspicious` | For files with the result Suspicious: `deny`, or `review` to let a releaser decide |
-| `unknown` | The same for files that were not fully scanned |
+| `scanners` | One block for each scanner that must have scanned the file. The names must match those of your [workers](workers.md). |
+| `scanners.NAME.maxSignatureAge` | Maximum age of its signatures at the time of the scan, or `any`. While the signatures are older, files wait. |
+| `scanners.NAME.maxResultAge` | Maximum age of a scan result. After that, the file is scanned again before a release. |
+| `scanners.NAME.suspicious` | For files with the result Suspicious: `deny`, or `review` to let a releaser decide |
+| `scanners.NAME.unknown` | The same for files that were not fully scanned |
 | `rules` | Optional, see [Rules](#rules) |
-| `default` | If no rule matches: `approval` or `deny` |
-| `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `87600h` (10 years). A long time doesn't make Packstation an archive: [keep the original](backup.md#backup). |
+| `default` | If no rule matches: `review` or `deny` |
+| `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `3650d` (10 years). A long time doesn't make Packstation an archive: [keep the original](backup.md#backup). |
+
+Times are whole days such as `3d`, or hours and minutes such as `36h` or `1h30m`. The maximum is `3650d`.
+
+With several scanners, `maxResultAge`, `suspicious` and `unknown` must be the same for all of them for now.
 
 Files with the result `MALICIOUS` are always rejected, as soon as one scanner finds malware, without waiting for the others. The results of the other scanners are then missing. After a false alarm, the file has to be uploaded again, because Packstation [deletes it within an hour](files.md#files-with-malware), unless `uploads.keepMalware` is set.
 
@@ -40,29 +43,32 @@ This example never releases files to `/external`, and releases uploads from `/bu
 ```yaml
 rules:
   - name: never-external
-    audienceGroups: [/external]
-    release: deny
+    to:
+      groups: [/external]
+    action: deny
   - name: builds
-    uploaderGroups: [/build]
-    audienceGroups: [/qa]
-    destinations: [central]
-    release: automatic
+    from:
+      groups: [/build]
+    to:
+      groups: [/qa]
+      destinations: [central]
+    action: release
 ```
 
 | Field | Matches |
 |---|---|
-| `uploaderGroups` | Uploads from a member of one of these groups. Without it, all uploads. See also [Several identity providers](#several-identity-providers). |
-| `audienceGroups` | Files for these groups |
-| `users: true` | Files for individual users |
-| `uploader: true` | Files for the uploader |
-| `destinations` | Release destinations, currently only `central` |
+| `from.groups` | Uploads from a member of one of these groups. Without `from`, all uploads. See also [Several identity providers](#several-identity-providers). |
+| `to.groups` | Files for these groups |
+| `to.users: true` | Files for individual users |
+| `to.uploader: true` | Files for the uploader |
+| `to.destinations` | Release destinations, currently only `central` |
 
-`release` is `automatic`, `approval` or `deny`:
+`action` is `release`, `review` or `deny`:
 
-- **`deny`** matches if any part of the audience is in the rule, or if a group shares members with a group in the rule. Packstation checks these rules first, also when a releaser releases a file.
-- **`automatic` and `approval`** match only if the rule lists the whole audience. The first one that matches applies. Both need `destinations` and an audience.
+- **`deny`** rejects the file. It matches if any part of the audience is in the rule, or if a group shares members with a group in the rule. Without `to`, it matches every audience. Packstation checks these rules first, also when a releaser releases a file.
+- **`release`** releases the file without a releaser, and **`review`** lets a releaser decide. They match only if the rule lists the whole audience. The first one that matches applies. Both need an audience and `destinations` in `to`.
 
-`automatic` only applies to clean files. These files always need an approval:
+`release` only applies to clean files. These files always need an approval:
 
 - A file that was released before, for example if its release has expired. This is about the same submission, not about a new upload of the same content.
 - A file that is older than a [restore](backup.md#restore).
@@ -84,11 +90,11 @@ A group of a replaced directory has the same effect, also as a member of a Packs
 
 With [several identity providers](sign-in.md#several-identity-providers), a new provider must not get automatic releases by accident:
 
-- **An `automatic` rule needs `uploaderGroups`** without `local:everyone`. Otherwise the file waits for a releaser, who sees the reason on its page.
-- **A `deny` rule for all uploads has no `uploaderGroups`.** With `local:everyone`, it doesn't apply to users of a provider with `everyone: false`.
-- **Groups belong to one provider.** To deny uploads of a team that has accounts at two providers, add the group of each one to `uploaderGroups`.
+- **A rule with `action: release` needs `from`,** without `local:everyone`. Otherwise the file waits for a releaser, who sees the reason on its page.
+- **A `deny` rule for all uploads has no `from`.** With `local:everyone`, it doesn't apply to users of a provider with `everyone: false`.
+- **Groups belong to one provider.** To deny uploads of a team that has accounts at two providers, add the group of each one to `from.groups`.
 
-Before you add a provider, check the rules with `local:everyone` in `uploaderGroups`. With one provider, such a `deny` rule applies to all its users. With a second one, it only applies to local users and to the users of providers with `everyone: true`.
+Before you add a provider, check the rules with `local:everyone` in `from.groups`. With one provider, such a `deny` rule applies to all its users. With a second one, it only applies to local users and to the users of providers with `everyone: true`.
 
 ## Change the policy
 
@@ -131,7 +137,7 @@ The draft only exists on this page. If you leave the page, it is lost. If anothe
 
 | Response | What to do |
 |---|---|
-| `403 automatic_release` | The document has a rule with `release: automatic`, and you don't have the `automatic_release` or `admin` role. Nothing was saved. |
+| `403 automatic_release` | The document has a rule with `action: release`, and you don't have the `automatic_release` or `admin` role. Nothing was saved. |
 | `409 policy_outdated` | Another user saved a version in the meantime. Start again with step 1. |
 | `422 invalid` | Fix the problems in `fields`. The current policy stays in force. |
 | `503 unavailable` | Nothing was saved. Try again. |

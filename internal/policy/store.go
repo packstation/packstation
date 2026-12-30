@@ -151,21 +151,21 @@ func Check(ctx context.Context, db Reader, document string) (*Policy, error) {
 		return nil, err
 	}
 	var e InvalidError
-	for i, s := range p.Scanners.Required {
+	for _, s := range p.Scanners() {
 		if !component.ValidName(s) {
-			e.add(fmt.Sprintf("scanners.required[%d]", i), "The name of a scanner has 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and starts with a letter or digit.")
+			e.add("scanners."+s, "The name of a scanner has 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen, and starts with a letter or digit.")
 		}
 	}
 	for i, r := range p.Rules {
 		for j, name := range r.Destinations {
 			if name != access.Central {
-				e.add(fmt.Sprintf("rules[%d].destinations[%d]", i, j), "There is no such destination.")
+				e.add(fmt.Sprintf("rules[%d].to.destinations[%d]", i, j), "There is no such destination.")
 			}
 		}
 		for _, list := range []struct {
 			field string
 			names []string
-		}{{"uploaderGroups", r.UploaderGroups}, {"audienceGroups", r.AudienceGroups}} {
+		}{{"from.groups", r.UploaderGroups}, {"to.groups", r.AudienceGroups}} {
 			for j, name := range list.names {
 				wrong, err := access.NameProblem(ctx, db, name)
 				if err != nil {
@@ -255,7 +255,7 @@ func ReadProgress(ctx context.Context, db Reader) (p Progress, err error) {
 func (p *Policy) WithoutWorker(ctx context.Context, db Reader) (missing []string, err error) {
 	err = db.QueryRow(ctx, `
 		SELECT ARRAY(SELECT scanner FROM unnest($1::text[]) WITH ORDINALITY r (scanner, n)
-			WHERE NOT EXISTS (SELECT FROM components WHERE removed_at IS NULL AND scanner = ANY (scanners)) ORDER BY n)`, p.Scanners.Required).Scan(&missing)
+			WHERE NOT EXISTS (SELECT FROM components WHERE removed_at IS NULL AND scanner = ANY (scanners)) ORDER BY n)`, p.Scanners()).Scan(&missing)
 	if err != nil {
 		return nil, fmt.Errorf("find scanners without a worker: %w", err)
 	}
@@ -289,7 +289,7 @@ func (p *Policy) denied(unknown []access.UnknownGroup) []RuleGroup {
 	all := []RuleGroup{}
 	for _, r := range p.Rules {
 		for _, u := range unknown {
-			if r.Release == deny && r.names(u.Group) {
+			if r.Action == deny && r.names(u.Group) {
 				all = append(all, RuleGroup{r.Name, u})
 			}
 		}

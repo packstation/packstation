@@ -138,8 +138,8 @@ func TestPreview(t *testing.T) {
 	evaluate("evl_attempt", "automatic", true, at)
 
 	p := parse(t, head+`rules:
-  - {name: a, uploaderGroups: [staff], audienceGroups: [research], destinations: [central], release: automatic}
-  - {name: b, audienceGroups: [external], release: deny}
+  - {name: a, from: {groups: [staff]}, to: {groups: [research], destinations: [central]}, action: release}
+  - {name: b, to: {groups: [external]}, action: deny}
 `)
 	got, err := p.Preview(t.Context(), db, at)
 	want := map[Outcome]int{AllowAutomatic: 2, RequireApproval: 1, Deny: 3, Indeterminate: 1}
@@ -155,8 +155,8 @@ func TestPreview(t *testing.T) {
 	}
 	dbtest.AsOwner(t, db, "DELETE FROM refused_contents")
 	guests := parse(t, head+`rules:
-  - {name: a, audienceGroups: [research], destinations: [central], release: automatic}
-  - {name: b, uploaderGroups: [guests], release: deny}
+  - {name: a, to: {groups: [research], destinations: [central]}, action: release}
+  - {name: b, from: {groups: [guests]}, action: deny}
 `)
 	got, err = guests.Preview(t.Context(), db, at)
 	if want := (map[Outcome]int{AllowAutomatic: 1, RequireApproval: 3, Deny: 2, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
@@ -166,12 +166,12 @@ func TestPreview(t *testing.T) {
 	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 5, Deny: 1, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("only the gap is denied: got %v, %v, want %v", got, err, want)
 	}
-	got, err = parse(t, strings.Replace(head, "default: approval", "default: deny", 1)).Preview(t.Context(), db, at)
+	got, err = parse(t, strings.Replace(head, "default: review", "default: deny", 1)).Preview(t.Context(), db, at)
 	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 6, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("deny everything: got %v, %v, want %v", got, err, want)
 	}
 	// With a second provider in use, a rule for all does not release a file, and one for a group does.
-	forAll := parse(t, head+"rules: [{name: a, audienceGroups: [research], destinations: [central], release: automatic}]\n")
+	forAll := parse(t, head+"rules: [{name: a, to: {groups: [research], destinations: [central]}, action: release}]\n")
 	for other, want := range map[string]map[Outcome]int{
 		"NULL": {AllowAutomatic: 2, RequireApproval: 2, Deny: 2, Indeterminate: 1},
 		"''":   {AllowAutomatic: 0, RequireApproval: 4, Deny: 2, Indeterminate: 1},
@@ -217,17 +217,17 @@ func TestPreviewKnowsTheMembers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p := parse(t, head+"rules: [{name: r, audienceGroups: [local:a, local:unknown], release: deny}]\n")
+	p := parse(t, head+"rules: [{name: r, to: {groups: [local:a, local:unknown]}, action: deny}]\n")
 	if got, err := p.Preview(t.Context(), db, time.Now()); err != nil || got.Outcomes[Deny] != 1 || got.Outcomes[RequireApproval] != 2 {
 		t.Errorf("got %v, %v, want one of three files denied", got, err)
 	}
 	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('i', '', '')"); err != nil { // otherwise no rule releases a file
 		t.Fatal(err)
 	}
-	const fast = "rules: [{name: fast, audienceGroups: [research], destinations: [central], release: automatic}"
+	const fast = "rules: [{name: fast, to: {groups: [research], destinations: [central]}, action: release}"
 	for rules, want := range map[string]int{
 		fast + "]\n": 1,
-		fast + ", {name: no, uploaderGroups: ['ldap:0f8fad5b-d9cb-469f-a165-70867728950e'], release: deny}]\n": 0,
+		fast + ", {name: no, from: {groups: ['ldap:0f8fad5b-d9cb-469f-a165-70867728950e']}, action: deny}]\n": 0,
 	} {
 		if got, err := parse(t, head+rules).Preview(t.Context(), db, time.Now()); err != nil || got.Outcomes[AllowAutomatic] != want || got.Outcomes[RequireApproval] != 3-want {
 			t.Errorf("%s: got %v, %v, want %d released", rules, got, err, want)
@@ -245,8 +245,8 @@ func TestDirectoryGroupsInThePolicy(t *testing.T) {
 		"ldap:s-1-5-21-1-2-3-1104": false, strings.ToUpper(uuid): false, "ldap:0F8FAD5B-D9CB-469F-A165-70867728950E": false, "ldap:0f8fad5bd9cb469fa16570867728950e": false,
 		"ldap:Guests": false, "ldap:": false, "ldap: " + uuid[5:]: false, uuid + " ": false, "ldap:cn=guests,dc=example,dc=org": false, "Ldap:" + uuid[5:]: false,
 	} {
-		_, err := Check(t.Context(), db, head+fmt.Sprintf("rules: [{name: no, uploaderGroups: [%q], release: deny}]\n", name))
-		if e := new(InvalidError); ok && err != nil || !ok && (!errors.As(err, &e) || len(e.Problems) != 1 || e.Problems[0].Field != "rules[0].uploaderGroups[0]") {
+		_, err := Check(t.Context(), db, head+fmt.Sprintf("rules: [{name: no, from: {groups: [%q]}, action: deny}]\n", name))
+		if e := new(InvalidError); ok && err != nil || !ok && (!errors.As(err, &e) || len(e.Problems) != 1 || e.Problems[0].Field != "rules[0].from.groups[0]") {
 			t.Errorf("%q: %v", name, err)
 		}
 	}
@@ -263,9 +263,9 @@ func TestDirectoryGroupsInThePolicy(t *testing.T) {
 		}
 	}
 	p := parse(t, head+fmt.Sprintf(`rules: [
-		{name: one, uploaderGroups: [%q, %q], audienceGroups: [staff, %q], release: deny},
-		{name: two, audienceGroups: ["local:a", "local:b"], release: deny},
-		{name: three, uploaderGroups: [%q], audienceGroups: [staff], destinations: [central], release: automatic}]`, uuid, other, uuid, uuid))
+		{name: one, from: {groups: [%q, %q]}, to: {groups: [staff, %q]}, action: deny},
+		{name: two, to: {groups: ["local:a", "local:b"]}, action: deny},
+		{name: three, from: {groups: [%q]}, to: {groups: [staff], destinations: [central]}, action: release}]`, uuid, other, uuid, uuid))
 	got, err := p.Preview(t.Context(), db, now)
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +297,7 @@ func TestSaveOfTheSame(t *testing.T) {
 		}
 		return n
 	}
-	strict := strings.Replace(head, "approval", "deny", 1)
+	strict := strings.Replace(head, "default: review", "default: deny", 1)
 	steps := []struct {
 		name, document             string
 		replaces, number, settings int

@@ -7,7 +7,7 @@ Roles are granted to groups of the identity provider or to single users. New use
 | `submitter` | Upload files and view your own uploads |
 | `releaser` | View all files. Release, reject and revoke files of other users. Can be [limited](#limit-a-releaser) to certain uploaders. |
 | `auditor` | Read audit events |
-| `security_officer` | Edit the [policy](policy.md), the [Parcel Form](compliance-form.md) and the [Approval Form](compliance-form.md#approval-form). Rules with `release: automatic` require `automatic_release`. |
+| `security_officer` | Edit the [policy](policy.md), the [Parcel Form](compliance-form.md) and the [Approval Form](compliance-form.md#approval-form). Rules with `action: release` require `automatic_release`. |
 | `admin` | All of the above, [confirm all releases](release-queue.md#confirm-all-releases) after a restore, and manage roles and components |
 | `self_release` | Release your own uploads, including those of your [other accounts](sign-in.md#accounts-of-the-same-person) and of service accounts you are responsible for. Also required for files whose uploader used an identity provider that isn't configured any more, or hasn't signed in since [its address was changed](sign-in.md#change-the-address-of-the-provider). Requires `releaser`. |
 | `automatic_release` | Save a policy with rules that release files automatically. Requires `security_officer`. Admins don't need it. |

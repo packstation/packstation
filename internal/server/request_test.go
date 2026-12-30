@@ -882,7 +882,7 @@ func TestPackstationGroups(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	save(policy.First+"rules: [{name: r, audienceGroups: [local:team], release: deny}]\n", 1)
+	save(policy.First+"rules: [{name: r, to: {groups: [local:team]}, action: deny}]\n", 1)
 	usedBy := func(what, id, want string) {
 		t.Helper()
 		a := call(t, h, admin, "GET", "/api/v1/groups/"+id, "")

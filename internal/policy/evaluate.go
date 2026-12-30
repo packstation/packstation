@@ -95,9 +95,9 @@ func (p *Policy) Evaluate(in Input) Decision {
 		}
 		return nil
 	}
-	for _, s := range p.Scanners.Required {
-		if e := newest(s); e != nil {
-			if until := e.FinishedAt.Add(p.Scanners.MaxEvidenceAge); d.ValidUntil == nil || until.Before(*d.ValidUntil) {
+	for _, s := range p.scanners {
+		if e := newest(s.name); e != nil {
+			if until := e.FinishedAt.Add(time.Duration(s.MaxResultAge)); d.ValidUntil == nil || until.Before(*d.ValidUntil) {
 				d.ValidUntil = &until
 			}
 		}
@@ -108,14 +108,14 @@ func (p *Policy) Evaluate(in Input) Decision {
 			return decide(Deny, malicious, e.Scanner, "")
 		}
 	}
-	for _, s := range p.Scanners.Required {
-		switch e := newest(s); {
+	for _, s := range p.scanners {
+		switch e := newest(s.name); {
 		case e == nil:
-			return decide(Indeterminate, evidenceMissing, s, "")
-		case !in.At.Before(e.FinishedAt.Add(p.Scanners.MaxEvidenceAge)):
-			return decide(Indeterminate, evidenceTooOld, s, "")
-		case p.ScannerState(s, true, e.SignatureTime, e.FinishedAt) != ScannerReady:
-			return decide(Indeterminate, signaturesTooOld, s, "")
+			return decide(Indeterminate, evidenceMissing, s.name, "")
+		case !in.At.Before(e.FinishedAt.Add(time.Duration(s.MaxResultAge))):
+			return decide(Indeterminate, evidenceTooOld, s.name, "")
+		case p.ScannerState(s.name, true, e.SignatureTime, e.FinishedAt) != ScannerReady:
+			return decide(Indeterminate, signaturesTooOld, s.name, "")
 		}
 	}
 	// A result that needs a person. The rules below can still deny, but not release automatically.
@@ -136,8 +136,9 @@ func (p *Policy) Evaluate(in Input) Decision {
 	// Only CLEAN counts as clean: a verdict that this version does not know is an unknown one. So is a part that was not
 	// scanned, whatever was found in the rest.
 	// With the same setting for both, the reason is the suspicious one: it is the more serious.
-	if person(suspicious, p.Suspicious, func(e Evidence) bool { return e.Verdict == "SUSPICIOUS" }) ||
-		person(unknown, p.Unknown, func(e Evidence) bool { return e.Gaps || e.Verdict != "CLEAN" && e.Verdict != "SUSPICIOUS" }) {
+	all := p.scanners[0] // the settings are the same for all scanners, also for one that the policy does not have
+	if person(suspicious, all.Suspicious, func(e Evidence) bool { return e.Verdict == "SUSPICIOUS" }) ||
+		person(unknown, all.Unknown, func(e Evidence) bool { return e.Gaps || e.Verdict != "CLEAN" && e.Verdict != "SUSPICIOUS" }) {
 		return d
 	}
 
@@ -146,7 +147,7 @@ func (p *Policy) Evaluate(in Input) Decision {
 	var canDeny, canAsk bool
 	for _, r := range p.Rules {
 		switch {
-		case r.Release != deny || !r.denies(in):
+		case r.Action != deny || !r.denies(in):
 		case r.appliesTo(in.UploaderGroups):
 			return decide(Deny, byRule, "", r.Name)
 		case r.canApplyTo(in):
@@ -156,20 +157,20 @@ func (p *Policy) Evaluate(in Input) Decision {
 	blind := p.blind(in.UnknownGroups)
 	for _, r := range p.Rules {
 		switch {
-		case r.Release == deny || !r.covers(in):
+		case r.Action == deny || !r.covers(in):
 			continue
 		case !r.appliesTo(in.UploaderGroups):
-			canAsk = canAsk || r.Release == approval && r.canApplyTo(in)
+			canAsk = canAsk || r.Action == review && r.canApplyTo(in)
 			continue
 		case d.Code != "":
 			return d
-		case canDeny || canAsk && r.Release == automatic:
+		case canDeny || canAsk && r.Action == release:
 			return decide(RequireApproval, uploaderGroupsUnknown, "", "")
-		case r.Release == automatic && blind != nil:
+		case r.Action == release && blind != nil:
 			return decide(RequireApproval, denyGroupUnknown, "", blind.Name)
-		case r.Release == automatic && in.SeveralSources && r.forEveryone():
+		case r.Action == release && in.SeveralSources && r.forEveryone():
 			return decide(RequireApproval, ruleForEveryone, "", r.Name)
-		case r.Release == automatic:
+		case r.Action == release:
 			return decide(AllowAutomatic, byRule, "", r.Name)
 		default:
 			return decide(RequireApproval, byRule, "", r.Name)
@@ -195,7 +196,7 @@ func (r *rule) names(group string) bool {
 // nobody would notice. So no other rule releases a file until the group is known or the rule is changed.
 func (p *Policy) blind(unknown []access.UnknownGroup) *rule {
 	for i, r := range p.Rules {
-		if r.Release == deny && slices.ContainsFunc(unknown, func(u access.UnknownGroup) bool { return r.names(u.Group) }) {
+		if r.Action == deny && slices.ContainsFunc(unknown, func(u access.UnknownGroup) bool { return r.names(u.Group) }) {
 			return &p.Rules[i]
 		}
 	}
@@ -281,7 +282,7 @@ func (r rule) covers(in Input) bool {
 	a, empty := in.audience()
 	return len(in.Destinations) > 0 && within(in.Destinations, r.Destinations) &&
 		(!a.Uploader || r.Uploader) && (len(a.Users) == 0 || r.Users) && within(a.Groups, r.AudienceGroups) &&
-		(!empty || r.Release != automatic)
+		(!empty || r.Action != release)
 }
 
 // ScannerState says whether a scan can start.
@@ -299,7 +300,6 @@ const (
 // signatures are too old for a scanner that the policy does not require.
 func (p *Policy) ScannerState(scanner string, works bool, signatures *time.Time, at time.Time) ScannerState {
 	limit, enforced := p.signatureLimit(scanner)
-	enforced = enforced && slices.Contains(p.Scanners.Required, scanner)
 	switch {
 	case !works:
 		return ScannerNotReady

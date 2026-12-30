@@ -106,7 +106,7 @@ only_new='rm -f /var/lib/clamav/main*' # they take a third of the memory
 
 # The signatures in the image are as old as the image.
 allow_old_signatures() {
-  [ "$(sql "INSERT INTO policy_versions (version, document) SELECT version + 1, regexp_replace(document, 'clamav: [0-9]+h', 'clamav: ignore') FROM policy_versions WHERE document ~ 'clamav: [0-9]+h'")" = "INSERT 0 1" ] ||
+  [ "$(sql "INSERT INTO policy_versions (version, document) SELECT version + 1, regexp_replace(document, 'maxSignatureAge: [0-9]+d', 'maxSignatureAge: any') FROM policy_versions WHERE document ~ 'maxSignatureAge: [0-9]+d'")" = "INSERT 0 1" ] ||
     fail "the policy does not say how old the signatures of clamav may be"
 }
 

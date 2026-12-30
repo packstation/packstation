@@ -78,7 +78,7 @@ func TestValues(t *testing.T) {
 		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
 			SELECT 'sub_secret' || n, 'usr_secret', '{}', 'secret.txt', '{central}', now(), CASE WHEN n = 1 THEN 'INSPECTING' WHEN n < 4 THEN 'PENDING_RELEASE' ELSE 'REJECTED' END, now()
 			FROM generate_series(1, 5) n`,
-		"INSERT INTO policy_versions (version, document) VALUES (1, E'scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\\nsuspicious: deny\\nunknown: deny\\ndefault: approval\\nexpireAfter: 24h')",
+		"INSERT INTO policy_versions (version, document) VALUES (1, E'scanners: {clamav: {maxSignatureAge: 48h, maxResultAge: 72h, suspicious: deny, unknown: deny}}\\ndefault: review\\nexpireAfter: 24h')",
 		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
 			VALUES ('evl_secret', 'sub_secret2', false, 1, repeat('a', 64), '{}', '{}', '{central}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400)`,
 		"INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_secret', 'evl_secret', 'secret', now() + interval '1 day')",

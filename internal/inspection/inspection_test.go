@@ -17,11 +17,13 @@ import (
 	"github.com/packstation/packstation/internal/workflow"
 )
 
-const head = "scanners: {required: [%s], maxEvidenceAge: 72h, maxSignatureAge: {%s}}\nsuspicious: review\nunknown: deny\ndefault: approval\nexpireAfter: 24h\n"
-
 // document is a policy that requires these scanners.
 func document(scanners string) string {
-	return fmt.Sprintf(head, scanners, strings.ReplaceAll(scanners, ",", ": 48h,")+": 48h")
+	document := "scanners:\n"
+	for name := range strings.SplitSeq(scanners, ", ") {
+		document += "  " + name + ": {maxSignatureAge: 48h, maxResultAge: 72h, suspicious: review, unknown: deny}\n"
+	}
+	return document + "default: review\nexpireAfter: 24h\n"
 }
 
 var (
@@ -132,7 +134,7 @@ func (e env) state(submission, want string) {
 	}
 }
 
-const automatic = "rules: [{name: fast, audienceGroups: [research], destinations: [central], release: automatic}]\n"
+const automatic = "rules: [{name: fast, to: {groups: [research], destinations: [central]}, action: release}]\n"
 
 // Without a person, the time in the policy says when the release ends, counted from the decision.
 func TestAutomaticReleasesEnd(t *testing.T) {
@@ -225,7 +227,7 @@ func TestNoRuleReleasesAFileFromBeforeARestore(t *testing.T) {
 // The mark of the submission reaches the policy and is stored with the evaluation. The members of a group of
 // Packstation count as they are at that moment.
 func TestUnknownGroupsOfTheUploader(t *testing.T) {
-	e := setup(t, "clamav", "rules: [{name: no, uploaderGroups: ['local:guests'], release: deny}, {name: fast, audienceGroups: [research], destinations: [central], release: automatic}]\n")
+	e := setup(t, "clamav", "rules: [{name: no, from: {groups: ['local:guests']}, action: deny}, {name: fast, to: {groups: [research], destinations: [central]}, action: release}]\n")
 	e.exec("INSERT INTO groups (id, name, seen) VALUES ('grp_1', 'local:guests', false), ('grp_2', 'partners', false)")
 	upload := func(unknown bool, state, want string) {
 		t.Helper()
@@ -253,7 +255,7 @@ func TestUnknownGroupsOfTheUploader(t *testing.T) {
 // A deny rule stops all automatic releases until its group is known.
 func TestUnknownGroupInADenyRule(t *testing.T) {
 	const group = "ldap:0f8fad5b-d9cb-469f-a165-70867728950e"
-	e := setup(t, "clamav", "rules: [{name: no, uploaderGroups: ['"+group+"'], release: deny}, {name: fast, audienceGroups: [research], destinations: [central], release: automatic}]\n")
+	e := setup(t, "clamav", "rules: [{name: no, from: {groups: ['"+group+"']}, action: deny}, {name: fast, to: {groups: [research], destinations: [central]}, action: release}]\n")
 	upload := func(state, want string) {
 		t.Helper()
 		sub := e.file(&workflow.Audience{Groups: []string{"research"}}, "clamav")
@@ -272,7 +274,7 @@ func TestUnknownGroupInADenyRule(t *testing.T) {
 }
 
 func TestWhatIsStored(t *testing.T) {
-	e := setup(t, "clamav", "rules: [{name: no, audienceGroups: ['local:guests'], release: deny}]\n")
+	e := setup(t, "clamav", "rules: [{name: no, to: {groups: ['local:guests']}, action: deny}]\n")
 	e.exec("INSERT INTO groups (id, name, seen) VALUES ('grp_1', 'local:team', false), ('grp_2', 'local:guests', false)")
 	e.exec("INSERT INTO group_members (id, group_name, user_id) VALUES ('mbr_1', 'local:team', 'usr_1')")
 	sub := e.file(&workflow.Audience{Groups: []string{"local:team"}}, "clamav")
@@ -353,7 +355,7 @@ func TestAScannerThatWasAddedLater(t *testing.T) {
 
 func TestOldResults(t *testing.T) {
 	e := setup(t, "clamav, second", "")
-	e.policy(strings.Replace(document("clamav, second"), "72h", "1s", 1))
+	e.policy(strings.Replace(document("clamav, second"), "72h", "1s", 2))
 	sub := e.file(nil, "clamav", "second")
 	again := func() {
 		e.Helper()
@@ -373,7 +375,7 @@ func TestOldResults(t *testing.T) {
 // With malware, there is no new scan: the file is rejected.
 func TestANewScanDoesNotHideAFinding(t *testing.T) {
 	e := setup(t, "clamav, second", "")
-	e.policy(strings.Replace(document("clamav, second"), "suspicious: review", "suspicious: deny", 1))
+	e.policy(strings.Replace(document("clamav, second"), "suspicious: review", "suspicious: deny", 2))
 	sub := e.file(nil, "clamav", "second")
 	e.scan("second", "SUSPICIOUS")
 	for range 3 { // the attempts of the other one

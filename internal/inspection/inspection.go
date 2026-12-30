@@ -257,7 +257,7 @@ func (e Evaluation) step(submission, correlationID string) workflow.Step {
 
 // Rescan sends a submission back to quarantine, because this evaluation found a result too old or missing.
 func (e Evaluation) Rescan(ctx context.Context, tx pgx.Tx, submission, correlationID string) error {
-	if err := queue.AddScans(ctx, tx, submission, e.Policy.Scanners.Required); err != nil {
+	if err := queue.AddScans(ctx, tx, submission, e.Policy.Scanners()); err != nil {
 		return err
 	}
 	step := e.step(submission, correlationID)

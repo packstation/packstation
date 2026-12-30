@@ -22,7 +22,7 @@ import (
 	"github.com/packstation/packstation/internal/workflow"
 )
 
-const byHand = "scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\nsuspicious: review\nunknown: review\ndefault: approval\nexpireAfter: 24h\n"
+const byHand = "scanners: {clamav: {maxSignatureAge: 48h, maxResultAge: 72h, suspicious: review, unknown: review}}\ndefault: review\nexpireAfter: 24h\n"
 
 // policy puts a document in force, without an evaluation of the files that wait.
 func (s scanning) policy(document string) {
@@ -228,19 +228,19 @@ func TestReleaseDeniedByPolicy(t *testing.T) {
 	expect(t, "group", call(t, s, admin, "POST", "/api/v1/groups", `{"name":"local:mixed"}`), 201, "")
 	s.exec("INSERT INTO group_members (id, group_name, member_group) VALUES ('mem_1', 'local:mixed', 'external')")
 	rules := func(rules, otherwise string) string {
-		return strings.Replace(byHand, "default: approval\n", "rules:\n"+rules+"default: "+otherwise+"\n", 1)
+		return strings.Replace(byHand, "default: review\n", "rules:\n"+rules+"default: "+otherwise+"\n", 1)
 	}
-	never := `- {name: never, audienceGroups: [external], release: deny}` + "\n"
+	never := `- {name: never, to: {groups: [external]}, action: deny}` + "\n"
 	for name, tt := range map[string]struct{ policy, audience, rule, fields string }{
-		"a group":              {rules(never, "approval"), `{"groups":["staff","external"]}`, "never", "audience.groups[1]"},
-		"a group in a group":   {rules(never, "approval"), `{"groups":["local:mixed","staff"]}`, "never", "audience.groups[0]"},
-		"sent twice":           {rules(never, "approval"), `{"groups":["staff","external","staff","external"]}`, "never", "audience.groups[1] audience.groups[3]"},
-		"users":                {rules(`- {name: groups-only, users: true, release: deny}`+"\n", "approval"), `{"uploader":true,"groups":["staff"],"users":["` + bob + `"]}`, "groups-only", "audience.users[0]"},
-		"the uploader":         {rules(`- {name: not-back, uploader: true, release: deny}`+"\n", "approval"), `{"uploader":true,"groups":["staff"]}`, "not-back", "audience.uploader"},
-		"by default":           {rules(`- {name: staff, audienceGroups: [staff], destinations: [central], release: approval}`+"\n", "deny"), `{"groups":["press","staff","partners"]}`, "", "audience.groups[0] audience.groups[2]"},
-		"only the combination": {rules(`- {name: a, audienceGroups: [staff], destinations: [central], release: approval}`+"\n"+`- {name: b, audienceGroups: [press], destinations: [central], release: approval}`+"\n", "deny"), `{"groups":["staff","press"]}`, "", "audience"},
+		"a group":              {rules(never, "review"), `{"groups":["staff","external"]}`, "never", "audience.groups[1]"},
+		"a group in a group":   {rules(never, "review"), `{"groups":["local:mixed","staff"]}`, "never", "audience.groups[0]"},
+		"sent twice":           {rules(never, "review"), `{"groups":["staff","external","staff","external"]}`, "never", "audience.groups[1] audience.groups[3]"},
+		"users":                {rules(`- {name: groups-only, to: {users: true}, action: deny}`+"\n", "review"), `{"uploader":true,"groups":["staff"],"users":["` + bob + `"]}`, "groups-only", "audience.users[0]"},
+		"the uploader":         {rules(`- {name: not-back, to: {uploader: true}, action: deny}`+"\n", "review"), `{"uploader":true,"groups":["staff"]}`, "not-back", "audience.uploader"},
+		"by default":           {rules(`- {name: staff, to: {groups: [staff], destinations: [central]}, action: review}`+"\n", "deny"), `{"groups":["press","staff","partners"]}`, "", "audience.groups[0] audience.groups[2]"},
+		"only the combination": {rules(`- {name: a, to: {groups: [staff], destinations: [central]}, action: review}`+"\n"+`- {name: b, to: {groups: [press], destinations: [central]}, action: review}`+"\n", "deny"), `{"groups":["staff","press"]}`, "", "audience"},
 	} {
-		s.policy(strings.Replace(byHand, "approval", "approval # "+name, 1)) // everything can wait
+		s.policy(strings.Replace(byHand, "default: review", "default: review # "+name, 1)) // everything can wait
 		id := s.waiting("CLEAN")
 		s.policy(tt.policy)
 		// The change of the policy comes first: the releaser has to look again.
@@ -279,7 +279,7 @@ func TestMembersChangeWhileAFileWaits(t *testing.T) {
 	}
 	denied, team := members("local:denied"), members("local:team")
 	expect(t, "member of the team", call(t, s, admin, "POST", team, `{"group":"partners"}`), 201, "")
-	s.policy(strings.Replace(byHand, "default:", `rules: [{name: never, audienceGroups: ["local:denied"], release: deny}]`+"\ndefault:", 1))
+	s.policy(strings.Replace(byHand, "default:", `rules: [{name: never, to: {groups: ["local:denied"]}, action: deny}]`+"\ndefault:", 1))
 
 	const toTeam = `{"groups":["local:team"]}`
 	call(t, s, "ada:staff", "GET", "/api/v1/me", "")
@@ -342,8 +342,8 @@ func TestReleaseOutdated(t *testing.T) {
 		}
 	})
 	// The policy has changed, and the file was not evaluated again yet. The new policy decides at once.
-	fast := strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1)
-	for want, document := range map[string]string{"PENDING_RELEASE": byHand, "REJECTED": strings.Replace(byHand, "approval", "deny", 1), "RELEASING": fast, "QUARANTINED": strings.NewReplacer("[clamav]", "[clamav, other]", "{clamav: 48h}", "{clamav: 48h, other: 48h}").Replace(byHand)} {
+	fast := strings.Replace(byHand, "default:", "rules: [{name: fast, to: {groups: [staff], users: true, destinations: [central]}, action: release}]\ndefault:", 1)
+	for want, document := range map[string]string{"PENDING_RELEASE": byHand, "REJECTED": strings.Replace(byHand, "default: review", "default: deny", 1), "RELEASING": fast, "QUARANTINED": strings.Replace(byHand, "}}", "}, other: {maxSignatureAge: 48h, maxResultAge: 72h, suspicious: review, unknown: review}}", 1)} {
 		t.Run("new policy, "+want, func(t *testing.T) {
 			s := newScanning(t)
 			id := s.waiting("CLEAN")
@@ -785,7 +785,7 @@ func TestEveryReleaseEnds(t *testing.T) {
 
 	// The store was down for so long that the end of an automatic release has passed. A retry decides again, with a new end.
 	s.copied(id, "RELEASED")
-	s.policy(strings.Replace(five, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1))
+	s.policy(strings.Replace(five, "default:", "rules: [{name: fast, to: {groups: [staff], users: true, destinations: [central]}, action: release}]\ndefault:", 1))
 	auto := s.stored()
 	key := s.value("SELECT storage_key FROM objects WHERE submission_id = $1", auto)
 	s.store.put(key, []byte("evil"), time.Now())
@@ -879,8 +879,8 @@ func TestRetryARelease(t *testing.T) {
 		call(t, s, "ada:staff", "GET", "/api/v1/me", "") // now the group staff is known
 		group := text(call(t, s, admin, "POST", "/api/v1/groups", `{"name":"local:watched"}`), "id")
 		s.policy(strings.Replace(byHand, "default:", `rules:
-  - {name: ask, uploaderGroups: ["local:watched"], audienceGroups: [staff], destinations: [central], release: approval}
-  - {name: fast, audienceGroups: [staff], destinations: [central], release: automatic}
+  - {name: ask, from: {groups: ["local:watched"]}, to: {groups: [staff], destinations: [central]}, action: review}
+  - {name: fast, to: {groups: [staff], destinations: [central]}, action: release}
 default:`, 1))
 		kim := text(call(t, s, "kim:external", "GET", "/api/v1/me", ""), "id")
 		expect(t, "role", call(t, s, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":"submitter","user_id":%q}`, kim)), 201, "")
@@ -924,7 +924,7 @@ default:`, 1))
 		s := newScanning(t)
 		call(t, s, "x:external", "GET", "/api/v1/me", "")
 		expect(t, "group", call(t, s, admin, "POST", "/api/v1/groups", `{"name":"local:team"}`), 201, "")
-		s.policy(strings.Replace(byHand, "default:", "rules: [{name: never, audienceGroups: [external], release: deny}]\ndefault:", 1))
+		s.policy(strings.Replace(byHand, "default:", "rules: [{name: never, to: {groups: [external]}, action: deny}]\ndefault:", 1))
 		id := s.waiting("CLEAN")
 		key := s.value("SELECT storage_key FROM objects WHERE submission_id = $1", id)
 		s.store.put(key, []byte("evil"), time.Now())

@@ -63,7 +63,7 @@ func TestRefusedContentAgain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newScanning(t)
-			s.policy(byHand + "rules: [{name: fast, audienceGroups: [staff], users: true, uploader: true, destinations: [central], release: automatic}, {name: never, audienceGroups: [guests], release: deny}]\n")
+			s.policy(byHand + "rules: [{name: fast, to: {groups: [staff], users: true, uploader: true, destinations: [central]}, action: release}, {name: never, to: {groups: [guests]}, action: deny}]\n")
 			call(t, s, "gus:guests", "GET", "/api/v1/me", "")
 			tt.before(s)
 			for _, who := range []string{"ada:staff", "eve:staff"} {
