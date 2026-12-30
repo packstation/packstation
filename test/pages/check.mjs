@@ -580,13 +580,26 @@ await told('/access/users/usr_james');
 await open('/access/roles/admin/edit');
 await run(`document.querySelector('.undo input').click()`);
 await look('ada: an entry to revoke');
-await loads(() => run(`document.getElementById('save').click()`));
+await run(`document.getElementById('save').click()`);
+await until(`document.querySelector('dialog:modal')`);
 await look('ada: question before a role changes', 'dialog');
 await open('/access/roles/rol_night/edit');
 await run(`for (const p of ['releases:confirm-all', 'submissions:release', 'components:manage']) { const box = document.querySelector('[name=can][value="' + p + '"]'); if (box.checked === (p !== 'components:manage')) box.click(); }`);
-await loads(() => run(`document.getElementById('save').click()`));
+await run(`document.getElementById('save').click()`);
+await until(`document.querySelector('dialog:modal')`);
 await look('ada: question before a custom role changes', 'dialog');
 if (!await run(`/Own uploads\\s*Revoked from/.test(document.querySelector('dialog').innerText)`)) problem('the question does not say that Own uploads ends', here);
+// Back closes the question, and the draft stays. After Save, it leads to the form as it is saved.
+const drafted = `document.querySelector('[name=can][value="components:manage"]')?.checked`;
+await run(`history.back()`);
+await until(`!document.querySelector('dialog')`);
+if (!await run(`${drafted} && document.activeElement.id === 'save'`)) problem('Back from the question loses the draft or the focus', here);
+await run(`document.getElementById('save').click()`);
+await until(`document.querySelector('dialog:modal')`);
+await loads(() => run(`document.querySelector('dialog form').requestSubmit()`));
+if (!await run(`/changes saved/.test(document.querySelector('main').textContent)`)) problem('Save does not say what it has saved', here);
+await loads(() => run(`history.back()`));
+if (!await run(`location.pathname.endsWith('/edit') && !location.search && ${drafted} && !document.querySelector('dialog') && !('unsaved' in document.getElementById('draft').dataset)`)) problem('Back after Save does not show the role as it is saved', await run(`location.href`));
 await open('/access');
 await run(`document.querySelector('.menu').open = true`);
 await look('ada: menu', 'header'); // it covers a part of the page

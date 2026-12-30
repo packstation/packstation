@@ -100,7 +100,9 @@ document.addEventListener('submit', (e) => {
   if (form.dataset.sent) { e.preventDefault(); return; }
   form.dataset.sent = 'yes';
   if (e.defaultPrevented) return;
-  if ('stays' in form.dataset || form.closest('#question')) { e.preventDefault(); send(form, e.submitter); } else if (form.id === 'draft') ask(false);
+  if ('stays' in form.dataset || form.closest('#question')) { e.preventDefault(); send(form, e.submitter); }
+  else if (form.id === 'draft' && e.submitter?.name === 'ask') { e.preventDefault(); askFirst(form, e.submitter); }
+  else if (form.id === 'draft') ask(false);
   if (!e.defaultPrevented && !form.hasAttribute('data-long')) e.submitter?.setAttribute('aria-busy', 'true');
 });
 addEventListener('pageshow', (e) => { // also when the browser brings a page back from its memory
@@ -128,6 +130,25 @@ addEventListener('pageshow', () => unmark());
 const leaving = (e) => { e.preventDefault(); unmark(); }; // the person may stay
 const ask = (yes) => (yes ? addEventListener : removeEventListener)('beforeunload', leaving);
 
+// askFirst puts the question about a draft over the form. Only the question has an entry in the history: Back closes it, and the
+// draft stays. After Save, Back leads to the form as it is saved.
+const askFirst = async (form, button) => {
+  const to = new URL(form.action);
+  to.search = new URLSearchParams([...new FormData(form), [button.name, button.value]]);
+  button.setAttribute('aria-busy', 'true');
+  form.inert = true;
+  let page;
+  try {
+    const answer = await fetch(to, { headers: { Accept: 'text/html' } });
+    if (!answer.redirected) page = new DOMParser().parseFromString(await answer.text(), 'text/html');
+  } catch { /* the browser shows what is wrong */ }
+  if (!page?.getElementById('draft')) { ask(false); location.assign(to); return; } // the sign-in, an error, or nothing to save
+  renew(page, button);
+  if (!document.querySelector('dialog:modal')) closed();
+  else if (!history.state?.question) { history.replaceState(history.state, '', location.pathname); history.pushState({ question: true }, ''); }
+};
+const closed = () => { if (history.state?.question) history.back(); };
+
 // send gives a form with data-stays, or that of a question, to the server and puts the answer in the place of this page. If
 // the answer is anything else, such as an error, the page stays as it is, with all that was typed, and says so. Nothing is
 // ever sent again by itself.
@@ -146,6 +167,7 @@ const send = async (form, button) => {
   if (ours && answer.redirected && page.querySelector('.topbar')) { // saved
     const to = new URL(answer.url);
     ask(false);
+    if (history.state?.question) { location.replace(to); return; }
     if (question && document.getElementById('draft')) history.replaceState(history.state, '', location.pathname); // Back leads to the form as it is saved, not to the draft
     // The page of a file always loads as a whole: its state decides what is on it.
     if (question && to.pathname === location.pathname && !to.pathname.startsWith('/files/')) { history.replaceState(history.state, '', to); renew(page, used); } else location.assign(to);
@@ -164,6 +186,7 @@ const send = async (form, button) => {
     else { history.replaceState({ loads: true }, ''); history.pushState({ loads: true }, '', to); } // Back has to load the page before
     ask(false);
     renew(page, used, true);
+    if (!next) closed();
     return;
   }
   if (ours && !answer.redirected && page.getElementById(form.id)) { renew(page, used); return; }
@@ -253,7 +276,10 @@ document.addEventListener('click', async (e) => {
   document.querySelector('main').append(next);
   startPage(next);
 });
-addEventListener('popstate', (e) => { if (e.state?.loads) location.reload(); });
+addEventListener('popstate', (e) => {
+  if (e.state?.loads) location.reload();
+  else if (!e.state?.question) document.querySelector('#draft ~ #question:modal')?.close(); // see askFirst
+});
 // Escape would look as if it had stopped what is on its way.
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.querySelector('dialog:modal form[inert]')) e.preventDefault(); });
 
@@ -448,6 +474,7 @@ function startPage(part = document) {
       opener?.focus({ preventScroll: true });
       if ('secret' in question.dataset) opener?.scrollIntoView({ block: 'nearest' }); // what is new can be far down
       question.remove();
+      closed();
     });
   }
 

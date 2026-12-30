@@ -228,6 +228,7 @@ func TestSaveAsksAgain(t *testing.T) {
 	// Nobody had the role when the form was opened, so there was no question.
 	answers["GET /api/v1/roles"], answers[listGrants] = roles(nightRole), noGrants
 	try("nobody has it", draft(), "", true)
+	has(t, "nobody has it", ask(h, "GET", nightEdit).Body.String(), `data-stays="`+nightEdit+`"`) // a mistake stays on the page
 }
 
 // Whatever the question says, Save asks again if it was not in the one that this person has seen.
@@ -316,6 +317,9 @@ func TestMergeRole(t *testing.T) {
 		// See all releases is taken out, and the other one has added something that needs See all releases.
 		"it comes back": {was("Night shift", "Rejects files", "submissions:read,releases:read"), []string{"can", "submissions:read,audit:read"}, `"name":"Night shift","description":"Rejects files","permissions":["submissions:read","submissions:release","releases:read"]`,
 			"Night shift", "Rejects files", "submissions:read,submissions:release,releases:read,audit:read", "Your other changes are kept Added: Release files Not removed: See all releases. Needed for: Release files Name", "immediately Permissions added Read the audit events Save"},
+		// The other one has taken it out, but Release files needs it.
+		"it stays": {was("Night shift", "Rejects files", "submissions:read,releases:read"), []string{"can", "submissions:read,submissions:release,releases:read"}, `"name":"Late","description":"Rejects files","permissions":["submissions:read"]`,
+			"Late", "Rejects files", "submissions:read,submissions:release,releases:read", "Your changes are kept New name: Late Not removed: See all releases. Needed for: Release files Name", "immediately Permissions added Release files See all releases Save"},
 		"unknown permissions": {was("Night shift", "Rejects files", "access:manage,x"), []string{"can", reject + ",access:manage"}, `"name":"Night shift","description":"Rejects files","permissions":["submissions:read"]`,
 			"Night shift", "Rejects files", reject, "", "immediately Permissions added Reject files Save"},
 	} {
@@ -339,6 +343,9 @@ func TestMergeRole(t *testing.T) {
 			if strings.Join(can, ",") != tt.can {
 				t.Errorf("%s: ticked %v, want %s", name, can, tt.can)
 			}
+		}
+		if name == "both wrote a name" {
+			has(t, name, send(h, nightEdit, in).Body.String(), `value="Mine" aria-describedby="name-now">`, `id="name-now">Saved in the meantime: Late`, `value="My text" aria-describedby="what-now">`, `id="what-now">Saved in the meantime: None`)
 		}
 		if api.changes() != "" {
 			t.Errorf("%s: %s", name, api.changes())

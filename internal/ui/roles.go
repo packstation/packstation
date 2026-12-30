@@ -297,6 +297,9 @@ func (d *roleDraft) read(in url.Values) {
 		}
 	}
 	d.Gone = len(in["revoke"]) - len(d.Marked)
+	if d.Everyone != nil && slices.Contains(in["revoke"], d.Everyone.ID) { // it is not in Grants
+		d.Gone--
+	}
 	d.Searched = in.Has("at") && !in.Has("page") && !in.Has("ask")
 	if in.Has("clear") {
 		d.Search = ""
@@ -522,7 +525,7 @@ func (u *ui) saveRole(v *visit) error {
 		}
 	}
 	if err != nil {
-		return u.roleNotSaved(v, err, in, done)
+		return u.roleNotSaved(v, err, in, done, gone)
 	}
 	if last, mine := v.losses(revoke, grants); p.ID == "admin" && (last || mine) && slices.ContainsFunc(revoke, v.me.holds) {
 		return v.goTo("/")
@@ -530,8 +533,8 @@ func (u *ui) saveRole(v *visit) error {
 	return v.goTo(p.Address() + outcome(done, gone))
 }
 
-// roleNotSaved shows the draft again with what is left to do.
-func (u *ui) roleNotSaved(v *visit, err error, in url.Values, done int) error {
+// roleNotSaved shows the draft again with what is left to do. gone is how many entries somebody else has revoked.
+func (u *ui) roleNotSaved(v *visit, err error, in url.Values, done, gone int) error {
 	var no *refusal
 	if !errors.As(err, &no) || no.Status == http.StatusUnauthorized || no.Status == http.StatusForbidden {
 		return err
@@ -543,6 +546,7 @@ func (u *ui) roleNotSaved(v *visit, err error, in url.Values, done int) error {
 	}
 	d := &roleDraft{rolePage: p}
 	d.read(url.Values{"revoke": in["revoke"]})
+	d.Gone = gone // the others that are missing were revoked by this Save
 	switch {
 	case in.Get("everyone") != "":
 		d.ToEveryone = true
