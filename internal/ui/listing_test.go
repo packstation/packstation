@@ -108,7 +108,8 @@ func TestQuestionsKeepThePage(t *testing.T) {
 		t.Errorf("after adding a member: %s", to)
 	}
 	in = ask(h, "GET", "/access/groups/grp_1?added=mbr_60").Body.String()
-	has(t, "the page with the new member", in, `id="mbr_60" class="new"`, `href="/access/groups/grp_1?page=2&amp;remove=mbr_60"`)
+	has(t, "the page with the new member", in, `id="mbr_60" class="new"`, `href="/access/groups/grp_1?page=2&amp;remove=mbr_60"`, `Added: <a href="#mbr_60">n-060</a>`)
+	hasNot(t, "a member that is gone", ask(h, "GET", "/access/groups/grp_1?added=mbr_999").Body.String(), "Added:", `class="new"`)
 	has(t, "add a group", ask(h, "GET", "/access/groups?add").Body.String(), `href="/access/groups" data-close`)
 }
 

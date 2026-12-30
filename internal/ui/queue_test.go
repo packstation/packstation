@@ -114,6 +114,7 @@ func TestQueueSearch(t *testing.T) {
 		"one letter":          {path: "/queue?by=%C3%A4", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}, not: []string{"Clear"}},
 		"nobody in a tab":     {path: "/queue/retry?by=zz", want: []string{"No file matches", `href="/queue/all?by=zz">Search all files`}},
 		"nothing in a tab":    {path: "/queue/retry?file=zz", want: []string{"No file matches", `href="/queue/all?file=zz">Search all files`, `<details class="more fold" open><summary>More filters</summary>`}},
+		"tabs keep it":        {path: "/queue/all?by=Ada&by_id=usr_1&by_name=Ada&file=zz&state=REVOKED", want: []string{`href="/queue?by=Ada&amp;by_id=usr_1&amp;by_name=Ada&amp;file=zz"`, `href="/queue/retry?by=Ada&amp;by_id=usr_1&amp;by_name=Ada&amp;file=zz"`}, not: []string{`href="/queue/retry"`}},
 		"nothing everywhere":  {path: "/queue/all?file=zz", want: []string{"No file matches"}, not: []string{"Search all files"}},
 	} {
 		answers := map[string]string{"GET /api/v1/me": aReleaser, counts: someCount, "GET /api/v1/submissions": noGrants}

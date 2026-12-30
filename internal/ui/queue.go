@@ -236,6 +236,11 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	if page.Searching && !page.Tab.All() {
 		page.Everywhere = "/queue/all?" + kept.Encode()
 	}
+	for i, t := range page.Tabs {
+		if !t.paused { // it has no search
+			page.Tabs[i].Path = with(t.Path, kept, "state", "") // only one tab can search for a state
+		}
+	}
 
 	if page.Tab.Path == retryPath {
 		page.Restarted = v.restarted(in.Get("again"))
