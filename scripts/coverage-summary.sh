@@ -2,9 +2,8 @@
 set -euo pipefail
 
 profile=${1:-coverage.out}
-markdown=${2:-}
 
-awk -v md="$markdown" '
+awk '
 NR == 1 { next }                       # mode: line
 {
   stmts[$1] = $2
@@ -17,12 +16,11 @@ END {
     total[pkg] += stmts[key]; if (key in hit) covered[pkg] += stmts[key]
   }
   n = asorti(total, pkgs)
-  if (md == "--markdown") { print "| package | coverage |"; print "|---|---:|" }
   for (i = 1; i <= n; i++) {
     p = pkgs[i]; pct = 100 * covered[p] / total[p]
     allT += total[p]; allC += covered[p]
-    if (md == "--markdown") printf "| `%s` | %.1f%% |\n", p, pct; else printf "%-32s %6.1f%%\n", p, pct
+    printf "%-32s %6.1f%%\n", p, pct
   }
   pct = allT ? 100 * allC / allT : 0
-  if (md == "--markdown") printf "| **total** | **%.1f%%** |\n", pct; else printf "%-32s %6.1f%%\n", "total", pct
+  printf "%-32s %6.1f%%\n", "total", pct
 }' "$profile"

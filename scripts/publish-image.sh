@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and pushes the image of a release or a preview for amd64 and arm64. Only a release (x.y.z) becomes :latest.
+# Builds and pushes the image of a release for amd64 and arm64. Only a release (x.y.z) becomes :latest.
 #
 # usage: VERSION=1.2.3 scripts/publish-image.sh
 

@@ -7,7 +7,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make help` | Lists all commands | |
 | `make dev` | Runs Packstation with a new database and three test users. `LDAP=activeDirectory` or `LDAP=other` adds an LDAP directory with the same users. | yes |
 | `make token` | Prints an access token for `make dev` | |
-| `make check` | Runs the code checks and tests of CI in parallel | yes |
+| `make check` | Runs the code checks and most tests in parallel | yes |
 | `make build` | Builds `dist/packstation` | |
 | `make test` | Runs the unit tests with the race detector. With `COVER=1`, it also measures the coverage. | |
 | `make test-db` | Runs the tests that need PostgreSQL, in a container. `PART=1/2` runs the first half of them. | yes |
