@@ -479,7 +479,7 @@ func newRetrySearchAccountCommand() *cobra.Command {
 	return hostCommand(&cobra.Command{
 		Use:   "retry-search-account",
 		Short: "try the refused password of the LDAP search account again",
-		Long:  "Let the server try the password of auth.ldap.searchAccount once more, after the LDAP directory has refused it. Use it after the account was unlocked, or after its password was set to the one in auth.ldap.searchPasswordFile.\nPackstation tries it within 30 seconds. If it is still wrong, the directory counts one more failed sign-in, and Packstation waits again.\nA new password in the file needs no command.",
+		Long:  "Let the server try the password of auth.ldap.searchAccount once more, after the LDAP directory has refused it. Use it after the account was unlocked, or after its password was set to the one in auth.ldap.searchPasswordFile.\nPackstation tries it within 30 seconds. If it is still wrong, the directory counts one more failed sign-in, and Packstation waits again.\nA new password in the file usually needs no command.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if cfg.Auth.LDAP == nil {

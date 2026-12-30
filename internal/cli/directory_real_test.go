@@ -19,7 +19,9 @@ import (
 	"unicode/utf16"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/packstation/packstation/internal/attempts"
 	"github.com/packstation/packstation/internal/config"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/directory"
@@ -100,7 +102,11 @@ func startAndSignIn(t *testing.T, l config.LDAP, otherGroups int) {
 	passwordFile, file := filepath.Join(dir, "password"), filepath.Join(dir, "packstation.yaml")
 	setPassword := func(password string) {
 		t.Helper()
-		if err := os.WriteFile(passwordFile, []byte(password+"\n"), 0o600); err != nil {
+		next := passwordFile + ".new" // renamed, so that the server never reads an empty file
+		if err := os.WriteFile(next, []byte(password+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(next, passwordFile); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -167,11 +173,11 @@ auth:
 		b, _ := io.ReadAll(res.Body)
 		return res.StatusCode, string(b)
 	}
-	waitUntil := func(what string, limit time.Duration, done func() bool) {
+	waitUntil := func(what string, limit time.Duration, logs *lockedBuffer, done func() bool) {
 		t.Helper()
 		for end := time.Now().Add(limit); !done(); time.Sleep(100 * time.Millisecond) {
 			if time.Now().After(end) {
-				t.Fatalf("%s: not after %s", what, limit)
+				t.Fatalf("%s: not after %s\n%s", what, limit, logs)
 			}
 		}
 	}
@@ -185,7 +191,7 @@ auth:
 		root.SetArgs([]string{"serve"})
 		done := make(chan error, 1)
 		go func() { done <- root.ExecuteContext(ctx) }()
-		waitUntil("the start", 30*time.Second, func() bool {
+		waitUntil("the start", 30*time.Second, logs, func() bool {
 			select {
 			case err := <-done:
 				t.Fatalf("serve: %v\n%s", err, logs)
@@ -253,8 +259,29 @@ auth:
 	}
 	me("the session after a restart")
 	signIn("without the search account", realPassword, http.StatusServiceUnavailable)
+	db, err := pgxpool.New(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// 1 password in 256 has the same stored byte as the refused one. The server does not try it, so the test needs the command then.
+	cfg, err := config.Load(file, os.LookupEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, host, _ := strings.Cut(l.Addresses[0], "://")
+	wait, stored, err := attempts.SearchAccounts{DB: db, Quiet: cfg.Auth.LDAP.FailedSignIns.ResetAfter}.Wait(t.Context(), host, l.SearchAccount, realPassword)
+	if err != nil || !stored {
+		t.Fatalf("the refusal by %s is not stored: %v", host, err)
+	}
 	setPassword(realPassword)
-	waitUntil("the corrected password", directoryPause+identifyTimeout, available)
+	if wait > 0 {
+		t.Log("the corrected password has the same stored byte as the wrong one")
+		if out, err := run(t, "retry-search-account"); err != nil {
+			t.Fatalf("retry-search-account: %v\n%s", err, out)
+		}
+	}
+	waitUntil("the corrected password", 2*directoryPause+identifyTimeout, logs, available) // time for a second attempt
 	signIn("after the correction", realPassword, http.StatusCreated)
 	me("after the second sign-in")
 	if text := logs.String(); strings.Contains(text, realPassword) || !strings.Contains(text, "the password of the search account has changed") {
