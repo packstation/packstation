@@ -282,6 +282,10 @@ func TestReleaseRefused(t *testing.T) {
 		"group blocked":      {`422 {"code":"policy_denied","message":"x","rule":"no-ops","fields":[{"field":"audience.groups[1]","message":"x"}]}`, 422, []string{"Not released, the policy blocks Ops Rule no-ops", "Research"}, nil},
 		"uploader blocked":   {`422 {"code":"policy_denied","message":"x","rule":null,"fields":[{"field":"audience.uploader","message":"x"}]}`, 422, []string{"Not released, the policy blocks the uploader"}, []string{"Rule"}},
 		"blocked":            {`422 {"code":"policy_denied","message":"x","fields":[{"field":"audience.groups[9]","message":"x"}]}`, 422, []string{"Not released, the policy does not allow it"}, nil},
+		"to themselves":      {`422 {"code":"release_to_self","message":"x","fields":[{"field":"audience.users[1]","message":"x"}]}`, 422, []string{"Not released You cannot release a file to yourself", "Research", "Bo"}, []string{"counts"}},
+		"to another account": {`422 {"code":"release_to_self","message":"x","fields":[{"field":"audience.users[0]","message":"x"}]}`, 422, []string{"Not released Bo counts as you, so only another releaser can release it to them", "Research"}, []string{"yourself"}},
+		"to two of them":     {`422 {"code":"release_to_self","message":"x","fields":[{"field":"audience.users[0]","message":"x"},{"field":"audience.uploader","message":"x"}]}`, 422, []string{"Not released Bo and the uploader count as you, so only another releaser can release it to them"}, nil},
+		"to the uploader":    {`422 {"code":"release_to_self","message":"x","fields":[{"field":"audience.uploader","message":"x"}]}`, 422, []string{"Not released The uploader counts as you, so only another releaser can release it to them"}, nil},
 		"own upload":         {`403 {"code":"own_upload","message":"x"}`, 403, []string{"Not released, this counts as your own upload"}, nil},
 		"needs a reason":     {`422 {"code":"invalid","message":"x","fields":[{"field":"reason","message":"Enter a reason."}]}`, 422, []string{"Not released Enter a reason."}, nil},
 		"unknown user":       {`422 {"code":"invalid","message":"x","fields":[{"field":"audience.users[0]","message":"does not exist"}]}`, 422, []string{"Not released Bo: does not exist"}, nil},
@@ -293,7 +297,7 @@ func TestReleaseRefused(t *testing.T) {
 			answers[releaseIt] = c.answer
 			h, _, _ := newUI(t, answers)
 			in := aRelease(nil)
-			in["audience_chosen"] = []string{pickedGroup("research"), `{"id":"usr_3","title":"Bo"}`, pickedGroup("ops")}
+			in["audience_chosen"] = []string{pickedGroup("research"), `{"id":"usr_3","title":"Bo"}`, pickedGroup("ops"), `{"id":"usr_9","title":"Rob"}`}
 			w := send(h, "/files/sub_1/release", in)
 			if w.Code != c.status {
 				t.Errorf("status %d", w.Code)

@@ -17,6 +17,7 @@ type releaseForm struct {
 	After       string // the newest release then, empty if there was none
 	Uploader    bool
 	People      picker
+	ByOthers    bool   // it was asked for the releaser too, who cannot release it to themselves
 	Until, Last string // Last is the last day that can be chosen
 	Late        string // the first day after which the file cannot be released again
 	UntilError  string
@@ -59,18 +60,31 @@ func (u *ui) newReleaseForm(v *visit) *releaseForm {
 }
 
 // start fills the form with an audience: what the uploader has asked for, or that of the release before.
-func (f *releaseForm) start(a *audience) {
+func (f *releaseForm) start(a *audience, m *me) {
 	if a == nil {
 		return
 	}
 	f.Uploader = a.Uploader
 	for _, g := range a.Groups {
-		f.People.Chosen = append(f.People.Chosen, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group"})
+		f.People.Chosen = append(f.People.Chosen, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group", Mine: m.in(g.Name)})
 	}
 	for _, p := range a.Users {
 		e := p.entry()
 		e.Email = visible(p.Email)
 		f.People.Chosen = append(f.People.Chosen, e)
+	}
+}
+
+// limit applies what the policy says about a release to the releaser, or to a group with them. asked is whom it is for so far.
+func (f file) limit(form *releaseForm, asked *audience, m *me) {
+	form.People.NotByGroup = f.ByGroup != nil && !*f.ByGroup
+	if f.ToSelf == nil || *f.ToSelf {
+		return
+	}
+	form.People.Finds, form.People.Help = "others", "Only others who have signed in before"
+	form.ByOthers = asked.has(m)
+	if form.Evaluation == "" { // nobody has changed it yet
+		form.People.Chosen = slices.DeleteFunc(form.People.Chosen, func(e entry) bool { return !e.Group && e.ID == m.ID })
 	}
 }
 
@@ -288,6 +302,7 @@ func (u *ui) releaseFile(v *visit) error {
 		return err
 	}
 	f.Asked.read(in)
+	now.limit(f, now.Audience, v.me)
 	if err := v.readPicker(&f.People); err != nil {
 		return err
 	}
@@ -353,6 +368,8 @@ func (u *ui) releaseFile(v *visit) error {
 		f.Refused = "Not released, " + now.whyNot("release this file")
 	case no.Code == "policy_denied":
 		f.denied(no)
+	case no.Code == "release_to_self":
+		f.toSelf(no, v.me)
 	case no.Code == "invalid":
 		f.invalid(no)
 	default:
@@ -363,30 +380,30 @@ func (u *ui) releaseFile(v *visit) error {
 
 // named returns the group or user that a field such as audience.groups[0] is about. The request has the groups and
 // users in the order of the form.
-func (f *releaseForm) named(field string) string {
+func (f *releaseForm) named(field string) (named entry, ok bool) {
 	kind, rest, _ := strings.Cut(strings.TrimPrefix(field, "audience."), "[")
 	number, _, _ := strings.Cut(rest, "]")
 	n, err := strconv.Atoi(number)
 	if err != nil || kind != "groups" && kind != "users" {
-		return ""
+		return entry{}, false
 	}
 	for _, e := range f.People.Chosen {
 		if e.Group == (kind == "groups") {
 			if n == 0 {
-				return e.Full()
+				return e, true
 			}
 			n--
 		}
 	}
-	return ""
+	return entry{}, false
 }
 
 // denied says whom the policy does not allow.
 func (f *releaseForm) denied(no *refusal) {
 	var blocked []string
 	for _, wrong := range no.Fields {
-		if name := f.named(wrong.Field); name != "" {
-			blocked = append(blocked, name)
+		if e, ok := f.named(wrong.Field); ok {
+			blocked = append(blocked, e.Full())
 		} else if wrong.Field == "audience.uploader" {
 			blocked = append(blocked, "the uploader")
 		}
@@ -400,13 +417,41 @@ func (f *releaseForm) denied(no *refusal) {
 	}
 }
 
+// toSelf says who counts as the releaser, for example another account of theirs.
+func (f *releaseForm) toSelf(no *refusal, m *me) {
+	var same []string
+	others, uploader, source := false, false, ""
+	for _, wrong := range no.Fields {
+		if e, ok := f.named(wrong.Field); ok {
+			same, others, source = append(same, e.Full()), others || e.ID != m.ID, e.Source.ID
+		} else if wrong.Field == "audience.uploader" {
+			same, others, uploader = append(same, "the uploader"), true, true
+		}
+	}
+	const include = " so only another releaser can release it to them"
+	switch {
+	case !others:
+		f.People.Error = "You cannot release a file to yourself"
+	case len(same) > 1:
+		f.People.Error = list(same) + " count as you," + include
+	case uploader:
+		f.People.Error = "The uploader counts as you," + include
+	case source == "service":
+		f.People.Error = "You are responsible for " + same[0] + "," + include
+	case source != "": // the only way in which another user counts, see the API
+		f.People.Error = same[0] + " has your email address," + include
+	default:
+		f.People.Error = same[0] + " counts as you," + include
+	}
+}
+
 func (f *releaseForm) invalid(no *refusal) {
 	for _, wrong := range no.Fields {
 		switch {
 		case strings.HasPrefix(wrong.Field, "audience"):
 			f.People.Error = wrong.Message
-			if name := f.named(wrong.Field); name != "" {
-				f.People.Error = name + ": " + wrong.Message
+			if e, ok := f.named(wrong.Field); ok {
+				f.People.Error = e.Full() + ": " + wrong.Message
 			}
 		case wrong.Field == "expires_at":
 			f.UntilError = wrong.Message

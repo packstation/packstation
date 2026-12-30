@@ -256,10 +256,11 @@ type released struct {
 	Answers []answered // of the releaser
 	Revoke  bool       // it can be revoked
 
-	Paused  bool // since a restore
-	Confirm bool // the person who asks can end the pause
-	Own     bool // it is their upload: they need a reason, or somebody else
-	Another bool // only somebody else can end the pause
+	Paused  bool   // since a restore
+	Confirm bool   // the person who asks can end the pause
+	Own     bool   // it is their upload: they need a reason, or somebody else
+	NotToMe string // it is for them, and they cannot release a file to themselves
+	Another bool   // only somebody else can end the pause
 }
 
 // released reads the release of a file. It is nil if there is none that this person may see.
@@ -287,8 +288,15 @@ func (v *visit) released(f file) (*released, error) {
 	if out.Paused = r.Status == "paused"; out.Paused {
 		releaser := v.me.can("submissions:release")
 		out.Own = f.own() || f.Uploader.ID == v.me.ID
-		out.Confirm = releaser && r.Confirmable
-		out.Another = releaser && out.Own && !r.Confirmable
+		switch {
+		case f.ToSelf == nil || *f.ToSelf:
+		case r.Audience.has(v.me):
+			out.NotToMe = "Another releaser has to confirm a release to you"
+		case !r.Confirmable && v.me.covers("submissions:release", f): // for example another account of theirs
+			out.NotToMe = "Somebody in this release counts as you, so another releaser has to confirm it"
+		}
+		out.Another = releaser && (out.NotToMe != "" || out.Own && !r.Confirmable)
+		out.Confirm = releaser && r.Confirmable && !out.Another
 	}
 	if r.Status == "active" {
 		out.Where = []row{{Name: place(r.Place), State: &condition{"tick", "ok", "Since " + v.at(r.Since)}}}

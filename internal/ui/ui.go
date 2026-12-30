@@ -295,6 +295,11 @@ type me struct {
 
 func (m *me) Login() string { return person{Name: m.Name, Username: m.Username}.Login() }
 
+// in reports whether the group has this person.
+func (m *me) in(name string) bool {
+	return name == everyone || slices.ContainsFunc(m.Groups, func(g group) bool { return g.Name == name })
+}
+
 func (m *me) can(permission string) bool { return m.need(permission) == nil }
 
 // has also counts what is paused.

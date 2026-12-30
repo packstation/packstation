@@ -432,11 +432,12 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
 function startPicker(picker) {
   const box = picker.querySelector('input'), picked = picker.querySelector('.picked'), one = 'single' in picker.dataset;
   const tidy = () => { box.hidden = one && picked.children.length > 0; picker.dispatchEvent(new Event('picked', { bubbles: true })); };
+  const mended = () => { box.removeAttribute('aria-invalid'); picker.querySelector('.error')?.remove(); };
   const addRemove = (li) => {
     const b = document.createElement('button');
     b.type = 'button'; b.setAttribute('aria-label', `Remove ${full(li)}`);
     b.innerHTML = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
-    b.addEventListener('click', () => { li.remove(); tidy(); say(`${full(li)} removed`); box.focus(); });
+    b.addEventListener('click', () => { li.remove(); mended(); tidy(); say(`${full(li)} removed`); box.focus(); });
     li.append(b);
   };
   const say = suggest(box, {
@@ -448,9 +449,10 @@ function startPicker(picker) {
       for (const k of ['title', 'full', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
       value.type = 'hidden'; value.name = `${box.name}_chosen`; value.value = option.dataset.value;
       li.append(option.firstElementChild, value); addRemove(li); picked.append(li);
-      box.removeAttribute('aria-invalid'); picker.querySelector('.error')?.remove(); tidy();
+      mended(); tidy();
       (one ? li.querySelector('button') : box).focus();
-      return `${full(li)} added`;
+      const note = 'notByGroup' in picker.dataset && li.querySelector('.not-by-group');
+      return `${full(li)} added${note ? `. ${note.textContent}` : ''}`;
     },
   });
   [...picked.children].forEach(addRemove);

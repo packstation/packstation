@@ -83,8 +83,8 @@ func TestConfirmAll(t *testing.T) {
 		"stopped":        {"Compared", `503 {"code":"unavailable","message":"x"}`, 503, []string{"Confirm 1 release? Not finished, try again", "Compared"}, nil},
 		"restore mode":   {"x", `503 {"code":"restore_mode","message":"x"}`, 503, []string{"Paused in restore mode"}, []string{"Not finished"}},
 		"all":            {"x", `200 {"confirmed":1240,"missing":0,"own":0}`, 200, []string{"1240 confirmed"}, []string{" left", "Confirm All", "They could"}},
-		"some left":      {"x", `200 {"confirmed":3,"missing":1,"own":2}`, 200, []string{"3 confirmed 1 left because its file is missing in the storage 2 left because they count as your own uploads"}, []string{"Confirm All"}},
-		"files lost":     {"x", `200 {"confirmed":0,"missing":2,"own":0}`, 200, []string{"0 confirmed 2 left because their files are missing in the storage"}, []string{"your own"}},
+		"some left":      {"x", `200 {"confirmed":3,"missing":1,"own":2}`, 200, []string{"3 confirmed 1 left because its file is missing in the storage 2 left because they are your own uploads or addressed to you, so another releaser has to confirm them"}, []string{"Confirm All"}},
+		"files lost":     {"x", `200 {"confirmed":0,"missing":2,"own":0}`, 200, []string{"0 confirmed 2 left because their files are missing in the storage"}, []string{"yours"}},
 	} {
 		answers[confirm] = c.answer
 		w := send(h, page, url.Values{"restored_at": {restoredAt}, "reason": {c.reason}})
@@ -97,7 +97,7 @@ func TestConfirmAll(t *testing.T) {
 	f.got, f.bodies = nil, nil
 	answers[confirm], answers[listPaused] = `200 {"confirmed":0,"missing":0,"own":1}`, noGrants
 	left := text(send(h, page, url.Values{"restored_at": {restoredAt}, "reason": {"x"}}))
-	has(t, "own upload left", left, "1 left because it counts as your own upload")
+	has(t, "own upload left", left, "1 left because it is your own upload or addressed to you, so another releaser has to confirm it")
 	hasNot(t, "own upload left", left, "Nothing is paused", "own uploads")
 	delete(answers, last) // nobody asks for it any more, so it cannot hide that this worked
 	f.got, f.bodies = nil, nil
@@ -161,6 +161,7 @@ func TestConfirmRelease(t *testing.T) {
 		"reason needed":   {nil, `422 {"code":"invalid","fields":[{"field":"reason","code":"required","message":"Enter a reason"}]}`, 422, "Reason to confirm your own upload", true},
 		"too late":        {nil, `409 {"code":"state_conflict","message":"x"}`, 409, "Not confirmed, the release is not paused any more", true},
 		"file missing":    {nil, `409 {"code":"file_missing","message":"x"}`, 409, "Not confirmed, the file is missing in the storage", false},
+		"to themselves":   {nil, `422 {"code":"release_to_self","message":"x"}`, 422, "Not confirmed, another releaser has to do this", true},
 		"own by accident": {nil, `403 {"code":"own_upload","message":"x"}`, 403, "Not confirmed, this counts as your own upload", true},
 	} {
 		answers[confirmIt] = c.answer

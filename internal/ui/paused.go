@@ -44,7 +44,7 @@ func (c confirmed) Left() []string {
 		one, more string
 	}{
 		{c.Missing, "its file is missing in the storage", "their files are missing in the storage"},
-		{c.Own, "it counts as your own upload", "they count as your own uploads"},
+		{c.Own, "it is your own upload or addressed to you, so another releaser has to confirm it", "they are your own uploads or addressed to you, so another releaser has to confirm them"},
 	} {
 		if w.n == 1 {
 			w.more = w.one
@@ -163,6 +163,8 @@ func (u *ui) confirmRelease(v *visit) error {
 		return u.drawFile(v, http.StatusConflict, drawing{Lost: true, Problem: "Not confirmed, the file is missing in the storage"})
 	case isRefusal(err, "own_upload"):
 		return u.drawFile(v, http.StatusForbidden, drawing{Own: true})
+	case isRefusal(err, "release_to_self"):
+		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Problem: "Not confirmed, another releaser has to do this"})
 	case needsReason:
 		sure.Error = text
 		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Confirm: sure})
