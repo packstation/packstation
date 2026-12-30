@@ -122,20 +122,21 @@ func TestDownloadKeepsPlace(t *testing.T) {
 	}
 }
 
-// My Parcels opens what was received. If that is nothing, it opens the own uploads of those who have them.
+// My Parcels opens the own uploads, also if something was received. Who cannot upload gets the received files.
 func TestParcels(t *testing.T) {
-	const first = "GET /api/v1/releases?current=true&limit=1&received=true"
 	for name, c := range map[string]struct{ me, releases, want string }{
-		"received":         {aSubmitter, grants(rel("active", "")), "/downloads"},
-		"ended":            {aSubmitter, grants(rel("revoked", hasEnded)), "/downloads"},
-		"only sent":        {aSubmitter, noGrants, "/files"},
-		"cannot upload":    {anAuditor, "", "/downloads"}, // without a question to the API
-		"while restoring":  {restoringAdmin, grants(rel("active", "")), "/downloads"},
-		"API does not say": {aSubmitter, "503 {}", ""},
+		"received":        {aSubmitter, grants(rel("active", "")), "/files"},
+		"nothing yet":     {aSubmitter, noGrants, "/files"},
+		"API fails":       {aSubmitter, "503 {}", "/files"},
+		"while restoring": {restoringAdmin, grants(rel("active", "")), "/files"},
+		"cannot upload":   {anAuditor, grants(rel("active", "")), "/downloads"},
 	} {
-		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, first: c.releases, myDownloads: grants(rel("active", ""))})
-		if w := ask(h, "GET", "/parcels"); w.Header().Get("Location") != c.want || (c.want == "") != (w.Code == http.StatusServiceUnavailable) {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, "GET /api/v1/releases": c.releases})
+		if w := ask(h, "GET", "/parcels"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != c.want {
 			t.Errorf("%s: %d to %q", name, w.Code, w.Header().Get("Location"))
+		}
+		if c.releases == "503 {}" {
+			continue
 		}
 		if page := ask(h, "GET", "/downloads").Body.String(); c.me == aSubmitter {
 			has(t, name, page, `<a href="/parcels" aria-current="page">My Parcels</a>`, `<a href="/files">Sent</a><a href="/downloads" aria-current="page">Received</a>`, `href="/files/new"`)

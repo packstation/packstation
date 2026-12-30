@@ -205,18 +205,10 @@ func (v *visit) parcels(sent bool) parcels {
 	return parcels{Create: v.me.can("submissions:create"), Sends: v.me.can("submissions:read-own"), Sent: sent}
 }
 
-// showParcels opens the received files, or the own uploads if nothing was received.
+// showParcels opens the own uploads, or the received files for who cannot upload.
 func (u *ui) showParcels(v *visit) error {
 	if v.me.can("submissions:read-own") {
-		var found struct {
-			Items []release `json:"items"`
-		}
-		if err := v.call(http.MethodGet, "/api/v1/releases?current=true&limit=1&received=true", nil, &found); err != nil {
-			return err
-		}
-		if len(found.Items) == 0 {
-			return v.goTo("/files")
-		}
+		return v.goTo("/files")
 	}
 	return v.goTo("/downloads")
 }
