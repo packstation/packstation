@@ -15,9 +15,15 @@ Roles are granted to groups of the identity provider or to single users. New use
 Downloads do not need a role. They depend on the users and groups a file was released to. See [Downloads](downloads.md).
 
 > [!WARNING]
-> `self_release` lets a user release a file without a second review. It is not granted by default and not part of `admin`. Use it for emergencies, with an expiry date. If you delete the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too.
+> `self_release` lets a user release a file without a second review. It is not granted by default and not part of `admin`. Use it for emergencies, with an expiry date. It is deleted with the last `releaser` or `admin` grant of the same group or user. If that grant expires instead, `self_release` has no effect any more, and is deleted when you assign the role again.
 
 `automatic_release` lets a user decide which files are released without an approval, including their own. Like `self_release`, it is deleted with the last grant it depends on, here `security_officer`. Service accounts can't have either of them.
+
+Only grants of the same group or user count:
+
+- If a user has one of the two directly and the role it depends on through a group, it isn't deleted with the grant of the group. It works again when the group gets the role back.
+- The same applies the other way round: if a group has `self_release` and a user in it has `releaser` directly, it works again when the user gets `releaser` back.
+- If the `releaser` or `admin` grant of a user has expired, their own `self_release` grant is deleted when you delete the expired grant or assign the role again. This also happens if the user is still a releaser through a group.
 
 ## Manage roles in the browser
 

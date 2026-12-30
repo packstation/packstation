@@ -202,6 +202,138 @@ func TestExtraRightGoesWithTheRole(t *testing.T) {
 	}
 }
 
+// An extra right does not come back with a role that is granted again, after the grant from before has expired.
+func TestExtraRightDoesNotComeBack(t *testing.T) {
+	db := dbtest.New(t)
+	ada := identify(t, db, auth.Token{Subject: "ada", Groups: []string{"team"}}).ID
+	end := time.Now().Add(48 * time.Hour).Truncate(time.Second)
+	type step struct{ do, role string }
+	for extra, role := range map[string]string{"self_release": "releaser", "automatic_release": "security_officer"} {
+		for _, tt := range []struct {
+			name  string
+			steps []step
+			left  string // the extra right: "old", "new" or nothing
+		}{
+			{"expired", []step{{"add", role}, {"add", extra}, {"expire", role}, {"add", role}}, ""},
+			{"the extra right first, then expired", []step{{"add", extra}, {"add", role}, {"expire", role}, {"add", role}}, ""},
+			{"expired, then deleted", []step{{"add", role}, {"add", extra}, {"expire", role}, {"delete", role}, {"add", role}}, ""},
+			{"deleted", []step{{"add", role}, {"add", extra}, {"delete", role}, {"add", role}}, ""},
+			{"the extra right first", []step{{"add", extra}, {"add", role}}, "old"},
+			{"the extra right first, after an old role", []step{{"add", role}, {"expire", role}, {"add", extra}, {"add", role}}, "old"},
+			{"an old role is deleted", []step{{"add", role}, {"expire", role}, {"add", extra}, {"delete", role}, {"add", role}}, "old"},
+			{"granted again before the role", []step{{"add", role}, {"add", extra}, {"expire", role}, {"again", extra}, {"add", role}}, "new"},
+			{"granted again after the role", []step{{"add", role}, {"add", extra}, {"expire", role}, {"add", role}, {"again", extra}}, "new"},
+			{"both granted twice", []step{{"add", role}, {"add", extra}, {"expire", role}, {"add", role}, {"again", extra}, {"exists", role}, {"exists", extra}}, "new"},
+			{"another role", []step{{"add", role}, {"add", extra}, {"expire", role}, {"add", "auditor"}}, "old"},
+		} {
+			for _, who := range []NewGrant{{Group: "team"}, {UserID: ada}} {
+				if _, err := db.Exec(t.Context(), "DELETE FROM grants"); err != nil {
+					t.Fatal(err)
+				}
+				name := fmt.Sprintf("%s, %s of %s%s", tt.name, extra, who.Group, who.UserID)
+				add := func(role string, end *time.Time) error {
+					_, err := grant(t, db, NewGrant{Role: role, Group: who.Group, UserID: who.UserID, ExpiresAt: end})
+					return err
+				}
+				for _, s := range tt.steps {
+					// Everything until now happens an hour earlier, so a grant can expire between two others.
+					dbtest.AsOwner(t, db, "UPDATE grants SET created_at = created_at - interval '1 hour', expires_at = CASE WHEN expires_at > clock_timestamp() THEN expires_at ELSE expires_at - interval '1 hour' END")
+					var err error
+					switch s.do {
+					case "add":
+						err = add(s.role, nil)
+					case "again":
+						err = add(s.role, &end)
+					case "exists":
+						if err = add(s.role, &end); !errors.Is(err, ErrGrantExists) {
+							t.Errorf("%s: %s again: %v", name, s.role, err)
+						}
+						err = nil
+					case "expire":
+						_, err = db.Exec(t.Context(), "UPDATE grants SET expires_at = clock_timestamp() WHERE role = $1", s.role)
+					case "delete":
+						var id string
+						if err = db.QueryRow(t.Context(), "SELECT id FROM grants WHERE role = $1", s.role).Scan(&id); err == nil {
+							err = RemoveGrant(t.Context(), db, id, operator)
+						}
+					}
+					if err != nil {
+						t.Fatalf("%s: %s %s: %v", name, s.do, s.role, err)
+					}
+				}
+				var left string
+				if err := db.QueryRow(t.Context(), "SELECT coalesce(string_agg(CASE WHEN expires_at = $2 THEN 'new' WHEN expires_at IS NULL THEN 'old' ELSE 'another' END, ' '), '') FROM grants WHERE role = $1", extra, end).Scan(&left); err != nil {
+					t.Fatal(err)
+				}
+				if left != tt.left {
+					t.Errorf("%s: left %q, want %q", name, left, tt.left)
+				}
+			}
+		}
+	}
+}
+
+// The person is releaser through a group and as a user. Only the second one has just been granted.
+func TestExtraRightInUseThroughAGroup(t *testing.T) {
+	db := dbtest.New(t)
+	releaser := func() User { return identify(t, db, auth.Token{Subject: "ada", Groups: []string{"team"}}) }
+	ada := releaser().ID
+	for _, n := range []NewGrant{{Role: "releaser", Group: "team"}, {Role: "self_release", UserID: ada}, {Role: "releaser", UserID: ada}} {
+		if _, err := grant(t, db, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !releaser().Can(SubmissionsReleaseOwn) {
+		t.Error("the right of the user is gone")
+	}
+}
+
+// The removal of a leftover and the new grant are one change: both are recorded, or neither.
+func TestRemovedLeftoverIsRecorded(t *testing.T) {
+	db := dbtest.New(t)
+	for _, role := range []string{"releaser", "self_release"} {
+		if _, err := grant(t, db, NewGrant{Role: role, Group: "team"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(t.Context(), "UPDATE grants SET expires_at = clock_timestamp() WHERE role = 'releaser'"); err != nil {
+		t.Fatal(err)
+	}
+	before := len(events(t, db))
+	failed := errors.New("the transaction has failed")
+	err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		_, err := AddGrant(t.Context(), tx, NewGrant{Role: "releaser", Group: "team"}, operator)
+		return errors.Join(err, failed)
+	})
+	if !errors.Is(err, failed) || len(events(t, db)) != before {
+		t.Errorf("rolled back: %v, %q", err, events(t, db))
+	}
+	if n := one[int](t, db, "SELECT count(*) FROM grants WHERE role = 'self_release'"); n != 1 {
+		t.Error("the leftover is gone without an event")
+	}
+	if _, err := grant(t, db, NewGrant{Role: "releaser", Group: "team"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := one[string](t, db, `SELECT string_agg(concat_ws(' ', action, details->>'role', details->>'group'), ', ' ORDER BY seq) FROM (SELECT * FROM audit_events ORDER BY seq DESC LIMIT 2) e`); got != "grant.delete self_release team, grant.create releaser team" {
+		t.Errorf("recorded: %s", got)
+	}
+
+	own, err := grant(t, db, NewGrant{Role: "self_release", Group: "team"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(t.Context(), "UPDATE grants SET expires_at = clock_timestamp() WHERE role = 'releaser'"); err != nil {
+		t.Fatal(err)
+	}
+	before = len(events(t, db))
+	if err := RemoveGrant(t.Context(), db, own.ID, operator); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(events(t, db)) - before; n != 1 {
+		t.Errorf("a leftover was deleted with %d events", n)
+	}
+}
+
 func TestLimitsOfGrants(t *testing.T) {
 	db := dbtest.New(t)
 	ada := identify(t, db, auth.Token{Subject: "ada"}).ID
