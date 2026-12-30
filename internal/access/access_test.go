@@ -50,7 +50,7 @@ func grant(t *testing.T, db *pgxpool.Pool, n NewGrant) (g Grant, err error) {
 
 func events(t *testing.T, db *pgxpool.Pool) (all []string) {
 	t.Helper()
-	list, err := audit.List(t.Context(), db, audit.Filter{}, nil, 100)
+	list, err := audit.List(t.Context(), db, audit.Filter{}, nil, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}

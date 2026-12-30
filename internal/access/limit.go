@@ -42,12 +42,12 @@ type LimitError struct {
 func (e *LimitError) Error() string { return "limit: " + e.Field + ": " + e.Err.Error() }
 func (e *LimitError) Unwrap() error { return e.Err }
 
-// check needs both locks. A limit is only for the releaser role.
+// check needs both locks.
 func (l *Limit) check(ctx context.Context, tx pgx.Tx, role string) error {
 	if l == nil {
 		return nil
 	}
-	if role != "releaser" {
+	if !canBeLimited(role) {
 		return ErrLimitRole
 	}
 	if len(l.Groups)+len(l.Users) == 0 {

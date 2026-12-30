@@ -258,6 +258,9 @@ func TestServiceAccountCannotRelease(t *testing.T) {
 	if u.Can(SubmissionsRelease, SubmissionsReleaseOwn, ReleasesConfirmAll) || !u.Can(SubmissionsReject) || !u.Can(ReleasesRevoke) || !u.Can(AccessManage) || releasable(t, db, u) != "" {
 		t.Errorf("permissions: %v, releasable %q", u.Permissions, releasable(t, db, u))
 	}
+	if !u.Can(PolicyAutomaticRelease) {
+		t.Error("an account with the admin role cannot save a policy with automatic releases")
+	}
 	if fmt.Sprint(u.Groups) != "[local:robots]" {
 		t.Errorf("groups: %v", u.Groups)
 	}
@@ -310,5 +313,32 @@ func TestServiceAndAutomaticReleases(t *testing.T) {
 		if !u.Can(PolicyManage) || u.Can(PolicyAutomaticRelease) != tt.want {
 			t.Errorf("after %s: %v", tt.n.Role, u.Permissions)
 		}
+	}
+}
+
+// It gets no right to decide what is released, whatever role has it. Only as an admin it can save any policy.
+func TestServiceNeverDecides(t *testing.T) {
+	db := dbtest.New(t)
+	ada := identify(t, db, auth.Token{Subject: "ada"}).ID
+	a := service(t, db, "robot", Limit{Users: []string{ada}})
+	for _, role := range []string{"test:automatic", "test:own", "test:confirm"} {
+		if _, err := grant(t, db, NewGrant{Role: role, UserID: a.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u := identifyService(t, db, a.ID); fmt.Sprint(u.Permissions) != "[policy:manage submissions:read]" {
+		t.Errorf("permissions: %v", u.Permissions)
+	}
+	if _, err := grant(t, db, NewGrant{Role: "test:automatic", UserID: ada}); err != nil {
+		t.Fatal(err)
+	}
+	if u := identify(t, db, auth.Token{Subject: "ada"}); fmt.Sprint(u.Permissions) != "[policy:automatic-release policy:manage]" {
+		t.Errorf("permissions of a user with this role: %v", u.Permissions)
+	}
+	if _, err := grant(t, db, NewGrant{Role: Admin, UserID: a.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if u := identifyService(t, db, a.ID); !u.Can(PolicyAutomaticRelease) || u.Can(SubmissionsRelease, SubmissionsReleaseOwn, ReleasesConfirmAll) {
+		t.Errorf("permissions of an admin: %v", u.Permissions)
 	}
 }
