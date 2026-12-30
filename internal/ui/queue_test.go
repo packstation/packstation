@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -302,5 +303,42 @@ func TestQueueWithoutNumbers(t *testing.T) {
 	h, _, _ := newUI(t, one)
 	if w := ask(h, "GET", "/queue"); w.Code == http.StatusOK {
 		t.Errorf("not signed in: %d", w.Code)
+	}
+}
+
+// Files wait where people look for them, so who can help reads there why. Nobody else learns about the workers.
+func TestShipmentsWithoutWorker(t *testing.T) {
+	who := func(more string) string {
+		return strings.Replace(aRevoker, `"submissions:reject"`, `"submissions:reject"`+more, 1)
+	}
+	files := map[string]string{
+		toRelease: listOf(sub("sub_1", "PENDING_RELEASE", "a.bin", "")), retries: listOf(sub("sub_2", "RELEASE_FAILED", "b.bin", "")), allFiles: listOf(sub("sub_3", "RELEASED", "c.bin", "")),
+		listPaused: grants(rel("paused", `,"released_by":null`)),
+	}
+	const box = `<strong>No worker scans with clamav or yara</strong><p>Files wait until one does. <a href="/workers">Workers</a></p>`
+	for name, c := range map[string]struct {
+		me, numbers string
+		warns       bool
+	}{
+		"no scanner":      {who(`,"components:manage"`), `200 {"counts":{},"paused_releases":1,"scanners_not_ready":["clamav","yara"]}`, true},
+		"all ready":       {who(`,"components:manage"`), `200 {"counts":{},"paused_releases":1,"scanners_not_ready":[]}`, false},
+		"older server":    {who(`,"components:manage"`), `200 {"counts":{},"paused_releases":1}`, false},
+		"no numbers":      {who(`,"components:manage"`), `500 {"code":"internal","message":"no","correlation_id":"req-1"}`, false},
+		"only a releaser": {who(""), `200 {"counts":{},"paused_releases":1,"scanners_not_ready":["clamav","yara"]}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answers := maps.Clone(files)
+			answers["GET /api/v1/me"], answers[counts] = c.me, c.numbers
+			h, _, _ := newUI(t, answers)
+			for path, file := range map[string]string{"/queue": "a.bin", "/queue/retry": "b.bin", "/queue/all": "c.bin", "/queue/paused": "a.bin"} {
+				page := ask(h, "GET", path).Body.String()
+				has(t, path, page, file)
+				if !c.warns {
+					hasNot(t, path, page, "No worker", "until one does")
+				} else if has(t, path, page, box); strings.Index(page, box) > strings.Index(page, "<table") {
+					t.Errorf("%s: the warning is below the list", path)
+				}
+			}
+		})
 	}
 }

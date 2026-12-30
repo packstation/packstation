@@ -16,6 +16,7 @@ A [custom role](roles.md#custom-roles) with **See all files** opens **Shipments*
 - If something failed, start it again: **Scan again** for a [scan](files.md#scan-a-file-again), **Retry** for a [release](#retry-a-failed-release).
 - Your own uploads are in the list too. Another releaser has to release them, unless you have the `self_release` role.
 - With a [limited role](roles.md#limit-a-releaser), the list only contains your own uploads and the files of the groups and users shown next to its title. The numbers on the tabs count only these files.
+- If no worker can scan with a scanner that the policy requires, a warning with a link to [Workers](workers.md) is shown above the list. Only users who can manage workers see it.
 - **Misleading name** marks a filename with characters that change how other programs display it. Packstation shows their code points instead, for example `invoice[U+202E]fdp.exe`.
 
 Open a file for its details and its history. The page also tells you if the same content was uploaded before, or refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. That can have been in an upload that you can't see.
