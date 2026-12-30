@@ -4,7 +4,8 @@ Run Packstation, its database and a worker on one host. The steps are the same w
 
 You need:
 
-- Podman or Docker with Compose v2. Run Podman as a normal user, without root.
+- Podman or Docker, with Compose 2.25 or later. `docker compose version` shows the version.
+- With Podman, a normal user without root. Compose connects to the Podman socket of this user. To turn it on, run `systemctl --user enable --now podman.socket`.
 - 12 GB of memory, and 20 GB of disk space plus the space for the files.
 - A host name for Packstation, and a certificate for it.
 - An image. `make image` builds it, there is no published one yet.
