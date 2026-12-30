@@ -454,7 +454,7 @@ function startPage(part = document) {
   // A question that is on the page already opens without a request.
   for (const b of document.querySelectorAll('[data-opens]')) {
     const asks = document.getElementById(b.dataset.opens);
-    b.addEventListener('click', (e) => { e.preventDefault(); asks.showModal(); });
+    b.addEventListener('click', (e) => { e.preventDefault(); b.focus({ preventScroll: true }); asks.showModal(); }); // Safari doesn't focus a button on a click, and the focus comes back to it
     asks.querySelector('[data-close]').addEventListener('click', (e) => { e.preventDefault(); asks.close(); });
   }
 
