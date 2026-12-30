@@ -91,6 +91,8 @@ html[data-theme='dark'] {
 
 .markdown tr { border: 0; border-bottom: 1px solid var(--rule); }
 .markdown th, .markdown td { border: 0; vertical-align: top; text-align: left; }
+/* On a phone, a table with four columns scrolls sideways instead of squeezing its text to one word per line. */
+@media (width < 997px) { .markdown :is(th, td):nth-child(2):nth-last-child(n + 3), .markdown :is(th, td):nth-child(n + 4):last-child { min-width: 13rem; } }
 
 .theme-admonition.alert {
   --ifm-alert-background-color: var(--paper-2);
