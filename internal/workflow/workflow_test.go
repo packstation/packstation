@@ -258,3 +258,11 @@ func TestTimesFollowTheOrderOfTheChanges(t *testing.T) {
 		t.Error("the last change has an earlier time than the one before it")
 	}
 }
+
+func TestOpen(t *testing.T) {
+	for _, state := range States {
+		if in := !strings.Contains(WhereOpen, "'"+string(state)+"'"); in != slices.Contains(Open, state) {
+			t.Errorf("%s: %t in WhereOpen, but not in Open, or the other way round", state, in)
+		}
+	}
+}

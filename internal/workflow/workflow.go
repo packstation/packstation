@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,6 +40,9 @@ var States = []State{
 	Receiving, Quarantined, Inspecting, InspectionFailed, Evaluating, PendingRelease, Releasing, ReleaseFailed, Released,
 	Rejected, Cancelled, Revoked, Expired,
 }
+
+// Open are the states in WhereOpen. Few files have one of them, because none can wait forever.
+var Open = States[:slices.Index(States, Released)]
 
 // ReasonHidden reports whether the reason for this state is only for users who can read all submissions of the uploader. The
 // reason of a release can say something about a scan result or about other people, and the one for waiting something about the

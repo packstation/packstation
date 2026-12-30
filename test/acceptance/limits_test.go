@@ -153,7 +153,8 @@ func TestReleasableListsWhatCanBeReleased(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: %q, want %q (own %s, outside the limit %s)", what, got, want, own, outside)
 		}
-		if n := counted(t, p, "?releasable=true"); n != len(want) {
+		// Nobody can count files with an end this way. These wait for a release, or are still on their way there.
+		if n := counted(t, p, "?releasable=true&state=RECEIVING&state=QUARANTINED&state=INSPECTING&state=INSPECTION_FAILED&state=EVALUATING&state=PENDING_RELEASE&state=RELEASING&state=RELEASE_FAILED"); n != len(want) {
 			t.Errorf("%s: counted %d, want %d", what, n, len(want))
 		}
 	}

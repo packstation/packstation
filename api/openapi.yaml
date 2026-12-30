@@ -1742,13 +1742,16 @@ paths:
       parameters:
         - name: state
           in: query
-          description: Only these states. Repeat the parameter for several.
+          description: >-
+            Only these states. Repeat the parameter for several. With `releasable=true`, at least one is required, and only
+            `RECEIVING`, `QUARANTINED`, `INSPECTING`, `INSPECTION_FAILED`, `EVALUATING`, `PENDING_RELEASE`, `RELEASING` and
+            `RELEASE_FAILED` are possible.
           schema:
             type: array
             items: {$ref: "#/components/schemas/State"}
         - name: releasable
           in: query
-          description: With `true`, only submissions that your roles let you release, in any state. Your own are included only with `submissions:release-own`.
+          description: With `true`, only submissions that your roles let you release. Needs a `state`. Your own are included only with `submissions:release-own`.
           schema: {type: boolean, default: false}
         - name: include_own
           in: query
