@@ -1087,6 +1087,8 @@ func (f onEOF) Read([]byte) (int, error) { f(); return 0, io.EOF }
 
 func TestClean(t *testing.T) {
 	e := setup(t, queue.Config{Hold: time.Minute, Attempts: 1})
+	cleaned := 0
+	e.Cleaned = func() { cleaned++ }
 	submission, _ := e.file()
 	e.attempt(true)
 	for range 2 {
@@ -1115,8 +1117,8 @@ func TestClean(t *testing.T) {
 	if err := e.Clean(t.Context()); err == nil || !strings.Contains(err.Error(), "101 files in the release store have no record") {
 		t.Errorf("error: %v", err)
 	}
-	if n := len(e.files()); n != 102 {
-		t.Errorf("%d files, want 102", n)
+	if n := len(e.files()); n != 102 || cleaned != 2 {
+		t.Errorf("%d files, want 102. It counts %d times as cleaned, want 2", n, cleaned)
 	}
 }
 

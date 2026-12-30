@@ -3167,7 +3167,7 @@ components:
     ScannerName: {type: string, pattern: "^[a-z0-9][a-z0-9._-]{0,63}$", examples: [clamav]}
     Component:
       type: object
-      required: [id, kind, name, scanners, state, created_at, join_token_expires_at, joined_at, certificate_expires_at, last_used_at, last_used_from, scanner_states]
+      required: [id, kind, name, scanners, state, created_at, join_token_expires_at, joined_at, certificate_expires_at, last_used_at, last_used_from, in_contact, scanner_states]
       properties:
         id: {$ref: "#/components/schemas/ComponentId"}
         kind: {$ref: "#/components/schemas/ComponentKind"}
@@ -3188,6 +3188,7 @@ components:
         certificate_expires_at: {type: [string, "null"], format: date-time, description: The component renews its certificate 10 days earlier}
         last_used_at: {type: [string, "null"], format: date-time, description: "Time of the last request, exact to about a minute"}
         last_used_from: {type: [string, "null"], description: Address of the last request, examples: [192.0.2.10]}
+        in_contact: {type: boolean, description: "Whether it is `joined` and has sent a request in the last 3 minutes"}
         scanner_states:
           type: array
           description: What the worker said about each of its scanners in its last request for a scan. It gets scans only for scanners that are `ready`.
@@ -3202,7 +3203,7 @@ components:
           enum: [ready, not_ready, signatures_too_old, signatures_undated]
           description: |
             - `ready`: it can scan files
-            - `not_ready`: it is loading, down or failed its test, or the worker has not asked for a scan yet. The log of the worker has the reason.
+            - `not_ready`: it is loading, down or failed its test, the worker pauses because its last scans failed, or it has not asked for a scan yet. The log of the worker has the reason.
             - `signatures_too_old`: the signatures are older than `maxSignatureAge` in the policy
             - `signatures_undated`: it does not report the age of its signatures, and the policy has a limit for it
 

@@ -93,7 +93,7 @@ The worker joins and stores its certificate in the directory. Every worker needs
 
 Before it takes files, the worker tests ClamAV with eight files. The log shows `the scanner works`, or the ClamAV setting that is wrong. The worker repeats the test when ClamAV was not reachable, had an error or has new signatures, but not more than once a minute. Every hour, it repeats the part with small files, which also checks that ClamAV still has all rules of `packstation.ldb` and `packstation.yar`. Until ClamAV works, the worker takes no files. They wait, and this does not count as a failed attempt. The [state](#states) of the scanner is `not_ready`, and the reason is in the log of the worker.
 
-If the storage or ClamAV fails during a scan, the worker waits before it takes the next file: first 5 seconds, then longer each time, up to 5 minutes. A successful scan ends this.
+If the storage or ClamAV fails during a scan, the worker waits before it takes the next file: first 5 seconds, then longer each time, up to 5 minutes. A successful scan ends this. During a pause of more than a minute, the scanner is `not_ready`.
 
 Uploaders take turns: the next scan goes to the uploader with the fewest running scans, and then to the one whose last scan started longest ago.
 
@@ -156,7 +156,7 @@ In HTML and script files above 500 MB, ClamAV does not detect obfuscated code.
 | Waiting to join | `waiting` | The join token has not been used yet |
 | Join token expired | `waiting`, `join_token_expires_at` is `null` | Create a new join token |
 | Joined | `joined` | The worker has a valid certificate, is in contact, and gets scans |
-| No contact | `joined` | The last request is more than 10 minutes old. The worker is down or cannot reach Packstation. |
+| No contact | `joined`, `in_contact` is `false` | The last request is more than 3 minutes old. The worker is down or cannot reach Packstation. |
 | Certificate not renewed | `joined` | The certificate ends in less than 7 days. A worker renews it 10 days before the end. |
 | Certificate expired | `expired` | Create a new join token |
 
@@ -165,7 +165,7 @@ In HTML and script files above 500 MB, ClamAV does not detect obfuscated code.
 | Browser | `state` of the scanner | Meaning |
 |---|---|---|
 | Joined | `ready` | The scanner gets scans |
-| Scanner not ready | `not_ready` | ClamAV is loading, down or failed its test. The log of the worker has the reason. |
+| Scanner not ready | `not_ready` | ClamAV is loading, down or failed its test, or the worker pauses because its last scans failed. The log of the worker has the reason. |
 | Signatures too old | `signatures_too_old` | The signatures are older than `maxSignatureAge` in the [policy](policy.md). Files wait until they are updated. |
 | Signatures without a date | `signatures_undated` | The scanner does not report the age of its signatures. It only gets scans if `maxSignatureAge` is `ignore`. |
 

@@ -23,7 +23,11 @@ func (m *Submissions) Clean(ctx context.Context) error {
 	if old+bad+lost+unfinished > 0 {
 		m.Log.Info("quarantine cleaned", "finished_submissions", old, "malware", bad, "without_a_record", lost, "incomplete_uploads", unfinished)
 	}
-	return errors.Join(err1, err2, err3, err4)
+	err := errors.Join(err1, err2, err3, err4)
+	if err == nil && m.Cleaned != nil {
+		m.Cleaned()
+	}
+	return err
 }
 
 // ended selects the files in quarantine whose submission has ended long enough ago.

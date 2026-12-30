@@ -54,6 +54,7 @@ packstation_workers{state="signatures_too_old"} 0
 packstation_workers{state="ready"} 0
 packstation_audit_export_oldest_seconds 0
 packstation_self_release_grants 0
+packstation_automatic_release_grants 0
 `
 	if got := lines(t, m); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
@@ -67,7 +68,8 @@ func TestValues(t *testing.T) {
 		`INSERT INTO groups (name, id, seen) VALUES ('secret-group', 'grp_secret', true)`,
 		// Two are in force: one without an end, one of a user. The others have ended or are for another role.
 		`INSERT INTO grants (id, role, group_name, user_id, expires_at) VALUES ('1', 'self_release', 'secret-group', NULL, NULL),
-			('2', 'self_release', NULL, 'usr_secret', now() + interval '1 day'), ('3', 'self_release', NULL, 'usr_secret', now() - interval '1 day'), ('4', 'admin', NULL, 'usr_secret', NULL)`,
+			('2', 'self_release', NULL, 'usr_secret', now() + interval '1 day'), ('3', 'self_release', NULL, 'usr_secret', now() - interval '1 day'), ('4', 'admin', NULL, 'usr_secret', NULL),
+			('5', 'automatic_release', 'secret-group', NULL, NULL), ('6', 'automatic_release', NULL, 'usr_secret', now() - interval '1 day')`,
 		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
 			SELECT 'sub_secret' || n, 'usr_secret', '{}', 'secret.txt', '{central}', now(), CASE WHEN n = 1 THEN 'INSPECTING' WHEN n < 4 THEN 'PENDING_RELEASE' ELSE 'REJECTED' END, now()
 			FROM generate_series(1, 5) n`,
@@ -84,9 +86,9 @@ func TestValues(t *testing.T) {
 			('job_6', 'sub_secret2', 'usr_secret', 'release', NULL, 'aut_secret', 'waiting', now() - interval '20 seconds', NULL, NULL, NULL)`,
 		`INSERT INTO components (id, kind, name, scanners, created_at, removed_at, joined_at, certificate_expires_at, used_at, used_from) VALUES
 			('cmp_secret1', 'worker', 'secret-new', '{clamav}', now(), NULL, NULL, NULL, NULL, NULL),
-			('cmp_secret2', 'worker', 'secret-good', '{clamav,other}', now(), NULL, now() - interval '1 day', now() + interval '1 day', now() - interval '9 minutes', '10.9.8.7'),
-			('cmp_secret3', 'worker', 'secret-silent', '{clamav}', now(), NULL, now() - interval '1 day', now() + interval '2 days', now() - interval '11 minutes', '10.9.8.7'),
-			('cmp_secret4', 'worker', 'secret-never', '{clamav}', now(), NULL, now() - interval '11 minutes', now() + interval '2 days', NULL, NULL),
+			('cmp_secret2', 'worker', 'secret-good', '{clamav,other}', now(), NULL, now() - interval '1 day', now() + interval '1 day', now() - interval '2 minutes', '10.9.8.7'),
+			('cmp_secret3', 'worker', 'secret-silent', '{clamav}', now(), NULL, now() - interval '1 day', now() + interval '2 days', now() - interval '4 minutes', '10.9.8.7'),
+			('cmp_secret4', 'worker', 'secret-never', '{clamav}', now(), NULL, now() - interval '4 minutes', now() + interval '2 days', NULL, NULL),
 			('cmp_secret5', 'worker', 'secret-started', '{clamav}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),
 			('cmp_secret6', 'worker', 'secret-removed', '{gone}', now(), now(), now(), now() + interval '1 hour', now(), NULL),
 			('cmp_secret7', 'worker', 'secret-old', '{clamav}', now(), NULL, now(), now() + interval '2 days', NULL, NULL),
@@ -144,6 +146,7 @@ packstation_workers{state="signatures_too_old"} 1
 packstation_workers{state="ready"} 1
 packstation_audit_export_oldest_seconds 40
 packstation_self_release_grants 2
+packstation_automatic_release_grants 1
 packstation_identity_provider_up{provider="default"} 0
 packstation_identity_provider_up{provider="partner"} 1
 packstation_job_failed_attempts_total{kind="release"} 0
@@ -167,6 +170,24 @@ packstation_job_failed_attempts_total{kind="scan",scanner="other"} 0
 			t.Errorf("no %s after a certificate has expired:\n%s", want, got)
 		}
 	}
+}
+
+func TestCleanupAge(t *testing.T) {
+	m := &Central{DB: dbtest.New(t), Failed: &Counter{}, Log: slog.New(slog.DiscardHandler)}
+	cleaned := m.Cleaned("quarantine")
+	m.Cleaned("release")
+	expect := func(when, want string) {
+		t.Helper()
+		if got := lines(t, m); !strings.Contains(got, want) {
+			t.Errorf("%s: no %s in\n%s", when, want, got)
+		}
+	}
+	expect("after the start", "packstation_cleanup_age_seconds{store=\"quarantine\"} 0\npackstation_cleanup_age_seconds{store=\"release\"} 0\n")
+	for _, last := range m.cleaned {
+		last.Store(new(time.Now().Add(-2 * time.Hour)))
+	}
+	cleaned()
+	expect("after a cleanup", "packstation_cleanup_age_seconds{store=\"quarantine\"} 0\npackstation_cleanup_age_seconds{store=\"release\"} 7200\n")
 }
 
 // Whatever is down, the rest is still there.
