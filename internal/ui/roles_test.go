@@ -114,6 +114,35 @@ func TestRolePage(t *testing.T) {
 	has(t, "keep it on", ask(h, "GET", "/access/roles/submitter/edit?draft=yes&everyone=yes&ask=yes").Header().Get("Location"), "/access/roles/submitter")
 }
 
+// Only what somebody else has revoked is called already revoked.
+func TestWhoWasFaster(t *testing.T) {
+	const path = "/access/roles/submitter"
+	eve, bob := aUserGrant("g-1", "submitter", "usr_1", "Eve", ""), aUserGrant("g-2", "submitter", "usr_2", "Bob", "")
+	answers := map[string]string{"GET /api/v1/me": anAdmin, sources: everyoneIn, listGrants: grants(everyoneCan, eve, bob)}
+	h, f, _ := newUI(t, answers)
+	const revoke = "&revoke=g-e&revoke=g-1&revoke=g-2"
+	again := text(send(h, path+"/edit", values(t, revoke)))
+	has(t, "asks again", again, "Not saved, this has changed in the meantime", "Revoked from Everyone")
+	hasNot(t, "asks again", again, "already revoked")
+
+	// Eve is revoked by this Save, then it fails.
+	answers["DELETE /api/v1/grants/g-1"], answers["DELETE /api/v1/grants/g-2"] = "204", `503 {"code":"unavailable","message":"x"}`
+	f.after = func(r *http.Request) {
+		if r.Method == http.MethodDelete {
+			answers[listGrants] = grants(everyoneCan, bob)
+		}
+	}
+	form := values(t, revoke)
+	form.Set("seen", seenIn(ask(h, "GET", path+"/edit?draft=yes&ask=yes"+revoke).Body.String()))
+	failed := text(send(h, path+"/edit", form))
+	has(t, "fails", failed, "Only 1 change saved Try again", "Bob")
+	hasNot(t, "fails", failed, "already revoked")
+
+	// Now somebody else has revoked Eve a moment before.
+	answers[listGrants], answers["DELETE /api/v1/grants/g-1"] = grants(everyoneCan, eve, bob), `404 {"code":"not_found","message":"x"}`
+	has(t, "was faster", text(send(h, path+"/edit", form)), "Nothing was saved Try again", "1 entry was already revoked")
+}
+
 func TestSaveRole(t *testing.T) {
 	const at, fails = "/access/roles/submitter", `503 {"code":"unavailable","message":"x"}`
 	mine := `{"id":"g-m","role":"submitter","group":{"name":"research/admins"},"created_at":"2026-12-01T10:00:00Z"}`

@@ -25,9 +25,13 @@ type fake struct {
 	each    map[string]string   // "POST /path{json}": more exact than answers
 	got     []*http.Request
 	bodies  []string
+	after   func(*http.Request) // each answer
 }
 
 func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.after != nil {
+		defer f.after(r)
+	}
 	body, _ := io.ReadAll(r.Body)
 	f.got, f.bodies = append(f.got, r), append(f.bodies, string(body))
 	a, ok := f.answers[r.Method+" "+r.URL.RequestURI()]

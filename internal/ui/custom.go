@@ -39,6 +39,7 @@ type roleForm struct {
 	Was *roleForm // the role when the form was opened. The browser sends it, so it only serves to compare.
 	// What somebody else has saved in the meantime, where this person has another text.
 	NameNow, WhatNow string
+	Back             bool // something that this person has taken out is in it again, because something new needs it
 
 	NameError, WhatError, CanError string
 	Problem, Details               string // what the API says about the whole form
@@ -270,8 +271,6 @@ func (d *roleDraft) edited(v *visit, in url.Values) error {
 	return nil
 }
 
-const notRemoved = "Not removed: "
-
 // merge takes over what somebody else has saved, except where this person has changed the form, and tells what that was. It reports
 // whether it could: without the values that the form was opened with, everything in it counts as changed. The question compares with
 // the role as it is now, so wrong values can hide nothing.
@@ -314,12 +313,14 @@ func (f *roleForm) merge(in url.Values, now *roleForm) (news []string, ok bool) 
 		}
 	}
 	tell("Added", without(now.Can, was.Can))
-	tell("Removed", without(was.Can, now.Can))
-	// What this person has taken out comes back if something new needs it.
+	tell("Removed", without(without(was.Can, now.Can), f.Can))
+	// What one of the two has taken out stays if the other one has added something that needs it.
 	for _, of := range f.Offered() {
 		for _, p := range of.All {
-			if p.Ticked && !slices.Contains(mine, p.ID) && slices.Contains(was.Can, p.ID) {
-				news = append(news, notRemoved+p.Text+". Needed for: "+p.For)
+			out := !slices.Contains(mine, p.ID)
+			if p.Ticked && slices.Contains(was.Can, p.ID) && (out || !slices.Contains(now.Can, p.ID)) {
+				news = append(news, "Not removed: "+p.Text+". Needed for: "+p.For)
+				f.Back = f.Back || out
 			}
 		}
 	}
@@ -338,7 +339,7 @@ func (d *roleDraft) outdated(merged bool) {
 	d.Outdated, d.Form.Version = true, d.version()
 	d.Failed, d.Why = "Not saved, "+d.Name+" has changed", "The question before saving shows the difference to the new version"
 	if merged {
-		if d.Why = "Your changes are kept"; slices.ContainsFunc(d.News, func(s string) bool { return strings.HasPrefix(s, notRemoved) }) {
+		if d.Why = "Your changes are kept"; d.Form.Back {
 			d.Why = "Your other changes are kept"
 		}
 	}
