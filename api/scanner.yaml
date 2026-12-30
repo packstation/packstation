@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Packstation scanner
-  version: v1
+  version: 0.0.0-dev # the files of a release have its version, see docs/api.md
   license: {name: Apache License 2.0, identifier: Apache-2.0}
   description: |
     Implement these two requests to scan files with your own scanner. `packstation worker` sends them, your service responds. See `docs/custom-scanners.md`.

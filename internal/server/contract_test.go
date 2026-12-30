@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -50,6 +51,19 @@ func loadFile(t *testing.T, path string) *openapi3.T {
 	}
 	loaded.docs[path] = doc
 	return doc
+}
+
+// scripts/build-release.sh writes the version of the release into copies of the API files. A number here would soon be wrong.
+func TestAPIFilesHaveNoRelease(t *testing.T) {
+	for _, name := range []string{"openapi", "internal", "scanner"} {
+		b, err := os.ReadFile("../../api/" + name + ".yaml") //nolint:gosec // our own files
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(string(b), "\n  version: 0.0.0-dev #"); n != 1 {
+			t.Errorf("api/%s.yaml: %d lines with the version 0.0.0-dev", name, n)
+		}
+	}
 }
 
 func TestServerHasTheRoutesOfTheContract(t *testing.T) {
