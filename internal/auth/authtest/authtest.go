@@ -176,6 +176,13 @@ func (p *Provider) token(r *http.Request) (int, any) {
 	return http.StatusOK, answer
 }
 
+// Token returns a signed token with these claims.
+func (p *Provider) Token(c Claims) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sign(c)
+}
+
 func (p *Provider) sign(c Claims) string {
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: p.key, KeyID: p.keyID}}, nil)
 	if err != nil {
