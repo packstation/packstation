@@ -78,7 +78,7 @@ An admin can change the time with [`uploads.keepWaiting`](configuration.md#uploa
 - **Read its scans**, newest first:
 
     ```bash
-    curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/submissions/$id/inspections | jq
+    curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/submissions/$id/inspections | jq
     ```
 
 - **Withdraw a file:** `POST /api/v1/submissions/{id}/cancel`. It works in the states `RECEIVING`, `QUARANTINED`, `INSPECTING`, `INSPECTION_FAILED` and `PENDING_RELEASE`.
