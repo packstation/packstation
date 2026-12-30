@@ -263,6 +263,8 @@ Packstation does not limit the number of requests per minute. nginx does it, wit
 
 This is enough for an office with a few hundred users behind one address. Increase the values if many build servers share an address. For IPv6, the limits are for a `/64` network. They do not stop a flood from many addresses. For that, you need your provider or a firewall.
 
+nginx gets 1 GB of memory, because the network buffers of running downloads count for its limit. If you have raised the third number of `net.ipv4.tcp_wmem` on the host above 4 MB (`4194304`), increase this limit by the same factor.
+
 ## Change the settings of nginx
 
 1. Copy the file, and change your copy:
