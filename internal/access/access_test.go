@@ -171,6 +171,22 @@ func TestGrants(t *testing.T) {
 	if got, want := events(t, db), []string{"grant.create", "grant.create", "grant.delete", "grant.create"}; !slices.Equal(got, want) {
 		t.Errorf("events %q, want %q", got, want)
 	}
+	// Of two who remove the same grant at the same time, one is told that it is gone, and there is one event.
+	for range 10 {
+		g, err := grant(t, db, NewGrant{Role: "submitter", UserID: user.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := len(events(t, db))
+		errs := make(chan error, 2)
+		for range 2 {
+			go func() { errs <- RemoveGrant(t.Context(), db, g.ID, operator) }()
+		}
+		a, b := <-errs, <-errs
+		if (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), ErrNoGrant) || len(events(t, db))-before != 1 {
+			t.Fatalf("removed by two: %v, %v, %d events", a, b, len(events(t, db))-before)
+		}
+	}
 
 	var seen []string
 	var after *Grant

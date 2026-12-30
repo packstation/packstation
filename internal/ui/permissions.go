@@ -85,7 +85,7 @@ func grouped(ids []string) []permissions {
 // Can is what the role allows. The page of a default role does not warn: everybody knows what an admin can do.
 func (r role) Can() []permissions {
 	all := grouped(r.Permissions)
-	if !r.Custom && !r.Risk {
+	if !r.Custom {
 		for _, of := range all {
 			for i := range of.All {
 				of.All[i].Why = ""

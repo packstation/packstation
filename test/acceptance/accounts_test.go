@@ -103,13 +103,17 @@ func TestAServiceAccountCannotRelease(t *testing.T) {
 		}
 	}
 	r := newRobot(t, responsible(nil, unique("team")))
-	call(t, admin, "POST", "/api/v1/grants", map[string]any{"role": "self_release", "user_id": r.id}).want(t, http.StatusUnprocessableEntity)
+	r.grant(t, ownReleaser(t))
+	r.grant(t, customRole(t, "policy:manage", "policy:automatic-release"))
+	if r.can(t, "submissions:release-own") || r.can(t, "submissions:release") || r.can(t, "policy:automatic-release") {
+		t.Error("the account can release with a custom role")
+	}
+	r = newRobot(t, responsible(nil, unique("team")))
 	group, name := localGroup(t)
 	p := newPerson(t)
 	addTo(t, group, "user_id", r.id)
 	addTo(t, group, "user_id", p.id(t))
-	grantTo(t, "releaser", name)
-	grantTo(t, "self_release", name)
+	grantTo(t, ownReleaser(t), name)
 	if r.can(t, "submissions:release-own") || r.can(t, "submissions:release") {
 		t.Error("the account can release through a group")
 	}
@@ -306,7 +310,7 @@ func TestAnUploadOfAutomationCountsAsOwn(t *testing.T) {
 
 	group := unique("break-glass")
 	inTeam.groups = append(inTeam.groups, group)
-	grantTo(t, "self_release", group)
+	grantTo(t, ownReleaser(t), group)
 	if !releasable(inTeam) || !releasable(stranger) {
 		t.Error("the file is not releasable for those who can release it")
 	}

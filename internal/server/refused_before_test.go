@@ -2,8 +2,6 @@ package server
 
 import (
 	"testing"
-
-	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
 // With a policy that always asks a person, this is all that tells them about it.
@@ -58,7 +56,7 @@ func TestReleaserSeesThatTheContentWasRefused(t *testing.T) {
 	own := s.upload("bob:leads,staff", "the content", toStaff)
 	s.scan("CLEAN")
 	want("an own upload", "bob:leads", own, nil)
-	dbtest.AsOwner(t, s.db, "INSERT INTO grants (id, role, group_name) VALUES ('grt_own', 'self_release', 'leads')")
+	s.grant(s.ownRole(), "leads", "")
 	s.replaced(s.user("eve:staff")) // so eve can have another account now, also bob's
 	want("a file that can be an own one", "bob:leads", cancelled, nil)
 	if f := s.read("bob:leads", own); f["own_upload"] != true || f["refused_before"] != nil {

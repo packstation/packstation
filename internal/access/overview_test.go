@@ -45,7 +45,7 @@ func TestOverview(t *testing.T) {
 		{Role: "releaser", Group: "local:team", Limit: &Limit{Users: []string{ada}}, ExpiresAt: &soon},
 		{Role: "auditor", Group: "local:direct"},
 		{Role: "submitter", Group: Everyone},
-		{Role: "self_release", UserID: ada},
+		{Role: "test:release-own", UserID: ada},
 		{Role: "security_officer", Group: "leads", ExpiresAt: &past},
 		{Role: Admin, Group: "other"},
 	} {
@@ -62,7 +62,7 @@ func TestOverview(t *testing.T) {
 			got = append(got, g.Role+" "+g.User.Name)
 		}
 	}
-	if want := "self_release Ada, submitter local:everyone, auditor local:direct, releaser local:team, releaser leads"; strings.Join(got, ", ") != want {
+	if want := "test:release-own Ada, submitter local:everyone, auditor local:direct, releaser local:team, releaser leads"; strings.Join(got, ", ") != want {
 		t.Errorf("grants %q, want %q", got, want)
 	}
 	// It says what the user can really do.

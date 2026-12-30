@@ -1199,7 +1199,7 @@ func TestReplaceProviderAsks(t *testing.T) {
 		root.SetArgs([]string{"move-sign-in", "--new-users", "https://a", "https://b"})
 		err := root.ExecuteContext(t.Context())
 		if yes := tt.holds == "https://b"; (err == nil) != yes || !strings.Contains(out.String(), "2 users of https://a can't sign in any more.\nThese 2 roles, memberships and policy rules then apply to users of https://b in a group with the same name:\n  \"admin: admins\"\n  \"policy rule builds: build\"\nThese 1 users are blocked. A new account of theirs is blocked only if it has the same email address. Otherwise block them at the provider, or again after their first sign-in:\n  \"Eve <eve@a>\"\nThese 1 local users have no email address. Enter it under Administration > Users, or uploads with a new account of the same person don't count as their own:\n  \"ada-local\"\n"+
-			"An admin has to confirm these service accounts. Until then, releasing their files requires the role self_release:\n  \"ci\"\nFiles") ||
+			"An admin has to confirm these service accounts. Until then, releasing their files requires the permission submissions:release-own:\n  \"ci\"\nFiles") ||
 			yes != strings.Contains(out.String(), "restart the server now\nconfirm these service accounts under Administration > Service accounts: ci\n") {
 			t.Errorf("%q: %v, %s", tt.answer, err, &out)
 		}
@@ -1611,9 +1611,15 @@ func TestTrial(t *testing.T) {
 	if got := state(); got != "1 1 1 2 1 1" {
 		t.Errorf("users, workers, tokens, grants, policies and setup codes: %s", got)
 	}
-	var roles string
-	if err := conn.QueryRow(t.Context(), "SELECT string_agg(g.role, ' ' ORDER BY g.role) FROM grants g JOIN local_users u USING (user_id) WHERE g.expires_at IS NULL").Scan(&roles); err != nil || roles != "admin self_release" {
-		t.Errorf("the roles of the admin: %q, %v", roles, err)
+	roles := func() (s string) {
+		if err := conn.QueryRow(t.Context(), "SELECT string_agg(coalesce(r.name || ' ' || r.permissions::text, g.role), ', ' ORDER BY g.role) FROM grants g JOIN local_users u USING (user_id) LEFT JOIN roles r ON r.id = g.custom_role WHERE g.expires_at IS NULL").Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	const both = "admin, Release own uploads {releases:read,releases:revoke,submissions:read,submissions:reject,submissions:release,submissions:release-own,submissions:retry}"
+	if got := roles(); got != both {
+		t.Errorf("the roles of the admin: %s", got)
 	}
 	if _, err := conn.Exec(t.Context(), "UPDATE local_users SET password = 'x', secret = 'x', setup_hash = NULL, setup_expires_at = NULL"); err != nil {
 		t.Fatal(err)
@@ -1627,6 +1633,31 @@ func TestTrial(t *testing.T) {
 	if files() != before {
 		t.Error("a file has changed")
 	}
+
+	// Without an admin, a trial starts again with the role from before, but only if it still allows the same.
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := conn.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func(name string) (string, error) { return run(t, "init", "--trial", "--admin-user", name) }
+	exec("DELETE FROM grants")
+	exec("UPDATE roles SET permissions = array_append(permissions, 'audit:read')")
+	if _, err := next("second"); err == nil || !strings.Contains(err.Error(), `"Release own uploads"`) {
+		t.Errorf("with a changed role: %v", err)
+	}
+	if got := state(); got != "1 1 1 0 1 1" {
+		t.Errorf("after the refusal, there are %s", got)
+	}
+	exec("UPDATE roles SET permissions = array_remove(permissions, 'audit:read')")
+	if out, err := next("second"); err != nil || !strings.Contains(out, "setup code: ") {
+		t.Errorf("with the role from before: %q, %v", out, err)
+	}
+	if got := roles(); got != both {
+		t.Errorf("the roles of the second admin: %s", got)
+	}
+
 	if err := os.Remove(key); err != nil {
 		t.Fatal(err)
 	}

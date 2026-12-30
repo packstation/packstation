@@ -47,41 +47,20 @@ const (
 // Admin is the role that can give roles to others.
 const Admin = "admin"
 
-// roles are the default roles. The custom ones are in the database, see Role. Admins do not get submissions:release-own: nobody has it unless it is granted. self_release and
-// automatic_release are extra rights: they have an effect only together with another role, see extraRights.
+// roles are the default roles. The custom ones are in the database, see Role. None has submissions:release-own, admin neither:
+// a second person looks at each file, unless an admin decides something else with a custom role.
 var roles = map[string][]Permission{
 	"submitter": {SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn},
 	"releaser": {
 		SubmissionsRead, SubmissionsRelease, SubmissionsReject, SubmissionsRetry, ReleasesRead, ReleasesRevoke,
 	},
-	"auditor":           {AuditRead},
-	"security_officer":  {PolicyManage, FormsManage},
-	"self_release":      {SubmissionsReleaseOwn},
-	"automatic_release": {PolicyAutomaticRelease},
+	"auditor":          {AuditRead},
+	"security_officer": {PolicyManage, FormsManage},
 	Admin: {
 		SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn, SubmissionsRead, SubmissionsRelease, SubmissionsReject,
 		SubmissionsRetry, ReleasesRead, ReleasesRevoke, ReleasesConfirmAll, AuditRead, AccessManage, PolicyManage, PolicyAutomaticRelease, ComponentsManage, FormsManage,
 	},
 }
-
-// extraRights are the roles that do nothing alone, by name. No service account can have one: it must not decide what is
-// released.
-var extraRights = map[string]extraRight{
-	"self_release":      {SubmissionsRelease, SubmissionsReleaseOwn},
-	"automatic_release": {PolicyManage, PolicyAutomaticRelease},
-}
-
-// extraRight adds a permission to the roles that have another one.
-type extraRight struct{ to, adds Permission }
-
-// belongsTo reports whether the right adds something to a role with these permissions. It adds nothing to a role that has the
-// permission already, such as admin with the one for automatic releases.
-func (x extraRight) belongsTo(role []Permission) bool {
-	return slices.Contains(role, x.to) && !slices.Contains(role, x.adds)
-}
-
-// IsExtraRight reports whether a role only adds something to another one.
-func IsExtraRight(role string) bool { _, is := extraRights[role]; return is }
 
 // forEveryone reports whether the group with every user can have a role with these permissions: only one for own uploads.
 func forEveryone(role []Permission) bool {
@@ -89,9 +68,9 @@ func forEveryone(role []Permission) bool {
 }
 
 // canBeLimited reports whether a grant of this role can have a limit. Admins can give themselves any role, so a limit would
-// stop nothing. An extra right needs none: it has an effect only for files that the other role covers too.
+// stop nothing.
 func canBeLimited(role string, permissions []Permission) bool {
-	return role != Admin && !IsExtraRight(role) && slices.ContainsFunc(permissions, func(p Permission) bool { return !slices.Contains(unlimited, p) })
+	return role != Admin && slices.ContainsFunc(permissions, func(p Permission) bool { return !slices.Contains(unlimited, p) })
 }
 
 // User is a signed-in person or a program with a token of its own.

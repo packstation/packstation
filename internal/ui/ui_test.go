@@ -84,8 +84,6 @@ func roles(more ...string) string {
 		aRole("auditor", "Auditor", "audit:read"),
 		aRole("security_officer", "Security officer", "policy:manage", "forms:manage"),
 		aRole("admin", "Admin", "submissions:read", "submissions:release", "access:manage", "policy:manage", "policy:automatic-release"),
-		aRole("self_release", "Own uploads", "submissions:release-own"),
-		aRole("automatic_release", "Automatic releases", "policy:automatic-release"),
 	}
 	return `200 {"items":[` + strings.Join(append(all, more...), ",") + `],"permissions":[` + strings.Join(offered, ",") + `]}`
 }
@@ -294,7 +292,7 @@ func TestAccess(t *testing.T) {
 		"Submitter Default Uploads files and sees their own Nobody",
 		"Security officer Default Changes the policy and the forms Nobody",
 		"new_role 1 group")
-	hasNot(t, "page", got, "Releases own uploads", "Automatic releases", "late", "Expired")
+	hasNot(t, "page", got, "late", "Expired")
 	hasNot(t, "page", w.Body.String(), "<script>alert", "<dialog")
 	_, main, _ := strings.Cut(w.Body.String(), "<main")
 	hasNot(t, "page", main, "Revoke", `method="post"`, "<button")
@@ -312,21 +310,17 @@ func TestAccess(t *testing.T) {
 
 func TestAssignedTo(t *testing.T) {
 	all := []string{everyoneCan, g("g-1", "submitter", "ops", ""), g("g-2", "submitter", "ops", `,"expires_at":"2027-02-01T00:00:00Z"`), aUserGrant("g-3", "submitter", "u-3", "Sam", `,"expires_at":"2026-12-01T00:00:00Z"`),
-		aUserGrant("g-4", "submitter", "u-4", "Uma", ""), aUserGrant("g-5", "self_release", "u-4", "Uma", "")}
+		aUserGrant("g-4", "submitter", "u-4", "Uma", "")}
 	for want, some := range map[string][]string{"Everyone": all[:1], "Everyone, 1 group and 1 user": all[:5], "1 group": all[1:4], "Nobody": all[3:4]} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: grants(some...)})
 		has(t, want, text(ask(h, "GET", "/access")), "Uploads files and sees their own "+want+" Auditor")
 	}
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: grants(all...)})
-	has(t, "extra right", text(ask(h, "GET", "/access")), "Own uploads Releases own uploads without a second review 1 user Admin")
-	// The warning is below the name, as for a role with a dangerous permission.
-	hasNot(t, "extra right", ask(h, "GET", "/access").Body.String(), `</svg><a class="row-link"`)
 }
 
 func TestRoleQuestion(t *testing.T) {
 	me, mine := "research/admins", `,"expires_at":null`
 	over := `,"expires_at":"2026-12-01T00:00:00Z"`
-	const last, lose, own, auto = "Nobody is an admin after this", "You lose ", "Own uploads is revoked too", "Automatic releases is revoked too"
+	const last, lose = "Nobody is an admin after this", "You lose "
 	for name, tt := range map[string]struct {
 		grants []string
 		want   []string
@@ -338,18 +332,7 @@ func TestRoleQuestion(t *testing.T) {
 		"my role":                            {[]string{g("x", "admin", me, mine), g("y", "admin", "ops", "")}, []string{lose}},
 		"my role, but I have it twice":       {[]string{g("x", "auditor", me, mine), g("y", "auditor", "local:everyone", "")}, nil},
 		"somebody else's role":               {[]string{g("x", "releaser", "ops", ""), g("y", "admin", me, "")}, nil},
-		"own uploads":                        {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "ops", "")}, []string{own}},
-		"own uploads of another group":       {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "b", "")}, nil},
-		"own uploads, is admin as well":      {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "ops", ""), g("z", "admin", "ops", "")}, nil},
-		"own uploads, was admin as well":     {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "ops", ""), g("z", "admin", "ops", over)}, []string{own}},
-		"own uploads that have expired":      {[]string{g("x", "releaser", "ops", ""), g("y", "self_release", "ops", over)}, nil},
-		"automatic releases":                 {[]string{g("x", "security_officer", "ops", ""), g("y", "automatic_release", "ops", "")}, []string{auto}},
-		"automatic releases, also an admin":  {[]string{g("x", "security_officer", "ops", ""), g("y", "automatic_release", "ops", ""), g("z", "admin", "ops", "")}, []string{auto}},
-		"automatic releases, officer twice":  {[]string{g("x", "security_officer", "ops", ""), g("y", "automatic_release", "ops", ""), g("z", "security_officer", "ops", "")}, nil},
-		"a releaser and automatic releases":  {[]string{g("x", "releaser", "ops", ""), g("y", "automatic_release", "ops", "")}, nil},
-		"own uploads, left from this role":   {[]string{g("x", "releaser", "ops", `,"expires_at":"2026-12-10T00:00:00Z"`), g("y", "self_release", "ops", "")}, []string{own}},
-		"own uploads themselves":             {[]string{g("x", "self_release", "ops", ""), g("y", "releaser", "ops", "")}, nil},
-		"expired role has no effect anymore": {[]string{g("x", "admin", me, over), g("y", "self_release", me, "")}, nil},
+		"expired role has no effect anymore": {[]string{g("x", "admin", me, over), g("y", "auditor", me, "")}, nil},
 		"other admin is blocked":             {[]string{g("x", "admin", "ops", ""), `{"id":"y","role":"admin","user":{"id":"u-9","name":"Eve","source":"local"},"blocked":true,"created_at":"2026-12-01T10:00:00Z"}`}, []string{last}},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/grants": grants(tt.grants...)})
@@ -360,7 +343,7 @@ func TestRoleQuestion(t *testing.T) {
 			continue
 		}
 		has(t, name, page, append(tt.want, `action="/access/roles/`+role+`/edit"`, `name="revoke" value="x"`, `href="/access/roles/`+role+`/edit?draft=yes&amp;revoke=x"`)...)
-		for _, s := range []string{last, lose, own, auto} {
+		for _, s := range []string{last, lose} {
 			if strings.Contains(page, s) && !strings.Contains(strings.Join(tt.want, "|"), s) {
 				t.Errorf("%s: says %q", name, s)
 			}

@@ -4,7 +4,6 @@
 {{if .Partly}}{{template "partly" .Partly}}
 {{else if or .Mistakes .Problem}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not saved</strong>{{with .Mistakes}}<ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul>{{end}}{{with .Problem}}<p>{{.}}</p>{{end}}</div></div>{{end}}
 {{range .Done}}<input type="hidden" name="saved" value="{{.ID}}">{{end}}
-{{if and .Ends (not .Problem) (not .Mistakes)}}<div class="notice t-wait" role="alert"{{if not .Partly}} tabindex="-1" autofocus{{end}}>{{template "icon" "warn"}}<div><strong>{{if .Partly}}The rest is not saved yet{{else}}Not saved yet{{end}}</strong><dl class="facts">{{range .Ends}}<div><dt>{{.Is.Name}}</dt><dd>Revoked from {{.Name}}{{template "mark" .User}}<input type="hidden" name="ends" value="{{.ID}}"></dd></div>{{end}}</dl></div></div>{{end}}
 <fieldset class="part"><legend>Who</legend><div class="part-body">
   <div class="checks across"><label class="check"><input type="radio" name="kind" value="group"{{if not .User}} checked{{end}}><span>Group</span></label><label class="check"><input type="radio" name="kind" value="user"{{if .User}} checked{{end}}><span>User</span></label></div>
   <div class="for-group">{{template "picker" .Groups}}</div>
@@ -15,10 +14,6 @@
   {{with .Custom}}<div class="checks" role="group" aria-labelledby="custom"><p class="help" id="custom">Custom roles</p>{{range .}}{{template "choose-role" .}}{{end}}</div>{{end}}
   {{with .RoleError}}<span class="error" id="role-error">{{template "icon" "alert"}}{{.}}</span>{{end}}
 </div></fieldset>
-<fieldset class="part for-extra"><legend>Extra rights</legend><div class="part-body"><div class="checks">
-  <label class="check for-own"><input type="checkbox" name="own" value="yes"{{if .Own}} checked{{end}} data-unlimited="Own uploads: for every role that can release files"><span>Own uploads</span><span class="help"><span class="state t-wait">{{template "icon" "warn"}}Releases own uploads without a second review</span></span><span class="help if-limited">Not limited: for every role that can release files</span><span data-given="own"{{if not (.Given "own")}} hidden{{end}}><span class="help stays">Already assigned, {{.Given "own"}}</span><span class="state t-wait goes">{{template "icon" "warn"}}Will be revoked</span></span></label>
-  <label class="check for-auto"><input type="checkbox" name="auto" value="yes"{{if .Auto}} checked{{end}} data-unlimited="Automatic releases"><span>Automatic releases</span><span class="help"><span class="state t-wait">{{template "icon" "warn"}}Can decide which files are released without a person, their own included</span></span><span class="help if-limited">Not limited</span><span data-given="auto"{{if not (.Given "auto")}} hidden{{end}}><span class="help stays">Already assigned, {{.Given "auto"}}</span><span class="state t-wait goes">{{template "icon" "warn"}}Will be revoked</span></span></label>
-</div></div></fieldset>
 <fieldset class="part for-limited"><legend>Uploads from</legend><div class="part-body">
   <div class="checks across"><label class="check"><input type="radio" name="limit" value="all"{{if not .Limited}} checked{{end}}><span>Everyone</span></label><label class="check"><input type="radio" name="limit" value="some"{{if .Limited}} checked{{end}}><span>Only these</span></label></div>
   <div class="for-some">{{template "picker" .From}}<div class="notice t-wait" id="not-limited" role="status" hidden>{{template "icon" "warn"}}<div><strong>Not limited</strong><ul></ul></div></div></div>
@@ -27,6 +22,6 @@
   {{with .UntilError}}<span class="error" id="until-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
 <div class="row part-end"><button class="btn btn-primary" type="submit">{{if .Partly}}Retry{{else}}Assign Role{{end}}</button><a class="btn" href="{{.Back}}">Back</a></div>
 </form></div>{{end}}{{end}}
-{{define "choose-role"}}<label class="check"><input type="checkbox" name="role" value="{{.ID}}"{{if .Chosen}} checked{{end}}{{range .Extras}}{{if eq .Box "own"}} data-own{{else}} data-auto{{end}}{{end}}{{if .Limitable}} data-limitable{{end}}{{with .Unlimited}} data-unlimited="{{.}}"{{end}}><span>{{.Name}}</span>{{with .Does}}<span class="help">{{.}}</span>{{end}}{{with .Allows}}<span class="help">{{.}}</span>{{end}}
+{{define "choose-role"}}<label class="check"><input type="checkbox" name="role" value="{{.ID}}"{{if .Chosen}} checked{{end}}{{if .Limitable}} data-limitable{{end}}{{with .Unlimited}} data-unlimited="{{.}}"{{end}}><span>{{.Name}}</span>{{with .Does}}<span class="help">{{.}}</span>{{end}}{{with .Allows}}<span class="help">{{.}}</span>{{end}}
 {{with .NotForService}}<span class="help for-service">Service accounts can't {{.}}</span>{{end}}{{if .Unlimited}}<span class="help if-limited">Not limited{{if .Limitable}}: {{.NotLimited}}{{end}}</span>{{end}}{{range .Risks}}<span class="help"><span class="state t-wait">{{template "icon" "warn"}}{{.Text}}</span></span>{{end}}</label>{{if .Custom}}<input type="hidden" name="version.{{.ID}}" value="{{with .Version}}{{.}}{{end}}">{{end}}
 {{end}}

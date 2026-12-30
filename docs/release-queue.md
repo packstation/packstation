@@ -14,7 +14,7 @@ A [custom role](roles.md#custom-roles) with **See all files** opens **Shipments*
 **Waiting for release** shows the [result of the scan](files.md#scan-results), the uploader, the requested audience, and how long the file has been waiting.
 
 - If something failed, start it again: **Scan again** for a [scan](files.md#scan-a-file-again), **Retry** for a [release](#retry-a-failed-release).
-- Your own uploads are in the list too. Another releaser has to release them, unless you have the `self_release` role.
+- Your own uploads are in the list too. Another releaser has to release them, unless you have the permission [`submissions:release-own`](roles.md#own-uploads).
 - With a [limited role](roles.md#limit-a-releaser), the list only contains your own uploads and the files of the groups and users shown next to its title. The numbers on the tabs count only these files.
 - If no worker can scan with a scanner that the policy requires, a warning with a link to [Workers](workers.md) is shown above the list. Only users who can manage workers see it.
 - **Misleading name** marks a filename with characters that change how other programs display it. Packstation shows their code points instead, for example `invoice[U+202E]fdp.exe`.
@@ -68,12 +68,12 @@ A release applies to the scan result and policy version on the page. If one of t
 
 - `audience` can contain `groups`, `users` and `"uploader": true`. It replaces the audience the uploader requested. Packstation must know the groups: a group of your identity provider is added when one of its members signs in for the first time. To use it earlier, [add it](roles.md#display-names-for-groups).
 - `expires_at` is optional, and at most 10 years ahead. Without it, the release ends after `default_expires_after` seconds, a value of the `evaluation`. If the time passes before the copy is complete, the file is not released and the state changes to `RELEASE_FAILED`.
-- `reason` is required, unless the [Approval Form](compliance-form.md#approval-form) makes it optional. It is always required for your own uploads and for files that a scanner didn't find clean. Your own uploads also require the `self_release` role. See [who can read it](compliance-form.md#who-can-see-the-reason-and-the-answers).
+- `reason` is required, unless the [Approval Form](compliance-form.md#approval-form) makes it optional. It is always required for your own uploads and for files that a scanner didn't find clean. Your own uploads also require the permission [`submissions:release-own`](roles.md#own-uploads). See [who can read it](compliance-form.md#who-can-see-the-reason-and-the-answers).
 - `compliance` contains the answers to the Approval Form, for example `{"form_version": "approval-2", "answers": {"change_ticket": "CHG-2041"}}`. It is only required if the form has required questions. Set `form_version` to make sure that the questions haven't changed since you read them.
 
 | Status | `code` | Meaning |
 |---|---|---|
-| `403` | `own_upload` | You uploaded the file, or you are responsible for the service account that did. Also returned if the uploader's identity provider isn't configured any more, or the uploader hasn't signed in since its address was changed: `own_upload_reason` of the submission is `source_not_in_use`, and the release requires the `self_release` role. The same applies to `service_account_not_confirmed`, if the service account wasn't [confirmed](sign-in.md#confirm-service-accounts) when the file was uploaded. With `same_address` and `no_address`, the file could be from [another account of yours](sign-in.md#accounts-of-the-same-person). |
+| `403` | `own_upload` | You uploaded the file, or you are responsible for the service account that did. Also returned if the uploader's identity provider isn't configured any more, or the uploader hasn't signed in since its address was changed: `own_upload_reason` of the submission is `source_not_in_use`, and the release requires `submissions:release-own`. The same applies to `service_account_not_confirmed`, if the service account wasn't [confirmed](sign-in.md#confirm-service-accounts) when the file was uploaded. With `same_address` and `no_address`, the file could be from [another account of yours](sign-in.md#accounts-of-the-same-person). |
 | `409` | `evaluation_outdated` | The evaluation, the policy or the age of the scan results changed. Read the file again before you decide. |
 | `409` | `state_conflict` | The file cannot be released in its current state, for example because another releaser was faster. An expired file needs `after_release_id`. |
 | `409` | `form_outdated` | The approval form has changed since the version in `form_version`. Read it again. |
@@ -166,7 +166,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   https://packstation.example.org/api/v1/releases/$release/confirm -d '{}' | jq
 ```
 
-- **Your own upload** needs another releaser, or the role `self_release` and a `reason`. This also applies if a rule of the policy released it.
+- **Your own upload** needs another releaser, or the permission [`submissions:release-own`](roles.md#own-uploads) and a `reason`. This also applies if a rule of the policy released it.
 - **If the storage has lost the file**, you can only revoke the release. The API returns `409` with the code `file_missing`.
 - **`expires_at` stays the same.** A paused release can expire too.
 - **Files that were uploaded before the restore** are not released by a rule of the policy anymore. They wait in **Shipments** for a releaser.
@@ -229,4 +229,4 @@ With very many open files, counting takes a few seconds. Add `max=1000` to stop 
 
 With the `admin` role, the answer also has `scanners_not_ready`: the scanners that the policy requires and that no worker has [ready](workers.md#states). New uploads wait until one does.
 
-Both requests leave out your own uploads if you don't have the `self_release` role. Add `include_own=true` to include them. `own_upload_reason` says why a file counts as your own upload.
+Both requests leave out your own uploads if you don't have `submissions:release-own`. Add `include_own=true` to include them. `own_upload_reason` says why a file counts as your own upload.

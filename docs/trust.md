@@ -47,17 +47,17 @@ This doesn't protect against an attacker who controls nginx, or both the storage
 | Role | Can | Can't |
 |---|---|---|
 | `submitter` | Upload files, and suggest who receives them | Release a file |
-| `releaser` | Release files of other users to any user or group that the policy allows | Release their own uploads without `self_release`, change roles or the policy |
-| `security_officer` | Change the questions of both forms and the [policy](#security-officers-can-weaken-the-policy) | Read or release files, or save a policy with automatic releases without `automatic_release` |
+| `releaser` | Release files of other users to any user or group that the policy allows | Release their own uploads without [`submissions:release-own`](roles.md#own-uploads), change roles or the policy |
+| `security_officer` | Change the questions of both forms and the [policy](#security-officers-can-weaken-the-policy) | Read or release files, or save a policy with automatic releases without [`policy:automatic-release`](roles.md#automatic-releases) |
 | `auditor` | Read all audit events | Change anything |
-| `admin` | Release files, change roles and the policy | Release their own uploads directly without `self_release` |
+| `admin` | Release files, change roles and the policy | Release their own uploads directly without [`submissions:release-own`](roles.md#own-uploads) |
 | [Custom role](roles.md#custom-roles) | What its permissions allow | Manage roles and users |
 
 ### Admins are trusted
 
 Packstation doesn't prevent an admin from releasing their own file without a second person. For example, an admin can:
 
-- grant themselves `self_release`, or a custom role that allows the same.
+- create a role with `submissions:release-own` and assign it to themselves.
 - upload the file with a second user, or with a service account that another user is responsible for.
 - add a policy rule that releases the file automatically.
 
@@ -65,9 +65,9 @@ All of these are in the audit log.
 
 ### Security officers can weaken the policy
 
-Without `automatic_release`, a security officer can't release files, but can make the checks weaker. For example, they can remove a required scanner, or allow older scan results and signatures. Every file still needs a releaser.
+Without `policy:automatic-release`, a security officer can't release files, but can make the checks weaker. For example, they can remove a required scanner, or allow older scan results and signatures. Every file still needs a releaser.
 
-With `automatic_release`, they can also release files without a releaser, including their own. If a user loses the role, the policy they saved stays in force. Check it when you revoke the role.
+With `policy:automatic-release`, they can also release files without a releaser, including their own. If a user loses the role, the policy they saved stays in force. Check it when you revoke the role.
 
 ## Detect misuse
 
@@ -81,7 +81,7 @@ With `automatic_release`, they can also release files without a releaser, includ
   | `a released file is damaged` | The file in the release store was changed or is damaged |
 
 - **Look for unusual events:**
-  - `grant.create` with the role `self_release`, `automatic_release` or `admin`
+  - `grant.create` with the role `admin`
   - `role.create` and `role.update` with `submissions:release-own`, `policy:automatic-release` or `components:manage` in `permissions`, and `grant.create` with such a [custom role](roles.md#custom-roles)
   - `policy.save`
 

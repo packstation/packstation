@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -157,8 +156,7 @@ func (g Grant) event(action string, by audit.Source) audit.Event {
 	return audit.Event{Source: by, Action: action, Result: audit.OK, Details: details}
 }
 
-// AddGrant saves a grant and records it. A group that Packstation has not seen yet is registered. A leftover of an extra right goes
-// first, or it would have an effect again.
+// AddGrant saves a grant and records it. A group that Packstation has not seen yet is registered.
 func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Grant, error) {
 	if (n.Group == "") == (n.UserID == "") {
 		return Grant{}, errors.New("a grant needs either a group or a user")
@@ -173,25 +171,15 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	if n.RoleVersion != nil && (role.Version == nil || *role.Version != *n.RoleVersion) {
 		return Grant{}, ErrRoleOutdated
 	}
-	old, err := leftovers(ctx, tx, n.Role, n.UserID, n.Group, "")
-	if err != nil {
-		return Grant{}, fmt.Errorf("add grant: %w", err)
-	}
-	if err := removeAll(ctx, tx, old, by); err != nil {
-		return Grant{}, fmt.Errorf("add grant: %w", err)
-	}
 	fromGroups, fromUsers := n.Limit.columns()
-	var known, exists, service bool
-	err = tx.QueryRow(ctx, "SELECT $2 = '' OR EXISTS (SELECT FROM users WHERE id = $2), EXISTS (SELECT FROM grants WHERE "+sameGrant+"), EXISTS (SELECT FROM service_accounts WHERE user_id = $2)",
-		n.Role, n.UserID, n.Group, fromGroups, fromUsers).Scan(&known, &exists, &service)
+	var known, exists bool
+	err = tx.QueryRow(ctx, "SELECT $2 = '' OR EXISTS (SELECT FROM users WHERE id = $2), EXISTS (SELECT FROM grants WHERE "+sameGrant+")",
+		n.Role, n.UserID, n.Group, fromGroups, fromUsers).Scan(&known, &exists)
 	if err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
 	if !known {
 		return Grant{}, ErrUnknownUser
-	}
-	if service && IsExtraRight(n.Role) {
-		return Grant{}, ErrServiceRole
 	}
 	if exists {
 		return Grant{}, ErrGrantExists
@@ -262,15 +250,13 @@ func ChangeEnd(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (bef
 	return before, after, audit.Record(ctx, tx, e)
 }
 
-// RemoveGrant deletes a grant and records it. With the last grant of a role that an extra right belongs to, the grant of that
-// right goes too: otherwise it would have an effect again after a later grant of the role. This is the same if the grant of the role
-// has expired, because AddGrant could not find out later that there was one.
+// RemoveGrant deletes a grant and records it.
 func RemoveGrant(ctx context.Context, db interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 }, id string, by audit.Source,
 ) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		// Of two that remove one releasing grant each, the second must see that it removes the last one.
+		// Of two that remove the same grant, the second must see that it is gone, or both would record it.
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
 			return fmt.Errorf("remove grant: %w", err)
 		}
@@ -287,88 +273,10 @@ func removeGrant(ctx context.Context, tx pgx.Tx, id string, by audit.Source) err
 	if err != nil {
 		return fmt.Errorf("remove grant: %w", err)
 	}
-	user, group := "", ""
-	if g.User != nil {
-		user = g.User.ID
-	} else {
-		group = g.Group.Name
-	}
-	old, err := leftovers(ctx, tx, g.Role, user, group, id)
-	if err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM grants WHERE id = $1", id); err != nil {
 		return fmt.Errorf("remove grant: %w", err)
 	}
-	return removeAll(ctx, tx, append([]Grant{g}, old...), by)
-}
-
-// leftovers returns the grants of the extra rights that belong to this role, or are the role, if they are left over. removed is
-// the ID of a grant that does not count any more.
-func leftovers(ctx context.Context, tx pgx.Tx, role, user, group, removed string) (old []Grant, err error) {
-	of := holders{users: []string{user}}
-	if group != "" {
-		of = holders{groups: []string{group}}
-	}
-	all, err := permissionsOfAll(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-	for extra, right := range extraRights {
-		proves := right.proves(all)
-		if role != extra && !slices.Contains(proves, role) || role == extra && removed != "" {
-			continue
-		}
-		found, err := leftover(ctx, tx, extra, proves, right.keeps(all), of, removed)
-		if err != nil {
-			return nil, err
-		}
-		old = append(old, found...)
-	}
-	return old, nil
-}
-
-// holders are the users and the groups that a question is about.
-type holders struct{ users, groups []string }
-
-// leftover returns the grants of an extra right whose user or group had one of the roles in proves while it was there, and has
-// none of those in keeps now. An expired grant shows that, because it stays in the table. Without one, the extra right came first,
-// or it belongs to a role that the user has through a group. That is no leftover.
-//
-// It asks once for all holders: a role can have thousands, and everybody who changes a grant waits meanwhile.
-func leftover(ctx context.Context, tx pgx.Tx, extra string, proves, keeps []string, of holders, removed string) ([]Grant, error) {
-	rows, err := tx.Query(ctx, `
-		WITH own AS (
-			SELECT id, role, created_at, coalesce('user ' || user_id, 'group ' || group_name) AS holder, coalesce(expires_at, 'infinity') AS until
-			FROM grants WHERE user_id = ANY ($4) OR group_name = ANY ($5)
-		), had AS (
-			SELECT holder, max(until) FILTER (WHERE role = ANY ($2)) AS proved,
-				coalesce(bool_or(role = ANY ($3) AND until > clock_timestamp() AND id <> $6), false) AS kept
-			FROM own GROUP BY holder
-		)
-		SELECT s.id FROM own s JOIN had USING (holder)
-		WHERE s.role = $1 AND s.until > clock_timestamp() AND had.proved > s.created_at AND NOT had.kept`, extra, proves, keeps, of.users, of.groups, removed)
-	if err != nil {
-		return nil, err
-	}
-	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(found) == 0 {
-		return nil, err
-	}
-	rows, err = tx.Query(ctx, selectGrants+" WHERE g.id = ANY ($1) ORDER BY g.created_at, g.id", found)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, scanGrant)
-}
-
-func removeAll(ctx context.Context, tx pgx.Tx, grants []Grant, by audit.Source) error {
-	for _, g := range grants {
-		if _, err := tx.Exec(ctx, "DELETE FROM grants WHERE id = $1", g.ID); err != nil {
-			return fmt.Errorf("remove grant: %w", err)
-		}
-		if err := audit.Record(ctx, tx, g.event("grant.delete", by)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return audit.Record(ctx, tx, g.event("grant.delete", by))
 }
 
 // ListGrants returns grants, newest first. after is the last one of the page before.

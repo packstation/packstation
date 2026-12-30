@@ -36,7 +36,7 @@ func TestSourceNotInUse(t *testing.T) {
 		}
 	}
 	create(t, db, "local:empty")
-	for _, n := range []NewGrant{{Role: "releaser", UserID: rob}, {Role: "releaser", UserID: boss}, {Role: "self_release", UserID: boss}} {
+	for _, n := range []NewGrant{{Role: "releaser", UserID: rob}, {Role: "releaser", UserID: boss}, {Role: "test:release-own", UserID: boss}} {
 		if _, err := grant(t, db, n); err != nil {
 			t.Fatal(err)
 		}

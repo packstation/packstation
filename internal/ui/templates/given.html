@@ -2,4 +2,4 @@
 
 {{define "partly-facts"}}<dl class="facts">{{with .Saved}}<div><dt>Saved</dt><dd>{{.}}</dd></div>{{end}}{{with .Had}}<div><dt>Already there</dt><dd>{{.}}</dd></div>{{end}}{{with .Left}}<div><dt>Not saved</dt><dd>{{.}}</dd></div>{{end}}</dl>{{end}}
 
-{{define "all-saved"}}{{with .}}<div class="notice t-ok gap-under" role="status">{{template "icon" "tick"}}<div>{{with .New}}<strong>{{$.What}}: {{.}}</strong>{{end}}{{with .Gone}}<p>Revoked: {{.}}</p>{{end}}{{with .Had}}<p>Already there, not changed: {{.}}</p>{{end}}</div></div>{{end}}{{end}}
+{{define "all-saved"}}{{with .}}<div class="notice t-ok gap-under" role="status">{{template "icon" "tick"}}<div>{{with .New}}<strong>{{$.What}}: {{.}}</strong>{{end}}{{with .Had}}<p>Already there, not changed: {{.}}</p>{{end}}</div></div>{{end}}{{end}}

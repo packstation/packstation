@@ -20,14 +20,14 @@ func TestAudit(t *testing.T) {
 	list := grants(
 		ev("e-1", "2026-12-27T23:30:05Z", "submission.release", "refused", `,"actor":{"type":"user","id":"u-1","name":"Ada\u202e","source":"https://sso"},"filename":"<b>gnp.\u202eexe","submission_id":"s-1","reason":"\u202eNo <i>permission</i>"`),
 		ev("e-2", "2026-12-27T22:59:59Z", "submission.store", "failed", `,"actor":{"type":"user","id":"u-2","name":"CI","source":"service"},"submission_id":"s-1","old_state":"RECEIVING","new_state":"QUARANTINED","digest":{"algorithm":"sha256","value":"ab12"},"compliance":{"form_version":"form-4","answers":[{"label":"Personal data","value":false},{"label":"Ticket","value":null}]}`),
-		ev("e-3", "2026-12-27T10:00:00Z", "grant.create", "ok", `,"actor":{"type":"operator","id":null,"name":"root","source":null},"details":{"role":"self_release","group":"ops","expires_at":null,"grant_id":"g-1"}`),
+		ev("e-3", "2026-12-27T10:00:00Z", "grant.create", "ok", `,"actor":{"type":"operator","id":null,"name":"root","source":null},"details":{"role":"auditor","group":"ops","expires_at":null,"grant_id":"g-1"}`),
 		ev("e-4", "2026-12-27T09:00:00Z", "grant.create", "ok", `,"actor":{"type":"system","id":null,"name":null,"source":null},"details":{"role":"submitter","group":"local:everyone","expires_at":"2026-12-31T23:00:00Z"}`),
 		ev("e-5", "2026-12-27T08:00:00Z", "group.list", "refused", `,"actor":{"type":"user","id":"u-1","name":"Ada","source":"https://sso"}`),
 	)
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: list})
 	w := ask(h, "GET", "/audit")
 	has(t, "rows", text(w), "28 Dec 2026 Times in Europe/Berlin 00:30:05 Ada[U&#43;202E] Release, refused &lt;b&gt;gnp.[U&#43;202E]exe [U&#43;202E]No &lt;i&gt;permission&lt;/i&gt;",
-		"27 Dec 2026 23:59:59 CI Service account Upload, failed", "root On the host Role granted Own uploads to ops", "Packstation Role granted Submitter to Everyone", "Groups opened, refused", "More filters Action")
+		"27 Dec 2026 23:59:59 CI Service account Upload, failed", "root On the host Role granted Auditor to ops", "Packstation Role granted Submitter to Everyone", "Groups opened, refused", "More filters Action")
 	hasNot(t, "rows", text(w), "Request", "Older events", "Newest events", "Clear")
 	hasNot(t, "rows", w.Body.String(), "\u202e", "<i>permission")
 

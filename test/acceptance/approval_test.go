@@ -68,7 +68,7 @@ func TestEveryApprovalNeedsAReason(t *testing.T) {
 // The setting is for clean files of other people. It must never open the way for the cases that always need a reason.
 func TestWithoutARequiredReasonAnOwnUploadStillNeedsOne(t *testing.T) {
 	setApproval(t, admin, false)
-	both := newPerson(t, "submitter", "releaser", "self_release")
+	both := newPerson(t, "submitter", ownReleaser(t))
 	own := waiting(t, both, verdictClean)
 	release(t, both, own, audience("everyone"), "reason", nil).want(t, http.StatusUnprocessableEntity, "invalid")
 	reach(t, admin, own, "PENDING_RELEASE")

@@ -86,7 +86,7 @@ func TestListAndFileAgree(t *testing.T) {
 		{Role: "releaser", UserID: me.ID}, {Role: "releaser", UserID: desk}, {Role: "releaser", UserID: rob}, {Role: "releaser", UserID: mute}, {Role: "releaser", UserID: early}, {Role: "releaser", UserID: silent.ID},
 		{Role: "releaser", UserID: small, Limit: &Limit{Groups: []string{"finance", "b:lab"}, Users: []string{accounts["by-me"], accounts["by-lab"], me.ID}}},
 		{Role: "releaser", UserID: carol.ID, Limit: &Limit{Groups: []string{"robots", "finance"}}},
-		{Role: "releaser", UserID: dave.ID}, {Role: "self_release", UserID: dave.ID},
+		{Role: "releaser", UserID: dave.ID}, {Role: "test:release-own", UserID: dave.ID},
 	} {
 		if _, err := grant(t, db, n); err != nil {
 			t.Fatal(err)
@@ -95,7 +95,7 @@ func TestListAndFileAgree(t *testing.T) {
 	releasers := map[string]User{ // as they were before the providers change, so that nobody comes back by signing in
 		"me": person(a, "me", "me@x", "ops"), "me without groups": person(a, "me", "me@x"), "desk": identifyLocal(t, db, desk), "rob": identifyLocal(t, db, rob), "small": identifyLocal(t, db, small),
 		"mute": identifyLocal(t, db, mute), "early": identifyLocal(t, db, early),
-		"carol": person(a, "carol", "carol@x", "finance"), "dave with self_release": person(b, "dave", "dave@x", "b:lab"), "silent": person(b, "silent", ""), "twin, no role": twin,
+		"carol": person(a, "carol", "carol@x", "finance"), "dave with release-own": person(b, "dave", "dave@x", "b:lab"), "silent": person(b, "silent", ""), "twin, no role": twin,
 	}
 
 	// The right for own uploads only for some of them.
@@ -159,15 +159,15 @@ func TestListAndFileAgree(t *testing.T) {
 	inUse := map[string]string{
 		"rob": sorted(others), // not silent, who can be anybody at the other provider
 		// She has an account at each source, so nobody without an address can be her. The twin did not name its groups, so it can be in b:lab.
-		"me":                     sorted("by-carol carol dave mute off-carol silent " + ofMute),
-		"small":                  "by-lab by-me carol dave me",
-		"carol":                  sorted(ofB + " " + ofA + " off-me"),
-		"silent":                 "dave twin", // everybody from another source can be the same person
-		"mute":                   "desk early",
-		"early":                  sorted("by-carol carol dave mute off-carol " + ofMute), // not silent: only an earlier address leads to b
-		"twin, no role":          "",
-		"me with some own":       sorted("by-carol " + ofB + " " + ofA + " " + ofMute + " carol dave mute off-carol off-me silent"), // not me, twin, desk and early
-		"dave with self_release": sorted(others + " silent"),
+		"me":                    sorted("by-carol carol dave mute off-carol silent " + ofMute),
+		"small":                 "by-lab by-me carol dave me",
+		"carol":                 sorted(ofB + " " + ofA + " off-me"),
+		"silent":                "dave twin", // everybody from another source can be the same person
+		"mute":                  "desk early",
+		"early":                 sorted("by-carol carol dave mute off-carol " + ofMute), // not silent: only an earlier address leads to b
+		"twin, no role":         "",
+		"me with some own":      sorted("by-carol " + ofB + " " + ofA + " " + ofMute + " carol dave mute off-carol off-me silent"), // not me, twin, desk and early
+		"dave with release-own": sorted(others + " silent"),
 	}
 	check("both in use", inUse)
 	start(t, db, a)

@@ -149,7 +149,7 @@ func newInitCommand() *cobra.Command {
 				return err
 			}
 			if trial { // there is nobody else who could release the files of the admin
-				if _, err := access.AddGrant(ctx, tx, access.NewGrant{Role: "self_release", UserID: g.User.ID}, by); err != nil {
+				if err := allowOwnUploads(ctx, tx, g.User.ID, by); err != nil {
 					return err
 				}
 			}
@@ -196,7 +196,7 @@ func newInitCommand() *cobra.Command {
 	cmd.Flags().StringVar(&email, "admin-email", "", "email address of this user, the same as at the identity provider if there is one")
 	cmd.Flags().StringVar(&worker, "worker", "", "name of a first worker, with the scanners that the policy requires")
 	cmd.Flags().StringVar(&tokenFile, "join-token-file", "", "write the join token of the worker to this new file and do not print it")
-	cmd.Flags().BoolVar(&trial, "trial", false, "for a trial on localhost: create a certificate too, let the admin release their own uploads, and end without an error if there already is an admin")
+	cmd.Flags().BoolVar(&trial, "trial", false, "for a trial on localhost: create a certificate too, add a role with which the admin can release their own uploads, and end without an error if there already is an admin")
 	cmd.MarkFlagsMutuallyExclusive("trial", "admin-group")
 	cmd.MarkFlagsOneRequired("admin-group", "admin-user")
 	cmd.MarkFlagsMutuallyExclusive("admin-group", "admin-user")
@@ -426,7 +426,7 @@ func newGrantCommand() *cobra.Command {
 	cmd := hostCommand(&cobra.Command{
 		Use:   "grant --role ROLE (--group NAME | --user ID)",
 		Short: "give a role to a group or a user",
-		Long:  "Give a role to a group or a user, for example after a mistake left nobody with the admin role.\nIf the role is already granted, the command changes when the grant ends. A grant with a different limit is a different grant.",
+		Long:  "Give a role to a group or a user, for example after a mistake left nobody with the admin role.\nIt only knows the default roles. An admin assigns custom roles in the browser or with the API.\nIf the role is already granted, the command changes when the grant ends. A grant with a different limit is a different grant.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if !access.IsDefaultRole(n.Role) {
@@ -467,7 +467,7 @@ func newGrantCommand() *cobra.Command {
 		}
 		return nil
 	})
-	cmd.Flags().StringVar(&n.Role, "role", "", "submitter, releaser, auditor, security_officer, admin, self_release or automatic_release")
+	cmd.Flags().StringVar(&n.Role, "role", "", "submitter, releaser, auditor, security_officer or admin")
 	cmd.Flags().StringVar(&n.Group, "group", "", "group, exactly as the identity provider names it, or ldap: and the permanent ID of a group in the LDAP directory")
 	cmd.Flags().StringVar(&groupName, "group-name", "", groupNameUsage)
 	cmd.Flags().StringVar(&n.UserID, "user", "", "user ID, such as usr_7Qk2mX9aLr4T")
@@ -547,7 +547,7 @@ func newMoveSignInCommand() *cobra.Command {
 		Short: "change the issuer of the identity provider",
 		Long: `Change the issuer of the identity provider in the database. OLD and NEW are issuers, exactly as in auth.oidc.issuer. For an LDAP directory, they are the two IDs from the log. A move between an identity provider and an LDAP directory is not possible. All browser sessions of the users of OLD end. Restart the server afterwards.
 
-Without --new-users, NEW is the same provider with another address. Users, groups and roles stay. Until a user has signed in again, only users with the role self_release can release their files.
+Without --new-users, NEW is the same provider with another address. Users, groups and roles stay. Until a user has signed in again, releasing their files requires the permission submissions:release-own. An admin can add a role with it. If no admin can sign in, use packstation grant --role admin first.
 
 With --new-users, NEW is another provider. All its users are new, and the users of OLD can't sign in any more. Roles of groups and the rules of the policy stay, so they apply to everyone in a group with the same name at NEW. If a group of the provider is responsible for a service account, an admin has to confirm the account afterwards. The command shows all of them and asks before it changes anything. In a script, use --yes. To go back, run it again with NEW and OLD swapped.`,
 		Args: cobra.ExactArgs(2),
@@ -620,7 +620,7 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 				}
 			}
 			if len(m.Accounts) > 0 {
-				fmt.Fprintln(out, "An admin has to confirm these service accounts. Until then, releasing their files requires the role self_release:")
+				fmt.Fprintln(out, "An admin has to confirm these service accounts. Until then, releasing their files requires the permission submissions:release-own:")
 				for _, name := range m.Accounts {
 					fmt.Fprintf(out, "  %q\n", name)
 				}

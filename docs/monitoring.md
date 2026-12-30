@@ -52,8 +52,8 @@ The metrics contain no names of users, files, groups or workers, no IDs and no a
 | `packstation_workers` | `state`: `waiting`, `expired`, `no_contact`, `not_ready`, `signatures_undated`, `signatures_too_old`, `ready` | Registered workers. Each worker counts once, with the first of these states that applies. `ready` means that it can scan files with all its scanners. A new worker is `not_ready` until it asks for its first scan. See [Workers](workers.md#states). |
 | `packstation_certificate_remaining_seconds` | `certificate`: `tls`, `ca`, `worker` | Time until the certificate expires. `ca` is the CA for workers, and `worker` is the worker certificate that expires first. |
 | `packstation_audit_export_oldest_seconds` | | Age of the oldest [audit event](audit-events.md#export-events) that is not exported yet |
-| `packstation_self_release_grants` | | Grants of `self_release`, and of [custom roles](roles.md#custom-roles) with `submissions:release-own`. These users can release their own uploads. |
-| `packstation_automatic_release_grants` | | Grants of `automatic_release`, and of custom roles with `policy:automatic-release`. These users can save a policy that releases files automatically. |
+| `packstation_self_release_grants` | | Grants of [custom roles](roles.md#own-uploads) with `submissions:release-own`. These users can release their own uploads. |
+| `packstation_automatic_release_grants` | | Grants of [custom roles](roles.md#automatic-releases) with `policy:automatic-release`. These users can save a policy that releases files automatically. Admins can too, but are not counted. |
 | `packstation_cleanup_age_seconds` | `store`: `quarantine`, `release` | Time since the last successful cleanup, or since the start. The cleanup runs every hour and deletes files whose time is over. |
 
 If a reverse proxy terminates TLS, there is no `tls` certificate. Monitor the certificate of the proxy instead.

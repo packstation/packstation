@@ -7,7 +7,7 @@
 <fieldset class="part" id="groups" tabindex="-1"{{if .Error}} aria-describedby="groups-error"{{end}}><legend>Packstation groups</legend><div class="part-body">
 {{if .Several}}<div class="find-line"><div class="field"><label for="q">Name</label><input class="input" id="q" name="q" type="search" autocomplete="off" maxlength="255" value="{{.Search}}"></div><button class="btn" type="submit" name="search" value="yes">Search</button></div>{{end}}
 {{if not .Found}}<p class="muted">Nothing found</p>{{end}}{{if .Groups}}<div class="checks">{{range .Groups}}<label class="check"><input type="checkbox" name="group" value="{{.ID}}"{{if .Member}} checked disabled{{else if .Chosen}} checked{{end}}><span>{{.Title}}{{if .Member}} <span class="tag">Member</span>{{end}}</span>
-<span class="help">{{range $i, $h := .Roles}}{{if $i}}<br>{{end}}{{.Name}}{{with .Small}}, {{lower .}}{{end}}{{else}}No role{{end}}</span></label>
+<span class="help">{{range $i, $h := .Roles}}{{if $i}}<br>{{end}}{{.Name}}{{with .Small}}, {{lower .}}{{end}}{{range .Risks}}<br><span class="state t-wait">{{template "icon" "warn"}}{{.Text}}</span>{{end}}{{else}}No role{{end}}</span></label>
 {{end}}</div>{{end}}
 {{with .Hidden}}<p class="help">{{.}} more, search for the name</p>{{end}}
 <div class="help">{{if .Free}}<p>New members can also download files already released to the group</p>{{else}}<p>Member of every Packstation group</p>{{end}}

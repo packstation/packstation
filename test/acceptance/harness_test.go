@@ -286,6 +286,24 @@ func newPerson(t *testing.T, roles ...string) person {
 	return p
 }
 
+var customRoles = map[string]string{} // by permissions: there can only be 100, so the tests share them
+
+// customRole returns a role with these permissions.
+func customRole(t *testing.T, permissions ...string) string {
+	t.Helper()
+	key := strings.Join(permissions, " ")
+	if customRoles[key] == "" {
+		customRoles[key] = call(t, admin, "POST", "/api/v1/roles", map[string]any{"name": unique("role"), "permissions": permissions}).want(t, http.StatusCreated).str("id")
+	}
+	return customRoles[key]
+}
+
+// ownReleaser returns a role that allows what a releaser may do, also with own uploads. No default role allows that.
+func ownReleaser(t *testing.T) string {
+	t.Helper()
+	return customRole(t, append(slices.Clone(roles["releaser"]), "submissions:release-own")...)
+}
+
 func (p person) id(t *testing.T) string {
 	t.Helper()
 	return call(t, p, "GET", "/api/v1/me", nil).want(t, http.StatusOK).str("id")

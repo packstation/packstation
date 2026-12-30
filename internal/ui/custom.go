@@ -211,29 +211,13 @@ func (u *ui) deleteRole(v *visit) error {
 	if !isRefusal(err, "role_assigned") {
 		return err
 	}
-	p, grants, err := v.rolePage()
+	p, _, err := v.rolePage()
 	if err != nil {
 		return err
 	}
-	p.ask(grants)
+	p.Delete = true
 	p.cut()
 	return v.show(http.StatusConflict, "role", p.Name, p)
-}
-
-// ask shows the question before the role is deleted, with the extra rights that were only left from its expired entries.
-func (p *rolePage) ask(grants []grant) {
-	p.Delete = true
-	for _, x := range extras() {
-		var from, seen []string
-		for _, g := range p.Grants {
-			if e := x.of(g, grants); e != nil && p.shows(x) && x.left(*e, grants) && !slices.Contains(seen, e.ID) {
-				from, seen = append(from, g.Name()), append(seen, e.ID)
-			}
-		}
-		if from != nil {
-			p.Ends = append(p.Ends, endedRight{x.Name, from})
-		}
-	}
 }
 
 // toDeleted leads to Roles, which says that somebody has deleted the role.
@@ -386,12 +370,6 @@ func (f *roleForm) stays(removed []string) []string {
 	return slices.DeleteFunc(slices.Clone(f.Can), func(id string) bool { return !needed(removed, id) || needed(f.Can, id) })
 }
 
-// endedRight is an extra right that these groups and users lose, because the role no longer has the permission that it belongs to.
-type endedRight struct {
-	Name string
-	From []string
-}
-
 // ids is one text for all of them: thousands can have a role, and a form has a limit.
 func ids(grants []grant) string {
 	var all []string
@@ -453,59 +431,6 @@ func (q *roleQuestion) tell(d *roleDraft, gone, grants []grant) {
 	if len(q.NotLimited) > 0 {
 		q.says = append(q.says, q.Limits)
 	}
-
-	for _, x := range extras() {
-		ends, starts := d.extraAfter(x, gone, grants)
-		if len(ends) > 0 {
-			var from []string
-			for _, g := range ends {
-				from = append(from, g.Name())
-			}
-			q.says = append(q.says, "ends "+x.ID+" "+ids(ends))
-			q.Ends = append(q.Ends, endedRight{x.Name, from})
-		}
-		if len(starts) > 0 {
-			q.says = append(q.says, "starts "+x.ID+" "+ids(starts))
-			q.Starts = append(q.Starts, x.Name+" starts to work for "+role{Grants: starts}.Holders())
-		}
-	}
-}
-
-// extraAfter names one grant for each group and user that loses the extra right with the new permissions, and for each one that has it
-// already but can only use it from then on. Other permissions change nothing here. The API has the same rule.
-func (d *roleDraft) extraAfter(x extra, gone, grants []grant) (ends, starts []grant) {
-	next := role{Custom: true, Permissions: d.Form.Can}
-	if d.can(x.To) == next.can(x.To) && d.can(x.Adds) == next.can(x.Adds) {
-		return nil, nil
-	}
-	rest := slices.DeleteFunc(slices.Clone(grants), func(o grant) bool {
-		return slices.ContainsFunc(gone, func(g grant) bool { return g.ID == o.ID })
-	})
-	// The role that changes only counts if x belongs to it before and after.
-	keeps := func(o grant) bool { return o.Is.takes(x) && (o.Role != d.ID || next.takes(x)) }
-	var seen []grant
-	for _, g := range rest {
-		if g.Role != d.ID || slices.ContainsFunc(seen, g.sameHolder) {
-			continue
-		}
-		seen = append(seen, g)
-		e := x.of(g, rest)
-		if e == nil || slices.ContainsFunc(gone, func(o grant) bool { return o.sameHolder(g) && x.lost(o, gone, grants) }) { // the entry that is revoked says so
-			continue
-		}
-		works := func(changed role) bool {
-			return slices.ContainsFunc(rest, func(o grant) bool {
-				return !o.Expired && o.sameHolder(g) && (o.Role == d.ID && changed.takes(x) || o.Role != d.ID && o.Is.takes(x))
-			})
-		}
-		switch {
-		case x.leftover(*e, rest, func(o grant) bool { return o.Is.shows(x) }, keeps):
-			ends = append(ends, g)
-		case !works(d.role) && works(next):
-			starts = append(starts, g)
-		}
-	}
-	return ends, starts
 }
 
 // flat are the permissions with these IDs in the order of the pages.

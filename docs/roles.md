@@ -7,25 +7,12 @@ Roles are granted to groups of the identity provider or to single users. New use
 | `submitter` | Upload files and view your own uploads |
 | `releaser` | View all files. Release, reject and revoke files of other users. Can be [limited](#limit-a-releaser) to certain uploaders. |
 | `auditor` | Read audit events |
-| `security_officer` | Edit the [policy](policy.md), the [Parcel Form](compliance-form.md) and the [Approval Form](compliance-form.md#approval-form). Rules with `action: release` require `automatic_release`. |
-| `admin` | All of the above, [confirm all releases](release-queue.md#confirm-all-releases) after a restore, and manage roles and components |
-| `self_release` | Release your own uploads, including those of your [other accounts](sign-in.md#accounts-of-the-same-person) and of service accounts you are responsible for. Also required for files whose uploader used an identity provider that isn't configured any more, or hasn't signed in since [its address was changed](sign-in.md#change-the-address-of-the-provider). Requires `releaser`. |
-| `automatic_release` | Save a policy with rules that release files automatically. Requires `security_officer`. Admins don't need it. |
+| `security_officer` | Edit the [policy](policy.md), the [Parcel Form](compliance-form.md) and the [Approval Form](compliance-form.md#approval-form). Rules with `action: release` require an [extra permission](#automatic-releases). |
+| `admin` | All of the above, [confirm all releases](release-queue.md#confirm-all-releases) after a restore, and manage roles and components. Your own uploads require an [extra permission](#own-uploads). |
 
 Downloads do not need a role. They depend on the users and groups a file was released to. See [Downloads](downloads.md).
 
 If none of these roles fits, create a [custom role](#custom-roles).
-
-> [!WARNING]
-> `self_release` lets a user release a file without a second review. It is not granted by default and not part of `admin`. Use it for emergencies, with an expiry date. It is deleted with the last grant of the same group or user that allows releases, for example of `releaser` or `admin`. If that grant expires instead, `self_release` has no effect any more, and is deleted when you assign the role again.
-
-`automatic_release` lets a user decide which files are released without an approval, including their own. Like `self_release`, it is deleted with the last grant it depends on, for example of `security_officer`. Service accounts can't have either of them.
-
-Only grants of the same group or user count:
-
-- If a user has one of the two directly and the role it depends on through a group, it isn't deleted with the grant of the group. It works again when the group gets the role back.
-- The same applies the other way round: if a group has `self_release` and a user in it has `releaser` directly, it works again when the user gets `releaser` back.
-- If the `releaser` or `admin` grant of a user has expired, their own `self_release` grant is deleted when you delete the expired grant or assign the role again. This also happens if the user is still a releaser through a group.
 
 ## Manage roles in the browser
 
@@ -39,8 +26,6 @@ In the form of **Assign Role**:
 
 - **Group** finds groups by name or display name. For a group that isn't in Packstation yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
 - **User** finds users who have signed in at least once, and service accounts.
-- **Own uploads** is available if a selected role can release files. It grants `self_release` as another grant with the same expiry. Clearing the check box of a group or user that has `self_release` revokes it.
-- **Automatic releases** is available if you select `security_officer` or a custom role that can change the policy. It grants `automatic_release` in the same way.
 - **Uploads from** [limits a releaser](#limit-a-releaser) to the files of certain groups or users. The form names the selected roles that this limit does not change.
 - **Last day** is the last day on which the grants are valid, in the zone of `ui.timeZone`. A role that the group or user already has keeps its own.
 
@@ -116,7 +101,7 @@ Create a role if the default ones allow too much or too little. Requires the `ad
 
 - **To create a role,** select **Add a role** and choose its permissions. **Start from** copies those of another role. If a permission requires another one, the page selects that too.
 - **To assign it,** use **Assign Role**, as for the default roles.
-- **To change it,** select the role and then **Edit**. If the role is assigned, the page lists what changes before it saves, also for `self_release` and `automatic_release`.
+- **To change it,** select the role and then **Edit**. If the role is assigned, the page lists what changes before it saves.
 - **To delete it,** revoke its grants in **Edit**. Then select **Delete**.
 
 **With the API:**
@@ -154,18 +139,57 @@ The change applies to everybody who has the role, from their next request.
 | `409 role_assigned` | You can delete a role only if nobody has it. Delete its grants first. |
 
 > [!WARNING]
-> `submissions:release-own` in a custom role works like `self_release`, and `policy:automatic-release` like `automatic_release`. `components:manage` allows adding a worker, which decides whether a file is clean.
+> `components:manage` allows adding a worker, which decides whether a file is clean.
 
 - `access:manage` can't be part of a custom role. Only admins can manage roles.
-- If a change adds or removes `submissions:release` or `submissions:release-own`, the `self_release` grants of everybody with this role are deleted, unless another of their roles needs it. Grant it again if they should keep it.
-
-    This also happens when you revoke the grant of a role that has `submissions:release-own` itself.
-
-    **Exception:** if a group or user has `self_release` but never had a role that can release at the same time, it stays. If you then add `submissions:release` to their role, they can release their own uploads. Check who has `self_release` before you add this permission.
-
-    The same applies to `automatic_release` with `policy:manage` and `policy:automatic-release`.
 - There can be 100 custom roles. Only admins can see them.
 - `packstation grant` on the host only knows the default roles.
+
+### Own uploads
+
+By default, another user has to release your uploads. This also applies to admins. To let a user release their own uploads, for example in an emergency, create a role with `submissions:release-own`:
+
+1. Open **Administration > Roles** and select **Add a role**.
+2. In **Start from**, choose **Releaser**. Then add **Release own uploads**, enter a name and save.
+3. Select **Assign Role**, choose the group or user and set a **Last day**.
+
+If you work alone, assign the role to yourself.
+
+If no admin can sign in, [grant the `admin` role on the host](#grant-a-role-on-the-host) first.
+
+With the API, create the role and use its `id` as `role` in the grant:
+
+```bash
+curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  https://packstation.example.org/api/v1/roles \
+  -d '{"name": "Emergency releaser", "description": "Releases own uploads", "permissions": ["submissions:read", "submissions:release", "submissions:release-own", "releases:read"]}' | jq
+```
+
+> [!WARNING]
+> A user with this role can release a file without a second review. The role also releases files of other users, like `releaser`:
+>
+> - **Set the same limit** as for the user's `releaser` role. Without [**Uploads from**](#limit-a-releaser), the role applies to all files.
+> - **Assign it to the same group** as `releaser`, or set a last day. If you assign it to a user directly, they can still release files after they leave the group.
+> - **Revoke both roles** if a user must not release files any more.
+
+These files count as own uploads too:
+
+- Files from your [other accounts](sign-in.md#accounts-of-the-same-person), and from service accounts you are responsible for.
+- Files whose uploader used an identity provider that isn't configured any more, or hasn't signed in since [its address was changed](sign-in.md#change-the-address-of-the-provider).
+
+### Automatic releases
+
+A policy with a rule that has `action: release` releases files without an approval. Only admins can save it. To let other users save such a policy, create a role with `policy:automatic-release`:
+
+```bash
+curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  https://packstation.example.org/api/v1/roles \
+  -d '{"name": "Release rules", "description": "Changes the policy, also automatic releases", "permissions": ["policy:manage", "policy:automatic-release"]}' | jq
+```
+
+These users decide which files are released without an approval, including their own. They can also change the rest of the policy, so revoke this role and `security_officer` together. The policy they saved stays in force.
+
+Service accounts can't use either of the two permissions. Only a service account with the `admin` role can save a policy with automatic releases.
 
 ## Display names for groups
 

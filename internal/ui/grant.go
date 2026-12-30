@@ -18,8 +18,6 @@ type grantForm struct {
 	Groups, Users picker
 	Chosen        []string // roles by ID
 	Of            origin
-	Own           bool // Own uploads too
-	Auto          bool // Automatic releases too
 	Limited       bool
 	From          picker
 	Until         string
@@ -30,9 +28,7 @@ type grantForm struct {
 	Problem       string   // what the API says about the whole form
 	Done          []grant  // what this form has saved before a mistake in the middle
 	there         []grant  // what the user or group had already
-	gone          []string // extra rights that are revoked
 	Partly        *several // then the page says what is saved and what is not
-	Ends          []grant  // extra rights that the API revokes with the new roles
 	in            url.Values
 }
 
@@ -121,33 +117,6 @@ func (f *grantForm) Default() []roleChoice { return f.choices(false) }
 // Custom are the roles that follow the default ones.
 func (f *grantForm) Custom() []roleChoice { return f.choices(true) }
 
-// Extras are the rights that can come on top of the roles. They belong to the user or group, so each is there once.
-func (f *grantForm) Extras() []extra {
-	return slices.DeleteFunc(extras(), func(x extra) bool {
-		return !slices.ContainsFunc(f.chosen(), func(r role) bool { return r.takes(x) })
-	})
-}
-
-// Given says until when the chosen user or group has the extra right of this box. It is empty without the right.
-func (f *grantForm) Given(box string) string {
-	chosen := f.who().Chosen
-	switch {
-	case len(chosen) == 0:
-		return ""
-	case box == "own":
-		return chosen[0].OwnEnd
-	}
-	return chosen[0].AutoEnd
-}
-
-// Wants reports whether the tick for this extra right is set.
-func (f *grantForm) Wants(x extra) bool {
-	if x.Box == "own" {
-		return f.Own
-	}
-	return f.Auto
-}
-
 // nowAllows says that the role is not the one that this person has seen.
 func (r role) nowAllows() string {
 	var now []string
@@ -225,7 +194,7 @@ func (v *visit) knownGroup(id string) (knownGroup, error) {
 	return g, err
 }
 
-// assignable lists the roles to choose from, those with the fewest rights first. The extra rights are no roles.
+// assignable lists the roles to choose from, those with the fewest rights first.
 func (v *visit) assignable() (some []role, err error) {
 	all, err := v.roles()
 	if err != nil {
@@ -297,30 +266,18 @@ func (u *ui) showGrantForm(v *visit) error {
 		if err != nil {
 			return err
 		}
-		grants, err := v.grants()
-		if err != nil {
-			return err
-		}
 		e := entry{ID: p.ID, Title: visible(p.Name), Source: p.Source}
 		f.fromUser(p)
-		u.markOwn(&e, grants)
-		f.User, f.Users.Chosen, f.Own = true, []entry{e}, e.Own != ""
-		f.Auto = e.Auto != ""
+		f.User, f.Users.Chosen = true, []entry{e}
 	}
 	if id := v.r.URL.Query().Get("group"); id != "" { // the link on the page of a group
 		g, err := v.knownGroup(id)
 		if err != nil {
 			return err
 		}
-		grants, err := v.grants()
-		if err != nil {
-			return err
-		}
 		e := entry{Group: true, ID: g.Name, Title: g.title()}
 		f.fromGroup(g.group)
-		u.markOwn(&e, grants)
-		f.User, f.Groups.Chosen, f.Own = false, []entry{e}, e.Own != ""
-		f.Auto = e.Auto != ""
+		f.User, f.Groups.Chosen = false, []entry{e}
 	}
 	if id := v.r.URL.Query().Get("role"); slices.ContainsFunc(f.Roles, func(r role) bool { return r.ID == id }) { // the link on the page of a role
 		f.Chosen = []string{id}
@@ -376,10 +333,6 @@ func (u *ui) giveRole(v *visit) error {
 	f.Of.ID = in.Get("of")
 	f.fromRole(f.Of.ID)
 	f.Limited = in.Get("limit") == "some" && slices.ContainsFunc(f.chosen(), func(r role) bool { return r.Limitable })
-	for _, x := range f.Extras() {
-		f.Own = f.Own || x.Box == "own" && in.Get("own") != ""
-		f.Auto = f.Auto || x.Box == "auto" && in.Get("auto") != ""
-	}
 	for _, p := range []*picker{&f.Groups, &f.Users, &f.From} {
 		if p == f.who() || p == &f.From && f.Limited {
 			if err := v.readPicker(p); err != nil {
@@ -516,66 +469,6 @@ func (u *ui) withTerms(all names, grants []grant) (full names) {
 	return full
 }
 
-// extraStep is what a form changes in one extra right.
-type extraStep struct {
-	extra
-	given        string // the grant that exists
-	wants        bool
-	give, revoke bool
-}
-
-// title is what the page says about the step.
-func (s extraStep) title() string {
-	if s.revoke {
-		return s.Name + " (revoke)"
-	}
-	return s.Name
-}
-
-// extraSteps are the changes in the extra rights that belong to the roles.
-func (f *grantForm) extraSteps(grants []grant, holder entry) (all []extraStep) {
-	for _, x := range f.Extras() {
-		s := extraStep{extra: x, wants: f.Wants(x)}
-		if g := extraGrant(grants, holder, x.ID); g != nil {
-			s.given = g.ID
-		}
-		s.give = s.wants && s.given == "" && holder.Source.ID != service // they cannot have it
-		// Only somebody who has seen the tick can take it out.
-		s.revoke = !s.wants && s.given != "" && s.given == holder.has(x.ID)
-		all = append(all, s)
-	}
-	return all
-}
-
-// endsWith returns the extra rights of the holder that are only left from another role. The API revokes them with a new one, and the
-// form gives one again only if it has the tick. It goes through the roles as they are sent, because each can decide what the next one
-// does. If the holder has a role already, the API changes nothing.
-func (f *grantForm) endsWith(grants []grant, holder entry, from *uploadsLimits) (ends []grant) {
-	grants = slices.Clone(grants)
-	for _, r := range f.missing() {
-		limit := from
-		if !r.Limitable {
-			limit = nil
-		}
-		if had(grants, holder, r.ID, limit) != nil {
-			continue
-		}
-		for _, x := range extras() {
-			if e := extraGrant(grants, holder, x.ID); e != nil && r.shows(x) && x.left(*e, grants) {
-				gone := *e
-				ends = append(ends, gone)
-				grants = slices.DeleteFunc(grants, func(g grant) bool { return g.ID == gone.ID })
-			}
-		}
-		next := grant{Role: r.ID, Is: r, User: &person{ID: holder.ID}}
-		if holder.Group {
-			next.User, next.Group = nil, &group{Name: holder.ID}
-		}
-		grants = append(grants, next)
-	}
-	return ends
-}
-
 // had returns the grant in force with this role and limit, or nil.
 func had(grants []grant, holder entry, role string, limit *uploadsLimits) *grant {
 	at := slices.IndexFunc(grants, func(g grant) bool { return g.Role == role && !g.Expired && g.of(holder) && limit.same(g.Uploads) })
@@ -585,37 +478,18 @@ func had(grants []grant, holder entry, role string, limit *uploadsLimits) *grant
 	return &grants[at]
 }
 
-// save gives the roles, and then gives or revokes the extra rights that belong to them.
+// save gives the roles that are missing.
 func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry, grants []grant) error {
-	steps, ends := f.extraSteps(grants, holder), f.endsWith(grants, holder, request.Uploads)
-	f.Ends = slices.DeleteFunc(slices.Clone(ends), func(g grant) bool { // it is given again, or this person takes it out
-		return slices.ContainsFunc(steps, func(s extraStep) bool { return s.ID == g.Role && (s.wants || s.revoke) })
-	})
-	if slices.ContainsFunc(f.Ends, func(g grant) bool { return !slices.Contains(f.in["ends"], g.ID) }) {
-		f.saved(u, several{})
-		return u.drawGrantForm(v, http.StatusConflict, f)
-	}
-
 	// What was saved before with another limit or last day keeps it, so the page after this must not call it new.
 	kept := slices.DeleteFunc(slices.Clone(f.Done), func(g grant) bool {
 		limit := request.Uploads
-		if !g.Is.Limitable || g.Is.Risk {
+		if !g.Is.Limitable {
 			limit = nil
 		}
 		same := g.ExpiresAt == nil && request.ExpiresAt == nil || g.ExpiresAt != nil && request.ExpiresAt != nil && g.ExpiresAt.Equal(*request.ExpiresAt)
 		return same && limit.same(g.Uploads)
 	})
 	var failed role
-	fresh := false
-	give := func(r role, request grantRequest) error {
-		g := grant{}
-		err := v.call(http.MethodPost, "/api/v1/grants", request, &g)
-		if err == nil {
-			g.Role, g.Is = r.ID, r
-			f.Done = append(f.Done, g)
-		}
-		return err
-	}
 	var parts []part
 	for _, r := range f.missing() {
 		request := request
@@ -623,76 +497,29 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry, gr
 			request.Uploads = nil
 		}
 		parts = append(parts, part{r.Full(), func() error {
-			err := give(r, request)
-			if fresh = fresh || err == nil; isRefusal(err, "already_exists") {
+			failed = r
+			g := grant{}
+			err := v.call(http.MethodPost, "/api/v1/grants", request, &g)
+			if err == nil {
+				g.Role, g.Is = r.ID, r
+				f.Done = append(f.Done, g)
+			} else if isRefusal(err, "already_exists") {
 				if g := had(grants, holder, r.ID, request.Uploads); g != nil {
 					f.there = append(f.there, *g)
 				}
 			}
-			failed = r
 			return err
 		}})
 	}
 	done, err := saveAll(parts)
 	if err != nil {
-		for _, s := range steps {
-			if s.give || s.revoke || slices.ContainsFunc(ends, func(g grant) bool { return g.Role == s.ID && s.wants }) {
-				done.Left = append(done.Left, s.title())
-			}
-		}
 		return u.notGiven(v, f, failed, holder, done, err)
 	}
-
-	request.Uploads, request.Version, parts = nil, nil, nil
-	for _, s := range steps {
-		switch {
-		// With a new role, the API deletes an extra right that is left from an expired one.
-		case s.give || fresh && s.wants && s.given != "":
-			request.Role = s.ID
-			request := request
-			parts = append(parts, part{s.title(), func() error {
-				err := give(role{ID: s.ID, Name: s.Name}, request)
-				if isRefusal(err, "already_exists") {
-					f.stays(s, grants)
-				}
-				return err
-			}})
-		case s.wants:
-			f.stays(s, grants)
-		case s.revoke:
-			parts = append(parts, part{s.title(), func() error {
-				err := v.call(http.MethodDelete, "/api/v1/grants/"+s.given, nil, nil)
-				if isRefusal(err, "not_found") {
-					err = nil
-				}
-				if err == nil {
-					f.gone = append(f.gone, s.ID)
-				}
-				return err
-			}})
-		}
-	}
-	if len(f.Done) == 0 && len(parts) == 0 {
+	if len(f.Done) == 0 {
 		f.Problem = holder.Source.full(holder.Title) + " already has " + done.Had.roles()
 		return u.drawGrantForm(v, http.StatusConflict, f)
 	}
-	more, err := saveAll(parts)
-	if err != nil {
-		done.Saved, done.Left, done.Why = append(done.Saved, more.Saved...), more.Left, more.Why
-		f.Problem = more.Why
-		return u.notGiven(v, f, role{}, holder, done, err)
-	}
-	for _, g := range f.Ends {
-		f.gone = append(f.gone, g.Role)
-	}
 	return v.goTo(f.after(holder, kept))
-}
-
-// stays notes that the holder keeps an extra right with its own last day.
-func (f *grantForm) stays(s extraStep, grants []grant) {
-	if at := slices.IndexFunc(grants, func(g grant) bool { return g.ID == s.given }); at >= 0 {
-		f.there = append(f.there, grants[at])
-	}
 }
 
 // after is the page that shows what was saved: the one of the user or group. If the form was opened on the page of a role and gives only
@@ -717,7 +544,7 @@ func (f *grantForm) after(holder entry, kept []grant) string {
 			}
 		}
 	}
-	if chosen := f.chosen(); page == "" || len(chosen) == 1 && chosen[0].ID == f.Of.ID && len(kept)+len(f.there)+len(f.gone) == 0 {
+	if chosen := f.chosen(); page == "" || len(chosen) == 1 && chosen[0].ID == f.Of.ID && len(kept)+len(f.there) == 0 {
 		for _, g := range slices.Concat(f.Done, f.there) {
 			if g.Role == chosen[0].ID {
 				return givenAddress(g.Role, g.ID)
@@ -726,7 +553,7 @@ func (f *grantForm) after(holder entry, kept []grant) string {
 		return roleAddress(chosen[0].ID)
 	}
 	given := slices.DeleteFunc(ids(f.Done), func(id string) bool { return slices.Contains(ids(kept), id) })
-	if q := (url.Values{"given": given, "had": append(ids(kept), ids(f.there)...), "gone": f.gone}).Encode(); q != "" {
+	if q := (url.Values{"given": given, "had": append(ids(kept), ids(f.there)...)}).Encode(); q != "" {
 		page += "?" + q
 	}
 	return page
@@ -743,13 +570,7 @@ func (v *visit) justAssigned(grants []grant) *allSaved {
 		return found
 	}
 	all := allSaved{What: "Assigned", New: find("given", v.terms), Had: find("had", v.terms)}
-	for _, x := range extras() {
-		has := slices.ContainsFunc(grants, func(g grant) bool { return g.Role == x.ID && !g.Expired })
-		if slices.Contains(v.r.URL.Query()["gone"], x.ID) && !has {
-			all.Gone = append(all.Gone, x.Name)
-		}
-	}
-	if len(all.New)+len(all.Had)+len(all.Gone) == 0 {
+	if len(all.New)+len(all.Had) == 0 {
 		return nil
 	}
 	return &all

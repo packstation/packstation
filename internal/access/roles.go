@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -119,7 +118,6 @@ func DefaultRoles() []Role {
 	var all []Role
 	for _, r := range [][2]string{
 		{"submitter", "Submitter"}, {"releaser", "Releaser"}, {"auditor", "Auditor"}, {"security_officer", "Security Officer"}, {Admin, "Admin"},
-		{"self_release", "Own uploads"}, {"automatic_release", "Automatic releases"},
 	} {
 		all = append(all, Role{ID: r[0], Name: r[1], Permissions: roles[r[0]]})
 	}
@@ -300,8 +298,6 @@ func AddRole(ctx context.Context, tx pgx.Tx, n NewRole, by audit.Source) (Role, 
 
 // ChangeRole replaces what an admin has decided about a custom role, and records it. replaces is the version that the change
 // started from. It counts for everybody who has the role from their next request on.
-//
-// Leftovers of an extra right go in both directions: such a right must have no effect again only because the role has changed.
 func ChangeRole(ctx context.Context, tx pgx.Tx, role string, replaces int, n NewRole, by audit.Source) (Role, error) {
 	fail := func(err error) (Role, error) { return Role{}, fmt.Errorf("change role: %w", err) }
 	if err := LockGrants(ctx, tx); err != nil {
@@ -321,13 +317,6 @@ func ChangeRole(ctx context.Context, tx pgx.Tx, role string, replaces int, n New
 		return before, nil // nothing changes, so there is nothing to record
 	}
 	if err := grantInTheWay(ctx, tx, role, n.Permissions); err != nil {
-		return fail(err)
-	}
-	old, err := leftoversOfChange(ctx, tx, role, n.Permissions)
-	if err != nil {
-		return fail(err)
-	}
-	if err := removeAll(ctx, tx, old, by); err != nil {
 		return fail(err)
 	}
 	_, err = tx.Exec(ctx, "UPDATE roles SET name = $2, description = $3, permissions = $4, version = version + 1, updated_at = now(), updated_by = $5 WHERE id = $1",
@@ -366,8 +355,7 @@ func grantInTheWay(ctx context.Context, tx pgx.Tx, role string, permissions []Pe
 	return &GrantInTheWayError{g, reason}
 }
 
-// DeleteRole deletes a custom role that nobody has, and records it. Its expired grants go first, with everything that
-// RemoveGrant does for each of them: later, nobody could find out what the role allowed.
+// DeleteRole deletes a custom role that nobody has, and records it. Its expired grants go first, each with a record.
 func DeleteRole(ctx context.Context, tx pgx.Tx, role string, by audit.Source) error {
 	fail := func(err error) error { return fmt.Errorf("delete role: %w", err) }
 	if err := LockGrants(ctx, tx); err != nil {
@@ -397,67 +385,4 @@ func DeleteRole(ctx context.Context, tx pgx.Tx, role string, by audit.Source) er
 		return fail(err)
 	}
 	return audit.Record(ctx, tx, r.event("role.delete", by))
-}
-
-// permissionsOfAll needs grantsLock. It returns the permissions of every role by ID.
-func permissionsOfAll(ctx context.Context, tx pgx.Tx) (map[string][]Permission, error) {
-	all := maps.Clone(roles)
-	custom, err := CustomRoles(ctx, tx)
-	for _, r := range custom {
-		all[r.ID] = r.Permissions
-	}
-	return all, err
-}
-
-// proves returns the roles that show that somebody had a role for the right. A custom role with both permissions is one of them,
-// although the right adds nothing to it: when one of the two is taken out of the role, the right must not stay behind.
-func (x extraRight) proves(all map[string][]Permission) (ids []string) {
-	for role, permissions := range all {
-		if x.belongsTo(permissions) || !IsDefaultRole(role) && slices.Contains(permissions, x.to) {
-			ids = append(ids, role)
-		}
-	}
-	return ids
-}
-
-// keeps returns the roles that the right adds something to. Only with one of them it is no leftover.
-func (x extraRight) keeps(all map[string][]Permission) (ids []string) {
-	for role, permissions := range all {
-		if x.belongsTo(permissions) {
-			ids = append(ids, role)
-		}
-	}
-	return ids
-}
-
-// leftoversOfChange returns the grants of extra rights that are left over when a custom role gets these permissions, of everybody
-// who has the role or had it. The proof is how the roles were before. The changed role only keeps a right if it does so before
-// and after: not a single grant, because somebody can have the same role twice with different limits.
-func leftoversOfChange(ctx context.Context, tx pgx.Tx, role string, permissions []Permission) (old []Grant, err error) {
-	before, err := permissionsOfAll(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-	after := maps.Clone(before)
-	after[role] = permissions
-	var of holders
-	err = tx.QueryRow(ctx, "SELECT coalesce(array_agg(DISTINCT user_id) FILTER (WHERE user_id IS NOT NULL), '{}'), coalesce(array_agg(DISTINCT group_name) FILTER (WHERE group_name IS NOT NULL), '{}') FROM grants WHERE role = $1", role).
-		Scan(&of.users, &of.groups)
-	if err != nil {
-		return nil, err
-	}
-	for extra, right := range extraRights {
-		same := func(p Permission) bool { return slices.Contains(before[role], p) == slices.Contains(permissions, p) }
-		if same(right.to) && same(right.adds) {
-			continue
-		}
-		keepsAfter := right.keeps(after)
-		keeps := slices.DeleteFunc(right.keeps(before), func(id string) bool { return !slices.Contains(keepsAfter, id) })
-		found, err := leftover(ctx, tx, extra, right.proves(before), keeps, of, "")
-		if err != nil {
-			return nil, err
-		}
-		old = append(old, found...)
-	}
-	return old, nil
 }

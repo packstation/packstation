@@ -45,7 +45,7 @@ func TestAddRole(t *testing.T) {
 	has(t, "form", text(empty), "Add a role Name Description, optional Start from No permissions Submitter Releaser Auditor Security officer Admin Night shift (Custom) Submissions Upload files",
 		"Release own uploads No second review", "Only the role Admin can manage users, groups, service accounts and roles Add role Back")
 	_, main, _ := strings.Cut(empty.Body.String(), "<main")
-	hasNot(t, "form", main, " checked", `value="access:manage"`, "Own uploads</option>")
+	hasNot(t, "form", main, " checked", `value="access:manage"`)
 	copied := ask(h, "GET", at+"?from=releaser").Body.String()
 	has(t, "copy", copied, `<option value="releaser" data-can="submissions:read submissions:release `, ` selected>Releaser`, `value="submissions:release" data-needs="submissions:read releases:read" checked`,
 		"Needed for: Release files, Reject files, Scan again, See all releases")
@@ -218,13 +218,6 @@ func TestSaveAsksAgain(t *testing.T) {
 	}
 	answers[listGrants] = grants(desk)
 
-	answers["GET /api/v1/roles"] = roles(aRole("rol_1", "Night shift", "submissions:read", "submissions:release"))
-	reads := func() url.Values { return night("version", "1", "what", "", "can", "submissions:read") }
-	seen = shown(reads())
-	try("no extra right", reads(), seen, true)
-	answers[listGrants] = grants(desk, g("g-7", "self_release", "desk", ""))
-	has(t, "an extra right was given", try("an extra right was given", reads(), seen, false), "Own uploads Revoked from desk")
-
 	// Nobody had the role when the form was opened, so there was no question.
 	answers["GET /api/v1/roles"], answers[listGrants] = roles(nightRole), noGrants
 	try("nobody has it", draft(), "", true)
@@ -234,14 +227,11 @@ func TestSaveAsksAgain(t *testing.T) {
 // Whatever the question says, Save asks again if it was not in the one that this person has seen.
 func TestSaveAsksAboutEverything(t *testing.T) {
 	const (
-		all        = "submissions:read,submissions:reject,submissions:release"
 		notMe      = `200 {"id":"u-1","name":"Ada","groups":[{"name":"lab"}],"permissions":["access:manage"]}`
 		admin, sub = "/access/roles/admin/edit", "/access/roles/submitter/edit"
-		releaser   = "/access/roles/releaser/edit"
 	)
 	desk, ops := g("g-2", "rol_1", "desk", ""), g("g-3", "admin", "ops", "")
 	eve := aUserGrant("g-4", "admin", "u-4", "Eve", "")
-	rel, rel2, own := g("g-5", "releaser", "ops", ""), g("g-6", "releaser", "ops", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`), g("g-7", "self_release", "ops", "")
 	for name, tt := range map[string]struct {
 		path        string
 		shown, sent url.Values
@@ -249,18 +239,15 @@ func TestSaveAsksAboutEverything(t *testing.T) {
 		meBefore    string
 		want        string
 	}{
-		"another name":            {path: nightEdit, shown: night("name", "Late"), sent: night("name", "Later"), before: []string{desk}, want: "New name Later"},
-		"another description":     {path: nightEdit, shown: night("what", "a"), sent: night("what", "b"), before: []string{desk}, want: "New description b"},
-		"another one is removed":  {path: nightEdit, shown: night("name", "Late"), sent: night("name", "Late", "can", "submissions:read"), before: []string{desk}, want: "Permissions removed Reject files"},
-		"an extra right starts":   {path: nightEdit, shown: night("can", all), sent: night("can", all), before: []string{desk}, now: []string{desk, g("g-8", "self_release", "desk", "")}, want: "Own uploads starts to work for 1 group"},
-		"one group, twice":        {path: nightEdit, shown: night("name", "Late"), sent: night("name", "Later"), before: []string{desk, g("g-8", "rol_1", "desk", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`)}, want: "1 group has this role"},
-		"a limit since then":      {path: nightEdit, shown: night("can", "submissions:read,submissions:reject,audit:read"), sent: night("can", "submissions:read,submissions:reject,audit:read"), before: []string{desk}, now: []string{g("g-2", "rol_1", "desk", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`)}, want: "Not limited: Read the audit events 1 assignment of this role is only for certain uploads"},
-		"another one is revoked":  {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3&revoke=g-4"), before: []string{ops, eve, g("g-9", "admin", "b", ""), aUserGrant("g-0", "admin", "u-5", "Bob", "")}, want: "Revoked from ops Eve"},
-		"the last admin by now":   {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3"), before: []string{ops, eve}, now: []string{ops}, want: "Nobody is an admin after this"},
-		"I am in the group now":   {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3"), before: []string{g("g-3", "admin", "research/admins", ""), eve}, meBefore: notMe, want: "You lose the role Admin"},
-		"an extra right is lost":  {path: releaser, shown: values(t, "revoke=g-5"), sent: values(t, "revoke=g-5"), before: []string{rel}, now: []string{rel, own}, want: "Own uploads is revoked too"},
-		"everyone gets it":        {path: sub, shown: values(t, "revoke=g-1"), sent: values(t, "revoke=g-1&everyone=yes"), before: []string{g("g-1", "submitter", "ops", "")}, want: "Assigned to Everyone"},
-		"lost once for two roles": {path: releaser, shown: values(t, "revoke=g-5"), sent: values(t, "revoke=g-5&revoke=g-6"), before: []string{rel, rel2, own}, want: "Revoked from ops Own uploads is revoked too ops Uploads from lab Save"},
+		"another name":           {path: nightEdit, shown: night("name", "Late"), sent: night("name", "Later"), before: []string{desk}, want: "New name Later"},
+		"another description":    {path: nightEdit, shown: night("what", "a"), sent: night("what", "b"), before: []string{desk}, want: "New description b"},
+		"another one is removed": {path: nightEdit, shown: night("name", "Late"), sent: night("name", "Late", "can", "submissions:read"), before: []string{desk}, want: "Permissions removed Reject files"},
+		"one group, twice":       {path: nightEdit, shown: night("name", "Late"), sent: night("name", "Later"), before: []string{desk, g("g-8", "rol_1", "desk", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`)}, want: "1 group has this role"},
+		"a limit since then":     {path: nightEdit, shown: night("can", "submissions:read,submissions:reject,audit:read"), sent: night("can", "submissions:read,submissions:reject,audit:read"), before: []string{desk}, now: []string{g("g-2", "rol_1", "desk", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`)}, want: "Not limited: Read the audit events 1 assignment of this role is only for certain uploads"},
+		"another one is revoked": {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3&revoke=g-4"), before: []string{ops, eve, g("g-9", "admin", "b", ""), aUserGrant("g-0", "admin", "u-5", "Bob", "")}, want: "Revoked from ops Eve"},
+		"the last admin by now":  {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3"), before: []string{ops, eve}, now: []string{ops}, want: "Nobody is an admin after this"},
+		"I am in the group now":  {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3"), before: []string{g("g-3", "admin", "research/admins", ""), eve}, meBefore: notMe, want: "You lose the role Admin"},
+		"everyone gets it":       {path: sub, shown: values(t, "revoke=g-1"), sent: values(t, "revoke=g-1&everyone=yes"), before: []string{g("g-1", "submitter", "ops", "")}, want: "Assigned to Everyone"},
 	} {
 		answers := map[string]string{"GET /api/v1/me": cmp.Or(tt.meBefore, anAdmin), "GET /api/v1/roles": roles(nightRole), sources: everyoneIn, listGrants: grants(tt.before...)}
 		h, api, _ := newUI(t, answers)
@@ -404,61 +391,6 @@ func TestEditRoleOfNobody(t *testing.T) {
 	has(t, "outdated", ask(h, "GET", nightEdit+"?"+night("version", "2").Encode()).Body.String(), `id="save" type="submit" name="ask"`)
 }
 
-// What a change of the permissions does to an extra right of the people with the role.
-func TestExtraRightsAfterChange(t *testing.T) {
-	const (
-		read, release, own = "submissions:read", "submissions:read,submissions:release", "submissions:read,submissions:release,submissions:release-own"
-		ends, starts       = "Own uploads Revoked from ops", "Own uploads starts to work for 1 group"
-		over               = `,"expires_at":"2026-12-10T00:00:00Z"` // after the extra right was given
-		before             = `,"expires_at":"2026-11-10T00:00:00Z"`
-	)
-	extra, desk := g("g-1", "self_release", "ops", ""), g("g-2", "rol_1", "ops", "")
-	limited := g("g-3", "rol_1", "ops", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`)
-	for name, tt := range map[string]struct {
-		from, to string
-		grants   []string
-		want     string
-	}{
-		"release taken out":                                     {release, read, []string{extra, desk}, ends},
-		"with two grants of the role":                           {release, read, []string{extra, desk, limited}, ends},
-		"one of the two has expired":                            {release, read, []string{extra, g("g-2", "rol_1", "ops", over), limited}, ends},
-		"the only grant has expired":                            {release, read, []string{extra, g("g-2", "rol_1", "ops", over)}, ends},
-		"another role can release":                              {release, read, []string{extra, desk, g("g-4", "releaser", "ops", "")}, ""},
-		"another role could release":                            {release, read, []string{extra, desk, g("g-4", "releaser", "ops", over)}, ends},
-		"no extra right":                                        {release, read, []string{desk}, ""},
-		"the extra right has expired":                           {release, read, []string{g("g-1", "self_release", "ops", over), desk}, ""},
-		"release-own taken out":                                 {own, release, []string{extra, desk}, ends},
-		"release-own taken out, an expired role next to it":     {own, release, []string{extra, desk, g("g-4", "releaser", "ops", over)}, ends},
-		"release-own taken out, another role":                   {own, release, []string{extra, desk, g("g-4", "releaser", "ops", "")}, ""},
-		"both taken out":                                        {own, read, []string{extra, desk}, ends},
-		"release-own added":                                     {release, own, []string{extra, desk}, ends},
-		"release added, the right came first":                   {read, release, []string{extra, desk}, starts},
-		"release added, two grants are one group":               {read, release, []string{extra, desk, limited}, starts},
-		"release added, the right works already":                {read, release, []string{extra, desk, g("g-4", "releaser", "ops", "")}, ""},
-		"release added, left from an expired role":              {read, release, []string{extra, desk, g("g-4", "releaser", "ops", over)}, ends},
-		"release added, expired before the right was given":     {read, release, []string{extra, desk, g("g-4", "releaser", "ops", before)}, starts},
-		"release added, the grant has expired":                  {read, release, []string{extra, g("g-2", "rol_1", "ops", over)}, ""},
-		"another custom role with both permissions has expired": {read, release, []string{extra, desk, g("g-4", "rol_both", "ops", over)}, ends},
-		"another custom role with both permissions":             {release, read, []string{extra, desk, g("g-4", "rol_both", "ops", "")}, ends},
-		"an expired role gets another permission":               {release, release + ",audit:read", []string{extra, g("g-2", "rol_1", "ops", over), g("g-4", "releaser", "ops", over)}, ""},
-		"both permissions, and another one is added":            {own, own + ",audit:read", []string{extra, desk}, ""},
-		"nothing about the right":                               {read, read + ",audit:read", []string{extra, desk}, ""},
-	} {
-		now := strings.Replace(nightRole, `"submissions:read","submissions:reject"`, `"`+strings.ReplaceAll(tt.from, ",", `","`)+`"`, 1)
-		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/roles": roles(now, aRole("rol_both", "Both", "submissions:read", "submissions:release", "submissions:release-own")), listGrants: grants(tt.grants...)})
-		w := ask(h, "GET", nightEdit+"?"+withPermissions(tt.to).Encode())
-		q := asked(t, w)
-		if red := strings.Contains(w.Body.String(), "btn btn-stop"); red != (tt.want == ends) {
-			t.Errorf("%s: Save is red: %v", name, red)
-		}
-		for _, s := range []string{ends, starts} {
-			if strings.Contains(q, s) != (s == tt.want) {
-				t.Errorf("%s: %q in %s", name, s, q)
-			}
-		}
-	}
-}
-
 // Release files ticks what it needs. Without it, that stays in the role, and the question says so.
 func TestStillAllowed(t *testing.T) {
 	releases := aRole("rol_1", "Night shift", "submissions:read", "submissions:release", "submissions:reject", "releases:read")
@@ -493,8 +425,6 @@ func TestEditRoleWithoutWhatItNeeds(t *testing.T) {
 	has(t, "question", asked(t, ask(h, "GET", nightEdit+"?"+night("version", "1", "can", "releases:read,releases:revoke", "ask", "yes").Encode())), "Permissions added See all files")
 }
 
-func withPermissions(can string) url.Values { return night("can", can, "ask", "yes") }
-
 func TestDeleteRole(t *testing.T) {
 	answers := map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/roles": roles(nightRole), listGrants: noGrants, "DELETE /api/v1/roles/rol_1": "204 "}
 	h, _, _ := newUI(t, answers)
@@ -518,12 +448,6 @@ func TestDeleteRole(t *testing.T) {
 	has(t, "to the list", ask(h, "GET", at).Body.String(), `href="/access/roles/rol_1/edit#who">Revoke it in Edit`)
 	hasNot(t, "assigned", page, "Delete")
 
-	// An expired entry is no holder. What was only left from it ends too.
-	const ended = `,"expires_at":"2026-12-20T00:00:00Z"`
-	answers["GET /api/v1/roles"] = roles(aRole("rol_1", "Night shift", "submissions:read", "submissions:release"))
-	answers[listGrants] = grants(g("g-1", "rol_1", "ops", ended), g("g-2", "rol_1", "ops", ended), g("g-7", "self_release", "ops", ""), g("g-3", "rol_1", "ops-b", ended))
-	has(t, "expired", text(ask(h, "GET", at)), "Create a copy Delete")
-	has(t, "expired", asked(t, ask(h, "GET", at+"?delete")), "This cannot be undone Own uploads Revoked from ops Delete Keep")
 }
 
 func TestAssignCustomRole(t *testing.T) {
@@ -538,20 +462,17 @@ func TestAssignCustomRole(t *testing.T) {
 	h, api, _ := newUI(t, answers)
 	page := ask(h, "GET", "/access/new?role=rol_2")
 	has(t, "page", text(page), "Admin Everything, including releasing files, except own uploads Service accounts can't release files Not limited Custom roles Desk See all files, Release files, Change the policy, Read the audit events Service accounts can't release files",
-		"Night shift Rejects files See all files, Reject files Extra rights Own uploads Releases own uploads without a second review Not limited: for every role that can release files")
-	has(t, "page", page.Body.String(), `value="rol_2" checked data-own data-auto data-limitable data-unlimited="Desk (Custom): Change the policy, Read the audit events"`, `name="version.rol_2" value="7"`,
-		`value="releaser" data-own data-limitable>`, `value="admin" data-own data-unlimited="Admin">`, `value="security_officer" data-auto data-unlimited="Security officer">`, `value="auditor" data-unlimited="Auditor">`, `value="rol_1" data-limitable>`)
+		"Night shift Rejects files See all files, Reject files Uploads from")
+	has(t, "page", page.Body.String(), `value="rol_2" checked data-limitable data-unlimited="Desk (Custom): Change the policy, Read the audit events"`, `name="version.rol_2" value="7"`,
+		`value="releaser" data-limitable>`, `value="admin" data-unlimited="Admin">`, `value="security_officer" data-unlimited="Security officer">`, `value="auditor" data-unlimited="Auditor">`, `value="rol_1" data-limitable>`)
 
 	give := func(form string) *httptest.ResponseRecorder {
 		api.got, api.bodies = nil, nil
 		return send(h, "/access/new", values(t, opsGets+form))
 	}
 	for name, tt := range map[string]struct{ form, want string }{
-		"with a limit": {"&role=rol_1&version.rol_1=3&limit=some&from_chosen=" + adaEntry, `POST {"role":"rol_1","role_version":3,"group":"ops","expires_at":null,"uploads_from":{"groups":[],"users":["u-1"]}}`},
-		"both extra rights": {"&role=rol_2&version.rol_2=7&own=yes&auto=yes", `POST {"role":"rol_2","role_version":7,"group":"ops","expires_at":null}` + "\n" +
-			`POST {"role":"self_release","group":"ops","expires_at":null}` + "\n" + `POST {"role":"automatic_release","group":"ops","expires_at":null}`},
-		"a tick of another role": {"&role=rol_1&version.rol_1=3&own=yes&auto=yes", `POST {"role":"rol_1","role_version":3,"group":"ops","expires_at":null}`},
-		"a default role":         {"&role=auditor&version.rol_1=3", `POST {"role":"auditor","group":"ops","expires_at":null}`},
+		"with a limit":   {"&role=rol_1&version.rol_1=3&limit=some&from_chosen=" + adaEntry, `POST {"role":"rol_1","role_version":3,"group":"ops","expires_at":null,"uploads_from":{"groups":[],"users":["u-1"]}}`},
+		"a default role": {"&role=auditor&version.rol_1=3", `POST {"role":"auditor","group":"ops","expires_at":null}`},
 	} {
 		if w := give(tt.form); w.Code != http.StatusSeeOther || api.changes() != tt.want {
 			t.Errorf("%s: %d %s", name, w.Code, api.changes())
@@ -573,46 +494,29 @@ func TestAssignCustomRole(t *testing.T) {
 	has(t, "deleted", text(give("&role=rol_9&version.rol_9=1")), "Not saved This role was deleted")
 	has(t, "nothing chosen", text(give("")), "Not saved Choose a role")
 
-	// Somebody who releases through a group has the right from another role as well. A second grant of that role ends it.
-	answers["GET /api/v1/roles"] = roles(nightRole, both, aRole("rol_4", "Weekend", "submissions:read", "submissions:release", "submissions:release-own"))
-	answers["POST /api/v1/grants"] = `201 {"id":"g-9"}`
-	answers[listGrants] = grants(aUserGrant("g-1", "rol_4", "u-1", "Ada", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`), aUserGrant("g-7", "self_release", "u-1", "Ada", ""))
-	for form, want := range map[string]string{
-		"role=rol_4":                 "Not saved yet Own uploads Revoked from Ada",
-		"role=releaser":              "Not saved yet Own uploads Revoked from Ada",
-		"role=releaser&own=yes":      "", // it is given again
-		"role=rol_1&version.rol_1=3": "", // it has nothing to do with releasing
-		"role=rol_4&ends=g-7":        "",
-		"role=rol_4&ends=g-6":        "Not saved yet",
-	} {
-		api.got, api.bodies = nil, nil
-		w := send(h, "/access/new", values(t, "kind=user&user_chosen="+adaEntry+"&version.rol_4=1&"+form))
-		if (want == "") != (w.Code == http.StatusSeeOther) || (want == "") != (api.changes() != "") {
-			t.Errorf("%s: %d %s", form, w.Code, api.changes())
-		}
-		has(t, form, text(w), want)
-	}
-
-	// Nothing ends if the role is there already, with the same limit in any order. Then only the tick changes.
+	// A role is only there already with the same limit, in any order.
+	answers["GET /api/v1/roles"] = roles(nightRole, both, aRole("rol_4", "Weekend", "submissions:read", "submissions:release"))
+	answers["POST /api/v1/grants"] = `409 {"code":"already_exists","message":"m"}`
+	api.each = map[string]string{`POST /api/v1/grants{"role":"auditor","user_id":"u-1","expires_at":null}`: `201 {"id":"g-9"}`}
 	const some = `{"groups":[{"name":"lab"},{"name":"hall"}],"users":[{"id":"u-2","name":"Uma","source":"local"}]}`
 	const lab, hall, uma = "&from_chosen=" + `{"group":true,"id":"lab","title":"lab"}`, "&from_chosen=" + `{"group":true,"id":"hall","title":"hall"}`, "&from_chosen=" + `{"group":false,"id":"u-2","title":"Uma"}`
 	for name, tt := range map[string]struct {
 		grant, form string
-		tells       bool
+		there       bool
 	}{
-		"the same":             {"", "", false},
-		"it has expired":       {`,"expires_at":"2026-12-20T00:00:00Z"`, "", true},
-		"the same limit":       {`,"uploads_from":` + some, "&limit=some" + uma + hall + lab, false},
-		"a group twice":        {`,"uploads_from":` + some, "&limit=some" + lab + hall + lab + uma, false},
-		"one group less":       {`,"uploads_from":` + some, "&limit=some" + lab + uma, true},
-		"without the user":     {`,"uploads_from":` + some, "&limit=some" + lab + hall, true},
-		"no limit any more":    {`,"uploads_from":` + some, "", true},
-		"a limit for the same": {"", "&limit=some" + lab, true},
+		"the same":             {"", "", true},
+		"it has expired":       {`,"expires_at":"2026-12-20T00:00:00Z"`, "", false},
+		"the same limit":       {`,"uploads_from":` + some, "&limit=some" + uma + hall + lab, true},
+		"a group twice":        {`,"uploads_from":` + some, "&limit=some" + lab + hall + lab + uma, true},
+		"one group less":       {`,"uploads_from":` + some, "&limit=some" + lab + uma, false},
+		"without the user":     {`,"uploads_from":` + some, "&limit=some" + lab + hall, false},
+		"no limit any more":    {`,"uploads_from":` + some, "", false},
+		"a limit for the same": {"", "&limit=some" + lab, false},
 	} {
-		answers[listGrants] = grants(aUserGrant("g-1", "rol_4", "u-1", "Ada", tt.grant), aUserGrant("g-7", "self_release", "u-1", "Ada", ""))
-		w := send(h, "/access/new", values(t, "kind=user&user_chosen="+adaEntry+"&version.rol_4=1&role=rol_4"+tt.form))
-		if strings.Contains(text(w), "Not saved yet") != tt.tells {
-			t.Errorf("%s: %d %s", name, w.Code, text(w))
+		answers[listGrants] = grants(aUserGrant("g-1", "rol_4", "u-1", "Ada", tt.grant))
+		w := send(h, "/access/new", values(t, "kind=user&user_chosen="+adaEntry+"&version.rol_4=1&role=auditor&role=rol_4"+tt.form))
+		if to := w.Header().Get("Location"); w.Code != http.StatusSeeOther || strings.Contains(to, "had=g-1") != tt.there {
+			t.Errorf("%s: %d to %q", name, w.Code, to)
 		}
 	}
 

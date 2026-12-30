@@ -421,9 +421,9 @@ for (const path of ['/queue', '/access/new']) {
   if (!await run(`!!document.activeElement.closest('main')`)) problem('"Skip to content" does not lead to the content', path);
 }
 await open('/access/new');
-const right = await run(`(() => { document.querySelector('[name=role][value=releaser]').click(); const own = document.querySelector('[name=own]').getBoundingClientRect(); return { x: document.getElementById('role').getBoundingClientRect().right - 20, y: own.top + own.height / 2 }; })()`);
+const right = await run(`(() => { const box = document.querySelector('[name=role][value=releaser]').getBoundingClientRect(); return { x: document.getElementById('role').getBoundingClientRect().right - 20, y: box.top + box.height / 2 }; })()`);
 for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, ...right, button: 'left', clickCount: 1 });
-if (await run(`document.querySelector('[name=own]').checked`)) problem('a click next to a check box ticks it', here);
+if (await run(`document.querySelector('[name=role][value=releaser]').checked`)) problem('a click next to a check box ticks it', here);
 await offers('/files/new', 'for');
 // A tick can add a line above the box. A second click on the same spot takes the tick back, and does not hit another box.
 for (const from of ['', '?from=releaser']) for (const block of ['nearest', 'center']) {
@@ -651,11 +651,11 @@ await until(`document.querySelector('dialog:modal')`);
 await look('ada: question before a role changes', 'dialog');
 await open('/access/roles/rol_night');
 await open('/access/roles/rol_night/edit');
-await run(`for (const p of ['releases:confirm-all', 'submissions:release', 'components:manage']) { const box = document.querySelector('[name=can][value="' + p + '"]'); if (box.checked === (p !== 'components:manage')) box.click(); }`);
+await run(`for (const p of ['releases:confirm-all', 'submissions:release-own', 'submissions:release', 'components:manage']) { const box = document.querySelector('[name=can][value="' + p + '"]'); if (box.checked === (p !== 'components:manage')) box.click(); }`);
 await run(`document.getElementById('save').click()`);
 await until(`document.querySelector('dialog:modal')`);
 await look('ada: question before a custom role changes', 'dialog');
-if (!await run(`/Own uploads\\s*Revoked from/.test(document.querySelector('dialog').innerText)`)) problem('the question does not say that Own uploads ends', here);
+if (!await run(`/Permissions removed[^]*Release own uploads/.test(document.querySelector('dialog').innerText)`)) problem('the question does not say that nobody releases own uploads any more', here);
 // Back closes the question, and the draft stays. After Save, it leads to the form as it is saved.
 const drafted = `document.querySelector('[name=can][value="components:manage"]')?.checked`;
 await run(`history.back()`);

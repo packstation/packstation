@@ -24,7 +24,7 @@ func TestBlockUser(t *testing.T) {
 	path := "/api/v1/users/" + ada
 	change := func(body string) answer { t.Helper(); return call(t, h, admin, "PATCH", path, body) }
 
-	for _, role := range []string{"auditor", "releaser", "security_officer", "self_release", "submitter"} {
+	for _, role := range []string{"auditor", "releaser", "security_officer", "submitter"} {
 		expect(t, role, call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":%q,"group":%q}`, role, role)), 201, "")
 		expect(t, role, call(t, h, "x:"+role, "PATCH", path, block), 403, "forbidden")
 	}

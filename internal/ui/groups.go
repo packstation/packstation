@@ -247,7 +247,10 @@ func (m *me) is(one member) bool {
 }
 
 // use is a place that names a group.
-type use struct{ Text, Link string }
+type use struct {
+	Text, Link string
+	Risks      []permission // of the role that the members get
+}
 
 type groupPage struct {
 	knownGroup
@@ -329,9 +332,9 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 			if from := g.From(); from != "" {
 				name += ", uploads from " + from
 			}
-			page.Uses = append(page.Uses, use{name, g.Entry()})
+			page.Uses = append(page.Uses, use{name, g.Entry(), g.Is.Risks()})
 		} else if g.Uploads != nil && slices.ContainsFunc(g.Uploads.Groups, func(from group) bool { return from.Name == page.Name }) {
-			page.Uses = append(page.Uses, use{name + " of " + g.Name() + ", for uploads from this group", g.Entry()})
+			page.Uses = append(page.Uses, use{Text: name + " of " + g.Name() + ", for uploads from this group", Link: g.Entry()})
 		}
 	}
 	if err := v.named(page.Grants); err != nil {
@@ -342,7 +345,7 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 			continue
 		}
 		for _, h := range u.held([]grant{g}, func(grant) bool { return false }) {
-			page.Uses = append(page.Uses, use{h.Name + ", " + strings.ToLower(h.Small[:1]) + h.Small[1:], g.Group.Address()})
+			page.Uses = append(page.Uses, use{h.Name + ", " + strings.ToLower(h.Small[:1]) + h.Small[1:], g.Group.Address(), h.Risks})
 		}
 	}
 	for _, by := range page.UsedBy {

@@ -5,7 +5,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/audit"
@@ -35,6 +34,7 @@ func init() {
 	roles["test:reader"] = []Permission{SubmissionsRead}
 	roles["test:releases"] = []Permission{ReleasesRead, ReleasesRevoke}
 	roles["test:own"] = []Permission{SubmissionsRead, SubmissionsRelease, SubmissionsReleaseOwn}
+	roles["test:release-own"] = []Permission{SubmissionsReleaseOwn}
 	roles["test:confirm"] = []Permission{SubmissionsRead, SubmissionsRelease, ReleasesConfirmAll}
 	roles["test:only-release"] = []Permission{SubmissionsRelease}
 	roles["test:only-confirm"] = []Permission{ReleasesConfirmAll}
@@ -52,20 +52,6 @@ func CanBeLimited(role string) bool { return canBeLimited(role, roles[role]) }
 
 // ForEveryone is forEveryone for a role.
 func ForEveryone(role string) bool { return forEveryone(roles[role]) }
-
-// RolesWith returns the roles that an extra right belongs to.
-func RolesWith(extra string) []string {
-	return slices.Sorted(slices.Values(extraRights[extra].keeps(roles)))
-}
-
-// Leftover returns the IDs of the grants that leftover finds for these users and groups.
-func Leftover(ctx context.Context, tx pgx.Tx, extra string, proves, keeps, users, groups []string, removed string) (ids []string, err error) {
-	found, err := leftover(ctx, tx, extra, proves, keeps, holders{users, groups}, removed)
-	for _, g := range found {
-		ids = append(ids, g.ID)
-	}
-	return ids, err
-}
 
 // WithScope returns a copy of a user whose rights with these permissions are for the files that one of the limits covers, or
 // for all files if limits is nil. The other permissions stay.

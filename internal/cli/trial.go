@@ -14,6 +14,8 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -93,4 +95,37 @@ func trialAgain(ctx context.Context, tx pgx.Tx, name string, by audit.Source) (t
 	}
 	_, code, err = access.NewSetupCode(ctx, tx, user, by)
 	return true, code, err
+}
+
+// ownUploadsRole is the name of the custom role with which the admin of a trial can release their own uploads.
+const ownUploadsRole = "Release own uploads"
+
+// allowOwnUploads gives this role to the admin of a trial: there is nobody else who could release their files. It creates the role,
+// or uses the one of an earlier start if an admin has not changed what it allows.
+func allowOwnUploads(ctx context.Context, tx pgx.Tx, user string, by audit.Source) error {
+	if err := access.LockGrants(ctx, tx); err != nil {
+		return err
+	}
+	var permissions []access.Permission
+	for _, r := range access.DefaultRoles() {
+		if r.ID == "releaser" {
+			permissions = append(slices.Clone(r.Permissions), access.SubmissionsReleaseOwn)
+		}
+	}
+	slices.Sort(permissions)
+	all, err := access.CustomRoles(ctx, tx)
+	if err != nil {
+		return err
+	}
+	var role access.Role
+	if i := slices.IndexFunc(all, func(r access.Role) bool { return strings.EqualFold(r.Name, ownUploadsRole) }); i < 0 {
+		role, err = access.AddRole(ctx, tx, access.NewRole{Name: ownUploadsRole, Description: "For the trial: one person uploads and releases files.", Permissions: permissions}, by)
+		if err != nil {
+			return err
+		}
+	} else if role = all[i]; !slices.Equal(slices.Sorted(slices.Values(role.Permissions)), permissions) {
+		return fmt.Errorf("--trial: there already is a role %q with other permissions, run init without --trial", role.Name)
+	}
+	_, err = access.AddGrant(ctx, tx, access.NewGrant{Role: role.ID, UserID: user}, by)
+	return err
 }

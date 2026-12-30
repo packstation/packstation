@@ -29,7 +29,7 @@ func signIn(t *testing.T, db *pgxpool.Pool, name, email string) (blocked bool) {
 
 func TestReleaseWithTheSameAddress(t *testing.T) {
 	s := newScanning(t)
-	s.grant("self_release", "self", "")
+	s.grant(s.ownRole(), "self", "")
 	id := s.waiting("CLEAN")
 	signIn(t, s.db, "ada", "ada@example.org")
 	signIn(t, s.db, "bob", "Ada@Example.org")
@@ -55,7 +55,7 @@ func TestReleaseWithTheSameAddress(t *testing.T) {
 // Without an address, the uploader from another source can be the releaser. The answer does not say who has none.
 func TestReleaseWithoutAnAddress(t *testing.T) {
 	s := newScanning(t)
-	s.grant("self_release", "self", "")
+	s.grant(s.ownRole(), "self", "")
 	first, second := s.waiting("CLEAN"), s.waiting("CLEAN")
 	signIn(t, s.db, "ada", "ada@example.org")
 	s.user("bob:leads")
