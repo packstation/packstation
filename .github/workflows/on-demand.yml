@@ -94,6 +94,16 @@ jobs:
       - name: known vulnerabilities
         if: '!cancelled()'
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      # A database that has a migration never gets a later change of it, and nothing would say so.
+      - name: released migrations are unchanged
+        if: '!cancelled()'
+        run: |
+          tags=$(git ls-remote --tags --refs origin 'refs/tags/v*')
+          for tag in $(sed 's|.*refs/tags/||' <<<"$tags"); do
+            git fetch -q --depth=1 origin tag "$tag"
+            git diff --exit-code --diff-filter=a "$tag" HEAD -- internal/database/migrations ||
+              { echo "$tag has this migration already. Put the change into a new file."; exit 1; }
+          done
       # Security linter for the workflow files. Without the upload to the Security tab it fails on a finding.
       - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         if: '!cancelled()'
