@@ -2,9 +2,16 @@ package server
 
 import (
 	"fmt"
+	"log/slog"
+	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/pki"
 )
 
 const nightShift = `{"name":"Night shift","description":"Rejects files","permissions":["submissions:read","submissions:reject"]}`
@@ -119,4 +126,116 @@ func TestNoCustomRoleManagesAccess(t *testing.T) {
 	expect(t, "assign it", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"`+id+`","group":"night"}`), 201, "")
 	expect(t, "assign another role", call(t, h, "ada:night", "POST", "/api/v1/grants", `{"role":"admin","group":"night"}`), 403, "forbidden")
 	expect(t, "change the own role", call(t, h, "ada:night", "PUT", "/api/v1/roles/"+id+"?replaces=1", nightShift), 403, "forbidden")
+}
+
+// Every request that changes something succeeds for somebody who has only the permission for it, and what the list says that this
+// one needs. Only success counts: a server that lacks a right for its answer fails after everything else was fine.
+func TestTheSmallestRoleIsEnough(t *testing.T) {
+	const (
+		who     = "kim:small"
+		staff   = "kim:staff" // the same user, for what they need before
+		toStaff = `{"groups":["staff"]}`
+	)
+	send := func(s scanning, method, path, body string) answer { return call(s.T, s, who, method, path, body) }
+	version := func(s scanning, path string) string {
+		return path + "?replaces=" + text(call(s.T, s, admin, "GET", path, ""), "version")
+	}
+	paused := func(s scanning) (id, at string) {
+		id, _ = s.publish("a", "data", toStaff, "")
+		at = s.restore()
+		s.finish(at)
+		return id, at
+	}
+	worker := func(s scanning) (id string) {
+		ca, err := pki.Create(filepath.Join(s.TempDir(), pki.File), time.Now())
+		if err != nil {
+			s.Fatal(err)
+		}
+		s.Handler = checkContract(s.T, Handler(Options{DB: s.db, Submissions: s.files, CA: ca, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)}))
+		a := call(s.T, s, admin, "POST", components, `{"kind":"worker","name":"scan-1","scanners":["clamav"]}`)
+		expect(s.T, "add a worker", a, 201, "")
+		return text(a, "id")
+	}
+	requests := map[string]func(s scanning) answer{
+		"POST /api/v1/submissions": func(s scanning) answer { return send(s, "POST", submissions, `{"filename":"a"}`) },
+		"PUT /api/v1/submissions/{id}/content": func(s scanning) answer {
+			return send(s, "PUT", contentOf(create(s.T, s, staff, "a")), "data")
+		},
+		"POST /api/v1/submissions/{id}/cancel": func(s scanning) answer {
+			return send(s, "POST", submissions+"/"+create(s.T, s, staff, "a")+"/cancel", "")
+		},
+		"POST /api/v1/submissions/{id}/retry": func(s scanning) answer {
+			id := s.stored()
+			s.scan("")
+			s.scan("")
+			return s.retry(who, id)
+		},
+		"POST /api/v1/submissions/{id}/release": func(s scanning) answer { return s.release(who, s.waiting("CLEAN"), toStaff, "") },
+		"POST /api/v1/submissions/{id}/reject":  func(s scanning) answer { return s.reject(who, s.waiting("CLEAN")) },
+		"POST /api/v1/releases/{id}/confirm": func(s scanning) answer {
+			id, _ := paused(s)
+			return send(s, "POST", releases+"/"+id+"/confirm", "{}")
+		},
+		"POST /api/v1/releases/confirm": func(s scanning) answer {
+			_, at := paused(s)
+			return send(s, "POST", confirmAll, after(at))
+		},
+		"POST /api/v1/releases/{id}/revoke": func(s scanning) answer {
+			id, _ := s.publish("a", "data", toStaff, "")
+			return send(s, "POST", releases+"/"+id+"/revoke", `{"reason":"No"}`)
+		},
+		"PUT /api/v1/compliance-form": func(s scanning) answer { return send(s, "PUT", version(s, formPath), `{"fields":[]}`) },
+		"PUT /api/v1/approval-form": func(s scanning) answer {
+			return send(s, "PUT", version(s, approvalPath), `{"reason_required":true,"fields":[]}`)
+		},
+		"PUT /api/v1/policy":          func(s scanning) answer { return send(s, "PUT", version(s, policyPath), byHand) },
+		"POST /api/v1/policy/preview": func(s scanning) answer { return send(s, "POST", policyPath+"/preview", byHand) },
+		"POST /api/v1/components": func(s scanning) answer {
+			worker(s)
+			return send(s, "POST", components, `{"kind":"worker","name":"scan-2","scanners":["clamav"]}`)
+		},
+		"DELETE /api/v1/components/{id}": func(s scanning) answer { return send(s, "DELETE", components+"/"+worker(s), "") },
+		"POST /api/v1/components/{id}/join-token": func(s scanning) answer {
+			return send(s, "POST", components+"/"+worker(s)+"/join-token", "")
+		},
+	}
+
+	needs := map[access.Permission][]access.Permission{}
+	for _, p := range access.Permissions() {
+		needs[p.ID] = p.Needs
+	}
+	var with func(p access.Permission) []string // the permission and all that it needs
+	with = func(p access.Permission) []string {
+		all := []string{fmt.Sprintf("%q", p)}
+		for _, needed := range needs[p] {
+			all = append(all, with(needed)...)
+		}
+		return all
+	}
+	for _, r := range (&api{}).routes() {
+		method, _, _ := strings.Cut(r.pattern, " ")
+		if r.public != nil || method == http.MethodGet || method == http.MethodHead || slices.Equal(r.needs, []access.Permission{access.AccessManage}) { // no custom role has that one
+			continue
+		}
+		request := requests[r.pattern]
+		delete(requests, r.pattern)
+		if request == nil {
+			t.Errorf("%s: which request succeeds?", r.pattern)
+			continue
+		}
+		for _, p := range r.needs { // one of them is enough
+			t.Run(fmt.Sprintf("%s with %s", r.pattern, p), func(t *testing.T) {
+				s := newScanning(t)
+				made := call(t, s, admin, "POST", "/api/v1/roles", fmt.Sprintf(`{"name":"Small","permissions":[%s]}`, strings.Join(with(p), ",")))
+				expect(t, "create the role", made, 201, "")
+				s.grant(text(made, "id"), "small", "")
+				if a := request(s); a.Code < 200 || a.Code > 299 {
+					t.Errorf("%d %.300s", a.Code, a.Body)
+				}
+			})
+		}
+	}
+	for pattern := range requests {
+		t.Errorf("%s: no such request", pattern)
+	}
 }

@@ -62,7 +62,7 @@ func (e *WrongRoleError) Error() string { return fmt.Sprintf("the role is not va
 // PermissionInfo describes a permission for those who put roles together.
 type PermissionInfo struct {
 	ID        Permission   `json:"id"`
-	Needs     []Permission `json:"needs"`     // it is of no use without them, or it would be a right that its holder cannot see
+	Needs     []Permission `json:"needs"`     // it is of no use without them, its holder cannot see what they did, or the server cannot answer them
 	Limitable bool         `json:"limitable"` // a limit to certain uploads has an effect on it
 	Everyone  bool         `json:"everyone"`  // the group Everyone can have it
 }
@@ -70,11 +70,11 @@ type PermissionInfo struct {
 // Permissions returns all permissions in the order in which pages show them.
 func Permissions() []PermissionInfo {
 	all := []PermissionInfo{
-		{ID: SubmissionsCreate},
+		{ID: SubmissionsCreate, Needs: []Permission{SubmissionsReadOwn}},
 		{ID: SubmissionsReadOwn},
 		{ID: SubmissionsCancelOwn, Needs: []Permission{SubmissionsReadOwn}},
 		{ID: SubmissionsRead},
-		{ID: SubmissionsRelease, Needs: []Permission{SubmissionsRead}},
+		{ID: SubmissionsRelease, Needs: []Permission{SubmissionsRead, ReleasesRead}},
 		{ID: SubmissionsReleaseOwn, Needs: []Permission{SubmissionsRelease}},
 		{ID: SubmissionsReject, Needs: []Permission{SubmissionsRead}},
 		{ID: SubmissionsRetry, Needs: []Permission{SubmissionsRead}},
