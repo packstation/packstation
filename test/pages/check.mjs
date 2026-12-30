@@ -24,13 +24,14 @@ const answers = new Map();
 let session, loaded = () => {}, last = 0, rest = '';
 const problems = new Map(); // what: where
 const problem = (what, where) => problems.set(what, [...problems.get(what) ?? [], where]);
-let here = '', restoring = false;
+let here = '', restoring = false, lost = []; // lost: why Chrome had no page in its memory for Back
 
 chrome.stdio[4].setEncoding('utf8').on('data', (text) => {
   const parts = (rest + text).split('\0');
   rest = parts.pop();
   for (const { id, method, params, result, error } of parts.map((p) => JSON.parse(p))) {
     if (id) answers.get(id)(error ? Promise.reject(new Error(error.message)) : result);
+    else if (method === 'Page.backForwardCacheNotUsed') lost = params.notRestoredExplanations.map((e) => e.reason);
     else if (method === 'Page.loadEventFired') loaded();
     else if (method === 'Runtime.exceptionThrown') problem(`script: ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text}`, here);
     else if (method === 'Network.responseReceived' && ((params.response.status >= 500 && !(restoring && params.response.status === 503)) || (params.response.status === 404 && !here.startsWith('/no-such-')))) problem(`status ${params.response.status}`, params.response.url);
@@ -199,12 +200,26 @@ const until = (what) => run(`new Promise((done, fail) => {
 })`);
 // Back goes back and waits for this. The browser may bring the page from its memory, so no page has to load.
 const back = async (what) => {
+  lost = [];
   await run(`setTimeout(() => history.back()); 0`);
   for (const end = Date.now() + 10000; Date.now() < end;) {
     await new Promise((done) => { setTimeout(done, 100); });
     if (await run(what).catch(() => false)) return true; // the page may be on its way
   }
   return false;
+};
+// The page before must still be as it was. Chrome also forgets pages by itself, for example when the computer is short of memory. Only
+// then the check tries once more: again leads to the same place.
+const BY_ITSELF = ['CacheLimit', 'CacheFlushed', 'Timeout', 'RendererProcessKilled', 'RendererProcessCrashed'];
+const stays = async (what, want, again) => {
+  for (const last of [false, true]) {
+    if (await back(want)) return;
+    const type = await run(`performance.getEntriesByType('navigation')[0].type`);
+    const why = type === 'reload' ? 'the page has loaded itself again' : lost.join(', ') || 'Chrome had the page';
+    if (last || type === 'reload' || !lost.length || !lost.every((reason) => BY_ITSELF.includes(reason))) return problem(`${what} (${why})`, await run(`location.href`));
+    console.log(`${what} (${why}). Chrome has forgotten the page by itself, once more.`);
+    await again();
+  }
 };
 // Somebody types on and presses Enter before the search has an answer. The list still shows what matches the text before,
 // and nothing of it may be chosen. The page holds the answers back, so this does not depend on how fast they are.
@@ -698,15 +713,34 @@ await run(`new Promise((done) => {
 if (!await run(`document.querySelectorAll('main .notice li').length`)) problem('does not name the mistakes', here);
 await look('uma: mistakes in /files/new');
 // A list from the memory of the browser is only shown if nothing was sent since. What was typed always stays.
-await open('/files');
-await run(`window.stays = true`);
-await open('/files/new');
-if (!await back(`location.pathname === '/files' && window.stays`)) problem('Back loads a list again, although nothing has changed', here);
+const fromList = async () => {
+  await open('/files');
+  await run(`window.stays = true`);
+  await open('/files/new');
+};
+await fromList();
+await stays('Back loads a list again, although nothing has changed', `location.pathname === '/files' && window.stays`, fromList);
 await open('/files/new');
 await run(`{ const box = document.getElementById('for'); box.focus(); box.value = 'nobody at all'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
 await until(`document.querySelector('.find .note-line').textContent === 'Nothing found'`);
-await open('/files/new');
-await run(`{ const box = document.getElementById('for'); box.value = 'r'; box.dispatchEvent(new Event('input', { bubbles: true })); }`); // too short for a search: after one, the browser keeps no page
+const typed = async () => {
+  await open('/files/new');
+  await run(`{
+    const box = document.getElementById('for'), file = document.querySelector('main form [type=file]'), files = new DataTransfer();
+    files.items.add(new File(['once'], 'once.txt'));
+    file.files = files.files;
+    file.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('main form select').selectedIndex = 1;
+    box.focus();
+    box.value = 'rob e';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  }`);
+  await until(`document.querySelector('#for-options li')`);
+  await run(`document.querySelector('#for-options li').click(); { const box = document.getElementById('for'); box.value = 'robert'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
+  await until(`document.querySelector('#for-options li')`);
+};
+const kept = `(() => { const form = document.querySelector('main form'); return form.elements.for.value === 'robert' && form.querySelectorAll('.picked li').length === 2 && form.querySelector('[type=file]').files[0]?.name === 'once.txt' && form.querySelector('select').selectedIndex === 1; })()`;
+await typed();
 await open('/files?q=twice.txt'); // empty: a list with files that are being scanned loads itself again
 // Two clicks in a row send a file once, also after an attempt that has failed.
 await open('/files/new');
@@ -729,7 +763,21 @@ await loads(() => run(twice)); // opens the page of the file
 const uploads = await run(`fetch('/files?q=twice.txt').then((a) => a.text()).then((t) => t.split('<bdi>twice.txt</bdi>').length - 1)`);
 if (uploads !== 1) problem(`two clicks upload a file ${uploads} times`, '/files/new');
 if (!await back(`location.pathname === '/files' && document.querySelector('main .row-link')?.textContent.includes('twice.txt')`)) problem('Back after an upload does not show the new file', await run(`location.href`));
-if (!await back(`location.pathname === '/files/new' && document.getElementById('for').value === 'r'`)) problem('Back loses what was typed', await run(`location.href`));
+await stays('Back loses what was typed', `location.pathname === '/files/new' && ${kept}`, async () => {
+  await typed();
+  await open('/files');
+  await run(`count(1); 0`); // as if a form was sent
+});
+// After Sign out, Back shows no page of this person and no name that a search has found.
+await typed();
+await open('/files');
+await loads(() => run(`document.querySelector('form[action="/sign-out"] button').click()`));
+for (const page of ['/files', '/files/new']) {
+  await back(`location.pathname.startsWith('/sign-in') && document.readyState === 'complete' && location.search.endsWith(encodeURIComponent('${page}'))`);
+  const now = await run(`({ place: location.pathname + location.search, name: /Rob Example|Uma Example/.test(document.documentElement.outerHTML) })`);
+  if (!now.place.startsWith('/sign-in') || now.name) problem('Back shows a page after Sign out', `${page}: ${JSON.stringify(now)}`);
+}
+await signIn('uma');
 // Whoever received a file that was not clean reads that before the download.
 for (const [name, warning] of Object.entries({ 'field-notes.docm': 'Suspicious', 'field-photos': 'Not fully scanned', 'measurements-january.csv': '' })) {
   await open('/downloads');
