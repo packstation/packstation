@@ -226,6 +226,37 @@ func TestWhatACustomRoleCanBe(t *testing.T) {
 	}
 }
 
+// A role from before a permission needed another one keeps what it has until somebody saves it.
+func TestCustomRoleWithoutWhatItNeeds(t *testing.T) {
+	db := dbtest.New(t)
+	if _, err := db.Exec(t.Context(), "INSERT INTO roles (id, name, description, permissions) VALUES ('rol_x', 'Revokers', '', '{releases:read,releases:revoke}')"); err != nil {
+		t.Fatal(err)
+	}
+	mustGrant(t, db, NewGrant{Role: "rol_x", Group: "g"})
+	can := func(want string) {
+		t.Helper()
+		if got := fmt.Sprint(identify(t, db, auth.Token{Subject: "ada", Groups: []string{"g"}}).Permissions); got != want {
+			t.Errorf("permissions: %s, want %s", got, want)
+		}
+	}
+	can("[releases:read releases:revoke]")
+	all, err := CustomRoles(t.Context(), db)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("%v, %v", all, err)
+	}
+	r := all[0]
+	r.Description = "Revoke releases"
+	var wrong *WrongRoleError
+	if _, err := setPermissions(t, db, r, r.Permissions...); !errors.As(err, &wrong) || fmt.Sprint(wrong.Fields) != "[{permissions releases:read requires submissions:read.}]" {
+		t.Errorf("saved as it was: %v", err)
+	}
+	can("[releases:read releases:revoke]")
+	if _, err := setPermissions(t, db, r, append(r.Permissions, SubmissionsRead)...); err != nil {
+		t.Errorf("with what it needs: %v", err)
+	}
+	can("[releases:read releases:revoke submissions:read]")
+}
+
 // A later version can bring a default role with the name of a custom one. An unknown permission is one of a newer version.
 func TestCustomRoleOfAnotherVersion(t *testing.T) {
 	db := dbtest.New(t)

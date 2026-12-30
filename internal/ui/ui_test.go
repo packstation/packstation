@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/packstation/packstation/internal/access"
 )
 
 // fake answers like the API: a status and a body for each request, 404 for all others.
@@ -88,18 +90,11 @@ func roles(more ...string) string {
 	return `200 {"items":[` + strings.Join(append(all, more...), ",") + `],"permissions":[` + strings.Join(offered, ",") + `]}`
 }
 
-// offered are the permissions in the answer of the API, each with what it needs.
+// offered are the permissions in the answer of the API.
 var offered = func() (all []string) {
-	for _, p := range [][4]string{
-		{"submissions:create", `"submissions:read-own"`, "false", "true"}, {"submissions:read-own", "", "false", "true"}, {"submissions:cancel-own", "", "false", "true"},
-		{"submissions:read", "", "true", "false"}, {"submissions:release", `"submissions:read","releases:read"`, "true", "false"},
-		{"submissions:release-own", `"submissions:release"`, "true", "false"}, {"submissions:reject", `"submissions:read"`, "true", "false"},
-		{"submissions:retry", `"submissions:read"`, "true", "false"}, {"releases:read", "", "true", "false"}, {"releases:revoke", `"submissions:read"`, "true", "false"},
-		{"releases:confirm-all", `"submissions:release"`, "true", "false"}, {"policy:manage", "", "false", "false"},
-		{"policy:automatic-release", `"policy:manage"`, "false", "false"}, {"forms:manage", "", "false", "false"}, {"components:manage", "", "false", "false"},
-		{"audit:read", "", "false", "false"}, {"access:manage", "", "false", "false"},
-	} {
-		all = append(all, `{"id":"`+p[0]+`","needs":[`+p[1]+`],"limitable":`+p[2]+`,"everyone":`+p[3]+`}`)
+	for _, p := range access.Permissions() {
+		one, _ := json.Marshal(p)
+		all = append(all, string(one))
 	}
 	return all
 }()

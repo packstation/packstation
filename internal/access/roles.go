@@ -78,7 +78,7 @@ func Permissions() []PermissionInfo {
 		{ID: SubmissionsReleaseOwn, Needs: []Permission{SubmissionsRelease}},
 		{ID: SubmissionsReject, Needs: []Permission{SubmissionsRead}},
 		{ID: SubmissionsRetry, Needs: []Permission{SubmissionsRead}},
-		{ID: ReleasesRead},
+		{ID: ReleasesRead, Needs: []Permission{SubmissionsRead}},
 		{ID: ReleasesRevoke, Needs: []Permission{ReleasesRead}},
 		{ID: ReleasesConfirmAll, Needs: []Permission{SubmissionsRelease, ReleasesRead}},
 		{ID: PolicyManage},

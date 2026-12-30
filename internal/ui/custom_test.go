@@ -48,7 +48,7 @@ func TestAddRole(t *testing.T) {
 	hasNot(t, "form", main, " checked", `value="access:manage"`, "Own uploads</option>")
 	copied := ask(h, "GET", at+"?from=releaser").Body.String()
 	has(t, "copy", copied, `<option value="releaser" data-can="submissions:read submissions:release `, ` selected>Releaser`, `value="submissions:release" data-needs="submissions:read releases:read" checked`,
-		"Needed for: Release files, Reject files, Scan again, Revoke releases")
+		"Needed for: Release files, Reject files, Scan again, See all releases")
 	hasNot(t, "copy", copied, `value="submissions:create" data-needs="submissions:read-own" checked`)
 
 	for name, tt := range map[string]struct{ form, want string }{
@@ -466,8 +466,9 @@ func TestStillAllowed(t *testing.T) {
 		aUserGrant("g-2", "rol_1", "u-1", "Uma", ""), strings.Replace(aUserGrant("g-3", "rol_1", "u-2", "Build", ""), `"https://sso"`, `"service"`, 1))}
 	h, _, _ := newUI(t, answers)
 	for can, want := range map[string]string{
-		"submissions:read,submissions:reject,releases:read":  "Permissions removed Release files Still allowed See all releases Save", // See all files is for Reject files
-		"submissions:read,releases:read":                     "Permissions removed Release files Reject files Still allowed See all files See all releases Save",
+		"submissions:read,submissions:reject,releases:read":  "Permissions removed Release files Still allowed See all releases Save",              // See all files is for Reject files
+		"submissions:read,releases:read":                     "Permissions removed Release files Reject files Still allowed See all releases Save", // it needs See all files
+		"submissions:read":                                   "Permissions removed Release files Reject files See all releases Still allowed See all files Save",
 		"submissions:read,submissions:reject":                "Permissions removed Release files See all releases Save",
 		"submissions:read,submissions:release,releases:read": "Permissions removed Reject files Save",
 	} {
@@ -480,6 +481,16 @@ func TestStillAllowed(t *testing.T) {
 	has(t, "a service account cannot do it", asked(t, ask(h, "GET", nightEdit+"?"+night("version", "1", "can", more, "ask", "yes").Encode())), services+" release files")
 	answers[listGrants] = grants(g("g-1", "rol_1", "ops", ""))
 	hasNot(t, "no service account", asked(t, ask(h, "GET", nightEdit+"?"+night("version", "1", "can", more, "ask", "yes").Encode())), services)
+}
+
+// A role from before a permission needed another one: the form ticks that one too, and the question says that it is new.
+func TestEditRoleWithoutWhatItNeeds(t *testing.T) {
+	answers := map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/roles": roles(aRole("rol_1", "Night shift", "releases:read", "releases:revoke")), listGrants: grants(g("g-1", "rol_1", "ops", ""))}
+	h, _, _ := newUI(t, answers)
+	hasNot(t, "role", text(ask(h, "GET", "/access/roles/rol_1")), "See all files")
+	w := ask(h, "GET", nightEdit)
+	has(t, "form", w.Body.String(), `value="submissions:read" data-needs="" checked`)
+	has(t, "question", asked(t, ask(h, "GET", nightEdit+"?"+night("version", "1", "can", "releases:read,releases:revoke", "ask", "yes").Encode())), "Permissions added See all files")
 }
 
 func withPermissions(can string) url.Values { return night("can", can, "ask", "yes") }
