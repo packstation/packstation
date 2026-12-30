@@ -21,7 +21,7 @@ You need the `admin` role, the [internal port](configuration.md#internal-port) a
 
 ## Register a worker
 
-**In the browser,** open **Administration > Workers** and select **Add a worker**. Enter a name and choose the scanner. For another scanner than ClamAV, choose **Custom** and enter its name as in the policy. Then copy the join token. Packstation does not show it again.
+**In the browser,** open **Administration > Workers** and select **Add a worker**. Enter a name and choose the scanner. For another scanner than ClamAV, choose **Custom** and enter its name as in the policy. Then copy the join token and [start the worker](#start-a-worker) with it. Packstation does not show it again.
 
 **With the API,** copy `value` of `join_token` from the response:
 

@@ -411,7 +411,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 
 Both show a setup code once. Give it to the user in person or by phone. It is valid for 3 days and works once. With it, the user sets up the account:
 
-1. Open `https://packstation.example.org/setup` and enter the setup code.
+1. Select **I have a setup code** on the sign-in page, or open `https://packstation.example.org/setup`, and enter the setup code.
 2. Choose a password.
 3. Scan the QR code with an authenticator app, or type the key into the app.
 4. Enter the code from the app and select **Finish**.

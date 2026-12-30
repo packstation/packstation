@@ -116,6 +116,11 @@ func TestReleaseForm(t *testing.T) {
 			has(t, "form", text(w), c.form, "Research", "Last day, optional", "Until the end of the day, Europe/Berlin. If empty, 90 minutes after the release")
 			has(t, "form", w.Body.String(), `name="evaluation" value="evl_1"`, `name="policy" value="policy-17"`, `name="audience_chosen"`, `data-title="Ada" checked`, `max="2036-12-27"`)
 			has(t, "form", w.Body.String(), `<textarea class="input" id="reason"`)
+			button, risky := `<button class="btn btn-primary" type="submit">Release File</button>`, !strings.HasPrefix(c.form, "Release ")
+			if risky || strings.Contains(c.form, "your own file") || strings.Contains(c.form, "misleading name") {
+				button = `<button class="btn" type="submit">Release `
+			}
+			has(t, "button", w.Body.String(), button)
 			if got := !strings.Contains(text(w), "Reason, optional"); got != c.reason {
 				t.Errorf("requires a reason: %v", got)
 			}

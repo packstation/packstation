@@ -167,7 +167,7 @@ func TestChangeWorker(t *testing.T) {
 	}
 	h, f, _ := newUI(t, answers)
 	w := send(h, "/workers/cmp_1/token", nil)
-	has(t, "new token", text(w), "Join token for scanner-1 "+joinValue+" Works once, within 1 hour, until 28 Dec 2026, 14:00 CET.")
+	has(t, "new token", text(w), "Join token for scanner-1 "+joinValue+" Works once, within 1 hour, until 28 Dec 2026, 14:00 CET. Not shown again. Save it on the worker, in the file that PACKSTATION_WORKER_JOIN_TOKEN_FILE names Copy")
 	if w := send(h, "/workers/cmp_1/remove", nil); w.Header().Get("Location") != "/workers" {
 		t.Errorf("remove: %d", w.Code)
 	}
