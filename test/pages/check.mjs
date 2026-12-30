@@ -577,6 +577,13 @@ await run(`document.querySelector('dialog form').requestSubmit()`);
 await until(`document.querySelector('dialog:modal #reset-error')`); // a sign-in is running
 await run(`window.real = fetch; window.fetch = async () => new Response(await (await real(location.href)).text()); document.querySelector('dialog form').requestSubmit()`);
 await told('/access/users/usr_james');
+// A question that is on the page already. Only a user of a directory has one, and there is no directory here. A click by script does
+// not focus the button, just as a click in Safari.
+await run(`document.querySelector('main').innerHTML = '<form><button class="btn" id="opens" type="submit" data-opens="asks">Reset</button></form><dialog id="asks" aria-label="Reset"><a class="btn" href="/" data-close>Cancel</a></dialog>'; startPage(); document.activeElement.blur(); document.getElementById('opens').click()`);
+await until(`document.querySelector('dialog:modal')`);
+for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await until(`!document.querySelector('dialog:modal')`);
+if (await run('document.activeElement.id') !== 'opens') problem('Escape does not lead back to the button of a question on the page', here);
 await open('/access/roles/admin/edit');
 await run(`document.querySelector('.undo input').click()`);
 await look('ada: an entry to revoke');
