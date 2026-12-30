@@ -9,6 +9,7 @@
   --paper-2: #faf9f7;
   --sunken: #e9e8e4;
   --ink: #121316;
+  --text: var(--ink);
   --muted: #5c5d60;
   --rule: #d0d0ce;
   --accent: #2d81ff;
@@ -24,6 +25,7 @@
   --paper-2: #202127;
   --sunken: #0a0a0c;
   --ink: #f2f1ee;
+  --text: #c6c6c3; /* softer than the headings, easier to read for long */
   --muted: #a9a9a7;
   --rule: #f2f1ee26;
   --accent-ink: #74aaff;
@@ -44,9 +46,9 @@ html[data-theme='dark'] {
   --ifm-color-primary-lightest: var(--accent-ink);
   --ifm-background-color: var(--paper);
   --ifm-background-surface-color: var(--paper);
-  --ifm-font-color-base: var(--ink);
+  --ifm-font-color-base: var(--text);
   --ifm-heading-color: var(--ink);
-  --ifm-color-content: var(--ink);
+  --ifm-color-content: var(--text);
   --ifm-color-content-secondary: var(--muted);
   --ifm-color-emphasis-300: var(--rule);
   --ifm-toc-border-color: var(--rule);
@@ -82,6 +84,7 @@ html[data-theme='dark'] {
 
 .markdown h1:first-child { --ifm-h1-font-size: 2rem; }
 .markdown { --ifm-h2-font-size: 1.5rem; --ifm-h3-font-size: 1.1875rem; }
+.markdown strong, .markdown th { color: var(--ink); }
 .markdown a:not(.hash-link) { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
 .markdown :not(pre) > code { border: 0; overflow-wrap: break-word; }
 .theme-code-block { border: 1px solid var(--rule); box-shadow: none; }
