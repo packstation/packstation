@@ -1,0 +1,22 @@
+# Your own scanner. It reads files from people you may not trust, so it reaches nothing but its worker: play.sh starts it with
+# an internal network.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${PACKSTATION_NAME}-scanner
+  annotations:
+    io.podman.annotations.pids-limit/scanner: "100"
+spec:
+  restartPolicy: Always
+  # No name server there: an internal network of Podman also looks up names of the internet.
+  dnsPolicy: None
+  dnsConfig: {nameservers: [127.0.0.1]}
+  containers:
+    - name: scanner
+      image: "${PACKSTATION_SCANNER_IMAGE}"
+      securityContext: {runAsUser: 65532, runAsGroup: 65532, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 2Gi, cpu: "2"}}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp} # for files while they are scanned. It would be in memory.
+  volumes:
+    - {name: tmp, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-scanner-tmp"}}

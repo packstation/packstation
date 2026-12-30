@@ -1,0 +1,57 @@
+# A worker with your own scanner. See docs/custom-scanners.md. Do not change this file: an update replaces it. Your settings
+# are in the directory site, see deploy/example.
+name: packstation # as in the other files, so that all of them together are one project
+
+x-locked: &locked
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: always # podman-restart.service starts no others after a reboot
+
+services:
+  scanner-worker:
+    <<: *locked
+    image: ${PACKSTATION_IMAGE:?set it in site/.env}
+    command: worker
+    environment:
+      PACKSTATION_WORKER_URL: https://gate:9443
+      PACKSTATION_WORKER_JOIN_TOKEN_FILE: /etc/packstation/secrets/join-token
+      PACKSTATION_WORKER_DIR: /var/lib/packstation/worker
+      PACKSTATION_WORKER_SCANNERS: ${PACKSTATION_SCANNER_NAME:?set it in site/.env}=http://scanner:8000
+    depends_on: [gate]
+    networks: [gate, scanner]
+    dns: 127.0.0.1 # no name server there, so it only finds the other containers
+    volumes:
+      - ../../site/secrets/scanner-worker:/etc/packstation/secrets:ro,z
+      - scanner-worker:/var/lib/packstation/worker
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 100
+
+  # The same as for the worker with ClamAV. With both files, there is one gate.
+  gate:
+    extends: {file: compose.worker.yaml, service: gate}
+
+  # It reads files from people you may not trust, so it reaches nothing but its worker, and also not ClamAV.
+  scanner:
+    <<: *locked
+    image: ${PACKSTATION_SCANNER_IMAGE:?set it in site/.env}
+    user: "65532:65532"
+    networks: [scanner]
+    dns: 127.0.0.1
+    volumes:
+      - scanner-tmp:/tmp # for files while they are scanned. With Podman, it would be in memory.
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 100
+
+networks:
+  central:
+  gate:
+    internal: true
+  scanner:
+    internal: true
+
+volumes:
+  scanner-worker:
+  scanner-tmp:

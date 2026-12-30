@@ -3,13 +3,15 @@
 #
 #   ./play.sh central             start Central Packstation with its database and nginx, or start it again after a change
 #   ./play.sh worker              the same for a worker with ClamAV
+#   ./play.sh scanner             the same for a worker with your own scanner, see docs/custom-scanners.md
 #   ./play.sh database            start only the database
 #   ./play.sh run COMMAND...      run a command of packstation, for example: ./play.sh run init --admin-user ada
 #   ./play.sh down                remove the containers of all parts. The volumes stay.
 #
 # The settings are in site/.env, see deploy/example: PACKSTATION_IMAGE, PACKSTATION_CENTRAL_URL for a worker, PACKSTATION_NAME as
 # the start of all names (default: packstation), PLAY_CENTRAL_OPTIONS with more options of podman kube play for "central",
-# PACKSTATION_WORKER_PARALLEL (see docs/workers.md) and CLAMAV_MIRROR (see docs/closed-networks.md).
+# PACKSTATION_SCANNER_NAME and PACKSTATION_SCANNER_IMAGE (see docs/custom-scanners.md), PACKSTATION_WORKER_PARALLEL (see
+# docs/workers.md) and CLAMAV_MIRROR (see docs/closed-networks.md).
 set -euo pipefail
 cd "$(dirname "$0")"
 args= # for "run"; the shell can have a variable with this name
@@ -39,12 +41,18 @@ image() { sed -n "s#^ *image: \(.*/$1:.*\)#\1#p" ../compose/compose.*.yaml | sor
 # Relative paths in the files start in this directory.
 # shellcheck disable=SC2016 # the files have the variables, not this script
 play() { # file, options of podman kube play
-  local yaml image='' url='' part
+  local yaml image='' url='' part value
   local file=$1.yaml
   [ ! -e "../../site/kube/$file" ] || { file=../../site/kube/$file && echo "using your file site/kube/$1.yaml" >&2; }
   yaml=$(cat "$file")
   case $yaml in *'${PACKSTATION_IMAGE}'*) image=$(setting PACKSTATION_IMAGE) ;; esac
   case $yaml in *'${PACKSTATION_CENTRAL_URL}'*) url=$(setting PACKSTATION_CENTRAL_URL) ;; esac
+  for part in PACKSTATION_SCANNER_NAME PACKSTATION_SCANNER_IMAGE; do
+    case $yaml in *"\${$part}"*)
+      value=$(setting "$part") # a line of its own: with && after it, a missing one would not end the script
+      yaml=${yaml//"\${$part}"/"$value"} ;;
+    esac
+  done
   yaml=${yaml//'${PACKSTATION_NAME}'/"$name"}
   yaml=${yaml//'${PACKSTATION_IMAGE}'/"$image"}
   yaml=${yaml//'${PACKSTATION_CENTRAL_URL}'/"$url"}
@@ -121,6 +129,17 @@ internal() { # A network that is there already keeps its settings, and could lea
     { echo "the network $1 is not internal: stop the containers that use it, run podman network rm $1, and try again" >&2; return 1; }
 }
 
+gate_networks() { # The gate is the only way from the workers to Central Packstation. Sets to_central.
+  local url
+  url=$(setting PACKSTATION_CENTRAL_URL)
+  case $url in
+    https://central:*) to_central=$name-central && internal "$to_central" ;;
+    *) to_central=$name-worker && network "$to_central" ;;
+  esac
+  internal "$name-gate"
+}
+gate() { play gate --network "$to_central" --network "$name-gate:alias=gate"; }
+
 case ${1:-} in
   central)
     network "$name-public" # for the identity provider, and for workers on other hosts
@@ -132,18 +151,22 @@ case ${1:-} in
     nginx
     ;;
   worker)
-    url=$(setting PACKSTATION_CENTRAL_URL)
-    case $url in
-      https://central:*) to_central=$name-central && internal "$to_central" ;;
-      *) to_central=$name-worker && network "$to_central" ;;
-    esac
-    internal "$name-gate"
+    gate_networks # all networks before the first pod: if one is wrong, nothing starts
     internal "$name-scan"
     network "$name-updates"
     play signatures --network "$name-updates"
     play clamav --network "$name-scan:alias=clamav"
-    play gate --network "$to_central" --network "$name-gate:alias=gate"
+    gate
     play worker --network "$name-gate" --network "$name-scan"
+    ;;
+  scanner)
+    setting PACKSTATION_SCANNER_NAME >/dev/null
+    setting PACKSTATION_SCANNER_IMAGE >/dev/null
+    gate_networks
+    internal "$name-scanner"
+    gate
+    play scanner --network "$name-scanner:alias=scanner"
+    play scanner-worker --network "$name-gate" --network "$name-scanner"
     ;;
   database) database ;;
   run)
@@ -156,7 +179,7 @@ case ${1:-} in
     once run central
     ;;
   down)
-    pods=("$name-nginx" "$name-worker" "$name-gate" "$name-clamav" "$name-signatures" "$name-central" "$name-migrate" "$name-run")
+    pods=("$name-nginx" "$name-worker" "$name-gate" "$name-clamav" "$name-signatures" "$name-scanner-worker" "$name-scanner" "$name-central" "$name-migrate" "$name-run")
     podman pod stop --ignore "${pods[@]}" >/dev/null
     podman pod stop --ignore "$name-database" >/dev/null
     podman pod rm --ignore "${pods[@]}" "$name-database" >/dev/null
