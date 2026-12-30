@@ -227,6 +227,8 @@ type ServiceChange struct {
 	Description *string // empty to remove it
 	Responsible *Limit
 	Disabled    *bool
+	// RevokeTokens ends all tokens that are valid.
+	RevokeTokens bool
 }
 
 // ChangeService changes a service account and records it, unless nothing is different afterwards.
@@ -256,6 +258,9 @@ func ChangeService(ctx context.Context, tx pgx.Tx, user string, c ServiceChange,
 	}
 	if err == nil && c.Disabled != nil {
 		_, err = tx.Exec(ctx, "UPDATE service_accounts SET disabled_at = CASE WHEN $2 THEN coalesce(disabled_at, now()) END WHERE user_id = $1", user, *c.Disabled)
+	}
+	if err == nil && c.RevokeTokens {
+		err = revokeTokens(ctx, tx, user, by)
 	}
 	if err != nil {
 		return ServiceAccount{}, fmt.Errorf("change service account: %w", err)
@@ -387,6 +392,28 @@ func RevokeToken(ctx context.Context, tx pgx.Tx, user, token string, by audit.So
 		return nil
 	}
 	return audit.Record(ctx, tx, audit.Event{Source: by, Action: "token.revoke", Result: audit.OK, Details: map[string]any{"token_id": t.ID, "name": t.Name, "user_id": user}})
+}
+
+// revokeTokens ends all valid tokens of an account, at most MaxTokens, and records each.
+func revokeTokens(ctx context.Context, tx pgx.Tx, user string, by audit.Source) error {
+	// A statement of its own: the next one has to see a token that was being created.
+	if _, err := tx.Exec(ctx, "SELECT FROM service_accounts WHERE user_id = $1 FOR UPDATE", user); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, "SELECT id FROM service_tokens WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > clock_timestamp() ORDER BY created_at, id", user)
+	if err != nil {
+		return err
+	}
+	tokens, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, token := range tokens {
+		if err := RevokeToken(ctx, tx, user, token, by); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func tokenHash(value string) []byte {

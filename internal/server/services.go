@@ -121,14 +121,15 @@ func (a *api) createService(w http.ResponseWriter, r *http.Request, c caller) er
 
 func (a *api) updateService(w http.ResponseWriter, r *http.Request, c caller) error {
 	var in struct {
-		Description json.RawMessage `json:"description"`
-		Responsible *responsible    `json:"responsible"`
-		Disabled    *bool           `json:"disabled"`
+		Description  json.RawMessage `json:"description"`
+		Responsible  *responsible    `json:"responsible"`
+		Disabled     *bool           `json:"disabled"`
+		RevokeTokens bool            `json:"revoke_tokens"`
 	}
 	if _, err := decode(w, r, &in); err != nil {
 		return err
 	}
-	change := access.ServiceChange{Disabled: in.Disabled}
+	change := access.ServiceChange{Disabled: in.Disabled, RevokeTokens: in.RevokeTokens}
 	var wrong []field
 	if in.Description != nil {
 		var value *string
@@ -146,7 +147,7 @@ func (a *api) updateService(w http.ResponseWriter, r *http.Request, c caller) er
 		return invalid(wrong...)
 	}
 	if change == (access.ServiceChange{}) {
-		return invalid(field{"description", "Change at least one of description, responsible and disabled."})
+		return invalid(field{"description", "Change at least one of description, responsible and disabled, or set revoke_tokens to true."})
 	}
 	var account access.ServiceAccount
 	err := a.change(r, c, func(tx pgx.Tx) (err error) {
