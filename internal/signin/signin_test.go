@@ -495,7 +495,11 @@ func TestKnownBrowser(t *testing.T) {
 	}
 	p.want("too many from here", "jane", "x", "", "192.0.2.2", "limit")
 	p.want("the browser of somebody else", "jane", right, eves, "192.0.2.3", "wait: "+attempts.ErrNoneLeft.Error())
-	p.want("no real cookie", "jane", right, janes[:len(janes)-2]+"AA", "192.0.2.3", "wait: "+attempts.ErrNoneLeft.Error())
+	end := "AA"
+	if janes[len(janes)-2] == 'A' {
+		end = "BA" // it has to be another cookie each time. The last character alone is not enough: it has bits that nobody reads.
+	}
+	p.want("no real cookie", "jane", right, janes[:len(janes)-2]+end, "192.0.2.3", "wait: "+attempts.ErrNoneLeft.Error())
 	p.want("her own browser", "jane", right, janes, "192.0.2.2", "ok")
 
 	// A success forgets the failed attempts from before.
