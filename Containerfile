@@ -19,7 +19,7 @@ RUN mkdir -p /out/data/keys /out/data/quarantine /out/data/release /out/data/wor
 RUN touch /out/data/run/.keep
 
 # No shell and no package manager; runs as a non-root user.
-FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 LABEL org.opencontainers.image.source="https://github.com/packstation/packstation" \
       org.opencontainers.image.description="Packstation, a secure file gateway" \
       org.opencontainers.image.licenses="Apache-2.0"
