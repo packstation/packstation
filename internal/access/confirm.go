@@ -88,7 +88,10 @@ func ReadConfirmation(ctx context.Context, db querier, user string) (Confirmatio
 		}
 		known[g.Name] = g
 	}
-	c := Confirmation{Waiting: a.Waiting, Reason: a.reason, Groups: []ResponsibleGroup{}, Users: a.Responsible.Users}
+	c := Confirmation{Waiting: a.Waiting, Reason: a.reason, Groups: []ResponsibleGroup{}, Users: []Person{}}
+	for _, p := range a.Responsible.Users {
+		c.Users = append(c.Users, p.Person)
+	}
 	for _, name := range names {
 		g := ResponsibleGroup{Group: known[name]}
 		if m, ok := members[name]; ok {

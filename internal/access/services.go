@@ -61,23 +61,43 @@ func ValidServiceName(s string) bool { return ownName.MatchString(s) }
 
 // ServiceAccount is a user for automation.
 type ServiceAccount struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Source      string     `json:"source"`
-	Description *string    `json:"description"`
-	Responsible *Uploads   `json:"responsible"`
-	Disabled    bool       `json:"disabled"`
-	Blocked     bool       `json:"blocked"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UsedAt      *time.Time `json:"last_used_at"`
-	NextExpiry  *time.Time `json:"next_expiry"`
-	Waiting     bool       `json:"waiting_for_confirmation"` // see Confirm
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Source      string      `json:"source"`
+	Description *string     `json:"description"`
+	Responsible Responsible `json:"responsible"`
+	Disabled    bool        `json:"disabled"`
+	Blocked     bool        `json:"blocked"`
+	CreatedAt   time.Time   `json:"created_at"`
+	UsedAt      *time.Time  `json:"last_used_at"`
+	NextExpiry  *time.Time  `json:"next_expiry"`
+	Waiting     bool        `json:"waiting_for_confirmation"` // see Confirm
 
 	reason *Reason
 }
 
+// Responsible is who looks after a service account.
+type Responsible struct {
+	Groups []Group           `json:"groups"`
+	Users  []ResponsibleUser `json:"users"`
+}
+
+// ResponsibleUser is a user who can know a token of the account. Inactive says that this user is blocked, or was missing, disabled
+// or expired in the LDAP directory at the last check. False only means that nothing of this is known.
+type ResponsibleUser struct {
+	Person
+	Inactive bool `json:"inactive,omitempty"`
+}
+
+// selectResponsible reads the Responsible of a service account a.
+const selectResponsible = `jsonb_build_object(
+	'groups', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'display_name', display_name) ORDER BY name), '[]') FROM groups WHERE name = ANY (a.responsible_groups)),
+	'users', (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', r.id, 'name', r.name, 'source', r.issuer, 'username', CASE WHEN r.issuer = 'local' THEN r.subject END,
+			'inactive', r.blocked_at IS NOT NULL OR coalesce(d.state IN ('not_found', 'disabled', 'expired'), false))) ORDER BY r.name, r.id), '[]')
+		FROM users r LEFT JOIN directory_users d ON d.user_id = r.id WHERE r.id = ANY (a.responsible_users)))`
+
 var selectServices = `
-	SELECT u.id, u.name, u.issuer, a.description, ` + fmt.Sprintf(selectUploads, "a.responsible_groups", "a.responsible_users") + `, a.disabled_at IS NOT NULL, u.blocked_at IS NOT NULL, u.created_at,
+	SELECT u.id, u.name, u.issuer, a.description, ` + selectResponsible + `, a.disabled_at IS NOT NULL, u.blocked_at IS NOT NULL, u.created_at,
 		(SELECT max(used_at) FROM service_tokens t WHERE t.user_id = u.id),
 		(SELECT min(expires_at) FROM service_tokens t WHERE t.user_id = u.id AND revoked_at IS NULL AND expires_at > clock_timestamp()),
 		coalesce(a.confirmed_at = 'infinity', false), ` + afterMove("a.responsible_groups", notConfirmed) + `
@@ -92,7 +112,9 @@ func scanService(row pgx.CollectableRow) (ServiceAccount, error) {
 	} else if moved {
 		a.reason = new(ProviderMoved)
 	}
-	a.Responsible.setKinds()
+	for i := range a.Responsible.Groups {
+		a.Responsible.Groups[i].Kind = kind(a.Responsible.Groups[i].Name)
+	}
 	return a, err
 }
 
@@ -134,12 +156,12 @@ func (a ServiceAccount) event(action string, by audit.Source) audit.Event {
 	}}
 }
 
-func (u *Uploads) names() (groups, users []string) {
+func (r Responsible) names() (groups, users []string) {
 	groups, users = []string{}, []string{}
-	for _, g := range u.Groups {
+	for _, g := range r.Groups {
 		groups = append(groups, g.Name)
 	}
-	for _, p := range u.Users {
+	for _, p := range r.Users {
 		users = append(users, p.ID)
 	}
 	return groups, users
