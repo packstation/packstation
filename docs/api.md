@@ -19,7 +19,7 @@ curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1
 
 The response contains your permissions.
 
-[Local users](sign-in.md#local-users) and users of an [LDAP directory](sign-in.md#ldap) have no access token. For their requests, create a [service account](sign-in.md#service-accounts) in the browser and [grant it a role](roles.md#grant-a-role-to-a-service-account). With `admin`, it can send all requests in this documentation, except to release files and to confirm releases. Treat its token like the password of an admin: anyone who has it can also manage roles.
+[Local users](sign-in.md#local-users) and users of an [LDAP directory](sign-in.md#ldap) have no access token. For their requests, create a [service account](sign-in.md#service-accounts) in the browser and [grant it a role](roles.md#grant-a-role-to-a-service-account). With `admin`, it can send all requests in this documentation, except to release files and to confirm releases. In [restore mode](backup.md#restore), it can't send any. Treat its token like the password of an admin: anyone who has it can also manage roles.
 
 ## Browse the API
 

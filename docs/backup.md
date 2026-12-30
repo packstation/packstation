@@ -12,7 +12,7 @@ Run the commands for Compose and `podman kube play` in the directory [`site`](co
 | Run a command of Packstation, such as `restored` | `docker compose run --rm central restored` | `../deploy/kube/play.sh run restored --yes` | `helm upgrade packstation charts/packstation -f values.yaml --set 'command={restored,--yes}'` |
 | Start Packstation | `docker compose up -d` | `../deploy/kube/play.sh central` | `helm upgrade packstation charts/packstation -f values.yaml` |
 
-`restored` and `block-user` are commands of the program `packstation`, which is in the image. The commands above run it in a container of its own.
+`restored` and `block-user` are commands of the program `packstation`, which is in the image. The commands above run it in a container of its own. For the other commands in this guide, such as those for the database, see [Use podman kube play](compose.md#use-podman-kube-play).
 
 ## Backup
 
@@ -31,25 +31,46 @@ Packstation isn't a long-term storage. It deletes a file some time after its rel
 
 Back up the database first, and the files after it. This way, the backup contains every file that the database references.
 
+Each backup gets its own directory:
+
 ```bash
+backup=backup-$(date +%Y-%m-%d-%H%M%S)
 (
   umask 077 # only you can read the new files
-  docker compose exec -T database pg_dump -Fc packstation > packstation.dump
-  docker compose cp central:/var/lib/packstation/keys keys # move it to another place than the database
+  mkdir "$backup"
+  docker compose exec -T database pg_dump -Fc packstation > "$backup/packstation.dump"
+  docker compose cp central:/var/lib/packstation/keys "$backup/keys" # move it to another place than the database
+  docker run --rm -v packstation_quarantine:/volumes/quarantine:ro -v packstation_release:/volumes/release:ro busybox \
+    tar -c -C /volumes quarantine release > "$backup/files.tar"
 )
 ```
 
-With `podman kube play`, use `podman cp packstation-central-packstation:/var/lib/packstation/keys keys` for the keys.
+Then check that both files are complete. The backup is only usable if the first command shows no error, and the second one shows `** Block of NULs **`, the end of the archive:
+
+```bash
+docker compose exec -T database pg_restore -f /dev/null < "$backup/packstation.dump"
+LC_ALL=C tar -tR < "$backup/files.tar" | tail -n 1
+```
+
+`files.tar` contains the uploaded and the released files, so it needs as much space as both volumes.
+
+With `podman kube play`, use `podman cp packstation-central-packstation:/var/lib/packstation/keys "$backup/keys"` for the keys, and `podman run` with the volumes `packstation-quarantine` and `packstation-release` for the files.
 
 ### Back up on Kubernetes
 
-Back up the database first, and the files after it. Packstation can keep running.
+Back up the database first, and the files after it. Packstation can keep running. The commands overwrite the files of an older backup, so move those to another directory first.
 
 1. **Database.** Use the backup of your PostgreSQL. For the database from `examples/postgres.yaml`:
 
     ```bash
     umask 077 # only you can read the new files
     kubectl exec deployment/postgres -- pg_dump -Fc -U postgres packstation > packstation.dump
+    ```
+
+    Then check that the file is complete. The backup is only usable if this command shows no error:
+
+    ```bash
+    kubectl exec -i deployment/postgres -- pg_restore -f /dev/null < packstation.dump
     ```
 
 2. **Volumes.** Use snapshots of your storage or a backup tool, or copy the files:
@@ -72,14 +93,26 @@ Back up the database first, and the files after it. Packstation can keep running
 
 After a restore, Packstation starts in restore mode: only admins can use it until you end this mode. You can then check it before everyone else is back.
 
-On a new host, first copy the backup of `site` and the `deploy` of the same version to it.
+On a new host, first copy the backup of `site` and the `deploy` of the same version to it, and continue with step 2.
 
-1. **Restore the database** into an empty volume:
+1. **On the same host, remove the old volumes.** `pg_restore` needs an empty database, otherwise it fails with `already exists`.
+
+    > [!WARNING]
+    > This deletes all users, settings, audit events, files and keys of Packstation on this host. Before you continue, check that you have `packstation.dump`, `files.tar` and `keys` and that they are [complete](#backup), and copy them to another host. If the old database still works, export what happened since the backup, or make another backup first.
 
     ```bash
     docker compose down
+    docker volume rm packstation_database packstation_quarantine packstation_release packstation_keys
+    ```
+
+    With `podman kube play`, the names have a hyphen, for example `packstation-database`.
+
+2. **Restore the database.** Set `backup` to the directory of the backup that you want to restore, and run step 3 in the same terminal:
+
+    ```bash
+    backup=backup-2026-12-30-180000
     docker compose up -d --wait database
-    docker compose exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
+    docker compose exec -T database pg_restore --exit-on-error -d packstation < "$backup/packstation.dump"
     ```
 
     Optional: update the statistics of the database, so that lists are fast from the start:
@@ -88,14 +121,19 @@ On a new host, first copy the backup of `site` and the `deploy` of the same vers
     docker compose exec -T database psql -d packstation -c 'VACUUM ANALYZE'
     ```
 
-2. **Restore the volumes** `quarantine`, `release` and `keys` from your backup. For `keys`, use the newest copy. This command copies the directory `keys` into its volume. With `podman kube play`, the volume is `packstation-keys`:
+3. **Restore the files and the keys.** For `keys`, use the newest copy. If you keep it in another place, copy it to the directory of the backup first:
 
     ```bash
-    docker run --rm -v packstation_keys:/new -v "$PWD/keys:/old:ro,z" busybox \
+    docker compose create central # creates the volumes
+    docker run --rm -i -v packstation_quarantine:/volumes/quarantine -v packstation_release:/volumes/release busybox \
+      tar -x -C /volumes < "$backup/files.tar"
+    docker run --rm -v packstation_keys:/new -v "$PWD/$backup/keys:/old:ro,z" busybox \
       sh -c 'cp /old/* /new/ && chown -R 65532:65532 /new && chmod 600 /new/*'
     ```
 
-3. **Turn on restore mode** and confirm with `y`:
+    With `podman kube play`, leave out the first command, and use `podman run` with the names that have a hyphen.
+
+4. **Turn on restore mode** and confirm with `y`:
 
     ```bash
     docker compose run --rm central restored
@@ -103,32 +141,66 @@ On a new host, first copy the backup of `site` and the `deploy` of the same vers
 
     This ends all sessions, join tokens and setup codes, and pauses all releases. The output lists who can sign in as an admin. If somebody should not, [block them](#optional-repeat-changes-made-after-the-backup) before you start Packstation.
 
-4. **Start Packstation:**
+5. **Start Packstation:**
 
     ```bash
     docker compose up -d
     ```
 
-5. **End restore mode:** sign in as an admin and select **End restore mode** at the top of any page. Everyone can work again.
+6. **End restore mode:** sign in as an admin and select **End restore mode** at the top of any page. Everyone can work again.
 
     Changes made after the backup are lost, for example a blocked user or a revoked release. If you want to repeat some, do it [before you end restore mode](#optional-repeat-changes-made-after-the-backup).
 
-6. **Confirm the releases:** a releaser [confirms or revokes](release-queue.md#confirm-releases-after-a-restore) each paused release, or an admin [confirms all at once](release-queue.md#confirm-all-releases). Then these files can be downloaded again.
+7. **Confirm the releases:** a releaser [confirms or revokes](release-queue.md#confirm-releases-after-a-restore) each paused release, or an admin [confirms all at once](release-queue.md#confirm-all-releases). Then these files can be downloaded again.
 
 Files that were uploaded after the backup have to be uploaded again.
 
 > [!WARNING]
-> Never skip step 3. Packstation refuses to start with a restored dump, but it does not detect a restored snapshot of the volume or the host.
+> Never skip step 4. Packstation refuses to start with a restored dump, but it does not detect a restored snapshot of the volume or the host.
 
 ### Move the database
 
-Packstation treats a dump and restore for a new server or a new major version of PostgreSQL like a restore, and `pg_upgrade` too. Remove the containers with `docker compose down` before you begin. Then run this instead of step 3:
+Follow these steps for a new major version of PostgreSQL, or to move the database to another server. Packstation notices that the database came from a dump, and does not start until you run step 5. No data is lost, because Packstation is stopped before the dump.
 
-```bash
-docker compose run --rm central restored --moved
-```
+If you have already replaced `deploy` and the database does not start, put the old `deploy` and image back first.
 
-This doesn't invalidate or stop anything, and restore mode stays off. After `pg_upgrade`, also run `VACUUM ANALYZE` as in step 1. You don't need to run a command when a standby takes over.
+1. **Stop Packstation, and write the dump** with the old version of PostgreSQL:
+
+    ```bash
+    backup=backup-$(date +%Y-%m-%d-%H%M%S)
+    docker compose stop central
+    (umask 077; mkdir "$backup"; docker compose exec -T database pg_dump -Fc packstation > "$backup/packstation.dump")
+    docker compose exec -T database pg_restore -f /dev/null < "$backup/packstation.dump" # checks that the dump is complete
+    docker compose down
+    ```
+
+    Only continue if there was no error. Otherwise, start Packstation again with `docker compose up -d`, and repeat this step.
+
+    With `podman kube play`, use `podman pod stop packstation-central` to stop it.
+
+2. **For a new major version in `deploy`,** replace `deploy` and set the new image, see steps 2 to 4 of the [update](#update). Then go back to `site`.
+3. **Remove the old volume of the database.** A new major version does not start with it. The files and keys are in other volumes and stay.
+
+    > [!WARNING]
+    > This deletes all users, settings and audit events on this host. Before you continue, copy `packstation.dump` from step 1 to another host.
+
+    ```bash
+    docker volume rm packstation_database
+    ```
+
+    With `podman kube play`, the volume is `packstation-database`. For your own PostgreSQL server, use a new, empty database instead, and change its [address](configuration.md#database).
+
+4. **Restore the database** as in [step 2 of the restore](#restore), with the directory from step 1.
+5. **Confirm the move, and start Packstation:**
+
+    ```bash
+    docker compose run --rm central restored --moved
+    docker compose up -d
+    ```
+
+    This doesn't invalidate or stop anything, and restore mode stays off. Use `--moved` only with the dump from step 1. With an older dump, blocked users and revoked tokens work again, and nothing warns you.
+
+After `pg_upgrade`, run `VACUUM ANALYZE` and step 5. You don't need to run a command when a standby takes over.
 
 ### Restore on Kubernetes
 
@@ -179,7 +251,7 @@ These steps restore Packstation in a new namespace. Use the versions of the char
     helm upgrade packstation charts/packstation -f values.yaml
     ```
 
-Then continue with [step 5 of the restore](#restore), "End restore mode". Workers connect again automatically, because the CA is the same.
+Then continue with [step 6 of the restore](#restore), "End restore mode". Workers connect again automatically, because the CA is the same.
 
 **If the volume `keys` is lost,** run `helm upgrade` with `--set 'command={ca,replace}'` before step 5. Then every worker has to join again. Unless the key for local users is in a Secret, also run it with `--set 'command={setup-code,ada}'` for each local user with an authenticator app, and give them the new setup codes.
 
@@ -230,8 +302,8 @@ On Kubernetes, use `kubectl exec -i deployment/postgres -- psql -U postgres` ins
 
 | What you see | What to do |
 |---|---|
-| `central` does not start: `run packstation restored first` | Turn on restore mode, step 3 |
-| API requests get `503` with `restore_mode` | End restore mode, step 5 |
+| `central` does not start: `run packstation restored first` | Turn on restore mode, step 4 |
+| API requests get `503` with `restore_mode` | End restore mode, step 6 |
 | `409 evaluation_outdated` for a release request | Packstation has evaluated the file again. Check the file, then repeat the request |
 | A file is under **Needs a retry** in **Shipments** | Its release was stopped by the restore. It waits for a new decision |
 | Many events `release.file_missing` | Check that the volume `release` is the right one |
@@ -245,7 +317,7 @@ On Kubernetes, use `kubectl exec -i deployment/postgres -- psql -U postgres` ins
 docker compose exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
 ```
 
-**To end restore mode with the API,** use the [access token](api.md) of an admin:
+**To end restore mode with the API,** you need the [access token](api.md) of an admin from your identity provider. Local and LDAP users have none, and service accounts get `503`, also with the role `admin`. Without such a token, use the browser.
 
 ```bash
 at=$(curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/restore | jq .restored_at)
@@ -276,7 +348,7 @@ An installation with Compose or `podman kube play` has two directories. An updat
 
 The database, the uploaded files and the keys are in volumes, not in these directories.
 
-1. **[Back up the database.](#backup)**
+1. **[Back up the database.](#backup)** If the release notes announce a new major version of PostgreSQL, [move the database](#move-the-database) instead of steps 2 to 5.
 2. **Replace `deploy`** with the one of the new version:
 
     ```bash
