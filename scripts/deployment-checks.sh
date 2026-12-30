@@ -72,6 +72,19 @@ open_on() { # port; prints the addresses of the host where it is open
   for a in 127.0.0.1 $(hostname -I); do ! timeout 2 bash -c "</dev/tcp/$a/$1" 2>/dev/null || echo "$a"; done | paste -sd' '
 }
 
+slow_upload() { # command that stops the server. The upload needs longer than the 10 seconds that a container has by default.
+  local id upload
+  head -c 32000000 /dev/zero >"$dir/slow"
+  id=$(curl -fsS -H "Authorization: Bearer $(token uma)" -H 'Content-Type: application/json' "$url/api/v1/submissions" -d '{"filename": "slow"}' |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+  curl -sS --limit-rate 1600k -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $(token uma)" -H 'Content-Type: application/octet-stream' \
+    -T "$dir/slow" "$url/api/v1/submissions/$id/content" >"$dir/code" 2>"$dir/slow.err" & upload=$!
+  sleep 2
+  "$@"
+  wait "$upload" || true
+  [ "$(cat "$dir/code")" = 200 ] || fail "an upload during \"$*\" ends with $(cat "$dir/code" "$dir/slow.err")"
+}
+
 answers() {
   local tries=0
   until curl -fs --fail-early "$url/readyz" "$dex/.well-known/openid-configuration" >/dev/null; do

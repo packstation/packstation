@@ -5,10 +5,12 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	stdlog "log"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/compliance"
+	"github.com/packstation/packstation/internal/legible"
 	"github.com/packstation/packstation/internal/local"
 	"github.com/packstation/packstation/internal/lookup"
 	"github.com/packstation/packstation/internal/pki"
@@ -28,6 +31,7 @@ import (
 const (
 	shutdownTimeout = 30 * time.Second
 	readyTimeout    = 5 * time.Second
+	maxShown        = 200 // characters of a text from outside in the log
 )
 
 // Options is what the API works with.
@@ -319,6 +323,18 @@ func run(ctx context.Context, ln net.Listener, secure *tls.Config, handler http.
 	return nil
 }
 
+// serverLog takes the messages of the HTTP server and keeps them short.
+type serverLog struct{ log *slog.Logger }
+
+func (l serverLog) Write(message []byte) (int, error) {
+	text := strings.TrimSuffix(string(message), "\n")
+	if !strings.HasPrefix(text, "http: panic serving ") && !strings.HasPrefix(text, "http2: panic serving ") { // these have the place in the code
+		text = legible.Start(text, 2*maxShown)
+	}
+	l.log.Warn(text)
+	return len(message), nil
+}
+
 // newServer closes an HTTP/2 connection that takes nothing for the time stalled. The deadline of a single response is not
 // enough: its end is a message too, and waits behind the others.
 func newServer(handler http.Handler, log *slog.Logger, stalled time.Duration) *http.Server {
@@ -330,6 +346,6 @@ func newServer(handler http.Handler, log *slog.Logger, stalled time.Duration) *h
 		// How much of an upload can be on its way at once. The default of 1 MB makes uploads slow over longer distances:
 		// with 20 ms there and back, 50 MB/s at most.
 		HTTP2:    &http.HTTP2Config{MaxReceiveBufferPerConnection: 4 << 20, MaxReceiveBufferPerStream: 4 << 20, WriteByteTimeout: stalled},
-		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		ErrorLog: stdlog.New(serverLog{log}, "", 0),
 	}
 }

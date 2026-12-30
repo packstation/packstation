@@ -14,6 +14,8 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+
+	"github.com/packstation/packstation/internal/trust"
 )
 
 const (
@@ -60,7 +62,7 @@ func noAnswer(err error) error {
 	case errors.As(err, &e) && e.ResultCode < ldap.ErrorNetwork:
 		return fmt.Errorf("%w: it says %q", ErrNoAnswer, ldap.LDAPResultCodeMap[e.ResultCode])
 	}
-	return fmt.Errorf("%w: %w", ErrNoAnswer, err)
+	return fmt.Errorf("%w: %w", ErrNoAnswer, trust.Advise(err))
 }
 
 // connect returns a connection to the first server that can be reached and belongs to this directory. The search account is

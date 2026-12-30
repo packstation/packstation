@@ -45,6 +45,7 @@ type ldapServer interface {
 	Identities(ctx context.Context) (found map[string][]string, silent []error, err error)
 	Lockout(ctx context.Context) (directory.Lockout, error)
 	Answers(ctx context.Context) (*directory.Lockout, error)
+	GroupBase(ctx context.Context) error
 	KeepQuiet(ctx context.Context, quiet time.Duration) error
 	SetPassword(password string)
 	ReadRefusals(ctx context.Context) error
@@ -178,6 +179,11 @@ func (d *ldapDirectory) use(ctx context.Context, id string, answered bool) error
 		d.state.answers, d.state.reason, d.state.since, d.state.next, d.state.failed = true, "", time.Time{}, time.Time{}, time.Time{}
 	})
 	d.log.Info("users of the LDAP directory can sign in", "directory", id)
+	ctx, cancel := context.WithTimeout(ctx, identifyTimeout)
+	defer cancel()
+	if base := (*directory.BaseError)(nil); errors.As(d.server.GroupBase(ctx), &base) {
+		d.log.Warn("admins can't find and add groups of the LDAP directory", "error", base)
+	}
 	return nil
 }
 
@@ -191,6 +197,9 @@ func (d *ldapDirectory) report(err error) {
 			reason = known
 			break
 		}
+	}
+	if base := (*directory.BaseError)(nil); errors.As(err, &base) { // it stays until somebody changes something, so it must show
+		reason = base
 	}
 	if d.problem != nil && d.problem.Error() == reason.Error() && time.Since(d.reported) < time.Hour {
 		return

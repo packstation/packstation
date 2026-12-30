@@ -21,6 +21,12 @@ for (const menu of document.querySelectorAll('.menu, .pick')) {
   document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) menu.open = false; });
 }
 
+// In a low window, the navigation of the administration scrolls. The current place is in view.
+{
+  const side = document.querySelector('.side'), here = side?.querySelector('[aria-current]');
+  if (here) side.scrollTop = here.offsetTop + 2 * here.offsetHeight - side.clientHeight;
+}
+
 // The Back link of a file, a user, a group or a service account leads to the list that the person came from, with its search. If that is not known, it stays as it is.
 const backLink = document.querySelector('a.back'), fileOf = location.pathname.match(/^\/(files\/sub|received\/[a-z]{3}|access\/(users|groups|accounts)\/[a-z]{3})_[^/]+/)?.[0];
 const lists = [[/^\/queue(\/(retry|paused|all))?$/, 'Shipments'], [/^\/(files|downloads)$/, 'My Parcels'], [/^\/audit$/, 'Audit'], [/^\/access\/users$/, 'Users'], [/^\/access\/groups$/, 'Groups'], [/^\/access\/accounts$/, 'Service accounts']];

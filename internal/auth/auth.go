@@ -148,7 +148,7 @@ func (v *Verifier) connect(ctx context.Context) (*keys, error) {
 	}
 	if err != nil {
 		v.failed = time.Now()
-		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, notFound(v.cfg.Issuer, err))
 	}
 	v.pages.Store(&claims.pages)
 	v.keys = &keys{url: claims.URL, http: v.http, log: v.cfg.Log, interval: v.interval, pause: v.pause}
@@ -182,7 +182,10 @@ func (v *Verifier) signed(ctx context.Context, raw string) (*oidc.IDToken, error
 	if errors.Is(s.err, ErrUnavailable) || errors.Is(s.err, errUnknownKey) {
 		return nil, s.err
 	}
-	return t, err
+	if err != nil {
+		return nil, brief{err}
+	}
+	return t, nil
 }
 
 // Verify checks a token. The error says why a token is refused, for the log. It is ErrUnavailable if the token may be
@@ -193,7 +196,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 		return Token{}, err
 	}
 	if !slices.ContainsFunc(t.Audience, func(a string) bool { return slices.Contains(v.cfg.Audiences, a) }) {
-		return Token{}, fmt.Errorf("issued for %q", t.Audience)
+		return Token{}, brief{fmt.Errorf("the token is for %q, not for one of apiAudiences %q", t.Audience, v.cfg.Audiences)}
 	}
 	var claims map[string]json.RawMessage
 	if err := t.Claims(&claims); err != nil {

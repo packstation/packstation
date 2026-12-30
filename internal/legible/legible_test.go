@@ -1,6 +1,9 @@
 package legible
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestText(t *testing.T) {
 	for text, want := range map[string]struct{ some, all bool }{
@@ -24,6 +27,24 @@ func TestText(t *testing.T) {
 		}
 		if got := All(text); got != want.all {
 			t.Errorf("%+q shows all: %t", text, got)
+		}
+	}
+}
+
+func TestStart(t *testing.T) {
+	for text, want := range map[string]string{
+		"":                                "",
+		"a  b\r\n\tc":                     "a b c",
+		"\x1b[31mred\x00":                 "[31mred",
+		"a\u202eb":                        "a b",
+		"\u00e4\u00f6\u00fc":              "\u00e4\u00f6\u00fc",
+		"0123456789abc":                   "0123456789",
+		strings.Repeat("\u00e4", 100_000): strings.Repeat("\u00e4", 10),
+		"a\xff":                           "a\ufffd",
+		"abcdefghi\U0001f44d\U0001f44d":   "abcdefghi\U0001f44d",
+	} {
+		if got := Start(text, 10); got != want {
+			t.Errorf("%.40q: %q, want %q", text, got, want)
 		}
 	}
 }

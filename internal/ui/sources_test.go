@@ -20,19 +20,33 @@ func TestSourceOfUsers(t *testing.T) {
 
 	h, _, _ := newUIFor(t, two, answers)
 	const mark = ` <span class="tag">`
+	const bMark, goneMark = mark + "https://<span>b</span></span>", mark + "https://<span>gone</span></span>"
 	page := ask(h, "GET", "/access/find?in=all&q=jane").Body.String()
-	has(t, "several", page, "Jane"+mark+"Berlin &lt;b&gt;</span>", "Jane"+mark+noName+"</span>", "Jane"+mark+gone+"</span>", "Jane"+mark+"Local</span>", "Jane"+mark+"Service account</span>",
+	has(t, "several", page, "Jane"+mark+"Berlin &lt;b&gt;</span>", "Jane"+bMark, "Jane"+goneMark, "Jane"+mark+"Local</span>", "Jane"+mark+"Service account</span>",
 		`data-title="Jane" data-mark="Berlin &lt;b&gt;"`)
 	w := ask(h, "GET", "/access/roles/releaser/edit")
-	has(t, "roles", text(w), "Jane Berlin &lt;b&gt; Uploads from Jane (https://b)", "Jane https://gone 1 Dec 2026")
+	has(t, "roles", text(w), "Jane Berlin &lt;b&gt; Uploads from Jane (https://b)", "Jane https:// gone 1 Dec 2026")
 	has(t, "roles", w.Body.String(), `aria-label="Revoke Releaser from Jane (Berlin &lt;b&gt;), uploads from Jane (https://b)"`)
 	answers["GET /api/v1/users/u-9/access"], answers["GET /api/v1/local-users/u-9"] = `200 {"user":`+jane("u-9", berlin)+`,"grants":[]}`, `404 {"code":"not_found","message":"x"}`
 	has(t, "user", ask(h, "GET", "/access/users/u-9?block").Body.String(), "<h1>Jane"+mark+"Berlin &lt;b&gt;</span></h1>", "Block Jane"+mark+"Berlin &lt;b&gt;</span>?")
 
 	h, _, _ = newUIFor(t, one, answers)
 	page = ask(h, "GET", "/access/find?in=all&q=jane").Body.String()
-	has(t, "one", page, `data-title="Jane">`, "Jane"+mark+noName+"</span>", "Jane"+mark+gone+"</span>", "Jane"+mark+"Local</span>")
+	has(t, "one", page, `data-title="Jane">`, "Jane"+bMark, "Jane"+goneMark, "Jane"+mark+"Local</span>")
 	hasNot(t, "one", page, "Berlin", `data-mark="`+berlin, mark+berlin)
+}
+
+// A line can end after the scheme and after a dot. The text stays the same.
+func TestBreaksOfSource(t *testing.T) {
+	for source, want := range map[string]string{
+		"https://sso.example.org": "https://<span>sso.</span><span>example.</span><span>org</span>",
+		"https://sso.<b>.org":     "https://<span>sso.</span><span>&lt;b&gt;.</span><span>org</span>",
+		"Local office":            "Local office", "Partner Inc.": "Partner Inc.", "a..b": "a.<span>.</span><span>b</span>",
+	} {
+		h, _, _ := newUIFor(t, map[string]string{"https://sso": source, "https://b": "B"}, map[string]string{"GET /api/v1/me": anAdmin, findGroups: noGrants, listGrants: noGrants,
+			findUsers: grants(`{"id":"u-1","name":"Jane","source":"https://sso"}`)})
+		has(t, source, ask(h, "GET", "/access/find?in=all&q=jane").Body.String(), `Jane <span class="tag">`+want+"</span>")
+	}
 }
 
 // The browser sends back who was chosen. The mark comes from the configuration again.

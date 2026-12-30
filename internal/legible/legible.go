@@ -20,3 +20,13 @@ func All(s string) bool { return Some(s) && !strings.ContainsFunc(s, Hidden) }
 func Hidden(r rune) bool {
 	return unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) || strings.ContainsRune("\u115f\u1160\u2800\u3164\uffa0", r)
 }
+
+// Start returns the first characters of a text, on one line and without hidden ones.
+func Start(s string, longest int) string {
+	s = strings.ToValidUTF8(s[:min(len(s), 8*longest)], "\ufffd") // it can be a megabyte
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || Hidden(r) }), " ")
+	if r := []rune(s); len(r) > longest {
+		return string(r[:longest])
+	}
+	return s
+}

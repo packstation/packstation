@@ -143,8 +143,8 @@ func TestVerify(t *testing.T) {
 		"a longer user ID":       {map[string]any{"sub": strings.Repeat("a", 256)}, Token{}, "more than 255"},
 		"a longer client ID":     {map[string]any{"client_id": strings.Repeat("a", 256)}, Token{}, "more than 255"},
 
-		"no audience":               {map[string]any{"aud": nil}, Token{}, "issued for"},
-		"part of an audience":       {map[string]any{"aud": "packstation2"}, Token{}, "issued for"},
+		"no audience":               {map[string]any{"aud": nil}, Token{}, "not for one of apiAudiences"},
+		"part of an audience":       {map[string]any{"aud": "packstation2"}, Token{}, `the token is for ["packstation2"], not for one of apiAudiences ["packstation" "ci"]`},
 		"not valid yet":             {map[string]any{"nbf": time.Now().Add(time.Hour).Unix()}, Token{}, "not before"},
 		"user ID is a number":       {map[string]any{"sub": 7}, Token{}, ""},
 		"user ID with a zero":       {map[string]any{"sub": "a\x00"}, Token{}, "user ID"},

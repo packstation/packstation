@@ -12,6 +12,9 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"github.com/packstation/packstation/internal/legible"
+	"github.com/packstation/packstation/internal/trust"
 )
 
 // ErrRefused means that the provider does not sign somebody in, or not any longer.
@@ -122,7 +125,7 @@ func (b *Browser) Prefix() string { return b.tokens.cfg.Prefix }
 // names, or empty. With another one, the code is not sent: it could be from another provider.
 func (b *Browser) Finish(ctx context.Context, code, issuer string, a Attempt) (Grant, error) {
 	if issuer != "" && issuer != b.Issuer() {
-		return Grant{}, fmt.Errorf("%w: the answer is from another identity provider, %q", ErrRefused, cut(issuer))
+		return Grant{}, notAccepted{fmt.Errorf("the answer is from another identity provider, %q", legible.Start(issuer, maxAnswer))}
 	}
 	select {
 	case b.finishing <- struct{}{}:
@@ -135,7 +138,7 @@ func (b *Browser) Finish(ctx context.Context, code, issuer string, a Attempt) (G
 		return Grant{}, err
 	}
 	if issuer == "" && b.tokens.known().NamesIssuer {
-		return Grant{}, fmt.Errorf("%w: the answer does not name the identity provider, although this one always does", ErrRefused)
+		return Grant{}, notAccepted{errors.New("the answer does not name the identity provider, although this one always does")}
 	}
 	answer, err := c.Exchange(ctx, code, oauth2.VerifierOption(a.Verifier))
 	if err != nil {
@@ -152,15 +155,15 @@ func (b *Browser) Finish(ctx context.Context, code, issuer string, a Attempt) (G
 	}
 	var claims map[string]json.RawMessage
 	if err := id.Claims(&claims); err != nil {
-		return Grant{}, fmt.Errorf("%w: ID token: %w", ErrRefused, err)
+		return Grant{}, badToken("ID token", brief{err})
 	}
 	switch {
 	case !slices.Contains(id.Audience, b.client.ClientID):
-		return Grant{}, fmt.Errorf("%w: the ID token is for %q", ErrRefused, id.Audience)
+		return Grant{}, badToken("ID token", brief{fmt.Errorf("the token is for %q, not for clientId %q", id.Audience, b.client.ClientID)})
 	case id.Nonce != a.Nonce:
-		return Grant{}, fmt.Errorf("%w: the ID token belongs to another sign-in", ErrRefused)
+		return Grant{}, badToken("ID token", errors.New("the token belongs to another sign-in"))
 	case text(claims, b.tokens.cfg.UserIDClaim) != g.Token.Subject:
-		return Grant{}, fmt.Errorf("%w: the ID token and the access token do not have the same user ID in the claim %q", ErrRefused, b.tokens.cfg.UserIDClaim)
+		return Grant{}, badToken("ID token", fmt.Errorf("the ID token and the access token do not have the same user ID in the claim %q", b.tokens.cfg.UserIDClaim))
 	}
 	return g, nil
 }
@@ -198,7 +201,7 @@ func badToken(name string, err error) error {
 	case errors.Is(err, errUnknownKey):
 		return fmt.Errorf("%w: %s: %w", ErrUnavailable, name, err)
 	}
-	return fmt.Errorf("%w: %s: %w", ErrRefused, name, err)
+	return notAccepted{fmt.Errorf("the %s is not accepted: %w", name, err)}
 }
 
 // refusal tells an answer that is final from a problem that may pass. An answer that is neither a token nor an error
@@ -206,10 +209,10 @@ func badToken(name string, err error) error {
 func refusal(err, strange error) error {
 	var r *oauth2.RetrieveError
 	if noAnswer := (*url.Error)(nil); errors.As(err, &noAnswer) {
-		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrUnavailable, trust.Advise(brief{err}))
 	}
 	if !errors.As(err, &r) {
-		return fmt.Errorf("%w: %w", strange, err)
+		return fmt.Errorf("%w: %w", strange, brief{err})
 	}
 	kind, advice := ErrUnavailable, ""
 	switch {
@@ -221,5 +224,5 @@ func refusal(err, strange error) error {
 	case r.ErrorCode == "invalid_grant", slices.Contains([]int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden}, r.Response.StatusCode):
 		kind = ErrRefused
 	}
-	return fmt.Errorf("%w: %s, %q, %q%s", kind, r.Response.Status, cut(r.ErrorCode), cut(r.ErrorDescription), advice)
+	return fmt.Errorf("%w: %s, %q, %q%s", kind, legible.Start(r.Response.Status, maxAnswer), legible.Start(r.ErrorCode, maxAnswer), legible.Start(r.ErrorDescription, maxAnswer), advice)
 }

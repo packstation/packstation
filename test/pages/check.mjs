@@ -123,6 +123,7 @@ const look = async (name, part) => {
   for (const [theme, width, height] of LOOKS) {
     await cmd('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
     await resize(width, height);
+    await run('scrollTo(0, 0)'); // further down, the bar covers a part of the page
     for (const what of [...await run(`(${cutOff})()`), ...await run(`(${violations})(${JSON.stringify(part)})`)]) problem(what, `${name} (${theme}, ${width} px)`);
   }
   await resize(NARROW, 900);
@@ -451,6 +452,14 @@ const samePlace = async (path, link, before, question) => {
 };
 for (const [path, link, before, question] of [['/audit', '.event a[href^="/files/"]', '.table tr[id]:has(a.fn) .row-link'], ['/audit', 'a.fn'], ['/queue/all', '.row-link'], ['/access/users', 'td a.row-link', '', '#edit'], ['/access/groups', 'td a.row-link', '', '#rename']]) await samePlace(path, link, before, question);
 await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+// The bar stays, and what a link leads to is not under it. In a low window, the current place in the navigation is in view.
+await resize(1280, 700);
+await open('/audit');
+if (!await run(`new Promise((done) => { const row = document.querySelectorAll('main tr[id]')[2]; location.hash = row.id; setTimeout(() => { const { left, top } = row.getBoundingClientRect(); done(scrollY > 0 && document.querySelector('.topbar').getBoundingClientRect().top === 0 && row.contains(document.elementFromPoint(left + 5, top + 5))); }, 100); })`)) problem('the bar does not stay, or it covers what a link leads to', here);
+await resize(1280, 500);
+await open('/audit');
+if (!await run(`(() => { const { top, bottom } = document.querySelector('.side [aria-current=page]').getBoundingClientRect(); return top >= 0 && bottom <= innerHeight; })()`)) problem('the current place in the navigation is not in view', here);
+await resize(1280, 900);
 // A click in a navigation marks the new place at once, and Escape takes that back.
 await open('/access/users');
 await run(`addEventListener('click', (e) => e.preventDefault()); [...document.querySelectorAll('.side a')].find((a) => a.pathname === '/access/groups').click()`);

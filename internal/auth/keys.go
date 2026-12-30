@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+
+	"github.com/packstation/packstation/internal/legible"
+	"github.com/packstation/packstation/internal/trust"
 )
 
 const maxProviderAnswer = 1 << 20
@@ -89,6 +92,9 @@ func (k *keys) fetch(ctx context.Context) error {
 		return err
 	}
 	set, err := k.read(context.WithoutCancel(ctx)) // others wait for it too
+	if err != nil {
+		err = trust.Advise(brief{err})
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.err, k.next = err, time.Now().Add(k.pause)
@@ -125,10 +131,10 @@ func (k *keys) read(ctx context.Context) ([]jose.JSONWebKey, error) {
 		err := json.Unmarshal(raw, &key)
 		switch {
 		case err != nil: // one that this version does not know must not make the others useless
-			k.log.Warn("skipped a key of the identity provider", "position", i, "error", err)
+			k.log.Warn("skipped a key of the identity provider", "position", i, "error", brief{err})
 		case key.Use == "enc": // not for signatures
 		case !key.IsPublic() || !key.Valid():
-			k.log.Warn("skipped a key of the identity provider", "position", i, "key_id", key.KeyID, "error", "not a valid public key")
+			k.log.Warn("skipped a key of the identity provider", "position", i, "key_id", legible.Start(key.KeyID, maxAnswer), "error", "not a valid public key")
 		default:
 			set = append(set, key)
 		}

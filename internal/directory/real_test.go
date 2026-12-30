@@ -133,6 +133,7 @@ func TestActiveDirectory(t *testing.T) {
 	if err != nil || u.Name != "The jane" || !slices.Equal(u.Emails, []string{"jane@example.com"}) || !strings.EqualFold(u.DN, janeDN) || u.Disabled || u.Expired || u.MustChange || u.OwnPolicy || time.Since(u.PasswordChanged).Abs() > 10*time.Minute {
 		t.Fatalf("%+v, %v", u, err)
 	}
+	missingBases(t, settings, false)
 	if err := send(t.Context(), d, u.ID, password); err != nil {
 		t.Error(err)
 	}
@@ -292,6 +293,43 @@ func TestActiveDirectory(t *testing.T) {
 	}
 }
 
+// missingBases starts with a base DN that is not there, as an operator does after a typing mistake.
+func missingBases(t *testing.T, good directory.Settings, groupsStop bool) {
+	t.Helper()
+	identities := func(s directory.Settings) (int, error, error) {
+		d, err := directory.New(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		d.SetPassword(password)
+		found, silent, err := d.Identities(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(found), errors.Join(silent...), d.GroupBase(t.Context())
+	}
+	good.BaseDN, good.GroupBaseDN = people, groups
+	if found, silent, warning := identities(good); found != 1 || silent != nil || warning != nil {
+		t.Errorf("both are there: %d, %v, %v", found, silent, warning)
+	}
+	about := func(err error, setting, dn string) bool {
+		var no *directory.BaseError
+		return errors.As(err, &no) && *no == directory.BaseError{Setting: setting, DN: dn}
+	}
+	wrong := good
+	wrong.BaseDN = "ou=poeple," + base
+	if found, silent, _ := identities(wrong); found != 0 || !about(silent, "baseDn", wrong.BaseDN) {
+		t.Errorf("baseDn: %d, %v", found, silent)
+	}
+	wrong = good
+	wrong.GroupBaseDN = "ou=gruops," + base
+	found, silent, warning := identities(wrong)
+	if groupsStop && (found != 0 || !about(silent, "groupBaseDn", wrong.GroupBaseDN)) || !groupsStop && (found != 1 || silent != nil || !about(warning, "groupBaseDn", wrong.GroupBaseDN)) {
+		t.Errorf("groupBaseDn: %d, %v, %v", found, silent, warning)
+	}
+}
+
 func TestOpenLDAP(t *testing.T) {
 	admin, settings := realServer(t, "PACKSTATION_TEST_OPENLDAP", "cn=admin,"+base)
 	settings.SearchDN = "cn=search," + base
@@ -393,6 +431,17 @@ func TestOpenLDAP(t *testing.T) {
 	if v, none, err := n.Read(t.Context(), u.ID); err != nil || len(none) != 0 || !v.NoGroupsVisible {
 		t.Errorf("hidden groups: %+v, %q, %v", v, none, err)
 	}
+	hidden.GroupBaseDN = groups // it is there, but this account may not know that
+	m, err := directory.New(hidden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	m.SetPassword(password)
+	if found, silent, err := m.Identities(t.Context()); err != nil || len(found) != 0 || len(silent) != 1 || !errors.As(silent[0], new(*directory.BaseError)) {
+		t.Errorf("hidden groupBaseDn: %v, %v, %v", found, silent, err)
+	}
+	missingBases(t, settings, true)
 	if v, _, err := d.Read(t.Context(), u.ID); err != nil || v.NoGroupsVisible {
 		t.Errorf("%+v, %v", v, err)
 	}

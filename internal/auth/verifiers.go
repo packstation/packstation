@@ -17,7 +17,7 @@ type Verifiers []*Verifier
 func (all Verifiers) Verify(ctx context.Context, raw string) (Token, error) {
 	issuer, err := claimedIssuer(raw)
 	if err != nil {
-		return Token{}, err
+		return Token{}, brief{err}
 	}
 	for _, v := range all {
 		if v.cfg.Issuer == issuer {
