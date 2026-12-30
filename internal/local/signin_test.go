@@ -1,6 +1,7 @@
 package local
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,7 +28,12 @@ func TestTimeOfAFailedSignIn(t *testing.T) {
 	dbtest.AsOwner(t, db, "INSERT INTO local_users (user_id, setup_hash, setup_expires_at) SELECT 'usr_' || n, sha256(n::text::bytea), now() + interval '1 hour' FROM generate_series(1, 15) n")
 	dbtest.AsOwner(t, db, "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END'")
 	dbtest.AsOwner(t, db, "CREATE TRIGGER slow BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION slow()")
-	nobody() // the first one takes longer
+	// The check of a password takes 0.06 seconds or 0.3, as fast as the computer is. This one takes no time, so that only the
+	// wait below decides where the answer is.
+	usual := nobody
+	t.Cleanup(func() { nobody = usual })
+	key := base64.RawStdEncoding.EncodeToString(make([]byte, 32))
+	nobody = func() string { return "$argon2id$v=19$m=8,t=1,p=1$" + key + "$" + key }
 
 	// The difference has to come every time. Once, it can come from a computer that stops for a moment.
 	tries := 0
@@ -61,7 +67,9 @@ func TestTimeOfAFailedSignIn(t *testing.T) {
 		both.Wait()
 		return (took[0] - took[1]).Abs() <= 150*time.Millisecond, took
 	}
-	for _, wait := range []time.Duration{0, 220 * time.Millisecond, 700 * time.Millisecond} { // the event passes no limit, half a step, a whole step
+	// An answer is at a whole second, and changes to the next one at the half. With the event, this work would end after the
+	// half, in the first and in the second step.
+	for _, wait := range []time.Duration{failureStep * 35 / 100, failureStep * 135 / 100} {
 		var all []string
 		for range 5 {
 			ok, took := same(wait)
