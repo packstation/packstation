@@ -274,7 +274,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 func files(u config.Uploads) (*submission.Submissions, *release.Releases) {
 	return &submission.Submissions{
 			MaxBytes: u.MaxBytes, MaxOpen: u.MaxOpen, MaxRunning: u.MaxRunning, MaxRunningPerUser: u.MaxRunningPerUser,
-			MaxUserBytes: u.MaxUserBytes, MaxTotalBytes: u.MaxTotalBytes, MinFreeBytes: u.MinFreeBytes, KeepFinished: u.KeepFinished, KeepMalware: u.KeepMalware, KeepWaiting: u.KeepWaiting,
+			MaxUserBytes: u.MaxUserBytes, MaxTotalBytes: u.MaxTotalBytes, MinFreeBytes: u.MinFreeBytes, Timeout: u.Timeout, KeepFinished: u.KeepFinished, KeepMalware: u.KeepMalware, KeepWaiting: u.KeepWaiting,
 		},
 		&release.Releases{KeepEnded: u.KeepFinished, KeepMalware: u.KeepMalware}
 }

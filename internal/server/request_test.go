@@ -77,7 +77,7 @@ func handlerThatWaits(db *pgxpool.Pool, waiting time.Duration) http.Handler {
 }
 
 func files(db *pgxpool.Pool) *submission.Submissions {
-	return &submission.Submissions{DB: db, Store: &memory{}, Log: slog.New(slog.DiscardHandler), MaxBytes: 1 << 20, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 4 << 20, KeepFinished: time.Hour, KeepWaiting: 30 * 24 * time.Hour}
+	return &submission.Submissions{DB: db, Store: &memory{}, Log: slog.New(slog.DiscardHandler), MaxBytes: 1 << 20, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 4 << 20, Timeout: time.Hour, KeepFinished: time.Hour, KeepWaiting: 30 * 24 * time.Hour}
 }
 
 type answer struct {

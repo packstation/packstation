@@ -197,6 +197,8 @@ type Uploads struct {
 	MaxUserBytes      int64 `yaml:"maxUserBytes"`      // of one user in quarantine (PACKSTATION_UPLOADS_MAX_USER_BYTES)
 	MaxTotalBytes     int64 `yaml:"maxTotalBytes"`     // of all users in quarantine; 0: no limit (PACKSTATION_UPLOADS_MAX_TOTAL_BYTES)
 	MinFreeBytes      int64 `yaml:"minFreeBytes"`      // that uploads leave on the disk (PACKSTATION_UPLOADS_MIN_FREE_BYTES)
+	// Timeout is how long after its creation the bytes of a submission have to be complete (PACKSTATION_UPLOADS_TIMEOUT).
+	Timeout time.Duration `yaml:"timeout"`
 	// KeepFinished is how long the bytes stay in quarantine after a submission has ended (PACKSTATION_UPLOADS_KEEP_FINISHED).
 	KeepFinished time.Duration `yaml:"keepFinished"`
 	// KeepMalware is the same for a file that was rejected because a scanner found malware; 0: until the next cleanup
@@ -262,7 +264,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			Session: Session{Idle: time.Hour, Max: 12 * time.Hour},
 		},
 		Jobs:    Jobs{MaxScanTime: 45 * time.Minute, Attempts: 3},
-		Uploads: Uploads{MaxBytes: maxFile, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, KeepFinished: 7 * 24 * time.Hour, KeepWaiting: 30 * 24 * time.Hour},
+		Uploads: Uploads{MaxBytes: maxFile, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, Timeout: time.Hour, KeepFinished: 7 * 24 * time.Hour, KeepWaiting: 30 * 24 * time.Hour},
 		UI:      UI{TimeZone: "UTC"},
 		Worker:  Worker{Parallel: 1},
 	}
@@ -400,6 +402,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"PACKSTATION_UPLOADS_KEEP_FINISHED": &cfg.Uploads.KeepFinished,
 		"PACKSTATION_UPLOADS_KEEP_MALWARE":  &cfg.Uploads.KeepMalware,
 		"PACKSTATION_UPLOADS_KEEP_WAITING":  &cfg.Uploads.KeepWaiting,
+		"PACKSTATION_UPLOADS_TIMEOUT":       &cfg.Uploads.Timeout,
 		"PACKSTATION_SESSION_MAX":           &cfg.Auth.Session.Max,
 	} {
 		if v, ok := env(name); ok {
@@ -575,6 +578,8 @@ func (c Config) CheckServe() error {
 		return fmt.Errorf("uploads: maxBytes must be from 1 to %d, and maxOpen, maxRunning and maxRunningPerUser at least 1", maxFile)
 	} else if u.MaxUserBytes < u.MaxBytes || u.MaxTotalBytes != 0 && u.MaxTotalBytes < u.MaxBytes || u.MinFreeBytes < 0 || u.KeepFinished < 0 || u.KeepMalware < 0 || u.KeepWaiting < 0 {
 		return errors.New("uploads: maxUserBytes and maxTotalBytes must be at least maxBytes, or maxTotalBytes 0 for no limit; minFreeBytes, keepFinished, keepMalware and keepWaiting cannot be negative")
+	} else if u.Timeout < 5*time.Minute || u.Timeout > 12*time.Hour { // well below storage.OrphanAge, or the cleanup deletes the bytes of an upload that is running
+		return errors.New("uploads: timeout must be from 5m to 12h")
 	}
 	q, r := c.Storage.Quarantine, c.Storage.Release
 	if err := q.check(); err != nil {

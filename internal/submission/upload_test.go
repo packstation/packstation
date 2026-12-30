@@ -61,7 +61,7 @@ func receiving(t *testing.T) (*Submissions, access.User, string) {
 		VALUES ('sub_1', 'usr_1', '{}', 'f', '{central}', now(), 'RECEIVING', now())`); err != nil {
 		t.Fatal(err)
 	}
-	return &Submissions{DB: db, Store: store, Log: slog.New(slog.DiscardHandler), MaxBytes: 100, MaxOpen: 10, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 100}, withRoles(t, db, "usr_1", "submitter"), "sub_1"
+	return &Submissions{DB: db, Store: store, Log: slog.New(slog.DiscardHandler), MaxBytes: 100, MaxOpen: 10, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 100, Timeout: time.Hour}, withRoles(t, db, "usr_1", "submitter"), "sub_1"
 }
 
 func (m *Submissions) stay(t *testing.T) (files int) {

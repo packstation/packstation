@@ -10,7 +10,7 @@
 <form method="post" action="{{.Address}}/withdraw"><button class="btn btn-stop" type="submit">Cancel upload</button></form></div></div>
 {{/* What the API can answer. The script shows one of them in place of the upload. */ -}}
 <template data-answer="too_large">{{template "refused" "stop"}}<strong>Not uploaded, the file is too large</strong><p>Up to {{.Max}}</p><a class="btn" href="/files/new">Choose another file</a></div></div></template>
-<template data-answer="state_conflict">{{template "refused" "stop"}}<strong>Not uploaded, this took more than an hour</strong><a class="btn" href="/files/new">Start again</a></div></div></template>
+<template data-answer="state_conflict">{{template "refused" "stop"}}<strong>Not uploaded, the time is up</strong><a class="btn" href="/files/new">Start again</a></div></div></template>
 <template data-answer="upload_in_progress">{{template "refused" "wait"}}<strong>Another upload of this file is still running</strong><button class="btn" type="button" data-again>Retry</button></div></div></template>
 <template data-answer="quarantine_bytes">{{template "refused" "wait"}}<strong>Not uploaded, you use <span data-used></span> of <span data-max></span></strong><p>A file counts until it is deleted, some days after the decision</p><a class="btn" href="/files">My Parcels</a></div></div></template>
 <template data-answer="running_uploads">{{template "refused" "wait"}}<strong>Not uploaded</strong><p data-message></p><button class="btn" type="button" data-again>Retry</button></div></div></template>

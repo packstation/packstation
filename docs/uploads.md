@@ -11,11 +11,11 @@ Packstation doesn't change the file. Its dates and permissions on your disk are 
 3. Answer the questions under **Parcel Form**, if there are any. The answers cannot be changed later.
 4. Select **Upload** and keep the page open until the file is complete.
 
-If the [Parcel Form](compliance-form.md) changes while you fill it in, answer the marked questions and select **Upload** again.
-
-If the upload stops, select **Retry**. If you closed the page, open the file in **My Parcels > Sent** and select **Choose the file**. The upload starts from the beginning each time, and has to be complete within one hour.
+An upload can be retried and has to be complete within one hour. An administrator can [change this limit](configuration.md#uploads).
 
 The page needs JavaScript. See [My Parcels](files.md) for what happens next.
+
+If the [Parcel Form](compliance-form.md) changes in the meantime, answer the marked questions and select **Upload** again.
 
 ## Upload a file with the API
 
@@ -48,14 +48,14 @@ To see the state of the file, use `GET /api/v1/submissions/{id}`. After the rele
 
 ## If an upload with the API fails
 
-Send the whole file again to the same submission. You have one hour after you created it. After that, Packstation cancels the submission and you create a new one.
+Send the whole file again to the same submission. By default, it has to be complete one hour after you created the submission. After that, Packstation cancels the submission and you create a new one.
 
 | Response | Cause |
 |---|---|
 | `400 bad_request` | The connection broke off, no data arrived for one minute, or a header or the body is not accepted |
 | `409 form_outdated` | The Parcel Form has changed since the version in `form_version` |
 | `409 upload_in_progress` | Another upload to this submission is running |
-| `409 state_conflict` | The submission already has a file, was cancelled or is older than one hour |
+| `409 state_conflict` | The submission already has a file, was cancelled or is older than the time limit, one hour by default |
 | `413 too_large` | The file is larger than `uploads.maxBytes` |
 | `422 digest_mismatch` | The file differs from `X-Checksum-Sha256` |
 | `429 limit_reached` | You have too many open submissions, too many bytes in quarantine or too many running uploads. The field `limit` shows the limit that you reached. |
