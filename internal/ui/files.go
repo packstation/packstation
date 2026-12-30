@@ -162,7 +162,14 @@ func (f file) noScanner(then string) string {
 	return list(f.Missing) + is + " not ready. The scan " + then + " automatically."
 }
 
-func (f file) Condition() condition { return stateOf(f.State) }
+// Condition is the state in a list. The page of a file knows more, see filePage.
+func (f file) Condition() condition {
+	c := stateOf(f.State)
+	if f.State == "INSPECTING" && f.Cancelled != nil { // no scan of it runs
+		c.Icon = "soon"
+	}
+	return c
+}
 
 var pausedState = condition{"warn", "wait", "Paused after a restore"}
 
@@ -305,7 +312,7 @@ func (p filePage) Condition() condition {
 	if p.Released != nil && p.Released.Paused {
 		return pausedState
 	}
-	c := p.file.Condition()
+	c := stateOf(p.State)
 	if p.Idle {
 		c.Icon = "soon"
 	}
