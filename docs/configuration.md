@@ -57,10 +57,24 @@ Without TLS, Packstation serves plain HTTP, so tokens and files are sent unencry
 |---|---|---|---|
 | `tls.certFile` | `PACKSTATION_TLS_CERT_FILE` | | PEM file with the certificate, followed by the intermediate certificates |
 | `tls.keyFile` | `PACKSTATION_TLS_KEY_FILE` | | PEM file with the private key |
+| `tls.hstsMaxAge` | `PACKSTATION_TLS_HSTS_MAX_AGE` | | How long browsers only use HTTPS for your host name, for example `24h`. See [HSTS](#hsts). |
 
 Packstation does not request certificates. Use certbot or your internal CA. A renewed certificate is used within 10 seconds, without a restart. If the new files cannot be used, Packstation logs an error and keeps the old certificate.
 
 TLS 1.2 and 1.3 are supported.
+
+### HSTS
+
+With `tls.hstsMaxAge`, Packstation sends the header `Strict-Transport-Security`. Browsers then open your host name only over HTTPS. It is off by default, and also works with TLS in a reverse proxy.
+
+1. **Start with a day.** Set `tls.hstsMaxAge` to `24h`, and restart Packstation.
+2. **Increase it to a year** with `8760h` if everything works for a few days.
+
+- **It applies to the host name on all ports.** If another service on the same host name only has HTTP, browsers can't open it anymore.
+- **Users can't skip a certificate warning anymore.** If your certificate expires, they can't open Packstation until you replace it.
+- **Set it in one place only.** If your reverse proxy already sends the header, don't set `tls.hstsMaxAge`.
+
+To turn it off, set `0s`. A browser forgets the old value the next time it opens Packstation, so keep `0s` for as long as the old value was. If you only remove the setting, browsers keep the old value until it expires.
 
 ### Trust a private CA
 
