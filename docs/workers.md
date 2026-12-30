@@ -71,7 +71,7 @@ Follow [Run it without containers](https://github.com/packstation/scanner-clamav
 - **Memory:** 2 GB, and 4 GB for each file that is scanned at the same time, so 6 GB for one file. The size after unpacking counts, not the size of the upload. With less, a single small archive can stop ClamAV.
 - **Disk:** 6 GB for each file that is scanned at the same time, because a file that waits for ClamAV is already on this disk. When the temporary directory is full, ClamAV can report a RAR archive as clean although it could not unpack it. Put this directory on a disk, not in memory. Set `TMPDIR` to change it.
 - **Signatures:** run `freshclam` at least once a day. The default policy does not accept a scan with signatures older than 48 hours. While they are older, files wait for their scan.
-- **Network:** ClamAV and the worker process files from users you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. scanner-clamav and `clamd` have no password, so do not open their ports to other hosts.
+- **Network:** ClamAV and the worker process files from users you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. scanner-clamav has no password, so do not open its port to other hosts. `clamd` has no port, only a socket for scanner-clamav.
 
 ## Files at the same time
 
@@ -150,13 +150,15 @@ See [Configuration](configuration.md#worker) for all settings.
 
 ClamAV reads at most 2 GB of an archive after unpacking it. A larger one is `UNKNOWN`. The policy decides what happens to each result, see [My Parcels](files.md#states).
 
-Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. On a slow computer, increase both times: `MAX_SCAN_TIME` of ClamAV in milliseconds, and `jobs.maxScanTime` of Central Packstation. Keep `jobs.maxScanTime` more than twice as long, for example 90 minutes for a limit of 40 minutes. It also covers the time to send the file to the worker, and to wait for an interrupted scan after a restart of the worker. With Compose, set the time in `site/compose.yaml`:
+Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. On a slow computer, increase both times: the limit of ClamAV, and `jobs.maxScanTime` of Central Packstation. Keep `jobs.maxScanTime` more than twice as long, for example 90 minutes for a limit of 40 minutes. It also covers the time to send the file to the worker, and to wait for an interrupted scan after a restart of the worker.
 
-```yaml
-services:
-  clamav:
-    environment: {MAX_SCAN_TIME: 2400000} # 40 minutes
+Set the limit of ClamAV in `site/.env`, in milliseconds:
+
+```bash
+CLAMAV_MAX_SCAN_TIME=2400000
 ```
+
+Without containers, set `MaxScanTime` in `clamd.conf` instead.
 
 ### Archives that ClamAV cannot open
 

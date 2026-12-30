@@ -155,6 +155,12 @@ gate_buffers() { # the sizes from the deployment files, or slow clients can fill
   [ "$found" = "4096 131072 2097152 4096 16384 1048576 " ] || fail "the network buffers of the gate have the sizes $found"
 }
 
+scan_time() { # CLAMAV_MAX_SCAN_TIME from the file .env, in the settings that ClamAV runs with
+  local found; found=$("$ENGINE" exec "$(container clamav)" grep ^MaxScanTime /var/log/clamav/clamd.conf)
+  [ "$found" = "MaxScanTime 1300000" ] || fail "ClamAV has the time limit $found"
+  echo "ok    the time limit of ClamAV can be changed"
+}
+
 # When both sides send and do not read, the buffers of the gate are full in both directions, and they count for its memory.
 # This starts another gate with the limits of the real one, because Central Packstation does not send enough.
 slow_clients() (

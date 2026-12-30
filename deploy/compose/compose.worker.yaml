@@ -71,6 +71,7 @@ services:
     environment:
       TMPDIR: /var/log/clamav # belongs to this user in the image. With Podman, /tmp would be in memory.
       PARALLEL: ${PACKSTATION_WORKER_PARALLEL:-1}
+      MAX_SCAN_TIME: ${CLAMAV_MAX_SCAN_TIME:-} # the default is in clamav.sh
     depends_on:
       scanner-clamav: {condition: service_completed_successfully}
       signatures: {condition: service_healthy}

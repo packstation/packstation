@@ -94,6 +94,7 @@ cd "$dir"
 prepare http://dex:5556/dex
 setting PACKSTATION_IMAGE "$IMAGE"
 setting COMPOSE_PROJECT_NAME "$name"
+setting CLAMAV_MAX_SCAN_TIME 1300000
 cat >compose.yaml <<TEXT
 services:
   nginx:
@@ -181,6 +182,7 @@ found=$(reached gate central:9443)
 [ "$found" = central:9443 ] || fail "the gate does not reach central"
 outside_names "${name}_scan" "${name}_gate"
 gate_buffers
+scan_time
 slow_clients
 echo "ok    ClamAV reaches nothing, and the worker only the gate and ClamAV"
 scan

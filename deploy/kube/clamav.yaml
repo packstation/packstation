@@ -24,6 +24,7 @@ spec:
       env:
         - {name: TMPDIR, value: /var/log/clamav} # belongs to this user in the image. /tmp is in memory.
         - {name: PARALLEL, value: "${PACKSTATION_WORKER_PARALLEL}"}
+        - {name: MAX_SCAN_TIME, value: "${CLAMAV_MAX_SCAN_TIME}"} # the default is in clamav.sh
       securityContext: {runAsUser: 100, runAsGroup: 101, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
       resources: {limits: {memory: "${CLAMAV_MEMORY}", cpu: "${CLAMAV_CPUS}"}}
       volumeMounts:

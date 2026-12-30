@@ -10,8 +10,8 @@
 #
 # The settings are in site/.env, see deploy/example: PACKSTATION_IMAGE, PACKSTATION_CENTRAL_URL for a worker, PACKSTATION_NAME as
 # the start of all names (default: packstation), PLAY_CENTRAL_OPTIONS with more options of podman kube play for "central",
-# PACKSTATION_SCANNER_NAME and PACKSTATION_SCANNER_IMAGE (see docs/custom-scanners.md), PACKSTATION_WORKER_PARALLEL (see
-# docs/workers.md), and CLAMAV_MIRROR and SCANNER_CLAMAV_IMAGE (see docs/closed-networks.md).
+# PACKSTATION_SCANNER_NAME and PACKSTATION_SCANNER_IMAGE (see docs/custom-scanners.md), PACKSTATION_WORKER_PARALLEL and
+# CLAMAV_MAX_SCAN_TIME (see docs/workers.md), and CLAMAV_MIRROR and SCANNER_CLAMAV_IMAGE (see docs/closed-networks.md).
 set -euo pipefail
 cd "$(dirname "$0")"
 args= pull= # for "run" and "central"; the shell can have variables with these names
@@ -61,6 +61,7 @@ play() { # file, options of podman kube play
   yaml=${yaml//'${PACKSTATION_CENTRAL_URL}'/"$url"}
   case $yaml in *'${SCANNER_CLAMAV_IMAGE}'*) yaml=${yaml//'${SCANNER_CLAMAV_IMAGE}'/"$(setting SCANNER_CLAMAV_IMAGE "$(scanner_clamav)")"} ;; esac
   yaml=${yaml//'${CLAMAV_MIRROR}'/"$(setting CLAMAV_MIRROR '')"}
+  yaml=${yaml//'${CLAMAV_MAX_SCAN_TIME}'/"$(setting CLAMAV_MAX_SCAN_TIME '')"}
   yaml=${yaml//'${PACKSTATION_WORKER_PARALLEL}'/"$parallel"}
   yaml=${yaml//'${CLAMAV_MEMORY}'/"$((2 + 4 * parallel))Gi"} # see docs/workers.md
   yaml=${yaml//'${CLAMAV_CPUS}'/"$((parallel > 2 ? parallel : 2))"}
