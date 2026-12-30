@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -33,6 +34,8 @@ type network struct {
 	asked  int
 	probes int            // see Answers
 	silent bool           // no answer before the end of the context
+	base   error          // instead of an ID
+	groups error          // see GroupBase
 	read   error          // for each user
 	open   map[string]int // directories by ID that were not closed
 }
@@ -60,7 +63,9 @@ func (f *fakeServer) Identities(context.Context) (map[string][]string, []error, 
 	f.asked++
 	found, silent := map[string][]string{}, []error(nil)
 	for _, a := range f.Addresses {
-		if id := f.ids[a]; id != "" {
+		if f.base != nil {
+			silent = append(silent, fmt.Errorf("%s: %w: %w", a, directory.ErrNoAnswer, f.base))
+		} else if id := f.ids[a]; id != "" {
 			found[id] = append(found[id], a)
 		} else {
 			silent = append(silent, directory.ErrNoAnswer)
@@ -106,6 +111,8 @@ func (f *fakeServer) Answers(ctx context.Context) (*directory.Lockout, error) {
 func (f *fakeServer) SetPassword(password string) {
 	f.set(func() { f.sent = append(f.sent, f.ID+":"+password) })
 }
+func (f *fakeServer) GroupBase(context.Context) error { return f.groups }
+
 func (f *fakeServer) ReadRefusals(context.Context) error { return nil }
 
 func (f *fakeServer) ReadGroup(_ context.Context, id string) (directory.Group, error) {
@@ -289,6 +296,31 @@ func TestDirectoryThatAnswersLater(t *testing.T) {
 	d.begin(t)
 	if d.ldapDirectory.sources.Has("d1") || !d.ldapDirectory.sources.Has("d2") {
 		t.Error("the previous directory is back")
+	}
+}
+
+func TestAWrongBaseDN(t *testing.T) {
+	db := dbtest.New(t)
+	both := map[string]string{"ldaps://a": "d1", "ldaps://b": "d1"}
+	d := newDirectoryTest(t, db, &network{})
+	d.begin(t)
+	lines := func() int { return strings.Count(d.log.String(), "can't sign in yet") }
+	d.wait(t, "no answer", func() bool { return d.looks() > 2 })
+	d.set(func() { d.ids, d.base = both, &directory.BaseError{Setting: "baseDn", DN: "ou=poeple,dc=example"} })
+	d.wait(t, "the reason has changed", func() bool { return lines() == 2 })
+	looks := d.looks()
+	d.wait(t, "more looks", func() bool { return d.looks() > looks+2 })
+	if s := d.log.String(); lines() != 2 || !strings.Contains(s, `baseDn \"ou=poeple,dc=example\" is not in the directory`) || strings.Contains(s, "directory can sign in") || d.users.Load() != nil {
+		t.Errorf("log: %s", s)
+	}
+	d.set(func() { d.base = nil })
+	d.wait(t, "corrected", func() bool { return d.users.Load() != nil })
+
+	// In an Active Directory, this stops nobody from signing in.
+	d = newDirectoryTest(t, db, &network{ids: both, groups: &directory.BaseError{Setting: "groupBaseDn", DN: "ou=gruops,dc=example"}})
+	d.begin(t)
+	if s := d.log.String(); d.users.Load() == nil || strings.Count(s, "admins can't find and add groups") != 1 || !strings.Contains(s, "groupBaseDn") {
+		t.Errorf("log: %s", s)
 	}
 }
 

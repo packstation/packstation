@@ -58,6 +58,14 @@ func (e *AttributeError) Error() string {
 	return "the search account cannot read the attribute " + e.Name + ", or its value is wrong"
 }
 
+// BaseError means that a search below a DN of the settings is not possible. A server gives the same answer if the entry does not
+// exist and if the search account may not know about it.
+type BaseError struct{ Setting, DN string }
+
+func (e *BaseError) Error() string {
+	return fmt.Sprintf("%s %q is not in the directory, or the search account cannot read it", e.Setting, e.DN)
+}
+
 // OtherError means that a server belongs to another directory. It got the password of the search account, and nothing else.
 type OtherError struct{ Address, ID string }
 
@@ -324,12 +332,25 @@ func (d *Directory) identity(ctx context.Context, s *server) (string, error) {
 	err = d.check(ctx, c, s)
 	if other := (*OtherError)(nil); errors.As(err, &other) {
 		return other.ID, nil
-	} else if err != nil {
+	}
+	if err == nil {
+		err = d.bases(c)
+	}
+	if err != nil {
 		return "", noAnswer(err)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.ID, nil
+}
+
+// GroupBase returns a *BaseError if nobody can search for groups in an Active Directory. Its users can still sign in, because
+// their entries name the groups. For another directory, Identities has checked it.
+func (d *Directory) GroupBase(ctx context.Context) error {
+	if !d.ActiveDirectory {
+		return nil
+	}
+	return d.with(ctx, d.users, func(c *conn) error { return d.base(c, d.GroupBaseDN) })
 }
 
 // Identity returns the permanent ID of the top entry. Another directory has another one, also with the same names.
@@ -513,7 +534,7 @@ func (d *Directory) SearchGroups(ctx context.Context, text string) (groups []Gro
 	err = d.with(ctx, d.users, func(c *conn) error {
 		entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, "(&"+d.GroupFilter+"("+d.groupName()+"="+part+"))", maxFound, d.groupID(), d.groupName())
 		if more = ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded); err != nil && !more {
-			return noAnswer(err)
+			return d.below(d.GroupBaseDN, err)
 		}
 		groups = nil
 		for _, e := range entries {
@@ -545,7 +566,7 @@ func (d *Directory) ReadGroup(ctx context.Context, id string) (g Group, err erro
 		entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, "(&"+d.GroupFilter+"("+d.groupID()+"="+ldap.EscapeFilter(raw)+"))", 2, d.groupID(), d.groupName())
 		switch {
 		case err != nil:
-			return noAnswer(err)
+			return d.below(d.GroupBaseDN, err)
 		case len(entries) == 0:
 			if _, err := d.top(c); err != nil {
 				return err
@@ -568,7 +589,7 @@ func (d *Directory) AnyGroup(ctx context.Context, ids []string, progress func(no
 			err := d.with(ctx, d.users, func(c *conn) error {
 				entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, filter, 0, d.groupID(), d.groupName())
 				if err != nil {
-					return noAnswer(err)
+					return d.below(d.GroupBaseDN, err)
 				}
 				if len(entries) == 0 {
 					_, err := d.top(c)
@@ -599,7 +620,7 @@ func (d *Directory) ReadGroups(ctx context.Context, ids []string) (groups []Grou
 		err := d.with(ctx, d.users, func(c *conn) error {
 			entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, filter, 0, d.groupID(), d.groupName())
 			if err != nil {
-				return noAnswer(err)
+				return d.below(d.GroupBaseDN, err)
 			}
 			found = nil
 			for _, e := range entries {

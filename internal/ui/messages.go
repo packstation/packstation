@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/packstation/packstation/internal/legible"
 )
 
 // message is a page with one thing to say.
@@ -35,11 +37,11 @@ func (v *visit) back() string {
 func (v *visit) fail(err error) {
 	var no *refusal
 	if !errors.As(err, &no) {
-		v.Log.Error("page failed", "path", v.r.URL.Path, "correlation_id", v.w.Header().Get("X-Correlation-Id"), "error", err)
+		v.Log.Error("page failed", "path", legible.Start(v.r.URL.Path, 200), "correlation_id", v.w.Header().Get("X-Correlation-Id"), "error", err)
 		no = &refusal{Status: http.StatusInternalServerError, Request: v.w.Header().Get("X-Correlation-Id")}
 	}
 	if err := v.explain(no); err != nil {
-		v.Log.Error("page failed", "path", v.r.URL.Path, "error", err)
+		v.Log.Error("page failed", "path", legible.Start(v.r.URL.Path, 200), "error", err)
 		http.Error(v.w, "Packstation could not show this page.", http.StatusInternalServerError)
 	}
 }

@@ -30,6 +30,7 @@ import (
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/legible"
 	"github.com/packstation/packstation/internal/lookup"
 	"github.com/packstation/packstation/internal/session"
 	"github.com/packstation/packstation/internal/workflow"
@@ -474,7 +475,7 @@ func (a *api) fail(w http.ResponseWriter, r *http.Request, err error) {
 			errors.As(unavailable(), &p)
 		}
 		if !gone {
-			a.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "correlation_id", correlationID(r), "error", err)
+			a.Log.Error("request failed", "method", legible.Start(r.Method, maxShown), "path", legible.Start(r.URL.Path, maxShown), "correlation_id", correlationID(r), "error", err)
 		}
 	}
 	switch {

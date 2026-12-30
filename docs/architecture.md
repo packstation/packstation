@@ -114,11 +114,11 @@ On your computer, `make dev` does steps 1 to 4 and adds test users. It starts no
 | Sign-in | [auth](../internal/auth) (identity provider), [directory](../internal/directory) and [signin](../internal/signin) (LDAP), [local](../internal/local) (local users), [session](../internal/session) (browser sessions), [attempts](../internal/attempts) (limits for passwords), [lookup](../internal/lookup) (keeps LDAP rights up to date) |
 | Permissions | [access](../internal/access) |
 | Way of a file | [submission](../internal/submission) (upload), [queue](../internal/queue) (jobs), [inspection](../internal/inspection) (results, and the decision after them), [policy](../internal/policy) (reads and applies the policy document), [release](../internal/release) (decision of a releaser, copy and download), [workflow](../internal/workflow) (states) |
-| Forms | [compliance](../internal/compliance), [legible](../internal/legible) (rejects invisible text) |
+| Forms | [compliance](../internal/compliance), [legible](../internal/legible) (rejects invisible text, and shortens text for the log) |
 | Workers | [worker](../internal/worker), [link](../internal/link), [gate](../internal/gate), [component](../internal/component) (registered workers), [pki](../internal/pki) (CA and TLS) |
 | Scanners | [scanner](../internal/scanner) (what they have in common), [clamav](../internal/clamav), [httpscanner](../internal/httpscanner) |
 | Records | [database](../internal/database), [storage](../internal/storage), [audit](../internal/audit), [restore](../internal/restore) (after a backup) |
-| Helpers | [id](../internal/id), [network](../internal/network), [metrics](../internal/metrics) |
+| Helpers | [id](../internal/id), [network](../internal/network), [metrics](../internal/metrics), [trust](../internal/trust) (what to do about an unknown CA) |
 
 ## Rules
 

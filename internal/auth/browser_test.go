@@ -68,13 +68,13 @@ func TestSignInRefused(t *testing.T) {
 		want   error
 		text   string
 	}{
-		"ID token for another application": {func(p *authtest.Provider) { p.ID["aud"] = "other" }, auth.ErrRefused, "is for"},
+		"ID token for another application": {func(p *authtest.Provider) { p.ID["aud"] = "other" }, auth.ErrRefused, `the ID token is not accepted: the token is for ["other"], not for clientId "ui"`},
 		"ID token of another sign-in":      {func(p *authtest.Provider) { p.ID["nonce"] = "other" }, auth.ErrRefused, "another sign-in"},
 		"ID token without nonce":           {func(p *authtest.Provider) { delete(p.ID, "nonce"); p.ID["nonce"] = nil }, auth.ErrRefused, "another sign-in"},
 		"ID token of another person":       {func(p *authtest.Provider) { p.ID["sub"] = "eve" }, auth.ErrRefused, "same user ID"},
 		"ID token of another issuer":       {func(p *authtest.Provider) { p.ID["iss"] = "https://other" }, auth.ErrRefused, "ID token"},
 		"ID token has expired":             {func(p *authtest.Provider) { p.ID["exp"] = 1 }, auth.ErrRefused, "expired"},
-		"access token for another API":     {func(p *authtest.Provider) { p.Access["aud"] = "other" }, auth.ErrRefused, "issued for"},
+		"access token for another API":     {func(p *authtest.Provider) { p.Access["aud"] = "other" }, auth.ErrRefused, `the access token is not accepted: the token is for ["other"], not for one of apiAudiences ["packstation"]`},
 		"access token of another issuer":   {func(p *authtest.Provider) { p.Access["iss"] = "https://other" }, auth.ErrRefused, "access token"},
 		"the provider refuses":             {func(p *authtest.Provider) { p.Refuse = "invalid_grant" }, auth.ErrRefused, "description of the provider"},
 		"the secret is wrong":              {func(p *authtest.Provider) { p.Refuse = "invalid_client" }, auth.ErrUnavailable, "\"invalid_client\", \"description of the provider\". Check clientId, the client secret and scopes"},
@@ -103,6 +103,9 @@ func TestSignInRefused(t *testing.T) {
 			_, err = b.Finish(t.Context(), code, "", attempt)
 			if !errors.Is(err, tt.want) || !strings.Contains(err.Error(), tt.text) || errors.Is(err, auth.ErrRefused) == errors.Is(err, auth.ErrUnavailable) {
 				t.Errorf("got %v, want %v with %q", err, tt.want, tt.text)
+			}
+			if says := strings.HasPrefix(err.Error(), "the identity provider refused"); says != (name == "the provider refuses" || name == "another error") {
+				t.Errorf("who refused: %v", err)
 			}
 			if strings.Contains(err.Error(), authtest.Secret) || strings.Contains(err.Error(), code) {
 				t.Errorf("the error shows a secret: %v", err)
