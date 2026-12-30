@@ -28,7 +28,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make test-release` | Tests the scripts of a release without publishing anything. Also needs Node.js. | |
 | `make lint` | Runs golangci-lint | |
 | `make image` | Builds the container image | yes |
-| `make docs` | Builds the documentation site from `docs`, and fails on a broken link. Needs Node.js 20 or newer. | |
+| `make docs` | Builds the documentation site from `docs`, and fails on a broken link. Needs Node.js 22.12 or newer. | |
 | `make docs-serve` | Shows the documentation site and reloads it after every change | |
 
 ## Run a local instance

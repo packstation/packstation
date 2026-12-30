@@ -13,12 +13,14 @@
     "@easyops-cn/docusaurus-search-local": "^0.55.0",
     "@mdx-js/react": "^3.0.0",
     "clsx": "^2.0.0",
+    "domutils": "file:./replaced/domutils",
+    "html-minifier-terser": "file:./replaced/html-minifier-terser",
     "prism-react-renderer": "^2.3.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
   "engines": {
-    "node": ">=20.0"
+    "node": ">=22.12"
   },
   "overrides": {
     "tinypool": "^2.1.2",
@@ -26,7 +28,9 @@
     "serialize-javascript": "^7.1.5",
     "css-what": "^8.1.0",
     "parse5": "^8.1.1",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "domutils": "$domutils",
+    "html-minifier-terser": "$html-minifier-terser"
   },
   "browserslist": {
     "production": [
