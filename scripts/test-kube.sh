@@ -125,16 +125,7 @@ kube central
 ready
 echo "ok    central starts at the first try, also after a change"
 
-# An upload that needs longer than the 10 seconds that Podman gives a container
-head -c 32000000 /dev/zero >"$dir/slow"
-upload=$(curl -fsS -H "Authorization: Bearer $(token uma)" -H 'Content-Type: application/json' "$url/api/v1/submissions" -d '{"filename": "slow"}' |
-  python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
-curl -sS --limit-rate 1600k -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $(token uma)" -H 'Content-Type: application/octet-stream' \
-  -T "$dir/slow" "$url/api/v1/submissions/$upload/content" >"$dir/code" 2>"$dir/out" & slow=$!
-sleep 2
-kube central
-wait "$slow" || true
-[ "$(cat "$dir/code")" = 200 ] || fail "an upload during play.sh central ends with $(cat "$dir/code" "$dir/out")"
+slow_upload kube central
 ready
 echo "ok    play.sh central waits for a running upload"
 

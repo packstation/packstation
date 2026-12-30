@@ -188,4 +188,9 @@ c up -d --force-recreate --no-deps central
 answers
 scan clean
 echo "ok    the worker goes on with a new container of central"
+
+# As after an update. ClamAV would take longer, and has no part in it.
+slow_upload c up -d --force-recreate nginx central database
+answers
+echo "ok    an update waits for a running upload"
 diff -r "$root/deploy" "$dir/deploy" || fail "the test has changed a file that an update replaces"
