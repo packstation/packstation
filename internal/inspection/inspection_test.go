@@ -3,7 +3,9 @@ package inspection_test
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -480,6 +482,86 @@ func TestTwoRoundsOfNewScans(t *testing.T) {
 		e.scan("clamav", "CLEAN")
 		e.waits("the finding still counts", "REJECTED")
 	})
+}
+
+// ending takes the scan of a scanner and returns what ends it: with a verdict, with a clean result whose signatures are "old",
+// or as its last attempt, which has "failed".
+func (e env) ending(scanner, how string) func() error {
+	e.Helper()
+	r := result(how)
+	switch how {
+	case "old":
+		r = result("CLEAN")
+		*r.SignatureTime = r.SignatureTime.Add(-72 * time.Hour)
+	case "failed":
+		for range 2 {
+			if _, err := e.Queue.Fail(e.Context(), e.take(scanner), "x", worker); err != nil {
+				e.Fatal(err)
+			}
+		}
+		h := e.take(scanner)
+		return func() error { _, err := e.Queue.Fail(e.Context(), h, "x", worker); return err }
+	}
+	h := e.take(scanner)
+	return func() error { return e.Submit(e.Context(), h, r, worker) }
+}
+
+// Two scans of a file end at the same moment. No result is lost, no scan is added twice, and the file never waits for a scan
+// that does not exist. If the first one decides, the second one comes too late.
+func TestTwoScannersEndTogether(t *testing.T) {
+	type round struct{ clamav, second, want string } // want: the state, the open scans, the number of results
+	first := round{"old", "old", "QUARANTINED clamav second 2"}
+	second := round{"old", "old", "QUARANTINED clamav second 4"}
+	for name, rounds := range map[string][]round{
+		"in time":                   {{"CLEAN", "CLEAN", "PENDING_RELEASE 2"}},
+		"in time in the last round": {first, second, {"CLEAN", "CLEAN", "PENDING_RELEASE 6"}},
+		"no third round":            {first, second, {"old", "old", "INSPECTION_FAILED 6"}},
+		"the first is too old":      {{"old", "CLEAN", "QUARANTINED clamav 2"}},
+		"the second is too old":     {{"CLEAN", "old", "QUARANTINED second 2"}},
+		"the first fails":           {first, {"failed", "CLEAN", "INSPECTION_FAILED 2, too late"}},
+		"the second fails":          {first, {"CLEAN", "failed", "INSPECTION_FAILED 3"}},
+		"malware in the first":      {first, {"MALICIOUS", "CLEAN", "REJECTED 3, too late"}},
+		"malware in the second":     {first, {"old", "MALICIOUS", "REJECTED 4"}},
+		"malware, then a failure":   {{"MALICIOUS", "failed", "REJECTED 1, too late"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t, "clamav, second", "")
+			sub := e.file(nil, "clamav", "second")
+			for i, r := range rounds {
+				ends := []func() error{e.ending("clamav", r.clamav), e.ending("second", r.second)}
+				errs := make([]error, 2)
+				var both sync.WaitGroup
+				// Both have to wait for the file here, so neither has ended before the other one begins. They go on in this order.
+				e.in(func(tx pgx.Tx) error {
+					if _, err := tx.Exec(t.Context(), "SELECT FROM submissions WHERE id = $1 FOR UPDATE", sub); err != nil {
+						return err
+					}
+					for n, end := range ends {
+						both.Go(func() { errs[n] = end() })
+						for limit := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
+							waiting := text(t, e.DB, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+							if time.Now().After(limit) {
+								return fmt.Errorf("%s of %d wait for the file", waiting, n+1)
+							}
+							if waiting == strconv.Itoa(n+1) {
+								break
+							}
+						}
+					}
+					return nil
+				})
+				both.Wait()
+				got := text(t, e.DB, `SELECT concat_ws(' ', state, (SELECT string_agg(scanner, ' ' ORDER BY scanner) FROM jobs WHERE status IN ('waiting', 'running')),
+					(SELECT count(*) FROM evidence)) FROM submissions`)
+				if errors.Is(errs[1], queue.ErrNotHeld) {
+					got, errs[1] = got+", too late", nil
+				}
+				if got != r.want || errs[0] != nil || errs[1] != nil {
+					t.Fatalf("round %d: %s, want %s; %v, %v", i+1, got, r.want, errs[0], errs[1])
+				}
+			}
+		})
+	}
 }
 
 // With malware, there is no new scan: the file is rejected.
