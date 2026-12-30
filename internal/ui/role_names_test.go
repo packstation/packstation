@@ -36,7 +36,7 @@ func TestNamesOfRoles(t *testing.T) {
 	h, _, _ := newUI(t, answers)
 	const night = "night &lt;b&gt;"
 	for path, want := range map[string][]string{
-		"/access":                      {"Auditor Reads the audit trail Uma", "Security officer Changes the policy and the forms Nobody Auditor Custom Uma Local No end", night + " Custom local:team", "rol_gone Uma"},
+		"/access":                      {"Auditor Default Reads the audit trail 1 user", "Security officer Default Changes the policy and the forms Nobody Auditor Custom Release files, Change the policy 1 user", night + " Custom See all files, Release files 1 group and 1 user", "rol_gone 1 user"},
 		"/access/roles/rol_1":          {"Roles " + night + " Custom Edit Assign Role Create a copy Permissions Submissions See all files Release files Assigned to"},
 		"/access/roles/auditor":        {"Roles Auditor Default Reads the audit trail Edit Assign Role Create a copy Permissions Audit Read the audit events Assigned to"},
 		"/access/roles/rol_gone":       {"Roles rol_gone Edit Assigned to"},

@@ -29,7 +29,7 @@ func TestPermissionsOfRoles(t *testing.T) {
 	admin := ask(h, "GET", "/access/roles/admin").Body.String()
 	_, admin, _ = strings.Cut(admin, `id="can"`)
 	hasNot(t, "admin", admin, "t-wait")
-	has(t, "list", text(ask(h, "GET", "/access")), "Desk Custom Nobody Night shift Custom Release own uploads Manage workers Nobody")
+	has(t, "list", text(ask(h, "GET", "/access")), "Desk Custom Upload files Nobody Night shift Custom See all files, Release files, parcels:&lt;b&gt; Release own uploads Manage workers Nobody")
 }
 
 // Every permission of the API has words on the pages.

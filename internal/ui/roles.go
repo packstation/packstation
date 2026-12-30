@@ -30,16 +30,20 @@ func (r role) Assignable() bool { return r.Kind() != "" }
 // Address is the page of the role.
 func (r role) Address() string { return roleAddress(r.ID) }
 
-// Shown are the entries on the page of all roles. Those with the most rights are never cut.
-func (r role) Shown() []grant {
-	if r.Risk || r.ID == "admin" || len(r.Grants) <= shortList {
-		return r.Grants
+// AssignedTo counts who has the role now, for the page of all roles. It is empty if nobody has it.
+func (r role) AssignedTo() string {
+	r.Grants = slices.DeleteFunc(slices.Clone(r.Grants), func(g grant) bool { return g.Expired })
+	who := r.counts()
+	if r.Everyone != nil {
+		who = slices.Insert(who, 0, "Everyone")
 	}
-	return r.Grants[:shortList]
+	return list(who)
 }
 
 // Holders counts who has the role, for a long list.
-func (r role) Holders() string {
+func (r role) Holders() string { return list(r.counts()) }
+
+func (r role) counts() []string {
 	groups, accounts, seen := 0, 0, map[entry]bool{} // somebody can have a role twice, for example with a limit and without
 	for _, g := range r.Grants {
 		if seen[g.holder()] {
@@ -61,7 +65,7 @@ func (r role) Holders() string {
 			parts = append(parts, plural(n.of, n.what))
 		}
 	}
-	return list(parts)
+	return parts
 }
 
 func plural(n int, what string) string {

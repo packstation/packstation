@@ -26,8 +26,8 @@ func TestLongRole(t *testing.T) {
 	}
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: grants(items...)})
 	overview := text(ask(h, "GET", "/access"))
-	has(t, "overview", overview, "rejects and revokes zz No end", "User 08 No end", "Show all 61")
-	hasNot(t, "overview", overview, "User 09")
+	has(t, "overview", overview, "rejects and revokes 1 group and 60 users")
+	hasNot(t, "overview", overview, "User 0", "zz")
 
 	page := ask(h, "GET", "/access/roles/releaser")
 	has(t, "role", text(page), "Edit Assign Role Create a copy Permissions", "Revoke releases Assigned to 1 group and 60 users Name Search", "User 48", "More entries")

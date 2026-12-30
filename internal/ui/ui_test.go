@@ -288,18 +288,36 @@ func TestAccess(t *testing.T) {
 	w := ask(h, "GET", "/access")
 	got := text(w)
 	has(t, "page", got,
-		"Everything, including releasing files, except own uploads ops 31 Dec 2026 Ada Example 1 Dec 2026",
-		"late Expired, 1 Dec 2026, 10:30 CET Set up on the host",
-		"[U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; Local Uploads from b, Team A and Uma No end",
-		"Auditors 0f-ee No end Set up on the host 2 Dec 2026",
-		"Everyone Off",
-		"Changes the policy and the forms Nobody",
-		"new_role ops")
-	hasNot(t, "page", got, "Releases own uploads", "Automatic releases", "Uploads files and sees their own Nobody")
+		"Admin Default Everything, including releasing files, except own uploads 1 group",
+		"Releaser Default Sees files, releases, rejects and revokes 1 user", // the entry of the group has expired
+		"Submitter Default Uploads files and sees their own Nobody",
+		"Security officer Default Changes the policy and the forms Nobody",
+		"new_role 1 group")
+	hasNot(t, "page", got, "Releases own uploads", "Automatic releases", "late", "Expired")
 	hasNot(t, "page", w.Body.String(), "<script>alert", "<dialog")
 	_, main, _ := strings.Cut(w.Body.String(), "<main")
 	hasNot(t, "page", main, "Revoke", `method="post"`, "<button")
-	has(t, "page", w.Body.String(), `<a href="/access/roles/releaser">Releaser</a>`, `<a class="name" href="/access/groups/grp_2">late</a>`, `<a class="name" href="/access/users/u-9">`)
+	has(t, "page", main, `<a class="row-link" href="/access/roles/releaser">`)
+
+	for role, want := range map[string][]string{ // what the list leaves out
+		"admin":    {"ops 31 Dec 2026 Ada Example 1 Dec 2026"},
+		"releaser": {"late Expired, 1 Dec 2026, 10:30 CET Set up on the host", "[U&#43;202E]&lt;script&gt;alert(1)&lt;/script&gt; Local Uploads from b, Team A and Uma No end"},
+		"auditor":  {"Auditors 0f-ee No end Set up on the host 2 Dec 2026"}, "submitter": {"Everyone Off"},
+	} {
+		has(t, role, text(ask(h, "GET", "/access/roles/"+role)), want...)
+	}
+	has(t, "releaser", ask(h, "GET", "/access/roles/releaser").Body.String(), `<a class="name" href="/access/groups/grp_2">late</a>`, `<a class="name" href="/access/users/u-9">`)
+}
+
+func TestAssignedTo(t *testing.T) {
+	all := []string{everyoneCan, g("g-1", "submitter", "ops", ""), g("g-2", "submitter", "ops", `,"expires_at":"2027-02-01T00:00:00Z"`), aUserGrant("g-3", "submitter", "u-3", "Sam", `,"expires_at":"2026-12-01T00:00:00Z"`),
+		aUserGrant("g-4", "submitter", "u-4", "Uma", ""), aUserGrant("g-5", "self_release", "u-4", "Uma", "")}
+	for want, some := range map[string][]string{"Everyone": all[:1], "Everyone, 1 group and 1 user": all[:5], "1 group": all[1:4], "Nobody": all[3:4]} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: grants(some...)})
+		has(t, want, text(ask(h, "GET", "/access")), "Uploads files and sees their own "+want+" Auditor")
+	}
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: grants(all...)})
+	has(t, "extra right", text(ask(h, "GET", "/access")), "Own uploads Releases own uploads without a second review 1 user Admin")
 }
 
 func TestRoleQuestion(t *testing.T) {
