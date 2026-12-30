@@ -210,6 +210,13 @@ curl -s -H "Authorization: Bearer $token" \
 
 To find the files of a person or a group, add `uploaded_by` with at least 2 characters. It is a part of the name or username of the uploader, or of the name or display name of one of their groups at the time of the upload. An email address must be complete.
 
-`GET /api/v1/submissions/counts?releasable=true` returns the number of files in each state. Add `state` to count only the files in one state, or repeat it for several.
+`GET /api/v1/submissions/counts` returns the number of files in each state:
+
+```bash
+curl -s -H "Authorization: Bearer $token" \
+  'http://127.0.0.1:8080/api/v1/submissions/counts?releasable=true&state=PENDING_RELEASE&state=RELEASE_FAILED' | jq
+```
+
+With `releasable=true`, name at least one `state`. Only `RECEIVING`, `QUARANTINED`, `INSPECTING`, `INSPECTION_FAILED`, `EVALUATING`, `PENDING_RELEASE`, `RELEASING` and `RELEASE_FAILED` are possible.
 
 Both requests leave out your own uploads if you don't have the `self_release` role. Add `include_own=true` to include them. `own_upload_reason` says why a file counts as your own upload.

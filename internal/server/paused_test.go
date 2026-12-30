@@ -140,12 +140,12 @@ func TestPausedReleases(t *testing.T) {
 		who             string
 		all, releasable int
 	}{{admin, 2, 2}, {"kim:staff-leads", 2, 2}, {"kim:finance-leads", 0, 0}, {"ada:leads", 2, 0}, {"ada:staff", 0, 0}, {"kim:other", 0, 0}} {
-		for query, want := range map[string]int{"": tt.all, "?releasable=true": tt.releasable} {
+		for query, want := range map[string]int{"": tt.all, "?releasable=true&state=PENDING_RELEASE": tt.releasable} {
 			a := call(t, s, tt.who, "GET", submissions+"/counts"+query, "")
 			if a.Code != 200 || a.body["paused_releases"] != float64(want) {
 				t.Errorf("%s %s: %d %s, want %d", tt.who, query, a.Code, a.Body, want)
 			}
-			if n := len(call(t, s, tt.who, "GET", releases+"?status=paused"+strings.Replace(query, "?", "&", 1), "").items()); n != want {
+			if n := len(call(t, s, tt.who, "GET", releases+"?status=paused"+map[bool]string{true: "&releasable=true"}[query != ""], "").items()); n != want {
 				t.Errorf("%s %s lists %d, want %d", tt.who, query, n, want)
 			}
 		}

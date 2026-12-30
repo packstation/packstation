@@ -218,7 +218,7 @@ func TestListSubmissions(t *testing.T) {
 			t.Errorf("%s, %s first, one at a time: %v, want %s", tt.who, tt.order, got, tt.want)
 		}
 	}
-	for who, want := range map[string][3]float64{admin + "|": {1, 1, 1}, "ada:staff|": {1, 1, 0}, "eve:staff|": {0, 0, 1}, "ada:staff|?releasable=true": {0, 0, 0}, "kim:some|?releasable=true": {0, 0, 1}} {
+	for who, want := range map[string][3]float64{admin + "|": {1, 1, 1}, "ada:staff|": {1, 1, 0}, "eve:staff|": {0, 0, 1}, "kim:some|": {0, 0, 1}} {
 		who, query, _ := strings.Cut(who, "|")
 		a := call(t, h, who, "GET", submissions+"/counts"+query, "")
 		counts, _ := a.body["counts"].(map[string]any)
@@ -228,14 +228,21 @@ func TestListSubmissions(t *testing.T) {
 	}
 	for query, want := range map[string]string{
 		"state=RECEIVING": "map[RECEIVING:1]", "state=RELEASED": "map[RELEASED:0]", "state=CANCELLED&state=QUARANTINED&state=CANCELLED": "map[CANCELLED:1 QUARANTINED:1]",
-		"state=CANCELLED&state=RECEIVING&releasable=true": "map[CANCELLED:1 RECEIVING:0]",
 	} {
-		who := admin
-		if strings.Contains(query, "releasable") {
-			who = "kim:some"
-		}
-		if a := call(t, h, who, "GET", submissions+"/counts?"+query, ""); fmt.Sprint(a.body["counts"]) != want {
+		if a := call(t, h, admin, "GET", submissions+"/counts?"+query, ""); fmt.Sprint(a.body["counts"]) != want {
 			t.Errorf("%s: %s, want %s", query, a.Body, want)
+		}
+	}
+	open := "?releasable=true&state=" + strings.ReplaceAll(openStates, ", ", "&state=")
+	for who, want := range map[string]string{"bob:leads": "map[EVALUATING:0 INSPECTING:0 INSPECTION_FAILED:0 PENDING_RELEASE:0 QUARANTINED:1 RECEIVING:1 RELEASE_FAILED:0 RELEASING:0]", "ada:staff": "map[EVALUATING:0 INSPECTING:0 INSPECTION_FAILED:0 PENDING_RELEASE:0 QUARANTINED:0 RECEIVING:0 RELEASE_FAILED:0 RELEASING:0]"} {
+		if a := call(t, h, who, "GET", submissions+"/counts"+open, ""); fmt.Sprint(a.body["counts"]) != want {
+			t.Errorf("%s can release: %s, want %s", who, a.Body, want)
+		}
+	}
+	for _, query := range []string{"", "&state=RELEASED", "&state=PENDING_RELEASE&state=REJECTED", "&state=CANCELLED", "&state=REVOKED", "&state=EXPIRED", "&include_own=true"} {
+		a := call(t, h, "bob:leads", "GET", submissions+"/counts?releasable=true"+query, "")
+		if expect(t, "counts with releasable"+query, a, 400, "bad_request"); !strings.Contains(a.Body.String(), "possible: RECEIVING, QUARANTINED, INSPECTING, INSPECTION_FAILED, EVALUATING, PENDING_RELEASE, RELEASING, RELEASE_FAILED.") {
+			t.Errorf("the answer does not name the possible states: %s", a.Body)
 		}
 	}
 	for _, query := range []string{"state=released", "state=RELEASED&state=x", "state=", "releasable=yes", "order=oldest"} {
@@ -294,17 +301,16 @@ func TestIncludeOwn(t *testing.T) {
 				}
 			}
 		}
-		n := 0.0
-		for _, count := range call(t, h, tt.who, "GET", submissions+"/counts?releasable=true&include_own=true", "").body["counts"].(map[string]any) {
-			n += count.(float64)
-		}
-		if int(n) != len(strings.Fields(tt.with)) {
-			t.Errorf("%s: %v in the counts, want %q", tt.who, n, tt.with)
+		for query, want := range map[string]string{"": tt.without, "&include_own=true": tt.with} {
+			counts, _ := call(t, h, tt.who, "GET", submissions+"/counts?releasable=true&state=PENDING_RELEASE"+query, "").body["counts"].(map[string]any)
+			if waiting := strings.Fields(strings.ReplaceAll(want, "lee-red", "")); counts["PENDING_RELEASE"] != float64(len(waiting)) {
+				t.Errorf("%s%s: %v in the counts, want %q", tt.who, query, counts, waiting)
+			}
 		}
 	}
 	for _, path := range []string{submissions, submissions + "/counts"} {
 		expect(t, path, call(t, h, "bob:leads", "GET", path+"?include_own=true", ""), 400, "bad_request")
-		expect(t, path, call(t, h, "bob:leads", "GET", path+"?releasable=true&include_own=yes", ""), 400, "bad_request")
+		expect(t, path, call(t, h, "bob:leads", "GET", path+"?releasable=true&state=PENDING_RELEASE&include_own=yes", ""), 400, "bad_request")
 		expect(t, path, call(t, h, "bob:leads", "GET", path+"?include_own=false", ""), 200, "")
 	}
 
