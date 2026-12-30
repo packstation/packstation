@@ -142,7 +142,8 @@ func ask(h http.Handler, method, path string, headers ...string) *httptest.Respo
 	return w
 }
 
-var tags = regexp.MustCompile(`(?s)<svg.*?</svg>|<[^>]*>`)
+// The names of permissions in the API are left out too. TestNamesOfPermissions looks at them.
+var tags = regexp.MustCompile(`(?s)<svg.*?</svg>|<code class="value api">.*?</code>|<[^>]*>`)
 
 // text is what a person reads on the page.
 func text(w *httptest.ResponseRecorder) string {

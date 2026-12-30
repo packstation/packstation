@@ -16,6 +16,14 @@ type permission struct {
 	For    string // the ticked permissions that need this one
 }
 
+// API is the name for automation. It is empty if the page shows nothing else.
+func (p permission) API() string {
+	if p.Text == visible(p.ID) {
+		return ""
+	}
+	return p.ID
+}
+
 type permissions struct {
 	Of  string
 	All []permission

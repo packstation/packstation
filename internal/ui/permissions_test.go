@@ -32,6 +32,24 @@ func TestPermissionsOfRoles(t *testing.T) {
 	has(t, "list", text(ask(h, "GET", "/access")), "Desk Custom Upload files Nobody Night shift Custom See all files, Release files, parcels:&lt;b&gt; Release own uploads Manage workers Nobody")
 }
 
+// The name in the API follows the text wherever permissions are a list. Of a permission that the pages do not know, the name is the text.
+func TestNamesOfPermissions(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{
+		"GET /api/v1/me": anAdmin, listGrants: grants(`{"id":"g-1","role":"rol_1","group":{"id":"grp_1","name":"desk"},"created_at":"2026-12-01T10:00:00Z"}`),
+		"GET /api/v1/roles": roles(aRole("rol_1", "Night shift", "submissions:read", "submissions:reject", "components:manage", "parcels:<b>")),
+	})
+	name := func(id string) string { return `<code class="value api">` + id + `</code>` }
+	const warned = `Release own uploads</span>`
+	form := ask(h, "GET", "/access/roles/new").Body.String()
+	has(t, "form", form, "<span>Withdraw own uploads</span>"+name("submissions:cancel-own"), warned+name("submissions:release-own")+`<span class="help">No second review`)
+	page := ask(h, "GET", "/access/roles/rol_1").Body.String()
+	has(t, "page", page, "<span>See all files</span>"+name("submissions:read"), "Manage workers</span>"+name("components:manage")+"<small>", "parcels:&lt;b&gt;")
+	hasNot(t, "page", page, name("parcels:&lt;b&gt;"))
+	question := ask(h, "GET", "/access/roles/rol_1/edit?"+night("version", "1", "can", "submissions:read,submissions:release-own,components:manage,parcels:<b>", "ask", "yes").Encode()).Body.String()
+	_, question, _ = strings.Cut(question, `id="question"`)
+	has(t, "question", question, warned+name("submissions:release-own")+"<small>", "<span>Reject files</span>"+name("submissions:reject"))
+}
+
 // Every permission of the API has words on the pages.
 func TestWordsForPermissions(t *testing.T) {
 	for _, p := range []access.Permission{
