@@ -17,7 +17,7 @@ trap 'exit 1' TERM INT
 
 if [ -z "${PACKSTATION_TEST_DATABASE_URL:-}" ]; then
   # Nothing has to survive, so do not wait for the disk.
-  id=$(podman run -d -p 127.0.0.1::5432 --memory 1g --tmpfs /var/lib/postgresql/data:size=800m \
+  id=$(podman run -d -p 127.0.0.1::5432 --memory 1g --tmpfs /var/lib/postgresql:size=800m \
     -e POSTGRES_PASSWORD=only-for-tests "$SERVER" -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300)
   tries=0
   # Over TCP: while the image sets itself up, the server listens on its socket only.

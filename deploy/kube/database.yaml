@@ -25,7 +25,7 @@ spec:
         - {name: ident, mountPath: "/etc/postgresql/pg_ident.conf:ro,z"}
         - {name: passwd, mountPath: "/etc/passwd:ro,z"}
         - {name: setup, mountPath: "/docker-entrypoint-initdb.d/setup.sql:ro,z"}
-        - {name: database, mountPath: /var/lib/postgresql/data}
+        - {name: database, mountPath: /var/lib/postgresql}
         - {name: database-socket, mountPath: /var/run/postgresql}
   volumes:
     - {name: hba, hostPath: {path: ../compose/postgres/pg_hba.conf, type: File}}
