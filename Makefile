@@ -11,7 +11,7 @@ GOLANGCILINT_VERSION ?= v2.16.0
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-ldap test-clamav test-signatures test-pages test-compose test-compose-alone test-trial test-kube test-vm test-restore test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve
+.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-ldap test-clamav test-signatures test-pages test-compose test-compose-alone test-trial test-kube test-vm test-restore test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve site-node
 
 all: build
 
@@ -138,10 +138,14 @@ lint:
 api-docs:
 	@scripts/api-docs.sh
 
-## docs: build the documentation site into website/build (needs Node.js 20 or newer)
-docs:
+# npm of an older Node.js stops with an error that does not name the version.
+site-node:
+	@node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || major === 22 && minor < 12) { console.error("The site needs Node.js 22.12 or newer, this is " + process.version); process.exit(1); }'
+
+## docs: build the documentation site into website/build (needs Node.js 22.12 or newer)
+docs: site-node
 	cd website && npm ci --ignore-scripts --no-fund --no-audit && npm run build
 
 ## docs-serve: show the documentation site and reload it after every change
-docs-serve:
+docs-serve: site-node
 	cd website && npm ci --ignore-scripts --no-fund --no-audit && npm start
