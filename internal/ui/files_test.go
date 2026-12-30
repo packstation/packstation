@@ -80,11 +80,11 @@ func TestShowFiles(t *testing.T) {
 
 // The uploader reads who has to do the next step.
 func TestTurn(t *testing.T) {
-	const release, scan, other = "A releaser has to release your file", "A releaser can scan it again", "Someone else has to release your file"
+	const release, scan, other, otherScan = "A releaser has to release your file", "A releaser can scan it again", "Someone else has to release your file", "Someone else has to scan it again"
 	releaser := strings.Replace(aReleaser, `"usr_9"`, `"usr_1"`, 1)
 	for name, c := range map[string]struct {
 		me, state, rest string
-		want            string // none of the three if it is empty
+		want            string // none of the four if it is empty
 	}{
 		"waiting":               {aSubmitter, "PENDING_RELEASE", "", release},
 		"scan failed":           {aSubmitter, "INSPECTION_FAILED", "", scan},
@@ -93,11 +93,11 @@ func TestTurn(t *testing.T) {
 		"waiting, a releaser":   {releaser, "PENDING_RELEASE", `,"own_upload":true`, other},
 		"failed, a releaser":    {releaser, "INSPECTION_FAILED", `,"own_upload":true`, ""}, // has the button
 		"waiting, of others":    {aReleaser, "PENDING_RELEASE", `,"own_upload":false`, ""},
-		"failed, with no right": {strings.Replace(releaser, `"submissions:retry",`, "", 1), "INSPECTION_FAILED", "", scan},
+		"failed, with no right": {strings.Replace(releaser, `"submissions:retry",`, "", 1), "INSPECTION_FAILED", "", otherScan},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneFile: "200 " + sub("sub_1", c.state, "a.bin", c.rest), itsHistory: grants(received, started), itsScans: noGrants, sameContent: noGrants})
 		page := text(ask(h, "GET", "/files/sub_1"))
-		for _, words := range []string{release, scan, other} {
+		for _, words := range []string{release, scan, other, otherScan} {
 			if got := strings.Contains(page, words); got != (words == c.want) {
 				t.Errorf("%s: %q is %t in %s", name, words, got, page)
 			}

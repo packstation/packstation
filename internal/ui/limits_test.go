@@ -74,7 +74,7 @@ func TestUploadsOfAPermission(t *testing.T) {
 	for name, c := range map[string]struct{ me, from, empty string }{
 		"none":        {me(), "", "No file matches"},
 		"of reading":  {me(limitFor("submissions:read", "finance", "bo")), "", "No file matches"},
-		"of own":      {me(limitFor("submissions:release-own", "finance", "bo")), "", "No file that you can release matches"},
+		"of own":      {me(limitFor("submissions:release-own", "finance", "bo")), "", "No file matches"},
 		"of releases": {me(limitFor("submissions:read", "lab", "eve"), limitFor("submissions:release", "finance", "bo")), "Uploads from finance and bo", "No file that you can release matches"},
 		"two, with something in common": {
 			me(limitFor("submissions:release", "finance", "bo"), limitFor("submissions:release", "finance", "eve"), limitFor("submissions:release", "ops", "bo")),
