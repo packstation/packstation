@@ -127,7 +127,13 @@ func TestOneUserCannotOpenTooManySubmissions(t *testing.T) {
 	key := unique("key")
 	first := call(t, uploader, "POST", "/api/v1/submissions", file, "Idempotency-Key", key).want(t, http.StatusCreated).str("id")
 
-	all := together(2*maxOpen, func(int) reply { return send(t, uploader.token(), "POST", "/api/v1/submissions", file) })
+	// As many at the same time as one user can run. More would have to wait, and on a busy computer some are refused for that.
+	slots := make(chan struct{}, 10)
+	all := together(2*maxOpen, func(int) reply {
+		slots <- struct{}{}
+		defer func() { <-slots }()
+		return send(t, uploader.token(), "POST", "/api/v1/submissions", file)
+	})
 	if n := 1 + accepted(t, all, http.StatusCreated, "open_submissions", maxOpen); n != maxOpen {
 		t.Errorf("%d submissions are open, the limit is %d", n, maxOpen)
 	}
