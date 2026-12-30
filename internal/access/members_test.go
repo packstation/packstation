@@ -271,7 +271,7 @@ func TestMostMembers(t *testing.T) {
 
 func TestEveryone(t *testing.T) {
 	db := dbtest.New(t)
-	for _, role := range []string{"releaser", "auditor", "security_officer", "self_release", "automatic_release", Admin, "test:reader", "test:mixed", "test:policy"} {
+	for _, role := range []string{"releaser", "auditor", "security_officer", Admin, "test:reader", "test:mixed", "test:policy", "test:own", "test:automatic"} {
 		if _, err := grant(t, db, NewGrant{Role: role, Group: Everyone}); !errors.Is(err, ErrEveryone) {
 			t.Errorf("%s: %v", role, err)
 		}

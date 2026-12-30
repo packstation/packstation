@@ -96,8 +96,6 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 			return nil, invalid(field{"uploads_from", "Name at least one group or user."})
 		case errors.Is(err, access.ErrUnknownUser):
 			return nil, invalid(field{user, "There is no such user. A user must have used Packstation once."})
-		case errors.Is(err, access.ErrServiceRole):
-			return nil, invalid(field{"role", "A service account cannot have the role self_release or automatic_release."})
 		case errors.Is(err, access.ErrGrantExists):
 			return nil, &problem{status: http.StatusConflict, code: "already_exists", message: "This role is already granted. To change when it ends, delete that grant first."}
 		}

@@ -489,7 +489,7 @@ func TestWhoCanSearch(t *testing.T) {
 	want := map[string]string{"/api/v1/users": "admin auditor releaser submitter", "/api/v1/groups": "admin releaser submitter"}
 	h, _ := newAPI(t)
 	got := map[string][]string{}
-	for _, role := range []string{"admin", "auditor", "releaser", "security_officer", "self_release", "automatic_release", "submitter"} {
+	for _, role := range []string{"admin", "auditor", "releaser", "security_officer", "submitter"} {
 		expect(t, role, call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":%q,"group":%q}`, role, role)), 201, "")
 		for path := range want {
 			if call(t, h, "x:"+role, "GET", path+"?q=ab", "").Code == http.StatusOK {
@@ -658,7 +658,7 @@ func TestUserAccess(t *testing.T) {
 		r := r.(map[string]any)
 		names = append(names, fmt.Sprint(r["id"], " ", len(r["permissions"].([]any))))
 	}
-	if got := strings.Join(names, ", "); got != "submitter 3, releaser 6, auditor 1, security_officer 2, admin 16, self_release 1, automatic_release 1" {
+	if got := strings.Join(names, ", "); got != "submitter 3, releaser 6, auditor 1, security_officer 2, admin 16" {
 		t.Errorf("roles: %s", got)
 	}
 }

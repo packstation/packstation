@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/inspection"
@@ -249,12 +250,11 @@ func TestAutomaticReleasesNeedTheRight(t *testing.T) {
 		t.Errorf("events: %s", refused)
 	}
 
-	s.grant("automatic_release", "alone", "")
-	expect(t, "the right alone", save("eve:alone", byHand), 403, "forbidden")
-	s.grant("automatic_release", "officers", "")
+	automatic := customRole(t, s, access.PolicyManage, access.PolicyAutomaticRelease)
+	s.grant(automatic, "officers", "")
 	expect(t, "with the right", save(who, byHand+"rules: ["+auto+"]\n"), 200, "")
 	expect(t, "take the rule out", save(who, byHand), 200, "")
-	s.exec("DELETE FROM grants WHERE role = 'automatic_release'")
+	s.exec("DELETE FROM grants WHERE role = $1", automatic)
 	expect(t, "without the right again", save(who, byHand+"rules: ["+auto+"]\n"), 403, "automatic_release")
 }
 
@@ -263,10 +263,11 @@ func TestTheRightEndsBeforeTheSave(t *testing.T) {
 	const who = "olga:officers"
 	s := newScanning(t)
 	s.grant("security_officer", "officers", "")
-	s.grant("automatic_release", "officers", "")
+	automatic := customRole(t, s, access.PolicyManage, access.PolicyAutomaticRelease)
+	s.grant(automatic, "officers", "")
 	version := text(call(t, s, admin, "GET", policyPath, ""), "version")
 	document := byHand + "rules: [{name: yes, from: {groups: [staff]}, to: {groups: [staff], destinations: [central]}, action: release}]\n"
-	r := httptest.NewRequestWithContext(t.Context(), "PUT", policyPath+"?replaces="+version, &late{strings.NewReader(document), func() { s.exec("DELETE FROM grants WHERE role = 'automatic_release'") }})
+	r := httptest.NewRequestWithContext(t.Context(), "PUT", policyPath+"?replaces="+version, &late{strings.NewReader(document), func() { s.exec("DELETE FROM grants WHERE role = $1", automatic) }})
 	r.Header.Set("Authorization", "Bearer "+who)
 	a := answer{ResponseRecorder: httptest.NewRecorder()}
 	s.ServeHTTP(a.ResponseRecorder, r)

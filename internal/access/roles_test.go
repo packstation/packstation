@@ -3,7 +3,6 @@ package access_test
 import (
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -170,12 +169,14 @@ func TestWhatACustomRoleCanBe(t *testing.T) {
 		{"a name that exists", NewRole{Name: "NIGHT shift", Permissions: read}, "name"},
 		{"the ID of a default role", NewRole{Name: "security_officer", Permissions: read}, "name"},
 		{"the name of a default role", NewRole{Name: "SECURITY OFFICER", Permissions: read}, "name"},
-		{"the name of an extra right", NewRole{Name: "own uploads", Permissions: read}, "name"},
 		{"the same name in other characters", NewRole{Name: "\uff21dmin", Permissions: read}, "name"},
 		{"a long description", NewRole{Name: "Readers", Description: strings.Repeat("a", 501), Permissions: read}, "description"},
 		{"no permission", NewRole{Name: "Readers"}, "permissions"},
 		{"an unknown permission", NewRole{Name: "Readers", Permissions: []Permission{"files:eat"}}, "permissions"},
 		{"access:manage", NewRole{Name: "Readers", Permissions: []Permission{AccessManage}}, "permissions"},
+		// They would have an effect later, together with another role.
+		{"only own uploads", NewRole{Name: "Readers", Permissions: []Permission{SubmissionsReleaseOwn}}, "permissions"},
+		{"only automatic releases", NewRole{Name: "Readers", Permissions: []Permission{PolicyAutomaticRelease}}, "permissions"},
 		{"everything at once", NewRole{Name: "admin", Description: "\t", Permissions: []Permission{SubmissionsRelease}}, "name description permissions"},
 	} {
 		err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
@@ -350,204 +351,12 @@ func TestGrantInTheWay(t *testing.T) {
 	}
 }
 
-// A change of a role must not leave an extra right behind, and must not wake up an old one.
-func TestExtraRightAfterAChangeOfTheRole(t *testing.T) {
-	db := dbtest.New(t)
-	past := time.Now().Add(-time.Hour)
-	limit := &Limit{Groups: []string{"lab"}}
-	reads := []Permission{SubmissionsRead}
-	releases := append(slices.Clone(reads), SubmissionsRelease, ReleasesRead)
-	both := append(slices.Clone(releases), SubmissionsReleaseOwn)
-	audits := append(slices.Clone(reads), AuditRead)
-	releasesToo := append(slices.Clone(audits), SubmissionsRelease, ReleasesRead)
-	const night, own = "night", "self_release"
-	remove, erase, releaser := "remove", "delete", "releaser"
-	for i, tt := range []struct {
-		what   string
-		before []Permission
-		grants []NewGrant // all to one group, in this order. The role "night" is the custom one. Those with an end end after all are given.
-		after  []Permission
-		then   string // what happens instead of a change
-		gone   bool   // self_release
-	}{
-		{"release is taken out", releases, []NewGrant{{Role: night}, {Role: own}}, reads, "", true},
-		{"with a limit and without", releases, []NewGrant{{Role: night}, {Role: night, Limit: limit}, {Role: own}}, reads, "", true},
-		{"one of the two has ended", releases, []NewGrant{{Role: night}, {Role: night, Limit: limit, ExpiresAt: &past}, {Role: own}}, reads, "", true},
-		{"the grant has ended", releases, []NewGrant{{Role: night, ExpiresAt: &past}, {Role: own}}, reads, "", true},
-		{"a releaser too", releases, []NewGrant{{Role: night}, {Role: releaser}, {Role: own}}, reads, "", false},
-		{"something else is taken out", releasesToo, []NewGrant{{Role: night}, {Role: own}}, releases, "", false},
-		{"release-own is taken out", both, []NewGrant{{Role: night}, {Role: own}}, releases, "", true},
-		{"release-own is taken out, a releaser too", both, []NewGrant{{Role: night}, {Role: releaser}, {Role: own}}, releases, "", false},
-		{"release-own is taken out, a releaser before", both, []NewGrant{{Role: night}, {Role: releaser, ExpiresAt: &past}, {Role: own}}, releases, "", true},
-		{"both are taken out", both, []NewGrant{{Role: night}, {Role: own}}, reads, "", true},
-		{"release is added, a releaser before", reads, []NewGrant{{Role: releaser, ExpiresAt: &past}, {Role: own}, {Role: night}}, releases, "", true},
-		{"release is added, a releaser before, the role has ended", reads, []NewGrant{{Role: releaser, ExpiresAt: &past}, {Role: own}, {Role: night, ExpiresAt: &past}}, releases, "", true},
-		{"release is added, it came first", reads, []NewGrant{{Role: own}, {Role: night}}, releases, "", false},
-		{"audit is added to a role that has ended", releases, []NewGrant{{Role: night, ExpiresAt: &past}, {Role: own}}, releasesToo, "", false},
-		{"release-own is added", releases, []NewGrant{{Role: night}, {Role: own}}, both, "", true},
-		{"the grant is removed", both, []NewGrant{{Role: night}, {Role: own}}, nil, remove, true},
-		{"the grant is removed, a releaser too", both, []NewGrant{{Role: night}, {Role: releaser}, {Role: own}}, nil, remove, false},
-		{"the role is deleted after it has ended", releases, []NewGrant{{Role: night, ExpiresAt: &past}, {Role: own}}, nil, erase, true},
-		{"the role is deleted after it has ended, both", both, []NewGrant{{Role: night, ExpiresAt: &past}, {Role: own}}, nil, erase, true},
-	} {
-		group := fmt.Sprint("g", i)
-		r := newCustomRole(t, db, fmt.Sprint("r", i), tt.before...)
-		var first string
-		var ended []string
-		for _, n := range tt.grants {
-			end := n.ExpiresAt != nil
-			n.Group, n.ExpiresAt = group, nil
-			if n.Role == night {
-				n.Role = r.ID
-			}
-			g := mustGrant(t, db, n)
-			if first == "" {
-				first = g.ID
-			}
-			if end {
-				ended = append(ended, g.ID)
-			}
-		}
-		// It ended after self_release was given: otherwise it would prove nothing.
-		if _, err := db.Exec(t.Context(), "UPDATE grants SET expires_at = clock_timestamp() WHERE id = ANY ($1)", ended); err != nil {
-			t.Fatal(err)
-		}
-		mustGrant(t, db, NewGrant{Role: own, Group: "neighbour" + group})
-		var err error
-		switch tt.then {
-		case remove:
-			err = RemoveGrant(t.Context(), db, first, operator)
-		case erase:
-			err = deleteRole(t, db, r.ID)
-		default:
-			_, err = setPermissions(t, db, r, tt.after...)
-		}
-		if err != nil {
-			t.Fatalf("%s: %v", tt.what, err)
-		}
-		grants, err := ListGrants(t.Context(), db, nil, 1000)
-		if err != nil {
-			t.Fatal(err)
-		}
-		has := func(group string) bool {
-			return slices.ContainsFunc(grants, func(g Grant) bool { return g.Role == own && g.Group.Name == group })
-		}
-		if has(group) == tt.gone || !has("neighbour"+group) {
-			t.Errorf("%s: self_release is gone: %v, want %v; the neighbour has it: %v", tt.what, !has(group), tt.gone, has("neighbour"+group))
-		}
-	}
-
-	// The same rule for a single user.
-	ada := identify(t, db, auth.Token{Subject: "ada"})
-	r := newCustomRole(t, db, "user", releases...)
-	mustGrant(t, db, NewGrant{Role: r.ID, UserID: ada.ID})
-	mustGrant(t, db, NewGrant{Role: own, UserID: ada.ID})
-	if _, err := setPermissions(t, db, r, reads...); err != nil {
-		t.Fatal(err)
-	}
-	if e := lastEvents(t, db, 2); e[0].Action != "role.update" || e[1].Action != "grant.delete" || e[1].Details["role"] != own {
-		t.Errorf("a user: events: %+v", e)
-	}
-
-	// The same rule for automatic releases.
-	r = newCustomRole(t, db, "policy", PolicyManage)
-	mustGrant(t, db, NewGrant{Role: r.ID, Group: "p"})
-	mustGrant(t, db, NewGrant{Role: "automatic_release", Group: "p"})
-	if _, err := setPermissions(t, db, r, FormsManage); err != nil {
-		t.Fatal(err)
-	}
-	if e := lastEvents(t, db, 2); e[0].Action != "role.update" || e[1].Action != "grant.delete" || e[1].Details["role"] != "automatic_release" {
-		t.Errorf("events: %+v", e)
-	}
-}
-
-// One question for everybody finds the same as one for each user and group, which is simpler to read.
-func TestLeftoversOfManyAtOnce(t *testing.T) {
-	db := dbtest.New(t)
-	const people = 40
-	dbtest.AsOwner(t, db, "INSERT INTO users (id, issuer, subject, name) SELECT 'x' || i, 'https://sso', i, i FROM generate_series(1, $1) i", people)
-	dbtest.AsOwner(t, db, "INSERT INTO groups (id, name, seen) SELECT 'grp_' || i, 'x' || i, true FROM generate_series(1, $1) i", people) // the same names as the users
-	random := rand.New(rand.NewPCG(1, 2))                                                                                                 //nolint:gosec // the same in each run
-	roles := []string{"self_release", "releaser", "auditor", "security_officer", "test:own"}
-	var users, groups []string
-	for i := range people {
-		users, groups = append(users, fmt.Sprint("x", i+1)), append(groups, fmt.Sprint("x", i+1))
-	}
-	found, asked := 0, 0
-	for round := range 20 {
-		if _, err := db.Exec(t.Context(), "DELETE FROM grants"); err != nil {
-			t.Fatal(err)
-		}
-		for i := range 250 {
-			name := fmt.Sprint("x", 1+random.IntN(people))
-			user, group := &name, (*string)(nil)
-			if random.IntN(2) == 0 {
-				user, group = nil, &name
-			}
-			from := time.Duration(random.IntN(100)) * time.Hour
-			var end *time.Time
-			if random.IntN(2) == 0 {
-				at := time.Now().Add(-from + time.Duration(1+random.IntN(150))*time.Hour)
-				end = &at
-			}
-			if _, err := db.Exec(t.Context(), "INSERT INTO grants (id, role, user_id, group_name, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)",
-				fmt.Sprint("grt_", i), roles[random.IntN(len(roles))], user, group, time.Now().Add(-from), end); err != nil {
-				t.Fatal(err)
-			}
-		}
-		proves, keeps := []string{"releaser", "test:own"}, []string{"releaser"}
-		if round%2 == 0 {
-			keeps = []string{"auditor", "releaser"}
-		}
-		removed := fmt.Sprint("grt_", random.IntN(250))
-		var one, all []string
-		err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
-			for i := range 2 * people {
-				user, group := "", ""
-				if i < people {
-					user = users[i]
-				} else {
-					group = groups[i-people]
-				}
-				rows, err := tx.Query(t.Context(), `
-					WITH own AS (SELECT *, coalesce(expires_at, 'infinity') AS until FROM grants WHERE coalesce(user_id, '') = $4 AND coalesce(group_name, '') = $5)
-					SELECT id FROM own s WHERE role = $1 AND until > clock_timestamp()
-						AND EXISTS (SELECT FROM own WHERE role = ANY ($2) AND until > s.created_at)
-						AND NOT EXISTS (SELECT FROM own WHERE role = ANY ($3) AND until > clock_timestamp() AND id <> $6)`, "self_release", proves, keeps, user, group, removed)
-				if err != nil {
-					return err
-				}
-				ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-				if err != nil {
-					return err
-				}
-				one = append(one, ids...)
-			}
-			all, err = Leftover(t.Context(), tx, "self_release", proves, keeps, users, groups, removed)
-			return err
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		slices.Sort(one)
-		slices.Sort(all)
-		if !slices.Equal(one, all) {
-			t.Errorf("round %d: one by one %q, all at once %q", round, one, all)
-		}
-		found, asked = found+len(all), asked+250/len(roles)
-	}
-	if found == 0 || found > asked/2 {
-		t.Errorf("%d of about %d are left over, so this compares little", found, asked)
-	}
-}
-
 // Every removed grant has its event, and they come before that of the role.
 func TestDeleteARoleWithEndedGrants(t *testing.T) {
 	db := dbtest.New(t)
 	r := newCustomRole(t, db, "Night shift", SubmissionsRead, SubmissionsRelease, ReleasesRead)
 	mustGrant(t, db, NewGrant{Role: r.ID, Group: "a"})
 	mustGrant(t, db, NewGrant{Role: r.ID, Group: "b"})
-	mustGrant(t, db, NewGrant{Role: "self_release", Group: "b"})
 	if _, err := db.Exec(t.Context(), "UPDATE grants SET expires_at = clock_timestamp() WHERE role = $1", r.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -555,11 +364,11 @@ func TestDeleteARoleWithEndedGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, e := range lastEvents(t, db, 4) {
+	for _, e := range lastEvents(t, db, 3) {
 		name, _ := e.Details["role_name"].(string)
 		got = append(got, e.Action+" "+name)
 	}
-	if want := "role.delete Night shift, grant.delete , grant.delete Night shift, grant.delete Night shift"; strings.Join(got, ", ") != want {
+	if want := "role.delete Night shift, grant.delete Night shift, grant.delete Night shift"; strings.Join(got, ", ") != want {
 		t.Errorf("events: %q, want %q", got, want)
 	}
 	if grants, err := ListGrants(t.Context(), db, nil, 10); err != nil || len(grants) != 0 {

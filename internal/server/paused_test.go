@@ -150,7 +150,7 @@ func TestPausedReleases(t *testing.T) {
 			}
 		}
 	}
-	s.grant("self_release", "self", "")
+	s.grant(s.ownRole(), "self", "")
 	for who, want := range map[string]bool{"bob:leads": true, "kim:staff-leads": true, "ada:leads": false, "ada:leads,self": true, admin: true, "eve:staff": false} {
 		if a := call(t, s, who, "GET", releases+"/"+good, ""); a.Code != 200 || a.body["status"] != "paused" || a.body["confirmable"] != want || a.body["downloadable"] != false {
 			t.Errorf("%s: %d %s, want confirmable %t", who, a.Code, a.Body, want)
@@ -280,13 +280,13 @@ func TestRestoreWithAWrongClock(t *testing.T) {
 // The permission for own uploads ends while the request arrives.
 func TestRightsEndDuringAConfirmation(t *testing.T) {
 	for name, tt := range map[string]struct{ who, group, problem string }{
-		"self_release":       {"ada:leads,self", "self", "own_upload"},
+		"for own uploads":    {"ada:leads,self", "self", "own_upload"},
 		"the role":           {"kim:temps", "temps", "forbidden"},
 		"only for this file": {"kim:temps,few", "temps", "forbidden"}, // the releaser of another group still has the permission
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newScanning(t)
-			s.grant("self_release", "self", "")
+			s.grant(s.ownRole(), "self", "")
 			s.grant("releaser", "temps", "")
 			s.grant("releaser", "few", `,"uploads_from":{"groups":["other"]}`)
 			id, _ := s.publish("a", "1", toStaff, "")
@@ -339,7 +339,7 @@ func TestGroupOfAPausedRelease(t *testing.T) {
 // An own upload that is confirmed with a reason, and a release that ends while it is paused.
 func TestConfirmOwnUploadAndExpired(t *testing.T) {
 	s := newScanning(t)
-	s.grant("self_release", "self", "")
+	s.grant(s.ownRole(), "self", "")
 	own, _ := s.publish("own", "1", toStaff, "")
 	over, _ := s.publish("over", "2", toStaff, "")
 	if got := s.finish(s.restore()); got != "2 0" {

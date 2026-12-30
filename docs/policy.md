@@ -2,7 +2,7 @@
 
 The policy decides what happens to a file after its scan: it is rejected, released, or waits in [Shipments](release-queue.md) for a releaser. It is a YAML document. Packstation keeps every version.
 
-To change the policy, you need the `security_officer` or `admin` role. If the document contains a rule with `action: release`, a security officer also needs [`automatic_release`](roles.md), even if the rule was there before.
+To change the policy, you need the `security_officer` or `admin` role. If the document contains a rule with `action: release`, a security officer also needs the permission [`policy:automatic-release`](roles.md#automatic-releases), even if the rule was there before.
 
 ## Settings
 
@@ -138,7 +138,7 @@ The draft only exists on this page. If you leave the page, it is lost. If anothe
 
 | Response | What to do |
 |---|---|
-| `403 automatic_release` | The document has a rule with `action: release`, and you don't have the `automatic_release` or `admin` role. Nothing was saved. |
+| `403 automatic_release` | The document has a rule with `action: release`, and you don't have the permission [`policy:automatic-release`](roles.md#automatic-releases). Nothing was saved. |
 | `409 policy_outdated` | Another user saved a version in the meantime. Start again with step 1. |
 | `422 invalid` | Fix the problems in `fields`. The current policy stays in force. |
 | `503 unavailable` | Nothing was saved. Try again. |

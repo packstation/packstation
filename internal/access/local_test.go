@@ -118,13 +118,13 @@ func TestOwnUploadOfAnotherAccount(t *testing.T) {
 	if f, _ := ReadFile(t.Context(), db, "then:provider"); u.CanOn(f, SubmissionsCancelOwn, SubmissionsReadOwn) || slices.Contains(u.Groups, "team") || slices.Contains(u.Groups, "local:desk") {
 		t.Errorf("rights of the other account: %+v", u)
 	}
-	if _, err := grant(t, db, NewGrant{Role: "self_release", UserID: two}); err != nil {
+	if _, err := grant(t, db, NewGrant{Role: "test:release-own", UserID: two}); err != nil {
 		t.Fatal(err)
 	}
 	if f, _ := ReadFile(t.Context(), db, "then:provider"); !identifyLocal(t, db, two).CanRelease(f) || !strings.Contains(releasable(t, db, identifyLocal(t, db, two)), "then:provider") {
-		t.Error("with self_release, the upload of the other account cannot be released")
+		t.Error("with the permission, the upload of the other account cannot be released")
 	} else if !identifyLocal(t, db, two).OwnUpload(f) {
-		t.Error("with self_release, the upload of the other account does not count as an own one")
+		t.Error("with the permission, the upload of the other account does not count as an own one")
 	}
 }
 

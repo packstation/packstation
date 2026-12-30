@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -48,6 +50,24 @@ func (s scanning) value(sql string, args ...any) (v string) {
 func (s scanning) grant(role, group, more string) {
 	s.Helper()
 	expect(s.T, "grant "+role, call(s.T, s, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":%q,"group":%q%s}`, role, group, more)), 201, "")
+}
+
+// ownRole returns the ID of a new role with the permissions of a releaser and the one for own uploads.
+func (s scanning) ownRole() string {
+	s.Helper()
+	return customRole(s.T, s, access.SubmissionsRead, access.SubmissionsRelease, access.SubmissionsReject, access.SubmissionsReleaseOwn, access.ReleasesRead, access.ReleasesRevoke)
+}
+
+// customRole returns the ID of a new custom role with these permissions.
+func customRole(t *testing.T, h http.Handler, permissions ...access.Permission) string {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"name": rand.Text(), "permissions": permissions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := call(t, h, admin, "POST", "/api/v1/roles", string(body))
+	expect(t, "a role", a, 201, "")
+	return text(a, "id")
 }
 
 // waiting uploads a file of ada that has this verdict.
@@ -363,7 +383,7 @@ func TestReleaseOutdated(t *testing.T) {
 // An own upload is about who uploaded the file, not about who gets it.
 func TestReleaseOfAnOwnUpload(t *testing.T) {
 	s := newScanning(t)
-	s.grant("self_release", "self", "")
+	s.grant(s.ownRole(), "self", "")
 	s.reasonOptional()
 	own := s.waiting("CLEAN")
 	refused := func(who, id, audience string) {
@@ -378,7 +398,6 @@ func TestReleaseOfAnOwnUpload(t *testing.T) {
 	refused("ada:staff,leads", own, toStaff) // they are in the audience, but only through their group
 	refused("ada:leads", own, `{"groups":["leads"]}`)
 	refused("ada:admins", own, `{"uploader":true}`)
-	expect(t, "the role for own uploads alone", s.release("ada:staff,self", own, toStaff, `,"reason":"Urgent"`), 403, "forbidden")
 	if a := s.release("ada:leads,self", own, toStaff, noReason); a.Code != 422 || fieldsOf(a) != "reason" {
 		t.Errorf("without a reason: %d %s", a.Code, a.Body)
 	}
@@ -447,7 +466,7 @@ func TestRightsEndDuringTheRequest(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newScanning(t)
 			s.grant("releaser", "some", `,"uploads_from":{"groups":["staff"]}`)
-			s.grant("self_release", "self", "")
+			s.grant(s.ownRole(), "self", `,"uploads_from":{"groups":["staff"]}`)
 			id := s.waiting("CLEAN")
 			call(t, s, tt.who, "GET", "/api/v1/me", "")
 			body := fmt.Sprintf(`{"evaluation_id":%q,"audience":%s,"reason":"Urgent"}`, s.evaluation(id), toStaff)
@@ -653,7 +672,7 @@ func TestNewResultWhileAFileWaits(t *testing.T) {
 func TestHiddenIsLikeMissing(t *testing.T) {
 	s := newScanning(t)
 	s.grant("releaser", "some", `,"uploads_from":{"groups":["finance"]}`)
-	s.grant("self_release", "self", "")
+	s.grant(s.ownRole(), "self", `,"uploads_from":{"groups":["finance"]}`)
 	waiting, releasing := s.waiting("CLEAN"), s.waiting("CLEAN")
 	expect(t, "release", s.release("bob:leads", releasing, toStaff, ""), 202, "")
 	comparable := func(a answer) string {

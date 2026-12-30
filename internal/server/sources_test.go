@@ -31,7 +31,7 @@ func (s scanning) source(claim any) { // of the replaced provider
 // with the new account.
 func TestReleaseAfterAnotherProvider(t *testing.T) {
 	s := newScanning(t)
-	s.grant("self_release", "self", "")
+	s.grant(s.ownRole(), "self", "")
 	s.reasonOptional()
 	first, second := s.waiting("CLEAN"), s.waiting("CLEAN")
 	paused, _ := s.publish("paused", "data", toStaff, noReason)
@@ -53,7 +53,7 @@ func TestReleaseAfterAnotherProvider(t *testing.T) {
 		}
 		a := s.release(who, first, toStaff, `,"reason":"Checked"`)
 		expect(t, who, a, 403, "own_upload")
-		if !strings.Contains(a.Body.String(), "since the identity provider was removed or changed. Releasing this file requires the `self_release` role.") {
+		if !strings.Contains(a.Body.String(), "since the identity provider was removed or changed. Releasing this file requires the permission `submissions:release-own`.") {
 			t.Errorf("%s: %s", who, a.Body)
 		}
 		event := call(t, s, admin, "GET", "/api/v1/events?result=refused&submission_id="+first+"&limit=1", "").items()[0].(map[string]any)

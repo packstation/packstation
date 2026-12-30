@@ -61,7 +61,7 @@ func TestWhoCanRelease(t *testing.T) {
 	for _, n := range []NewGrant{
 		{Role: "releaser", Group: "all"},
 		{Role: "releaser", Group: "finance-leads", Limit: &Limit{Groups: []string{"finance"}}},
-		{Role: "self_release", Group: "self"},
+		{Role: "test:release-own", Group: "self"},
 		{Role: Admin, Group: "admins"},
 	} {
 		if _, err := grant(t, db, n); err != nil {
@@ -239,16 +239,14 @@ func TestServiceAccountCannotRelease(t *testing.T) {
 		return err
 	})
 	for _, n := range []NewGrant{
-		{Role: Admin, UserID: a.ID}, {Role: "releaser", UserID: a.ID}, {Role: "releaser", Group: "local:robots"}, {Role: "self_release", Group: "local:robots"},
+		{Role: Admin, UserID: a.ID}, {Role: "releaser", UserID: a.ID}, {Role: "releaser", Group: "local:robots"}, {Role: "test:release-own", Group: "local:robots"},
 	} {
 		if _, err := grant(t, db, n); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, role := range []string{"self_release", "automatic_release"} {
-		if _, err := grant(t, db, NewGrant{Role: role, UserID: a.ID}); err != ErrServiceRole { //nolint:errorlint // it has to be this one
-			t.Errorf("%s: %v", role, err)
-		}
+	if _, err := grant(t, db, NewGrant{Role: newCustomRole(t, db, "own", SubmissionsRead, SubmissionsRelease, ReleasesRead, SubmissionsReleaseOwn).ID, UserID: a.ID}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
 		VALUES ('ada', $1, '{}', 'f', '{central}', now(), 'PENDING_RELEASE', now())`, ada); err != nil {
@@ -286,7 +284,7 @@ func TestServiceAccountCannotRelease(t *testing.T) {
 	}
 }
 
-// Only an admin role lets a service account save a policy with automatic releases, not the extra right of one of its groups.
+// Only an admin role lets a service account save a policy with automatic releases, not a custom role with the permission.
 func TestServiceAndAutomaticReleases(t *testing.T) {
 	db := dbtest.New(t)
 	ada := identify(t, db, auth.Token{Subject: "ada"}).ID
@@ -303,7 +301,8 @@ func TestServiceAndAutomaticReleases(t *testing.T) {
 		want bool
 	}{
 		{NewGrant{Role: "security_officer", UserID: a.ID}, false},
-		{NewGrant{Role: "automatic_release", Group: "local:robots"}, false},
+		{NewGrant{Role: newCustomRole(t, db, "automatic", PolicyManage, PolicyAutomaticRelease).ID, UserID: a.ID}, false},
+		{NewGrant{Role: "test:automatic", Group: "local:robots"}, false},
 		{NewGrant{Role: Admin, Group: "local:robots"}, true},
 	} {
 		if _, err := grant(t, db, tt.n); err != nil {

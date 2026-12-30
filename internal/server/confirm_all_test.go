@@ -81,7 +81,7 @@ func TestConfirmAll(t *testing.T) {
 
 	// Again: only what is left. An own upload needs the same permission as always.
 	s.confirmAll(admin, at, "0 1 1")
-	s.grant("self_release", "self", "")
+	s.grant(s.ownRole(), "self", "")
 	s.confirmAll(admin+",self", at, "1 1 0")
 	if got := s.confirmed(); !strings.Contains(got, ids["own"]+" root Compared true") {
 		t.Errorf("events: %s", got)

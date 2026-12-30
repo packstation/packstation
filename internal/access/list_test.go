@@ -72,7 +72,7 @@ func TestListsAndOverviewAgree(t *testing.T) {
 	for _, n := range []NewGrant{
 		{Role: "releaser", Group: "leads", Limit: &Limit{Groups: []string{"lab"}}},
 		{Role: "releaser", Group: "local:team", Limit: &Limit{Users: []string{ids["ada"]}}, ExpiresAt: &soon},
-		{Role: "auditor", Group: "local:direct"}, {Role: "submitter", Group: Everyone}, {Role: "self_release", UserID: ids["ada"]}, {Role: Admin, UserID: ids["robot"]},
+		{Role: "auditor", Group: "local:direct"}, {Role: "submitter", Group: Everyone}, {Role: "test:release-own", UserID: ids["ada"]}, {Role: Admin, UserID: ids["robot"]},
 		{Role: "security_officer", Group: "leads", ExpiresAt: &past}, {Role: Admin, Group: "other"}, {Role: "auditor", UserID: ids["jane"]},
 	} {
 		if _, err := grant(t, db, n); err != nil {

@@ -56,9 +56,6 @@ func TestServiceAccount(t *testing.T) {
 	}
 	expect(t, "no role", call(t, h, value, "GET", "/api/v1/grants", ""), 403, "forbidden")
 	expect(t, "grant", call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":"auditor","user_id":%q}`, id)), 201, "")
-	for _, role := range []string{"self_release", "automatic_release"} {
-		expect(t, role, call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":%q,"user_id":%q}`, role, id)), 422, "invalid")
-	}
 	seen := call(t, h, value, "GET", "/api/v1/events?result=refused", "")
 	expect(t, "with the role", seen, 200, "")
 	if e := seen.items()[0].(map[string]any); e["client_id"] != token || fmt.Sprint(e["actor"]) != fmt.Sprintf("map[id:%s name:build-server source:service type:user username:<nil>]", id) {
@@ -475,7 +472,7 @@ func TestConfirmServiceAccount(t *testing.T) {
 			t.Errorf("%s: %v %v", what, f["own_upload"], f["own_upload_reason"])
 		}
 		a := s.release("bob:leads", file, toStaff, reason)
-		if expect(t, what, a, 403, "own_upload"); !strings.Contains(a.Body.String(), "The service account wasn't confirmed when this file was uploaded. Releasing this file requires the `self_release` role.") {
+		if expect(t, what, a, 403, "own_upload"); !strings.Contains(a.Body.String(), "The service account wasn't confirmed when this file was uploaded. Releasing this file requires the permission `submissions:release-own`.") {
 			t.Errorf("%s: %s", what, a.Body)
 		}
 	}

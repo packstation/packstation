@@ -708,8 +708,6 @@ paths:
         Everybody who has the role gets the new permissions with their next request.
 
         If a grant of the role doesn't allow the change, you get `grant_in_the_way`, and `grant` is the first of them. `reason` is `everyone` if the role is granted to `local:everyone` and gets a permission that this group can't have, or `limit` if the grant has `uploads_from` and the role would have no permission that can be limited.
-
-        If the change adds or removes `submissions:release` or `submissions:release-own`, the `self_release` grant of everybody who has the role is deleted, unless another role of theirs still needs it. It stays if they never had a role that can release at the same time as `self_release`, and it works as soon as the role can release. The same applies to `policy:manage`, `policy:automatic-release` and `automatic_release`.
       x-permission: access:manage
       parameters:
         - name: replaces
@@ -2670,7 +2668,7 @@ paths:
       tags: [Grants]
       operationId: createGrant
       summary: Give a role to a group or a user
-      description: Prefer groups. A grant to a user is meant for automation whose tokens carry no groups. The user must have used Packstation once, for example with `GET /api/v1/me`. If a `self_release` or `automatic_release` grant is left from an expired role, it is deleted when the role or the right itself is granted again.
+      description: Prefer groups. A grant to a user is meant for automation whose tokens carry no groups. The user must have used Packstation once, for example with `GET /api/v1/me`.
       x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -2704,7 +2702,7 @@ paths:
       tags: [Grants]
       operationId: deleteGrant
       summary: Take a role away
-      description: Takes effect with the next request. With the last grant of a role that can release, such as `releaser` or `admin`, the `self_release` grant of the group or user is deleted too, also if the last grant has already expired. The same applies to `automatic_release` and the last grant of a role that can change the policy, such as `security_officer`.
+      description: Takes effect with the next request.
       x-permission: access:manage
       responses:
         "204":
@@ -3313,7 +3311,7 @@ components:
       description: |
         Who is responsible for the account, at least one user or group. They are the people to ask when something is wrong.
 
-        They cannot release files that the account uploads, unless they have the role `self_release`.
+        They cannot release files that the account uploads, unless they have the permission `submissions:release-own`.
       additionalProperties: false
       properties:
         groups:
@@ -4514,9 +4512,7 @@ components:
         - `releaser`: reads all submissions, releases, rejects and revokes
         - `auditor`: reads the audit trail
         - `security_officer`: changes the policy, the compliance form and the questions for releasers
-        - `admin`: everything except releasing own uploads
-        - `self_release`: may release own uploads, together with a role that has `submissions:release`
-        - `automatic_release`: may save a policy with automatic releases, together with a role that has `policy:manage`. Admins don't need it.
+        - `admin`: everything except releasing own uploads. This requires a custom role with `submissions:release-own`
       examples: [releaser, rol_4Tz8wK1nYb6R]
 
     RoleInfo:

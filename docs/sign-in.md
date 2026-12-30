@@ -39,7 +39,7 @@ See [Configuration](configuration.md#sign-in) for all settings.
 
 Choose `issuer` and `userIdClaim` before the first sign-in:
 
-- **After a change of `userIdClaim`,** each user gets a new account at the next sign-in. Roles granted to a group still apply. Grant roles to single users again, and block users again who were blocked. Files that were uploaded with the old accounts can only be released with the `self_release` role.
+- **After a change of `userIdClaim`,** each user gets a new account at the next sign-in. Roles granted to a group still apply. Grant roles to single users again, and block users again who were blocked. Files that were uploaded with the old accounts can only be released with the permission [`submissions:release-own`](roles.md#own-uploads).
 - **After a change of `issuer`,** users of the provider can't sign in, and the log shows both issuers. Local users and service accounts still work. If it's the same provider with a new URL, [move the users](#change-the-address-of-the-provider). For another provider, see [Change to another provider](#change-to-another-provider).
 
 ### Tokens without groups
@@ -185,7 +185,7 @@ After the restart, you can grant roles to groups such as `external:uploaders`, a
 
 If the issuer or the prefix doesn't match the database, or if Packstation already has groups with the prefix of a new provider, users of this provider can't sign in. The log shows the reason and the expected value. All other users can still work.
 
-**If you remove a provider** from the configuration, its users can't sign in, and their sessions and tokens don't work. Files that they uploaded can only be released with the `self_release` role. When you add the provider again, everything works as before, including sessions that haven't expired.
+**If you remove a provider** from the configuration, its users can't sign in, and their sessions and tokens don't work. Files that they uploaded can only be released with the permission [`submissions:release-own`](roles.md#own-uploads). When you add the provider again, everything works as before, including sessions that haven't expired.
 
 **An outage** of one provider doesn't affect the others.
 
@@ -197,7 +197,7 @@ Each account has its own roles and files. Accounts with the [same email address]
 
 #### Users without an email address
 
-With several providers, Packstation can't check whether a user without an email address also has an account somewhere else. If such an account uploads a file and an account from another source releases it, or the other way around, it counts as an own upload, so the release requires the `self_release` role. Local users are a source too: enter an [email address](#accounts-of-the-same-person) for each of them.
+With several providers, Packstation can't check whether a user without an email address also has an account somewhere else. If such an account uploads a file and an account from another source releases it, or the other way around, it counts as an own upload, so the release requires the permission [`submissions:release-own`](roles.md#own-uploads). Local users are a source too: enter an [email address](#accounts-of-the-same-person) for each of them.
 
 This doesn't apply to a source where the releaser also has an account with the same current email address. This check is only reliable if users can't set any email address they like at the provider.
 
@@ -453,7 +453,7 @@ The old password and app stop working at once. All sessions of the user end, and
 
 ### Accounts of the same person
 
-Each account has its own roles and groups, and a block applies to one account. Only for own uploads, accounts with the same email address count as one person: if one of them uploads a file, releasing it with another one requires the `self_release` role. Upper and lower case don't matter, and earlier addresses of an account count too.
+Each account has its own roles and groups, and a block applies to one account. Only for own uploads, accounts with the same email address count as one person: if one of them uploads a file, releasing it with another one requires the permission [`submissions:release-own`](roles.md#own-uploads). Upper and lower case don't matter, and earlier addresses of an account count too.
 
 If a local user also has an account at your identity provider, enter the same address under **Email** when you create or edit the user. In the API, it is `email`. Packstation doesn't recognize accounts with different addresses as the same person.
 
@@ -509,7 +509,7 @@ To replace a token, create a new one, change the job, and then revoke the old on
 
 If a token is refused, the response is always the same `401`. The log shows the reason and the ID of the token.
 
-**Responsible users** cannot release files of the account without the role `self_release`, because these count as their own uploads. This also applies to:
+**Responsible users** cannot release files of the account without the permission [`submissions:release-own`](roles.md#own-uploads), because these count as their own uploads. This also applies to:
 
 - Users who were responsible at the time of the upload.
 - Users who are no longer responsible, as long as the account has a valid token from that time. Files that were uploaded until then stay their own uploads. Leaving a responsible Packstation group counts too.
@@ -596,13 +596,13 @@ If your provider gets a new issuer URL, for example because of a new host name, 
 
 3. **Restart Packstation.**
 
-All users of the provider have to sign in again. Until the uploader of a file has signed in again, releasing the file requires the `self_release` role, and the policy doesn't release it automatically. If a group of the provider is responsible for a service account, this applies to the files of the account until the first user has signed in again.
+All users of the provider have to sign in again. Until the uploader of a file has signed in again, releasing the file requires the permission [`submissions:release-own`](roles.md#own-uploads), and the policy doesn't release it automatically. If a group of the provider is responsible for a service account, this applies to the files of the account until the first user has signed in again. If no admin can sign in, [grant the `admin` role on the host](roles.md#grant-a-role-on-the-host) first, and then create a role with this permission.
 
 If you restart first, users of the provider can't sign in, and the log shows both issuers. Run the command and restart again.
 
 If you also have to change `userIdClaim`, change the issuer first, wait until a user has signed in again, and then change the claim.
 
-Until the first user has signed in again, service accounts with a group of the provider as responsible have the state **Not confirmed**. If none of the earlier users can sign in, for example because the claim was changed at the same time, [confirm these service accounts](#confirm-service-accounts). If earlier users who can't sign in are responsible for an account, remove them from it and from its responsible Packstation groups. Otherwise its new files still require `self_release`. Files that were uploaded before the confirmation still require `self_release`.
+Until the first user has signed in again, service accounts with a group of the provider as responsible have the state **Not confirmed**. If none of the earlier users can sign in, for example because the claim was changed at the same time, [confirm these service accounts](#confirm-service-accounts). If earlier users who can't sign in are responsible for an account, remove them from it and from its responsible Packstation groups. Otherwise its new files still require `submissions:release-own`. Files that were uploaded before the confirmation still require `submissions:release-own`.
 
 > [!WARNING]
 > Use the command like this only if it's the same provider with the same users. Otherwise a user of the new provider with the same user ID gets the account of the old user. See [Change to another provider](#change-to-another-provider).
@@ -631,18 +631,18 @@ Use this to replace the provider, or to go from a test provider to the real one.
 
 What changes:
 
-- **Users of the old provider** can't sign in any more. Their files can only be released with the `self_release` role. Roles granted to single users don't apply to the new accounts.
+- **Users of the old provider** can't sign in any more. Their files can only be released with the permission [`submissions:release-own`](roles.md#own-uploads). If no admin can sign in, [grant the `admin` role on the host](roles.md#grant-a-role-on-the-host) first, and then create a role with this permission. Roles granted to single users don't apply to the new accounts.
 - **Blocked users** get a new account. It is only blocked if the new provider sends the [same email address](#accounts-with-the-same-email-address). Otherwise block them at the new provider, or again in Packstation after their first sign-in.
-- **Files of service accounts** from before the change also require `self_release` if a group of the provider is responsible for the account. If a user of the old provider is responsible, this also applies to new files, until you change who is responsible. If a group of the provider is responsible, it applies to new files until you [confirm the account](#confirm-service-accounts).
+- **Files of service accounts** from before the change also require `submissions:release-own` if a group of the provider is responsible for the account. If a user of the old provider is responsible, this also applies to new files, until you change who is responsible. If a group of the provider is responsible, it applies to new files until you [confirm the account](#confirm-service-accounts).
 - **Local users and service accounts** can sign in and upload as before.
 
-To go back, run the command again with the two issuers swapped, change the configuration and restart. The users of the first provider then have their accounts and roles again. Files that service accounts uploaded before that still require `self_release` if a group of the provider is responsible for the account, and you have to confirm these service accounts again.
+To go back, run the command again with the two issuers swapped, change the configuration and restart. The users of the first provider then have their accounts and roles again. Files that service accounts uploaded before that still require `submissions:release-own` if a group of the provider is responsible for the account, and you have to confirm these service accounts again.
 
 After you restore a backup from before the change, run the command again. In restore mode, run it after `packstation restored`.
 
 ### Confirm service accounts
 
-The new provider can use other group names. A group that is responsible for a service account can then be empty, and a user with a token of the account could release their own upload. So an admin has to confirm each service account with a group of the provider as responsible, directly or as a member of a Packstation group. Until then, a release of its files requires the `self_release` role, and the policy doesn't release them automatically.
+The new provider can use other group names. A group that is responsible for a service account can then be empty, and a user with a token of the account could release their own upload. So an admin has to confirm each service account with a group of the provider as responsible, directly or as a member of a Packstation group. Until then, a release of its files requires the permission [`submissions:release-own`](roles.md#own-uploads), and the policy doesn't release them automatically.
 
 **In the browser,** open **Administration > Service accounts**. Accounts to confirm have the state **Not confirmed**. The page of the account shows the responsible users and groups. **Never seen in a sign-in** means that no user of the new provider with this group has signed in yet. If the group is wrong, select **Edit** and replace it. Then select **Confirm**.
 

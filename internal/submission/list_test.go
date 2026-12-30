@@ -47,7 +47,8 @@ func TestSubmissionChangesDuringTheList(t *testing.T) {
 		t.Fatal(err)
 	}
 	set("INSERT INTO users (id, issuer, subject, name) VALUES ('usr_2', 'i', 'rob', 'Rob')")
-	releaser := withRoles(t, m.DB, "usr_2", "releaser", "self_release")
+	set("INSERT INTO roles (id, name, description, permissions) VALUES ('rol_own', 'Own', '', '{submissions:read,submissions:release,submissions:release-own}')")
+	releaser := withRoles(t, m.DB, "usr_2", "rol_own")
 	for oldest, want := range map[bool]string{true: "sub_1 PENDING_RELEASE, sub_2 REJECTED, sub_3 PENDING_RELEASE", false: "sub_4 PENDING_RELEASE, sub_3 PENDING_RELEASE, sub_2 REJECTED"} {
 		set("UPDATE submissions SET state = 'PENDING_RELEASE'")
 		change = func() { set("UPDATE submissions SET state = 'REJECTED' WHERE id = 'sub_2'") }

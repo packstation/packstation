@@ -402,7 +402,7 @@ func TestIncludeOwn(t *testing.T) { bothWays(t, testIncludeOwn) }
 func testIncludeOwn(t *testing.T) {
 	h, db := newUploads(t)
 	expect(t, "limited releaser", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"some","uploads_from":{"groups":["red"]}}`), 201, "")
-	expect(t, "own uploads", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"self_release","group":"self"}`), 201, "")
+	expect(t, "own uploads", call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":%q,"group":"self","uploads_from":{"groups":["red"]}}`, customRole(t, h, access.SubmissionsRead, access.SubmissionsRelease, access.SubmissionsReleaseOwn, access.ReleasesRead))), 201, "")
 	digest := strings.Repeat("ab", 32)
 	for i, f := range []struct{ name, who, group string }{
 		{"ada-red", "ada:staff", "red"}, {"ada-blue", "ada:staff", "blue"}, {"kim-red", "kim:some,staff", "red"}, {"kim-blue", "kim:some,staff", "blue"}, {"lee-red", "lee:some", "red"}, {"lee-blue", "lee:some", "blue"}, {"new-red", "ada:staff", "red"},
@@ -619,7 +619,7 @@ func TestOwnUpload(t *testing.T) {
 	id := func(who string) string { return text(call(t, h, who, "GET", "/api/v1/me", ""), "id") }
 	ada := id("ada:staff")
 	for _, grant := range []string{
-		`{"role":"self_release","group":"self"}`, `{"role":"releaser","group":"some","uploads_from":{"users":["` + ada + `"]}}`,
+		fmt.Sprintf(`{"role":%q,"group":"self","uploads_from":{"users":[%q]}}`, customRole(t, h, access.SubmissionsRead, access.SubmissionsRelease, access.SubmissionsReleaseOwn, access.ReleasesRead), ada), `{"role":"releaser","group":"some","uploads_from":{"users":["` + ada + `"]}}`,
 	} {
 		expect(t, grant, call(t, h, admin, "POST", "/api/v1/grants", grant), 201, "")
 	}
@@ -630,7 +630,7 @@ func TestOwnUpload(t *testing.T) {
 	short := strings.NewReplacer(byAda, "ada", "sub_robot", "robot")
 	for who, want := range map[string]string{ // in the list, newest first
 		"ada:staff": "ada <nil>", "bob:leads": "ada false, robot false", "bob:leads,ops": "ada false, robot true", "bob:leads,ops,self": "ada false, robot true",
-		"ada:leads": "ada true, robot false", "ada:leads,self": "ada true, robot false", "ada:staff,self": "ada <nil>",
+		"ada:leads": "ada true, robot false", "ada:leads,self": "ada true, robot false", "ada:staff,self": "ada true",
 		"kim:some": "ada false", "ada:some": "ada true", "ada:admins": "ada true, robot false",
 	} {
 		var got []string

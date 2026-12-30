@@ -117,7 +117,7 @@ func TestNoScopeForAServiceAccount(t *testing.T) {
 	me := identify(t, db, auth.Token{Subject: "me"})
 	bot := service(t, db, "bot", Limit{Users: []string{me.ID}})
 	f := File{Uploader: "usr_X", UploaderGroups: []string{"finance"}}
-	for i, role := range []string{"releaser", Admin, "self_release", "automatic_release", "test:own", "test:confirm"} {
+	for i, role := range []string{"releaser", Admin, "test:automatic", "test:own", "test:confirm"} {
 		if _, err := db.Exec(t.Context(), "INSERT INTO grants (id, role, user_id, from_groups, from_users) VALUES ($1, $2, $3, $4, $5)",
 			fmt.Sprint("g", i), role, bot.ID, []string{"finance"}, []string{}); err != nil {
 			t.Fatal(err)
@@ -209,7 +209,7 @@ func TestRandomGrants(t *testing.T) {
 		role string
 		from []string
 	}
-	roles := []string{"submitter", "releaser", "auditor", "self_release", Admin, "test:reader", "test:releases", "test:own", "test:confirm", "test:mixed"}
+	roles := []string{"submitter", "releaser", "auditor", "test:release-own", Admin, "test:reader", "test:releases", "test:own", "test:confirm", "test:mixed"}
 	var all []Permission
 	for _, role := range roles {
 		all = append(all, PermissionsOf(role)...)
@@ -358,14 +358,14 @@ func TestListWithTwoLimits(t *testing.T) {
 	anyLimit(t, db)
 	insertGrant(t, db, "a", "test:reader", "g", "lab")
 	insertGrant(t, db, "b", "releaser", "g", "finance")
-	insertGrant(t, db, "c", "self_release", "g") // so that only the limits decide
+	insertGrant(t, db, "c", "test:release-own", "g") // so that only the limits decide
 	eve := identify(t, db, auth.Token{Subject: "eve"}).ID
 	for _, group := range []string{"finance", "lab", "ops"} {
 		insertFile(t, db, group, File{Uploader: eve, UploaderGroups: []string{group}})
 	}
 	insertGrant(t, db, "d", "test:reader", "h", "lab")
 	insertGrant(t, db, "e", "test:only-release", "h") // of all files, but the others do not exist for them
-	insertGrant(t, db, "f", "self_release", "h")
+	insertGrant(t, db, "f", "test:release-own", "h")
 	// The same with limits that only name people. Both have no groups, so only the people tell them apart.
 	for role, uploader := range map[string]string{"test:reader": "ann", "releaser": "ben"} {
 		id := identify(t, db, auth.Token{Subject: uploader}).ID
@@ -374,7 +374,7 @@ func TestListWithTwoLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	insertGrant(t, db, "g", "self_release", "i")
+	insertGrant(t, db, "g", "test:release-own", "i")
 	uploads := &submission.Submissions{DB: db}
 	for _, tt := range []struct {
 		group string
