@@ -27,7 +27,7 @@ In the API, `refused_before` is `true` if the same content was [refused in anoth
 1. Select the file, then **Release**. The form starts with the requested audience.
 2. Under **Who**, select the uploader, or add users and groups.
 3. Optional: set the last day. Without one, the release ends after the duration shown in the form, by default 24 hours.
-4. Enter a reason and answer the questions, if there are any. The [Approval Form](compliance-form.md#approval-form) can make the reason optional, except for your own uploads and files with the result Suspicious or Not fully scanned.
+4. Enter a reason and answer the questions, if there are any. The [Approval Form](compliance-form.md#approval-form) can make the reason optional, except for your own uploads and files with the result Suspicious, Not fully scanned or Unsupported format.
 5. Select **Release File**.
 
 The button has another name if you should check the file first:
@@ -35,7 +35,7 @@ The button has another name if you should check the file first:
 | Button | When |
 |---|---|
 | **Release Your Own File** | The file counts as your own upload |
-| **Release Anyway** | The scan result is Suspicious or Not fully scanned, or the same content was refused before |
+| **Release Anyway** | The scan result is Suspicious, Not fully scanned or Unsupported format, or the same content was refused before |
 | **Release File with Misleading Name** | The filename contains characters that change how other programs display it |
 
 Packstation evaluates the policy again with this audience, then copies the file to the release store. It compares the SHA-256 of the copy with the upload. The state changes from `RELEASING` to `RELEASED` when the copy is complete.

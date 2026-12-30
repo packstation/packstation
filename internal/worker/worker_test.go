@@ -224,6 +224,14 @@ func one(t *testing.T, f *fake, change func(*Worker)) (call, log string) {
 	return f.calls[0], l.String()
 }
 
+// malware returns findings with these names.
+func malware(names ...string) (all []scanner.Finding) {
+	for _, n := range names {
+		all = append(all, scanner.Finding{Type: scanner.Malware, Name: n})
+	}
+	return all
+}
+
 func TestResults(t *testing.T) {
 	fast(t)
 	content := []byte("a file")
@@ -234,12 +242,15 @@ func TestResults(t *testing.T) {
 		want   string
 	}{
 		"clean":     {scanner.Result{Verdict: "CLEAN"}, fmt.Sprintf(common, "", "", "CLEAN")},
-		"virus":     {scanner.Result{Verdict: "MALICIOUS", Findings: []string{"Eicar"}}, fmt.Sprintf(common, "", `"findings":[{"code":"Eicar"}],`, "MALICIOUS")},
-		"long name": {scanner.Result{Verdict: "MALICIOUS", Findings: []string{strings.Repeat("a", 201)}}, fmt.Sprintf(common, "", `"findings":[{"code":"`+strings.Repeat("a", 200)+`"}],`, "MALICIOUS")},
-		"umlauts":   {scanner.Result{Verdict: "MALICIOUS", Findings: []string{strings.Repeat("\u00e4", 201)}}, fmt.Sprintf(common, "", `"findings":[{"code":"`+strings.Repeat("\u00e4", 200)+`"}],`, "MALICIOUS")},
-		"gap":       {scanner.Result{Verdict: "UNKNOWN", Findings: []string{"X"}, Gaps: []string{"Encrypted content"}}, fmt.Sprintf(common, `"coverage_gaps":["Encrypted content"],`, `"findings":[{"code":"X"}],`, "UNKNOWN")},
-		"only gap":  {scanner.Result{Verdict: "UNKNOWN", Gaps: []string{"Content above 2 GB"}}, fmt.Sprintf(common, `"coverage_gaps":["Content above 2 GB"],`, "", "UNKNOWN")},
-		"several":   {scanner.Result{Verdict: "UNKNOWN", Findings: []string{"B", "A"}, Gaps: []string{"Second", "First"}}, fmt.Sprintf(common, `"coverage_gaps":["Second","First"],`, `"findings":[{"code":"B"},{"code":"A"}],`, "UNKNOWN")},
+		"virus":     {scanner.Result{Verdict: "MALICIOUS", Findings: malware("Eicar")}, fmt.Sprintf(common, "", `"findings":[{"code":"Eicar"}],`, "MALICIOUS")},
+		"long name": {scanner.Result{Verdict: "MALICIOUS", Findings: malware(strings.Repeat("a", 201))}, fmt.Sprintf(common, "", `"findings":[{"code":"`+strings.Repeat("a", 200)+`"}],`, "MALICIOUS")},
+		"umlauts":   {scanner.Result{Verdict: "MALICIOUS", Findings: malware(strings.Repeat("\u00e4", 201))}, fmt.Sprintf(common, "", `"findings":[{"code":"`+strings.Repeat("\u00e4", 200)+`"}],`, "MALICIOUS")},
+		"gap":       {scanner.Result{Verdict: "UNKNOWN", Findings: malware("X"), Gaps: []string{"Encrypted content"}}, fmt.Sprintf(common, `"coverage_gaps":["Encrypted content"],`, `"findings":[{"code":"X"}],`, "UNKNOWN")},
+		"types": {scanner.Result{Verdict: "SUSPICIOUS", Findings: append([]scanner.Finding{{Type: "export-control", Name: "Project list"}}, malware("X")...)},
+			fmt.Sprintf(common, "", `"findings":[{"code":"Project list","type":"export-control"},{"code":"X"}],`, "SUSPICIOUS")},
+		"unsupported": {scanner.Result{Verdict: "UNSUPPORTED", Gaps: []string{"Windows installer"}}, fmt.Sprintf(common, `"coverage_gaps":["Windows installer"],`, "", "UNSUPPORTED")},
+		"only gap":    {scanner.Result{Verdict: "UNKNOWN", Gaps: []string{"Content above 2 GB"}}, fmt.Sprintf(common, `"coverage_gaps":["Content above 2 GB"],`, "", "UNKNOWN")},
+		"several":     {scanner.Result{Verdict: "UNKNOWN", Findings: malware("B", "A"), Gaps: []string{"Second", "First"}}, fmt.Sprintf(common, `"coverage_gaps":["Second","First"],`, `"findings":[{"code":"B"},{"code":"A"}],`, "UNKNOWN")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fake{content: content, scan: func(_ context.Context, file io.Reader) (scanner.Result, error) {

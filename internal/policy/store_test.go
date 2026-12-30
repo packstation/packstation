@@ -142,7 +142,7 @@ func TestPreview(t *testing.T) {
   - {name: b, to: {groups: [external]}, action: deny}
 `)
 	got, err := p.Preview(t.Context(), db, at)
-	want := map[Outcome]int{AllowAutomatic: 2, RequireApproval: 1, Deny: 3, Indeterminate: 1}
+	want := map[Outcome]int{AllowAutomatic: 2, RequireApproval: 2, Deny: 2, Indeterminate: 1}
 	if err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("got %v, %v, want %v", got, err, want)
 	}
@@ -150,7 +150,7 @@ func TestPreview(t *testing.T) {
 	run("INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ('obj_1', 'automatic', repeat('b', 64), 1, 'k1'), ('obj_2', 'failed', repeat('c', 64), 1, 'k2')")
 	run("INSERT INTO refused_contents (digest) VALUES (repeat('b', 64)), (repeat('d', 64))")
 	got, err = p.Preview(t.Context(), db, at)
-	if want := (map[Outcome]int{AllowAutomatic: 1, RequireApproval: 2, Deny: 3, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) {
+	if want := (map[Outcome]int{AllowAutomatic: 1, RequireApproval: 3, Deny: 2, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) {
 		t.Errorf("refused content: got %v, %v, want %v", got, err, want)
 	}
 	dbtest.AsOwner(t, db, "DELETE FROM refused_contents")
@@ -159,7 +159,7 @@ func TestPreview(t *testing.T) {
   - {name: b, from: {groups: [guests]}, action: deny}
 `)
 	got, err = guests.Preview(t.Context(), db, at)
-	if want := (map[Outcome]int{AllowAutomatic: 1, RequireApproval: 3, Deny: 2, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
+	if want := (map[Outcome]int{AllowAutomatic: 1, RequireApproval: 4, Deny: 1, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("unknown groups: got %v, %v, want %v", got, err, want)
 	}
 	got, err = parse(t, strings.Replace(head, "suspicious: deny", "suspicious: review", 1)).Preview(t.Context(), db, at)
@@ -173,8 +173,8 @@ func TestPreview(t *testing.T) {
 	// With a second provider in use, a rule for all does not release a file, and one for a group does.
 	forAll := parse(t, head+"rules: [{name: a, to: {groups: [research], destinations: [central]}, action: release}]\n")
 	for other, want := range map[string]map[Outcome]int{
-		"NULL": {AllowAutomatic: 2, RequireApproval: 2, Deny: 2, Indeterminate: 1},
-		"''":   {AllowAutomatic: 0, RequireApproval: 4, Deny: 2, Indeterminate: 1},
+		"NULL": {AllowAutomatic: 2, RequireApproval: 3, Deny: 1, Indeterminate: 1},
+		"''":   {AllowAutomatic: 0, RequireApproval: 5, Deny: 1, Indeterminate: 1},
 	} {
 		run("INSERT INTO sources (issuer, prefix, claim) VALUES ('j', 'j:', " + other + ") ON CONFLICT (issuer) DO UPDATE SET claim = excluded.claim")
 		if got, err := forAll.Preview(t.Context(), db, at); err != nil || !maps.Equal(got.Outcomes, want) {
@@ -187,7 +187,7 @@ func TestPreview(t *testing.T) {
 	// Nothing is automatic for files of a provider that is not in use.
 	run("UPDATE sources SET claim = NULL")
 	got, err = p.Preview(t.Context(), db, at)
-	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 3, Deny: 3, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
+	if want := (map[Outcome]int{AllowAutomatic: 0, RequireApproval: 4, Deny: 2, Indeterminate: 1}); err != nil || !maps.Equal(got.Outcomes, want) || got.ScanAgain != 1 {
 		t.Errorf("not in use: got %v, %v, want %v", got, err, want)
 	}
 	if v, err := Current(t.Context(), db); err != nil || v.Number != 1 {

@@ -197,6 +197,14 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+// malware returns findings with these names.
+func malware(names ...string) (all []scanner.Finding) {
+	for _, n := range names {
+		all = append(all, scanner.Finding{Type: scanner.Malware, Name: n})
+	}
+	return all
+}
+
 func TestResults(t *testing.T) { // the file has 6 bytes
 	described := schema(t, "Result")
 	many := `"` + strings.Repeat(`a","`, 100) + `b"`
@@ -207,17 +215,22 @@ func TestResults(t *testing.T) { // the file has 6 bytes
 		`{"verdict":"CLEAN","bytes":6,"findings":[],"coverage_gaps":[]}`:                                                                            {Verdict: "CLEAN"},
 		`{"verdict":"CLEAN","bytes":6,"findings":null,"coverage_gaps":null}`:                                                                        {Verdict: "CLEAN"},
 		` {"bytes":6,"verdict":"CLEAN"} ` + "\n":                                                                                                    {Verdict: "CLEAN"},
-		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware","name":"A"},{"type":"malware","name":"B"}]}`:                                {Verdict: "MALICIOUS", Findings: []string{"A", "B"}},
-		`{"verdict":"MALICIOUS","bytes":0,"findings":[{"type":"malware","name":"A"}]}`:                                                              {Verdict: "MALICIOUS", Findings: []string{"A"}},
-		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware","name":"A"}],"coverage_gaps":["B"]}`:                                        {Verdict: "MALICIOUS", Findings: []string{"A"}, Gaps: []string{"B"}},
-		`{"verdict":"SUSPICIOUS","bytes":6,"findings":[{"type":"malware","name":"A"}]}`:                                                             {Verdict: "SUSPICIOUS", Findings: []string{"A"}},
-		`{"verdict":"SUSPICIOUS","bytes":2,"findings":[{"type":"malware","name":"A"}],"coverage_gaps":["B"]}`:                                       {Verdict: "SUSPICIOUS", Findings: []string{"A"}, Gaps: []string{"B"}},
+		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware","name":"A"},{"type":"malware","name":"B"}]}`:                                {Verdict: "MALICIOUS", Findings: malware("A", "B")},
+		`{"verdict":"MALICIOUS","bytes":0,"findings":[{"type":"malware","name":"A"}]}`:                                                              {Verdict: "MALICIOUS", Findings: malware("A")},
+		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware","name":"A"}],"coverage_gaps":["B"]}`:                                        {Verdict: "MALICIOUS", Findings: malware("A"), Gaps: []string{"B"}},
+		`{"verdict":"SUSPICIOUS","bytes":6,"findings":[{"type":"malware","name":"A"}]}`:                                                             {Verdict: "SUSPICIOUS", Findings: malware("A")},
+		`{"verdict":"SUSPICIOUS","bytes":2,"findings":[{"type":"malware","name":"A"}],"coverage_gaps":["B"]}`:                                       {Verdict: "SUSPICIOUS", Findings: malware("A"), Gaps: []string{"B"}},
+		`{"verdict":"UNSUPPORTED","bytes":0,"coverage_gaps":["B"]}`:                                                                                 {Verdict: "UNSUPPORTED", Gaps: []string{"B"}},
+		`{"verdict":"SUSPICIOUS","bytes":6,"findings":[{"type":"export-control","name":"A"},{"type":"malware","name":"B"}]}`:                        {Verdict: "SUSPICIOUS", Findings: []scanner.Finding{{Type: "export-control", Name: "A"}, {Type: "malware", Name: "B"}}},
+		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"credential","name":"A"},{"type":"malware","name":"B"}]}`:                             {Verdict: "MALICIOUS", Findings: []scanner.Finding{{Type: "credential", Name: "A"}, {Type: "malware", Name: "B"}}},
+		`{"verdict":"SUSPICIOUS","bytes":6,"findings":[{"type":"` + long + `","name":"A"}]}`:                                                        {Verdict: "SUSPICIOUS", Findings: []scanner.Finding{{Type: long[:100], Name: "A"}}},
+		`{"verdict":"SUSPICIOUS","bytes":6,"findings":[{"type":"a\n\u202e<b>","name":"A"}]}`:                                                        {Verdict: "SUSPICIOUS", Findings: []scanner.Finding{{Type: "a??<b>", Name: "A"}}},
 		`{"verdict":"UNKNOWN","bytes":0,"coverage_gaps":["B"]}`:                                                                                     {Verdict: "UNKNOWN", Gaps: []string{"B"}},
-		`{"verdict":"MALICIOUS","bytes":6,"findings":[` + strings.Repeat(`{"type":"malware","name":"a"},`, 100) + `{"type":"malware","name":"b"}]}`: {Verdict: "MALICIOUS", Findings: hundred},
+		`{"verdict":"MALICIOUS","bytes":6,"findings":[` + strings.Repeat(`{"type":"malware","name":"a"},`, 100) + `{"type":"malware","name":"b"}]}`: {Verdict: "MALICIOUS", Findings: malware(hundred...)},
 		`{"verdict":"UNKNOWN","bytes":6,"coverage_gaps":[` + many + `]}`:                                                                            {Verdict: "UNKNOWN", Gaps: hundred},
-		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware","name":"` + long + `"}]}`:                                                   {Verdict: "MALICIOUS", Findings: []string{long[:400]}},
+		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware","name":"` + long + `"}]}`:                                                   {Verdict: "MALICIOUS", Findings: malware(long[:400])},
 		`{"verdict":"UNKNOWN","bytes":6,"coverage_gaps":["` + long + `"]}`:                                                                          {Verdict: "UNKNOWN", Gaps: []string{long[:400]}},
-		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware","name":"a\u0000\t\r\n\u001b[2J\u202e\u200bb\ufffd"}]}`:                      {Verdict: "MALICIOUS", Findings: []string{"a?????[2J??b?"}},
+		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware","name":"a\u0000\t\r\n\u001b[2J\u202e\u200bb\ufffd"}]}`:                      {Verdict: "MALICIOUS", Findings: malware("a?????[2J??b?")},
 	} {
 		if r, err := scanText(t, says(t, ok(body)), "a file"); err != nil || !reflect.DeepEqual(r, want) {
 			t.Errorf("%.200s: %+v, %v", body, r, err)
@@ -239,7 +252,10 @@ func TestResults(t *testing.T) { // the file has 6 bytes
 		`{"verdict":"UNKNOWN","bytes":6,"coverage_gaps":["A",""]}`, `{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware","name":"` + "\xff" + `"}]}`,
 		`{"verdict":"UNKNOWN","bytes":6,"findings":[{"type":"malware","name":"A"}],"coverage_gaps":["B"]}`, `{"verdict":"MALICIOUS","bytes":6,"findings":["A"]}`, `{"verdict":"MALICIOUS","bytes":6,"findings":[{"name":"A"}]}`,
 		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware"}]}`, `{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"","name":"A"}]}`, `{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"Malware","name":"A"}]}`,
-		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware","name":"A"},{"type":"sensitive","name":"B"}]}`, `{"verdict":"CLEAN","bytes":6,"findings":[{"type":"sensitive","name":"B"}]}`,
+		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"sensitive","name":"B"}]}`, `{"verdict":"SUSPICIOUS","bytes":6,"findings":[{"type":"","name":"B"}]}`, `{"verdict":"SUSPICIOUS","bytes":6,"findings":[{"name":"B"}]}`,
+		`{"verdict":"UNSUPPORTED","bytes":6}`, `{"verdict":"UNSUPPORTED","bytes":6,"findings":[{"type":"sensitive","name":"B"}],"coverage_gaps":["A"]}`, `{"verdict":"UNSUPPORTED","bytes":6,"coverage_gaps":[""]}`, `{"verdict":"unsupported","bytes":6,"coverage_gaps":["A"]}`,
+		`{"verdict":"UNSUPPORTED","bytes":2}`, `{"verdict":"UNSUPPORTED","bytes":7,"coverage_gaps":["A"]}`,
+		`{"verdict":"CLEAN","bytes":6,"findings":[{"type":"sensitive","name":"B"}]}`,
 		`{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"malware","name":"A","severity":1}]}`, `{"verdict":"MALICIOUS","bytes":6,"findings":[{"type":"sensitive","type":"malware","name":"A"}]}`,
 	} {
 		if r, err := scanText(t, says(t, ok(body)), "a file"); kind(err) != "failure" {
@@ -397,15 +413,39 @@ func TestTimeIsOver(t *testing.T) {
 func fake(t *testing.T, judge func(file []byte) string) *Engine {
 	t.Helper()
 	e := raw(t, func(c net.Conn, r *bufio.Reader) {
-		_, file := request(r, everything)
+		head, file := request(r, everything)
+		if strings.HasPrefix(head, "GET "+nowhere+" ") {
+			_, _ = io.WriteString(c, "HTTP/1.1 404 Not Found\r\n\r\n")
+			return
+		}
 		_, _ = io.WriteString(c, judge(file))
 	})
 	e.checked = time.Time{}
 	return e
 }
 
+// A later worker asks for something new. Only a 404 says that the scanner does not have it.
+func TestUnknownAddress(t *testing.T) {
+	for answer, want := range map[string]string{
+		"HTTP/1.1 404 Not Found\r\n\r\n":             "test with a text", // which this scanner does not know either
+		"HTTP/1.1 400 Bad Request\r\n\r\n":           "/v1/not-found: the status must be 404: scanner: status 400",
+		"HTTP/1.1 405 Method Not Allowed\r\n\r\n":    "/v1/not-found: the status must be 404: scanner: status 405",
+		"HTTP/1.1 500 Internal Server Error\r\n\r\n": "/v1/not-found: the status must be 404: scanner: status 500",
+		"HTTP/1.1 503 Service Unavailable\r\n\r\n":   "/v1/not-found: the status must be 404: scanner: status 503",
+		ok(`{"engine_version":"1"}`):                 "/v1/not-found: the status must be 404, but it is 200",
+		ok("<html>"):                                 "/v1/not-found: the status must be 404",
+		"":                                           "/v1/not-found: the status must be 404",
+	} {
+		e := says(t, answer)
+		e.checked = time.Time{}
+		if err := e.Check(t.Context()); err == nil || !strings.Contains(err.Error(), want) || !e.checked.IsZero() {
+			t.Errorf("%q: %v, want %q", answer, err, want)
+		}
+	}
+}
+
 func result(verdict string, bytes int) string {
-	texts := map[string]string{"MALICIOUS": `,"findings":[{"type":"malware","name":"A name"}]`, "SUSPICIOUS": `,"findings":[{"type":"malware","name":"A name"}]`, "UNKNOWN": `,"coverage_gaps":["A gap"]`}[verdict]
+	texts := map[string]string{"MALICIOUS": `,"findings":[{"type":"malware","name":"A name"}]`, "SUSPICIOUS": `,"findings":[{"type":"malware","name":"A name"}]`, "UNKNOWN": `,"coverage_gaps":["A gap"]`, "UNSUPPORTED": `,"coverage_gaps":["A gap"]`}[verdict]
 	return ok(fmt.Sprintf(`{"verdict":%q,"bytes":%d%s}`, verdict, bytes, texts))
 }
 
@@ -441,17 +481,21 @@ func TestTheTest(t *testing.T) {
 		judge       func([]byte) string
 		check, test string // what the error has. Empty: there is none.
 	}{
-		"right":                       {judge, "", ""},
-		"suspicious archives":         {instead(zipped, "SUSPICIOUS"), "", ""},
-		"calls everything malware":    {func(f []byte) string { return result("MALICIOUS", len(f)) }, "a text: the result must be CLEAN, but it is MALICIOUS, A name", "a text"},
-		"calls everything clean":      {func(f []byte) string { return result("CLEAN", len(f)) }, "the EICAR test file: the result must be MALICIOUS, but it is CLEAN", "the EICAR test file"},
-		"not sure about a text":       {instead(text, "UNKNOWN"), "a text: the result must be CLEAN, but it is UNKNOWN, A gap", "a text"},
-		"not sure about EICAR":        {instead(virus, "SUSPICIOUS"), "the EICAR test file: the result must be MALICIOUS", "the EICAR test file"},
-		"opens no archive":            {instead(func(f []byte) bool { return zipped(f) && !locked(f) }, "CLEAN"), "a ZIP file with the EICAR test file: the result must be anything but CLEAN", "a ZIP file"},
-		"finds EICAR only as it is":   {instead(func(f []byte) bool { return zipped(f) && !locked(f) && !bytes.Contains(f, testVirus()) }, "CLEAN"), "a ZIP file with the EICAR test file", "a ZIP file"},
-		"calls encrypted files clean": {instead(locked, "CLEAN"), "an encrypted ZIP file: the result must be UNKNOWN or SUSPICIOUS", "an encrypted"},
-		"deletes encrypted files":     {instead(locked, "MALICIOUS"), "an encrypted ZIP file", "an encrypted"},
-		"sees only the beginning":     {instead(large, "CLEAN"), "", "a large file with the EICAR test file in a ZIP file at the end: the result must be anything but CLEAN"},
+		"right":                        {judge, "", ""},
+		"suspicious archives":          {instead(zipped, "SUSPICIOUS"), "", ""},
+		"does not support empty files": {instead(empty, "UNSUPPORTED"), "", ""},
+		"does not support archives":    {instead(func(f []byte) bool { return zipped(f) && !locked(f) }, "UNSUPPORTED"), "a ZIP file with the EICAR test file: the result must be MALICIOUS, SUSPICIOUS or UNKNOWN, but it is UNSUPPORTED, A gap", "a ZIP file"},
+		"does not support encryption":  {instead(locked, "UNSUPPORTED"), "an encrypted ZIP file: the result must be UNKNOWN or SUSPICIOUS", "an encrypted"},
+		"does not support large files": {instead(large, "UNSUPPORTED"), "", "a large file with the EICAR test file in a ZIP file at the end: the result must be MALICIOUS"},
+		"calls everything malware":     {func(f []byte) string { return result("MALICIOUS", len(f)) }, "a text: the result must be CLEAN, but it is MALICIOUS, A name", "a text"},
+		"calls everything clean":       {func(f []byte) string { return result("CLEAN", len(f)) }, "the EICAR test file: the result must be MALICIOUS, but it is CLEAN", "the EICAR test file"},
+		"not sure about a text":        {instead(text, "UNKNOWN"), "a text: the result must be CLEAN, but it is UNKNOWN, A gap", "a text"},
+		"not sure about EICAR":         {instead(virus, "SUSPICIOUS"), "the EICAR test file: the result must be MALICIOUS", "the EICAR test file"},
+		"opens no archive":             {instead(func(f []byte) bool { return zipped(f) && !locked(f) }, "CLEAN"), "a ZIP file with the EICAR test file: the result must be MALICIOUS, SUSPICIOUS or UNKNOWN", "a ZIP file"},
+		"finds EICAR only as it is":    {instead(func(f []byte) bool { return zipped(f) && !locked(f) && !bytes.Contains(f, testVirus()) }, "CLEAN"), "a ZIP file with the EICAR test file", "a ZIP file"},
+		"calls encrypted files clean":  {instead(locked, "CLEAN"), "an encrypted ZIP file: the result must be UNKNOWN or SUSPICIOUS", "an encrypted"},
+		"deletes encrypted files":      {instead(locked, "MALICIOUS"), "an encrypted ZIP file", "an encrypted"},
+		"sees only the beginning":      {instead(large, "CLEAN"), "", "a large file with the EICAR test file in a ZIP file at the end: the result must be MALICIOUS, SUSPICIOUS or UNKNOWN"},
 		"does not get the large file": {func(f []byte) string {
 			return result(map[bool]string{true: "CLEAN", false: "x"}[large(f)], min(len(f), 1<<20))
 		}, "test with a text", "test with a text"},

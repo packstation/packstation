@@ -51,8 +51,8 @@ type options struct {
 // launch starts a Central Packstation with the first policy of a new installation. This is the only file here to
 // change while the server grows.
 //
-// The scanner is a stand-in named clamav. The first word of a file tells it what to report, see the verdict
-// constants. It never finishes a file that starts with verdictNone, and goes on with other files meanwhile.
+// The scanners acme and clamav are stand-ins. The first word of a file tells them what to report, see the verdict
+// constants. They never finish a file that starts with verdictNone, and go on with other files meanwhile.
 func launch(o options) (url string, stop func(), err error) {
 	ctx := context.Background()
 	runtime, owner, drop, err := dbtest.Create(ctx)
@@ -138,13 +138,23 @@ func launch(o options) (url string, stop func(), err error) {
 	}, nil
 }
 
-// scan is the stand-in scanner. It keeps the job of a file that starts with verdictNone and goes on with the next one.
+// scan is both stand-in scanners. It keeps the job of a file that starts with verdictNone and goes on with the next one.
 func scan(ctx context.Context, i *inspection.Inspections, files storage.Store, log *slog.Logger) {
 	by := audit.Source{Actor: audit.Actor{Type: audit.Worker, ID: "cmp_acceptance", Name: "stand-in"}, CorrelationID: "acceptance"}
 	for ctx.Err() == nil {
-		j, err := i.Queue.TakeScan(ctx, []string{"clamav"}, by)
-		if err == nil {
-			err = report(ctx, i, files, j.Hold, by)
+		// The result of acme always comes first, so that the order of two results is always the same. A file can arrive between
+		// the two questions, so its scan with acme is done before the one with clamav that is already held.
+		clamav, err := i.Queue.TakeScan(ctx, []string{"clamav"}, by)
+		held := err == nil
+		for err == nil || errors.Is(err, queue.ErrEmpty) {
+			var acme queue.Job
+			if acme, err = i.Queue.TakeScan(ctx, []string{"acme"}, by); err != nil {
+				break
+			}
+			err = report(ctx, i, files, acme.Hold, acme.Scanner, by)
+		}
+		if held && (errors.Is(err, queue.ErrEmpty) || errors.Is(err, queue.ErrNotHeld)) {
+			err = report(ctx, i, files, clamav.Hold, clamav.Scanner, by)
 		}
 		if err != nil {
 			if !errors.Is(err, queue.ErrEmpty) && !errors.Is(err, queue.ErrNotHeld) && ctx.Err() == nil {
@@ -158,7 +168,7 @@ func scan(ctx context.Context, i *inspection.Inspections, files storage.Store, l
 	}
 }
 
-func report(ctx context.Context, i *inspection.Inspections, files storage.Store, h queue.Hold, by audit.Source) error {
+func report(ctx context.Context, i *inspection.Inspections, files storage.Store, h queue.Hold, scanner string, by audit.Source) error {
 	o, err := i.Queue.Object(ctx, h)
 	if err != nil {
 		return err
@@ -167,20 +177,28 @@ func report(ctx context.Context, i *inspection.Inspections, files storage.Store,
 	if err != nil {
 		return err
 	}
-	defer f.Close() //nolint:errcheck // it was only read
-	start := make([]byte, 20)
+	defer f.Close()           //nolint:errcheck // it was only read
+	start := make([]byte, 40) // enough for two verdicts
 	n, err := io.ReadFull(f, start)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 		return err
 	}
 	verdict, _, _ := strings.Cut(string(start[:n]), " ")
+	if acme, clamav, two := strings.Cut(verdict, "/"); two {
+		verdict = map[string]string{"acme": acme, "clamav": clamav}[scanner]
+	}
 	now := time.Now()
 	r := inspection.Report{Verdict: verdict, Digest: o.Digest, Bytes: o.Bytes, AdapterVersion: "1", EngineVersion: "1", SignatureVersion: "1", SignatureTime: &now}
 	switch verdict {
 	case verdictNone:
 		return nil
 	case verdictMalicious, verdictSuspicious:
-		r.Findings = []inspection.Finding{{Code: "Stand-In." + verdict}}
+		r.Findings = []inspection.Finding{{Code: "Stand-In." + verdict, Type: "malware"}}
+		if scanner == "acme" && verdict == verdictSuspicious {
+			r.Findings[0].Type = "export-control"
+		}
+	case verdictUnsupported:
+		r.CoverageGaps = []string{"Windows installer"}
 	case verdictUnknown:
 		r.CoverageGaps = []string{"everything"}
 	default:

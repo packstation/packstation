@@ -386,7 +386,7 @@ CREATE UNIQUE INDEX ON jobs (submission_id, kind, coalesce(scanner, '')) WHERE s
 CREATE TABLE evidence (
     id                text PRIMARY KEY,
     job_id            text NOT NULL UNIQUE REFERENCES jobs,
-    verdict           text NOT NULL CHECK (verdict IN ('CLEAN', 'MALICIOUS', 'SUSPICIOUS', 'UNKNOWN')),
+    verdict           text NOT NULL CHECK (verdict IN ('CLEAN', 'MALICIOUS', 'SUSPICIOUS', 'UNKNOWN', 'UNSUPPORTED')),
     findings          jsonb NOT NULL,
     coverage_gaps     text[] NOT NULL,
     digest            text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'), -- of the bytes the scanner read

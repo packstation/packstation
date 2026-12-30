@@ -26,13 +26,14 @@ expireAfter: 1d
 | `scanners.NAME.maxResultAge` | Maximum age of a scan result. After that, the file is scanned again before a release. |
 | `scanners.NAME.suspicious` | For files with the result Suspicious: `deny`, or `review` to let a releaser decide |
 | `scanners.NAME.unknown` | The same for files that were not fully scanned |
+| `scanners.NAME.unsupported` | Optional: the same for files with a format that the scanner doesn't check. Without it, the value of `unknown` applies. |
 | `rules` | Optional, see [Rules](#rules) |
 | `default` | If no rule matches: `review` or `deny` |
 | `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `3650d` (10 years). A long time doesn't make Packstation an archive: [keep the original](backup.md#backup). |
 
 Times are whole days such as `3d`, or hours and minutes such as `36h` or `1h30m`. The maximum is `3650d`.
 
-With several scanners, `maxResultAge`, `suspicious` and `unknown` must be the same for all of them for now.
+With several scanners, the strictest result decides: if one of them leads to `deny`, the file is rejected. If one leads to `review`, no rule releases the file, but a `deny` rule can still reject it. If a scanner that is no longer in the policy found something or didn't scan all of the file, that counts as `review`. For now, `maxResultAge` must be the same for all scanners.
 
 Files with the result `MALICIOUS` are always rejected, as soon as one scanner finds malware, without waiting for the others. The results of the other scanners are then missing. After a false alarm, the file has to be uploaded again, because Packstation [deletes it within an hour](files.md#files-with-malware), unless `uploads.keepMalware` is set.
 

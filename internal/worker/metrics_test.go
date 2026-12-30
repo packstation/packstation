@@ -46,7 +46,7 @@ func TestMetrics(t *testing.T) {
 	}
 	w = &Worker{Engine: f}
 	want("before the start", `packstation_scans_total{scanner="clamav",verdict="CLEAN"} 0`, `packstation_scans_total{scanner="clamav",verdict="MALICIOUS"} 0`,
-		`packstation_scans_total{scanner="clamav",verdict="SUSPICIOUS"} 0`, `packstation_scans_total{scanner="clamav",verdict="UNKNOWN"} 0`,
+		`packstation_scans_total{scanner="clamav",verdict="SUSPICIOUS"} 0`, `packstation_scans_total{scanner="clamav",verdict="UNKNOWN"} 0`, `packstation_scans_total{scanner="clamav",verdict="UNSUPPORTED"} 0`,
 		`packstation_scan_duration_seconds_count{scanner="clamav"} 0`, "no packstation_scanner_up", "no packstation_signature_age_seconds")
 
 	_, stop := start(t, f, func(real *Worker) {

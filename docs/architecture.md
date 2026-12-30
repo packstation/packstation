@@ -14,7 +14,7 @@ An arrow starts at the side that opens the connection, so Central never connects
 |---|---|
 | Submission | One upload: the file with its name, uploader and state |
 | Quarantine | The storage for files that are not released |
-| Verdict | The result of a scanner: `CLEAN`, `MALICIOUS` (malware), `SUSPICIOUS` (not sure) or `UNKNOWN` (not all of the file was scanned) |
+| Verdict | The result of a scanner: `CLEAN`, `MALICIOUS` (malware), `SUSPICIOUS` (something that somebody has to look at), `UNKNOWN` (not all of the file was scanned) or `UNSUPPORTED` (a format that it does not check) |
 | Evidence | The verdict of one scan with its details, as Central stores it |
 | Policy | A YAML document of the admins. It decides what happens to a file after its scans. See [Policy](policy.md). |
 | Releaser | A user who can decide about files that wait for an approval. See [Roles](roles.md). |

@@ -61,7 +61,7 @@ Packstation checks the audience of the release for each download: the users and 
 
 ## Details for API clients
 
-- **Scan result:** `scan_warning` is `suspicious` or `unknown` if the file was released although a scanner found it suspicious or didn't scan all of it. For other files it is `null`.
+- **Scan result:** `scan_warning` is `suspicious`, `unknown` or `unsupported` if the file was released although a scanner found it suspicious, didn't scan all of it or doesn't check its format. For other files it is `null`.
 - **SHA-256:** Packstation compares the file with its SHA-256 while it sends it. If the stored file is damaged, the connection closes before the last part, and `curl` fails with error `18` or `92`. The header `X-Checksum-Sha256` contains the SHA-256 of the file.
 - **Filenames:** `/`, `\`, `"`, invisible characters and a dot at the start are replaced with `_`. `curl` also replaces letters such as `ü`.
 - **No resume:** an interrupted download starts again from the beginning, range requests are not supported.

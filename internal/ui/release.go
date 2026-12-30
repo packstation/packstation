@@ -75,7 +75,7 @@ func (f *releaseForm) start(a *audience) {
 // see notes what the page shows about the file, so that a release is only for that.
 func (f *releaseForm) see(now file) {
 	f.Evaluation, f.Policy, f.After = now.Evaluation.ID, now.Evaluation.Policy, now.newest()
-	f.NeedsReason = f.NeedsReason || now.own() || slices.Contains([]string{"suspicious", "unknown"}, now.Evaluation.Reason.Code)
+	f.NeedsReason = f.NeedsReason || now.own() || slices.Contains([]string{"suspicious", "unknown", "unsupported"}, now.Evaluation.Reason.Code)
 }
 
 // canRelease reports whether this person can release the file now. The API decides, this is only for the buttons.

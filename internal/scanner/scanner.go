@@ -5,10 +5,11 @@ import "time"
 
 // The verdicts. A file that could not be scanned has none, but an error.
 const (
-	Clean      = "CLEAN"
-	Malicious  = "MALICIOUS"
-	Suspicious = "SUSPICIOUS"
-	Unknown    = "UNKNOWN" // not all of it was scanned
+	Clean       = "CLEAN"
+	Malicious   = "MALICIOUS"
+	Suspicious  = "SUSPICIOUS"
+	Unknown     = "UNKNOWN"     // not all of it was scanned
+	Unsupported = "UNSUPPORTED" // the engine does not scan this format
 )
 
 // Version is what an engine scans with.
@@ -21,8 +22,26 @@ type Version struct {
 // Result is what an engine says about a file.
 type Result struct {
 	Verdict  string
-	Findings []string // the names that the engine gives to what it found
-	Gaps     []string // what was not scanned, for people. Every Unknown has one.
+	Findings []Finding
+	Gaps     []string // what was not scanned, for people. Every Unknown and every Unsupported has one.
+}
+
+// Malware is the type of a finding that every Malicious has. An engine chooses the others.
+const Malware = "malware"
+
+// Finding is something that an engine found.
+type Finding struct {
+	Type string // what it is about
+	Name string // the one that the engine gives to it
+}
+
+// Names returns those of the findings.
+func (r Result) Names() []string {
+	var names []string
+	for _, f := range r.Findings {
+		names = append(names, f.Name)
+	}
+	return names
 }
 
 // InputError means that the file could not be read. The engine is not the reason.

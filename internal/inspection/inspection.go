@@ -27,6 +27,7 @@ var ErrOtherFile = errors.New("the result is about another file")
 type Finding struct {
 	Code    string `json:"code"`    // the name that the scanner gives to it
 	Summary string `json:"summary"` // for people; can be empty
+	Type    string `json:"type"`    // what it is about, such as malware. The scanner chooses it, and nothing depends on it.
 }
 
 // Report is the result of a scan, as a worker sends it. It does not say when the scan was: the clock of a worker can
@@ -91,7 +92,7 @@ func (i *Inspections) Submit(ctx context.Context, h queue.Hold, r Report, by aud
 		}
 		details := map[string]any{"job_id": h.Job, "evidence_id": evidence, "scanner": scanner, "verdict": r.Verdict}
 		if len(r.Findings) > 0 {
-			details["findings"] = codes(r.Findings)
+			details["findings"], details["finding_types"] = few(r.Findings)
 		}
 		err = audit.Record(ctx, tx, audit.Event{
 			Source: by, Time: at, Action: "submission.scan", Result: audit.OK, SubmissionID: submission, Digest: r.Digest, Details: details,
@@ -117,14 +118,20 @@ func (i *Inspections) Submit(ctx context.Context, h queue.Hold, r Report, by aud
 	return err
 }
 
-// maxCodes is how many findings the audit event of a scan names. All of them are in the evidence.
-const maxCodes = 5
+// maxNamed is how many findings the audit event of a scan names, and how many types. All of them are in the evidence.
+const maxNamed = 5
 
-func codes(findings []Finding) (all []string) {
-	for _, f := range findings[:min(len(findings), maxCodes)] {
-		all = append(all, f.Code)
+// few returns the names of the first findings, and each type once, also those of the other findings.
+func few(findings []Finding) (codes, types []string) {
+	for i, f := range findings {
+		if i < maxNamed {
+			codes = append(codes, f.Code)
+		}
+		if len(types) < maxNamed && !slices.Contains(types, f.Type) {
+			types = append(types, f.Type)
+		}
 	}
-	return all
+	return codes, types
 }
 
 // Request is whom somebody wants to release a file to.
