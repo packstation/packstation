@@ -146,6 +146,8 @@ a { color: var(--color-accent-ink); text-underline-offset: 0.2em; text-decoratio
 .icon { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 
 /* Shell */
+.skip { position: absolute; z-index: 9; inset: var(--space-2xs) auto auto var(--space-2xs); }
+.skip:not(:focus) { clip-path: inset(50%); }
 .wrap { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--gutter); }
 .topbar { background: var(--color-bar); color: var(--color-bar-ink); border-bottom: 1px solid var(--color-rule); }
 .topbar :focus-visible { outline-color: var(--color-bar-ink); outline-offset: -2px; }
@@ -530,7 +532,7 @@ progress::-webkit-progress-bar { background: var(--color-rule); }
 progress::-webkit-progress-value { background: var(--bar, var(--color-accent)); }
 progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .stopped progress { --bar: var(--color-stop); }
-.check { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-sm); padding-block: var(--space-xs); cursor: pointer; }
+.check { display: grid; width: fit-content; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-sm); padding-block: var(--space-xs); cursor: pointer; }
 .check input { appearance: none; display: grid; width: 16px; height: 16px; margin: 2px 0 0; border: 1px solid var(--color-outline); border-radius: var(--radius); cursor: pointer; }
 .check input:checked { border-color: var(--color-accent-fill); background: var(--color-accent-fill); }
 .check input:checked::before { content: ''; background: var(--color-on-accent); clip-path: polygon(16% 48%, 27% 37%, 42% 52%, 74% 20%, 85% 31%, 42% 74%); }

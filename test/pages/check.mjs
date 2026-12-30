@@ -99,7 +99,7 @@ const broken = () => [...document.querySelectorAll('.state, th')].flatMap((e) =>
 });
 // The middle of a button or link has to belong to it, or something else gets the click.
 const covered = (part) => [...document.querySelector(part ?? 'dialog:modal, body:not(:has(dialog:modal))').querySelectorAll('a[href], button, summary, input, select, textarea')].flatMap((e) => {
-  if (!e.checkVisibility({ visibilityProperty: true }) || !e.getClientRects().length || e.matches('.vh, [type=hidden]')) return [];
+  if (!e.checkVisibility({ visibilityProperty: true }) || !e.getClientRects().length || e.matches('.vh, .skip, [type=hidden]')) return [];
   e.scrollIntoView({ block: 'center', behavior: 'instant' });
   const { left, top, width, height } = e.getClientRects()[0], hit = document.elementFromPoint(left + width / 2, top + height / 2);
   if (!hit || e.contains(hit) || [...e.labels ?? []].some((l) => l.contains(hit))) return [];
@@ -386,6 +386,22 @@ await enters('/access/new', 'group', 'nobody-has-seen-it', 1); // "Use exactly .
 await enters('/files/new', 'groups', 'res', 2);
 await enters('/files/new', 'groups', 'staf', 1, true);
 await enters('/files/sub_pendingrelease?release', 'audience', 'example', 3);
+for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+if (!await run(`document.activeElement.matches('input, button, textarea, select, a')`)) problem('Tab from an open list loses the focus', here);
+// The first Tab leads to a link past the head and the menu.
+for (const path of ['/queue', '/access/new']) {
+  await open(path);
+  const tab = async () => { for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }); };
+  await tab();
+  if (!await run(`(() => { const a = document.activeElement, { left, top, width, height } = a.getBoundingClientRect(); return a.matches('.skip') && document.elementFromPoint(left + width / 2, top + height / 2) === a; })()`)) problem('the first Tab does not show "Skip to content"', path);
+  await keys('Enter');
+  await tab();
+  if (!await run(`!!document.activeElement.closest('main')`)) problem('"Skip to content" does not lead to the content', path);
+}
+await open('/access/new');
+const right = await run(`(() => { document.querySelector('[name=role][value=releaser]').click(); const own = document.querySelector('[name=own][value=releaser]').getBoundingClientRect(); return { x: document.getElementById('role').getBoundingClientRect().right - 20, y: own.top + own.height / 2 }; })()`);
+for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, ...right, button: 'left', clickCount: 1 });
+if (await run(`document.querySelector('[name=own][value=releaser]').checked`)) problem('a click next to a check box ticks it', here);
 await offers('/files/new', 'groups');
 await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
 // The Back link of a file leads to the list with its search, also when the page has loaded again after a button.
@@ -533,6 +549,8 @@ await send('rob', '/files/sub_more2?release'); // mistakes
 await send('rob', '/files/sub_more1?reject');
 await send('rob', '/files/sub_more4?release', { uploader: true, reason: 'Checked' });
 await says('Releasing');
+await loads(() => run(`history.back()`)); // the page of the form comes from the server again
+if (await run(`!!document.querySelector('[name=reason]')`)) problem('Back shows a release form that was sent', here);
 await send('rob', '/files/sub_more1?reject', { reason: 'Wrong version' });
 await says('Rejected');
 

@@ -55,7 +55,8 @@ document.addEventListener('submit', (e) => {
   if (e.defaultPrevented) return;
   if ('stays' in form.dataset || form.closest('#question')) { e.preventDefault(); send(form, e.submitter); } else if (form.id === 'draft') ask(false);
 });
-addEventListener('pageshow', () => { // also when the browser brings a page back from its memory
+addEventListener('pageshow', (e) => { // also when the browser brings a page back from its memory
+  if (e.persisted && document.querySelector('form[method=post][data-sent]')) location.reload(); // it shows what was before its form was sent
   document.querySelectorAll('form').forEach((f) => { delete f.dataset.sent; f.inert = false; });
   document.querySelectorAll('[aria-busy]').forEach((e) => e.removeAttribute('aria-busy'));
 });
@@ -205,7 +206,7 @@ function startPicker(picker) {
   const typing = document.activeElement === box, find = document.createElement('div'), list = document.createElement('ul'), said = document.createElement('span');
   find.className = 'find'; list.className = 'options'; said.className = 'vh';
   list.id = `${box.id}-options`; list.hidden = true;
-  list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', `${picker.querySelector('label').textContent}, found`); said.setAttribute('role', 'status');
+  list.tabIndex = -1; list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', `${picker.querySelector('label').textContent}, found`); said.setAttribute('role', 'status');
   for (const [k, v] of Object.entries({ role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': list.id })) box.setAttribute(k, v);
   box.replaceWith(find); find.append(box, list); picker.append(said);
   if (typing) box.focus(); // it was taken off the page for a moment
