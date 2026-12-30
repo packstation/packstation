@@ -205,7 +205,9 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	if s := page.Search["file"]; s != "" {
 		q.Set(fileFilter(s))
 	}
-	if s := page.Search["by"]; s != "" {
+	if s := page.Search["by"]; strings.EqualFold(s, "you") { // as the list calls this account
+		q.Set("uploader", v.me.ID)
+	} else if s != "" {
 		q.Set("uploaded_by", s)
 	}
 	if page.Searching && !page.Tab.All() {

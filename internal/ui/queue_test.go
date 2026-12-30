@@ -63,7 +63,7 @@ func TestQueue(t *testing.T) {
 // The API decides what a limited releaser sees. The page has to ask for that list, and says only whose files they are.
 func TestQueueWithLimit(t *testing.T) {
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": aLimited, counts: `200 {"counts":{"PENDING_RELEASE":1}}`, "GET /api/v1/submissions": noGrants})
-	has(t, "limited", text(ask(h, "GET", "/queue")), "Uploads from finance and Bo", "Waiting for release 1")
+	has(t, "limited", text(ask(h, "GET", "/queue")), "Uploads from finance and Bo, and your own", "Waiting for release 1")
 	ask(h, "GET", "/queue/retry")
 	ask(h, "GET", "/queue/all?state=RELEASED&file=a")
 	for _, r := range f.got {
@@ -106,6 +106,7 @@ func TestQueueSearch(t *testing.T) {
 		"state":               {path: "/queue/all?state=REVOKED", asked: "include_own=true&limit=50&releasable=true&state=REVOKED", want: []string{"b.bin", `<option value="REVOKED" selected>`, `open data-used><summary>More filters (1)`}},
 		"state in a tab":      {path: "/queue?state=REVOKED", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}, not: []string{"Clear"}},
 		"uploader":            {path: "/queue?by=+Ada+", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploaded_by=Ada", want: []string{"b.bin", `value="Ada"`, `open data-used><summary>More filters (1)`}},
+		"own files":           {path: "/queue?by=You", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploader=usr_9", want: []string{"b.bin", `value="You"`}},
 		"uploader everywhere": {path: "/queue/all?by=ops&file=a&state=REVOKED", asked: "filename=a&include_own=true&limit=50&releasable=true&state=REVOKED&uploaded_by=ops", want: []string{"b.bin", "More filters (2)"}},
 		"one letter":          {path: "/queue?by=%C3%A4", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}, not: []string{"Clear"}},
 		"nobody in a tab":     {path: "/queue/retry?by=zz", want: []string{"No file matches", `href="/queue/all?by=zz">Search all files`}},
