@@ -90,7 +90,7 @@ rules:
 
 `action` is `release`, `review` or `deny`:
 
-- **`deny`** rejects the file. It matches if any part of the audience is in the rule, or if a group shares members with a group in the rule. Without `to`, it matches every audience. Packstation checks these rules first, also when a releaser releases a file.
+- **`deny`** rejects the file. It matches if any part of the audience is in the rule. Two [Packstation groups](roles.md#packstation-groups) also match if they share a member. Packstation doesn't know who is in a directory group, so it only matches by name. A rule for `research/admins` stops neither a file for `research` nor one for a Packstation group with the same people, unless `research/admins` itself is a member of that group. Single users aren't checked for their groups. Without `to`, it matches every audience. Packstation checks these rules first, also when a releaser releases a file.
 - **`release`** releases the file without a releaser, and **`review`** lets a releaser decide. They match only if the rule lists the whole audience. The first one that matches applies. Both need an audience and `destinations` in `to`.
 
 `release` only applies to clean files. These files always need an approval:
@@ -128,11 +128,14 @@ Before you add a provider, check the rules with `local:everyone` in `from.groups
 
 ### In the browser
 
-1. Open **Administration > Policy** and select **Change the policy**.
-2. Edit the document and select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. If the document has errors, they are listed above it. If no worker has a scanner that the policy requires, the preview shows the name of the scanner, because new uploads would wait for it. **No scanner here has shown that it finds malware** means that no required scanner has reported the EICAR test file, see [below](#scanners-that-dont-find-malware).
-3. Select **Save as policy-2**. If the policy rejects or releases files, or no scanner has shown that it finds malware, Packstation asks you to confirm. It counts the files again before that.
+1. Open **Administration > Policy** and select **Edit**.
+2. Change the scanners and rules. **Changes** lists what is different from the current policy, and warns if a rule is never used because another one always matches first. Rules with **Reject** are always checked first. For the other rules, the order matters: the first match counts, and the arrows move a rule.
+3. Select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. If a setting has an error, the page links to it. If no worker has a scanner that the policy requires, new uploads would wait for it, so the page shows a warning. **No scanner here has shown that it finds malware** means that no required scanner has reported the EICAR test file, see [below](#scanners-that-dont-find-malware).
+4. Select **Save as policy-2**. If the policy rejects or releases files, or no scanner has shown that it finds malware, Packstation asks you to confirm. It also asks if you change the scanners or rules of a policy that releases files automatically. It counts the files again before that.
 
-The draft only exists on this page. If you leave the page, it is lost. If another user saves the policy in the meantime, your draft isn't saved. You see their version with the changed lines marked. Copy their changes into your draft if you want to keep them, then preview it again.
+To edit the document itself, select **Edit as YAML**. The fields and the document are the same draft, and you can switch at any time. The fields only change the lines of the setting that you change, so your comments and the order of the lines stay. A document that the fields can't display, for example one with a syntax error, can only be edited as YAML.
+
+The draft only exists on this page. If you leave the page, it is lost. If another user saves the policy in the meantime, your draft isn't saved. You see what they changed. Make the same changes in your draft if you want to keep them, then preview it again.
 
 ### With the API
 

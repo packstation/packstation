@@ -21,7 +21,11 @@ type ruleSettings struct {
 	Action       string // release, review or deny
 }
 
-const ruleDenies = "deny"
+const (
+	ruleDenies   = "deny"
+	ruleReviews  = "review"
+	ruleReleases = "release"
+)
 
 // everybody reports whether the rule limits neither the audience nor the destination.
 func (r ruleSettings) everybody() bool {
@@ -143,6 +147,7 @@ func (p *policyDoc) setText(n *yaml.Node, value string, meant func(says map[stri
 	}
 	text := word(value)
 	switch quoted := strings.HasPrefix(text, `"`); {
+	case n.Value == "": // a new rule: its quotes are nobody's choice
 	case n.Style == yaml.SingleQuotedStyle && !quoted:
 		text = "'" + text + "'"
 	case n.Style == yaml.DoubleQuotedStyle && !quoted:

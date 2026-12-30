@@ -161,6 +161,7 @@ const askFirst = async (form, button) => {
   if (!document.querySelector('dialog:modal')) closed();
   else if (!history.state?.question) { history.replaceState(history.state, '', location.pathname); history.pushState({ question: true }, ''); }
 };
+const aboutDraft = () => document.querySelector(':is(#draft, :has(#draft)) ~ #question:modal');
 const closed = () => { if (history.state?.question) history.back(); };
 
 // send gives a form with data-stays, or that of a question, to the server and puts the answer in the place of this page. If
@@ -203,7 +204,12 @@ const send = async (form, button) => {
     if (!next) closed();
     return;
   }
-  if (ours && !answer.redirected && page.getElementById(form.id)) { renew(page, used); return; }
+  if (ours && !answer.redirected && page.getElementById(form.id)) {
+    renew(page, used);
+    if (!aboutDraft()) closed(); // Back closes a question about a draft, as in askFirst
+    else if (!history.state?.question) history.pushState({ question: true }, '');
+    return;
+  }
   form.inert = false;
   form.dispatchEvent(new Event('answered'));
   used?.removeAttribute('aria-busy');
@@ -294,7 +300,7 @@ document.addEventListener('click', async (e) => {
 });
 addEventListener('popstate', (e) => {
   if (e.state?.loads) location.reload();
-  else if (!e.state?.question) document.querySelector('#draft ~ #question:modal')?.close(); // see askFirst
+  else if (!e.state?.question) aboutDraft()?.close(); // see askFirst
 });
 // Escape would look as if it had stopped what is on its way.
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.querySelector('dialog:modal form[inert]')) e.preventDefault(); });
@@ -686,11 +692,27 @@ function startPage(part = document) {
   }
 
   // The numbers of a preview are only true for the text that was previewed.
-  const previewed = part.querySelector('[data-previewed]');
-  if (previewed) document.getElementById('document').addEventListener('input', () => {
+  const draft = part.querySelector('form#draft');
+  if (part.querySelector('[data-previewed]')) for (const type of ['input', 'picked']) draft.addEventListener(type, () => {
     document.getElementById('preview').hidden = false;
     document.querySelectorAll('[data-previewed]').forEach((e) => e.remove());
-  }, { once: true });
+  });
+
+  // A tick opens what belongs to it. The list of the changes follows every other change, and the form stays as it is.
+  if (part.querySelector('[data-changes]')) {
+    let mine = 0;
+    const follow = async (e) => {
+      const now = ++mine;
+      if (e.target.matches('[data-acts]')) { draft.requestSubmit(draft.querySelector('.vh')); return; }
+      const body = new URLSearchParams(new FormData(draft));
+      body.set('do', 'changes');
+      try {
+        const answer = await fetch(draft.action, { method: 'POST', body, cache: 'no-store' }), list = await answer.text();
+        if (answer.ok && !answer.redirected && now === mine && draft.isConnected && !draft.dataset.sent) document.querySelector('[data-changes]').innerHTML = list;
+      } catch { /* the next button shows them */ }
+    };
+    for (const type of ['change', 'picked']) draft.addEventListener(type, follow);
+  }
 
   // A form with questions. The kind of answer decides which fields a question has.
   part.querySelectorAll('[data-kind]').forEach((select) => select.addEventListener('change', () => {

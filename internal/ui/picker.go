@@ -295,7 +295,7 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 			var groups struct {
 				Items []struct {
 					group
-					Seen bool `json:"seen"`
+					Seen *bool `json:"seen"` // nil: the person cannot see that
 				} `json:"items"`
 				Next *string `json:"next_cursor"`
 			}
@@ -308,7 +308,7 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 				if g.Name == everyone && what != "audience" && what != "readers" || what == "members" && strings.HasPrefix(g.Name, localGroup) {
 					continue
 				}
-				e := entry{Group: true, ID: g.Name, Title: g.title(), Unseen: !g.Seen && what != "audience"}
+				e := entry{Group: true, ID: g.Name, Title: g.title(), Unseen: g.Seen != nil && !*g.Seen && what != "audience"}
 				switch what {
 				case "all", "people", "readers":
 					e.Kind = "Group"
@@ -371,7 +371,7 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 		return same(a) - same(b)
 	})
 	if what == "groups" && text != "" && text != everyone && !slices.ContainsFunc(found, func(e entry) bool { return e.ID == text }) {
-		found = append(found, entry{Group: true, ID: text, Title: visible(text), Unseen: true, Exact: true})
+		found = append(found, entry{Group: true, ID: text, Title: visible(text), Unseen: v.me.can("access:manage"), Exact: true})
 	}
 	return found, more, nil
 }

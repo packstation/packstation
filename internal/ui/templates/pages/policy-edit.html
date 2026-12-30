@@ -1,28 +1,73 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Policy</h1></div>
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Policy <span class="tag">Draft</span></h1></div>
 {{if .Refused}}<div class="notice t-stop gap-under" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>{{.Refused}}</strong></div></div>
 {{else if .Mistakes}}<div class="notice t-stop gap-under" id="mistakes" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>This policy has mistakes</strong><ul>
-{{- range .Mistakes}}<li>{{with .Field}}<span class="value">{{visible .}}</span>{{end}}{{with .Rule}} in {{visible .}}{{end}}{{if .Field}}: {{end}}{{visible .Text}}</li>{{end}}</ul></div></div>
-{{else if .Overtaken}}<div class="notice t-wait gap-under" role="alert"{{if .NotSaved}} tabindex="-1" autofocus{{end}}>{{template "icon" "alert"}}<div><strong>{{if .NotSaved}}Not saved, {{end}}{{.By}} has changed the policy</strong><p>Saving your draft undoes what changed in <span class="version">{{.Now.Version}}</span></p></div></div>{{end}}
-<div class="editor"><form class="field" id="draft" method="post" action="/policy/edit" novalidate data-stays="/policy"{{if .Differs}} data-unsaved{{end}}>
-<label class="muted" for="document">Draft to replace <span class="version">{{.Now.Version}},</span> lost when you leave this page</label>
+{{- range .Mistakes}}<li>{{if .At}}<a href="#{{.At}}">{{visible .Text}}</a>{{else}}{{with .Field}}<span class="value">{{visible .}}</span>{{end}}{{with .Rule}} in {{visible .}}{{end}}{{if .Field}}: {{end}}{{visible .Text}}{{end}}</li>{{end}}</ul></div></div>
+{{else if .OnlyYAML}}<div class="notice t-wait gap-under" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>This change is only possible as YAML</strong><p>Not changed: {{range $i, $name := .OnlyYAML}}{{if $i}}, {{end}}{{$name}}{{end}}</p><button class="btn" form="draft" name="do" value="yaml">Edit as YAML</button></div></div>
+{{else if .NoForm}}<div class="notice t-wait gap-under" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>This policy can only be edited as YAML</strong></div></div>
+{{else if .NoRight}}<div class="notice t-wait gap-under">{{template "icon" "alert"}}<div><strong>Your role does not allow automatic releases</strong><p>{{.NoRight}}</p></div></div>{{end}}
+{{if and .Overtaken (not (or .Refused .Mistakes .OnlyYAML .NoForm))}}<div class="notice t-wait gap-under" role="alert"{{if .NotSaved}} tabindex="-1" autofocus{{end}}>{{template "icon" "alert"}}<div><strong>{{if .NotSaved}}Not saved, {{end}}{{.By}} has changed the policy</strong><p>Saving your draft undoes what changed in <span class="version">{{.Now.Version}}</span>, unless you make the same changes here</p></div></div>{{end}}
+<div class="editor"><form class="{{if .YAML}}field yaml{{else}}settings{{end}}" id="draft" method="post" action="/policy/edit" novalidate data-stays="/policy"{{if .Differs}} data-unsaved{{end}}>
+{{if .YAML}}<input type="hidden" name="as" value="yaml"><label class="muted" for="document">Replaces <span class="version">{{.Now.Version}},</span> lost when you leave this page</label>
 <textarea class="input code" id="document" name="document" rows="{{.Lines}}" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"{{if .Mistakes}} aria-invalid="true" aria-describedby="mistakes"{{end}}>
 {{.Document}}</textarea>
-<textarea name="start" hidden>
+{{else}}{{/* The first button is the one that the Enter key presses. */ -}}
+<button class="vh" name="do" value="show" tabindex="-1" aria-hidden="true">Show</button><p class="muted">Replaces <span class="version">{{.Now.Version}},</span> lost when you leave this page</p>{{template "policy-form" .Form}}
+<textarea name="document" hidden>
+{{.Document}}</textarea>{{end}}<textarea name="start" hidden>
 {{.Start}}</textarea><input type="hidden" name="base" value="{{.Now.Version}}">
 {{- with .Effect}}<input type="hidden" name="previewed" value="{{$.Page.Print}}">{{range .Counts}}{{with .Tone}}<input type="hidden" name="seen.{{.}}" value="{{$.Page.Seen .}}">{{end}}{{end}}{{if .NoMalware}}<input type="hidden" name="seen.malware" value="yes">{{end}}{{end}}</form>
-<div class="stack">{{if .Overtaken}}<section class="stack" aria-label="Policy in force"><p class="muted">{{.Now.Version}}, saved{{with .Now.SavedBy}} by {{template "person" .}}{{end}} on <span class="value">{{.Now.Saved}}</span></p>
+<div class="stack">{{if and .Overtaken (not .Told)}}<section class="stack" aria-label="Policy in force"><p class="muted">{{.Now.Version}}, saved{{with .Now.SavedBy}} by {{template "person" .}}{{end}} on <span class="value">{{.Now.Saved}}</span></p>
 <pre class="code" tabindex="0" aria-label="{{.Now.Version}}">{{range .Theirs}}{{if eq .Change "new"}}<ins>{{visible .Text}}</ins>{{else if eq .Change "gone"}}<del>{{visible .Text}}</del>{{else}}{{visible .Text}}{{end}}
 {{end}}</pre></section>{{end}}
-<section class="panel" aria-labelledby="waiting"><h2 id="waiting">Waiting files</h2>
-{{with .Effect}}<dl class="counts" data-previewed{{if not (or $.Page.Question $.Page.Refused)}} tabindex="-1" autofocus{{end}} aria-labelledby="waiting">{{template "counts" .Counts}}</dl>
-{{with $.Page.Lasts}}<p data-previewed>New releases last {{.}}{{with $.Page.Now.Lasts}}, not {{.}}{{end}}</p>{{end}}<p class="help" data-previewed>Files that are already released stay available</p>{{with .Unknown}}<div data-previewed>{{template "unknown-groups" .}}</div>{{end}}{{with .NoWorker}}<div data-previewed>{{template "no-worker" .}}</div>{{end}}{{if .NoMalware}}<div data-previewed>{{template "no-malware" $.Page}}</div>{{end}}{{end}}
-{{if .Unchanged}}<p class="muted" role="status">Nothing has changed yet</p>{{end}}
-<div class="row"><button class="btn btn-primary" id="preview" form="draft" name="do" value="preview"{{if .Effect}} hidden{{end}}>Preview</button>
-{{- if .Effect}}<button class="btn btn-primary" id="save" form="draft" name="do" value="save" data-saves data-previewed>Save as {{.Next}}</button>{{end}}<a class="btn btn-stop" href="/policy">Discard draft</a></div></section></div></div>
+<section class="panel" aria-labelledby="changes"><h2 id="changes">Changes</h2>
+<div data-changes>{{template "changes" .}}</div>
+{{with .Told}}<h3>Changed by {{$.Page.By}}</h3><ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{with .Effect}}<h3 id="waiting" data-previewed>Waiting files</h3><dl class="counts" data-previewed{{if not (or $.Page.Question $.Page.Refused)}} tabindex="-1" autofocus{{end}} aria-labelledby="waiting">{{template "counts" .Counts}}</dl>
+{{if not $.Page.Changes}}{{with $.Page.Lasts}}<p data-previewed>New releases last {{.}}{{with $.Page.Now.Lasts}}, not {{.}}{{end}}</p>{{end}}{{end}}<p class="help" data-previewed>Files that are already released stay available</p>{{with .Unknown}}<div data-previewed>{{template "unknown-groups" .}}</div>{{end}}{{with .NoWorker}}<div data-previewed>{{template "no-worker" .}}</div>{{end}}{{if .NoMalware}}<div data-previewed>{{template "no-malware" $.Page}}</div>{{end}}{{end}}
+<div class="row go"><button class="btn btn-primary" id="preview" form="draft" name="do" value="preview"{{if .Effect}} hidden{{end}}>Preview</button>
+{{- if .Effect}}<button class="btn btn-primary" id="save" form="draft" name="do" value="save" data-saves data-previewed>Save as {{.Next}}</button>{{end}}<a class="btn btn-stop" href="/policy">Discard draft</a></div></section>
+<div>{{if .YAML}}<button class="btn" form="draft" name="do" value="fields">Edit with fields</button>{{else}}<button class="btn" form="draft" name="do" value="yaml">Edit as YAML</button>{{end}}</div></div></div>
 {{if .Asks}}<dialog open id="question" aria-labelledby="question-h" data-from="save"><div class="stack"><h2 id="question-h">Save {{.Next}}?</h2>
-{{if .Effect.NoMalware}}{{template "no-malware" .}}{{end}}
-{{with .Question}}<dl class="counts">{{template "counts" .}}</dl>{{end}}
-{{if .Overtaken}}<p>Undoes what {{.By}} changed in <span class="version">{{.Now.Version}}</span></p>{{end}}
+{{if .Effect.NoMalware}}{{template "no-malware" .}}{{else}}{{with .Releases}}<p class="state t-wait">{{template "icon" "warn"}}<span>{{.}}</span></p>{{end}}{{end}}
+{{with .Question}}<div class="stack tight"><h3>Waiting files</h3><dl class="counts">{{template "counts" .}}</dl></div>{{end}}
+{{if .Overtaken}}<p>Undoes what {{.By}} changed in <span class="version">{{.Now.Version}}</span>, unless you have made the same changes</p>{{end}}
 <div class="row"><button class="btn btn-stop" form="draft" name="do" value="sure" data-saves>Save</button><button class="btn" form="draft" name="do" value="preview" data-close autofocus>Back</button></div></div></dialog>{{end}}{{end}}{{end}}
 
 {{define "counts"}}{{range .}}<div class="{{if .N}}{{.Tone}}{{else}}none{{end}}"><dt>{{.Name}}{{with .Before}}<small>{{.}} in the preview</small>{{end}}</dt><dd>{{.N}}</dd></div>{{end}}{{end}}
+
+{{define "changes"}}{{if .Changes}}<ul>{{range .Changes}}<li>{{.}}</li>{{end}}</ul>{{range .Unused}}<p class="state t-wait">{{template "icon" "warn"}}<span>{{.}}</span></p>{{end}}{{else if not .Differs}}<p class="muted"{{if .Unchanged}} role="status"{{end}}>Nothing has changed yet</p>{{end}}{{end}}
+
+{{define "policy-form"}}<section aria-labelledby="scanners"><h2 id="scanners">Scanners</h2><p class="muted">Every ticked scanner scans each file. Malicious files are always rejected</p>
+<ol class="fields">{{range .Scanners}}{{$name := visible .Name}}<li><input type="hidden" name="scanner" value="{{.Name}}">{{if .Open}}<input type="hidden" name="open.{{.N}}" value="yes">{{end}}{{if .Undated}}<input type="hidden" name="undated.{{.N}}" value="yes">{{end}}
+<div class="top"><div class="sc in"><label class="check"><input type="checkbox" id="on.{{.N}}" name="on.{{.N}}" value="yes" data-acts{{if .On}} checked{{end}}><strong class="name">{{$name}}</strong></label>{{template "scanner-now" .}}{{if and .On (not .Open)}}{{template "scanner-says" .}}{{end}}</div>
+{{if and .On (not .Open)}}<div class="row"><button class="btn" name="do" value="scanner.{{.N}}" aria-label="Edit {{$name}}">Edit</button></div>{{end}}</div>
+{{if .Open}}<fieldset class="set"><legend class="vh">{{$name}}</legend>
+<div class="one"><label for="suspicious.{{.N}}">Suspicious</label><select class="input" id="suspicious.{{.N}}" name="suspicious.{{.N}}"{{if .Focus}} autofocus{{end}}>{{template "verdict" .Suspicious}}</select></div>
+<div class="one"><label for="unknown.{{.N}}">Not fully scanned</label><select class="input" id="unknown.{{.N}}" name="unknown.{{.N}}">{{template "verdict" .Unknown}}</select></div>
+<div class="one"><label for="unsupported.{{.N}}">Unsupported format</label><select class="input" id="unsupported.{{.N}}" name="unsupported.{{.N}}" aria-describedby="unsupported.{{.N}}-help"><option value=""{{if not .Unsupported}} selected{{end}}>Same as Not fully scanned</option>{{template "verdict" .Unsupported}}</select><span class="help" id="unsupported.{{.N}}-help">A format that it never checks</span></div>
+{{template "age" .SignaturesField}}{{template "age" .ResultsField}}</fieldset>{{end}}</li>{{end}}</ol>
+{{with .ScannersError}}<span class="error add">{{template "icon" "alert"}}{{.}}</span>{{end}}<p class="help add">Another scanner needs a worker first. {{if .Manages}}<a href="/workers">Add a worker</a>{{else}}Ask an administrator{{end}}</p></section>
+<section aria-labelledby="rules"><h2 id="rules">Rules</h2>{{with .First}}{{template "first-rules" .}}<ol class="fields">{{range .}}{{template "rule-row" .}}{{end}}</ol>{{end}}
+{{with .Then}}{{template "then-rules"}}<ol class="fields">{{range .}}{{template "rule-row" .}}{{end}}</ol>{{end}}
+<p class="add"><button class="btn" name="do" value="add"{{if .AddFocus}} autofocus{{end}}>Add a rule</button></p>
+<fieldset class="part rest"><legend>All {{if .Rules}}other {{end}}files</legend><div class="part-body checks"><label class="check"><input type="radio" name="default" value="deny"{{if eq .Default "deny"}} checked{{end}}>{{template "action" (action "deny")}}</label><label class="check"><input type="radio" name="default" value="review"{{if eq .Default "review"}} checked{{end}}>{{template "action" (action "review")}}</label></div></fieldset></section>
+<section aria-labelledby="release"><h2 id="release">Release</h2><div class="set flat">{{template "age" .Lasts}}</div></section>{{end}}
+
+{{define "rule-row"}}{{$name := .Title}}<li{{if eq .Focus "row"}} tabindex="-1" autofocus{{end}}>{{if .Open}}<input type="hidden" name="rule" value="{{.N}}">{{end}}
+<div class="top"><p><strong class="name">{{$name}}</strong>{{if not .Open}}{{template "rule-says" .}}{{else if .Unused}}<br>{{template "unused" .}}{{end}}</p><div class="row">
+{{- if not .Denies}}<button class="btn btn-icon" name="do" value="up.{{.N}}" aria-label="Move {{$name}} up"{{if .First}} disabled{{end}}{{if eq .Focus "up"}} autofocus{{end}}>{{template "icon" "up"}}</button><button class="btn btn-icon" name="do" value="down.{{.N}}" aria-label="Move {{$name}} down"{{if .Last}} disabled{{end}}{{if eq .Focus "down"}} autofocus{{end}}>{{template "icon" "down"}}</button>{{end}}
+{{- if not .Open}}<button class="btn" name="do" value="edit.{{.N}}" aria-label="Edit {{$name}}">Edit</button>{{end}}<button class="btn btn-stop" name="do" value="remove.{{.N}}" aria-label="Remove {{$name}}">Remove</button></div></div>
+{{if .Open}}<div class="edit"><div class="field"><label for="name.{{.N}}">Name</label><input class="input" id="name.{{.N}}" name="name.{{.N}}" type="text" autocomplete="off" value="{{.Name}}" aria-required="true"{{if eq .Focus "name"}} autofocus{{end}}{{template "wrong" .NameError}}{{if .NameError}} aria-describedby="name.{{.N}}-error"{{end}}>{{with .NameError}}<span class="error" id="name.{{$.N}}-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+<fieldset><legend>What happens</legend><div class="checks">
+<label class="check"><input type="radio" name="action.{{.N}}" value="deny"{{if .Denies}} checked{{end}}{{if not (and .Denies .Groups)}} aria-describedby="deny.{{.N}}-help"{{end}}>{{template "action" (action "deny")}}{{if not (and .Denies .Groups)}}<span class="help" id="deny.{{.N}}-help">Checked first, one recipient is enough. {{template "same-people"}}</span>{{end}}</label>
+<label class="check"><input type="radio" name="action.{{.N}}" value="review"{{if eq .Action "review"}} checked{{end}}>{{template "action" (action "review")}}</label>
+<label class="check"><input type="radio" name="action.{{.N}}" value="release"{{if eq .Action "release"}} checked{{end}}{{if not .Automatic}} disabled{{end}} aria-describedby="release.{{.N}}-help">{{template "action" (action "release")}}<span class="help" id="release.{{.N}}-help">{{if .Automatic}}{{template "care"}}<br>Content that was refused before and expired files need a releaser{{else}}Your role does not allow automatic releases{{end}}</span></label></div></fieldset>
+<fieldset class="who"><legend>Uploads from</legend><div class="checks">
+<label class="check"><input type="radio" name="uploads.{{.N}}" value="all"{{if not .Some}} checked{{end}}><span>Everyone</span></label>
+<label class="check"><input type="radio" name="uploads.{{.N}}" value="some"{{if .Some}} checked{{end}}><span>Only these groups</span></label></div>{{if .Several}}<span class="state t-wait nobody">{{template "icon" "warn"}}<span>With several identity providers, this releases nothing. Choose groups</span></span>{{end}}
+<div class="these">{{template "picker" .FromBox}}</div></fieldset>
+<fieldset class="who"><legend>For</legend><div class="checks anyone">
+<label class="check"><input type="radio" name="audience.{{.N}}" value="all"{{if not .Only}} checked{{end}}><span>Anyone</span></label>
+<label class="check"><input type="radio" name="audience.{{.N}}" value="some"{{if .Only}} checked{{end}}><span>Only these</span></label></div>
+<div class="these"><div class="checks"><label class="check"><input type="checkbox" name="uploader.{{.N}}" value="yes"{{if .Uploader}} checked{{end}}><span>The uploader</span></label>
+<label class="check"><input type="checkbox" name="users.{{.N}}" value="yes"{{if .Users}} checked{{end}}><span>Any single user</span></label></div>{{template "picker" .ToBox}}</div></fieldset></div>{{end}}</li>{{end}}
