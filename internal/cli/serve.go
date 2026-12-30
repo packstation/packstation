@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -419,6 +420,7 @@ func verifiers(providers []config.AdditionalProvider, proxy string, log *slog.Lo
 }
 
 // browsers returns the sign-in with a browser, or nil if it is not configured. tokens has the verifier of each provider.
+// providers are those in use. If that is none of the configured ones, people still get a page that says so.
 func browsers(cfg config.Config, providers []config.AdditionalProvider, tokens auth.Verifiers, db *pgxpool.Pool, log *slog.Logger) *server.Browsers {
 	b := &server.Browsers{
 		PublicURL: cfg.UI.PublicURL,
@@ -439,7 +441,8 @@ func browsers(cfg config.Config, providers []config.AdditionalProvider, tokens a
 		b.Providers = append(b.Providers, server.Provider{ID: id, Name: p.Title(), Browser: browser})
 		b.Sessions.Refreshers[p.Issuer] = browser
 	}
-	if len(b.Providers) == 0 && !cfg.Auth.Local.Enabled && cfg.Auth.LDAP == nil {
+	configured := slices.ContainsFunc(cfg.Providers(), func(p config.AdditionalProvider) bool { return p.ClientID != "" })
+	if !configured && !cfg.Auth.Local.Enabled && cfg.Auth.LDAP == nil {
 		return nil
 	}
 	return b

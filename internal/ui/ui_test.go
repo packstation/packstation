@@ -375,17 +375,19 @@ func TestFailures(t *testing.T) {
 		status  int
 		want    string
 	}{
-		"session ended":      {"/access?revoke=x", session, map[string]string{"GET /api/v1/me": "401 " + noOne}, 401, "Sign in again Your session has ended Sign in"},
-		"no rights":          {"/access", session, map[string]string{"GET /api/v1/me": aUser, "GET /api/v1/grants": "403 " + refused}, 403, "No access"},
-		"blocked":            {"/access", session, map[string]string{"GET /api/v1/me": "403 " + refused}, 403, "No access"},
-		"database down":      {"/access", session, map[string]string{"GET /api/v1/me": `503 {"code":"unavailable","correlation_id":"req-1"}`}, 503, "This page could not be loaded Something Packstation needs is not available Request req-1 Retry"},
-		"too many at once":   {"/access", session, map[string]string{"GET /api/v1/me": `429 {"code":"limit_reached","limit":{"name":"running_requests","max":10,"used":10},"correlation_id":"req-1"}`}, 429, "Too many requests at the same time Retry"},
-		"mistake in the API": {"/access", session, map[string]string{"GET /api/v1/me": "500 oops"}, 500, "This page could not be loaded Retry"},
-		"unreadable answer":  {"/access", session, map[string]string{"GET /api/v1/me": "200 oops"}, 500, "This page could not be loaded"},
-		"no such page":       {"/nothing", nil, nil, 404, "There is nothing here"},
-		"sign-in refused":    {"/sign-in/callback?code=x", nil, map[string]string{"GET /sign-in/callback": `400 {"code":"sign_in_failed","correlation_id":"req-1"}`}, 400, "You are not signed in Packstation could not accept the answer from single sign-on Request req-1 Retry"},
-		"sign-in blocked":    {"/sign-in/callback?code=x", nil, map[string]string{"GET /sign-in/callback": "403 " + refused}, 403, "Your account is blocked Ask an administrator"},
-		"provider down":      {"/sign-in", nil, map[string]string{"GET /sign-in": `503 {"code":"unavailable","correlation_id":"req-1"}`}, 503, "Sign-in is not available"},
+		"session ended":          {"/access?revoke=x", session, map[string]string{"GET /api/v1/me": "401 " + noOne}, 401, "Sign in again Your session has ended Sign in"},
+		"no rights":              {"/access", session, map[string]string{"GET /api/v1/me": aUser, "GET /api/v1/grants": "403 " + refused}, 403, "No access"},
+		"blocked":                {"/access", session, map[string]string{"GET /api/v1/me": "403 " + refused}, 403, "No access"},
+		"database down":          {"/access", session, map[string]string{"GET /api/v1/me": `503 {"code":"unavailable","correlation_id":"req-1"}`}, 503, "This page could not be loaded Something Packstation needs is not available Request req-1 Retry"},
+		"too many at once":       {"/access", session, map[string]string{"GET /api/v1/me": `429 {"code":"limit_reached","limit":{"name":"running_requests","max":10,"used":10},"correlation_id":"req-1"}`}, 429, "Too many requests at the same time Retry"},
+		"mistake in the API":     {"/access", session, map[string]string{"GET /api/v1/me": "500 oops"}, 500, "This page could not be loaded Retry"},
+		"unreadable answer":      {"/access", session, map[string]string{"GET /api/v1/me": "200 oops"}, 500, "This page could not be loaded"},
+		"no such page":           {"/nothing", nil, nil, 404, "There is nothing here"},
+		"sign-in refused":        {"/sign-in/callback?code=x", nil, map[string]string{"GET /sign-in/callback": `400 {"code":"sign_in_failed","correlation_id":"req-1"}`}, 400, "You are not signed in Packstation could not accept the answer from single sign-on Request req-1 Retry"},
+		"sign-in blocked":        {"/sign-in/callback?code=x", nil, map[string]string{"GET /sign-in/callback": "403 " + refused}, 403, "Your account is blocked Ask an administrator"},
+		"provider down":          {"/sign-in", nil, map[string]string{"GET /sign-in": `503 {"code":"unavailable","correlation_id":"req-1"}`}, 503, "Sign-in is not available Packstation can&#39;t reach single sign-on"},
+		"provider not in use":    {"/sign-in", nil, map[string]string{"GET /sign-in": `404 {"code":"not_found","correlation_id":"req-1"}`, "GET /api/v1/sign-in-methods": noProvider + `"directories":[],"local":false}`}, 404, "Sign-in is not available Contact an administrator. The server log shows the reason. Retry"},
+		"answer of the provider": {"/sign-in/callback?code=x", nil, map[string]string{"GET /sign-in/callback": `503 {"code":"unavailable","correlation_id":"req-1"}`, "GET /api/v1/sign-in-methods": bothWays}, 503, "Sign-in is not available Packstation could not complete it. If this happens again, ask an administrator. Request req-1 Retry"},
 	} {
 		h, _, _ := newUI(t, tt.answers)
 		w := ask(h, "GET", tt.path, tt.headers...)

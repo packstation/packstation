@@ -211,13 +211,15 @@ func refusal(err, strange error) error {
 	if !errors.As(err, &r) {
 		return fmt.Errorf("%w: %w", strange, err)
 	}
-	kind := ErrUnavailable
+	kind, advice := ErrUnavailable, ""
 	switch {
 	case r.ErrorCode == "": // not from the provider, for example the page of a proxy
-	case slices.Contains([]string{"invalid_client", "unauthorized_client", "invalid_scope", "unsupported_grant_type"}, r.ErrorCode): // a mistake in the configuration
+	case slices.Contains([]string{"invalid_client", "unauthorized_client", "invalid_scope"}, r.ErrorCode):
+		advice = ". Check clientId, the client secret and scopes"
+	case r.ErrorCode == "unsupported_grant_type": // a mistake in the configuration of the provider
 	case r.ErrorCode == "temporarily_unavailable", r.ErrorCode == "server_error":
 	case r.ErrorCode == "invalid_grant", slices.Contains([]int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden}, r.Response.StatusCode):
 		kind = ErrRefused
 	}
-	return fmt.Errorf("%w: %s, %q, %q", kind, r.Response.Status, cut(r.ErrorCode), cut(r.ErrorDescription))
+	return fmt.Errorf("%w: %s, %q, %q%s", kind, r.Response.Status, cut(r.ErrorCode), cut(r.ErrorDescription), advice)
 }
