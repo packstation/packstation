@@ -273,6 +273,8 @@ form[inert] { animation: locked 0s 300ms forwards; }
 .table .state { align-items: start; white-space: normal; }
 .table .end .state { width: fit-content; margin-inline-start: auto; text-align: start; } /* the sign stays next to its words */
 .table .state .icon { margin-top: 2px; }
+.check .help .state { align-items: start; white-space: normal; }
+.check .help .state .icon { margin-top: 2px; }
 .table tbody .group th { padding-block: var(--space-lg) var(--space-xs); font-size: var(--text-sm); font-weight: 500; color: var(--color-ink); white-space: normal; }
 .table .group small { font-weight: 400; }
 .who { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-xs); }
@@ -421,7 +423,7 @@ a.above { position: relative; z-index: 1; width: fit-content; }
 /* The bar at the bottom never covers the field that has the focus. */
 html:has(.release) { scroll-padding-bottom: 9rem; }
 .foot { display: flex; justify-content: space-between; gap: var(--space-md); padding-top: var(--space-md); color: var(--color-muted); }
-.zone { padding-top: var(--space-sm); }
+.zone { text-align: end; } /* above the times, or nobody sees it below a long list */
 .foot .older { margin-inline-start: auto; }
 .facts div { display: flex; gap: var(--space-xs); }
 .facts dt { color: var(--color-muted); }

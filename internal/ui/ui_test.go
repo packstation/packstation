@@ -319,6 +319,8 @@ func TestAssignedTo(t *testing.T) {
 	}
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: grants(all...)})
 	has(t, "extra right", text(ask(h, "GET", "/access")), "Own uploads Releases own uploads without a second review 1 user Admin")
+	// The warning is below the name, as for a role with a dangerous permission.
+	hasNot(t, "extra right", ask(h, "GET", "/access").Body.String(), `</svg><a class="row-link"`)
 }
 
 func TestRoleQuestion(t *testing.T) {
