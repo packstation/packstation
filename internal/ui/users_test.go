@@ -141,7 +141,7 @@ func TestShowUser(t *testing.T) {
 	more := "false"
 	page := func(rest, ways, query string) (string, string) {
 		t.Helper()
-		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: ways, janeLocal: "200 " + loc("usr_7", "Jane\u202e", "jane", rest),
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: ways, listAccounts: noGrants, janeLocal: "200 " + loc("usr_7", "Jane\u202e", "jane", rest),
 			janeAccess: `200 {"user":{"id":"usr_7","name":"Jane"},"email":"j@example.org","earlier_emails":["a\u202e@example.org","b@example.org"],"last_used_at":"2026-12-28T10:05:00Z","other_accounts":[{"id":"u-1","name":"Ada","source":"https://sso"}],"more_accounts":` + more + `,"groups":[{"name":"local:everyone"},{"id":"grp_1","name":"local:team","display_name":"Team"}],"grants":[` + g("g-1", "submitter", "local:everyone", "") + `,{"id":"g-2","role":"auditor","user":{"id":"usr_7","name":"Jane"}}]}`})
 		w := ask(h, "GET", janePath+query)
 		return text(w), w.Body.String()
@@ -201,7 +201,7 @@ func TestRevokeOnUserPage(t *testing.T) {
 
 func TestOwnAccount(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{
-		"GET /api/v1/me": `200 {"id":"usr_7","name":"Jane","source":"local","permissions":["access:manage"]}`, signInWays: bothWays, janeLocal: "200 " + loc("usr_7", "Jane", "jane", ""), janeAccess: janeCan,
+		"GET /api/v1/me": `200 {"id":"usr_7","name":"Jane","source":"local","permissions":["access:manage"]}`, signInWays: bothWays, janeLocal: "200 " + loc("usr_7", "Jane", "jane", ""), janeAccess: janeCan, listAccounts: noGrants,
 	})
 	has(t, "block", text(ask(h, "GET", janePath+"?block")), "Block yourself? You are signed out, and only another admin can unblock you")
 	has(t, "code", text(ask(h, "GET", janePath+"?code")), "Your password and authenticator app stop working, and you are signed out")
@@ -268,7 +268,7 @@ func TestShowOtherUser(t *testing.T) {
 	const its, path = "GET /api/v1/users/u-3/access", "/access/users/u-3"
 	page := func(answer string, query ...string) string {
 		t.Helper()
-		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, its: answer})
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, its: answer, listAccounts: noGrants})
 		return text(ask(h, "GET", path+strings.Join(query, "")))
 	}
 	says := page(`200 {"user":{"id":"u-3","name":"Jade\u202e","source":"https://sso"},"blocked":false,"groups_as_of":"2026-12-28T09:05:00Z",
@@ -295,6 +295,51 @@ func TestShowOtherUser(t *testing.T) {
 	if w := ask(h, "GET", "/access/users/u-9"); w.Code != http.StatusNotFound {
 		t.Errorf("unknown: %d", w.Code)
 	}
+}
+
+// The tokens of a service account do not end with the person who looks after it.
+func TestBlockSomebodyResponsible(t *testing.T) {
+	const its, theirs, path = "GET /api/v1/users/u-3/access", "GET /api/v1/service-accounts?responsible_user=u-3&limit=200", "/access/users/u-3"
+	const jade = `200 {"user":{"id":"u-3","name":"Jade","source":"https://sso"},"groups":[],"grants":[],"blocked":`
+	const blocked = jade + `true,"blocked_at":"2026-12-04T10:00:00Z","blocked_by":{"id":"u-1","name":"Ada","source":"https://sso"}}`
+	without := func(id, old, now string) string { return strings.Replace(acc(id, id, ""), old, now, 1) }
+	unusable := []string{without("s-7", `"disabled":false`, `"disabled":true`), without("s-8", `"blocked":false`, `"blocked":true`), without("s-9", `"next_expiry":"2027-03-01T00:00:00Z"`, `"next_expiry":null`)}
+	for name, c := range map[string]struct {
+		accounts            []string
+		question, afterward string
+	}{
+		"one":    {append([]string{acc("s-1", "build\u202e", "")}, unusable...), "Responsible for build[U&#43;202E] Its tokens keep working Block Back", "by Ada Responsible for build[U&#43;202E] . Its tokens keep working. Roles"},
+		"two":    {[]string{acc("s-1", "build", ""), acc("s-2", "ci", "")}, "Responsible for build , ci Their tokens keep working Block Back", "by Ada Responsible for build , ci . Their tokens keep working. Roles"},
+		"no use": {unusable, "All sessions end at once Block Back", "by Ada Roles"},
+	} {
+		answers := map[string]string{"GET /api/v1/me": anAdmin, its: jade + "false}", theirs: listOf(c.accounts...)}
+		h, f, _ := newUI(t, answers)
+		w := ask(h, "GET", path+"?block")
+		has(t, name, text(w), c.question)
+		if name != "no use" {
+			has(t, name, w.Body.String(), `href="/access/accounts/s-1"`)
+		}
+		hasNot(t, name, text(ask(h, "GET", path)), "Responsible for")
+		if n := len(f.got); !strings.Contains(f.got[n-1].URL.Path, "/access") && !strings.Contains(f.got[n-1].URL.Path, "/roles") {
+			t.Errorf("%s: asked for %s without a question", name, f.got[n-1].URL)
+		}
+		answers[its] = blocked
+		has(t, name, text(ask(h, "GET", path)), c.afterward)
+	}
+
+	// Without the list, nothing may look as if there were no accounts.
+	answers := map[string]string{"GET /api/v1/me": anAdmin, theirs: "503 {}"}
+	h, _, _ := newUI(t, answers)
+	for query, access := range map[string]string{"?block": jade + "false}", "": blocked} {
+		answers[its] = access
+		if w := ask(h, "GET", path+query); w.Code != http.StatusServiceUnavailable {
+			t.Errorf("no list, %q: status %d\n%s", query, w.Code, text(w))
+		}
+	}
+
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: bothWays, janeLocal: "200 " + loc("usr_7", "Jane", "jane", `,"blocked":true`),
+		janeAccess: strings.Replace(janeCan, `"grants"`, `"blocked":true,"grants"`, 1), strings.Replace(theirs, "u-3", "usr_7", 1): listOf(acc("s-1", "build", ""))})
+	has(t, "local user", text(ask(h, "GET", janePath)), "Responsible for build . Its tokens keep working.")
 }
 
 func TestGroupsOfADirectoryUser(t *testing.T) {

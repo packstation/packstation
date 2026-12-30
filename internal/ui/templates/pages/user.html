@@ -1,7 +1,7 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access/users">{{template "icon" "back"}}Users</a>
 <div class="page-head"><div><h1>{{visible .Name}}{{template "mark" .}}</h1><p class="value muted">{{.Username}}</p></div>
 {{if not .Alone}}<div class="row"><a class="btn btn-primary" href="/access/new?user={{.ID}}">Assign Role</a><a data-asks class="btn" id="edit" href="{{.Address}}/edit">Edit</a>{{if and .Codes (not .Blocked)}}<a data-asks class="btn" id="code" href="{{.Address}}?code">New setup code</a>{{end}}{{template "block-or-not" .}}</div>{{end}}</div>
-{{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .}}</strong></div></div>
+{{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .}}</strong>{{with .Access.Usable}}<p>Responsible for {{template "usable" .}}. {{template "keep" .}}.</p>{{end}}</div></div>
 {{else if .Waiting}}<div class="notice gap-under{{if .Expired}} t-wait{{end}}">{{template "icon" "clock"}}<div><strong>Not set up yet</strong>{{with .SetupEnds}}<p>The setup code {{if $.Page.Expired}}expired on{{else}}works until{{end}} {{until .}}</p>{{end}}</div></div>{{end}}
 {{if .Renew}}<dialog open id="question" aria-labelledby="question-h" data-from="code"><form class="stack" method="post" action="{{.Address}}/code"><h2 id="question-h">New setup code?</h2>
 {{if .Waiting}}<p>The old code stops working</p>{{else}}<p>{{if .Self}}Your password and authenticator app stop working, and you are signed out{{else}}The password and the authenticator app stop working at once, and all sessions end{{end}}</p>{{end}}

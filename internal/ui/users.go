@@ -340,6 +340,7 @@ type userAccess struct {
 	Grants   []grant    `json:"grants"`       // sorted by role, in the order of the page Roles
 	Failed   *attempts  `json:"failed_sign_ins"`
 
+	Usable []account   `json:"-"` // with a valid token, and this user is responsible for them. Only for a blocked user and the question before.
 	Uses   []use       `json:"-"`
 	Looked bool        `json:"-"` // the groups are from the directory
 	Events string      `json:"-"` // what they did, empty: this person cannot read it
@@ -385,6 +386,13 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 	}
 	if v.me.can("audit:read") {
 		a.Events = auditBy(id, a.User.Name)
+	}
+	if a.User.Source.ID != service && (a.Blocked || v.r.URL.Query().Has("block")) {
+		accounts, err := all[account](v, "/api/v1/service-accounts?responsible_user="+url.QueryEscape(id))
+		if err != nil {
+			return a, err
+		}
+		a.Usable = slices.DeleteFunc(accounts, func(s account) bool { return s.NextExpiry == nil || s.Disabled || s.Blocked })
 	}
 	err := v.askRevoke(&a)
 	return a, err
