@@ -443,6 +443,18 @@ await stay('remove.1');
 await look('ada: a change that breaks automation');
 await troubles();
 await questions('/access/groups', '#add');
+// Escape first closes the list of a search box, then empties the box, then closes the question.
+await open('/access/accounts');
+await run(`document.getElementById('add').click()`);
+await until(`document.querySelector('dialog:modal')`);
+await run(`document.querySelector('dialog [role=combobox]').focus()`);
+await cmd('Input.insertText', { text: 'resea' });
+await until(`document.querySelector('dialog [role=option]')`);
+for (const [left, text] of [['resea', 'list'], ['', 'text'], [undefined, 'question']]) {
+  for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await run(`new Promise((done) => { setTimeout(done, 100); })`);
+  if (await run(`document.querySelector('dialog [role=combobox]')?.value`) !== left) problem(`Escape does not take the ${text} next`, here);
+}
 // The list of a search box pushes the buttons of a question down. One click on them still does what it says.
 for (const [button, then] of [['[type=submit]', `document.querySelector('dialog .error')`], ['[data-close]', `!document.querySelector('dialog')`]]) {
   await open('/access/accounts');

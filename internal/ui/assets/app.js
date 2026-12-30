@@ -283,7 +283,10 @@ function startPicker(picker) {
   box.addEventListener('keydown', (e) => {
     const all = [...list.children], at = all.indexOf(active());
     if (e.key === 'Enter') { e.preventDefault(); if (at >= 0) choose(all[at]); else search(); }
-    if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); open(false); }
+    if (e.key === 'Escape' && (!list.hidden || box.value)) { // a question closes only after that
+      e.preventDefault(); asked++; clearTimeout(timer);
+      if (list.hidden) box.value = ''; else open(false);
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (list.hidden) search();
