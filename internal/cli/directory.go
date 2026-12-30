@@ -67,7 +67,7 @@ type ldapDirectory struct {
 	state   directoryState
 
 	checking sync.Mutex     // while check waits for an answer
-	running  sync.WaitGroup // the same, for the end
+	running  sync.WaitGroup // the same and askResponsible, for the end
 
 	// Only the start and then run use these.
 	password     string
@@ -209,8 +209,9 @@ func (d *ldapDirectory) report(err error) {
 }
 
 // run reads the password file again, and asks a directory that has not answered at the start, until ctx ends. again records
-// which sources are in use, see useProviders.
+// which sources are in use, see useProviders. Once an hour, it asks about users who are responsible for a service account.
 func (d *ldapDirectory) run(ctx context.Context, pause time.Duration, again func(context.Context, string) error) {
+	d.running.Go(func() { d.askResponsible(ctx) })
 	for tick := time.NewTicker(pause); ; {
 		d.check(ctx)
 		select {
@@ -242,6 +243,25 @@ func (d *ldapDirectory) run(ctx context.Context, pause time.Duration, again func
 		}
 		if err != nil && ctx.Err() == nil {
 			d.report(err)
+		}
+	}
+}
+
+// askResponsible runs Lookups.AskResponsible once an hour until ctx ends.
+func (d *ldapDirectory) askResponsible(ctx context.Context) {
+	for tick := time.NewTicker(time.Hour); ; {
+		var id string
+		d.state.set(func() { id = d.state.id })
+		if m := d.sources.Of(id); m != nil {
+			if err := m.AskResponsible(ctx); err != nil && ctx.Err() == nil {
+				d.log.Warn("can't check the users who are responsible for a service account", "error", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			tick.Stop()
+			return
+		case <-tick.C:
 		}
 	}
 }

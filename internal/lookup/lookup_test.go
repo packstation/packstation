@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -470,4 +471,186 @@ func TestLogAndMetrics(t *testing.T) {
 	if len(p.users) != 1 {
 		t.Errorf("%d users are in memory", len(p.users))
 	}
+}
+
+// Somebody who has left sends no requests, but may still know a token.
+func TestAskResponsible(t *testing.T) {
+	p := newPlace(t)
+	by := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
+	account := func(name string, valid time.Duration, users ...string) (account, token string) {
+		t.Helper()
+		err := pgx.BeginFunc(t.Context(), p.db, func(tx pgx.Tx) error {
+			a, err := access.AddService(t.Context(), tx, name, "", access.Limit{Users: users}, by)
+			if err != nil || valid == 0 {
+				return err
+			}
+			made, _, err := access.AddToken(t.Context(), tx, a.ID, access.NewToken{Name: "ci", Destination: access.Central, ExpiresAt: time.Now().Add(valid)}, by)
+			account, token = a.ID, made.ID
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return account, token
+	}
+	bob, eve, dan := signIn(t, p.db, source, "bob"), signIn(t, p.db, source, "eve"), signIn(t, p.db, source, "dan")
+	for _, user := range []string{p.user, bob, eve, dan} {
+		if err := p.Current(t.Context(), user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, token := account("first", time.Hour, p.user, bob)
+	account("second", time.Hour, bob)
+	account("without-token", 0, eve) // and nobody named dan
+	ask := func(what string, asked int) {
+		t.Helper()
+		before := p.dir.count()
+		if err := p.AskResponsible(t.Context()); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+		if n := p.dir.count() - before; n != asked {
+			t.Errorf("%s: asked %d times, want %d", what, n, asked)
+		}
+		if n := p.Outdated(); n != 0 {
+			t.Errorf("%s: %d users are outdated, but none sent a request", what, n)
+		}
+	}
+	state := func(user string) (state string) {
+		t.Helper()
+		if err := p.db.QueryRow(t.Context(), "SELECT state FROM directory_users WHERE user_id = $1", user).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+
+	p.age(23 * time.Hour)
+	ask("less than a day", 0)
+	p.age(25 * time.Hour)
+	p.dir.set(func() { p.dir.err = directory.ErrNoAnswer })
+	p.log.take()
+	ask("no answer", 2)
+	ask("both are in the pause", 0)
+	if got := p.log.take(); strings.Count(got, "\n") != 1 {
+		t.Errorf("no answer: %s", got)
+	}
+	p.age(25 * time.Hour)
+	p.dir.set(func() { p.dir.err = &directory.AttributeError{Name: "x"} })
+	ask("a problem of one user does not stop the others", 2)
+
+	p.age(25 * time.Hour)
+	p.dir.set(func() { p.dir.err, p.dir.most = directory.ErrNotFound, 0 })
+	ask("they have left", 2)
+	if a, b, e := state(p.user), state(bob), state(eve); a != "not_found" || b != "not_found" || e != "active" {
+		t.Errorf("ann %s, bob %s, eve %s", a, b, e)
+	}
+	if p.dir.most != 1 {
+		t.Errorf("%d at the same time", p.dir.most)
+	}
+	ask("the answer is new", 0)
+
+	p.wait = time.Millisecond // of a request. This is none.
+	p.age(25 * time.Hour)
+	p.dir.set(func() { p.dir.err, p.dir.hold = nil, make(chan struct{}) })
+	hold := p.dir.hold
+	time.AfterFunc(100*time.Millisecond, func() { close(hold) })
+	ask("a slow directory", 2)
+	if a, b := state(p.user), state(bob); a != "active" || b != "active" {
+		t.Errorf("they are back: ann %s, bob %s", a, b)
+	}
+
+	p.age(25 * time.Hour)
+	if err := pgx.BeginFunc(t.Context(), p.db, func(tx pgx.Tx) error { return access.RevokeToken(t.Context(), tx, first, token, by) }); err != nil {
+		t.Fatal(err)
+	}
+	ask("only one account has a token", 1)
+	p.age(-time.Hour)
+	ask("the clock was set back", 1)
+	dbtest.AsOwner(t, p.db, "UPDATE service_tokens SET expires_at = clock_timestamp()")
+	p.age(25 * time.Hour)
+	ask("the token has expired", 0)
+}
+
+// The groups of one user can be too deep, for example. That is the same error as for a directory that is down.
+func TestOneUserDoesNotStopTheOthers(t *testing.T) {
+	p := newPlace(t)
+	users := []string{p.user}
+	for _, name := range []string{"bob", "eve", "dan", "kim", "lea"} {
+		users = append(users, signIn(t, p.db, source, name))
+	}
+	by := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
+	if err := pgx.BeginFunc(t.Context(), p.db, func(tx pgx.Tx) error {
+		a, err := access.AddService(t.Context(), tx, "builds", "", access.Limit{Users: users}, by)
+		if err != nil {
+			return err
+		}
+		_, _, err = access.AddToken(t.Context(), tx, a.ID, access.NewToken{Name: "ci", Destination: access.Central, ExpiresAt: time.Now().Add(time.Hour)}, by)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	asked := []string{}
+	fails, problem := func() bool { return true }, directory.ErrNoAnswer
+	p.Directory = answers(func(id string) error {
+		asked = append(asked, id)
+		if fails() {
+			return problem
+		}
+		return directory.ErrNotFound
+	})
+	round := func() {
+		t.Helper()
+		asked = asked[:0]
+		if err := p.AskResponsible(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		p.age(time.Hour)
+	}
+
+	first := map[string]bool{}
+	for range 30 {
+		round()
+		if len(asked) != failures {
+			t.Fatalf("no answer: asked about %q, want %d users", asked, failures)
+		}
+		first[asked[0]] = true
+	}
+	if len(first) < 2 {
+		t.Error("each round begins with the same user")
+	}
+
+	problem = &directory.AttributeError{Name: "x"}
+	round()
+	if len(asked) != len(users) {
+		t.Errorf("a problem of each user: asked about %q, want all %d", asked, len(users))
+	}
+	problem = directory.ErrNoAnswer
+
+	fails = func() bool { return len(asked)%failures != 0 }
+	round()
+	if len(asked) != len(users) {
+		t.Errorf("never %d errors in a row: asked about %q, want all %d", failures, asked, len(users))
+	}
+
+	// While the first one of the next round waits for an answer, all others send a request.
+	fails = func() bool {
+		if len(asked) == 1 {
+			for _, user := range users {
+				if err := p.db.QueryRow(t.Context(), "SELECT subject FROM users WHERE id = $1 AND subject <> $2", user, asked[0]).Scan(new(string)); err == nil {
+					_ = p.Current(t.Context(), user)
+				}
+			}
+		}
+		return false
+	}
+	p.age(25 * time.Hour)
+	round()
+	if slices.Sort(asked); !slices.Equal(asked, []string{"ann", "bob", "dan", "eve", "kim", "lea"}) {
+		t.Errorf("requests during the round: asked about %q, want each user once", asked)
+	}
+}
+
+type answers func(id string) error
+
+func (a answers) Read(_ context.Context, id string) (directory.User, []string, error) {
+	return directory.User{}, nil, a(id)
 }

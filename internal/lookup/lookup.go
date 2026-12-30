@@ -1,5 +1,6 @@
 // Package lookup keeps the rights of the users of an LDAP directory up to date. A directory does not say when somebody
-// leaves a group or is disabled, so Packstation asks for each user who sends requests.
+// leaves a group or is disabled, so Packstation asks for each user who sends requests, and once a day for those who are
+// responsible for a service account.
 package lookup
 
 import (
@@ -20,8 +21,10 @@ import (
 const (
 	current  = 5 * time.Minute // a result counts without a new lookup
 	longest  = time.Hour       // a result counts if the directory gives no answer
+	daily    = 24 * time.Hour  // a result about somebody who is responsible for a service account is not asked for again
 	reminder = time.Hour       // between two log lines about the same problem
 	over     = 5 * time.Minute // a problem has ended if it did not come back for this long
+	failures = 3               // in a row, for different users: then the directory has the problem, and not the user
 )
 
 // ErrUnavailable means that there is no result that still counts.
@@ -144,16 +147,27 @@ func (m *Lookups) ask(id string, last access.LastLookup, fresh bool) (*user, *lo
 	defer m.mu.Unlock()
 	now := m.now()
 	m.forget(now)
-	u := m.users[id]
-	if u == nil {
-		u = &user{}
-		m.users[id] = u
-	}
+	u := m.user(id)
 	u.asked, u.outdated = now, !fresh
 	if fresh { // maybe from another server
 		u.refused = false
 		return u, nil
 	}
+	return u, m.begin(id, u, last)
+}
+
+func (m *Lookups) user(id string) *user {
+	u := m.users[id]
+	if u == nil {
+		u = &user{}
+		m.users[id] = u
+	}
+	return u
+}
+
+// begin returns the lookup that is running, or starts one. It is nil in the pause after an error.
+func (m *Lookups) begin(id string, u *user, last access.LastLookup) *lookup {
+	now := m.now()
 	if u.lookup == nil && !now.Before(u.next) && m.ctx.Err() == nil {
 		l := &lookup{begun: now, done: make(chan struct{})}
 		u.lookup = l
@@ -162,7 +176,50 @@ func (m *Lookups) ask(id string, last access.LastLookup, fresh bool) (*user, *lo
 			m.finish(id, u, l, err)
 		})
 	}
-	return u, u.lookup
+	return u.lookup
+}
+
+// AskResponsible asks about the users who are responsible for a service account, one after the other, if the last answer is
+// older than a day. Somebody who has left sends no requests, but may still know a token. It ends after a few errors in a row,
+// which are in the log as for any lookup, but not at the first one: it can be a problem of this user alone, each time. These
+// users do not count for Outdated.
+func (m *Lookups) AskResponsible(ctx context.Context) error {
+	users, err := access.ResponsibleToAsk(ctx, m.DB, m.ID, daily)
+	if err != nil {
+		return err
+	}
+	failed := 0
+	for _, id := range users {
+		last, err := access.ReadLookup(ctx, m.DB, id)
+		if errors.Is(err, access.ErrNoSource) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if last.State != "" && last.Age >= 0 && last.Age < daily {
+			continue // a request of the user was faster
+		}
+		m.mu.Lock()
+		m.forget(m.now())
+		l := m.begin(id, m.user(id), last)
+		m.mu.Unlock()
+		if l == nil {
+			continue
+		}
+		select {
+		case <-l.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if l.err == nil || errors.Is(l.err, access.ErrNoSource) {
+			failed = 0
+		} else if reason := reasonOf(l.err); reason == attribute || reason == otherGroup {
+			failed = 0 // the directory has answered
+		} else if failed++; failed == failures {
+			return nil
+		}
+	}
+	return nil
 }
 
 func (m *Lookups) forget(now time.Time) {
