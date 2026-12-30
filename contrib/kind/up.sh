@@ -4,7 +4,7 @@
 repo=$(cd "$here/../.." && pwd)
 PORT=${PORT:-8543} KEYCLOAK_PORT=${KEYCLOAK_PORT:-8544}
 APP=https://packstation.localhost:$PORT SSO=https://keycloak.localhost:$KEYCLOAK_PORT
-CHARTS_REF=dcd568fa42a6b3399df52866b27d51e9f9756e4f
+CHARTS_REF=bf8b283c1a1f1634e04c0443cc5ea6d9ca334053
 NODE_IMAGE=docker.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
 need kind kubectl helm openssl curl "$ENGINE"
@@ -36,6 +36,9 @@ else
   "$ENGINE" tag localhost/packstation:kind "$image"
   echo "$image" >>"$state/images"
 fi
+# The worker needs it too. The chart names the same one.
+BUILDX_NO_DEFAULT_ATTESTATIONS=1 ENGINE=$ENGINE "$repo/scripts/scanner-clamav.sh" || die "the build of scanner-clamav failed"
+scanner_clamav=$("$repo/scripts/image.sh" scanner-clamav)
 
 say "cluster"
 if exists; then
@@ -60,11 +63,12 @@ kind export kubeconfig --name "$CLUSTER" >/dev/null 2>&1
 for i in $(seq 90); do kubectl get --raw /readyz >/dev/null 2>&1 && break; sleep 2; done
 
 # The node pulls all images that are not on this computer.
-if "$ENGINE" image inspect "$image" >/dev/null 2>&1; then
-  "$ENGINE" save "$image" -o "$tmp/image.tar"
-  kind load image-archive "$tmp/image.tar" --name "$CLUSTER" || die "kind could not load $image"
+for local in "$image" "$scanner_clamav"; do
+  "$ENGINE" image inspect "$local" >/dev/null 2>&1 || continue
+  "$ENGINE" save "$local" -o "$tmp/image.tar"
+  kind load image-archive "$tmp/image.tar" --name "$CLUSTER" || die "kind could not load $local"
   rm "$tmp/image.tar"
-fi
+done
 
 say "passwords and certificates"
 secrets=$state/secrets
