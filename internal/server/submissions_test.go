@@ -244,6 +244,83 @@ func TestListSubmissions(t *testing.T) {
 	expect(t, "without a role", call(t, h, "zoe", "GET", submissions, ""), 403, "forbidden")
 }
 
+// With include_own, releasers also see what they cannot release because it is their own, and their uploads outside the limit.
+func TestIncludeOwn(t *testing.T) {
+	h, db := newUploads(t)
+	expect(t, "limited releaser", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"some","uploads_from":{"groups":["red"]}}`), 201, "")
+	expect(t, "own uploads", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"self_release","group":"self"}`), 201, "")
+	digest := strings.Repeat("ab", 32)
+	for i, f := range []struct{ name, who, group string }{
+		{"ada-red", "ada:staff", "red"}, {"ada-blue", "ada:staff", "blue"}, {"kim-red", "kim:some,staff", "red"}, {"kim-blue", "kim:some,staff", "blue"}, {"lee-red", "lee:some", "red"}, {"lee-blue", "lee:some", "blue"}, {"new-red", "ada:staff", "red"},
+	} {
+		dbtest.AsOwner(t, db, fmt.Sprintf(`
+			INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+				VALUES ('sub_%[6]s', '%[2]s', '{%[3]s}', '%[1]s', '{central}', '2026-01-01'::timestamptz + interval '%[4]d hours', 'PENDING_RELEASE', now());
+			INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ('obj_%[6]s', 'sub_%[6]s', '%[5]s', 5, '%[1]s')`,
+			f.name, text(call(t, h, f.who, "GET", "/api/v1/me", ""), "id"), f.group, i/6, digest, strings.ReplaceAll(f.name, "-", ""))) // all but the last at the same time
+	}
+	dbtest.AsOwner(t, db, "UPDATE submissions SET state = 'EXPIRED', state_changed_at = now() - interval '40 days' WHERE filename = 'lee-red'")
+	for _, tt := range []struct{ who, without, with string }{
+		{"kim:some,staff", "ada-red lee-red new-red", "ada-red kim-blue kim-red lee-red new-red"},
+		{"kim:some,staff,self", "ada-red kim-red lee-red new-red", "ada-red kim-blue kim-red lee-red new-red"},
+		{"lee:some", "ada-red kim-red new-red", "ada-red kim-red lee-red new-red"}, // cannot read their own outside the limit
+		{"bob:leads", "ada-blue ada-red kim-blue kim-red lee-blue lee-red new-red", "ada-blue ada-red kim-blue kim-red lee-blue lee-red new-red"},
+		{"ada:staff", "", "ada-blue ada-red new-red"},
+	} {
+		for query, want := range map[string]string{
+			"": tt.without, "&include_own=false": tt.without, "&include_own=true": tt.with, "&include_own=true&digest=" + digest: tt.with,
+			"&include_own=true&state=EXPIRED": only(tt.with, "lee-red"), "&include_own=true&current=false": only(tt.with, "lee-red"), "&include_own=true&uploader_group=blue": only(tt.with, "ada-blue", "kim-blue", "lee-blue"),
+		} {
+			pages := []string{"200"}
+			if query == "&include_own=true" {
+				pages = []string{"200", "1", "2"}
+			}
+			for _, page := range pages {
+				for _, order := range []string{"oldest", "newest"} {
+					var got []string
+					for cursor, more := "", true; more && len(got) < 20; {
+						a := call(t, h, tt.who, "GET", submissions+"?releasable=true&limit="+page+"&order="+order+query+cursor, "")
+						expect(t, tt.who+query, a, 200, "")
+						got = append(got, strings.Fields(names(a, "filename"))...)
+						cursor, more = a.body["next_cursor"].(string)
+						cursor = "&cursor=" + cursor
+					}
+					if order == "newest" {
+						slices.Reverse(got)
+					}
+					if strings.Join(got, " ") != want {
+						t.Errorf("%s%s, pages of %s, %s first: %q, want %q", tt.who, query, page, order, got, want)
+					}
+				}
+			}
+		}
+		n := 0.0
+		for _, count := range call(t, h, tt.who, "GET", submissions+"/counts?releasable=true&include_own=true", "").body["counts"].(map[string]any) {
+			n += count.(float64)
+		}
+		if int(n) != len(strings.Fields(tt.with)) {
+			t.Errorf("%s: %v in the counts, want %q", tt.who, n, tt.with)
+		}
+	}
+	for _, path := range []string{submissions, submissions + "/counts"} {
+		expect(t, path, call(t, h, "bob:leads", "GET", path+"?include_own=true", ""), 400, "bad_request")
+		expect(t, path, call(t, h, "bob:leads", "GET", path+"?releasable=true&include_own=yes", ""), 400, "bad_request")
+		expect(t, path, call(t, h, "bob:leads", "GET", path+"?include_own=false", ""), 200, "")
+	}
+
+	// To see a file is not to be allowed to do something with it.
+	for id, want := range map[string]string{"sub_kimred": "own_upload", "sub_kimblue": "forbidden"} {
+		expect(t, "release "+id, call(t, h, "kim:some,staff", "POST", submissions+"/"+id+"/release", `{"evaluation_id":"evl_1","reason":"Mine","audience":{"groups":["staff"]}}`), 403, want)
+	}
+	expect(t, "reject", call(t, h, "kim:some,staff", "POST", submissions+"/sub_kimblue/reject", `{"reason":"No"}`), 403, "forbidden")
+	expect(t, "retry", call(t, h, "kim:some,staff", "POST", submissions+"/sub_kimblue/retry", `{"reason":"Again"}`), 403, "forbidden")
+}
+
+// only returns those of the names in list that are among some.
+func only(list string, some ...string) string {
+	return strings.Join(slices.DeleteFunc(strings.Fields(list), func(s string) bool { return !slices.Contains(some, s) }), " ")
+}
+
 // Those that have not ended are always current, the others for 30 days.
 func TestCurrentSubmissions(t *testing.T) {
 	h, db := newUploads(t)

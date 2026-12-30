@@ -1694,6 +1694,14 @@ paths:
           in: query
           description: With `true`, only submissions that your roles let you release, in any state. Your own are included only with `submissions:release-own`.
           schema: {type: boolean, default: false}
+        - name: include_own
+          in: query
+          description: >-
+            With `true`, also submissions that you cannot release: those that `releasable` leaves out only because they count as
+            your own upload, and everything you have uploaded yourself, if you can read it. Needs `releasable=true`. See
+            `own_upload` in each submission: `false`: you can release it. `true`: only with `submissions:release-own`, and
+            `own_upload_reason` says why. Left out: your roles don't let you release it.
+          schema: {type: boolean, default: false}
         - name: current
           in: query
           description: With `true`, only submissions that are in progress or released, or were rejected, cancelled, revoked or expired in the last 30 days. With `false`, only those that ended earlier.
@@ -1742,6 +1750,14 @@ paths:
           in: query
           description: With `true`, only submissions that your roles let you release, in any state. Your own are included only with `submissions:release-own`.
           schema: {type: boolean, default: false}
+        - name: include_own
+          in: query
+          description: >-
+            With `true`, also submissions that you cannot release: those that `releasable` leaves out only because they count as
+            your own upload, and everything you have uploaded yourself, if you can read it. Needs `releasable=true`. See
+            `own_upload` in each submission: `false`: you can release it. `true`: only with `submissions:release-own`, and
+            `own_upload_reason` says why. Left out: your roles don't let you release it.
+          schema: {type: boolean, default: false}
       responses:
         "200":
           description: The number of submissions in each state
@@ -1761,7 +1777,7 @@ paths:
                   paused_releases:
                     type: integer
                     minimum: 0
-                    description: The releases with the status `paused` that you can list. With `releasable`, only those of files that your roles let you release.
+                    description: The releases with the status `paused` that you can list. With `releasable`, only those of files that your roles let you release. `include_own` changes nothing here.
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
         default: {$ref: "#/components/responses/Failed"}
