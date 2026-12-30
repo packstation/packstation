@@ -153,6 +153,8 @@ By default, another user has to release your uploads. This also applies to admin
 2. In **Start from**, choose **Releaser**. Then add **Release own uploads**, enter a name and save.
 3. Select **Assign Role**, choose the group or user and set a **Last day**.
 
+If you work alone, assign the role to yourself.
+
 If no admin can sign in, [grant the `admin` role on the host](#grant-a-role-on-the-host) first.
 
 With the API, create the role and use its `id` as `role` in the grant:
