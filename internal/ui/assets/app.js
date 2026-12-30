@@ -256,6 +256,7 @@ const renew = (page, used, tells) => {
     const box = document.getElementById(id);
     box?.setSelectionRange(from, to); box?.scrollTo(left, top);
   }
+  main.style.minHeight = ''; // of the page before, see steady
   scrollTo(scrollX, y);
   startPage();
   fresh();
@@ -716,11 +717,24 @@ function startPage(part = document) {
         c.checked = on.has(c.value);
         c.setAttribute('aria-disabled', by.length > 0);
         note.hidden = !by.length;
+        note.style.minHeight = '';
         note.textContent = by.length ? `Needed for: ${by.join(', ')}` : '';
       }
     };
     fit();
-    can.forEach((c) => c.addEventListener('change', () => { if (c.ariaDisabled !== 'true') wish[c.checked ? 'add' : 'delete'](c.value); fit(); }));
+    // The lines "Needed for" come and go, also above the box that was clicked. It stays under the pointer, so that a second click
+    // takes back the first one.
+    const main = form.closest('main'), notes = [...form.querySelectorAll('.check [data-for]')];
+    const steady = (box, change) => {
+      const place = () => box.getBoundingClientRect().top, before = place(), heights = notes.map((n) => n.offsetHeight);
+      main.style.minHeight = `${main.offsetHeight + innerHeight}px`; // a short page can scroll too, and one that gets shorter does not
+      change();
+      // At the top of the page nothing can scroll up, so the lines leave their space.
+      if (scrollY + place() < before) notes.forEach((n, i) => { n.hidden &&= !heights[i]; n.style.minHeight = `${heights[i]}px`; });
+      scrollBy({ top: Math.round(place() - before), behavior: 'instant' });
+      main.style.minHeight = `${innerHeight - main.getBoundingClientRect().top}px`;
+    };
+    can.forEach((c) => c.addEventListener('change', () => { if (c.ariaDisabled !== 'true') wish[c.checked ? 'add' : 'delete'](c.value); steady(c, fit); }));
     from?.removeAttribute('name'); // the ticks say everything
     from?.addEventListener('change', () => { wish.clear(); from.selectedOptions[0].dataset.can.split(' ').filter((id) => can.some((c) => c.value === id)).forEach((id) => wish.add(id)); fit(); });
     // Enter saves, although a button for the list below comes first.
