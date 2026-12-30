@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -485,7 +486,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 
 // Whoever grants a role can look for its user or group.
 func TestWhoCanSearch(t *testing.T) {
-	want := map[string]string{"/api/v1/users": "admin auditor releaser", "/api/v1/groups": "admin releaser submitter"}
+	want := map[string]string{"/api/v1/users": "admin auditor releaser submitter", "/api/v1/groups": "admin releaser submitter"}
 	h, _ := newAPI(t)
 	got := map[string][]string{}
 	for _, role := range []string{"admin", "auditor", "releaser", "security_officer", "self_release", "automatic_release", "submitter"} {
@@ -703,6 +704,130 @@ func TestListsForAdmins(t *testing.T) {
 	expect(t, "an empty group", call(t, h, admin, "GET", "/api/v1/users?group=", ""), 400, "bad_request")
 	if a := call(t, h, admin, "GET", "/api/v1/groups/"+staff, ""); a.Code != 200 || fmt.Sprint(a.body["member_count"], a.body["grants"]) != "<nil> []" {
 		t.Errorf("one group: %d %s", a.Code, a.Body)
+	}
+}
+
+// With only the right to upload, somebody finds people by name, and never learns an email address.
+func TestUploadersFindPeople(t *testing.T) {
+	h, db := newAPI(t)
+	for _, role := range []string{"releaser", "auditor", "submitter"} {
+		expect(t, role, call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":%q,"group":%q}`, role, role)), 201, "")
+	}
+	expect(t, "service account", call(t, h, admin, "POST", services, `{"name":"jo-robot","responsible":{"groups":["admins"]}}`), 201, "")
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		_, _, err := access.AddLocalUser(t.Context(), tx, access.NewLocalUser{Username: "jlocal", Name: "Jo Local", Email: "secret-jo@example.org"}, audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for name, email := range map[string]string{"Jo Example": "secret-one@example.org", "Jo Blocked": "secret-two@example.org", "jo@example.org": "jo@example.org", "Jo (secret-three@example.org)": "", "Kim": "jo.kim@example.org"} {
+		call(t, h, name, "GET", "/api/v1/me", "")
+		if _, err := db.Exec(t.Context(), "UPDATE users SET email = nullif($2, ''), blocked_at = CASE WHEN name = 'Jo Blocked' THEN now() END WHERE name = $1", name, email); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const who = "bob:submitter"
+	find := func(query string) string {
+		t.Helper()
+		a := call(t, h, who, "GET", "/api/v1/users?"+query, "")
+		expect(t, query, a, 200, "")
+		if strings.Contains(a.Body.String(), "@") || strings.Contains(a.Body.String(), "email") || a.body["next_cursor"] != nil {
+			t.Errorf("%s: %s", query, a.Body)
+		}
+		var names []string
+		for _, item := range a.items() {
+			user, _ := item.(map[string]any)
+			names = append(names, fmt.Sprint(user["name"]))
+			want := []string{"id", "name", "same_name", "source"}
+			if user["source"] == access.Local {
+				want = append(want, "username")
+			}
+			if keys := slices.Sorted(maps.Keys(user)); !slices.Equal(keys, want) {
+				t.Errorf("%s: the fields %q, want %q", query, keys, want)
+			}
+		}
+		return strings.Join(names, ", ")
+	}
+	for query, want := range map[string]string{
+		"q=jo": "Jo Example, Jo Local", "q=EXAMPLE": "Jo Example", "q=jlocal": "Jo Local", "q=jo&source=local": "Jo Local", "q=jo&source=people": "Jo Example, Jo Local",
+		"q=jo&source=service": "", "q=jo&limit=1": "Jo Example",
+		// Addresses and parts of them, also of a user whose name is one.
+		"q=secret-one%40example.org": "", "q=secret-jo%40example.org": "", "q=jo%40example.org": "", "q=jo.kim": "", "q=secret": "", "q=%40example": "", "q=example.org": "",
+	} {
+		if got := find(query); got != want {
+			t.Errorf("%s finds %q, want %q", query, got, want)
+		}
+	}
+	for i := range 12 {
+		call(t, h, fmt.Sprintf("many %02d", i), "GET", "/api/v1/me", "")
+	}
+	for _, query := range []string{"q=many", "q=many&limit=200"} {
+		if got := strings.Count(find(query), "many"); got != 10 {
+			t.Errorf("%s: %d results, want 10", query, got)
+		}
+	}
+	// A short name comes first, also if more than ten others contain it and sort before it.
+	for i := range 11 {
+		call(t, h, fmt.Sprintf("Ali %02d", i), "GET", "/api/v1/me", "")
+	}
+	call(t, h, "Li", "GET", "/api/v1/me", "")
+	if _, err := db.Exec(t.Context(), "UPDATE users SET name = 'Zoe' WHERE name = 'Jo Local'"); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]string{"q=li": "Li, Ali 00, ", "q=LI": "Li, Ali 00, ", "q=JLOCAL": "Zoe"} {
+		if got := find(query); !strings.HasPrefix(got, want) {
+			t.Errorf("%s finds %q, want %q first", query, got, want)
+		}
+	}
+	page := call(t, h, admin, "GET", "/api/v1/users?q=many&limit=1", "")
+	cursor, _ := page.body["next_cursor"].(string)
+	for query, status := range map[string]int{"": 403, "source=people": 403, "q=jo&group=grp_X": 403, "group=grp_X": 403, "q=": 400, "q=j": 400, "q=many&cursor=" + cursor: 400} {
+		expect(t, "query "+query, call(t, h, who, "GET", "/api/v1/users?"+query, ""), status, map[int]string{400: "bad_request", 403: "forbidden"}[status])
+	}
+	// Whoever has another right too gets the same as without the right to upload.
+	for _, role := range []string{"releaser", "auditor", "admins"} {
+		const path = "/api/v1/users?q=jo&limit=3"
+		without, with := call(t, h, "eve:"+role, "GET", path, ""), call(t, h, "eve:"+role+",submitter", "GET", path, "")
+		if without.Code != 200 || without.Body.String() != with.Body.String() || !strings.Contains(without.Body.String(), "@example.org") || without.body["next_cursor"] == nil {
+			t.Errorf("%s: %s, and with the right to upload: %s", role, without.Body, with.Body)
+		}
+	}
+}
+
+// Two people who look the same to an uploader are marked, also if only one of them is in the answer.
+func TestUploadersSeeTheSameName(t *testing.T) {
+	h, db := newAPI(t)
+	expect(t, "submitter", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"submitter","group":"submitter"}`), 201, "")
+	call(t, h, "bob:submitter", "GET", "/api/v1/me", "")
+	if _, err := db.Exec(t.Context(), `INSERT INTO users (id, issuer, subject, name, blocked_at) VALUES
+		('usr_twin1', 'i', 'twin1', 'Kim Twin', NULL), ('usr_twin2', 'i', 'twin2', 'KIM TWIN', NULL),
+		('usr_far1', 'i', 'far1', 'Kim Far', NULL), ('usr_far2', 'other', 'far2', 'Kim Far', NULL),
+		('usr_local1', 'local', 'kim1', 'Kim Local', NULL), ('usr_local2', 'local', 'kim2', 'Kim Local', NULL),
+		('usr_blocked1', 'i', 'blocked1', 'Kim Blocked', NULL), ('usr_blocked2', 'i', 'blocked2', 'Kim Blocked', now()),
+		('usr_service1', 'i', 'service1', 'kim-robot', NULL), ('usr_service2', 'service', 'kim-robot', 'kim-robot', NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 12 {
+		call(t, h, fmt.Sprintf("many %02d", i), "GET", "/api/v1/me", "")
+	}
+	if _, err := db.Exec(t.Context(), "UPDATE users SET name = 'many' WHERE name LIKE 'many%'"); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]string{
+		"twin": "usr_twin1 usr_twin2", "twin&limit=1": "one", "far": "", "local": "", "kim1": "", "blocked": "", "robot": "", "many": "all",
+	} {
+		a := call(t, h, "bob:submitter", "GET", "/api/v1/users?q="+query, "")
+		expect(t, query, a, 200, "")
+		var same []string
+		for _, item := range a.items() {
+			if user := item.(map[string]any); user["same_name"] == true {
+				same = append(same, fmt.Sprint(user["id"]))
+			}
+		}
+		slices.Sort(same)
+		if got := strings.Join(same, " "); len(a.items()) == 0 || got != want && (want != "one" || len(same) != 1) && (want != "all" || len(same) != 10) {
+			t.Errorf("%s: the same name for %q, want %q: %s", query, got, want, a.Body)
+		}
 	}
 }
 

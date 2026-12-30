@@ -93,7 +93,7 @@ type Submission struct {
 	State          workflow.State      `json:"state"`
 	StateReason    *string             `json:"state_reason"`
 	Filename       string              `json:"filename"`
-	Uploader       Uploader            `json:"uploader"`
+	Uploader       Contact             `json:"uploader"`
 	UploaderGroups []access.Group      `json:"uploader_groups"`
 	Object         *Object             `json:"object"`
 	Audience       *Audience           `json:"requested_audience"`
@@ -122,8 +122,8 @@ type Submission struct {
 	released *workflow.Audience // only for the uploader
 }
 
-// Uploader is who created a submission.
-type Uploader struct {
+// Contact is a user with their email address, for those who may see it.
+type Contact struct {
 	access.Person
 	Email **string `json:"email,omitempty"` // left out if the caller must not see it, null if there is none
 }
@@ -145,12 +145,12 @@ type Digest struct {
 
 // Audience is who can download a file, with the names to show.
 type Audience struct {
-	Uploader bool            `json:"uploader"`
-	Users    []access.Person `json:"users"`
-	Groups   []access.Group  `json:"groups"`
+	Uploader bool           `json:"uploader"`
+	Users    []Contact      `json:"users"` // the email addresses are only in the requested audience of a single submission
+	Groups   []access.Group `json:"groups"`
 }
 
-// ReleasedTo is what an uploader sees of an Audience. They cannot search users, so it does not name any.
+// ReleasedTo is what an uploader sees of an Audience. It only counts users: the uploader may not have named them.
 type ReleasedTo struct {
 	Uploader    bool           `json:"uploader"`
 	Groups      []access.Group `json:"groups"`
@@ -307,6 +307,12 @@ func (m *Submissions) Read(ctx context.Context, db querier, user access.User, id
 			return Submission{}, err
 		}
 		(*z).Compliance = &answers
+	}
+	// Whoever releases the file has to know who was asked for, also if two people have the same name.
+	if s := all[0]; s.Audience != nil && s.OwnUpload != nil { // own_upload is there for those who can release it
+		if err := addEmails(ctx, db, s.Audience.Users); err != nil {
+			return Submission{}, err
+		}
 	}
 	missing, err := policy.MissingScanners(ctx, db, id)
 	if err != nil {
@@ -624,13 +630,25 @@ func Named(ctx context.Context, db querier, all []*workflow.Audience) ([]*Audien
 	return named, nil
 }
 
+func addEmails(ctx context.Context, db querier, users []Contact) error {
+	ids := make([]string, len(users))
+	for i, u := range users {
+		ids[i] = u.ID
+	}
+	emails, err := access.Emails(ctx, db, ids)
+	for i := range users {
+		users[i].Email = new(emails[users[i].ID])
+	}
+	return err
+}
+
 type names struct {
 	groups map[string]access.Group
-	people map[string]access.Person
+	people map[string]Contact
 }
 
 func lookUp(ctx context.Context, db querier, groups []string, audiences []*workflow.Audience) (names, error) {
-	n := names{map[string]access.Group{}, map[string]access.Person{}}
+	n := names{map[string]access.Group{}, map[string]Contact{}}
 	var ids []string
 	groups = slices.Clone(groups)
 	for _, a := range audiences {
@@ -654,7 +672,7 @@ func lookUp(ctx context.Context, db querier, groups []string, audiences []*workf
 			return n, err
 		}
 		for _, p := range found {
-			n.people[p.ID] = p
+			n.people[p.ID] = Contact{Person: p}
 		}
 	}
 	return n, nil
