@@ -235,9 +235,9 @@ On Kubernetes, use `kubectl exec -i deployment/postgres -- psql -U postgres` ins
 | Many events `release.file_missing` | Check that the volume `release` is the right one |
 | The log shows files without a record in the database | They were uploaded or released after the backup. Packstation deletes them one day after the end of restore mode. If you do not expect them, first check that the volumes and the database belong together |
 | The log shows more than 100 of these files, and they stay | See below |
-| A worker cannot connect | It was added after the backup: [add it again](workers.md#register-a-worker). Or its certificate expired, because restore mode lasted longer than about a week: [let it join again](workers.md#replace-a-join-token) |
+| A worker cannot connect | If it was added after the backup, [add it again](workers.md#register-a-worker). Otherwise, [let it join again](workers.md#replace-a-join-token) |
 
-**More than 100 files without a record** are not deleted if `central` was not running in the week after the end of restore mode, or if the storage does not belong to this database. First check that the volumes and the database belong together. Then let Packstation delete the files after one more day:
+**More than 100 files without a record** are not deleted if `central` was off in the days after the end of restore mode, or if the storage does not belong to this database. First check that the volumes and the database belong together. Then let Packstation delete the files after one more day:
 
 ```bash
 docker compose exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
