@@ -3850,6 +3850,24 @@ components:
           type: array
           items: {$ref: "#/components/schemas/Group"}
 
+    RequestedAudience:
+      type: object
+      description: Who should be able to download the file
+      required: [uploader, users, groups]
+      properties:
+        uploader: {type: boolean, description: The person who uploaded the file}
+        users:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/User"
+              - type: object
+                properties:
+                  email: {type: [string, "null"], description: "Tells users with the same name apart. `null` if there is none. Only for a single submission, not in a list. Requires `submissions:release` for this file."}
+        groups:
+          type: array
+          items: {$ref: "#/components/schemas/Group"}
+
     ReleasedTo:
       type: object
       description: Audience of a release as shown to the uploader. Doesn't include the names of other users.
@@ -3930,7 +3948,7 @@ components:
         requested_audience:
           description: "`null` if the uploader did not request one"
           oneOf:
-            - $ref: "#/components/schemas/Audience"
+            - $ref: "#/components/schemas/RequestedAudience"
             - type: "null"
         requested_destinations:
           type: array

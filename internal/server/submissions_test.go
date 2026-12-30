@@ -109,6 +109,65 @@ func TestCreateSubmission(t *testing.T) {
 	}
 }
 
+// Only those who can release a file see the email addresses of the people it was requested for.
+func TestEmailInRequestedAudience(t *testing.T) {
+	h, db := newUploads(t)
+	for _, grant := range []string{`{"role":"auditor","group":"audit"}`, `{"role":"releaser","group":"few","uploads_from":{"groups":["other"]}}`, `{"role":"releaser","group":"some","uploads_from":{"groups":["staff"]}}`} {
+		expect(t, grant, call(t, h, admin, "POST", "/api/v1/grants", grant), 201, "")
+	}
+	kim, lee := text(call(t, h, "kim", "GET", "/api/v1/me", ""), "id"), text(call(t, h, "lee", "GET", "/api/v1/me", ""), "id")
+	if _, err := db.Exec(t.Context(), "UPDATE users SET email = 'kim@example.org' WHERE id = $1", kim); err != nil {
+		t.Fatal(err)
+	}
+	file := func(who string) string {
+		t.Helper()
+		a := call(t, h, who, "POST", submissions, fmt.Sprintf(`{"filename":"a","requested_audience":{"users":[%q,%q]}}`, kim, lee))
+		expect(t, "create as "+who, a, 201, "")
+		if strings.Contains(a.Body.String(), "kim@example.org") != (who == "ada:staff,leads") {
+			t.Errorf("%s creates: %s", who, a.Body)
+		}
+		return text(a, "id")
+	}
+	of := map[string]string{}
+	for _, who := range []string{"ada:staff", "ada:staff,leads", "ada:staff,few"} {
+		of[who] = file(who)
+	}
+	for _, tt := range []struct {
+		who, file string
+		status    int
+		sees      bool
+	}{
+		{"ada:staff", "ada:staff", 200, false},         // the uploader
+		{"ada:staff,audit", "ada:staff", 200, false},   // who can also read the audit log
+		{"ada:staff,few", "ada:staff,few", 200, false}, // who can release other files
+		{"ada:staff,leads", "ada:staff", 200, true},    // who can release the file
+		{"bob:leads", "ada:staff", 200, true},
+		{"bob:some", "ada:staff", 200, true},
+		{admin, "ada:staff", 200, true},
+		{"bob:few", "ada:staff", 404, false},
+		{"bob:audit", "ada:staff", 404, false},
+	} {
+		what := tt.who + " reads the file of " + tt.file
+		a := call(t, h, tt.who, "GET", submissions+"/"+of[tt.file], "")
+		expect(t, what, a, tt.status, map[int]string{404: "not_found"}[tt.status])
+		if strings.Contains(a.Body.String(), "kim@example.org") != tt.sees {
+			t.Errorf("%s: %s", what, a.Body)
+		}
+		if tt.status != 200 {
+			continue
+		}
+		users := a.body["requested_audience"].(map[string]any)["users"].([]any)
+		for i, want := range []any{"kim@example.org", nil} {
+			if email, there := users[i].(map[string]any)["email"]; there != tt.sees || there && email != want {
+				t.Errorf("%s: user %d has the address %v, %v", what, i, email, there)
+			}
+		}
+		if list := call(t, h, tt.who, "GET", submissions, ""); list.Code != 200 || !strings.Contains(list.Body.String(), kim) || strings.Contains(list.Body.String(), "kim@example.org") {
+			t.Errorf("%s lists: %d %s", tt.who, list.Code, list.Body)
+		}
+	}
+}
+
 func TestCreateSubmissionInvalid(t *testing.T) {
 	h, db := newUploads(t)
 	call(t, h, "ada:staff", "GET", "/api/v1/me", "")

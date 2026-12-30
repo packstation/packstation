@@ -58,6 +58,21 @@ func People(ctx context.Context, db querier, ids []string) ([]Person, error) {
 	return people, nil
 }
 
+// Emails returns the email addresses of the users with these IDs. It is nil for a user without one.
+func Emails(ctx context.Context, db querier, ids []string) (map[string]*string, error) {
+	rows, err := db.Query(ctx, "SELECT id, email FROM users WHERE id = ANY ($1)", ids)
+	if err != nil {
+		return nil, fmt.Errorf("read email addresses: %w", err)
+	}
+	emails := map[string]*string{}
+	var id string
+	var email *string
+	if _, err := pgx.ForEachRow(rows, []any{&id, &email}, func() error { emails[id] = email; return nil }); err != nil {
+		return nil, fmt.Errorf("read email addresses: %w", err)
+	}
+	return emails, nil
+}
+
 // Grant gives a role to a group or to a user.
 type Grant struct {
 	ID        string     `json:"id"`
