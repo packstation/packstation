@@ -58,6 +58,7 @@ func TestListsWithSeveralLimits(t *testing.T) {
 		for rel, relLimits := range scopes {
 			for see, seeLimits := range scopes {
 				u := me.WithoutRights().WithScope(readLimits, SubmissionsRead).WithScope(relLimits, SubmissionsRelease).WithScope(seeLimits, ReleasesRead).WithScope(nil, SubmissionsReadOwn)
+				u = u.WithScope([]Limit{{Groups: []string{"green"}}}, SubmissionsReleaseOwn) // releases more than their own of these
 				want, open := map[string][]string{}, map[string]int64{}
 				for _, f := range files {
 					canRead, canSee := u.CanOn(f.File, SubmissionsReadOwn, SubmissionsRead), u.CanOn(f.File, ReleasesRead) || f.received
