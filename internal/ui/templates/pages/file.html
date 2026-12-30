@@ -73,5 +73,5 @@
 {{with .Asked}}{{if .Questions}}<div class="wide asked" id="compliance" tabindex="-1"{{if .Error}} aria-describedby="compliance-error"{{end}}>{{with .Error}}<span class="error" id="compliance-error">{{template "icon" "alert"}}{{.}}</span>{{end}}
 {{range .Questions}}{{template "question" .}}<input type="hidden" name="print.{{.ID}}" value="{{.Print}}">
 {{end}}</div>{{end}}<input type="hidden" name="form_version" value="{{.Version}}">{{end}}</div>{{end}}
-<div class="actions"><p class="sum" aria-live="polite" hidden></p><div class="row"><button class="btn btn-primary" type="submit">{{.Go}}</button><a class="btn" href="{{.Address}}">Back</a>{{if .CanTurn}}<a data-asks class="btn btn-stop" id="reject" href="{{.Address}}?reject">Reject</a>{{end}}</div></div>
+<div class="actions"><p class="sum" aria-live="polite" hidden></p><div class="row"><button class="btn{{if not .Risk}} btn-primary{{end}}" type="submit">{{.Go}}</button><a class="btn" href="{{.Address}}">Back</a>{{if .CanTurn}}<a data-asks class="btn btn-stop" id="reject" href="{{.Address}}?reject">Reject</a>{{end}}</div></div>
 </form>{{end}}
