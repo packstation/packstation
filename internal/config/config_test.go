@@ -201,8 +201,8 @@ func TestAdditionalProviders(t *testing.T) {
 		}
 		return Load(file, func(string) (string, bool) { return "", false })
 	}
-	cfg, err := load("  additionalProviders:\n  - {id: partner, issuer: 'https://b', apiAudiences: [b], groupPrefix: 'partner:', clientId: ui, everyone: false, clientSecretFile: '" + secretFile + "'}\n" +
-		"  - {id: '2', issuer: 'https://c', apiAudiences: [c], groupPrefix: '2:', name: C, userIdClaim: oid, groupsClaim: roles, scopes: [openid], everyone: true, withoutEmail: separate}\n")
+	cfg, err := load("  additionalProviders:\n  - {id: partner, issuer: 'https://b', apiAudiences: [b], clientId: ui, everyone: false, clientSecretFile: '" + secretFile + "'}\n" +
+		"  - {id: '2', issuer: 'https://c', apiAudiences: [c], groupPrefix: '', name: C, userIdClaim: oid, groupsClaim: roles, scopes: [openid], everyone: true, withoutEmail: separate}\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +226,26 @@ func TestAdditionalProviders(t *testing.T) {
 			t.Errorf("%s: %v", entry, err)
 		}
 	}
+	for entries, wants := range map[string]string{
+		"{id: local, ISSUER}":                                  `"local": id: the groupPrefix local: `,
+		"{id: service, ISSUER}":                                `"service": id: the groupPrefix service: `,
+		"{id: ldap, ISSUER, groupPrefix: ''}":                  `"ldap": id: the groupPrefix ldap: `,
+		"{id: ldap, ISSUER, groupPrefix: 'corp:'}":             "",
+		"{id: b, ISSUER}, {id: c, ISSUER2}":                    "",
+		"{id: b, ISSUER, groupPrefix: 'c:'}, {id: c, ISSUER2}": `"c": groupPrefix: "b" has c: too`,
+		"{id: c, ISSUER}, {id: b, ISSUER2, groupPrefix: 'c:'}": `"b": groupPrefix: "c" has c: too`,
+		"{id: main, ISSUER}":                                   `"main": groupPrefix: auth.oidc has main: too`,
+	} {
+		entries = strings.NewReplacer("ISSUER2", "issuer: 'https://c', apiAudiences: [c], everyone: false", "ISSUER", "issuer: 'https://b', apiAudiences: [b], everyone: false").Replace(entries)
+		c, err := load("  additionalProviders: [" + entries + "]\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Auth.OIDC.GroupPrefix = "main:"
+		if err := c.CheckProviders(); (err == nil) != (wants == "") || err != nil && !strings.Contains(err.Error(), wants) {
+			t.Errorf("%s: %v", entries, err)
+		}
+	}
 	for name, tt := range map[string]struct {
 		change func(first, second *AdditionalProvider)
 		want   string
@@ -237,8 +257,7 @@ func TestAdditionalProviders(t *testing.T) {
 		"the same ID":           {func(o, p *AdditionalProvider) { p.ID = o.ID }, "id: another"},
 		"the same issuer":       {func(o, p *AdditionalProvider) { p.Issuer = o.Issuer }, "issuer: another"},
 		"issuer of auth.oidc":   {func(_, p *AdditionalProvider) { p.Issuer = "https://sso" }, "issuer: another"},
-		"the same prefix":       {func(o, p *AdditionalProvider) { p.GroupPrefix = o.GroupPrefix }, "groupPrefix: another"},
-		"two without a prefix":  {func(_, p *AdditionalProvider) { p.GroupPrefix = "" }, "only one can have none"},
+		"the same prefix":       {func(o, p *AdditionalProvider) { p.GroupPrefix = o.GroupPrefix }, `"2": groupPrefix: "partner" has partner: too`},
 		"the same name":         {func(o, p *AdditionalProvider) { p.ClientID, p.Name = "ui", o.Title() }, `called "single sign-on" too`},
 		"a name without pages":  {func(o, p *AdditionalProvider) { o.Name, p.Name = "C", "C"; o.ClientID, o.ClientSecret = "", "" }, `called "C" too`},
 		"name of auth.oidc":     {func(_, p *AdditionalProvider) { p.Name = "Example Corp" }, `called "Example Corp" too`},

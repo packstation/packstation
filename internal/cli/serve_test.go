@@ -292,7 +292,7 @@ func TestServeWithSeveralProviders(t *testing.T) {
 	addr, metrics, dir := freeAddress(t), freeAddress(t), t.TempDir()
 	file := filepath.Join(dir, "packstation.yaml")
 	entry := func(id, issuer, more string) string {
-		return "  - {id: " + id + ", groupPrefix: '" + id + ":', issuer: '" + issuer + "', apiAudiences: [packstation], allowHttp: true, everyone: false" + more + "}\n"
+		return "  - {id: " + id + ", issuer: '" + issuer + "', apiAudiences: [packstation], allowHttp: true, everyone: false" + more + "}\n"
 	}
 	yaml := "listen: '" + addr + "'\nmetrics: {listen: '" + metrics + "'}\nui: {publicUrl: 'https://p.example'}\nstorage: {quarantine: {path: '" + t.TempDir() + "'}, release: {path: '" + t.TempDir() + "'}}\n" +
 		"auth:\n  oidc: {issuer: '" + sso.URL + "', apiAudiences: [packstation], allowHttp: true, everyone: true, clientId: ui}\n  additionalProviders:\n" +
@@ -425,52 +425,138 @@ func TestFirstAdminWithAPrefix(t *testing.T) {
 				t.Fatalf("%v\n%s", err, out)
 			}
 
-			ctx, stop := context.WithCancel(t.Context())
-			logs := &lockedBuffer{}
-			root := newRootCommand()
-			root.SetOut(io.Discard)
-			root.SetErr(logs)
-			root.SetArgs([]string{"serve"})
-			done := make(chan error, 1)
-			go func() { done <- root.ExecuteContext(ctx) }()
-			defer func() {
-				stop()
-				if err := <-done; err != nil {
-					t.Error(err)
-				}
-			}()
-			waitFor(t, "http://"+addr+"/readyz", http.StatusNoContent)
-			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-			get := func(path string, cookies []*http.Cookie) (to string, set []*http.Cookie, body string) {
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, c := range cookies {
-					req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value}) //nolint:gosec // a request has only names and values
-				}
-				a, err := client.Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() { _ = a.Body.Close() }()
-				data, err := io.ReadAll(a.Body)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return a.Header.Get("Location"), a.Cookies(), string(data)
-			}
-			page, begun, _ := get("/sign-in?provider="+tt.id, nil)
-			if !strings.HasPrefix(page, provider.URL) {
-				t.Fatalf("sent to %q\n%s", page, logs)
-			}
-			code, state := provider.SignIn(t, page)
-			_, session, body := get("/sign-in/callback"+tt.back+"?"+url.Values{"code": {code}, "state": {state}}.Encode(), begun)
+			logs := startServer(t, addr)
+			get, session, body := signInAt(t, addr, tt.id, provider)
 			if _, _, me := get("/api/v1/me", session); !strings.Contains(me, `"access:manage"`) {
 				t.Errorf("the first admin: %s after %s\n%s", me, body, logs)
 			}
 			if _, _, users := get("/access/users", session); strings.Contains(users, ">Example Corp</span>") != (name != "one provider") {
 				t.Errorf("the list of users needs the name of the provider only if there are several:\n%s", users)
+			}
+		})
+	}
+}
+
+// The provider in auth.oidc can change its place with another one. Only that one can be without a prefix, so the log says
+// what to do, and that works.
+func TestAProviderWithoutAPrefixLeavesAuthOIDC(t *testing.T) {
+	db := dbtest.New(t)
+	if _, err := db.Exec(t.Context(), `INSERT INTO sources (issuer, prefix) VALUES ('https://plain.example', ''), ('https://corp.example', 'corp:');
+		INSERT INTO users (id, issuer, claim, subject) VALUES ('usr_1', 'https://plain.example', 'sub', 'ada'), ('usr_2', 'https://corp.example', 'sub', 'bob')`); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "packstation.yaml")
+	for _, tt := range []struct{ main, more, up, log string }{
+		{"issuer: 'https://corp.example', groupPrefix: 'corp:'", "id: plain, issuer: 'https://plain.example'", "map[default:true plain:false]", "only auth.oidc can be without one"},
+		{"issuer: 'https://plain.example'", "id: other, issuer: 'https://corp.example'", "map[default:true other:false]", "Set groupPrefix to the expected one and restart the server.\" provider=other setting=auth.additionalProviders.groupPrefix expected=corp: configured=other:"},
+		{"issuer: 'https://plain.example'", "id: other, issuer: 'https://corp.example', groupPrefix: 'corp:'", "map[default:true other:true]", ""},
+	} {
+		yaml := "auth:\n  oidc: {" + tt.main + ", apiAudiences: [a], everyone: true}\n  additionalProviders: [{" + tt.more + ", apiAudiences: [a], everyone: false}]\n"
+		if err := os.WriteFile(file, []byte(yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(file, func(string) (string, bool) { return "", false })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.CheckProviders(); err != nil {
+			t.Fatal(err)
+		}
+		var logs bytes.Buffer
+		_, up, _, err := useProviders(t.Context(), db, cfg, nil, "", slog.New(slog.NewTextHandler(&logs, nil)))
+		if err != nil || fmt.Sprint(up) != tt.up || !strings.Contains(logs.String(), tt.log) || (tt.log == "") != (logs.Len() == 0) {
+			t.Errorf("%s: up %v, %v\n%s", yaml, up, err, logs.String())
+		}
+	}
+}
+
+// startServer runs the server with the configuration in the environment until the test ends.
+func startServer(t *testing.T, addr string) (logs *lockedBuffer) {
+	t.Helper()
+	ctx, stop := context.WithCancel(t.Context())
+	logs = &lockedBuffer{}
+	root := newRootCommand()
+	root.SetOut(io.Discard)
+	root.SetErr(logs)
+	root.SetArgs([]string{"serve"})
+	done := make(chan error, 1)
+	go func() { done <- root.ExecuteContext(ctx) }()
+	t.Cleanup(func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	waitFor(t, "http://"+addr+"/readyz", http.StatusNoContent)
+	return logs
+}
+
+type getPage func(path string, cookies []*http.Cookie) (to string, set []*http.Cookie, body string)
+
+// signInAt signs somebody in with a browser at the provider with this ID. body is the answer to the last step.
+func signInAt(t *testing.T, addr, id string, provider *authtest.Provider) (get getPage, session []*http.Cookie, body string) {
+	t.Helper()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	get = func(path string, cookies []*http.Cookie) (to string, set []*http.Cookie, body string) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cookies {
+			req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value}) //nolint:gosec // a request has only names and values
+		}
+		a, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = a.Body.Close() }()
+		data, err := io.ReadAll(a.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Header.Get("Location"), a.Cookies(), string(data)
+	}
+	page, begun, body := get("/sign-in?provider="+id, nil)
+	if !strings.HasPrefix(page, provider.URL) {
+		t.Fatalf("sent to %q\n%s", page, body)
+	}
+	code, state := provider.SignIn(t, page)
+	_, session, body = get(strings.TrimPrefix(provider.Back, "https://p.example")+"?"+url.Values{"code": {code}, "state": {state}}.Encode(), begun)
+	return get, session, body
+}
+
+// The first admins were set for auth.oidc without a prefix, which then got one. A group with the same name at an additional
+// provider is another one, also if nobody has set a prefix for it.
+func TestAnAdditionalProviderAlwaysHasAPrefix(t *testing.T) {
+	for name, setting := range map[string]string{"not set": "", "empty": ", groupPrefix: ''"} {
+		t.Run(name, func(t *testing.T) {
+			server, owner := dbtest.Empty(t)
+			partner := authtest.New(t)
+			partner.Back = "https://p.example/sign-in/callback/partner"
+			partner.Access["groups"] = []string{"admins"}
+			addr, file := freeAddress(t), filepath.Join(t.TempDir(), "packstation.yaml")
+			configure := func(auth string) {
+				t.Helper()
+				yaml := "listen: '" + addr + "'\nui: {publicUrl: 'https://p.example'}\nstorage: {quarantine: {path: '" + t.TempDir() + "'}, release: {path: '" + t.TempDir() + "'}}\nauth:\n" + auth
+				if err := os.WriteFile(file, []byte(yaml), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, value := range map[string]string{"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "CONFIG": file} {
+				t.Setenv("PACKSTATION_"+name, value)
+			}
+			configure("  oidc: {issuer: 'https://sso.example', apiAudiences: [packstation]}\n")
+			for _, args := range [][]string{{"migrate"}, {"init", "--admin-group", "admins"}} {
+				if out, err := run(t, args...); err != nil {
+					t.Fatalf("%s: %v\n%s", args, err, out)
+				}
+			}
+			configure("  oidc: {issuer: 'https://sso.example', apiAudiences: [packstation], everyone: true, groupPrefix: 'corp:'}\n" +
+				"  additionalProviders:\n  - {id: partner, issuer: '" + partner.URL + "', apiAudiences: [packstation], allowHttp: true, clientId: ui, clientSecret: ui-secret, everyone: false" + setting + "}\n")
+			logs := startServer(t, addr)
+			get, session, body := signInAt(t, addr, "partner", partner)
+			if _, _, me := get("/api/v1/me", session); !strings.Contains(me, `"partner:admins"`) || strings.Contains(me, `"access:manage"`) {
+				t.Errorf("somebody in admins of the partner: %s after %s\n%s", me, body, logs)
 			}
 		})
 	}

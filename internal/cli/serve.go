@@ -375,6 +375,12 @@ func useProviders(ctx context.Context, db *pgxpool.Pool, cfg config.Config, ldap
 		case errors.As(why, &other):
 			log.Error("nobody can sign in with the identity provider, because this database was used with another issuer. Local users and service accounts still work. If it is the same provider with a new address, run packstation move-sign-in and restart the server. For another provider, add --new-users.",
 				"setting", setting+".issuer", "expected", other.Expected, "configured", other.Configured)
+		case errors.As(why, &prefix) && p.ID != config.DefaultProvider && prefix.Remembered == "":
+			log.Error("nobody can sign in with the identity provider, because its groups have no prefix in this database, and only auth.oidc can be without one. Check the roles of groups without a prefix, because they apply to this provider. Then set it in auth.oidc, move the provider from there to auth.additionalProviders with its current groupPrefix, and restart the server.",
+				"setting", setting+".groupPrefix", "expected", "", "configured", p.GroupPrefix)
+		case errors.As(why, &prefix) && p.ID != config.DefaultProvider:
+			log.Error("nobody can sign in with the identity provider, because its groups have another prefix in this database. If groupPrefix is not set, it comes from the id, so this also happens after a change of the id. Set groupPrefix to the expected one and restart the server.",
+				"setting", setting+".groupPrefix", "expected", prefix.Remembered, "configured", p.GroupPrefix)
 		case errors.As(why, &prefix):
 			log.Error("nobody can sign in with the identity provider, because its groups have another prefix in this database. Set the expected one and restart the server.",
 				"setting", setting+".groupPrefix", "expected", prefix.Remembered, "configured", p.GroupPrefix)
