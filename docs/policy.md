@@ -66,7 +66,7 @@ rules:
 
 - A file that was released before, for example if its release has expired. This is about the same submission, not about a new upload of the same content.
 - A file that is older than a [restore](backup.md#restore).
-- A file with the same content as one that was refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. This applies to all uploaders and doesn't expire. After a restore, [add what was refused since the backup](backup.md#restore). A file that a `deny` rule rejected doesn't count. Releases that a rule has already started aren't stopped.
+- A file with the same content as one that was refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. This applies to all uploaders and doesn't expire. After a restore, [add what was refused since the backup](backup.md#optional-repeat-changes-made-after-the-backup). A file that a `deny` rule rejected doesn't count. Releases that a rule has already started aren't stopped.
 
 Packstation compares the content by its SHA-256 digest. If a single byte is different, it is another file.
 

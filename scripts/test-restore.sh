@@ -222,7 +222,7 @@ answers "in restore mode" ada None
 
 # The command from the guide finds what was lost.
 since=$(sed -n 's/^look at exported audit events since: //p' "$dir/out")
-sed -n '/^ *jq -c --arg since/,/events.jsonl/p' docs/backup.md | sed "s/--arg since [^ ]*/--arg since $since/" >"$dir/compare.sh"
+sed -n '/^since=/,/^```/{/^```/!p}' docs/backup.md | sed "s/^since=.*/since=$since/" >"$dir/compare.sh"
 found=$(cd "$dir" && bash compare.sh | python3 -c 'import json, sys; print(*(json.loads(line)["action"] for line in sys.stdin))')
 [ "$found" = "release.revoke user.block role.update" ] || fail "the guide finds these lost changes: $found"
 echo "ok    the audit events show what was lost"
@@ -231,7 +231,7 @@ echo "ok    the audit events show what was lost"
 docker() { sql "${@:6}"; } # without "compose exec -T database psql"
 export -f docker sql
 export name
-sed -n '/^ *jq -r --arg since/,/```/{/```/!p}' docs/backup.md | sed "s/--arg since [^ ]*/--arg since $since/" >"$dir/refuse.sh"
+{ echo "since=$since"; sed -n '/^jq -r --arg since/,/^```/{/^```/!p}' docs/backup.md; } >"$dir/refuse.sh"
 (cd "$dir" && bash -e -o pipefail refuse.sh)
 [ "$(sql packstation -At -c 'SELECT digest FROM refused_contents')" = "$(sha256sum <"$dir/file" | cut -d' ' -f1)" ] || fail "the content of the revoked release is not refused"
 echo "ok    content that was refused after the backup is refused again"
