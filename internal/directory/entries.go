@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-ldap/ldap/v3"
 )
@@ -86,15 +87,20 @@ func (d *Directory) userAttributes() []string {
 	return []string{"entryUUID", "pwdChangedTime", "pwdReset", "pwdPolicySubentry", d.NameAttribute, d.UsernameAttribute, d.EmailAttribute}
 }
 
-func (d *Directory) user(e *ldap.Entry) (User, error) {
-	u := User{DN: e.DN, Name: e.GetEqualFoldAttributeValue(d.NameAttribute)}
-	if names := e.GetEqualFoldAttributeValues(d.UsernameAttribute); len(names) > 0 {
-		u.Username = slices.Min(names) // always the same one, see Emails
-	}
-	for _, v := range e.GetEqualFoldAttributeValues(d.EmailAttribute) {
-		if v != "" {
-			u.Emails = append(u.Emails, v)
+// texts returns the values of an attribute that the database can store. A user with another one can still sign in, without it.
+func texts(e *ldap.Entry, attribute string) (all []string) {
+	for _, v := range e.GetEqualFoldAttributeValues(attribute) {
+		if v != "" && utf8.ValidString(v) && !strings.Contains(v, "\x00") {
+			all = append(all, v)
 		}
+	}
+	return all
+}
+
+func (d *Directory) user(e *ldap.Entry) (User, error) {
+	u := User{DN: e.DN, Name: cmp.Or(texts(e, d.NameAttribute)...), Emails: texts(e, d.EmailAttribute)}
+	if names := texts(e, d.UsernameAttribute); len(names) > 0 {
+		u.Username = slices.Min(names) // always the same one, see Emails
 	}
 	slices.SortFunc(u.Emails, func(a, b string) int {
 		return cmp.Or(strings.Compare(strings.ToLower(a), strings.ToLower(b)), strings.Compare(a, b))
