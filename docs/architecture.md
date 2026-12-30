@@ -63,7 +63,7 @@ On your computer, `make dev` does steps 1 to 4 and adds test users. It starts no
 
 - **Central** has one port for browsers and API clients, and another one for workers ([internal port](configuration.md#internal-port)).
 - **The worker** has no port for others, except for [metrics](monitoring.md) if you turn them on.
-- **ClamAV** answers the worker on port 3310.
+- **ClamAV** answers the worker on port 8000, through scanner-clamav.
 - **The database** has two users: Central connects with limited rights, `packstation migrate` as the owner.
 - **The storage** is only used by Central. Workers get files through Central.
 - **The gate** matters most for a worker on another host or in a cluster. On the same host as Central it adds little, and is there so that all setups are the same. See [Why there is a gate](workers.md#why-there-is-a-gate).
@@ -75,7 +75,7 @@ On your computer, `make dev` does steps 1 to 4 and adds test users. It starts no
 | Central | [serve.go](../internal/cli/serve.go) starts everything. [server](../internal/server) has the API for users and the one for workers, [ui](../internal/ui) the pages. | `make dev` starts it with a database and test users. `make test-db PKG=./internal/server` tests the API. |
 | Worker | [worker.go](../internal/cli/worker.go) starts it. [worker](../internal/worker) has the loop, [link](../internal/link) the connection to Central. The requests are in [api/internal.yaml](../api/internal.yaml). | `go test ./internal/worker ./internal/link` needs no database, no Central and no scanner. To run it against Central, see [Workers](workers.md#start-a-worker). |
 | Gate | [gate](../internal/gate), started by [gate.go](../internal/cli/gate.go) | `go test ./internal/gate`. See also [Run the gate alone](#run-the-gate-alone). |
-| ClamAV | [clamav](../internal/clamav) is the client in the worker. The settings and our own signatures are in [deploy](../deploy): `clamd.conf`, `packstation.ldb`, `packstation.yar`, `signatures.sh`. | `go test ./internal/clamav` uses a simulated ClamAV, `make test-clamav` a real one. `make test-signatures` tests the downloads. |
+| ClamAV | [scanner-clamav](https://github.com/packstation/scanner-clamav) has a repository of its own, with the service, the settings and our own signatures. For the worker, it is a scanner like any other. | Its own tests use a real ClamAV. `make e2e` sends files through all parts. |
 | Your own scanner | [httpscanner](../internal/httpscanner) is the client in the worker. [api/scanner.yaml](../api/scanner.yaml) describes the requests. The base for a service is in [scanner-base](https://github.com/packstation/scanner-base). | `go test ./internal/httpscanner`. With Python installed, it also tests a small example scanner. To check a running service, use `test/check.py` in scanner-base. |
 | Database | [database](../internal/database). The tables are in `migrations`, the rights of Central in `grants.sql`. | `make test-db PKG=./internal/database`. `go test` and `make test` skip tests that need a database. |
 | Storage | [storage](../internal/storage) has the interface. `filesystem` and `s3` in it are the two implementations. | `go test ./internal/storage/...`, and `make test-s3` with an S3 server |
@@ -102,7 +102,7 @@ On your computer, `make dev` does steps 1 to 4 and adds test users. It starts no
 | Way of a file | [submission](../internal/submission) (upload), [queue](../internal/queue) (jobs), [inspection](../internal/inspection) (results, and the decision after them), [policy](../internal/policy) (reads and applies the policy document), [release](../internal/release) (decision of a releaser, copy and download), [workflow](../internal/workflow) (states) |
 | Forms | [compliance](../internal/compliance), [legible](../internal/legible) (rejects invisible text, and shortens text for the log) |
 | Workers | [worker](../internal/worker), [link](../internal/link), [gate](../internal/gate), [component](../internal/component) (registered workers), [pki](../internal/pki) (CA and TLS) |
-| Scanners | [scanner](../internal/scanner) (what they have in common), [clamav](../internal/clamav), [httpscanner](../internal/httpscanner) |
+| Scanners | [scanner](../internal/scanner) (results and errors), [httpscanner](../internal/httpscanner) (sends files to a scanner) |
 | Records | [database](../internal/database), [storage](../internal/storage), [audit](../internal/audit), [restore](../internal/restore) (after a backup) |
 | Helpers | [id](../internal/id), [network](../internal/network), [metrics](../internal/metrics), [trust](../internal/trust) (what to do about an unknown CA) |
 
@@ -110,7 +110,7 @@ On your computer, `make dev` does steps 1 to 4 and adds test users. It starts no
 
 A result passes six places, in this order:
 
-1. **The scanner:** for your own scanners, add an optional field to [api/scanner.yaml](../api/scanner.yaml), and read and check it in `scan` in [internal/httpscanner](../internal/httpscanner/httpscanner.go). For ClamAV, set it in [internal/clamav](../internal/clamav/clamav.go).
+1. **The scanner:** add an optional field to [api/scanner.yaml](../api/scanner.yaml), and read and check it in `scan` in [internal/httpscanner](../internal/httpscanner/httpscanner.go). For ClamAV, set it in scanner-clamav.
 2. **The worker:** add it to `Result` in [internal/scanner](../internal/scanner/scanner.go), and to the request in `send` in [internal/worker](../internal/worker/worker.go).
 3. **Between worker and Central:** add it to [api/internal.yaml](../api/internal.yaml), and to `finishJob` and `wrongIn` in [internal/server/jobs.go](../internal/server/jobs.go).
 4. **The database:** add it to `Report` and to the `INSERT` in [internal/inspection](../internal/inspection/inspection.go), and a column to the table `evidence` in a new file in [internal/database/migrations](../internal/database/migrations). Don't edit a migration that was part of a release. `grants.sql` needs no change, because Central only inserts into `evidence`.
@@ -120,7 +120,7 @@ A result passes six places, in this order:
 Then run the tests, and update the guides [Workers](workers.md#results) and [Custom scanners](custom-scanners.md):
 
 ```bash
-go test ./internal/clamav ./internal/httpscanner ./internal/worker ./internal/ui
+go test ./internal/httpscanner ./internal/worker ./internal/ui
 make test-db PKG=./internal/database
 make test-db PKG=./internal/inspection
 make test-db PKG=./internal/server

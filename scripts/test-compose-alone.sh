@@ -73,11 +73,11 @@ inside() { "$ENGINE" run --rm --network "container:$(w 1 ps -q "$1")" --entrypoi
 clamav_image=$("$ENGINE" inspect "$(w 1 ps -q clamav)" --format '{{.Image}}')
 central_public=$("$ENGINE" inspect "$(c ps -q central)" --format "{{(index .NetworkSettings.Networks \"${name}_public\").IPAddress}}")
 [ -n "$central_public" ] || fail "central has no address"
-targets=(127.0.0.1:3310 clamav:3310 gate:9443 central:9443 "$central_address:$worker_port" "$central_address:5432" "$central_public:9443" "$central_public:8080" "$central_public:5432" database:5432 1.1.1.1:443)
+targets=(127.0.0.1:8000 clamav:8000 gate:9443 central:9443 "$central_address:$worker_port" "$central_address:5432" "$central_public:9443" "$central_public:8080" "$central_public:5432" database:5432 1.1.1.1:443)
 found=$(reached clamav "${targets[@]}")
-[ "$found" = "127.0.0.1:3310 clamav:3310" ] || fail "ClamAV reaches $found"
+[ "$found" = "127.0.0.1:8000 clamav:8000" ] || fail "ClamAV reaches $found"
 found=$(reached worker "${targets[@]}")
-[ "$found" = "clamav:3310 gate:9443" ] || fail "the worker reaches $found"
+[ "$found" = "clamav:8000 gate:9443" ] || fail "the worker reaches $found"
 found=$(reached gate "$central_address:$worker_port" "$central_address:5432" database:5432)
 [ "$found" = "$central_address:$worker_port" ] || fail "the gate reaches $found"
 outside_names "$name-worker-1_scan" "$name-worker-1_gate"

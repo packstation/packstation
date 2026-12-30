@@ -52,14 +52,3 @@ func (e *TimeError) Error() string { return e.Err.Error() }
 
 // Unwrap returns the reason.
 func (e *TimeError) Unwrap() error { return e.Err }
-
-// PublicError is any other failure with a text for the owner of the file. The text contains nothing about the network.
-type PublicError struct {
-	Err     error
-	Message string
-}
-
-func (e *PublicError) Error() string { return e.Err.Error() }
-
-// Unwrap returns the reason.
-func (e *PublicError) Unwrap() error { return e.Err }

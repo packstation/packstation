@@ -11,7 +11,7 @@ GOLANGCILINT_VERSION ?= v2.16.0
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-ldap test-clamav test-signatures test-pages test-compose test-compose-alone test-trial test-kube test-vm test-restore test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve site-node
+.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-ldap test-scanner-clamav test-pages test-compose test-compose-alone test-trial test-kube test-vm test-restore test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve site-node
 
 all: build
 
@@ -25,8 +25,9 @@ build:
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(DIST)/packstation ./cmd/packstation
 	@echo "built $(DIST)/packstation ($(VERSION))"
 
-## image: build the container image
+## image: build the container image, and the one of scanner-clamav if it is missing
 image:
+	@ENGINE="$(ENGINE)" scripts/scanner-clamav.sh
 	$(ENGINE) build --build-arg VERSION=$(VERSION) -t $(IMAGE) -f Containerfile .
 
 ## dev: run Packstation with a new database and test users (needs podman; PORT=8080, LDAP=activeDirectory or other for an LDAP directory)
@@ -39,7 +40,7 @@ token:
 
 ## check: the code checks and most tests, several at a time (needs podman)
 check:
-	@$(MAKE) --no-print-directory -j4 -Otarget fmt-check tidy-check vet lint test test-db test-db-login test-s3 test-dex test-ldap test-clamav test-signatures
+	@$(MAKE) --no-print-directory -j4 -Otarget fmt-check tidy-check vet lint test test-db test-db-login test-s3 test-dex test-ldap test-scanner-clamav
 	@echo "all checks passed"
 
 ## test: unit tests with the race detector (COVER=1 also measures the coverage, which compiles most packages many times)
@@ -66,13 +67,9 @@ test-dex:
 test-ldap:
 	@GO="$(GO)" scripts/test-ldap.sh $(RACE)
 
-## test-clamav: scan files with a real ClamAV daemon in a container (needs podman and 1.5 GB of memory)
-test-clamav:
-	@GO="$(GO)" scripts/test-clamav.sh
-
-## test-signatures: download signatures in a network without internet, from a mirror and through a proxy (needs podman, OpenSSL and 2 GB of memory)
-test-signatures:
-	@scripts/test-signatures.sh
+## test-scanner-clamav: check that scanner-clamav was tested with the ClamAV image in deploy (needs the internet)
+test-scanner-clamav:
+	@scripts/scanner-clamav.sh check
 
 ## test-pages: check every page of the web interface in Chrome with axe-core (needs podman, Node.js and Chrome)
 test-pages: build

@@ -11,27 +11,27 @@ spec:
   # No name server there: an internal network of Podman also looks up names of the internet.
   dnsPolicy: None
   dnsConfig: {nameservers: [127.0.0.1]}
+  initContainers: # it copies scanner-clamav to the volume, and ends
+    - name: scanner-clamav
+      image: "${SCANNER_CLAMAV_IMAGE}"
+      securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 64Mi}}
+      volumeMounts: [{name: scanner, mountPath: /scanner}]
   containers:
     - name: clamd
       image: "${CLAMAV_IMAGE}"
-      command: [sh, /etc/clamav/clamav.sh]
+      command: [sh, /scanner/current/clamav.sh]
       env:
         - {name: TMPDIR, value: /var/log/clamav} # belongs to this user in the image. /tmp is in memory.
-        - {name: TZ, value: UTC}
-        - {name: PACKSTATION_WORKER_PARALLEL, value: "${PACKSTATION_WORKER_PARALLEL}"}
+        - {name: PARALLEL, value: "${PACKSTATION_WORKER_PARALLEL}"}
+        - {name: MAX_SCAN_TIME, value: "${CLAMAV_MAX_SCAN_TIME}"} # the default is in clamav.sh
       securityContext: {runAsUser: 100, runAsGroup: 101, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
       resources: {limits: {memory: "${CLAMAV_MEMORY}", cpu: "${CLAMAV_CPUS}"}}
       volumeMounts:
-        - {name: script, mountPath: "/etc/clamav/clamav.sh:ro,z"}
-        - {name: config, mountPath: "/etc/clamav/clamd.conf:ro,z"}
-        - {name: ldb, mountPath: "/etc/clamav/packstation.ldb:ro,z"}
-        - {name: yar, mountPath: "/etc/clamav/packstation.yar:ro,z"}
+        - {name: scanner, mountPath: /scanner, readOnly: true}
         - {name: signatures, mountPath: "/var/lib/clamav:ro"}
         - {name: scanning, mountPath: /var/log/clamav} # the files while they are scanned, up to 6 GB for each
   volumes:
-    - {name: script, hostPath: {path: ../clamav.sh, type: File}}
-    - {name: config, hostPath: {path: ../clamd.conf, type: File}}
-    - {name: ldb, hostPath: {path: ../packstation.ldb, type: File}}
-    - {name: yar, hostPath: {path: ../packstation.yar, type: File}}
+    - {name: scanner, emptyDir: {}}
     - {name: signatures, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-signatures"}}
     - {name: scanning, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-scanning"}}

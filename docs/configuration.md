@@ -333,7 +333,7 @@ Packstation scans files and copies released files in jobs. A failed job is retri
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `45m` | Longest time for one scan, with the time to send the file to the worker. At least 5m, and more than twice the `MaxScanTime` in `clamd.conf`: after a restart of the worker, a scan can wait until the previous one has ended. Increase both if scans of large files time out. |
+| `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `45m` | Longest time for one scan, with the time to send the file to the worker. At least 5m, and more than twice the [time limit of ClamAV](workers.md#results): after a restart of the worker, a scan can wait until the previous one has ended. Increase both if scans of large files time out. |
 | `jobs.attempts` | `PACKSTATION_JOBS_ATTEMPTS` | `3` | Attempts before a job fails, from 1 to 10 |
 
 ## Metrics
@@ -353,23 +353,22 @@ These settings are for `packstation worker`. The worker reads only these setting
 | `worker.url` | `PACKSTATION_WORKER_URL` | | Address of the internal port of Packstation, for example `https://packstation.internal:9443` |
 | `worker.dir` | `PACKSTATION_WORKER_DIR` | | Directory for the certificate. It contains a private key. |
 | `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN` | | Join token. Needed for the first start, and to join again. |
-| `worker.clamav` | `PACKSTATION_WORKER_CLAMAV` | | Address of ClamAV, for example `tcp://127.0.0.1:3310` or `unix:///run/clamav/clamd.sock` |
-| `worker.scanners` | `PACKSTATION_WORKER_SCANNERS` | | Your own scanner instead of ClamAV. See below. |
+| `worker.scanners` | `PACKSTATION_WORKER_SCANNERS` | | Name and address of the scanner. See below. |
 | `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `1` | Files to scan at the same time, from 1 to 8. ClamAV needs more memory for more files. See [Files at the same time](workers.md#files-at-the-same-time). |
 
-`worker.scanners` is a list. It can only have one entry, and not together with `worker.clamav`: run one worker for each scanner.
+`worker.scanners` is a list. It can only have one entry: run one worker for each scanner.
 
 ```yaml
 worker:
   scanners:
-    - name: acme
+    - name: clamav
       url: http://127.0.0.1:8000
 ```
 
 - `name` is the name of the scanner, as registered and in the policy.
-- `url` is its address. The scanner implements [api/scanner.yaml](../api/scanner.yaml).
+- `url` is its address. The scanner implements [api/scanner.yaml](../api/scanner.yaml). For ClamAV, this is the address of [scanner-clamav](workers.md#set-up-clamav), not of `clamd`.
 
-As a variable: `PACKSTATION_WORKER_SCANNERS=acme=http://127.0.0.1:8000`.
+As a variable: `PACKSTATION_WORKER_SCANNERS=clamav=http://127.0.0.1:8000`.
 
 ## Health checks
 

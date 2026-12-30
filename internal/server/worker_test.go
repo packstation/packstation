@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -9,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/packstation/packstation/internal/clamav"
 	"github.com/packstation/packstation/internal/scanner"
 	scan "github.com/packstation/packstation/internal/worker"
 )
@@ -37,7 +37,7 @@ func (engine) Scan(_ context.Context, file io.Reader, _ int64) (scanner.Result, 
 	case strings.HasPrefix(string(content), "locked"):
 		return scanner.Result{Verdict: scanner.Unknown, Findings: []string{"Heuristics.Encrypted.Zip"}, Gaps: []string{"Encrypted content"}}, nil
 	case strings.HasPrefix(string(content), "broken"):
-		return scanner.Result{}, clamav.ErrScanTime
+		return scanner.Result{}, &scanner.TimeError{Err: errors.New("the time is over")}
 	}
 	return scanner.Result{Verdict: scanner.Clean}, nil
 }

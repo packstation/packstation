@@ -50,10 +50,9 @@ jobs:
           - test-ldap
           - e2e
           - test-restore test-release
-          - test-clamav test-signatures
           - test-db-login test-dex
           - test-s3 image
-          - fmt-check tidy-check vet docs
+          - fmt-check tidy-check vet docs test-scanner-clamav
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

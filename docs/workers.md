@@ -3,20 +3,21 @@
 A worker scans the files in quarantine with ClamAV. Without a worker, files stay in quarantine. For another scanner, see [Custom scanners](custom-scanners.md).
 
 ```text
-Packstation  <-- mTLS --  worker  -- TCP -->  ClamAV
+Packstation  <-- mTLS --  worker  -- HTTP -->  scanner-clamav with ClamAV
 ```
 
 | Part | Image | Where it runs |
 |---|---|---|
 | Packstation | `packstation` | Your server |
 | Worker | `packstation`, with the command `worker` | The same host or another one. It opens the connection, so it needs no open port. |
-| ClamAV or your own scanner | An image of its own | Next to the worker, in a private network |
+| ClamAV | The official ClamAV image. It runs [scanner-clamav](https://github.com/packstation/scanner-clamav), a small service that receives the files over HTTP. | Next to the worker, in a private network |
+| Your own scanner, instead of ClamAV | Your image | Next to the worker, in a private network |
 
 The worker downloads a file from Packstation, sends it to the scanner and reports the result. The scanner needs no access to Packstation.
 
 With Compose and the Helm chart, there is also a `gate` container between the worker and Packstation. It uses the same image and forwards the connection. See [Why there is a gate](#why-there-is-a-gate). The Compose guide has diagrams for [one host](compose.md#choose-a-layout) and [several hosts](compose.md#worker-on-another-host).
 
-You need the `admin` role, the [internal port](configuration.md#internal-port) and a ClamAV daemon (`clamd`).
+You need the `admin` role, the [internal port](configuration.md#internal-port) and ClamAV with scanner-clamav. Compose and `podman kube play` start both.
 
 ## Register a worker
 
@@ -65,17 +66,12 @@ The rest of this page is for a worker without Compose.
 
 ## Set up ClamAV
 
-1. Use the settings in [deploy/clamd.conf](../deploy/clamd.conf).
-2. Copy [deploy/packstation.ldb](../deploy/packstation.ldb) and [deploy/packstation.yar](../deploy/packstation.yar) to the directory with the signatures, for example `/var/lib/clamav`. With these files, ClamAV reports [archives that it cannot open](#archives-that-clamav-cannot-open).
-3. Set `TZ=UTC` in the environment of `clamd`. It reports the time of its signatures as local time.
-4. Empty the temporary directory each time before `clamd` starts. After a crash, old files stay there.
-
-With other settings, ClamAV reports some files as clean although it has not scanned them completely.
+Follow [Run it without containers](https://github.com/packstation/scanner-clamav#run-it-without-containers) of scanner-clamav. It contains the settings for ClamAV, and rules for [archives that ClamAV can't open](#archives-that-clamav-cannot-open). With other settings, ClamAV reports some files as clean although it has not scanned them completely.
 
 - **Memory:** 2 GB, and 4 GB for each file that is scanned at the same time, so 6 GB for one file. The size after unpacking counts, not the size of the upload. With less, a single small archive can stop ClamAV.
 - **Disk:** 6 GB for each file that is scanned at the same time, because a file that waits for ClamAV is already on this disk. When the temporary directory is full, ClamAV can report a RAR archive as clean although it could not unpack it. Put this directory on a disk, not in memory. Set `TMPDIR` to change it.
 - **Signatures:** run `freshclam` at least once a day. The default policy does not accept a scan with signatures older than 48 hours. While they are older, files wait for their scan.
-- **Network:** ClamAV and the worker process files from users you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. `clamd` has no password, so do not open its port to other hosts.
+- **Network:** ClamAV and the worker process files from users you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. scanner-clamav has no password, so do not open its port to other hosts. `clamd` has no port, only a socket for scanner-clamav.
 
 ## Files at the same time
 
@@ -108,7 +104,7 @@ services:
 
 ClamAV loads new signatures only when no scan runs. With more than one file at the same time, the worker may have to wait for a long scan before it can start the next one. Its scanner is shown as **Scanner not ready** meanwhile.
 
-Without these files, set [`worker.parallel`](configuration.md#worker) and `MaxThreads` in `clamd.conf` to the same number. With a higher `MaxThreads`, ClamAV can run out of memory after a restart of the worker, because the interrupted scan continues in ClamAV.
+Without containers, set [`worker.parallel`](configuration.md#worker) and `MaxThreads` in `clamd.conf` to the same number. With a higher `MaxThreads`, ClamAV can run out of memory after a restart of the worker, because the interrupted scan continues in ClamAV.
 
 ## Start a worker
 
@@ -117,14 +113,14 @@ Without these files, set [`worker.parallel`](configuration.md#worker) and `MaxTh
 ```bash
 export PACKSTATION_WORKER_URL=https://packstation.internal:9443
 export PACKSTATION_WORKER_DIR=/var/lib/packstation-worker
-export PACKSTATION_WORKER_CLAMAV=tcp://127.0.0.1:3310
+export PACKSTATION_WORKER_SCANNERS=clamav=http://127.0.0.1:8000 # the address of scanner-clamav
 export PACKSTATION_WORKER_JOIN_TOKEN_FILE=/etc/packstation/join-token # a file with the join token
 packstation worker
 ```
 
 The worker joins and stores its certificate in the directory. Every worker needs a directory of its own. The join token is not needed after that, but it can stay in the settings.
 
-Before it takes files, the worker tests ClamAV with eight files. The log shows `the scanner works`, or the ClamAV setting that is wrong. The worker repeats the test when ClamAV was not reachable, had an error or has new signatures, but not more than once a minute. Every hour, it repeats the part with small files, which also checks that ClamAV still has all rules of `packstation.ldb` and `packstation.yar`. Until ClamAV works, the worker takes no files. They wait, and this does not count as a failed attempt. The [state](#states) of the scanner is `not_ready`, and the reason is in the log of the worker.
+Before the worker takes files, scanner-clamav tests the settings and rules of ClamAV, and the worker tests the scanner with a few files of its own. The log of the worker shows `the scanner works`, or the reason why it does not, for example a wrong setting of ClamAV. Both repeat their tests when ClamAV was not reachable, had an error or has new signatures, and the part with small files every hour. Until the scanner works, the worker takes no files. They wait, and this does not count as a failed attempt. The [state](#states) of the scanner is `not_ready`, and the reason is in the log of the worker.
 
 If the storage or ClamAV fails during a scan, the worker waits before it takes the next file: first 5 seconds, then longer each time, up to 5 minutes. A successful scan ends this. During a pause of more than a minute, the scanner is `not_ready`.
 
@@ -154,35 +150,21 @@ See [Configuration](configuration.md#worker) for all settings.
 
 ClamAV reads at most 2 GB of an archive after unpacking it. A larger one is `UNKNOWN`. The policy decides what happens to each result, see [My Parcels](files.md#states).
 
-Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. On a slow computer, increase both times: `MaxScanTime` in `clamd.conf`, and `jobs.maxScanTime` of Central Packstation. Keep `jobs.maxScanTime` more than twice as long as `MaxScanTime`. It also covers the time to send the file to the worker, and to wait for an interrupted scan after a restart of the worker.
+Scanning 2 GB takes 5 to 10 minutes, and some installers of 30 MB take as long. On a slow computer, increase both times: the limit of ClamAV, and `jobs.maxScanTime` of Central Packstation. Keep `jobs.maxScanTime` more than twice as long, for example 90 minutes for a limit of 40 minutes. It also covers the time to send the file to the worker, and to wait for an interrupted scan after a restart of the worker.
+
+Set the limit of ClamAV in `site/.env`, in milliseconds:
+
+```bash
+CLAMAV_MAX_SCAN_TIME=2400000
+```
+
+Without containers, set `MaxScanTime` in `clamd.conf` instead.
 
 ### Archives that ClamAV cannot open
 
-ClamAV reports these files as clean without checking their content. `deploy/packstation.ldb` and `deploy/packstation.yar` make them `UNKNOWN`, also inside other archives. If ClamAV finds a virus in the same file, the result is `MALICIOUS` or `UNKNOWN`, because ClamAV can stop at the first match.
+ClamAV reports these files as clean without checking their content. The rules of scanner-clamav make them `UNKNOWN`, also inside other archives. If ClamAV finds a virus in the same file, the result is `MALICIOUS` or `UNKNOWN`, because ClamAV can stop at the first match.
 
-| Kind | Formats |
-|---|---|
-| Archives | 7z, ARJ, ACE, WIM. ClamAV opens some 7z and ARJ files, but doesn't report when it fails. |
-| Packages | `.deb` and other `ar` archives, `.rpm` |
-| Compressed files | zstd, LZ4, lzop, lzip, `.lzma`, `.Z`, bzip2 files with several parts, for example from `pbzip2`, or with an empty one |
-| ZIP | ZIP files with LZMA, PPMd, XZ or zstd, ZIP64 files, streamed ZIP files behind other data, and ZIP files whose entries and directory do not match |
-| tar | Tar files in the old v7 format, and all that ClamAV reads differently from other programs: with sizes in extended headers, in binary or from 2 GB, sparse files, extended headers above 1024 bytes, and entry types that ClamAV skips |
-| Disks | SquashFS, ext, FAT, NTFS, XFS and Btrfs file systems, and qcow2, VMDK, VHD, VHDX and VDI images |
-
-ClamAV treats every format that it does not recognize as normal data. Brotli files, for example, have no marker that a signature can match, so they are `CLEAN`. `.lzma` files have no marker either: the ones that common programs write are found, but one with a changed header can be `CLEAN`. The same is true for a streamed ZIP file with other data in front of it and more data behind it, if the file begins like a tar, ISO, OLE, cab, cpio, RAR or ZIP file. It looks like a normal archive with a ZIP file inside.
-
-ClamAV reads a tar file up to its end mark. If a second tar file follows, its files are not scanned as files of their own, and the result can be `CLEAN`. `tar` unpacks them only with `--ignore-zeros`. The same is true for a tar file behind other data, which `tar` unpacks with an error.
-
-Some normal files are `UNKNOWN` because of this:
-
-- Bootable ISO images. They contain a FAT or SquashFS image.
-- Self-extracting programs that contain one of these formats.
-- ZIP files that a program wrote with ZIP64 sizes although they are small, for example `.npz` files from NumPy.
-- Tar files with sparse files, very long names or many extended attributes.
-- Tar files in the old v7 format. Today's programs write newer ones.
-- A few files of numbers that begin like an `.lzma` file, for example some `.mat` files.
-- Files with more than a million ZIP entries.
-- Archives with broken ZIP files inside, for example the source code of Go with its tests.
+Examples are 7z, `.deb`, `.rpm`, zstd, ZIP files with newer compression methods, and disk images. Some normal files are `UNKNOWN` because of this too, for example bootable ISO images. A few formats without a marker, such as Brotli, are still `CLEAN`. See [Formats](https://github.com/packstation/scanner-clamav/blob/main/FORMATS.md) for all of them.
 
 In HTML and script files above 500 MB, ClamAV does not detect obfuscated code.
 

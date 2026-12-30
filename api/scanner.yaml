@@ -19,7 +19,7 @@ paths:
       operationId: getVersion
       summary: Get the version of the scanner
       description: |
-        The worker calls this before each scan, and every few seconds while there is nothing to scan. Respond from memory. If the worker scans several files at the same time, it also calls this during a scan.
+        The worker calls this before each scan, and every few seconds while there is nothing to scan. Respond quickly, if possible from memory. The worker waits up to 2 minutes. If the worker scans several files at the same time, it also calls this during a scan.
 
         When `engine_version` or `signature_version` changes, the worker tests the scanner again before the next file. So change them only when the engine or the signatures change.
       responses:

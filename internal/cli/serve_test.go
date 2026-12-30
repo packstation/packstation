@@ -709,7 +709,7 @@ func workerMetrics(t *testing.T, conn *pgx.Conn, ca *pki.CA, workers, central st
 		t.Fatal(err)
 	}
 	address := freeAddress(t)
-	for name, value := range map[string]string{"WORKER_URL": "https://" + workers, "WORKER_DIR": t.TempDir(), "WORKER_JOIN_TOKEN": token.Value, "WORKER_CLAMAV": "tcp://" + freeAddress(t), "METRICS_LISTEN": address} {
+	for name, value := range map[string]string{"WORKER_URL": "https://" + workers, "WORKER_DIR": t.TempDir(), "WORKER_JOIN_TOKEN": token.Value, "WORKER_SCANNERS": "clamav=http://" + freeAddress(t), "METRICS_LISTEN": address} {
 		t.Setenv("PACKSTATION_"+name, value)
 	}
 	ctx, stop := context.WithCancel(t.Context())

@@ -52,6 +52,7 @@ cleanup() {
     w "$n" down -v -t 1 >/dev/null 2>&1 || echo "cannot remove the containers of $name-worker-$n" >&2
   done
   c down -v -t 1 >/dev/null 2>&1 || echo "cannot remove the containers of $name" >&2
+  "$ENGINE" rmi "localhost/scanner-clamav:$name" >/dev/null 2>&1 || true
   [ -z "$service" ] || kill "$service"
   rm -rf "$dir"
 }
@@ -93,6 +94,7 @@ cd "$dir"
 prepare http://dex:5556/dex
 setting PACKSTATION_IMAGE "$IMAGE"
 setting COMPOSE_PROJECT_NAME "$name"
+setting CLAMAV_MAX_SCAN_TIME 1300000
 cat >compose.yaml <<TEXT
 services:
   nginx:
@@ -157,7 +159,7 @@ echo "$join" >secrets/worker/join-token
 c up -d worker
 
 check_addresses
-for s in nginx central migrate database worker gate clamav signatures; do check_locked "$s"; done
+for s in nginx central migrate database worker gate scanner-clamav clamav signatures; do check_locked "$s"; done
 
 # Only migrate can log in as the owner.
 ! c run --rm -T --no-deps -e PACKSTATION_DATABASE_MIGRATION_URL='postgres://packstation_owner@/packstation?host=/run/postgresql' central migrate 2>"$dir/out" ||
@@ -171,15 +173,16 @@ inside() { "$ENGINE" run --rm --network "container:$(c ps -q "$1")" --entrypoint
 central=$("$ENGINE" inspect "$(c ps -q central)" --format "{{(index .NetworkSettings.Networks \"${name}_central\").IPAddress}}")
 central_public=$("$ENGINE" inspect "$(c ps -q central)" --format "{{(index .NetworkSettings.Networks \"${name}_public\").IPAddress}}")
 [ -n "$central" ] && [ -n "$central_public" ] || fail "central has no address"
-targets=(127.0.0.1:3310 clamav:3310 gate:9443 central:9443 "$central:9443" "$central_public:9443" "$central:8080" database:5432 dex:5556 1.1.1.1:443)
+targets=(127.0.0.1:8000 clamav:8000 gate:9443 central:9443 "$central:9443" "$central_public:9443" "$central:8080" database:5432 dex:5556 1.1.1.1:443)
 found=$(reached clamav "${targets[@]}")
-[ "$found" = "127.0.0.1:3310 clamav:3310" ] || fail "ClamAV reaches $found"
+[ "$found" = "127.0.0.1:8000 clamav:8000" ] || fail "ClamAV reaches $found"
 found=$(reached worker "${targets[@]}")
-[ "$found" = "clamav:3310 gate:9443" ] || fail "the worker reaches $found"
+[ "$found" = "clamav:8000 gate:9443" ] || fail "the worker reaches $found"
 found=$(reached gate central:9443)
 [ "$found" = central:9443 ] || fail "the gate does not reach central"
 outside_names "${name}_scan" "${name}_gate"
 gate_buffers
+scan_time
 slow_clients
 echo "ok    ClamAV reaches nothing, and the worker only the gate and ClamAV"
 scan
@@ -193,4 +196,11 @@ echo "ok    the worker goes on with a new container of central"
 slow_upload c up -d --force-recreate nginx central database
 answers
 echo "ok    an update waits for a running upload"
+# With Docker, only the label tells Compose that the program in the volume is another one. With Podman, it replaces them anyway.
+before=$(container clamav)
+"$ENGINE" tag "$("$root/scripts/image.sh" scanner-clamav)" "localhost/scanner-clamav:$name"
+setting SCANNER_CLAMAV_IMAGE "localhost/scanner-clamav:$name"
+c up -d clamav
+[ "$(container clamav)" != "$before" ] || fail "ClamAV goes on with the old version of scanner-clamav"
+echo "ok    ClamAV starts again with a new image of scanner-clamav"
 diff -r "$root/deploy" "$dir/deploy" || fail "the test has changed a file that an update replaces"
