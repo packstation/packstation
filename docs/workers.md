@@ -47,7 +47,13 @@ A worker handles files from users you may not trust. With Compose and Podman, it
 
 The gate has no key and can't read what it forwards. The worker still checks the certificate of Packstation.
 
-It is the Packstation image with the command `gate`, so there is no other image to download and update, and you only set the address of Packstation. You can use another TCP proxy instead, for example nginx with `stream`. An HTTP proxy doesn't work, because it ends the TLS connection.
+It is the Packstation image with the command `gate`, so there is no other image to download and update. It only forwards connections and has one setting, the address of Packstation, so there is little to misconfigure.
+
+You can use another TCP proxy instead, for example nginx with `stream`. Make sure that:
+
+- It only forwards to Packstation.
+- It doesn't end the TLS connection. An HTTP proxy does, so it doesn't work.
+- The worker has no other way out of its network.
 
 A worker without containers needs no gate. Let your firewall allow only the connection to Packstation.
 
