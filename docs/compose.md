@@ -20,7 +20,7 @@ To run the worker on another host, leave it out here as described in [Add a work
     sudo sysctl --system
     ```
 
-2. **Copy the directory [deploy](../deploy)** to the host, for example to `/opt/packstation`, and go to `/opt/packstation`.
+2. **Copy the directory [deploy](../deploy)** to the host, for example as `/opt/packstation/deploy`, and go to `/opt/packstation`. Step 4 creates `site` next to it, see [the two directories](backup.md#update).
 
 3. **Set these values** for your host. The first file contains the certificate, followed by the intermediate certificates:
 
