@@ -199,7 +199,7 @@ a { color: var(--color-accent-ink); text-underline-offset: 0.2em; text-decoratio
 .choice input:checked + span { background: var(--color-ink); color: var(--color-paper); font-weight: 500; }
 .choice input:focus-visible + span { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
-.page-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-md); margin-bottom: var(--space-lg); }
+.page-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-md); margin-bottom: var(--space-lg); overflow-wrap: anywhere; }
 
 /* Buttons: one filled action on a screen, the rest outlined. */
 .btn {
@@ -448,7 +448,7 @@ html:has(.release) { scroll-padding-bottom: 9rem; }
 .tested dd .state ~ :is(small, .token, .btn) { margin-inline-start: calc(16px + var(--space-xs)); }
 .tested dd .token { margin-block: var(--space-2xs) var(--space-xs); }
 .tested dd .btn { margin-bottom: var(--space-xs); }
-.panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); padding: var(--space-lg); background: var(--color-paper-2); border: 1px solid var(--color-rule); }
+.panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); padding: var(--space-lg); background: var(--color-paper-2); border: 1px solid var(--color-rule); overflow-wrap: anywhere; }
 .panel .facts { margin: 0; }
 .panel .facts div { display: block; }
 .panel .facts dt { width: auto; }
@@ -518,7 +518,7 @@ a.line { width: fit-content; padding-block: 2px; } /* 24px for a finger */
 .away-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); min-height: var(--control); padding-inline: var(--space-sm); border: 1px dashed var(--color-outline); border-radius: var(--radius); }
 .adding { display: grid; gap: var(--space-2xs); }
 .adding > .btn { justify-self: start; margin-top: var(--space-sm); }
-.back { display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: 24px; margin-bottom: var(--space-sm); color: var(--color-muted); text-decoration: none; }
+.back { display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: 24px; margin-bottom: var(--space-sm); color: var(--color-muted); text-decoration: none; overflow-wrap: anywhere; }
 .notice ul { display: grid; gap: var(--space-2xs); margin: 0; padding: 0; list-style: none; }
 .notice ul ul { margin-top: var(--space-2xs); padding-left: var(--space-lg); }
 .notice ul + form { margin-top: var(--space-sm); }
