@@ -4308,7 +4308,7 @@ components:
           type: array
           items: {$ref: "#/components/schemas/DestinationName"}
         evaluated_at: {type: string, format: date-time}
-        valid_until: {type: [string, "null"], format: date-time, description: When the first scan result becomes too old for a release; `null` if there is no result}
+        valid_until: {type: [string, "null"], format: date-time, description: "When the first scan result becomes too old for a release; `null` if there is no result, or if none becomes too old because the policy has `maxResultAge: any`"}
         default_expires_after:
           type: integer
           format: int64

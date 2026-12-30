@@ -76,7 +76,10 @@ type Decision struct {
 	Code       string
 	Scanner    string     // empty unless a scan result decided
 	Rule       string     // empty unless a rule decided, would have released the file, or prevents that
-	ValidUntil *time.Time // when the first required result becomes too old; nil if there is none
+	ValidUntil *time.Time // when the first required result becomes too old; nil if none does
+	// Unusable are the scanners that have to scan the file again: their result is missing, too old, or made with signatures
+	// that were too old. It is only set for Indeterminate, and then never empty.
+	Unusable []string
 }
 
 // Evaluate applies the policy. The same input always gives the same decision. The first step that applies decides.
@@ -97,7 +100,7 @@ func (p *Policy) Evaluate(in Input) Decision {
 		return nil
 	}
 	for _, s := range p.scanners {
-		if e := newest(s.name); e != nil {
+		if e := newest(s.name); e != nil && s.MaxResultAge != anyAge {
 			if until := e.FinishedAt.Add(time.Duration(s.MaxResultAge)); d.ValidUntil == nil || until.Before(*d.ValidUntil) {
 				d.ValidUntil = &until
 			}
@@ -110,14 +113,23 @@ func (p *Policy) Evaluate(in Input) Decision {
 		}
 	}
 	for _, s := range p.scanners {
+		code := ""
 		switch e := newest(s.name); {
 		case e == nil:
-			return decide(Indeterminate, evidenceMissing, s.name, "")
-		case !in.At.Before(e.FinishedAt.Add(time.Duration(s.MaxResultAge))):
-			return decide(Indeterminate, evidenceTooOld, s.name, "")
+			code = evidenceMissing
+		case s.MaxResultAge != anyAge && !in.At.Before(e.FinishedAt.Add(time.Duration(s.MaxResultAge))):
+			code = evidenceTooOld
 		case p.ScannerState(s.name, true, e.SignatureTime, e.FinishedAt) != ScannerReady:
-			return decide(Indeterminate, signaturesTooOld, s.name, "")
+			code = signaturesTooOld
+		default:
+			continue
 		}
+		if d.Unusable = append(d.Unusable, s.name); d.Code == "" { // the first one is the reason
+			decide(Indeterminate, code, s.name, "")
+		}
+	}
+	if d.Unusable != nil {
+		return d
 	}
 	// The strictest result decides, and all of them count, also earlier ones of the same scanner. If a person decides, the
 	// reason is the most serious one, and the rules below can still deny, but not release automatically.
@@ -352,18 +364,21 @@ type History struct {
 	Restored bool // it is from before a restore. It can have been revoked since the backup.
 	Released bool // there was a release
 	Decided  bool // a person has released it before, even if the copy failed. They can have chosen fewer people than were requested.
-	Repeated bool // the last evaluation already asked for another scan
 	Away     bool // see access.Away
-	Changed  bool // the last evaluation was made with other settings of the policy
+	// Rounds is how many evaluations in a row before this one already asked for another scan, with the same settings of the
+	// policy. Those for a release do not count: a person has started them.
+	Rounds int
 }
+
+// maxRounds is how many times in a row a file is scanned again. Without a change of the policy, more would not help.
+const maxRounds = 2
 
 // Refused is the SQL for whether the content of a submission s was refused before, also in another one.
 const Refused = "EXISTS (SELECT FROM objects o JOIN refused_contents r ON r.digest = o.digest WHERE o.submission_id = s.id)"
 
-// ReadHistory is the SQL for the fields of a History except the last one, of a submission s and its current evaluation c, which can be missing.
+// ReadHistory is the SQL for the fields of a History except the last one, of a submission s.
 var ReadHistory = Refused + `, s.before_restore, EXISTS (SELECT FROM releases WHERE submission_id = s.id),
-	EXISTS (SELECT FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = s.id AND a.releaser IS NOT NULL),
-	coalesce(c.outcome = 'INDETERMINATE', false), ` + access.Away
+	EXISTS (SELECT FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = s.id AND a.releaser IS NOT NULL), ` + access.Away
 
 // Next says what happens to the file, and why if that is not in the Message.
 func (d Decision) Next(h History) (next Next, reason string) {
@@ -388,12 +403,23 @@ func (d Decision) Next(h History) (next Next, reason string) {
 		return Reject, ""
 	}
 	// A result is missing if the policy asks for another scanner than at the time of the scan. Signatures can become too old
-	// during a scan; the next one starts only with newer ones. Without a change of the policy, a second new scan in a row
-	// would not help.
-	if (d.TooOld() || d.Code == evidenceMissing || d.Code == signaturesTooOld) && (h.Changed || !h.Repeated) {
+	// during a scan; the next one starts only with newer ones.
+	if d.Unusable != nil && h.Rounds < maxRounds {
 		return ScanAgain, ""
 	}
 	return Fail, ""
+}
+
+// Rescan returns the scanners that scan a file again after so many rounds, see History. At first, it is only those without a
+// usable result. While they scan, the result of another one can become too old, and they could take turns without end. So in
+// the second round, every scanner with a limit scans again, and all these results are new.
+func (p *Policy) Rescan(d Decision, rounds int) (names []string) {
+	for _, s := range p.scanners {
+		if slices.Contains(d.Unusable, s.name) || rounds > 0 && s.MaxResultAge != anyAge {
+			names = append(names, s.name)
+		}
+	}
+	return names
 }
 
 // AboutRequest reports whether the audience and destinations decided, and not the results of the scans.

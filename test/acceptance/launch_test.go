@@ -117,7 +117,7 @@ func launch(o options) (url string, stop func(), err error) {
 	}
 	files := &submission.Submissions{DB: db, Store: quarantine, Log: log, MaxBytes: o.maxUpload, MaxOpen: int64(o.maxOpen), MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: o.maxQuarantine, Timeout: time.Hour}
 	jobs := queue.New(db, queue.Config{Hold: time.Minute, MaxScanTime: time.Hour, Attempts: 3})
-	releases := &releasing.Releases{DB: db, Queue: jobs, Quarantine: quarantine, Store: released, Log: log}
+	releases := &releasing.Releases{DB: db, Queue: jobs, Quarantine: quarantine, Store: released, KeepEnded: time.Hour, Log: log}
 	srv := httptest.NewServer(server.Handler(server.Options{
 		CA: ca, DB: db, Log: log, Ready: db.Ping, Tokens: tokens, Local: users,
 		Submissions: files, Releases: releases,

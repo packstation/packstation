@@ -340,36 +340,146 @@ func TestEveryRequiredScannerHasToAnswer(t *testing.T) {
 	e.state(sub, "PENDING_RELEASE")
 }
 
-// Between the upload and the scan, the policy can ask for another scanner. The file never had a job for it, so it is
-// scanned again.
+// Between the upload and the scan, the policy can ask for another scanner. The file never had a job for it, so it goes to
+// this one too.
 func TestAScannerThatWasAddedLater(t *testing.T) {
 	e := setup(t, "clamav", "")
 	sub := e.file(nil, "clamav")
 	e.policy(document("clamav, second"))
 	e.scan("clamav", "CLEAN")
-	e.state(sub, "QUARANTINED")
-	e.scan("clamav", "CLEAN")
+	e.waits("without the other result", "QUARANTINED second")
 	e.scan("second", "CLEAN")
 	e.state(sub, "PENDING_RELEASE")
 }
 
-func TestOldResults(t *testing.T) {
-	e := setup(t, "clamav, second", "")
-	e.policy(strings.Replace(document("clamav, second"), "72h", "1s", 2))
-	sub := e.file(nil, "clamav", "second")
-	again := func() {
-		e.Helper()
-		e.scan("second", "CLEAN")
-		time.Sleep(1100 * time.Millisecond)
+// hourly is a policy in which the results of clamav and second are good for one hour, and those of third for any time.
+func hourly(more string) string {
+	d := strings.Replace(document("clamav, second, third"), "72h", "1h", 2)
+	return strings.Replace(d, "72h", "any", 1) + more
+}
+
+// old moves the results of a scanner into the past, by the time that they are good for in hourly.
+func (e env) old(scanner string) {
+	e.Helper()
+	dbtest.AsOwner(e.T, e.DB, "UPDATE evidence SET finished_at = finished_at - interval '1 hour' WHERE job_id IN (SELECT id FROM jobs WHERE scanner = $1)", scanner)
+}
+
+// waits checks the state of the only file, and which scanners still have to scan it.
+func (e env) waits(when, want string) {
+	e.Helper()
+	if got := text(e.T, e.DB, "SELECT concat_ws(' ', state, (SELECT string_agg(scanner, ' ' ORDER BY scanner) FROM jobs WHERE status = 'waiting')) FROM submissions"); got != want {
+		e.Errorf("%s: %s, want %s", when, got, want)
+	}
+}
+
+// The first new scan is only one of the scanner whose result is too old. If another result ends meanwhile, all scanners with
+// a limit scan once more, together. After that, it ends.
+func TestTwoRoundsOfNewScans(t *testing.T) {
+	first := func(t *testing.T) env {
+		e := setup(t, "clamav", "")
+		e.policy(hourly(""))
+		e.file(nil, "clamav", "second", "third")
 		e.scan("clamav", "CLEAN")
+		e.old("clamav")
+		e.scan("second", "CLEAN")
+		e.scan("third", "CLEAN")
+		e.waits("the first one is too old", "QUARANTINED clamav")
+		return e
 	}
-	again()
-	e.state(sub, "QUARANTINED") // both are scanned again, once
-	if n := text(t, e.DB, "SELECT count(*) FROM jobs WHERE status = 'waiting'"); n != "2" {
-		t.Errorf("%s new scans", n)
+	t.Run("one is enough", func(t *testing.T) {
+		e := first(t)
+		e.old("third")
+		e.scan("clamav", "CLEAN")
+		e.waits("after the new scan", "PENDING_RELEASE")
+	})
+	second := func(t *testing.T) env {
+		e := first(t)
+		e.old("second")
+		e.scan("clamav", "CLEAN")
+		e.waits("the other one ended meanwhile", "QUARANTINED clamav second")
+		return e
 	}
-	again()
-	e.state(sub, "INSPECTION_FAILED")
+	t.Run("two are enough", func(t *testing.T) {
+		e := second(t)
+		e.scan("second", "CLEAN")
+		e.scan("clamav", "CLEAN")
+		e.waits("after the second round", "PENDING_RELEASE")
+	})
+	t.Run("no third one", func(t *testing.T) {
+		e := second(t)
+		e.scan("second", "CLEAN")
+		e.old("second")
+		e.scan("clamav", "CLEAN")
+		e.waits("after the second round", "INSPECTION_FAILED")
+
+		// A person can ask for a new scan, of all scanners. The count goes on.
+		person := func() {
+			e.in(func(tx pgx.Tx) error {
+				var sub string
+				if err := tx.QueryRow(t.Context(), "SELECT id FROM submissions").Scan(&sub); err != nil {
+					return err
+				}
+				if err := queue.AddScans(t.Context(), tx, sub, []string{"clamav", "second", "third"}); err != nil {
+					return err
+				}
+				return workflow.Move(t.Context(), tx, workflow.Step{Source: audit.Source{Actor: audit.Actor{Type: audit.User, ID: "usr_1", Source: "i"}, CorrelationID: "c"}, Submission: sub, To: workflow.Quarantined})
+			})
+		}
+		person()
+		e.scan("clamav", "CLEAN")
+		e.waits("the other results still count, but their new scans have not ended", "INSPECTING second third")
+		e.old("clamav")
+		e.scan("second", "CLEAN")
+		e.scan("third", "CLEAN")
+		e.waits("too old again after a person has asked", "INSPECTION_FAILED")
+		person()
+		for _, scanner := range []string{"clamav", "second", "third"} {
+			e.scan(scanner, "CLEAN")
+		}
+		e.waits("in time", "PENDING_RELEASE")
+	})
+	t.Run("one without a limit is missing", func(t *testing.T) {
+		e := first(t)
+		e.old("second")
+		dbtest.AsOwner(t, e.DB, "UPDATE evidence SET signature_time = finished_at - interval '3 days' WHERE job_id IN (SELECT id FROM jobs WHERE scanner = 'third')")
+		e.scan("clamav", "CLEAN")
+		e.waits("its result cannot be used", "QUARANTINED clamav second third")
+	})
+	t.Run("the policy changes", func(t *testing.T) {
+		e := first(t)
+		for _, name := range []string{"r1", "r2", "r3"} { // each time, it is the first round of this policy
+			e.policy(hourly("rules: [{name: " + name + ", to: {groups: [x], destinations: [central]}, action: review}]\n"))
+			e.old("second")
+			e.scan("clamav", "CLEAN")
+			e.waits(name, "QUARANTINED second")
+			e.policy(hourly("rules: [{name: " + name + "b, to: {groups: [x], destinations: [central]}, action: review}]\n"))
+			e.old("clamav")
+			e.scan("second", "CLEAN")
+			e.waits(name+"b", "QUARANTINED clamav")
+		}
+		e.old("second") // with the policy from before
+		e.scan("clamav", "CLEAN")
+		e.waits("no change", "QUARANTINED clamav second")
+	})
+	t.Run("the policy is only saved again", func(t *testing.T) {
+		e := first(t)
+		e.exec("INSERT INTO policy_versions (version, document, same_as) SELECT version + 1, document || '# a comment', version FROM policy_versions ORDER BY version DESC LIMIT 1")
+		e.old("second")
+		e.scan("clamav", "CLEAN")
+		e.waits("the settings are the same", "QUARANTINED clamav second")
+	})
+	t.Run("a finding in the old result", func(t *testing.T) {
+		e := setup(t, "clamav", "")
+		e.policy(hourly(""))
+		e.file(nil, "clamav", "second", "third")
+		e.scan("clamav", "UNKNOWN")
+		e.old("clamav")
+		e.scan("second", "CLEAN")
+		e.scan("third", "CLEAN")
+		e.waits("too old", "QUARANTINED clamav")
+		e.scan("clamav", "CLEAN")
+		e.waits("the finding still counts", "REJECTED")
+	})
 }
 
 // With malware, there is no new scan: the file is rejected.

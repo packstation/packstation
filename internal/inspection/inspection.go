@@ -221,16 +221,15 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) error {
 	fail := func(err error) error { return fmt.Errorf("evaluate submission: %w", err) }
 	var h policy.History
-	var before *int
-	err := tx.QueryRow(ctx, "SELECT "+policy.ReadHistory+", "+policy.Settings("c.policy_version")+" FROM submissions s LEFT JOIN LATERAL "+policy.CurrentEvaluation("s.id")+" c ON true WHERE s.id = $1", submission).Scan(&h.Refused, &h.Restored, &h.Released, &h.Decided, &h.Repeated, &h.Away, &before)
-	if err != nil {
-		return fail(err)
-	}
 	e, err := Judge(ctx, tx, submission, nil)
 	if err != nil {
 		return err
 	}
-	h.Changed = before != nil && *before != e.Settings
+	err = tx.QueryRow(ctx, "SELECT "+policy.ReadHistory+", "+policy.Rounds("s.id", "$2", "$3")+" FROM submissions s WHERE s.id = $1", submission, e.ID, e.Settings).
+		Scan(&h.Refused, &h.Restored, &h.Released, &h.Decided, &h.Away, &h.Rounds)
+	if err != nil {
+		return fail(err)
+	}
 	step := e.step(submission, correlationID)
 	next, reason := e.Next(h)
 	if reason != "" {
@@ -248,7 +247,7 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 	case policy.Reject:
 		step.To = workflow.Rejected
 	case policy.ScanAgain:
-		return e.Rescan(ctx, tx, submission, correlationID)
+		return e.Rescan(ctx, tx, submission, h.Rounds, correlationID)
 	default:
 		step.To = workflow.InspectionFailed
 	}
@@ -262,9 +261,10 @@ func (e Evaluation) step(submission, correlationID string) workflow.Step {
 	}
 }
 
-// Rescan sends a submission back to quarantine, because this evaluation found a result too old or missing.
-func (e Evaluation) Rescan(ctx context.Context, tx pgx.Tx, submission, correlationID string) error {
-	if err := queue.AddScans(ctx, tx, submission, e.Policy.Scanners()); err != nil {
+// Rescan sends a submission back to quarantine, because this evaluation found a result that cannot be used. The other
+// results stay, so not every scanner scans the file again, see policy.Rescan.
+func (e Evaluation) Rescan(ctx context.Context, tx pgx.Tx, submission string, rounds int, correlationID string) error {
+	if err := queue.AddScans(ctx, tx, submission, e.Policy.Rescan(e.Decision, rounds)); err != nil {
 		return err
 	}
 	step := e.step(submission, correlationID)

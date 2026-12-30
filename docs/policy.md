@@ -23,7 +23,7 @@ expireAfter: 1d
 |---|---|
 | `scanners` | One block for each scanner that must have scanned the file. The names must match those of your [workers](workers.md). |
 | `scanners.NAME.maxSignatureAge` | Maximum age of its signatures at the time of the scan, or `any`. While the signatures are older, files wait. |
-| `scanners.NAME.maxResultAge` | Maximum age of a scan result. After that, the file is scanned again before a release. |
+| `scanners.NAME.maxResultAge` | Maximum age of a scan result, at least `1h`, or `any`. After that, this scanner scans the file again before a release. See [Old scan results](#old-scan-results). |
 | `scanners.NAME.suspicious` | For files with the result Suspicious: `deny`, or `review` to let a releaser decide |
 | `scanners.NAME.unknown` | The same for files that were not fully scanned |
 | `scanners.NAME.unsupported` | Optional: the same for files with a format that the scanner doesn't check. Without it, the value of `unknown` applies. |
@@ -33,9 +33,20 @@ expireAfter: 1d
 
 Times are whole days such as `3d`, or hours and minutes such as `36h` or `1h30m`. The maximum is `3650d`.
 
-With several scanners, the strictest result decides: if one of them leads to `deny`, the file is rejected. If one leads to `review`, no rule releases the file, but a `deny` rule can still reject it. If a scanner that is no longer in the policy found something or didn't scan all of the file, that counts as `review`. For now, `maxResultAge` must be the same for all scanners.
+With several scanners, the strictest result decides: if one of them leads to `deny`, the file is rejected. If one leads to `review`, no rule releases the file, but a `deny` rule can still reject it. If a scanner that is no longer in the policy found something or didn't scan all of the file, that counts as `review`.
 
 Files with the result `MALICIOUS` are always rejected, as soon as one scanner finds malware, without waiting for the others. The results of the other scanners are then missing. After a false alarm, the file has to be uploaded again, because Packstation [deletes it within an hour](files.md#files-with-malware), unless `uploads.keepMalware` is set.
+
+### Old scan results
+
+Packstation checks the age of the scan results after each scan, when somebody releases a file, and when the policy changes. If a result is missing, too old, or was made with signatures older than `maxSignatureAge`, the file goes back to **Waiting for scan**. Only the scanners without a valid result scan it again, and nobody can release it until then.
+
+If another result becomes too old in the meantime, all scanners with a time limit scan the file once more. If a result still isn't valid after that, the state is **Scan incomplete**, and a releaser can [scan the file again](files.md#scan-a-file-again). So `maxResultAge` should be longer than files wait for a scan at busy times, preferably a day or more.
+
+With `maxResultAge: any`, a result never becomes too old:
+
+- New signatures or rules of this scanner don't reach files that it has already scanned.
+- If you add a rule with `action: release`, it can release waiting files at once, with results that are months old. The preview shows how many files a policy releases.
 
 ## Rules
 

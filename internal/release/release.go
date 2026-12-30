@@ -158,7 +158,7 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 	case e.Settings != settings:
 		return s, ErrOutdated, again(ctx, tx, id, by.CorrelationID)
 	case e.TooOld():
-		return s, ErrOutdated, e.Rescan(ctx, tx, id, by.CorrelationID)
+		return s, ErrOutdated, e.Rescan(ctx, tx, id, 0, by.CorrelationID)
 	case e.Outcome == policy.Deny && e.AboutRequest():
 		if e.Rule != "" {
 			details["rule"] = e.Rule
@@ -412,7 +412,7 @@ func (m *Releases) Retry(ctx context.Context, tx pgx.Tx, id string, by audit.Sou
 	case err != nil:
 		return nil, err
 	case e.Settings == settings && e.TooOld():
-		return ErrOutdated, e.Rescan(ctx, tx, id, by.CorrelationID)
+		return ErrOutdated, e.Rescan(ctx, tx, id, 0, by.CorrelationID)
 	case e.Settings != settings || e.Outcome != policy.AllowAutomatic && (byRule || e.Outcome != policy.RequireApproval):
 		return ErrOutdated, again(ctx, tx, id, by.CorrelationID)
 	}

@@ -158,7 +158,6 @@ func TestUnsupported(t *testing.T) {
 		strings.Replace(two, "unsupported: deny", "unsupported: release", 1): "scanners.a.unsupported: Use deny or review.",
 		strings.Replace(two, "unsupported: deny", "unsupported: ''", 1):      "scanners.a.unsupported: Use deny or review.",
 		strings.Replace(two, "unsupported: deny", "unsupported: ", 1):        "a value is missing",
-		strings.Replace(two, "maxResultAge: 3d", "maxResultAge: 2d", 1):      "scanners.b.maxResultAge: For now",
 	} {
 		if _, err := Parse(document); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want %q", err, want)
