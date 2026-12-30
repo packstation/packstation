@@ -96,3 +96,9 @@ done
 case $(uname -m) in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
 [[ "$("$dir/$arch/packstation" version)" == *0.1.0* ]] || fail "the binary does not have the version"
 echo "ok: the archives contain the program and all licenses"
+
+for file in openapi scanner; do
+  changed="$(diff "api/$file.yaml" "dist/release/$file.yaml" | grep '^>' || true)"
+  [ "$changed" = ">   version: 0.1.0" ] || fail "$file.yaml of the release differs in more than its version: $changed"
+done
+echo "ok: the API files have the version"

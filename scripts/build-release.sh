@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the archives of a release in dist/release: the program with its licenses, for each platform.
+# Builds the files of a release in dist/release: the program with its licenses for each platform, and the API files.
 #
 # usage: VERSION=1.2.3 scripts/build-release.sh
 
@@ -25,5 +25,9 @@ for arch in amd64 arm64; do
   tar -C "$workdir" --owner=0 --group=0 -czf "$OUT/$archive" packstation LICENSE licenses
   # Basename only, so `sha256sum -c` works wherever the archive is downloaded to.
   ( cd "$OUT" && sha256sum "$archive" > "$archive.sha256" )
+done
+for file in openapi scanner; do
+  sed "s/^  version: 0\.0\.0-dev.*/  version: $VERSION/" "api/$file.yaml" > "$OUT/$file.yaml"
+  grep -qx "  version: $VERSION" "$OUT/$file.yaml" || { echo "no version in api/$file.yaml" >&2; exit 1; }
 done
 ls -l "$OUT"

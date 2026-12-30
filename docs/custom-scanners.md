@@ -14,7 +14,7 @@ For ClamAV, you don't need this page.
 
 For Python and Go, start with [scanner-base](https://github.com/packstation/scanner-base). It contains the HTTP service, and you add your scanner. It also has a script that checks a running service.
 
-For other languages, implement the two requests in [api/scanner.yaml](../api/scanner.yaml). You can generate the server code from this OpenAPI file, for example with `openapi-generator`. Check that the generated code reads large files in parts, not into memory, and that it accepts an empty body. Users can upload empty files, and some generated servers reject them with `422`.
+For other languages, implement the two requests in `scanner.yaml`. Download it from the [release](https://github.com/packstation/packstation/releases) that you have installed, [not from Git](api.md). You can generate the server code from this OpenAPI file, for example with `openapi-generator`. Check that the generated code reads large files in parts, not into memory, and that it accepts an empty body. Users can upload empty files, and some generated servers reject them with `422`.
 
 | Request | Response |
 |---|---|
@@ -153,4 +153,4 @@ Your scanner opens files from users you may not trust. An attacker who takes it 
 
 ## Updates
 
-Packstation only adds optional fields to version 1 of the two requests. The worker rejects fields that it doesn't know, so update the worker before you use a new field. An incompatible change becomes version 2, and workers support both for at least one minor version.
+Packstation only adds optional fields and new values, such as other types of findings, to version 1 of the two requests. The worker rejects those that it doesn't know, so update the worker before you use them. An incompatible change becomes version 2, and workers support both for at least one minor version.

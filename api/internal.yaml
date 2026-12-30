@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Packstation internal port
-  version: v1
+  version: 0.0.0-dev # stays: this file is not part of a release
   description: |
     Requests of workers to Central Packstation. Users never call them, and this port has nothing else.
 

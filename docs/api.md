@@ -1,6 +1,12 @@
 # API
 
-The API is described in [api/openapi.yaml](../api/openapi.yaml) (OpenAPI).
+The API is described in an OpenAPI file. Download `openapi.yaml` from the [release](https://github.com/packstation/packstation/releases) that you have installed. `info.version` in the file is the version of Packstation.
+
+Don't use the file from Git: [api/openapi.yaml](../api/openapi.yaml) always has the version `0.0.0-dev`, also at the tag of a release, and on `main` it can already contain changes that are not released.
+
+`scanner.yaml` for [custom scanners](custom-scanners.md) works the same way.
+
+`v1` in the paths is the version of the API, not of Packstation.
 
 ## Browse the API
 
