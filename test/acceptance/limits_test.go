@@ -187,26 +187,40 @@ func TestReleasableListsWhatCanBeReleased(t *testing.T) {
 		}
 	}
 	check("a releaser", other)
-	group := unique("break-glass")
+	// A role that allows the release of own uploads is limited like any other.
+	lab, group := unique("lab"), unique("break-glass")
 	p.groups = append(p.groups, group)
-	grantTo(t, "self_release", group)
-	check("with self_release", other, own)
+	third := upload(t, uploaderIn(t, lab), content(verdictClean))
+	ownIn := func(place string) {
+		t.Helper()
+		call(t, admin, "POST", "/api/v1/grants", map[string]any{"role": ownReleaser(t), "group": group, "uploads_from": from(place)}).want(t, http.StatusCreated)
+	}
+	ownIn(lab)
+	check("own uploads from elsewhere", other, third)
+	ownIn(finance)
+	check("own uploads from here", other, third, own)
 }
 
-// The permission to release own uploads does not extend whose uploads somebody is responsible for.
-func TestSelfReleaseStaysWithinTheLimit(t *testing.T) {
+// The permission to release own uploads counts only for the uploads that its role is limited to.
+func TestReleasingOwnUploadsStaysWithinTheLimit(t *testing.T) {
 	finance := unique("finance")
-	p := limited(t, from(finance), "submitter", "self_release")
-	id := upload(t, p, content(verdictClean))
-	reach(t, p, id, "PENDING_RELEASE")
-	release(t, p, id, audience("everyone"), "reason", "Outage").want(t, http.StatusForbidden)
-	if got := every(t, p, "/api/v1/submissions?releasable=true"); len(got) != 0 {
-		t.Errorf("%q is listed as releasable", got)
+	for what, roles := range map[string][]string{"only this role": {"submitter"}, "a releaser for all files": {"submitter", "releaser"}} {
+		t.Run(what, func(t *testing.T) {
+			p, group := newPerson(t, roles...), unique("leads")
+			call(t, admin, "POST", "/api/v1/grants", map[string]any{"role": ownReleaser(t), "group": group, "uploads_from": from(finance)}).want(t, http.StatusCreated)
+			p.groups = append(p.groups, group)
+			id := upload(t, p, content(verdictClean))
+			reach(t, p, id, "PENDING_RELEASE")
+			release(t, p, id, audience("everyone"), "reason", "Outage").want(t, http.StatusForbidden)
+			if slices.Contains(every(t, p, "/api/v1/submissions?releasable=true&limit=200"), id) {
+				t.Error("the file is listed as releasable")
+			}
+			p.groups = append(p.groups, finance)
+			id = upload(t, p, content(verdictClean))
+			reach(t, p, id, "PENDING_RELEASE")
+			release(t, p, id, audience("everyone"), "reason", "Outage").want(t, http.StatusAccepted)
+		})
 	}
-	p.groups = append(p.groups, finance)
-	id = upload(t, p, content(verdictClean))
-	reach(t, p, id, "PENDING_RELEASE")
-	release(t, p, id, audience("everyone"), "reason", "Outage").want(t, http.StatusAccepted)
 }
 
 // A limit that has no effect would look like one that does.
@@ -215,7 +229,7 @@ func TestALimitThatWouldNotWorkIsRefused(t *testing.T) {
 	for what, body := range map[string]map[string]any{
 		"admin":          {"role": "admin", "uploads_from": from(group)},
 		"auditor":        {"role": "auditor", "uploads_from": from(group)},
-		"self_release":   {"role": "self_release", "uploads_from": from(group)},
+		"a custom role":  {"role": customRole(t, "policy:manage", "policy:automatic-release"), "uploads_from": from(group)},
 		"empty":          {"role": "releaser", "uploads_from": map[string]any{}},
 		"empty lists":    {"role": "releaser", "uploads_from": map[string]any{"groups": []string{}, "users": []string{}}},
 		"unknown user":   {"role": "releaser", "uploads_from": map[string]any{"users": []string{"usr_DoesNotExist"}}},
@@ -272,7 +286,7 @@ func TestAReleaserKnowsTheirLimit(t *testing.T) {
 		return call(t, p, "GET", "/api/v1/me", nil).want(t, http.StatusOK).limits(t)
 	}
 	finance, lab := unique("finance"), unique("lab")
-	for _, role := range []string{"releaser", "admin", "submitter", "auditor", "self_release"} {
+	for _, role := range []string{"releaser", "admin", "submitter", "auditor", ownReleaser(t)} {
 		if got := limit(newPerson(t, role)); len(got) != 0 {
 			t.Errorf("%s: there is a limit: %q", role, got)
 		}
@@ -291,34 +305,6 @@ func TestAReleaserKnowsTheirLimit(t *testing.T) {
 	call(t, admin, "DELETE", all, nil).want(t, http.StatusNoContent)
 	if got := limit(p); !slices.Equal(got, both) {
 		t.Errorf("after the end of that grant the limits are %q, want %q", got, both)
-	}
-}
-
-// Otherwise it comes back unnoticed with the next releaser grant.
-func TestSelfReleaseEndsWithTheLastReleaserGrant(t *testing.T) {
-	p, group := newPerson(t), unique("group")
-	p.groups = []string{group}
-	grantTo(t, "self_release", group)
-	first, second := limitTo(t, group, from(unique("finance"))), grantTo(t, "releaser", group)
-	call(t, admin, "DELETE", first, nil).want(t, http.StatusNoContent)
-	if !p.can(t, "submissions:release-own") {
-		t.Error("self_release ended although a releaser grant is left")
-	}
-	call(t, admin, "DELETE", second, nil).want(t, http.StatusNoContent)
-	grantTo(t, "releaser", group)
-	if p.can(t, "submissions:release-own") {
-		t.Error("self_release came back with a new releaser grant")
-	}
-	// Two releaser grants and self_release.
-	path := "/api/v1/events?action=grant.delete&limit=200"
-	n := 0
-	for _, e := range call(t, newPerson(t, "auditor"), "GET", path, nil).want(t, http.StatusOK).items() {
-		if d, _ := e.(map[string]any)["details"].(map[string]any); d["group"] == group {
-			n++
-		}
-	}
-	if n != 3 {
-		t.Errorf("%d deleted grants are audited, want 3", n)
 	}
 }
 

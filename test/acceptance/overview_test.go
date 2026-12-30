@@ -78,7 +78,7 @@ func TestTheAccessOfAUserIsWhatTheyCanDo(t *testing.T) {
 
 func TestOnlyAnAdminSeesTheAccessOfUsers(t *testing.T) {
 	other := newPerson(t, "submitter").id(t)
-	for _, role := range []string{"submitter", "releaser", "auditor", "security_officer", "self_release"} {
+	for _, role := range []string{"submitter", "releaser", "auditor", "security_officer", ownReleaser(t)} {
 		p := newPerson(t, role)
 		for _, id := range []string{other, p.id(t)} {
 			call(t, p, "GET", "/api/v1/users/"+id+"/access", nil).want(t, http.StatusForbidden, "forbidden")
@@ -108,6 +108,11 @@ func TestTheRolesAreListedAsTheyWork(t *testing.T) {
 		role := item.(map[string]any)
 		for _, p := range role["permissions"].([]any) {
 			got[role["id"].(string)] = append(got[role["id"].(string)], p.(string))
+		}
+	}
+	for name := range got { // whoever lists them cannot see custom roles
+		if _, ok := roles[name]; !ok {
+			t.Errorf("there is a default role %q", name)
 		}
 	}
 	for name, want := range roles {

@@ -14,7 +14,7 @@ var policyReview = strings.NewReplacer("suspicious: deny", "suspicious: review",
 
 func TestAFileWithoutACleanScanIsNeverReleased(t *testing.T) {
 	// Someone who may release their own uploads can still not get around the scan.
-	owner := newPerson(t, "submitter", "releaser", "self_release")
+	owner := newPerson(t, "submitter", ownReleaser(t))
 	for verdict, state := range map[string]string{
 		verdictMalicious: "REJECTED", verdictSuspicious: "REJECTED", verdictUnknown: "REJECTED", verdictUnsupported: "REJECTED",
 		verdictNone: "INSPECTING",
@@ -22,7 +22,7 @@ func TestAFileWithoutACleanScanIsNeverReleased(t *testing.T) {
 		t.Run(verdict, func(t *testing.T) {
 			id := upload(t, owner, content(verdict))
 			reach(t, admin, id, state)
-			for _, who := range []person{admin, owner, newPerson(t, "releaser", "self_release")} {
+			for _, who := range []person{admin, owner, newPerson(t, ownReleaser(t))} {
 				release(t, who, id, audience("everyone"), "reason", "Urgent").want(t, http.StatusConflict)
 			}
 			if r := reach(t, admin, id, state); r.at("release_id") != nil {
@@ -77,7 +77,7 @@ func TestNobodyReleasesTheirOwnUpload(t *testing.T) {
 
 func TestReleasingAnOwnUploadNeedsThePermissionAndAReason(t *testing.T) {
 	group := unique("break-glass")
-	grant := call(t, admin, "POST", "/api/v1/grants", map[string]any{"role": "self_release", "group": group}).want(t, http.StatusCreated).str("id")
+	grant := call(t, admin, "POST", "/api/v1/grants", map[string]any{"role": ownReleaser(t), "group": group}).want(t, http.StatusCreated).str("id")
 	p := newPerson(t, "submitter", "releaser")
 	p.groups = append(p.groups, group)
 	first, second := upload(t, p, content(verdictClean)), upload(t, p, content(verdictClean))
@@ -89,10 +89,31 @@ func TestReleasingAnOwnUploadNeedsThePermissionAndAReason(t *testing.T) {
 	call(t, admin, "DELETE", "/api/v1/grants/"+grant, nil).want(t, http.StatusNoContent)
 	release(t, p, second, audience("everyone"), "reason", "Outage").want(t, http.StatusForbidden, "own_upload")
 
-	alone := newPerson(t, "submitter", "self_release")
-	id := upload(t, alone, content(verdictClean))
-	reach(t, alone, id, "PENDING_RELEASE")
-	release(t, alone, id, audience("everyone"), "reason", "Outage").want(t, http.StatusForbidden)
+	// The permissions of several roles add up. No custom role can have all those of an admin, so an admin needs two.
+	both := newPerson(t, "admin", customRole(t, "submissions:read", "submissions:release", "releases:read", "submissions:release-own"))
+	id := upload(t, both, content(verdictClean))
+	reach(t, both, id, "PENDING_RELEASE")
+	release(t, both, id, audience("everyone"), "reason", "Outage").want(t, http.StatusAccepted)
+}
+
+// Granted alone, these permissions would do nothing until another role makes them work unnoticed.
+func TestNoRoleHasOnlyAnException(t *testing.T) {
+	for _, role := range []string{"self_release", "automatic_release"} {
+		call(t, admin, "POST", "/api/v1/grants", map[string]any{"role": role, "group": unique("group")}).want(t, http.StatusUnprocessableEntity, "invalid")
+	}
+	for _, permission := range []string{"submissions:release-own", "policy:automatic-release"} {
+		call(t, admin, "POST", "/api/v1/roles", map[string]any{"name": unique("role"), "permissions": []string{permission}}).want(t, http.StatusUnprocessableEntity, "invalid")
+	}
+}
+
+func TestAnAutomaticRuleNeedsItsPermission(t *testing.T) {
+	before := call(t, admin, "GET", "/api/v1/policy", nil).want(t, http.StatusOK)
+	rule := policyHead + "rules:\n  - name: builds\n    from:\n      groups: [" + unique("build") + "]\n    to:\n      groups: [" + unique("qa") + "]\n      destinations: [central]\n    action: release\ndefault: review\n"
+	path := "/api/v1/policy?replaces="
+	call(t, newPerson(t, "security_officer"), "PUT", path+before.str("version"), rule).want(t, http.StatusForbidden, "automatic_release")
+	officer := newPerson(t, customRole(t, "policy:manage", "policy:automatic-release"))
+	saved := call(t, officer, "PUT", path+before.str("version"), rule).want(t, http.StatusOK)
+	call(t, admin, "PUT", path+saved.str("version"), before.str("document")).want(t, http.StatusOK)
 }
 
 func TestAReleaserDecidesOnlyOnWhatTheySaw(t *testing.T) {
@@ -232,7 +253,7 @@ func TestARepeatedReleaseReturnsTheFirstAnswer(t *testing.T) {
 }
 
 func TestAReleaseShowsThatTheUploaderMadeIt(t *testing.T) {
-	p, q := newPerson(t, "submitter", "releaser", "self_release"), newPerson(t, "releaser")
+	p, q := newPerson(t, "submitter", ownReleaser(t)), newPerson(t, "releaser")
 	for _, c := range []struct {
 		by   person
 		want bool
