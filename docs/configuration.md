@@ -107,7 +107,7 @@ Set both or neither. Without them, you cannot register [workers](workers.md). If
 
 ## Database
 
-Packstation uses PostgreSQL with two database users: an owner for migrations, and a runtime user without permission to change audit events. The server does not start if its user has that permission.
+Packstation needs PostgreSQL 16 or newer. It is tested with 16 to 19, and the files for Compose and Podman use 18. Packstation connects with two database users: an owner for migrations, and a runtime user without permission to change audit events. The server does not start if the runtime user has that permission.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
