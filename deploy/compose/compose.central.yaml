@@ -27,6 +27,7 @@ services:
     mem_limit: 256m
     cpus: 1
     pids_limit: 50
+    stop_grace_period: 30s # for running uploads and downloads; the default is 10 seconds
 
   central:
     <<: *locked
@@ -43,6 +44,7 @@ services:
       SSL_CERT_DIR: /etc/packstation/ca # in addition to the public CAs
     depends_on:
       migrate: {condition: service_completed_successfully}
+      database: {condition: service_healthy, restart: true} # stops central before Compose replaces the database
     networks: [public, central]
     volumes:
       - ../../site/packstation.yaml:/etc/packstation/packstation.yaml:ro,z
@@ -56,6 +58,7 @@ services:
     mem_limit: 1536m
     cpus: 2
     pids_limit: 200
+    stop_grace_period: 35s # it ends by itself after 30 seconds
 
   # Creates or updates the tables before every start. Only this container can log in as the owner of the database.
   migrate:
