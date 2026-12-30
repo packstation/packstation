@@ -35,6 +35,10 @@ const statementTimeout = "10s"
 // and on a small host a few slow requests could then keep everybody waiting.
 const maxConns = 16
 
+// connectTimeout ends an attempt to connect to an address that does not answer, for example of a database that is gone,
+// unless the URL sets connect_timeout. pgx would wait for 2 minutes, and in Migrate for as long as the network does.
+var connectTimeout = 10 * time.Second // changed only in tests
+
 // OwnPlan is the first argument of a query with optional filters: db.Query(ctx, sql, database.OwnPlan, args). Without it,
 // PostgreSQL can use one plan for all values from the sixth execution of a query on, and a search for a rare value then
 // reads the whole table. A short query for an ID doesn't need it, and is faster without.
@@ -67,6 +71,12 @@ func OpenRestored(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return open(ctx, url, func(context.Context, *pgx.Conn) error { return nil })
 }
 
+func limitConnect(cfg *pgx.ConnConfig) {
+	if cfg.ConnectTimeout == 0 {
+		cfg.ConnectTimeout = connectTimeout
+	}
+}
+
 func open(ctx context.Context, url string, accept func(context.Context, *pgx.Conn) error) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
@@ -75,6 +85,7 @@ func open(ctx context.Context, url string, accept func(context.Context, *pgx.Con
 	if conn, err := pgx.ParseConfig(url); err == nil && conn.RuntimeParams["pool_max_conns"] == "" {
 		cfg.MaxConns = maxConns
 	}
+	limitConnect(cfg.ConnConfig)
 	if _, set := cfg.ConnConfig.RuntimeParams["statement_timeout"]; !set {
 		cfg.ConnConfig.RuntimeParams["statement_timeout"] = statementTimeout
 	}
@@ -165,7 +176,12 @@ func Migrate(ctx context.Context, url, serverURL string) (from, to int, err erro
 	if err != nil {
 		return 0, 0, err
 	}
-	conn, err := pgx.Connect(ctx, url)
+	owner, err := pgx.ParseConfig(url)
+	if err != nil {
+		return 0, 0, fmt.Errorf("database: %w", err)
+	}
+	limitConnect(owner)
+	conn, err := pgx.ConnectConfig(ctx, owner)
 	if err != nil {
 		return 0, 0, fmt.Errorf("database: %w", err)
 	}

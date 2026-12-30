@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
@@ -272,6 +273,39 @@ func TestAuditEventsCannotBeChanged(t *testing.T) {
 		_, err := db.Exec(t.Context(), sql)
 		if pg := (*pgconn.PgError)(nil); !errors.As(err, &pg) || pg.Code != "42501" {
 			t.Errorf("%s: got %v, want a refusal", sql, err)
+		}
+	}
+}
+
+// The address accepts connections and never answers, like the one of a database that hangs.
+func TestConnectHasALimit(t *testing.T) {
+	silent, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	server := "postgres://somebody@" + silent.Addr().String() + "/packstation?sslmode=disable"
+	defer func(d time.Duration) { *database.ConnectTimeout = d }(*database.ConnectTimeout)
+
+	for name, try := range map[string]struct {
+		limit time.Duration
+		url   string
+	}{
+		"without a setting":          {100 * time.Millisecond, server},
+		"connect_timeout in the URL": {time.Hour, server + "&connect_timeout=1"},
+	} {
+		*database.ConnectTimeout = try.limit
+		for command, connect := range map[string]func(context.Context) error{
+			"open":    func(ctx context.Context) error { _, err := database.Open(ctx, try.url); return err },
+			"migrate": func(ctx context.Context) error { _, _, err := database.Migrate(ctx, try.url, server); return err },
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			err := connect(ctx)
+			if ctx.Err() != nil {
+				t.Errorf("%s, %s: it waited longer than its limit", command, name)
+			}
+			cancel()
+			wantError(t, err, silent.Addr().String())
 		}
 	}
 }
