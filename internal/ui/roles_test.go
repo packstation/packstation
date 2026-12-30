@@ -134,7 +134,7 @@ func TestSaveRole(t *testing.T) {
 	} {
 		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, sources: everyoneIn, listGrants: list,
 			"DELETE /api/v1/grants/g-m": "204", "DELETE /api/v1/grants/g-1": tt.first, "DELETE /api/v1/grants/g-2": tt.second, "POST /api/v1/grants": tt.give})
-		w := send(h, at+"/edit", values(t, tt.form))
+		w := saveRole(h, at+"/edit", values(t, tt.form))
 		if got := f.changes(); got != strings.Join(tt.sent, "\n") {
 			t.Errorf("%s: sent\n%s", name, got)
 		}
@@ -149,7 +149,7 @@ func TestSaveRole(t *testing.T) {
 
 	last := g("g-1", "admin", "research/admins", "")
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: grants(last), "DELETE /api/v1/grants/g-1": "204"})
-	if w := send(h, "/access/roles/admin/edit", values(t, "revoke=g-1")); w.Header().Get("Location") != "/" {
+	if w := saveRole(h, "/access/roles/admin/edit", values(t, "revoke=g-1")); w.Header().Get("Location") != "/" {
 		t.Errorf("no admin anymore: %d %v", w.Code, w.Header())
 	}
 	has(t, "somebody was faster", text(ask(h, "GET", "/access/roles/admin?gone=1")), "1 entry was already revoked")

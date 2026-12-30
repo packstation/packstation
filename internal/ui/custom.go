@@ -36,6 +36,10 @@ type roleForm struct {
 	From   string // to add one: the role to start from
 	Starts []role
 
+	Was *roleForm // the role when the form was opened. The browser sends it, so it only serves to compare.
+	// What somebody else has saved in the meantime, where this person has another text.
+	NameNow, WhatNow string
+
 	NameError, WhatError, CanError string
 	Problem, Details               string // what the API says about the whole form
 }
@@ -243,16 +247,51 @@ func (d *roleDraft) edited(v *visit, in url.Values) error {
 	if err != nil {
 		return err
 	}
-	d.Form = &roleForm{Name: d.Name, What: d.What, Version: d.version(), offers: offers}
-	d.Form.tick(d.Permissions)
+	now := &roleForm{Name: d.Name, What: d.What, Version: d.version(), offers: offers}
+	now.tick(d.Permissions)
+	form := *now
+	d.Form = &form
+	d.Form.Was = now
 	if !in.Has("draft") || !in.Has("name") {
 		return nil
 	}
 	d.Form.read(in)
 	if d.Form.Version != d.version() {
-		d.outdated()
+		d.outdated(d.Form.merge(in, now))
 	}
 	return nil
+}
+
+// merge takes over what somebody else has saved, except where this person has changed the form. It reports whether it could: without
+// the values that the form was opened with, everything in it counts as changed. The question compares with the role as it is now, so
+// wrong values can hide nothing.
+func (f *roleForm) merge(in url.Values, now *roleForm) bool {
+	if !in.Has("was.name") {
+		return false
+	}
+	was := &roleForm{Name: strings.TrimSpace(in.Get("was.name")), What: strings.TrimSpace(in.Get("was.what")), offers: f.offers}
+	was.tick(in["was.can"])
+	text := func(mine *string, was, now string) (theirs string) {
+		if *mine == was {
+			*mine = now
+		} else if now != was && now != *mine {
+			return cmp.Or(now, "None")
+		}
+		return ""
+	}
+	f.NameNow, f.WhatNow = text(&f.Name, was.Name, now.Name), text(&f.What, was.What, now.What)
+	var can []string
+	for _, o := range f.offers {
+		from := f
+		if slices.Contains(f.Can, o.ID) == slices.Contains(was.Can, o.ID) {
+			from = now
+		}
+		if slices.Contains(from.Can, o.ID) {
+			can = append(can, o.ID)
+		}
+	}
+	f.tick(can)
+	return true
 }
 
 func (r role) version() string {
@@ -263,9 +302,12 @@ func (r role) version() string {
 }
 
 // outdated says that somebody else has changed the role. The next question then compares with the new version.
-func (d *roleDraft) outdated() {
+func (d *roleDraft) outdated(merged bool) {
 	d.Outdated, d.Form.Version = true, d.version()
 	d.Failed, d.Why = "Not saved, "+d.Name+" has changed", "The question before saving shows the difference to the new version"
+	if merged {
+		d.Why = "Your changes are kept. Everything else is up to date"
+	}
 	if d.UpdatedBy != nil {
 		d.Failed = "Not saved, " + d.Name + " was changed by " + visible(d.UpdatedBy.Name)
 	}
@@ -313,6 +355,16 @@ type endedRight struct {
 	From []string
 }
 
+// ids is one text for all of them: thousands can have a role, and a form has a limit.
+func ids(grants []grant) string {
+	var all []string
+	for _, g := range grants {
+		all = append(all, g.ID)
+	}
+	slices.Sort(all)
+	return strings.Join(all, " ")
+}
+
 // tell adds to the question what changes in the role. gone are the grants that end anyway.
 func (q *roleQuestion) tell(d *roleDraft, gone, grants []grant) {
 	if d.differs() == 0 {
@@ -326,7 +378,16 @@ func (q *roleQuestion) tell(d *roleDraft, gone, grants []grant) {
 	if d.Form.What != d.What {
 		q.What = cmp.Or(d.Form.What, "None")
 	}
+	for sign, some := range map[string][]permission{"added ": q.Added, "removed ": q.Removed, "stays ": q.Stays} {
+		for _, p := range some {
+			q.says = append(q.says, sign+p.ID)
+		}
+	}
+	if q.Name != "" || q.What != "" {
+		q.says = append(q.says, "name "+q.Name, "what "+q.What)
+	}
 	kept := left(gone, d.Grants)
+	q.says = append(q.says, "has it "+ids(kept))
 	if q.Holders = (role{Grants: kept}).Holders(); len(kept) == 1 {
 		q.Holders += " has this role"
 	} else if len(kept) > 1 {
@@ -338,6 +399,9 @@ func (q *roleQuestion) tell(d *roleDraft, gone, grants []grant) {
 		if g.From() != "" {
 			limited++
 		}
+	}
+	if slices.ContainsFunc(kept, func(g grant) bool { return g.User != nil && g.User.Source.ID == service }) {
+		q.NotForService = role{Custom: true, Permissions: added}.NotForService()
 	}
 	for _, p := range q.Added {
 		at := slices.IndexFunc(d.Form.offers, func(o offer) bool { return o.ID == p.ID })
@@ -356,9 +420,11 @@ func (q *roleQuestion) tell(d *roleDraft, gone, grants []grant) {
 			for _, g := range ends {
 				from = append(from, g.Name())
 			}
+			q.says = append(q.says, "ends "+x.ID+" "+ids(ends))
 			q.Ends = append(q.Ends, endedRight{x.Name, from})
 		}
 		if len(starts) > 0 {
+			q.says = append(q.says, "starts "+x.ID+" "+ids(starts))
 			q.Starts = append(q.Starts, x.Name+" starts to work for "+role{Grants: starts}.Holders())
 		}
 	}

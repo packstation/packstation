@@ -13,4 +13,4 @@
 {{if or .Rows (and .ForEveryone .Start)}}<table class="table"><caption class="vh">Who has the role {{.Name}}</caption>
 <thead><tr><th scope="col" class="w-name">Who</th><th scope="col">Last day</th><th scope="col">Assigned by</th></tr></thead><tbody>
 {{if .Start}}{{template "for-everyone" .}}{{end}}{{range $row := .Rows}}<tr id="{{.ID}}"{{with $.Page.Given}}{{if eq .ID $row.ID}} class="new"{{end}}{{end}}>{{template "grant" .}}</tr>
-{{end}}</tbody></table>{{template "turn" .}}{{else}}<p class="muted">{{if .Search}}Nothing found{{else}}Nobody{{end}}</p>{{end}}{{if and .Custom (not .Free)}}<p class="help gap-over">Can be deleted when nobody has it. <a href="{{.Address}}/edit{{.Here}}">Revoke it in Edit</a></p>{{end}}</section>{{end}}{{end}}
+{{end}}</tbody></table>{{template "turn" .}}{{else}}<p class="muted">{{if .Search}}Nothing found{{else}}Nobody{{end}}</p>{{end}}{{if and .Custom (not .Free)}}<p class="help gap-over">Can be deleted when nobody has it. <a href="{{.Address}}/edit{{.Here}}#who">Revoke it in Edit</a></p>{{end}}</section>{{end}}{{end}}

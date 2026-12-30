@@ -238,6 +238,9 @@ func (e event) Setting() string {
 		if to == "" {
 			to = e.whom()
 		}
+		if e.Action == "grant.delete" {
+			return name + " from " + to
+		}
 		return name + " to " + to
 	}
 	if member := cmp.Or(e.text("member_group"), e.whom()); strings.HasPrefix(e.Action, "group.") && member != "" {

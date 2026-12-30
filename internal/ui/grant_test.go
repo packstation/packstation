@@ -28,6 +28,23 @@ func send(h http.Handler, path string, form url.Values) *httptest.ResponseRecord
 	return w
 }
 
+// saveRole saves the draft of a role, and answers the question that comes first.
+func saveRole(h http.Handler, path string, form url.Values) *httptest.ResponseRecorder {
+	w := send(h, path, form)
+	if seen := seenIn(w.Body.String()); seen != "" {
+		form.Set("seen", seen)
+		w = send(h, path, form)
+	}
+	return w
+}
+
+// seenIn is what the question on this page says, as its form sends it.
+func seenIn(page string) string {
+	_, seen, _ := strings.Cut(page, `name="seen" value="`)
+	seen, _, _ = strings.Cut(seen, `"`)
+	return seen
+}
+
 func values(t *testing.T, s string) url.Values {
 	t.Helper()
 	v, err := url.ParseQuery(s)
