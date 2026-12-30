@@ -108,7 +108,7 @@ The draft only exists on this page. If you leave the page, it is lost. If anothe
 1. **Read the policy** and save it to a file. Keep the version for step 3:
 
     ```bash
-    curl -sf -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/policy > current.json
+    curl -sf -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/policy > current.json
     jq -r .document current.json > policy.yaml
     version=$(jq -r .version current.json)
     ```
@@ -117,7 +117,7 @@ The draft only exists on this page. If you leave the page, it is lost. If anothe
 
     ```bash
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/yaml' \
-      --data-binary @policy.yaml http://127.0.0.1:8080/api/v1/policy/preview | jq
+      --data-binary @policy.yaml https://packstation.example.org/api/v1/policy/preview | jq
     ```
 
     You see how many waiting files the policy would release, keep waiting, reject or scan again. If the document isn't valid, `fields` lists the problems.
@@ -126,7 +126,7 @@ The draft only exists on this page. If you leave the page, it is lost. If anothe
 
     ```bash
     curl -s -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/yaml' \
-      --data-binary @policy.yaml "http://127.0.0.1:8080/api/v1/policy?replaces=$version" | jq
+      --data-binary @policy.yaml "https://packstation.example.org/api/v1/policy?replaces=$version" | jq
     ```
 
 | Response | What to do |
