@@ -297,7 +297,7 @@ func (u *ui) listed(key string, v any, names map[string]string) ([]entryOf, bool
 		}
 	case severalUsers[key] != "":
 		users(v)
-	case key == "same_person" || key == "same_address_as":
+	case key == "same_address_as":
 		ok = true
 		users([]any{v})
 	default:

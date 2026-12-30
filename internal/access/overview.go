@@ -13,11 +13,11 @@ import (
 
 // Overview says what a user can do and why.
 type Overview struct {
-	User       Person
-	Email      *string
-	Earlier    []string   // all other email addresses that the user has had here, as they are compared
-	UsedAt     *time.Time // nil: never
-	Accounts   []Person   // that are connected with this one now
+	User    Person
+	Email   *string
+	Earlier []string   // all other email addresses that the user has had here, as they are compared
+	UsedAt  *time.Time // nil: never
+	SameAddress
 	BlockedAt  *time.Time // nil: not blocked
 	BlockedBy  *Person    // nil: a command on the host, or BlockedFor is set
 	BlockedFor *Found     // the account with the same email address, if that is why
@@ -61,11 +61,11 @@ func ReadOverview(ctx context.Context, db *pgxpool.Pool, user string) (Overview,
 		if o.Limits, err = o.Rights.ShowLimits(ctx, tx); err != nil {
 			return err
 		}
-		accounts, err := connected(ctx, tx, []string{user})
+		accounts, err := withSameAddress(ctx, tx, []string{user})
 		if err != nil {
 			return err
 		}
-		o.Accounts = append([]Person{}, accounts[user]...)
+		o.SameAddress = accounts[user]
 		grants, err := grantsOf(ctx, tx, &o.Rights)
 		if err != nil {
 			return err

@@ -495,21 +495,12 @@ func TestWhatLocalUsersDoIsAudited(t *testing.T) {
 	}
 }
 
-func TestTheSamePersonIsAUserOfTheProvider(t *testing.T) {
-	l, _ := createLocal(t)
-	other, _ := createLocal(t)
-	robot := newRobot(t, responsible(nil, unique("team")))
-	for what, id := range map[string]string{"an unknown user": "usr_DoesNotExist", "a local user": other.id, "the user itself": l.id, "a service account": robot.id} {
-		change(t, l, map[string]any{"same_person": id}).want(t, http.StatusUnprocessableEntity)
-		if r := call(t, admin, "POST", localUsers, map[string]any{"username": unique("jane"), "name": "Jane", "same_person": id}); r.status != http.StatusUnprocessableEntity {
-			t.Errorf("%s as the same person: got %d, want 422", what, r.status)
-		}
-	}
-	// It connects two accounts for one rule and gives no rights.
+// The address connects two accounts for one rule and gives no rights.
+func TestTheSameAddressGivesNoRights(t *testing.T) {
 	p := newPerson(t, "auditor")
 	call(t, admin, "POST", "/api/v1/grants", map[string]any{"role": "submitter", "user_id": p.id(t)}).want(t, http.StatusCreated)
-	l = newLocal(t)
-	if r := change(t, l, map[string]any{"same_person": p.id(t)}).want(t, http.StatusOK); r.str("same_person.id") != p.id(t) {
+	l := newLocal(t)
+	if r := change(t, l, map[string]any{"email": p.email}).want(t, http.StatusOK); r.str("email") != p.email {
 		t.Errorf("the local user is %s", r.body)
 	}
 	if session := l.signIn(t); mayBrowse(t, session, "audit:read") || mayBrowse(t, session, "submissions:create") {
@@ -525,9 +516,9 @@ func TestTwoAccountsOfAPersonCountAsOne(t *testing.T) {
 	p.groups = append(p.groups, team)
 	l, twin := newLocal(t, "submitter", "releaser"), newLocal(t, "releaser")
 	session, other := l.signIn(t), twin.signIn(t)
-	connect := func(l *local, id any) {
+	setEmail := func(l *local, address any) {
 		t.Helper()
-		change(t, l, map[string]any{"same_person": id}).want(t, http.StatusOK)
+		change(t, l, map[string]any{"email": address}).want(t, http.StatusOK)
 	}
 
 	ready := func(id string) string { reach(t, stranger, id, "PENDING_RELEASE"); return id }
@@ -547,11 +538,12 @@ func TestTwoAccountsOfAPersonCountAsOne(t *testing.T) {
 		return browse(t, session, "POST", "/api/v1/submissions/"+id+"/release", map[string]any{"evaluation_id": evaluation, "audience": audience("everyone"), "reason": "Asked for"})
 	}
 
+	release(t, p, uploadAs(session), audience("everyone")).want(t, http.StatusAccepted) // not the same address yet
 	before := uploadAs(session)
-	connect(l, p.id(t))
-	connect(twin, p.id(t))
+	setEmail(l, strings.ToUpper(p.email))
+	setEmail(twin, p.email)
 	during, theirs := uploadAs(session), ready(upload(t, p, content(verdictClean)))
-	own("connected after the upload", release(t, p, before, audience("everyone")))
+	own("the address entered after the upload", release(t, p, before, audience("everyone")))
 	own("the user of the provider", release(t, p, during, audience("everyone")))
 	own("the local user", releaseAs(session, theirs))
 	own("a second local user", releaseAs(other, during))
@@ -566,8 +558,13 @@ func TestTwoAccountsOfAPersonCountAsOne(t *testing.T) {
 	robot.call(t, "PUT", "/api/v1/submissions/"+id+"/content", content(verdictClean)).want(t, http.StatusOK)
 	own("the second account of a responsible person", releaseAs(session, ready(id)))
 
-	connect(l, nil)
-	own("connected at the upload, not any longer", release(t, p, during, audience("everyone")))
-	release(t, p, before, audience("everyone")).want(t, http.StatusAccepted)
-	release(t, stranger, during, audience("everyone")).want(t, http.StatusAccepted)
+	// An address that somebody had still counts.
+	setEmail(l, nil)
+	own("the address removed, the user of the provider", release(t, p, during, audience("everyone")))
+	own("the address removed, the local user", releaseAs(session, theirs))
+	setEmail(l, unique("other")+"@example.org")
+	own("another address, the user of the provider", release(t, p, before, audience("everyone")))
+	for _, id := range []string{before, during, theirs} {
+		release(t, stranger, id, audience("everyone")).want(t, http.StatusAccepted)
+	}
 }

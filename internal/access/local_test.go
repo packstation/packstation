@@ -15,17 +15,25 @@ import (
 	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
-func localUser(t *testing.T, db *pgxpool.Pool, username, same string) string {
+func localUser(t *testing.T, db *pgxpool.Pool, username, email string) string {
 	t.Helper()
 	var u LocalUser
 	change(t, db, func(tx pgx.Tx) (err error) {
-		u, _, err = AddLocalUser(t.Context(), tx, NewLocalUser{Username: username, SamePerson: same}, operator)
+		u, _, err = AddLocalUser(t.Context(), tx, NewLocalUser{Username: username, Email: email}, operator)
 		return err
 	})
 	if _, err := db.Exec(t.Context(), "UPDATE local_users SET password = 'x', secret = 'x', setup_hash = NULL, setup_expires_at = NULL WHERE user_id = $1", u.ID); err != nil {
 		t.Fatal(err)
 	}
 	return u.ID
+}
+
+func setEmail(t *testing.T, db *pgxpool.Pool, user, email string) {
+	t.Helper()
+	change(t, db, func(tx pgx.Tx) error {
+		_, err := ChangeLocalUser(t.Context(), tx, user, LocalUserChange{Email: &email}, operator)
+		return err
+	})
 }
 
 func identifyLocal(t *testing.T, db *pgxpool.Pool, user string) User {
@@ -37,14 +45,13 @@ func identifyLocal(t *testing.T, db *pgxpool.Pool, user string) User {
 	return u
 }
 
-// A person with several accounts cannot release their own upload with another one. The accounts count that are
-// connected now, and those that were at the time of the upload. The check for one file and the condition for lists are
-// written separately.
+// A person with several accounts cannot release their own upload with another one that has or had the same email address. It
+// does not matter when the address was entered. The check for one file and the condition for lists are written separately.
 func TestOwnUploadOfAnotherAccount(t *testing.T) {
 	db := dbtest.New(t)
-	me := auth.Token{Subject: "me", Groups: []string{"team", "releasers"}}
-	provider, other := identify(t, db, me).ID, identify(t, db, auth.Token{Subject: "other", Groups: []string{}}).ID
-	one, two, was, never := localUser(t, db, "one", provider), localUser(t, db, "two", provider), localUser(t, db, "was", provider), localUser(t, db, "never", other)
+	me := auth.Token{Subject: "me", Email: "me@x", Groups: []string{"team", "releasers"}}
+	provider, other := identify(t, db, me).ID, identify(t, db, auth.Token{Subject: "other", Email: "other@x", Groups: []string{}}).ID
+	one, two, was, late, never := localUser(t, db, "one", "me@x"), localUser(t, db, "two", "ME@x"), localUser(t, db, "was", "me@x"), localUser(t, db, "late", ""), localUser(t, db, "never", "other@x")
 	change(t, db, func(tx pgx.Tx) error {
 		g, err := RegisterGroup(t.Context(), tx, "local:desk", "", operator)
 		if err == nil {
@@ -52,7 +59,7 @@ func TestOwnUploadOfAnotherAccount(t *testing.T) {
 		}
 		return err
 	})
-	for _, n := range []NewGrant{{Role: "releaser", Group: "releasers"}, {Role: "releaser", UserID: one}, {Role: "releaser", UserID: two}, {Role: "releaser", UserID: was}, {Role: "releaser", UserID: never}} {
+	for _, n := range []NewGrant{{Role: "releaser", Group: "releasers"}, {Role: "releaser", UserID: one}, {Role: "releaser", UserID: two}, {Role: "releaser", UserID: was}, {Role: "releaser", UserID: late}, {Role: "releaser", UserID: never}} {
 		if _, err := grant(t, db, n); err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +69,7 @@ func TestOwnUploadOfAnotherAccount(t *testing.T) {
 		"for-team": service(t, db, "for-team", Limit{Groups: []string{"team"}}).ID, "for-desk": service(t, db, "for-desk", Limit{Groups: []string{"local:desk"}}).ID,
 		"for-other": service(t, db, "for-other", Limit{Users: []string{other}, Groups: []string{"others"}}).ID,
 	}
-	uploads := map[string]string{"provider": provider, "one": one, "two": two, "was": was, "never": never, "other": other}
+	uploads := map[string]string{"provider": provider, "one": one, "two": two, "was": was, "late": late, "never": never, "other": other}
 	for name, id := range services {
 		uploads[name] = id
 	}
@@ -76,28 +83,26 @@ func TestOwnUploadOfAnotherAccount(t *testing.T) {
 		}
 	}
 	insert("then:")
-	none := ""
-	change(t, db, func(tx pgx.Tx) error {
-		_, err := ChangeLocalUser(t.Context(), tx, was, LocalUserChange{SamePerson: &none}, operator)
-		return err
-	})
+	setEmail(t, db, was, "")
+	setEmail(t, db, late, "me@x")
 	insert("later:")
 
-	const mine = "for-desk for-one for-provider for-team one provider two"
+	const mine = "for-desk for-one for-provider for-team late one provider two was"
 	for name, tt := range map[string]struct {
-		user        User
-		then, later string // what they cannot release
+		user User
+		own  string // what they cannot release
 	}{
-		"provider": {identify(t, db, me), mine + " was", mine},
-		"one":      {identifyLocal(t, db, one), mine + " was", mine},
-		"two":      {identifyLocal(t, db, two), mine + " was", mine},
-		"was":      {identifyLocal(t, db, was), mine + " was", "was"},
-		"never":    {identifyLocal(t, db, never), "for-other never other", "for-other never other"},
+		"provider": {identify(t, db, me), mine},
+		"one":      {identifyLocal(t, db, one), mine},
+		"two":      {identifyLocal(t, db, two), mine},
+		"was":      {identifyLocal(t, db, was), mine},
+		"late":     {identifyLocal(t, db, late), mine},
+		"never":    {identifyLocal(t, db, never), "for-other never other"},
 	} {
 		list := strings.Fields(releasable(t, db, tt.user))
-		for when, own := range map[string]string{"then:": tt.then, "later:": tt.later} {
+		for _, when := range []string{"then:", "later:"} {
 			for upload := range uploads {
-				want := !slices.Contains(strings.Fields(own), upload)
+				want := !slices.Contains(strings.Fields(tt.own), upload)
 				f, err := ReadFile(t.Context(), db, when+upload)
 				if err != nil {
 					t.Fatal(err)
@@ -120,73 +125,6 @@ func TestOwnUploadOfAnotherAccount(t *testing.T) {
 		t.Error("with self_release, the upload of the other account cannot be released")
 	} else if !identifyLocal(t, db, two).OwnUpload(f) {
 		t.Error("with self_release, the upload of the other account does not count as an own one")
-	}
-}
-
-// Two local users are one person if each of them was or is connected with the same user of the provider. The first
-// connection can have ended before the second began.
-func TestConnectionsAtDifferentTimes(t *testing.T) {
-	db := dbtest.New(t)
-	p, q := identify(t, db, auth.Token{Subject: "p"}).ID, identify(t, db, auth.Token{Subject: "q"}).ID
-	one, two := localUser(t, db, "one", p), localUser(t, db, "two", "")
-	all := map[string]string{"p": p, "q": q, "one": one, "two": two}
-	for _, u := range all {
-		if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: u}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	upload := func(when string) {
-		for name, u := range all {
-			if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-				VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+name, u); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	connect := func(user, to string) {
-		change(t, db, func(tx pgx.Tx) error {
-			_, err := ChangeLocalUser(t.Context(), tx, user, LocalUserChange{SamePerson: &to}, operator)
-			return err
-		})
-	}
-	upload("1-")    // one is p, two is nobody
-	connect(one, q) // one is q
-	connect(two, p) // and two is p
-	upload("2-")
-
-	for name, want := range map[string]string{ // whose files they cannot release
-		"p":   "1-one 1-p 1-two 2-p 2-two",
-		"q":   "1-one 1-q 2-one 2-q",
-		"one": "1-one 1-p 1-q 1-two 2-one 2-q",
-		"two": "1-one 1-p 1-two 2-p 2-two",
-	} {
-		var u User
-		if name == "p" || name == "q" {
-			u = identify(t, db, auth.Token{Subject: name})
-		} else {
-			u = identifyLocal(t, db, all[name])
-		}
-		list := strings.Fields(releasable(t, db, u))
-		var alone, listed []string
-		for upload := range all {
-			for _, when := range []string{"1-", "2-"} {
-				f, err := ReadFile(t.Context(), db, when+upload)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !u.CanRelease(f) {
-					alone = append(alone, when+upload)
-				}
-				if !slices.Contains(list, when+upload) {
-					listed = append(listed, when+upload)
-				}
-			}
-		}
-		slices.Sort(alone)
-		slices.Sort(listed)
-		if a, b := strings.Join(alone, " "), strings.Join(listed, " "); a != want || b != want {
-			t.Errorf("%s cannot release %s, in the list %s, want %s", name, a, b, want)
-		}
 	}
 }
 

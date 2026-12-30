@@ -94,7 +94,7 @@ func TestGroupsOfTwoProviders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	desk, home, rob := localUser(t, db, "desk", me), localUser(t, db, "home", bob), localUser(t, db, "rob", "")
+	desk, home, rob := localUser(t, db, "desk", "me@sso"), localUser(t, db, "home", "bob@first"), localUser(t, db, "rob", "rob@x")
 	for _, u := range []string{me, bob, desk, home, rob} {
 		if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: u}); err != nil {
 			t.Fatal(err)
@@ -122,8 +122,8 @@ func TestGroupsOfTwoProviders(t *testing.T) {
 	check("somebody else", identifyLocal(t, db, rob), all)
 	check("no groups in the token", user(sso, "me", nil), ofFirst)
 	check("no groups in the token of the other provider", user(first, "bob", nil), ofSSO)
-	check("a connected account without groups", identifyLocal(t, db, desk), ofFirst)
-	check("a connected account of the other provider without groups", identifyLocal(t, db, home), ofSSO)
+	check("another account without groups", identifyLocal(t, db, desk), ofFirst)
+	check("another account of the other provider without groups", identifyLocal(t, db, home), ofSSO)
 	check("in no group", user(sso, "me", []string{}), all)
 
 	inUse(sso)
@@ -163,7 +163,7 @@ func TestGroupsOfTwoProviders(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = AddMember(t.Context(), tx, g.ID, localUser(t, db, "carl", ""), "", operator)
+		_, err = AddMember(t.Context(), tx, g.ID, localUser(t, db, "carl", "carl@x"), "", operator)
 		return err
 	})
 	accounts["only-carl"] = "local:only-carl"
@@ -199,7 +199,7 @@ func TestGroupsAndAddresses(t *testing.T) {
 	ada, adaFirst := user(sso, "ada", "ada@x", nil).ID, user(first, "ada", "ada@x", nil).ID
 	bob, bobFirst := user(sso, "bob", "bob@x", []string{"with-bob"}).ID, user(first, "bob", "bob@first", nil).ID
 	mute, muteFirst := user(sso, "mute", "", []string{"with-mute"}).ID, user(first, "mute", "", nil).ID
-	desk := localUser(t, db, "desk", ada)
+	desk := localUser(t, db, "desk", "ada@x")
 	for _, id := range []string{ada, bobFirst, muteFirst, desk} {
 		if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: id}); err != nil {
 			t.Fatal(err)
@@ -234,8 +234,7 @@ func TestGroupsAndAddresses(t *testing.T) {
 	// The groups of both accounts are unknown: her own ones, and those of the account with the same address.
 	check("same address", user(sso, "ada", "ada@x", nil), map[string]Own{
 		"by-ada": OwnAccount, "of-ops": OwnAccount, "of-bob": OwnAccount, "of-mute": OwnAccount, "of-mute-and-first": OwnAccount,
-		"by-ada-first": OwnAddress, "of-first": OwnAddress,
-		"by-mute": OwnUnknown, // for the account at the other provider
+		"by-ada-first": OwnAddress, "of-first": OwnAddress, // and not by-mute: she has an account at both
 	})
 	// The groups of the other provider do not count, but a member without an address does.
 	check("another address", user(first, "bob", "bob@first", nil), map[string]Own{
@@ -255,74 +254,10 @@ func TestGroupsAndAddresses(t *testing.T) {
 	if _, err := db.Exec(t.Context(), "UPDATE sources SET claim = CASE WHEN issuer = $1 THEN $2 END", first, claim); err != nil {
 		t.Fatal(err)
 	}
-	check("connected with an account that is not in use", identifyLocal(t, db, desk), map[string]Own{
-		"by-ada": OwnAccount, "of-ops": OwnAccount, "of-bob": OwnAccount, "of-mute": OwnAccount, "of-mute-and-first": OwnAccount,
+	check("a local user with accounts at both", identifyLocal(t, db, desk), map[string]Own{
+		"by-ada": OwnSource, "of-ops": OwnSource, "of-bob": OwnSource, "of-mute": OwnSource, "of-mute-and-first": OwnSource,
 		"by-ada-first": OwnAddress, "of-first": OwnAddress, "by-bob": OwnSource, "by-mute": OwnSource,
 	})
-
-	// Her third account is at a provider in use, so for somebody else without an address, this is the reason.
-	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://third', 'third:', $1)", claim); err != nil {
-		t.Fatal(err)
-	}
-	user("https://third", "ada", "ada@x", []string{})
-	files = map[string]string{"by-mute-first": muteFirst, "by-bob-first": bobFirst}
-	for name, uploader := range files {
-		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
-			t.Fatal(err)
-		}
-	}
-	check("a third account", identifyLocal(t, db, desk), map[string]Own{"by-mute-first": OwnUnknown, "by-bob-first": OwnConnection})
-}
-
-// Two accounts from two providers belong to one person. Each provider counts for the files of the other one, so a list has to
-// ask for both. Either the accounts have no address, or the uploaders.
-func TestAccountsOfTwoProviders(t *testing.T) {
-	t.Run("accounts without an address", func(t *testing.T) { accountsOfTwoProviders(t, "", "uploader@x") })
-	t.Run("uploaders without an address", func(t *testing.T) { accountsOfTwoProviders(t, "ada@y", "") })
-}
-
-func accountsOfTwoProviders(t *testing.T, account, uploader string) {
-	t.Helper()
-	db := dbtest.New(t)
-	if _, err := db.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://sso', '', 'sub'), ('https://first', 'first:', 'sub')"); err != nil {
-		t.Fatal(err)
-	}
-	var locals []string
-	for issuer, prefix := range map[string]string{"https://sso": "", "https://first": "first:"} {
-		user := func(name, address string) string {
-			t.Helper()
-			u, err := Identify(t.Context(), db, auth.Token{Issuer: issuer, Claim: "sub", Prefix: prefix, Subject: name, Email: address, Groups: []string{}}, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return u.ID
-		}
-		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-			VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, issuer, user("uploader", uploader)); err != nil {
-			t.Fatal(err)
-		}
-		local, address, other := localUser(t, db, "local-"+strings.TrimPrefix(issuer, "https://"), ""), "ada@x", user("ada", account)
-		change(t, db, func(tx pgx.Tx) error {
-			_, err := ChangeLocalUser(t.Context(), tx, local, LocalUserChange{Email: &address, SamePerson: &other}, operator)
-			return err
-		})
-		if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: local}); err != nil {
-			t.Fatal(err)
-		}
-		locals = append(locals, local)
-	}
-	for _, local := range locals {
-		u := identifyLocal(t, db, local)
-		if list := releasable(t, db, u); list != "" {
-			t.Errorf("%s: in the list: %s", u.Name, list)
-		}
-		for _, file := range []string{"https://sso", "https://first"} {
-			if f, err := ReadFile(t.Context(), db, file); err != nil || u.WhyOwn(f) != OwnUnknown {
-				t.Errorf("%s, a file from %s: %q, %v", u.Name, file, u.WhyOwn(f), err)
-			}
-		}
-	}
 }
 
 // The prefix belongs to the provider, and only a command passes it on.

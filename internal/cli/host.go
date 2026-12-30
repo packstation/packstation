@@ -75,16 +75,24 @@ func hostUser() string {
 }
 
 func newInitCommand() *cobra.Command {
-	var group, groupName, name, worker, tokenFile string
+	var group, groupName, name, email, worker, tokenFile string
 	var trial bool
 	cmd := hostCommand(&cobra.Command{
-		Use:   "init (--admin-group NAME | --admin-user NAME) [--worker NAME]",
+		Use:   "init (--admin-group NAME | --admin-user NAME [--admin-email ADDRESS]) [--worker NAME]",
 		Short: "prepare a new installation",
 		Long:  "Create the default policy, and the CA for workers and the key for local users if keysDir is set, and grant the admin role to a group of the identity provider or of the LDAP directory, or to a new local user. Run it once, after packstation migrate.\nIf the last admin grant was removed or has expired, run it again. It then keeps the current policy, CA and key.\nWith --worker, it also registers a worker with the scanners that the policy requires, and prints its join token. The token works once and for one hour.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
 		if group == "" && name == "" {
 			return errors.New("--admin-group or --admin-user cannot be empty")
+		}
+		if cmd.Flags().Changed("admin-email") {
+			if name == "" {
+				return errors.New("--admin-email needs --admin-user")
+			}
+			if !access.ValidEmail(email) {
+				return errors.New("--admin-email: this is not an email address")
+			}
 		}
 		if cmd.Flags().Changed("worker") {
 			if !component.ValidName(worker) {
@@ -130,7 +138,7 @@ func newInitCommand() *cobra.Command {
 		var token component.Token
 		err := withGroup(ctx, cfg, db, group, groupName, by, func(tx pgx.Tx) (err error) {
 			if name != "" {
-				g, code, err = access.InitLocal(ctx, tx, name, by)
+				g, code, err = access.InitLocal(ctx, tx, access.NewLocalUser{Username: name, Email: email}, by)
 			} else if err = rememberProvider(ctx, tx, cfg, group); err == nil {
 				g, err = access.Init(ctx, tx, group, by)
 			}
@@ -153,6 +161,9 @@ func newInitCommand() *cobra.Command {
 		})
 		if err != nil && token.Value != "" && tokenFile != "" { // nothing was saved, and the next attempt creates the file again
 			err = errors.Join(err, os.Remove(tokenFile))
+		}
+		if errors.Is(err, access.ErrOwnBlock) {
+			return fmt.Errorf("--admin-email: %w, nothing was changed", err)
 		}
 		if errors.Is(err, access.ErrUsernameTaken) {
 			user, err := access.FindLocalUser(ctx, db, name)
@@ -182,6 +193,7 @@ func newInitCommand() *cobra.Command {
 	cmd.Flags().StringVar(&group, "admin-group", "", "group of the first admins, exactly as the identity provider names it, with its groupPrefix in front, or ldap: and the permanent ID of a group in the LDAP directory")
 	cmd.Flags().StringVar(&groupName, "group-name", "", groupNameUsage)
 	cmd.Flags().StringVar(&name, "admin-user", "", "username of a new local user, for an installation without an identity provider")
+	cmd.Flags().StringVar(&email, "admin-email", "", "email address of this user, the same as at the identity provider if there is one")
 	cmd.Flags().StringVar(&worker, "worker", "", "name of a first worker, with the scanners that the policy requires")
 	cmd.Flags().StringVar(&tokenFile, "join-token-file", "", "write the join token of the worker to this new file and do not print it")
 	cmd.Flags().BoolVar(&trial, "trial", false, "for a trial on localhost: create a certificate too, let the admin release their own uploads, and end without an error if there already is an admin")
@@ -598,9 +610,9 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 					fmt.Fprintf(out, "  %q\n", name)
 				}
 			}
-			if n := len(m.Connected); n > 0 {
-				fmt.Fprintf(out, "These %d local users are connected with one of them. To release files, they need the role self_release until you connect them with their new accounts:\n", n)
-				for _, name := range m.Connected[:min(n, 50)] {
+			if n := len(m.NoAddress); n > 0 {
+				fmt.Fprintf(out, "These %d local users have no email address. Enter it under Administration > Users, or uploads with a new account of the same person don't count as their own:\n", n)
+				for _, name := range m.NoAddress[:min(n, 50)] {
 					fmt.Fprintf(out, "  %q\n", name)
 				}
 				if n > 50 {

@@ -28,7 +28,7 @@ See [Configuration](configuration.md#sign-in) for all settings.
 
 Choose `issuer` and `userIdClaim` before the first sign-in:
 
-- **After a change of `userIdClaim`,** each user gets a new account at the next sign-in. Roles granted to a group still apply. Grant roles to single users again, and block users again who were blocked. Files that were uploaded with the old accounts can only be released with the `self_release` role. [Connect local users](#connect-the-accounts-of-one-person) with the new accounts.
+- **After a change of `userIdClaim`,** each user gets a new account at the next sign-in. Roles granted to a group still apply. Grant roles to single users again, and block users again who were blocked. Files that were uploaded with the old accounts can only be released with the `self_release` role.
 - **After a change of `issuer`,** users of the provider can't sign in, and the log shows both issuers. Local users and service accounts still work. If it's the same provider with a new URL, [move the users](#change-the-address-of-the-provider). For another provider, see [Change to another provider](#change-to-another-provider).
 
 ### Tokens without groups
@@ -158,14 +158,18 @@ If the issuer or the prefix doesn't match the database, or if Packstation alread
 
 ### Users with accounts at several providers
 
-Each account has its own roles and files. Accounts with the [same email address](#connect-the-accounts-of-one-person) count as one person for own uploads.
+Each account has its own roles and files. Accounts with the [same email address](#accounts-of-the-same-person) count as one person for own uploads.
 
 #### Users without an email address
 
-If a provider sends no email address for a user, Packstation can't check whether the user also has an account at another provider. If such an account uploads a file and an account of another provider releases it, or the other way around, it counts as an own upload, so the release requires the `self_release` role. If the users of a provider have no other account in Packstation, set `withoutEmail: separate` for it.
+With several providers, Packstation can't check whether a user without an email address also has an account somewhere else. If such an account uploads a file and an account from another source releases it, or the other way around, it counts as an own upload, so the release requires the `self_release` role. Local users are a source too: enter an [email address](#accounts-of-the-same-person) for each of them.
+
+This doesn't apply to a source where the releaser also has an account with the same current email address. This check is only reliable if users can't set any email address they like at the provider.
+
+If the users of a provider have no other account in Packstation, set `withoutEmail: separate` for it.
 
 > [!WARNING]
-> With `withoutEmail: separate`, a user with accounts at two providers can upload a file with one and release it with the other.
+> With `withoutEmail: separate`, a user with a second account and no email address can upload a file with one and release it with the other.
 
 ## LDAP
 
@@ -397,6 +401,8 @@ packstation init --admin-user jane
 
 It prints the user ID and the setup code. [Set up the account](#create-a-local-user) with it.
 
+If you also have an account at an identity provider, add `--admin-email` with the same address, so that both accounts [count as one person](#accounts-of-the-same-person). If the address belongs to a blocked account, the command fails and changes nothing.
+
 ### Lost phone or forgotten password
 
 Open the user in **Administration > Users** and select **New setup code**, or use `POST /api/v1/local-users/{id}/setup-code`. If no admin can sign in, run on the host:
@@ -407,15 +413,18 @@ packstation setup-code jane
 
 The old password and app stop working at once. All sessions of the user end, and so do requests that are still running.
 
-### Connect the accounts of one person
+### Accounts of the same person
 
-If a local user also has an account at your identity provider, select it under **Other account** when you create or edit the user. In the API, set `same_person` to the user ID of that account. Files that one of the accounts uploads then count as their own uploads for all of them, so releasing them with any of these accounts requires the `self_release` role. The accounts do not share roles or groups.
+Each account has its own roles and groups, and a block applies to one account. Only for own uploads, accounts with the same email address count as one person: if one of them uploads a file, releasing it with another one requires the `self_release` role. Upper and lower case don't matter, and earlier addresses of an account count too.
 
-Accounts with the same email address also count as one person for own uploads, even if they aren't connected. Upper and lower case don't matter, and earlier addresses of an account count too. The UI and the API only list connected accounts.
+If a local user also has an account at your identity provider, enter the same address under **Email** when you create or edit the user. In the API, it is `email`. Packstation doesn't recognize accounts with different addresses as the same person.
 
-To find out which addresses count for a user, open the page of the user: **Earlier addresses** lists all except the current one. In the API, `GET /api/v1/users/{id}/access` returns them in `earlier_emails`. When a user of the identity provider signs in with a new address, the audit log has the event `user.add_email`. For local users, it is `local_user.update`.
+> [!IMPORTANT]
+> With a single identity provider, a missing address isn't checked. If you keep a local user for emergencies, enter the address of your other account there. If your provider sends no email addresses, give only one of the two accounts the role `releaser`.
 
-If the provider of the other account isn't configured any more, or `userIdClaim` was changed, the local user needs `self_release` to release any file, because it could be an upload of their new account. Select the new account under **Other account**. If you remove the connection first, this still applies to files that were uploaded while the accounts were connected.
+The page of a user lists the other accounts under **Same email address**. In the API, `GET /api/v1/users/{id}/access` returns up to 20 of them in `other_accounts`, and `more_accounts` is `true` if there are more. All users of a shared mailbox count as the same person.
+
+To find out which addresses count for a user, open the page of the user: **Earlier addresses** lists all except the current one. In the API, they are in `earlier_emails`. When a user of the identity provider signs in with a new address, the audit log has the event `user.add_email`. For local users, it is `local_user.update`.
 
 ### Failed sign-ins
 
@@ -462,7 +471,7 @@ To replace a token, create a new one, change the job, and then revoke the old on
 
 If a token is refused, the response is always the same `401`. The log shows the reason and the ID of the token.
 
-**Responsible users** cannot release files of the account without the role `self_release`, because these count as their own uploads. This also applies to users who were responsible at the time of the upload. When you change who is responsible, replace the tokens too. Otherwise a user who set up a token could still upload with it and release the file.
+**Responsible users** cannot release files of the account without the role `self_release`, because these count as their own uploads. This also applies to users who were responsible at the time of the upload. With several identity providers, a single responsible user [without an email address](#users-without-an-email-address) is enough to require the role from the users of all other sources. When you change who is responsible, replace the tokens too. Otherwise a user who set up a token could still upload with it and release the file.
 
 > [!IMPORTANT]
 > Make every user who has access to a token responsible for the account. A `releaser` who has the token but isn't responsible can upload a file with it and release the same file without a second review.
@@ -511,7 +520,7 @@ If your provider gets a new issuer URL, for example because of a new host name, 
 
 3. **Restart Packstation.**
 
-All users of the provider have to sign in again. Until the uploader of a file has signed in again, releasing the file requires the `self_release` role, and the policy doesn't release it automatically. If the uploader is a local user with a connected account at the provider, that account has to sign in again. If a group of the provider is responsible for a service account, this applies to the files of the account until the first user has signed in again. The same applies when a connected local user releases any file.
+All users of the provider have to sign in again. Until the uploader of a file has signed in again, releasing the file requires the `self_release` role, and the policy doesn't release it automatically. If a group of the provider is responsible for a service account, this applies to the files of the account until the first user has signed in again.
 
 If you restart first, users of the provider can't sign in, and the log shows both issuers. Run the command and restart again.
 
@@ -535,10 +544,10 @@ Use this to replace the provider, or to go from a test provider to the real one.
     packstation move-sign-in --new-users https://old.example.org https://sso.example.org
     ```
 
-    The command lists the roles, memberships and policy rules of groups, the blocked users, the connected local users and the service accounts to confirm, and asks before it changes anything. In a script, use `--yes`.
+    The command lists the roles, memberships and policy rules of groups, the blocked users, the local users without an email address and the service accounts to confirm, and asks before it changes anything. In a script, use `--yes`.
 
 3. **Restart Packstation.**
-4. **Connect the local users again.** If a local user is [connected](#connect-the-accounts-of-one-person) to an account of the old provider, select the new account under **Other account** as soon as it exists. Until then, the local user needs the `self_release` role to release any file.
+4. **Enter the missing email addresses** of the local users that the command has listed. Otherwise Packstation doesn't recognize [their new accounts](#accounts-of-the-same-person) at the provider.
 5. **[Confirm the service accounts](#confirm-service-accounts)** that the command has listed.
 
 > [!WARNING]
@@ -546,7 +555,7 @@ Use this to replace the provider, or to go from a test provider to the real one.
 
 What changes:
 
-- **Users of the old provider** can't sign in any more. Their files can only be released with the `self_release` role. This also applies to files of local users who are [connected](#connect-the-accounts-of-one-person) to one of them. Roles granted to single users don't apply to the new accounts.
+- **Users of the old provider** can't sign in any more. Their files can only be released with the `self_release` role. Roles granted to single users don't apply to the new accounts.
 - **Blocked users** get a new account. It is only blocked if the new provider sends the [same email address](#accounts-with-the-same-email-address). Otherwise block them at the new provider, or again in Packstation after their first sign-in.
 - **Files of service accounts** from before the change also require `self_release` if a group of the provider is responsible for the account. If a user of the old provider is responsible, this also applies to new files, until you change who is responsible. If a group of the provider is responsible, it applies to new files until you [confirm the account](#confirm-service-accounts).
 - **Local users and service accounts** can sign in and upload as before.

@@ -77,8 +77,6 @@ func (m *me) whyNot(f file, again string) string {
 		return other + ", same email address as yours"
 	case f.unknown():
 		return other + ", an email address is missing"
-	case f.unconnected():
-		return other + ", your new account is not connected"
 	}
 	return other
 }

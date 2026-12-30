@@ -9,7 +9,7 @@ Roles are granted to groups of the identity provider or to single users. New use
 | `auditor` | Read audit events |
 | `security_officer` | Edit the [policy](policy.md), the [Parcel Form](compliance-form.md) and the [Approval Form](compliance-form.md#approval-form). Rules with `release: automatic` require `automatic_release`. |
 | `admin` | All of the above, [confirm all releases](release-queue.md#confirm-all-releases) after a restore, and manage roles and components |
-| `self_release` | Release your own uploads, including those of your [other accounts](sign-in.md#connect-the-accounts-of-one-person) and of service accounts you are responsible for. Also required for files whose uploader used an identity provider that isn't configured any more, or hasn't signed in since [its address was changed](sign-in.md#change-the-address-of-the-provider). Requires `releaser`. |
+| `self_release` | Release your own uploads, including those of your [other accounts](sign-in.md#accounts-of-the-same-person) and of service accounts you are responsible for. Also required for files whose uploader used an identity provider that isn't configured any more, or hasn't signed in since [its address was changed](sign-in.md#change-the-address-of-the-provider). Requires `releaser`. |
 | `automatic_release` | Save a policy with rules that release files automatically. Requires `security_officer`. Admins don't need it. |
 
 Downloads do not need a role. They depend on the users and groups a file was released to. See [Downloads](downloads.md).
@@ -80,7 +80,7 @@ curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/users?gr
 | Field or parameter | Description |
 |---|---|
 | `grants` | All active roles of the user. `group` is the group a role comes from, `uploads_from` the [limit of a releaser](#limit-a-releaser) |
-| `other_accounts` | [Connected accounts](sign-in.md#connect-the-accounts-of-one-person) of the same user |
+| `other_accounts` | Other accounts with the [same email address](sign-in.md#accounts-of-the-same-person), at most 20. `more_accounts` is `true` if there are more |
 | `source=people` | Excludes service accounts |
 | `group` | ID of a group. For identity provider groups, members who haven't signed in yet are missing |
 

@@ -17,8 +17,8 @@ import (
 	"github.com/packstation/packstation/internal/database/dbtest"
 )
 
-// Accounts with the same email address count as one person for own uploads, together with those that an admin has connected
-// with one of them. The check for one file and the condition for lists are written separately.
+// Accounts with the same email address count as one person for own uploads, now or earlier, whatever source they are from. The
+// check for one file and the condition for lists are written separately.
 func TestSameAddress(t *testing.T) {
 	db := dbtest.New(t)
 	person := func(name string, addresses ...string) string {
@@ -32,13 +32,9 @@ func TestSameAddress(t *testing.T) {
 		"s": person("s", "a@x"), "d": person("d", "A@X"), "e": person("e", "b@x"), "f": person("f", "b@x"),
 		"g": person("g", "a@x", "c@x"), "h": person("h", "c@x"), "n": person("n"), "o": person("o"),
 	}
-	all["l"], all["m"], all["k"] = localUser(t, db, "l", all["d"]), localUser(t, db, "m", all["s"]), localUser(t, db, "k", all["e"])
-	set := func(name string, c LocalUserChange) {
-		change(t, db, func(tx pgx.Tx) error { _, err := ChangeLocalUser(t.Context(), tx, all[name], c, operator); return err })
-	}
-	address, none := "a@x", ""
-	set("k", LocalUserChange{Email: &address})
-	set("k", LocalUserChange{Email: &none}) // it still counts
+	all["l"], all["m"], all["k"] = localUser(t, db, "l", "a@x"), localUser(t, db, "m", "A@x"), localUser(t, db, "k", "b@x")
+	setEmail(t, db, all["m"], "") // it still counts
+	setEmail(t, db, all["k"], "a@x")
 	for _, id := range all {
 		if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: id}); err != nil {
 			t.Fatal(err)
@@ -57,32 +53,18 @@ func TestSameAddress(t *testing.T) {
 		}
 		uploads["group-"+name] = service(t, db, "group-"+name, Limit{Groups: []string{group}}).ID
 	}
-	insert := func(when string) {
-		t.Helper()
-		for name, uploader := range uploads {
-			if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-				VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+name, uploader); err != nil {
-				t.Fatal(err)
-			}
+	for name, uploader := range uploads {
+		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+			VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
+			t.Fatal(err)
 		}
 	}
-	insert("then:")
-	set("m", LocalUserChange{SamePerson: &none})
-	insert("later:")
 
-	// s, d, g and k have a@x, e and f have b@x, g and h have c@x. l is connected with d, k with e, and m was with s.
-	for name, tt := range map[string]struct{ own, address, before string }{ // through an account, through an address, and only then
-		"s": {"s", "d e g k l", "m"},
-		"d": {"d l", "e g k s", "m"},
-		"l": {"d l", "e g k s", "m"},
-		"m": {"m", "", "d e g k l s"},
-		"k": {"e k", "d f g l s", "m"},
-		"e": {"e k", "d f g l s", "m"},
-		"f": {"f", "e k", ""}, // not s: that would be two addresses
-		"g": {"g", "d e h k l s", "m"},
-		"h": {"h", "g", ""},
-		"n": {"n", "", ""},
-		"o": {"o", "", ""},
+	// s, d, g, l, m and k have a@x, e, f and k have b@x, g and h have c@x.
+	for name, address := range map[string]string{
+		"s": "d g k l m", "d": "g k l m s", "g": "d h k l m s", "l": "d g k m s", "m": "d g k l s",
+		"k": "d e f g l m s", "e": "f k", "f": "e k", // e and f not with s: that would be two addresses
+		"h": "g", "n": "", "o": "",
 	} {
 		var u User
 		if strings.Contains("lmk", name) {
@@ -93,36 +75,22 @@ func TestSameAddress(t *testing.T) {
 		list := strings.Fields(releasable(t, db, u))
 		for other := range all {
 			for _, kind := range []string{"", "for-", "group-"} {
-				for _, when := range []string{"then:", "later:"} {
-					var want Own
-					switch {
-					case strings.Contains(tt.own, other):
-						want = OwnAccount
-					case strings.Contains(tt.address, other), when == "then:" && strings.Contains(tt.before, other):
-						want = OwnAddress
-					}
-					if when == "then:" && name+other == "sm" || when == "then:" && name+other == "ms" {
-						want = OwnAccount
-					}
-					upload := when + kind + other
-					f, err := ReadFile(t.Context(), db, upload)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if got, listed := u.WhyOwn(f), slices.Contains(list, upload); got != want || listed != (want == "") {
-						t.Errorf("%s and %s: %q, in the list %v, want %q", name, upload, got, listed, want)
-					}
+				var want Own
+				switch {
+				case other == name:
+					want = OwnAccount
+				case strings.Contains(address, other):
+					want = OwnAddress
+				}
+				f, err := ReadFile(t.Context(), db, kind+other)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, listed := u.WhyOwn(f), slices.Contains(list, kind+other); got != want || listed != (want == "") {
+					t.Errorf("%s and %s: %q, in the list %v, want %q", name, kind+other, got, listed, want)
 				}
 			}
 		}
-	}
-
-	// The pages show only what an admin has connected.
-	if o, err := ReadOverview(t.Context(), db, all["s"]); err != nil || len(o.Accounts) != 0 {
-		t.Errorf("connected with s: %+v, %v", o.Accounts, err)
-	}
-	if o, err := ReadOverview(t.Context(), db, all["d"]); err != nil || len(o.Accounts) != 1 || o.Accounts[0].ID != all["l"] {
-		t.Errorf("connected with d: %+v, %v", o.Accounts, err)
 	}
 }
 
@@ -326,31 +294,31 @@ func TestBlockByAddressWaits(t *testing.T) {
 	}
 }
 
-// After a change to another provider, most people have an old account with the same address. That does not make
-// every file their own, as it is with a connection.
+// After a change to another provider, most people have an old account with the same address. That does not make every file
+// their own. The new account with the address counts at once.
 func TestSameAddressAfterAnotherProvider(t *testing.T) {
 	db := dbtest.New(t)
 	old, other := identify(t, db, auth.Token{Subject: "ada", Email: "ada@x"}).ID, localUser(t, db, "other", "")
-	address := "ada@x"
-	local := localUser(t, db, "ada", "")
-	change(t, db, func(tx pgx.Tx) error {
-		_, err := ChangeLocalUser(t.Context(), tx, local, LocalUserChange{Email: &address}, operator)
-		return err
-	})
+	local := localUser(t, db, "ada", "ada@x")
 	if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: local}); err != nil {
 		t.Fatal(err)
 	}
-	if err := UseProvider(t.Context(), db, nil); err != nil { // the old one is not in use
+	const issuer = "https://new" // the old one is not in use
+	if err := UseProvider(t.Context(), db, &Provider{Issuer: issuer, Claim: "sub", Prefix: "new:"}); err != nil {
 		t.Fatal(err)
 	}
-	for name, uploader := range map[string]string{"old": old, "other": other} {
+	ada, err := Identify(t.Context(), db, auth.Token{Issuer: issuer, Claim: "sub", Prefix: "new:", Subject: "ada", Email: "Ada@x"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, uploader := range map[string]string{"old": old, "new": ada.ID, "other": other} {
 		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
 			VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, name, uploader); err != nil {
 			t.Fatal(err)
 		}
 	}
 	u := identifyLocal(t, db, local)
-	for name, want := range map[string]Own{"old": OwnSource, "other": ""} {
+	for name, want := range map[string]Own{"old": OwnSource, "new": OwnAddress, "other": ""} {
 		if f, err := ReadFile(t.Context(), db, name); err != nil || u.WhyOwn(f) != want {
 			t.Errorf("%s: %q, %v, want %q", name, u.WhyOwn(f), err, want)
 		}
@@ -360,58 +328,9 @@ func TestSameAddressAfterAnotherProvider(t *testing.T) {
 	}
 }
 
-// Connections that began together can end at different times. The first account of a user is that of their newest
-// connection, also if another one has the same address. The check for one file and the condition for lists agree on both.
-func TestEndedConnections(t *testing.T) {
-	db := dbtest.New(t)
-	address, none := "ada@x", ""
-	old, other := identify(t, db, auth.Token{Subject: "ada"}).ID, localUser(t, db, "other", "")
-	second := localUser(t, db, "second", old)
-	first := localUser(t, db, "first", old) // it was connected with both from now on
-	set := func(id string, c LocalUserChange) {
-		change(t, db, func(tx pgx.Tx) error { _, err := ChangeLocalUser(t.Context(), tx, id, c, operator); return err })
-	}
-	set(first, LocalUserChange{Email: &address})
-	set(localUser(t, db, "twin", ""), LocalUserChange{Email: &address})
-	if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: first}); err != nil {
-		t.Fatal(err)
-	}
-	insert := func(when string) {
-		t.Helper()
-		for name, uploader := range map[string]string{"second": second, "other": other} {
-			if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
-				VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), 'PENDING_RELEASE', now())`, when+name, uploader); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	check := func(what, list string, want map[string]Own) {
-		t.Helper()
-		u := identifyLocal(t, db, first)
-		for name, want := range want {
-			if f, err := ReadFile(t.Context(), db, name); err != nil || u.WhyOwn(f) != want {
-				t.Errorf("%s, %s: %q, %v, want %q", what, name, u.WhyOwn(f), err, want)
-			}
-		}
-		if got := releasable(t, db, u); got != list {
-			t.Errorf("%s, in the list: %q, want %q", what, got, list)
-		}
-	}
-	insert("1-")
-	set(second, LocalUserChange{SamePerson: &none})
-	insert("2-")
-	set(first, LocalUserChange{SamePerson: &none})
-	insert("3-")
-	check("the provider is in use", "1-other 2-other 2-second 3-other 3-second", map[string]Own{"1-second": OwnAccount, "2-second": "", "3-second": "", "1-other": ""})
-
-	if err := UseProvider(t.Context(), db, nil); err != nil {
-		t.Fatal(err)
-	}
-	check("not in use", "3-other 3-second", map[string]Own{"1-second": OwnAccount, "2-second": OwnConnection, "2-other": OwnConnection, "3-second": "", "3-other": ""})
-}
-
-// Two accounts from different sources can be one person if one of them has no email address. The check for one file and the
-// condition for lists are written separately.
+// Two accounts from different sources can be one person if one of them has no email address. That does not count for a source
+// where the releaser has an account with the same address. The check for one file and the condition for lists are written
+// separately.
 func TestNoAddress(t *testing.T) {
 	db := dbtest.New(t)
 	if _, err := db.Exec(t.Context(), `INSERT INTO sources (issuer, prefix, claim, separate, former_prefix) VALUES
@@ -424,9 +343,9 @@ func TestNoAddress(t *testing.T) {
 		return auth.Token{Issuer: sources[name[:1]], Prefix: prefixes[name[:1]], Claim: "sub", Subject: name, Groups: []string{prefixes[name[:1]] + "of-" + name, prefixes[name[:1]] + "old-" + name}}
 	}
 	all := map[string]string{}
-	for _, name := range []string{"s1", "s0", "d1", "d0", "c1", "c0"} { // 1: with an address
+	for _, name := range []string{"s1", "s0", "s2", "s3", "s4", "d1", "d0", "c1", "c0"} { // 0: without an address
 		tk := token(name)
-		if name[1] == '1' {
+		if name[1] != '0' {
 			tk.Email = name + "@x"
 		}
 		u, err := Identify(t.Context(), db, tk, false)
@@ -439,7 +358,14 @@ func TestNoAddress(t *testing.T) {
 	if _, err := db.Exec(t.Context(), "INSERT INTO users (id, issuer, claim, subject, name, token_groups, token_at) VALUES ('usr_old', 'old', 'sub', 'o0', 'o0', '{of-s1}', now())"); err != nil {
 		t.Fatal(err)
 	}
-	all["alone"], all["with-s0"], all["with-d1"], all["was-s0"] = localUser(t, db, "alone", ""), localUser(t, db, "with-s0", all["s0"]), localUser(t, db, "with-d1", all["d1"]), localUser(t, db, "was-s0", all["s0"])
+	all["l1"], all["l0"] = localUser(t, db, "l1", "l1@x"), localUser(t, db, "l0", "")
+	all["as-s2"], all["was-s3"], all["as-s4"] = localUser(t, db, "as-s2", "S2@x"), localUser(t, db, "was-s3", "s3@x"), localUser(t, db, "as-s4", "s4@x")
+	setEmail(t, db, all["was-s3"], "new@x")
+	s4 := token("s4")
+	s4.Email = "new-s4@x"
+	if _, err := Identify(t.Context(), db, s4, false); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range all {
 		if _, err := grant(t, db, NewGrant{Role: "releaser", UserID: id}); err != nil {
 			t.Fatal(err)
@@ -454,7 +380,7 @@ func TestNoAddress(t *testing.T) {
 			t.Fatal(err)
 		}
 		uploads["member:"+name] = service(t, db, "member-"+name, Limit{Groups: []string{"local:has-" + name}}).ID
-		uploads["then-user:"+name] = service(t, db, "then-user-"+name, Limit{Users: []string{all["alone"]}}).ID
+		uploads["then-user:"+name] = service(t, db, "then-user-"+name, Limit{Users: []string{all["l1"]}}).ID
 		if prefix, ok := prefixes[name[:1]]; ok && len(name) == 2 {
 			group := prefix + "of-" + name
 			uploads["group:"+name] = service(t, db, "group-"+name, Limit{Groups: []string{group}}).ID
@@ -462,7 +388,7 @@ func TestNoAddress(t *testing.T) {
 				t.Fatal(err)
 			}
 			uploads["group-member:"+name] = service(t, db, "group-member-"+name, Limit{Groups: []string{"local:of-" + name}}).ID
-			uploads["then-group:"+name] = service(t, db, "then-group-"+name, Limit{Users: []string{all["alone"]}}).ID
+			uploads["then-group:"+name] = service(t, db, "then-group-"+name, Limit{Users: []string{all["l1"]}}).ID
 			groups["then-group:"+name] = group
 			uploads["then-old-group:"+name], groups["then-old-group:"+name] = uploads["then-group:"+name], prefix+"old-"+name
 		}
@@ -471,76 +397,94 @@ func TestNoAddress(t *testing.T) {
 		}
 		uploads["then-old-member:"+name], groups["then-old-member:"+name] = uploads["then-user:"+name], "local:old-"+name
 	}
-	insert := func(when string) {
-		t.Helper()
-		for name, uploader := range uploads {
-			kind, who, _ := strings.Cut(name, ":")
-			then, thenGroups := []string{}, []string{}
-			if kind == "then-user" {
-				then = append(then, all[who])
-			}
-			if g := groups[name]; g != "" {
-				thenGroups = append(thenGroups, g)
-			}
-			state := "PENDING_RELEASE"
-			if strings.HasPrefix(kind, "then-old-") { // no open file and no service account has these groups
-				state = "EXPIRED"
-			}
-			if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at, responsible_users, responsible_groups)
-				VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), $5, now(), $3, $4)`, when+name, uploader, then, thenGroups, state); err != nil {
-				t.Fatal(err)
-			}
+	for name, uploader := range uploads {
+		kind, who, _ := strings.Cut(name, ":")
+		then, thenGroups := []string{}, []string{}
+		if kind == "then-user" {
+			then = append(then, all[who])
+		}
+		if g := groups[name]; g != "" {
+			thenGroups = append(thenGroups, g)
+		}
+		state := "PENDING_RELEASE"
+		if strings.HasPrefix(kind, "then-old-") { // no open file and no service account has these groups
+			state = "EXPIRED"
+		}
+		if _, err := db.Exec(t.Context(), `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at, responsible_users, responsible_groups)
+			VALUES ($1, $2, '{}', 'f', '{central}', clock_timestamp(), $5, now(), $3, $4)`, name, uploader, then, thenGroups, state); err != nil {
+			t.Fatal(err)
 		}
 	}
-	insert("1-")
-	none := ""
-	change(t, db, func(tx pgx.Tx) error {
-		_, err := ChangeLocalUser(t.Context(), tx, all["was-s0"], LocalUserChange{SamePerson: &none}, operator)
-		return err
-	})
-	insert("2-")
-
-	for name, want := range map[string]struct{ unknown, before string }{ // before: only before the connection of was-s0 ended
-		"s1":      {"d0", ""},
-		"s0":      {"d0 d1 c0 c1 with-d1", ""},
-		"with-s0": {"d0 d1 c0 c1 with-d1", ""},
-		"was-s0":  {"", "d0 d1 c0 c1 with-d1"},
-		"d1":      {"s0 with-s0", "was-s0"},
-		"with-d1": {"s0 with-s0", "was-s0"},
-		"d0":      {"s0 s1 c0 c1 with-s0", "was-s0"},
-		"c1":      {"s0 d0 with-s0", "was-s0"},
-		"c0":      {"s0 d0 with-s0", "was-s0"}, // separate, so as if it had an address
-		"alone":   {"", ""},
-	} {
-		var u User
-		if len(name) > 2 {
-			u = identifyLocal(t, db, all[name])
-		} else {
-			var err error
-			if u, err = Identify(t.Context(), db, token(name), false); err != nil {
-				t.Fatal(err)
-			}
+	identified := func(name string) User {
+		t.Helper()
+		if sources[name[:1]] == "" || len(name) > 2 {
+			return identifyLocal(t, db, all[name])
 		}
+		tk := token(name)
+		if name[1] != '0' {
+			tk.Email = name + "@x"
+		}
+		if name == "s4" {
+			tk = s4
+		}
+		u, err := Identify(t.Context(), db, tk, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	check := func(name, unknown string) {
+		t.Helper()
+		u := identified(name)
 		list := strings.Fields(releasable(t, db, u))
 		for upload := range uploads {
 			kind, who, _ := strings.Cut(upload, ":")
-			for _, when := range []string{"1-", "2-"} {
-				f, err := ReadFile(t.Context(), db, when+upload)
-				if err != nil {
-					t.Fatal(err)
-				}
-				got, listed := u.WhyOwn(f), slices.Contains(list, when+upload)
-				if listed != (got == "") {
-					t.Errorf("%s and %s%s: %q, but in the list %v", name, when, upload, got, listed)
-				}
-				if got == OwnAccount || strings.HasPrefix(kind, "then-") && name == "alone" {
-					continue // see TestOwnUploadOfAnotherAccount
-				}
-				unknown := slices.Contains(strings.Fields(want.unknown), who) || when == "1-" && slices.Contains(strings.Fields(want.before), who)
-				if (got == OwnUnknown) != unknown {
-					t.Errorf("%s and %s%s: %q, want unknown %v", name, when, upload, got, unknown)
-				}
+			f, err := ReadFile(t.Context(), db, upload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, listed := u.WhyOwn(f), slices.Contains(list, upload)
+			if listed != (got == "") {
+				t.Errorf("%s and %s: %q, but in the list %v", name, upload, got, listed)
+			}
+			if got == OwnAccount {
+				continue // see TestOwnUploadOfAnotherAccount
+			}
+			people := []string{who}
+			if strings.HasPrefix(kind, "then-") {
+				people = append(people, "l1") // who is responsible now
+			}
+			want := slices.ContainsFunc(people, func(p string) bool { return slices.Contains(strings.Fields(unknown), p) })
+			if (got == OwnUnknown) != want {
+				t.Errorf("%s and %s: %q, want unknown %v", name, upload, got, want)
 			}
 		}
+	}
+	const sso, local = "s0 s1 s2 s3 s4", "l0 l1 as-s2 was-s3 as-s4"
+	for name, unknown := range map[string]string{
+		"s1":     "d0 l0",
+		"s0":     "d0 d1 c0 c1 " + local,
+		"s2":     "d0",    // The same if as-s2 is somebody else with a shared address. That is a known limit.
+		"s3":     "d0 l0", // only an earlier address is the same
+		"s4":     "d0 l0",
+		"d1":     "s0 l0",
+		"d0":     "c0 c1 " + sso + " " + local,
+		"c1":     "s0 d0 l0",
+		"c0":     "s0 d0 l0", // separate, so as if it had an address
+		"l1":     "s0 d0",
+		"l0":     "d0 d1 c0 c1 " + sso,
+		"as-s2":  "d0",
+		"was-s3": "s0 d0",
+		"as-s4":  "s0 d0",
+	} {
+		check(name, unknown)
+	}
+
+	// With one provider and local users, nobody counts.
+	if _, err := db.Exec(t.Context(), "UPDATE sources SET claim = NULL WHERE issuer <> 'sso'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range strings.Fields(sso + " " + local) {
+		check(name, "")
 	}
 }

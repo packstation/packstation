@@ -106,11 +106,11 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 		return err
 	}
 	write(w, http.StatusOK, struct {
-		User        access.Person       `json:"user"`
-		Email       *string             `json:"email"`
-		Earlier     []string            `json:"earlier_emails"`
-		UsedAt      *time.Time          `json:"last_used_at"`
-		Accounts    []access.Person     `json:"other_accounts"`
+		User    access.Person `json:"user"`
+		Email   *string       `json:"email"`
+		Earlier []string      `json:"earlier_emails"`
+		UsedAt  *time.Time    `json:"last_used_at"`
+		access.SameAddress
 		Blocked     bool                `json:"blocked"`
 		BlockedAt   *time.Time          `json:"blocked_at"`
 		BlockedBy   *access.Person      `json:"blocked_by"`
@@ -123,7 +123,7 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 		Grants      []access.Grant      `json:"grants"`
 		Failed      *attempts.Failed    `json:"failed_sign_ins"`
 	}{
-		o.User, o.Email, o.Earlier, o.UsedAt, o.Accounts, o.BlockedAt != nil, o.BlockedAt, o.BlockedBy, o.BlockedFor, o.Disabled, append([]access.Group{}, o.Groups...), o.GroupsAt, append([]access.Permission{}, o.Rights.Permissions...),
+		o.User, o.Email, o.Earlier, o.UsedAt, o.SameAddress, o.BlockedAt != nil, o.BlockedAt, o.BlockedBy, o.BlockedFor, o.Disabled, append([]access.Group{}, o.Groups...), o.GroupsAt, append([]access.Permission{}, o.Rights.Permissions...),
 		o.Limits, o.Grants, failed,
 	})
 	return nil

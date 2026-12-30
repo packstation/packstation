@@ -361,11 +361,13 @@ func Init(ctx context.Context, db interface {
 // already be an admin.
 func InitLocal(ctx context.Context, db interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
-}, username string, by audit.Source,
+}, n NewLocalUser, by audit.Source,
 ) (g Grant, code string, err error) {
 	g, err = firstAdmin(ctx, db, by, func(tx pgx.Tx) (NewGrant, error) {
 		var u LocalUser
-		u, code, err = AddLocalUser(ctx, tx, NewLocalUser{Username: username}, by)
+		if u, code, err = AddLocalUser(ctx, tx, n, by); err == nil && u.Blocked {
+			err = ErrOwnBlock // otherwise nobody could use the setup code
+		}
 		return NewGrant{Role: Admin, UserID: u.ID}, err
 	})
 	return g, code, err

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"cmp"
 	"net/http"
 	"net/url"
 	"slices"
@@ -24,11 +23,10 @@ func (b blocking) OnHost() bool { return b.Blocked && b.BlockedBy == nil && b.Bl
 type localUser struct {
 	user
 	blocking
-	Username   string     `json:"username"`
-	SamePerson *person    `json:"same_person"`
-	State      string     `json:"state"`
-	SetupEnds  *time.Time `json:"setup_code_expires_at"`
-	LastUsed   *time.Time `json:"last_used_at"`
+	Username  string     `json:"username"`
+	State     string     `json:"state"`
+	SetupEnds *time.Time `json:"setup_code_expires_at"`
+	LastUsed  *time.Time `json:"last_used_at"`
 }
 
 func userAddress(id string) string { return "/access/users/" + url.PathEscape(id) }
@@ -58,6 +56,12 @@ func (u *ui) conditionOf(l localUser) *condition {
 	return nil
 }
 
+// sameAddress is other accounts with the same email address, now or earlier.
+type sameAddress struct {
+	Others []person `json:"other_accounts"`
+	More   bool     `json:"more_accounts"` // there are others
+}
+
 // listedUser is a user in a list, with everything an admin may know.
 type listedUser struct {
 	user
@@ -65,7 +69,7 @@ type listedUser struct {
 	Blocked  bool       `json:"blocked"`
 	LastUsed *time.Time `json:"last_used_at"`
 	Grants   []grant    `json:"grants"`
-	Others   []person   `json:"other_accounts"`
+	sameAddress
 
 	Roles     []held     `json:"-"`
 	Condition *condition `json:"-"` // nil: active
@@ -175,16 +179,13 @@ type userForm struct {
 	Username, UsernameError string
 	Name, NameError         string
 	Email, EmailError       string
-	AskSame                 bool   // there can be another account
-	Same                    string // no or yes
-	SameError               string
-	Person                  picker
+	First                   bool // the user never had an address, so the first one can block the user
 	firstRole
 }
 
 func (f *userForm) Mistakes() []Mistake {
 	var all []Mistake
-	for _, m := range []Mistake{{"name", f.NameError}, {"username", f.UsernameError}, {"email", f.EmailError}, {"alone", f.SameError}, {f.Person.Name, f.Person.Error}, {"role", f.RoleError}} {
+	for _, m := range []Mistake{{"name", f.NameError}, {"username", f.UsernameError}, {"email", f.EmailError}, {"role", f.RoleError}} {
 		if m.Text != "" {
 			all = append(all, m)
 		}
@@ -200,11 +201,7 @@ func (v *visit) newUserForm(of *localUser) (*userForm, error) {
 	if of == nil && !m.Local {
 		return nil, &refusal{Status: http.StatusNotFound, Code: "not_found"}
 	}
-	return &userForm{
-		Of: of, AskSame: len(m.Providers) > 0 || of != nil && of.SamePerson != nil,
-		Person:    picker{Name: "same_person", Label: "User", Finds: "provider", One: true},
-		firstRole: firstRole{Roles: assignable()},
-	}, nil
+	return &userForm{Of: of, First: of == nil, firstRole: firstRole{Roles: assignable()}}, nil
 }
 
 func (u *ui) showUserForm(v *visit) error {
@@ -230,10 +227,7 @@ func (u *ui) showUserChange(v *visit) error {
 	if err != nil {
 		return err
 	}
-	f.Name, f.Email, f.Same = l.Name, l.Email, "no"
-	if p := l.SamePerson; p != nil {
-		f.Same, f.Person.Chosen = "yes", []entry{{ID: p.ID, Title: visible(p.Name), Source: p.Source}}
-	}
+	f.Name, f.Email = l.Name, l.Email
 	return u.drawUser(v, http.StatusOK, userPage{localUser: l, Edit: f})
 }
 
@@ -256,10 +250,7 @@ func (u *ui) saveUser(v *visit, of *localUser) error {
 	if err != nil {
 		return err
 	}
-	f.Name, f.Email, f.Same = strings.TrimSpace(in.Get("name")), strings.TrimSpace(in.Get("email")), in.Get("same")
-	if err := v.readPicker(&f.Person); err != nil {
-		return err
-	}
+	f.Name, f.Email = strings.TrimSpace(in.Get("name")), strings.TrimSpace(in.Get("email"))
 	if of == nil {
 		if f.Username = strings.TrimSpace(in.Get("username")); f.Username == "" {
 			f.UsernameError = "Enter a username"
@@ -268,14 +259,6 @@ func (u *ui) saveUser(v *visit, of *localUser) error {
 	}
 	if f.Name == "" {
 		f.NameError = "Enter a name"
-	}
-	switch {
-	case !f.AskSame, f.Same == "no":
-		f.Person.Error = ""
-	case f.Same != "yes":
-		f.SameError, f.Person.Error = "Choose if there is another account", ""
-	case len(f.Person.Chosen) == 0:
-		f.Person.Error = cmp.Or(f.Person.Error, "Choose a user")
 	}
 	again := func(status int) error {
 		if of == nil {
@@ -293,13 +276,10 @@ func (u *ui) saveUser(v *visit, of *localUser) error {
 		request["username"] = f.Username
 	} else {
 		method, path = http.MethodPatch, path+"/"+url.PathEscape(of.ID)
-		request["email"], request["same_person"] = nil, nil // takes them away
+		request["email"] = nil // takes it away
 	}
 	if f.Email != "" {
 		request["email"] = f.Email
-	}
-	if f.AskSame && f.Same == "yes" {
-		request["same_person"] = f.Person.Chosen[0].ID
 	}
 	var saved struct {
 		localUser
@@ -323,8 +303,6 @@ func (u *ui) saveUser(v *visit, of *localUser) error {
 			f.NameError = text
 		case "email":
 			f.EmailError = text
-		case "same_person":
-			f.Person.Error = text
 		}
 	}
 	if len(f.Mistakes()) == 0 {
@@ -355,7 +333,7 @@ type userAccess struct {
 	Email    string     `json:"email"`
 	Earlier  []string   `json:"earlier_emails"`
 	LastUsed *time.Time `json:"last_used_at"`
-	Others   []person   `json:"other_accounts"` // of the same person
+	sameAddress
 	Groups   []group    `json:"groups"`
 	GroupsAt *time.Time `json:"groups_as_of"` // the groups of single sign-on are only known from a token
 	Grants   []grant    `json:"grants"`       // sorted by role, in the order of the page Roles
@@ -513,6 +491,9 @@ func (u *ui) drawUser(v *visit, status int, page userPage) error {
 	}
 	if page.Access, err = v.accessOf(page.ID); err != nil {
 		return err
+	}
+	if page.Edit != nil {
+		page.Edit.First = page.Access.Email == "" && len(page.Access.Earlier) == 0
 	}
 	page.Codes, page.Renew, page.Self = m.Local, page.Renew && m.Local, page.ID == v.me.ID
 	page.Expired = u.setupEnded(page.localUser)

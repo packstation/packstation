@@ -564,10 +564,9 @@ func TestLocalUsersWithoutProvider(t *testing.T) {
 
 func TestManageLocalUsers(t *testing.T) {
 	s := newLocalSite(t)
-	ada := text(call(t, s, "ada:staff", "GET", "/api/v1/me", ""), "id")
 	expect(t, "no admin", call(t, s, "ada:staff", "GET", localUsers, ""), 403, "forbidden")
-	jane, _ := newLocalUser(t, s, "jane", fmt.Sprintf(`,"same_person":%q`, ada))
-	robot := newAccount(t, s, "robot")
+	jane, _ := newLocalUser(t, s, "jane", "")
+	ada, robot := text(call(t, s, "ada:staff", "GET", "/api/v1/me", ""), "id"), newAccount(t, s, "robot")
 	for name, tt := range map[string]struct {
 		body, code string
 		status     int
@@ -576,10 +575,8 @@ func TestManageLocalUsers(t *testing.T) {
 		"upper case":           {`{"username":"Kim","name":"K"}`, "invalid", 422},
 		"no name":              {`{"username":"kim"}`, "invalid", 422},
 		"no email":             {`{"username":"kim","name":"K","email":"kim"}`, "invalid", 422},
+		"same person":          {`{"username":"kim","name":"K","same_person":"usr_x"}`, "invalid", 422},
 		"destination":          {`{"username":"kim","name":"K","destination":"central"}`, "invalid", 422},
-		"person unknown":       {`{"username":"kim","name":"K","same_person":"usr_x"}`, "invalid", 422},
-		"person is local":      {fmt.Sprintf(`{"username":"kim","name":"K","same_person":%q}`, jane), "invalid", 422},
-		"person is a program":  {fmt.Sprintf(`{"username":"kim","name":"K","same_person":%q}`, robot), "invalid", 422},
 		"password in the body": {`{"username":"kim","name":"K","password":"x"}`, "invalid", 422},
 	} {
 		expect(t, name, call(t, s, admin, "POST", localUsers, tt.body), tt.status, tt.code)
@@ -600,13 +597,11 @@ func TestManageLocalUsers(t *testing.T) {
 		{`{"name":"Jane D"}`, "", 200, 0, `"name":"Jane D"`},
 		{`{"email":"j@example.org"}`, "", 200, 1, `"email":"j@example.org"`},
 		{`{"email":null}`, "", 200, 1, `"email":null`},
-		{`{"same_person":null}`, "", 200, 1, `"same_person":null`},
-		{fmt.Sprintf(`{"same_person":%q}`, ada), "", 200, 1, `"same_person":{"id":"` + ada},
 		{`{"blocked":true}`, "", 200, 1, `"blocked":true`},
 		{`{"blocked":true}`, "", 200, 0, `"blocked":true`},
 		{`{"blocked":false,"name":"Jane"}`, "", 200, 2, `"blocked":false`},
 		{`{}`, "invalid", 422, 0, ""}, {`{"email":""}`, "invalid", 422, 0, ""}, {`{"email":1}`, "invalid", 422, 0, ""},
-		{`{"username":"kim"}`, "invalid", 422, 0, ""}, {fmt.Sprintf(`{"same_person":%q}`, robot), "invalid", 422, 0, ""},
+		{`{"username":"kim"}`, "invalid", 422, 0, ""}, {`{"same_person":null}`, "invalid", 422, 0, ""},
 	} {
 		before := count()
 		a := call(t, s, admin, "PATCH", path, tt.body)

@@ -287,10 +287,9 @@ func LockFile(ctx context.Context, tx pgx.Tx, u User, submission string) (User, 
 }
 
 // OwnUpload reports whether a release needs submissions:release-own: the user has uploaded the file, also with another
-// account of theirs or one with the same email address, or is responsible for the service account that did. If a token did
-// not name the groups, a group that it could have named counts too: otherwise leaving out the claim would be a way around
-// the rule. A file from a source that is not in use counts for everybody, and every file for a user whose own account there
-// is not in use. It is only known for a user with SubmissionsRelease.
+// account with the same email address, or is responsible for the service account that did. If a token did not name the
+// groups, a group that it could have named counts too: otherwise leaving out the claim would be a way around the rule. A
+// file from a source that is not in use counts for everybody. It is only known for a user with SubmissionsRelease.
 func (u User) OwnUpload(f File) bool { return u.WhyOwn(f) != "" }
 
 // Own is why a file counts as an own upload. More reasons can follow.
@@ -298,31 +297,21 @@ type Own string
 
 // The reasons, or empty if it does not count.
 const (
-	OwnAccount    Own = "account"                       // the user uploaded it, also through another account or a service account
-	OwnAddress    Own = "same_address"                  // an account with the same email address did, see otherAccounts
-	OwnSource     Own = "source_not_in_use"             // see Away
-	OwnUnclear    Own = "service_account_not_confirmed" // see Confirm
-	OwnUnknown    Own = "no_address"                    // see person
-	OwnConnection Own = "connection_not_in_use"         // see unknownUntil
+	OwnAccount Own = "account"                       // the user uploaded it, also through a service account
+	OwnAddress Own = "same_address"                  // an account with the same email address did, see otherAccounts
+	OwnSource  Own = "source_not_in_use"             // see Away
+	OwnUnclear Own = "service_account_not_confirmed" // see Confirm
+	OwnUnknown Own = "no_address"                    // see person
 )
 
-// unknownUntil is about a user whose newest connection is with an account from a source that is not in use. They can have
-// another account there now, and nobody knows which one, so every file from before this time can be their own. A newer
-// connection says which one it is. Without such a connection, it is the zero time. An email address is no connection: after a
-// change of the provider, most people have an old account with theirs.
-func (u User) unknownUntil() (until time.Time) {
-	if len(u.accounts) > 0 && u.accounts[0].Away && !u.accounts[0].SameAddress {
-		until = u.accounts[0].Until
-	}
-	return until
-}
+// NoAddress reports whether the user has no email address, and that matters for own uploads. It is only known for a user with
+// SubmissionsRelease.
+func (u User) NoAddress() bool { return u.noAddress }
 
-// canBeAnother reports whether one of the people of the file can be this user, with an account from another source.
+// canBeAnother reports whether one of the people of the file can be this user, with an account from another source. See person.
 func (u User) canBeAnother(f File) bool {
-	return slices.ContainsFunc(append([]account{{Since: always, Until: never, origin: u.origin}}, u.accounts...), func(a account) bool {
-		return a.Source != "" && a.counts(f.CreatedAt) && slices.ContainsFunc(f.Origins, func(o string) bool {
-			return o[1:] != a.Source && (a.NoAddress || o[0] == '-')
-		})
+	return slices.ContainsFunc(f.Origins, func(o string) bool {
+		return (u.noAddress || o[0] == '-') && !slices.Contains(u.sources, o[1:])
 	})
 }
 
@@ -334,24 +323,17 @@ func (u User) WhyOwn(f File) Own {
 	own := func(id string, groups, unknown []string) bool {
 		return f.Uploader == id || slices.Contains(f.ResponsibleUsers, id) || overlap(f.ResponsibleGroups, groups) || overlap(f.ResponsibleSources, unknown)
 	}
-	connected := func(sameAddress bool) bool {
-		return slices.ContainsFunc(u.accounts, func(a account) bool {
-			return a.SameAddress == sameAddress && a.counts(f.CreatedAt) && own(a.ID, a.Groups, a.Unknown)
-		})
-	}
 	switch {
-	case own(u.ID, slices.Concat(u.Groups, u.missing), u.unknown), connected(false):
+	case own(u.ID, slices.Concat(u.Groups, u.missing), u.unknown):
 		return OwnAccount
 	case f.SourceAway: // before the address: nobody without the role can release it, not only this user
 		return OwnSource
 	case f.Unconfirmed:
 		return OwnUnclear
-	case connected(true):
+	case slices.ContainsFunc(u.accounts, func(a account) bool { return own(a.ID, a.Groups, a.Unknown) }):
 		return OwnAddress
 	case u.canBeAnother(f):
 		return OwnUnknown
-	case f.CreatedAt.Before(u.unknownUntil()):
-		return OwnConnection
 	}
 	return ""
 }
@@ -376,64 +358,39 @@ func (u User) WhereReleasableJoined(args pgx.NamedArgs) string {
 	if own == "true" {
 		return where
 	}
-	others := "NOT " + away // that they are not own uploads
-	if until := u.unknownUntil(); !until.IsZero() {
-		args["access_unknown_until"] = until
-		others += " AND s.created_at >= @access_unknown_until"
+	p := u.all()
+	args["access_users"], args["access_groups"] = p.users, p.groups
+	others := "NOT " + away + ` AND NOT (
+		s.uploader = ANY (@access_users::text[]) OR s.responsible_users && @access_users::text[] OR s.responsible_groups && @access_groups::text[]
+		OR ` + ofAccount("responsible_users") + ` && @access_users::text[] OR ` + ofAccount("responsible_groups") + ` && @access_groups::text[]` // that they are not own uploads
+	if len(p.unknown) > 0 {
+		args["access_unknown"] = p.unknown
+		others += " OR EXISTS (SELECT" + directoryGroups + " AND " + sourceOf("g") + " = ANY (@access_unknown::text[]))"
 	}
-	for i, p := range u.people() {
-		n := strconv.Itoa(i)
-		args["access_since"+n], args["access_until"+n], args["access_users"+n], args["access_groups"+n] = p.since, p.until, p.users, p.groups
-		users, groups := "@access_users"+n+"::text[]", "@access_groups"+n+"::text[]"
-		others += ` AND NOT (s.created_at >= @access_since` + n + ` AND s.created_at < @access_until` + n + ` AND (
-			s.uploader = ANY (` + users + `) OR s.responsible_users && ` + users + ` OR s.responsible_groups && ` + groups + `
-			OR ` + ofAccount("responsible_users") + ` && ` + users + ` OR ` + ofAccount("responsible_groups") + ` && ` + groups
-		if len(p.unknown) > 0 {
-			args["access_unknown"+n] = p.unknown
-			others += " OR EXISTS (SELECT" + directoryGroups + " AND " + sourceOf("g") + " = ANY (@access_unknown" + n + "::text[]))"
-		}
-		if len(p.sources) > 0 {
-			args["access_sources"+n], args["access_silent"+n] = p.sources, p.noAddress
-			others += ` OR ` + person(fromSource+` AND (w.issuer <> ANY (@access_silent`+n+`::text[]) OR w.issuer <> ANY (@access_sources`+n+`::text[]) AND `+noAddress+`)`)
-		}
-		others += "))"
+	args["access_sources"] = u.sources
+	fits := noAddress
+	if u.noAddress {
+		fits = fromSource
 	}
+	others += " OR " + person(fits+" AND w.issuer <> ALL (@access_sources::text[])") + ")"
 	if own != "(false)" {
 		others = "(" + own + " OR (" + others + "))"
 	}
 	return "(" + where + " AND " + others + ")"
 }
 
-// people is what WhyOwn asks for one account after the other, for a list: the accounts of this person with all their
-// groups. Those that count for the same uploads are together, because a list compares each file with each of these.
-func (u User) people() (all []people) {
-	accounts := append([]account{{ID: u.ID, Groups: slices.Concat(u.Groups, u.missing), Unknown: u.unknown, Since: always, Until: never, origin: u.origin}}, u.accounts...)
-	for _, a := range accounts {
-		i := slices.IndexFunc(all, func(p people) bool { return p.since.Equal(a.Since) && p.until.Equal(a.Until) })
-		if i < 0 {
-			i, all = len(all), append(all, people{since: a.Since, until: a.Until, groups: []string{}, noAddress: []string{}}) // not null, or nothing would match
-		}
-		all[i].users, all[i].groups = append(all[i].users, a.ID), append(all[i].groups, a.Groups...)
-		all[i].unknown = append(all[i].unknown, a.Unknown...)
-		if a.Source != "" && !slices.Contains(all[i].sources, a.Source) {
-			all[i].sources = append(all[i].sources, a.Source)
-		}
-		if a.Source != "" && a.NoAddress && !slices.Contains(all[i].noAddress, a.Source) {
-			all[i].noAddress = append(all[i].noAddress, a.Source)
-		}
-	}
-	for i := range all {
-		slices.Sort(all[i].users)
-		slices.Sort(all[i].groups)
-		all[i].users, all[i].groups = slices.Compact(all[i].users), slices.Compact(all[i].groups)
-	}
-	return all
-}
+// allAccounts is what WhyOwn asks for one account after the other, for a list: all accounts of this person with all their groups.
+type allAccounts struct{ users, groups, unknown []string }
 
-type people struct {
-	since, until           time.Time
-	users, groups, unknown []string
-	sources, noAddress     []string // of the accounts, see origin
+func (u User) all() allAccounts {
+	all := allAccounts{users: []string{u.ID}, groups: []string{}, unknown: slices.Clone(u.unknown)} // no list is null, or nothing would match
+	all.groups = append(append(all.groups, u.Groups...), u.missing...)
+	for _, a := range u.accounts {
+		all.users, all.groups, all.unknown = append(all.users, a.ID), append(all.groups, a.Groups...), append(all.unknown, a.Unknown...)
+	}
+	slices.Sort(all.groups)
+	all.groups = slices.Compact(all.groups)
+	return all
 }
 
 // CanOn reports whether the user has at least one of the permissions for this file. If not, the file does not exist for

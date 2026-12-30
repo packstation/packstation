@@ -110,10 +110,6 @@ func (f file) away() bool { return f.own() && f.OwnReason == "source_not_in_use"
 // the service account.
 func (f file) unclear() bool { return f.own() && f.OwnReason == "service_account_not_confirmed" }
 
-// unconnected reports whether it counts as an own upload because nobody knows which account at the identity provider is
-// that of the person who asks.
-func (f file) unconnected() bool { return f.own() && f.OwnReason == "connection_not_in_use" }
-
 // shared reports whether it counts as an own upload because an account with the same email address uploaded it.
 func (f file) shared() bool { return f.own() && f.OwnReason == "same_address" }
 
@@ -123,7 +119,7 @@ func (f file) unknown() bool { return f.own() && f.OwnReason == "no_address" }
 
 // mine reports whether it is known to be an upload of the person who asks.
 func (f file) mine() bool {
-	return f.own() && !f.away() && !f.unclear() && !f.shared() && !f.unknown() && !f.unconnected()
+	return f.own() && !f.away() && !f.unclear() && !f.shared() && !f.unknown()
 }
 
 // whyNot says why an own upload was refused.
@@ -135,13 +131,9 @@ func (f file) whyNot(what string) string {
 		return "it belongs to an account with your email address, so someone else has to " + what
 	case f.unknown():
 		return "an email address is missing for the uploader or for you, so someone else has to " + what
-	case f.unconnected():
-		return needsConnection + what
 	}
 	return "this counts as your own upload"
 }
-
-const needsConnection = "an admin has to connect your new account before you can "
 
 // NotMine says what is needed for a file that counts as an own upload although it is not known to be one. It is empty for others.
 func (p filePage) NotMine() string {
@@ -208,8 +200,6 @@ func (p filePage) Risk() string {
 		return "The file belongs to an account with your email address"
 	case p.unknown():
 		return "An email address is missing for the uploader or for you"
-	case p.unconnected():
-		return "The identity provider of your other account was removed or changed"
 	}
 	return ""
 }

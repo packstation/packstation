@@ -238,7 +238,7 @@ form[inert] { animation: locked 0s 300ms forwards; }
 /* Notices: outlined in the state's colour, text in ink. */
 .notice { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-2xs) var(--space-sm); padding: var(--space-md); border: 1px solid currentColor; }
 .notice .icon { margin-top: 2px; }
-.notice > div { display: grid; gap: var(--space-xs); color: var(--color-ink); }
+.notice > div { display: grid; gap: var(--space-xs); color: var(--color-ink); overflow-wrap: anywhere; }
 .notice strong { font-weight: 500; }
 .restoring { border-bottom: 1px solid currentColor; background: var(--color-paper-2); }
 .restoring .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-lg); padding-block: var(--space-xs); }
@@ -565,10 +565,10 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .token.whole { word-break: break-all; }
 
 /* What belongs to a choice shows only with it. */
-.for-user, .for-releaser, .for-admin, .for-security_officer, .for-some, .for-same { display: none; }
+.for-user, .for-releaser, .for-admin, .for-security_officer, .for-some { display: none; }
 .form:has([name='kind'][value='user']:checked) .for-group { display: none; }
 .kinds:has([value='directory']:checked) .if-local, .kinds:not(:has([value='directory']:checked)) .if-directory { display: none; }
-.form:has([name='kind'][value='user']:checked) .for-user, .form:has([name='limit'][value='some']:checked) .for-some, .form:has([name='same'][value='yes']:checked) .for-same { display: block; }
+.form:has([name='kind'][value='user']:checked) .for-user, .form:has([name='limit'][value='some']:checked) .for-some { display: block; }
 .form:has([name='role'][value='releaser']:checked) .for-releaser, .form:has([name='role'][value='admin']:checked) .for-admin, .form:has([name='role'][value='security_officer']:checked) .for-security_officer { display: grid; }
 .form:has([name='kind'][value='user']:checked):has(.for-user [data-service]) .under { display: none; }
 
@@ -618,7 +618,6 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .asks .two { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-md); }
 .asks .field { align-content: start; }
 .asks legend { font-weight: 400; margin-bottom: var(--space-2xs); }
-.asks .for-same { margin-top: var(--space-xs); }
 /* The options push the rest down, because a dialog would cut them off. */
 .asks .find .options { position: static; max-height: 11rem; border-top: 0; }
 dialog.large { width: min(560px, calc(100% - 32px)); }

@@ -91,50 +91,6 @@ func TestReleaseAfterAnotherProvider(t *testing.T) {
 	}
 }
 
-// A user whose connected account is not in use needs the role for own uploads for each file. Others do not.
-func TestReleaseWithAnOldConnection(t *testing.T) {
-	s := newScanning(t)
-	s.grant("self_release", "self", "")
-	s.reasonOptional()
-	id := s.waiting("CLEAN")
-	paused, _ := s.publish("paused", "data", toStaff, noReason)
-	s.exec("UPDATE releases SET status = 'paused' WHERE id = $1", paused)
-	bob, old := s.user("bob:leads"), s.user("old:staff")
-	s.replaced(old)
-	s.exec("INSERT INTO local_users (user_id, password, secret) VALUES ($1, 'x', 'x')", bob)
-	s.exec("INSERT INTO same_persons (local_user, user_id, since) VALUES ($1, $2, now())", bob, old)
-
-	if f := s.read("bob:leads", id); f["own_upload"] != true || f["own_upload_reason"] != "connection_not_in_use" {
-		t.Errorf("%v %v", f["own_upload"], f["own_upload_reason"])
-	}
-	if f := s.read("eve:leads", id); f["own_upload"] != false {
-		t.Errorf("somebody else: %v %v", f["own_upload"], f["own_upload_reason"])
-	}
-	for who, want := range map[string]int{"bob:leads": 0, "eve:leads": 1, "bob:leads,self": 1} {
-		if n := len(call(t, s, who, "GET", "/api/v1/submissions?releasable=true&state=PENDING_RELEASE", "").items()); n != want {
-			t.Errorf("%s can release %d files, want %d", who, n, want)
-		}
-	}
-	a := s.release("bob:leads", id, toStaff, `,"reason":"Checked"`)
-	expect(t, "release", a, 403, "own_upload")
-	if !strings.Contains(a.Body.String(), "Ask an admin to connect your new account.") {
-		t.Errorf("release: %s", a.Body)
-	}
-	event := call(t, s, admin, "GET", "/api/v1/events?result=refused&submission_id="+id+"&limit=1", "").items()[0].(map[string]any)
-	if fmt.Sprint(event["details"]) != "map[own_upload:true own_upload_reason:connection_not_in_use]" {
-		t.Errorf("event %v", event)
-	}
-	confirm := func(who string) answer {
-		return call(t, s, who, "POST", releases+"/"+paused+"/confirm", `{"reason":"Checked"}`)
-	}
-	expect(t, "confirm", confirm("bob:leads"), 403, "own_upload")
-	expect(t, "confirm with the role", confirm("bob:leads,self"), 200, "")
-	if a := s.release("bob:leads,self", id, toStaff, noReason); a.Code != 422 || fieldsOf(a) != "reason" {
-		t.Errorf("without a reason: %d %s", a.Code, a.Body)
-	}
-	expect(t, "with the role and a reason", s.release("bob:leads,self", id, toStaff, `,"reason":"Checked"`), 202, "")
-}
-
 // No rule releases such a file.
 func TestNoAutomaticReleaseAfterAnotherProvider(t *testing.T) {
 	s := newScanning(t)

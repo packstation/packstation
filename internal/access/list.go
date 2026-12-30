@@ -30,7 +30,7 @@ type ListedUser struct {
 	UsedAt   *time.Time `json:"last_used_at"`
 	GroupsAt *time.Time `json:"groups_as_of"`
 	Grants   []Grant    `json:"grants"`
-	Accounts []Person   `json:"other_accounts"`
+	SameAddress
 }
 
 // UserFilter says which users to return. An empty field leaves nobody out.
@@ -149,12 +149,12 @@ func ListUsers(ctx context.Context, db *pgxpool.Pool, f UserFilter, after *UserP
 		for i := range list {
 			ids[i] = list[i].ID
 		}
-		accounts, err := connected(ctx, tx, ids)
+		accounts, err := withSameAddress(ctx, tx, ids)
 		if err != nil {
 			return err
 		}
 		for i := range list {
-			list[i].Grants, list[i].Accounts = grants[i], append([]Person{}, accounts[ids[i]]...)
+			list[i].Grants, list[i].SameAddress = grants[i], accounts[ids[i]]
 		}
 		return nil
 	})
