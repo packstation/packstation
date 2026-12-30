@@ -516,6 +516,7 @@ CREATE TABLE audit_events (
 );
 CREATE INDEX ON audit_events (time, seq);
 CREATE INDEX ON audit_events (actor_id, time, seq);
+CREATE INDEX ON audit_events (action, time, seq);
 CREATE INDEX ON audit_events (time, seq) WHERE result <> 'ok'; -- only a few of all events
 CREATE INDEX ON audit_events (submission_id, seq);
 CREATE INDEX ON audit_events (release_id) WHERE release_id IS NOT NULL;

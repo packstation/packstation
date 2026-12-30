@@ -162,6 +162,50 @@ func TestExportSkipsNothing(t *testing.T) {
 	}
 }
 
+// A rare action must not take longer than a common one: the list must not go through all events to find it.
+func TestListByActionReadsOnlyItsEvents(t *testing.T) {
+	db := dbtest.New(t)
+	dbtest.AsOwner(t, db, `INSERT INTO audit_events (id, time, actor_type, action, result, reason, correlation_id)
+		SELECT 'evt_' || n, now() - n * interval '1 minute', 'system', CASE WHEN n % 5000 = 0 THEN 'test.rare' ELSE 'test.common' END, 'ok', n::text, 'c1' FROM generate_series(1, 20000) n`)
+	dbtest.AsOwner(t, db, "ANALYZE audit_events")
+	cfg := db.Config()
+	cfg.MaxConns = 1 // the one that counts what it reads
+	one, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer one.Close()
+	read := func() (n int) {
+		t.Helper()
+		if _, err := one.Exec(t.Context(), "SELECT pg_stat_force_next_flush()"); err != nil {
+			t.Fatal(err)
+		}
+		if err := one.QueryRow(t.Context(), "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_user_tables WHERE relname = 'audit_events'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for action, want := range map[string]string{"test.rare": "5000 10000 | 15000 20000 | ", "test.common": "1 2 | 3 4 | 5 6", "test.none": " |  | "} {
+		var pages []string
+		var after *audit.Position
+		before := read()
+		for range 3 {
+			events, err := audit.List(t.Context(), one, audit.Filter{Action: action}, after, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var page []string
+			for _, e := range events {
+				page, after = append(page, e.Reason), new(e.Position())
+			}
+			pages = append(pages, strings.Join(page, " "))
+		}
+		if got, n := strings.Join(pages, " | "), read()-before; got != want || n > 20 {
+			t.Errorf("%s: %q after reading %d events, want %q", action, got, n, want)
+		}
+	}
+}
+
 func TestExportKeepsWhatItCannotWrite(t *testing.T) {
 	db := dbtest.New(t)
 	if err := audit.Record(t.Context(), db, event("kept")); err != nil {
