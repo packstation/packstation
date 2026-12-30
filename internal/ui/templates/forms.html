@@ -26,8 +26,11 @@
 {{define "ask-worker"}}<dialog open id="question" aria-labelledby="question-h" data-from="add"><form class="stack asks" method="post" action="/workers/new" novalidate><h2 id="question-h">Add a worker</h2>
 <div class="field"><label for="name">Name</label><input class="input value" id="name" name="name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" value="{{.Name}}"{{if .NameError}} aria-invalid="true" aria-describedby="name-error"{{end}}{{if or .NameError (not .Mistakes)}} autofocus{{end}}>
 {{with .NameError}}<span class="error" id="name-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
-<div class="field"><label for="scanners">Scanners</label><input class="input value" id="scanners" name="scanners" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="1400" value="{{.Scanners}}" aria-describedby="scanners-help{{if .ScannersError}} scanners-error" aria-invalid="true" autofocus="{{end}}"><span class="help" id="scanners-help">As in the policy, separated by commas. Cannot be changed later.</span>
-{{with .ScannersError}}<span class="error" id="scanners-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+<div class="field"><label for="scanner">Scanner</label><select class="input" id="scanner" name="scanner" aria-describedby="scanner-help{{if .ScannerError}} scanner-error" aria-invalid="true" autofocus="{{end}}">
+{{- range .Known}}<option value="{{.ID}}"{{if eq .ID $.Scanner}} selected{{end}}>{{.Name}}</option>{{end}}<option value="custom"{{if eq .Scanner "custom"}} selected{{end}}>Custom</option></select><span class="help" id="scanner-help">Cannot be changed later</span>
+{{with .ScannerError}}<span class="error" id="scanner-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
+<div class="field for-custom"><label for="custom">Name of the scanner</label><input class="input value" id="custom" name="custom" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" value="{{.Custom}}" aria-required="true" aria-describedby="custom-help{{if .CustomError}} custom-error" aria-invalid="true" autofocus="{{end}}"><span class="help" id="custom-help">As in the policy</span>
+{{with .CustomError}}<span class="error" id="custom-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
 <div class="row"><button class="btn btn-primary" type="submit">Get join token</button><a class="btn" href="/workers" data-close>Back</a></div></form></dialog>{{end}}
 
 {{define "last-day"}}{{if .Expired}}<span class="state t-closed">{{template "icon" "clock"}}Expired, {{until .ExpiresAt}}</span>{{else if .ExpiresAt}}<span>{{until .ExpiresAt}}</span>{{else}}<span>No end</span>{{end}}{{end}}

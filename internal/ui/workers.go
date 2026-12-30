@@ -1,10 +1,10 @@
 package ui
 
 import (
+	"cmp"
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -172,6 +172,7 @@ type joinToken struct {
 	ID, Name string    // of the worker
 	Value    string    `json:"value"`
 	End      time.Time `json:"expires_at"`
+	Within   string    `json:"-"` // how long it works. The end alone can look over, because it is in the zone of the server.
 }
 
 type workersPage struct {
@@ -218,6 +219,7 @@ func (u *ui) drawWorkers(v *visit, status int, page workersPage) error {
 
 // showJoinToken answers with the only page that has the value, so it has to come even if the list does not.
 func (u *ui) showJoinToken(v *visit, t *joinToken) error {
+	t.Within = period(t.End.Sub(u.Now()).Round(time.Minute))
 	if err := u.drawWorkers(v, http.StatusOK, workersPage{Shown: t}); err != nil {
 		u.Log.Warn("page after a new join token", "error", err)
 		return v.show(http.StatusOK, "workers", "Workers", workersPage{listing: v.list(workersPath, "", ""), Shown: t, Alone: true})
@@ -225,15 +227,34 @@ func (u *ui) showJoinToken(v *visit, t *joinToken) error {
 	return nil
 }
 
+// knownScanner is a scanner with a worker of its own in Packstation. ID is its name in the policy.
+type knownScanner struct{ ID, Name string }
+
+func knownScanners() []knownScanner { return []knownScanner{{"clamav", "ClamAV"}} }
+
+// customScanner is the choice for all other scanners. Their name is in a field of its own.
+const customScanner = "custom"
+
 type workerForm struct {
-	Name, NameError         string
-	Scanners, ScannersError string
+	Name, NameError       string
+	Scanner, ScannerError string // the ID of a known one, or customScanner
+	Custom, CustomError   string
+}
+
+func (f *workerForm) Known() []knownScanner { return knownScanners() }
+
+// scanner returns its name in the policy. What stands in the field for a custom one counts only with that choice.
+func (f *workerForm) scanner() string {
+	if f.Scanner == customScanner {
+		return f.Custom
+	}
+	return f.Scanner
 }
 
 // Mistakes lists what is wrong, in the order of the fields.
 func (f *workerForm) Mistakes() []Mistake {
 	var all []Mistake
-	for _, m := range []Mistake{{"name", f.NameError}, {"scanners", f.ScannersError}} {
+	for _, m := range []Mistake{{"name", f.NameError}, {"scanner", f.ScannerError}, {"custom", f.CustomError}} {
 		if m.Text != "" {
 			all = append(all, m)
 		}
@@ -245,7 +266,7 @@ func (u *ui) showWorkerForm(v *visit) error {
 	if !u.Workers {
 		return v.goTo("/workers")
 	}
-	return u.drawWorkers(v, http.StatusOK, workersPage{Add: &workerForm{Scanners: "clamav"}})
+	return u.drawWorkers(v, http.StatusOK, workersPage{Add: &workerForm{Scanner: knownScanners()[0].ID}})
 }
 
 func (u *ui) addWorker(v *visit) error {
@@ -253,19 +274,24 @@ func (u *ui) addWorker(v *visit) error {
 	if err != nil {
 		return err
 	}
-	f := &workerForm{Name: strings.TrimSpace(in.Get("name")), Scanners: strings.TrimSpace(in.Get("scanners"))}
+	f := &workerForm{Name: strings.TrimSpace(in.Get("name")), Scanner: in.Get("scanner"), Custom: strings.TrimSpace(in.Get("custom"))}
 	again := func(status int) error { return u.drawWorkers(v, status, workersPage{Add: f}) }
-	scanners := []string{}
-	for s := range strings.SplitSeq(f.Scanners, ",") {
-		if s = strings.TrimSpace(s); s != "" && !slices.Contains(scanners, s) {
-			scanners = append(scanners, s)
-		}
-	}
 	if f.Name == "" {
 		f.NameError = "Enter a name"
 	}
-	if len(scanners) == 0 {
-		f.ScannersError = "Enter a scanner"
+	switch {
+	case f.Scanner == customScanner:
+		if f.Custom == "" {
+			f.CustomError = "Enter the name of the scanner"
+		}
+		// The results of both would count as those of the same scanner.
+		for _, k := range f.Known() {
+			if strings.EqualFold(f.Custom, k.ID) || strings.EqualFold(f.Custom, k.Name) {
+				f.CustomError = k.Name + " is in the list above"
+			}
+		}
+	case !slices.ContainsFunc(f.Known(), func(k knownScanner) bool { return k.ID == f.Scanner }):
+		f.ScannerError = "Choose a scanner"
 	}
 	if len(f.Mistakes()) > 0 {
 		return again(http.StatusUnprocessableEntity)
@@ -275,7 +301,7 @@ func (u *ui) addWorker(v *visit) error {
 		worker
 		Token joinToken `json:"join_token"`
 	}
-	err = v.call(http.MethodPost, "/api/v1/components", map[string]any{"kind": "worker", "name": f.Name, "scanners": scanners}, &added)
+	err = v.call(http.MethodPost, "/api/v1/components", map[string]any{"kind": "worker", "name": f.Name, "scanners": []string{f.scanner()}}, &added)
 	if err == nil {
 		added.Token.ID, added.Token.Name = added.ID, added.Name
 		return u.showJoinToken(v, &added.Token)
@@ -285,12 +311,11 @@ func (u *ui) addWorker(v *visit) error {
 		return again(http.StatusConflict)
 	}
 	wrong := invalidFields(err)
-	f.NameError, f.ScannersError = wrong["name"], wrong["scanners"]
-	for i, s := range scanners {
-		if wrong["scanners["+strconv.Itoa(i)+"]"] != "" {
-			f.ScannersError = `Not a scanner name: "` + visible(s) + `"`
-			break
-		}
+	f.NameError = wrong["name"]
+	if text := cmp.Or(wrong["scanners[0]"], wrong["scanners"]); f.Scanner == customScanner {
+		f.CustomError = text
+	} else {
+		f.ScannerError = text
 	}
 	if len(f.Mistakes()) == 0 {
 		return err
