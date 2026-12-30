@@ -37,8 +37,8 @@ In the form of **Assign Role**:
 
 - **Group** finds groups by name or display name. For a group that isn't in Packstation yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
 - **User** finds users who have signed in at least once, and service accounts.
-- **Release own uploads too** is available for `releaser` and `admin`. It grants `self_release` as a second grant with the same expiry. Clearing the check box of a group or user that has `self_release` revokes it.
-- **Allow automatic releases** is available for `security_officer`. It grants `automatic_release` in the same way.
+- **Own uploads** is available for `releaser` and `admin`. It grants `self_release` as a second grant with the same expiry. Clearing the check box of a group or user that has `self_release` revokes it.
+- **Automatic releases** is available for `security_officer`. It grants `automatic_release` in the same way.
 - **Uploads from** [limits a releaser](#limit-a-releaser) to the files of certain groups or users.
 - **Last day** is the last day on which the grant is valid, in the zone of `ui.timeZone`.
 
