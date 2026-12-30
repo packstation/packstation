@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -553,6 +554,45 @@ func TestReasonOfAReleaseIsHidden(t *testing.T) {
 	look("released", true)
 	step(id, workflow.Revoked, "user", secret) // the uploader has to know why
 	look("revoked", false)
+}
+
+// The setting counts for the answer, for an upload and for the cleanup.
+func TestUploadTimeout(t *testing.T) {
+	u := newContent(t)
+	ada := text(call(t, u, "ada:staff", "GET", "/api/v1/me", ""), "id")
+	for _, tt := range []struct {
+		id, age string
+		timeout time.Duration
+		late    bool
+	}{
+		{"sub_short", "1 minute", 5 * time.Minute, false}, {"sub_shortlate", "6 minutes", 5 * time.Minute, true},
+		{"sub_long", "11 hours 50 minutes", 12 * time.Hour, false}, {"sub_longlate", "12 hours 1 minute", 12 * time.Hour, true},
+	} {
+		u.files.Timeout = tt.timeout
+		insertOld(t, u.db, tt.id, ada, tt.age, "RECEIVING")
+		a := call(t, u, "ada:staff", "GET", submissions+"/"+tt.id, "")
+		var s struct {
+			CreatedAt time.Time `json:"created_at"`
+			Upload    struct {
+				ExpiresAt time.Time `json:"expires_at"`
+			}
+		}
+		if err := json.Unmarshal(a.Body.Bytes(), &s); err != nil || s.CreatedAt.IsZero() || !s.Upload.ExpiresAt.Equal(s.CreatedAt.Add(tt.timeout)) {
+			t.Errorf("%s: %v, %s", tt.id, err, a.Body)
+		}
+		status, code, cancelled := 200, "", 0
+		if tt.late {
+			status, code, cancelled = 409, "state_conflict", 1
+		}
+		expect(t, tt.id, call(t, u, "ada:staff", "PUT", contentOf(tt.id), "x"), status, code)
+		insertOld(t, u.db, tt.id+"2", ada, tt.age, "RECEIVING")
+		if tt.late {
+			cancelled++ // the first one too
+		}
+		if n, err := u.files.CancelLate(t.Context()); n != cancelled || err != nil {
+			t.Errorf("%s: cancelled %d, %v, want %d", tt.id, n, err, cancelled)
+		}
+	}
 }
 
 func TestLateUploadsAreCancelled(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// OrphanAge is how old a file without a record has to be. No upload and no copy takes this long.
+	// OrphanAge is how old a file without a record has to be. No upload and no copy takes this long: uploads.timeout is at most 12h.
 	OrphanAge  = 24 * time.Hour
 	maxOrphans = 100 // more of them mean that something is wrong with the database, and not with the files
 

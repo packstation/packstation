@@ -57,7 +57,7 @@ type Content struct {
 }
 
 // Receive stores the bytes of a submission. change runs its argument in a transaction, after it has checked again what
-// user may do: an upload can take an hour. The error is one of those above, a *LimitError, workflow.ErrNotAllowed if
+// user may do: an upload can take hours. The error is one of those above, a *LimitError, workflow.ErrNotAllowed if
 // the submission has gone on, or what change returns.
 func (m *Submissions) Receive(ctx context.Context, user access.User, id string, c Content, by audit.Source, change func(func(tx pgx.Tx) error) error) (s Submission, err error) {
 	var state workflow.State
@@ -65,7 +65,7 @@ func (m *Submissions) Receive(ctx context.Context, user access.User, id string, 
 	if err := m.DB.QueryRow(ctx, "SELECT state, created_at FROM submissions WHERE id = $1", id).Scan(&state, &created); err != nil {
 		return Submission{}, fmt.Errorf("receive file: %w", err)
 	}
-	ends := created.Add(UploadTime)
+	ends := created.Add(m.Timeout)
 	switch {
 	case state != workflow.Receiving:
 		return Submission{}, workflow.ErrNotAllowed

@@ -28,8 +28,6 @@ import (
 )
 
 const (
-	// UploadTime is how long after its creation the bytes of a submission have to be complete.
-	UploadTime = time.Hour
 	// MaxAudience is how many users, and how many groups, can be named.
 	MaxAudience = 100
 	// CurrentTime is how long after its end a submission or a release is still current.
@@ -71,6 +69,7 @@ type Submissions struct {
 	MaxRunningPerUser int64
 	MaxUserBytes      int64         // in quarantine, of one user
 	MaxTotalBytes     int64         // in quarantine; 0: no limit
+	Timeout           time.Duration // how long after its creation the bytes of a submission have to be complete
 	KeepFinished      time.Duration // how long the bytes stay after a submission has ended, and can be released again after a release has expired
 	KeepMalware       time.Duration // the same for a file that was rejected because of malware; 0: until the next cleanup
 	KeepWaiting       time.Duration // how long a submission can wait until it is cancelled; 0: for ever
@@ -565,7 +564,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 		s.Evaluation = &v
 	}
 	if s.State == workflow.Receiving {
-		s.Upload = &Upload{"/api/v1/submissions/" + s.ID + "/content", m.MaxBytes, s.CreatedAt.Add(UploadTime)}
+		s.Upload = &Upload{"/api/v1/submissions/" + s.ID + "/content", m.MaxBytes, s.CreatedAt.Add(m.Timeout)}
 	}
 	return s, nil
 }
@@ -776,7 +775,7 @@ func (m *Submissions) CancelLate(ctx context.Context) (n int, err error) {
 			// One that is locked is just being stored or cancelled, or it is there next time
 			err := tx.QueryRow(ctx, `
 				SELECT id FROM submissions WHERE state = 'RECEIVING' AND created_at <= clock_timestamp() - make_interval(secs => $1)
-				LIMIT 1 FOR UPDATE SKIP LOCKED`, UploadTime.Seconds()).Scan(&id)
+				LIMIT 1 FOR UPDATE SKIP LOCKED`, m.Timeout.Seconds()).Scan(&id)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errNone
 			}
