@@ -65,3 +65,7 @@ updates:
     groups:
       release:
         patterns: ["*"]
+    ignore:
+      # Needs Node.js 26, and no longer finds every breaking change that the current version finds.
+      - dependency-name: "@semantic-release/commit-analyzer"
+        update-types: ["version-update:semver-major"]

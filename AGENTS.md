@@ -11,7 +11,7 @@ make build                             # dist/packstation
 go test ./internal/worker              # one package
 make test-db PKG=./internal/server     # one package that needs PostgreSQL (uses Podman)
 make lint
-make check                             # code checks and tests of CI (uses Podman, takes long)
+make check                             # code checks and most tests (uses Podman, takes long)
 make dev                               # run it on https://localhost:8080
 ```
 

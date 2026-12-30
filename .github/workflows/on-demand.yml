@@ -1,16 +1,22 @@
 name: Checks on demand
 
 # All checks at once, for a change or for several together. Push what you want to check to a branch check/<name>, and
-# delete the branch afterwards.
+# delete the branch afterwards. A pull request from a fork starts them too. One from a branch of this repository does not,
+# because it is checked on a branch check/<name> before the merge.
 on:
   push:
     branches: ["check/**"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
+# A new push stops the run before it. The ref of a pull request is refs/pull/<number>/merge, so it never stops the run of
+# a branch.
 concurrency:
   group: on-demand-${{ github.ref }}
   cancel-in-progress: true
 
+# The code of a fork runs here: no job gets more rights than this, a secret, or a cache.
 permissions:
   contents: read
 
@@ -18,8 +24,12 @@ jobs:
   # A target that fails does not stop the others.
   make:
     name: ${{ matrix.target }}
+    # Also true if the fork was deleted, because the name is then empty.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -51,7 +61,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: false # a branch cannot use the cache of another one
+          cache: false
       - name: install podman
         run: sudo apt-get update -qq && sudo apt-get install -y -qq podman uidmap
       - name: make
@@ -63,3 +73,30 @@ jobs:
       - name: memory
         if: always()
         run: free -m && df -h . | tail -1
+
+  # Checks without a target in the Makefile.
+  security:
+    name: macos govulncheck zizmor
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: builds on macOS
+        run: GOOS=darwin go vet ./...
+      - name: known vulnerabilities
+        if: '!cancelled()'
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      # Security linter for the workflow files. Without the upload to the Security tab it fails on a finding.
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        if: '!cancelled()'
+        with:
+          advanced-security: false

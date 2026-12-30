@@ -6,7 +6,6 @@ DIST    := dist
 GO      ?= go
 IMAGE   ?= packstation:$(VERSION)
 ENGINE  ?= podman
-# Keep in sync with .github/workflows/ci.yml.
 GOLANGCILINT_VERSION ?= v2.16.0
 
 # The race detector needs cgo, so it is skipped where there is no C compiler.
@@ -38,7 +37,7 @@ dev: build
 token:
 	@WHO="$(WHO)" scripts/token.sh
 
-## check: the code checks and tests of CI, several at a time (needs podman)
+## check: the code checks and most tests, several at a time (needs podman)
 check:
 	@$(MAKE) --no-print-directory -j4 -Otarget fmt-check tidy-check vet lint test test-db test-db-login test-s3 test-dex test-ldap test-clamav test-signatures
 	@echo "all checks passed"
