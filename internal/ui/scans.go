@@ -38,8 +38,9 @@ type result struct {
 type evaluation struct {
 	ID     string `json:"id"`
 	Reason struct {
-		Code string `json:"code"`
-		Rule string `json:"rule"`
+		Code    string `json:"code"`
+		Scanner string `json:"scanner"`
+		Rule    string `json:"rule"`
 	} `json:"reason"`
 	Policy     string     `json:"policy_version"`
 	Audience   *struct{}  `json:"audience"`
@@ -322,6 +323,15 @@ func (s scan) versions() string {
 		parts = append(parts, lasted(s.Result.FinishedAt.Sub(*t))+" old at the scan")
 	}
 	return strings.Join(parts, ", ")
+}
+
+// deciding is the result that decided about the file, or the most serious one if something else decided, for example a rule.
+func (f file) deciding(all []scan) *condition {
+	found := worst(all)
+	if e := f.Evaluation; found != nil && e != nil && e.Reason.Scanner != "" && slices.Contains([]string{"malicious", "suspicious", "unknown", "unsupported"}, e.Reason.Code) {
+		*found = verdictOf(strings.ToUpper(e.Reason.Code))
+	}
+	return found
 }
 
 // worst is the most serious result, or nil if there is none.
