@@ -759,7 +759,7 @@ paths:
       operationId: searchGroups
       summary: Search or list groups
       description: Searches the names and display names of all groups that were part of a token, were granted a role, or were registered. Groups of the LDAP directory are only found if an admin has added them. Without `q`, it lists all of them, which needs `access:manage`.
-      x-permission: submissions:create or submissions:release or access:manage
+      x-permission: submissions:create or submissions:release or policy:manage or access:manage
       parameters:
         - name: q
           in: query

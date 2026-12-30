@@ -122,7 +122,7 @@ func (a *api) routes() []route {
 		{pattern: "GET /api/v1/roles/{id}", action: "role.read", handler: a.readRole, needs: []access.Permission{access.AccessManage}},
 		{pattern: "PUT /api/v1/roles/{id}", action: "role.update", query: []string{"replaces"}, handler: a.replaceRole, needs: []access.Permission{access.AccessManage}},
 		{pattern: "DELETE /api/v1/roles/{id}", action: "role.delete", handler: a.deleteRole, needs: []access.Permission{access.AccessManage}},
-		{pattern: "GET /api/v1/groups", action: "group.list", query: []string{"q", "limit", "cursor"}, handler: a.searchGroups, needs: []access.Permission{access.SubmissionsCreate, access.SubmissionsRelease, access.AccessManage}},
+		{pattern: "GET /api/v1/groups", action: "group.list", query: []string{"q", "limit", "cursor"}, handler: a.searchGroups, needs: []access.Permission{access.SubmissionsCreate, access.SubmissionsRelease, access.PolicyManage, access.AccessManage}},
 		{pattern: "POST /api/v1/groups", action: "group.create", handler: a.createGroup, needs: []access.Permission{access.AccessManage}},
 		{pattern: "GET /api/v1/directory-groups", action: "group.search_directory", query: []string{"source", "q"}, handler: a.searchDirectoryGroups, needs: []access.Permission{access.AccessManage}},
 		{pattern: "POST /api/v1/directory-test", action: "directory.test", handler: a.testDirectory, needs: []access.Permission{access.AccessManage}},
