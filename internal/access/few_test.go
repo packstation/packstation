@@ -192,7 +192,8 @@ func TestFilesInManyGroupsOfALimit(t *testing.T) {
 }
 
 // To find the files inside a limit must never read the whole table: not right after an import, when PostgreSQL has no
-// statistics yet, and not from the sixth time on, when it can use one plan for all values.
+// statistics yet, not with statistics that show a single uploader, and not from the sixth time on, when it can use one plan
+// for all values.
 func TestFilesInsideALimitComeFromAnIndex(t *testing.T) {
 	for name, tt := range map[string]struct{ files, groups int }{"small table": {1000, 0}, "many long names": {5000, 10}} {
 		t.Run(name, func(t *testing.T) {
@@ -205,25 +206,31 @@ func TestFilesInsideALimitComeFromAnIndex(t *testing.T) {
 			for i := range 30 {
 				groups, users = append(groups, fmt.Sprint("none", i)), append(users, fmt.Sprint("nobody", i))
 			}
-			tx, err := db.Begin(t.Context()) // one connection, which counts what it reads
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(t.Context()) //nolint:errcheck // it only reads
-			before := 0
-			for _, limit := range []Limit{{Groups: append(groups, "g1")}, {Users: append(users, "somebody")}, {Groups: []string{"g1"}, Users: users}} {
-				u := User{}.WithScope([]Limit{limit}, SubmissionsRead)
-				for range 10 {
-					if _, few, err := u.From(t.Context(), tx, pgx.NamedArgs{}, SubmissionsRead); err != nil || !few {
-						t.Fatal(few, err)
+			ask := func(when string) {
+				t.Helper()
+				tx, err := db.Begin(t.Context()) // one connection, which counts what it reads
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback(t.Context()) //nolint:errcheck // it only reads
+				before := 0
+				for _, limit := range []Limit{{Groups: append(groups, "g1")}, {Users: append(users, "somebody")}, {Groups: []string{"g1"}, Users: users}} {
+					u := User{}.WithScope([]Limit{limit}, SubmissionsRead)
+					for range 10 {
+						if _, few, err := u.From(t.Context(), tx, pgx.NamedArgs{}, SubmissionsRead); err != nil || !few {
+							t.Fatal(few, err)
+						}
 					}
+					var n int
+					if err := tx.QueryRow(t.Context(), "SELECT seq_scan FROM pg_stat_xact_user_tables WHERE relname = 'submissions'").Scan(&n); err != nil || n != before {
+						t.Errorf("%s statistics, %d groups and %d users: read the whole table %d times in 10 questions (%v)", when, len(limit.Groups), len(limit.Users), n-before, err)
+					}
+					before = n
 				}
-				var n int
-				if err := tx.QueryRow(t.Context(), "SELECT seq_scan FROM pg_stat_xact_user_tables WHERE relname = 'submissions'").Scan(&n); err != nil || n != before {
-					t.Errorf("%d groups and %d users: read the whole table %d times in 10 questions (%v)", len(limit.Groups), len(limit.Users), n-before, err)
-				}
-				before = n
 			}
+			ask("without")
+			dbtest.AsOwner(t, db, "ANALYZE submissions")
+			ask("with")
 		})
 	}
 }

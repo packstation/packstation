@@ -449,14 +449,15 @@ var Few = 5000
 
 // filesInside returns the files from these groups or users. isFew is false if there are more than Few, or if it had to stop
 // because the files are in very many of the groups. Each user and group is a search of its own: for several in one condition,
-// PostgreSQL adds up what it expects of each, and reads the whole table. No user may be there twice: their files would take the
-// place of others.
+// PostgreSQL adds up what it expects of each, and reads the whole table. With uploader = u, it does the same if there are few
+// uploaders: it expects many files of each, also of one without any. For BETWEEN it always expects few. No user may be there
+// twice: their files would take the place of others.
 func filesInside(ctx context.Context, db querier, groups, users []string) (ids []string, isFew bool, err error) {
 	found := map[string]struct{}{}
 	for read, size := 0, len(groups); ; {
 		some := groups[:min(size, len(groups))]
 		rows, err := db.Query(ctx, `(SELECT s.id FROM unnest($1::text[]) u CROSS JOIN LATERAL (
-				SELECT id FROM submissions WHERE uploader = u LIMIT $3) s LIMIT $3)
+				SELECT id FROM submissions WHERE uploader BETWEEN u AND u LIMIT $3) s LIMIT $3)
 			UNION ALL (SELECT s.id FROM unnest($2::text[]) g CROSS JOIN LATERAL (
 				SELECT id FROM submissions WHERE uploader_groups @> ARRAY[g] LIMIT $3) s LIMIT $3)`, database.OwnPlan, users, some, Few+1)
 		if err != nil {
