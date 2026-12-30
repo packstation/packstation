@@ -257,59 +257,6 @@ func ReadProgress(ctx context.Context, db Reader) (p Progress, err error) {
 	return p, nil
 }
 
-// WithoutWorker returns the required scanners that no registered worker has. Files wait for them.
-func (p *Policy) WithoutWorker(ctx context.Context, db Reader) (missing []string, err error) {
-	err = db.QueryRow(ctx, `
-		SELECT ARRAY(SELECT scanner FROM unnest($1::text[]) WITH ORDINALITY r (scanner, n)
-			WHERE NOT EXISTS (SELECT FROM components WHERE removed_at IS NULL AND scanner = ANY (scanners)) ORDER BY n)`, p.Scanners()).Scan(&missing)
-	if err != nil {
-		return nil, fmt.Errorf("find scanners without a worker: %w", err)
-	}
-	return missing, nil
-}
-
-// NoMalwareScanner reports whether nobody may be looking for malware: no required scanner has shown that it finds any, and one has
-// shown that it does not, or a rule releases files without a person.
-func (p *Policy) NoMalwareScanner(ctx context.Context, db interface {
-	Reader
-	component.Reader
-},
-) (bool, error) {
-	workers, err := component.All(ctx, db)
-	if err != nil {
-		return false, err
-	}
-	var now time.Time
-	if err := db.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
-		return false, fmt.Errorf("read the time: %w", err)
-	}
-	missing := p.Automatic()
-	for _, name := range p.Scanners() {
-		if finds := findsMalware(name, workers, now); finds != nil {
-			if *finds {
-				return false, nil
-			}
-			missing = true
-		}
-	}
-	return missing, nil
-}
-
-// findsMalware says what the workers in contact have said about a scanner, or all workers if none of them is. Any of them can get a
-// file, so one no is a no. Nil: nobody has said anything yet.
-func findsMalware(scanner string, workers []component.Component, now time.Time) (finds *bool) {
-	workers = slices.DeleteFunc(slices.Clone(workers), func(w component.Component) bool { return !slices.Contains(w.Scanners, scanner) })
-	if slices.ContainsFunc(workers, func(w component.Component) bool { return w.Heard(now) }) {
-		workers = slices.DeleteFunc(workers, func(w component.Component) bool { return !w.Heard(now) })
-	}
-	for _, w := range workers {
-		if said := w.Said[scanner].Malware; said != nil && (finds == nil || *finds) {
-			finds = said
-		}
-	}
-	return finds
-}
-
 // Preview is what would happen to the files that wait for a release.
 type Preview struct {
 	Outcomes      map[Outcome]int `json:"outcomes"`
