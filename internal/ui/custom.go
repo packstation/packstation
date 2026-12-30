@@ -171,6 +171,9 @@ func (u *ui) showRoleForm(v *visit) error {
 }
 
 func (u *ui) addRole(v *visit) error {
+	if !v.me.can("access:manage") {
+		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
+	}
 	in, err := v.form()
 	if err != nil {
 		return err

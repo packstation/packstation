@@ -50,12 +50,18 @@ func asAdmin(t *testing.T) (*pgxpool.Pool, func(method, path, from string, form 
 	s.StartTLS() // browsers send the session cookie only with TLS
 	t.Cleanup(s.Close)
 	hsts := time.Hour
+	users, err := local.New(db, &session.Sessions{Store: session.Database{Pool: db}, Idle: time.Hour, Max: time.Hour, Log: log, Local: true}, []byte(strings.Repeat("k", 32)), "packstation.example", time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.Config.Handler = server.Handler(server.Options{
-		DB: db, Tokens: tokens, Log: log, HSTSMaxAge: &hsts,
+		Local: users, DB: db, Tokens: tokens, Log: log, HSTSMaxAge: &hsts,
 		Browsers: &server.Browsers{PublicURL: s.URL, Providers: []server.Provider{{Browser: browser}}, Sessions: &session.Sessions{
 			Store: session.Database{Pool: db}, Idle: time.Hour, Max: time.Hour, Refreshers: map[string]session.Refresher{provider.URL: browser}, Log: log,
 		}},
-		Pages: func(api http.Handler) http.Handler { return ui.Handler(api, ui.Options{Zone: time.UTC, Log: log}) },
+		Pages: func(api http.Handler) http.Handler {
+			return ui.Handler(api, ui.Options{Zone: time.UTC, Log: log, Workers: true})
+		},
 	})
 	client := s.Client()
 	jar, err := cookiejar.New(nil)
@@ -96,10 +102,10 @@ func asAdmin(t *testing.T) (*pgxpool.Pool, func(method, path, from string, form 
 	}
 
 	_, signIn, _ := do("GET", "/access", "")
-	if signIn != "/sign-in?return_to=%2Faccess" {
+	if signIn != "/sign-in/local?return_to=%2Faccess" { // offers both ways
 		t.Fatalf("not signed in: %s", signIn)
 	}
-	_, page, _ := do("GET", signIn, "")
+	_, page, _ := do("GET", "/sign-in?return_to=%2Faccess", "")
 	code, state := provider.SignIn(t, page)
 	status, back, body := do("GET", "/sign-in/callback?"+url.Values{"code": {code}, "state": {state}, "iss": {provider.URL}}.Encode(), "")
 	if status != http.StatusSeeOther || back != s.URL+"/access" {
