@@ -2,7 +2,7 @@
 <table class="table"><caption class="vh">Roles and who has them</caption>
 <thead><tr><th scope="col" class="w-name">Who</th><th scope="col">Last day</th><th scope="col">Assigned by</th></tr></thead>
 {{range .Page}}<tbody>
-<tr class="group"><th colspan="3" scope="rowgroup">{{if .Risk}}<span class="state t-wait">{{template "icon" "warn"}}<a href="{{.Address}}">{{.Name}}</a></span>{{else}}<a href="{{.Address}}">{{.Name}}</a>{{end}}{{with .What}}<small>{{.}}</small>{{end}}</th></tr>
+<tr class="group"><th colspan="3" scope="rowgroup">{{if .Risk}}<span class="state t-wait">{{template "icon" "warn"}}<a href="{{.Address}}">{{.Name}}</a></span>{{else}}<a href="{{.Address}}">{{.Name}}</a>{{template "mark" .}}{{end}}{{with .What}}<small>{{.}}</small>{{end}}</th></tr>
 {{template "for-everyone" .}}{{range .Shown}}<tr>{{template "grant" .}}</tr>
 {{else}}{{if not .ForEveryone}}<tr><td colspan="3" class="muted">Nobody</td></tr>
 {{end}}{{end}}{{if lt (len .Shown) (len .Grants)}}<tr><td colspan="3"><a href="{{.Address}}">Show all {{len .Grants}}</a></td></tr>

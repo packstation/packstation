@@ -68,7 +68,7 @@ func TestShowUsers(t *testing.T) {
 	f.got = nil
 	w = ask(h, "GET", "/access/users?q=+ja+")
 	has(t, "search", w.Body.String(), "Clear", `href="/access/users?cursor=m&amp;q=ja">More users`)
-	if len(f.got) != 3 { // me, ways to sign in, and the search: no local user is in it
+	if len(f.got) != 4 { // me, ways to sign in, the search, and the names of the roles: no local user is in it
 		t.Errorf("search: %d requests", len(f.got))
 	}
 	has(t, "second page of a search", ask(h, "GET", "/access/users?q=ja&cursor=m").Body.String(), `href="/access/users?q=ja">First users`)

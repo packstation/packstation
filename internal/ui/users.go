@@ -129,6 +129,9 @@ func (u *ui) listUsers(v *visit, q url.Values) ([]listedUser, *string, error) {
 		if l.Blocked {
 			l.Condition = &condition{"slash", "stop", "Blocked"}
 		}
+		if err := v.named(l.Grants); err != nil {
+			return nil, nil, err
+		}
 		l.Roles = u.held(l.Grants, func(g grant) bool { return g.User != nil })
 	}
 	return found.Items, found.Next, nil
@@ -157,18 +160,10 @@ func (u *ui) held(grants []grant, direct func(grant) bool) []held {
 		}
 		all = append(all, held{name, small})
 	}
-	known := roles()
-	for _, r := range known {
-		for _, g := range grants {
-			if g.Role == r.ID {
-				add(r.Name, g)
-			}
-		}
-	}
-	for _, g := range grants { // a role that this page does not know yet must not be hidden
-		if !slices.ContainsFunc(known, func(r role) bool { return r.ID == g.Role }) {
-			add(visible(g.Role), g)
-		}
+	grants = slices.Clone(grants)
+	byRole(grants)
+	for _, g := range grants {
+		add(g.RoleName(), g)
 	}
 	return all
 }
@@ -201,7 +196,13 @@ func (v *visit) newUserForm(of *localUser) (*userForm, error) {
 	if of == nil && !m.Local {
 		return nil, &refusal{Status: http.StatusNotFound, Code: "not_found"}
 	}
-	return &userForm{Of: of, First: of == nil, firstRole: firstRole{Roles: assignable()}}, nil
+	var roles []role
+	if of == nil {
+		if roles, err = v.assignable(); err != nil {
+			return nil, err
+		}
+	}
+	return &userForm{Of: of, First: of == nil, firstRole: firstRole{Roles: roles}}, nil
 }
 
 func (u *ui) showUserForm(v *visit) error {
@@ -365,28 +366,23 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 		return a, err
 	}
 	a.Looked = v.DirectoryName != "" && v.IsDirectory(a.User.Source.ID)
-	var sorted []grant
-	for _, r := range roles() {
-		for _, g := range a.Grants {
-			if g.Role != r.ID {
-				continue
-			}
-			g.RoleName = r.Name
-			sorted = append(sorted, g)
-			text := r.Name
-			if from := g.From(); from != "" {
-				text += ", uploads from " + from
-			}
-			if g.Group != nil {
-				text += ", through " + g.Group.title()
-			}
-			if g.ExpiresAt != nil {
-				text += ", until " + v.until(*g.ExpiresAt)
-			}
-			a.Uses = append(a.Uses, use{text, g.Entry()})
-		}
+	if err := v.named(a.Grants); err != nil {
+		return a, err
 	}
-	a.Grants = sorted
+	byRole(a.Grants)
+	for _, g := range a.Grants {
+		text := g.RoleName()
+		if from := g.From(); from != "" {
+			text += ", uploads from " + from
+		}
+		if g.Group != nil {
+			text += ", through " + g.Group.title()
+		}
+		if g.ExpiresAt != nil {
+			text += ", until " + v.until(*g.ExpiresAt)
+		}
+		a.Uses = append(a.Uses, use{text, g.Entry()})
+	}
 	if v.me.can("audit:read") {
 		a.Events = auditBy(id, a.User.Name)
 	}

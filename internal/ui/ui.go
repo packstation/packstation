@@ -261,6 +261,8 @@ type visit struct {
 	r  *http.Request
 	me *me    // nil until it is known who asks
 	in string // the page of the navigation that this one belongs to, if its address does not say so
+
+	known []role // see roles
 }
 
 // me is the person who asks for a page.

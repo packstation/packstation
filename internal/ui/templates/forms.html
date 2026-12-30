@@ -45,7 +45,7 @@
 
 {{define "ask-revoke"}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}"><form class="stack" method="post" action="/access/grants/{{.ID}}/revoke">
 <h2 id="question-h">Revoke this role?</h2>
-<p><strong class="name">{{.Name}}</strong>{{template "mark" .User}}{{with .Value}}<br><span class="value">{{.}}</span>{{end}}<br>{{.RoleName}}{{with .From}}, uploads from {{.}}{{end}}{{with .ExpiresAt}}<br>{{if $.Expired}}Expired{{else}}Until{{end}} {{until .}}{{end}}</p>
+<p><strong class="name">{{.Name}}</strong>{{template "mark" .User}}{{with .Value}}<br><span class="value">{{.}}</span>{{end}}<br>{{.Is.Name}}{{template "mark" .Is}}{{with .From}}, uploads from {{.}}{{end}}{{with .ExpiresAt}}<br>{{if $.Expired}}Expired{{else}}Until{{end}} {{until .}}{{end}}</p>
 {{with .Also}}<p>{{.}}</p>{{end}}
 {{if .LastAdmin}}<div class="notice t-stop">{{template "icon" "warn"}}<div><strong>This is the last admin</strong><p>Only a command on the host can give the role back</p></div></div>{{end}}
 {{if .Mine}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>You lose this role too</strong></div></div>{{end}}
@@ -55,7 +55,7 @@
 
 {{define "roles-of"}}{{with .Revoke}}{{template "ask-revoke" .}}{{end}}<section class="sub" aria-labelledby="roles"><h2 id="roles">Roles</h2>
 {{if .Grants}}<table class="table"><caption class="vh">Roles</caption><thead><tr><th scope="col">Role</th><th scope="col">From</th><th scope="col" class="w-mid">Last day</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead><tbody>
-{{range .Grants}}<tr id="{{.ID}}"><td><a class="name" href="{{.Entry}}">{{.RoleName}}</a>{{with .From}}<small>Uploads from {{.}}</small>{{end}}</td>
+{{range .Grants}}<tr id="{{.ID}}"><td><a class="name" href="{{.Entry}}">{{.Is.Name}}</a>{{template "mark" .Is}}{{with .From}}<small>Uploads from {{.}}</small>{{end}}</td>
 <td data-label="From">{{if .User}}<span>Given to this user</span>{{else if .Address}}<span>Group <a href="{{.Address}}">{{.Name}}</a></span>{{else}}<span>{{.Name}}</span>{{end}}</td>
 <td data-label="Last day"{{if not .ExpiresAt}} class="usual"{{end}}>{{template "last-day" .}}</td>
 <td class="end">{{if .User}}<a data-asks class="btn away" href="{{.Address}}?revoke={{.ID}}" aria-label="{{template "revokes" .}}" title="{{template "revokes" .}}">{{template "icon" "bin"}}</a>{{end}}</td></tr>

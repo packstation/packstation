@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,9 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok && r.URL.Path == "/api/v1/sign-in-methods" {
 		a, ok = onlyOthers, true
 	}
+	if !ok && r.URL.Path == "/api/v1/roles" {
+		a, ok = roles(), true
+	}
 	if q := r.URL.Query(); !ok && q.Get("current") == "false" && q.Get("limit") == "1" {
 		a, ok = noGrants, true // My Parcels asks for older files
 	}
@@ -65,6 +69,25 @@ const (
 	refused   = `{"code":"forbidden","message":"no","correlation_id":"req-1"}`
 	noOne     = `{"code":"unauthenticated","message":"sign in","correlation_id":"req-1"}`
 )
+
+// roles are the default ones, in the order of the API, and those in more.
+func roles(more ...string) string {
+	all := []string{
+		aRole("submitter", "Submitter", "submissions:create", "submissions:read-own", "submissions:cancel-own"),
+		aRole("releaser", "Releaser", "submissions:read", "submissions:release", "submissions:reject", "submissions:retry", "releases:read", "releases:revoke"),
+		aRole("auditor", "Auditor", "audit:read"),
+		aRole("security_officer", "Security officer", "policy:manage", "forms:manage"),
+		aRole("admin", "Admin", "submissions:read", "submissions:release", "access:manage", "policy:manage", "policy:automatic-release"),
+		aRole("self_release", "Own uploads", "submissions:release-own"),
+		aRole("automatic_release", "Automatic releases", "policy:automatic-release"),
+	}
+	return `200 {"items":[` + strings.Join(append(all, more...), ",") + `]}`
+}
+
+func aRole(id, name string, permissions ...string) string {
+	list, _ := json.Marshal(permissions)
+	return `{"id":"` + id + `","name":"` + name + `","custom":` + strconv.FormatBool(strings.HasPrefix(id, "rol_")) + `,"permissions":` + string(list) + `}`
+}
 
 func grants(items ...string) string {
 	return `200 {"items":[` + strings.Join(items, ",") + `],"next_cursor":null}`
