@@ -74,11 +74,11 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "worker",
-			file: "worker: {url: \"https://a:9443\", dir: /d, joinToken: t, clamav: \"tcp://c:3310\", parallel: 3}\n",
-			env:  map[string]string{"PACKSTATION_WORKER_URL": "https://b:9443", "PACKSTATION_WORKER_DIR": "/d2", "PACKSTATION_WORKER_JOIN_TOKEN": "t2", "PACKSTATION_WORKER_CLAMAV": "unix:///c", "PACKSTATION_WORKER_PARALLEL": "4"},
+			file: "worker: {url: \"https://a:9443\", dir: /d, joinToken: t, scanners: [{name: a, url: \"http://a:8000\"}], parallel: 3}\n",
+			env:  map[string]string{"PACKSTATION_WORKER_URL": "https://b:9443", "PACKSTATION_WORKER_DIR": "/d2", "PACKSTATION_WORKER_JOIN_TOKEN": "t2", "PACKSTATION_WORKER_SCANNERS": "clamav=http://c:8000", "PACKSTATION_WORKER_PARALLEL": "4"},
 			want: Config{
 				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"},
-				Worker: Worker{URL: "https://b:9443", Dir: "/d2", JoinToken: "t2", ClamAV: "unix:///c", Parallel: 4},
+				Worker: Worker{URL: "https://b:9443", Dir: "/d2", JoinToken: "t2", Scanners: []Scanner{{"clamav", "http://c:8000"}}, Parallel: 4},
 			},
 		},
 		{
@@ -633,20 +633,17 @@ func TestPublicURL(t *testing.T) {
 }
 
 func TestCheckWorker(t *testing.T) {
-	good := Config{Worker: Worker{URL: "https://a", Dir: "/d", ClamAV: "tcp://c:3310", Parallel: 1}}
-	own := Config{Worker: Worker{URL: "https://a", Dir: "/d", Scanners: []Scanner{{"acme", "http://s:8000"}}, Parallel: 1}}
-	for _, c := range []Config{good, own} {
-		if err := c.CheckWorker(); err != nil {
-			t.Error(err)
-		}
+	good := Config{Worker: Worker{URL: "https://a", Dir: "/d", Scanners: []Scanner{{"clamav", "http://c:8000"}}, Parallel: 1}}
+	if err := good.CheckWorker(); err != nil {
+		t.Error(err)
 	}
 	for name, change := range map[string]func(*Worker){
-		"worker: url": func(w *Worker) { w.URL = "" }, "worker: url, dir": func(w *Worker) { w.Dir = "" }, "worker: url, dir and clamav": func(w *Worker) { w.ClamAV = "" },
-		"set worker.clamav or worker.scanners, not both": func(w *Worker) { w.Scanners = []Scanner{{"acme", "http://s:8000"}} },
-		"worker.scanners: a worker can only have one":    func(w *Worker) { w.ClamAV, w.Scanners = "", []Scanner{{"a", "http://a:8000"}, {"b", "http://b:8000"}} },
-		"worker.scanners: name":                          func(w *Worker) { w.ClamAV, w.Scanners = "", []Scanner{{"", "http://s:8000"}} },
-		"worker.scanners: name and url":                  func(w *Worker) { w.ClamAV, w.Scanners = "", []Scanner{{"acme", ""}} },
-		"worker.parallel":                                func(w *Worker) { w.Parallel = 0 }, "worker.parallel must be": func(w *Worker) { w.Parallel = 9 },
+		"worker: url": func(w *Worker) { w.URL = "" }, "worker: url, dir": func(w *Worker) { w.Dir = "" }, "worker: url, dir and scanners": func(w *Worker) { w.Scanners = nil },
+		"worker.clamav (PACKSTATION_WORKER_CLAMAV) is not supported": func(w *Worker) { w.ClamAV, w.Scanners = "tcp://c:3310", nil },
+		"worker.scanners: a worker can only have one":                func(w *Worker) { w.Scanners = []Scanner{{"a", "http://a:8000"}, {"b", "http://b:8000"}} },
+		"worker.scanners: name":                                      func(w *Worker) { w.Scanners = []Scanner{{"", "http://s:8000"}} },
+		"worker.scanners: name and url":                              func(w *Worker) { w.Scanners = []Scanner{{"acme", ""}} },
+		"worker.parallel":                                            func(w *Worker) { w.Parallel = 0 }, "worker.parallel must be": func(w *Worker) { w.Parallel = 9 },
 	} {
 		c := good
 		change(&c.Worker)

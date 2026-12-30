@@ -128,22 +128,17 @@ func TestWorkerSettings(t *testing.T) {
 		change func(*config.Worker)
 		want   string
 	}{
-		"nothing set":   {func(w *config.Worker) { *w = config.Worker{} }, "worker: url, dir and clamav must be set"},
-		"wrong scanner": {func(w *config.Worker) { w.ClamAV = "clamav:3310" }, "worker.clamav: must be like"},
-		"own scanner": {func(w *config.Worker) {
-			w.ClamAV, w.Scanners = "", []config.Scanner{{Name: "acme", URL: "http://s:8000"}}
-		}, "there is no join token"},
-		"its address": {func(w *config.Worker) { w.ClamAV, w.Scanners = "", []config.Scanner{{Name: "acme", URL: "s:8000"}} }, "worker.scanners: the url must be like"},
+		"nothing set": {func(w *config.Worker) { *w = config.Worker{} }, "worker: url, dir and scanners must be set"},
+		"old setting": {func(w *config.Worker) { w.ClamAV = "tcp://clamav:3310" }, "Set worker.scanners"},
+		"its address": {func(w *config.Worker) { w.Scanners = []config.Scanner{{Name: "acme", URL: "s:8000"}} }, "worker.scanners: the url must be like"},
 		"its name": {func(w *config.Worker) {
-			w.ClamAV, w.Scanners = "", []config.Scanner{{Name: "Acme", URL: "http://s:8000"}}
+			w.Scanners = []config.Scanner{{Name: "Acme", URL: "http://s:8000"}}
 		}, "worker.scanners: the name "},
-		"named clamav": {func(w *config.Worker) {
-			w.ClamAV, w.Scanners = "", []config.Scanner{{Name: "clamav", URL: "http://s:8000"}}
-		}, "worker.scanners: the name "},
-		"wrong URL": {func(w *config.Worker) { w.URL = "http://packstation:9443" }, "must look like https://"},
-		"no token":  {func(*config.Worker) {}, "there is no join token"},
+		"named clamav": {func(w *config.Worker) { w.Scanners[0].Name = "clamav" }, "there is no join token"},
+		"wrong URL":    {func(w *config.Worker) { w.URL = "http://packstation:9443" }, "must look like https://"},
+		"no token":     {func(*config.Worker) {}, "there is no join token"},
 	} {
-		c := config.Config{Worker: config.Worker{URL: "https://127.0.0.1:1", Dir: t.TempDir(), ClamAV: "tcp://127.0.0.1:1", Parallel: 1}}
+		c := config.Config{Worker: config.Worker{URL: "https://127.0.0.1:1", Dir: t.TempDir(), Scanners: []config.Scanner{{Name: "acme", URL: "http://127.0.0.1:1"}}, Parallel: 1}}
 		tt.change(&c.Worker)
 		if err := work(t.Context(), c, slog.New(slog.DiscardHandler)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v", name, err)

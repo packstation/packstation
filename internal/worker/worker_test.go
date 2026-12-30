@@ -22,7 +22,6 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/packstation/packstation/internal/clamav"
 	"github.com/packstation/packstation/internal/link"
 	"github.com/packstation/packstation/internal/scanner"
 )
@@ -285,9 +284,8 @@ func TestFailures(t *testing.T) {
 		tests   bool // the scanner is tested again
 		pause   bool // for all jobs
 	}{
-		"scanner":         {fails(private), "The scanner reported an error. The log of the worker has the details.", true, true},
-		"StreamMaxLength": {fails(clamav.ErrStreamSize), "ClamAV refused the file, because its setting StreamMaxLength is too low.", true, true},
-		"MaxScanTime":     {fails(clamav.ErrScanTime), "The scan took too long.", false, false},
+		"scanner":        {fails(private), "The scanner reported an error. The log of the worker has the details.", true, true},
+		"its time limit": {fails(&scanner.TimeError{Err: private}), "The scan took too long.", false, false},
 		"no scan in time": {&fake{scan: func(ctx context.Context, file io.Reader) (scanner.Result, error) {
 			_, _ = io.Copy(io.Discard, file)
 			<-ctx.Done()
