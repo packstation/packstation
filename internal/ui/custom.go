@@ -256,6 +256,9 @@ func (d *roleDraft) edited(v *visit, in url.Values) error {
 		return nil
 	}
 	d.Form.read(in)
+	if d.differs() == 0 && d.UpdatedBy != nil && d.UpdatedBy.ID == v.me.ID {
+		d.Form.Version = d.version() // Back in the browser after Save: this is what the person has saved
+	}
 	if d.Form.Version != d.version() {
 		var merged bool
 		d.News, merged = d.Form.merge(in, now)
@@ -422,7 +425,7 @@ func (q *roleQuestion) tell(d *roleDraft, gone, grants []grant) {
 	kept := left(gone, d.Grants)
 	q.holders = "has it " + ids(kept)
 	q.says = append(q.says, q.holders)
-	if q.Holders = (role{Grants: kept}).Holders(); len(kept) == 1 {
+	if q.Holders = (role{Grants: kept}).Holders(); len(kept) > 0 && !slices.ContainsFunc(kept, func(g grant) bool { return !g.sameHolder(kept[0]) }) {
 		q.Holders += " has this role"
 	} else if len(kept) > 1 {
 		q.Holders += " have this role"

@@ -165,7 +165,7 @@ func TestEditCustomRole(t *testing.T) {
 			t.Errorf("deleted before, %s: %s", name, to)
 		}
 	}
-	has(t, "deleted", text(ask(h, "GET", toDeleted)), "This role was deleted")
+	has(t, "deleted", text(ask(h, "GET", toDeleted)), "Not saved, this role was deleted")
 }
 
 // Nobody has the role, so Save asks nobody, except after a change of somebody else.
@@ -252,6 +252,7 @@ func TestSaveAsksAboutEverything(t *testing.T) {
 		"another description":     {path: nightEdit, shown: night("what", "a"), sent: night("what", "b"), before: []string{desk}, want: "New description b"},
 		"another one is removed":  {path: nightEdit, shown: night("name", "Late"), sent: night("name", "Late", "can", "submissions:read"), before: []string{desk}, want: "Permissions removed Reject files"},
 		"an extra right starts":   {path: nightEdit, shown: night("can", all), sent: night("can", all), before: []string{desk}, now: []string{desk, g("g-8", "self_release", "desk", "")}, want: "Own uploads starts to work for 1 group"},
+		"one group, twice":        {path: nightEdit, shown: night("name", "Late"), sent: night("name", "Later"), before: []string{desk, g("g-8", "rol_1", "desk", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`)}, want: "1 group has this role"},
 		"a limit since then":      {path: nightEdit, shown: night("can", "submissions:read,submissions:reject,audit:read"), sent: night("can", "submissions:read,submissions:reject,audit:read"), before: []string{desk}, now: []string{g("g-2", "rol_1", "desk", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`)}, want: "Not limited: Read the audit events 1 assignment of this role is only for certain uploads"},
 		"another one is revoked":  {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3&revoke=g-4"), before: []string{ops, eve, g("g-9", "admin", "b", ""), aUserGrant("g-0", "admin", "u-5", "Bob", "")}, want: "Revoked from ops Eve"},
 		"the last admin by now":   {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3"), before: []string{ops, eve}, now: []string{ops}, want: "Nobody is an admin after this"},
@@ -365,6 +366,29 @@ func TestNothingLeftToSave(t *testing.T) {
 		in.Set("revoke", "g-2")
 		hasNot(t, name, text(ask(h, "GET", nightEdit+"?"+in.Encode())), "Nothing left to save")
 	}
+}
+
+// Back in the browser after Save shows the draft again. It is no change of somebody else.
+func TestBackAfterSave(t *testing.T) {
+	role := func(by, can string) string {
+		return roles(`{"id":"rol_1","name":"Night shift","description":"Rejects files","custom":true,"version":4,"updated_by":{"id":"` + by + `","name":"Ada Example","source":"local"},"permissions":["` + strings.ReplaceAll(can, ",", `","`) + `"]}`)
+	}
+	const was, saved = "submissions:read,submissions:reject", "submissions:read,submissions:reject,audit:read"
+	draft := night("can", saved, "was.name", "Night shift", "was.what", "Rejects files", "was.can", was)
+	answers := map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/roles": role("u-1", saved), listGrants: grants(g("g-2", "rol_1", "desk", ""))}
+	h, _, _ := newUI(t, answers)
+	w := ask(h, "GET", nightEdit+"?"+draft.Encode())
+	has(t, "own", w.Body.String(), `name="version" value="4"`, `name="was.can" value="audit:read"`)
+	hasNot(t, "own", w.Body.String(), "Not saved", "data-unsaved")
+	if to := ask(h, "GET", nightEdit+"?ask=yes&"+draft.Encode()).Header().Get("Location"); to != "/access/roles/rol_1" {
+		t.Errorf("own, with the question: %q", to)
+	}
+	answers["GET /api/v1/roles"] = role("u-9", saved)
+	has(t, "somebody else", text(ask(h, "GET", nightEdit+"?"+draft.Encode())), "Not saved, Night shift was changed by Ada Example Nothing left to save")
+	// In another tab, this person has added something that needs what this draft takes out.
+	answers["GET /api/v1/roles"] = role("u-1", "submissions:read,submissions:release,releases:read")
+	tab := night("can", "submissions:read", "was.name", "Night shift", "was.what", "Rejects files", "was.can", "submissions:read,releases:read")
+	has(t, "another tab", text(ask(h, "GET", nightEdit+"?"+tab.Encode())), "Nothing left to save Added: Release files Not removed: See all releases")
 }
 
 func TestEditRoleOfNobody(t *testing.T) {

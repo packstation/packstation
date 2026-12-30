@@ -146,6 +146,7 @@ const send = async (form, button) => {
   if (ours && answer.redirected && page.querySelector('.topbar')) { // saved
     const to = new URL(answer.url);
     ask(false);
+    if (question && document.getElementById('draft')) history.replaceState(history.state, '', location.pathname); // Back leads to the form as it is saved, not to the draft
     // The page of a file always loads as a whole: its state decides what is on it.
     if (question && to.pathname === location.pathname && !to.pathname.startsWith('/files/')) { history.replaceState(history.state, '', to); renew(page, used); } else location.assign(to);
     return;

@@ -40,8 +40,12 @@ func (r role) Shown() []grant {
 
 // Holders counts who has the role, for a long list.
 func (r role) Holders() string {
-	groups, accounts := 0, 0
+	groups, accounts, seen := 0, 0, map[entry]bool{} // somebody can have a role twice, for example with a limit and without
 	for _, g := range r.Grants {
+		if seen[g.holder()] {
+			continue
+		}
+		seen[g.holder()] = true
 		if g.User == nil {
 			groups++
 		} else if g.User.Source.ID == service {
@@ -52,7 +56,7 @@ func (r role) Holders() string {
 	for _, n := range []struct {
 		of   int
 		what string
-	}{{groups, "group"}, {len(r.Grants) - groups - accounts, "user"}, {accounts, "service account"}} {
+	}{{groups, "group"}, {len(seen) - groups - accounts, "user"}, {accounts, "service account"}} {
 		if n.of > 0 {
 			parts = append(parts, plural(n.of, n.what))
 		}

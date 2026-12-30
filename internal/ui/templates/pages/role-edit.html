@@ -3,7 +3,7 @@
 {{with .Failed}}<div class="notice t-stop gap-under" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>{{.}}</strong><p>{{$.Page.Why}}</p>{{range $.Page.News}}<p>{{.}}</p>{{end}}</div></div>{{end}}
 {{with .Form}}{{with .Mistakes}}{{if not $.Page.Failed}}{{template "mistakes" .}}{{end}}{{end}}{{end}}
 {{if and .Gone (not .Question)}}<div class="notice t-ok gap-under" role="status">{{template "icon" "tick"}}<div><strong>{{template "revoked-before" .Gone}}</strong></div></div>{{end}}
-<form id="draft" class="stack" action="{{.Address}}/edit"{{if and .Changed (not .Question)}} data-unsaved{{end}}><input type="hidden" name="draft" value="yes"><input type="hidden" name="at" value="{{.Page}}">
+<form id="draft" class="stack" action="{{.Address}}/edit"{{if .Changed}} data-unsaved{{end}}><input type="hidden" name="draft" value="yes"><input type="hidden" name="at" value="{{.Page}}">
 {{range .Away}}<input type="hidden" name="revoke" value="{{.ID}}">{{end}}
 {{with .Form}}<input type="hidden" name="version" value="{{.Version}}">{{template "role-was" .Was}}<div class="narrow">{{template "role-fields" .}}</div>
 {{end}}{{if .ForEveryone}}<label class="check"><input type="checkbox" name="everyone" value="yes"{{if .ToEveryone}} checked{{end}}><span>Everyone can upload files</span>{{range .Except}}<span class="help">Except users from {{.}}</span>{{end}}</label>{{end}}
