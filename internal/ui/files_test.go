@@ -167,6 +167,10 @@ func TestShowFile(t *testing.T) {
 			sub("sub_1", "PENDING_RELEASE", "data.zip", `,"cancelled_after":"2027-01-26T11:28:00Z"`), grants(step("EVALUATING", "PENDING_RELEASE", "2026-12-27T11:28:00Z", "policy", ""), received, started),
 			[]string{"Waits until 26 Jan 2027, 12:28 CET, then cancelled"}, nil,
 		},
+		"waits for the second scanner": {
+			sub("sub_1", "INSPECTING", "data.zip", `,"cancelled_after":"2027-01-26T11:28:00Z","waiting_for_scanner":true`), grants(step("QUARANTINED", "INSPECTING", "2026-12-27T11:28:00Z", "worker", ""), received, started),
+			[]string{"A scanner is not ready. The scan continues automatically.", "Waits until 26 Jan 2027, 12:28 CET, then cancelled"}, nil,
+		},
 		"waits for ever": {
 			sub("sub_1", "PENDING_RELEASE", "data.zip", `,"cancelled_after":null`), grants(step("EVALUATING", "PENDING_RELEASE", "2026-12-27T11:28:00Z", "policy", ""), received, started),
 			[]string{"Requested For"}, []string{"Waits until"},
