@@ -438,6 +438,19 @@ await stay('remove.1');
 await look('ada: a change that breaks automation');
 await troubles();
 await questions('/access/groups', '#add');
+// The list of a search box pushes the buttons of a question down. One click on them still does what it says.
+for (const [button, then] of [['[type=submit]', `document.querySelector('dialog .error')`], ['[data-close]', `!document.querySelector('dialog')`]]) {
+  await open('/access/accounts');
+  await run(`document.getElementById('add').click()`);
+  await until(`document.querySelector('dialog:modal')`);
+  await run(`document.querySelector('dialog [role=combobox]').focus()`);
+  await cmd('Input.insertText', { text: 'resea' });
+  await until(`document.querySelector('dialog [role=option]')`);
+  const { x, y } = await run(`(() => { const { left, top, width, height } = document.querySelector('dialog ${button}').getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  await run(`new Promise((done) => { setTimeout(done, 500); })`);
+  if (!await run(`!!(${then})`)) problem('a click next to an open list is lost', button);
+}
 await questions('/workers', 'td a[data-asks]');
 // Back after a secret on a page with another address, also when that page was loaded again.
 await open('/access/users');

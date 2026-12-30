@@ -192,6 +192,11 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document
 // The name for a sentence, with the source if the page shows one.
 const full = ({ dataset: { title, mark } }) => mark ? `${title} (${mark})` : title;
 
+let pressed; // what ends the press of a mouse button or finger that is going on
+addEventListener('mousedown', () => { pressed = 'mouseup'; }, true);
+addEventListener('dragstart', () => { pressed = 'dragend'; }, true);
+for (const end of ['mouseup', 'dragend']) addEventListener(end, () => { pressed = null; }, true);
+
 // A search box shows what matches while somebody types. The server draws the options, see /access/find.
 function startPicker(picker) {
   const box = picker.querySelector('input'), picked = picker.querySelector('.picked'), one = 'single' in picker.dataset;
@@ -267,7 +272,11 @@ function startPicker(picker) {
     old = true; mark(null); said.textContent = ''; // Enter must not choose from the old list
     timer = setTimeout(search, 150);
   });
-  box.addEventListener('blur', () => { asked++; open(false); });
+  box.addEventListener('blur', () => {
+    asked++; clearTimeout(timer);
+    // In a question the list pushes the buttons down, and they must not move away from a click.
+    if (pressed) addEventListener(pressed, () => setTimeout(open, 0, false), { once: true }); else open(false);
+  });
   if ('offers' in picker.dataset) box.addEventListener('focus', () => { if (!box.value) search(); });
   list.addEventListener('pointerdown', (e) => e.preventDefault()); // the box keeps the focus
   list.addEventListener('click', (e) => { const o = e.target.closest('[role=option]'); if (o) choose(o); });
