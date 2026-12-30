@@ -16,6 +16,7 @@ type part struct {
 // several is what the requests of a form have changed. After a mistake in the middle, the page has to say it exactly.
 type several struct {
 	Saved, Had, Left names
+	There            []bool // for each part, in the same order: it was there already. Two of them can have the same name.
 	Why              string // the first of Left was not saved
 }
 
@@ -28,7 +29,7 @@ type allSaved struct {
 // saveAll sends one request after the other and stops at the first mistake. That something is there already is none: the caller
 // decides what it means if nothing else is new.
 func saveAll(parts []part) (several, error) {
-	var s several
+	s := several{There: make([]bool, len(parts))}
 	for i, one := range parts {
 		err := one.Send()
 		if err == nil {
@@ -36,7 +37,7 @@ func saveAll(parts []part) (several, error) {
 			continue
 		}
 		if isRefusal(err, "already_exists") {
-			s.Had = append(s.Had, one.Name)
+			s.Had, s.There[i] = append(s.Had, one.Name), true
 			continue
 		}
 		for _, left := range parts[i:] {

@@ -23,9 +23,9 @@ func TestSaveAll(t *testing.T) {
 		"the first fails":  {[]error{broken, nil, nil}, several{Left: names{"A", "B", "C"}, Why: broken.Message}, broken, 1},
 		"the second fails": {[]error{nil, broken, nil}, several{Saved: names{"A"}, Left: names{"B", "C"}, Why: broken.Message}, broken, 2},
 		"the last fails":   {[]error{nil, nil, broken}, several{Saved: names{"A", "B"}, Left: names{"C"}, Why: broken.Message}, broken, 3},
-		"one is there":     {[]error{there, nil, nil}, several{Saved: names{"B", "C"}, Had: names{"A"}}, nil, 3},
-		"all are there":    {[]error{there, there, there}, several{Had: names{"A", "B", "C"}}, nil, 3},
-		"there, then not":  {[]error{nil, there, broken}, several{Saved: names{"A"}, Had: names{"B"}, Left: names{"C"}, Why: broken.Message}, broken, 3},
+		"one is there":     {[]error{there, nil, nil}, several{Saved: names{"B", "C"}, Had: names{"A"}, There: []bool{true}}, nil, 3},
+		"all are there":    {[]error{there, there, there}, several{Had: names{"A", "B", "C"}, There: []bool{true, true, true}}, nil, 3},
+		"there, then not":  {[]error{nil, there, broken}, several{Saved: names{"A"}, Had: names{"B"}, Left: names{"C"}, There: []bool{false, true}, Why: broken.Message}, broken, 3},
 		"no answer":        {[]error{nil, io.EOF, nil}, several{Saved: names{"A"}, Left: names{"B", "C"}, Why: "This did not work"}, io.EOF, 2},
 	} {
 		sent := 0
@@ -36,6 +36,11 @@ func TestSaveAll(t *testing.T) {
 		got, err := saveAll(parts)
 		if !slices.Equal(got.Saved, tt.want.Saved) || !slices.Equal(got.Had, tt.want.Had) || !slices.Equal(got.Left, tt.want.Left) || got.Why != tt.want.Why {
 			t.Errorf("%s: %+v", name, got)
+		}
+		for i := range parts {
+			if want := i < len(tt.want.There) && tt.want.There[i]; got.There[i] != want {
+				t.Errorf("%s: %d was there already: %t", name, i, got.There[i])
+			}
 		}
 		if !errors.Is(err, tt.err) || sent != tt.sent {
 			t.Errorf("%s: %v after %d requests", name, err, sent)

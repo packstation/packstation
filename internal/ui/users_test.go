@@ -147,7 +147,7 @@ func TestShowUser(t *testing.T) {
 		return text(w), w.Body.String()
 	}
 	says, body := page(`,"email":"j@example.org"`, bothWays, "")
-	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same email address Ada No account can release what another one uploads Groups Team Last used 28 Dec 2026, 11:05 Show in Audit")
+	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Add to Group Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same email address Ada No account can release what another one uploads Groups Team Last used 28 Dec 2026, 11:05 Show in Audit")
 	has(t, "user", body, `href="/access/users/usr_7?revoke=g-2" aria-label="Revoke Auditor from Jane"`, `href="/access/roles/auditor?entry=g-2#g-2">Auditor</a>`, `href="/access/new?user=usr_7"`, `href="/access/users/u-1"`, `href="/access/groups/grp_1">Team</a>`, `actor_id=usr_7`)
 	hasNot(t, "a role through a group", body, "revoke=g-1")
 	hasNot(t, "user", body, "<dialog", "notice")
@@ -274,7 +274,7 @@ func TestShowOtherUser(t *testing.T) {
 	says := page(`200 {"user":{"id":"u-3","name":"Jade\u202e","source":"https://sso"},"blocked":false,"groups_as_of":"2026-12-28T09:05:00Z",
 		"groups":[{"name":"research"},{"name":"local:everyone"},{"name":"finance","display_name":"Finance"}],
 		"grants":[{"id":"g-1","role":"releaser","group":{"id":"grp_3","name":"finance","display_name":"Finance"},"expires_at":"2026-12-31T23:00:00Z","uploads_from":{"groups":[{"name":"research"}],"users":[{"id":"u-1","name":"Ada"}]}},` + g("g-2", "submitter", "local:everyone", "") + `]}`)
-	has(t, "user", says, "Jade[U&#43;202E] Assign Role Block Roles Roles Role From Last day Action Releaser Uploads from research and Ada Group Finance 31 Dec 2026 Submitter Everyone No end About Groups Finance research Single sign-on groups as of 28 Dec 2026, 10:05 CET")
+	has(t, "user", says, "Jade[U&#43;202E] Assign Role Add to Group Block Roles Roles Role From Last day Action Releaser Uploads from research and Ada Group Finance 31 Dec 2026 Submitter Everyone No end About Groups Finance research Single sign-on groups as of 28 Dec 2026, 10:05 CET")
 	hasNot(t, "user", says, "Blocked", "Edit", "setup code", "Block Jade")
 
 	const jade = `200 {"user":{"id":"u-3","name":"Jade","source":"https://sso"},"groups":[{"name":"local:everyone"}],"grants":[],"groups_as_of":null,"blocked":`
@@ -282,9 +282,9 @@ func TestShowOtherUser(t *testing.T) {
 	has(t, "own account", page(strings.Replace(jade, "u-3", "u-1", 1)+`false}`, "?block"), "Block yourself? You are signed out")
 	const since = `true,"blocked_at":"2026-12-04T10:00:00Z"`
 	says = page(jade+since+`}`, "?block")
-	has(t, "blocked on the host", says, "Jade Assign Role Blocked on 4 Dec 2026 by the Packstation CLI Roles None")
+	has(t, "blocked on the host", says, "Jade Assign Role Add to Group Blocked on 4 Dec 2026 by the Packstation CLI Roles None")
 	hasNot(t, "blocked on the host", says, "Unblock", "Block Jade")
-	has(t, "blocked", page(jade+since+`,"blocked_by":{"id":"usr_9","name":"Root","source":"local"}}`), "Jade Assign Role Unblock Blocked on 4 Dec 2026 by Root Local Roles None")
+	has(t, "blocked", page(jade+since+`,"blocked_by":{"id":"usr_9","name":"Root","source":"local"}}`), "Jade Assign Role Add to Group Unblock Blocked on 4 Dec 2026 by Root Local Roles None")
 	has(t, "unblock", page(jade+since+`,"blocked_by":{"id":"usr_9","name":"Root","source":"local"}}`, "?unblock"), "Unblock Jade? This user can sign in again Unblock Back")
 	hasNot(t, "unblock, blocked on the host", page(jade+since+`}`, "?unblock"), "Unblock")
 

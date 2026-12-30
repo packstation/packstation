@@ -231,6 +231,8 @@ If you cannot change the groups of your identity provider, create a group in Pac
 
 **In the browser,** open **Administration > Groups**, select **Add a group**, and then add the members. The page also shows where the group is used.
 
+To add one user to several groups, open the page of the user and select **Add to Group**.
+
 **With the API:**
 
 1. **Create the group.** The response contains its `id`.

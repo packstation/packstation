@@ -382,7 +382,7 @@ const told = async (path) => {
 // --- The way through
 
 await signIn('ada');
-for (const path of ['/access/new', '/access/groups?add', '/access/users/new', '/access/accounts/new', '/workers/new']) await send('ada', path); // mistakes
+for (const path of ['/access/users/usr_robert/groups', '/access/new', '/access/groups?add', '/access/users/new', '/access/accounts/new', '/workers/new']) await send('ada', path); // mistakes
 await send('ada', '/workers/new', { scanner: 'custom' });
 await save('/access/groups?add', { name: 'night-shift', display_name: 'Night shift' });
 await save('/workers/new', { name: 'scan-5' }); // shows the join token
@@ -454,6 +454,11 @@ for (const [path, name] of [['/access/groups?q=fin', 'Groups'], ['/access/users?
   await loads(() => run(`document.querySelector('td a.name, td a').click()`));
   await backTo(`${name} ${path}`, 'from a search');
 }
+// On a page below, it leads to the user, and from there still to the list.
+await loads(() => run(`document.querySelector('.page-head a[href$="/groups"]').click()`));
+await backTo(await run(`document.querySelector('.part p').firstChild.data.trim() + ' ' + location.pathname.replace('/groups', '')`), 'in Add to Group');
+await loads(() => run(`document.querySelector('a.back').click()`));
+await backTo('Users /access/users?q=ro', 'after Add to Group');
 // It also leads to the same place in the list, with the event that was open.
 await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 500, deviceScaleFactor: 1, mobile: false });
 const samePlace = async (path, link, before, question) => {

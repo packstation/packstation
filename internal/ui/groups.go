@@ -227,6 +227,17 @@ func (m member) Name() string {
 	return m.Group.Title()
 }
 
+// who is the ID of the user, or the name of the group.
+func (m member) who() string {
+	if m.User != nil {
+		return m.User.ID
+	}
+	return m.Group.Name
+}
+
+// Marked reports whether this member was just added.
+func (p groupPage) Marked(m member) bool { return slices.Contains(p.Added, m.ID) }
+
 // is reports whether m belongs to this group through the member.
 func (m *me) is(one member) bool {
 	if one.User != nil {
@@ -242,7 +253,9 @@ type groupPage struct {
 	knownGroup
 	listing // of the members
 	Members []member
-	Added   *member      // who was just added
+	Added   []string  // the IDs of the members that were just added
+	Done    *allSaved // the same in words
+	Partly  *several
 	People  []listedUser // who was in this directory group at their last sign-in
 	Uses    []use
 	Add     picker
@@ -255,7 +268,7 @@ type groupPage struct {
 }
 
 func newMember() picker {
-	return picker{Name: "who", Label: "Add a user or a directory group", Finds: "members", One: true, Offers: true}
+	return picker{Name: "who", Label: "Add users or directory groups", Finds: "members", Offers: true}
 }
 
 func (u *ui) showGroup(v *visit) error {
@@ -353,9 +366,22 @@ func (u *ui) cutMembers(v *visit, page *groupPage) {
 		}
 		return strings.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name()))
 	})
-	if at := slices.IndexFunc(members, func(m member) bool { return m.ID == v.r.URL.Query().Get("added") }); at >= 0 {
-		page.Added = &members[at]
-		page.page = at/onPage + 1 // it may not be on the first one
+	q, done := v.r.URL.Query(), allSaved{What: "Added"}
+	for i, m := range members {
+		if slices.Contains(q["added"], m.who()) {
+			if len(done.New) == 0 {
+				page.page = i/onPage + 1 // it may not be on the first one
+			}
+			page.Added, done.New = append(page.Added, m.ID), append(done.New, m.Name())
+		} else if slices.Contains(q["had"], m.who()) {
+			done.Had = append(done.Had, m.Name())
+		}
+	}
+	if more, _ := strconv.Atoi(q.Get("more")); more > 0 && len(done.New) > 0 {
+		done.New = append(done.New, strconv.Itoa(more)+" more")
+	}
+	if len(done.New) > 0 {
+		page.Done = &done
 	}
 	page.Members = cut(&page.listing, members, func(m member) []string {
 		if m.User != nil {
@@ -405,43 +431,69 @@ func (u *ui) addMember(v *visit) error {
 	if err := v.readPicker(p); err != nil {
 		return err
 	}
-	if len(p.Chosen) == 0 {
-		if p.Error == "" {
-			p.Error = "Choose a user or a group"
-		}
+	if len(p.Chosen) == 0 && p.Error == "" {
+		p.Error = "Choose a user or a group"
+	}
+	if p.Error != "" { // also for a text next to what is chosen, or it would be left out without a word
 		return u.drawGroup(v, http.StatusUnprocessableEntity, page)
 	}
-	who, request := p.Chosen[0], map[string]string{}
-	if who.Group {
-		request["group"] = who.ID
-	} else {
-		request["user_id"] = who.ID
-	}
-	var added member
-	err = v.call(http.MethodPost, "/api/v1/groups/"+url.PathEscape(g.ID)+"/members", request, &added)
-	if err == nil {
-		to := page.Address()
-		if added.ID != "" {
-			to += "?" + url.Values{"added": {added.ID}}.Encode()
+	var parts []part
+	for _, who := range p.Chosen {
+		kind := "user_id"
+		if who.Group {
+			kind = "group"
 		}
-		return v.goTo(to + "#who") // for the next one
+		parts = append(parts, part{who.Source.full(who.Title), func() error { return v.addTo(g, map[string]string{kind: who.ID}) }})
 	}
-	var no *refusal
-	if !errors.As(err, &no) {
+	saved, err := saveAll(parts)
+	if err == nil && len(saved.Saved) > 0 {
+		return v.goTo(page.Address() + "?" + added(p.Chosen, saved).Encode() + "#who") // for the next one
+	}
+	status := http.StatusConflict
+	if err == nil {
+		p.Error = saved.Had.String() + " is a member already"
+		if len(saved.Had) > 1 {
+			p.Error = saved.Had.String() + " are members already"
+		}
+		p.Chosen = nil
+		return u.drawGroup(v, status, page)
+	}
+	if no := (*refusal)(nil); errors.As(err, &no) {
+		status = no.Status
+	} else if status = http.StatusBadGateway; len(saved.Saved) == 0 {
 		return err
 	}
-	switch wrong := invalidFields(err); {
-	case no.Code == "already_exists":
-		p.Error = who.Source.full(who.Title) + " is a member already"
-	case no.Code == "limit_reached":
-		p.Error = no.Message
-	case wrong != nil:
-		p.Error = cmp.Or(wrong["user_id"], wrong["group"], no.Message)
+	switch {
+	case len(saved.Saved) > 0:
+		page.Partly = &saved
+	case isRefusal(err, "limit_reached") || invalidFields(err) != nil:
+		p.Error = saved.Why
 	default:
 		return err
 	}
-	p.Chosen = nil
-	return u.drawGroup(v, no.Status, page)
+	p.Chosen = p.Chosen[len(p.Chosen)-len(saved.Left):]
+	return u.drawGroup(v, status, page)
+}
+
+// added is the address that says who is new. A proxy may refuse a long one, so the rest is only a number.
+func added(chosen []entry, saved several) url.Values {
+	const most = 20
+	q, more := url.Values{}, 0
+	for i, who := range chosen {
+		key := "added"
+		if saved.There[i] {
+			key = "had"
+		}
+		if len(q[key]) < most {
+			q.Add(key, who.ID)
+		} else if key == "added" {
+			more++
+		}
+	}
+	if more > 0 {
+		q.Set("more", strconv.Itoa(more))
+	}
+	return q
 }
 
 func (u *ui) removeMember(v *visit) error {

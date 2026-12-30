@@ -104,12 +104,12 @@ func TestQuestionsKeepThePage(t *testing.T) {
 	if to := send(h, "/access/groups/grp_1/members/mbr_60/remove?page=2&q=n", nil).Header().Get("Location"); to != "/access/groups/grp_1?page=2&q=n#who" {
 		t.Errorf("after removing a member: %s", to)
 	}
-	if to := send(h, "/access/groups/grp_1/members", values(t, "who_chosen="+adaEntry)).Header().Get("Location"); to != "/access/groups/grp_1?added=mbr_60#who" {
+	if to := send(h, "/access/groups/grp_1/members", values(t, "who_chosen="+adaEntry)).Header().Get("Location"); to != "/access/groups/grp_1?added=u-1#who" {
 		t.Errorf("after adding a member: %s", to)
 	}
-	in = ask(h, "GET", "/access/groups/grp_1?added=mbr_60").Body.String()
-	has(t, "the page with the new member", in, `id="mbr_60" class="new"`, `href="/access/groups/grp_1?page=2&amp;remove=mbr_60"`, `Added: <a href="#mbr_60">n-060</a>`)
-	hasNot(t, "a member that is gone", ask(h, "GET", "/access/groups/grp_1?added=mbr_999").Body.String(), "Added:", `class="new"`)
+	in = ask(h, "GET", "/access/groups/grp_1?added=u-60&added=u-61&had=u-3&more=2").Body.String()
+	has(t, "the page with the new member", in, `id="mbr_60" class="new"`, `href="/access/groups/grp_1?page=2&amp;remove=mbr_60"`, `id="mbr_61" class="new"`, "Added: n-060, n-061 and 2 more", "Already there, not changed: n-003")
+	hasNot(t, "a member that is gone", ask(h, "GET", "/access/groups/grp_1?added=u-999&more=5&had=u-998").Body.String(), "Added:", `class="new"`)
 	has(t, "add a group", ask(h, "GET", "/access/groups?add").Body.String(), `href="/access/groups" data-close`)
 }
 
