@@ -18,15 +18,15 @@ import (
 )
 
 var (
-	// ErrLimitRole means that a role other than releaser was limited.
-	ErrLimitRole = errors.New("only the releaser role can be limited to certain uploads")
+	// ErrLimitRole means that a limit would have no effect on the role.
+	ErrLimitRole = errors.New("this role cannot be limited to certain uploads")
 	// ErrLimitEmpty means that a limit names no group and no user.
 	ErrLimitEmpty = errors.New("a limit needs at least one group or user")
 	// ErrNoFile means that there is no submission with this ID.
 	ErrNoFile = errors.New("there is no such submission")
 )
 
-// Limit names whose uploads a releaser can work on: those of these users, and of everyone who was in one of these
+// Limit names the uploads that a grant is for: those of these users, and of everyone who was in one of these
 // groups at the time of the upload.
 type Limit struct {
 	Groups []string `json:"groups"`
@@ -43,11 +43,11 @@ func (e *LimitError) Error() string { return "limit: " + e.Field + ": " + e.Err.
 func (e *LimitError) Unwrap() error { return e.Err }
 
 // check needs both locks.
-func (l *Limit) check(ctx context.Context, tx pgx.Tx, role string) error {
+func (l *Limit) check(ctx context.Context, tx pgx.Tx, role Role) error {
 	if l == nil {
 		return nil
 	}
-	if !canBeLimited(role) {
+	if !canBeLimited(role.ID, role.Permissions) {
 		return ErrLimitRole
 	}
 	if len(l.Groups)+len(l.Users) == 0 {

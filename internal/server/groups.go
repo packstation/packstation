@@ -315,7 +315,7 @@ func groupProblem(err error, nameField string) error {
 	case errors.Is(err, access.ErrNameUsed):
 		return invalid(field{nameField, "A deleted group had this name, and it cannot be used again."})
 	case errors.Is(err, access.ErrEveryone):
-		return invalid(field{"role", "The group local:everyone can only get the submitter role."})
+		return invalid(field{"role", "The group local:everyone can only get a role for own uploads, such as submitter."})
 	case errors.Is(err, access.ErrNested):
 		return invalid(field{nameField, "Only a user or a group of the identity provider can be a member."})
 	case errors.Is(err, access.ErrUnknownUser):

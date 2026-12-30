@@ -53,15 +53,27 @@ func (f *grantForm) Mistakes() []Mistake {
 	return all
 }
 
-func (u *ui) newGrantForm() *grantForm {
+func (v *visit) newGrantForm() (*grantForm, error) {
+	roles, err := v.assignable()
+	if err != nil {
+		return nil, err
+	}
 	f := &grantForm{
 		Groups: picker{Name: "group", Label: "Group", Finds: "groups", One: true},
 		Users:  picker{Name: "user", Label: "User", Finds: "users", One: true},
 		From:   picker{Name: "from", Label: "Groups or users", Finds: "all"},
-		Zone:   u.Zone.String(),
-		Roles:  assignable(),
+		Zone:   v.Zone.String(),
+		Roles:  roles,
 	}
-	return f
+	return f, nil
+}
+
+// chosen is the role with all that the API says about it, or one without a permission.
+func (f *grantForm) chosen() role {
+	if at := slices.IndexFunc(f.Roles, func(r role) bool { return r.ID == f.Role }); at >= 0 {
+		return f.Roles[at]
+	}
+	return role{ID: f.Role}
 }
 
 func (f *grantForm) Back() string     { return cmp.Or(f.Of.Address, "/access") }
@@ -119,12 +131,17 @@ func (v *visit) knownGroup(id string) (knownGroup, error) {
 }
 
 // assignable lists the roles to choose from, those with the fewest rights first. The extra rights are no roles.
-func assignable() []role {
-	all, some := roles(), []role{}
-	for _, id := range []string{"submitter", "releaser", "auditor", "security_officer", "admin"} {
-		some = append(some, all[slices.IndexFunc(all, func(r role) bool { return r.ID == id })])
+func (v *visit) assignable() (some []role, err error) {
+	all, err := v.roles()
+	if err != nil {
+		return nil, err
 	}
-	return some
+	for _, id := range []string{"submitter", "releaser", "auditor", "security_officer", "admin"} {
+		if at := slices.IndexFunc(all, func(r role) bool { return r.ID == id }); at >= 0 {
+			some = append(some, all[at])
+		}
+	}
+	return some, nil
 }
 
 // firstRole is the role that a new user or service account can get at once.
@@ -155,7 +172,10 @@ func (u *ui) showGrantForm(v *visit) error {
 	if !v.me.can("access:manage") {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
-	f := u.newGrantForm()
+	f, err := v.newGrantForm()
+	if err != nil {
+		return err
+	}
 	if id := v.r.URL.Query().Get("user"); id != "" { // the link on the page of a user
 		p, err := v.userWithAccess(id)
 		if err != nil {
@@ -211,13 +231,18 @@ func (u *ui) giveRole(v *visit) error {
 	if err != nil {
 		return err
 	}
-	f := u.newGrantForm()
+	f, err := v.newGrantForm()
+	if err != nil {
+		return err
+	}
 	f.User, f.Role, f.Until = in.Get("kind") == "user", in.Get("role"), in.Get("until")
 	f.Of.ID = in.Get("of")
 	f.fromRole(f.Of.ID)
 	f.Limited = f.Role == "releaser" && in.Get("limit") == "some"
-	f.Own = slices.Contains(in["own"], f.Role) && (f.Role == "releaser" || f.Role == "admin")
-	f.Auto = in.Get("auto") == f.Role && f.Role == "security_officer"
+	if x := f.chosen().extra(); x != nil {
+		f.Own = x.ID == "self_release" && slices.Contains(in["own"], f.Role)
+		f.Auto = x.ID == "automatic_release" && in.Get("auto") == f.Role
+	}
 	for _, p := range []*picker{&f.Groups, &f.Users, &f.From} {
 		if p == f.who() || p == &f.From && f.Limited {
 			if err := v.readPicker(p); err != nil {
@@ -267,7 +292,7 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) er
 	if err != nil {
 		return err
 	}
-	x, given := extraOf(f.Role), ""
+	x, given := f.chosen().extra(), ""
 	give, revoke := false, false
 	if x != nil {
 		if g := extraGrant(grants, holder, x.ID); g != nil {
@@ -284,8 +309,7 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) er
 	err = v.call(http.MethodPost, "/api/v1/grants", request, &saved)
 	already := isRefusal(err, "already_exists")
 	if err != nil && (!already || !give && !revoke) {
-		name := roles()[slices.IndexFunc(roles(), func(r role) bool { return r.ID == f.Role })].Name
-		return u.notGiven(v, f, err, holder.Source.full(holder.Title)+" already has the role "+name)
+		return u.notGiven(v, f, err, holder.Source.full(holder.Title)+" already has the role "+f.chosen().Full())
 	}
 
 	// With the new role, the API deletes an extra right that is left from an expired one.

@@ -41,7 +41,7 @@ var (
 	// ErrNameUsed means that a deleted group had this name.
 	ErrNameUsed = errors.New("a deleted group had this name, and it cannot be used again")
 	// ErrEveryone means that a role was meant for the group with every user.
-	ErrEveryone = errors.New("the group local:everyone can only get the submitter role")
+	ErrEveryone = errors.New("the group local:everyone can only get a role for own uploads, such as submitter")
 	// ErrTooManyMembers means that the group has MaxMembers members.
 	ErrTooManyMembers = errors.New("the group cannot have more members")
 	// ErrNotManaged means that Packstation does not decide who is in the group, or that it cannot be changed.

@@ -216,10 +216,13 @@ func (e event) Setting() string {
 		return "" // a restore also names a policy
 	}
 	if name := e.text("role"); name != "" {
-		for _, r := range roles() {
+		for _, r := range defaultRoles() {
 			if r.ID == name {
 				name = r.Name
 			}
+		}
+		if called := e.text("role_name"); called != "" { // only of a custom role. Who reads this may not list them.
+			name = role{Name: visible(called), Custom: true}.Full()
 		}
 		to := e.text("group")
 		if to == everyone {

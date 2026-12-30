@@ -70,9 +70,18 @@ func TestRestoreMode(t *testing.T) {
 	token := call(t, h, admin, "POST", services+"/"+text(bot, "id")+"/tokens", `{"name":"t","expires_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`)
 	expect(t, "its token", token, 201, "")
 	expect(t, "a releaser", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"staff"}`), 201, "")
+	most, all := []string{}, call(t, h, admin, "GET", "/api/v1/roles", "").body["permissions"].([]any)
+	for _, p := range all {
+		if id := p.(map[string]any)["id"]; id != "access:manage" {
+			most = append(most, fmt.Sprintf("%q", id))
+		}
+	}
+	role := call(t, h, admin, "POST", "/api/v1/roles", `{"name":"Nearly everything","permissions":[`+strings.Join(most, ",")+`]}`)
+	expect(t, "a custom role", role, 201, "")
+	expect(t, "a user with it", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"`+text(role, "id")+`","group":"night"}`), 201, "")
 	restored(t, db)
 
-	callers := map[string]string{"a user": "ada", "a releaser": "ada:staff", "a service account with the admin role": text(token, "value")}
+	callers := map[string]string{"a user": "ada", "a releaser": "ada:staff", "a user with a custom role": "ada:night", "a service account with the admin role": text(token, "value")}
 	for _, r := range (&api{}).routes() {
 		method, path, _ := strings.Cut(r.pattern, " ")
 		if r.public != nil {

@@ -605,6 +605,7 @@ paths:
       tags: [Grants]
       operationId: listRoles
       summary: List the roles and their permissions
+      description: The default roles come first. Only users with `access:manage` see the custom ones.
       x-permission: none
       responses:
         "200":
@@ -615,19 +616,133 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, permissions]
                 properties:
                   items:
                     type: array
+                    items: {$ref: "#/components/schemas/RoleInfo"}
+                  permissions:
+                    type: array
+                    description: All permissions, and the rules for a custom role
                     items:
                       type: object
-                      required: [name, permissions]
+                      required: [id, needs, limitable, everyone]
                       properties:
-                        name: {$ref: "#/components/schemas/Role"}
-                        permissions:
+                        id: {$ref: "#/components/schemas/Permission"}
+                        needs:
                           type: array
+                          description: A role with this permission must have these too
                           items: {$ref: "#/components/schemas/Permission"}
+                        limitable: {type: boolean, description: "`uploads_from` of a grant has an effect on this permission. If none of a role has it, the role can't be limited."}
+                        everyone: {type: boolean, description: "The group `local:everyone` can have it. It can only have a role if this applies to all its permissions."}
         "401": {$ref: "#/components/responses/Unauthenticated"}
+        default: {$ref: "#/components/responses/Failed"}
+    post:
+      tags: [Grants]
+      operationId: createRole
+      summary: Create a custom role
+      description: Nobody has it until you [grant](#operation/createGrant) it. There can be 100 custom roles, then you get `limit_reached`.
+      x-permission: access:manage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RoleRequest"}
+      responses:
+        "201":
+          description: The new role
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RoleInfo"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/roles/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Only of a custom role. The default ones are in the list and can't be changed.
+        schema: {type: string, pattern: "^rol_[A-Za-z0-9]+$", examples: [rol_4Tz8wK1nYb6R]}
+    get:
+      tags: [Grants]
+      operationId: getRole
+      summary: Read a custom role
+      x-permission: access:manage
+      responses:
+        "200":
+          description: The role
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RoleInfo"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+    put:
+      tags: [Grants]
+      operationId: replaceRole
+      summary: Change a custom role
+      description: |
+        Everybody who has the role gets the new permissions with their next request.
+
+        If a grant of the role doesn't allow the change, you get `grant_in_the_way`, and `grant` is the first of them. `reason` is `everyone` if the role is granted to `local:everyone` and gets a permission that this group can't have, or `limit` if the grant has `uploads_from` and the role would have no permission that can be limited.
+
+        If the change adds or removes `submissions:release` or `submissions:release-own`, the `self_release` grant of everybody who has the role is deleted, unless another role of theirs still needs it. It stays if they never had a role that can release at the same time as `self_release`, and it works as soon as the role can release. The same applies to `policy:manage`, `policy:automatic-release` and `automatic_release`.
+      x-permission: access:manage
+      parameters:
+        - name: replaces
+          in: query
+          required: true
+          description: The version you started from. If somebody has changed the role since then, nothing is saved and you get `role_outdated`.
+          schema: {type: integer, minimum: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RoleRequest"}
+      responses:
+        "200":
+          description: The role after the change
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RoleInfo"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+    delete:
+      tags: [Grants]
+      operationId: deleteRole
+      summary: Delete a custom role
+      description: As long as somebody has the role, you get `role_assigned`. Its expired grants are deleted too.
+      x-permission: access:manage
+      responses:
+        "204":
+          description: The role is deleted
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
         default: {$ref: "#/components/responses/Failed"}
 
   /api/v1/groups:
@@ -2567,7 +2682,7 @@ paths:
       tags: [Grants]
       operationId: deleteGrant
       summary: Take a role away
-      description: Takes effect with the next request. With the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too, also if the last grant has already expired. The same applies to `automatic_release` and the last `security_officer` grant.
+      description: Takes effect with the next request. With the last grant of a role that can release, such as `releaser` or `admin`, the `self_release` grant of the group or user is deleted too, also if the last grant has already expired. The same applies to `automatic_release` and the last grant of a role that can change the policy, such as `security_officer`.
       x-permission: access:manage
       responses:
         "204":
@@ -2896,7 +3011,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Conflict:
-      description: "`state_conflict`, `evaluation_outdated`, `file_removed`, `file_missing`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `limit_reached`, `policy_outdated`, `form_outdated`, `responsible_outdated`, `previous_directory`, `sign_in_running` or `idempotency_key_reused`"
+      description: "`state_conflict`, `evaluation_outdated`, `file_removed`, `file_missing`, `upload_in_progress`, `already_exists`, `in_use`, `not_managed`, `limit_reached`, `policy_outdated`, `form_outdated`, `responsible_outdated`, `role_outdated`, `role_assigned`, `grant_in_the_way`, `previous_directory`, `sign_in_running` or `idempotency_key_reused`"
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -4343,15 +4458,48 @@ components:
     Role:
       type: string
       description: |
-        More values can be added.
+        The ID of a custom role, such as `rol_4Tz8wK1nYb6R`, or a default role. More default roles can be added.
 
         - `submitter`: uploads files and follows their own
-        - `releaser`: reads all submissions, releases, rejects and revokes. A grant can limit it to the uploads of certain users.
+        - `releaser`: reads all submissions, releases, rejects and revokes
         - `auditor`: reads the audit trail
         - `security_officer`: changes the policy, the compliance form and the questions for releasers
         - `admin`: everything except releasing own uploads
-        - `self_release`: may release own uploads, together with a role that can release
-        - `automatic_release`: may save a policy with automatic releases, together with `security_officer`. Admins don't need it.
+        - `self_release`: may release own uploads, together with a role that has `submissions:release`
+        - `automatic_release`: may save a policy with automatic releases, together with a role that has `policy:manage`. Admins don't need it.
+      examples: [releaser, rol_4Tz8wK1nYb6R]
+
+    RoleInfo:
+      type: object
+      required: [id, name, description, custom, permissions, version, updated_at, updated_by]
+      properties:
+        id: {$ref: "#/components/schemas/Role"}
+        name: {type: string, description: "For people. A default role can have the same name as a custom one, so show `custom` too."}
+        description: {type: string, description: "Empty for a default role"}
+        custom: {type: boolean, description: "An admin has made this role. Only then it has a version and can be changed."}
+        permissions:
+          type: array
+          items: {$ref: "#/components/schemas/Permission"}
+        version: {type: [integer, "null"]}
+        updated_at: {type: [string, "null"], format: date-time}
+        updated_by:
+          description: "`null` for a default role"
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+
+    RoleRequest:
+      type: object
+      required: [name, permissions]
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100, description: "Without line breaks. No other role can have it, upper and lower case are the same."}
+        description: {type: string, maxLength: 500, default: "", description: "Without line breaks"}
+        permissions:
+          type: array
+          minItems: 1
+          description: "Any except `access:manage`, which only `admin` has. What a permission needs must be in the list too, see `permissions` of [listRoles](#operation/listRoles)."
+          items: {$ref: "#/components/schemas/Permission"}
 
     GrantRequest:
       type: object
@@ -4363,10 +4511,11 @@ components:
       additionalProperties: false
       properties:
         role: {$ref: "#/components/schemas/Role"}
+        role_version: {type: [integer, "null"], description: "Only for a custom role: the version you have seen. If somebody has changed the role since then, nothing is granted and you get `role_outdated`. Without it, the current version is granted."}
         group: {$ref: "#/components/schemas/GroupName"}
         user_id: {$ref: "#/components/schemas/UserId"}
         uploads_from:
-          description: Limits a releaser to the files of certain users. All other files do not exist for them. Without it, or with `null`, the grant is for all files.
+          description: Limits the role to the files of certain users. All other files do not exist for them. Only for a role with a permission that can be limited, such as `releaser`. Permissions that aren't about files of other users, such as `audit:read`, stay unlimited. Without it, or with `null`, the grant is for all files.
           oneOf:
             - $ref: "#/components/schemas/UploadsFromRequest"
             - type: "null"
@@ -4531,6 +4680,9 @@ components:
             - policy_outdated
             - form_outdated
             - responsible_outdated
+            - role_outdated
+            - role_assigned
+            - grant_in_the_way
             - previous_directory
             - idempotency_key_reused
             - release_inactive
@@ -4557,6 +4709,13 @@ components:
               field: {type: string, description: "Path of the field, for example `audience.groups[0]`"}
               message: {type: string}
         rule: {type: [string, "null"], description: "Only with `policy_denied`: the policy rule that does not allow the release; `null` if no rule matched and the policy denies by default"}
+        grant:
+          description: "Only with `grant_in_the_way`: the grant that does not allow the change"
+          $ref: "#/components/schemas/Grant"
+        reason:
+          type: string
+          description: "Only with `grant_in_the_way`"
+          enum: [everyone, limit]
         limit:
           type: object
           description: "Only with `limit_reached`: which limit it was"
@@ -4574,7 +4733,8 @@ components:
                 - `running_directory_tests`: your test of the LDAP directory that is still running
                 - `group_members`: members of the Packstation group
                 - `service_account_tokens`: valid tokens of the service account
-              enum: [open_submissions, quarantine_bytes, running_uploads, running_downloads, running_requests, directory_tests, running_directory_tests, group_members, service_account_tokens]
+                - `roles`: custom roles
+              enum: [open_submissions, quarantine_bytes, running_uploads, running_downloads, running_requests, directory_tests, running_directory_tests, group_members, service_account_tokens, roles]
             max: {type: integer, format: int64, minimum: 0}
             used: {type: integer, format: int64, minimum: 0}
         correlation_id: {type: string, description: Quote this when you report a problem}

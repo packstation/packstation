@@ -95,20 +95,37 @@ CREATE TABLE group_members (
 CREATE INDEX ON group_members (user_id);
 CREATE INDEX ON group_members (member_group);
 
+-- The roles that admins make. The default ones are in the code. What is allowed in permissions is checked there too, except for
+-- access:manage: whoever has it is an admin, and restore mode and the last admin depend on that.
+CREATE TABLE roles (
+    id          text PRIMARY KEY CHECK (starts_with(id, 'rol_')),
+    name        text NOT NULL,
+    description text NOT NULL,
+    permissions text[] NOT NULL CHECK (cardinality(permissions) > 0 AND NOT 'access:manage' = ANY (permissions)), -- sorted, without duplicates
+    version     int NOT NULL DEFAULT 1, -- the page of an admin names it, so that nobody saves over the change of somebody else
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    created_by  text REFERENCES users, -- null: a command on the host
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    updated_by  text REFERENCES users
+);
+CREATE UNIQUE INDEX ON roles (lower(normalize(name, NFKC)));
+
 CREATE TABLE grants (
     id         text PRIMARY KEY,
-    role       text NOT NULL,
+    role       text NOT NULL, -- of a default role, or the ID of a custom one
     group_name text,
     user_id    text REFERENCES users,
     expires_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     created_by text REFERENCES users, -- null: a command on the host
-    -- Whose uploads a releaser can work on. Sorted and without duplicates. Null: all.
+    custom_role text GENERATED ALWAYS AS (CASE WHEN starts_with(role, 'rol_') THEN role END) STORED REFERENCES roles,
+    -- Whose uploads the grant is for. Sorted and without duplicates. Null: all.
     from_groups text[],
     from_users  text[],
     CHECK ((group_name IS NULL) <> (user_id IS NULL)),
     CHECK ((from_groups IS NULL) = (from_users IS NULL)),
-    CHECK (from_groups IS NULL OR role = 'releaser' AND cardinality(from_groups) + cardinality(from_users) > 0)
+    CHECK (from_groups IS NULL OR cardinality(from_groups) + cardinality(from_users) > 0
+        AND role NOT IN ('submitter', 'auditor', 'security_officer', 'admin', 'self_release', 'automatic_release'))
 );
 CREATE INDEX ON grants (group_name);
 CREATE INDEX ON grants (user_id);

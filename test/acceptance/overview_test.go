@@ -107,7 +107,7 @@ func TestTheRolesAreListedAsTheyWork(t *testing.T) {
 	for _, item := range call(t, newPerson(t), "GET", "/api/v1/roles", nil).want(t, http.StatusOK).items() {
 		role := item.(map[string]any)
 		for _, p := range role["permissions"].([]any) {
-			got[role["name"].(string)] = append(got[role["name"].(string)], p.(string))
+			got[role["id"].(string)] = append(got[role["id"].(string)], p.(string))
 		}
 	}
 	for name, want := range roles {

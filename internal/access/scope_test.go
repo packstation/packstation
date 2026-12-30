@@ -19,11 +19,11 @@ import (
 	"github.com/packstation/packstation/internal/submission"
 )
 
-// anyLimit lets a grant of every role have a limit. Today the table allows it only for a releaser.
+// anyLimit lets a grant of every role have a limit. The table refuses it for most of the default ones.
 func anyLimit(t *testing.T, db *pgxpool.Pool) {
 	t.Helper()
 	dbtest.AsOwner(t, db, `DO $$ DECLARE c text; BEGIN
-		SELECT conname INTO STRICT c FROM pg_constraint WHERE conrelid = 'grants'::regclass AND pg_get_constraintdef(oid) LIKE '%releaser%';
+		SELECT conname INTO STRICT c FROM pg_constraint WHERE conrelid = 'grants'::regclass AND pg_get_constraintdef(oid) LIKE '%submitter%';
 		EXECUTE format('ALTER TABLE grants DROP CONSTRAINT %I', c); END $$`)
 }
 

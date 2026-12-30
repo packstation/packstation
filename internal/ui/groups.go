@@ -93,6 +93,9 @@ func (u *ui) drawGroups(v *visit, status int, page groupsPage) error {
 	page.listing = v.list("/access/groups", "Name", "groups")
 	groups = cut(&page.listing, groups, func(g knownGroup) []string { return []string{g.Title(), g.Name} })
 	for i, g := range groups {
+		if err := v.named(g.Grants); err != nil {
+			return err
+		}
 		groups[i].Roles = u.held(g.Grants, func(one grant) bool { return one.Group != nil && one.Group.Name == g.Name })
 	}
 	page.Groups = groups
@@ -302,11 +305,10 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 		u.cutMembers(v, &page)
 	}
 	for _, g := range grants {
-		at := slices.IndexFunc(roles(), func(r role) bool { return r.ID == g.Role })
-		if at < 0 || g.Expired {
+		if g.Expired {
 			continue
 		}
-		name := roles()[at].Name
+		name := g.RoleName()
 		if g.Group != nil && g.Group.Name == page.Name {
 			if from := g.From(); from != "" {
 				name += ", uploads from " + from
@@ -315,6 +317,9 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 		} else if g.Uploads != nil && slices.ContainsFunc(g.Uploads.Groups, func(from group) bool { return from.Name == page.Name }) {
 			page.Uses = append(page.Uses, use{name + " of " + g.Name() + ", for uploads from this group", g.Entry()})
 		}
+	}
+	if err := v.named(page.Grants); err != nil {
+		return err
 	}
 	for _, g := range page.Grants {
 		if g.Group == nil || g.Group.Name == page.Name {

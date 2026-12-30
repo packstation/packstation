@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access">{{template "icon" "back"}}Roles</a>
-<div class="page-head"><div><h1>{{.Name}}</h1>{{with .What}}<p class="muted">{{.}}</p>{{end}}</div>
-<div class="row">{{if or .Grants .ForEveryone}}<a class="btn{{if .Risk}} btn-primary{{end}}" id="edit" href="{{.Address}}/edit{{.Here}}">Edit</a>{{end}}{{if not .Risk}}<a class="btn btn-primary" href="/access/new?role={{.ID}}">Assign Role</a>{{end}}</div></div>
+<div class="page-head"><div><h1>{{.Name}}{{template "mark" .}}</h1>{{with .What}}<p class="muted">{{.}}</p>{{end}}</div>
+<div class="row">{{if or .Grants .ForEveryone}}<a class="btn{{if .Risk}} btn-primary{{end}}" id="edit" href="{{.Address}}/edit{{.Here}}">Edit</a>{{end}}{{if .Assignable}}<a class="btn btn-primary" href="/access/new?role={{.ID}}">Assign Role</a>{{end}}</div></div>
 {{if or .Given .Saved .Gone}}<div class="notice t-ok gap-under" role="status">{{template "icon" "tick"}}<div><strong>{{with .Given}}Assigned to <a href="#{{.ID}}">{{.Name}}</a>{{template "mark" .User}}{{else}}{{with .Saved}}{{.}} change{{if ne . 1}}s{{end}} saved{{else}}{{template "revoked-before" .Gone}}{{end}}{{end}}</strong>
 {{- with .Extra}}<p>{{.}} too</p>{{end}}{{if and .Saved .Gone}}<p>{{template "revoked-before" .Gone}}</p>{{end}}</div></div>{{end}}
 <section aria-labelledby="who"><h2 id="who">Assigned to</h2>{{if .Find}}<p class="muted">{{.Holders}}</p>{{end}}

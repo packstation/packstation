@@ -129,11 +129,6 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 	return nil
 }
 
-func listRoles(w http.ResponseWriter, _ *http.Request, _ caller) error {
-	write(w, http.StatusOK, map[string][]access.Role{"items": access.Roles()})
-	return nil
-}
-
 // searchText returns the search text, or "" to list everything. Only an admin may do that.
 func (a *api) searchText(r *http.Request, c caller) (string, error) {
 	if !r.URL.Query().Has("q") {

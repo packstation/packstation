@@ -22,6 +22,9 @@ func givenAddress(role, id string) string {
 	return roleAddress(role) + "?" + url.Values{"given": {id}}.Encode()
 }
 
+// Assignable reports whether Assign Role offers it. The forms do not know custom roles yet.
+func (r role) Assignable() bool { return !r.Risk && !r.Custom && r.place < len(defaultRoles()) }
+
 // Address is the page of the role.
 func (r role) Address() string { return roleAddress(r.ID) }
 
@@ -60,22 +63,24 @@ func plural(n int, what string) string {
 	return strconv.Itoa(n) + " " + what + "s"
 }
 
-// roles are all roles with their entries, groups first.
-func (v *visit) roles() ([]role, []grant, error) {
+// assigned are all roles with their entries, groups first.
+func (v *visit) assigned() ([]role, []grant, error) {
 	grants, err := v.grants()
 	if err != nil {
 		return nil, nil, err
 	}
-	all := roles()
+	all, err := v.roles()
+	if err != nil {
+		return nil, nil, err
+	}
 	for i := range grants {
 		g := &grants[i]
 		at := slices.IndexFunc(all, func(r role) bool { return r.ID == g.Role })
-		if at < 0 { // a role that this page does not know yet must not be hidden
-			all = append(all, role{ID: g.Role, Name: g.Role})
+		if at < 0 {
+			all = append(all, g.Is)
 			at = len(all) - 1
 		}
 		r := &all[at]
-		g.RoleName = r.Name
 		if r.ForEveryone && g.Group != nil && g.Group.Name == everyone && !g.Expired {
 			r.Everyone = g
 		} else {
@@ -97,7 +102,7 @@ func (v *visit) roles() ([]role, []grant, error) {
 }
 
 func (u *ui) showAccess(v *visit) error {
-	all, _, err := v.roles()
+	all, _, err := v.assigned()
 	if err != nil {
 		return err
 	}
@@ -122,7 +127,7 @@ func (p rolePage) Start() bool { return p.Search == "" && p.page == 1 }
 
 // rolePage reads the role in the address, and all grants.
 func (v *visit) rolePage() (rolePage, []grant, error) {
-	all, grants, err := v.roles()
+	all, grants, err := v.assigned()
 	if err != nil {
 		return rolePage{}, nil, err
 	}
@@ -148,8 +153,10 @@ func (u *ui) showRole(v *visit) error {
 		p.page = at/onPage + 1
 		if q.Has("given") {
 			p.Given = &p.Grants[at]
-			if x := extraOf(p.ID); x != nil && extraGrant(grants, p.Given.holder(), x.ID) != nil {
-				p.Extra = roles()[slices.IndexFunc(roles(), func(r role) bool { return r.ID == x.ID })].Name
+			if x := p.extra(); x != nil {
+				if g := extraGrant(grants, p.Given.holder(), x.ID); g != nil {
+					p.Extra = g.Is.Name
+				}
 			}
 		}
 	} else if q.Has("given") && p.Everyone != nil && p.Everyone.ID == id {

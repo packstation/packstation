@@ -420,7 +420,9 @@ type problem struct {
 	code, message string
 	fields        []field
 	limit         *limit
-	rule          **string // which rule of the policy it was; nil: the problem is another one
+	rule          **string      // which rule of the policy it was; nil: the problem is another one
+	grant         *access.Grant // which one does not allow the change of a role
+	reason        string        // why it does not
 }
 
 // limit says which limit was reached.
@@ -485,13 +487,15 @@ func (a *api) fail(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	}
 	write(w, p.status, struct {
-		Code          string   `json:"code"`
-		Message       string   `json:"message"`
-		Fields        []field  `json:"fields,omitempty"`
-		Limit         *limit   `json:"limit,omitempty"`
-		Rule          **string `json:"rule,omitempty"`
-		CorrelationID string   `json:"correlation_id"`
-	}{p.code, p.message, p.fields, p.limit, p.rule, correlationID(r)})
+		Code          string        `json:"code"`
+		Message       string        `json:"message"`
+		Fields        []field       `json:"fields,omitempty"`
+		Limit         *limit        `json:"limit,omitempty"`
+		Rule          **string      `json:"rule,omitempty"`
+		Grant         *access.Grant `json:"grant,omitempty"`
+		Reason        string        `json:"reason,omitempty"`
+		CorrelationID string        `json:"correlation_id"`
+	}{p.code, p.message, p.fields, p.limit, p.rule, p.grant, p.reason, correlationID(r)})
 }
 
 // databaseDown also covers a call that ran into a time limit, for example because all connections are in use.

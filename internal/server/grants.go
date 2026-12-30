@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -31,6 +32,7 @@ func (a *api) listGrants(w http.ResponseWriter, r *http.Request, _ caller) error
 func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) error {
 	var in struct {
 		Role      string     `json:"role"`
+		Version   *int       `json:"role_version"`
 		Group     *string    `json:"group"`
 		UserID    *string    `json:"user_id"`
 		ExpiresAt *time.Time `json:"expires_at"`
@@ -44,10 +46,13 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 		return err
 	}
 	var wrong []field
-	if !access.IsRole(in.Role) {
+	if !access.IsDefaultRole(in.Role) && !strings.HasPrefix(in.Role, "rol_") { // whether there is such a custom role, AddGrant says
 		wrong = append(wrong, field{"role", "There is no such role."})
 	}
-	grant := access.NewGrant{Role: in.Role, ExpiresAt: in.ExpiresAt}
+	if in.Version != nil && access.IsDefaultRole(in.Role) {
+		wrong = append(wrong, field{"role_version", "Only a custom role has a version."})
+	}
+	grant := access.NewGrant{Role: in.Role, RoleVersion: in.Version, ExpiresAt: in.ExpiresAt}
 	switch {
 	case in.Group != nil && in.UserID != nil:
 		wrong = append(wrong, field{"user_id", "Name a group or a user, not both."})
@@ -81,8 +86,12 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 			group, user = "uploads_from."+limit.Field, "uploads_from."+limit.Field
 		}
 		switch {
+		case errors.Is(err, access.ErrNoRole):
+			return nil, invalid(field{"role", "There is no such role."})
+		case errors.Is(err, access.ErrRoleOutdated):
+			return nil, roleProblem(err)
 		case errors.Is(err, access.ErrLimitRole):
-			return nil, invalid(field{"uploads_from", "Only the releaser role can be limited."})
+			return nil, invalid(field{"uploads_from", "This role has no permission that can be limited."})
 		case errors.Is(err, access.ErrLimitEmpty):
 			return nil, invalid(field{"uploads_from", "Name at least one group or user."})
 		case errors.Is(err, access.ErrUnknownUser):

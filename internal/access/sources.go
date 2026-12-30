@@ -396,7 +396,7 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 			}
 		}
 		rows, _ = tx.Query(ctx, `
-			SELECT role || ': ' || group_name FROM grants
+			SELECT coalesce((SELECT name FROM roles WHERE id = custom_role), role) || ': ' || group_name FROM grants
 			WHERE NOT starts_with(group_name, 'local:') AND `+sourceOf("group_name")+` = $1 AND (expires_at IS NULL OR expires_at > clock_timestamp())
 			UNION SELECT 'member of ' || group_name || ': ' || member_group FROM group_members WHERE `+sourceOf("member_group")+` = $1
 			UNION SELECT 'policy rule ' || rule || ': ' || g FROM unnest($2::text[], $3::text[]) p (g, rule) WHERE NOT starts_with(g, 'local:') AND `+sourceOf("g")+` = $1

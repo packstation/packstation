@@ -6,7 +6,7 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {{user}};
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO {{user}};
 
 GRANT INSERT ON
-    sources, users, user_addresses, groups, group_members, grants, policy_versions, form_versions, approval_form_versions, submissions, objects, jobs, evidence, evaluations,
+    sources, users, user_addresses, groups, group_members, roles, grants, policy_versions, form_versions, approval_form_versions, submissions, objects, jobs, evidence, evaluations,
     evaluation_evidence, authorizations, releases, audit_events, audit_export, idempotency_keys,
     sessions, service_accounts, service_tokens, local_users, components, join_tokens,
     directory_attempts, directory_users, search_accounts, refused_contents
@@ -16,6 +16,7 @@ GRANT UPDATE (cluster_id, database_id, table_id, restored_at, finished_at, sever
 GRANT UPDATE (issuer, prefix, former_prefix, since, claim, separate, everyone, moved_at, configured_name, successor) ON sources TO {{user}};
 GRANT UPDATE (issuer, moved_at, name, email, token_groups, token_at, blocked_at, blocked_by, blocked_for, used_at) ON users TO {{user}};
 GRANT UPDATE (display_name, seen, orphaned, added, deleted_at) ON groups TO {{user}};
+GRANT UPDATE (name, description, permissions, version, updated_at, updated_by) ON roles TO {{user}};
 GRANT UPDATE (expires_at) ON grants TO {{user}};
 GRANT UPDATE (state, state_reason, state_changed_at, before_restore) ON submissions TO {{user}};
 GRANT UPDATE (removed_at) ON objects TO {{user}};
@@ -32,4 +33,4 @@ GRANT UPDATE (revoked_at, used_at, used_from) ON service_tokens TO {{user}};
 GRANT UPDATE (removed_at, joined_at, certificates, certificate_expires_at, refused_at, used_at, used_from, said) ON components TO {{user}};
 GRANT UPDATE (used_at, replaced_at) ON join_tokens TO {{user}};
 
-GRANT DELETE ON sources, grants, group_members, audit_export, idempotency_keys, sessions, directory_users TO {{user}};
+GRANT DELETE ON sources, roles, grants, group_members, audit_export, idempotency_keys, sessions, directory_users TO {{user}};

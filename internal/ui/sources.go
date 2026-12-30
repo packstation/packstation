@@ -215,6 +215,7 @@ type testedGroup struct {
 	directoryGroup
 	ID    *string  `json:"id"` // nil: not added
 	Roles []string `json:"roles"`
+	Held  string   `json:"-"` // the names of the roles, empty without one
 }
 
 // Title is its ID if the search account cannot see the group.
@@ -232,21 +233,21 @@ func (g testedGroup) Address() string {
 	return group{ID: *g.ID}.Address()
 }
 
-// Held names the roles in the order of the page Roles, and is empty without one.
-func (g testedGroup) Held() string {
+// roleNames names roles in the order of the page Roles.
+func (v *visit) roleNames(ids []string) (string, error) {
+	var held []grant
+	for _, id := range ids {
+		held = append(held, grant{Role: id})
+	}
+	if err := v.named(held); err != nil {
+		return "", err
+	}
+	byRole(held)
 	var names []string
-	known := roles()
-	for _, r := range known {
-		if slices.Contains(g.Roles, r.ID) {
-			names = append(names, r.Name)
-		}
+	for _, g := range held {
+		names = append(names, g.RoleName())
 	}
-	for _, id := range g.Roles { // a role that this page does not know yet must not be hidden
-		if !slices.ContainsFunc(known, func(r role) bool { return r.ID == id }) {
-			names = append(names, visible(id))
-		}
-	}
-	return strings.Join(names, ", ")
+	return strings.Join(names, ", "), nil
 }
 
 // source reads the source of this page.
@@ -324,6 +325,11 @@ func (u *ui) drawTest(v *visit, page sourcePage, username string) error {
 	switch wrong := invalidFields(err)["username"]; {
 	case err == nil:
 		page.Found, page.Out = &found, u.lockedOut(found.Failed)
+		for i, g := range found.Groups {
+			if found.Groups[i].Held, err = v.roleNames(g.Roles); err != nil {
+				return err
+			}
+		}
 		if page.Out != nil && found.UserID == nil {
 			page.Out.Never = true // there is no browser that they have used before
 		}

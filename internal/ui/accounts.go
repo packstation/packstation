@@ -151,30 +151,29 @@ func (v *visit) rolesOfUsers() (map[string][]string, error) {
 	}
 	members := map[string][]member{} // by the ID of the group
 	held := map[string][]string{}
-	for _, r := range roles() { // in the order of the page
+	byRole(grants)
+	for _, g := range grants {
 		add := func(user string) {
-			if !slices.Contains(held[user], r.Name) {
-				held[user] = append(held[user], r.Name)
+			if name := g.RoleName(); !slices.Contains(held[user], name) {
+				held[user] = append(held[user], name)
 			}
 		}
-		for _, g := range grants {
-			switch {
-			case g.Role != r.ID || g.Expired:
-			case g.User != nil:
-				add(g.User.ID)
-			case g.Group.Name != everyone && strings.HasPrefix(g.Group.Name, localGroup):
-				in, ok := members[g.Group.ID]
-				if !ok {
-					in, err = all[member](v, "/api/v1/groups/"+url.PathEscape(g.Group.ID)+"/members")
-					if err != nil && !isRefusal(err, "not_found") { // deleted since the grants were read
-						return nil, err
-					}
-					members[g.Group.ID] = in
+		switch {
+		case g.Expired:
+		case g.User != nil:
+			add(g.User.ID)
+		case g.Group.Name != everyone && strings.HasPrefix(g.Group.Name, localGroup):
+			in, ok := members[g.Group.ID]
+			if !ok {
+				in, err = all[member](v, "/api/v1/groups/"+url.PathEscape(g.Group.ID)+"/members")
+				if err != nil && !isRefusal(err, "not_found") { // deleted since the grants were read
+					return nil, err
 				}
-				for _, m := range in {
-					if m.User != nil {
-						add(m.User.ID)
-					}
+				members[g.Group.ID] = in
+			}
+			for _, m := range in {
+				if m.User != nil {
+					add(m.User.ID)
 				}
 			}
 		}
@@ -202,19 +201,23 @@ func (f *accountForm) Mistakes() []Mistake {
 	return all
 }
 
-func newAccountForm() *accountForm {
-	return &accountForm{firstRole: firstRole{Roles: assignable()}, Responsible: picker{
+func newAccountForm(roles []role) *accountForm {
+	return &accountForm{firstRole: firstRole{Roles: roles}, Responsible: picker{
 		Name: "responsible", Label: "Responsible", Finds: "people",
 		Help: "Users or groups. They cannot release what this account uploads, as with their own uploads.",
 	}}
 }
 
 func (u *ui) showAccountForm(v *visit) error {
-	return u.drawAccounts(v, http.StatusOK, accountsPage{Add: newAccountForm()})
+	roles, err := v.assignable()
+	if err != nil {
+		return err
+	}
+	return u.drawAccounts(v, http.StatusOK, accountsPage{Add: newAccountForm(roles)})
 }
 
 func changeAccountForm(a *account) *accountForm {
-	f := newAccountForm()
+	f := newAccountForm(nil)
 	f.Of, f.Name, f.Description = a, a.Name, a.Description
 	f.Responsible.Help = "Users or groups. They cannot release what this account uploads. If you change them, replace the tokens too."
 	return f
@@ -240,7 +243,11 @@ func (u *ui) createAccount(v *visit) error {
 	if err != nil {
 		return err
 	}
-	f := newAccountForm()
+	roles, err := v.assignable()
+	if err != nil {
+		return err
+	}
+	f := newAccountForm(roles)
 	f.Name = strings.TrimSpace(in.Get("name"))
 	f.read(in)
 	return u.saveAccount(v, f)

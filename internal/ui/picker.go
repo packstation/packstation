@@ -242,7 +242,7 @@ func (e entry) has(right string) string {
 // leftover reports whether g, the grant of an extra right, is only left from a role that has expired. The API has the same rule.
 func leftover(grants []grant, e entry, x extra, g *grant) (is bool) {
 	for _, r := range grants {
-		if !r.of(e) || !slices.Contains(x.With, r.Role) {
+		if !r.of(e) || !r.Is.takes(x) {
 			continue
 		}
 		if !r.Expired {
