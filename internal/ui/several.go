@@ -22,8 +22,8 @@ type several struct {
 
 // allSaved is the notice after a form with several things was saved.
 type allSaved struct {
-	What           string // was done, such as "Assigned"
-	New, Had, Gone names
+	What     string // was done, such as "Assigned"
+	New, Had names
 }
 
 // saveAll sends one request after the other and stops at the first mistake. That something is there already is none: the caller

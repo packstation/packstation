@@ -28,7 +28,7 @@ func assignUI(t *testing.T, held string) (http.Handler, *fake) {
 		itsUser: `200 {"user":{"id":"u-1","name":"Ada","source":"https://sso"},"grants":[]}`, findUsers: noGrants, findGroups: noGrants,
 	})
 	f.each = map[string]string{}
-	for role, id := range map[string]string{"submitter": "g-1", "releaser": "g-2", "auditor": "g-3", "self_release": "g-4", "automatic_release": "g-5"} {
+	for role, id := range map[string]string{"submitter": "g-1", "releaser": "g-2", "auditor": "g-3"} {
 		at, answer := eachRole(role, `201 `+aUserGrant(id, role, "u-1", "Ada", ""))
 		f.each[at] = answer
 	}
@@ -75,8 +75,8 @@ func TestSeveralRolesAreCheckedFirst(t *testing.T) {
 
 	// All ticks stay after a mistake.
 	h, _ = assignUI(t, noGrants)
-	page := assigned(t, h, "role=auditor&role=releaser&own=yes&until=2026-12-27").Body.String()
-	has(t, "kept", page, `value="auditor" checked`, `value="releaser" checked`, `name="own" value="yes" checked`)
+	page := assigned(t, h, "role=auditor&role=releaser&until=2026-12-27").Body.String()
+	has(t, "kept", page, `value="auditor" checked`, `value="releaser" checked`)
 	hasNot(t, "kept", page, `value="submitter" checked`)
 }
 
@@ -84,17 +84,13 @@ func TestSeveralRoles(t *testing.T) {
 	const none, day = `"expires_at":null}`, `"expires_at":"2027-01-01T00:00:00+01:00"`
 	const who = `","user_id":"u-1",`
 	for name, tt := range map[string]struct{ form, want string }{
-		"two":   {"role=auditor&role=submitter", `POST {"role":"submitter` + who + none + "\n" + `POST {"role":"auditor` + who + none},
-		"twice": {"role=auditor&role=auditor", `POST {"role":"auditor` + who + none},
-		"all have the last day": {"role=auditor&role=releaser&own=yes&until=2026-12-31", `POST {"role":"releaser` + who + day + "}\n" + `POST {"role":"auditor` + who + day + "}\n" +
-			`POST {"role":"self_release` + who + day + "}"},
+		"two":                   {"role=auditor&role=submitter", `POST {"role":"submitter` + who + none + "\n" + `POST {"role":"auditor` + who + none},
+		"twice":                 {"role=auditor&role=auditor", `POST {"role":"auditor` + who + none},
+		"all have the last day": {"role=auditor&role=releaser&until=2026-12-31", `POST {"role":"releaser` + who + day + "}\n" + `POST {"role":"auditor` + who + day + "}"},
 		"only some can be limited": {"role=submitter&role=auditor&role=rol_1&version.rol_1=3&role=releaser&limit=some&from_chosen=" + opsEntry,
 			`POST {"role":"releaser` + who + `"expires_at":null,"uploads_from":{"groups":["ops"],"users":[]}}` + "\n" +
 				`POST {"role":"rol_1","role_version":3,"user_id":"u-1","expires_at":null,"uploads_from":{"groups":["ops"],"users":[]}}` + "\n" +
 				`POST {"role":"submitter` + who + none + "\n" + `POST {"role":"auditor` + who + none},
-		"both extra rights once": {"role=releaser&role=security_officer&role=admin&own=yes&auto=yes", `POST {"role":"releaser` + who + none + "\n" + `POST {"role":"security_officer` + who + none + "\n" +
-			`POST {"role":"admin` + who + none + "\n" + `POST {"role":"self_release` + who + none + "\n" + `POST {"role":"automatic_release` + who + none},
-		"an extra right of none of them": {"role=auditor&role=submitter&own=yes&auto=yes", `POST {"role":"submitter` + who + none + "\n" + `POST {"role":"auditor` + who + none},
 	} {
 		h, f := assignUI(t, noGrants)
 		if w := assigned(t, h, tt.form); w.Code != http.StatusSeeOther || f.changes() != tt.want {
@@ -108,18 +104,18 @@ var savedBefore = regexp.MustCompile(`name="saved" value="([^"]*)"`)
 
 // The second of three requests fails. The page says what is saved, and the next try sends only the rest.
 func TestSeveralRolesHalfWay(t *testing.T) {
-	const three = "role=submitter&role=releaser&role=auditor&own=yes"
+	const three = "role=submitter&role=releaser&role=auditor"
 	h, f := assignUI(t, noGrants)
 	at, worked := eachRole("releaser", "201 "+aUserGrant("g-2", "releaser", "u-1", "Ada", ""))
 	f.each[at] = broken
 	w := assigned(t, h, three)
 	says := text(w)
-	has(t, "half way", says, "Only a part is saved Saved Submitter (no end) Not saved Releaser, Auditor and Own uploads The database does not answer.", "Retry Back")
+	has(t, "half way", says, "Only a part is saved Saved Submitter (no end) Not saved Releaser and Auditor The database does not answer.", "Retry Back")
 	if strings.HasPrefix(says, "Not saved") || strings.Count(says, "Not saved") != 1 || w.Code != http.StatusServiceUnavailable {
 		t.Errorf("half way: %d %s", w.Code, says)
 	}
 	page := w.Body.String()
-	has(t, "half way", page, `value="submitter" checked`, `value="releaser" checked`, `value="auditor" checked`, `name="own" value="yes" checked`)
+	has(t, "half way", page, `value="submitter" checked`, `value="releaser" checked`, `value="auditor" checked`)
 	saved := ""
 	for _, id := range savedBefore.FindAllStringSubmatch(page, -1) {
 		saved += "&saved=" + html.UnescapeString(id[1])
@@ -139,10 +135,10 @@ func TestSeveralRolesHalfWay(t *testing.T) {
 	f.each[at] = worked
 	w = assigned(t, h, three+saved)
 	const who = `","user_id":"u-1","expires_at":null}`
-	if got, want := f.changes(), `POST {"role":"releaser`+who+"\n"+`POST {"role":"auditor`+who+"\n"+`POST {"role":"self_release`+who; got != want {
+	if got, want := f.changes(), `POST {"role":"releaser`+who+"\n"+`POST {"role":"auditor`+who; got != want {
 		t.Errorf("next try:\ngot  %s\nwant %s", got, want)
 	}
-	if to := w.Header().Get("Location"); to != "/access/users/u-1?given=g-1&given=g-2&given=g-3&given=g-4" {
+	if to := w.Header().Get("Location"); to != "/access/users/u-1?given=g-1&given=g-2&given=g-3" {
 		t.Errorf("next try: %d, to %q", w.Code, to)
 	}
 
@@ -153,12 +149,6 @@ func TestSeveralRolesHalfWay(t *testing.T) {
 			t.Errorf("%s: %q", name, f.changes())
 		}
 	}
-
-	// The extra right fails after the roles.
-	h, f = assignUI(t, noGrants)
-	at, _ = eachRole("self_release", "")
-	f.each[at] = broken
-	has(t, "extra right", text(assigned(t, h, three)), "Only a part is saved Saved Submitter (no end), Releaser (no end) and Auditor (no end) Not saved Own uploads The database does not answer.")
 
 	// A role was deleted or changed, or the session has ended, after the first one was saved.
 	for name, tt := range map[string]struct{ answer, want string }{
@@ -236,13 +226,6 @@ func TestSeveralRolesSomeThere(t *testing.T) {
 		t.Errorf("nothing new: %d", w.Code)
 	}
 	has(t, "nothing new, one", text(assigned(t, h, "role=auditor")), "Not saved Ada already has the role Auditor")
-	// Only the extra right is new.
-	at, answer := eachRole("releaser", there)
-	f.each[at], f.answers[listGrants] = answer, grants(aUserGrant("g-2", "releaser", "u-1", "Ada", ""))
-	if to := assigned(t, h, "role=releaser&own=yes").Header().Get("Location"); to != "/access/users/u-1?given=g-4&had=g-2" {
-		t.Errorf("only the extra right: to %q", to)
-	}
-
 	// The page of the user names both.
 	f.answers[itsUser] = `200 {"user":{"id":"u-1","name":"Ada","source":"https://sso"},"grants":[` + strings.Join([]string{
 		aUserGrant("g-3", "auditor", "u-1", "Ada", ""), aUserGrant("g-2", "releaser", "u-1", "Ada", ""), aUserGrant("g-1", "submitter", "u-1", "Ada", until), aUserGrant("g-8", "rol_1", "u-1", "Ada", ""),
@@ -251,58 +234,6 @@ func TestSeveralRolesSomeThere(t *testing.T) {
 	has(t, "had, without an end", text(ask(h, "GET", "/access/users/u-1?given=g-2&had=g-3")), "Assigned: Releaser (no end) Already there, not changed: Auditor (no end)")
 	hasNot(t, "unknown", text(ask(h, "GET", "/access/users/u-1?given=g-77&had=<b>")), "Assigned:", "Already there")
 	hasNot(t, "later", text(ask(h, "GET", "/access/users/u-1")), "Assigned:")
-}
-
-// The tick of an extra right says what happens to it, on every way to the form. After saving, the page says it again.
-func TestExtraRightsAreTold(t *testing.T) {
-	const until = `,"expires_at":"2026-12-30T23:00:00Z"`
-	h, f := assignUI(t, grants(aUserGrant("g-4", "self_release", "u-1", "Ada", until)))
-	f.answers["DELETE /api/v1/grants/g-4"] = "204"
-	page := ask(h, "GET", "/access/new?user=u-1")
-	has(t, "opened from the user", text(page), "Not limited: for every role that can release files Already assigned, until 30 Dec 2026 Will be revoked Automatic releases")
-	has(t, "opened from the user", page.Body.String(), `data-given="own">`, `data-given="auto" hidden>`)
-	const ada = `kind=user&user_chosen={"group":false,"id":"u-1","title":"Ada","own":"g-4","own_end":"until 30 Dec 2026"}`
-	has(t, "after a mistake", send(h, "/access/new", values(t, ada+"&role=releaser&until=2026-12-01")).Body.String(), `data-given="own">`)
-
-	// It is revoked, even if the form was opened on the page of the only role in it.
-	for _, of := range []string{"", "&of=releaser"} {
-		if to := send(h, "/access/new", values(t, ada+"&role=releaser"+of)).Header().Get("Location"); to != "/access/users/u-1?given=g-2&gone=self_release" {
-			t.Errorf("revoked%s: to %q", of, to)
-		}
-	}
-	has(t, "revoked", text(ask(h, "GET", "/access/users/u-1?given=g-2&gone=self_release&gone=admin&gone=<b>")), "Revoked: Own uploads")
-	// "Assigned" on the page of the role would be wrong if only the extra right is new.
-	hh, ff := assignUI(t, grants(aUserGrant("g-2", "releaser", "u-1", "Ada", "")))
-	at, _ := eachRole("releaser", "")
-	ff.each[at] = there
-	if to := assigned(t, hh, "of=releaser&role=releaser&own=yes").Header().Get("Location"); to != "/access/users/u-1?given=g-4&had=g-2" {
-		t.Errorf("from the role, which was there: to %q", to)
-	}
-	// It stays, with its own last day.
-	at, _ = eachRole("self_release", "")
-	f.each[at] = there
-	if to := send(h, "/access/new", values(t, ada+"&role=releaser&own=yes")).Header().Get("Location"); to != "/access/users/u-1?given=g-2&had=g-4" {
-		t.Errorf("stays: to %q", to)
-	}
-	at, _ = eachRole("releaser", "")
-	f.each[at], f.answers[listGrants] = there, grants(aUserGrant("g-2", "releaser", "u-1", "Ada", ""), aUserGrant("g-4", "self_release", "u-1", "Ada", until))
-	if to := send(h, "/access/new", values(t, ada+"&role=releaser&role=auditor&own=yes")).Header().Get("Location"); to != "/access/users/u-1?given=g-3&had=g-2&had=g-4" {
-		t.Errorf("stays, with a new role: to %q", to)
-	}
-	at, _ = eachRole("security_officer", "")
-	f.each[at] = there
-	if to := send(h, "/access/new", values(t, ada+"&role=releaser&role=security_officer&own=yes&auto=yes")).Header().Get("Location"); to != "/access/users/u-1?given=g-5&had=g-2&had=g-4" {
-		t.Errorf("stays, and nothing was sent for it: to %q", to)
-	}
-	f.answers[itsUser] = `200 {"user":{"id":"u-1","name":"Ada","source":"https://sso"},"grants":[` + aUserGrant("g-4", "self_release", "u-1", "Ada", until) + `]}`
-	has(t, "stays", text(ask(h, "GET", "/access/users/u-1?had=g-4")), "Already there, not changed: Own uploads (until 30 Dec 2026)")
-	hasNot(t, "not true", text(ask(h, "GET", "/access/users/u-1?gone=self_release")), "Revoked: ")
-
-	// What the API revokes with a role is told as well.
-	h, _ = assignUI(t, grants(aUserGrant("g-1", "releaser", "u-1", "Ada", `,"expires_at":"2026-12-20T00:00:00Z"`), aUserGrant("g-4", "self_release", "u-1", "Ada", "")))
-	if to := assigned(t, h, "role=releaser&ends=g-4").Header().Get("Location"); to != "/access/users/u-1?given=g-2&gone=self_release" {
-		t.Errorf("left over: to %q", to)
-	}
 }
 
 // After saving, the page of the user or group comes, unless the form was opened on the page of the only role in it.
@@ -336,49 +267,11 @@ func TestWhereSeveralRolesLead(t *testing.T) {
 	has(t, "group", page, "Assigned: Auditor (no end) and Submitter (no end)")
 }
 
-// The API deletes an extra right that is left from another role, and the order of the new roles decides whether that happens.
-func TestSeveralRolesEndAnExtraRight(t *testing.T) {
-	first, second := aRole("rol_4", "Alone", "submissions:release", "submissions:release-own"), aRole("rol_5", "Both", "submissions:release")
-	const all = "&role=rol_4&version.rol_4=1&role=rol_5&version.rol_5=1"
-	h, f, _ := newUI(t, map[string]string{
-		"GET /api/v1/me": anAdmin, "GET /api/v1/roles": roles(first, second), give: `201 {"id":"g-9"}`,
-		listGrants: grants(aUserGrant("g-7", "self_release", "u-1", "Ada", "")), // it came first, so it is not left over
-	})
-	try := func(form string) string {
-		f.got, f.bodies = nil, nil
-		return text(send(h, "/access/new", values(t, toAda+form)))
-	}
-	// Alone does not keep the right, but it shows that there was a use for it. So Both ends it.
-	if has(t, "both", try(all), "Not saved yet Own uploads Revoked from Ada"); f.changes() != "" {
-		t.Error(f.changes())
-	}
-	if hasNot(t, "told", try(all+"&ends=g-7"), "Not saved yet"); strings.Count(f.changes(), "POST") != 2 {
-		t.Error(f.changes())
-	}
-	if try(all + "&own=yes"); !strings.HasSuffix(f.changes(), `POST {"role":"self_release","user_id":"u-1","expires_at":null}`) { // it is given again
-		t.Error(f.changes())
-	}
-	// Who takes the tick out knows it.
-	const ticked = `kind=user&user_chosen={"group":false,"id":"u-1","title":"Ada","own":"g-7"}`
-	f.answers["DELETE /api/v1/grants/g-7"], f.got, f.bodies = `404 {"code":"not_found","message":"m"}`, nil, nil
-	if w := send(h, "/access/new", values(t, ticked+all)); w.Code != http.StatusSeeOther {
-		t.Errorf("the tick was taken out: %d %s", w.Code, text(w))
-	}
-	hasNot(t, "only one", try("&role=rol_4&version.rol_4=1"), "Not saved yet")
-	hasNot(t, "one that keeps it comes first", try(all+"&role=releaser"), "Not saved yet")
-}
-
 // Without scripts, the form still says which role is not limited, and that the last day counts for all.
 func TestSeveralRolesOnThePage(t *testing.T) {
 	h, _ := assignUI(t, noGrants)
 	page := ask(h, "GET", "/access/new?role=rol_2")
-	has(t, "page", page.Body.String(), `<input type="checkbox" name="role" value="rol_2" checked`, `name="own" value="yes" data-unlimited="Own uploads: for every role that can release files"`, `name="auto" value="yes" data-unlimited="Automatic releases"`)
+	has(t, "page", page.Body.String(), `<input type="checkbox" name="role" value="rol_2" checked`)
 	has(t, "page", text(page), "Auditor Reads the audit trail Not limited", "Desk See all files, Release files, Change the policy, Read the audit events Service accounts can't release files Not limited: Change the policy, Read the audit events",
-		"Own uploads Releases own uploads without a second review Not limited: for every role that can release files Already assigned, Will be revoked Automatic releases",
-		"Last day for all chosen roles , optional", "Night shift Rejects files See all files, Reject files")
-	hasNot(t, "the warning is below the name", page.Body.String(), `</svg>Own uploads`, `</svg>Automatic releases`)
-	has(t, "nobody is chosen", page.Body.String(), `data-given="own" hidden>`, `data-given="auto" hidden>`)
-	if n := strings.Count(page.Body.String(), `name="own"`); n != 1 {
-		t.Errorf("%d ticks for own uploads", n)
-	}
+		"Last day for all chosen roles , optional", "Night shift Rejects files See all files, Reject files Uploads from")
 }

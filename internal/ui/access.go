@@ -183,66 +183,6 @@ func (g grant) sameHolder(other grant) bool {
 	return other.Group != nil && g.Group.Name == other.Group.Name
 }
 
-// extra is a right that only adds something to a role with the permission To, unless that role has the permission Adds itself.
-// In the API, it is a role of its own.
-type extra struct {
-	ID, Name string
-	Box      string // the name of its check box in Assign Role
-	To, Adds string
-	Ends     string // what the question says before a role is revoked, if this ends too
-}
-
-func extras() []extra {
-	return []extra{
-		{"self_release", "Own uploads", "own", "submissions:release", "submissions:release-own", "Own uploads is revoked too"},
-		{"automatic_release", "Automatic releases", "auto", "policy:manage", "policy:automatic-release", "Automatic releases is revoked too"},
-	}
-}
-
-// takes reports whether x adds something to the role.
-func (r role) takes(x extra) bool { return r.can(x.To) && !r.can(x.Adds) }
-
-// shows reports whether somebody with the role had a use for x. A custom role that has the permission of x itself counts too: who takes
-// that away does not want x to stay.
-func (r role) shows(x extra) bool { return r.takes(x) || r.Custom && r.can(x.To) }
-
-func (r role) can(permission string) bool { return slices.Contains(r.Permissions, permission) }
-
-// leftover reports whether e, a grant of x in force, is only left from another role: its holder has or had one that shows x while e was
-// there, and has none in force that keeps it. The API then deletes e. Without such a role, e came first and stays.
-func (x extra) leftover(e grant, grants []grant, shows, keeps func(grant) bool) bool {
-	had := false
-	for _, o := range grants {
-		if !o.sameHolder(e) {
-			continue
-		}
-		if !o.Expired && keeps(o) {
-			return false
-		}
-		had = had || shows(o) && (o.ExpiresAt == nil || o.ExpiresAt.After(e.CreatedAt))
-	}
-	return had
-}
-
-// left is leftover with all roles as they are now.
-func (x extra) left(e grant, grants []grant) bool {
-	return x.leftover(e, grants, func(o grant) bool { return o.Is.shows(x) }, func(o grant) bool { return o.Is.takes(x) })
-}
-
-// of returns the grant of x in force that the holder of g has, or nil.
-func (x extra) of(g grant, grants []grant) *grant {
-	at := slices.IndexFunc(grants, func(o grant) bool { return o.Role == x.ID && !o.Expired && o.sameHolder(g) })
-	if at < 0 {
-		return nil
-	}
-	return &grants[at]
-}
-
-// Extras are the rights that can come on top of the role. A default role has one at most.
-func (r role) Extras() []extra {
-	return slices.DeleteFunc(extras(), func(x extra) bool { return !r.takes(x) })
-}
-
 func (m *me) holds(g grant) bool {
 	if g.User != nil {
 		return g.User.ID == m.ID
@@ -250,7 +190,7 @@ func (m *me) holds(g grant) bool {
 	return slices.ContainsFunc(m.Groups, func(mine group) bool { return mine.Name == g.Group.Name })
 }
 
-// role is what a group or user can have. Own uploads and automatic releases are shown like one.
+// role is what a group or user can have.
 type role struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
@@ -260,7 +200,6 @@ type role struct {
 	Version     *int     `json:"version"` // of a custom role
 	UpdatedBy   *person  `json:"updated_by"`
 
-	Risk        bool    `json:"-"`
 	Grants      []grant `json:"-"`
 	ForEveryone bool    `json:"-"` // the group for everyone can get it
 	Everyone    *grant  `json:"-"` // nil: they do not have it
@@ -299,9 +238,9 @@ func (r role) Mark() string {
 	return ""
 }
 
-// Kind is the mark on the page Roles and on that of the role itself. The extra rights and unknown roles have none.
+// Kind is the mark on the page Roles and on that of the role itself. Unknown roles have none.
 func (r role) Kind() string {
-	if !r.Custom && !r.Risk && r.place < len(defaultRoles()) {
+	if !r.Custom && r.place < len(defaultRoles()) {
 		return "Default"
 	}
 	return r.Mark()
@@ -328,7 +267,7 @@ func (v *visit) roles() ([]role, error) {
 		r := &found.Items[i]
 		r.Name, r.What, r.place = visible(r.Name), visible(r.What), len(ours)
 		if at := slices.IndexFunc(ours, func(o role) bool { return o.ID == r.ID }); at >= 0 {
-			r.What, r.Risk, r.ForEveryone, r.place = ours[at].What, ours[at].Risk, ours[at].ForEveryone, at
+			r.What, r.ForEveryone, r.place = ours[at].What, ours[at].ForEveryone, at
 		}
 		var always []string
 		for _, p := range flat(r.Permissions) {
@@ -376,8 +315,6 @@ func byRole(grants []grant) {
 
 func defaultRoles() []role {
 	return []role{
-		{ID: "self_release", Name: "Own uploads", What: "Releases own uploads without a second review", Risk: true},
-		{ID: "automatic_release", Name: "Automatic releases", What: "Decides which files are released without a person. Admins can do that too.", Risk: true},
 		{ID: "admin", Name: "Admin", What: "Everything, including releasing files, except own uploads"},
 		{ID: "releaser", Name: "Releaser", What: "Sees files, releases, rejects and revokes"},
 		{ID: "submitter", Name: "Submitter", What: "Uploads files and sees their own", ForEveryone: true},
@@ -391,7 +328,6 @@ type revocation struct {
 	grant
 	Back            string // the page that asks
 	LastAdmin, Mine bool
-	Also            string // what is revoked too
 }
 
 func (v *visit) grants() ([]grant, error) {
@@ -408,7 +344,6 @@ func (v *visit) grants() ([]grant, error) {
 // revocation says what else changes when g is revoked.
 func (v *visit) revocation(g grant, grants []grant) *revocation {
 	r := &revocation{grant: g, Back: "/access"}
-	r.Also = alsoLost(g, []grant{g}, grants)
 	r.LastAdmin, r.Mine = v.losses([]grant{g}, grants)
 	return r
 }
@@ -418,26 +353,6 @@ func left(gone, grants []grant) []grant {
 	return slices.DeleteFunc(slices.Clone(grants), func(o grant) bool {
 		return o.Expired || slices.ContainsFunc(gone, func(g grant) bool { return g.ID == o.ID })
 	})
-}
-
-// alsoLost names the rights that end for the holder of g when all of gone are revoked, and is empty without one.
-func alsoLost(g grant, gone, grants []grant) string {
-	var ends []string
-	for _, x := range extras() {
-		if x.lost(g, gone, grants) {
-			ends = append(ends, x.Ends)
-		}
-	}
-	return strings.Join(ends, ". ")
-}
-
-// lost reports whether x ends for the holder of g, one of gone, when all of them are revoked.
-func (x extra) lost(g grant, gone, grants []grant) bool {
-	isGone := func(o grant) bool { return slices.ContainsFunc(gone, func(g grant) bool { return g.ID == o.ID }) }
-	e := x.of(g, grants)
-	return e != nil && !isGone(*e) && g.Is.shows(x) && x.leftover(*e, grants,
-		func(o grant) bool { return o.Is.shows(x) },
-		func(o grant) bool { return o.Is.takes(x) && !isGone(o) })
 }
 
 // losses says whether nobody is an admin when all of gone are revoked, or else whether this person loses a role.

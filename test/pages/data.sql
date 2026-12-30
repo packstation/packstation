@@ -26,9 +26,9 @@ INSERT INTO groups (name, id, display_name, seen) VALUES
 INSERT INTO groups (name, id, display_name, seen) VALUES ('local:site-team', 'grp_site', 'Site team', false);
 INSERT INTO group_members (id, group_name, user_id) SELECT 'mem_' || subject, 'local:site-team', id FROM users WHERE id IN ('usr_james', 'usr_robert', 'usr_tomas');
 INSERT INTO roles (id, name, description, permissions) VALUES
-  ('rol_night', 'Night shift and weekends of the laboratories in the north', 'Releases files on weekends and on public holidays, and confirms them after a restore of the server', '{audit:read,releases:confirm-all,releases:read,submissions:read,submissions:release}'),
+  ('rol_night', 'Night shift and weekends of the laboratories in the north', 'Releases files on weekends and on public holidays, and confirms them after a restore of the server', '{audit:read,releases:confirm-all,releases:read,submissions:read,submissions:release,submissions:release-own}'),
   ('rol_free', 'Scanner operator', '', '{components:manage}'); -- nobody has it
-INSERT INTO grants (id, role, group_name) VALUES ('grt_night', 'rol_night', 'finance-leads'), ('grt_nightown', 'self_release', 'finance-leads');
+INSERT INTO grants (id, role, group_name) VALUES ('grt_night', 'rol_night', 'finance-leads');
 INSERT INTO grants (id, role, user_id, from_groups, from_users)
 SELECT 'grt_limited', 'releaser', id, '{finance}', '{}' FROM users WHERE email = 'uma@example.org';
 

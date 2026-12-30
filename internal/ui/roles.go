@@ -118,8 +118,6 @@ func (u *ui) showAccess(v *visit) error {
 	if err != nil {
 		return err
 	}
-	// These parts warn. They say nothing while nobody has the right.
-	all = slices.DeleteFunc(all, func(r role) bool { return r.Risk && len(r.Grants) == 0 })
 	return v.show(http.StatusOK, "access", "Roles", accessPage{all, v.r.URL.Query().Has("deleted"), v.r.URL.Query().Has("done")})
 }
 
@@ -135,12 +133,10 @@ type rolePage struct {
 	listing
 	Rows  []grant // of Grants, those on this page
 	Given *grant  // the entry that was just saved
-	Extra string  // the extra rights that its holder has with it
 	Saved int     // changes that were just saved
 	Gone  int     // entries that somebody else has revoked before this person did
 
-	Added, Delete bool         // a custom role that was just added, and the question before it is deleted
-	Ends          []endedRight // what else ends when it is deleted
+	Added, Delete bool // a custom role that was just added, and the question before it is deleted
 }
 
 // Free reports whether nobody has the role, so that it can be deleted. Its expired entries go with it.
@@ -169,7 +165,7 @@ func (p *rolePage) cut() {
 }
 
 func (u *ui) showRole(v *visit) error {
-	p, grants, err := v.rolePage()
+	p, _, err := v.rolePage()
 	if err != nil {
 		return err
 	}
@@ -179,20 +175,13 @@ func (u *ui) showRole(v *visit) error {
 		p.page = at/onPage + 1
 		if q.Has("given") {
 			p.Given = &p.Grants[at]
-			var too []string
-			for _, x := range p.Extras() {
-				if g := extraGrant(grants, p.Given.holder(), x.ID); g != nil {
-					too = append(too, g.Is.Name)
-				}
-			}
-			p.Extra = list(too)
 		}
 	} else if q.Has("given") && p.Everyone != nil && p.Everyone.ID == id {
 		p.Given = p.Everyone
 	}
 	p.cut()
 	if p.Added = p.Custom && q.Has("added"); p.Custom && q.Has("delete") {
-		p.ask(grants)
+		p.Delete = true
 	}
 	p.Saved, _ = strconv.Atoi(q.Get("saved"))
 	p.Gone, _ = strconv.Atoi(q.Get("gone"))
@@ -267,7 +256,7 @@ func (d *roleDraft) Here() string {
 // roleQuestion lists what Save does.
 type roleQuestion struct {
 	Give            bool // to everyone
-	Revoke          []lostGrant
+	Revoke          []grant
 	LastAdmin, Mine bool
 	Again           string   // why it is asked again: it says more than the one that this person has seen
 	says            []string // everything in it that matters
@@ -281,13 +270,6 @@ type roleQuestion struct {
 	NotForService  string   // what service accounts with this role still cannot do
 	NotLimited     []string // new permissions that a limit does not change
 	Limits         string
-	Ends           []endedRight
-	Starts         []string // extra rights that some have already, and that work from then on
-}
-
-type lostGrant struct {
-	grant
-	Also string // what ends too
 }
 
 func (d *roleDraft) read(in url.Values) {
@@ -382,14 +364,9 @@ func (v *visit) question(d *roleDraft, grants []grant) {
 			gone = append(gone, g)
 		}
 	}
-	q := &roleQuestion{Give: d.Everyone == nil && d.ToEveryone}
-	for i, g := range gone {
-		lost := lostGrant{grant: g}
-		if !slices.ContainsFunc(gone[:i], g.sameHolder) { // once is enough
-			lost.Also = alsoLost(g, gone, grants)
-		}
-		q.Revoke = append(q.Revoke, lost)
-		q.says = append(q.says, "revoke "+g.ID+" "+lost.Also)
+	q := &roleQuestion{Give: d.Everyone == nil && d.ToEveryone, Revoke: gone}
+	for _, g := range gone {
+		q.says = append(q.says, "revoke "+g.ID)
 	}
 	q.LastAdmin, q.Mine = v.losses(gone, grants)
 	for what, is := range map[string]bool{"give": q.Give, "last admin": q.LastAdmin, "mine": q.Mine} {

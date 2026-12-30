@@ -66,7 +66,7 @@ func TestLongRole(t *testing.T) {
 	// A new entry can be anywhere in the list.
 	added := ask(h, "GET", "/access/roles/releaser?given=u-55")
 	has(t, "added", text(added), "Assigned to User 55", "User 55 No end", "First entries")
-	hasNot(t, "added", text(added), "User 48", "Own uploads")
+	hasNot(t, "added", text(added), "User 48")
 	has(t, "added", added.Body.String(), `Assigned to <a href="#u-55">User 55</a>`, `<tr id="u-55" class="new">`, `<tr id="u-54">`)
 	linked := ask(h, "GET", "/access/roles/releaser?entry=u-55")
 	has(t, "linked", text(linked), "User 55 No end")
@@ -88,7 +88,7 @@ func TestLongRole(t *testing.T) {
 
 func TestRolePage(t *testing.T) {
 	answers := map[string]string{"GET /api/v1/me": anAdmin, sources: partnersOut, listGrants: grants(
-		aUserGrant("g-1", "submitter", "usr_1", "Eve", `,"blocked":true`), aUserGrant("g-2", "self_release", "usr_2", "Ada", ""))}
+		aUserGrant("g-1", "submitter", "usr_1", "Eve", `,"blocked":true`))}
 	h, _, _ := newUI(t, answers)
 	has(t, "off", text(ask(h, "GET", "/access/roles/submitter")), "Submitter Default Uploads files and sees their own Edit Assign Role Create a copy Permissions Submissions Upload files See own uploads Withdraw own uploads Assigned to Who has the role Submitter Who Last day Assigned by Everyone Off Eve Blocked No end")
 	edit := ask(h, "GET", "/access/roles/submitter/edit")
@@ -96,9 +96,6 @@ func TestRolePage(t *testing.T) {
 	has(t, "turn on", text(ask(h, "GET", "/access/roles/submitter/edit?draft=yes&everyone=yes&ask=yes")), "Save Submitter? The change applies immediately Assigned to Everyone Except users from Partners Save")
 	_, main, _ := strings.Cut(edit.Body.String(), "<main")
 	hasNot(t, "edit", main, " checked", "data-unsaved", "<dialog")
-	own := text(ask(h, "GET", "/access/roles/self_release"))
-	has(t, "own uploads", own, "Own uploads Releases own uploads without a second review Edit Permissions Submissions Release own uploads No second review Assigned to")
-	hasNot(t, "own uploads", own, "Assign Role")
 	hasNot(t, "nobody", text(ask(h, "GET", "/access/roles/auditor")), "Edit")
 	has(t, "assign", ask(h, "GET", "/access/new?role=auditor").Body.String(), `value="auditor" checked`, `href="/access/roles/auditor">Back`, `name="of" value="auditor"`)
 	has(t, "assign, with a mistake", send(h, "/access/new", values(t, "of=auditor&kind=user")).Body.String(), `href="/access/roles/auditor">Back`)
@@ -184,21 +181,7 @@ func TestSaveRole(t *testing.T) {
 	has(t, "somebody was faster", text(ask(h, "GET", "/access/roles/admin?gone=1")), "1 entry was already revoked")
 }
 
-func TestExtraRightIsNamed(t *testing.T) {
-	had := aUserGrant("g-1", "releaser", "usr_1", "Eve", "")
-	answers := map[string]string{"GET /api/v1/me": anAdmin, "POST /api/v1/grants": `409 {"code":"already_exists"}`, listGrants: grants(had)}
-	h, _, _ := newUI(t, answers)
-	in := values(t, `of=releaser&kind=user&role=releaser&own=yes&user_chosen={"id":"usr_1","title":"Eve"}`)
-	answers["POST /api/v1/grants"] = `409 {"code":"already_exists"}`
-	if to := send(h, "/access/new", in).Header().Get("Location"); to != "/access/users/usr_1?had=g-1" {
-		t.Errorf("to %q", to)
-	}
-	answers[listGrants] = grants(had, aUserGrant("g-2", "self_release", "usr_1", "Eve", ""))
-	h, _, _ = newUI(t, answers)
-	has(t, "page", text(ask(h, "GET", "/access/roles/releaser?given=g-1")), "Assigned to Eve Own uploads too")
-
-	answers[listGrants] = grants(everyoneCan)
-	answers[sources] = everyoneIn
-	h, _, _ = newUI(t, answers)
+func TestAssignedToEveryone(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: grants(everyoneCan), sources: everyoneIn})
 	has(t, "everyone", ask(h, "GET", "/access/roles/submitter?given=g-e").Body.String(), `Assigned to <a href="#g-e">Everyone</a>`, `<tr id="g-e">`)
 }

@@ -13,18 +13,14 @@ import (
 // entry is a group or user in a search box: one that was found, or one that was chosen. Chosen ones travel with the
 // form, so that it looks the same after a mistake.
 type entry struct {
-	Group   bool   `json:"group"`
-	ID      string `json:"id"` // of a group: the name in tokens
-	Title   string `json:"title"`
-	Email   string `json:"email,omitempty"`
-	Source  source `json:"source,omitzero"`
-	Unseen  bool   `json:"unseen,omitempty"`
-	Own     string `json:"own,omitempty"`     // the grant for own uploads, if there is one
-	OwnEnd  string `json:"own_end,omitempty"` // until when
-	Auto    string `json:"auto,omitempty"`    // the grant for automatic releases, if there is one
-	AutoEnd string `json:"auto_end,omitempty"`
-	Exact   bool   `json:"exact,omitempty"` // it was typed and is not known
-	Kind    string `json:"kind,omitempty"`  // where groups and users are mixed, and of the own groups
+	Group  bool   `json:"group"`
+	ID     string `json:"id"` // of a group: the name in tokens
+	Title  string `json:"title"`
+	Email  string `json:"email,omitempty"`
+	Source source `json:"source,omitzero"`
+	Unseen bool   `json:"unseen,omitempty"`
+	Exact  bool   `json:"exact,omitempty"` // it was typed and is not known
+	Kind   string `json:"kind,omitempty"`  // where groups and users are mixed, and of the own groups
 
 	// Only where uploaders choose. They get no email addresses.
 	Username string `json:"username,omitempty"`
@@ -405,57 +401,10 @@ func (u *ui) showFound(v *visit) error {
 		return shown[e.Group] > most
 	})
 	more = more || shown[true] > most || shown[false] > most
-	if what != "audience" && what != "readers" && what != "actors" { // who uploads, releases or reads the audit cannot read the grants, and does not need them
-		grants, err := v.grants()
-		if err != nil {
-			return err
-		}
-		for i := range found {
-			u.markOwn(&found[i], grants)
-		}
-	}
 	return v.write(http.StatusOK, "grant", "options", struct {
 		Found []entry
 		More  bool
 	}{found, more})
-}
-
-// markOwn notes which extra rights e has already, for the ticks in the form. It leaves out a leftover, which the API deletes with the
-// next role: a tick would give it again without anybody asking for it.
-func (u *ui) markOwn(e *entry, grants []grant) {
-	for _, x := range extras() {
-		g := extraGrant(grants, *e, x.ID)
-		if g == nil || x.left(*g, grants) {
-			continue
-		}
-		end := "no end"
-		if g.ExpiresAt != nil {
-			end = "until " + u.until(*g.ExpiresAt)
-		}
-		if x.ID == "self_release" {
-			e.Own, e.OwnEnd = g.ID, end
-		} else {
-			e.Auto, e.AutoEnd = g.ID, end
-		}
-	}
-}
-
-// has returns the grant of this extra right that the page has shown, or "".
-func (e entry) has(right string) string {
-	if right == "self_release" {
-		return e.Own
-	}
-	return e.Auto
-}
-
-// extraGrant returns the grant with which e has this extra right, or this role.
-func extraGrant(grants []grant, e entry, right string) *grant {
-	for i, g := range grants {
-		if g.Role == right && !g.Expired && g.of(e) {
-			return &grants[i]
-		}
-	}
-	return nil
 }
 
 // of reports whether it is a grant to this group or user.

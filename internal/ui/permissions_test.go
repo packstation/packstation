@@ -19,13 +19,12 @@ func TestPermissionsOfRoles(t *testing.T) {
 	for role, want := range map[string]string{
 		"rol_1": "Night shift Custom Edit Assign Role Create a copy Delete Permissions Submissions See all files Release files Release own uploads No second review " +
 			"Components Manage workers With a worker, somebody can read every file that waits for a scan, and report it as clean Other parcels:&lt;b&gt; Assigned to",
-		"rol_2":        "Desk Custom Edit Assign Role Create a copy Delete Permissions Submissions Upload files Assigned to",
-		"admin":        "Access Manage users, groups, service accounts and roles",
-		"self_release": "Permissions Submissions Release own uploads No second review Assigned to",
+		"rol_2": "Desk Custom Edit Assign Role Create a copy Delete Permissions Submissions Upload files Assigned to",
+		"admin": "Access Manage users, groups, service accounts and roles",
 	} {
 		has(t, role, text(ask(h, "GET", "/access/roles/"+role)), want)
 	}
-	// A default role is known. Only the extra rights and custom roles warn.
+	// A default role is known. Only custom roles warn.
 	admin := ask(h, "GET", "/access/roles/admin").Body.String()
 	_, admin, _ = strings.Cut(admin, `id="can"`)
 	hasNot(t, "admin", admin, "t-wait")

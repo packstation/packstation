@@ -34,11 +34,6 @@ func TestShowJoining(t *testing.T) {
 	has(t, "form", w.Body.String(), `name="group" value="grp_t" checked disabled>`, `name="group" value="grp_n">`)
 	hasNot(t, "form", w.Body.String(), "Everyone", "Lab operators", "grp_2", `name="q"`, "all-saved")
 
-	// What the group gives beyond the role is the most important thing to see before the click.
-	extra, _, _ := newUI(t, joiningAnswers(`{"id":"grp_o","name":"local:own","display_name":"Own","kind":"packstation","seen":true,"grants":[`+
-		g("g-7", "releaser", "local:own", "")+","+g("g-8", "self_release", "local:own", "")+","+g("g-9", "automatic_release", "local:own", "")+`]}`))
-	has(t, "extra rights", text(ask(extra, "GET", itsGroups)), "Own Own uploads Automatic releases Releaser")
-
 	answers["GET /api/v1/users/u-3/access"] = `200 {"user":{"id":"u-3","name":"Jade","source":"https://sso"},"groups":[{"name":"local:day"},{"name":"local:night"},{"name":"local:team"}],"grants":[]}`
 	w = ask(h, "GET", itsGroups)
 	has(t, "in all", text(w), "Day Member", "Member of every Packstation group", "Members of all other groups are managed in single sign-on or the directory Back")

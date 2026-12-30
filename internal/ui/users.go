@@ -138,7 +138,10 @@ func (u *ui) listUsers(v *visit, q url.Values) ([]listedUser, *string, error) {
 }
 
 // held is a role in a list.
-type held struct{ Name, Small string }
+type held struct {
+	Name, Small string
+	Risks       []permission
+}
 
 // held puts grants into words, in the order of the page Roles. direct reports whether a grant names the user or group itself.
 func (u *ui) held(grants []grant, direct func(grant) bool) []held {
@@ -158,7 +161,7 @@ func (u *ui) held(grants []grant, direct func(grant) bool) []held {
 		if small != "" {
 			small = strings.ToUpper(small[:1]) + small[1:]
 		}
-		all = append(all, held{name, small})
+		all = append(all, held{name, small, g.Is.Risks()})
 	}
 	grants = slices.Clone(grants)
 	byRole(grants)
@@ -385,7 +388,7 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 		if g.ExpiresAt != nil {
 			text += ", until " + v.until(*g.ExpiresAt)
 		}
-		a.Uses = append(a.Uses, use{text, g.Entry()})
+		a.Uses = append(a.Uses, use{Text: text, Link: g.Entry()})
 	}
 	if v.me.can("audit:read") {
 		a.Events = auditBy(id, a.User.Name)

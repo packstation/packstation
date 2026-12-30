@@ -61,10 +61,9 @@ func TestSeveralOnThePage(t *testing.T) {
 	page := draw("partly", several{Saved: names{"A <b>", "B", "C"}, Had: names{"D"}, Left: names{"E", "F"}, Why: "No answer."})
 	has(t, "partly", page, "Only a part is saved Saved A &lt;b&gt;, B and C Already there D Not saved E and F No answer.")
 	hasNot(t, "only what there is", draw("partly", several{Saved: names{"A"}, Left: names{"B"}}), "Already there")
-	has(t, "all", draw("all-saved", &allSaved{What: "Assigned", New: names{"A", "B"}, Had: names{"C"}, Gone: names{"D"}}), "Assigned: A and B Revoked: D Already there, not changed: C")
+	has(t, "all", draw("all-saved", &allSaved{What: "Assigned", New: names{"A", "B"}, Had: names{"C"}}), "Assigned: A and B Already there, not changed: C")
 	has(t, "nothing new", draw("all-saved", &allSaved{What: "Assigned", Had: names{"C"}}), "Already there, not changed: C")
-	hasNot(t, "nothing new", draw("all-saved", &allSaved{What: "Assigned", Had: names{"C"}}), "Assigned", "Revoked")
-	has(t, "only revoked", draw("all-saved", &allSaved{What: "Assigned", Had: names{"C"}, Gone: names{"D"}}), "Revoked: D Already there, not changed: C")
+	hasNot(t, "nothing new", draw("all-saved", &allSaved{What: "Assigned", Had: names{"C"}}), "Assigned:")
 	if got := draw("all-saved", (*allSaved)(nil)); got != "" {
 		t.Errorf("nothing was saved: %q", got)
 	}

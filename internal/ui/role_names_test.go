@@ -66,46 +66,30 @@ func TestNamesOfRoles(t *testing.T) {
 	}
 }
 
-// Which extra right ends with a role depends on its permissions and not on its name.
-func TestExtraRightsOfCustomRoles(t *testing.T) {
-	const own, auto = "Own uploads is revoked too", "Automatic releases is revoked too"
-	known := roles(
-		aRole("rol_release", "A", "submissions:read", "submissions:release"),
-		aRole("rol_own", "B", "submissions:read", "submissions:release", "submissions:release-own"),
-		aRole("rol_policy", "C", "policy:manage"),
-		aRole("rol_auto", "D", "policy:manage", "policy:automatic-release"),
-		aRole("rol_both", "E", "submissions:read", "submissions:release", "policy:manage"),
-		aRole("rol_read", "F", "submissions:read"))
-	for name, tt := range map[string]struct {
-		roles []string // of the same group. The first one is revoked.
-		want  []string
-	}{
-		"can release":                          {[]string{"rol_release", "self_release"}, []string{own}},
-		"has the right itself":                 {[]string{"rol_own", "self_release"}, []string{own}},
-		"has it itself, another one is left":   {[]string{"rol_own", "self_release", "releaser"}, nil},
-		"only reads":                           {[]string{"rol_read", "self_release"}, nil},
-		"can still release":                    {[]string{"rol_release", "self_release", "releaser"}, nil},
-		"default role, the custom one is left": {[]string{"releaser", "self_release", "rol_release"}, nil},
-		"the one left has the right itself":    {[]string{"releaser", "self_release", "rol_own"}, []string{own}},
-		"changes the policy":                   {[]string{"rol_policy", "automatic_release"}, []string{auto}},
-		"can allow automatic releases":         {[]string{"rol_auto", "automatic_release"}, []string{auto}},
-		"both":                                 {[]string{"rol_both", "self_release", "automatic_release"}, []string{own + ". " + auto}},
-		"one of both is left":                  {[]string{"rol_both", "self_release", "automatic_release", "releaser"}, []string{auto}},
+// A name such as "Night shift" does not say that the role allows something dangerous. So these pages say it, as Roles does.
+func TestRisksOfRoles(t *testing.T) {
+	night := g("g-1", "rol_1", "local:team", "")
+	of := `"kind":"packstation","seen":true,"grants":[` + night + `]}`
+	h, _, _ := newUI(t, map[string]string{
+		"GET /api/v1/me": anAdmin, listAccounts: noGrants, "GET /api/v1/groups/grp_1/members": noGrants,
+		"GET /api/v1/roles":                roles(aRole("rol_1", "Night shift", "submissions:read", "submissions:release", "submissions:release-own")),
+		"GET /api/v1/users/u-3/access":     `200 {"user":{"id":"u-3","name":"Jade","source":"https://sso"},"groups":[],"grants":[` + night + `,` + aUserGrant("g-2", "releaser", "u-3", "Jade", "") + `]}`,
+		"GET /api/v1/groups/grp_1":         `200 {"id":"grp_1","name":"local:team","display_name":"Team",` + of,
+		"GET /api/v1/groups/grp_2":         `200 {"id":"grp_2","name":"local:desk","display_name":"Desk",` + of,
+		"GET /api/v1/groups/grp_2/members": noGrants,
+		listGroups:                         grants(`{"id":"grp_1","name":"local:team","display_name":"Team",` + of),
+		listGrants:                         grants(night, g("g-3", "rol_1", "ops", `,"uploads_from":{"groups":[{"name":"local:desk"}],"users":[]}`)),
+	})
+	for path, want := range map[string]string{
+		"/access/users/u-3":        "Night shift Custom Release own uploads",
+		"/access/groups/grp_1":     "Used in Night shift (Custom) Release own uploads",
+		"/access/groups/grp_2":     "Night shift (Custom) of ops, for uploads from this group Night shift (Custom), through local:team Release own uploads",
+		"/access/users/u-3/groups": "Team Night shift (Custom) Release own uploads",
 	} {
-		var all []string
-		for i, role := range tt.roles {
-			all = append(all, g(string(rune('a'+i)), role, "ops", ""))
-		}
-		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/roles": known, listGrants: grants(all...)})
-		_, page, ok := strings.Cut(ask(h, "GET", "/access/roles/"+tt.roles[0]+"/edit?draft=yes&revoke=a&ask=yes").Body.String(), "<dialog open")
-		if !ok {
-			t.Errorf("%s: no question", name)
-		}
-		has(t, name, page, tt.want...)
-		for _, s := range []string{own, auto} {
-			if strings.Contains(page, s) && !strings.Contains(strings.Join(tt.want, ""), s) {
-				t.Errorf("%s: says %q", name, s)
-			}
+		page := text(ask(h, "GET", path))
+		has(t, path, page, want)
+		if n := strings.Count(page, "Release own uploads"); n != 1 {
+			t.Errorf("%s: the warning is there %d times", path, n)
 		}
 	}
 }
