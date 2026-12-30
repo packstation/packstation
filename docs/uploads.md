@@ -2,6 +2,8 @@
 
 Requires the `submitter` role. See [Roles](roles.md) to grant it.
 
+Packstation doesn't change the file. Its dates and permissions on your disk are not part of the upload. To keep them, upload an archive.
+
 ## Upload a file in the browser
 
 1. Open **My Parcels** and select **Upload a file**.
