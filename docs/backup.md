@@ -27,7 +27,11 @@ Packstation isn't a long-term storage. It deletes a file some time after its rel
 | Settings | Directory `site`, or `values.yaml` and the other Secrets on Kubernetes | You have to set up the address, the sign-in, the certificate and your own changes again |
 
 > [!WARNING]
-> Keep the two keys in another place than the database. Together, the key for local users and the database contain the second factor of every local user. `site/secrets` also contains the private key of the certificate and the client secret, so protect its backup too.
+> Move the directory `keys` to another place than the database. It contains `ca.pem` and `local.key`. With `local.key` and the database, somebody can create the authenticator codes of every local user.
+>
+> Protect the backup of `site/secrets` too. It contains the private key of the HTTPS certificate and the client secret for single sign-on.
+>
+> For Kubernetes, see [Back up on Kubernetes](#back-up-on-kubernetes).
 
 Back up the database first, and the files after it. This way, the backup contains every file that the database references.
 
@@ -82,7 +86,7 @@ Back up the database first, and the files after it. Packstation can keep running
     kubectl delete pod volumes
     ```
 
-    `volumes.tar` contains the CA for workers and the key for local users. Move it to another place than `packstation.dump`: together they contain the second factor of every local user.
+    `volumes.tar` contains `ca.pem` and `local.key`. Move it to another place than `packstation.dump`: with `local.key` and the database, somebody can create the authenticator codes of every local user.
 
 3. **Secrets,** if you set `secrets.localKey`. The key for local users is then not in the backup of the volumes. Save the value of the Secret in another place than the database.
 
