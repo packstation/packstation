@@ -172,6 +172,7 @@ type joinToken struct {
 	ID, Name string    // of the worker
 	Value    string    `json:"value"`
 	End      time.Time `json:"expires_at"`
+	Within   string    `json:"-"` // how long it works. The end alone can look over, because it is in the zone of the server.
 }
 
 type workersPage struct {
@@ -218,6 +219,7 @@ func (u *ui) drawWorkers(v *visit, status int, page workersPage) error {
 
 // showJoinToken answers with the only page that has the value, so it has to come even if the list does not.
 func (u *ui) showJoinToken(v *visit, t *joinToken) error {
+	t.Within = period(t.End.Sub(u.Now()).Round(time.Minute))
 	if err := u.drawWorkers(v, http.StatusOK, workersPage{Shown: t}); err != nil {
 		u.Log.Warn("page after a new join token", "error", err)
 		return v.show(http.StatusOK, "workers", "Workers", workersPage{listing: v.list(workersPath, "", ""), Shown: t, Alone: true})

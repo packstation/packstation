@@ -119,7 +119,7 @@ func TestAddWorker(t *testing.T) {
 		status             int
 		says               string
 	}{
-		"one":         {"name=+scanner-1+&scanner=clamav&custom=", added, `{"kind":"worker","name":"scanner-1","scanners":["clamav"]}`, 200, "Join token for scanner-1 " + joinValue + " Works once, until 28 Dec 2026, 14:00 CET. Not shown again."},
+		"one":         {"name=+scanner-1+&scanner=clamav&custom=", added, `{"kind":"worker","name":"scanner-1","scanners":["clamav"]}`, 200, "Join token for scanner-1 " + joinValue + " Works once, within 1 hour, until 28 Dec 2026, 14:00 CET. Not shown again."},
 		"custom":      {"name=a&scanner=custom&custom=+yara+", added, `{"kind":"worker","name":"a","scanners":["yara"]}`, 200, joinValue},
 		"not custom":  {"name=a&scanner=clamav&custom=yara", added, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 200, joinValue},
 		"empty":       {"scanner=clamav", "", "", 422, "Add a worker Name Enter a name Scanner ClamAV Custom Cannot be changed later Name of the scanner As in the policy Get join token"},
@@ -167,7 +167,7 @@ func TestChangeWorker(t *testing.T) {
 	}
 	h, f, _ := newUI(t, answers)
 	w := send(h, "/workers/cmp_1/token", nil)
-	has(t, "new token", text(w), "Join token for scanner-1 "+joinValue+" Works once, until 28 Dec 2026, 14:00 CET.")
+	has(t, "new token", text(w), "Join token for scanner-1 "+joinValue+" Works once, within 1 hour, until 28 Dec 2026, 14:00 CET.")
 	if w := send(h, "/workers/cmp_1/remove", nil); w.Header().Get("Location") != "/workers" {
 		t.Errorf("remove: %d", w.Code)
 	}
