@@ -449,7 +449,8 @@ var Few = 5000
 
 // filesInside returns the files from these groups or users. isFew is false if there are more than Few, or if it had to stop
 // because the files are in very many of the groups. Each user and group is a search of its own: for several in one condition,
-// PostgreSQL adds up what it expects of each, and reads the whole table.
+// PostgreSQL adds up what it expects of each, and reads the whole table. No user may be there twice: their files would take the
+// place of others.
 func filesInside(ctx context.Context, db querier, groups, users []string) (ids []string, isFew bool, err error) {
 	found := map[string]struct{}{}
 	for read, size := 0, len(groups); ; {

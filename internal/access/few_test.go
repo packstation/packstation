@@ -26,6 +26,7 @@ func TestListsWithSeveralLimits(t *testing.T) {
 		File
 		id       string
 		received bool // and it can be downloaded
+		open     bool
 	}
 	var files []file
 	var sql strings.Builder
@@ -35,15 +36,15 @@ func TestListsWithSeveralLimits(t *testing.T) {
 			for _, status := range []string{"active", "paused"} {
 				for _, to := range []string{"", me.ID} {
 					n := len(files)
-					files = append(files, file{File{Uploader: uploader, UploaderGroups: strings.Split(groups, ",")}, fmt.Sprintf("%02d", n), to != "" && status == "active"})
+					files = append(files, file{File{Uploader: uploader, UploaderGroups: strings.Split(groups, ",")}, fmt.Sprintf("%02d", n), to != "" && status == "active", status == "paused"})
 					fmt.Fprintf(&sql, `
-						INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('%[1]s', '%[2]s', '{%[3]s}', 'f', '{central}', now(), 'RELEASED', now());
+						INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at) VALUES ('%[1]s', '%[2]s', '{%[3]s}', 'f', '{central}', now(), '%[6]s', now());
 						INSERT INTO objects (id, submission_id, storage_key, digest, bytes) VALUES ('%[1]s', '%[1]s', 'a%[1]s', repeat('a', 64), 1);
 						INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, evaluated_at, expire_after)
 							SELECT '%[1]s', '%[1]s', false, max(version), repeat('a', 64), '{}', '{}', '{"uploader":false,"users":["%[4]s"],"groups":[]}', '{central}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400 FROM policy_versions;
 						INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('%[1]s', '%[1]s', 'r', now() + interval '1 day');
 						INSERT INTO releases (id, submission_id, authorization_id, storage_key, status, released_at, expires_at) SELECT '%[1]s', '%[1]s', '%[1]s', 'b%[1]s', '%[5]s', now(), expires_at FROM authorizations WHERE id = '%[1]s';`,
-						files[n].id, uploader, groups, to, status)
+						files[n].id, uploader, groups, to, status, map[bool]string{true: "PENDING_RELEASE", false: "RELEASED"}[files[n].open])
 				}
 			}
 		}
@@ -57,7 +58,7 @@ func TestListsWithSeveralLimits(t *testing.T) {
 		for rel, relLimits := range scopes {
 			for see, seeLimits := range scopes {
 				u := me.WithoutRights().WithScope(readLimits, SubmissionsRead).WithScope(relLimits, SubmissionsRelease).WithScope(seeLimits, ReleasesRead).WithScope(nil, SubmissionsReadOwn)
-				want := map[string][]string{}
+				want, open := map[string][]string{}, map[string]int64{}
 				for _, f := range files {
 					canRead, canSee := u.CanOn(f.File, SubmissionsReadOwn, SubmissionsRead), u.CanOn(f.File, ReleasesRead) || f.received
 					for list, in := range map[string]bool{
@@ -66,15 +67,18 @@ func TestListsWithSeveralLimits(t *testing.T) {
 					} {
 						if in {
 							want[list] = append(want[list], f.id)
+							if f.open {
+								open[list]++
+							}
 						}
 					}
 				}
 				for _, Few = range []int{5000, -1} {
-					check := func(list string, got []string, page int, n int64, err error) {
+					check := func(list string, got []string, page int, n, wantN int64, err error) {
 						t.Helper()
 						slices.Sort(got)
-						if err != nil || !slices.Equal(got, want[list]) || int(n) != len(got) || page != min(2, len(got)) { // a short page looks like the last one
-							t.Errorf("reads %s, releases %s, sees releases of %s, few is %d: %s are %v, %d on a page of 2, %d in the count, want %v (%v)", read, rel, see, Few, list, got, page, n, want[list], err)
+						if err != nil || !slices.Equal(got, want[list]) || n != wantN || page != min(2, len(got)) { // a short page looks like the last one
+							t.Errorf("reads %s, releases %s, sees releases of %s, few is %d: %s are %v, %d on a page of 2, %d in the count, want %v and %d (%v)", read, rel, see, Few, list, got, page, n, want[list], wantN, err)
 						}
 					}
 					for list, f := range map[string]submission.Filter{"files": {}, "releasable files": {Releasable: true}, "releasable and own files": {Releasable: true, IncludeOwn: true}} {
@@ -85,7 +89,7 @@ func TestListsWithSeveralLimits(t *testing.T) {
 						}
 						page, pageErr := submissions.List(t.Context(), u, f, nil, 2)
 						n, countErr := submissions.Count(t.Context(), u, nil, f.Releasable, f.IncludeOwn)
-						check(list, ids, len(page), n["RELEASED"], errors.Join(err, pageErr, countErr))
+						check(list, ids, len(page), n["PENDING_RELEASE"], open[list], errors.Join(err, pageErr, countErr))
 					}
 					for list, f := range map[string]release.Filter{"releases": {}, "releasable releases": {Releasable: true}} {
 						var ids []string
@@ -95,7 +99,7 @@ func TestListsWithSeveralLimits(t *testing.T) {
 						}
 						page, pageErr := releases.List(t.Context(), u, f, nil, 2)
 						n, countErr := releases.Count(t.Context(), u, f)
-						check(list, ids, len(page), n, errors.Join(err, pageErr, countErr))
+						check(list, ids, len(page), n, int64(len(want[list])), errors.Join(err, pageErr, countErr))
 					}
 				}
 			}

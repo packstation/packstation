@@ -217,7 +217,7 @@ func TestCheckResponseFindsMistakes(t *testing.T) {
 		{name: "unknown error code", path: "/api/v1/releases/rel_1", status: http.StatusNotFound, body: `{"code":"oops","message":"","correlation_id":"1"}`},
 		{name: "field missing", path: "/api/v1/releases/rel_1", status: http.StatusNotFound, body: `{"code":"not_found"}`},
 		{name: "release without its fields", path: "/api/v1/releases/rel_1", status: http.StatusOK, body: `{"id":"rel_1"}`},
-		{name: "counts is not read as an ID", path: "/api/v1/submissions/counts", status: http.StatusOK, body: `{"counts":{"RELEASED":1},"paused_releases":0}`, ok: true},
+		{name: "counts is not read as an ID", path: "/api/v1/submissions/counts", status: http.StatusOK, body: `{"counts":{"RELEASING":1},"paused_releases":0}`, ok: true},
 		{name: "path not in the contract", path: "/api/v1/nothing", status: http.StatusNotFound, body: good},
 		{name: "status not in the contract", path: "/healthz", status: http.StatusOK},
 	}

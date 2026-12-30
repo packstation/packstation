@@ -230,34 +230,30 @@ func testListSubmissions(t *testing.T) {
 			t.Errorf("%s, %s first, one at a time: %v, want %s", tt.who, tt.order, got, tt.want)
 		}
 	}
-	for who, want := range map[string][3]float64{admin + "|": {1, 1, 1}, "ada:staff|": {1, 1, 0}, "eve:staff|": {0, 0, 1}, "kim:some|": {0, 0, 1}} {
-		who, query, _ := strings.Cut(who, "|")
-		a := call(t, h, who, "GET", submissions+"/counts"+query, "")
-		counts, _ := a.body["counts"].(map[string]any)
-		if len(counts) != 13 || counts["RECEIVING"] != want[0] || counts["QUARANTINED"] != want[1] || counts["CANCELLED"] != want[2] || counts["RELEASED"] != 0.0 {
-			t.Errorf("%s%s: %s, want %v", who, query, a.Body, want)
-		}
-	}
 	for query, want := range map[string]string{
-		"state=RECEIVING": "map[RECEIVING:1]", "state=RELEASED": "map[RELEASED:0]", "state=CANCELLED&state=QUARANTINED&state=CANCELLED": "map[CANCELLED:1 QUARANTINED:1]",
+		"state=RECEIVING": "map[RECEIVING:1]", "state=RELEASING": "map[RELEASING:0]", "state=RECEIVING&state=QUARANTINED&state=RECEIVING": "map[QUARANTINED:1 RECEIVING:1]", "releasable=true&state=RECEIVING": "map[RECEIVING:1]",
 	} {
 		if a := call(t, h, admin, "GET", submissions+"/counts?"+query, ""); fmt.Sprint(a.body["counts"]) != want {
 			t.Errorf("%s: %s, want %s", query, a.Body, want)
 		}
 	}
-	open := "?releasable=true&state=" + strings.ReplaceAll(openStates, ", ", "&state=")
-	for who, want := range map[string]string{"bob:leads": "map[EVALUATING:0 INSPECTING:0 INSPECTION_FAILED:0 PENDING_RELEASE:0 QUARANTINED:1 RECEIVING:1 RELEASE_FAILED:0 RELEASING:0]", "ada:staff": "map[EVALUATING:0 INSPECTING:0 INSPECTION_FAILED:0 PENDING_RELEASE:0 QUARANTINED:0 RECEIVING:0 RELEASE_FAILED:0 RELEASING:0]"} {
-		if a := call(t, h, who, "GET", submissions+"/counts"+open, ""); fmt.Sprint(a.body["counts"]) != want {
-			t.Errorf("%s can release: %s, want %s", who, a.Body, want)
+	// Without a state, all open ones and no other.
+	for _, tt := range []struct {
+		who, query string
+		want       int
+	}{{admin, "", 1}, {"ada:staff", "", 1}, {"eve:staff", "", 0}, {"kim:some", "", 0}, {"bob:leads", "?releasable=true", 1}, {"ada:staff", "?releasable=true", 0}, {"ada:staff", "?releasable=true&include_own=true", 1}} {
+		want := fmt.Sprintf("map[EVALUATING:0 INSPECTING:0 INSPECTION_FAILED:0 PENDING_RELEASE:0 QUARANTINED:%[1]d RECEIVING:%[1]d RELEASE_FAILED:0 RELEASING:0]", tt.want)
+		if a := call(t, h, tt.who, "GET", submissions+"/counts"+tt.query, ""); fmt.Sprint(a.body["counts"]) != want {
+			t.Errorf("%s%s: %s, want %s", tt.who, tt.query, a.Body, want)
 		}
 	}
-	for _, query := range []string{"", "&state=RELEASED", "&state=PENDING_RELEASE&state=REJECTED", "&state=CANCELLED", "&state=REVOKED", "&state=EXPIRED", "&include_own=true"} {
-		a := call(t, h, "bob:leads", "GET", submissions+"/counts?releasable=true"+query, "")
-		if expect(t, "counts with releasable"+query, a, 400, "bad_request"); !strings.Contains(a.Body.String(), "possible: RECEIVING, QUARANTINED, INSPECTING, INSPECTION_FAILED, EVALUATING, PENDING_RELEASE, RELEASING, RELEASE_FAILED.") {
+	for _, query := range []string{"state=RELEASED", "state=PENDING_RELEASE&state=REJECTED", "state=CANCELLED&state=RECEIVING", "releasable=true&state=REVOKED", "releasable=true&state=RECEIVING&state=EXPIRED", "state=released", "state=RECEIVING&state=x"} {
+		a := call(t, h, admin, "GET", submissions+"/counts?"+query, "")
+		if expect(t, "counts with "+query, a, 400, "bad_request"); !strings.Contains(a.Body.String(), "can be counted: RECEIVING, QUARANTINED, INSPECTING, INSPECTION_FAILED, EVALUATING, PENDING_RELEASE, RELEASING, RELEASE_FAILED.") {
 			t.Errorf("the answer does not name the possible states: %s", a.Body)
 		}
 	}
-	for _, query := range []string{"state=released", "state=RELEASED&state=x", "state=", "releasable=yes", "order=oldest"} {
+	for _, query := range []string{"state=", "releasable=yes", "order=oldest"} {
 		expect(t, "counts with "+query, call(t, h, admin, "GET", submissions+"/counts?"+query, ""), 400, "bad_request")
 	}
 	expect(t, "without a role", call(t, h, "zoe", "GET", submissions, ""), 403, "forbidden")
