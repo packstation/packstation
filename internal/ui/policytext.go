@@ -1,0 +1,527 @@
+package ui
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// policyDoc is a policy document that a form changes. Only the lines of a changed setting change: comments, the order and the
+// way that everything else is written stay.
+//
+// It puts text into the document at the places that the YAML library names. After each change it reads the document again. If
+// that says anything else than the change should have done, the change is taken back. So a document that is written in a way
+// that nobody thought of can only be edited as YAML, and is never damaged.
+type policyDoc struct {
+	lines []string
+	root  *yaml.Node
+	says  map[string]any
+}
+
+// errOnlyYAML is for what the form cannot change without a risk for the rest of the document.
+var errOnlyYAML = errors.New("only possible as YAML")
+
+func onlyYAML(why string) error { return fmt.Errorf("%w: %s", errOnlyYAML, why) }
+
+func readPolicyDoc(document string) (*policyDoc, error) {
+	// YAML also ends a line at these characters. Then the numbers of the lines would be others than here.
+	if strings.ContainsAny(document, "\r\u0085\u2028\u2029\ufeff") {
+		return nil, onlyYAML("unusual line breaks")
+	}
+	var root yaml.Node
+	dec := yaml.NewDecoder(strings.NewReader(document))
+	if err := dec.Decode(&root); err != nil {
+		return nil, onlyYAML(err.Error())
+	}
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return nil, onlyYAML("more than one document")
+	}
+	p := &policyDoc{lines: strings.Split(document, "\n"), root: root.Content[0]}
+	says, err := meaning(p.root)
+	if err != nil {
+		return nil, err
+	}
+	p.says, _ = says.(map[string]any)
+	if n := p.node("scanners"); n == nil || n.Kind != yaml.MappingNode {
+		return nil, onlyYAML("no block with scanners")
+	}
+	return p, nil
+}
+
+// meaning returns what a node says, without how it is written. A name is a text here, also 0 or yes. Anchors are refused,
+// because one change would change several places, and so are tags and a setting that is there twice.
+func meaning(n *yaml.Node) (any, error) {
+	if n.Anchor != "" || n.Style&yaml.TaggedStyle != 0 || n.Tag == "!!merge" {
+		return nil, onlyYAML("anchors or tags")
+	}
+	switch n.Kind {
+	case yaml.ScalarNode:
+		if n.Tag == "!!str" {
+			return n.Value, nil
+		}
+		return [2]string{n.Tag, n.Value}, nil
+	case yaml.SequenceNode:
+		all := []any{}
+		for _, c := range n.Content {
+			one, err := meaning(c)
+			if err != nil {
+				return nil, err
+			}
+			all = append(all, one)
+		}
+		return all, nil
+	case yaml.MappingNode:
+		all := map[string]any{}
+		for i := 0; i < len(n.Content); i += 2 {
+			name := n.Content[i]
+			if _, err := meaning(name); err != nil {
+				return nil, err
+			}
+			if _, twice := all[name.Value]; twice || name.Kind != yaml.ScalarNode {
+				return nil, onlyYAML("a setting is there twice")
+			}
+			value, err := meaning(n.Content[i+1])
+			if err != nil {
+				return nil, err
+			}
+			all[name.Value] = value
+		}
+		return all, nil
+	}
+	return nil, onlyYAML("anchors or tags") // an alias
+}
+
+func (p *policyDoc) String() string { return strings.Join(p.lines, "\n") }
+
+// entry returns the place of a setting in its block, and the block. at is -1 if there is no such setting.
+func (p *policyDoc) entry(path ...string) (block *yaml.Node, at int) {
+	n := p.root
+	for i, name := range path {
+		if n.Kind != yaml.MappingNode {
+			return nil, -1
+		}
+		at = -1
+		for k := 0; k < len(n.Content); k += 2 {
+			if n.Content[k].Value == name {
+				at = k
+			}
+		}
+		if at < 0 || i == len(path)-1 {
+			return n, at
+		}
+		n = n.Content[at+1]
+	}
+	return nil, -1
+}
+
+func (p *policyDoc) node(path ...string) *yaml.Node {
+	block, at := p.entry(path...)
+	if at < 0 {
+		return nil
+	}
+	return block.Content[at+1]
+}
+
+// get returns the value of a setting, or nothing if it is not there.
+func (p *policyDoc) get(path ...string) string {
+	if n := p.node(path...); n != nil && n.Kind == yaml.ScalarNode {
+		return n.Value
+	}
+	return ""
+}
+
+// scanners returns the names in the order of the document.
+func (p *policyDoc) scanners() []string {
+	var names []string
+	all := p.node("scanners").Content
+	for i := 0; i < len(all); i += 2 {
+		names = append(names, all[i].Value)
+	}
+	return names
+}
+
+// become puts lines in the place of the document if they say what is meant, and nothing else.
+func (p *policyDoc) become(lines []string, meant func(says map[string]any)) error {
+	next, err := readPolicyDoc(strings.Join(lines, "\n"))
+	if err != nil {
+		return err
+	}
+	says, err := meaning(p.root) // a copy that can be changed
+	if err != nil {
+		return err
+	}
+	want, _ := says.(map[string]any)
+	meant(want)
+	if !reflect.DeepEqual(next.says, want) {
+		return onlyYAML("written in an unusual way")
+	}
+	*p = *next
+	return nil
+}
+
+// place returns where a node starts: its line, and the byte in it. The library counts characters.
+func (p *policyDoc) place(n *yaml.Node) (line, from int) {
+	line = n.Line - 1
+	for range n.Column - 1 {
+		_, size := utf8.DecodeRuneInString(p.lines[line][from:])
+		from += size
+	}
+	return line, from
+}
+
+// written returns where a name or a value stands. It has to be on one line.
+func (p *policyDoc) written(n *yaml.Node) (line, from, to int, err error) {
+	line, from = p.place(n)
+	rest := p.lines[line][from:]
+	switch n.Style {
+	case 0:
+		if n.Value != "" && strings.HasPrefix(rest, n.Value) {
+			return line, from, from + len(n.Value), nil
+		}
+	case yaml.DoubleQuotedStyle, yaml.SingleQuotedStyle:
+		if at := inQuotes.FindString(rest); at != "" {
+			return line, from, from + len(at), nil
+		}
+	}
+	return 0, 0, 0, onlyYAML("a value over several lines")
+}
+
+var inQuotes = regexp.MustCompile(`^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')`)
+
+// like writes a word with the quotes that another one has.
+func like(n *yaml.Node, word string) string {
+	switch n.Style {
+	case yaml.DoubleQuotedStyle:
+		return `"` + word + `"`
+	case yaml.SingleQuotedStyle:
+		return "'" + word + "'"
+	}
+	return word
+}
+
+// with returns the document with another text between two places of a line.
+func (p *policyDoc) with(line, from, to int, text string) []string {
+	lines := slices.Clone(p.lines)
+	lines[line] = lines[line][:from] + text + lines[line][to:]
+	return lines
+}
+
+// set changes a setting that is there.
+func (p *policyDoc) set(value string, path ...string) error {
+	n := p.node(path...)
+	if n == nil || n.Kind != yaml.ScalarNode {
+		return onlyYAML("no " + path[len(path)-1])
+	}
+	if n.Value == value {
+		return nil
+	}
+	line, from, to, err := p.written(n)
+	if err != nil {
+		return err
+	}
+	return p.become(p.with(line, from, to, like(n, value)), func(says map[string]any) {
+		for _, name := range path[:len(path)-1] {
+			says, _ = says[name].(map[string]any)
+		}
+		says[path[len(path)-1]] = value
+	})
+}
+
+const unsupported = "unsupported"
+
+// setUnsupported changes the only setting of a scanner that can be missing. Empty takes it out.
+func (p *policyDoc) setUnsupported(scanner, value string) error {
+	block, at := p.entry("scanners", scanner, unsupported)
+	switch {
+	case value == "" && at < 0:
+		return nil
+	case value == "":
+		return p.takeOut(scanner, block, at)
+	case at >= 0:
+		return p.set(value, "scanners", scanner, unsupported)
+	}
+	block, at = p.entry("scanners", scanner, "unknown")
+	if at < 0 {
+		return onlyYAML("no unknown")
+	}
+	name, before := block.Content[at], block.Content[at+1]
+	line, _, to, err := p.written(before)
+	if err != nil {
+		return err
+	}
+	text := like(name, unsupported) + ": " + like(before, value)
+	var lines []string
+	if block.Style&yaml.FlowStyle != 0 {
+		lines = p.with(line, to, to, ", "+text)
+	} else {
+		lines = slices.Insert(slices.Clone(p.lines), line+1, strings.Repeat(" ", name.Column-1)+text)
+	}
+	return p.become(lines, func(says map[string]any) { settingsIn(says, scanner)[unsupported] = value })
+}
+
+func settingsIn(says map[string]any, scanner string) map[string]any {
+	all, _ := says["scanners"].(map[string]any)
+	one, _ := all[scanner].(map[string]any)
+	return one
+}
+
+// takeOut removes the setting unsupported. A comment behind it stays, on a line of its own.
+func (p *policyDoc) takeOut(scanner string, block *yaml.Node, at int) error {
+	line, from := p.place(block.Content[at])
+	last, _, to, err := p.written(block.Content[at+1])
+	if err != nil {
+		return err
+	}
+	if last != line {
+		return onlyYAML("a value on the next line")
+	}
+	before, after := p.lines[line][:from], p.lines[line][to:]
+	lines := slices.Clone(p.lines)
+	switch {
+	case block.Style&yaml.FlowStyle != 0:
+		if rest, found := strings.CutPrefix(strings.TrimLeft(after, " "), ","); found {
+			after = strings.TrimLeft(rest, " ")
+		} else {
+			before = strings.TrimSuffix(strings.TrimRight(before, " "), ",")
+		}
+		lines[line] = before + after
+	case strings.TrimSpace(after) != "":
+		lines[line] = before + strings.TrimLeft(after, " ")
+	default:
+		lines = slices.Delete(lines, line, line+1)
+	}
+	return p.become(lines, func(says map[string]any) { delete(settingsIn(says, scanner), unsupported) })
+}
+
+// Scanners
+
+func isComment(line string) bool { return strings.HasPrefix(strings.TrimLeft(line, " "), "#") }
+func isBlank(line string) bool   { return strings.TrimSpace(line) == "" }
+func indent(line string) int     { return len(line) - len(strings.TrimLeft(line, " ")) }
+
+// span returns the lines of a scanner: from the comments directly above it up to the last line that is further in than its name.
+func (p *policyDoc) span(i int) (from, to int) {
+	block, at := p.entry("scanners")
+	name := block.Content[at+1].Content[2*i]
+	in := name.Column - 1
+	from, to = name.Line-1, name.Line
+	for from > block.Content[at].Line && isComment(p.lines[from-1]) && indent(p.lines[from-1]) == in {
+		from--
+	}
+	for n, line := range p.lines[to:] {
+		inside := !isBlank(line) && (indent(line) > in || indent(line) == in && strings.HasPrefix(line[in:], "}"))
+		if inside {
+			to = name.Line + n + 1
+		} else if !isBlank(line) && !isComment(line) {
+			break
+		}
+	}
+	return from, to
+}
+
+// remove takes a scanner out and returns its lines, for restore.
+func (p *policyDoc) remove(scanner string) (string, error) {
+	all, names := p.node("scanners"), p.scanners()
+	i := slices.Index(names, scanner)
+	if i < 0 || all.Style&yaml.FlowStyle != 0 {
+		return "", onlyYAML("the scanners are not in lines of their own")
+	}
+	from, to := p.span(i)
+	if i == 0 && len(names) > 1 { // the empty lines between two scanners go with it
+		for isBlank(p.lines[to]) {
+			to++
+		}
+	} else {
+		for isBlank(p.lines[from-1]) {
+			from--
+		}
+	}
+	text := strings.Join(p.lines[from:to], "\n")
+	lines := slices.Delete(slices.Clone(p.lines), from, to)
+	if len(names) == 1 { // a setting without a value would be a mistake of another kind
+		block, at := p.entry("scanners")
+		line, _, end, err := p.written(block.Content[at])
+		if err != nil || !strings.HasPrefix(lines[line][end:], ":") {
+			return "", onlyYAML("the scanners are not in lines of their own")
+		}
+		lines[line] = lines[line][:end+1] + " {}" + lines[line][end+1:]
+	}
+	return text, p.become(lines, func(says map[string]any) {
+		blocks, _ := says["scanners"].(map[string]any)
+		delete(blocks, scanner)
+	})
+}
+
+// restore puts a scanner back that remove has taken out. order has the names as they stood in the document at the start.
+func (p *policyDoc) restore(scanner, text string, order []string) error {
+	var root yaml.Node // the text can come from anywhere, so it is read alone first
+	if err := yaml.Unmarshal([]byte(text), &root); err != nil || len(root.Content) != 1 {
+		return onlyYAML("this is not the scanner")
+	}
+	says, err := meaning(root.Content[0])
+	if err != nil {
+		return err
+	}
+	alone, _ := says.(map[string]any)
+	if len(alone) != 1 || alone[scanner] == nil {
+		return onlyYAML("this is not the scanner")
+	}
+	all, names := p.node("scanners"), p.scanners()
+	lines, at := slices.Clone(p.lines), 0
+	switch {
+	case slices.Contains(names, scanner):
+		return onlyYAML("the scanner is there already")
+	case len(names) == 0:
+		line, from := p.place(all)
+		end := strings.Index(lines[line][from:], "}")
+		if end < 0 {
+			return onlyYAML("the scanners are not in lines of their own")
+		}
+		lines[line] = strings.TrimSuffix(lines[line][:from], " ") + lines[line][from+end+1:]
+		for at = line + 1; at < len(lines) && isComment(lines[at]) && indent(lines[at]) > 0; at++ { // about all of them
+		}
+	case all.Style&yaml.FlowStyle != 0:
+		return onlyYAML("the scanners are not in lines of their own")
+	default:
+		before := len(names) - 1 // a new one comes last
+		if own := slices.Index(order, scanner); own >= 0 {
+			for before = -1; own > 0 && before < 0; own-- {
+				before = slices.Index(names, order[own-1])
+			}
+		}
+		if before < 0 {
+			at, _ = p.span(0)
+		} else {
+			_, at = p.span(before)
+		}
+	}
+	lines = slices.Insert(lines, at, strings.Split(text, "\n")...)
+	return p.become(lines, func(says map[string]any) {
+		blocks, _ := says["scanners"].(map[string]any)
+		blocks[scanner] = alone[scanner]
+	})
+}
+
+// add writes a new scanner behind the others, as far in as they are.
+func (p *policyDoc) add(scanner string, s scannerSettings) error {
+	in, step := 2, 2
+	if all := p.node("scanners"); len(all.Content) > 0 {
+		in = all.Content[0].Column - 1
+		if one := all.Content[1]; one.Style&yaml.FlowStyle == 0 && len(one.Content) > 0 {
+			step = one.Content[0].Column - 1 - in
+		}
+	}
+	name, err := yaml.Marshal(scanner) // with quotes if it needs them
+	if err != nil {
+		return onlyYAML(err.Error())
+	}
+	text := strings.Repeat(" ", in) + string(bytes.TrimSpace(name)) + ":"
+	for _, line := range s.lines() {
+		text += "\n" + strings.Repeat(" ", in+max(step, 1)) + line[0] + ": " + line[1]
+	}
+	return p.restore(scanner, text, nil)
+}
+
+// scannerSettings is what the policy says about a scanner. Unsupported can be empty: it is then as Unknown.
+type scannerSettings struct {
+	Suspicious, Unknown, Unsupported string
+	Signatures, Results              age
+}
+
+func (s scannerSettings) lines() [][2]string {
+	all := [][2]string{{"maxSignatureAge", s.Signatures.String()}, {"maxResultAge", s.Results.String()}, {"suspicious", s.Suspicious}, {"unknown", s.Unknown}}
+	if s.Unsupported != "" {
+		all = append(all, [2]string{unsupported, s.Unsupported})
+	}
+	return all
+}
+
+func (p *policyDoc) settings(scanner string) (scannerSettings, error) {
+	get := func(key string) string { return p.get("scanners", scanner, key) }
+	s := scannerSettings{Suspicious: get("suspicious"), Unknown: get("unknown"), Unsupported: get(unsupported)}
+	var known [2]bool
+	s.Signatures, known[0] = readAge(get("maxSignatureAge"))
+	s.Results, known[1] = readAge(get("maxResultAge"))
+	if !known[0] || !known[1] || s.Suspicious == "" || s.Unknown == "" {
+		return s, onlyYAML("a setting of " + scanner + " is missing or wrong")
+	}
+	return s, nil
+}
+
+// apply writes the settings of a scanner that are different. What means the same stays as it is written: 1h30m is 90 minutes.
+func (p *policyDoc) apply(scanner string, to scannerSettings) error {
+	now, err := p.settings(scanner)
+	if err != nil {
+		return err
+	}
+	had := maps.Collect(pairs(now.lines()))
+	before := *p
+	for key, value := range pairs(to.lines()) {
+		if key != unsupported && value != had[key] {
+			err = errors.Join(err, p.set(value, "scanners", scanner, key))
+		}
+	}
+	if err = errors.Join(err, p.setUnsupported(scanner, to.Unsupported)); err != nil {
+		*p = before // all of it or nothing
+	}
+	return err
+}
+
+func pairs(all [][2]string) func(func(string, string) bool) {
+	return func(yield func(string, string) bool) {
+		for _, one := range all {
+			if !yield(one[0], one[1]) {
+				return
+			}
+		}
+	}
+}
+
+// age is a time of the policy as a form shows it: a number and its unit, d, h, m or s.
+type age struct {
+	Any  bool // no limit
+	N    int
+	Unit string
+}
+
+func (a age) String() string {
+	if a.Any {
+		return "any"
+	}
+	return strconv.Itoa(a.N) + a.Unit
+}
+
+var wholeDays = regexp.MustCompile(`^([1-9][0-9]{0,3})d$`)
+
+// readAge never rounds. It is false for what the policy does not accept, and for parts of a second.
+func readAge(text string) (age, bool) {
+	if text == "any" {
+		return age{Any: true}, true
+	}
+	if m := wholeDays.FindStringSubmatch(text); m != nil {
+		n, err := strconv.Atoi(m[1])
+		return age{N: n, Unit: "d"}, err == nil
+	}
+	d, err := time.ParseDuration(text)
+	if err != nil || d <= 0 || d%time.Second != 0 {
+		return age{}, false
+	}
+	switch {
+	case d%time.Hour == 0:
+		return age{N: int(d / time.Hour), Unit: "h"}, true
+	case d%time.Minute == 0:
+		return age{N: int(d / time.Minute), Unit: "m"}, true
+	}
+	return age{N: int(d / time.Second), Unit: "s"}, true
+}
