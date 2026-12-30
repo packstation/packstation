@@ -72,6 +72,9 @@ func TestReleaseForm(t *testing.T) {
 		"suspicious":                {"", judged("evl_1", "suspicious", "policy-17", ""), suspicious, "Release Anyway Reject", "Suspicious a.bin", true},
 		"not fully scanned":         {"", judged("evl_1", "unknown", "policy-17", ""), grants(aScan("clamav", first, "finished", found("UNKNOWN", "2026-12-28T09:06:00Z", ""))), "Release Anyway Reject", "Not fully scanned a.bin", true},
 		"misleading name":           {"", judged("evl_1", "default", "policy-17", `,"filename":"a\u202egpj.exe"`), "", "Release File with Misleading Name Reject", "Release file with misleading name a", false},
+		"refused before":            {"", judged("evl_1", "default", "policy-17", `,"refused_before":true`), "", "The same content was refused before", "The same content was refused before a.bin", false},
+		"refused, misleading":       {"", judged("evl_1", "default", "policy-17", `,"refused_before":true,"filename":"a\u202egpj.exe"`), "", "Release Anyway Reject", "The same content was refused before, misleading name a", false},
+		"refused, suspicious":       {"", judged("evl_1", "suspicious", "policy-17", `,"refused_before":true`), suspicious, "Release Anyway Reject", "Suspicious, content was refused before a.bin", true},
 		"suspicious and misleading": {"", judged("evl_1", "suspicious", "policy-17", `,"filename":"a\u202egpj.exe"`), suspicious, "Release Anyway Reject", "Suspicious, misleading name a", true},
 		"own and suspicious":        {strings.Replace(aReleaser, `"submissions:release"`, `"submissions:release","submissions:release-own"`, 1), judged("evl_1", "suspicious", "policy-17", `,"own_upload":true`), suspicious, "Release Your Own File Reject", "Suspicious, your own file a.bin", true},
 		"own, not allowed":          {"", judged("evl_1", "default", "policy-17", `,"own_upload":true`), "", "Someone else has to release your file Reject", "", false},
@@ -434,6 +437,32 @@ func TestReleasing(t *testing.T) {
 	answers[oneFile] = "200 " + sub("sub_1", "RELEASED", "a.bin", "")
 	answers[itsHistory] = grants(step("RELEASING", "RELEASED", second, "system", ""), started2, needsApproval, scanned, received, started)
 	has(t, "released", text(ask(h, "GET", "/files/sub_1")), `Released by Sam 12:00 "Checked by hand"`)
+}
+
+// The links to earlier uploads already say it if one of them was refused. Not everybody can see all of them.
+func TestContentRefusedBefore(t *testing.T) {
+	const line = "The same content was refused before"
+	one := func(id, state string) string {
+		return sub(id, state, "old.bin", `,"created_at":"2026-12-18T09:00:00Z","state_changed_at":"2026-12-19T09:00:00Z"`)
+	}
+	for name, c := range map[string]struct {
+		field, same string
+		want        bool
+	}{
+		"no field":               {"", noGrants, false},
+		"not refused":            {`,"refused_before":false`, noGrants, false},
+		"only the API knows":     {`,"refused_before":true`, noGrants, true},
+		"another one is shown":   {`,"refused_before":true`, grants(one("sub_2", "RELEASED")), true},
+		"the refused one is":     {`,"refused_before":true`, grants(one("sub_2", "RELEASED"), one("sub_3", "REVOKED")), false},
+		"the refused one is not": {`,"refused_before":true`, grants(one("sub_2", "RELEASED"), one("sub_3", "RELEASED"), one("sub_4", "RELEASED"), one("sub_5", "REJECTED")), true},
+	} {
+		answers := releaseAnswers()
+		answers[oneFile], answers[sameContent] = judged("evl_1", "default", "policy-17", c.field), c.same
+		h, _, _ := newUI(t, answers)
+		if got := strings.Contains(ask(h, "GET", "/files/sub_1").Body.String(), `<p class="t-wait">`+line+`</p>`); got != c.want {
+			t.Errorf("%s: %t", name, got)
+		}
+	}
 }
 
 func TestSameContent(t *testing.T) {

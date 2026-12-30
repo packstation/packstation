@@ -33,6 +33,7 @@ type file struct {
 	AgainUntil    *time.Time `json:"release_again_until"` // of an expired file that can still be released again
 	OwnUpload     *bool      `json:"own_upload"`          // only for those who can release it
 	OwnReason     string     `json:"own_upload_reason"`   // empty if it is not
+	RefusedBefore bool       `json:"refused_before"`      // another file with the same content. Only for those who can release it.
 	Authorization *struct {
 		Audience *audience `json:"audience"`
 		Ends     time.Time `json:"expires_at"`
@@ -261,6 +262,7 @@ type stop struct {
 	Rows    []row
 	Folded  []folded
 	Before  *repeated
+	Refused bool // the same content, and Before does not show it
 }
 
 type answered struct{ Label, Value string } // no value: no answer
@@ -381,7 +383,8 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	page.Stops = u.stops(f, steps, scans, v.me)
 	for i, s := range page.Stops {
 		if s.Digest != "" {
-			page.Stops[i].Before = repeats(before)
+			r := repeats(before)
+			page.Stops[i].Before, page.Stops[i].Refused = r, f.RefusedBefore && (r == nil || !slices.ContainsFunc(r.Files, earlier.bad))
 		}
 	}
 	if !page.Mine && !page.Received {
