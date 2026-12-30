@@ -307,7 +307,7 @@ CREATE TABLE submissions (
     before_restore         boolean NOT NULL DEFAULT false -- true: it was open in a restored database, so no rule releases it
 );
 CREATE INDEX ON submissions (created_at, id);
-CREATE INDEX ON submissions (uploader, created_at, id);
+CREATE INDEX ON submissions (uploader, created_at, id) INCLUDE (state, state_changed_at); -- finds the current ones without reading the others
 CREATE INDEX ON submissions (state);
 CREATE INDEX ON submissions (uploader) WHERE state NOT IN ('RELEASED', 'REJECTED', 'CANCELLED', 'REVOKED', 'EXPIRED'); -- to count open ones
 CREATE INDEX ON submissions (created_at, id) WHERE state NOT IN ('RELEASED', 'REJECTED', 'CANCELLED', 'REVOKED', 'EXPIRED'); -- to list open ones

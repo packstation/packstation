@@ -395,6 +395,9 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 	}
 	// One list for each condition. An index has the order of each, but not of files that fit one or the other.
 	rights := []string{user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)}
+	if f.Uploader == user.ID && user.CanOn(access.File{Uploader: user.ID}, access.SubmissionsReadOwn) {
+		rights[0] = "true" // the filter says the same. The groups in a limit are not in the index, so it would have to read each file.
+	}
 	switch {
 	case f.Releasable && f.IncludeOwn:
 		rights = []string{rights[0] + " AND " + user.Where(args, access.SubmissionsRelease), user.Where(args, access.SubmissionsReadOwn)}
