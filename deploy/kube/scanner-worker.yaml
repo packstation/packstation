@@ -1,0 +1,30 @@
+# A worker with your own scanner. See docs/custom-scanners.md. The scanner has a pod of its own: containers in one pod share a
+# network, and the scanner must not have the one of the worker.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${PACKSTATION_NAME}-scanner-worker
+  annotations:
+    io.podman.annotations.pids-limit/packstation: "100"
+spec:
+  restartPolicy: Always
+  # No name server there, so it only finds the other containers.
+  dnsPolicy: None
+  dnsConfig: {nameservers: [127.0.0.1]}
+  containers:
+    - name: packstation
+      image: "${PACKSTATION_IMAGE}"
+      args: [worker]
+      env:
+        - {name: PACKSTATION_WORKER_URL, value: "https://gate:9443"}
+        - {name: PACKSTATION_WORKER_JOIN_TOKEN_FILE, value: /etc/packstation/secrets/join-token}
+        - {name: PACKSTATION_WORKER_DIR, value: /var/lib/packstation/worker}
+        - {name: PACKSTATION_WORKER_SCANNERS, value: "${PACKSTATION_SCANNER_NAME}=http://scanner:8000"}
+      securityContext: {runAsUser: 65532, runAsGroup: 65532, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 256Mi, cpu: "1"}}
+      volumeMounts:
+        - {name: secrets, mountPath: "/etc/packstation/secrets:ro,z"}
+        - {name: worker, mountPath: /var/lib/packstation/worker}
+  volumes:
+    - {name: secrets, hostPath: {path: ../../site/secrets/scanner-worker, type: Directory}}
+    - {name: worker, persistentVolumeClaim: {claimName: "${PACKSTATION_NAME}-scanner-worker"}}

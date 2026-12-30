@@ -73,10 +73,18 @@ refuses() { # what, the message, command
 sed -i '/^PACKSTATION_CENTRAL_URL=/d' .env
 refuses "a worker without the address of central" "set PACKSTATION_CENTRAL_URL" kube worker
 setting PACKSTATION_CENTRAL_URL https://central:9443
-for part in central gate scan; do
+for missing in NAME IMAGE; do
+  setting PACKSTATION_SCANNER_NAME acme
+  setting PACKSTATION_SCANNER_IMAGE localhost/scanner:none
+  sed -i "/^PACKSTATION_SCANNER_$missing=/d" .env
+  refuses "a scanner without PACKSTATION_SCANNER_$missing" "set PACKSTATION_SCANNER_$missing" kube scanner
+done
+setting PACKSTATION_SCANNER_IMAGE localhost/scanner:none
+for command in "worker central" "worker gate" "worker scan" "scanner central" "scanner gate" "scanner scanner"; do
+  read -r command part <<<"$command"
   podman network create "$name-$part" >/dev/null
-  refuses "a network that is not internal" "$name-$part is not internal" kube worker
-  podman network rm "$name-$part" >/dev/null
+  refuses "a network that is not internal" "$name-$part is not internal" kube "$command"
+  podman network ls -q --filter "name=^$name-" | xargs podman network rm >/dev/null # play.sh has created the others
 done
 refuses "a line break" "line break" kube run version $'a\nb'
 # Files that the site has changed
@@ -85,7 +93,7 @@ for args_line in '# args: [serve]\n\1args:\n\1  - serve' 'args: ["serve"] # was 
   refuses "a changed file that would start the server" 'site/kube/central.yaml needs the line "args: \[serve\]"' kube run restored --yes
 done
 rm kube/central.yaml
-echo "ok    play.sh refuses a network that is not internal, a worker without an address, a line break, and a file that would start the server"
+echo "ok    play.sh refuses a network that is not internal, a worker without an address, a scanner without a name or an image, a line break, and a file that would start the server"
 
 python3 -c 'import socket, sys, time
 s = socket.create_server(("", int(sys.argv[1]))); time.sleep(300)' "$port" & holder=$!
