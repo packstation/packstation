@@ -418,6 +418,19 @@ const right = await run(`(() => { document.querySelector('[name=role][value=rele
 for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, ...right, button: 'left', clickCount: 1 });
 if (await run(`document.querySelector('[name=own][value=releaser]').checked`)) problem('a click next to a check box ticks it', here);
 await offers('/files/new', 'groups');
+// A tick can add a line above the box. A second click on the same spot takes the tick back, and does not hit another box.
+for (const from of ['', '?from=releaser']) for (const block of ['nearest', 'center']) {
+  await open(`/access/roles/new${from}`);
+  const spot = await run(`(() => { const box = document.querySelector('[name=can][value="submissions:retry"]'); box.scrollIntoView({ block: '${block}' }); const { x, y, width, height } = box.getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; })()`);
+  const state = `(() => { const box = document.querySelector('[name=can][value="submissions:retry"]'); return { ticked: [...document.querySelectorAll('[name=can]:checked')].map((c) => c.value).join(' '), y: box.getBoundingClientRect().top + box.offsetHeight / 2 }; })()`, first = await run(state);
+  for (const time of [1, 2]) {
+    for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, ...spot, button: 'left', clickCount: 1 });
+    const now = await run(state);
+    if (Math.abs(now.y - first.y) > 1) problem(`the box moves by ${now.y - first.y} px with click ${time}`, here);
+    if ((now.ticked === first.ticked) !== (time === 2)) problem(`click ${time} leads to "${now.ticked}"`, here);
+  }
+  await run(`ask(false)`);
+}
 await send('ada', '/access/roles/new'); // mistakes
 await walk('ada', '/access/roles/new?from=releaser', '/access/roles/rol_night/edit', '/access/roles/rol_free', '/access/roles/rol_free?delete', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
 // The Back link of a file leads to the list with its search, also when the page has loaded again after a button.
