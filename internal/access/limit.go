@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/database"
 )
 
 var (
@@ -442,6 +444,76 @@ func (u User) CanOn(f File, any ...Permission) bool {
 	})
 }
 
+// Few is how many files a list looks at one by one to find a page. It is a variable only for the tests.
+var Few = 5000
+
+// filesInside returns the files from these groups or users. isFew is false if there are more than Few, or if it had to stop
+// because the files are in very many of the groups. Each user and group is a search of its own: for several in one condition,
+// PostgreSQL adds up what it expects of each, and reads the whole table.
+func filesInside(ctx context.Context, db querier, groups, users []string) (ids []string, isFew bool, err error) {
+	found := map[string]struct{}{}
+	for read, size := 0, len(groups); ; {
+		some := groups[:min(size, len(groups))]
+		rows, err := db.Query(ctx, `(SELECT s.id FROM unnest($1::text[]) u CROSS JOIN LATERAL (
+				SELECT id FROM submissions WHERE uploader = u LIMIT $3) s LIMIT $3)
+			UNION ALL (SELECT s.id FROM unnest($2::text[]) g CROSS JOIN LATERAL (
+				SELECT id FROM submissions WHERE uploader_groups @> ARRAY[g] LIMIT $3) s LIMIT $3)`, database.OwnPlan, users, some, Few+1)
+		if err != nil {
+			return nil, false, err
+		}
+		more, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return nil, false, err
+		}
+		for _, id := range more {
+			found[id] = struct{}{}
+		}
+		read, users = read+len(more), nil
+		if len(more) > Few && len(some) > 1 {
+			size = 1 // maybe not all: files that are in several of the groups take the place of others
+		} else {
+			groups, size = groups[len(some):], 2*size
+		}
+		if len(groups) == 0 || len(found) > Few || read > 10*Few {
+			return slices.Collect(maps.Keys(found)), len(groups) == 0 && len(found) <= Few, nil
+		}
+	}
+}
+
+// From returns the table submissions s for a query that lists files with Where or WhereReleasable for these permissions. If
+// the limit of the user matches only a few files, it has only these. PostgreSQL does not know how many there are, and
+// otherwise looks for them among all files, one after another in the order of the list.
+func (u User) From(ctx context.Context, db querier, args pgx.NamedArgs, any ...Permission) (from string, isFew bool, err error) {
+	const all = "submissions s"
+	var inside Limit
+	limited := false
+	for _, p := range any {
+		switch s := u.scopes[p]; {
+		case s.all && own(p):
+			inside.Users = append(inside.Users, u.ID)
+		case s.all:
+			return all, false, nil
+		default:
+			for _, l := range s.limits {
+				limited, inside.Groups, inside.Users = true, append(inside.Groups, l.Groups...), append(inside.Users, l.Users...)
+			}
+		}
+	}
+	if !limited {
+		return all, false, nil
+	}
+	groups, users := inside.columns()
+	ids, isFew, err := filesInside(ctx, db, groups, users)
+	if err != nil {
+		return "", false, fmt.Errorf("find the files inside a limit: %w", err)
+	}
+	if !isFew {
+		return all, false, nil
+	}
+	args["access_inside"] = ids
+	return "(SELECT * FROM " + all + " WHERE s.id = ANY (@access_inside) OFFSET 0) s", true, nil // OFFSET: before everything else
+}
+
 // Where is CanOn as a condition for a query on submissions s. It adds its values to args. Their names start with access_,
 // so that no other condition of the caller replaces them.
 func (u User) Where(args pgx.NamedArgs, any ...Permission) string {
@@ -456,7 +528,12 @@ func (u User) Where(args pgx.NamedArgs, any ...Permission) string {
 			return "true"
 		case len(s.limits) > 0:
 			n := nameLimits(args, s.limits)
-			either = append(either, "s.uploader = ANY (@access_from_users"+n+")", "s.uploader_groups && @access_from_groups"+n)
+			groups := "s.uploader_groups && @access_from_groups" + n
+			if names, _ := args["access_from_groups"+n].([]string); len(names) > 8 {
+				// The same, but && compares each group of a file with each of these. From 9 on, PostgreSQL uses a hash table here.
+				groups = "EXISTS (SELECT FROM unnest(s.uploader_groups) g WHERE g = ANY (@access_from_groups" + n + "))"
+			}
+			either = append(either, "s.uploader = ANY (@access_from_users"+n+")", groups)
 		}
 	}
 	return "(" + strings.Join(either, " OR ") + ")"

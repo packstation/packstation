@@ -340,10 +340,31 @@ type Position struct {
 // Position returns where a page that ends with this submission stops.
 func (s Submission) Position() Position { return Position{s.CreatedAt, s.ID} }
 
+// inside returns the permissions of which one covers every file in a list.
+func inside(releasable bool) []access.Permission {
+	if releasable {
+		return []access.Permission{access.SubmissionsRelease}
+	}
+	return []access.Permission{access.SubmissionsReadOwn, access.SubmissionsRead}
+}
+
+// onlyOpen reports whether a list has only open files. There are few of them, and they have an index of their own.
+func onlyOpen(states []string) bool {
+	return len(states) > 0 && !slices.ContainsFunc(states, func(s string) bool { return !slices.Contains(workflow.Open, workflow.State(s)) })
+}
+
 // List returns submissions that user can see. after is nil for the first page.
 func (m *Submissions) List(ctx context.Context, user access.User, f Filter, after *Position, limit int) ([]Submission, error) {
 	args := pgx.NamedArgs{"limit": limit}
-	from, where := "submissions s", []string{"true"}
+	from := "submissions s"
+	// An index finds a page of these without the other files of a team. For a filename, it would have to read all open files.
+	if f.Uploader != user.ID && f.Digest == "" && (f.Filename != "" || !onlyOpen(f.States)) {
+		var err error
+		if from, _, err = user.From(ctx, m.DB, args, inside(f.Releasable)...); err != nil {
+			return nil, fmt.Errorf("list submissions: %w", err)
+		}
+	}
+	join, where := "", []string{"true"}
 	add := func(condition, name string, value any) { where, args[name] = append(where, condition), value }
 	if len(f.States) > 0 {
 		add("s.state = ANY (@states)", "states", f.States)
@@ -355,7 +376,7 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 		add("s.filename ILIKE @filename", "filename", database.Contains(f.Filename))
 	}
 	if f.Digest != "" {
-		from += " JOIN objects o ON o.submission_id = s.id"
+		join = " JOIN objects o ON o.submission_id = s.id"
 		add("o.digest = @digest", "digest", f.Digest)
 	}
 	if f.UploaderGroup != "" {
@@ -391,7 +412,10 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 	// without their indexes, and compares each submission with every object.
 	page := " ORDER BY s.created_at " + order + ", s.id " + order + " LIMIT @limit"
 	for i, right := range rights {
-		rights[i] = "(SELECT s.id, s.created_at FROM " + from + " WHERE " + right + " AND " + strings.Join(where, " AND ") + page + ")"
+		if i > 0 {
+			from = "submissions s" // own files, also outside the limit
+		}
+		rights[i] = "(SELECT s.id, s.created_at FROM " + from + join + " WHERE " + right + " AND " + strings.Join(where, " AND ") + page + ")"
 	}
 	rows, err := m.DB.Query(ctx, "SELECT s.id FROM ("+strings.Join(rights, " UNION ")+") s"+page, database.OwnPlan, args)
 	if err != nil {
@@ -411,6 +435,13 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 // includeOwn see Filter.
 func (m *Submissions) Count(ctx context.Context, user access.User, states []string, releasable, includeOwn bool) (map[workflow.State]int64, error) {
 	args := pgx.NamedArgs{}
+	from := "submissions s"
+	if !onlyOpen(states) {
+		var err error
+		if from, _, err = user.From(ctx, m.DB, args, inside(releasable && !includeOwn)...); err != nil {
+			return nil, fmt.Errorf("count submissions: %w", err)
+		}
+	}
 	where := user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)
 	if len(states) > 0 {
 		args["states"] = states
@@ -422,7 +453,7 @@ func (m *Submissions) Count(ctx context.Context, user access.User, states []stri
 	case releasable:
 		where += " AND " + user.WhereReleasableJoined(args)
 	}
-	rows, err := m.DB.Query(ctx, "SELECT s.state, count(*) FROM submissions s"+access.JoinAccount+"WHERE "+where+" GROUP BY s.state", database.OwnPlan, args)
+	rows, err := m.DB.Query(ctx, "SELECT s.state, count(*) FROM "+from+access.JoinAccount+"WHERE "+where+" GROUP BY s.state", database.OwnPlan, args)
 	if err != nil {
 		return nil, fmt.Errorf("count submissions: %w", err)
 	}
