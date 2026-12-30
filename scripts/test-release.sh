@@ -68,8 +68,36 @@ echo 'image: ${A:-localhost/a:1}' >"$dir/deploy/compose/a.yaml"
 ! images || fail "an image from localhost is accepted"
 grep -q 'compose/a.yaml:1:.*localhost/a:1' "$dir/log" || fail "the message does not name the image: $(cat "$dir/log")"
 mv "$dir/deploy" "$dir/away"; ! images || fail "a missing directory is accepted"
-grep -q 'needs: test$' .github/workflows/release.yml && sed -n '/^  test:/,/^  version:/p' .github/workflows/release.yml | grep -q 'run: scripts/check-release-images.sh$' || fail "a release does not check the images"
+job() { sed -n "/^  $1:/,/^  [a-z]*:/p" .github/workflows/release.yml; }
+job images | grep -q 'run: scripts/check-release-images.sh$' || fail "a release does not check the images"
 echo "ok: a release with an image that is not published is refused"
+
+job checks | grep -q 'needs: images$' && job checks | grep -q 'uses: $/.github/workflows/on-demand.yml$' && job version | grep -q 'needs: checks$' || fail "a release does not need all checks"
+echo "ok: a release needs all checks"
+
+# gh and docker as far as tag-latest.sh uses them. $dir/pushed has the calls that change the registry.
+mkdir "$dir/bin"
+cat >"$dir/bin/gh" <<'EOF'
+#!/bin/sh
+[ -n "$LATEST" ] && echo "$LATEST"
+EOF
+cat >"$dir/bin/docker" <<'EOF'
+#!/bin/sh
+case "$3" in inspect) echo "$FOUND" ;; *) echo "$*" >>"$PUSHED" ;; esac
+EOF
+chmod +x "$dir/bin/gh" "$dir/bin/docker"
+digest=sha256:$(printf '%064d' 1) other=sha256:$(printf '%064d' 2)
+tag() { # LATEST RELEASE, DIGEST, DIGEST OF :latest AFTERWARDS
+  : >"$dir/pushed"
+  PATH="$dir/bin:$PATH" LATEST=$1 DIGEST=$2 FOUND=$3 PUSHED=$dir/pushed IMAGE=example.org/a VERSION=0.2.0 scripts/tag-latest.sh >"$dir/log" 2>&1
+}
+tag v0.2.0 $digest $digest || fail "the latest release does not become :latest: $(cat "$dir/log")"
+[ "$(cat "$dir/pushed")" = "buildx imagetools create -t example.org/a:latest example.org/a@$digest" ] || fail "unexpected: $(cat "$dir/pushed")"
+! tag v0.2.0 $digest $other || fail "another image as :latest is accepted"
+for latest in v0.3.0 ""; do ! tag "$latest" $digest $digest && [ ! -s "$dir/pushed" ] || fail "0.2.0 becomes :latest although the latest release is '$latest'"; done
+for wrong in "" latest sha256:1; do ! tag v0.2.0 "$wrong" "$wrong" && [ ! -s "$dir/pushed" ] || fail "the digest '$wrong' is accepted"; done
+! grep -q latest <(grep -v '^#' scripts/publish-image.sh) || fail "the image is :latest before its release is published"
+echo "ok: only the image of the latest release becomes :latest"
 
 # A program with one dependency that has the license in the first argument.
 licensed() {

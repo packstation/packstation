@@ -2,18 +2,19 @@ name: Checks on demand
 
 # All checks at once, for a change or for several together. Push what you want to check to a branch check/<name>, and
 # delete the branch afterwards. A pull request from a fork starts them too. One from a branch of this repository does not,
-# because it is checked on a branch check/<name> before the merge.
+# because it is checked on a branch check/<name> before the merge. A release calls them for its commit.
 on:
   push:
     branches: ["check/**"]
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 # A new push stops the run before it. The ref of a pull request is refs/pull/<number>/merge, so it never stops the run of
-# a branch.
+# a branch. github.workflow is Release in a release, so a run on main does not stop the one of a release.
 concurrency:
-  group: on-demand-${{ github.ref }}
+  group: on-demand-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 # The code of a fork runs here: no job gets more rights than this, a secret, or a cache.

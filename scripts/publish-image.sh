@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and pushes the image of a release for amd64 and arm64. Only a release (x.y.z) becomes :latest.
+# Builds and pushes the image of a release for amd64 and arm64. tag-latest.sh sets :latest later.
 #
 # usage: VERSION=1.2.3 scripts/publish-image.sh
 
@@ -8,9 +8,6 @@ set -euo pipefail
 VERSION="${VERSION:?VERSION must be set, e.g. VERSION=1.2.3 scripts/publish-image.sh}"
 IMAGE="${IMAGE:-ghcr.io/packstation/packstation}"
 
-tags=(-t "$IMAGE:$VERSION")
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && tags+=(-t "$IMAGE:latest")
-
 META="$(mktemp)"
 trap 'rm -f "$META"' EXIT
 
@@ -18,7 +15,7 @@ docker buildx build \
   --platform linux/amd64,linux/arm64 \
   --build-arg VERSION="$VERSION" \
   -f Containerfile \
-  "${tags[@]}" \
+  -t "$IMAGE:$VERSION" \
   --metadata-file "$META" \
   --push \
   .

@@ -19,25 +19,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
+  images:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: scripts/check-release-images.sh
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false # nothing another job wrote runs before a release
-      - run: make vet test
 
-  # The only job that runs npm: the commit analyzer, from .github/release/package-lock.json. It holds no write
-  # permission and runs no action after npm. Later jobs check the version.
+  # All checks, on the commit that is released.
+  checks:
+    needs: images
+    permissions:
+      contents: read
+    uses: $/.github/workflows/on-demand.yml
+
+  # Runs npm: the commit analyzer, from .github/release/package-lock.json. Like the checks, it holds no write permission.
+  # It runs no action after npm. The jobs after it run no npm, and check the version.
   version:
-    needs: test
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -102,6 +104,8 @@ jobs:
       packages: write # push the image to ghcr.io
       id-token: write # sign the attestation
       attestations: write # store the attestation
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -153,3 +157,30 @@ jobs:
       - run: |
           gh release create "v$VERSION" dist/release/* --target "$GITHUB_SHA" --title "v$VERSION" \
             --generate-notes --latest
+
+  # Points :latest to the attested image, after its release is there. If this job fails, run it again. The tag of the
+  # release exists by then, so it cannot call check-release-version.sh.
+  latest:
+    needs: [version, image, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # check out the script, read the latest release
+      packages: write # set the tag of the image
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/tag-latest.sh
+          sparse-checkout-cone-mode: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: scripts/tag-latest.sh
