@@ -89,6 +89,7 @@ After a change, run `docker compose up -d`. If you only changed `packstation.yam
 - **Image:** if you use a registry, reference the image by its digest: `registry.example.org/packstation@sha256:...`.
 - **Secrets:** the user in the container has a different ID than your user, so the files in `secrets` must be world-readable. The permissions of the directory protect them on the host.
 - **New certificate:** replace both files in `secrets/tls` with `install -m 644`, and run `docker compose exec nginx nginx -s reload`.
+- **HSTS:** in production, set [`tls.hstsMaxAge`](configuration.md#hsts) in `packstation.yaml`, so that browsers only use HTTPS. The nginx in this setup doesn't send the header.
 - **First admin from an identity provider:** configure the provider before you run `init`, and use `--admin-group` with the name of a group in the token instead of `--admin-user`, for example `/packstation-admins` with [Keycloak](sign-in.md#notes-for-some-providers). For an [LDAP directory](sign-in.md#connect-the-directory), use `ldap:` and the permanent ID of the group.
 
 ### Port 443

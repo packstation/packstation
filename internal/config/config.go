@@ -88,6 +88,9 @@ type Internal struct {
 type TLS struct {
 	CertFile string `yaml:"certFile"` // with the certificates of the issuers (PACKSTATION_TLS_CERT_FILE)
 	KeyFile  string `yaml:"keyFile"`  // (PACKSTATION_TLS_KEY_FILE)
+	// HSTSMaxAge is how long browsers use only HTTPS for this host name; nil: Packstation does not tell them, 0: they stop
+	// (PACKSTATION_TLS_HSTS_MAX_AGE). It also counts if a reverse proxy has TLS.
+	HSTSMaxAge *time.Duration `yaml:"hstsMaxAge"`
 }
 
 // Jobs says how long and how often scans and release copies are tried.
@@ -398,7 +401,11 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		}
 		cfg.Auth.OIDC.Everyone = &b
 	}
+	if _, ok := env("PACKSTATION_TLS_HSTS_MAX_AGE"); ok {
+		cfg.TLS.HSTSMaxAge = new(time.Duration)
+	}
 	for name, field := range map[string]*time.Duration{
+		"PACKSTATION_TLS_HSTS_MAX_AGE":      cfg.TLS.HSTSMaxAge,
 		"PACKSTATION_JOBS_MAX_SCAN_TIME":    &cfg.Jobs.MaxScanTime,
 		"PACKSTATION_SESSION_IDLE":          &cfg.Auth.Session.Idle,
 		"PACKSTATION_UPLOADS_KEEP_FINISHED": &cfg.Uploads.KeepFinished,
@@ -571,6 +578,9 @@ func (c Config) CheckServe() error {
 	}
 	if (c.TLS.CertFile == "") != (c.TLS.KeyFile == "") {
 		return errors.New("tls: set certFile and keyFile, or neither")
+	}
+	if age := c.TLS.HSTSMaxAge; age != nil && (*age < 0 || *age%time.Second != 0) {
+		return errors.New("tls: hstsMaxAge must be a number of seconds, minutes or hours, for example 24h, or 0s to turn it off in browsers")
 	}
 	if err := c.CheckProviders(); err != nil {
 		return err

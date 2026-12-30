@@ -44,6 +44,17 @@ func TestLoad(t *testing.T) {
 			want: Config{Listen: ":9001", TLS: TLS{CertFile: "/c2", KeyFile: "/k2"}, Log: Log{Level: slog.LevelWarn, Format: "json"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker},
 		},
 		{
+			name: "HSTS",
+			file: "tls: {hstsMaxAge: 24h}\n",
+			want: Config{Listen: "127.0.0.1:8080", TLS: TLS{HSTSMaxAge: new(24 * time.Hour)}, Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker},
+		},
+		{
+			name: "HSTS turned off with a variable",
+			file: "tls: {hstsMaxAge: 24h}\n",
+			env:  map[string]string{"PACKSTATION_TLS_HSTS_MAX_AGE": "0s"},
+			want: Config{Listen: "127.0.0.1:8080", TLS: TLS{HSTSMaxAge: new(time.Duration(0))}, Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker},
+		},
+		{
 			name: "database and storage",
 			file: "database:\n  url: postgres://a@db/p\n  migrationUrl: postgres://b@db/p\nstorage:\n  quarantine:\n    path: /q\n  release:\n    s3:\n      endpoint: http://s3\n      bucket: r\n      allowHttp: true\n",
 			env: map[string]string{
@@ -532,6 +543,8 @@ func TestCheckServe(t *testing.T) {
 		"IPv4 and IPv6 mixed":  func(c *Config) { c.TrustedProxies = []string{"::ffff:0.0.0.0/90"} },
 		"certificate, no key":  func(c *Config) { c.TLS.CertFile = "/c" },
 		"key, no certificate":  func(c *Config) { c.TLS.KeyFile = "/k" },
+		"HSTS below zero":      func(c *Config) { c.TLS.HSTSMaxAge = new(-time.Second) },
+		"HSTS below a second":  func(c *Config) { c.TLS.HSTSMaxAge = new(500 * time.Millisecond) },
 		"no time zone":         func(c *Config) { c.UI.TimeZone = "" },
 		"unknown time zone":    func(c *Config) { c.UI.TimeZone = "Europe/Bonn" },
 		"zone of the computer": func(c *Config) { c.UI.TimeZone = "Local" },
