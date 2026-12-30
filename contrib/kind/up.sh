@@ -142,10 +142,10 @@ if [ ! -f "$state/setup-code" ]; then
   out=$(in_packstation init --admin-user ada) || die "packstation init failed"
   printf '%s\n' "$out" | sed -n 's/^setup code: //p' >"$state/setup-code"
 fi
-in_packstation grant --role admin --group packstation-admins >/dev/null
-in_packstation grant --role submitter --group uploaders >/dev/null
-in_packstation grant --role releaser --group releasers >/dev/null
-in_packstation grant --role submitter --group northwind:staff >/dev/null
+in_packstation grant --role admin --group /packstation-admins >/dev/null
+in_packstation grant --role submitter --group /uploaders >/dev/null
+in_packstation grant --role releaser --group /releasers >/dev/null
+in_packstation grant --role submitter --group northwind:/staff >/dev/null
 
 # Requests like those of a browser, with the certificates of this cluster.
 web() { curl -sS --fail-with-body --max-time 60 --cacert "$secrets/ca.crt" \
@@ -223,7 +223,7 @@ if [ ! -f "$state/samples" ]; then
     evaluation=$(api rita GET "submissions/$file" | grep -o 'evl_[A-Za-z0-9]*' | head -1)
     # Without a date, the release ends after a day.
     until=$(date -u -d '+60 days' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+60d +%Y-%m-%dT%H:%M:%SZ)
-    json rita POST "submissions/$file/release" "{\"evaluation_id\": \"$evaluation\", \"audience\": {\"groups\": [\"project-team\", \"northwind:staff\"]}, \"expires_at\": \"$until\", \"reason\": \"Sample\"}" >/dev/null
+    json rita POST "submissions/$file/release" "{\"evaluation_id\": \"$evaluation\", \"audience\": {\"groups\": [\"/project-team\", \"northwind:/staff\"]}, \"expires_at\": \"$until\", \"reason\": \"Sample\"}" >/dev/null
   fi
   for i in $(seq 60); do
     [ "$(api rita GET "submissions/$file" | field state)" != RELEASED ] || break
