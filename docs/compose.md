@@ -295,7 +295,7 @@ For Kubernetes, see [What runs where](kubernetes.md#what-runs-where).
 | `nginx` | Everything that the host reaches, because it uses the network of the host |
 | `central` | The internet, for your identity provider or LDAP directory, and the worker |
 | `worker` | ClamAV and `gate` |
-| `gate` | `central`. It passes the connection of the worker on. On a host of its own, it could also reach the internet. |
+| `gate` | `central`. It passes the connection of the worker on, see [Why there is a gate](workers.md#why-there-is-a-gate). On a host of its own, it could also reach the internet. |
 | `clamav` | The worker |
 | `signatures` | The internet, to download signatures |
 | `database`, `migrate` | No network |

@@ -1,8 +1,22 @@
 # Workers
 
-A worker scans the files in quarantine with ClamAV. Without a worker, files stay in quarantine.
+A worker scans the files in quarantine with ClamAV. Without a worker, files stay in quarantine. For another scanner, see [Custom scanners](custom-scanners.md).
 
-You need the `admin` role, the [internal port](configuration.md#internal-port) and a ClamAV daemon (`clamd`). The worker and ClamAV can run on another host than Packstation.
+```text
+Packstation  <-- mTLS --  worker  -- TCP -->  ClamAV
+```
+
+| Part | Image | Where it runs |
+|---|---|---|
+| Packstation | `packstation` | Your server |
+| Worker | `packstation`, with the command `worker` | The same host or another one. It opens the connection, so it needs no open port. |
+| ClamAV or your own scanner | An image of its own | Next to the worker, in a private network |
+
+The worker downloads a file from Packstation, sends it to the scanner and reports the result. The scanner needs no access to Packstation.
+
+With Compose and the Helm chart, there is also a `gate` container between the worker and Packstation. It uses the same image and forwards the connection. See [Why there is a gate](#why-there-is-a-gate). The Compose guide has diagrams for [one host](compose.md#choose-a-layout) and [several hosts](compose.md#worker-on-another-host).
+
+You need the `admin` role, the [internal port](configuration.md#internal-port) and a ClamAV daemon (`clamd`).
 
 ## Register a worker
 
@@ -26,6 +40,16 @@ packstation init --admin-user ada --worker scanner-1
 - The name and the scanners cannot be changed. Remove the worker and register it again.
 - If your policy requires two scanners for independent results, register one worker for each scanner, each on its own host. A worker with both scanners reports both results, so a fault or an attacker on that host affects both.
 - A join token works once and for one hour.
+
+## Why there is a gate
+
+A worker handles files from users you may not trust. With Compose and Podman, its network has no way out, and the gate is the only door. It connects to one address: Packstation. An attacker who takes over the worker can't reach the internet or other hosts in your network.
+
+The gate has no key and can't read what it forwards. The worker still checks the certificate of Packstation.
+
+It is the Packstation image with the command `gate`, so there is no other image to download and update, and you only set the address of Packstation. You can use another TCP proxy instead, for example nginx with `stream`. An HTTP proxy doesn't work, because it ends the TLS connection.
+
+A worker without containers needs no gate. Let your firewall allow only the connection to Packstation.
 
 ## Start a worker with Compose
 
