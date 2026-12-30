@@ -326,9 +326,9 @@ func TestReleaseOutdated(t *testing.T) {
 	})
 	t.Run("too old", func(t *testing.T) {
 		s := newScanning(t)
-		s.policy(strings.Replace(byHand, "72h", "1s", 1))
+		s.policy(strings.Replace(byHand, "72h", "1h", 1))
 		id := s.waiting("CLEAN")
-		time.Sleep(1100 * time.Millisecond)
+		dbtest.AsOwner(t, s.db, "UPDATE evidence SET finished_at = finished_at - interval '1 hour'")
 		expect(t, "release", s.release("bob:leads", id, toStaff, ""), 409, "evaluation_outdated")
 		if got := s.state(id) + s.value("SELECT string_agg(kind || ' ' || status, ', ' ORDER BY created_at) FROM jobs WHERE submission_id = $1", id) + s.value("SELECT count(*) FROM authorizations"); got != "QUARANTINEDscan finished, scan waiting0" {
 			t.Errorf("after the refusal: %s", got)

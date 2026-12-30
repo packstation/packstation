@@ -84,7 +84,9 @@ func TestParse(t *testing.T) {
 		with("maxSignatureAge: 48h, ", ""):                             "scanners.clamav.maxSignatureAge" + useSpan,
 		with("maxSignatureAge: 48h", "maxSignatureAge: "):              "a value is missing",
 		with("48h", "[48h]"):                                           "scanners.clamav.maxSignatureAge" + useSpan,
-		with("72h", "any"):                                             "scanners.clamav.maxResultAge" + useSpan, // not yet
+		with("72h", "59m"):                                             "scanners.clamav.maxResultAge: Use a time from 1h, such as 3d, or any.",
+		with("72h", "0h"):                                              "scanners.clamav.maxResultAge",
+		with("72h", "Any"):                                             "scanners.clamav.maxResultAge",
 		with("suspicious: deny", "suspicious: release"):                "scanners.clamav.suspicious: Use deny or review.",
 		with("suspicious: deny, ", ""):                                 "scanners.clamav.suspicious",
 		with("unknown: deny", "unknown: approval"):                     "scanners.clamav.unknown",
@@ -95,7 +97,6 @@ func TestParse(t *testing.T) {
 		with("expireAfter: 24h\n", ""):                                 "expireAfter: Use a time from 1h to 3650d",
 		with("24h", "59m"):                                             "expireAfter",
 		with("24h", "any"):                                             "expireAfter",
-		strings.Replace(both("48h"), "72h", "71h", 1):                  "scanners.second.maxResultAge: For now",
 
 		rule("to: {group: [x]}, action: deny"):                                        "field group is not a setting here",
 		rule("from: {users: true}, action: deny"):                                     "field users is not a setting here",
@@ -163,7 +164,7 @@ func TestTimes(t *testing.T) {
 	} {
 		for _, setting := range []string{"maxSignatureAge: 48h", "maxResultAge: 72h", "expireAfter: 24h"} {
 			name, _, _ := strings.Cut(setting, ":")
-			valid := want > 0 || want < 0 && name == "maxSignatureAge"
+			valid := want > 0 || want < 0 && name != "expireAfter"
 			p, err := Parse(strings.Replace(head, setting, name+": "+text, 1))
 			if (err == nil) != valid || err != nil && (!strings.Contains(err.Error(), name+": Use a time") || strings.Contains(err.Error(), "; ")) {
 				t.Errorf("%s: %s: %v", name, text, err)

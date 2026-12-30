@@ -9,6 +9,7 @@ import (
 )
 
 func TestNext(t *testing.T) {
+	again := Decision{Outcome: Indeterminate, Code: evidenceMissing, Unusable: []string{"clamav"}}
 	for _, tt := range []struct {
 		name    string
 		d       Decision
@@ -17,7 +18,7 @@ func TestNext(t *testing.T) {
 		because string // part of the reason
 	}{
 		{"automatic", Decision{Outcome: AllowAutomatic}, History{}, Release, ""},
-		{"automatic after a scan that was too old", Decision{Outcome: AllowAutomatic}, History{Repeated: true}, Release, ""},
+		{"automatic after two new scans", Decision{Outcome: AllowAutomatic}, History{Rounds: 2}, Release, ""},
 		{"automatic, before a restore", Decision{Outcome: AllowAutomatic}, History{Restored: true}, Wait, "older than the last restore"},
 		{"automatic, from a provider that is not in use", Decision{Outcome: AllowAutomatic}, History{Away: true}, Wait, "was removed or changed"},
 		{"automatic, released before", Decision{Outcome: AllowAutomatic}, History{Released: true}, Wait, "released before"},
@@ -27,14 +28,10 @@ func TestNext(t *testing.T) {
 		{"deny, refused content", Decision{Outcome: Deny}, History{Refused: true}, Reject, ""},
 		{"approval", Decision{Outcome: RequireApproval}, History{Released: true, Decided: true}, Wait, ""},
 		{"deny", Decision{Outcome: Deny}, History{Restored: true, Released: true, Decided: true}, Reject, ""},
-		{"too old", Decision{Outcome: Indeterminate, Code: evidenceTooOld}, History{Decided: true}, ScanAgain, ""},
-		{"too old again", Decision{Outcome: Indeterminate, Code: evidenceTooOld}, History{Repeated: true}, Fail, ""},
-		{"missing", Decision{Outcome: Indeterminate, Code: evidenceMissing}, History{}, ScanAgain, ""},
-		{"missing again", Decision{Outcome: Indeterminate, Code: evidenceMissing}, History{Repeated: true}, Fail, ""},
-		{"old signatures", Decision{Outcome: Indeterminate, Code: signaturesTooOld}, History{}, ScanAgain, ""},
-		{"old signatures for a new policy", Decision{Outcome: Indeterminate, Code: signaturesTooOld}, History{Changed: true}, ScanAgain, ""},
-		{"and again", Decision{Outcome: Indeterminate, Code: signaturesTooOld}, History{Repeated: true}, Fail, ""},
-		{"missing for the next policy", Decision{Outcome: Indeterminate, Code: evidenceMissing}, History{Changed: true, Repeated: true}, ScanAgain, ""},
+		{"first", again, History{Decided: true, Released: true}, ScanAgain, ""},
+		{"second", again, History{Rounds: 1}, ScanAgain, ""},
+		{"third", again, History{Rounds: 2}, Fail, ""},
+		{"and so on", again, History{Rounds: 3}, Fail, ""},
 		{"nothing", Decision{}, History{}, Fail, ""},
 	} {
 		next, reason := tt.d.Next(tt.h)

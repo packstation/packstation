@@ -218,6 +218,12 @@ func CurrentEvaluation(submission string) string {
 	return "(SELECT * FROM evaluations WHERE submission_id = " + submission + " AND NOT for_release ORDER BY seq DESC LIMIT 1)"
 }
 
+// Rounds is the SQL for how many evaluations in a row before this one were INDETERMINATE with these settings, see History.
+func Rounds(submission, evaluation, settings string) string {
+	return "(SELECT count(*) FROM (SELECT bool_and(outcome = 'INDETERMINATE' AND " + Settings("policy_version") + " = " + settings + ") OVER (ORDER BY seq DESC) AS still FROM evaluations WHERE submission_id = " +
+		submission + " AND NOT for_release AND id <> " + evaluation + ") before WHERE still)"
+}
+
 // WhereMalware is the SQL condition for a submission s that has ended because a scanner found malware, and not because a
 // person rejected it. That evaluation is always the last one. PostgreSQL can begin with these few files: they have an index.
 var WhereMalware = "(s.state = '" + string(workflow.Rejected) + "' AND EXISTS (SELECT FROM evaluations e WHERE e.submission_id = s.id AND e.reason_code = '" + malicious + "' AND NOT e.for_release))"
@@ -397,12 +403,11 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*
 		var gaps *bool
 		var h History
 		if err := rows.Scan(&submission, &next.Uploader, &next.UploaderGroups, &next.UploaderGroupsUnknown, &next.UploaderSources, &next.Prefixes, &next.SeveralSources, &next.Audience, &next.Destinations,
-			&evidence, &scanner, &verdict, &finished, &signatures, &gaps, &h.Refused, &h.Restored, &h.Released, &h.Decided, &h.Repeated, &h.Away); err != nil {
+			&evidence, &scanner, &verdict, &finished, &signatures, &gaps, &h.Refused, &h.Restored, &h.Released, &h.Decided, &h.Away); err != nil {
 			return nil, fmt.Errorf("preview policy: %w", err)
 		}
 		if submission != last {
 			done()
-			h.Changed = true // a file waits only if the settings of its last evaluation did not find its signatures too old
 			last, in, history = submission, next, h
 		}
 		if evidence != nil {

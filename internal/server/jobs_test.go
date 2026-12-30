@@ -585,12 +585,14 @@ func TestSignaturesThatAreTooOldAfterTheScan(t *testing.T) {
 	content := []byte("x")
 	sub := p.file(content, "clamav")
 	old := map[string]any{"signature_time": signed(49 * time.Hour)}
+	for range 2 {
+		path, _ := w.take(200)
+		expect(t, "the result", w.send(w.cert, "POST", path+"/result", report(content, old)), 204, "")
+		p.state(sub, "QUARANTINED")
+		w.takeWith("clamav", `"works":true,"signature_time":"`+signed(49*time.Hour)+`"`, 204)
+	}
 	path, _ := w.take(200)
-	expect(t, "the result", w.send(w.cert, "POST", path+"/result", report(content, old)), 204, "")
-	p.state(sub, "QUARANTINED")
-	w.takeWith("clamav", `"works":true,"signature_time":"`+signed(49*time.Hour)+`"`, 204)
-	path, _ = w.take(200)
-	expect(t, "the second result", w.send(w.cert, "POST", path+"/result", report(content, old)), 204, "")
+	expect(t, "the last result", w.send(w.cert, "POST", path+"/result", report(content, old)), 204, "")
 	p.state(sub, "INSPECTION_FAILED")
 	w.take(204)
 }

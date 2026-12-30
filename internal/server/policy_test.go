@@ -386,18 +386,20 @@ func TestSaveWhileThePolicyIsInUse(t *testing.T) {
 	expect(t, "afterwards", s.save(fastPolicy), 200, "")
 }
 
-// One more scan can only help if the scanner has newer signatures by now. If not, the file does not go round in circles.
+// Another scan can only help if the scanner has newer signatures by now. If not, the file does not go round in circles.
 func TestSignaturesStayTooOld(t *testing.T) {
 	s := newScanning(t)
 	id := s.waiting("CLEAN")
 	expect(t, "save", s.save(strings.Replace(byHand, "48h", "1ns", 1)), 200, "")
 	s.apply(1)
-	if got := s.state(id); got != "QUARANTINED" {
-		t.Errorf("after the save: %s", got)
+	for range 2 {
+		if got := s.state(id); got != "QUARANTINED" {
+			t.Errorf("before the new scan: %s", got)
+		}
+		s.scan("CLEAN")
 	}
-	s.scan("CLEAN")
 	if got := s.state(id); got != "INSPECTION_FAILED" {
-		t.Errorf("after the new scan: %s", got)
+		t.Errorf("after two new scans: %s", got)
 	}
 }
 
@@ -474,6 +476,7 @@ func TestInspectionFailedStays(t *testing.T) {
 	expect(t, "too short", s.save(strings.Replace(byHand, "48h", "1ns", 1)), 200, "")
 	s.apply(1)
 	s.scan("CLEAN")
+	s.scan("CLEAN")
 	expect(t, "corrected", s.save(byHand), 200, "")
 	s.apply(0)
 	if got := s.state(id); got != "INSPECTION_FAILED" {
@@ -521,27 +524,23 @@ func TestMistypedScanner(t *testing.T) {
 	s.apply(2)
 	fresh, last := s.stored(), s.stored()
 	expect(t, "sooner", s.retry("bob:leads", back), 200, "")
-	for range 2 {
-		s.scan("CLEAN")
-	}
-	if got := s.states(old, back, fresh, last); strings.Count(got, "INSPECTING") != 2 || strings.Count(got, "QUARANTINED") != 2 {
+	s.scan("CLEAN") // one of the new files. The others only wait for the wrong name, their results still count.
+	if got := s.states(old, back, fresh, last); strings.Count(got, "INSPECTING") != 1 || strings.Count(got, "QUARANTINED") != 3 {
 		t.Fatalf("with the mistake: %s", got)
 	}
 	s.apply(0)
 	expect(t, "correction", s.save(byHand), 200, "")
-	s.apply(2)
+	s.apply(3)
 	s.apply(0)
 	if n := s.value("SELECT count(*) FROM jobs WHERE scanner = 'clamv' AND status <> 'cancelled'"); n != "0" {
 		t.Errorf("%s scans still wait for the wrong name", n)
 	}
-	if got := s.states(old, back, fresh, last); strings.Count(got, "PENDING_RELEASE") != 2 || strings.Count(got, "QUARANTINED") != 2 {
+	if got := s.states(old, back, fresh, last); strings.Count(got, "PENDING_RELEASE") != 3 || strings.Count(got, "QUARANTINED") != 1 {
 		t.Errorf("after the correction: %s", got)
 	}
-	for range 2 {
-		s.scan("CLEAN")
-	}
+	s.scan("CLEAN")
 	if got := s.states(old, back, fresh, last); strings.Count(got, "PENDING_RELEASE") != 4 {
-		t.Errorf("after the other scans: %s", got)
+		t.Errorf("after the other scan: %s", got)
 	}
 }
 

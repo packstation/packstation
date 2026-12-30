@@ -294,15 +294,11 @@ func (d *written) policy(e *InvalidError) *Policy {
 		if s.MaxSignatureAge == 0 {
 			e.add(at+"maxSignatureAge", "Use a time such as 2d, or any. "+spans)
 		}
-		if s.MaxResultAge <= 0 {
-			e.add(at+"maxResultAge", "Use a time such as 3d. "+spans)
+		if s.MaxResultAge != anyAge && time.Duration(s.MaxResultAge) < time.Hour {
+			e.add(at+"maxResultAge", "Use a time from 1h, such as 3d, or any. "+spans)
 		}
 		oneOf(at+"suspicious", s.Suspicious, deny, review)
 		oneOf(at+"unknown", s.Unknown, deny, review)
-		// A new scan is one of all scanners so far.
-		if len(e.Problems) == 0 && s.MaxResultAge != p.scanners[0].MaxResultAge {
-			e.add(at+"maxResultAge", "For now, this has to be the same for all scanners.")
-		}
 	}
 	oneOf("default", d.Default, review, deny)
 	if p.ExpireAfter < time.Hour {
