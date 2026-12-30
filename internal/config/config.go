@@ -164,7 +164,8 @@ type Session struct {
 
 // AdditionalProvider is an identity provider with an address of its own for the way back from it.
 type AdditionalProvider struct {
-	ID   string `yaml:"id"` // in the redirect URI. Nothing in the database depends on it.
+	// ID is in the redirect URI. It is also the default for GroupPrefix, with a colon, and the database remembers that one.
+	ID   string `yaml:"id"`
 	OIDC `yaml:",inline"`
 }
 
@@ -187,7 +188,8 @@ type OIDC struct {
 	Scopes []string `yaml:"scopes"`
 
 	Name string `yaml:"name"` // on the sign-in page (PACKSTATION_OIDC_NAME)
-	// GroupPrefix is in front of the names of its groups, such as partner: (PACKSTATION_OIDC_GROUP_PREFIX).
+	// GroupPrefix is in front of the names of its groups, such as partner: (PACKSTATION_OIDC_GROUP_PREFIX). Only auth.oidc can
+	// have none: otherwise a role for a group without a prefix could apply to a group of an additional provider.
 	GroupPrefix string `yaml:"groupPrefix"`
 	// Everyone says whether its users are in local:everyone. It has to be set if there are several providers
 	// (PACKSTATION_OIDC_EVERYONE).
@@ -479,7 +481,7 @@ func defaultScopes() []string { return []string{"openid", "profile", "email", "o
 
 // complete adds the default values and the secret.
 func (p *AdditionalProvider) complete() error {
-	p.UserIDClaim, p.GroupsClaim = cmp.Or(p.UserIDClaim, "sub"), cmp.Or(p.GroupsClaim, "groups")
+	p.UserIDClaim, p.GroupsClaim, p.GroupPrefix = cmp.Or(p.UserIDClaim, "sub"), cmp.Or(p.GroupsClaim, "groups"), cmp.Or(p.GroupPrefix, p.ID+":")
 	if p.Scopes == nil {
 		p.Scopes = defaultScopes()
 	}
@@ -700,6 +702,7 @@ func (c Config) Providers() []AdditionalProvider {
 var (
 	providerID  = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 	groupPrefix = regexp.MustCompile(`^[a-z0-9-]{1,64}:$`)
+	reserved    = []string{"local:", "service:", "ldap:"} // for the groups of Packstation and of the directory
 )
 
 // CheckProviders finds mistakes in the settings of the identity providers and of the directory. The ones about its entries are
@@ -727,7 +730,8 @@ func (c Config) CheckProviders() error {
 		return errors.New("auth.ldap: " + both)
 	}
 	ids := map[string]bool{DefaultProvider: true}
-	issuers, prefixes, names := map[string]bool{o.Issuer: true}, map[string]bool{o.GroupPrefix: true}, map[string]bool{}
+	issuers, names := map[string]bool{o.Issuer: true}, map[string]bool{}
+	prefixes := map[string]string{o.GroupPrefix: "auth.oidc"} // and who has it
 	if o.ClientID != "" || o.Name != "" {
 		names[o.Title()] = true
 	}
@@ -746,11 +750,13 @@ func (c Config) CheckProviders() error {
 			err = errors.New("id: this one stands for auth.oidc")
 		case ids[p.ID]:
 			err = errors.New("id: another provider has it too")
+		case p.GroupPrefix == p.ID+":" && slices.Contains(reserved, p.GroupPrefix):
+			err = fmt.Errorf("id: the groupPrefix %s would come from it, but is reserved for Packstation. Use another id, or set another groupPrefix", p.GroupPrefix)
 		case err != nil:
 		case issuers[p.Issuer]:
 			err = errors.New("issuer: another provider has it too")
-		case prefixes[p.GroupPrefix]:
-			err = errors.New("groupPrefix: another provider has it too, and only one can have none")
+		case prefixes[p.GroupPrefix] != "":
+			err = fmt.Errorf("groupPrefix: %s has %s too. If groupPrefix is not set, it is the id with a colon", prefixes[p.GroupPrefix], p.GroupPrefix)
 		case p.Everyone == nil:
 			err = errors.New(both)
 		case names[p.Title()] && (p.ClientID != "" || p.Name != ""):
@@ -759,7 +765,7 @@ func (c Config) CheckProviders() error {
 		if err != nil {
 			return fmt.Errorf("auth.additionalProviders: %q: %w", p.ID, err)
 		}
-		ids[p.ID], issuers[p.Issuer], prefixes[p.GroupPrefix] = true, true, true
+		ids[p.ID], issuers[p.Issuer], prefixes[p.GroupPrefix] = true, true, strconv.Quote(p.ID)
 		if p.ClientID != "" || p.Name != "" {
 			names[p.Title()] = true
 		}
@@ -800,7 +806,7 @@ func (o OIDC) check(publicURL string) error {
 		return errors.New("scopes must contain openid")
 	case o.GroupPrefix != "" && !groupPrefix.MatchString(o.GroupPrefix):
 		return fmt.Errorf("groupPrefix: %q is not like partner: with 1 to 64 characters from a-z, 0-9 and hyphen, and a colon at the end", o.GroupPrefix)
-	case slices.Contains([]string{"local:", "service:", "ldap:"}, o.GroupPrefix):
+	case slices.Contains(reserved, o.GroupPrefix):
 		return fmt.Errorf("groupPrefix: %s is reserved for Packstation", o.GroupPrefix)
 	}
 	return checkSource(o.Name, o.WithoutEmail)

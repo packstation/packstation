@@ -148,7 +148,6 @@ auth:
       apiAudiences: [packstation]
       clientId: packstation-ui
       clientSecretFile: /etc/packstation/secrets/external-secret
-      groupPrefix: "external:"
       everyone: false
 ```
 
@@ -161,16 +160,18 @@ auth:
     https://packstation.example.org/sign-in/callback/external
     ```
 
-2. **Choose a `groupPrefix`.** Packstation puts it in front of the group names in the token, so `admins` of this provider is `external:admins` in roles, releases, the policy and `packstation init --admin-group`. Only one provider can have no prefix.
+2. **Use the group prefix.** Packstation puts the `id` and a colon in front of the group names in the token, so `admins` of this provider is `external:admins` in roles, releases, the policy and `packstation init --admin-group`. For another prefix, set `groupPrefix`, for example to `partner:`.
 
-    Before you leave out the prefix of a provider, check the roles of groups without a prefix, for example those from `packstation init --admin-group admins`. These roles apply to the provider's groups with the same names.
+    Only the provider in `auth.oidc` can have no prefix. Before you replace it with another provider without a prefix, check the roles of groups without a prefix, for example those from `packstation init --admin-group admins`. These roles apply to the provider's groups with the same names.
 3. **Set `everyone` for each provider.** Without it, Packstation doesn't start. `everyone: true` keeps the users of your first provider in `local:everyone`, with its roles and the files released to it. With `everyone: false`, the users of a provider don't get them.
 4. **Check the [policy](policy.md#several-identity-providers).** With several providers, automatic releases need a rule for certain groups.
 5. **Restart Packstation.** The sign-in page has a button for each provider with a `clientId`. A link to `/sign-in?provider=external` skips the page. `default` is the ID of `auth.oidc`.
 
 After the restart, you can grant roles to groups such as `external:uploaders`, also before the first user signs in. Before the restart, the provider isn't registered in Packstation yet, and a role for one of its groups would block the prefix. Only `packstation init --admin-group` can run earlier.
 
-**The prefix is final** after the first sign-in at the provider or the first role for one of its groups, also if one of its groups only appears in the policy. An empty prefix is final, too. Before that, you can correct it in the configuration. Stop the server first, because a sign-in at a server with the old configuration disables the provider.
+**The prefix is final** after the first sign-in at the provider or the first role for one of its groups, also if one of its groups only appears in the policy. In `auth.oidc`, an empty prefix is final, too. Before that, you can correct it in the configuration. Stop the server first, because a sign-in at a server with the old configuration disables the provider.
+
+**If you change the `id` later,** set `groupPrefix` to the old prefix, and register the new redirect URI. If you move the provider in `auth.oidc` to the list, keep its prefix too. If it has none, it has to stay there.
 
 **The issuer is final** after the first sign-in. A new one needs [`packstation move-sign-in`](#change-the-address-of-the-provider).
 
