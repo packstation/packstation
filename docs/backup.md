@@ -256,7 +256,7 @@ Then continue with step 5 of [Restore](#restore), "Find the lost changes". The t
     docker compose up -d --force-recreate
     ```
 
-    With `podman kube play`, use `../deploy/kube/play.sh central`, and `../deploy/kube/play.sh worker` for a worker.
+    With `podman kube play`, use `../deploy/kube/play.sh central`, and `../deploy/kube/play.sh worker` for a worker. `play.sh central` first gives running uploads and downloads 30 seconds to finish. Longer ones are cut and have to be started again, and new requests fail during this time.
 
 6. Update the workers on other hosts one by one, with steps 2 to 5. Wait until the log shows `the scanner works` before you update the next one.
 

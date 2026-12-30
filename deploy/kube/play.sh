@@ -14,7 +14,7 @@
 # docs/workers.md) and CLAMAV_MIRROR (see docs/closed-networks.md).
 set -euo pipefail
 cd "$(dirname "$0")"
-args= # for "run"; the shell can have a variable with this name
+args= pull= # for "run" and "central"; the shell can have variables with these names
 
 # One at a time: two would replace the pods of each other. The containers must not keep the lock.
 exec 9<play.sh
@@ -38,12 +38,14 @@ parallel=$(setting PACKSTATION_WORKER_PARALLEL 1)
 # The images of others have their versions in one place, the Compose files.
 image() { sed -n "s#^ *image: \(.*/$1:.*\)#\1#p" ../compose/compose.*.yaml | sort -u; }
 
-# Relative paths in the files start in this directory.
+using() { [ -n "$pull" ] || echo "using your file $1" >&2; }
+
+# Relative paths in the files start in this directory. With pull=1, it only gets the images.
 # shellcheck disable=SC2016 # the files have the variables, not this script
 play() { # file, options of podman kube play
   local yaml image='' url='' part value
   local file=$1.yaml
-  [ ! -e "../../site/kube/$file" ] || { file=../../site/kube/$file && echo "using your file site/kube/$1.yaml" >&2; }
+  [ ! -e "../../site/kube/$file" ] || { file=../../site/kube/$file && using "site/kube/$1.yaml"; }
   yaml=$(cat "$file")
   case $yaml in *'${PACKSTATION_IMAGE}'*) image=$(setting PACKSTATION_IMAGE) ;; esac
   case $yaml in *'${PACKSTATION_CENTRAL_URL}'*) url=$(setting PACKSTATION_CENTRAL_URL) ;; esac
@@ -66,9 +68,15 @@ play() { # file, options of podman kube play
   esac
   [ "$1" != nginx ] || [ ! -e ../../site/nginx.conf ] || {
     yaml=${yaml/'path: ../nginx.conf'/'path: ../../site/nginx.conf'}
-    echo "using your file site/nginx.conf" >&2
+    using site/nginx.conf
   }
   for part in postgres nginx clamav; do yaml=${yaml//"\${${part^^}_IMAGE}"/"$(image "$part")"}; done
+  if [ -n "$pull" ]; then
+    for image in $(sed -n 's/^[- ]*image: *\([^ #]*\).*/\1/p' <<<"$yaml" | tr -d "\"'"); do
+      podman image exists "$image" || podman pull --quiet "$image" >/dev/null
+    done
+    return
+  fi
   if [ -n "$args" ]; then # one command of packstation, next to the pod that serves. can_run has checked these texts.
     yaml=$(sed '/^ *#/d' <<<"$yaml")
     yaml=${yaml/"name: $name-central"/"name: $name-run"}
@@ -121,6 +129,13 @@ nginx() {
   done
 }
 
+# Running uploads and downloads get 30 seconds to end, as on Kubernetes. Until then, everything that they need must stay:
+# central, its network, which Podman would stop at the same time, and the database.
+finish() {
+  podman stop --ignore --time 30 "$name-nginx-nginx" >/dev/null
+  podman stop --ignore --time 35 "$name-central-packstation" >/dev/null
+}
+
 # Nothing can go from one isolated network to another.
 network() { podman network create --ignore --opt isolate=true "$1" >/dev/null; }
 internal() { # A network that is there already keeps its settings, and could lead to the internet.
@@ -144,8 +159,12 @@ case ${1:-} in
   central)
     network "$name-public" # for the identity provider, and for workers on other hosts
     internal "$name-central"  # for the gate of a worker on this host
+    for file in database migrate central nginx; do pull=1 play "$file"; done # while the old containers still work
+    finish
+    trap 'podman pod start "$name-central" "$name-nginx" >/dev/null 2>&1 || true' EXIT # if the next steps fail, the old ones go on
     database
     once migrate migrate
+    trap - EXIT
     read -ra options <<<"$(setting PLAY_CENTRAL_OPTIONS '')"
     play central --network "$name-public" --network "$name-central:alias=central" "${options[@]}"
     nginx
@@ -180,6 +199,7 @@ case ${1:-} in
     ;;
   down)
     pods=("$name-nginx" "$name-worker" "$name-gate" "$name-clamav" "$name-signatures" "$name-scanner-worker" "$name-scanner" "$name-central" "$name-migrate" "$name-run")
+    finish
     podman pod stop --ignore "${pods[@]}" >/dev/null
     podman pod stop --ignore "$name-database" >/dev/null
     podman pod rm --ignore "${pods[@]}" "$name-database" >/dev/null

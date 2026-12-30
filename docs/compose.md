@@ -230,7 +230,7 @@ The log of the worker is in `podman logs -f packstation-worker-packstation`.
 | `ports` in `compose.yaml` | `PLAY_CENTRAL_OPTIONS=--publish 10.0.0.5:9443:9443` in `.env` |
 | `COMPOSE_PROJECT_NAME` in `.env` | `PACKSTATION_NAME` in `.env` |
 
-`play.sh central` starts the database, `central` and nginx again, also when nothing has changed. This stops running uploads and downloads. `play.sh down` removes the containers and keeps the volumes.
+`play.sh central` starts the database, `central` and nginx again, also when nothing has changed. `play.sh down` removes the containers and keeps the volumes. Both first give running uploads and downloads 30 seconds to finish, see [Update](backup.md#update).
 
 To change something else, copy the file from `deploy/kube` to `site/kube`, for example `site/kube/worker.yaml`. `play.sh` then uses your copy and prints its name. An update does not change it, so compare it with the new file each time.
 
