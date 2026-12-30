@@ -525,7 +525,7 @@ curl -s -X PATCH -H "Authorization: Bearer $token" -H 'Content-Type: application
 packstation block-user ada@example.org
 ```
 
-The user can be an email address, a Packstation user ID, a username, or the user ID of the provider. A Packstation user ID always takes precedence. If an email address, username or provider ID matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to undo any block.
+The user can be an email address, a Packstation user ID, the username of a local user, or the user ID of the provider. For users of an LDAP directory, the last one is the permanent ID of their entry, not their username. A Packstation user ID always takes precedence. If the value matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to undo any block.
 
 After a block is undone, the user has to sign in again in the browser.
 

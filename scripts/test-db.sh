@@ -8,6 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SERVER=$(scripts/image.sh postgres)
+export PACKSTATION_ACCEPTANCE=all # a missing endpoint fails the acceptance tests, instead of skipping them
 
 id=
 out=$(mktemp -d)

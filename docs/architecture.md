@@ -43,7 +43,7 @@ For the other states, for example after a failed scan, see [States](files.md#sta
 2. **`packstation migrate`** creates or updates the tables, and ends. It connects as the owner of the database.
 3. **`packstation init`** runs once for each installation. It creates the first admin, the default policy and the CA for workers.
 4. **`packstation serve`** is Central. It doesn't start without the current schema, or without the CA if the internal port is on.
-5. **Gate, scanner and worker** are independent of this order. They can already run before Central, because the worker retries until it reaches Central and its scanner.
+5. **Gate, scanner and worker** are independent of this order. They can already run before Central. A worker that has joined retries until it reaches Central and its scanner. For its first join, it exits if it can't reach Central, and the container restarts it.
 
 On your computer, `make dev` does steps 1 to 4 and adds test users. It starts no worker, so uploaded files wait for a scan. To try a scan, use [Getting started](getting-started.md), which runs the image with a worker and ClamAV.
 
