@@ -94,11 +94,25 @@ document.addEventListener('click', async (e) => {
   setTimeout(() => { button.classList.remove('copied'); said.textContent = ''; }, 2000);
 });
 
+// Back may show a page from the memory of the browser. If this tab has sent a form since, the page is out of date and loads again.
+// It stays if something was typed, or if it shows what a new load would not: a mistake, an answer or a secret.
+let seen, touched;
+const count = (more = 0) => { // of the forms that this tab has sent. Not a time, because a clock can go back.
+  try {
+    const n = Number(sessionStorage.getItem('sent')) + more;
+    if (more) sessionStorage.setItem('sent', n);
+    return n;
+  } catch { return 0; } // no storage: only the page of the form loads again
+};
+const fresh = () => { seen = count(); touched = !!document.querySelector('[data-unsaved], [data-answered], [data-secret], main .error, .blank h1'); };
+for (const type of ['input', 'picked']) document.addEventListener(type, (e) => { if (!e.target.closest('[role=search]')) touched = true; });
+
 // One click, one request.
 document.addEventListener('submit', (e) => {
   const form = e.target;
   if (form.dataset.sent) { e.preventDefault(); return; }
   form.dataset.sent = 'yes';
+  if ((e.submitter?.formMethod || form.method) === 'post') count(1);
   if (e.defaultPrevented) return;
   if ('stays' in form.dataset || form.closest('#question')) { e.preventDefault(); send(form, e.submitter); }
   else if (form.id === 'draft' && e.submitter?.name === 'ask') { e.preventDefault(); askFirst(form, e.submitter); }
@@ -106,7 +120,7 @@ document.addEventListener('submit', (e) => {
   if (!e.defaultPrevented && !form.hasAttribute('data-long')) e.submitter?.setAttribute('aria-busy', 'true');
 });
 addEventListener('pageshow', (e) => { // also when the browser brings a page back from its memory
-  if (e.persisted && document.querySelector('form[method=post][data-sent]')) location.reload(); // it shows what was before its form was sent
+  if (e.persisted && (document.querySelector('form[method=post][data-sent]') || !touched && seen !== count())) location.reload();
   document.querySelectorAll('form').forEach((f) => { delete f.dataset.sent; f.inert = false; });
   document.querySelectorAll('[aria-busy]').forEach((e) => e.removeAttribute('aria-busy'));
 });
@@ -244,6 +258,7 @@ const renew = (page, used, tells) => {
   }
   scrollTo(scrollX, y);
   startPage();
+  fresh();
   if (document.querySelector('dialog:modal')) return;
   const same = (e) => used?.name && e.name === used.name && (e.type !== 'submit' || e.value === used.value);
   const next = main.querySelector('[autofocus]') ?? (tells ? main.querySelector('.notice[role]') : null) ?? [...main.querySelectorAll('button, input, select, textarea')].find(same) ?? [...main.querySelectorAll('[data-asks]')].find((a) => a.href === opener?.href) ?? (place < 0 ? null : alike()[place] ?? alike().at(-1)) ?? main.querySelector('h1'); // the next one in the list, if this one is gone
@@ -362,7 +377,7 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
       const all = [...list.children].filter((o) => !o.querySelector('.typed')).length, more = !!list.querySelector('[data-more]'), have = chosen();
       [...list.children].forEach((o, i) => { o.id = `${list.id}-${i}`; if (have.includes(o.dataset.value)) o.remove(); else if (q) underline(o.firstElementChild, q); });
       const options = [...list.children], typed = list.querySelector('.typed'), left = options.length - (typed ? 1 : 0);
-      const text = q && short ? 'Type 2 characters' : more ? `Type ${q ? 'more ' : ''}to find others` : left ? '' : all ? 'Already chosen' : 'Nothing found';
+      const text = q && short ? 'Type 2 characters' : more ? `Type ${q ? 'more ' : ''}to find others` : left ? '' : all ? 'Already chosen' : ['audience', 'groups'].includes(finds) ? 'No group found' : 'Nothing found';
       found.classList.toggle('first', !left);
       show(options.length > 0, text);
       said.textContent = text || (options.length ? `${options.length} found` : '');
@@ -707,3 +722,4 @@ function startPage(part = document) {
   }
 }
 startPage();
+fresh();

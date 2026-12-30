@@ -197,6 +197,15 @@ const until = (what) => run(`new Promise((done, fail) => {
   const end = Date.now() + 10000, look = () => { if (${what}) done(true); else if (Date.now() > end) fail(new Error(${JSON.stringify(`never: ${what}`)})); else setTimeout(look, 20); };
   look();
 })`);
+// Back goes back and waits for this. The browser may bring the page from its memory, so no page has to load.
+const back = async (what) => {
+  await run(`setTimeout(() => history.back()); 0`);
+  for (const end = Date.now() + 10000; Date.now() < end;) {
+    await new Promise((done) => { setTimeout(done, 100); });
+    if (await run(what).catch(() => false)) return true; // the page may be on its way
+  }
+  return false;
+};
 // Somebody types on and presses Enter before the search has an answer. The list still shows what matches the text before,
 // and nothing of it may be chosen. The page holds the answers back, so this does not depend on how fast they are.
 const typesOn = async (path, box, first, rest, right) => {
@@ -590,6 +599,7 @@ await look('ada: an entry to revoke');
 await run(`document.getElementById('save').click()`);
 await until(`document.querySelector('dialog:modal')`);
 await look('ada: question before a role changes', 'dialog');
+await open('/access/roles/rol_night');
 await open('/access/roles/rol_night/edit');
 await run(`for (const p of ['releases:confirm-all', 'submissions:release', 'components:manage']) { const box = document.querySelector('[name=can][value="' + p + '"]'); if (box.checked === (p !== 'components:manage')) box.click(); }`);
 await run(`document.getElementById('save').click()`);
@@ -607,6 +617,7 @@ await loads(() => run(`document.querySelector('dialog form').requestSubmit()`));
 if (!await run(`/changes saved/.test(document.querySelector('main').textContent)`)) problem('Save does not say what it has saved', here);
 await loads(() => run(`history.back()`));
 if (!await run(`location.pathname.endsWith('/edit') && !location.search && ${drafted} && !document.querySelector('dialog') && !('unsaved' in document.getElementById('draft').dataset)`)) problem('Back after Save does not show the role as it is saved', await run(`location.href`));
+if (!await back(`location.pathname === '/access/roles/rol_night' && document.querySelector('main').textContent.includes('Manage workers')`)) problem('Back twice after Save does not show the page of the role as it is saved', await run(`location.href`));
 await open('/access');
 await run(`document.querySelector('.menu').open = true`);
 await look('ada: menu', 'header'); // it covers a part of the page
@@ -651,6 +662,17 @@ await run(`new Promise((done) => {
 })`);
 if (!await run(`document.querySelectorAll('main .notice li').length`)) problem('does not name the mistakes', here);
 await look('uma: mistakes in /files/new');
+// A list from the memory of the browser is only shown if nothing was sent since. What was typed always stays.
+await open('/files');
+await run(`window.stays = true`);
+await open('/files/new');
+if (!await back(`location.pathname === '/files' && window.stays`)) problem('Back loads a list again, although nothing has changed', here);
+await open('/files/new');
+await run(`{ const box = document.getElementById('groups'); box.focus(); box.value = 'rob example'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
+await until(`document.querySelector('.find .note-line').textContent === 'No group found'`);
+await open('/files/new');
+await run(`{ const box = document.getElementById('groups'); box.value = 'r'; box.dispatchEvent(new Event('input', { bubbles: true })); }`); // too short for a search: after one, the browser keeps no page
+await open('/files?q=twice.txt'); // empty: a list with files that are being scanned loads itself again
 // Two clicks in a row send a file once, also after an attempt that has failed.
 await open('/files/new');
 await run(`{
@@ -671,6 +693,8 @@ if (tried !== 1) problem(`two clicks send ${tried} requests`, here);
 await loads(() => run(twice)); // opens the page of the file
 const uploads = await run(`fetch('/files?q=twice.txt').then((a) => a.text()).then((t) => t.split('<bdi>twice.txt</bdi>').length - 1)`);
 if (uploads !== 1) problem(`two clicks upload a file ${uploads} times`, '/files/new');
+if (!await back(`location.pathname === '/files' && document.querySelector('main .row-link')?.textContent.includes('twice.txt')`)) problem('Back after an upload does not show the new file', await run(`location.href`));
+if (!await back(`location.pathname === '/files/new' && document.getElementById('groups').value === 'r'`)) problem('Back loses what was typed', await run(`location.href`));
 // Whoever received a file that was not clean reads that before the download.
 for (const [name, warning] of Object.entries({ 'field-notes.docm': 'Suspicious', 'field-photos': 'Not fully scanned', 'measurements-january.csv': '' })) {
   await open('/downloads');
