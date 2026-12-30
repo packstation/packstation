@@ -17,11 +17,11 @@ const (
 // wrk is a worker that has joined and is in contact at testNow. More fields of the API follow in rest.
 func wrk(id, name, scanners, rest string) string {
 	return `{"id":"` + id + `","kind":"worker","name":"` + name + `","scanners":["` + strings.ReplaceAll(scanners, " ", `","`) + `"],"state":"joined","created_at":"2026-12-01T10:00:00Z","join_token_expires_at":null,
-		"joined_at":"2026-12-01T10:05:00Z","certificate_expires_at":"2027-01-20T10:00:00Z","last_used_at":"2026-12-28T11:59:00Z","last_used_from":"192.0.2.10"` + rest + `}`
+		"joined_at":"2026-12-01T10:05:00Z","certificate_expires_at":"2027-01-20T10:00:00Z","last_used_at":"2026-12-28T11:59:00Z","last_used_from":"192.0.2.10","in_contact":true` + rest + `}`
 }
 
 const (
-	fresh   = `,"state":"waiting","joined_at":null,"certificate_expires_at":null,"last_used_at":null,"last_used_from":null`
+	fresh   = `,"state":"waiting","joined_at":null,"certificate_expires_at":null,"last_used_at":null,"last_used_from":null,"in_contact":false`
 	pending = `,"join_token_expires_at":"2026-12-28T12:40:00Z"`
 )
 
@@ -31,14 +31,13 @@ func TestShowWorkers(t *testing.T) {
 		"with a new token":   {pending, "Joined Join token works until 13:40 12:59"},
 		"waiting":            {fresh + pending, "Waiting to join Join token works until 13:40 New join token"},
 		"token over":         {fresh, "Join token expired New join token"},
-		"expired":            {`,"state":"expired","certificate_expires_at":"2026-12-25T10:00:00Z","last_used_at":"2026-12-24T02:12:00Z"`, "Certificate expired 24 Dec 2026, 03:12 192.0.2.10"},
-		"ten minutes":        {`,"last_used_at":"2026-12-28T11:50:00Z"`, "Joined 12:50"},
-		"longer":             {`,"last_used_at":"2026-12-28T11:49:59Z"`, "No contact 12:49"},
+		"expired":            {`,"state":"expired","in_contact":false,"certificate_expires_at":"2026-12-25T10:00:00Z","last_used_at":"2026-12-24T02:12:00Z"`, "Certificate expired 24 Dec 2026, 03:12 192.0.2.10"},
+		"no contact":         {`,"in_contact":false,"last_used_at":"2026-12-28T11:56:00Z"`, "No contact 12:56"},
 		"just joined":        {`,"joined_at":"2026-12-28T11:55:00Z","last_used_at":null,"last_used_from":null`, "Joined 12:55 New join token"},
-		"never after that":   {`,"joined_at":"2026-12-28T11:00:00Z","last_used_at":null,"last_used_from":null`, "No contact 12:00 New join token"},
+		"never after that":   {`,"in_contact":false,"joined_at":"2026-12-28T11:00:00Z","last_used_at":null,"last_used_from":null`, "No contact 12:00 New join token"},
 		"seven days":         {`,"certificate_expires_at":"2027-01-04T12:00:00Z"`, "Joined 12:59"},
 		"fewer":              {`,"certificate_expires_at":"2027-01-04T11:59:59Z"`, "Certificate not renewed It ends on 4 Jan 2027 12:59"},
-		"silent and expires": {`,"certificate_expires_at":"2027-01-02T12:00:00Z","last_used_at":"2026-12-27T12:00:00Z"`, "No contact Certificate ends on 2 Jan 2027 27 Dec 2026, 13:00"},
+		"silent and expires": {`,"certificate_expires_at":"2027-01-02T12:00:00Z","last_used_at":"2026-12-27T12:00:00Z","in_contact":false`, "No contact Certificate ends on 2 Jan 2027 27 Dec 2026, 13:00"},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "scanner-1", "clamav yara", tt.rest))})
 		has(t, name, text(ask(h, "GET", "/workers")), "Actions scanner-1 Show in Audit clamav yara "+tt.want)
@@ -79,7 +78,7 @@ func TestWorkersCannotJoin(t *testing.T) {
 }
 
 func TestWorkerQuestions(t *testing.T) {
-	const silent = `,"last_used_at":"2026-12-28T10:00:00Z"`
+	const silent = `,"in_contact":false`
 	question := func(query string, workers ...string) string {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(workers...)})
 		page := ask(h, "GET", "/workers?"+query)
@@ -93,7 +92,7 @@ func TestWorkerQuestions(t *testing.T) {
 	for name, tt := range map[string]struct{ got, want string }{
 		"new token":        {question("token=cmp_1", wrk("cmp_1", "a", "clamav", fresh+pending)), "New join token for a? This worker needs it to join The old one stops working New join token Back"},
 		"token, joined":    {question("token=cmp_1", one), "New join token for a? Already joined. It only needs a token if you set it up again. New join token Back"},
-		"token, expired":   {question("token=cmp_1", wrk("cmp_1", "a", "clamav", `,"state":"expired"`)), "New join token for a? This worker needs it to join again New join token Back"},
+		"token, expired":   {question("token=cmp_1", wrk("cmp_1", "a", "clamav", `,"state":"expired","in_contact":false`)), "New join token for a? This worker needs it to join again New join token Back"},
 		"token, waiting":   {question("token=cmp_1", wrk("cmp_1", "a", "clamav", fresh)), "New join token for a? This worker needs it to join New join token Back"},
 		"the only one":     {question("remove=cmp_1", one), "Remove a? It gets no more files to scan No other worker scans with clamav or yara Remove Keep"},
 		"another for one":  {question("remove=cmp_1", one, wrk("cmp_2", "b", "clamav", "")), "Remove a? It gets no more files to scan No other worker scans with yara Remove Keep"},
@@ -101,7 +100,7 @@ func TestWorkerQuestions(t *testing.T) {
 		"a silent one":     {question("remove=cmp_1", one, wrk("cmp_2", "b", "yara clamav", silent)), "Remove a? It gets no more files to scan No other worker scans with clamav or yara Remove Keep"},
 		"one that waits":   {question("remove=cmp_1", one, wrk("cmp_2", "b", "yara clamav", fresh+pending)), "Remove a? It gets no more files to scan No other worker scans with clamav or yara Remove Keep"},
 		"waiting":          {question("remove=cmp_1", wrk("cmp_1", "a", "clamav", fresh+pending)), "Remove a? Its join token stops working Remove Keep"},
-		"expired":          {question("remove=cmp_1", wrk("cmp_1", "a", "clamav", `,"state":"expired"`)), "Remove a? Remove Keep"},
+		"expired":          {question("remove=cmp_1", wrk("cmp_1", "a", "clamav", `,"state":"expired","in_contact":false`)), "Remove a? Remove Keep"},
 		"unknown":          {question("remove=cmp_9", one), ""},
 	} {
 		if tt.got != tt.want {
@@ -193,7 +192,7 @@ func says(answers ...string) string {
 
 func TestScannersOfWorkers(t *testing.T) {
 	const (
-		silent = `,"last_used_at":"2026-12-28T11:00:00Z"`
+		silent = `,"in_contact":false,"last_used_at":"2026-12-28T11:00:00Z"`
 		ending = `,"certificate_expires_at":"2027-01-02T12:00:00Z"`
 	)
 	for name, tt := range map[string]struct{ scanners, rest, want, amber string }{
@@ -204,7 +203,7 @@ func TestScannersOfWorkers(t *testing.T) {
 		"one of two":         {"clamav yara", says("clamav ready 2026-12-28", "yara not_ready 2026-12-21"), "clamav Signatures 28 Dec 2026 yara Signatures 21 Dec 2026 Scanner not ready yara 12:59", ""},
 		"every reason":       {"a b c", says("a signatures_too_old 2026-12-24", "b signatures_undated", "c not_ready"), "Scanner not ready c Signatures without a date: b Signatures too old: a 12:59", "24 Dec 2026"},
 		"no contact":         {"clamav", silent + says("clamav signatures_too_old 2026-12-24"), "clamav Signatures 24 Dec 2026 No contact 12:00", ""},
-		"expired":            {"clamav", `,"state":"expired"` + says("clamav not_ready 2026-12-24"), "clamav Signatures 24 Dec 2026 Certificate expired 12:59", ""},
+		"expired":            {"clamav", `,"state":"expired","in_contact":false` + says("clamav not_ready 2026-12-24"), "clamav Signatures 24 Dec 2026 Certificate expired 12:59", ""},
 		"not joined":         {"clamav", fresh + pending + says("clamav not_ready"), "clamav Waiting to join Join token works", ""},
 		"certificate, ready": {"clamav", ending + says("clamav ready 2026-12-28"), "Certificate not renewed It ends on 2 Jan 2027", ""},
 		"certificate, not":   {"clamav", ending + says("clamav not_ready"), "Scanner not ready Certificate ends on 2 Jan 2027", ""},
