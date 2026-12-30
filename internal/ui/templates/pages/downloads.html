@@ -15,4 +15,4 @@
 {{else}}<div class="blank"><h2>{{if .ToMore}}No current files{{else}}Nothing released to you{{end}}</h2>{{if and .NoGroups (not .ToMore)}}<p>Your sign-in named no groups. If that is wrong, ask an administrator.</p>{{end}}</div>{{end}}
 {{template "turn" .}}{{end}}{{end}}
 
-{{define "sha"}}<details class="sha"><summary>{{with .Label}}{{.}} {{end}}<span class="value">{{.Short}}</span></summary><span class="value digest" id="{{.ID}}">{{range fours .Value}}<span>{{.}}</span><wbr>{{end}}</span><button class="btn" type="button" data-copies="{{.ID}}" hidden><span aria-live="polite">Copy</span></button></details>{{end}}
+{{define "sha"}}<details class="sha"><summary>{{with .Label}}{{.}} {{end}}<span class="value">{{.Short}}</span></summary><span class="value digest" id="{{.ID}}">{{range fours .Value}}<span>{{.}}</span><wbr>{{end}}</span>{{template "copy" .ID}}</details>{{end}}

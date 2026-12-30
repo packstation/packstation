@@ -392,12 +392,10 @@ await open('/files/sub_pendingrelease?release');
 await run(`{ const box = document.getElementById('audience'); box.value = 'finance'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
 if (!await run(`document.querySelector('.sum').textContent.includes('"finance"')`)) problem('the line beside Release File leaves out a name', here);
 await enters('/files/sub_pendingrelease?release', 'audience', 'example', 3);
-for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-if (!await run(`document.activeElement.matches('input, button, textarea, select, a')`)) problem('Tab from an open list loses the focus', here);
+const tab = async () => { for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }); };
 // The first Tab leads to a link past the head and the menu.
 for (const path of ['/queue', '/access/new']) {
   await open(path);
-  const tab = async () => { for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }); };
   await tab();
   if (!await run(`(() => { const a = document.activeElement, { left, top, width, height } = a.getBoundingClientRect(); return a.matches('.skip') && document.elementFromPoint(left + width / 2, top + height / 2) === a; })()`)) problem('the first Tab does not show "Skip to content"', path);
   await keys('Enter');
@@ -430,6 +428,40 @@ for (const [path, name] of [['/access/groups?q=fin', 'Groups'], ['/access/users?
   await open(path);
   await loads(() => run(`document.querySelector('td a.name, td a').click()`));
   await backTo(`${name} ${path}`, 'from a search');
+}
+// It also leads to the same place in the list, with the event that was open.
+await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 500, deviceScaleFactor: 1, mobile: false });
+const samePlace = async (path, link, before, question) => {
+  await open(path);
+  const last = (what) => `[...document.querySelectorAll('main ${what}')].at(-1)`;
+  if (before) await loads(() => run(`${last(before)}.click()`));
+  const top = await run(`(() => { const a = ${last(link)}; a.scrollIntoView({ block: 'center' }); window.old = true; return a.getBoundingClientRect().top; })()`), from = await run('location.pathname + location.search');
+  await loads(() => run(`${last(link)}.click()`));
+  await loads(() => run(`location.assign(location.pathname + '?again')`)); // as after a button
+  if (question) { // its answer replaces what is on the page
+    await run(`document.querySelector('${question}').click()`);
+    await until(`document.querySelector('dialog:modal')`);
+    await run(`document.querySelector('dialog form').requestSubmit()`);
+    await until(`!document.querySelector('dialog')`);
+  }
+  await loads(() => run(`document.querySelector('a.back').click()`));
+  const now = await run(`({ top: ${last(link)}?.getBoundingClientRect().top, at: location.pathname + location.search, y: scrollY })`);
+  if (now.at !== from || !(Math.abs(now.top - top) < 2)) problem('the Back link does not lead to the same place in the list', `${path}, ${link}: ${top} ${JSON.stringify(now)}`);
+};
+for (const [path, link, before, question] of [['/audit', '.event a[href^="/files/"]', '.table tr[id]:has(a.fn) .row-link'], ['/audit', 'a.fn'], ['/queue/all', '.row-link'], ['/access/users', 'td a.row-link', '', '#edit'], ['/access/groups', 'td a.row-link', '', '#rename']]) await samePlace(path, link, before, question);
+await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+// A click in a navigation marks the new place at once, and Escape takes that back.
+await open('/access/users');
+await run(`addEventListener('click', (e) => e.preventDefault()); [...document.querySelectorAll('.side a')].find((a) => a.pathname === '/access/groups').click()`);
+const marked = () => run(`[...document.querySelectorAll('.side [aria-current=page]')].map((a) => a.pathname).join()`);
+if (await marked() !== '/access/groups') problem('a click in the navigation does not mark the new place', here);
+await run(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+if (await marked() !== '/access/users') problem('Escape does not mark the old place again', here);
+// A copy button takes the SHA-256 without the gaps, and says so.
+for (const path of ['/files/sub_pendingrelease', '/downloads']) {
+  await open(path);
+  await run(`{ navigator.clipboard.writeText = async (text) => { window.copied = text; }; const b = document.querySelector('.copy'); b.closest('details')?.setAttribute('open', ''); b.click(); }`);
+  if (!await run(`/^[0-9a-f]{64}$/.test(window.copied) && document.querySelector('.copied + [role=status]')?.textContent === 'Copied'`)) problem('a copy button does not copy the SHA-256', path);
 }
 await open('/audit');
 await open(itsEvents);
@@ -506,6 +538,8 @@ for (const [width, height] of [[1280, 700], [320, 568]]) {
   await until(`document.querySelectorAll('dialog [role=option]').length > 5`);
   const list = await run(`(() => { const list = document.querySelector('dialog [role=listbox]'), { left, top, right, bottom, height } = list.getBoundingClientRect(); list.scrollTop = 1e6; return { left, top, right, bottom, height, scrolls: list.scrollTop > 0, hit: list.contains(document.elementFromPoint((left + right) / 2, bottom - 8)) }; })()`);
   if (list.left < 0 || list.top < 0 || list.right > width || list.bottom > height || list.height < 100 || !list.scrolls || !list.hit) problem('a long list does not fit', `${width}x${height}: ${JSON.stringify(list)}`);
+  await tab(); // some browsers stop at everything that scrolls
+  if (!await run(`document.activeElement.matches('input, button, textarea, select, a')`)) problem('Tab from an open list loses the focus', `${width}x${height}`);
 }
 await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 await questions('/workers', 'td a[data-asks]');
@@ -630,6 +664,9 @@ await send('signed out', '/setup', { setup_code: 'wrong' });
 await send('signed out', '/setup', { setup_code: code }); // asks for the password and the app
 
 await signIn('uma');
+await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 500, deviceScaleFactor: 1, mobile: false });
+await samePlace('/files', '.row-link');
+await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 execSync(RESTORE);
 restoring = true;
 await open('/files');
@@ -652,6 +689,26 @@ await run(`document.getElementById('why').value = 'Checked'; document.querySelec
 await told('/queue/paused');
 if (!await run(`document.activeElement.matches('.notice') && /^\\d+ confirmed/.test(document.activeElement.textContent.trim())`)) problem('does not say what was confirmed', here);
 await look('ada: all releases confirmed');
+
+// The last Save stores a new version, also behind a question. At the end, because it changes what the pages above show.
+for (const path of ['/policy', '/compliance', '/approval']) {
+  await open(`${path}/edit`);
+  if (path === '/policy') {
+    await write('default: approval', 'default: deny');
+    await stay('preview');
+  } else {
+    await stay(await run(`document.querySelector('button[value="edit.0"]') ? 'edit.0' : 'add'`));
+    await run(`document.getElementById('label.0').value = 'Checked to the end'; document.getElementById('choices.0').value ||= 'Yes'`);
+  }
+  const next = await run(`document.querySelector('button[value=save]').textContent.replace('Save as ', '')`);
+  if (path === '/policy') {
+    await stay('save');
+    await new Promise((done) => setTimeout(done, 600)); // a click right after the question came does not count
+  }
+  await loads(() => run(`document.querySelector('${path === '/policy' ? 'dialog button[value=sure]' : 'button[value=save]'}').click()`));
+  await open(path);
+  if (!await run(`(({ textContent }) => textContent.includes('${next}') && textContent.includes('${path === '/policy' ? 'default: deny' : 'Checked to the end'}'))(document.querySelector('main'))`)) problem('Save does not store a new version', `${path}: ${next}`);
+}
 
 for (const [what, where] of [...problems].sort()) console.log(`${what}\n  ${where.length} times, for example ${where[0]}\n`);
 console.log(`${pages} pages, ${pages * LOOKS.length} looks, ${problems.size} problems`);

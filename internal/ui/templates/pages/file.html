@@ -12,10 +12,10 @@
 <div class="field"><label for="why">Reason</label><textarea class="input" id="why" name="reason" maxlength="2000" aria-required="true" aria-describedby="why-help{{if .Error}} why-error{{end}}"{{if .Error}} aria-invalid="true" autofocus{{end}}>{{.Reason}}</textarea>{{with .Error}}<span class="error" id="why-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<span class="help" id="why-help">The uploader and the recipients can read this</span></div>
 <div class="row"><button class="btn btn-stop" type="submit">Revoke</button><a class="btn" href="{{$.Page.Address}}" data-close{{if not .Error}} autofocus{{end}}>Keep</a></div></form></dialog>{{end}}
 <div class="note" data-live><section aria-labelledby="way"><h2 class="vh" id="way">What happened to this file</h2><ol class="path">
-{{range .Stops}}<li><span class="mark{{with .Head.Tone}} t-{{.}}{{end}}">{{template "icon" .Head.Icon}}</span><div class="stop-head"><h3{{with .Head.Tone}}{{if ne . "ok"}} class="t-{{.}}"{{end}}{{end}}>{{.Head.Text}}</h3><span class="value">{{.Time}}{{with .Policy}}, {{visible .}}{{end}}</span></div>
+{{range $n, $stop := .Stops}}<li><span class="mark{{with .Head.Tone}} t-{{.}}{{end}}">{{template "icon" .Head.Icon}}</span><div class="stop-head"><h3{{with .Head.Tone}}{{if ne . "ok"}} class="t-{{.}}"{{end}}{{end}}>{{.Head.Text}}</h3><span class="value">{{.Time}}{{with .Policy}}, {{visible .}}{{end}}</span></div>
 <div class="stop-body">{{with .Answers}}<dl class="facts answers">{{range .}}<div><dt>{{visible .Label}}</dt><dd>{{with .Value}}{{.}}{{else}}<span class="muted">No answer</span>{{end}}</dd></div>{{end}}</dl>{{end}}
 {{- with .Said}}<p>"{{visible .}}"</p>{{end}}{{with .Text}}<p>{{visible .}}</p>{{end}}
-{{- with .Digest}}<p class="muted">SHA-256</p><p class="value digest">{{range fours .}}<span>{{.}}</span><wbr>{{end}}</p>{{end}}
+{{- with .Digest}}<p class="muted">SHA-256</p><p><span class="value digest" id="sha-{{$n}}">{{range fours .}}<span>{{.}}</span><wbr>{{end}}</span>{{template "copy" (print "sha-" $n)}}</p>{{end}}
 {{- with .Before}}<p{{if .Bad}} class="t-wait"{{end}}>Uploaded {{.Times}} before: {{range $i, $f := .Files}}{{if $i}}, {{end}}<a href="{{.Address}}">{{.What}} on {{day .Changed}}</a>{{end}}</p>{{end}}
 {{- if .Refused}}<p class="t-wait">The same content was refused before</p>{{end}}
 {{- with .Rows}}{{template "rows" .}}{{end}}{{range .Folded}}<details><summary>{{.Name}}</summary>{{template "rows" .Rows}}</details>{{end}}</div></li>
@@ -58,7 +58,7 @@
 
 {{define "release"}}<form class="request release" id="release" method="post" action="{{.Address}}/release" novalidate>
 <h2{{if .Risk}} class="risk t-wait"{{end}}{{with .Form}}{{if not (or .Mistakes .Refused)}} tabindex="-1" autofocus{{end}}{{end}}>{{with .Risk}}{{template "icon" "warn"}}{{.}}{{else}}Release{{if .AgainUntil}} again{{end}}{{end}}</h2>
-<div class="same-file"><p class="fn"><bdi>{{visible .Name}}</bdi></p>{{with .Object}}<p class="value digest">{{range fours .Digest.Value}}<span>{{.}}</span><wbr>{{end}}</p>{{end}}</div>
+<div class="same-file"><p class="fn"><bdi>{{visible .Name}}</bdi></p>{{with .Object}}<p><span class="value digest" id="sha-release">{{range fours .Digest.Value}}<span>{{.}}</span><wbr>{{end}}</span>{{template "copy" "sha-release"}}</p>{{end}}</div>
 {{with .Form}}<input type="hidden" name="evaluation" value="{{.Evaluation}}"><input type="hidden" name="policy" value="{{.Policy}}"><input type="hidden" name="after" value="{{.After}}">
 {{with .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not released</strong><ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul></div></div>
 {{else}}{{if .Refused}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus{{with .Blocks}} data-blocks="{{.}}"{{end}}>{{template "icon" "alert"}}<div><strong>{{.Refused}}</strong>{{with .Details}}<p>{{.}}</p>{{end}}</div></div>{{end}}{{end}}

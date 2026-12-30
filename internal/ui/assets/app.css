@@ -155,8 +155,9 @@ a { color: var(--color-accent-ink); text-underline-offset: 0.2em; text-decoratio
 .logo { flex: none; width: 16px; height: 16px; }
 .logo .package { fill: var(--color-bar-line); }
 .brand { display: flex; align-items: center; gap: var(--space-xs); height: 100%; color: var(--color-bar-ink); font-size: var(--text-md); font-weight: 500; text-decoration: none; }
-.nav { display: flex; flex: none; gap: var(--space-lg); height: 100%; }
-.nav a { display: flex; align-items: center; gap: var(--space-xs); color: var(--color-bar-muted); text-decoration: none; border-block: 2px solid transparent; }
+/* The space between two links belongs to them, half to each: their boxes and lines meet. The first word is still in line with the page. */
+.nav { display: flex; flex: none; margin-inline: calc(-1 * var(--space-sm)); height: 100%; }
+.nav a { display: flex; align-items: center; gap: var(--space-xs); padding-inline: var(--space-sm); color: var(--color-bar-muted); text-decoration: none; border-block: 2px solid transparent; }
 .nav a[aria-current] { color: var(--color-bar-ink); border-bottom-color: var(--color-bar-line); }
 .menu { position: relative; min-width: 0; margin-inline-start: auto; }
 .menu summary { display: flex; align-items: center; gap: var(--space-xs); min-height: var(--control); white-space: nowrap; cursor: pointer; list-style: none; color: var(--color-bar-muted); }
@@ -264,6 +265,11 @@ form[inert] { animation: locked 0s 300ms forwards; }
 .who { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-xs); }
 .who > .icon { margin-top: 2px; color: var(--color-muted); }
 .table a.name { color: var(--color-ink); text-decoration-color: var(--color-outline); text-underline-offset: 0.25em; }
+.btn.copy { width: 28px; min-height: 28px; margin-block: -6px; margin-inline-start: var(--space-2xs); padding: 0; border-color: transparent; color: var(--color-muted); vertical-align: middle; }
+.btn.copy:hover, .btn.copy:focus-visible { border-color: currentColor; color: var(--color-ink); }
+.copy .icon + .icon, .copied .icon:first-child { display: none; }
+.copied .icon + .icon { display: inline-block; color: var(--color-ok); }
+@media (scripting: none) { .copy { display: none; } }
 /* What takes something away is a grey icon. It turns red when it is pointed at or has the focus, and always asks first. */
 .btn.away { width: var(--control); padding: 0; border-color: transparent; color: var(--color-muted); }
 .btn.away:hover, .btn.away:focus-visible { border-color: currentColor; color: var(--color-stop); }
@@ -279,7 +285,7 @@ form[inert] { animation: locked 0s 300ms forwards; }
 .w-digest { width: 15%; }
 .w-file:has(~ .w-digest) { width: 26%; }
 .sha summary { width: fit-content; font-size: var(--text-xs); min-height: 24px; cursor: pointer; }
-.sha .digest { display: block; padding-block: var(--space-2xs) var(--space-xs); font-size: var(--text-xs); }
+.sha .digest { font-size: var(--text-xs); }
 
 /* Empty, loading, failed */
 .blank { max-width: 520px; padding-block: var(--space-2xl); display: grid; gap: var(--space-sm); justify-items: start; }
@@ -415,8 +421,8 @@ html:has(.release) { scroll-padding-bottom: 9rem; }
 .gap-under { margin-bottom: var(--space-lg); }
 
 /* Forms */
-.tabs { display: flex; flex-wrap: wrap; column-gap: var(--space-lg); border-bottom: 1px solid var(--color-rule); }
-.tabs a { padding-block: var(--space-sm); color: var(--color-muted); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; }
+.tabs { display: flex; flex-wrap: wrap; margin-inline: calc(-1 * var(--space-sm)); border-bottom: 1px solid var(--color-rule); }
+.tabs a { padding: var(--space-sm); color: var(--color-muted); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; }
 .tabs a[aria-current] { color: var(--color-ink); border-bottom-color: var(--color-accent); }
 .tabs a:focus-visible { outline-offset: -2px; }
 .tabs + p, .tabs + .notice { margin-top: var(--space-md); }
@@ -679,8 +685,8 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .topbar .brand { height: 3rem; }
   .menu { flex: 1; min-width: 6rem; }
   .menu summary { width: fit-content; max-width: 100%; margin-inline-start: auto; }
-  .nav { order: 1; flex-wrap: wrap; gap: 0 var(--space-md); width: 100%; height: auto; }
-  .nav a { min-height: 2.75rem; }
+  .nav { order: 1; flex-wrap: wrap; width: calc(100% + 2 * var(--space-xs)); height: auto; margin-inline: calc(-1 * var(--space-xs)); }
+  .nav a { min-height: 2.75rem; padding-inline: var(--space-xs); }
   .nav:has(> :only-child) { display: none; } /* the logo leads there */
 }
 @media (max-width: 56rem) {
