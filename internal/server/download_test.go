@@ -473,7 +473,9 @@ func TestPagesOfReceivedReleases(t *testing.T) {
 }
 
 // The list of a releaser has two queries. This compares its pages with the rules, for random releases and for every kind of limit.
-func TestReleasesOfAReleaser(t *testing.T) {
+func TestReleasesOfAReleaser(t *testing.T) { bothWays(t, testReleasesOfAReleaser) }
+
+func testReleasesOfAReleaser(t *testing.T) {
 	s := newScanning(t)
 	r := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // the same in each run
 	groups, uploaders := []string{"red", "green", "blue", "local:everyone"}, []string{s.user("una:x"), s.user("ugo:x"), s.user("uma:x")}
@@ -580,6 +582,11 @@ func TestReleasesOfAReleaser(t *testing.T) {
 			}
 			if !slices.Equal(got, want) {
 				t.Errorf("%s, status %q: %d releases, want %d\n%v\n%v", p.who, status, len(got), len(want), got, want)
+			}
+			if status == release.Paused {
+				if a := call(t, s, p.who, "GET", submissions+"/counts", ""); a.body["paused_releases"] != float64(len(want)) {
+					t.Errorf("%s: %v paused ones in the counts, want %d", p.who, a.body["paused_releases"], len(want))
+				}
 			}
 		}
 	}

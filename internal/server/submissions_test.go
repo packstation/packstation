@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/submission"
@@ -169,7 +170,18 @@ func TestOpenSubmissionsAreLimited(t *testing.T) {
 	expect(t, "after that", call(t, small, "ada:staff", "POST", submissions, `{"filename":"a"}`), 201, "")
 }
 
-func TestListSubmissions(t *testing.T) {
+// bothWays runs a test as it is, and once as if the limit of a releaser matched many files.
+func bothWays(t *testing.T, test func(t *testing.T)) {
+	t.Helper()
+	t.Run("few files", test)
+	defer func(few int) { access.Few = few }(access.Few)
+	access.Few = -1
+	t.Run("many files", test)
+}
+
+func TestListSubmissions(t *testing.T) { bothWays(t, testListSubmissions) }
+
+func testListSubmissions(t *testing.T) {
 	h, db := newUploads(t)
 	a1, a2, e1 := create(t, h, "ada:staff", "Alpha 1.pdf"), create(t, h, "ada:staff", "alpha_2.pdf"), create(t, h, "eve:staff", "beta%.pdf")
 	digest := strings.Repeat("ab", 32)
@@ -252,7 +264,9 @@ func TestListSubmissions(t *testing.T) {
 }
 
 // With include_own, releasers also see what they cannot release because it is their own, and their uploads outside the limit.
-func TestIncludeOwn(t *testing.T) {
+func TestIncludeOwn(t *testing.T) { bothWays(t, testIncludeOwn) }
+
+func testIncludeOwn(t *testing.T) {
 	h, db := newUploads(t)
 	expect(t, "limited releaser", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"some","uploads_from":{"groups":["red"]}}`), 201, "")
 	expect(t, "own uploads", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"self_release","group":"self"}`), 201, "")
@@ -306,6 +320,13 @@ func TestIncludeOwn(t *testing.T) {
 			if waiting := strings.Fields(strings.ReplaceAll(want, "lee-red", "")); counts["PENDING_RELEASE"] != float64(len(waiting)) {
 				t.Errorf("%s%s: %v in the counts, want %q", tt.who, query, counts, waiting)
 			}
+		}
+	}
+	for who, want := range map[string]string{"kim:some,staff": "kim-blue kim-red", "lee:some": "lee-red", "ada:staff": "ada-blue ada-red new-red"} { // lee has no permission for their own outside the limit
+		got := strings.Fields(names(call(t, h, who, "GET", submissions+"?uploader=me", ""), "filename"))
+		slices.Sort(got)
+		if strings.Join(got, " ") != want {
+			t.Errorf("own files of %s: %q, want %q", who, got, want)
 		}
 	}
 	for _, path := range []string{submissions, submissions + "/counts"} {

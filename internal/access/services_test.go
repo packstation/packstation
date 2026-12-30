@@ -144,6 +144,19 @@ func TestWhoCanRelease(t *testing.T) {
 	}
 }
 
+// Only a limit makes the size of a list worth a question. Without a database, a question would fail.
+func TestFromAsksOnlyForALimit(t *testing.T) {
+	limit := []Limit{{Groups: []string{"red"}}}
+	for name, u := range map[string]User{
+		"nothing": {}, "own files": User{}.WithScope(nil, SubmissionsReadOwn), "all files": User{}.WithScope(nil, SubmissionsReadOwn, SubmissionsRead),
+		"a limit for something else": User{}.WithScope(nil, SubmissionsReadOwn).WithScope(limit, SubmissionsRelease),
+	} {
+		if from, few, err := u.From(t.Context(), nil, pgx.NamedArgs{}, SubmissionsReadOwn, SubmissionsRead); from != "submissions s" || few || err != nil {
+			t.Errorf("%s: %q, %v, %v", name, from, few, err)
+		}
+	}
+}
+
 func releasable(t *testing.T, db *pgxpool.Pool, u User) string {
 	t.Helper()
 	read := func(query string, args pgx.NamedArgs) string {
@@ -169,7 +182,9 @@ func releasable(t *testing.T, db *pgxpool.Pool, u User) string {
 	u = u.WithScope(nil, SubmissionsReadOwn)
 	limited := u.WithScope([]Limit{{Groups: []string{"nobody"}}}, u.Permissions...)
 	reader := u.WithoutRights().WithScope(nil, SubmissionsRead, SubmissionsReadOwn)
-	for _, u := range []User{u, limited, reader} {
+	defer func(few int) { Few = few }(Few)
+	for i, u := range []User{u, u, limited, limited, reader} {
+		Few = []int{5000, -1}[i%2] // each limit as one that matches few files, and as one that matches many
 		var want []string
 		for id := range strings.FieldsSeq(read("SELECT id FROM submissions", nil)) {
 			f, err := ReadFile(t.Context(), db, id)

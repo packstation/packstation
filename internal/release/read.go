@@ -188,8 +188,20 @@ func (f Filter) recipients(user access.User, args pgx.NamedArgs) string {
 
 // from is the part of a query that finds the releases r that user can download, and those that they can read with
 // releases:read. The rights are in a query of their own that asks for one release at a time. In a join, PostgreSQL would
-// expect the wrong number of releases, and read millions of files and authorizations for one page.
-func (f Filter) from(user access.User, args pgx.NamedArgs) string {
+// expect the wrong number of releases, and read millions of files and authorizations for one page. args needs a limit and a
+// position, see position.
+func (f Filter) from(ctx context.Context, db querier, user access.User, args pgx.NamedArgs) (string, error) {
+	files, few := "", false
+	if f.Submission == "" {
+		var err error
+		right := access.ReleasesRead
+		if f.Releasable {
+			right = access.SubmissionsRelease
+		}
+		if files, few, err = user.From(ctx, db, args, right); err != nil {
+			return "", err
+		}
+	}
 	file, joined, where := " FROM submissions s WHERE s.id = r.submission_id", "", "true"
 	if f.Filename != "" {
 		args["filename"] = database.Contains(f.Filename)
@@ -211,7 +223,19 @@ func (f Filter) from(user access.User, args pgx.NamedArgs) string {
 		args["current"], args["current_time"] = *f.Current, submission.CurrentTime.Seconds()
 		where += " AND (" + endTime + " > statement_timestamp() - make_interval(secs => @current_time)) = @current"
 	}
-	return "releases r" + joined + " WHERE " + where + " AND (SELECT " + rights + file + ")"
+	if !few {
+		return "releases r" + joined + " WHERE " + where + " AND (SELECT " + rights + file + ")", nil
+	}
+	// Start from the few files.
+	inside := "(SELECT r.id, r.released_at FROM " + files + " CROSS JOIN LATERAL (SELECT * FROM releases r WHERE r.submission_id = s.id OFFSET 0) r WHERE " + where
+	if f.Releasable {
+		return inside + " AND " + rights + ") r WHERE true", nil
+	}
+	// What the user received from others can be outside the limit. It is in the table for that.
+	received := f
+	received.Downloadable = true
+	return inside + `
+		UNION SELECT r.id, r.released_at FROM (` + received.recipients(user, args) + ") c JOIN releases r ON r.id = c.release_id) r WHERE true", nil
 }
 
 // shown is the condition for releases with one of these statuses, as in status. It has constants and no CASE, so that
@@ -236,8 +260,13 @@ func shown(statuses ...string) string {
 
 // Count returns how many releases List would return in all.
 func (m *Releases) Count(ctx context.Context, user access.User, f Filter) (n int64, err error) {
-	args := pgx.NamedArgs{}
-	if err := m.DB.QueryRow(ctx, "SELECT count(*) FROM "+f.from(user, args), database.OwnPlan, args).Scan(&n); err != nil {
+	args := position(nil)
+	args["limit"] = nil
+	from, err := f.from(ctx, m.DB, user, args)
+	if err != nil {
+		return 0, fmt.Errorf("count releases: %w", err)
+	}
+	if err := m.DB.QueryRow(ctx, "SELECT count(*) FROM "+from, database.OwnPlan, args).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count releases: %w", err)
 	}
 	return n, nil
@@ -252,10 +281,14 @@ func (m *Releases) List(ctx context.Context, user access.User, f Filter, after *
 	if f.Received || f.Downloadable {
 		return m.received(ctx, user, f, after, limit)
 	}
-	args := pgx.NamedArgs{"limit": limit}
-	sql := "SELECT r.id, 0 FROM " + f.from(user, args)
+	args := position(after)
+	args["limit"] = limit
+	from, err := f.from(ctx, m.DB, user, args)
+	if err != nil {
+		return nil, fmt.Errorf("list releases: %w", err)
+	}
+	sql := "SELECT r.id, 0 FROM " + from
 	if after != nil {
-		args["after_time"], args["after_id"] = after.Time, after.ID
 		sql += " AND (r.released_at, r.id) < (@after_time, @after_id)"
 	}
 	return m.page(ctx, user, sql+" ORDER BY r.released_at DESC, r.id DESC LIMIT @limit", args, readable)
@@ -263,11 +296,17 @@ func (m *Releases) List(ctx context.Context, user access.User, f Filter, after *
 
 // received is List for what somebody received.
 func (m *Releases) received(ctx context.Context, user access.User, f Filter, after *Position, limit int) ([]Info, error) {
-	args := pgx.NamedArgs{"limit": limit, "after_rank": -1, "after_time": nil, "after_id": ""}
-	if after != nil {
-		args["after_rank"], args["after_time"], args["after_id"] = after.Rank, after.Time, after.ID
-	}
+	args := position(after)
+	args["limit"] = limit
 	return m.page(ctx, user, f.recipients(user, args), args, inAudience)
+}
+
+// position returns the values for the position where the page before ended, nil for the first page.
+func position(after *Position) pgx.NamedArgs {
+	if after == nil {
+		return pgx.NamedArgs{"after_rank": -1, "after_time": nil, "after_id": ""}
+	}
+	return pgx.NamedArgs{"after_rank": after.Rank, "after_time": after.Time, "after_id": after.ID}
 }
 
 // readable is the condition for the releases that Read returns to user.
