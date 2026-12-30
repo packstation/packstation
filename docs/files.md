@@ -72,7 +72,7 @@ To examine such files, keep them for some time with [`uploads.keepMalware`](conf
 
 A file in the state Scan incomplete stays there until you scan it again or withdraw it, for [30 days at most](#files-that-wait-for-too-long). An [expired file](release-queue.md#release-an-expired-file-again) can be scanned again too. Requires the `releaser` role.
 
-Select **Scan again** on the page of the file, or in [Shipments](release-queue.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file in which malware was found.
+Select **Scan again** on the page of the file, or in [Shipments](release-queue.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file that a scanner found suspicious.
 
 If the scanner [stopped](workers.md#start-a-worker) while it scanned the file, the new scan starts after a pause of up to 20 minutes.
 
