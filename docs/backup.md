@@ -125,9 +125,20 @@ On a new host, first copy the backup of `site` and the `deploy` of the same vers
 
     For `release.revoke`, revoke the release again. All other releases stay paused until step 7, so they can wait.
 
+    Packstation also no longer knows which content was refused after the backup. If someone uploads it again, an automatic rule could release it. Add the hashes from the events, with the same `since`:
+
+    ```bash
+    jq -r --arg since 2026-12-28T18:00:00Z 'select(.time[:19] >= $since[:19] and .result == "ok" and (.action == "release.revoke" or
+      (.action == "submission.reject" and .actor.type != "system") or (.action == "submission.scan" and .details.verdict == "MALICIOUS"))) | .digest.value' events.jsonl |
+      docker compose exec -T database psql -d packstation -v ON_ERROR_STOP=1 -c 'CREATE TEMP TABLE refused (digest text)' \
+        -c 'COPY refused FROM STDIN' -c 'INSERT INTO refused_contents SELECT digest FROM refused ON CONFLICT DO NOTHING'
+    ```
+
+    On Kubernetes, use `kubectl exec -i deployment/postgres -- psql -U postgres` instead of `docker compose exec -T database psql`.
+
     Files whose release was stopped are in **Shipments** under **Needs a retry**. After step 6, Packstation evaluates them again, and they wait for a new decision. Reject those that should not be released.
 
-    Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers.
+    Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers. Before step 6, also change automatic rules in the policy to `approval`, because nobody can tell which content was refused after the backup.
 
 6. **Turn off restore mode:** sign in as an admin and select **End restore mode** at the top of any page. Or use the API with the [access token](api.md) of an admin:
 
