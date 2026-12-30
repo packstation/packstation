@@ -6,9 +6,13 @@ Packstation can also check passwords with an [LDAP directory](#ldap) such as Act
 
 ## Set up the provider
 
+For the steps in the admin console of Keycloak, see [Keycloak](#notes-for-some-providers).
+
 1. **Register Packstation** as an application or API with its own audience (`aud`). If other applications share the audience, their tokens are valid for Packstation too.
 2. **Issue access tokens as signed JWTs.** Opaque tokens are not supported.
 3. **Add the groups of the user** to the access token, in the claim `groups`. For another claim, set `auth.oidc.groupsClaim`. Configure the provider to always send the claim, with an empty list for a user or client without groups. See [Tokens without groups](#tokens-without-groups).
+
+    Packstation identifies a group only by its name in the token. Make sure that two different groups never have the same name there, otherwise the members of one get the roles and files of the other.
 4. **Use a short token lifetime,** for example 10 minutes. Tokens stay valid until they expire, even if the user is removed at the provider.
 5. **Configure the provider** in `packstation.yaml`:
 
@@ -70,7 +74,7 @@ If a sign-in fails, the page shows a request ID. Search the server log for it to
 
 **Refresh tokens.** When the access token expires, Packstation uses a refresh token to get a new one with the current groups of the user. If the provider rejects the request, for example because the user was removed, the session ends. If the provider doesn't issue a refresh token, the user has to sign in again. Most providers need the scope `offline_access`. If yours doesn't support it, change `auth.oidc.scopes`. During an outage of the provider, the session is kept.
 
-**Sign-out** ends the session in Packstation. The user can still be signed in at the provider.
+**Sign-out** ends the session in Packstation. The user can still be signed in at the provider. If the provider supports it, the next page has the link **Sign out of single sign-on**.
 
 ### Notes for some providers
 
@@ -82,19 +86,41 @@ If a sign-in fails, the page shows a request ID. Search the server log for it to
 
 **Keycloak**
 
-Add the audience and the groups to the access tokens with a client scope:
+Create a client scope that adds the audience and the groups to the tokens, and a client that uses it. The names are those of the admin console in Keycloak 26.8. Select your realm first.
 
-1. **Create the scope.** Open **Client scopes**, create one with the name `packstation`, and open its tab **Mappers**.
-2. **Add the audience** with **Add mapper > By configuration > Audience**. Set **Included Custom Audience** to `packstation`, the value in `auth.oidc.apiAudiences`, and turn on **Add to access token**.
-3. **Add the groups** with a mapper of the type **Group Membership**. Set **Token Claim Name** to `groups`, and turn on **Add to access token**.
-4. **Add the scope to each client** that signs users in to Packstation or calls its API, as a default scope.
+1. **Create the scope.** Open **Client scopes > Create client scope**, enter the name `packstation`, and select **Save**.
+2. **Add the audience.** On the tab **Mappers** of the scope, select **Configure a new mapper > Audience**. Enter a name, and set **Included Custom Audience** to `packstation`, the value in `auth.oidc.apiAudiences`.
+3. **Add the groups.** Back on the tab **Mappers**, select **Add mapper > By configuration > Group Membership**. Enter a name, set **Token Claim Name** to `groups`, and leave **Full group path** on.
+
+    Group names in Packstation then start with a slash, for example `/finance`. Use these names in roles, releases and the policy.
+
+    Turn off **Full group path** only if your realm has no subgroups. Without it, `/finance/admins` and `/admins` have the same name `admins` in the token, so the members of both get the same roles in Packstation.
+
+4. **Create the client.** Open **Clients > Create client**, and enter the client ID `packstation-ui`. On the next page, turn on **Client authentication**. Without it, the client has no secret. Under **Valid redirect URIs**, enter the redirect URI from [Sign-in with a browser](#sign-in-with-a-browser).
+5. **Add the scope to the client.** On its tab **Client scopes**, select **Add client scope**, choose `packstation`, and select **Add > Default**. Do the same for every other client that calls the API.
+6. **Save the client secret** from the tab **Credentials** in the file for `auth.oidc.clientSecretFile`.
+7. **Remove `offline_access`** from the scopes. With it, Keycloak issues an offline token, which [stays valid after the user signs out](https://www.keycloak.org/docs/latest/server_admin/index.html#offline-access) at Keycloak.
+
+    ```yaml
+    auth:
+      oidc:
+        scopes: [openid, profile, email]
+    ```
+
+8. **Check a token.** On the tab **Client scopes** of the client, open **Evaluate**, select a user, and open **Generated access token**. `aud` has to contain `packstation`, and `groups` the groups of the user.
+9. **Assign the first admin** with the name of the group in the token:
+
+    ```bash
+    packstation init --admin-group /packstation-admins
+    ```
+
+    If Packstation is already set up, use `packstation grant --role admin --group /packstation-admins`.
 
 Also note:
 
-- Remove `offline_access` from `auth.oidc.scopes`. With it, Keycloak issues an offline token, which [stays valid after the user signs out](https://www.keycloak.org/docs/latest/server_admin/index.html#offline-access) at Keycloak.
-- With **Full group path** in the group mapper, which is on by default, group names start with a slash, such as `/finance`. Turn it off to get `finance`. Use the same name in roles, releases and the policy.
 - Keycloak omits the groups claim for users without any group. Packstation then treats their groups as [unknown](#tokens-without-groups). Add these users to a group to avoid this.
 - If Keycloak gets its users from LDAP, keep "Import users" turned on. Without it, the user ID contains the username, so a new user with the username of a former one gets the same account in Packstation.
+- To turn on **Full group path** later, first run `packstation grant --role admin --group` with the new name of your admin group. Then turn it on, and replace the old names in roles, limits, Packstation groups, service accounts and the policy. Files that were released to an old name have to be released again.
 
 **Entra ID**
 
