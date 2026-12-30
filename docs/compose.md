@@ -8,7 +8,7 @@ You need:
 - With Podman, a normal user without root. Compose connects to the Podman socket of this user. To turn it on, run `systemctl --user enable --now podman.socket`.
 - 12 GB of memory, and 20 GB of disk space plus the space for the files.
 - A host name for Packstation, and a certificate for it.
-- An image. `make image` builds it, there is no published one yet.
+- The images of Packstation and [scanner-clamav](https://github.com/packstation/scanner-clamav). `make image` builds both, there are no published ones yet.
 
 To run the worker on another host, leave it out here as described in [Add a worker](#add-a-worker), and follow [Worker on another host](#worker-on-another-host). This host then needs 4 GB of memory.
 
@@ -60,7 +60,7 @@ To run the worker on another host, leave it out here as described in [Add a work
     docker compose logs -f worker
     ```
 
-    Until then, the worker logs that it cannot reach ClamAV. Without a download, ClamAV starts after 3 minutes with the old signatures of its image, and files wait. See [Closed networks](closed-networks.md).
+    Until then, the worker logs that the scanner is not ready. Without a download, ClamAV starts after 3 minutes with the old signatures of its image, and files wait. See [Closed networks](closed-networks.md).
 
 7. **With Podman, start the containers after a reboot.** Docker does this itself.
 
@@ -89,6 +89,7 @@ After a change, run `docker compose up -d`. If you only changed `packstation.yam
 - **Image:** if you use a registry, reference the image by its digest: `registry.example.org/packstation@sha256:...`.
 - **Secrets:** the user in the container has a different ID than your user, so the files in `secrets` must be world-readable. The permissions of the directory protect them on the host.
 - **New certificate:** replace both files in `secrets/tls` with `install -m 644`, and run `docker compose exec nginx nginx -s reload`.
+- **HSTS:** in production, set [`tls.hstsMaxAge`](configuration.md#hsts) in `packstation.yaml`, so that browsers only use HTTPS. The nginx in this setup doesn't send the header.
 - **First admin from an identity provider:** configure the provider before you run `init`, and use `--admin-group` with the name of a group in the token instead of `--admin-user`, for example `/packstation-admins` with [Keycloak](sign-in.md#notes-for-some-providers). For an [LDAP directory](sign-in.md#connect-the-directory), use `ldap:` and the permanent ID of the group.
 
 ### Port 443
@@ -151,7 +152,7 @@ Then add `compose.worker.yaml` to `COMPOSE_FILE` again, and run `docker compose 
     cd site
     ```
 
-3. Make the image available on that host: use a registry, or copy it with `docker save` and `docker load`.
+3. Make the images of Packstation and scanner-clamav available on that host: use a registry, or copy them with `docker save` and `docker load`. With a registry, also set `SCANNER_CLAMAV_IMAGE` in `.env`.
 4. Change `.env`. The URL uses a host name or IP address of Central Packstation. The certificate doesn't need to include it:
 
     ```bash

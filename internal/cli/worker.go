@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/packstation/packstation/internal/clamav"
 	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/config"
 	"github.com/packstation/packstation/internal/httpscanner"
@@ -42,18 +41,11 @@ func newWorkerCommand() *cobra.Command {
 }
 
 func newEngine(c config.Worker) (worker.Engine, error) {
-	if c.ClamAV != "" {
-		engine, err := clamav.New(c.ClamAV)
-		if err != nil {
-			return nil, fmt.Errorf("worker.clamav: %w", err)
-		}
-		return engine, nil
+	s := c.Scanners[0]
+	if !component.ValidName(s.Name) {
+		return nil, fmt.Errorf("worker.scanners: the name %q must have up to 64 lower case letters, digits, dots, hyphens and underscores", s.Name)
 	}
-	own := c.Scanners[0]
-	if !component.ValidName(own.Name) || own.Name == "clamav" { // its results would count as those of ClamAV
-		return nil, fmt.Errorf("worker.scanners: the name %q must have up to 64 lower case letters, digits, dots, hyphens and underscores, and cannot be clamav", own.Name)
-	}
-	engine, err := httpscanner.New(own.Name, own.URL)
+	engine, err := httpscanner.New(s.Name, s.URL)
 	if err != nil {
 		return nil, fmt.Errorf("worker.scanners: the url %w", err)
 	}

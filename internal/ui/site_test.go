@@ -49,8 +49,9 @@ func asAdmin(t *testing.T) (*pgxpool.Pool, func(method, path, from string, form 
 	s := httptest.NewUnstartedServer(nil)
 	s.StartTLS() // browsers send the session cookie only with TLS
 	t.Cleanup(s.Close)
+	hsts := time.Hour
 	s.Config.Handler = server.Handler(server.Options{
-		DB: db, Tokens: tokens, Log: log,
+		DB: db, Tokens: tokens, Log: log, HSTSMaxAge: &hsts,
 		Browsers: &server.Browsers{PublicURL: s.URL, Providers: []server.Provider{{Browser: browser}}, Sessions: &session.Sessions{
 			Store: session.Database{Pool: db}, Idle: time.Hour, Max: time.Hour, Refreshers: map[string]session.Refresher{provider.URL: browser}, Log: log,
 		}},
@@ -87,6 +88,9 @@ func asAdmin(t *testing.T) (*pgxpool.Pool, func(method, path, from string, form 
 		answer, err := io.ReadAll(res.Body)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if got := res.Header.Values("Strict-Transport-Security"); len(got) != 1 || got[0] != "max-age=3600" {
+			t.Errorf("%s %s: Strict-Transport-Security is %q", method, path, got)
 		}
 		return res.StatusCode, res.Header.Get("Location"), string(answer)
 	}

@@ -61,8 +61,8 @@ type Worker struct {
 	URL       string    `yaml:"url"`       // of the internal port of Central Packstation (PACKSTATION_WORKER_URL)
 	Dir       string    `yaml:"dir"`       // for the certificate (PACKSTATION_WORKER_DIR)
 	JoinToken string    `yaml:"joinToken"` // needed once (PACKSTATION_WORKER_JOIN_TOKEN)
-	ClamAV    string    `yaml:"clamav"`    // address of clamd (PACKSTATION_WORKER_CLAMAV)
-	Scanners  []Scanner `yaml:"scanners"`  // instead of ClamAV. One, until a worker can have several (PACKSTATION_WORKER_SCANNERS).
+	Scanners  []Scanner `yaml:"scanners"`  // one, until a worker can have several (PACKSTATION_WORKER_SCANNERS)
+	ClamAV    string    `yaml:"clamav"`    // was the address of clamd, and is only here for its error
 	Parallel  int64     `yaml:"parallel"`  // files at the same time (PACKSTATION_WORKER_PARALLEL)
 }
 
@@ -88,6 +88,9 @@ type Internal struct {
 type TLS struct {
 	CertFile string `yaml:"certFile"` // with the certificates of the issuers (PACKSTATION_TLS_CERT_FILE)
 	KeyFile  string `yaml:"keyFile"`  // (PACKSTATION_TLS_KEY_FILE)
+	// HSTSMaxAge is how long browsers use only HTTPS for this host name; nil: Packstation does not tell them, 0: they stop
+	// (PACKSTATION_TLS_HSTS_MAX_AGE). It also counts if a reverse proxy has TLS.
+	HSTSMaxAge *time.Duration `yaml:"hstsMaxAge"`
 }
 
 // Jobs says how long and how often scans and release copies are tried.
@@ -398,7 +401,11 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		}
 		cfg.Auth.OIDC.Everyone = &b
 	}
+	if _, ok := env("PACKSTATION_TLS_HSTS_MAX_AGE"); ok {
+		cfg.TLS.HSTSMaxAge = new(time.Duration)
+	}
 	for name, field := range map[string]*time.Duration{
+		"PACKSTATION_TLS_HSTS_MAX_AGE":      cfg.TLS.HSTSMaxAge,
 		"PACKSTATION_JOBS_MAX_SCAN_TIME":    &cfg.Jobs.MaxScanTime,
 		"PACKSTATION_SESSION_IDLE":          &cfg.Auth.Session.Idle,
 		"PACKSTATION_UPLOADS_KEEP_FINISHED": &cfg.Uploads.KeepFinished,
@@ -540,13 +547,13 @@ func (c Config) validate() error {
 // CheckWorker checks the settings that only packstation worker needs.
 func (c Config) CheckWorker() error {
 	switch w := c.Worker; {
-	case w.URL == "" || w.Dir == "" || w.ClamAV == "" && len(w.Scanners) == 0:
-		return errors.New("worker: url, dir and clamav must be set, or scanners instead of clamav")
-	case w.ClamAV != "" && len(w.Scanners) > 0:
-		return errors.New("set worker.clamav or worker.scanners, not both: run one worker for each scanner")
+	case w.ClamAV != "":
+		return errors.New("worker.clamav (PACKSTATION_WORKER_CLAMAV) is not supported: the worker needs scanner-clamav, not clamd. Set worker.scanners (PACKSTATION_WORKER_SCANNERS) to its address, such as clamav=http://clamav:8000")
+	case w.URL == "" || w.Dir == "" || len(w.Scanners) == 0:
+		return errors.New("worker: url, dir and scanners must be set")
 	case len(w.Scanners) > 1:
 		return errors.New("worker.scanners: a worker can only have one scanner: run one worker for each")
-	case len(w.Scanners) == 1 && (w.Scanners[0].Name == "" || w.Scanners[0].URL == ""):
+	case w.Scanners[0].Name == "" || w.Scanners[0].URL == "":
 		return errors.New("worker.scanners: name and url must be set")
 	case w.Parallel < 1 || w.Parallel > 8:
 		return errors.New("worker.parallel must be from 1 to 8")
@@ -571,6 +578,9 @@ func (c Config) CheckServe() error {
 	}
 	if (c.TLS.CertFile == "") != (c.TLS.KeyFile == "") {
 		return errors.New("tls: set certFile and keyFile, or neither")
+	}
+	if age := c.TLS.HSTSMaxAge; age != nil && (*age < 0 || *age%time.Second != 0) {
+		return errors.New("tls: hstsMaxAge must be a number of seconds, minutes or hours, for example 24h, or 0s to turn it off in browsers")
 	}
 	if err := c.CheckProviders(); err != nil {
 		return err

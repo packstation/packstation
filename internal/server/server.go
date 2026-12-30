@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	stdlog "log"
 	"log/slog"
 	"net"
@@ -65,7 +66,9 @@ type Options struct {
 	Proxies []netip.Prefix
 	// Pages puts the pages for browsers around the API. It is nil if people cannot sign in with a browser.
 	Pages func(api http.Handler) http.Handler
-	Log   *slog.Logger
+	// HSTSMaxAge is how long browsers use only HTTPS for this host name. Nil: they are not told.
+	HSTSMaxAge *time.Duration
+	Log        *slog.Logger
 
 	places  *places // the running downloads, by user ID
 	tests   *directoryTests
@@ -227,7 +230,19 @@ func Handler(o Options) http.Handler {
 	if o.Pages != nil {
 		h = o.Pages(h)
 	}
-	return withCorrelationID(withPlace(&running{of: map[string]*slots{}, wait: o.waiting}, h))
+	return withHSTS(o.HSTSMaxAge, withCorrelationID(withPlace(&running{of: map[string]*slots{}, wait: o.waiting}, h)))
+}
+
+// withHSTS adds the header also to requests without TLS. Browsers ignore it there, and a reverse proxy can have the TLS.
+func withHSTS(age *time.Duration, next http.Handler) http.Handler {
+	if age == nil {
+		return next
+	}
+	value := fmt.Sprintf("max-age=%d", int64(*age/time.Second))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Strict-Transport-Security", value)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // answer lets a public handler return its error.

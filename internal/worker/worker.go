@@ -337,13 +337,10 @@ func hasCode(err error, code string) bool {
 // message is for the owner of the file. It contains nothing about this network.
 func message(err error) string {
 	var (
-		input  *scanner.InputError
-		slow   *scanner.TimeError
-		public *scanner.PublicError
+		input *scanner.InputError
+		slow  *scanner.TimeError
 	)
 	switch {
-	case errors.As(err, &public):
-		return public.Message
 	case errors.As(err, &slow), errors.Is(err, errTime):
 		return "The scan took too long."
 	case errors.Is(err, errReceive):

@@ -40,4 +40,5 @@ Decide before the first upload, because no command moves files from a volume to 
 - Use a database with `sslmode=verify-full`.
 - Allow port 9443 only for the namespaces or networks of your workers.
 - With an Ingress, check that it allows large files and long uploads.
+- Set [`config.tls.hstsMaxAge`](configuration.md#hsts), so that browsers only use HTTPS. If your Ingress controller already sends the header `Strict-Transport-Security`, leave it out.
 - [Back up](backup.md) the database, the volumes and the key for local users, and try a restore.

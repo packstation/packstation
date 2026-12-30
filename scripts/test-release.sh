@@ -59,6 +59,18 @@ refuses 0.10.0 0.9.3 0.10.2 0.12.0 2.0.0 1.0.1 v0.10.1 0.10.1-rc1 "" '0.10.1 x' 
 mv "$dir/repo" "$dir/away"; refuses 0.1.0; mv "$dir/away" "$dir/repo"
 echo "ok: a version that does not follow the last release is refused"
 
+images() { scripts/check-release-images.sh "$dir/deploy" >"$dir/log" 2>&1; }
+mkdir -p "$dir/deploy/compose"
+echo 'image: ${A:-ghcr.io/packstation/a:0.1.0}' >"$dir/deploy/compose/a.yaml"
+echo 'publicUrl: https://localhost:8443' >"$dir/deploy/b.yaml"
+images || fail "published images are refused: $(cat "$dir/log")"
+echo 'image: ${A:-localhost/a:1}' >"$dir/deploy/compose/a.yaml"
+! images || fail "an image from localhost is accepted"
+grep -q 'compose/a.yaml:1:.*localhost/a:1' "$dir/log" || fail "the message does not name the image: $(cat "$dir/log")"
+mv "$dir/deploy" "$dir/away"; ! images || fail "a missing directory is accepted"
+grep -q 'needs: test$' .github/workflows/release.yml && sed -n '/^  test:/,/^  version:/p' .github/workflows/release.yml | grep -q 'run: scripts/check-release-images.sh$' || fail "a release does not check the images"
+echo "ok: a release with an image that is not published is refused"
+
 # A program with one dependency that has the license in the first argument.
 licensed() {
   rm -rf "$dir/app"; mkdir -p "$dir/app/dep" "$dir/app/cmd/packstation"

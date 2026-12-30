@@ -73,6 +73,7 @@ refuses() { # what, the message, command
 sed -i '/^PACKSTATION_CENTRAL_URL=/d' .env
 refuses "a worker without the address of central" "set PACKSTATION_CENTRAL_URL" kube worker
 setting PACKSTATION_CENTRAL_URL https://central:9443
+setting CLAMAV_MAX_SCAN_TIME 1300000
 for missing in NAME IMAGE; do
   setting PACKSTATION_SCANNER_NAME acme
   setting PACKSTATION_SCANNER_IMAGE localhost/scanner:none
@@ -185,17 +186,18 @@ address() { # service, network
 }
 central=$(address central central) central_public=$(address central public)
 [ -n "$central" ] && [ -n "$central_public" ] || fail "central has no address"
-targets=(127.0.0.1:3310 "$central:9443" "$central_public:9443" "host.containers.internal:$port" 1.1.1.1:443 clamav:3310 database.clamav.net:443 dex:5556 central:9443 gate:9443 "$central:8080" database:5432)
+targets=(127.0.0.1:8000 "$central:9443" "$central_public:9443" "host.containers.internal:$port" 1.1.1.1:443 clamav:8000 database.clamav.net:443 dex:5556 central:9443 gate:9443 "$central:8080" database:5432)
 found=$(reached clamav "${targets[@]}")
-[ "$found" = "127.0.0.1:3310 clamav:3310" ] || fail "ClamAV reaches $found"
+[ "$found" = "127.0.0.1:8000 clamav:8000" ] || fail "ClamAV reaches $found"
 found=$(reached worker "${targets[@]}")
-[ "$found" = "clamav:3310 gate:9443" ] || fail "the worker reaches $found"
+[ "$found" = "clamav:8000 gate:9443" ] || fail "the worker reaches $found"
 found=$(reached gate central:9443)
 [ "$found" = central:9443 ] || fail "the gate does not reach central"
 found=$(reached signatures "${targets[@]}")
-[[ $found = *database.clamav.net:443* && $found != *:9443* && $found != *clamav:3310* && $found != *dex* ]] || fail "the updates reach $found"
+[[ $found = *database.clamav.net:443* && $found != *:9443* && $found != *clamav:8000* && $found != *dex* ]] || fail "the updates reach $found"
 outside_names "$name-scan" "$name-gate"
 gate_buffers
+scan_time
 slow_clients
 networks() { podman inspect "$(podman pod inspect "$name-$1" --format '{{.InfraContainerID}}')" --format '{{.HostConfig.NetworkMode}} {{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}'; }
 [ "$(networks clamav)" = "bridge $name-scan " ] || fail "ClamAV has the networks $(networks clamav)"

@@ -553,7 +553,7 @@ func TestServeUsesTheSettings(t *testing.T) {
 	for name, value := range map[string]string{
 		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "QUARANTINE_PATH": t.TempDir(), "RELEASE_PATH": t.TempDir(), "LISTEN": addr,
 		"OIDC_ISSUER": provider.URL, "OIDC_ALLOW_HTTP": "true", "OIDC_API_AUDIENCES": "packstation", "OIDC_USER_ID_CLAIM": "oid", "OIDC_GROUPS_CLAIM": "roles",
-		"KEYS_DIR": t.TempDir(), "INTERNAL_LISTEN": workers, "METRICS_LISTEN": metrics, "TRUSTED_PROXIES": "127.0.0.1", "UI_PUBLIC_URL": "https://p.example", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "OIDC_SCOPES": "openid,roles",
+		"KEYS_DIR": t.TempDir(), "INTERNAL_LISTEN": workers, "METRICS_LISTEN": metrics, "TRUSTED_PROXIES": "127.0.0.1", "UI_PUBLIC_URL": "https://p.example", "TLS_HSTS_MAX_AGE": "24h", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "OIDC_SCOPES": "openid,roles",
 	} {
 		t.Setenv("PACKSTATION_"+name, value)
 	}
@@ -652,6 +652,9 @@ func TestServeUsesTheSettings(t *testing.T) {
 		if _ = res.Body.Close(); !strings.Contains(string(body), "certificate_required") {
 			t.Errorf("the internal port answers %s", body)
 		}
+		if got := res.Header.Values("Strict-Transport-Security"); len(got) > 0 {
+			t.Errorf("the internal port sends %q", got)
+		}
 	}
 	get := func(path string, claims map[string]any) string { t.Helper(); return ask(http.MethodGet, path, claims) }
 	if body := ask(http.MethodPost, "/api/v1/components/cmp_1/join-token", map[string]any{"oid": "ada", "roles": []string{"admins"}}); !strings.Contains(body, "not_found") {
@@ -672,6 +675,9 @@ func TestServeUsesTheSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = res.Body.Close()
+	if got := res.Header.Get("Strict-Transport-Security"); got != "max-age=86400" {
+		t.Errorf("the public port sends %q", got)
+	}
 	to, err := res.Location()
 	if err != nil {
 		t.Fatal(err)
@@ -709,7 +715,7 @@ func workerMetrics(t *testing.T, conn *pgx.Conn, ca *pki.CA, workers, central st
 		t.Fatal(err)
 	}
 	address := freeAddress(t)
-	for name, value := range map[string]string{"WORKER_URL": "https://" + workers, "WORKER_DIR": t.TempDir(), "WORKER_JOIN_TOKEN": token.Value, "WORKER_CLAMAV": "tcp://" + freeAddress(t), "METRICS_LISTEN": address} {
+	for name, value := range map[string]string{"WORKER_URL": "https://" + workers, "WORKER_DIR": t.TempDir(), "WORKER_JOIN_TOKEN": token.Value, "WORKER_SCANNERS": "clamav=http://" + freeAddress(t), "METRICS_LISTEN": address} {
 		t.Setenv("PACKSTATION_"+name, value)
 	}
 	ctx, stop := context.WithCancel(t.Context())

@@ -57,10 +57,24 @@ Without TLS, Packstation serves plain HTTP, so tokens and files are sent unencry
 |---|---|---|---|
 | `tls.certFile` | `PACKSTATION_TLS_CERT_FILE` | | PEM file with the certificate, followed by the intermediate certificates |
 | `tls.keyFile` | `PACKSTATION_TLS_KEY_FILE` | | PEM file with the private key |
+| `tls.hstsMaxAge` | `PACKSTATION_TLS_HSTS_MAX_AGE` | | How long browsers only use HTTPS for your host name, for example `24h`. See [HSTS](#hsts). |
 
 Packstation does not request certificates. Use certbot or your internal CA. A renewed certificate is used within 10 seconds, without a restart. If the new files cannot be used, Packstation logs an error and keeps the old certificate.
 
 TLS 1.2 and 1.3 are supported.
+
+### HSTS
+
+With `tls.hstsMaxAge`, Packstation sends the header `Strict-Transport-Security`. Browsers then open your host name only over HTTPS. It is off by default, and also works with TLS in a reverse proxy.
+
+1. **Start with a day.** Set `tls.hstsMaxAge` to `24h`, and restart Packstation.
+2. **Increase it to a year** with `8760h` if everything works for a few days.
+
+- **It applies to the host name on all ports.** If another service on the same host name only has HTTP, browsers can't open it anymore.
+- **Users can't skip a certificate warning anymore.** If your certificate expires, they can't open Packstation until you replace it.
+- **Set it in one place only.** If your reverse proxy already sends the header, don't set `tls.hstsMaxAge`.
+
+To turn it off, set `0s`. A browser forgets the old value the next time it opens Packstation, so keep `0s` for as long as the old value was. If you only remove the setting, browsers keep the old value until it expires.
 
 ### Trust a private CA
 
@@ -333,7 +347,7 @@ Packstation scans files and copies released files in jobs. A failed job is retri
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `45m` | Longest time for one scan, with the time to send the file to the worker. At least 5m, and more than twice the `MaxScanTime` in `clamd.conf`: after a restart of the worker, a scan can wait until the previous one has ended. Increase both if scans of large files time out. |
+| `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `45m` | Longest time for one scan, with the time to send the file to the worker. At least 5m, and more than twice the [time limit of ClamAV](workers.md#results): after a restart of the worker, a scan can wait until the previous one has ended. Increase both if scans of large files time out. |
 | `jobs.attempts` | `PACKSTATION_JOBS_ATTEMPTS` | `3` | Attempts before a job fails, from 1 to 10 |
 
 ## Metrics
@@ -353,23 +367,22 @@ These settings are for `packstation worker`. The worker reads only these setting
 | `worker.url` | `PACKSTATION_WORKER_URL` | | Address of the internal port of Packstation, for example `https://packstation.internal:9443` |
 | `worker.dir` | `PACKSTATION_WORKER_DIR` | | Directory for the certificate. It contains a private key. |
 | `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN` | | Join token. Needed for the first start, and to join again. |
-| `worker.clamav` | `PACKSTATION_WORKER_CLAMAV` | | Address of ClamAV, for example `tcp://127.0.0.1:3310` or `unix:///run/clamav/clamd.sock` |
-| `worker.scanners` | `PACKSTATION_WORKER_SCANNERS` | | Your own scanner instead of ClamAV. See below. |
+| `worker.scanners` | `PACKSTATION_WORKER_SCANNERS` | | Name and address of the scanner. See below. |
 | `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `1` | Files to scan at the same time, from 1 to 8. ClamAV needs more memory for more files. See [Files at the same time](workers.md#files-at-the-same-time). |
 
-`worker.scanners` is a list. It can only have one entry, and not together with `worker.clamav`: run one worker for each scanner.
+`worker.scanners` is a list. It can only have one entry: run one worker for each scanner.
 
 ```yaml
 worker:
   scanners:
-    - name: acme
+    - name: clamav
       url: http://127.0.0.1:8000
 ```
 
 - `name` is the name of the scanner, as registered and in the policy.
-- `url` is its address. The scanner implements [api/scanner.yaml](../api/scanner.yaml).
+- `url` is its address. The scanner implements [api/scanner.yaml](../api/scanner.yaml). For ClamAV, this is the address of [scanner-clamav](workers.md#set-up-clamav), not of `clamd`.
 
-As a variable: `PACKSTATION_WORKER_SCANNERS=acme=http://127.0.0.1:8000`.
+As a variable: `PACKSTATION_WORKER_SCANNERS=clamav=http://127.0.0.1:8000`.
 
 ## Health checks
 

@@ -2,8 +2,10 @@
 package e2e
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -50,16 +52,35 @@ func (a api) call(t *testing.T, method, path, kind string, body []byte) map[stri
 	return out
 }
 
+// zipped returns a ZIP file with one file. With the flag 1, it says that this is encrypted.
+func zipped(t *testing.T, flags uint16, content string) string {
+	t.Helper()
+	var b strings.Builder
+	z := zip.NewWriter(&b)
+	w, err := z.CreateHeader(&zip.FileHeader{Name: "entry", Flags: flags})
+	if err == nil {
+		_, err = io.WriteString(w, content)
+	}
+	if err = errors.Join(err, z.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
 func TestScan(t *testing.T) {
 	a := connect(t)
 	// The EICAR test file, in two parts so that virus scanners leave this file alone.
 	virus := `X5O!P%@AP[4\PZX54(P^)7CC)7}$` + `EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*`
 	for name, tt := range map[string]struct {
-		content, state, verdict, finding string
+		content, state, verdict, finding, gap string
 	}{
-		"clean": {"nothing to see here", "PENDING_RELEASE", "CLEAN", ""},
-		"large": {strings.Repeat("nothing to see here\n", 1<<20), "PENDING_RELEASE", "CLEAN", ""},
-		"virus": {virus, "REJECTED", "MALICIOUS", "Eicar-Test-Signature"},
+		"clean": {"nothing to see here", "PENDING_RELEASE", "CLEAN", "", ""},
+		"large": {strings.Repeat("nothing to see here\n", 1<<20), "PENDING_RELEASE", "CLEAN", "", ""},
+		"virus": {virus, "REJECTED", "MALICIOUS", "Eicar-Test-Signature", ""},
+		// The settings and the rules for ClamAV reach it, so that it reports what it cannot read.
+		"virus in a ZIP file": {zipped(t, 0, virus), "REJECTED", "MALICIOUS", "Eicar-Test-Signature", ""},
+		"encrypted":           {zipped(t, 1, "nothing to see here"), "REJECTED", "UNKNOWN", "", "Heuristics.Encrypted.Zip"},
+		"cannot be opened":    {"\x28\xb5\x2f\xfd nothing to see here", "REJECTED", "UNKNOWN", "", "NotScanned.Zstd"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -80,7 +101,8 @@ func TestScan(t *testing.T) {
 					Evidence struct {
 						Verdict       string
 						Findings      []struct{ Code string }
-						EngineVersion string `json:"engine_version"`
+						Gaps          []string `json:"coverage_gaps"`
+						EngineVersion string   `json:"engine_version"`
 					}
 				}
 			}
@@ -92,7 +114,7 @@ func TestScan(t *testing.T) {
 			if len(i.Findings) == 1 {
 				finding = i.Findings[0].Code
 			}
-			if i.Verdict != tt.verdict || finding != tt.finding || i.EngineVersion == "" {
+			if i.Verdict != tt.verdict || finding != tt.finding || i.EngineVersion == "" || (len(i.Gaps) > 0) != (tt.gap != "") || !strings.Contains(strings.Join(i.Gaps, " "), tt.gap) {
 				t.Errorf("the scan says %s", content)
 			}
 		})

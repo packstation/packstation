@@ -48,16 +48,18 @@ no_downloads() { # a command for the signatures of the image. Prints a part for 
   cat >signatures.sh <<TEXT
 #!/bin/sh
 $1
-cp /etc/clamav/packstation.* /var/lib/clamav/
+cp /scanner/current/packstation.* /var/lib/clamav/
 date '+ClamAV-VDB:%d %b %Y' >/var/lib/clamav/daily.ctd # clamav.sh waits for signatures of today
 trap 'exit 0' TERM
 sleep infinity & wait
 TEXT
   chmod 644 signatures.sh
   mkdir -p kube
-  sed 's#path: ../signatures.sh#path: ../../site/signatures.sh#' ../deploy/kube/signatures.yaml >kube/signatures.yaml
-  grep -q 'site/signatures.sh' kube/signatures.yaml || fail "signatures.yaml still downloads"
-  echo '  signatures: {volumes: ["../../site/signatures.sh:/etc/clamav/signatures.sh:ro,z"]}'
+  sed 's#/scanner/current/signatures.sh#/signatures.sh#
+    s#^      volumeMounts:$#&\n        - {name: test, mountPath: "/signatures.sh:ro,z"}#
+    s#^  volumes:$#&\n    - {name: test, hostPath: {path: ../../site/signatures.sh, type: File}}#' ../deploy/kube/signatures.yaml >kube/signatures.yaml
+  [ "$(grep -c '/signatures.sh' kube/signatures.yaml)" = 3 ] || fail "signatures.yaml still downloads"
+  echo '  signatures: {entrypoint: [sh, /signatures.sh], volumes: ["../../site/signatures.sh:/signatures.sh:ro,z"]}'
 }
 only_new='rm -f /var/lib/clamav/main*' # they take a third of the memory
 
@@ -151,6 +153,12 @@ reached() { # service, then host:port of all targets; prints those that answer
 gate_buffers() { # the sizes from the deployment files, or slow clients can fill the memory of the gate
   local found; found=$(inside gate cat /proc/sys/net/ipv4/tcp_rmem /proc/sys/net/ipv4/tcp_wmem | tr '\t\n' '  ')
   [ "$found" = "4096 131072 2097152 4096 16384 1048576 " ] || fail "the network buffers of the gate have the sizes $found"
+}
+
+scan_time() { # CLAMAV_MAX_SCAN_TIME from the file .env, in the settings that ClamAV runs with
+  local found; found=$("$ENGINE" exec "$(container clamav)" grep ^MaxScanTime /var/log/clamav/clamd.conf)
+  [ "$found" = "MaxScanTime 1300000" ] || fail "ClamAV has the time limit $found"
+  echo "ok    the time limit of ClamAV can be changed"
 }
 
 # When both sides send and do not read, the buffers of the gate are full in both directions, and they count for its memory.
