@@ -508,6 +508,24 @@ textarea.code { width: 100%; max-width: none; padding: var(--space-md); white-sp
 .line > .state + small { margin-inline-start: calc(16px + var(--space-xs)); }
 .permissions { margin-bottom: var(--space-xl); }
 .permissions .facts { margin-block: 0; }
+/* A permission and its name in the API: below each other, and on a wide page in two columns that are the same in all groups. */
+.api { color: var(--color-muted); line-height: calc(1.45 * var(--text-sm)); overflow-wrap: anywhere; }
+.line.can { display: grid; grid-template-columns: minmax(0, 1fr); padding-bottom: var(--space-2xs); }
+.line.can > .state ~ :is(.api, small) { margin-inline-start: calc(16px + var(--space-xs)); }
+.check.can > .api { grid-column: 2; }
+@media (max-width: 64rem) {
+  .permissions .facts { gap: var(--space-sm); }
+  .check.can { padding-block: var(--space-xs); }
+  :is(.line, .check).can > .api { order: 1; } /* a warning stays below its text */
+}
+@media (min-width: 64.01rem) {
+  .check.can { grid-template-columns: 16px 20rem auto; }
+  .check.can > .api { grid-column: 3; }
+  .check.can > .help { grid-column: 2 / -1; }
+  .permissions .line.can { grid-template-columns: 22rem minmax(0, 1fr); padding-bottom: 0; }
+  .permissions .line.can > .state ~ .api { margin-inline-start: 0; }
+  .permissions .line.can > small { grid-column: 1 / -1; }
+}
 a.line { width: fit-content; padding-block: 2px; } /* 24px for a finger */
 .line > a { display: inline-block; padding-block: 2px; }
 .table small.t-wait { color: var(--color-wait); }
