@@ -23,6 +23,7 @@ type release struct {
 	Digest       struct {
 		Value string `json:"value"`
 	} `json:"digest"`
+	Warned   *string   `json:"scan_warning"`
 	Uploader user      `json:"uploader"`
 	Since    time.Time `json:"released_at"`
 	Ends     time.Time `json:"expires_at"`
@@ -49,6 +50,18 @@ func (r release) Size() string    { return size(r.Bytes) }
 func (r release) Address() string { return "/downloads/" + url.PathEscape(r.ID) }
 func (r release) Page() string    { return "/received/" + url.PathEscape(r.ID) }
 func (r release) Over() bool      { return r.Status == "expired" || r.Status == "revoked" }
+
+// Warning is what a scan said about a file that was not clean when it was released.
+func (r release) Warning() *condition {
+	if r.Warned == nil {
+		return nil
+	}
+	c := verdictOf("UNKNOWN") // also a warning that this version does not know
+	if *r.Warned == "suspicious" {
+		c = verdictOf("SUSPICIOUS")
+	}
+	return &c
+}
 
 func (r release) Condition() condition {
 	switch r.Status {

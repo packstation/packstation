@@ -564,6 +564,14 @@ if (tried !== 1) problem(`two clicks send ${tried} requests`, here);
 await loads(() => run(twice)); // opens the page of the file
 const uploads = await run(`fetch('/files?q=twice.txt').then((a) => a.text()).then((t) => t.split('<bdi>twice.txt</bdi>').length - 1)`);
 if (uploads !== 1) problem(`two clicks upload a file ${uploads} times`, '/files/new');
+// Whoever received a file that was not clean reads that before the download.
+for (const [name, warning] of Object.entries({ 'field-notes.docm': 'Suspicious', 'field-photos': 'Not fully scanned', 'measurements-january.csv': '' })) {
+  await open('/downloads');
+  const row = await run(`(() => { const r = [...document.querySelectorAll('main tbody tr')].find((r) => r.textContent.includes('${name}')); return { says: r?.querySelector('.state')?.textContent ?? '', page: r?.querySelector('.row-link').getAttribute('href') }; })()`);
+  await open(row.page);
+  const facts = await run(`document.querySelector('main .request .facts .state')?.textContent ?? ''`);
+  if (row.says !== warning || warning && facts !== warning) problem(`the scan of a received file: "${row.says}" in the list, "${facts}" on its page`, name);
+}
 await walk('uma', '/', '/queue/retry', '/queue/all', '/parcels', '/downloads', '/files', '/files/new', '/files/sub_receiving/upload');
 
 await cmd('Network.clearBrowserCookies');
