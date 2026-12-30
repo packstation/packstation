@@ -130,6 +130,7 @@ func TestExportSkipsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer slow.Rollback(context.Background()) //nolint:errcheck // after a failure, the database can only be closed without it
 	if err := audit.Record(t.Context(), slow, event("slow")); err != nil {
 		t.Fatal(err)
 	}
