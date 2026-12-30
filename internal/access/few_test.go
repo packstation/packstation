@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	. "github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/auth"
@@ -226,5 +228,79 @@ func TestFilesInsideALimitComeFromAnIndex(t *testing.T) {
 				before = n
 			}
 		})
+	}
+}
+
+// My Parcels asks for the current files of a user. It must not read all files that they have ever uploaded.
+func TestCurrentFilesWithoutReadingTheOthers(t *testing.T) {
+	db := dbtest.New(t)
+	me, eve := identify(t, db, auth.Token{Subject: "me"}), identify(t, db, auth.Token{Subject: "eve"})
+	dbtest.AsOwner(t, db, `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+		SELECT 'old' || i, CASE i % 10 WHEN 0 THEN $1 ELSE $2 END, ARRAY['red'], 'f', ARRAY['central'], now() - interval '1 year' + i * interval '1 minute', 'EXPIRED', now() - interval '31 days' FROM generate_series(1, 20000) i
+		UNION ALL SELECT prefix || name, uploader, ARRAY[split_part(name, ' ', 2)], 'f', ARRAY['central'], now() - age, state, now() - interval '29 days'
+			FROM (VALUES ('1 red', interval '2 years', 'RELEASED'), ('2 blue', interval '300 days', 'PENDING_RELEASE'), ('3 red', interval '1 day', 'EXPIRED')) v (name, age, state), (VALUES ('', $1), ('eve ', $2)) u (prefix, uploader)`, me.ID, eve.ID)
+	for visible := false; !visible; time.Sleep(20 * time.Millisecond) { // VACUUM only marks what is on the disk, and a test database can be late with that
+		dbtest.AsOwner(t, db, "VACUUM ANALYZE submissions")
+		if err := db.QueryRow(t.Context(), "SELECT relallvisible = relpages FROM pg_class WHERE relname = 'submissions'").Scan(&visible); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := db.Config()
+	cfg.MaxConns = 1 // which can say what it has read
+	one, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer one.Close()
+	read := func() (n int) {
+		t.Helper()
+		if _, err := one.Exec(t.Context(), "SELECT pg_stat_force_next_flush()"); err != nil {
+			t.Fatal(err)
+		}
+		if err := one.QueryRow(t.Context(), "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_user_tables WHERE relname = 'submissions'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	red := []Limit{{Groups: []string{"red"}}}
+	own := me.WithoutRights().WithScope(nil, SubmissionsReadOwn)
+	for name, tt := range map[string]struct {
+		User
+		whose, want string
+		all         bool // reads all, because the index does not know the groups
+	}{
+		"uploader":                   {own, me.ID, "1 red, 2 blue, 3 red", false},
+		"releaser":                   {own.WithScope(nil, SubmissionsRead, SubmissionsRelease), me.ID, "1 red, 2 blue, 3 red", false},
+		"releaser with a limit":      {own.WithScope(red, SubmissionsRead, SubmissionsRelease), me.ID, "1 red, 2 blue, 3 red", false},
+		"only what a limit includes": {me.WithoutRights().WithScope(red, SubmissionsRead), me.ID, "1 red, 3 red", true},
+		"somebody else":              {own, eve.ID, "", true},
+		"somebody else, for a releaser with a limit": {own.WithScope(red, SubmissionsRead, SubmissionsRelease), eve.ID, "eve 1 red, eve 3 red", true},
+	} {
+		for _, oldest := range []bool{true, false} {
+			list := func(limit int) string {
+				t.Helper()
+				all, err := (&submission.Submissions{DB: one}).List(t.Context(), tt.User, submission.Filter{Uploader: tt.whose, Current: new(true), OldestFirst: oldest}, nil, limit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ids []string
+				for _, s := range all {
+					ids = append(ids, s.ID)
+				}
+				if !oldest {
+					slices.Reverse(ids)
+				}
+				return strings.Join(ids, ", ")
+			}
+			before := read()
+			got := list(51)
+			if n := read() - before; got != tt.want || n > 20 && !tt.all {
+				t.Errorf("%s, oldest first %t: %q after reading %d files, want %q", name, oldest, got, n, tt.want)
+			}
+			// One that the user can't see must not take the place of another one: a short page is the last.
+			if page := list(2); strings.Count(page, ",") != min(1, strings.Count(tt.want, ",")) {
+				t.Errorf("%s, oldest first %t: a page of two has %q", name, oldest, page)
+			}
+		}
 	}
 }
