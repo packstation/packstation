@@ -299,6 +299,39 @@ func TestDirectoryThatAnswersLater(t *testing.T) {
 	}
 }
 
+// Nobody has to send a request for that.
+func TestUsersWhoAreResponsibleAreChecked(t *testing.T) {
+	db := dbtest.New(t)
+	d := newDirectoryTest(t, db, &network{ids: map[string]string{"ldaps://a": "d1", "ldaps://b": "d1"}, read: directory.ErrNotFound})
+	if err := d.sources(t.Context(), "d1"); err != nil {
+		t.Fatal(err)
+	}
+	signedIn(t, db, "d1")
+	by := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		var jane string
+		if err := tx.QueryRow(t.Context(), "SELECT id FROM users WHERE subject = 'jane'").Scan(&jane); err != nil {
+			return err
+		}
+		a, err := access.AddService(t.Context(), tx, "builds", "", access.Limit{Users: []string{jane}}, by)
+		if err != nil {
+			return err
+		}
+		_, _, err = access.AddToken(t.Context(), tx, a.ID, access.NewToken{Name: "ci", Destination: access.Central, ExpiresAt: time.Now().Add(time.Hour)}, by)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d.begin(t)
+	d.wait(t, "jane has left", func() bool {
+		var left bool
+		if err := db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM directory_users WHERE state = 'not_found')").Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		return left
+	})
+}
+
 func TestAWrongBaseDN(t *testing.T) {
 	db := dbtest.New(t)
 	both := map[string]string{"ldaps://a": "d1", "ldaps://b": "d1"}

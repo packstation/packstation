@@ -88,6 +88,27 @@ func ReadLookup(ctx context.Context, db querier, user string) (l LastLookup, err
 	return l, nil
 }
 
+// ResponsibleToAsk returns the users of the directory source who are named as responsible for a service account with a valid
+// token, and whose last lookup is older than age. After a change of the clock, its real age is not known. The order is random, so
+// that the same users are not always the last ones.
+func ResponsibleToAsk(ctx context.Context, db querier, source string, age time.Duration) ([]string, error) {
+	rows, err := db.Query(ctx, `
+		SELECT w.id FROM users w LEFT JOIN directory_users d ON d.user_id = w.id
+		WHERE w.issuer = $1 AND `+UserInUse+`
+			AND (d.looked_at IS NULL OR d.looked_at NOT BETWEEN clock_timestamp() - make_interval(secs => $2) AND clock_timestamp())
+			AND w.id IN (SELECT unnest(a.responsible_users) FROM service_accounts a
+				WHERE EXISTS (SELECT FROM service_tokens t WHERE t.user_id = a.user_id AND t.revoked_at IS NULL AND t.expires_at > clock_timestamp()))
+		ORDER BY random()`, source, age.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("read who is responsible: %w", err)
+	}
+	users, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("read who is responsible: %w", err)
+	}
+	return users, nil
+}
+
 // Newcomer is what Packstation knows about somebody who signs in with a directory.
 type Newcomer struct {
 	ID, Name  string    // of the user, empty if this is the first sign-in

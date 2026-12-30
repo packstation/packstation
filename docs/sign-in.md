@@ -303,6 +303,8 @@ Which groups count depends on the type of the directory:
 
 Packstation reads users and their groups again every 5 minutes while they use it. When a user is removed or disabled, expires, or changes the password, their sessions end.
 
+Once a day, Packstation also checks each user who is responsible for a [service account](#service-accounts) with a valid token, even if the user doesn't use Packstation any more. This doesn't include members of a responsible group.
+
 - **Disabled users:** only Active Directory has a common attribute for them. For other servers, exclude them with `userFilter`, for example `(!(employeeType=disabled))`.
 - **Changed passwords:** with OpenLDAP, this needs the overlay `ppolicy`. Without it, sessions continue after a password change.
 - **Several domain controllers:** a change can take some minutes to reach all of them.
