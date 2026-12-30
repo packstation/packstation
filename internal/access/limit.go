@@ -208,7 +208,8 @@ func (u User) ShowLimits(ctx context.Context, db querier) ([]ShownLimit, error) 
 type File struct {
 	Uploader       string   // user ID
 	UploaderGroups []string // at the time of the upload
-	// Who is responsible for a service account that uploaded the file: at the time of the upload, or now.
+	// Who is responsible for a service account that uploaded the file: at the time of the upload, or now, or before with a token
+	// that was still valid, see former.
 	ResponsibleGroups, ResponsibleUsers []string
 	ResponsibleSources                  []string // prefixes of the providers that these groups are from
 	SourceAway, Unconfirmed             bool     // see Away
@@ -217,11 +218,16 @@ type File struct {
 }
 
 // ResponsibleColumns selects the ResponsibleGroups, ResponsibleUsers, ResponsibleSources, SourceAway, Unconfirmed and Origins of a File, for a submission s with JoinAccount.
-var ResponsibleColumns = "s.responsible_groups || " + ofAccount("responsible_groups") + ", s.responsible_users || " + ofAccount("responsible_users") + ", " +
-	"ARRAY(SELECT " + sourceOf("g") + directoryGroups + "), " + sourceAway + ", " + unconfirmed + ", " + origins
+var ResponsibleColumns = responsibleGroups + " || " + former("group_name") + ", s.responsible_users || " + ofAccount("responsible_users") + " || " + former("user_id") + ", " +
+	"ARRAY(SELECT " + sourceOf("g") + directoryGroups(responsibleGroups+" || "+former("group_name")) + "), " + sourceAway + ", " + unconfirmed + ", " + origins
 
-// directoryGroups selects from the responsible groups g of a submission s that are not groups of Packstation.
-var directoryGroups = " FROM unnest(s.responsible_groups || " + ofAccount("responsible_groups") + ") g WHERE NOT starts_with(g, 'local:')"
+// responsibleGroups are those of a submission s at the time of the upload, or now.
+var responsibleGroups = "s.responsible_groups || " + ofAccount("responsible_groups")
+
+// directoryGroups selects those groups g that are not groups of Packstation.
+func directoryGroups(groups string) string {
+	return " FROM unnest(" + groups + ") g WHERE NOT starts_with(g, 'local:')"
+}
 
 // ReadFile returns what the rights for a submission depend on.
 func ReadFile(ctx context.Context, db querier, submission string) (File, error) {
@@ -360,12 +366,18 @@ func (u User) WhereReleasableJoined(args pgx.NamedArgs) string {
 	}
 	p := u.all()
 	args["access_users"], args["access_groups"] = p.users, p.groups
+	removed := "(f.user_id = ANY (@access_users::text[]) OR f.group_name = ANY (@access_groups::text[])"
+	if len(p.unknown) > 0 {
+		removed += " OR NOT starts_with(f.group_name, 'local:') AND " + sourceOf("f.group_name") + " = ANY (@access_unknown::text[])"
+	}
+	removed += ")"
 	others := "NOT " + away + ` AND NOT (
 		s.uploader = ANY (@access_users::text[]) OR s.responsible_users && @access_users::text[] OR s.responsible_groups && @access_groups::text[]
-		OR ` + ofAccount("responsible_users") + ` && @access_users::text[] OR ` + ofAccount("responsible_groups") + ` && @access_groups::text[]` // that they are not own uploads
+		OR ` + ofAccount("responsible_users") + ` && @access_users::text[] OR ` + ofAccount("responsible_groups") + ` && @access_groups::text[]
+		OR s.uploader = ANY (ARRAY(SELECT f.account FROM former_responsible f WHERE ` + removed + `)) AND EXISTS (SELECT` + formerOf + " AND " + removed + ")" // that they are not own uploads. The accounts are read once, and formerOf for each file
 	if len(p.unknown) > 0 {
 		args["access_unknown"] = p.unknown
-		others += " OR EXISTS (SELECT" + directoryGroups + " AND " + sourceOf("g") + " = ANY (@access_unknown::text[]))"
+		others += " OR EXISTS (SELECT" + directoryGroups(responsibleGroups) + " AND " + sourceOf("g") + " = ANY (@access_unknown::text[]))"
 	}
 	args["access_sources"] = u.sources
 	fits := noAddress

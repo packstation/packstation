@@ -159,6 +159,9 @@ func RemoveMember(ctx context.Context, tx pgx.Tx, group, member string, by audit
 	if err != nil {
 		return fmt.Errorf("remove member: %w", err)
 	}
+	if err := rememberMembers(ctx, tx, g.Name, m.ID); err != nil {
+		return fmt.Errorf("remove member: %w", err)
+	}
 	if _, err := tx.Exec(ctx, "DELETE FROM group_members WHERE id = $1", m.ID); err != nil {
 		return fmt.Errorf("remove member: %w", err)
 	}
@@ -229,6 +232,9 @@ func DeleteGroup(ctx context.Context, tx pgx.Tx, group string, inPolicy []string
 	}
 	members, err := Members(ctx, tx, []string{g.Name})
 	if err != nil {
+		return fmt.Errorf("delete group: %w", err)
+	}
+	if err := rememberMembers(ctx, tx, g.Name, ""); err != nil {
 		return fmt.Errorf("delete group: %w", err)
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM group_members WHERE group_name = $1", g.Name); err != nil {

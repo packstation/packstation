@@ -244,6 +244,9 @@ func ChangeService(ctx context.Context, tx pgx.Tx, user string, c ServiceChange,
 	if err == nil && c.Responsible != nil {
 		if err = checkResponsible(ctx, tx, *c.Responsible); err == nil {
 			groups, users := c.Responsible.columns()
+			if err = rememberRemoved(ctx, tx, user, groups, users); err != nil {
+				return ServiceAccount{}, fmt.Errorf("change service account: %w", err)
+			}
 			var tag pgconn.CommandTag // the same again changes nothing, so that a script does not end a confirmation
 			tag, err = tx.Exec(ctx, "UPDATE service_accounts SET responsible_groups = $2, responsible_users = $3 WHERE user_id = $1 AND (responsible_groups, responsible_users) IS DISTINCT FROM ($2, $3)", user, groups, users)
 			if err == nil && tag.RowsAffected() > 0 {
@@ -356,7 +359,8 @@ func AddToken(ctx context.Context, tx pgx.Tx, user string, n NewToken, by audit.
 	}
 	token := id.New("tok")
 	_, err = tx.Exec(ctx, `
-		INSERT INTO service_tokens (id, user_id, name, hash, destination, networks, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())`,
+		INSERT INTO service_tokens (id, user_id, name, hash, destination, networks, expires_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, greatest(clock_timestamp(), (SELECT max(removed_at) FROM former_responsible WHERE account = $2) + interval '1 microsecond'))`, // also if the clock has stepped back
 		token, user, n.Name, tokenHash(value), n.Destination, networks, n.ExpiresAt)
 	if err != nil {
 		return ServiceToken{}, "", fmt.Errorf("add token: %w", err)

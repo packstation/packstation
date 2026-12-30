@@ -8,7 +8,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO {{user}};
 GRANT INSERT ON
     sources, users, user_addresses, groups, group_members, roles, grants, policy_versions, form_versions, approval_form_versions, submissions, objects, jobs, evidence, evaluations,
     evaluation_evidence, authorizations, releases, audit_events, audit_export, idempotency_keys,
-    sessions, service_accounts, service_tokens, local_users, components, join_tokens,
+    sessions, service_accounts, service_tokens, former_responsible, local_users, components, join_tokens,
     directory_attempts, directory_users, search_accounts, refused_contents
 TO {{user}};
 
@@ -30,6 +30,7 @@ GRANT UPDATE (quiet, refused_at, salt, hash_byte) ON search_accounts TO {{user}}
 GRANT UPDATE (looked_at, state, password_changed_at) ON directory_users TO {{user}};
 GRANT UPDATE (description, responsible_groups, responsible_users, disabled_at, confirmed_at, move_confirmed_at) ON service_accounts TO {{user}};
 GRANT UPDATE (revoked_at, used_at, used_from) ON service_tokens TO {{user}};
+GRANT UPDATE (removed_at) ON former_responsible TO {{user}};
 GRANT UPDATE (removed_at, joined_at, certificates, certificate_expires_at, refused_at, used_at, used_from, said) ON components TO {{user}};
 GRANT UPDATE (used_at, replaced_at) ON join_tokens TO {{user}};
 
