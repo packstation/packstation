@@ -68,9 +68,24 @@ See [contrib/kind](https://github.com/packstation/packstation/tree/main/contrib/
 make test-db PKG=./internal/access
 ```
 
+## Rules
+
+A change must not break these. The last column shows the test that fails, or the code that prevents it.
+
+| Rule | Checked by |
+|---|---|
+| A file in quarantine can't be downloaded | [`TestAFileInQuarantineCannotBeRead`](../test/acceptance/content_test.go) |
+| A policy rule releases only files that every required scanner reports as clean. A releaser can release suspicious and incompletely scanned files if the policy allows it, but never malware. | [`TestNoPolicyReleasesMalware`](../test/acceptance/release_test.go), [`TestAFileWithoutACleanScanIsNeverReleased`](../test/acceptance/release_test.go), [`TestEveryRequiredScannerHasToAnswer`](../internal/inspection/inspection_test.go) |
+| The state of a file changes only in [workflow](../internal/workflow), and only along the listed steps | [`TestOnlyTheListedChanges`](../internal/workflow/workflow_test.go). A second place that changes the column `state` is not detected, so review it. |
+| A change and its audit event are saved in one transaction | [`TestChangeAndEventAreSavedTogether`](../internal/audit/audit_test.go), [`TestMoveIsUndoneWithoutItsEvent`](../internal/workflow/workflow_test.go) |
+| Central can't change or delete audit events | [grants.sql](../internal/database/grants.sql), [`TestAuditEventsCannotBeChanged`](../internal/database/database_test.go) |
+| Central has only the listed rights in the database | [`TestRightsOfTheServer`](../internal/database/database_test.go). A new column that Central updates needs a line in `grants.sql`. |
+| The API and `api/openapi.yaml` are the same | [`TestServerHasTheRoutesOfTheContract`](../internal/server/contract_test.go), [`TestResponsesMatchTheContract`](../internal/server/contract_test.go) |
+| The worker and Central both check each result, because a crafted file could take over the scanner | In the worker: [`TestResults`](../internal/httpscanner/httpscanner_test.go). In Central: `wrongIn` in [internal/server/jobs.go](../internal/server/jobs.go), tested by [`TestWrongResults`](../internal/server/jobs_test.go) |
+
 ## Acceptance tests
 
-The tests in `test/acceptance` check the security rules of Packstation through the API, for example that a file cannot be downloaded before it is released.
+The tests in [test/acceptance](../test/acceptance) check the security rules of Packstation through the API, for example that a file cannot be downloaded before it is released.
 
 Tests for endpoints that are not implemented yet are skipped. To make them fail instead:
 

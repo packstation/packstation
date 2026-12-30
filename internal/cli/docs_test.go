@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The page about the architecture is for people who have never seen this code. What it names has to be there.
+// The page about the architecture and the rules are for people who have never seen this code. What they name has to be there.
 func TestArchitecturePage(t *testing.T) {
 	read := func(path string) string {
 		b, err := os.ReadFile(path) //nolint:gosec // our own files
@@ -30,23 +30,18 @@ func TestArchitecturePage(t *testing.T) {
 		}
 	}
 
-	var tests strings.Builder
-	for _, pattern := range []string{"../*/*_test.go", "../../test/*/*_test.go"} {
-		files, err := filepath.Glob(pattern)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, f := range files {
-			tests.WriteString(read(f))
-		}
+	rules := read("../../docs/development.md")
+	links := regexp.MustCompile("\\[`(Test[A-Z][A-Za-z]+)`\\]\\(([^)]+)\\)").FindAllStringSubmatch(rules, -1)
+	if named := strings.Count(rules, "`Test"); named == 0 || len(links) != named {
+		t.Errorf("%d of %d tests in the rules have a link", len(links), named)
 	}
-	for _, m := range regexp.MustCompile("`(Test[A-Z][A-Za-z]+)`").FindAllStringSubmatch(page, -1) {
-		if !strings.Contains(tests.String(), "\nfunc "+m[1]+"(") {
-			t.Errorf("there is no test %s", m[1])
+	for _, m := range links {
+		if !strings.Contains(read(filepath.Join("../../docs", m[2])), "\nfunc "+m[1]+"(") {
+			t.Errorf("%s has no test %s", m[2], m[1])
 		}
 	}
 	// The build of the site checks links between the pages, but not these.
-	for path, text := range map[string]string{"../../docs": page, "../..": read("../../AGENTS.md")} {
+	for path, text := range map[string]string{"../../docs": page + rules, "../..": read("../../AGENTS.md")} {
 		for _, m := range regexp.MustCompile(`\]\(([^):#]+)[)#]`).FindAllStringSubmatch(text, -1) {
 			if _, err := os.Stat(filepath.Join(path, m[1])); err != nil {
 				t.Error(err)

@@ -2,7 +2,7 @@
 
 Packstation is a secure file gateway in Go: upload, quarantine, scan, release, download. One binary runs as Central (`serve`), `worker` or `gate`.
 
-**Read first:** [docs/architecture.md](docs/architecture.md). It shows the services, the packages, the rules that a change must not break, and one change from start to end. Each package in `internal` starts with a comment about its task.
+**Read first:** [docs/architecture.md](docs/architecture.md). It shows the services, the packages, and one change from start to end. The rules that a change must not break are in [docs/development.md](docs/development.md#rules). Each package in `internal` starts with a comment about its task.
 
 ## Commands
 
