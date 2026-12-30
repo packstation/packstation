@@ -281,7 +281,7 @@ Both requests require the `admin` role.
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8080/api/v1/directory-test -d '{"source": "default", "username": "ada"}' | jq
+  https://packstation.example.org/api/v1/directory-test -d '{"source": "default", "username": "ada"}' | jq
 ```
 
 - `problems` lists everything that prevents the sign-in, for example `disabled` or `blocked`. If it is empty, the user can sign in with the correct password, unless `failed_sign_ins` shows too many wrong ones.
@@ -364,7 +364,7 @@ Local users sign in with a username and a password, then with a code from an aut
 
 If an identity provider is configured too, the sign-in page has both: a button for each provider and a form for local users. With an [LDAP directory](#ldap), users select the directory or **Local user** above the form.
 
-If you have an identity provider, use it for everyone who has an account there. When a person leaves, you only need to block them there. Local users have to be blocked in Packstation.
+If you have an identity provider, use it for everyone who has an account there. Local users have to be blocked in Packstation when they leave. See [When a user leaves](#when-a-user-leaves).
 
 ### Turn on local users
 
@@ -481,7 +481,7 @@ Create a service account for automation, such as a CI job that uploads files. It
 
     ```bash
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      http://127.0.0.1:8080/api/v1/service-accounts \
+      https://packstation.example.org/api/v1/service-accounts \
       -d '{"name": "build-server", "responsible": {"groups": ["build-team"]}}' | jq
     ```
 
@@ -489,7 +489,7 @@ Create a service account for automation, such as a CI job that uploads files. It
 
     ```bash
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      http://127.0.0.1:8080/api/v1/service-accounts/usr_7Qk2mX9aLr4T/tokens \
+      https://packstation.example.org/api/v1/service-accounts/usr_7Qk2mX9aLr4T/tokens \
       -d '{"name": "nightly", "networks": ["10.20.0.0/16"]}' | jq
     ```
 
@@ -519,7 +519,7 @@ A block takes effect at once for every kind of user, also with a valid token or 
 
 ```bash
 curl -s -X PATCH -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8080/api/v1/users/usr_7Qk2mX9aLr4T -d '{"blocked": true}' | jq
+  https://packstation.example.org/api/v1/users/usr_7Qk2mX9aLr4T -d '{"blocked": true}' | jq
 ```
 
 **On the host,** for example if no admin can sign in or an admin account is misused. Admins cannot undo this block in the browser or with the API:
@@ -531,6 +531,32 @@ packstation block-user ada@example.org
 The user can be an email address, a Packstation user ID, the username of a local user, or the user ID of the provider. For users of an LDAP directory, the last one is the permanent ID of their entry, not their username. A Packstation user ID always takes precedence. If the value matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to undo any block.
 
 After a block is undone, the user has to sign in again in the browser.
+
+### When a user leaves
+
+Block the user in Packstation too, not only at your identity provider or in your LDAP directory. If the user has several accounts, block each of them. Without a block, access ends later:
+
+| Sign-in | Access ends |
+|---|---|
+| Identity provider, in the browser | When the access token expires and the provider rejects the refresh, after 12 hours at the latest ([`auth.session.max`](configuration.md#sign-in)) |
+| Identity provider, with an access token | When the token expires |
+| LDAP directory | After about 5 minutes, or after up to one hour during an outage of the directory |
+| Local user | Only after a block |
+
+A running download of a user of an identity provider also continues until it is complete, for up to 12 hours. After a block, it ends within a minute.
+
+If Keycloak gets its users from LDAP, also set its [cache policy](#notes-for-some-providers).
+
+**Replace the tokens of service accounts** that the user had access to. A block of the user doesn't revoke them:
+
+1. **Change who is responsible.** Open the account in **Administration > Service accounts**, select **Edit**, and remove the user from the responsible users.
+2. **Create a new token** and use it in your jobs.
+3. **Revoke the old tokens.**
+
+The list of service accounts shows **Responsible user can't sign in** if a responsible user is blocked, or if their account in the LDAP directory was removed or disabled, or has expired. Packstation checks the directory [once a day](#changes-in-the-directory). The warning disappears after step 1, even if the old tokens are still valid. It doesn't appear for:
+
+- Users who were removed or disabled at an identity provider, until you block them in Packstation.
+- Members of a responsible group.
 
 ### Accounts with the same email address
 
@@ -605,9 +631,9 @@ The new provider can use other group names. A group that is responsible for a se
 
 ```bash
 curl -s -H "Authorization: Bearer $token" \
-  http://127.0.0.1:8080/api/v1/service-accounts/usr_7Qk2mX9aLr4T/confirmation | jq
+  https://packstation.example.org/api/v1/service-accounts/usr_7Qk2mX9aLr4T/confirmation | jq
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8080/api/v1/service-accounts/usr_7Qk2mX9aLr4T/confirm \
+  https://packstation.example.org/api/v1/service-accounts/usr_7Qk2mX9aLr4T/confirm \
   -d '{"version": "..."}' | jq
 ```
 
