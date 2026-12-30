@@ -248,6 +248,7 @@ form[inert] { animation: locked 0s 300ms forwards; }
 .t-closed { color: var(--color-muted); }
 .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); }
 .tag { display: inline-block; padding: 0 var(--space-2xs); border: 1px solid var(--color-outline); border-radius: var(--radius); font-size: var(--text-xs); font-weight: 400; color: var(--color-text); overflow-wrap: break-word; max-width: 100%; }
+.tag span::before { content: '\200B' / ''; } /* an address breaks here first. It is not copied, and not read out */
 
 /* Notices: outlined in the state's colour, their text is not. */
 .notice { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-2xs) var(--space-sm); padding: var(--space-md); border: 1px solid currentColor; }

@@ -41,7 +41,7 @@
 
 {{define "logo"}}<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M2 4h24v6h-4V8H6v16h16v-2h4v6H2z"/><path class="package" d="M20 12h8v8h-8z"/></svg><span>Packstation</span>{{end}}
 
-{{define "mark"}}{{with .}}{{with .Mark}} <span class="tag">{{.}}</span>{{end}}{{end}}{{end}}
+{{define "mark"}}{{with .}}{{with .Mark}} <span class="tag">{{range $i, $part := breaks .}}{{if $i}}<span>{{$part}}</span>{{else}}{{$part}}{{end}}{{end}}</span>{{end}}{{end}}{{end}}
 
 {{define "icon"}}<svg class="icon{{if or (eq . "busy") (eq . "soon")}} {{.}}{{end}}" viewBox="0 0 16 16" aria-hidden="true">
 {{- if eq . "down"}}<path d="m4 6 4 4 4-4"/>
