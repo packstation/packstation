@@ -13,6 +13,10 @@ For the steps in the admin console of Keycloak, see [Keycloak](#notes-for-some-p
 3. **Add the groups of the user** to the access token, in the claim `groups`. For another claim, set `auth.oidc.groupsClaim`. Configure the provider to always send the claim, with an empty list for a user or client without groups. See [Tokens without groups](#tokens-without-groups).
 
     Packstation identifies a group only by its name in the token. Make sure that two different groups never have the same name there, otherwise the members of one get the roles and files of the other.
+
+    Use groups that are made only for Packstation, for example `packstation-admins` and `packstation-releasers`, and grant the roles to the same names. The group of a department can be renamed, for example after a reorganization.
+
+    If you rename a group at the provider, its members lose its roles and files in Packstation. Grant the roles to the new name, and remove those of the old name. Otherwise a group that gets the old name later has them. It can also download the files that were released to the old name.
 4. **Use a short token lifetime,** for example 10 minutes. Tokens stay valid until they expire, even if the user is removed at the provider.
 5. **Configure the provider** in `packstation.yaml`:
 
@@ -23,7 +27,10 @@ For the steps in the admin console of Keycloak, see [Keycloak](#notes-for-some-p
         apiAudiences: [packstation]
     ```
 
-6. **Check the result.** Request `/api/v1/me` with a token. If `groups` is empty, the token does not contain the claim.
+6. **Add the claims** `preferred_username`, `name` and `email` to the access token, if they are missing. Packstation shows the username and the name so that people can be found and told apart. They give no rights, because they can change and be given to somebody else.
+
+    If a provider sends no `preferred_username`, Packstation shows the part of the email address before the `@`, for example `ada`. If another user of this provider has it already, it shows `ada@e***.org` instead of `ada@example.org`.
+7. **Check the result.** Request `/api/v1/me` with a token. If `groups` is empty, the token does not contain the claim.
 
 See [Configuration](configuration.md#sign-in) for all settings.
 
@@ -182,7 +189,7 @@ If the issuer or the prefix doesn't match the database, or if Packstation alread
 
 **An outage** of one provider doesn't affect the others.
 
-**Users can have the same name** at two providers. With several providers, or a provider and an LDAP directory, the pages show the `name` of the source next to each user. They show the issuer if `name` isn't set or the provider isn't configured any more. The API returns the issuer in `source`.
+**Users can have the same name or username** at two providers. With several providers, or a provider and an LDAP directory, the pages show the `name` of the source next to each user. They show the issuer if `name` isn't set or the provider isn't configured any more. The API returns the issuer in `source`.
 
 ### Users with accounts at several providers
 
@@ -540,7 +547,7 @@ curl -s -X PATCH -H "Authorization: Bearer $token" -H 'Content-Type: application
 packstation block-user ada@example.org
 ```
 
-The user can be an email address, a Packstation user ID, the username of a local user, or the user ID of the provider. For users of an LDAP directory, the last one is the permanent ID of their entry, not their username. A Packstation user ID always takes precedence. If the value matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to undo any block.
+The user can be a username, an email address, a Packstation user ID, or the user ID of the provider. For users of an LDAP directory, the last one is the permanent ID of their entry. A Packstation user ID always takes precedence. If the value matches several users, the command lists them and changes nothing. Use `packstation unblock-user` to undo any block.
 
 After a block is undone, the user has to sign in again in the browser.
 

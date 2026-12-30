@@ -121,9 +121,11 @@ func TestVerify(t *testing.T) {
 		"only what is required": {nil, Token{Subject: "ada"}, ""},
 		"everything": {
 			map[string]any{"name": "Ada", "preferred_username": "al", "email": "a@x", "groups": []string{"b", "a", "b", ""}, "client_id": "cli", "azp": "other"},
-			Token{Subject: "ada", Name: "Ada", Email: "a@x", Groups: []string{"a", "b"}, ClientID: "cli"}, "",
+			Token{Subject: "ada", Name: "Ada", Username: "al", Email: "a@x", Groups: []string{"a", "b"}, ClientID: "cli"}, "",
 		},
-		"other names for the same things": {map[string]any{"preferred_username": "al", "azp": "cli"}, Token{Subject: "ada", Name: "al", ClientID: "cli"}, ""},
+		"other names for the same things": {map[string]any{"preferred_username": "al", "azp": "cli"}, Token{Subject: "ada", Name: "al", Username: "al", ClientID: "cli"}, ""},
+		"a username that is not text":     {map[string]any{"name": "Ada", "preferred_username": 7}, Token{Subject: "ada", Name: "Ada"}, ""},
+		"a username with a zero":          {map[string]any{"name": "Ada", "preferred_username": "a\x00"}, Token{Subject: "ada", Name: "Ada"}, ""},
 		"the second audience":             {map[string]any{"aud": []string{"mail", "ci"}}, Token{Subject: "ada"}, ""},
 		"one group as text":               {map[string]any{"groups": "a"}, Token{Subject: "ada", Groups: []string{"a"}}, ""},
 		"groups of another kind":          {map[string]any{"groups": map[string]string{"a": "b"}}, Token{Subject: "ada"}, ""},
@@ -134,9 +136,9 @@ func TestVerify(t *testing.T) {
 		"only groups of Packstation":      {map[string]any{"groups": []string{"local:x"}}, Token{Subject: "ada", Groups: []string{}}, ""},
 		"a group nobody can store":        {map[string]any{"groups": []string{"a", "b\x00", strings.Repeat("x", 256)}}, Token{Subject: "ada", Groups: []string{"a"}}, ""},
 
-		"a long name and email are cut": {
-			map[string]any{"name": strings.Repeat("\u00e4", 256), "email": strings.Repeat("e", 256), "groups": []string{strings.Repeat("\u00e4", 255)}},
-			Token{Subject: "ada", Name: strings.Repeat("\u00e4", 255), Email: strings.Repeat("e", 255), Groups: []string{strings.Repeat("\u00e4", 255)}}, "",
+		"a long name, username and email are cut": {
+			map[string]any{"name": strings.Repeat("\u00e4", 256), "preferred_username": strings.Repeat("u", 256), "email": strings.Repeat("e", 256), "groups": []string{strings.Repeat("\u00e4", 255)}},
+			Token{Subject: "ada", Name: strings.Repeat("\u00e4", 255), Username: strings.Repeat("u", 255), Email: strings.Repeat("e", 255), Groups: []string{strings.Repeat("\u00e4", 255)}}, "",
 		},
 		"a group of Packstation": {map[string]any{"groups": []string{"local:staff", "local", "local:", "LOCAL:x", " \t\u00a0local:x", "Service:x", "ldap:x", " LDAP:x", "ldap", "ldaps:x"}}, Token{Subject: "ada", Groups: []string{"ldap", "ldaps:x", "local"}}, ""},
 		"the longest user ID":    {map[string]any{"sub": strings.Repeat("\u00e4", 255)}, Token{Subject: strings.Repeat("\u00e4", 255)}, ""},

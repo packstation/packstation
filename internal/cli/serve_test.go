@@ -1071,9 +1071,11 @@ func TestHostCommands(t *testing.T) {
 		{"grant --role releaser --group staff --uploads-from-user usr_X", "users[0]: there is no such user", false},
 		{"grant --role releaser --group staff --uploads-from-group=", "1 to 255 characters", false},
 		{"block-user ada", "no user", false},
-		{"!INSERT INTO users (id, issuer, subject, name, email) VALUES ('usr_1', 'i', 'ada', E'Ada\\x1b[2J', 'a@x'), ('usr_2', 'i', 'eve', 'Eve', 'a@x')", "", true},
-		{"block-user a@x", `usr_2 source="i" name="Eve" subject="eve" email="a@x"`, false},
-		{"block-user ada", `blocked usr_1 source="i" name="Ada\x1b[2J" subject="ada" email="a@x"`, true},
+		{"!INSERT INTO users (id, issuer, subject, name, username, email) VALUES ('usr_1', 'i', 'ada', E'Ada\\x1b[2J', NULL, 'a@x'), ('usr_2', 'i', 'eve', 'Eve', 'eve.x', 'a@x')", "", true},
+		{"block-user a@x", `usr_2 source="i" username="eve.x" name="Eve" subject="eve" email="a@x"`, false},
+		{"block-user EVE.X", `blocked usr_2 source="i" username="eve.x" name="Eve" subject="eve" email="a@x"`, true},
+		{"unblock-user eve.x", `unblocked usr_2 source="i" username="eve.x"`, true},
+		{"block-user ada", `blocked usr_1 source="i" username="" name="Ada\x1b[2J" subject="ada" email="a@x"`, true},
 		{"unblock-user usr_1", "unblocked usr_1", true},
 		{"move-sign-in https://a", "accepts 2 arg", false},
 		{"move-sign-in https://a sso.example", `"sso.example" is not a URL`, false},
@@ -1142,7 +1144,7 @@ func TestHostCommands(t *testing.T) {
 	}
 	var events string
 	err = conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', actor_type, actor_name, action), ', ' ORDER BY seq) FROM audit_events").Scan(&events)
-	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim user.block, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock, operator kim identity_provider.move, operator kim identity_provider.replace, operator kim identity_provider.replace, operator kim identity_provider.move, operator kim release.revoke"; err != nil || events != want {
+	if want := "operator kim grant.create, operator kim policy.save, operator kim local_user.create, operator kim grant.create, operator kim local_user.setup_code, operator kim user.block, operator kim local_user.setup_code, operator kim grant.create, operator kim grant.create, operator kim grant.update, operator kim grant.update, operator kim grant.create, operator kim user.block, operator kim user.unblock, operator kim user.block, operator kim user.unblock, operator kim identity_provider.move, operator kim identity_provider.replace, operator kim identity_provider.replace, operator kim identity_provider.move, operator kim release.revoke"; err != nil || events != want {
 		t.Errorf("recorded %q, %v, want %q", events, err, want)
 	}
 }

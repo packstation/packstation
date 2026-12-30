@@ -57,10 +57,10 @@ curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v
 
 Use the `id` of a user and the `name` of a group. Users are only found after their first sign-in. If a user is missing, use one of their groups.
 
-With only the `submitter` role, the search for users returns at most 10 results and shows no email addresses. It searches names and usernames, and leaves out users whose name contains an `@`, because it can be their email address.
+With only the `submitter` role, the search for users returns at most 10 results and shows no email addresses. It searches usernames and names. If a name contains an `@`, it can be an email address: the search ignores it and shows the username instead. A username is always shown, even if it looks like an email address.
 
 > [!NOTE]
-> For admins: if uploaders find no users, the identity provider probably sends no names. Add the claim `name` to its access tokens. Without it, Packstation uses `preferred_username`, which can be an email address. A new name appears after the next sign-in of the user.
+> For admins: if uploaders find no users, the identity provider probably sends no names. Add the claims `name` and `preferred_username` to its access tokens. They appear after the next sign-in of the user.
 
 ## If an upload with the API fails
 

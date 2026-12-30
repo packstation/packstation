@@ -28,13 +28,13 @@ type Person struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`   // from the token, so it can be anything
 	Source string `json:"source"` // where they sign in, for a page that tells users with the same name apart
-	// Username is only for local users.
-	Username *string `json:"username,omitempty"`
+	// Username is for display and search only, like the name. Nil: not known.
+	Username *string `json:"username"`
 }
 
 // PersonColumns lists the columns for NewPerson of a table of users.
 func PersonColumns(table string) string {
-	return fmt.Sprintf("%[1]s.id, %[1]s.name, %[1]s.issuer, CASE WHEN %[1]s.issuer = 'local' THEN %[1]s.subject END", table)
+	return fmt.Sprintf("%[1]s.id, %[1]s.name, %[1]s.issuer, %[1]s.username", table)
 }
 
 // NewPerson makes a Person from the PersonColumns, or nil if there is none.

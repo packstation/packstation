@@ -567,7 +567,8 @@ func TestSearch(t *testing.T) {
 		if len(page) < 2 {
 			break
 		}
-		after = &UserPosition{ID: page[1].ID, Name: page[1].Name}
+		at := page[1].Position()
+		after = &at
 	}
 	if slices.Sort(all); strings.Join(all, " ") != "Abe_100% Bea Carl abel" { // Carl by the address
 		t.Errorf("page by page: %q", all)

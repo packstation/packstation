@@ -81,13 +81,16 @@ func (d *Directory) bases(c *conn) error {
 
 func (d *Directory) userAttributes() []string {
 	if d.ActiveDirectory {
-		return []string{"objectGUID", "objectSid", "userAccountControl", "accountExpires", "pwdLastSet", "msDS-ResultantPSO", d.NameAttribute, d.EmailAttribute}
+		return []string{"objectGUID", "objectSid", "userAccountControl", "accountExpires", "pwdLastSet", "msDS-ResultantPSO", d.NameAttribute, d.UsernameAttribute, d.EmailAttribute}
 	}
-	return []string{"entryUUID", "pwdChangedTime", "pwdReset", "pwdPolicySubentry", d.NameAttribute, d.EmailAttribute}
+	return []string{"entryUUID", "pwdChangedTime", "pwdReset", "pwdPolicySubentry", d.NameAttribute, d.UsernameAttribute, d.EmailAttribute}
 }
 
 func (d *Directory) user(e *ldap.Entry) (User, error) {
 	u := User{DN: e.DN, Name: e.GetEqualFoldAttributeValue(d.NameAttribute)}
+	if names := e.GetEqualFoldAttributeValues(d.UsernameAttribute); len(names) > 0 {
+		u.Username = slices.Min(names) // always the same one, see Emails
+	}
 	for _, v := range e.GetEqualFoldAttributeValues(d.EmailAttribute) {
 		if v != "" {
 			u.Emails = append(u.Emails, v)

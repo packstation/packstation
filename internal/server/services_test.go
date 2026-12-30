@@ -61,7 +61,7 @@ func TestServiceAccount(t *testing.T) {
 	}
 	seen := call(t, h, value, "GET", "/api/v1/events?result=refused", "")
 	expect(t, "with the role", seen, 200, "")
-	if e := seen.items()[0].(map[string]any); e["client_id"] != token || fmt.Sprint(e["actor"]) != fmt.Sprintf("map[id:%s name:build-server source:service type:user]", id) {
+	if e := seen.items()[0].(map[string]any); e["client_id"] != token || fmt.Sprint(e["actor"]) != fmt.Sprintf("map[id:%s name:build-server source:service type:user username:<nil>]", id) {
 		t.Errorf("event: %v", e)
 	}
 	expect(t, "no session", call(t, h, value, "GET", "/api/v1/session", ""), 404, "not_found")

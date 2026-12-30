@@ -113,7 +113,7 @@ type Uploads struct {
 // selectUploads reads the Uploads that two arrays name, or null if there is no limit.
 const selectUploads = `CASE WHEN %[1]s IS NOT NULL THEN jsonb_build_object(
 	'groups', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'display_name', display_name) ORDER BY name), '[]') FROM groups WHERE name = ANY (%[1]s)),
-	'users', (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', id, 'name', name, 'source', issuer, 'username', CASE WHEN issuer = 'local' THEN subject END)) ORDER BY name, id), '[]') FROM users WHERE id = ANY (%[2]s))) END`
+	'users', (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', id, 'name', name, 'source', issuer, 'username', username)) ORDER BY name, id), '[]') FROM users WHERE id = ANY (%[2]s))) END`
 
 func (u *Uploads) setKinds() {
 	if u == nil {

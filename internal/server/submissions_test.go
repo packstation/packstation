@@ -83,7 +83,7 @@ func TestCreateSubmission(t *testing.T) {
 	if a.body["state"] != "RECEIVING" || a.body["object"] != nil || a.body["release_id"] != nil || fmt.Sprint(a.body["requested_destinations"]) != "[central]" || fmt.Sprint(a.body["compliance"]) != "map[answers:[] form_version:form-1]" {
 		t.Errorf("created: %s", a.Body)
 	}
-	if u := a.body["uploader"].(map[string]any); u["name"] != "ada" || u["source"] != "i" || len(u) != 3 { // no email for the uploader
+	if u := a.body["uploader"].(map[string]any); u["name"] != "ada" || u["source"] != "i" || len(u) != 4 { // no email for the uploader
 		t.Errorf("uploader: %v", u)
 	}
 	audience := a.body["requested_audience"].(map[string]any)
@@ -101,7 +101,7 @@ func TestCreateSubmission(t *testing.T) {
 	if fmt.Sprint(read.body) != fmt.Sprint(a.body) {
 		t.Errorf("read: %s\ncreated: %s", read.Body, a.Body)
 	}
-	if u := call(t, h, "bob:leads", "GET", submissions+"/"+id, "").body["uploader"].(map[string]any); len(u) != 4 || u["email"] != nil || u["id"] != ada {
+	if u := call(t, h, "bob:leads", "GET", submissions+"/"+id, "").body["uploader"].(map[string]any); len(u) != 5 || u["email"] != nil || u["id"] != ada {
 		t.Errorf("uploader for a releaser: %v", u)
 	}
 	var n int
@@ -518,8 +518,8 @@ func TestSubmissionsUploadedBy(t *testing.T) {
 	}
 	for _, q := range []string{
 		"UPDATE users SET name = 'Ada Lovelace', email = 'Ada.L@mail.example.org' WHERE id = (SELECT uploader FROM submissions WHERE filename = 'ada')",
-		"UPDATE users SET name = 'Eve 100%' WHERE id = (SELECT uploader FROM submissions WHERE filename = 'eve')",
-		"INSERT INTO users (id, issuer, claim, subject, name) VALUES ('usr_liz', 'local', 'sub', 'e.smith', 'Liz'), ('usr_bot', 'service', 'sub', 'svc_1', 'Nightly build')",
+		"UPDATE users SET name = 'Eve 100%', username = 'E.Miller' WHERE id = (SELECT uploader FROM submissions WHERE filename = 'eve')",
+		"INSERT INTO users (id, issuer, claim, subject, username, name) VALUES ('usr_liz', 'local', 'sub', 'e.smith', 'e.smith', 'Liz'), ('usr_bot', 'service', 'sub', 'svc_1', NULL, 'Nightly build')",
 		"INSERT INTO groups (id, name, display_name, seen) VALUES ('grp_1', 'research/lab', 'Physics', true), ('grp_2', 'local:cats', NULL, true), ('grp_3', 'local:dogs', NULL, true)",
 		"UPDATE submissions SET uploader = 'usr_' || filename WHERE filename IN ('liz', 'bot')",
 		"UPDATE submissions SET uploader_groups = '{research/lab,local:everyone}' WHERE filename = 'ada'",
@@ -532,7 +532,7 @@ func TestSubmissionsUploadedBy(t *testing.T) {
 	expect(t, "limited releaser", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"some","uploads_from":{"groups":["staff"]}}`), 201, "")
 	for _, tt := range []struct{ who, text, want string }{
 		{admin, "LOVE", "ada"}, {admin, "a l", "ada"}, {admin, "0%", "eve"}, {admin, "%%", ""}, {admin, "__", ""},
-		{admin, "SMITH", "liz"}, {admin, "nightly", "bot"}, {admin, "svc_1", ""}, {admin, "usr_", ""},
+		{admin, "SMITH", "liz"}, {admin, "mill", "eve"}, {admin, "nightly", "bot"}, {admin, "svc_1", ""}, {admin, "usr_", ""},
 		{admin, "ada.l@MAIL.example.org", "ada"}, {admin, "ada.l@mail.example.or", ""}, {admin, "mail.example", ""}, {admin, "@mail.example.org", ""},
 		{admin, "rch/L", "ada"}, {admin, "physic", "ada"}, {admin, "staff", "eve"}, {admin, "research/lab", "ada"},
 		{admin, "cat", "eve"}, {admin, "cal", ""}, {admin, "local:", "liz eve"}, {admin, "Local:do", "liz"},

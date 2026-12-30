@@ -91,3 +91,32 @@ func TestEventNamesTheUsersInItsDetails(t *testing.T) {
 		}
 	}
 }
+
+// An event keeps the username from the time of the event. The people in its details have the one of today.
+func TestEventsKeepTheUsername(t *testing.T) {
+	s := newLocalSite(t)
+	if me := call(t, s, admin, "GET", "/api/v1/me", ""); me.body["username"] != nil || !strings.Contains(me.Body.String(), `"username":null`) {
+		t.Errorf("without a username: %s", me.Body)
+	}
+	root := text(call(t, s, admin, "GET", "/api/v1/me", ""), "id")
+	for _, username := range []string{"root.old", "root.new"} {
+		if _, err := s.db.Exec(t.Context(), "UPDATE users SET username = $2 WHERE id = $1", root, username); err != nil {
+			t.Fatal(err)
+		}
+		if me := call(t, s, admin, "GET", "/api/v1/me", ""); me.body["username"] != username {
+			t.Errorf("%s: %s", username, me.Body)
+		}
+		expect(t, "grant", call(t, s, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":"auditor","user_id":%q}`, root)), 201, "")
+		if _, err := s.db.Exec(t.Context(), "DELETE FROM grants WHERE user_id = $1", root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for _, item := range call(t, s, admin, "GET", "/api/v1/events?action=grant.create", "").items()[:2] {
+		e := item.(map[string]any)
+		got = append(got, fmt.Sprint(e["actor"].(map[string]any)["username"], " about ", e["about"].(map[string]any)["username"]))
+	}
+	if want := "root.new about root.new, root.old about root.new"; strings.Join(got, ", ") != want {
+		t.Errorf("the events show %q, want %q", got, want)
+	}
+}

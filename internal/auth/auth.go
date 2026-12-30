@@ -65,6 +65,7 @@ type Token struct {
 	Claim    string    // name of the user ID claim
 	Subject  string    // its value
 	Name     string    // empty if there is none
+	Username string    // empty if there is none. For display and search only: it can change or be given to somebody else.
 	Email    string    // empty if there is none
 	Emails   []string  // of a user of a directory, which can have several: all of them. Email is one of them.
 	Groups   []string  // with the prefix; nil if the token does not name them. That is not the same as an empty list.
@@ -216,7 +217,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 		return Token{}, errors.New("an ID token, not an access token")
 	}
 	token := Token{
-		Issuer: t.Issuer, Prefix: v.cfg.Prefix, Claim: v.cfg.UserIDClaim, Subject: text(v.cfg.UserIDClaim), Name: first("name", "preferred_username"), Email: text("email"),
+		Issuer: t.Issuer, Prefix: v.cfg.Prefix, Claim: v.cfg.UserIDClaim, Subject: text(v.cfg.UserIDClaim), Name: first("name", "preferred_username"), Username: text("preferred_username"), Email: text("email"),
 		ClientID: first("client_id", "azp", "cid", "appid"), IssuedAt: t.IssuedAt, Expires: t.Expiry,
 	}
 	if token.Subject == "" {
@@ -225,7 +226,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Token, error) {
 	if tooLong(token.Subject) || tooLong(token.ClientID) { // cut, they could be those of somebody else
 		return Token{}, fmt.Errorf("the user ID or the client ID has more than %d characters", MaxLength)
 	}
-	token.Name, token.Email = cut(token.Name), cut(token.Email)
+	token.Name, token.Username, token.Email = cut(token.Name), cut(token.Username), cut(token.Email)
 	token.Groups = slices.DeleteFunc(groups(claims[v.cfg.GroupsClaim]), func(g string) bool {
 		reserved := Reserved(g)
 		if reserved {

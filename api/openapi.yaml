@@ -460,9 +460,9 @@ paths:
       description: |
         Returns local users, service accounts, and users of the identity provider who have signed in at least once. To release a file to a user who hasn't signed in yet, use one of their groups.
 
-        - With `q`, the results are sorted by name.
+        - With `q`, matches in the username come first, then all others, each sorted by name. The first result is the user with exactly this username.
         - Without `q`, returns all users, sorted by `last_used_at`, newest first. Requires `access:manage`. The order can change between two pages, because users who send a request move to the top.
-        - With only `submissions:create`, `q` is required. It searches the name and the username, not the email address. The response contains at most 10 users without `email`, exact matches first, and has no next page. Service accounts, blocked users and users with an `@` in their name are left out.
+        - With only `submissions:create`, `q` is required. It searches the username and the name, not the email address. The response contains at most 10 users without `email`, exact matches first, and has no next page. Service accounts and blocked users are left out. A name with an `@` can be an email address: it is not searched, and `name` is the username instead. Without a username, the user is left out.
       x-permission: submissions:create or submissions:release or audit:read or access:manage
       parameters:
         - name: q
@@ -504,7 +504,7 @@ paths:
                             - type: object
                               required: [same_name]
                               properties:
-                                same_name: {type: boolean, description: "`true`: another user has the same name and `source`, and neither has a `username`. Ask the user which one is right. Blocked users don't count."}
+                                same_name: {type: boolean, description: "`true`: another user has the same `name` and `source`, and the `username` of this user is missing or the same. Ask the user which one is right. Blocked users don't count."}
                   next_cursor: {$ref: "#/components/schemas/NextCursor"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
@@ -3269,9 +3269,16 @@ components:
         - REVOKED
         - EXPIRED
 
+    ShownUsername:
+      type: [string, "null"]
+      description: |
+        The username at the source. `null` if it is not known, and for service accounts. For the identity provider, it is the claim `preferred_username` of the newest token that had one. If there was none, it is the part of the email address before the `@`, or with a hint of the domain (`ada@e***.org`) if another user has that already.
+
+        Only to show it. It can change, it can be given to another person later, and nothing guarantees that it is unique. Compare users by `id`. With `source`, it tells people with the same name apart.
+      examples: [alex.example]
     User:
       type: object
-      required: [id, name, source]
+      required: [id, name, source, username]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name:
@@ -3279,10 +3286,7 @@ components:
           description: Display name. It can change and is not unique; compare users by `id`.
           examples: [Alex Example]
         source: {$ref: "#/components/schemas/UserSource"}
-        username:
-          description: Only with the source `local`
-          allOf:
-            - $ref: "#/components/schemas/Username"
+        username: {$ref: "#/components/schemas/ShownUsername"}
     UserSource:
       type: string
       description: |
@@ -3528,10 +3532,7 @@ components:
         id: {$ref: "#/components/schemas/UserId"}
         name: {type: string}
         source: {$ref: "#/components/schemas/UserSource"}
-        username:
-          description: Only with the source `local`
-          allOf:
-            - $ref: "#/components/schemas/Username"
+        username: {$ref: "#/components/schemas/ShownUsername"}
         groups:
           type: array
           description: Your groups, from the sign-in and from Packstation. Groups of the LDAP directory are only here if an admin has added them.
@@ -3777,15 +3778,12 @@ components:
 
     FoundUser:
       type: object
-      required: [id, name, source, email]
+      required: [id, name, source, username, email]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name: {type: string}
         source: {$ref: "#/components/schemas/UserSource"}
-        username:
-          description: Only with the source `local`
-          allOf:
-            - $ref: "#/components/schemas/Username"
+        username: {$ref: "#/components/schemas/ShownUsername"}
         email: {type: [string, "null"], description: Tells people with the same name apart. It can change; use `id` in requests.}
 
     ListedUser:
@@ -3933,15 +3931,12 @@ components:
         filename: {type: string}
         uploader:
           type: object
-          required: [id, name, source]
+          required: [id, name, source, username]
           properties:
             id: {$ref: "#/components/schemas/UserId"}
             name: {type: string}
             source: {$ref: "#/components/schemas/UserSource"}
-            username:
-              description: Only with the source `local`
-              allOf:
-                - $ref: "#/components/schemas/Username"
+            username: {$ref: "#/components/schemas/ShownUsername"}
             email: {type: [string, "null"], description: To ask the uploader about the file. `null` if their token had none. Only with `submissions:read`.}
         uploader_groups:
           type: array
@@ -4617,7 +4612,7 @@ components:
         time: {type: string, format: date-time}
         actor:
           type: object
-          required: [type, id, name, source]
+          required: [type, id, name, username, source]
           properties:
             type:
               type: string
@@ -4625,6 +4620,7 @@ components:
               enum: [user, worker, substation, system, operator]
             id: {type: [string, "null"]}
             name: {type: [string, "null"]}
+            username: {type: [string, "null"], description: "The username of a user at the time of the event. `null` if it was not known, and for all others."}
             source:
               description: "`null` if the actor is not a user"
               oneOf:
@@ -4798,7 +4794,7 @@ components:
         state: RECEIVING
         state_reason: null
         filename: dataset.zip
-        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example, source: "https://sso.example.org"}
+        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example, username: alex.example, source: "https://sso.example.org"}
         uploader_groups: [{id: grp_7Fh2rT9cLm4J, name: staff, display_name: null, kind: directory}]
         object: null
         requested_audience: {uploader: true, users: [], groups: [{id: grp_3Pd8kV5wQx1B, name: research, display_name: Research, kind: directory}]}
@@ -4826,7 +4822,7 @@ components:
         state: PENDING_RELEASE
         state_reason: null
         filename: dataset.zip
-        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example, source: "https://sso.example.org", email: alex@example.org}
+        uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example, username: alex.example, source: "https://sso.example.org", email: alex@example.org}
         uploader_groups: [{id: grp_7Fh2rT9cLm4J, name: staff, display_name: null, kind: directory}]
         object:
           id: obj_3Wd8cN5eVb1H
@@ -4896,7 +4892,7 @@ components:
           - {id: change_ticket, label: Change ticket, help: For example CHG-2041, type: text, choices: null, required: true}
           - {id: export_control_checked, label: Export control checked, help: null, type: yes_no, choices: null, required: true}
         saved_at: "2026-01-01T09:00:00Z"
-        saved_by: {id: usr_6Mv3nT8hYs5K, name: Alex Example, source: "https://sso.example.org"}
+        saved_by: {id: usr_6Mv3nT8hYs5K, name: Alex Example, username: alex.example, source: "https://sso.example.org"}
     ErrorAnswerMissing:
       summary: A required compliance answer is missing
       value:
@@ -4913,4 +4909,4 @@ components:
           - {id: personal_data, label: "Does the file contain personal data?", help: null, type: yes_no, choices: null, required: true}
           - {id: ticket, label: Change ticket, help: null, type: text, choices: null, required: false}
         saved_at: "2026-01-01T09:00:00Z"
-        saved_by: {id: usr_6Mv3nT8hYs5K, name: Alex Example, source: "https://sso.example.org"}
+        saved_by: {id: usr_6Mv3nT8hYs5K, name: Alex Example, username: alex.example, source: "https://sso.example.org"}

@@ -32,11 +32,11 @@ var ErrEnded = errors.New("the session has ended")
 
 // Session is a signed-in browser.
 type Session struct {
-	UserID, UserName string
-	Token            auth.Token // without name and email
-	Created, Seen    time.Time
-	Setups           int       // of a local user, to notice a new setup code while a request is running
-	PasswordChanged  time.Time // of a user of a directory, as it was at the sign-in. Zero if the directory did not say it.
+	UserID, UserName, Username string
+	Token                      auth.Token // without name, username and email
+	Created, Seen              time.Time
+	Setups                     int       // of a local user, to notice a new setup code while a request is running
+	PasswordChanged            time.Time // of a user of a directory, as it was at the sign-in. Zero if the directory did not say it.
 
 	hash    []byte // of the ID
 	refresh []byte // encrypted, nil if there is none
@@ -161,7 +161,7 @@ func (m *Sessions) End(ctx context.Context, id string, by audit.Source) (Session
 	if err != nil {
 		return Session{}, err
 	}
-	by.Actor = audit.Actor{Type: audit.User, ID: s.UserID, Name: s.UserName, Source: s.Token.Issuer}
+	by.Actor = audit.Actor{Type: audit.User, ID: s.UserID, Name: s.UserName, Username: s.Username, Source: s.Token.Issuer}
 	by.ClientID = s.Token.ClientID
 	return s, m.Store.Remove(ctx, s.hash, &by)
 }

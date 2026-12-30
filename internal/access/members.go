@@ -28,7 +28,7 @@ const MaxMembers = 1000
 
 const selectMembers = `
 	SELECT m.id, m.seq, CASE WHEN u.id IS NOT NULL THEN jsonb_build_object('id', u.id, 'name', u.name, 'source', u.issuer, 'email', u.email,
-			'username', CASE WHEN u.issuer = 'local' THEN u.subject END) END,
+			'username', u.username) END,
 		g.id, g.name, g.display_name
 	FROM group_members m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN groups g ON g.name = m.member_group`
 

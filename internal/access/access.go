@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -97,7 +99,7 @@ type User struct {
 	ID              string
 	Name            string
 	Source          string   // where they signed in: the issuer of the token, Local or Service
-	Username        string   // only of a local user
+	Username        string   // for display and search only, like the name. Empty: not known.
 	Directory       []string // groups in the token of this request; nil if it does not name them, see GroupsUnknown
 	Groups          []string // all groups: those and the ones of Packstation
 	Permissions     []Permission
@@ -142,11 +144,11 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 	var prefix string
 	read := func() error {
 		return db.QueryRow(ctx, `
-			SELECT id, coalesce(name, ''), coalesce(email, ''), blocked_at IS NOT NULL, token_at, token_groups,
+			SELECT id, coalesce(name, ''), coalesce(username, ''), coalesce(email, ''), blocked_at IS NOT NULL, token_at, token_groups,
 				coalesce(used_at > clock_timestamp() - make_interval(secs => $4), false), `+sourceInUse+`, moved_at IS NOT NULL, ARRAY(SELECT address FROM user_addresses WHERE user_id = w.id),
 				coalesce((SELECT prefix FROM sources WHERE issuer = w.issuer), ''), `+Prefixes+`
 			FROM users w WHERE issuer = $1 AND claim = $2 AND subject = $3`,
-			t.Issuer, t.Claim, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &email, &blocked, &tokenAt, &tokenGroups, &used, &inUse, &moved, &addresses, &prefix, &prefixes)
+			t.Issuer, t.Claim, t.Subject, usedStep.Seconds()).Scan(&u.ID, &u.Name, &u.Username, &email, &blocked, &tokenAt, &tokenGroups, &used, &inUse, &moved, &addresses, &prefix, &prefixes)
 	}
 	err := read()
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -158,10 +160,16 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 			ON CONFLICT DO NOTHING`, t.Issuer, t.Claim, t.Prefix); err != nil {
 			return User{}, fmt.Errorf("remember the identity provider: %w", err)
 		}
+		username := t.Username
+		if username == "" {
+			if username, err = freeUsername(ctx, db, t.Issuer, "", t.Email); err != nil {
+				return User{}, fmt.Errorf("identify user: %w", err)
+			}
+		}
 		_, err = db.Exec(ctx, `
-			INSERT INTO users (id, issuer, claim, subject, name, email)
-			SELECT $1, $2, $3, $4, $5, nullif($6, '') FROM sources WHERE issuer = $2 AND claim = $3 AND prefix = $7 FOR SHARE
-			ON CONFLICT (issuer, claim, subject) DO NOTHING`, id.New("usr"), t.Issuer, t.Claim, t.Subject, cmp.Or(t.Name, t.Subject), t.Email, t.Prefix)
+			INSERT INTO users (id, issuer, claim, subject, name, email, username)
+			SELECT $1, $2, $3, $4, $5, nullif($6, ''), nullif($8, '') FROM sources WHERE issuer = $2 AND claim = $3 AND prefix = $7 FOR SHARE
+			ON CONFLICT (issuer, claim, subject) DO NOTHING`, id.New("usr"), t.Issuer, t.Claim, t.Subject, cmp.Or(t.Name, t.Subject), t.Email, t.Prefix, username)
 		if err == nil {
 			err = read() // another request may have been faster
 		}
@@ -202,16 +210,22 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 			return User{}, fmt.Errorf("identify user: %w", err)
 		}
 	}
-	// A token without a name or an email says nothing about them: not every token of a user has to carry them.
+	// A token without a name, a username or an email says nothing about them: not every token of a user has to carry them.
 	mail := cmp.Or(t.Email, email)
 	if slices.Contains(t.Emails, email) { // a directory has no order for them, and it should not change each time
 		mail = email
 	}
-	if name := cmp.Or(t.Name, u.Name); name != u.Name || mail != email {
-		if _, err := db.Exec(ctx, "UPDATE users SET name = $2, email = nullif($3, '') WHERE id = $1", u.ID, name, mail); err != nil {
+	username := cmp.Or(t.Username, u.Username)
+	if username == "" && mail != email { // not with each request
+		if username, err = freeUsername(ctx, db, t.Issuer, u.ID, mail); err != nil {
 			return User{}, fmt.Errorf("identify user: %w", err)
 		}
-		u.Name = name
+	}
+	if name := cmp.Or(t.Name, u.Name); name != u.Name || username != u.Username || mail != email {
+		if _, err := db.Exec(ctx, "UPDATE users SET name = $2, email = nullif($3, ''), username = nullif($4, '') WHERE id = $1", u.ID, name, mail, username); err != nil {
+			return User{}, fmt.Errorf("identify user: %w", err)
+		}
+		u.Name, u.Username = name, username
 	}
 	// Before they are stored with the user, see groupsWith.
 	if err := rememberGroups(ctx, db, t); errors.Is(err, ErrNoSource) || errors.Is(err, ErrOtherDirectory) {
@@ -227,6 +241,35 @@ func Identify(ctx context.Context, db *pgxpool.Pool, t auth.Token, background bo
 		}
 	}
 	return u, u.readRights(ctx, db)
+}
+
+// freeUsername is what is shown for a user whose provider sends no username: the first of usernamesFrom that no other user of the
+// same source has now, or nothing. Two at the same moment can get the same one.
+func freeUsername(ctx context.Context, db rower, source, user, email string) (free string, err error) {
+	from := usernamesFrom(email)
+	if len(from) == 0 {
+		return "", nil
+	}
+	err = db.QueryRow(ctx, `
+		SELECT coalesce((SELECT one FROM unnest($1::text[]) WITH ORDINALITY u (one, n)
+			WHERE NOT EXISTS (SELECT FROM users WHERE issuer = $2 AND id <> $3 AND lower(username) = lower(one)) ORDER BY n LIMIT 1), '')`, from, source, user).Scan(&free)
+	return free, err
+}
+
+// usernamesFrom returns the part of an email address before the @, and the same with a hint of the domain. The number of stars does
+// not say how long it is.
+func usernamesFrom(email string) []string {
+	at := strings.LastIndexByte(email, '@')
+	domain := strings.Trim(email[at+1:], ".")
+	if at < 1 || domain == "" {
+		return nil
+	}
+	first, _ := utf8.DecodeRuneInString(domain)
+	hint := string(first) + "***"
+	if dot := strings.LastIndexByte(domain, '.'); dot > 0 {
+		hint += domain[dot:]
+	}
+	return []string{email[:at], email[:at+1] + hint}
 }
 
 const markUsed = "UPDATE users SET used_at = clock_timestamp() WHERE id = $1"
@@ -474,9 +517,9 @@ func SetBlocked(ctx context.Context, tx pgx.Tx, user string, block bool, by audi
 }
 
 // Match is a user that an operator may have meant.
-type Match struct{ ID, Name, Source, Subject, Email string }
+type Match struct{ ID, Name, Username, Source, Subject, Email string }
 
-// Block refuses every request of a user, or allows them again. who is an ID, or the exact subject or email address,
+// Block refuses every request of a user, or allows them again. who is an ID, or the exact subject, username or email address,
 // because an operator may not be able to look up the ID. It returns the users it fits; if there is not exactly one,
 // nothing is changed.
 func Block(ctx context.Context, db *pgxpool.Pool, who string, block bool, by audit.Source) ([]Match, error) {
@@ -484,11 +527,11 @@ func Block(ctx context.Context, db *pgxpool.Pool, who string, block bool, by aud
 	errNotOne := errors.New("not exactly one user")
 	action := map[bool]string{true: "user.block", false: "user.unblock"}[block]
 	err := audit.Change(ctx, db, func(tx pgx.Tx) (audit.Event, error) {
-		// An ID belongs to one user. Subject and email come from the provider, where somebody may be able to choose
+		// An ID belongs to one user. The others come from the provider, where somebody may be able to choose
 		// theirs, so they count only if there is no such ID.
 		rows, err := tx.Query(ctx, `
-			SELECT id, coalesce(name, ''), issuer, subject, coalesce(email, '') FROM users
-			WHERE id = $1 OR (subject = $1 OR lower(email) = lower($1)) AND NOT EXISTS (SELECT FROM users WHERE id = $1) ORDER BY id`, who)
+			SELECT id, coalesce(name, ''), coalesce(username, ''), issuer, subject, coalesce(email, '') FROM users
+			WHERE id = $1 OR (subject = $1 OR lower(username) = lower($1) OR lower(email) = lower($1)) AND NOT EXISTS (SELECT FROM users WHERE id = $1) ORDER BY id`, who)
 		if err != nil {
 			return audit.Event{}, err
 		}

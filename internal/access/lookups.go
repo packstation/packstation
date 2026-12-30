@@ -46,7 +46,7 @@ type Lookup struct {
 	State LookupState
 
 	// Only of an active user:
-	Name            string
+	Name, Username  string
 	Emails          []string
 	Groups          []string  // with the prefix
 	PasswordChanged time.Time // zero if the directory does not say it
@@ -111,20 +111,20 @@ func ResponsibleToAsk(ctx context.Context, db querier, source string, age time.D
 
 // Newcomer is what Packstation knows about somebody who signs in with a directory.
 type Newcomer struct {
-	ID, Name  string    // of the user, empty if this is the first sign-in
-	Now       time.Time // the clock of the database
-	Groups    bool      // see LastLookup
-	Successor bool      // the directory was found by the last start and has not replaced the previous one yet, see TakeOver
+	ID, Name, Username string    // of the user, empty if this is the first sign-in
+	Now                time.Time // the clock of the database
+	Groups             bool      // see LastLookup
+	Successor          bool      // the directory was found by the last start and has not replaced the previous one yet, see TakeOver
 }
 
 // ReadNewcomer returns what is known about an entry of the directory p.
 func ReadNewcomer(ctx context.Context, db rower, p Provider, entry string) (n Newcomer, err error) {
 	err = db.QueryRow(ctx, `
-		SELECT coalesce(w.id, ''), coalesce(w.name, ''), clock_timestamp(),
+		SELECT coalesce(w.id, ''), coalesce(w.name, ''), coalesce(w.username, ''), clock_timestamp(),
 			coalesce(cardinality(w.token_groups), 0) > 0 OR EXISTS (SELECT FROM groups g WHERE g.directory = $1 AND g.seen),
 			EXISTS (SELECT FROM sources WHERE prefix = $4 AND successor = $1)
 		FROM (SELECT) one LEFT JOIN users w ON w.issuer = $1 AND w.claim = $2 AND w.subject = $3`, p.Issuer, p.Claim, entry, p.Prefix).
-		Scan(&n.ID, &n.Name, &n.Now, &n.Groups, &n.Successor)
+		Scan(&n.ID, &n.Name, &n.Username, &n.Now, &n.Groups, &n.Successor)
 	if err != nil {
 		return n, fmt.Errorf("read user of the directory: %w", err)
 	}
@@ -193,8 +193,8 @@ func StoreLookup(ctx context.Context, db *pgxpool.Pool, source, user string, l L
 				email = l.Emails[0]
 			}
 		}
-		if _, err := tx.Exec(ctx, "UPDATE users SET name = nullif($2, ''), email = coalesce(nullif($3, ''), email), token_groups = $4, token_at = $5 WHERE id = $1",
-			user, cmp.Or(l.Name, name), email, append([]string{}, l.Groups...), l.Start); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE users SET name = nullif($2, ''), username = coalesce(nullif($6, ''), username), email = coalesce(nullif($3, ''), email), token_groups = $4, token_at = $5
+			WHERE id = $1`, user, cmp.Or(l.Name, name), email, append([]string{}, l.Groups...), l.Start, l.Username); err != nil {
 			return err
 		}
 		// A server that is behind has an earlier time or none, and ends nothing.
@@ -229,10 +229,10 @@ func IdentifyDirectory(ctx context.Context, db *pgxpool.Pool, user string, passw
 	u := User{ID: user, PasswordChanged: passwordChanged}
 	var blocked, used, active, earlier bool
 	err := db.QueryRow(ctx, `
-		SELECT coalesce(w.name, ''), w.issuer, coalesce(w.token_groups, '{}'), w.blocked_at IS NOT NULL, coalesce(w.used_at > clock_timestamp() - make_interval(secs => $2), false), d.state = 'active',
+		SELECT coalesce(w.name, ''), coalesce(w.username, ''), w.issuer, coalesce(w.token_groups, '{}'), w.blocked_at IS NOT NULL, coalesce(w.used_at > clock_timestamp() - make_interval(secs => $2), false), d.state = 'active',
 			d.password_changed_at IS NOT NULL AND ($3::timestamptz IS NULL OR $3 < d.password_changed_at)
 		FROM users w JOIN directory_users d ON d.user_id = w.id WHERE w.id = $1 AND `+UserInUse, user, usedStep.Seconds(), orNull(passwordChanged)).
-		Scan(&u.Name, &u.Source, &u.Directory, &blocked, &used, &active, &earlier)
+		Scan(&u.Name, &u.Username, &u.Source, &u.Directory, &blocked, &used, &active, &earlier)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return u, ErrNoSource
