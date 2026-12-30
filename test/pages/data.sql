@@ -65,6 +65,8 @@ INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audi
   ('sub_more6', 'usr_james', '{finance}', 'helper.exe', '{"groups": ["finance"]}', '{central}', now() - interval '2 days', 'REJECTED', 'clamav found malware. The policy does not allow the release.', now()),
   ('sub_more7', 'usr_james', '{finance}', 'sensor-logs-2026-12.tar.gz', '{"groups": ["finance"]}', '{central}', now() - interval '4 hours', 'INSPECTION_FAILED', 'clamav could not scan the file.', now()),
   ('sub_more8', 'usr_james', '{finance}', 'plate-scans.zip', '{"groups": ["finance"]}', '{central}', now() - interval '5 hours', 'INSPECTING', NULL, now()),
+  ('sub_morefound', 'usr_tomas', '{staff}', 'field-notes.docm', '{"groups": ["research"]}', '{central}', now() - interval '30 hours', 'RELEASED', NULL, now()), -- for the submitter, not clean
+  ('sub_moregap', 'usr_tomas', '{staff}', 'field-photos-and-videos_north-station_2026-12_with-a-long-name-for-the-list.zip', '{"groups": ["research"]}', '{central}', now() - interval '31 hours', 'RELEASED', NULL, now()),
   ('sub_more9', 'usr_james', '{finance}', 'ledger.ods', '{"groups": ["finance"]}', '{central}', now() - interval '7 hours', 'INSPECTION_FAILED', 'clamav scanned the file with signatures that are too old.', now());
 INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_changed_at) -- the releaser's own
 SELECT 'sub_moreown', id, '{research}', 'calibration-tables.csv', '{"groups": ["research"]}', '{central}', now() - interval '2 hours', 'PENDING_RELEASE', now() FROM users WHERE email = 'rob@example.org' AND id <> 'usr_robert';
@@ -84,6 +86,7 @@ SELECT s.id, s.created_at, s.state_reason AS reason, string_to_array(CASE
   WHEN s.id = 'sub_rejected' THEN 'RECEIVING QUARANTINED INSPECTING EVALUATING PENDING_RELEASE REJECTED'
   WHEN s.state = 'RELEASING' THEN 'RECEIVING QUARANTINED INSPECTING EVALUATING PENDING_RELEASE RELEASING'
   WHEN s.state = 'RELEASE_FAILED' THEN 'RECEIVING QUARANTINED INSPECTING EVALUATING PENDING_RELEASE RELEASING RELEASE_FAILED'
+  WHEN s.id IN ('sub_morefound', 'sub_moregap') THEN 'RECEIVING QUARANTINED INSPECTING EVALUATING PENDING_RELEASE RELEASING RELEASED'
   WHEN s.state = 'RELEASED' THEN 'RECEIVING QUARANTINED INSPECTING EVALUATING RELEASING RELEASED'
   WHEN s.state IN ('REVOKED', 'EXPIRED') THEN 'RECEIVING QUARANTINED INSPECTING EVALUATING RELEASING RELEASED ' || s.state
   ELSE 'RECEIVING QUARANTINED INSPECTING EVALUATING ' || s.state END, ' ') AS states
@@ -103,6 +106,8 @@ INSERT INTO scans VALUES
   ('sub_more2', 1, 'clamav', 'finished', NULL, 'SUSPICIOUS', 'Heuristics.Phishing.Email.SpoofedDomain.With.A.Very.Long.Name.And-No-Spaces-To-Break-It-Between-Lines', NULL),
   ('sub_more3', 1, 'clamav', 'finished', NULL, 'UNKNOWN', 'Heuristics.Encrypted.Zip', 'Encrypted content'),
   ('sub_more3', 1, 'yara', 'finished', NULL, 'CLEAN', NULL, NULL),
+  ('sub_morefound', 1, 'clamav', 'finished', NULL, 'SUSPICIOUS', 'Heuristics.OLE2.ContainsMacros', NULL),
+  ('sub_moregap', 1, 'clamav', 'finished', NULL, 'UNKNOWN', NULL, 'Content above 2 GB'),
   ('sub_more6', 1, 'clamav', 'finished', NULL, 'MALICIOUS', 'Win.Trojan.Sample-1024', NULL),
   ('sub_more7', 1, 'clamav', 'failed', 'The stored file has changed.', NULL, NULL, NULL),
   ('sub_more7', 1, 'yara', 'finished', NULL, 'CLEAN', NULL, NULL),
@@ -128,11 +133,11 @@ UPDATE evidence SET findings = findings || (SELECT jsonb_agg(jsonb_build_object(
 WHERE job_id IN ('job_sub_more21clamav', 'job_sub_more31clamav');
 INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, audience, destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at, expire_after)
 SELECT 'evl_' || s.id, s.id, false, 1, o.digest, s.uploader_groups, '{}', s.requested_audience, s.requested_destinations,
-  CASE WHEN s.id = 'sub_more6' THEN 'DENY' WHEN s.id = 'sub_more9' THEN 'INDETERMINATE' WHEN s.state IN ('RELEASED', 'REVOKED', 'EXPIRED') THEN 'ALLOW_AUTOMATIC' ELSE 'REQUIRE_APPROVAL' END,
-  CASE WHEN s.id = 'sub_more6' THEN 'malicious' WHEN s.id = 'sub_more9' THEN 'signatures_too_old' WHEN s.id IN ('sub_more1', 'sub_more2') THEN 'suspicious' WHEN s.id = 'sub_more3' THEN 'unknown'
+  CASE WHEN s.id = 'sub_more6' THEN 'DENY' WHEN s.id = 'sub_more9' THEN 'INDETERMINATE' WHEN s.state IN ('RELEASED', 'REVOKED', 'EXPIRED') AND s.id NOT LIKE 'sub_more%' THEN 'ALLOW_AUTOMATIC' ELSE 'REQUIRE_APPROVAL' END,
+  CASE WHEN s.id = 'sub_more6' THEN 'malicious' WHEN s.id = 'sub_more9' THEN 'signatures_too_old' WHEN s.id IN ('sub_more1', 'sub_more2', 'sub_morefound') THEN 'suspicious' WHEN s.id IN ('sub_more3', 'sub_moregap') THEN 'unknown'
     WHEN s.id IN ('sub_more4', 'sub_pendingrelease') THEN 'default' ELSE 'rule' END,
-  CASE WHEN s.id IN ('sub_more1', 'sub_more2', 'sub_more3', 'sub_more6', 'sub_more9') THEN 'clamav' END,
-  CASE WHEN s.id NOT IN ('sub_more1', 'sub_more2', 'sub_more3', 'sub_more4', 'sub_more6', 'sub_more9', 'sub_pendingrelease') THEN 'research-to-itself' END,
+  CASE WHEN s.id IN ('sub_more1', 'sub_more2', 'sub_more3', 'sub_more6', 'sub_more9', 'sub_morefound', 'sub_moregap') THEN 'clamav' END,
+  CASE WHEN s.id NOT IN ('sub_more1', 'sub_more2', 'sub_more3', 'sub_more4', 'sub_more6', 'sub_more9', 'sub_morefound', 'sub_moregap', 'sub_pendingrelease') THEN 'research-to-itself' END,
   s.created_at + interval '7 days', s.created_at + interval '6 minutes', 86400
 FROM submissions s JOIN ways w ON w.id = s.id JOIN objects o ON o.submission_id = s.id WHERE 'EVALUATING' = ANY (w.states);
 INSERT INTO evaluation_evidence (evaluation_id, evidence_id)
@@ -145,8 +150,8 @@ SELECT 'job_' || id || 'copy', id, uploader, 'release', 'aut_' || id, CASE state
   'cmp_2', now(), now() + interval '1 day', created_at + interval '7 minutes'
 FROM submissions WHERE state IN ('RELEASING', 'RELEASE_FAILED');
 SET session_replication_role = origin; -- a trigger lists the releases for each recipient
-INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at)
-SELECT 'aut_' || id, 'evl_' || id, 'research-to-itself', CASE state WHEN 'EXPIRED' THEN created_at ELSE now() END + interval '30 days' FROM submissions WHERE state IN ('RELEASED', 'REVOKED', 'EXPIRED');
+INSERT INTO authorizations (id, evaluation_id, releaser, policy_rule, reason, expires_at)
+SELECT 'aut_' || id, 'evl_' || id, CASE WHEN id LIKE 'sub_more%' THEN 'usr_james' END, CASE WHEN id NOT LIKE 'sub_more%' THEN 'research-to-itself' END, CASE WHEN id LIKE 'sub_more%' THEN 'Checked by hand' END, CASE state WHEN 'EXPIRED' THEN created_at ELSE now() END + interval '30 days' FROM submissions WHERE state IN ('RELEASED', 'REVOKED', 'EXPIRED');
 -- The store has none of these files. For the active one it looks, and that needs a possible key: 26 characters of A-Z and 2-7.
 INSERT INTO releases (id, submission_id, authorization_id, storage_key, released_at, status, status_changed_at, expires_at)
 SELECT 'rel_' || replace(s.id, '_', ''), s.id, a.id, CASE s.state WHEN 'RELEASED' THEN translate(upper(left(md5(s.id), 26)), '0189', 'GHIJ') ELSE 'none/' || s.id END, s.created_at + interval '8 minutes', CASE s.state WHEN 'RELEASED' THEN 'active' ELSE lower(s.state) END, s.state_changed_at, a.expires_at

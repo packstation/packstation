@@ -463,6 +463,26 @@ func TestReceived(t *testing.T) {
 	}
 }
 
+// Whoever downloads a file that was not clean reads that before, in the list and on its page. A file that has ended says it only there.
+func TestScanWarning(t *testing.T) {
+	for warning, want := range map[string]string{`"suspicious"`: "Suspicious", `"unknown"`: "Not fully scanned", `"something_new"`: "Not fully scanned", "null": ""} {
+		for _, status := range []string{"active", "paused", "expired"} {
+			r := rel(status, `,"scan_warning":`+warning)
+			h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser, myDownloads: grants(r), oneRelease: "200 " + r})
+			list, page := text(ask(h, "GET", "/downloads")), text(ask(h, "GET", "/received/rel_1"))
+			if want != "" && status == "active" { // also for those who jump from button to button
+				has(t, warning, list, "Download : a.bin, "+want)
+				has(t, warning, page, "Download : "+want)
+			}
+			for _, words := range []string{"Suspicious", "Not fully scanned"} {
+				if strings.Contains(list, "48.2 MB "+words) != (words == want && status != "expired") || strings.Contains(page, "Scan "+words) != (words == want) {
+					t.Errorf("%s, %s: %q", warning, status, words)
+				}
+			}
+		}
+	}
+}
+
 // Files that have ended stay in the list, without what is only useful for a download.
 func TestEndedInReceived(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser, myDownloads: grants(
