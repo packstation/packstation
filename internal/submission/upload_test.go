@@ -354,7 +354,7 @@ func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 // waiting returns how many queries for the bytes in quarantine wait for the lock.
 func waiting(t *testing.T, m *Submissions) (n int) {
 	t.Helper()
-	if err := m.DB.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FROM objects o JOIN%'").Scan(&n); err != nil {
+	if err := m.DB.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM objects o JOIN%'").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
