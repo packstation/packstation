@@ -317,10 +317,10 @@ func TestFailedSignIns(t *testing.T) {
 	has(t, "done", page(user(0, today, "possible", "false"), "?done"), "Failed sign-ins reset Roles")
 	hasNot(t, "failed again", page(user(3, today, "impossible", "false"), "?done"), "Failed sign-ins reset")
 	hasNot(t, "blocked", page(user(3, today, "impossible", "true"), "?reset"), "failed sign-in", "Reset")
-	has(t, "question", page(user(3, today, "impossible", "false"), "?reset"), "Reset the failed sign-ins of Rolf? Rolf can sign in again at once. More failed sign-ins can lock the account in the directory. Reset Back")
+	has(t, "question", page(user(3, today, "impossible", "false"), "?reset"), "Reset the failed sign-ins of Rolf? Rolf can sign in again. Where they tried too often, they may have to wait up to 15 minutes. More failed sign-ins can lock the account in the directory. Reset Back")
 
 	from = strings.Replace(from, `"threshold":5`, `"threshold":0`, 1)
-	has(t, "never locks", page(user(3, today, "impossible", "false"), "?reset"), "Rolf can sign in again at once. Reset Back")
+	has(t, "never locks", page(user(3, today, "impossible", "false"), "?reset"), "Rolf can sign in again. Where they tried too often, they may have to wait up to 15 minutes. Reset Back")
 
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, reset: `200 {}`})
 	if w := send(h, path+"/reset", url.Values{}); w.Header().Get("Location") != path+"?done" || f.changes() != reset {

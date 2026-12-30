@@ -574,7 +574,7 @@ paths:
       operationId: resetFailedSignIns
       summary: Reset the failed sign-ins of a user
       description: |
-        For users of the LDAP directory. The user can sign in again at once. For all others, and without failed sign-ins, nothing changes.
+        For users of the LDAP directory. The user can sign in again. After 5 or more attempts from one network or known browser, a wait of up to 15 minutes there remains. For all others, and without failed sign-ins, nothing changes.
 
         The directory has its own count, so more failed sign-ins can lock the account there.
 

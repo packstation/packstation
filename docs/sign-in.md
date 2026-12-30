@@ -286,7 +286,7 @@ If a user is blocked by failed sign-ins, the page of the user in **Administratio
 
 A user who has never signed in isn't listed in **Users**. [Look up the username](#check-the-directory) in **Administration > Sign-in** and select **Reset** there. In the API, send the `id` from the test to `POST /api/v1/directory-test/reset-failed-sign-ins`.
 
-After a reset, the user can sign in immediately. If they enter a wrong password again, the page can still show the old waiting time, but the next attempt counts.
+After a reset, the user can sign in again. If they have tried 5 times or more, they may still have to wait up to 15 minutes. With a different browser in another network, for example a phone with mobile data, they can sign in immediately. If they enter a wrong password again, the page can still show the old waiting time, but the next attempt counts.
 
 > [!IMPORTANT]
 > Wrong passwords at Packstation can still lock an account in Active Directory that has its own password policy, if this policy has a threshold of 1 or 2, or counts wrong passwords for longer than the domain.
