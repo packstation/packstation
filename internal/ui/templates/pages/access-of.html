@@ -6,7 +6,7 @@
 <a data-asks class="btn" id="reset" href="{{.Address}}?reset">Reset</a></div></div>
 {{else if .Done}}<div class="notice t-ok gap-under" role="status">{{template "icon" "tick"}}<div><strong>Failed sign-ins reset</strong></div></div>{{end}}
 {{if .Reset}}<dialog open id="question" aria-labelledby="question-h" data-from="reset"><form class="stack" method="post" action="{{.Address}}/reset">{{template "reset-text" .Question}}{{if .Running}}{{template "reset-running"}}{{end}}
-<div class="row"><button class="btn btn-primary" type="submit" autofocus{{if .Running}} aria-describedby="reset-error"{{end}}>Reset</button><a class="btn" href="{{.Address}}" data-close>Back</a></div></form></dialog>{{end}}
+<div class="row"><button class="btn btn-primary" type="submit"{{if .Running}} aria-describedby="reset-error" autofocus{{end}}>Reset</button><a class="btn" href="{{.Address}}" data-close{{if not .Running}} autofocus{{end}}>Back</a></div></form></dialog>{{end}}
 {{if .Block}}{{template "ask-block" .}}{{end}}{{if .Unblock}}{{template "ask-unblock" .}}{{end}}
 <div class="split">{{template "roles-of" .Access}}
 {{template "about" .Access}}</div>{{end}}{{end}}

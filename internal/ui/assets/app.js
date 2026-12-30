@@ -21,9 +21,9 @@ for (const menu of document.querySelectorAll('.menu, .pick')) {
   document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) menu.open = false; });
 }
 
-// The Back link of a file leads to the list that the person came from, with its search. If that is not known, it stays as it is.
-const backLink = document.querySelector('a.back'), fileOf = location.pathname.match(/^\/(files\/sub|received\/[a-z]{3})_[^/]+/)?.[0];
-const lists = [[/^\/queue(\/(retry|paused|all))?$/, 'Shipments'], [/^\/(files|downloads)$/, 'My Parcels'], [/^\/audit$/, 'Audit']];
+// The Back link of a file, a user, a group or a service account leads to the list that the person came from, with its search. If that is not known, it stays as it is.
+const backLink = document.querySelector('a.back'), fileOf = location.pathname.match(/^\/(files\/sub|received\/[a-z]{3}|access\/(users|groups|accounts)\/[a-z]{3})_[^/]+/)?.[0];
+const lists = [[/^\/queue(\/(retry|paused|all))?$/, 'Shipments'], [/^\/(files|downloads)$/, 'My Parcels'], [/^\/audit$/, 'Audit'], [/^\/access\/users$/, 'Users'], [/^\/access\/groups$/, 'Groups'], [/^\/access\/accounts$/, 'Service accounts']];
 const listAt = (address) => {
   const to = address && new URL(address), name = to && to.origin === location.origin && lists.find(([path]) => path.test(to.pathname))?.[1];
   if (!name) return null;
@@ -194,6 +194,11 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document
 // The name for a sentence, with the source if the page shows one.
 const full = ({ dataset: { title, mark } }) => mark ? `${title} (${mark})` : title;
 
+let pressed; // what ends the press of a mouse button or finger that is going on
+addEventListener('mousedown', () => { pressed = 'mouseup'; }, true);
+addEventListener('dragstart', () => { pressed = 'dragend'; }, true);
+for (const end of ['mouseup', 'dragend']) addEventListener(end, () => { pressed = null; }, true);
+
 // A search box shows what matches while somebody types. The server draws the options, see /access/find.
 function startPicker(picker) {
   const box = picker.querySelector('input'), picked = picker.querySelector('.picked'), one = 'single' in picker.dataset;
@@ -269,14 +274,21 @@ function startPicker(picker) {
     old = true; mark(null); said.textContent = ''; // Enter must not choose from the old list
     timer = setTimeout(search, 150);
   });
-  box.addEventListener('blur', () => { asked++; open(false); });
+  box.addEventListener('blur', () => {
+    asked++; clearTimeout(timer);
+    // In a question the list pushes the buttons down, and they must not move away from a click.
+    if (pressed) addEventListener(pressed, () => setTimeout(open, 0, false), { once: true }); else open(false);
+  });
   if ('offers' in picker.dataset) box.addEventListener('focus', () => { if (!box.value) search(); });
   list.addEventListener('pointerdown', (e) => e.preventDefault()); // the box keeps the focus
   list.addEventListener('click', (e) => { const o = e.target.closest('[role=option]'); if (o) choose(o); });
   box.addEventListener('keydown', (e) => {
     const all = [...list.children], at = all.indexOf(active());
     if (e.key === 'Enter') { e.preventDefault(); if (at >= 0) choose(all[at]); else search(); }
-    if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); open(false); }
+    if (e.key === 'Escape' && (!list.hidden || box.value)) { // a question closes only after that
+      e.preventDefault(); asked++; clearTimeout(timer);
+      if (list.hidden) box.value = ''; else open(false);
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (list.hidden) search();
@@ -310,6 +322,7 @@ function startPage(part = document) {
     question.addEventListener('close', () => {
       plain(); // so a reload does not ask again
       opener?.focus({ preventScroll: true });
+      if ('secret' in question.dataset) opener?.scrollIntoView({ block: 'nearest' }); // what is new can be far down
       question.remove();
     });
   }

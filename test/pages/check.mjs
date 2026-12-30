@@ -404,6 +404,11 @@ const itsEvents = await run(`'/audit?submission=' + location.pathname.split('/')
 await open(itsEvents);
 await loads(() => run(`document.querySelector('.only a.btn').click()`));
 await backTo('Shipments /queue/all?by=fin', 'after a look at its events');
+for (const [path, name] of [['/access/groups?q=fin', 'Groups'], ['/access/users?q=ro', 'Users']]) {
+  await open(path);
+  await loads(() => run(`document.querySelector('td a.name, td a').click()`));
+  await backTo(`${name} ${path}`, 'from a search');
+}
 await open('/audit');
 await open(itsEvents);
 await loads(() => run(`document.querySelector('.only a.btn').click()`));
@@ -442,6 +447,31 @@ await stay('remove.1');
 await look('ada: a change that breaks automation');
 await troubles();
 await questions('/access/groups', '#add');
+// Escape first closes the list of a search box, then empties the box, then closes the question.
+await open('/access/accounts');
+await run(`document.getElementById('add').click()`);
+await until(`document.querySelector('dialog:modal')`);
+await run(`document.querySelector('dialog [role=combobox]').focus()`);
+await cmd('Input.insertText', { text: 'resea' });
+await until(`document.querySelector('dialog [role=option]')`);
+for (const [left, text] of [['resea', 'list'], ['', 'text'], [undefined, 'question']]) {
+  for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await run(`new Promise((done) => { setTimeout(done, 100); })`);
+  if (await run(`document.querySelector('dialog [role=combobox]')?.value`) !== left) problem(`Escape does not take the ${text} next`, here);
+}
+// The list of a search box pushes the buttons of a question down. One click on them still does what it says.
+for (const [button, then] of [['[type=submit]', `document.querySelector('dialog .error')`], ['[data-close]', `!document.querySelector('dialog')`]]) {
+  await open('/access/accounts');
+  await run(`document.getElementById('add').click()`);
+  await until(`document.querySelector('dialog:modal')`);
+  await run(`document.querySelector('dialog [role=combobox]').focus()`);
+  await cmd('Input.insertText', { text: 'resea' });
+  await until(`document.querySelector('dialog [role=option]')`);
+  const { x, y } = await run(`(() => { const { left, top, width, height } = document.querySelector('dialog ${button}').getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  await run(`new Promise((done) => { setTimeout(done, 500); })`);
+  if (!await run(`!!(${then})`)) problem('a click next to an open list is lost', button);
+}
 await questions('/workers', 'td a[data-asks]');
 // Back after a secret on a page with another address, also when that page was loaded again.
 await open('/access/users');
