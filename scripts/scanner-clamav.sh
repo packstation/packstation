@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The image of scanner-clamav (https://github.com/packstation/scanner-clamav) that the files in deploy use. It has no release
 # yet, so the tag is a commit, and this builds the image from it. ENGINE is podman or docker.
-#   scripts/scanner-clamav.sh          build it, if it is not on this computer
+#   scripts/scanner-clamav.sh          build it, if it is not on this computer or was built from a directory
 #   scripts/scanner-clamav.sh check    check that this commit was tested with the ClamAV image that the files in deploy use
 #   SCANNER_CLAMAV_DIR=../scanner-clamav scripts/scanner-clamav.sh    build it from a directory, to change both together
 set -euo pipefail
@@ -17,7 +17,7 @@ get() { # git compares the content with the commit
   git -C "$dir" fetch -q --depth 1 https://github.com/packstation/scanner-clamav "$commit"
   git -C "$dir" checkout -q FETCH_HEAD
 }
-build() { "$ENGINE" build -q --build-arg VERSION="$1" -t "$image" -f "$2/Containerfile" "$2" >/dev/null && echo "built $image"; }
+build() { "$ENGINE" build -q --build-arg VERSION="$1" --label packstation.version="$1" -t "$image" -f "$2/Containerfile" "$2" >/dev/null && echo "built $image"; }
 
 if [ "${1:-}" = check ]; then
   get
@@ -27,7 +27,7 @@ if [ "${1:-}" = check ]; then
   echo "ok    scanner-clamav ${commit:0:12} was tested with $used"
 elif [ -n "${SCANNER_CLAMAV_DIR:-}" ]; then
   build local "$SCANNER_CLAMAV_DIR"
-elif ! "$ENGINE" image inspect "$image" >/dev/null 2>&1; then
+elif ! version=$("$ENGINE" image inspect "$image" --format '{{index .Config.Labels "packstation.version"}}' 2>/dev/null) || [ "$version" = local ]; then # local: built from a directory
   get
   build "${commit:0:12}" "$dir"
 fi
