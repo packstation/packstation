@@ -429,7 +429,7 @@ func newGrantCommand() *cobra.Command {
 		Long:  "Give a role to a group or a user, for example after a mistake left nobody with the admin role.\nIf the role is already granted, the command changes when the grant ends. A grant with a different limit is a different grant.",
 		Args:  cobra.NoArgs,
 	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
-		if !access.IsRole(n.Role) {
+		if !access.IsDefaultRole(n.Role) {
 			return fmt.Errorf("there is no role %q", n.Role)
 		}
 		if n.Group == "" && n.UserID == "" {

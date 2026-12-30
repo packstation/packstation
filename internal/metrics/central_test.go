@@ -70,6 +70,11 @@ func TestValues(t *testing.T) {
 		`INSERT INTO grants (id, role, group_name, user_id, expires_at) VALUES ('1', 'self_release', 'secret-group', NULL, NULL),
 			('2', 'self_release', NULL, 'usr_secret', now() + interval '1 day'), ('3', 'self_release', NULL, 'usr_secret', now() - interval '1 day'), ('4', 'admin', NULL, 'usr_secret', NULL),
 			('5', 'automatic_release', 'secret-group', NULL, NULL), ('6', 'automatic_release', NULL, 'usr_secret', now() - interval '1 day')`,
+		// Two more for own uploads and one more for automatic releases. One has ended, and the last role has neither permission.
+		`INSERT INTO roles (id, name, description, permissions) VALUES ('rol_secret1', 'Secret 1', 'secret', '{submissions:read,submissions:release,submissions:release-own}'),
+			('rol_secret2', 'Secret 2', 'secret', '{policy:automatic-release,policy:manage}'), ('rol_secret3', 'Secret 3', 'secret', '{policy:manage,submissions:read,submissions:release}')`,
+		`INSERT INTO grants (id, role, group_name, user_id, expires_at) VALUES ('7', 'rol_secret1', 'secret-group', NULL, NULL), ('8', 'rol_secret1', NULL, 'usr_secret', now() + interval '1 day'),
+			('9', 'rol_secret1', NULL, 'usr_secret', now() - interval '1 day'), ('10', 'rol_secret2', 'secret-group', NULL, NULL), ('11', 'rol_secret3', 'secret-group', NULL, NULL)`,
 		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
 			SELECT 'sub_secret' || n, 'usr_secret', '{}', 'secret.txt', '{central}', now(), CASE WHEN n = 1 THEN 'INSPECTING' WHEN n < 4 THEN 'PENDING_RELEASE' ELSE 'REJECTED' END, now()
 			FROM generate_series(1, 5) n`,
@@ -145,8 +150,8 @@ packstation_workers{state="signatures_undated"} 1
 packstation_workers{state="signatures_too_old"} 1
 packstation_workers{state="ready"} 1
 packstation_audit_export_oldest_seconds 40
-packstation_self_release_grants 2
-packstation_automatic_release_grants 1
+packstation_self_release_grants 4
+packstation_automatic_release_grants 2
 packstation_identity_provider_up{provider="default"} 0
 packstation_identity_provider_up{provider="partner"} 1
 packstation_job_failed_attempts_total{kind="release"} 0

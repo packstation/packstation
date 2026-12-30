@@ -87,8 +87,8 @@ func (m *Central) Write(ctx context.Context, p *Page) {
 		p.Gauge("packstation_submissions", "Open submissions.", v.submissions...)
 		p.Gauge("packstation_workers", "Registered workers.", v.workers...)
 		p.Gauge("packstation_audit_export_oldest_seconds", "Age of the oldest audit event that is not exported.", Sample{Value: v.export})
-		p.Gauge("packstation_self_release_grants", "Grants of the role self_release, which allows the release of own uploads.", Sample{Value: v.selfRelease})
-		p.Gauge("packstation_automatic_release_grants", "Grants of the role automatic_release, which allows a policy that releases files without a person.", Sample{Value: v.automaticRelease})
+		p.Gauge("packstation_self_release_grants", "Grants of self_release or of a custom role with submissions:release-own, which allow the release of own uploads.", Sample{Value: v.selfRelease})
+		p.Gauge("packstation_automatic_release_grants", "Grants of automatic_release or of a custom role with policy:automatic-release, which allow a policy that releases files without a person.", Sample{Value: v.automaticRelease})
 	}
 	cleaned := map[string]float64{}
 	for name, last := range m.cleaned {
@@ -190,7 +190,9 @@ func read(ctx context.Context, db *pgxpool.Pool) (v values, err error) {
 	})
 	b.Queue("SELECT min(certificate_expires_at) FROM components WHERE kind = 'worker' AND removed_at IS NULL").QueryRow(func(row pgx.Row) error { return row.Scan(&v.workersEnd) })
 	b.Queue("SELECT " + age("(SELECT time FROM audit_events WHERE seq = (SELECT min(seq) FROM audit_export))")).QueryRow(func(row pgx.Row) error { return row.Scan(&v.export) })
-	b.Queue("SELECT count(*) FILTER (WHERE role = 'self_release')::float8, count(*) FILTER (WHERE role = 'automatic_release')::float8 FROM grants WHERE expires_at IS NULL OR expires_at > clock_timestamp()").
+	b.Queue(`SELECT count(*) FILTER (WHERE g.role = 'self_release' OR 'submissions:release-own' = ANY (r.permissions))::float8,
+		count(*) FILTER (WHERE g.role = 'automatic_release' OR 'policy:automatic-release' = ANY (r.permissions))::float8
+		FROM grants g LEFT JOIN roles r ON r.id = g.custom_role WHERE g.expires_at IS NULL OR g.expires_at > clock_timestamp()`).
 		QueryRow(func(row pgx.Row) error { return row.Scan(&v.selfRelease, &v.automaticRelease) })
 	if err := db.SendBatch(ctx, &b).Close(); err != nil { // it fills v
 		return v, err

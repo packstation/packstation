@@ -450,6 +450,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		"GET /api/v1/policy": "policy.read", "PUT /api/v1/policy": "policy.save", "POST /api/v1/policy/preview": "policy.preview",
 		"GET /api/v1/events": "event.list", "GET /api/v1/events/{id}": "event.read",
 		"GET /api/v1/restore": "instance.read", "POST /api/v1/restore/finish": "instance.finish_restore",
+		"POST /api/v1/roles": "role.create", "GET /api/v1/roles/{id}": "role.read", "PUT /api/v1/roles/{id}": "role.update", "DELETE /api/v1/roles/{id}": "role.delete",
 		"GET /api/v1/grants": "grant.list", "POST /api/v1/grants": "grant.create", "DELETE /api/v1/grants/{id}": "grant.delete",
 		"POST /api/v1/groups": "group.create", "GET /api/v1/groups/{id}": "group.read", "PATCH /api/v1/groups/{id}": "group.update",
 		"DELETE /api/v1/groups/{id}": "group.delete", "GET /api/v1/groups/{id}/members": "group.list_members",
@@ -654,7 +655,7 @@ func TestUserAccess(t *testing.T) {
 	var names []string
 	for _, r := range roles.items() {
 		r := r.(map[string]any)
-		names = append(names, fmt.Sprint(r["name"], " ", len(r["permissions"].([]any))))
+		names = append(names, fmt.Sprint(r["id"], " ", len(r["permissions"].([]any))))
 	}
 	if got := strings.Join(names, ", "); got != "submitter 3, releaser 6, auditor 1, security_officer 2, admin 16, self_release 1, automatic_release 1" {
 		t.Errorf("roles: %s", got)

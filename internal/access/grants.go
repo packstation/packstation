@@ -61,7 +61,7 @@ func People(ctx context.Context, db querier, ids []string) ([]Person, error) {
 // Grant gives a role to a group or to a user.
 type Grant struct {
 	ID        string     `json:"id"`
-	Role      string     `json:"role"`
+	Role      string     `json:"role"` // ID
 	Group     *Group     `json:"group"`
 	User      *Person    `json:"user"`
 	Blocked   bool       `json:"blocked"`      // the user is blocked, so this gives no rights
@@ -69,15 +69,18 @@ type Grant struct {
 	ExpiresAt *time.Time `json:"expires_at"`
 	CreatedAt time.Time  `json:"created_at"`
 	CreatedBy *Person    `json:"created_by"` // nil: a command on the host
+
+	customName *string // of a custom role, for the audit events: the ID says nothing after the role was deleted
 }
 
 // NewGrant is a grant to add. It has a Group or a UserID, not both.
 type NewGrant struct {
-	Role      string
-	Group     string
-	UserID    string
-	Limit     *Limit // nil for all uploads; only for the releaser role
-	ExpiresAt *time.Time
+	Role        string // ID
+	RoleVersion *int   // of a custom role: what the admin has seen. nil: any
+	Group       string
+	UserID      string
+	Limit       *Limit // nil for all uploads
+	ExpiresAt   *time.Time
 }
 
 // grantsLock is the advisory lock that lets one transaction at a time add grants. The number has no meaning.
@@ -92,14 +95,14 @@ func LockGrants(ctx context.Context, tx pgx.Tx) error {
 }
 
 var selectGrants = `
-	SELECT g.id, g.role, r.id, r.name, r.display_name, ` + PersonColumns("u") + `, u.blocked_at IS NOT NULL, ` + fmt.Sprintf(selectUploads, "g.from_groups", "g.from_users") + `,
+	SELECT g.id, g.role, cr.name, r.id, r.name, r.display_name, ` + PersonColumns("u") + `, u.blocked_at IS NOT NULL, ` + fmt.Sprintf(selectUploads, "g.from_groups", "g.from_users") + `,
 		g.expires_at, g.created_at, ` + PersonColumns("c") + `
-	FROM grants g LEFT JOIN groups r ON r.name = g.group_name LEFT JOIN users u ON u.id = g.user_id LEFT JOIN users c ON c.id = g.created_by`
+	FROM grants g LEFT JOIN roles cr ON cr.id = g.custom_role LEFT JOIN groups r ON r.name = g.group_name LEFT JOIN users u ON u.id = g.user_id LEFT JOIN users c ON c.id = g.created_by`
 
 func scanGrant(row pgx.CollectableRow) (Grant, error) {
 	var g Grant
 	var group, groupName, displayName, user, name, source, username, by, byName, bySource, byUsername *string
-	err := row.Scan(&g.ID, &g.Role, &group, &groupName, &displayName, &user, &name, &source, &username, &g.Blocked, &g.Uploads, &g.ExpiresAt, &g.CreatedAt, &by, &byName, &bySource, &byUsername)
+	err := row.Scan(&g.ID, &g.Role, &g.customName, &group, &groupName, &displayName, &user, &name, &source, &username, &g.Blocked, &g.Uploads, &g.ExpiresAt, &g.CreatedAt, &by, &byName, &bySource, &byUsername)
 	g.Uploads.setKinds()
 	if group != nil {
 		g.Group = &Group{ID: *group, Name: *groupName, DisplayName: displayName, Kind: kind(*groupName)}
@@ -118,6 +121,9 @@ func readGrant(ctx context.Context, tx pgx.Tx, id string) (Grant, error) {
 
 func (g Grant) event(action string, by audit.Source) audit.Event {
 	details := map[string]any{"grant_id": g.ID, "role": g.Role, "expires_at": g.ExpiresAt}
+	if g.customName != nil {
+		details["role_name"] = *g.customName
+	}
 	if g.User != nil {
 		details["user_id"] = g.User.ID
 	} else {
@@ -139,11 +145,18 @@ func (g Grant) event(action string, by audit.Source) audit.Event {
 // AddGrant saves a grant and records it. A group that Packstation has not seen yet is registered. A leftover of an extra right goes
 // first, or it would have an effect again.
 func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Grant, error) {
-	if !IsRole(n.Role) || (n.Group == "") == (n.UserID == "") {
-		return Grant{}, errors.New("a grant needs a known role and either a group or a user")
+	if (n.Group == "") == (n.UserID == "") {
+		return Grant{}, errors.New("a grant needs either a group or a user")
 	}
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
+	}
+	role, err := readRole(ctx, tx, n.Role)
+	if err != nil {
+		return Grant{}, fmt.Errorf("add grant: %w", err)
+	}
+	if n.RoleVersion != nil && (role.Version == nil || *role.Version != *n.RoleVersion) {
+		return Grant{}, ErrRoleOutdated
 	}
 	old, err := leftovers(ctx, tx, n.Role, n.UserID, n.Group, "")
 	if err != nil {
@@ -171,7 +184,7 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	if err := lockGroups(ctx, tx); err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
-	if n.Group == Everyone && !forEveryone(roles[n.Role]) {
+	if n.Group == Everyone && !forEveryone(role.Permissions) {
 		return Grant{}, ErrEveryone
 	}
 	if n.Group != "" {
@@ -179,17 +192,13 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 			return Grant{}, fmt.Errorf("add grant: %w", err)
 		}
 	}
-	if err := n.Limit.check(ctx, tx, n.Role); err != nil {
+	if err := n.Limit.check(ctx, tx, role); err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
-	}
-	createdBy := ""
-	if by.Actor.Type == audit.User {
-		createdBy = by.Actor.ID
 	}
 	grant := id.New("grt")
 	_, err = tx.Exec(ctx, `
 		INSERT INTO grants (id, role, group_name, user_id, expires_at, created_by, from_groups, from_users)
-		VALUES ($1, $2, nullif($3, ''), nullif($4, ''), $5, nullif($6, ''), $7, $8)`, grant, n.Role, n.Group, n.UserID, n.ExpiresAt, createdBy, fromGroups, fromUsers)
+		VALUES ($1, $2, nullif($3, ''), nullif($4, ''), $5, $6, $7, $8)`, grant, n.Role, n.Group, n.UserID, n.ExpiresAt, byUser(by), fromGroups, fromUsers)
 	if err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
@@ -197,7 +206,11 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	if err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
-	return g, audit.Record(ctx, tx, g.event("grant.create", by))
+	e := g.event("grant.create", by)
+	if role.Version != nil {
+		e.Details["role_version"] = *role.Version
+	}
+	return g, audit.Record(ctx, tx, e)
 }
 
 // sameGrant finds a grant that is in force, by role, user, group and limit.
@@ -246,68 +259,89 @@ func RemoveGrant(ctx context.Context, db interface {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", grantsLock); err != nil {
 			return fmt.Errorf("remove grant: %w", err)
 		}
-		g, err := readGrant(ctx, tx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNoGrant
-		}
-		if err != nil {
-			return fmt.Errorf("remove grant: %w", err)
-		}
-		user, group := "", ""
-		if g.User != nil {
-			user = g.User.ID
-		} else {
-			group = g.Group.Name
-		}
-		old, err := leftovers(ctx, tx, g.Role, user, group, id)
-		if err != nil {
-			return fmt.Errorf("remove grant: %w", err)
-		}
-		return removeAll(ctx, tx, append([]Grant{g}, old...), by)
+		return removeGrant(ctx, tx, id, by)
 	})
+}
+
+// removeGrant needs grantsLock.
+func removeGrant(ctx context.Context, tx pgx.Tx, id string, by audit.Source) error {
+	g, err := readGrant(ctx, tx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNoGrant
+	}
+	if err != nil {
+		return fmt.Errorf("remove grant: %w", err)
+	}
+	user, group := "", ""
+	if g.User != nil {
+		user = g.User.ID
+	} else {
+		group = g.Group.Name
+	}
+	old, err := leftovers(ctx, tx, g.Role, user, group, id)
+	if err != nil {
+		return fmt.Errorf("remove grant: %w", err)
+	}
+	return removeAll(ctx, tx, append([]Grant{g}, old...), by)
 }
 
 // leftovers returns the grants of the extra rights that belong to this role, or are the role, if they are left over. removed is
 // the ID of a grant that does not count any more.
-func leftovers(ctx context.Context, tx pgx.Tx, role, user, group, removed string) (all []Grant, err error) {
+func leftovers(ctx context.Context, tx pgx.Tx, role, user, group, removed string) (old []Grant, err error) {
+	of := holders{users: []string{user}}
+	if group != "" {
+		of = holders{groups: []string{group}}
+	}
+	all, err := permissionsOfAll(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	for extra, right := range extraRights {
-		with := right.with()
-		if role != extra && !slices.Contains(with, role) || role == extra && removed != "" {
+		proves := right.proves(all)
+		if role != extra && !slices.Contains(proves, role) || role == extra && removed != "" {
 			continue
 		}
-		found, err := leftover(ctx, tx, extra, with, with, user, group, removed)
+		found, err := leftover(ctx, tx, extra, proves, right.keeps(all), of, removed)
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, found...)
+		old = append(old, found...)
 	}
-	return all, nil
+	return old, nil
 }
 
-// leftover returns the grant of an extra right if the user or group had one of the roles in had while it was there, and has none
-// of those in has now. An expired grant shows that, because it stays in the table. Without one, the extra right came first, or it
-// belongs to a role that the user has through a group. That is no leftover.
-func leftover(ctx context.Context, tx pgx.Tx, extra string, had, has []string, user, group, removed string) (all []Grant, err error) {
+// holders are the users and the groups that a question is about.
+type holders struct{ users, groups []string }
+
+// leftover returns the grants of an extra right whose user or group had one of the roles in proves while it was there, and has
+// none of those in keeps now. An expired grant shows that, because it stays in the table. Without one, the extra right came first,
+// or it belongs to a role that the user has through a group. That is no leftover.
+//
+// It asks once for all holders: a role can have thousands, and everybody who changes a grant waits meanwhile.
+func leftover(ctx context.Context, tx pgx.Tx, extra string, proves, keeps []string, of holders, removed string) ([]Grant, error) {
 	rows, err := tx.Query(ctx, `
-		WITH own AS (SELECT *, coalesce(expires_at, 'infinity') AS until FROM grants WHERE coalesce(user_id, '') = $4 AND coalesce(group_name, '') = $5)
-		SELECT id FROM own s WHERE role = $1 AND until > clock_timestamp()
-			AND EXISTS (SELECT FROM own WHERE role = ANY ($2) AND until > s.created_at)
-			AND NOT EXISTS (SELECT FROM own WHERE role = ANY ($3) AND until > clock_timestamp() AND id <> $6)`, extra, had, has, user, group, removed)
+		WITH own AS (
+			SELECT id, role, created_at, coalesce('user ' || user_id, 'group ' || group_name) AS holder, coalesce(expires_at, 'infinity') AS until
+			FROM grants WHERE user_id = ANY ($4) OR group_name = ANY ($5)
+		), had AS (
+			SELECT holder, max(until) FILTER (WHERE role = ANY ($2)) AS proved,
+				coalesce(bool_or(role = ANY ($3) AND until > clock_timestamp() AND id <> $6), false) AS kept
+			FROM own GROUP BY holder
+		)
+		SELECT s.id FROM own s JOIN had USING (holder)
+		WHERE s.role = $1 AND s.until > clock_timestamp() AND had.proved > s.created_at AND NOT had.kept`, extra, proves, keeps, of.users, of.groups, removed)
 	if err != nil {
 		return nil, err
 	}
 	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	rows, err = tx.Query(ctx, selectGrants+" WHERE g.id = ANY ($1) ORDER BY g.created_at, g.id", found)
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range found {
-		g, err := readGrant(ctx, tx, id)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, g)
-	}
-	return all, nil
+	return pgx.CollectRows(rows, scanGrant)
 }
 
 func removeAll(ctx context.Context, tx pgx.Tx, grants []Grant, by audit.Source) error {

@@ -341,12 +341,12 @@ func TestRemovedLeftoverIsRecorded(t *testing.T) {
 // What the rules say about the roles of Packstation, and about others.
 func TestRulesForRoles(t *testing.T) {
 	var limited, everyone []string
-	for _, r := range append(Roles(), Role{Name: "test:reader"}, Role{Name: "test:uploads"}, Role{Name: "test:policy"}, Role{Name: "test:mixed"}) {
-		if CanBeLimited(r.Name) {
-			limited = append(limited, r.Name)
+	for _, r := range append(DefaultRoles(), Role{ID: "test:reader"}, Role{ID: "test:uploads"}, Role{ID: "test:policy"}, Role{ID: "test:mixed"}) {
+		if CanBeLimited(r.ID) {
+			limited = append(limited, r.ID)
 		}
-		if ForEveryone(r.Name) {
-			everyone = append(everyone, r.Name)
+		if ForEveryone(r.ID) {
+			everyone = append(everyone, r.ID)
 		}
 	}
 	for _, tt := range []struct {

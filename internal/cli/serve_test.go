@@ -924,7 +924,7 @@ func TestHostCommands(t *testing.T) {
 		{"grant --role auditor --group x --for 0s", "longer than 0", false},
 		{"grant --role releaser --group staff --uploads-from-group finance --uploads-from-group a,b", "only for uploads of: finance, a,b", true},
 		{"grant --role releaser --group staff --uploads-from-group a,b --uploads-from-group finance", "already granted", true},
-		{"grant --role auditor --group staff --uploads-from-group finance", "only the releaser role", false},
+		{"grant --role auditor --group staff --uploads-from-group finance", "this role cannot be limited", false},
 		{"grant --role releaser --group staff --uploads-from-user usr_X", "users[0]: there is no such user", false},
 		{"grant --role releaser --group staff --uploads-from-group=", "1 to 255 characters", false},
 		{"block-user ada", "no user", false},

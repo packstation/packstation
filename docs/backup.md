@@ -117,7 +117,7 @@ On a new host, first copy the backup of `site` and the `deploy` of the same vers
 
     ```bash
     jq -c --arg since 2026-12-28T18:00:00Z 'select(.time[:19] >= $since[:19] and .result == "ok" and (.action |
-      IN("user.block", "grant.delete", "grant.update", "group.delete", "group.remove_member", "token.revoke", "service_account.update",
+      IN("user.block", "role.update", "role.delete", "grant.delete", "grant.update", "group.delete", "group.remove_member", "token.revoke", "service_account.update",
         "service_account.disable", "local_user.update", "local_user.setup_code", "component.delete", "policy.save", "form.save", "submission.reject", "submission.cancel", "release.revoke"))) | {time, action, submission_id, release_id, details}' events.jsonl
     ```
 

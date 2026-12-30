@@ -14,10 +14,12 @@ Roles are granted to groups of the identity provider or to single users. New use
 
 Downloads do not need a role. They depend on the users and groups a file was released to. See [Downloads](downloads.md).
 
-> [!WARNING]
-> `self_release` lets a user release a file without a second review. It is not granted by default and not part of `admin`. Use it for emergencies, with an expiry date. It is deleted with the last `releaser` or `admin` grant of the same group or user. If that grant expires instead, `self_release` has no effect any more, and is deleted when you assign the role again.
+If none of these roles fits, create a [custom role](#custom-roles).
 
-`automatic_release` lets a user decide which files are released without an approval, including their own. Like `self_release`, it is deleted with the last grant it depends on, here `security_officer`. Service accounts can't have either of them.
+> [!WARNING]
+> `self_release` lets a user release a file without a second review. It is not granted by default and not part of `admin`. Use it for emergencies, with an expiry date. It is deleted with the last grant of the same group or user that allows releases, for example of `releaser` or `admin`. If that grant expires instead, `self_release` has no effect any more, and is deleted when you assign the role again.
+
+`automatic_release` lets a user decide which files are released without an approval, including their own. Like `self_release`, it is deleted with the last grant it depends on, for example of `security_officer`. Service accounts can't have either of them.
 
 Only grants of the same group or user count:
 
@@ -100,8 +102,57 @@ Members of `finance-leads` can only view and release files that a member of `fin
 
 - Packstation uses the groups that the uploader had at the time of the upload.
 - With several grants, a user can view and release the files that any of them covers.
-- Only `releaser` can be limited. Admins always view all files.
+- Of the default roles, only `releaser` can be limited. A [custom role](#custom-roles) can be limited if it has a permission for files of other users.
+- Permissions that aren't about files, for example `audit:read`, apply without the limit.
 - [Shipments](release-queue.md) shows the limit next to its title.
+
+## Custom roles
+
+Create a role if the default ones allow too much or too little. Requires the `admin` role.
+
+1. **List the permissions.** `needs` lists the permissions that a role must have too.
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/roles | jq .permissions
+    ```
+
+2. **Create the role.** The response contains its `id` and `version`.
+
+    ```bash
+    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+      http://127.0.0.1:8080/api/v1/roles \
+      -d '{"name": "Night shift", "description": "Rejects files", "permissions": ["submissions:read", "submissions:reject"]}' | jq
+    ```
+
+3. **Grant it** with its `id` as `role`, as in [Grant a role to a group](#grant-a-role-to-a-group). With `role_version`, the request fails if somebody has changed the role in the meantime.
+
+To change a role, send all three fields and the version you started from:
+
+```bash
+curl -s -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  'http://127.0.0.1:8080/api/v1/roles/rol_4Tz8wK1nYb6R?replaces=1' \
+  -d '{"name": "Night shift", "permissions": ["submissions:read", "submissions:reject", "submissions:retry"]}' | jq
+```
+
+The change applies to everybody who has the role, from their next request.
+
+| Code | Cause |
+|---|---|
+| `409 role_outdated` | Somebody has changed the role in the meantime. Read it again and repeat your change. |
+| `409 grant_in_the_way` | The role is granted to `local:everyone`, or only for certain uploads, and the new permissions don't allow that. Delete the `grant` in the response first. |
+| `409 role_assigned` | You can delete a role only if nobody has it. Delete its grants first. |
+
+> [!WARNING]
+> `submissions:release-own` in a custom role works like `self_release`, and `policy:automatic-release` like `automatic_release`. `components:manage` allows adding a worker, which decides whether a file is clean.
+
+- `access:manage` can't be part of a custom role. Only admins can manage roles.
+- If a change adds or removes `submissions:release` or `submissions:release-own`, the `self_release` grants of everybody with this role are deleted, unless another of their roles needs it. Grant it again if they should keep it.
+
+    **Exception:** if a group or user has `self_release` but never had a role that can release at the same time, it stays. If you then add `submissions:release` to their role, they can release their own uploads. Check who has `self_release` before you add this permission.
+
+    The same applies to `automatic_release` with `policy:manage` and `policy:automatic-release`.
+- There can be 100 custom roles. Only admins can see them.
+- `packstation grant` on the host only knows the default roles.
 
 ## Display names for groups
 
@@ -189,7 +240,7 @@ A Packstation group cannot contain another one and has at most 1000 members. For
 
 ### Default role
 
-All users are in the group `local:everyone`. Grant it the `submitter` role to let all users upload files. You can't grant it other roles.
+All users are in the group `local:everyone`. Grant it the `submitter` role to let all users upload files. You can only grant it roles for own uploads.
 
 With [several identity providers](sign-in.md#several-identity-providers), the `everyone` setting of each provider controls whether its users are in the group. Local users are always in it, service accounts never.
 

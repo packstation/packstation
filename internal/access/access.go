@@ -45,7 +45,7 @@ const (
 // Admin is the role that can give roles to others.
 const Admin = "admin"
 
-// roles are fixed. Admins do not get submissions:release-own: nobody has it unless it is granted. self_release and
+// roles are the default roles. The custom ones are in the database, see Role. Admins do not get submissions:release-own: nobody has it unless it is granted. self_release and
 // automatic_release are extra rights: they have an effect only together with another role, see extraRights.
 var roles = map[string][]Permission{
 	"submitter": {SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn},
@@ -78,16 +78,6 @@ func (x extraRight) belongsTo(role []Permission) bool {
 	return slices.Contains(role, x.to) && !slices.Contains(role, x.adds)
 }
 
-// with returns the roles that the right belongs to.
-func (x extraRight) with() (names []string) {
-	for name, permissions := range roles {
-		if x.belongsTo(permissions) {
-			names = append(names, name)
-		}
-	}
-	return names
-}
-
 // IsExtraRight reports whether a role only adds something to another one.
 func IsExtraRight(role string) bool { _, is := extraRights[role]; return is }
 
@@ -98,27 +88,9 @@ func forEveryone(role []Permission) bool {
 
 // canBeLimited reports whether a grant of this role can have a limit. Admins can give themselves any role, so a limit would
 // stop nothing. An extra right needs none: it has an effect only for files that the other role covers too.
-func canBeLimited(role string) bool {
-	return role != Admin && !IsExtraRight(role) && slices.ContainsFunc(roles[role], func(p Permission) bool { return !slices.Contains(unlimited, p) })
+func canBeLimited(role string, permissions []Permission) bool {
+	return role != Admin && !IsExtraRight(role) && slices.ContainsFunc(permissions, func(p Permission) bool { return !slices.Contains(unlimited, p) })
 }
-
-// Role is a role as it is shown.
-type Role struct {
-	Name        string       `json:"name"`
-	Permissions []Permission `json:"permissions"`
-}
-
-// Roles returns all roles, always in the same order.
-func Roles() []Role {
-	var all []Role
-	for _, name := range []string{"submitter", "releaser", "auditor", "security_officer", Admin, "self_release", "automatic_release"} {
-		all = append(all, Role{name, roles[name]})
-	}
-	return all
-}
-
-// IsRole reports whether there is a role with this name.
-func IsRole(name string) bool { return roles[name] != nil }
 
 // User is a signed-in person or a program with a token of its own.
 type User struct {
@@ -362,17 +334,21 @@ type rower interface {
 func (u *User) readGrants(ctx context.Context, db querier) error {
 	// The mode comes with the grants, or every request would need one more query.
 	rows, err := db.Query(ctx, `
-		SELECT i.restoring, coalesce(g.role, ''), g.from_groups, g.from_users FROM instance i LEFT JOIN grants g
-		ON (g.group_name = ANY ($1) OR g.user_id = $2) AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp()) ORDER BY g.id`, u.Groups, u.ID)
+		SELECT i.restoring, coalesce(g.role, ''), r.permissions, g.from_groups, g.from_users FROM instance i LEFT JOIN grants g
+		ON (g.group_name = ANY ($1) OR g.user_id = $2) AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp())
+		LEFT JOIN roles r ON r.id = g.custom_role ORDER BY g.id`, u.Groups, u.ID)
 	if err != nil {
 		return fmt.Errorf("read grants: %w", err)
 	}
 	scopes := map[Permission]scope{}
 	u.Permissions, u.scopes, u.Restoring = nil, nil, true
 	var role string
+	var custom []Permission
 	var fromGroups, fromUsers []string
-	_, err = pgx.ForEachRow(rows, []any{&u.Restoring, &role, &fromGroups, &fromUsers}, func() error {
-		for _, p := range roles[role] {
+	_, err = pgx.ForEachRow(rows, []any{&u.Restoring, &role, &custom, &fromGroups, &fromUsers}, func() error {
+		// A permission that this version does not know gives nothing.
+		permissions := append(slices.Clip(roles[role]), slices.DeleteFunc(custom, func(p Permission) bool { return !inCustomRoles(p) })...)
+		for _, p := range permissions {
 			if p == PolicyAutomaticRelease && u.Source == Service && role != Admin { // see below. An admin can change every rule anyway.
 				continue
 			}
