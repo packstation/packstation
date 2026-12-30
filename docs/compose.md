@@ -84,7 +84,14 @@ Everything that you change is in `site`. Run all commands there. Do not change f
 | `compose.yaml` | Your changes to the Compose files, for example ports and limits |
 | `secrets` | The certificate, the join token and the client secret of the identity provider, as `secrets/central/oidc-client-secret` |
 
-After a change, run `docker compose up -d`. If you only changed `packstation.yaml` or a secret, run `docker compose restart central`.
+After a change, run `docker compose up -d`. If you only changed the content of a file, restart the container that uses it, for example with `docker compose restart central`:
+
+| Changed | Restart |
+|---|---|
+| `packstation.yaml`, `secrets/central` | `central` |
+| `secrets/worker` | `worker` |
+| `secrets/scanner-worker` | `scanner-worker`, see [Custom scanners](custom-scanners.md) |
+| `secrets/updates` | `signatures` |
 
 - **Image:** if you use a registry, reference the image by its digest: `registry.example.org/packstation@sha256:...`.
 - **Secrets:** the user in the container has a different ID than your user, so the files in `secrets` must be world-readable. The permissions of the directory protect them on the host.

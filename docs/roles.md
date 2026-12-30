@@ -135,12 +135,12 @@ Create a role if the default ones allow too much or too little. Requires the `ad
 
 3. **Grant it** with its `id` as `role`, as in [Grant a role to a group](#grant-a-role-to-a-group). With `role_version`, the request fails if somebody has changed the role in the meantime.
 
-To change a role, send all three fields and the version you started from:
+To change a role, send all three fields and the version you started from. Without `description`, the role loses its description:
 
 ```bash
 curl -s -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   'https://packstation.example.org/api/v1/roles/rol_4Tz8wK1nYb6R?replaces=1' \
-  -d '{"name": "Night shift", "permissions": ["submissions:read", "submissions:reject", "submissions:retry"]}' | jq
+  -d '{"name": "Night shift", "description": "Rejects and retries files", "permissions": ["submissions:read", "submissions:reject", "submissions:retry"]}' | jq
 ```
 
 The change applies to everybody who has the role, from their next request.

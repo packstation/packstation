@@ -2,7 +2,7 @@
 
 Packstation reads its settings from a YAML file. Pass the file with `--config`, or set `PACKSTATION_CONFIG`.
 
-Every setting also has an environment variable, which overrides the file. Packstation does not start if the file contains an unknown setting.
+Almost every setting also has an environment variable, which overrides the file. The exceptions are [additional identity providers](#additional-identity-providers) and the [LDAP directory](#ldap-directory). Packstation does not start if the file contains an unknown setting.
 
 ## Passwords and keys
 
@@ -225,7 +225,7 @@ Before you [restore the database](backup.md#restore), stop all instances of Pack
 | `auth.session.idle` | `PACKSTATION_SESSION_IDLE` | `1h` | A browser session ends after this time without a request. At least `5m`. |
 | `auth.session.max` | `PACKSTATION_SESSION_MAX` | `12h` | A browser session ends after this time |
 | `auth.oidc.allowHttp` | `PACKSTATION_OIDC_ALLOW_HTTP` | `false` | Allows `http://` for the issuer and its keys. Use it only for tests. |
-| `auth.local.enabled` | `PACKSTATION_LOCAL_ENABLED` | `false` | Turns on [local users](sign-in.md#local-users). Also needs `ui.publicUrl`, and `tls.certFile` or `trustedProxies`. Without `auth.oidc.issuer`, only they and service accounts can sign in. |
+| `auth.local.enabled` | `PACKSTATION_LOCAL_ENABLED` | `false` | Turns on [local users](sign-in.md#local-users). Also needs `ui.publicUrl`, and one of `tls.certFile`, `trustedProxies`, or a Unix socket in `listen`. Without `auth.oidc.issuer`, only they and service accounts can sign in. |
 | `auth.local.keyFile` | `PACKSTATION_LOCAL_KEY_FILE` | `local.key` in `keysDir` | File with the key for the secrets of the authenticator apps: 32 bytes as base64. Required for local users without `keysDir`. |
 
 Set up an identity provider, an LDAP directory or local users. You can combine them. See [Sign-in](sign-in.md).

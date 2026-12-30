@@ -8,7 +8,7 @@ Releasers fill in a separate form, the [Approval Form](#approval-form).
 
 ## Change the form in the browser
 
-1. Open **Administration > Parcel Form** and select **Change the form**.
+1. Open **Administration > Parcel Form** and select **Change the form**. If the form is empty, select **Add a question** instead.
 2. Add, change, move or remove questions. **Preview** shows them as uploaders will see them.
 3. Check **Changes**. The changes listed under **Automation has to change too** break scripts that upload files until you update them.
 4. Select **Save as form-2**.
@@ -116,4 +116,11 @@ With `"reason_required": false`, a reason is still required for your own uploads
 
 Both forms are versioned separately. A new version only applies to new releases. Earlier releases keep their answers and the wording of the questions. [Retrying a failed release](release-queue.md#retry-a-failed-release) doesn't require the reason or the answers again.
 
-Admins, and releasers who can view the file, see the reason and the answers in the release. The [audit event](audit-events.md) contains them too, so auditors can read them. They are not visible to the uploader or to users who download the file.
+### Who can see the reason and the answers
+
+Admins, auditors, and releasers who can view the file. [Custom roles](roles.md#custom-roles) need one of these permissions:
+
+- `submissions:read` or `releases:read`, for the files that the role is limited to
+- `audit:read`, because the [audit event](audit-events.md) of the release contains them too
+
+The uploader and users who only download the file can't see them.

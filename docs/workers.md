@@ -122,11 +122,11 @@ The worker joins and stores its certificate in the directory. Every worker needs
 
 Before the worker takes files, scanner-clamav tests the settings and rules of ClamAV, and the worker tests the scanner with a few files of its own. The log of the worker shows `the scanner works`, or the reason why it does not, for example a wrong setting of ClamAV. Both repeat their tests when ClamAV was not reachable, had an error or has new signatures, and the part with small files every hour. Until the scanner works, the worker takes no files. They wait, and this does not count as a failed attempt. The [state](#states) of the scanner is `not_ready`, and the reason is in the log of the worker.
 
-If the storage or ClamAV fails during a scan, the worker waits before it takes the next file: first 5 seconds, then longer each time, up to 5 minutes. A successful scan ends this. During a pause of more than a minute, the scanner is `not_ready`.
+If the storage fails during a scan, or ClamAV returns an error, the worker waits before it takes the next file: first 5 seconds, then longer each time, up to 5 minutes. A successful scan ends this. During a pause of more than a minute, the scanner is `not_ready`. If the connection to the scanner breaks, the worker takes no files until the scanner passes its test again.
 
 Uploaders take turns: the next scan goes to the uploader with the fewest running scans, and then to the one whose last scan started longest ago.
 
-You can restart a worker or ClamAV at any time. The worker returns its files, and the interrupted scans do not count as failed attempts. After 10 interruptions of the same file, they count.
+You can restart a worker at any time. The worker returns its files, and the interrupted scans do not count as failed attempts. After 10 interruptions of the same file, they count. If ClamAV restarts, a file that it was scanning is repeated only twice, see below.
 
 If you restart the worker during a long scan, ClamAV finishes that scan first. Until then, for up to 20 minutes, the scanner is `not_ready` and the log of the worker shows an error. The alert [`PackstationScannerNotReady`](monitoring.md#alerts) can fire.
 
@@ -216,7 +216,7 @@ Select **Remove**, or send `DELETE /api/v1/components/{id}`. Packstation rejects
 
 ### If a worker was compromised
 
-Removing a worker doesn't invalidate its earlier results. Files that it scanned can still be released, and **Retry** doesn't scan them again.
+Removing a worker doesn't invalidate its earlier results. Files that it scanned can still be released. **Scan again** adds a new result, but the earlier ones still count.
 
 1. **Remove the worker.**
 

@@ -1,6 +1,6 @@
 # Development
 
-Requires `make` and the Go version in [go.mod](../go.mod). Some targets also need Podman, and `make dev` needs OpenSSL.
+Requires `make` and the Go version in [go.mod](../go.mod). Some targets also need Podman, and `make dev` needs OpenSSL, Python 3 and curl.
 
 | Command | What it does | Needs Podman |
 |---|---|---|
@@ -86,10 +86,6 @@ A change must not break these. The last column shows the test that fails, or the
 
 The tests in [test/acceptance](../test/acceptance) check the security rules of Packstation through the API, for example that a file cannot be downloaded before it is released.
 
-Tests for endpoints that are not implemented yet are skipped. To make them fail instead:
-
-```bash
-PACKSTATION_ACCEPTANCE=all go test ./test/acceptance
-```
+`make test-db` runs them. If an endpoint is missing, `go test` skips the tests that need it. `make test-db` sets `PACKSTATION_ACCEPTANCE=all`, so there they fail.
 
 Change a test only if the rule has changed.
