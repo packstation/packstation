@@ -6,7 +6,7 @@ You need:
 
 - Podman or Docker, with Compose 2.25 or later. `docker compose version` shows the version.
 - With Podman, a normal user without root. Compose connects to the Podman socket of this user. To turn it on, run `systemctl --user enable --now podman.socket`.
-- 12 GB of memory, and 20 GB of disk space plus the space for the files.
+- 13 GB of memory, and 20 GB of disk space plus the space for the files.
 - A host name for Packstation, and a certificate for it.
 - The images of Packstation and [scanner-clamav](https://github.com/packstation/scanner-clamav). `make image` builds both, there are no published ones yet.
 
@@ -117,7 +117,7 @@ table inet packstation {
 | | One host | Workers on other hosts |
 |---|---|---|
 | Use it for | Trying it out, small sites | Scanning more files at the same time, or keeping the scanner away from the files and the database |
-| Hosts | 1 with 12 GB of memory | 1 with 4 GB of memory, and 1 for each worker. See [Set up ClamAV](workers.md#set-up-clamav) for its memory. |
+| Hosts | 1 with 13 GB of memory | 1 with 4 GB of memory, and 1 for each worker. See [Set up ClamAV](workers.md#set-up-clamav) for its memory. |
 | Open ports | 443 | 443, and 9443 only for the hosts of the workers |
 
 The container of Central Packstation is called `central`. In the diagrams, names in a fixed-width font are names of containers.
