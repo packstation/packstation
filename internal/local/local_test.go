@@ -101,9 +101,13 @@ func TestKnownBrowser(t *testing.T) {
 	}
 	flipped := []byte(known)
 	flipped[0] ^= 1
+	end := "AA"
+	if known[62] == 'A' {
+		end = "BA" // it has to be another cookie each time
+	}
 	for name, all := range map[string][]attempts.Limit{
 		"none": l.limits("jane", "10.0.0.1", ""), "for another user": l.limits("eve", "10.0.0.1", known), "too short": l.limits("jane", "10.0.0.1", known[:20]),
-		"changed": l.limits("jane", "10.0.0.1", string(flipped)), "changed at the end": l.limits("jane", "10.0.0.1", known[:62]+"AA"), "longer": l.limits("jane", "10.0.0.1", known+"AAAA"),
+		"changed": l.limits("jane", "10.0.0.1", string(flipped)), "changed at the end": l.limits("jane", "10.0.0.1", known[:62]+end), "longer": l.limits("jane", "10.0.0.1", known+"AAAA"),
 		"of another key": users("q").limits("jane", "10.0.0.1", known), "text": l.limits("jane", "10.0.0.1", "%"),
 	} {
 		if len(all) != 3 {
