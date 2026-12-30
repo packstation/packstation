@@ -273,6 +273,50 @@ func dump(t *testing.T, db *pgxpool.Pool) string {
 	return all
 }
 
+// Before somebody is blocked, the page asks for the accounts that name them.
+func TestServiceAccountsOfAResponsibleUser(t *testing.T) {
+	h, _ := newAPI(t)
+	me := func(who string) string { return text(call(t, h, who, "GET", "/api/v1/me", ""), "id") }
+	ada, ben, cleo := me("ada:staff"), me("ben:leads"), me("cleo:leads")
+	add := func(name, responsible string) {
+		t.Helper()
+		expect(t, name, call(t, h, admin, "POST", services, fmt.Sprintf(`{"name":%q,"responsible":%s}`, name, responsible)), 201, "")
+	}
+	add("first", fmt.Sprintf(`{"users":[%q]}`, ben))
+	add("of-ada", fmt.Sprintf(`{"users":[%q]}`, ada))
+	add("second", fmt.Sprintf(`{"users":[%q,%q]}`, ada, ben))
+	add("by-group", fmt.Sprintf(`{"groups":["leads"],"users":[%q]}`, ada))
+	add("third", fmt.Sprintf(`{"groups":["staff"],"users":[%q]}`, ben))
+	for user, want := range map[string]string{
+		ben:       "third second | first",
+		ada:       "by-group second | of-ada",
+		cleo:      "", // only through a group
+		"leads":   "",
+		"usr_no":  "",
+		"%25":     "",
+		ben[:8]:   "",
+		"service": "",
+	} {
+		var got []string
+		for next := services + "?limit=2&responsible_user=" + user; next != ""; {
+			a := call(t, h, admin, "GET", next, "")
+			expect(t, next, a, 200, "")
+			for _, item := range a.items() {
+				got = append(got, item.(map[string]any)["name"].(string))
+			}
+			if next = ""; a.body["next_cursor"] != nil {
+				got = append(got, "|")
+				next = services + "?limit=2&responsible_user=" + user + "&cursor=" + text(a, "next_cursor")
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %q, want %q", user, got, want)
+		}
+	}
+	expect(t, "empty", call(t, h, admin, "GET", services+"?responsible_user=", ""), 400, "bad_request")
+	expect(t, "about oneself", call(t, h, "ben:leads", "GET", services+"?responsible_user="+ben, ""), 403, "forbidden")
+}
+
 func TestManyServiceAccountsAndTokens(t *testing.T) {
 	h, db := newAPI(t)
 	var ids []string

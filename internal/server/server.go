@@ -152,7 +152,7 @@ func (a *api) routes() []route {
 		{pattern: "PATCH /api/v1/local-users/{id}", action: "local_user.update", handler: a.updateLocalUser, needs: []access.Permission{access.AccessManage}},
 		{pattern: "POST /api/v1/local-users/{id}/setup-code", action: "local_user.setup_code", handler: a.createSetupCode, needs: []access.Permission{access.AccessManage}},
 
-		{pattern: "GET /api/v1/service-accounts", action: "service_account.list", query: []string{"limit", "cursor"}, handler: a.listServices, needs: []access.Permission{access.AccessManage}},
+		{pattern: "GET /api/v1/service-accounts", action: "service_account.list", query: []string{"responsible_user", "limit", "cursor"}, handler: a.listServices, needs: []access.Permission{access.AccessManage}},
 		{pattern: "POST /api/v1/service-accounts", action: "service_account.create", handler: a.createService, needs: []access.Permission{access.AccessManage}},
 		{pattern: "GET /api/v1/service-accounts/{id}", action: "service_account.read", handler: a.readService, needs: []access.Permission{access.AccessManage}},
 		{pattern: "PATCH /api/v1/service-accounts/{id}", action: "service_account.update", handler: a.updateService, needs: []access.Permission{access.AccessManage}},
