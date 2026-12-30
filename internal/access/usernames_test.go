@@ -146,9 +146,12 @@ func TestNamesGiveNothing(t *testing.T) {
 		}
 	}
 	block("BEA", ada.ID)
-	for _, token := range []auth.Token{before, after} { // also with the old names again
+	for _, token := range []auth.Token{before, after, before} { // also with the old names again
 		if _, err := Identify(t.Context(), db, token, false); !errors.Is(err, ErrBlocked) {
 			t.Errorf("%s is not blocked: %v", token.Name, err)
+		}
+		if got := one[string](t, db, "SELECT name || ' ' || username || ' ' || email FROM users WHERE id = $1", ada.ID); got != "Bea bea bea@x.com" {
+			t.Errorf("a blocked user is now %q", got)
 		}
 	}
 	if u := identify(t, db, taker); u.ID != other.ID { // not blocked

@@ -335,6 +335,7 @@ func TestBlockByIDIsNeverUnclear(t *testing.T) {
 	eve := identify(t, db, auth.Token{Subject: "eve"})
 	identify(t, db, auth.Token{Subject: "x", Email: eve.ID})
 	identify(t, db, auth.Token{Subject: eve.ID})
+	identify(t, db, auth.Token{Subject: "y", Username: eve.ID})
 	if found, err := Block(t.Context(), db, eve.ID, true, operator); err != nil || len(found) != 1 || found[0].ID != eve.ID {
 		t.Fatalf("got %+v, %v", found, err)
 	}
