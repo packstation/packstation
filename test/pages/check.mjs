@@ -384,6 +384,8 @@ await enters('/access/new', 'group', 'nobody-has-seen-it', 1); // "Use exactly .
 await enters('/files/new', 'groups', 'res', 2);
 await enters('/files/new', 'groups', 'staf', 1, true);
 await enters('/files/sub_pendingrelease?release', 'audience', 'example', 3);
+for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+if (!await run(`document.activeElement.matches('input, button, textarea, select, a')`)) problem('Tab from an open list loses the focus', here);
 await offers('/files/new', 'groups');
 await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
 // The Back link of a file leads to the list with its search, also when the page has loaded again after a button.

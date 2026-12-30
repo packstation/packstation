@@ -204,7 +204,7 @@ function startPicker(picker) {
   const typing = document.activeElement === box, find = document.createElement('div'), list = document.createElement('ul'), said = document.createElement('span');
   find.className = 'find'; list.className = 'options'; said.className = 'vh';
   list.id = `${box.id}-options`; list.hidden = true;
-  list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', `${picker.querySelector('label').textContent}, found`); said.setAttribute('role', 'status');
+  list.tabIndex = -1; list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', `${picker.querySelector('label').textContent}, found`); said.setAttribute('role', 'status');
   for (const [k, v] of Object.entries({ role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': list.id })) box.setAttribute(k, v);
   box.replaceWith(find); find.append(box, list); picker.append(said);
   if (typing) box.focus(); // it was taken off the page for a moment
