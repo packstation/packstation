@@ -636,6 +636,18 @@ function startPage(part = document) {
     say();
   }
 
+  // Whether to revoke the tokens is only a question when somebody is taken out who was responsible.
+  const revoke = part.querySelector('[data-was]');
+  if (revoke) {
+    const was = JSON.parse(revoke.dataset.was), form = revoke.closest('form'), tick = revoke.querySelector('input');
+    const out = () => {
+      const now = [...form.querySelectorAll('.picked input')].map((i) => JSON.parse(i.value));
+      revoke.hidden = tick.disabled = was.every((a) => now.some((b) => a.id === b.id && a.group === b.group));
+      if (revoke.hidden) tick.checked = false;
+    };
+    form.addEventListener('picked', out); out();
+  }
+
   // What a limit does not change depends on the role.
   const limits = part.querySelector('#not-limited');
   limits?.closest('form').addEventListener('change', (e) => {

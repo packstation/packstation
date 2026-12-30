@@ -552,6 +552,31 @@ for (const [width, height] of [[1280, 700], [320, 568]]) {
   if (!await run(`document.activeElement.matches('input, button, textarea, select, a')`)) problem('Tab from an open list loses the focus', `${width}x${height}`);
 }
 await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+// Whether to revoke the tokens is only a question while somebody is taken out, and only then it is sent.
+await open('/access/accounts');
+const account = await run(`[...document.querySelectorAll('main tbody a')].find((a) => a.textContent.trim() === 'build-server').getAttribute('href')`);
+await save(`${account}?new`, { name: 'nightly' });
+await open(`${account}/edit`);
+const pick = async (name) => {
+  await run(`document.querySelector('dialog [role=combobox]').focus()`);
+  await cmd('Input.insertText', { text: name });
+  await until(`[...document.querySelectorAll('dialog [role=option]')].some((o) => o.dataset.title === '${name}')`);
+  await run(`[...document.querySelectorAll('dialog [role=option]')].find((o) => o.dataset.title === '${name}').click()`);
+};
+const drop = (name) => run(`[...document.querySelectorAll('dialog .picked li')].find((li) => li.dataset.title === '${name}').querySelector('button').click()`);
+for (const [what, act, right] of [
+  ['nothing has changed', () => {}, 'hidden'],
+  ['somebody is added', () => pick('finance'), 'hidden'],
+  ['somebody else is taken out', () => drop('research'), 'shown'],
+  ['it is ticked', () => run(`document.querySelector('dialog [name=revoke]').click()`), 'shown ticked sent'],
+  ['the group is back', () => pick('research'), 'hidden'],
+  ['the group is taken out again', () => drop('research'), 'shown'],
+]) {
+  await act();
+  const now = await run(`(() => { const form = document.querySelector('dialog form'), box = form.elements.revoke; return [box.getClientRects().length ? 'shown' : 'hidden', box.checked && 'ticked', new FormData(form).has('revoke') && 'sent'].filter(Boolean).join(' '); })()`);
+  if (now !== right) problem(`Revoke all tokens is ${now}, not ${right}, when ${what}`, here);
+}
+await look('ada: somebody is taken out of a service account', 'dialog');
 await questions('/workers', 'td a[data-asks]');
 // Back after a secret on a page with another address, also when that page was loaded again.
 await open('/access/users');
