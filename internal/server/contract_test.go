@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -26,8 +27,20 @@ func loadContract(t *testing.T) *openapi3.T {
 	return loadFile(t, "../../api/openapi.yaml")
 }
 
+// loaded has the files that loadFile has read. Nearly every test needs one, and to read and check it takes a second or more
+// with the race detector. Nobody may change it.
+var loaded = struct {
+	sync.Mutex
+	docs map[string]*openapi3.T
+}{docs: map[string]*openapi3.T{}}
+
 func loadFile(t *testing.T, path string) *openapi3.T {
 	t.Helper()
+	loaded.Lock()
+	defer loaded.Unlock()
+	if doc := loaded.docs[path]; doc != nil {
+		return doc
+	}
 	doc, err := openapi3.NewLoader().LoadFromFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +48,7 @@ func loadFile(t *testing.T, path string) *openapi3.T {
 	if err := doc.Validate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	loaded.docs[path] = doc
 	return doc
 }
 
