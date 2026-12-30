@@ -250,6 +250,9 @@ func TestFileWaitsForScanner(t *testing.T) {
 	inspecting := step("QUARANTINED", "INSPECTING", "2026-12-28T09:05:00Z", "system", "")
 	again := grants(step("INSPECTION_FAILED", "QUARANTINED", "2026-12-28T10:40:00Z", "person", "Please scan it once more"), step("INSPECTING", "INSPECTION_FAILED", "2026-12-28T09:20:00Z", "system", "x"), inspecting, received, started)
 	clean, waiting := aScan("clamav", "2026-12-28T09:04:00Z", "finished", found("CLEAN", "2026-12-28T09:06:00Z", "")), aScan("yara", "2026-12-28T09:04:00Z", "waiting", `"error":null,"evidence":null`)
+	paused := func(next, err string) string {
+		return strings.Replace(aScan("yara", "2026-12-28T09:04:00Z", "waiting", `"error":`+err+`,"evidence":null,"next_attempt_at":"`+next+`"`), `"attempts":3`, `"attempts":0`, 1)
+	}
 	const starts, continues = "No scanner is ready. The scan starts automatically.", "A scanner is not ready. The scan continues automatically."
 	for name, c := range map[string]struct {
 		state, rest, history, scans, want string
@@ -261,12 +264,21 @@ func TestFileWaitsForScanner(t *testing.T) {
 		"one scanner":        {"INSPECTING", waits, grants(inspecting, received, started), grants(clean, waiting), "Scanning 10:05 " + continues + " clamav Nothing found", false},
 		"the other one runs": {"INSPECTING", waits, grants(inspecting, received, started), grants(strings.Replace(waiting, `"waiting"`, `"running"`, 1), waiting), "Scanning 10:05 " + continues, true},
 		"scanning":           {"INSPECTING", "", grants(inspecting, received, started), grants(waiting), "Scanning 10:05 Requested", true},
+		"pause at first":     {"QUARANTINED", "", grants(received, started), grants(paused("2026-12-28T12:30:00Z", "null")), "0a08 Waiting for scan Next scan after 13:30 Requested", false},
+		"pause":              {"QUARANTINED", "", again, grants(paused("2026-12-28T11:00:30Z", "null")), `Waiting for a new scan 11:40 "Please scan it once more" Next scan after 12:00 Requested`, false},
+		"scanner stopped":    {"INSPECTING", "", grants(inspecting, received, started), grants(clean, paused("2026-12-28T23:10:00Z", `"The scanner stopped during the scan."`)), "Scanning 10:05 Next scan after 29 Dec 2026, 00:10 clamav Nothing found yara Trying again The scanner stopped during the scan Requested", false},
+		"no scanner, pause":  {"QUARANTINED", waits, again, grants(paused("2026-12-28T11:00:30Z", "null")), `"Please scan it once more" ` + starts + " Requested", false},
+		"another one runs":   {"INSPECTING", "", grants(inspecting, received, started), grants(strings.Replace(waiting, `"waiting"`, `"running"`, 1), paused("2026-12-28T11:00:30Z", "null")), "Scanning 10:05 Requested", true},
+		"another one waits":  {"INSPECTING", "", grants(inspecting, received, started), grants(waiting, paused("2026-12-28T11:00:30Z", "null")), "Scanning 10:05 Requested", true},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + sub("sub_1", c.state, "data.zip", c.rest), itsHistory: c.history, itsScans: c.scans, sameContent: noGrants})
 		w := ask(h, "GET", "/files/sub_1")
 		has(t, name, text(w), c.want)
 		if busy := strings.Contains(w.Body.String(), `class="icon busy"`); busy != c.busy {
 			t.Errorf("%s: busy is %t", name, busy)
+		}
+		if soon := strings.Contains(w.Body.String(), `class="icon soon"`); soon == c.busy { // one of them, or the page does not update
+			t.Errorf("%s: soon is %t", name, soon)
 		}
 		if c.rest == "" {
 			hasNot(t, name, text(w), "automatically")

@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Page}}<a class="back" href="{{if .Received}}/downloads{{else if .Mine}}/files{{else if and .Released .Released.Paused}}/queue/paused{{else}}/queue{{end}}">{{template "icon" "back"}}{{if or .Mine .Received}}My Parcels{{else}}Shipments{{end}}</a>
-<header class="title" data-live="{{.Address}}"><h1><bdi>{{visible .Name}}</bdi></h1><dl class="meta"><div><dt class="vh">State</dt><dd>{{template "state" .Condition}}</dd></div>
+<header class="title" data-live="{{.Address}}"><h1><bdi>{{visible .Name}}</bdi></h1><dl class="meta"><div><dt class="vh">State</dt><dd>{{template "state" .Condition}}</dd></div>{{if .Misleading}}<div><dt class="vh">Name</dt><dd class="t-wait">Misleading name</dd></div>{{end}}
 {{if not .Mine}}<div><dt>Uploaded by</dt><dd>{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}, {{.}}{{end}}</dd></div>
 {{with .Uploader.Email}}<div><dt class="vh">Email of the uploader</dt><dd><a href="mailto:{{.}}">{{visible .}}</a></dd></div>{{end}}{{end}}{{with .Size}}<div><dt>Size</dt><dd class="value">{{.}}</dd></div>{{end}}<div><dt>Times</dt><dd>{{zone}}</dd></div></dl></header>
 {{with .Problem}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong>{{with $.Page.Details}}<p>{{.}}</p>{{end}}</div></div>{{end}}

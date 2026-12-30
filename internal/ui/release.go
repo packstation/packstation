@@ -163,7 +163,8 @@ func (m *me) canReject(f file) bool {
 	return (f.undecided() || slices.Contains([]string{"INSPECTION_FAILED", "RELEASING", "RELEASE_FAILED"}, f.State)) && m.can("submissions:reject") && m.Uploads.covers(f)
 }
 
-func (p filePage) misleading() bool { return visible(p.Name) != p.Name }
+// Misleading reports whether the name has characters that change how other programs show it.
+func (p filePage) Misleading() bool { return visible(p.Name) != p.Name }
 
 // scanRisk is the result of the scan, empty if it is good.
 func (p filePage) scanRisk() string {
@@ -184,11 +185,11 @@ func (p filePage) Risk() string {
 		if p.mine() {
 			scan += ", " + name
 		}
-		if p.misleading() {
+		if p.Misleading() {
 			scan += ", misleading name"
 		}
 		return scan
-	case p.misleading():
+	case p.Misleading():
 		return "Release " + name + " with misleading name"
 	case p.mine():
 		return "Release " + name
@@ -211,7 +212,7 @@ func (p filePage) Go() string {
 	switch {
 	case p.mine():
 		return "Release Your Own File"
-	case p.misleading() && p.scanRisk() == "":
+	case p.Misleading() && p.scanRisk() == "":
 		return "Release File with Misleading Name"
 	case p.Risk() != "":
 		return "Release Anyway"
