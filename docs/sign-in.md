@@ -120,6 +120,7 @@ Also note:
 
 - Keycloak omits the groups claim for users without any group. Packstation then treats their groups as [unknown](#tokens-without-groups). Add these users to a group to avoid this.
 - If Keycloak gets its users from LDAP, keep "Import users" turned on. Without it, the user ID contains the username, so a new user with the username of a former one gets the same account in Packstation.
+- If Keycloak gets its users from LDAP, set **Cache policy** of the LDAP provider to `MAX_LIFESPAN` and **Max lifespan** to `300000` ms (5 minutes). With the default policy, Keycloak can miss that a user was deleted, disabled or removed from a group in the directory. The user then keeps their access, and a removed group stays even after a new sign-in.
 - To turn on **Full group path** later, first run `packstation grant --role admin --group` with the new name of your admin group. Then turn it on, and replace the old names in roles, limits, Packstation groups, service accounts and the policy. Files that were released to an old name have to be released again.
 
 **Entra ID**
