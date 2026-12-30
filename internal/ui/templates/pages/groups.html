@@ -14,7 +14,7 @@
 {{template "search" .}}
 {{if .Groups}}<table class="table rows"><caption class="vh">Groups</caption>
 <thead><tr><th scope="col" class="w-group">Name</th><th scope="col">Role</th><th scope="col" class="w-sides">Members</th></tr></thead><tbody>
-{{range .Groups}}<tr id="{{.ID}}"><td>{{if .Address}}<a class="row-link" href="{{.Address}}"><span class="name">{{.Title}}</span></a>{{else}}<span class="name">{{.Title}}</span>{{end}}{{if and .Named .Address}}<small class="value">{{visible .Name}}</small>{{end}}{{if and (not .Seen) (not .Local) (not .FromDirectory)}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}</td>
+{{range .Groups}}<tr id="{{.ID}}"><td>{{if .Address}}<a class="row-link" href="{{.Address}}"><span class="name">{{.Title}}</span></a>{{else}}<span class="name muted">{{.Title}}</span>{{end}}{{if and .Named .Address}}<small class="value">{{visible .Name}}</small>{{end}}{{if and (not .Seen) (not .Local) (not .FromDirectory)}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}</td>
 <td data-label="Role">{{template "held" .Roles}}</td>
 <td data-label="Members">{{if .Everyone}}{{else if .Local}}{{with .Count}}{{.}}{{end}}{{else}}<span class="muted">From {{if .FromDirectory}}{{or $.Page.Directory "the directory"}}{{else}}single sign-on{{end}}</span>{{end}}</td></tr>
 {{end}}</tbody></table>

@@ -249,16 +249,19 @@ form[inert] { animation: locked 0s 300ms forwards; }
 .table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .table th { padding: var(--space-xs) var(--space-md) var(--space-xs) 0; text-align: start; font-weight: 400; font-size: var(--text-xs); color: var(--color-muted); vertical-align: bottom; overflow-wrap: anywhere; border-bottom: 1px solid var(--color-outline); }
 .table td { padding: var(--space-sm) var(--space-md) var(--space-sm) 0; vertical-align: top; border-bottom: 1px solid var(--color-rule); overflow-wrap: anywhere; }
-.table .end { text-align: end; padding-inline-end: 0; }
+.table .end { text-align: end; }
+.table tr > :first-child { padding-inline-start: var(--space-xs); } /* what is marked stays inside the lines */
+.table tr > :last-child { padding-inline-end: var(--space-xs); }
 .table .ends { justify-content: end; }
 .table small { display: block; font-size: var(--text-xs); color: var(--color-muted); }
 .table .state { align-items: start; white-space: normal; }
+.table .end .state { width: fit-content; margin-inline-start: auto; text-align: start; } /* the sign stays next to its words */
 .table .state .icon { margin-top: 2px; }
 .table tbody .group th { padding-block: var(--space-lg) var(--space-xs); font-size: var(--text-sm); font-weight: 500; color: var(--color-ink); white-space: normal; }
 .table .group small { font-weight: 400; }
 .who { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-xs); }
 .who > .icon { margin-top: 2px; color: var(--color-muted); }
-.table a.name { color: var(--color-ink); text-decoration-color: var(--color-outline); }
+.table a.name { color: var(--color-ink); text-decoration-color: var(--color-outline); text-underline-offset: 0.25em; }
 /* What takes something away is a grey icon. It turns red when it is pointed at or has the focus, and always asks first. */
 .btn.away { width: var(--control); padding: 0; border-color: transparent; color: var(--color-muted); }
 .btn.away:hover, .btn.away:focus-visible { border-color: currentColor; color: var(--color-stop); }
@@ -322,17 +325,21 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .why p { margin: 0; }
 
 /* The new row after Assign Role, or the row that a link leads to. */
-.table:not(.rows) tr:is(.new, :target) { background: var(--color-paper-3); box-shadow: calc(-1 * var(--space-xs)) 0 var(--color-paper-3), var(--space-xs) 0 var(--color-paper-3); scroll-margin-top: 8rem; }
+.table:not(.rows) tr:is(.new, :target) { background: var(--color-paper-3); scroll-margin-top: 8rem; }
 
 /* Events. The time is a link that covers the row. */
 .fn { display: block; min-width: 0; font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }
 .table.rows tbody tr { position: relative; }
 .row-link { display: flex; align-items: center; gap: var(--space-2xs); color: var(--color-ink); text-decoration: none; }
+.row-link :is(.name, .fn) { text-decoration: underline; text-decoration-color: var(--color-outline); text-underline-offset: 0.25em; }
 .row-link .icon { color: var(--color-muted); }
 .row-link[aria-expanded='true'] .icon { transform: scaleY(-1); }
 .row-link::after { content: ''; position: absolute; inset: 0; }
 a.above { position: relative; z-index: 1; width: fit-content; }
 .table.rows :is(.btn, .sha) { position: relative; z-index: 1; } /* or the link of the row gets the click */
+/* The whole row is the link, so the whole row answers. */
+@media (hover: hover) { .table.rows tr:has(> td > .row-link):hover { background: var(--color-paper-3); } }
+.table.rows tr:has(> td > .row-link:active) { background: var(--color-paper-3); }
 .row-link:focus-visible { outline: none; }
 .row-link:focus-visible::after { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .only { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); padding-block: var(--space-md); }
@@ -370,7 +377,7 @@ a.above { position: relative; z-index: 1; width: fit-content; }
 /* The gaps are no characters, so a copy has none. */
 .digest { max-width: 50rem; line-height: 1.6; }
 .digest span { margin-inline-end: 1ch; }
-.rule { margin-inline-start: var(--space-lg); border-top: 2px solid currentColor; }
+.rule { margin-inline: var(--space-lg); border-top: 2px solid currentColor; }
 .request { display: grid; gap: var(--space-md); padding: var(--space-md) var(--space-lg) var(--space-lg); }
 .request h2, .request .facts, .request .gap-over { margin: 0; }
 .request .facts dt { width: calc(15rem + 24px); }
@@ -687,7 +694,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .stop-body { grid-column: 2; }
   .note { border-inline: 0; }
   .path, .request { padding-inline: 0; }
-  .rule { margin-inline-start: 0; }
+  .rule { margin-inline: 0; }
   .digest { max-width: 21ch; }
   .columns { grid-template-columns: minmax(0, 1fr); }
   .actions { position: static; margin: 0; padding: var(--space-md) 0 0; }
@@ -721,14 +728,15 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 @media (max-width: 45rem) {
   .table, .table tbody, .table tr, .table td { display: block; width: auto; }
   .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .table tr { padding-block: var(--space-md); border-bottom: 1px solid var(--color-rule); }
-  .table td { padding: 2px 0; border: 0; }
+  .table tr { padding: var(--space-md) var(--space-xs); border-bottom: 1px solid var(--color-rule); }
+  .table tr > :is(td, .end) { padding: 2px 0; border: 0; }
   .table td[data-label] { display: grid; grid-template-columns: min(6.75rem, 40%) minmax(0, 1fr); gap: var(--space-sm); }
   .table td[data-label]::before { content: attr(data-label); color: var(--color-muted); }
   .table td[data-label] > * { grid-column: 2; }
   .table .group th { display: block; border: 0; }
   .table .end { text-align: start; padding-top: var(--space-xs); }
   .table .ends { justify-content: start; }
+  .table .end .state { margin-inline-start: 0; }
   .table .end:empty, .table td:empty { display: none; }
   .table .group { padding: 0; border: 0; }
   .table td.usual { display: none; }
@@ -742,6 +750,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 @media (forced-colors: active) {
   .check input, select.input { appearance: auto; }
   .busy { color: CanvasText; }
+  .table:not(.rows) tr:is(.new, :target) { outline: 2px solid Highlight; outline-offset: -2px; }
   progress { forced-color-adjust: none; border: 1px solid CanvasText; background: Canvas; }
   progress::-webkit-progress-bar { background: Canvas; }
   progress::-webkit-progress-value { background: Highlight; }
