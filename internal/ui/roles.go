@@ -2,6 +2,8 @@ package ui
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/url"
@@ -38,8 +40,12 @@ func (r role) Shown() []grant {
 
 // Holders counts who has the role, for a long list.
 func (r role) Holders() string {
-	groups, accounts := 0, 0
+	groups, accounts, seen := 0, 0, map[entry]bool{} // somebody can have a role twice, for example with a limit and without
 	for _, g := range r.Grants {
+		if seen[g.holder()] {
+			continue
+		}
+		seen[g.holder()] = true
 		if g.User == nil {
 			groups++
 		} else if g.User.Source.ID == service {
@@ -50,7 +56,7 @@ func (r role) Holders() string {
 	for _, n := range []struct {
 		of   int
 		what string
-	}{{groups, "group"}, {len(r.Grants) - groups - accounts, "user"}, {accounts, "service account"}} {
+	}{{groups, "group"}, {len(seen) - groups - accounts, "user"}, {accounts, "service account"}} {
 		if n.of > 0 {
 			parts = append(parts, plural(n.of, n.what))
 		}
@@ -204,6 +210,7 @@ type roleDraft struct {
 	Why        string
 	Form       *roleForm // of a custom role
 	Outdated   bool      // somebody else has changed the role in the meantime
+	News       []string  // what that was
 }
 
 // Changed reports whether something is not saved yet.
@@ -258,12 +265,16 @@ type roleQuestion struct {
 	Give            bool // to everyone
 	Revoke          []lostGrant
 	LastAdmin, Mine bool
+	Again           string   // why it is asked again: it says more than the one that this person has seen
+	says            []string // everything in it that matters
+	holders         string   // the one of them about the people who have the role
 
 	// Of a custom role.
 	Name, What     string // the new ones, empty without a change
 	Added, Removed []permission
 	Stays          []permission // came with one of Removed, and nothing else needs it
 	Holders        string
+	NotForService  string   // what service accounts with this role still cannot do
 	NotLimited     []string // new permissions that a limit does not change
 	Limits         string
 	Ends           []endedRight
@@ -349,6 +360,12 @@ func (u *ui) showRoleEdit(v *visit) error {
 	if !d.Changed() {
 		return v.goTo(d.Address() + outcome(0, d.Gone))
 	}
+	v.question(d, grants)
+	return d.draw(v, http.StatusOK)
+}
+
+// question asks before the draft is saved.
+func (v *visit) question(d *roleDraft, grants []grant) {
 	var gone []grant
 	if d.Everyone != nil && !d.ToEveryone {
 		gone = append(gone, *d.Everyone)
@@ -358,13 +375,46 @@ func (u *ui) showRoleEdit(v *visit) error {
 			gone = append(gone, g)
 		}
 	}
-	d.Question = &roleQuestion{Give: d.Everyone == nil && d.ToEveryone}
-	for _, g := range gone {
-		d.Question.Revoke = append(d.Question.Revoke, lostGrant{g, alsoLost(g, gone, grants)})
+	q := &roleQuestion{Give: d.Everyone == nil && d.ToEveryone}
+	for i, g := range gone {
+		lost := lostGrant{grant: g}
+		if !slices.ContainsFunc(gone[:i], g.sameHolder) { // once is enough
+			lost.Also = alsoLost(g, gone, grants)
+		}
+		q.Revoke = append(q.Revoke, lost)
+		q.says = append(q.says, "revoke "+g.ID+" "+lost.Also)
 	}
-	d.Question.LastAdmin, d.Question.Mine = v.losses(gone, grants)
-	d.Question.tell(d, gone, grants)
-	return d.draw(v, http.StatusOK)
+	q.LastAdmin, q.Mine = v.losses(gone, grants)
+	for what, is := range map[string]bool{"give": q.Give, "last admin": q.LastAdmin, "mine": q.Mine} {
+		if is {
+			q.says = append(q.says, what)
+		}
+	}
+	q.tell(d, gone, grants)
+	d.Question = q
+}
+
+// Seen is what the question says, for the form. Save asks again if it says something else by then.
+func (q *roleQuestion) Seen() string {
+	var all []string
+	for _, s := range q.says {
+		all = append(all, hashed(s))
+	}
+	return strings.Join(all, " ")
+}
+
+func hashed(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return base64.RawURLEncoding.EncodeToString(sum[:9])
+}
+
+// more reports whether the question says something that is not in seen.
+func (q *roleQuestion) more(seen string) bool {
+	known := map[string]bool{}
+	for _, s := range strings.Fields(seen) {
+		known[s] = true
+	}
+	return slices.ContainsFunc(strings.Fields(q.Seen()), func(s string) bool { return !known[s] })
 }
 
 // outcome tells the page of the role what Save did.
@@ -412,6 +462,20 @@ func (u *ui) saveRole(v *visit) error {
 			}
 			return d.draw(v, status)
 		}
+	}
+	if len(d.Grants) > 0 || d.Everyone != nil || d.Form == nil { // otherwise nobody is affected, and nothing was asked
+		d.read(url.Values{"revoke": in["revoke"]})
+		if d.ToEveryone = p.ForEveryone && in.Get("everyone") != ""; d.Everyone != nil {
+			d.ToEveryone = !slices.Contains(in["revoke"], d.Everyone.ID)
+		}
+		if v.question(d, grants); d.Question.more(in.Get("seen")) {
+			d.Question.Again = "Not saved, this has changed in the meantime"
+			if in.Get("seen") != "" && d.Question.holders != "" && !strings.Contains(in.Get("seen"), hashed(d.Question.holders)) {
+				d.Question.Again = "Not saved, the role was assigned or revoked in the meantime"
+			}
+			return d.draw(v, http.StatusConflict)
+		}
+		d.Question = nil
 	}
 	var revoke []grant
 	for _, g := range grants {

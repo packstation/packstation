@@ -84,10 +84,12 @@
 
 {{define "permission"}}<span class="line">{{if .Why}}<span class="state t-wait">{{template "icon" "warn"}}{{.Text}}</span><small>{{.Why}}</small>{{else}}{{.Text}}{{end}}</span>{{end}}
 
+{{define "role-was"}}<input type="hidden" name="was.name" value="{{.Name}}"><input type="hidden" name="was.what" value="{{.What}}">{{range .Can}}<input type="hidden" name="was.can" value="{{.}}">{{end}}{{end}}
+
 {{define "role-fields"}}<div class="part"><label for="name">Name</label><div class="field"><input class="input" id="name" name="name" type="text" autocomplete="off" maxlength="60" value="{{.Name}}"{{if .NameError}} aria-invalid="true" aria-describedby="name-error"{{end}}>
-{{with .NameError}}<span class="error" id="name-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
+{{with .NameNow}}<span class="help">Saved in the meantime: {{visible .}}</span>{{end}}{{with .NameError}}<span class="error" id="name-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
 <div class="part"><label for="what">Description, optional</label><div class="field"><input class="input" id="what" name="what" type="text" autocomplete="off" maxlength="200" value="{{.What}}"{{if .WhatError}} aria-invalid="true" aria-describedby="what-error"{{end}}>
-{{with .WhatError}}<span class="error" id="what-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
+{{with .WhatNow}}<span class="help">Saved in the meantime: {{visible .}}</span>{{end}}{{with .WhatError}}<span class="error" id="what-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
 {{if .Starts}}<div class="part"><label for="from">Start from</label><div class="field"><select class="input" id="from" name="from"><option value="" data-can="">No permissions</option>{{range .Starts}}<option value="{{.ID}}" data-can="{{range .Permissions}}{{.}} {{end}}"{{if eq .ID $.From}} selected{{end}}>{{.Full}}</option>{{end}}</select></div></div>{{end}}
 {{range $i, $of := .Offered}}<fieldset class="part"{{if not $i}} id="can" tabindex="-1"{{if $.CanError}} aria-describedby="can-error"{{end}}{{end}}><legend>{{.Of}}</legend><div class="part-body"><div class="checks">{{range .All}}<label class="check"><input type="checkbox" name="can" value="{{.ID}}" data-needs="{{.Needs}}"{{if .Ticked}} checked{{end}}>{{if .Why}}<span class="state t-wait">{{template "icon" "warn"}}{{.Text}}</span><span class="help">{{.Why}}</span>{{else}}<span>{{.Text}}</span>{{end}}<span class="help" data-for{{if not .For}} hidden{{end}}>{{with .For}}Needed for: {{.}}{{end}}</span></label>{{end}}</div>
 {{if not $i}}{{with $.CanError}}<span class="error" id="can-error">{{template "icon" "alert"}}{{.}}</span>{{end}}{{end}}</div></fieldset>

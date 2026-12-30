@@ -52,7 +52,7 @@ func TestLongRole(t *testing.T) {
 	has(t, "marked on both", edit, `<input type="hidden" name="revoke" value="u-3">`, `value="u-55" aria-label="Revoke Releaser from User 55" checked>`)
 	edit = ask(h, "GET", "/access/roles/releaser/edit?draft=yes&at=2&revoke=u-3&revoke=u-55&ask=yes").Body.String()
 	has(t, "question", edit, `href="/access/roles/releaser/edit?draft=yes&amp;page=2&amp;revoke=u-3&amp;revoke=u-55"`, `name="page" value="1">First entries`)
-	hasNot(t, "question", edit, "data-unsaved")
+	has(t, "question", edit, "data-unsaved") // after Back in the question, the browser asks before the draft is lost
 	has(t, "question after somebody was faster", text(ask(h, "GET", "/access/roles/releaser/edit?draft=yes&revoke=u-3&revoke=gone&ask=yes")), "immediately 1 entry was already revoked Revoked from User 03 Save")
 	for query, want := range map[string]string{"": "", "&revoke=gone&revoke=lost": "?gone=2"} {
 		if w := ask(h, "GET", "/access/roles/releaser/edit?draft=yes&at=1&ask=yes"+query); w.Header().Get("Location") != "/access/roles/releaser"+want {
@@ -134,7 +134,7 @@ func TestSaveRole(t *testing.T) {
 	} {
 		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, sources: everyoneIn, listGrants: list,
 			"DELETE /api/v1/grants/g-m": "204", "DELETE /api/v1/grants/g-1": tt.first, "DELETE /api/v1/grants/g-2": tt.second, "POST /api/v1/grants": tt.give})
-		w := send(h, at+"/edit", values(t, tt.form))
+		w := saveRole(h, at+"/edit", values(t, tt.form))
 		if got := f.changes(); got != strings.Join(tt.sent, "\n") {
 			t.Errorf("%s: sent\n%s", name, got)
 		}
@@ -149,7 +149,7 @@ func TestSaveRole(t *testing.T) {
 
 	last := g("g-1", "admin", "research/admins", "")
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: grants(last), "DELETE /api/v1/grants/g-1": "204"})
-	if w := send(h, "/access/roles/admin/edit", values(t, "revoke=g-1")); w.Header().Get("Location") != "/" {
+	if w := saveRole(h, "/access/roles/admin/edit", values(t, "revoke=g-1")); w.Header().Get("Location") != "/" {
 		t.Errorf("no admin anymore: %d %v", w.Code, w.Header())
 	}
 	has(t, "somebody was faster", text(ask(h, "GET", "/access/roles/admin?gone=1")), "1 entry was already revoked")

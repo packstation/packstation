@@ -108,6 +108,13 @@ func asAdmin(t *testing.T) (*pgxpool.Pool, func(method, path, from string, form 
 	return db, do
 }
 
+// seenIn is what the question on this page says, as its form sends it.
+func seenIn(page string) string {
+	_, seen, _ := strings.Cut(page, `name="seen" value="`)
+	seen, _, _ = strings.Cut(seen, `"`)
+	return seen
+}
+
 // The pages with everything behind them: sign in, change the roles, sign out.
 func TestWithTheServer(t *testing.T) {
 	db, do := asAdmin(t)
@@ -118,21 +125,26 @@ func TestWithTheServer(t *testing.T) {
 	if _, _, body = do("GET", role, ""); !strings.Contains(body, `<small>Off</small>`) {
 		t.Fatalf("before: %s", body)
 	}
-	if status, _, body = do("POST", role+"/edit", "cross-site", url.Values{"everyone": {"yes"}}); status != http.StatusForbidden {
+	if status, _, body = do("POST", role+"/edit", "same-origin", url.Values{"everyone": {"yes"}}); status != http.StatusConflict {
+		t.Fatalf("without the question: %d %s", status, body)
+	}
+	seen := seenIn(body)
+	if status, _, body = do("POST", role+"/edit", "cross-site", url.Values{"everyone": {"yes"}, "seen": {seen}}); status != http.StatusForbidden {
 		t.Fatalf("form on another site: %d %s", status, body)
 	}
-	if status, _, body = do("POST", role+"/edit", "same-origin", url.Values{"everyone": {"yes"}}); status != http.StatusSeeOther {
+	if status, _, body = do("POST", role+"/edit", "same-origin", url.Values{"everyone": {"yes"}, "seen": {seen}}); status != http.StatusSeeOther {
 		t.Fatalf("allow: %d %s", status, body)
 	}
 	_, _, body = do("GET", role+"/edit?draft=yes&ask=yes", "")
 	found := revoke.FindStringSubmatch(body)
+	seen = seenIn(body)
 	if found == nil || !strings.Contains(body, "<dialog open") {
 		t.Fatalf("after: %s", body)
 	}
-	if status, _, body = do("POST", role+"/edit", "cross-site", url.Values{"revoke": {found[1]}}); status != http.StatusForbidden {
+	if status, _, body = do("POST", role+"/edit", "cross-site", url.Values{"revoke": {found[1]}, "seen": {seen}}); status != http.StatusForbidden {
 		t.Errorf("form on another site: %d %s", status, body)
 	}
-	if status, _, body = do("POST", role+"/edit", "same-origin", url.Values{"revoke": {found[1]}}); status != http.StatusSeeOther {
+	if status, _, body = do("POST", role+"/edit", "same-origin", url.Values{"revoke": {found[1]}, "seen": {seen}}); status != http.StatusSeeOther {
 		t.Errorf("revoke: %d %s", status, body)
 	}
 	if _, _, body = do("GET", role, ""); !strings.Contains(body, `<small>Off</small>`) {
@@ -289,6 +301,7 @@ func TestQuestionAndServerAgree(t *testing.T) {
 		switch tt.do {
 		case change:
 			_, _, page = do("GET", path+"/edit?draft=yes&ask=yes&"+draft.Encode(), "")
+			draft.Set("seen", seenIn(page))
 			save = func() (int, string, string) { return do("POST", path+"/edit", "same-origin", draft) }
 		case revoke, revokeAndChange:
 			draft.Set("revoke", first)
@@ -298,6 +311,7 @@ func TestQuestionAndServerAgree(t *testing.T) {
 				}
 			}
 			_, _, page = do("GET", path+"/edit?draft=yes&ask=yes&"+draft.Encode(), "")
+			draft.Set("seen", seenIn(page))
 			save = func() (int, string, string) { return do("POST", path+"/edit", "same-origin", draft) }
 		case remove:
 			_, _, page = do("GET", path+"?delete", "")
