@@ -46,7 +46,7 @@
   --color-paper-3: #2a2c33;
   --color-sunken: #0a0a0c;
   --color-ink: #f2f1ee;
-  --color-text: #c6c6c3; /* softer than the headings */
+  --color-text: #e2e1de; /* a little softer than the headings, and far from the muted text */
   --color-muted: #f2f1ee99;
   --color-outline: #f2f1ee73;
   --color-rule: #f2f1ee26;
@@ -659,12 +659,12 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .side a[aria-current] { background: var(--color-paper-3); color: var(--color-ink); font-weight: 500; }
 .side a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 @media (hover: hover) {
-  .side a:hover { color: var(--color-ink); }
+  .side a:hover, .pick a:hover { color: var(--color-ink); }
 }
 .side > div, .pick nav > div { display: grid; gap: 2px; align-content: start; }
 .side > div + div { margin-top: var(--space-lg); }
 .side .t-wait .icon, .pick .t-wait .icon { display: block; margin-inline-start: var(--space-xs); }
-.nav-head { padding: 0 var(--space-sm) var(--space-2xs); font-size: var(--text-xs); color: var(--color-muted); }
+.nav-head { padding: 0 var(--space-sm) var(--space-2xs); font-size: var(--text-xs); font-weight: 500; color: var(--color-ink); }
 /* On a small screen the menu of the administration is a line that opens. */
 .pick { display: none; }
 .pick summary { display: flex; align-items: center; gap: var(--space-xs); min-height: 2.75rem; padding-inline: var(--gutter); cursor: pointer; list-style: none; }
@@ -673,7 +673,7 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .pick summary .icon { margin-inline-start: auto; color: var(--color-muted); }
 .pick[open] summary .icon { transform: scaleY(-1); }
 .pick nav { position: absolute; z-index: 10; inset-inline: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-md); padding: var(--space-sm) calc(var(--gutter) - var(--space-sm)) var(--space-md); border-block: 1px solid var(--color-outline); background: var(--color-paper-2); }
-.pick a { display: flex; align-items: center; min-height: 2.75rem; padding-inline: var(--space-sm); color: var(--color-ink); text-decoration: none; }
+.pick a { display: flex; align-items: center; min-height: 2.75rem; padding-inline: var(--space-sm); color: var(--color-muted); text-decoration: none; }
 .pick a[aria-current] { color: var(--color-accent-ink); font-weight: 500; }
 /* Forms in a dialog */
 .asks { gap: var(--space-md); }
