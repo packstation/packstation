@@ -2,6 +2,8 @@
 
 Open **Shipments** to see the files you may release. Requires the `releaser` or `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
+A [custom role](roles.md#custom-roles) with **See all files** opens **Shipments** too. Without **Release files**, you see every file the role covers, but not **Paused**, and only the buttons for what you may do.
+
 | Tab | Files | Order |
 |---|---|---|
 | Waiting for release | `PENDING_RELEASE` | Oldest upload first |

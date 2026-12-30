@@ -295,6 +295,7 @@ type filePage struct {
 	CanTurn  bool // it can be rejected
 	Reject   *reasonForm
 	Released *released
+	InPaused bool // it is in this person's list of paused releases
 	Revoke   *reasonForm
 	Next     []row // whether an expired file can be released again
 	Earlier  []row // releases before the one that the page shows
@@ -396,7 +397,7 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 		}
 	}
 	if !page.Mine && !page.Received {
-		v.in = "/queue" // only those who release files see the files of others
+		v.in = "/queue" // only those who have it see the files of others
 	}
 	page.Can = page.Mine && f.open() && v.me.can("submissions:cancel-own")
 	page.Withdraw = d.Withdraw && page.Can
@@ -414,9 +415,9 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	case !page.Mine || page.Another:
 	case f.State == "PENDING_RELEASE" && !v.me.has("submissions:release"):
 		page.Turn = &condition{"person", "wait", "A releaser has to release your file"}
-	case f.State == "INSPECTION_FAILED" && page.Again == "":
+	case f.State == "INSPECTION_FAILED" && !v.me.covers("submissions:retry", f):
 		page.Turn = &condition{"warn", "wait", "A releaser can scan it again"}
-		if v.me.has("submissions:release") {
+		if v.me.has("submissions:release") || v.me.has("submissions:retry") {
 			page.Turn.Text = "Someone else has to scan it again"
 		}
 	}
@@ -443,6 +444,7 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	if page.Released, err = v.released(f); err != nil {
 		return err
 	}
+	page.InPaused = page.Released != nil && page.Released.Paused && v.me.covers("submissions:release", f)
 	if d.Form != nil && page.Release {
 		page.Form = d.Form
 		if d.Late {

@@ -338,6 +338,17 @@ func (from *uploads) covers(f file) bool {
 		})
 }
 
+// within reports whether other covers every file that this limit covers.
+func (from *uploads) within(other *uploads) bool {
+	return other == nil || from != nil &&
+		!slices.ContainsFunc(from.Users, func(p person) bool {
+			return !slices.ContainsFunc(other.Users, func(o person) bool { return o.ID == p.ID })
+		}) &&
+		!slices.ContainsFunc(from.Groups, func(g group) bool {
+			return !slices.ContainsFunc(other.Groups, func(o group) bool { return o.Name == g.Name })
+		})
+}
+
 // again names what this person can start again: what has failed, or the scan of an expired file if it is too old for another
 // release. It is empty if there is nothing.
 func (m *me) again(f file, now time.Time) string {
