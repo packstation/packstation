@@ -45,8 +45,9 @@ func (e entry) Name() string {
 type picker struct {
 	Name   string // of the text field. What was chosen is sent as <Name>_chosen.
 	Label  string
-	Finds  string // groups, audience: groups that can get a file, users, actors: users in a filter, all, people: all without service accounts, readers: whoever can get a file, or members: whoever can be in a group of Packstation
+	Finds  string // groups, audience: the person who asks, and groups that can get a file, users, actors: users in a filter, all, people: all without service accounts, readers: whoever can get a file, or members: whoever can be in a group of Packstation
 	One    bool
+	Hint   string // in the empty field
 	Help   string
 	Text   string
 	Chosen []entry
@@ -63,9 +64,19 @@ func (v *visit) readPicker(p *picker) error {
 	p.Text = strings.TrimSpace(v.r.PostForm.Get(p.Name))
 	for _, s := range v.r.PostForm[p.Name+"_chosen"] {
 		var e entry
-		if err := v.read([]byte(s), &e); err == nil && e.ID != "" && (p.mixed() || e.Group == (p.Finds == "groups" || p.Finds == "audience")) {
+		if err := v.read([]byte(s), &e); err == nil && e.ID != "" && (p.mixed() || e.Group == (p.Finds == "groups" || p.Finds == "audience") || p.Finds == "audience" && e.ID == v.me.ID) {
 			p.Chosen = append(p.Chosen, e)
 		}
+	}
+	if p.Finds == "audience" { // as in the list, so that nothing that is chosen is offered again
+		mine := v.audienceOfMine()
+		var once []entry
+		for _, e := range p.Chosen {
+			if !slices.ContainsFunc(once, e.same) {
+				once = append(once, known(mine, e))
+			}
+		}
+		p.Chosen = once
 	}
 	if p.One && len(p.Chosen) > 1 {
 		p.Chosen = p.Chosen[:1]
@@ -78,6 +89,9 @@ func (v *visit) readPicker(p *picker) error {
 		return err
 	}
 	same := slices.DeleteFunc(slices.Clone(found), func(e entry) bool {
+		if e.ID == v.me.ID && strings.EqualFold(v.me.Name, p.Text) { // it can be called "Me"
+			return false
+		}
 		return e.Exact || e.ID != p.Text && !strings.EqualFold(e.Title, p.Text) && !strings.EqualFold(e.Email, p.Text)
 	})
 	if exact := slices.IndexFunc(same, func(e entry) bool { return e.ID == p.Text }); exact >= 0 {
@@ -85,7 +99,7 @@ func (v *visit) readPicker(p *picker) error {
 	}
 	switch {
 	case len(same) == 1:
-		if !slices.ContainsFunc(p.Chosen, func(e entry) bool { return e.Group == same[0].Group && e.ID == same[0].ID }) {
+		if !slices.ContainsFunc(p.Chosen, same[0].same) {
 			p.Chosen = append(p.Chosen, same[0])
 		}
 		p.Text = ""
@@ -111,11 +125,35 @@ func (v *visit) ownGroups() (own []entry) {
 	return own
 }
 
+// audienceOfMine is the person who asks, and then the own groups.
+func (v *visit) audienceOfMine() []entry {
+	return append([]entry{{ID: v.me.ID, Title: "Me"}}, v.ownGroups()...)
+}
+
+// same says whether both are the same group or user.
+func (e entry) same(o entry) bool { return e.Group == o.Group && e.ID == o.ID }
+
+// known is e as it is in the list, if it is there.
+func known(list []entry, e entry) entry {
+	if i := slices.IndexFunc(list, e.same); i >= 0 {
+		return list[i]
+	}
+	return e
+}
+
 // find searches groups and users, and reports whether the API has more. For groups alone, it also offers a name that is not known yet.
 // Without a text, groups come by name, and users by when they were here last.
 func (v *visit) find(what, text string) (found []entry, more bool, err error) {
-	if what == "audience" && text == "" {
-		return v.ownGroups(), false, nil
+	var mine []entry
+	if what == "audience" {
+		mine = v.audienceOfMine()
+		if text == "" {
+			return mine, true, nil // the other groups come with a search
+		}
+		low := strings.ToLower(text)
+		if len([]rune(text)) >= 2 && (low == "me" || strings.Contains(strings.ToLower(v.me.Name), low)) {
+			found = append(found, mine[0])
+		}
 	}
 	if len([]rune(text)) >= 2 || text == "" && v.me.can("access:manage") { // the API searches for two characters, and lists everybody for admins only
 		ask := url.Values{"limit": {"200"}}
@@ -146,9 +184,7 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 				case "all", "people", "readers":
 					e.Kind = "Group"
 				case "audience":
-					if g.Name != everyone && slices.ContainsFunc(v.me.Groups, func(mine group) bool { return mine.Name == g.Name }) {
-						e.Kind = "Your group"
-					}
+					e = known(mine, e)
 				case "members":
 					e.Kind = "Directory group"
 				}
@@ -172,12 +208,12 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 			}
 		}
 	}
-	slices.SortStableFunc(found, func(a, b entry) int { // the full name first, then the own groups
+	slices.SortStableFunc(found, func(a, b entry) int { // the full name first, then the person who asks and the own groups
 		same := func(e entry) int {
 			if e.ID == text || strings.EqualFold(e.Title, text) {
 				return 0
 			}
-			if what == "audience" && e.Kind != "" {
+			if what == "audience" && (!e.Group || e.Kind != "") {
 				return 1
 			}
 			return 2

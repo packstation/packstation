@@ -79,7 +79,6 @@ if (location.hash) addEventListener('load', () => document.querySelector(`input#
 const corrected = (e) => {
   const field = e.target;
   if (field.getAttribute?.('aria-invalid') === 'true' && field.value) { field.removeAttribute('aria-invalid'); document.getElementById(`${field.id}-error`)?.remove(); }
-  if (field.matches?.('[type=checkbox], .picker')) field.closest('fieldset')?.querySelector('#self-error')?.remove();
 };
 for (const type of ['input', 'change', 'picked']) document.addEventListener(type, corrected);
 
@@ -438,10 +437,7 @@ function startPicker(picker) {
     label: picker.querySelector('label').textContent, finds: picker.dataset.in, offers: 'offers' in picker.dataset,
     chosen: () => [...picked.querySelectorAll('input')].map((i) => i.value),
     choose: (option) => {
-      // A group with a checkbox is not added a second time.
-      const check = [...picker.closest('form').querySelectorAll(`[type=checkbox][name="${box.name}_chosen"]`)].find((c) => JSON.parse(c.value).id === JSON.parse(option.dataset.value).id);
       box.value = '';
-      if (check) { check.checked = true; return `${full(option)} added`; }
       const li = document.createElement('li'), value = document.createElement('input');
       for (const k of ['title', 'mark', 'own', 'auto', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
       value.type = 'hidden'; value.name = `${box.name}_chosen`; value.value = option.dataset.value;
