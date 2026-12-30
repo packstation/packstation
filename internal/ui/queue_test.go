@@ -220,6 +220,7 @@ func TestCancelledSoon(t *testing.T) {
 		"GET /api/v1/me": aReleaser, counts: someCount,
 		toRelease: listOf(at("sub_1", "PENDING_RELEASE", `"2026-12-31T16:00:00Z"`), at("sub_2", "PENDING_RELEASE", `"2027-01-04T12:00:00Z"`), at("sub_3", "PENDING_RELEASE", "null"), at("sub_4", "PENDING_RELEASE", `"2026-12-28T11:59:30Z"`)),
 		retries:   listOf(at("sub_5", "INSPECTION_FAILED", `"2026-12-28T14:30:00Z"`)),
+		allFiles:  listOf(at("sub_6", "INSPECTING", `"2026-12-30T13:00:00Z"`), at("sub_7", "QUARANTINED", `"2026-12-28T17:30:00Z"`), at("sub_8", "QUARANTINED", `"2027-01-20T12:00:00Z"`), at("sub_9", "INSPECTING", "null")),
 	}
 	h, _, _ := newUI(t, answers)
 	page := text(ask(h, "GET", "/queue"))
@@ -228,6 +229,11 @@ func TestCancelledSoon(t *testing.T) {
 		t.Errorf("%d files are cancelled soon, not 2: %s", n, page)
 	}
 	has(t, "retry", text(ask(h, "GET", "/queue/retry")), "Scan incomplete Cancelled in 2 h Ada")
+	page = text(ask(h, "GET", "/queue/all"))
+	has(t, "all", page, "Scanning Cancelled in 2 d ", "Waiting for scan Cancelled in 5 h ")
+	if n := strings.Count(page, "Cancelled in"); n != 2 {
+		t.Errorf("all: %d files are cancelled soon, not 2: %s", n, page)
+	}
 }
 
 // The numbers take longest when most files wait. The page must still show those.

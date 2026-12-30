@@ -441,15 +441,21 @@ func TestStatesOfAScanner(t *testing.T) {
 	}
 }
 
+// missing checks which scanners the file waits for.
+func (p *port) missing(what, sub, want string) {
+	p.Helper()
+	if got := fmt.Sprint(call(p.T, p.public, admin, "GET", submissions+"/"+sub, "").body["missing_scanners"]); got != want {
+		p.Errorf("%s: %s, not %s", what, got, want)
+	}
+}
+
 func TestWaitingForAScanner(t *testing.T) {
 	p := newPort(t)
 	content := []byte("x")
 	sub := p.file(content, "clamav")
 	waits := func(what string, want bool) {
 		t.Helper()
-		if got := call(t, p.public, admin, "GET", submissions+"/"+sub, "").body["waiting_for_scanner"]; got != want {
-			t.Errorf("%s: %v", what, got)
-		}
+		p.missing(what, sub, map[bool]string{true: "[clamav]", false: "[]"}[want])
 	}
 	says := func(w *worker, what string) {
 		t.Helper()
@@ -505,7 +511,7 @@ func TestWaitingForAScanner(t *testing.T) {
 	}
 	waits("a release waits", false)
 	for _, s := range call(t, p.public, admin, "GET", submissions, "").items() {
-		if _, there := s.(map[string]any)["waiting_for_scanner"]; there {
+		if _, there := s.(map[string]any)["missing_scanners"]; there {
 			t.Error("it is in the list")
 		}
 	}
@@ -545,19 +551,14 @@ func TestWorkerWithOneScannerReady(t *testing.T) {
 	sub := p.file([]byte("x"), "clamav", "second")
 	asks(tooOld, tooOld, "")
 	p.untouched(sub)
-	waits := func(what string) {
-		t.Helper()
-		if s := call(t, p.public, admin, "GET", submissions+"/"+sub, ""); s.body["waiting_for_scanner"] != true {
-			t.Errorf("%s: %v", what, s.body["waiting_for_scanner"])
-		}
-	}
+	p.missing("no scanner is ready", sub, "[clamav second]")
 	if _, err := p.db.Exec(t.Context(), "UPDATE components SET said = jsonb_set(said, '{second,signature_time}', to_jsonb(now()))"); err != nil {
 		t.Fatal(err)
 	}
-	waits("both scans wait, and one scanner is ready")
+	p.missing("both scans wait, and one scanner is ready", sub, "[clamav]")
 	asks(tooOld, 0, "second")
 	asks(tooOld, 0, "") // only the scan for the other one is left
-	waits("one scan runs, and the other one waits")
+	p.missing("one scan runs, and the other one waits", sub, "[clamav]")
 	asks(0, tooOld, "clamav")
 	p.file([]byte("y"), "clamav", "second")
 	asks(0, tooOld, "clamav")
