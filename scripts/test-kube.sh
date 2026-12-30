@@ -250,3 +250,6 @@ wait_for 120 "the scanner of the second worker works" works "$name-2-worker-pack
 scan clean
 echo "ok    a worker of its own scans files"
 diff -r "$root/deploy" "$dir/deploy" || fail "the test has changed a file that an update replaces"
+
+(export PACKSTATION_NAME=$name-install; unset PACKSTATION_IMAGE; installs --kube-play; ../deploy/kube/play.sh run version >/dev/null)
+echo "ok    install.sh sets up Packstation once"

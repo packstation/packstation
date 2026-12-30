@@ -1,6 +1,6 @@
 # Compose
 
-Run Packstation, its database and a worker on one host. The steps are the same with [podman kube play](#use-podman-kube-play), without Compose. For a cluster, see [Kubernetes](deployment.md#kubernetes).
+Run Packstation, its database and a worker on one host. With Podman, you can also use [podman kube play](#use-podman-kube-play) instead of Compose. For a cluster, see [Kubernetes](deployment.md#kubernetes).
 
 You need:
 
@@ -21,36 +21,26 @@ To run the worker on another host, leave it out here as described in [Add a work
     sudo sysctl --system
     ```
 
-2. **Copy the directory [deploy](../deploy)** to the host, for example as `/opt/packstation/deploy`, and go to `/opt/packstation`. Step 4 creates `site` next to it, see [the two directories](backup.md#update).
+2. **Copy the directory [deploy](../deploy)** to the host, for example as `/opt/packstation/deploy`, and go to `/opt/packstation`. Step 3 creates `site` next to it, see [the two directories](backup.md#update).
 
-3. **Set these values** for your host. The first file contains the certificate, followed by the intermediate certificates:
-
-    ```bash
-    host=packstation.example.org
-    image=packstation:1.0.0
-    certificate=/path/to/fullchain.pem
-    key=/path/to/privkey.pem
-    ```
-
-4. **Start Packstation.** Copy the whole block. It ends with the setup code of the user `admin`:
+3. **Set it up.** The script creates the directory `site` with your settings, the database, the user `admin` and a worker. It ends with the setup code of `admin`. The certificate file contains the certificate, followed by the intermediate certificates:
 
     ```bash
-    umask 022 &&
-    mkdir site &&
-    cp -r deploy/example/. site &&
-    chmod 700 site/secrets &&
-    cd site &&
-    install -m 644 "$certificate" secrets/tls/tls.crt &&
-    install -m 644 "$key" secrets/tls/tls.key &&
-    sed -i "s|^PACKSTATION_IMAGE=.*|PACKSTATION_IMAGE=$image|" .env &&
-    sed -i "s|packstation.example.org|$host|" packstation.yaml &&
-    output=$(docker compose run --rm -T central init --admin-user admin --worker scanner-1 </dev/null) &&
-    sed -n 's/^join token: //p' <<<"$output" >secrets/worker/join-token &&
-    docker compose up -d &&
-    grep '^setup code' <<<"$output"
+    deploy/install.sh \
+      --host packstation.example.org \
+      --certificate /path/to/fullchain.pem \
+      --key /path/to/privkey.pem \
+      --image packstation:1.0.0
     ```
 
-    The block stops at the first error. Correct the cause, and continue from the line that failed.
+    If a step fails, the script removes `site` again. Correct the cause, and run the same command again. It never changes an existing `site`. See also [The database already has an admin](#the-database-already-has-an-admin).
+
+4. **Start Packstation.** Do this within an hour, because the worker needs its join token for the first start:
+
+    ```bash
+    cd site
+    docker compose up -d
+    ```
 
 5. **Open `https://<your host name>/setup`.** Use the setup code to choose a password and connect an authenticator app.
 
@@ -60,7 +50,7 @@ To run the worker on another host, leave it out here as described in [Add a work
     docker compose logs -f worker
     ```
 
-    Until then, the worker logs that the scanner is not ready. Without a download, ClamAV starts after 3 minutes with the old signatures of its image, and files wait. See [Closed networks](closed-networks.md).
+    Until then, the worker logs that the scanner is not ready. In the first seconds, it can also log `error: join: EOF` or `connection reset by peer`, because Central Packstation is still starting. Without a download, ClamAV starts after 3 minutes with the old signatures of its image, and files wait. See [Closed networks](closed-networks.md).
 
 7. **Create a second user** in **Administration > Users**, and [assign the role](roles.md#manage-roles-in-the-browser) `releaser`. The first admin can upload files, but another user has to release them. You can also connect an [identity provider](sign-in.md) for this.
 
@@ -99,14 +89,36 @@ After a change, run `docker compose up -d`. If you only changed the content of a
 - **Secrets:** the user in the container has a different ID than your user, so the files in `secrets` must be world-readable. The permissions of the directory protect them on the host.
 - **New certificate:** replace both files in `secrets/tls` with `install -m 644`, and run `docker compose exec nginx nginx -s reload`.
 - **HSTS:** in production, set [`tls.hstsMaxAge`](configuration.md#hsts) in `packstation.yaml`, so that browsers only use HTTPS. The nginx in this setup doesn't send the header.
-- **First admin from an identity provider:** configure the provider before you run `init`, and use `--admin-group` with the name of a group in the token instead of `--admin-user`, for example `/packstation-admins` with [Keycloak](sign-in.md#notes-for-some-providers). For an [LDAP directory](sign-in.md#connect-the-directory), use `ldap:` and the permanent ID of the group.
+- **Admins from an identity provider:** configure the [provider](sign-in.md), restart `central`, and grant the role to one of its groups with `docker compose run --rm central grant --role admin --group /packstation-admins`. Use the name of the group as in the token. For an [LDAP directory](sign-in.md#connect-the-directory), use `ldap:` and the permanent ID of the group. Then block the user `admin`, or keep it for emergencies.
+
+### The database already has an admin
+
+`deploy/install.sh` cannot use a database that has an admin already. It is from another installation on this host, or the script was stopped after it had created the admin.
+
+- **To keep the data,** do not run the script. Start Packstation with the directory `site` of that installation. If you do not have it anymore, see [Restore](backup.md#restore).
+- **To start with an empty database,** remove the volumes, and run the script again.
+
+    > [!WARNING]
+    > This deletes all files, users and settings of Packstation on this host.
+
+    ```bash
+    docker volume rm $(docker volume ls -q --filter label=com.docker.compose.project=packstation)
+    ```
+
+    With `podman kube play`, remove the volumes that `podman volume ls` shows for Packstation. If one of these does not exist, Podman says so and removes the others:
+
+    ```bash
+    podman volume rm packstation-{database,database-socket,keys,quarantine,release,web-socket,worker,signatures,scanning}
+    ```
+
+    A volume that a container still uses is not removed.
 
 ### Port 443
 
 With step 1, every user of the host can open ports 443 and higher. If you do not want this, use port 8443 for nginx, and redirect port 443 to it in the firewall:
 
-1. **Skip step 1, and follow steps 2 to 4.** nginx doesn't start yet. Its log shows `bind() to 0.0.0.0:443 failed (13: Permission denied)`.
-2. **Change both ports** from `443` to `8443` in [your own nginx.conf](#change-the-settings-of-nginx), and run `docker compose up -d` again.
+1. **Skip step 1, and follow steps 2 and 3.**
+2. **Change both ports** from `443` to `8443` in [your own nginx.conf](#change-the-settings-of-nginx). Then go back to the directory above `site`, and continue with step 4.
 3. **Redirect port 443.** This doesn't apply to connections from the host itself. With nftables, in `/etc/nftables.conf`:
 
     ```text
@@ -134,7 +146,7 @@ The files were tested without root with Podman 4.9 and 5.7, with Podman 6.1 and 
 
 ## Add a worker
 
-To run Central Packstation without a worker on the same host, remove `compose.worker.yaml` from `COMPOSE_FILE` in `.env`, and leave out `--worker` and the line with the join token.
+To run Central Packstation without a worker on the same host, add `--no-worker` to `deploy/install.sh`.
 
 To add a worker to this host later, [register it](workers.md#register-a-worker) and save its join token. Paste it, press Enter and then Ctrl+D:
 
@@ -142,7 +154,7 @@ To add a worker to this host later, [register it](workers.md#register-a-worker) 
 install -T -m 644 /dev/stdin secrets/worker/join-token
 ```
 
-Then add `compose.worker.yaml` to `COMPOSE_FILE` again, and run `docker compose up -d`.
+Then add `../deploy/compose/compose.worker.yaml` to `COMPOSE_FILE` in `.env`, as shown in the comments there, and run `docker compose up -d`.
 
 ## Worker on another host
 
@@ -211,26 +223,18 @@ When a worker stops, the others take over its scans. To let one worker scan more
 
 The files in [deploy/kube](../deploy/kube) start the same containers with `podman kube play`, without Compose. They were tested without root with Podman 4.9 and 5.7, and with Podman 6.1 and SELinux on Fedora 45. The settings are the same as for Compose, in `site`.
 
-Follow the steps of [Start Packstation](#start-packstation), with this block in step 4:
+Follow the steps of [Start Packstation](#start-packstation) with these changes:
 
-```bash
-umask 022 &&
-mkdir site &&
-cp -r deploy/example/. site &&
-chmod 700 site/secrets &&
-cd site &&
-install -m 644 "$certificate" secrets/tls/tls.crt &&
-install -m 644 "$key" secrets/tls/tls.key &&
-sed -i "s|^PACKSTATION_IMAGE=.*|PACKSTATION_IMAGE=$image|" .env &&
-sed -i "s|packstation.example.org|$host|" packstation.yaml &&
-output=$(../deploy/kube/play.sh run init --admin-user admin --worker scanner-1 </dev/null) &&
-sed -n 's/^join token: //p' <<<"$output" >secrets/worker/join-token &&
-../deploy/kube/play.sh central &&
-../deploy/kube/play.sh worker &&
-grep '^setup code' <<<"$output"
-```
+- **Step 3:** add `--kube-play` to `deploy/install.sh`.
+- **Step 4:** start Central Packstation, then the worker:
 
-The log of the worker is in `podman logs -f packstation-worker-packstation`.
+    ```bash
+    cd site
+    ../deploy/kube/play.sh central
+    ../deploy/kube/play.sh worker
+    ```
+
+- **Step 6:** the log of the worker is in `podman logs -f packstation-worker-packstation`.
 
 `compose.yaml` and `COMPOSE_FILE` have no effect here. For the other parts of this guide, use these commands. `play.sh` means `../deploy/kube/play.sh`:
 
@@ -276,7 +280,7 @@ nginx gets 1 GB of memory, because the network buffers of running downloads coun
 1. Copy the file, and change your copy:
 
     ```bash
-    cp ../deploy/nginx.conf nginx.conf
+    install -m 644 ../deploy/nginx.conf nginx.conf
     ```
 
 2. With Compose, mount it in `compose.yaml`. `podman kube play` uses it automatically.
