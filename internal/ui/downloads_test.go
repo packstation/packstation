@@ -111,7 +111,7 @@ func TestParcels(t *testing.T) {
 			t.Errorf("%s: %d to %q", name, w.Code, w.Header().Get("Location"))
 		}
 		if page := ask(h, "GET", "/downloads").Body.String(); c.me == aSubmitter {
-			has(t, name, page, `<a href="/parcels" aria-current="page">My Parcels</a>`, `<a href="/downloads" aria-current="page">Received</a><a href="/files">Sent</a>`, `href="/files/new"`)
+			has(t, name, page, `<a href="/parcels" aria-current="page">My Parcels</a>`, `<a href="/files">Sent</a><a href="/downloads" aria-current="page">Received</a>`, `href="/files/new"`)
 		} else if c.me == anAuditor {
 			hasNot(t, name, page, "Sent", `href="/files`)
 		}

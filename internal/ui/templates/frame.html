@@ -71,7 +71,7 @@
 {{define "state"}}<span class="state{{with .Tone}} t-{{.}}{{end}}">{{template "icon" .Icon}}{{.Text}}</span>{{end}}
 
 {{define "parcels"}}<div class="page-head"><h1>My Parcels</h1>{{if .Create}}<a class="btn btn-primary" href="/files/new">Upload a file</a>{{end}}</div>
-{{if .Sends}}<nav class="tabs" aria-label="My Parcels"><a href="/downloads"{{if not .Sent}} aria-current="page"{{end}}>Received</a><a href="/files"{{if .Sent}} aria-current="page"{{end}}>Sent</a></nav>{{end}}{{end}}
+{{if .Sends}}<nav class="tabs" aria-label="My Parcels"><a href="/files"{{if .Sent}} aria-current="page"{{end}}>Sent</a><a href="/downloads"{{if not .Sent}} aria-current="page"{{end}}>Received</a></nav>{{end}}{{end}}
 
 {{define "search"}}{{if .Find}}<form class="find-line" role="search" action="{{.Path}}"><div class="field"><label for="q">{{.Label}}</label><input class="input" id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false"{{if gt .Least 1}} minlength="{{.Least}}"{{end}} maxlength="255" value="{{.Search}}"{{if .TooShort}} aria-invalid="true" aria-describedby="q-error"{{end}}></div>{{with .States}}<div class="field short-one"><label for="state">State</label><select class="input" id="state" name="state"><option value="">Any</option>{{range .}}<option value="{{.ID}}"{{if eq .ID $.State}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>{{end}}<button class="btn" type="submit">Search</button>{{if .Limited}}<a class="btn" href="{{.Path}}">Clear</a>{{end}}{{if .TooShort}}<span class="error" id="q-error">{{template "icon" "alert"}}Enter at least {{.Least}} characters</span>{{end}}</form>{{end}}{{end}}
 
