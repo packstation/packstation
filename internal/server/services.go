@@ -29,7 +29,7 @@ func (a *api) listServices(w http.ResponseWriter, r *http.Request, _ caller) err
 	if err != nil {
 		return err
 	}
-	accounts, err := access.ListServices(r.Context(), a.DB, after, limit+1)
+	accounts, err := access.ListServices(r.Context(), a.DB, r.URL.Query().Get("responsible_user"), after, limit+1)
 	if err != nil {
 		return err
 	}

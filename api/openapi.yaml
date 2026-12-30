@@ -1116,6 +1116,10 @@ paths:
       description: Newest first
       x-permission: access:manage
       parameters:
+        - name: responsible_user
+          in: query
+          description: Only accounts that name the user with this ID as responsible, not only one of the user's groups
+          schema: {type: string, minLength: 1, maxLength: 255}
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:

@@ -72,7 +72,7 @@ func upload(t *testing.T, db *pgxpool.Pool, id, uploader string) {
 // waiting returns the names of the service accounts that an admin has to confirm.
 func waiting(t *testing.T, db *pgxpool.Pool) string {
 	t.Helper()
-	all, err := ListServices(t.Context(), db, nil, 100)
+	all, err := ListServices(t.Context(), db, "", nil, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestConfirmationForLaterChanges(t *testing.T) {
 	// All start again as confirmed, apart from what follows.
 	clear := func() {
 		t.Helper()
-		all, err := ListServices(t.Context(), db, nil, 100)
+		all, err := ListServices(t.Context(), db, "", nil, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -857,7 +857,7 @@ func TestNoConfirmationForOtherChanges(t *testing.T) {
 					t.Errorf("after step %d: %q", i+1, got)
 				}
 			}
-			all, err := ListServices(t.Context(), db, nil, 100)
+			all, err := ListServices(t.Context(), db, "", nil, 100)
 			if err != nil {
 				t.Fatal(err)
 			}

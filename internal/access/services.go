@@ -134,15 +134,17 @@ func ReadService(ctx context.Context, db querier, user string) (ServiceAccount, 
 	return a, nil
 }
 
-// ListServices returns service accounts, newest first. after is the last one of the page before.
-func ListServices(ctx context.Context, db *pgxpool.Pool, after *ServiceAccount, limit int) ([]ServiceAccount, error) {
+// ListServices returns service accounts, newest first. responsible is the ID of a user that they have to name, not only through a
+// group, or empty for all. after is the last one of the page before.
+func ListServices(ctx context.Context, db *pgxpool.Pool, responsible string, after *ServiceAccount, limit int) ([]ServiceAccount, error) {
 	var at *time.Time
 	last := ""
 	if after != nil {
 		at, last = &after.CreatedAt, after.ID
 	}
 	rows, err := db.Query(ctx, selectServices+`
-		WHERE $1::timestamptz IS NULL OR (u.created_at, u.id) < ($1, $2) ORDER BY u.created_at DESC, u.id DESC LIMIT $3`, at, last, limit)
+		WHERE ($1::timestamptz IS NULL OR (u.created_at, u.id) < ($1, $2)) AND ($4 = '' OR $4 = ANY (a.responsible_users))
+		ORDER BY u.created_at DESC, u.id DESC LIMIT $3`, at, last, limit, responsible)
 	if err != nil {
 		return nil, fmt.Errorf("list service accounts: %w", err)
 	}
