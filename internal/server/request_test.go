@@ -126,6 +126,11 @@ func TestSignIn(t *testing.T) {
 	if got := me.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control: %q", got)
 	}
+	for what, a := range map[string]answer{"an answer": me, "an error": call(t, h, "", "GET", "/api/v1/me", "")} {
+		if got := a.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options: %q", what, got)
+		}
+	}
 	if groups, _ := me.body["groups"].([]any); me.body["name"] != "ada" || me.body["source"] != "i" || len(groups) != 2 || groups[0].(map[string]any)["name"] != "local:everyone" || groups[1].(map[string]any)["name"] != "staff" || fmt.Sprint(me.body["permissions"]) != "[]" {
 		t.Errorf("me: %s", me.Body)
 	}
