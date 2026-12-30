@@ -3028,7 +3028,7 @@ components:
 
             Two problems are possible after the directory was replaced:
             - `directory_copy`: nobody can sign in, because the directory is a copy of the previous one. Run `packstation move-sign-in` on the host and restart Packstation.
-            - `previous_directory_group`: the user is in `previous_group`, which belongs to the previous directory. Leave it out with `groupFilter`.
+            - `previous_directory_group`: the user is in `previous_group`, which belongs to the previous directory. Remove the user from the group, or exclude it with `groupBaseDn` or `groupFilter`.
           items: {type: string, enum: [disabled, expired, password_change_required, blocked, directory_copy, previous_directory_group]}
         blocked_by:
           description: "Only with `blocked`: the blocked account with the same email address, if the user is not blocked yet but would be at the sign-in. For all other blocks it is `null`, and the page of the user has the reason."

@@ -99,6 +99,9 @@ Also note:
 **Entra ID**
 
 - Add a scope of your own API to `auth.oidc.scopes`, for example `api://packstation/access`. Entra ID then issues the access token for Packstation. See [Scopes](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc).
+- Under **Token configuration > Add groups claim**, select **Groups assigned to the application**, and assign the groups that you use in Packstation. If a user is in more than 200 groups, Entra ID [omits the groups claim](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference#groups-overage-claim). The user then has no roles from groups, and their groups are [unknown](#tokens-without-groups).
+
+    Users must be direct members of an assigned group, because Entra ID ignores nested groups with this option. Assigning groups requires a P1 license.
 
 ## Several identity providers
 
@@ -173,7 +176,7 @@ If you already have an identity provider that uses the directory, connect the pr
 ### Connect the directory
 
 1. **Set up HTTPS** and a separate host name for Packstation, as for [sign-in with a browser](#sign-in-with-a-browser). Packstation also needs its own certificate in [`tls`](configuration.md#server), or `trustedProxies` if a reverse proxy handles HTTPS.
-2. **Create a search account** in the directory that can only read users and groups. Give it a long random password, because Packstation stores a small part of its hash after the directory refuses it.
+2. **Create a search account** in the directory that can only read users and groups. See [Rights of the search account](#rights-of-the-search-account). Give it a long random password, because Packstation stores a small part of its hash after the directory refuses it.
 3. **Save the password** in a file that only Packstation can read. With Compose and `podman kube play`, it is `site/secrets/central/ldap-password`.
 4. **Configure Packstation** in `packstation.yaml`:
 
@@ -201,11 +204,46 @@ If you already have an identity provider that uses the directory, connect the pr
     If Packstation is already set up, use `packstation grant --role admin --group` with the same ID.
 
 7. **Start Packstation.** The log shows `users of the LDAP directory can sign in`. Otherwise it shows the reason, and Packstation tries again every 30 seconds. Until the directory has answered once, the sign-in page shows that sign-in with it is unavailable.
+8. **Check a user** with the [test](#check-the-directory) before you announce the sign-in.
 
 To find the ID of a group:
 
 - **Active Directory:** `(Get-ADGroup "Packstation Admins").SID.Value` in PowerShell.
 - **OpenLDAP:** the attribute `entryUUID`, for example with `ldapsearch ... '(cn=packstation-admins)' entryUUID`.
+
+### Rights of the search account
+
+**Active Directory:** by default, every account of the domain has the required rights. If your domain removed **Authenticated Users** from the group **Pre-Windows 2000 Compatible Access**, grant them to the search account. In a command prompt of a domain admin:
+
+```bat
+dsacls "DC=example,DC=org" /I:S /G "EXAMPLE\packstation:RP;tokenGroups;user" "EXAMPLE\packstation:RP;userAccountControl;user" "EXAMPLE\packstation:RP;accountExpires;user" "EXAMPLE\packstation:RP;pwdLastSet;user" "EXAMPLE\packstation:RP;msDS-ResultantPSO;user"
+```
+
+Without the first three, users can't sign in, and the [test](#check-the-directory) shows the missing attribute. The other two cause no error:
+
+- Without `pwdLastSet`, sessions continue after a password change.
+- Without `msDS-ResultantPSO`, Packstation doesn't detect users with their own password policy, so wrong passwords can lock their accounts.
+
+Domain admins and members of other [protected groups](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-c--protected-accounts-and-groups-in-active-directory) don't inherit these rights, so they can't sign in this way.
+
+**OpenLDAP:** the account must be able to read `entryUUID`, the username, `cn`, the email address and the members of groups. With the overlay `ppolicy`, it also needs `pwdChangedTime`, `pwdReset` and `pwdPolicySubentry`. If they are hidden, Packstation shows no error: sessions continue after a password change, and users who have to change their password can sign in.
+
+### Check the directory
+
+The API shows the state of the directory and what a sign-in would find for a user. Both requests require the `admin` role.
+
+**State:** `GET /api/v1/sign-in-sources` lists all identity providers and the directory with their settings. If `state` isn't `in_use`, `reason` contains the cause, for example `no_answer` or `search_account`.
+
+**Test:** `POST /api/v1/directory-test` looks up a username. It sends no password, and it doesn't count as a sign-in:
+
+```bash
+curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/api/v1/directory-test -d '{"source": "default", "username": "ada"}' | jq
+```
+
+- `problems` lists everything that prevents the sign-in, for example `disabled` or `blocked`. If it is empty, the user can sign in with the correct password, unless `failed_sign_ins` shows too many wrong ones.
+- `groups` contains the groups of the user with their roles. If a group is missing, see [Groups of the directory](#groups-of-the-directory).
+- `422` means that the directory has no such user, several entries have this username, or the search account can't read an attribute or the groups. The message shows the reason. If the user exists, check `baseDn` and `userFilter`.
 
 ### Groups of the directory
 
@@ -213,7 +251,10 @@ Groups count with their members and nested groups. Packstation identifies them b
 
 Before you can grant a role to a group, an admin has to add it in **Administration > Groups** or with the API. See [Groups of an LDAP directory](roles.md#groups-of-an-ldap-directory). `packstation init` and `packstation grant` add the group themselves. If its name is already used in Packstation, choose another one with `--group-name`. The name in Packstation doesn't change if the group is renamed in the directory.
 
-A group that `groupFilter` or `groupBaseDn` excludes doesn't count. If it is a member of another group, its users aren't members of that group either.
+Which groups count depends on the type of the directory:
+
+- **Active Directory:** security groups of the domain. Built-in groups, distribution groups and groups of other domains don't count. `groupBaseDn` only limits the groups that an admin can find and add.
+- **Other servers:** groups in `groupBaseDn` that match `groupFilter`. If an excluded group is a member of another group, its users aren't members of that group either.
 
 ### Changes in the directory
 
@@ -222,7 +263,7 @@ Packstation reads users and their groups again every 5 minutes while they use it
 - **Disabled users:** only Active Directory has a common attribute for them. For other servers, exclude them with `userFilter`, for example `(!(employeeType=disabled))`.
 - **Changed passwords:** with OpenLDAP, this needs the overlay `ppolicy`. Without it, sessions continue after a password change.
 - **Several domain controllers:** a change can take some minutes to reach all of them.
-- **Outage:** users can't sign in. Open sessions use the last known groups for up to one hour.
+- **Outage:** users can't sign in. Open sessions use the last known groups for up to one hour. After that, requests return `503` with the code `directory_unavailable` until the directory responds again.
 
 ### Account lockout
 
@@ -230,9 +271,9 @@ Packstation sends only a few wrong passwords per user to the directory, so that 
 
 With Active Directory, you normally don't need `failedSignIns`. Packstation reads the lockout policy of the domain and stays below its threshold. OpenLDAP doesn't provide its policy this way. If yours locks accounts after 3 or fewer wrong passwords, or counts them for longer than an hour, change [`failedSignIns`](configuration.md#ldap-directory). If yours doesn't lock accounts, `failedSignIns.max` can be higher, for example 10.
 
-If a user is blocked by failed sign-ins, the page of the user in **Administration > Users** shows it, and an admin can select **Reset** there. In the API, it is `DELETE /api/v1/users/{id}/failed-sign-ins`. For somebody who has never signed in, use `POST /api/v1/directory-test` to find their ID in the directory, and then `POST /api/v1/directory-test/reset-failed-sign-ins`.
+If a user is blocked by failed sign-ins, the page of the user in **Administration > Users** shows it, and an admin can select **Reset** there. In the API, it is `DELETE /api/v1/users/{id}/failed-sign-ins`. For a user who has never signed in, send the `id` from the [test](#check-the-directory) to `POST /api/v1/directory-test/reset-failed-sign-ins`.
 
-After a reset, the person can sign in at once. If they enter a wrong password again, the page can still show the old waiting time, but the next attempt counts.
+After a reset, the user can sign in immediately. If they enter a wrong password again, the page can still show the old waiting time, but the next attempt counts.
 
 > [!IMPORTANT]
 > Wrong passwords at Packstation can still lock an account in Active Directory that has its own password policy, if this policy has a threshold of 1 or 2, or counts wrong passwords for longer than the domain.
@@ -248,6 +289,8 @@ Packstation sends a refused password only once, so that it doesn't lock the sear
     packstation retry-search-account
     ```
 
+- **Wrong address:** correct it, restart Packstation, then run `packstation retry-search-account`.
+
 ### Replace the directory
 
 Packstation reads the ID of the directory at the start. If all addresses belong to another directory than before, the log shows a warning. The new directory takes over at its first sign-in. Its users get new accounts, and the roles of the previous users and groups don't apply to them.
@@ -257,6 +300,15 @@ If the new directory is a copy with the same IDs, move the users before the firs
 ```bash
 packstation move-sign-in OLD NEW
 ```
+
+Until then, users can't sign in, and the [test](#check-the-directory) shows `directory_copy`.
+
+If the test shows `previous_directory_group`, the user is in a group that belongs to the previous directory. Remove the user from the group, or exclude the group with `groupBaseDn` or `groupFilter`. The user can't sign in before that.
+
+### Known limitations
+
+- **No second factor.** If you need one, use an identity provider that is connected to the directory.
+- **Usernames can be guessed if the directory is slow.** Packstation responds to all failed sign-ins after 2 seconds. If the directory needs longer to check a password, the response for an existing username takes longer.
 
 ## Local users
 
