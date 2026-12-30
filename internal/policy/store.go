@@ -262,6 +262,8 @@ type Preview struct {
 	Outcomes      map[Outcome]int `json:"outcomes"`
 	ScanAgain     int             `json:"scan_again"`     // of those that are Indeterminate
 	UnknownGroups []RuleGroup     `json:"unknown_groups"` // see Policy.UnknownGroups
+	// Affected has the IDs of the files that would not just wait, by what would happen to them, in no particular order.
+	Affected map[Next][]string `json:"-"`
 }
 
 // RuleGroup is such a group in a rule.
@@ -324,7 +326,7 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*
 		return nil, fmt.Errorf("preview policy: %w", err)
 	}
 	defer rows.Close()
-	all := &Preview{Outcomes: map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 0, Indeterminate: 0}, UnknownGroups: p.denied(unknownGroups)}
+	all := &Preview{Outcomes: map[Outcome]int{AllowAutomatic: 0, RequireApproval: 0, Deny: 0, Indeterminate: 0}, UnknownGroups: p.denied(unknownGroups), Affected: map[Next][]string{}}
 
 	last, in, history := "", Input{}, History{}
 	done := func() {
@@ -332,14 +334,15 @@ func (p *Policy) Preview(ctx context.Context, db *pgxpool.Pool, at time.Time) (*
 			return
 		}
 		d := p.Evaluate(in)
-		switch next, _ := d.Next(history); next {
-		case Wait:
+		next, _ := d.Next(history)
+		if next == Wait {
 			all.Outcomes[RequireApproval]++
-		case ScanAgain:
+			return
+		}
+		all.Outcomes[d.Outcome]++
+		all.Affected[next] = append(all.Affected[next], last)
+		if next == ScanAgain {
 			all.ScanAgain++
-			fallthrough
-		default:
-			all.Outcomes[d.Outcome]++
 		}
 	}
 	for rows.Next() {
