@@ -296,7 +296,7 @@ func TestSignIn(t *testing.T) {
 	if r.ID == "" || r.Known == "" || r.Session.UserID == "" || r.Session.PasswordChanged.IsZero() {
 		t.Errorf("result: %+v", r)
 	}
-	if got := p.text("SELECT concat_ws(' ', issuer, claim, subject, name, email, array_to_string(token_groups, ','), (SELECT state FROM directory_users WHERE user_id = id), used_at IS NOT NULL) FROM users"); got != "d1 entryUUID "+jane+" Jane jane@example ldap:g1 active t" {
+	if got := p.text("SELECT concat_ws(' ', issuer, claim, subject, name, username, email, array_to_string(token_groups, ','), (SELECT state FROM directory_users WHERE user_id = id), used_at IS NOT NULL) FROM users"); got != "d1 entryUUID "+jane+" Jane jane jane@example ldap:g1 active t" {
 		t.Errorf("user: %s", got)
 	}
 	if s, err := p.Sessions.Open(t.Context(), r.ID, false); err != nil || s.UserID != r.Session.UserID || !s.Created.Equal(r.Session.Created) {
@@ -314,7 +314,7 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("the earlier session: %v", err)
 	}
 	p.want("wrong, and correct ones in between take back nothing", "jane", "secret typed", "", "192.0.2.1", "wait: "+wrongPassword)
-	if got := p.text("SELECT string_agg(concat_ws(' ', action, result, actor_name, reason), ', ' ORDER BY seq) FROM audit_events WHERE actor_type = 'user'"); got != "session.create ok Jane, session.create ok Jane, session.create refused Jane wrong password" {
+	if got := p.text("SELECT string_agg(concat_ws(' ', action, result, actor_name, actor_username, reason), ', ' ORDER BY seq) FROM audit_events WHERE actor_type = 'user'"); got != "session.create ok Jane jane, session.create ok Jane jane, session.create refused Jane jane wrong password" {
 		t.Errorf("events: %s", got)
 	}
 	if got := p.text("SELECT string_agg(audit_events::text, ' ') FROM audit_events") + p.log.String(); strings.Contains(got, "secret typed") || strings.Contains(got, right) {

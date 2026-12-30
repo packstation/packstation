@@ -40,8 +40,9 @@ CREATE TABLE users (
     issuer     text NOT NULL,
     claim      text NOT NULL DEFAULT '', -- the name of the user ID claim. Another claim is another user.
     subject    text NOT NULL, -- the value of the user ID claim
-    name       text,          -- name and email are for display only: they can change or be reused
-    email      text,
+    name       text,          -- name, username and email are for display and search only: they can change or be given to somebody else.
+    username   text,          -- No right, group, rule or link between accounts may use them. Only for email, see user_addresses.
+    email      text,          -- A username is not unique here. Null: not known, or a service account.
     token_groups text[],      -- in the newest token that named them, null if none did. Rights come only from the token of a request.
     token_at     timestamptz, -- when that token was issued
     moved_at     timestamptz, -- set: the address of the provider was changed, and no token has come from the new one since
@@ -508,6 +509,7 @@ CREATE TABLE audit_events (
     actor_type     text NOT NULL CHECK (actor_type IN ('user', 'worker', 'substation', 'system', 'operator')),
     actor_id       text,
     actor_name     text,
+    actor_username text, -- of a user, as it was at the time. Null: not known.
     actor_source   text, -- where a user signed in
     action         text NOT NULL,
     result         text NOT NULL CHECK (result IN ('ok', 'refused', 'failed')),

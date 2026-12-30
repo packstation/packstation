@@ -92,7 +92,7 @@ type ResponsibleUser struct {
 // selectResponsible reads the Responsible of a service account a.
 const selectResponsible = `jsonb_build_object(
 	'groups', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'display_name', display_name) ORDER BY name), '[]') FROM groups WHERE name = ANY (a.responsible_groups)),
-	'users', (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', r.id, 'name', r.name, 'source', r.issuer, 'username', CASE WHEN r.issuer = 'local' THEN r.subject END,
+	'users', (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', r.id, 'name', r.name, 'source', r.issuer, 'username', r.username,
 			'inactive', r.blocked_at IS NOT NULL OR coalesce(d.state IN ('not_found', 'disabled', 'expired'), false))) ORDER BY r.name, r.id), '[]')
 		FROM users r LEFT JOIN directory_users d ON d.user_id = r.id WHERE r.id = ANY (a.responsible_users)))`
 

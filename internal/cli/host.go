@@ -515,11 +515,11 @@ func newRetrySearchAccountCommand() *cobra.Command {
 
 func newBlockCommand(block bool) *cobra.Command {
 	c := &cobra.Command{Use: "block-user USER", Short: "refuse every request of a user", Args: cobra.ExactArgs(1)}
-	c.Long = "Refuse every request of a user from now on, also with a token that is still valid, and end the sessions of their browsers.\nUSER is a user ID, or the exact email address or subject of the user."
+	c.Long = "Refuse every request of a user from now on, also with a token that is still valid, and end the sessions of their browsers.\nUSER is a user ID, or the exact username, email address or subject of the user."
 	done := "blocked"
 	if !block {
 		c.Use, c.Short, done = "unblock-user USER", "allow a blocked user again", "unblocked"
-		c.Long = "Allow a blocked user again.\nUSER is a user ID, or the exact email address or subject of the user."
+		c.Long = "Allow a blocked user again.\nUSER is a user ID, or the exact username, email address or subject of the user."
 	}
 	return hostCommand(c, func(ctx context.Context, cmd *cobra.Command, _ config.Config, db *pgxpool.Pool, by audit.Source, args []string) error {
 		found, err := access.Block(ctx, db, args[0], block, by)
@@ -531,11 +531,11 @@ func newBlockCommand(block bool) *cobra.Command {
 		}
 		if len(found) > 1 {
 			for _, u := range found {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s source=%q name=%q subject=%q email=%q\n", u.ID, u.Source, u.Name, u.Subject, u.Email)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s source=%q username=%q name=%q subject=%q email=%q\n", u.ID, u.Source, u.Username, u.Name, u.Subject, u.Email)
 			}
 			return fmt.Errorf("%q fits %d users, nothing was changed: use one of these IDs", args[0], len(found))
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s %s source=%q name=%q subject=%q email=%q\n", done, found[0].ID, found[0].Source, found[0].Name, found[0].Subject, found[0].Email)
+		fmt.Fprintf(cmd.OutOrStdout(), "%s %s source=%q username=%q name=%q subject=%q email=%q\n", done, found[0].ID, found[0].Source, found[0].Username, found[0].Name, found[0].Subject, found[0].Email)
 		return nil
 	})
 }

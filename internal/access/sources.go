@@ -405,7 +405,7 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 			return fail(err)
 		}
 		blocked := []string{}
-		rows, _ = tx.Query(ctx, "SELECT name || coalesce(' <' || email || '>', ''), id FROM users WHERE issuer = $1 AND blocked_at IS NOT NULL ORDER BY 1, 2", from)
+		rows, _ = tx.Query(ctx, "SELECT name || coalesce(' (' || nullif(username, name) || ')', '') || coalesce(' <' || email || '>', ''), id FROM users WHERE issuer = $1 AND blocked_at IS NOT NULL ORDER BY 1, 2", from)
 		var name, id string
 		if _, err = pgx.ForEachRow(rows, []any{&name, &id}, func() error { m.Blocked, blocked = append(m.Blocked, name), append(blocked, id); return nil }); err != nil {
 			return fail(err)

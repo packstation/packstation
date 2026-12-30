@@ -49,7 +49,7 @@ func TestShowUsers(t *testing.T) {
 		"GET /api/v1/me": anAdmin, signInWays: bothWays,
 		listLocal: grants(loc("usr_8", "Bo", "bo", waiting), loc("usr_9", "Cy", "cy", `,"state":"not_set_up","setup_code_expires_at":"2026-12-28T11:59:00Z"`), loc("usr_6", "Al", "al", "")),
 		listUsers: `200 {"items":[` + strings.Join([]string{jade, local("usr_8", "Bo", ""), local("usr_9", "Cy", ""), local("usr_6", "Al", `,"blocked":true`)}, ",") + `],"next_cursor":"n+1"}`,
-		findUsers + "?cursor=n%2B1&limit=50&source=people":  grants(local("usr_5", "Di", ""), shared("usr_4", "Ed", 3), shared("usr_3", "Fy", 4)),
+		findUsers + "?cursor=n%2B1&limit=50&source=people":  grants(local("usr_5", "Di", ""), strings.Replace(local("usr_2", "Gro", ""), `"gro"`, `"jade\u202egro"`, 1), shared("usr_4", "Ed", 3), shared("usr_3", "Fy", 4)),
 		findUsers + "?limit=50&q=ja&source=people":          `200 {"items":[` + jade + `],"next_cursor":"m"}`,
 		findUsers + "?cursor=m&limit=50&q=ja&source=people": grants(jade),
 		findUsers + "?limit=50&q=zz&source=people":          noGrants,
@@ -62,8 +62,8 @@ func TestShowUsers(t *testing.T) {
 	hasNot(t, "list", text(w), "They cannot sign in", "First users")
 	w = ask(h, "GET", "/access/users?cursor=n%2B1")
 	has(t, "second page", w.Body.String(), ">Di<", `href="/access/users">First users`)
-	hasNot(t, "second page", w.Body.String(), "More users", "Four")
-	has(t, "second page", text(w), "Ed Local ed Same email address as One, Two, Three None", "Fy Local fy Same email address as One, Two, Three and more None")
+	hasNot(t, "second page", w.Body.String(), "More users", "Four", "\u202e")
+	has(t, "second page", text(w), "jade[U&#43;202E]gro", "Ed Local ed Same email address as One, Two, Three None", "Fy Local fy Same email address as One, Two, Three and more None")
 
 	f.got = nil
 	w = ask(h, "GET", "/access/users?q=+ja+")

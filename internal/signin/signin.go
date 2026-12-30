@@ -240,7 +240,7 @@ func (s *Users) signIn(ctx context.Context, try Attempt, by audit.Source, rules 
 	if err != nil {
 		return r, err
 	}
-	by.Actor = audit.Actor{Type: audit.User, ID: person.ID, Name: person.Name, Source: s.Provider.Issuer}
+	by.Actor = audit.Actor{Type: audit.User, ID: person.ID, Name: person.Name, Username: person.Username, Source: s.Provider.Issuer}
 	if reason := inactive(u); reason != "" {
 		return s.refuse(ctx, by, refusal{reason: reason})
 	}
@@ -378,13 +378,13 @@ func (s *Users) count(reason string) {
 // start makes the user, if this is their first sign-in, and the session.
 func (s *Users) start(ctx context.Context, try Attempt, by audit.Source, entry string, found access.Lookup) (Result, error) {
 	t := auth.Token{
-		Issuer: s.Provider.Issuer, Prefix: s.Provider.Prefix, Claim: s.Provider.Claim, Subject: entry, Name: found.Name, Emails: found.Emails, Groups: found.Groups, IssuedAt: found.Start,
+		Issuer: s.Provider.Issuer, Prefix: s.Provider.Prefix, Claim: s.Provider.Claim, Subject: entry, Name: found.Name, Username: found.Username, Emails: found.Emails, Groups: found.Groups, IssuedAt: found.Start,
 	}
 	if len(t.Emails) > 0 {
 		t.Email = t.Emails[0]
 	}
 	user, err := access.Identify(ctx, s.DB, t, false)
-	by.Actor.ID, by.Actor.Name = user.ID, user.Name
+	by.Actor.ID, by.Actor.Name, by.Actor.Username = user.ID, user.Name, user.Username
 	if err == nil {
 		err = access.StoreLookup(ctx, s.DB, s.Provider.Issuer, user.ID, found)
 	}

@@ -261,7 +261,7 @@ func Answer(start time.Time, prefix string, some bool, u directory.User, groups 
 	case u.NoGroupsVisible && some:
 		return l, ErrNoGroups
 	default:
-		l.State, l.Name, l.Emails, l.PasswordChanged = access.Active, u.Name, u.Emails, u.PasswordChanged
+		l.State, l.Name, l.Username, l.Emails, l.PasswordChanged = access.Active, u.Name, u.Username, u.Emails, u.PasswordChanged
 		l.Groups = []string{}
 		for _, g := range groups {
 			l.Groups = append(l.Groups, prefix+g)

@@ -111,9 +111,10 @@ type Refusals interface {
 
 // User is a user of the directory.
 type User struct {
-	ID   string // never changes and is never used again
-	DN   string // changes when the entry is renamed or moved
-	Name string // can be empty
+	ID       string // never changes and is never used again
+	DN       string // changes when the entry is renamed or moved
+	Name     string // can be empty
+	Username string // can be empty
 	// Emails are all addresses, in alphabetical order: a directory can return them in another order each time.
 	Emails []string
 

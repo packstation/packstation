@@ -210,7 +210,7 @@ func (a *api) finishSignIn(w http.ResponseWriter, r *http.Request) error {
 	user, err := access.Identify(ctx, a.DB, grant.Token, false)
 	var id string
 	if err == nil {
-		source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name, Source: user.Source}
+		source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name, Username: user.Username, Source: user.Source}
 		source.ClientID = grant.Token.ClientID
 		id, err = a.Browsers.Sessions.Start(ctx, user.ID, grant, sessionID(r), source)
 	}

@@ -89,3 +89,6 @@ func (u User) WithoutRights() User {
 	u.scopes, u.Permissions = nil, nil
 	return u
 }
+
+// UsernamesFrom is what can be shown for somebody without a username.
+var UsernamesFrom = usernamesFrom

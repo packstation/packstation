@@ -166,7 +166,7 @@ type event struct {
 // namedUser is a user that the details of an event name with an ID.
 type namedUser struct {
 	person
-	Username string `json:"username"` // of a local user
+	Username string `json:"username"`
 }
 
 func (n namedUser) called() string {

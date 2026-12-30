@@ -12,11 +12,11 @@ UPDATE components SET said = jsonb_build_object('clamav', jsonb_build_object('wo
 
 -- Uma may also release what the group finance uploads, and nothing else.
 INSERT INTO sources (issuer, prefix, claim) VALUES ('https://sso.example.org', 'sso:', '');
-INSERT INTO users (id, issuer, subject, name, email) VALUES
-  ('usr_lena', 'https://old.example.org', 'lena', 'Lena Vogt', NULL), -- this provider is not configured any more
-  ('usr_james', 'https://sso.example.org', 'james', 'James Okafor', 'james.okafor@finance.example'),
-  ('usr_robert', 'https://sso.example.org', 'robert', 'Robert Klein', 'Rob@example.org'), -- the same person as the releaser
-  ('usr_tomas', 'local', 'tomas', 'Tomás Oliveira', NULL); -- without an address, this can be the releaser
+INSERT INTO users (id, issuer, subject, username, name, email) VALUES
+  ('usr_lena', 'https://old.example.org', 'lena', NULL, 'Lena Vogt', NULL), -- this provider is not configured any more
+  ('usr_james', 'https://sso.example.org', 'james', 'james.okafor', 'James Okafor', 'james.okafor@finance.example'),
+  ('usr_robert', 'https://sso.example.org', 'robert', 'robert.klein', 'Robert Klein', 'Rob@example.org'), -- the same person as the releaser
+  ('usr_tomas', 'local', 'tomas', 'tomas', 'Tomás Oliveira', NULL); -- without an address, this can be the releaser
 INSERT INTO local_users (user_id, password, secret) VALUES ('usr_tomas', 'x', 'x');
 INSERT INTO user_addresses (address, user_id) SELECT a, id FROM users, LATERAL (VALUES (lower(email)), ('an-earlier-address-that-is-very-long.' || lower(email))) v (a) WHERE email IS NOT NULL ON CONFLICT DO NOTHING;
 INSERT INTO groups (name, id, display_name, seen) VALUES

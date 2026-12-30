@@ -32,9 +32,10 @@ const (
 
 // Actor is who did something. ID and Name are empty for the system.
 type Actor struct {
-	Type string
-	ID   string
-	Name string // as it was at the time
+	Type     string
+	ID       string
+	Name     string // as it was at the time
+	Username string // of a user, as it was at the time. Empty: not known.
 	// Source is where a user signed in, required for them and empty for all others. Two users can have the same name.
 	Source string
 }
@@ -79,17 +80,18 @@ type Person struct {
 	ID       string  `json:"id"`
 	Name     string  `json:"name"`
 	Source   string  `json:"source"`
-	Username *string `json:"username,omitempty"` // only of a local user
+	Username *string `json:"username"`
 }
 
 // MarshalJSON writes the event as the API and the export show it. The export has no names that are looked up, because
 // they can change.
 func (e Event) MarshalJSON() ([]byte, error) {
 	type actor struct {
-		Type   string  `json:"type"`
-		ID     *string `json:"id"`
-		Name   *string `json:"name"`
-		Source *string `json:"source"`
+		Type     string  `json:"type"`
+		ID       *string `json:"id"`
+		Name     *string `json:"name"`
+		Username *string `json:"username"`
+		Source   *string `json:"source"`
 	}
 	type digest struct {
 		Algorithm string `json:"algorithm"`
@@ -120,7 +122,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		ClientID      *string        `json:"client_id"`
 	}
 	event := exported{
-		ID: e.ID, Time: e.Time.UTC(), Actor: actor{e.Actor.Type, null(e.Actor.ID), null(e.Actor.Name), null(e.Actor.Source)},
+		ID: e.ID, Time: e.Time.UTC(), Actor: actor{e.Actor.Type, null(e.Actor.ID), null(e.Actor.Name), null(e.Actor.Username), null(e.Actor.Source)},
 		Action: e.Action, Result: e.Result, SubmissionID: null(e.SubmissionID), ReleaseID: null(e.ReleaseID),
 		Filename: null(e.Filename), Digest: d, OldState: null(e.OldState), NewState: null(e.NewState),
 		EvaluationID: null(e.EvaluationID), Compliance: e.Compliance, Details: e.Details, Reason: null(e.Reason),
@@ -144,7 +146,7 @@ func null(s string) *string {
 }
 
 // columns selects an event e for targets.
-const columns = `e.seq, e.id, e.time, e.actor_type, coalesce(e.actor_id, ''), coalesce(e.actor_name, ''), coalesce(e.actor_source, ''), e.action, e.result,
+const columns = `e.seq, e.id, e.time, e.actor_type, coalesce(e.actor_id, ''), coalesce(e.actor_name, ''), coalesce(e.actor_username, ''), coalesce(e.actor_source, ''), e.action, e.result,
 	coalesce(e.submission_id, ''), coalesce(e.release_id, ''),
 	coalesce((SELECT filename FROM submissions WHERE id = e.submission_id), ''),
 	coalesce(e.digest, ''), coalesce(e.old_state, ''), coalesce(e.new_state, ''), coalesce(e.evaluation_id, ''),
@@ -152,7 +154,7 @@ const columns = `e.seq, e.id, e.time, e.actor_type, coalesce(e.actor_id, ''), co
 
 func (e *Event) targets() []any {
 	return []any{
-		&e.seq, &e.ID, &e.Time, &e.Actor.Type, &e.Actor.ID, &e.Actor.Name, &e.Actor.Source, &e.Action, &e.Result, &e.SubmissionID, &e.ReleaseID,
+		&e.seq, &e.ID, &e.Time, &e.Actor.Type, &e.Actor.ID, &e.Actor.Name, &e.Actor.Username, &e.Actor.Source, &e.Action, &e.Result, &e.SubmissionID, &e.ReleaseID,
 		&e.Filename, &e.Digest, &e.OldState, &e.NewState, &e.EvaluationID, &e.Details, &e.Reason, &e.CorrelationID,
 		&e.IP, &e.ClientID, &e.Compliance,
 	}
@@ -188,14 +190,14 @@ func Record(ctx context.Context, db interface {
 	_, err := db.Exec(ctx, `
 		WITH event AS (
 			INSERT INTO audit_events (id, time, actor_type, actor_id, actor_name, actor_source, action, result, submission_id,
-				release_id, digest, old_state, new_state, evaluation_id, details, reason, correlation_id, source_ip, client_id, compliance)
-			VALUES ($1, coalesce($2, clock_timestamp()), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+				release_id, digest, old_state, new_state, evaluation_id, details, reason, correlation_id, source_ip, client_id, compliance, actor_username)
+			VALUES ($1, coalesce($2, clock_timestamp()), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 			RETURNING seq
 		)
 		INSERT INTO audit_export SELECT seq FROM event`,
 		id.New("evt"), at, e.Actor.Type, null(e.Actor.ID), null(e.Actor.Name), null(e.Actor.Source), e.Action, e.Result, null(e.SubmissionID),
 		null(e.ReleaseID), null(e.Digest), null(e.OldState), null(e.NewState), null(e.EvaluationID), details, null(e.Reason),
-		e.CorrelationID, null(e.IP), null(e.ClientID), e.Compliance)
+		e.CorrelationID, null(e.IP), null(e.ClientID), e.Compliance, null(e.Actor.Username))
 	if err != nil {
 		return fmt.Errorf("record audit event: %w", err)
 	}

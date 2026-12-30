@@ -1,6 +1,6 @@
 # Audit events
 
-Packstation records every change as an audit event, with the user, time, IP address and file. Requests that are denied because of a missing permission are recorded too.
+Packstation records every change as an audit event, with the user, time, IP address and file. `actor` is who did it, with the `id`, `name`, `username` and `source` at the time of the event. To find all events of a user, use the `id`: a name or a username can be given to somebody else. Requests that are denied because of a missing permission are recorded too.
 
 Events are stored in the database and are read-only in the API and UI. A database admin can still modify them, so export them to a separate system.
 

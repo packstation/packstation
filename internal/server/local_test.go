@@ -94,7 +94,7 @@ func credentials(username, password, code string) string {
 func localEvents(t *testing.T, s *site) string {
 	t.Helper()
 	var all string
-	if err := s.db.QueryRow(t.Context(), `SELECT coalesce(string_agg(concat_ws(' ', actor_type, actor_name, actor_source, action, result), ', ' ORDER BY seq), '')
+	if err := s.db.QueryRow(t.Context(), `SELECT coalesce(string_agg(concat_ws(' ', actor_type, actor_name, actor_username, actor_source, action, result), ', ' ORDER BY seq), '')
 		FROM audit_events WHERE actor_type = 'user' AND actor_source = 'local'`).Scan(&all); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestLocalUserSignsIn(t *testing.T) {
 	if url, there := out.body["provider_sign_out_url"]; out.Code != 200 || !there || url != nil || len(j) != 1 || j[knownCookie] == "" || s.count(t) != 0 {
 		t.Errorf("sign out: %d %s, %v", out.Code, out.Body, j)
 	}
-	if got, want := localEvents(t, s), "user Jane Doe local local_user.setup ok, user Jane Doe local session.create refused, user Jane Doe local session.create ok, user Jane Doe local session.create refused, user Jane Doe local session.create ok, user Jane Doe local session.end ok"; got != want {
+	if got, want := localEvents(t, s), "user Jane Doe jane local local_user.setup ok, user Jane Doe jane local session.create refused, user Jane Doe jane local session.create ok, user Jane Doe jane local session.create refused, user Jane Doe jane local session.create ok, user Jane Doe jane local session.end ok"; got != want {
 		t.Errorf("events: %s\nwant: %s", got, want)
 	}
 	var encrypted []byte

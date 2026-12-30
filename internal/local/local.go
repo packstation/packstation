@@ -178,7 +178,7 @@ func (l *Users) SignIn(ctx context.Context, try Attempt, by audit.Source) (strin
 		// Only the event below takes longer for a user who exists. So the time of the answer is set before it, with enough left.
 		answer := began.Add((time.Since(began) + failureStep/2).Truncate(failureStep) + failureStep)
 		if no.UserID != "" { // for others there is only the log, or a stranger could fill the audit trail
-			by.Actor = audit.Actor{Type: audit.User, ID: no.UserID, Name: no.Name, Source: access.Local}
+			by.Actor = audit.Actor{Type: audit.User, ID: no.UserID, Name: no.Name, Username: try.Username, Source: access.Local}
 			e := audit.Event{Source: by, Action: "session.create", Result: audit.Refused, Reason: no.Reason}
 			if err := pgx.BeginFunc(ctx, l.db, func(tx pgx.Tx) error { return audit.Record(ctx, tx, e) }); err != nil {
 				return "", session.Session{}, err
@@ -248,7 +248,7 @@ func (l *Users) signIn(ctx context.Context, try Attempt, limits []attempts.Limit
 	if !ok {
 		return refuse("wrong or used code")
 	}
-	by.Actor = audit.Actor{Type: audit.User, ID: user, Name: name, Source: access.Local}
+	by.Actor = audit.Actor{Type: audit.User, ID: user, Name: name, Username: username, Source: access.Local}
 	id, s, err = l.sessions.StartLocal(ctx, user, try.Session, func(ctx context.Context, tx pgx.Tx) error {
 		// Again, because another request may have used the code, or an admin may have made a new setup code.
 		tag, err := tx.Exec(ctx, "UPDATE local_users SET used_step = $2 WHERE user_id = $1 AND used_step < $2 AND password = $3", user, step, stored)
@@ -342,7 +342,7 @@ func (l *Users) FinishSetup(ctx context.Context, setupCode, password, code strin
 			return err
 		}
 		username = p.username
-		by.Actor = audit.Actor{Type: audit.User, ID: p.user, Name: p.name, Source: access.Local}
+		by.Actor = audit.Actor{Type: audit.User, ID: p.user, Name: p.name, Username: p.username, Source: access.Local}
 		return audit.Record(ctx, tx, audit.Event{Source: by, Action: "local_user.setup", Result: audit.OK, Details: map[string]any{"user_id": p.user, "username": p.username}})
 	})
 	if err != nil {

@@ -27,18 +27,22 @@ func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
 		problem := a.signInProblem()
 		signIn = &problem
 	}
+	var username *string
+	if c.Username != "" {
+		username = &c.Username
+	}
 	write(w, http.StatusOK, struct {
 		ID          string              `json:"id"`
 		Name        string              `json:"name"`
 		Source      string              `json:"source"`
-		Username    string              `json:"username,omitempty"`
+		Username    *string             `json:"username"`
 		Groups      []access.Group      `json:"groups"`
 		OtherGroups int                 `json:"other_groups"`
 		Permissions []access.Permission `json:"permissions"`
 		Limits      []access.ShownLimit `json:"limits"`
 		Restoring   bool                `json:"restoring"`
 		SignIn      *bool               `json:"sign_in_problem,omitempty"`
-	}{c.ID, c.Name, c.Source, c.Username, append([]access.Group{}, groups...), others, append([]access.Permission{}, c.Permissions...), limits, c.Restoring, signIn})
+	}{c.ID, c.Name, c.Source, username, append([]access.Group{}, groups...), others, append([]access.Permission{}, c.Permissions...), limits, c.Restoring, signIn})
 	return nil
 }
 
@@ -186,7 +190,7 @@ func (a *api) searchUsers(w http.ResponseWriter, r *http.Request, c caller) erro
 		if err != nil {
 			return err
 		}
-		writePage(w, users, limit, func(last access.Found) access.UserPosition { return access.UserPosition{ID: last.ID, Name: last.Name} })
+		writePage(w, users, limit, func(last access.Found) access.UserPosition { return last.Position() })
 		return nil
 	}
 	users, err := access.ListUsers(r.Context(), a.DB, f, after, limit+1)
@@ -194,7 +198,9 @@ func (a *api) searchUsers(w http.ResponseWriter, r *http.Request, c caller) erro
 		return err
 	}
 	writePage(w, users, limit, func(last access.ListedUser) access.UserPosition {
-		return access.UserPosition{ID: last.ID, Name: last.Name, UsedAt: last.UsedAt}
+		at := last.Position()
+		at.UsedAt = last.UsedAt
+		return at
 	})
 	return nil
 }

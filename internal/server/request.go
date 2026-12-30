@@ -318,7 +318,7 @@ func (a *api) identify(ctx context.Context, r *http.Request) (caller, error) {
 	if err != nil {
 		return caller{}, err
 	}
-	source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name, Source: user.Source}
+	source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name, Username: user.Username, Source: user.Source}
 	source.ClientID = token.ClientID
 	return caller{User: user, source: source, session: open}, nil
 }
@@ -332,7 +332,7 @@ func (a *api) service(ctx context.Context, value string, source audit.Source) (c
 	if err != nil {
 		return caller{}, err
 	}
-	source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name, Source: user.Source}
+	source.Actor = audit.Actor{Type: audit.User, ID: user.ID, Name: user.Name, Username: user.Username, Source: user.Source}
 	source.ClientID = token
 	return caller{User: user, source: source}, nil
 }

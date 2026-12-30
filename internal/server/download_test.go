@@ -1733,3 +1733,15 @@ func TestRevokeDuringADownload(t *testing.T) {
 		t.Errorf("%s downloads, events: %s", n, s.downloads(id))
 	}
 }
+
+// A release is for the ID of a user. Whoever gets their username and email address later cannot download it.
+func TestReleaseIsNotForAUsername(t *testing.T) {
+	s := newScanning(t)
+	kim, lee := s.user("kim:other"), s.user("lee:other")
+	s.exec("UPDATE users SET username = 'kim', email = 'kim@example.org' WHERE id = $1", kim)
+	id, _ := s.publish("a", "data", fmt.Sprintf(`{"users":[%q]}`, kim), "")
+	s.exec("UPDATE users SET username = 'kim.new', email = 'new@example.org' WHERE id = $1", kim)
+	s.exec("UPDATE users SET username = 'kim', email = 'kim@example.org' WHERE id = $1", lee)
+	expect(t, "the same user", call(t, s, "kim:other", "GET", download(id), ""), 200, "")
+	expect(t, "the new owner of the username", call(t, s, "lee:other", "GET", download(id), ""), 404, "not_found")
+}

@@ -146,7 +146,7 @@ func serve(t *testing.T, scheme, name string) *server {
 		case b == base && filter == "(objectClass=*)":
 			return one(base, attributes{"entryUUID": {"99999999-2222-3333-4444-555555555555"}})
 		case b == jane, strings.Contains(filter, "(uid=jane)"), strings.Contains(filter, "(entryUUID="+janeID+")"):
-			return one(jane, attributes{"entryUUID": {janeID}, "cn": {"Jane"}, "mail": {"miller@example.com", "jane@example.com", "", "miller@example.com"}, "pwdChangedTime": {"20261201120000Z"}})
+			return one(jane, attributes{"entryUUID": {janeID}, "cn": {"J\xff", "Jane"}, "uid": {"miller", "a\x00", "jane"}, "mail": {"a\xff@example.com", "miller@example.com", "jane@example.com", "", "miller@example.com"}, "pwdChangedTime": {"20261201120000Z"}})
 		case strings.Contains(filter, "(member="+jane+")"):
 			return one("cn=staff,"+base, attributes{"entryUUID": {"aaaaaaaa-2222-3333-4444-555555555555"}})
 		case strings.Contains(filter, "(member=cn=staff,"+base+")"):
@@ -326,7 +326,7 @@ func TestUser(t *testing.T) {
 	for _, scheme := range []string{"ldaps", "ldap"} {
 		s := serve(t, scheme, "localhost")
 		d := open(t, nil, s)
-		want := directory.User{ID: janeID, DN: jane, Name: "Jane", Emails: []string{"jane@example.com", "miller@example.com"}, PasswordChanged: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
+		want := directory.User{ID: janeID, DN: jane, Name: "Jane", Username: "jane", Emails: []string{"jane@example.com", "miller@example.com"}, PasswordChanged: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
 		u, err := d.Find(t.Context(), "jane")
 		if err != nil || !reflect.DeepEqual(u, want) {
 			t.Fatalf("%s: %+v, %v", scheme, u, err)

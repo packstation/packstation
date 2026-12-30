@@ -128,7 +128,7 @@ func addNames(ctx context.Context, db *pgxpool.Pool, events []Event) error {
 	}
 	found := map[string]Person{}
 	if len(ids) > 0 {
-		rows, _ := db.Query(ctx, "SELECT id, name, issuer, CASE WHEN issuer = 'local' THEN subject END FROM users WHERE id = ANY ($1)", ids)
+		rows, _ := db.Query(ctx, "SELECT id, name, issuer, username FROM users WHERE id = ANY ($1)", ids)
 		users, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Person])
 		if err != nil {
 			return fmt.Errorf("find the users of audit events: %w", err)

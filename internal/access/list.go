@@ -13,14 +13,14 @@ import (
 	"github.com/packstation/packstation/internal/database"
 )
 
-// Found is a user in a list from which one is chosen. The email address tells users with the same name apart.
+// Found is a user in a list from which one is chosen. The username and the email address tell users with the same name apart.
 type Found struct {
 	ID     string  `json:"id"`
 	Name   string  `json:"name"`
 	Source string  `json:"source"`
 	Email  *string `json:"email"`
-	// Username is only for local users.
-	Username *string `json:"username,omitempty"`
+	// Username is for display and search only, like the name. Nil: not known.
+	Username *string `json:"username"`
 }
 
 // ListedUser is a user as only an admin sees them.
@@ -48,13 +48,29 @@ const (
 
 // UserPosition is where a page ends.
 type UserPosition struct {
-	ID     string
-	Name   string     `json:",omitempty"`
-	UsedAt *time.Time `json:",omitempty"`
+	ID       string
+	Name     string     `json:",omitempty"`
+	Username string     `json:",omitempty"`
+	UsedAt   *time.Time `json:",omitempty"`
 }
 
-// SearchUsers returns users: with a text sorted by name, otherwise those who were here last come first. after is where the
-// page before has ended.
+// Position is where a page with a text ends that has this user as the last one.
+func (f Found) Position() UserPosition {
+	at := UserPosition{ID: f.ID, Name: f.Name}
+	if f.Username != nil {
+		at.Username = *f.Username
+	}
+	return at
+}
+
+// byUsername sorts the results of a search: this username first, then those with the text in their username, then all others. It
+// needs the parameters text and exact.
+func byUsername(username string) string {
+	return "CASE WHEN lower(" + username + ") = lower(@exact) THEN 0 WHEN " + username + " ILIKE @text THEN 1 ELSE 2 END"
+}
+
+// SearchUsers returns users: with a text those who match in the username come first, see byUsername, otherwise those who were
+// here last. after is where the page before has ended.
 func SearchUsers(ctx context.Context, db querier, f UserFilter, after *UserPosition, limit int) ([]Found, error) {
 	rows, err := selectUsers(ctx, db, f, after, limit, "")
 	if err != nil {
@@ -66,20 +82,24 @@ func SearchUsers(ctx context.Context, db querier, f UserFilter, after *UserPosit
 // FoundPerson is a user that FindPeople has found.
 type FoundPerson struct {
 	Person
-	SameName bool `json:"same_name"` // another one has the same name and source, and there is no username to tell them apart
+	// SameName says that the caller cannot know who this is: another one has the same name and source, and the username of this one
+	// is missing or the same.
+	SameName bool `json:"same_name"`
 }
 
-// FindPeople returns users whose name or username contains the text, for somebody who must not learn an email address. So it
-// does not search in them, and leaves out names with an @: without a name in the token, the name of a user can be their
-// address. Service accounts and blocked users are left out too. Those with exactly this name or username come first, or a
-// short name would never be among the first results. It ignores UserFilter.Group.
+// FindPeople returns users whose username or name contains the text, for somebody who must not learn an email address. So it
+// does not search in them, nor in a name with an @, which can be the address, and shows the username instead of such a name. A
+// username counts and is shown as it is, also if it looks like an address. Service accounts, blocked users and those with
+// neither a username nor a name to show are left out. Those with exactly this username or name come first, or a short one would
+// never be among the first results. It ignores UserFilter.Group.
 func FindPeople(ctx context.Context, db querier, f UserFilter, limit int) ([]FoundPerson, error) {
-	// All with the same name match the text, so the window has them too, also those after the limit.
-	rows, err := db.Query(ctx, "SELECT "+PersonColumns("u")+`, u.issuer <> 'local' AND count(*) OVER (PARTITION BY u.issuer, lower(u.name)) > 1
-		FROM users u
-		WHERE (u.name ILIKE @text OR u.issuer = 'local' AND u.subject ILIKE @text) AND u.name NOT LIKE '%@%'
+	// All that look the same match the text, so the window has them too, also those after the limit.
+	rows, err := db.Query(ctx, "SELECT "+PersonColumns("u")+`, count(*) OVER (PARTITION BY u.issuer, lower(u.name), lower(u.username)) > 1
+			OR u.username IS NULL AND count(*) OVER (PARTITION BY u.issuer, lower(u.name)) > 1
+		FROM (SELECT id, issuer, username, blocked_at, CASE WHEN name NOT LIKE '%@%' THEN name ELSE username END AS name FROM users) u
+		WHERE (u.name ILIKE @text OR u.username ILIKE @text)
 			AND u.issuer <> 'service' AND u.blocked_at IS NULL AND `+ofKind(f.Source)+`
-		ORDER BY lower(u.name) = lower(@exact) OR u.issuer = 'local' AND u.subject = lower(@exact) DESC, u.name, u.id LIMIT @limit`,
+		ORDER BY least(`+byUsername("u.username")+`, CASE WHEN lower(u.name) = lower(@exact) THEN 0 END), u.name, u.id LIMIT @limit`,
 		pgx.NamedArgs{"text": database.Contains(f.Text), "exact": f.Text, "source": f.Source, "limit": limit})
 	if err != nil {
 		return nil, fmt.Errorf("find people: %w", err)
@@ -106,7 +126,7 @@ func WhereUploadedBy(args pgx.NamedArgs, text string) string {
 		name = "name"
 	}
 	return `((SELECT jsonb_object_agg(id, 1) FROM users
-			WHERE name ILIKE @uploaded_by_part OR issuer = '` + Local + `' AND subject ILIKE @uploaded_by_part OR lower(email) = lower(@uploaded_by)) ? s.uploader
+			WHERE name ILIKE @uploaded_by_part OR username ILIKE @uploaded_by_part OR lower(email) = lower(@uploaded_by)) ? s.uploader
 		OR (SELECT jsonb_object_agg(name, 1) FROM groups
 			WHERE (` + name + ` ILIKE @uploaded_by_part OR display_name ILIKE @uploaded_by_part) AND name <> '` + Everyone + `') ?| s.uploader_groups)`
 }
@@ -128,10 +148,10 @@ func ofKind(source string) string {
 }
 
 func selectUsers(ctx context.Context, db querier, f UserFilter, after *UserPosition, limit int, more string) (pgx.Rows, error) {
-	args := pgx.NamedArgs{"text": database.Contains(f.Text), "source": f.Source, "group": f.Group, "limit": limit}
+	args := pgx.NamedArgs{"text": database.Contains(f.Text), "exact": f.Text, "source": f.Source, "group": f.Group, "limit": limit}
 	where, order := "true", "coalesce(u.used_at, "+neverUsed+") DESC, u.id DESC"
 	if f.Text != "" {
-		where, order = "(u.name ILIKE @text OR u.email ILIKE @text OR u.issuer = 'local' AND u.subject ILIKE @text)", "u.name, u.id"
+		where, order = "(u.name ILIKE @text OR u.email ILIKE @text OR u.username ILIKE @text)", byUsername("u.username")+", u.name, u.id"
 	}
 	where += " AND " + ofKind(f.Source)
 	switch f.Group { // the same as readGroups, the other way round
@@ -143,15 +163,15 @@ func selectUsers(ctx context.Context, db querier, f UserFilter, after *UserPosit
 			OR u.id = ANY (ARRAY(SELECT user_id FROM group_members WHERE group_name = @group AND user_id IS NOT NULL)))`
 	}
 	if after != nil {
-		args["id"], args["name"], args["used"] = after.ID, after.Name, after.UsedAt
+		args["id"], args["name"], args["username"], args["used"] = after.ID, after.Name, after.Username, after.UsedAt
 		if f.Text != "" {
-			where += " AND (u.name, u.id) > (@name, @id)"
+			where += " AND (" + byUsername("u.username") + ", u.name, u.id) > (" + byUsername("@username") + ", @name, @id)"
 		} else {
 			where += " AND (coalesce(u.used_at, " + neverUsed + "), u.id) < (coalesce(@used::timestamptz, " + neverUsed + "), @id)"
 		}
 	}
 	return db.Query(ctx, `
-		SELECT u.id, coalesce(u.name, ''), u.issuer, u.email, CASE WHEN u.issuer = 'local' THEN u.subject END`+more+`
+		SELECT u.id, coalesce(u.name, ''), u.issuer, u.email, u.username`+more+`
 		FROM users u WHERE `+where+" ORDER BY "+order+" LIMIT @limit", args)
 }
 
