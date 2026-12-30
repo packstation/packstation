@@ -320,6 +320,7 @@ function startPage(part = document) {
     question.addEventListener('close', () => {
       plain(); // so a reload does not ask again
       opener?.focus({ preventScroll: true });
+      if ('secret' in question.dataset) opener?.scrollIntoView({ block: 'nearest' }); // what is new can be far down
       question.remove();
     });
   }
