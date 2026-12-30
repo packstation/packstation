@@ -237,6 +237,7 @@ func TestResults(t *testing.T) {
 		"clean":     {scanner.Result{Verdict: "CLEAN"}, fmt.Sprintf(common, "", "", "CLEAN")},
 		"virus":     {scanner.Result{Verdict: "MALICIOUS", Findings: []string{"Eicar"}}, fmt.Sprintf(common, "", `"findings":[{"code":"Eicar"}],`, "MALICIOUS")},
 		"long name": {scanner.Result{Verdict: "MALICIOUS", Findings: []string{strings.Repeat("a", 201)}}, fmt.Sprintf(common, "", `"findings":[{"code":"`+strings.Repeat("a", 200)+`"}],`, "MALICIOUS")},
+		"umlauts":   {scanner.Result{Verdict: "MALICIOUS", Findings: []string{strings.Repeat("\u00e4", 201)}}, fmt.Sprintf(common, "", `"findings":[{"code":"`+strings.Repeat("\u00e4", 200)+`"}],`, "MALICIOUS")},
 		"gap":       {scanner.Result{Verdict: "UNKNOWN", Findings: []string{"X"}, Gaps: []string{"Encrypted content"}}, fmt.Sprintf(common, `"coverage_gaps":["Encrypted content"],`, `"findings":[{"code":"X"}],`, "UNKNOWN")},
 		"only gap":  {scanner.Result{Verdict: "UNKNOWN", Gaps: []string{"Content above 2 GB"}}, fmt.Sprintf(common, `"coverage_gaps":["Content above 2 GB"],`, "", "UNKNOWN")},
 		"several":   {scanner.Result{Verdict: "UNKNOWN", Findings: []string{"B", "A"}, Gaps: []string{"Second", "First"}}, fmt.Sprintf(common, `"coverage_gaps":["Second","First"],`, `"findings":[{"code":"B"},{"code":"A"}],`, "UNKNOWN")},
@@ -255,9 +256,9 @@ func TestResults(t *testing.T) {
 
 func TestNoSignatureTime(t *testing.T) {
 	fast(t)
-	call, _ := one(t, &fake{undated: true}, nil)
-	if !strings.HasPrefix(call, "job_1/attempts/2/result ") || strings.Contains(call, "signature_time") || !strings.Contains(call, `"signature_version":"28210"`) {
-		t.Errorf("it reports %s", call)
+	call, log := one(t, &fake{undated: true}, nil)
+	if !strings.HasPrefix(call, "job_1/attempts/2/result ") || strings.Contains(call+log, "signature_time") || !strings.Contains(call, `"signature_version":"28210"`) {
+		t.Errorf("it reports %s and logs %s", call, log)
 	}
 }
 

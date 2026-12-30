@@ -130,8 +130,18 @@ func TestWorkerSettings(t *testing.T) {
 	}{
 		"nothing set":   {func(w *config.Worker) { *w = config.Worker{} }, "worker: url, dir and clamav must be set"},
 		"wrong scanner": {func(w *config.Worker) { w.ClamAV = "clamav:3310" }, "worker.clamav: must be like"},
-		"wrong URL":     {func(w *config.Worker) { w.URL = "http://packstation:9443" }, "must look like https://"},
-		"no token":      {func(*config.Worker) {}, "there is no join token"},
+		"own scanner": {func(w *config.Worker) {
+			w.ClamAV, w.Scanners = "", []config.Scanner{{Name: "acme", URL: "http://s:8000"}}
+		}, "there is no join token"},
+		"its address": {func(w *config.Worker) { w.ClamAV, w.Scanners = "", []config.Scanner{{Name: "acme", URL: "s:8000"}} }, "worker.scanners: the url must be like"},
+		"its name": {func(w *config.Worker) {
+			w.ClamAV, w.Scanners = "", []config.Scanner{{Name: "Acme", URL: "http://s:8000"}}
+		}, "worker.scanners: the name "},
+		"named clamav": {func(w *config.Worker) {
+			w.ClamAV, w.Scanners = "", []config.Scanner{{Name: "clamav", URL: "http://s:8000"}}
+		}, "worker.scanners: the name "},
+		"wrong URL": {func(w *config.Worker) { w.URL = "http://packstation:9443" }, "must look like https://"},
+		"no token":  {func(*config.Worker) {}, "there is no join token"},
 	} {
 		c := config.Config{Worker: config.Worker{URL: "https://127.0.0.1:1", Dir: t.TempDir(), ClamAV: "tcp://127.0.0.1:1", Parallel: 1}}
 		tt.change(&c.Worker)

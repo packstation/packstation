@@ -58,11 +58,18 @@ type Metrics struct {
 
 // Worker is only for packstation worker.
 type Worker struct {
-	URL       string `yaml:"url"`       // of the internal port of Central Packstation (PACKSTATION_WORKER_URL)
-	Dir       string `yaml:"dir"`       // for the certificate (PACKSTATION_WORKER_DIR)
-	JoinToken string `yaml:"joinToken"` // needed once (PACKSTATION_WORKER_JOIN_TOKEN)
-	ClamAV    string `yaml:"clamav"`    // address of clamd (PACKSTATION_WORKER_CLAMAV)
-	Parallel  int64  `yaml:"parallel"`  // files at the same time (PACKSTATION_WORKER_PARALLEL)
+	URL       string    `yaml:"url"`       // of the internal port of Central Packstation (PACKSTATION_WORKER_URL)
+	Dir       string    `yaml:"dir"`       // for the certificate (PACKSTATION_WORKER_DIR)
+	JoinToken string    `yaml:"joinToken"` // needed once (PACKSTATION_WORKER_JOIN_TOKEN)
+	ClamAV    string    `yaml:"clamav"`    // address of clamd (PACKSTATION_WORKER_CLAMAV)
+	Scanners  []Scanner `yaml:"scanners"`  // instead of ClamAV. One, until a worker can have several (PACKSTATION_WORKER_SCANNERS).
+	Parallel  int64     `yaml:"parallel"`  // files at the same time (PACKSTATION_WORKER_PARALLEL)
+}
+
+// Scanner is a scanner that somebody else wrote, see api/scanner.yaml.
+type Scanner struct {
+	Name string `yaml:"name"` // as registered and in the policy
+	URL  string `yaml:"url"`
 }
 
 // UI is what people see in the browser.
@@ -367,12 +374,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		"PACKSTATION_TRUSTED_PROXIES":    &cfg.TrustedProxies,
 	} {
 		if v, ok := env(name); ok {
-			*field = nil
-			for part := range strings.SplitSeq(v, ",") {
-				if part = strings.TrimSpace(part); part != "" {
-					*field = append(*field, part)
-				}
-			}
+			*field = list(v)
 		}
 	}
 	for name, field := range map[string]*bool{
@@ -413,6 +415,16 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			*field = d
 		}
 	}
+	if v, ok := env("PACKSTATION_WORKER_SCANNERS"); ok {
+		cfg.Worker.Scanners = nil
+		for _, entry := range list(v) {
+			name, address, ok := strings.Cut(entry, "=")
+			if !ok {
+				return Config{}, fmt.Errorf("PACKSTATION_WORKER_SCANNERS: %q is not like acme=http://127.0.0.1:8000", entry)
+			}
+			cfg.Worker.Scanners = append(cfg.Worker.Scanners, Scanner{name, address})
+		}
+	}
 	if v, ok := env("PACKSTATION_JOBS_ATTEMPTS"); ok {
 		n, err := strconv.Atoi(v)
 		if err != nil {
@@ -444,6 +456,16 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		}
 	}
 	return cfg, cfg.validate()
+}
+
+// list returns the values between the commas.
+func list(v string) (all []string) {
+	for part := range strings.SplitSeq(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			all = append(all, part)
+		}
+	}
+	return all
 }
 
 func defaultScopes() []string { return []string{"openid", "profile", "email", "offline_access"} }
@@ -518,8 +540,14 @@ func (c Config) validate() error {
 // CheckWorker checks the settings that only packstation worker needs.
 func (c Config) CheckWorker() error {
 	switch w := c.Worker; {
-	case w.URL == "" || w.Dir == "" || w.ClamAV == "":
-		return errors.New("worker: url, dir and clamav must be set")
+	case w.URL == "" || w.Dir == "" || w.ClamAV == "" && len(w.Scanners) == 0:
+		return errors.New("worker: url, dir and clamav must be set, or scanners instead of clamav")
+	case w.ClamAV != "" && len(w.Scanners) > 0:
+		return errors.New("set worker.clamav or worker.scanners, not both: run one worker for each scanner")
+	case len(w.Scanners) > 1:
+		return errors.New("worker.scanners: a worker can only have one scanner: run one worker for each")
+	case len(w.Scanners) == 1 && (w.Scanners[0].Name == "" || w.Scanners[0].URL == ""):
+		return errors.New("worker.scanners: name and url must be set")
 	case w.Parallel < 1 || w.Parallel > 8:
 		return errors.New("worker.parallel must be from 1 to 8")
 	}
