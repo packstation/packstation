@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -61,16 +62,17 @@ func (q queued) Misleading() bool { return visible(q.Name) != q.Name }
 // For names whom the uploader wants to give the file.
 func (q queued) For() string { return q.Audience.short("Uploader") }
 
-// whyNot says in a few words why this person cannot release a file that waits for it, or cannot start it again. The page of the
-// file has a sentence.
-func (m *me) whyNot(f file, again string) string {
+// whyNot says in a few words why this person cannot release this file, or start it again, although they can do that for others.
+// The page of the file has a sentence.
+func (m *me) whyNot(f file) string {
 	const other = "Someone else has to release it"
+	noRetry := (m.has("submissions:release") || m.has("submissions:retry")) && !m.covers("submissions:retry", f)
 	switch {
-	case f.State == "INSPECTION_FAILED" && again == "":
+	case f.State == "INSPECTION_FAILED" && noRetry:
 		return "Someone else has to scan it again"
-	case f.State == "RELEASE_FAILED" && again == "":
+	case f.State == "RELEASE_FAILED" && noRetry:
 		return "Someone else has to retry it"
-	case f.State != "PENDING_RELEASE", f.OwnUpload != nil && (!f.own() || m.covers("submissions:release-own", f)):
+	case f.State != "PENDING_RELEASE", !m.has("submissions:release"), f.OwnUpload != nil && (!f.own() || m.covers("submissions:release-own", f)):
 		return ""
 	case f.away(), f.unclear():
 		return "Someone with the role Own uploads has to release it"
@@ -93,13 +95,14 @@ func some(names []string) string {
 type queuePage struct {
 	Tabs          []queueTab
 	Tab           queueTab
-	From          string // whose uploads this person decides about, empty for all
+	From          string // whose uploads this person sees here, empty for all
 	Search        map[string]string
 	By            string // the ID, if a user was chosen for the search
 	Suggests      bool   // this person can search users now
+	Decides       bool   // this person can release files
 	Searching     bool
-	Filters       int  // in use, without the filename
-	Limited       bool // this person cannot release every file
+	Filters       int    // in use, without the filename
+	Limited       string // what this person cannot do with every file: release or see
 	States        []action
 	Files         []queued
 	Releases      []pausedRelease // instead of files
@@ -139,12 +142,41 @@ var numbersWait = 2 * time.Second
 
 func (u *ui) showQueue(v *visit) error { return u.drawQueue(v, http.StatusOK, queuePage{}) }
 
+// onlyReleases reports whether this person decides about nothing but the files that they can release. Then Shipments leaves out
+// the others that they can see.
+func (m *me) onlyReleases() bool {
+	from := m.from("submissions:release")
+	return m.has("submissions:release") && !slices.ContainsFunc([]string{"submissions:reject", "submissions:retry"}, func(p string) bool {
+		return m.has(p) && !m.from(p).within(from)
+	})
+}
+
 func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
-	if !v.me.has("submissions:release") {
+	needs := "submissions:read"
+	if v.r.URL.Path == pausedPath {
+		needs = "submissions:release"
+	}
+	if !v.me.has(needs) {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
-	page.Tabs, page.Search, page.From = queueTabs(), map[string]string{}, v.me.from("submissions:release").names()
-	page.Limited = v.me.from("submissions:release") != nil
+	page.Tabs, page.Search, page.Decides = queueTabs(), map[string]string{}, v.me.has("submissions:release")
+	if !page.Decides {
+		page.Tabs = slices.DeleteFunc(page.Tabs, queueTab.Paused)
+	}
+	decides, covers := url.Values{}, "submissions:read"
+	page.Limited = "see"
+	if v.me.onlyReleases() {
+		decides, covers = url.Values{"releasable": {"true"}, "include_own": {"true"}}, "submissions:release"
+		page.Limited = "release"
+	}
+	if from := v.me.from(covers); from == nil {
+		page.Limited = ""
+	} else {
+		page.From = from.names()
+		if v.me.has("submissions:read-own") {
+			page.From += ", and your own"
+		}
+	}
 	page.Suggests = v.me.can("submissions:release") || v.me.can("access:manage")
 	at := slices.IndexFunc(page.Tabs, func(t queueTab) bool { return t.Path == v.r.URL.Path })
 	page.Tabs[at].Current = true
@@ -154,7 +186,8 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		More   []string       `json:"more"`
 		Paused int            `json:"paused_releases"`
 	}
-	count := url.Values{"releasable": {"true"}, "include_own": {"true"}, "max": {strconv.Itoa(numbersMax)}} // only what the tabs show, because each file takes time
+	count := maps.Clone(decides) // only what the tabs show, because each file takes time
+	count.Set("max", strconv.Itoa(numbersMax))
 	for _, t := range page.Tabs {
 		count["state"] = append(count["state"], t.states...)
 	}
@@ -164,6 +197,9 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	numbers := *v
 	numbers.r = v.r.WithContext(ctx)
 	known := numbers.call(http.MethodGet, "/api/v1/submissions/counts?"+count.Encode(), nil, &found) == nil
+	if known && found.Paused > 0 && page.Decides && !v.me.onlyReleases() { // some are of files that this person only sees
+		found.Paused, known = numbers.pausedReleases()
+	}
 	stop()
 	for i, t := range page.Tabs {
 		if t.All() || !known {
@@ -192,7 +228,8 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	}
 
 	in := v.r.URL.Query()
-	q := url.Values{"limit": {"50"}, "releasable": {"true"}, "include_own": {"true"}, "state": page.Tab.states}
+	q := maps.Clone(decides)
+	q["limit"], q["state"] = []string{"50"}, page.Tab.states
 	if page.Tab.oldest {
 		q.Set("order", "oldest")
 	}
@@ -260,7 +297,7 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	for i, f := range files.Items {
 		files.Items[i].Since = lasted(u.Now().Sub(f.CreatedAt))
 		files.Items[i].Again = v.me.again(f.file, u.Now())
-		files.Items[i].You, files.Items[i].Why = f.Uploader.ID == v.me.ID, v.me.whyNot(f.file, files.Items[i].Again)
+		files.Items[i].You, files.Items[i].Why = f.Uploader.ID == v.me.ID, v.me.whyNot(f.file)
 		if f.Cancelled == nil {
 			continue
 		}

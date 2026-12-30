@@ -56,6 +56,15 @@ func (c confirmed) Left() []string {
 	return why
 }
 
+// pausedReleases counts the paused releases that this person can confirm. RECEIVING has nothing to do with it.
+func (v *visit) pausedReleases() (n int, ok bool) {
+	var found struct {
+		Paused int `json:"paused_releases"`
+	}
+	err := v.call(http.MethodGet, "/api/v1/submissions/counts?max=1&releasable=true&state=RECEIVING", nil, &found)
+	return found.Paused, err == nil
+}
+
 func (u *ui) showPaused(v *visit, status int, page queuePage) error {
 	if page.All == nil && page.Confirmed == nil && v.me.can("releases:confirm-all") {
 		in := v.r.URL.Query()
@@ -70,12 +79,9 @@ func (u *ui) showPaused(v *visit, status int, page queuePage) error {
 			page.All.At = last.At
 		}
 	}
-	if page.Tab.Count == "" && page.All != nil && page.All.Asks { // here the number may take longer. RECEIVING has nothing to do with it.
-		var found struct {
-			Paused int `json:"paused_releases"`
-		}
-		if v.call(http.MethodGet, "/api/v1/submissions/counts?max=1&releasable=true&state=RECEIVING", nil, &found) == nil {
-			page.Tab.Count = strconv.Itoa(found.Paused)
+	if page.Tab.Count == "" && page.All != nil && page.All.Asks { // here the number may take longer
+		if n, ok := v.pausedReleases(); ok {
+			page.Tab.Count = strconv.Itoa(n)
 		}
 	}
 	q := url.Values{"status": {"paused"}, "releasable": {"true"}, "limit": {"50"}}

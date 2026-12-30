@@ -518,7 +518,7 @@ func (v *visit) places() []link {
 		return nil
 	}
 	var links []link
-	if v.me.has("submissions:release") {
+	if v.me.has("submissions:read") {
 		links = append(links, link{Name: "Shipments", Path: "/queue", Current: v.under("/queue")})
 	}
 	// Everyone has it: what somebody can download depends on the releases, not on a role.

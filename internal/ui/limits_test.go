@@ -75,10 +75,10 @@ func TestUploadsOfAPermission(t *testing.T) {
 		"none":        {me(), "", "No file matches"},
 		"of reading":  {me(limitFor("submissions:read", "finance", "bo")), "", "No file matches"},
 		"of own":      {me(limitFor("submissions:release-own", "finance", "bo")), "", "No file matches"},
-		"of releases": {me(limitFor("submissions:read", "lab", "eve"), limitFor("submissions:release", "finance", "bo")), "Uploads from finance and bo, and your own", "No file that you can release matches"},
+		"of releases": {me(limitFor("submissions:read", "lab", "eve"), limitFor("submissions:release", "finance", "bo")), "Uploads from finance and bo Waiting", "No file that you can release matches"},
 		"two, with something in common": {
 			me(limitFor("submissions:release", "finance", "bo"), limitFor("submissions:release", "finance", "eve"), limitFor("submissions:release", "ops", "bo")),
-			"Uploads from finance, ops, bo and eve, and your own", "No file that you can release matches",
+			"Uploads from finance, ops, bo and eve Waiting", "No file that you can release matches",
 		},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, counts: someCount, "GET /api/v1/submissions": noGrants})
