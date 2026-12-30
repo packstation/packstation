@@ -9,7 +9,7 @@ Install Packstation with the [Helm charts](https://github.com/packstation/charts
 - A storage class whose volumes keep the permissions of files. Block storage does. With [S3](#volumes-or-s3), Central Packstation only needs a volume for its keys.
 - A network plugin that supports NetworkPolicies. See [What runs where](#what-runs-where).
 - A certificate, or cert-manager.
-- For each worker, a node with 5 GB of free memory and 16 GB of free disk space.
+- For each worker, a node with 6 GB of free memory and 10 GB of free disk space.
 
 ## What runs where
 

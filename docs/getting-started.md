@@ -2,7 +2,7 @@
 
 Try Packstation on your computer: upload a file, watch the scan and release the file. Everything runs in containers.
 
-You need Podman or Docker with Compose v2, `git`, `make`, and 4 GB of free memory for small files. For large files, ClamAV can use up to 5 GB.
+You need Podman or Docker with Compose v2, `git`, `make`, and 4 GB of free memory for small files. For large files, ClamAV can use up to 6 GB.
 
 > [!WARNING]
 > This is only for a trial. For an installation that other people use, see [Deployment](deployment.md).

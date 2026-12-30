@@ -322,7 +322,7 @@ Packstation scans files and copies released files in jobs. A failed job is retri
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `30m` | Longest time for one scan, with the time to send the file to the worker. At least 5m, and longer than `MaxScanTime` in `clamd.conf`. Increase both if scans of large files time out. |
+| `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `45m` | Longest time for one scan, with the time to send the file to the worker. At least 5m, and more than twice the `MaxScanTime` in `clamd.conf`: after a restart of the worker, a scan can wait until the previous one has ended. Increase both if scans of large files time out. |
 | `jobs.attempts` | `PACKSTATION_JOBS_ATTEMPTS` | `3` | Attempts before a job fails, from 1 to 10 |
 
 ## Metrics
@@ -343,7 +343,7 @@ These settings are for `packstation worker`. The worker reads only these setting
 | `worker.dir` | `PACKSTATION_WORKER_DIR` | | Directory for the certificate. It contains a private key. |
 | `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN` | | Join token. Needed for the first start, and to join again. |
 | `worker.clamav` | `PACKSTATION_WORKER_CLAMAV` | | Address of ClamAV, for example `tcp://127.0.0.1:3310` or `unix:///run/clamav/clamd.sock` |
-| `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `2` | Files to scan at the same time, from 1 to 8. ClamAV needs more memory for more files. See [Files at the same time](workers.md#files-at-the-same-time). |
+| `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `1` | Files to scan at the same time, from 1 to 8. ClamAV needs more memory for more files. See [Files at the same time](workers.md#files-at-the-same-time). |
 
 ## Health checks
 

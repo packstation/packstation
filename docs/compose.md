@@ -5,7 +5,7 @@ Run Packstation, its database and a worker on one host. The steps are the same w
 You need:
 
 - Podman or Docker with Compose v2. Run Podman as a normal user, without root.
-- 11 GB of memory, and 20 GB of disk space plus the space for the files.
+- 12 GB of memory, and 20 GB of disk space plus the space for the files.
 - A host name for Packstation, and a certificate for it.
 - An image. `make image` builds it, there is no published one yet.
 
@@ -108,7 +108,7 @@ table inet packstation {
 | | One host | Workers on other hosts |
 |---|---|---|
 | Use it for | Trying it out, small sites | Scanning more files at the same time, or keeping the scanner away from the files and the database |
-| Hosts | 1 with 11 GB of memory | 1 with 4 GB of memory, and 1 for each worker. See [Set up ClamAV](workers.md#set-up-clamav) for its memory. |
+| Hosts | 1 with 12 GB of memory | 1 with 4 GB of memory, and 1 for each worker. See [Set up ClamAV](workers.md#set-up-clamav) for its memory. |
 | Open ports | 443 | 443, and 9443 only for the hosts of the workers |
 
 The container of Central Packstation is called `central`. In the diagrams, names in a fixed-width font are names of containers.

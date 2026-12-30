@@ -21,8 +21,5 @@ for _ in $(seq 180); do
   sleep 1
 done
 
-# A scan goes on when the worker is restarted, so ClamAV needs one more than the worker.
-threads=$((${PACKSTATION_WORKER_PARALLEL:-2} + 1))
-[ "$threads" -ge 4 ] || threads=4
-sed "s/^MaxThreads .*/MaxThreads $threads/" /etc/clamav/clamd.conf >/var/log/clamav/clamd.conf
+sed "s/^MaxThreads .*/MaxThreads ${PACKSTATION_WORKER_PARALLEL:-1}/" /etc/clamav/clamd.conf >/var/log/clamav/clamd.conf
 exec clamd --config-file=/var/log/clamav/clamd.conf

@@ -18,10 +18,10 @@ var (
 	sessions = Session{Idle: time.Hour, Max: 12 * time.Hour}
 )
 
-var jobs = Jobs{MaxScanTime: 30 * time.Minute, Attempts: 3}
+var jobs = Jobs{MaxScanTime: 45 * time.Minute, Attempts: 3}
 var uploads = Uploads{MaxBytes: 2_000_000_000, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, KeepFinished: 168 * time.Hour, KeepWaiting: 720 * time.Hour}
 
-var worker = Worker{Parallel: 2}
+var worker = Worker{Parallel: 1}
 
 func TestLoad(t *testing.T) {
 	tests := []struct {
