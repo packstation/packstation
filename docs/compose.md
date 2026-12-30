@@ -62,7 +62,9 @@ To run the worker on another host, leave it out here as described in [Add a work
 
     Until then, the worker logs that the scanner is not ready. Without a download, ClamAV starts after 3 minutes with the old signatures of its image, and files wait. See [Closed networks](closed-networks.md).
 
-7. **With Podman, start the containers after a reboot.** Docker does this itself.
+7. **Create a second user** in **Administration > Users**, and [assign the role](roles.md#manage-roles-in-the-browser) `releaser`. The first admin can upload files, but another user has to release them. You can also connect an [identity provider](sign-in.md) for this.
+
+8. **With Podman, start the containers after a reboot.** Docker does this itself.
 
     ```bash
     systemctl --user enable podman-restart.service
@@ -101,16 +103,20 @@ After a change, run `docker compose up -d`. If you only changed the content of a
 
 ### Port 443
 
-With step 1, every user of the host can open ports 443 and higher. If you do not want this, change both ports to `8443` in [your own nginx.conf](#change-the-settings-of-nginx), and redirect port 443 in the firewall. With nftables, in `/etc/nftables.conf`:
+With step 1, every user of the host can open ports 443 and higher. If you do not want this, use port 8443 for nginx, and redirect port 443 to it in the firewall:
 
-```text
-table inet packstation {
-  chain prerouting {
-    type nat hook prerouting priority dstnat;
-    tcp dport 443 redirect to :8443
-  }
-}
-```
+1. **Skip step 1, and follow steps 2 to 4.** nginx doesn't start yet. Its log shows `bind() to 0.0.0.0:443 failed (13: Permission denied)`.
+2. **Change both ports** from `443` to `8443` in [your own nginx.conf](#change-the-settings-of-nginx), and run `docker compose up -d` again.
+3. **Redirect port 443.** This doesn't apply to connections from the host itself. With nftables, in `/etc/nftables.conf`:
+
+    ```text
+    table inet packstation {
+      chain prerouting {
+        type nat hook prerouting priority dstnat;
+        tcp dport 443 redirect to :8443
+      }
+    }
+    ```
 
 ## Choose a layout
 
@@ -194,7 +200,7 @@ For another worker on the same host, use a second copy of `deploy` and `site` in
 COMPOSE_PROJECT_NAME=packstation-worker-2
 ```
 
-If Central Packstation is on this host too, and Podman 5 runs as a normal user, set `PACKSTATION_CENTRAL_URL=https://host.containers.internal:9443`: a container cannot reach the address of its own host there.
+If Central Packstation is on this host too, and Podman 5 runs as a normal user, set `PACKSTATION_CENTRAL_URL=https://host.containers.internal:9443`: a container cannot reach the address of its own host there. If you use the address of the host, the worker can't join, and its log shows `connection reset by peer`.
 
 When a worker stops, the others take over its scans. To let one worker scan more files instead, see [Files at the same time](workers.md#files-at-the-same-time).
 

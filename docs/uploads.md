@@ -21,7 +21,7 @@ If the [Parcel Form](compliance-form.md) changes in the meantime, answer the mar
 
 An upload has two steps: create a submission, then send the file.
 
-Set `$token` to an access token of your identity provider or to the token of a service account.
+See [Send requests](api.md#send-requests) for `$token`.
 
 1. **Create a submission.**
 

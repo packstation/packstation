@@ -110,7 +110,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   https://packstation.example.org/api/v1/releases/$release/revoke -d '{"reason": "Wrong version"}' | jq
 ```
 
-If you cannot sign in, run the command on the host. It takes the ID of the release or of the submission:
+If you cannot sign in, run the command [on the host](backup.md#commands). It takes the ID of the release or of the submission:
 
 ```bash
 packstation revoke rel_... --reason "Wrong version"

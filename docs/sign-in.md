@@ -329,9 +329,9 @@ After a reset, the user can sign in again. If they have tried 5 times or more, t
 
 Packstation sends a refused password only once, so that it doesn't lock the search account. The log shows `the directory refuses the search account` and the time of the next attempt.
 
-- **Wrong password:** correct the file. Packstation picks up the change within 30 seconds. If users still can't sign in after a minute, run `packstation retry-search-account` on the host: Packstation can rarely take the new password for the refused one.
+- **Wrong password:** correct the file. Packstation picks up the change within 30 seconds. If users still can't sign in after a minute, run `packstation retry-search-account` [on the host](backup.md#commands): Packstation can rarely take the new password for the refused one.
 - **Expired password:** set a new one in the directory, then correct the file. The log shows the same message for it.
-- **Locked or disabled account:** unlock it in the directory, then run this on the host. Packstation tries the same password once more:
+- **Locked or disabled account:** unlock it in the directory, then run this [on the host](backup.md#commands). Packstation tries the same password once more:
 
     ```bash
     packstation retry-search-account
@@ -424,7 +424,7 @@ A new user has no role. [Grant one](roles.md), or add the user to a [group of Pa
 
 ### First admin without an identity provider
 
-Run this on the host instead of `packstation init --admin-group`:
+Run this [on the host](backup.md#commands) instead of `packstation init --admin-group`:
 
 ```bash
 packstation init --admin-user jane
@@ -436,7 +436,7 @@ If you also have an account at an identity provider, add `--admin-email` with th
 
 ### Lost phone or forgotten password
 
-Open the user in **Administration > Users** and select **New setup code**, or use `POST /api/v1/local-users/{id}/setup-code`. If no admin can sign in, run on the host:
+Open the user in **Administration > Users** and select **New setup code**, or use `POST /api/v1/local-users/{id}/setup-code`. If no admin can sign in, run this [on the host](backup.md#commands):
 
 ```bash
 packstation setup-code jane
@@ -534,7 +534,7 @@ curl -s -X PATCH -H "Authorization: Bearer $token" -H 'Content-Type: application
   https://packstation.example.org/api/v1/users/usr_7Qk2mX9aLr4T -d '{"blocked": true}' | jq
 ```
 
-**On the host,** for example if no admin can sign in or an admin account is misused. Admins cannot undo this block in the browser or with the API:
+**[On the host](backup.md#commands),** for example if no admin can sign in or an admin account is misused. Admins cannot undo this block in the browser or with the API:
 
 ```bash
 packstation block-user ada@example.org
@@ -574,14 +574,14 @@ The list of service accounts shows **Responsible user can't sign in** if a respo
 
 A block applies to one account. An account that gets its first email address is also blocked if this address belongs to a blocked account. This applies to new and to existing accounts. The page of the user and `blocked_for` in the API show which account has the same address, and the audit event `user.block` has its ID in `same_address_as`.
 
-An admin can unblock the account. It then stays unblocked, even if the other account is blocked again. If the only admin is blocked this way, run `packstation unblock-user` on the host.
+An admin can unblock the account. It then stays unblocked, even if the other account is blocked again. If the only admin is blocked this way, run `packstation unblock-user` [on the host](backup.md#commands).
 
 ## Change the address of the provider
 
 If your provider gets a new issuer URL, for example because of a new host name, users keep their roles and files when you do this:
 
 1. **Set the new address** in `auth.oidc.issuer`, or in the `issuer` of the entry in `auth.additionalProviders`.
-2. **Move the users** on the host. Use both issuers exactly as in the configuration:
+2. **Move the users** [on the host](backup.md#commands). Use both issuers exactly as in the configuration:
 
     ```bash
     packstation move-sign-in https://old.example.org https://sso.example.org
@@ -607,7 +607,7 @@ After you restore a backup from before the change, run the command again. In res
 Use this to replace the provider, or to go from a test provider to the real one. All users of the new provider get new accounts.
 
 1. **Configure the new provider** in `auth.oidc`.
-2. **Replace the old one** on the host:
+2. **Replace the old one** [on the host](backup.md#commands):
 
     ```bash
     packstation move-sign-in --new-users https://old.example.org https://sso.example.org
@@ -639,11 +639,16 @@ The new provider can use other group names. A group that is responsible for a se
 
 **In the browser,** open **Administration > Service accounts**. Accounts to confirm have the state **Not confirmed**. The page of the account shows the responsible users and groups. **Never seen in a sign-in** means that no user of the new provider with this group has signed in yet. If the group is wrong, select **Edit** and replace it. Then select **Confirm**.
 
-**With the API,** read the responsible users and groups, and send the `version` from the response:
+**With the API,** read the responsible users and groups:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" \
   https://packstation.example.org/api/v1/service-accounts/usr_7Qk2mX9aLr4T/confirmation | jq
+```
+
+If they are right, send the `version` from the response:
+
+```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   https://packstation.example.org/api/v1/service-accounts/usr_7Qk2mX9aLr4T/confirm \
   -d '{"version": "..."}' | jq
