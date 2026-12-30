@@ -37,8 +37,8 @@ func TestNamesOfRoles(t *testing.T) {
 	const night = "night &lt;b&gt;"
 	for path, want := range map[string][]string{
 		"/access":                      {"Auditor Reads the audit trail Uma", "Security officer Changes the policy and the forms Nobody Auditor Custom Uma Local No end", night + " Custom local:team", "rol_gone Uma"},
-		"/access/roles/rol_1":          {"Roles " + night + " Custom Edit Assigned to"},
-		"/access/roles/auditor":        {"Roles Auditor Reads the audit trail Edit Assign Role"},
+		"/access/roles/rol_1":          {"Roles " + night + " Custom Edit Assign Role Create a copy Permissions Submissions See all files Release files Assigned to"},
+		"/access/roles/auditor":        {"Roles Auditor Default Reads the audit trail Edit Assign Role Create a copy Permissions Audit Read the audit events Assigned to"},
 		"/access/roles/rol_gone":       {"Roles rol_gone Edit Assigned to"},
 		"/access/users":                {"Auditor Auditor (Custom) " + night + " (Custom) rol_gone"},
 		"/access/users/u-9":            {"Auditor Given to this user No end Auditor Custom Given to this user No end " + night + " Custom Given to this user No end rol_gone"},
@@ -57,11 +57,6 @@ func TestNamesOfRoles(t *testing.T) {
 	}
 	has(t, "label", ask(h, "GET", "/access/users/u-9").Body.String(), `aria-label="Revoke Auditor (Custom) from Uma (Local)"`)
 	has(t, "test of the directory", text(send(h, labPath, url.Values{"username": {"tom"}})), "Lab ops Auditor, "+night+" (Custom), rol_gone")
-	// The forms offer only the default roles.
-	for _, path := range []string{"/access/new", "/access/users/new", "/access/accounts/new"} {
-		hasNot(t, path, ask(h, "GET", path).Body.String(), "rol_1", "rol_2")
-	}
-
 	answers["GET /api/v1/roles"] = "500 {}"
 	h, _, _ = newUI(t, answers)
 	for _, path := range []string{"/access", "/access/users", "/access/users/u-9", "/access/groups", "/access/accounts"} {
@@ -86,13 +81,14 @@ func TestExtraRightsOfCustomRoles(t *testing.T) {
 		want  []string
 	}{
 		"can release":                          {[]string{"rol_release", "self_release"}, []string{own}},
-		"has the right itself":                 {[]string{"rol_own", "self_release"}, nil},
+		"has the right itself":                 {[]string{"rol_own", "self_release"}, []string{own}},
+		"has it itself, another one is left":   {[]string{"rol_own", "self_release", "releaser"}, nil},
 		"only reads":                           {[]string{"rol_read", "self_release"}, nil},
 		"can still release":                    {[]string{"rol_release", "self_release", "releaser"}, nil},
 		"default role, the custom one is left": {[]string{"releaser", "self_release", "rol_release"}, nil},
 		"the one left has the right itself":    {[]string{"releaser", "self_release", "rol_own"}, []string{own}},
 		"changes the policy":                   {[]string{"rol_policy", "automatic_release"}, []string{auto}},
-		"can allow automatic releases":         {[]string{"rol_auto", "automatic_release"}, nil},
+		"can allow automatic releases":         {[]string{"rol_auto", "automatic_release"}, []string{auto}},
 		"both":                                 {[]string{"rol_both", "self_release", "automatic_release"}, []string{own + ". " + auto}},
 		"one of both is left":                  {[]string{"rol_both", "self_release", "automatic_release", "releaser"}, []string{auto}},
 	} {

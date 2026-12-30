@@ -408,7 +408,8 @@ const right = await run(`(() => { document.querySelector('[name=role][value=rele
 for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, ...right, button: 'left', clickCount: 1 });
 if (await run(`document.querySelector('[name=own][value=releaser]').checked`)) problem('a click next to a check box ticks it', here);
 await offers('/files/new', 'groups');
-await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
+await send('ada', '/access/roles/new'); // mistakes
+await walk('ada', '/access/roles/new?from=releaser', '/access/roles/rol_night/edit', '/access/roles/rol_free', '/access/roles/rol_free?delete', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
 // The Back link of a file leads to the list with its search, also when the page has loaded again after a button.
 const backTo = async (want, when) => {
   const link = await run(`(({ href, textContent }) => \`\${textContent} \${href.replace(location.origin, '')}\`)(document.querySelector('a.back'))`);
@@ -581,6 +582,11 @@ await run(`document.querySelector('.undo input').click()`);
 await look('ada: an entry to revoke');
 await loads(() => run(`document.getElementById('save').click()`));
 await look('ada: question before a role changes', 'dialog');
+await open('/access/roles/rol_night/edit');
+await run(`for (const p of ['releases:confirm-all', 'submissions:release', 'components:manage']) { const box = document.querySelector('[name=can][value="' + p + '"]'); if (box.checked === (p !== 'components:manage')) box.click(); }`);
+await loads(() => run(`document.getElementById('save').click()`));
+await look('ada: question before a custom role changes', 'dialog');
+if (!await run(`/Own uploads\\s*Revoked from/.test(document.querySelector('dialog').innerText)`)) problem('the question does not say that Own uploads ends', here);
 await open('/access');
 await run(`document.querySelector('.menu').open = true`);
 await look('ada: menu', 'header'); // it covers a part of the page

@@ -107,6 +107,9 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("GET /access/find", u.page(u.showFound))
 	mux.HandleFunc("POST /access/grants/{id}/revoke", u.page(u.revokeRole))
 	mux.HandleFunc("GET /access/roles/{role}", u.page(u.showRole))
+	mux.HandleFunc("GET /access/roles/new", u.page(u.showRoleForm))
+	mux.HandleFunc("POST /access/roles/new", u.page(u.addRole))
+	mux.HandleFunc("POST /access/roles/{role}/delete", u.page(u.deleteRole))
 	mux.HandleFunc("GET /access/roles/{role}/edit", u.page(u.showRoleEdit))
 	mux.HandleFunc("POST /access/roles/{role}/edit", u.page(u.saveRole))
 	mux.HandleFunc("GET /access/groups", u.page(u.showGroups))
@@ -262,7 +265,8 @@ type visit struct {
 	me *me    // nil until it is known who asks
 	in string // the page of the navigation that this one belongs to, if its address does not say so
 
-	known []role // see roles
+	known   []role // see roles
+	offered []offer
 }
 
 // me is the person who asks for a page.
@@ -370,7 +374,11 @@ type refusal struct {
 		Field   string `json:"field"`
 		Message string `json:"message"`
 	} `json:"fields"`
-	Rule  string `json:"rule"` // of the policy that does not allow a release
+	Rule   string `json:"rule"`   // of the policy that does not allow a release
+	Reason string `json:"reason"` // why a grant is in the way of a new version of a role
+	Grant  struct {
+		ID string `json:"id"`
+	} `json:"grant"`
 	Limit struct {
 		Name string `json:"name"`
 		Max  int64  `json:"max"`

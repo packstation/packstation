@@ -39,8 +39,8 @@ In the form of **Assign Role**:
 
 - **Group** finds groups by name or display name. For a group that isn't in Packstation yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
 - **User** finds users who have signed in at least once, and service accounts.
-- **Own uploads** is available for `releaser` and `admin`. It grants `self_release` as a second grant with the same expiry. Clearing the check box of a group or user that has `self_release` revokes it.
-- **Automatic releases** is available for `security_officer`. It grants `automatic_release` in the same way.
+- **Own uploads** is available for every role that can release files. It grants `self_release` as a second grant with the same expiry. Clearing the check box of a group or user that has `self_release` revokes it.
+- **Automatic releases** is available for `security_officer` and custom roles that can change the policy. It grants `automatic_release` in the same way.
 - **Uploads from** [limits a releaser](#limit-a-releaser) to the files of certain groups or users.
 - **Last day** is the last day on which the grant is valid, in the zone of `ui.timeZone`.
 
@@ -110,6 +110,15 @@ Members of `finance-leads` can only view and release files that a member of `fin
 
 Create a role if the default ones allow too much or too little. Requires the `admin` role.
 
+**In the browser,** open **Administration > Roles**:
+
+- **To create a role,** select **Add a role** and choose its permissions. **Start from** copies those of another role. If a permission requires another one, the page selects that too.
+- **To assign it,** use **Assign Role**, as for the default roles.
+- **To change it,** select the role and then **Edit**. If the role is assigned, the page lists what changes before it saves, also for `self_release` and `automatic_release`.
+- **To delete it,** revoke its grants in **Edit**. Then select **Delete**.
+
+**With the API:**
+
 1. **List the permissions.** `needs` lists the permissions that a role must have too.
 
     ```bash
@@ -147,6 +156,8 @@ The change applies to everybody who has the role, from their next request.
 
 - `access:manage` can't be part of a custom role. Only admins can manage roles.
 - If a change adds or removes `submissions:release` or `submissions:release-own`, the `self_release` grants of everybody with this role are deleted, unless another of their roles needs it. Grant it again if they should keep it.
+
+    This also happens when you revoke the grant of a role that has `submissions:release-own` itself.
 
     **Exception:** if a group or user has `self_release` but never had a role that can release at the same time, it stays. If you then add `submissions:release` to their role, they can release their own uploads. Check who has `self_release` before you add this permission.
 

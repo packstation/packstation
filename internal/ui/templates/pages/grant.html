@@ -3,23 +3,26 @@
 <form class="form" method="post" action="/access/new" novalidate>{{with .Of.ID}}<input type="hidden" name="of" value="{{.}}">{{end}}
 {{with .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not saved</strong><ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul></div></div>
 {{else}}{{with $.Page.Problem}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>{{.}}</strong>{{with $.Page.Details}}<p>{{.}}</p>{{end}}</div></div>{{end}}{{end}}
+{{if and .Ends (not .Problem) (not .Mistakes)}}<div class="notice t-wait" role="alert" tabindex="-1" autofocus>{{template "icon" "warn"}}<div><strong>Not saved yet</strong><dl class="facts">{{range .Ends}}<div><dt>{{.Is.Name}}</dt><dd>Revoked from {{.Name}}{{template "mark" .User}}<input type="hidden" name="ends" value="{{.ID}}"></dd></div>{{end}}</dl></div></div>{{end}}
 <fieldset class="part"><legend>Who</legend><div class="part-body">
   <div class="checks across"><label class="check"><input type="radio" name="kind" value="group"{{if not .User}} checked{{end}}><span>Group</span></label><label class="check"><input type="radio" name="kind" value="user"{{if .User}} checked{{end}}><span>User</span></label></div>
   <div class="for-group">{{template "picker" .Groups}}</div>
   <div class="for-user">{{template "picker" .Users}}<p class="help">Only users who have signed in once</p></div>
 </div></fieldset>
 <fieldset class="part"{{if .RoleError}} aria-describedby="role-error"{{end}}><legend>Role</legend><div class="part-body">
-  <div class="checks" id="role">{{range .Roles}}<label class="check"><input type="radio" name="role" value="{{.ID}}"{{if eq .ID $.Page.Role}} checked{{end}}><span>{{.Name}}</span><span class="help">{{.What}}</span></label>
-  {{if or (eq .ID "releaser") (eq .ID "admin")}}<label class="check under for-{{.ID}}"><input type="checkbox" name="own" value="{{.ID}}"{{if and $.Page.Own (eq .ID $.Page.Role)}} checked{{end}}><span class="state t-wait">{{template "icon" "warn"}}Own uploads</span><span class="help">Releases own uploads without a second review</span><span class="help" data-given="own" hidden></span></label>
-  {{else if eq .ID "security_officer"}}<label class="check under for-{{.ID}}"><input type="checkbox" name="auto" value="{{.ID}}"{{if and $.Page.Auto (eq .ID $.Page.Role)}} checked{{end}}><span class="state t-wait">{{template "icon" "warn"}}Automatic releases</span><span class="help">Can decide which files are released without a person, their own included</span><span class="help" data-given="auto" hidden></span></label>
-  {{end}}{{end}}</div>
+  <div class="checks" id="role">{{range .Default}}{{template "choose-role" .}}{{end}}</div>
+  {{with .Custom}}<div class="checks" role="group" aria-labelledby="custom"><p class="help" id="custom">Custom roles</p>{{range .}}{{template "choose-role" .}}{{end}}</div>{{end}}
   {{with .RoleError}}<span class="error" id="role-error">{{template "icon" "alert"}}{{.}}</span>{{end}}
 </div></fieldset>
-<fieldset class="part for-releaser"><legend>Uploads from</legend><div class="part-body">
+<fieldset class="part for-limited"><legend>Uploads from</legend><div class="part-body">
   <div class="checks across"><label class="check"><input type="radio" name="limit" value="all"{{if not .Limited}} checked{{end}}><span>Everyone</span></label><label class="check"><input type="radio" name="limit" value="some"{{if .Limited}} checked{{end}}><span>Only these</span></label></div>
-  <div class="for-some">{{template "picker" .From}}</div>
+  <div class="for-some">{{template "picker" .From}}<p class="help" id="not-limited"{{if not .NotLimited}} hidden{{end}}>Not limited: <span>{{.NotLimited}}</span></p></div>
 </div></fieldset>
 <div class="part"><label for="until">Last day, optional</label><div class="field"><input class="input short" id="until" name="until" type="date" value="{{.Until}}" aria-describedby="until-zone{{if .UntilError}} until-error{{end}}"{{if .UntilError}} aria-invalid="true"{{end}}><span class="help" id="until-zone">Until the end of the day, {{.Zone}}</span>
   {{with .UntilError}}<span class="error" id="until-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
 <div class="row part-end"><button class="btn btn-primary" type="submit">{{if .Again}}Retry{{else}}Assign Role{{end}}</button><a class="btn" href="{{.Back}}">Back</a></div>
 </form></div>{{end}}{{end}}
+{{define "choose-role"}}<label class="check"><input type="radio" name="role" value="{{.ID}}"{{if .Chosen}} checked{{end}}{{if .Limitable}} data-limitable{{end}}{{with .NotLimited}} data-not-limited="{{.}}"{{end}}><span>{{.Name}}</span>{{with .Does}}<span class="help">{{.}}</span>{{end}}
+{{with .NotForService}}<span class="help for-service">Service accounts can't {{.}}</span>{{end}}{{range .Risks}}<span class="help"><span class="state t-wait">{{template "icon" "warn"}}{{.Text}}</span></span>{{end}}</label>{{if .Custom}}<input type="hidden" name="version.{{.ID}}" value="{{with .Version}}{{.}}{{end}}">{{end}}
+{{range .Extras}}<label class="check under"><input type="checkbox" name="{{.Box}}" value="{{$.ID}}"{{if and $.Chosen ($.Of.Wants .)}} checked{{end}}><span class="state t-wait">{{template "icon" "warn"}}{{.Name}}</span><span class="help">{{if eq .Box "own"}}Releases own uploads without a second review{{else}}Can decide which files are released without a person, their own included{{end}}</span><span class="help" data-given="{{.Box}}" hidden></span></label>
+{{end}}{{end}}

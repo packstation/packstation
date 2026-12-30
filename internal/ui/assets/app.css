@@ -419,7 +419,7 @@ html:has(.release) { scroll-padding-bottom: 9rem; }
 .foot .older { margin-inline-start: auto; }
 .facts div { display: flex; gap: var(--space-xs); }
 .facts dt { color: var(--color-muted); }
-.stop-body .facts { margin: 0; }
+.stop-body .facts, .notice .facts { margin: 0; }
 .facts small { display: block; padding-bottom: var(--space-2xs); color: var(--color-muted); font-size: var(--text-xs); }
 .facts { display: grid; gap: var(--space-2xs); }
 .facts:empty { display: none; }
@@ -500,6 +500,11 @@ textarea.code { width: 100%; max-width: none; padding: var(--space-md); white-sp
 .part-picker .picker > label { font-weight: 500; font-size: var(--text-md); line-height: 1.25rem; }
 .part-picker .picker > :not(label) { grid-column: 2; }
 .line { display: block; }
+.line > .state { align-items: start; white-space: normal; }
+.line > .state .icon { margin-top: 2px; }
+.line > .state + small { margin-inline-start: calc(16px + var(--space-xs)); }
+.permissions { margin-bottom: var(--space-xl); }
+.permissions .facts { margin-block: 0; }
 a.line { width: fit-content; padding-block: 2px; } /* 24px for a finger */
 .line > a { display: inline-block; padding-block: 2px; }
 .table small.t-wait { color: var(--color-wait); }
@@ -570,6 +575,9 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .checks .check { padding-block: var(--space-2xs); }
 .checks .check.under { margin-inline-start: calc(16px + var(--space-sm)); }
 .check .help { grid-column: 2; }
+.check:has([aria-disabled='true']) { cursor: default; }
+.check input[aria-disabled='true'] { cursor: default; opacity: .6; }
+.part-note { padding-inline-start: calc(9rem + var(--space-lg)); grid-template-columns: minmax(0, 1fr); }
 
 /* Signed out: a panel with the form, and the name beside it */
 .front { display: grid; grid-template-columns: minmax(0, 32rem) minmax(0, 24rem); gap: var(--space-2xl); place-content: center; align-items: center; padding: var(--space-xl) var(--gutter); background: var(--color-sunken); }
@@ -592,13 +600,15 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .token.whole { word-break: break-all; }
 
 /* What belongs to a choice shows only with it. */
-.for-user, .for-releaser, .for-admin, .for-security_officer, .for-some, .for-custom { display: none; }
+.for-user, .for-limited, .for-service, .checks .under, .for-some, .for-custom { display: none; }
 .form:has([name='kind'][value='user']:checked) .for-group { display: none; }
 .kinds:has([value='directory']:checked) .if-local, .kinds:not(:has([value='directory']:checked)) .if-directory { display: none; }
 .form:has([name='kind'][value='user']:checked) .for-user, .form:has([name='limit'][value='some']:checked) .for-some { display: block; }
-.form:has([name='role'][value='releaser']:checked) .for-releaser, .form:has([name='role'][value='admin']:checked) .for-admin, .form:has([name='role'][value='security_officer']:checked) .for-security_officer { display: grid; }
+.form:has([name='role'][data-limitable]:checked) .for-limited, .check:has([name='role']:checked) ~ .under { display: grid; }
+.check:has([name='role']:checked) ~ .check:not(.under) ~ .under { display: none; }
 .asks:has([name='scanner'] [value='custom']:checked) .for-custom { display: grid; }
 .form:has([name='kind'][value='user']:checked):has(.for-user [data-service]) .under { display: none; }
+.form:has([name='kind'][value='user']:checked):has(.for-user [data-service]) .for-service { display: block; }
 
 /* A search box with its options floating below it. What was chosen stands in a list of its own. */
 .find { position: relative; }
@@ -722,7 +732,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .part, .part-picker .picker { grid-template-columns: minmax(0, 1fr); }
   .part-picker .picker > :not(label) { grid-column: 1; }
   .part-picker .picker > label { margin-bottom: var(--space-2xs); }
-  .part-end { padding-inline-start: 0; }
+  .part-end, .part-note { padding-inline-start: 0; }
   .transfer > :nth-child(n+4) { grid-column: 1 / -1; justify-self: start; }
 }
 /* Two halves, so that the copy button stays beside them. */

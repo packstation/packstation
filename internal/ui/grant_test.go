@@ -229,17 +229,17 @@ func TestGiveRoleRefused(t *testing.T) {
 		"DELETE /api/v1/grants/g-7": `503 {"code":"unavailable","message":"The database does not answer."}`,
 	})
 	w := send(h, "/access/new", values(t, `role=releaser&group_chosen={"group":true,"id":"ops","title":"Ops","own":"g-7"}`))
-	has(t, "half way", text(w), "The role is saved, but the change for own uploads is not", "Retry Back")
+	has(t, "half way", text(w), "The role is saved, but the change for Own uploads is not", "Retry Back")
 	h, f, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: grants(g("g-7", "self_release", "ops", "")), give: `201 {"id":"g-9"}`})
 	f.each = map[string]string{give + `{"role":"self_release","group":"ops","expires_at":null}`: `503 {"code":"unavailable","message":"The database does not answer."}`}
 	w = send(h, "/access/new", values(t, `role=releaser&own=releaser&group_chosen={"group":true,"id":"ops","title":"Ops","own":"g-7"}`))
-	has(t, "half way, and the API has deleted a leftover", text(w), "The role is saved, but the change for own uploads is not", "Retry Back")
+	has(t, "half way, and the API has deleted a leftover", text(w), "The role is saved, but the change for Own uploads is not", "Retry Back")
 	h, _, _ = newUI(t, map[string]string{
 		"GET /api/v1/me": anAdmin, listGrants: grants(g("g-7", "automatic_release", "ops", "")), give: `201 {"id":"g-9"}`,
 		"DELETE /api/v1/grants/g-7": `503 {"code":"unavailable","message":"The database does not answer."}`,
 	})
 	w = send(h, "/access/new", values(t, `role=security_officer&group_chosen={"group":true,"id":"ops","title":"Ops","auto":"g-7"}`))
-	has(t, "half way with automatic releases", text(w), "The role is saved, but the change for automatic releases is not")
+	has(t, "half way with automatic releases", text(w), "The role is saved, but the change for Automatic releases is not")
 }
 
 // A last day in the form does not change a right that exists, so its own end is shown.
@@ -262,7 +262,7 @@ func TestFindSaysWhenOwnUploadsEnd(t *testing.T) {
 }
 
 // The form ticks an extra right that somebody has, except a leftover, which the API deletes with the role. So the box shows what is
-// true after saving, and without a tick, the page deletes nothing.
+// true after saving, and without a tick, the page deletes nothing. It says first that a leftover goes.
 func TestTickOfAnExtraRight(t *testing.T) {
 	const releaser, officer, own, auto = "releaser", "security_officer", "self_release", "automatic_release"
 	const before, after = `,"expires_at":"2026-11-20T00:00:00Z"`, `,"expires_at":"2026-12-20T00:00:00Z"` // the right was created in between
@@ -312,7 +312,18 @@ func TestTickOfAnExtraRight(t *testing.T) {
 		}
 		_, chosen, _ := strings.Cut(page, `name="`+tt.of+`_chosen" value="`)
 		chosen, _, _ = strings.Cut(chosen, `"`)
-		send(h, "/access/new", url.Values{"kind": {tt.of}, "role": {tt.role}, tt.of + "_chosen": {html.UnescapeString(chosen)}})
+		form := url.Values{"kind": {tt.of}, "role": {tt.role}, tt.of + "_chosen": {html.UnescapeString(chosen)}}
+		w := send(h, "/access/new", form)
+		if told := w.Code == http.StatusConflict; told != (!tt.ticked && name != "the right has expired") {
+			t.Errorf("%s: told %v", name, told)
+		} else if told {
+			if has(t, name, text(w), "Not saved yet ", " Revoked from "); f.changes() != "" {
+				t.Errorf("%s: %s", name, f.changes())
+			}
+			has(t, name, w.Body.String(), `name="ends" value="g-7"`)
+			form.Set("ends", "g-7")
+			send(h, "/access/new", form)
+		}
 		want := `POST {"role":"` + tt.role + `",` + holder + `,"expires_at":null}`
 		if tt.ticked { // the tick was taken out
 			want += "\nDELETE /g-7"

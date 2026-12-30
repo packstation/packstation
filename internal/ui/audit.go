@@ -3,6 +3,7 @@ package ui
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -49,8 +50,11 @@ var actions = []actionGroup{
 	}},
 	{"User Management", []action{
 		{"grant.create", "Role granted"},
-		{"grant.update", "Role changed"},
+		{"grant.update", "Assignment changed"},
 		{"grant.delete", "Role revoked"},
+		{"role.create", "Role added"},
+		{"role.update", "Role changed"},
+		{"role.delete", "Role deleted"},
 		{"group.create", "Group added"},
 		{"group.update", "Group renamed"},
 		{"group.delete", "Group deleted"},
@@ -97,7 +101,7 @@ var lookups = map[string]string{
 	"submission.list": "Files opened", "submission.read": "File opened", "submission.read_history": "File opened", "submission.read_inspections": "File opened",
 	"release.list": "Releases opened", "release.read": "Release opened",
 	"user.list": "Users opened", "user.read_access": "User opened", "local_user.list": "Users opened", "local_user.read": "User opened",
-	"group.list": "Groups opened", "group.search_directory": "LDAP groups opened", "group.read": "Group opened", "group.list_members": "Group opened", "grant.list": "Roles opened",
+	"group.list": "Groups opened", "group.search_directory": "LDAP groups opened", "group.read": "Group opened", "group.list_members": "Group opened", "grant.list": "Roles opened", "role.list": "Roles opened", "role.read": "Role opened",
 	"service_account.list": "Service accounts opened", "service_account.read": "Service account opened", "token.list": "Service account opened",
 	"component.list": "Workers opened", "component.read": "Worker opened", "form.read": "Form opened",
 	"policy.read": "Policy opened", "policy.preview": "Policy preview", "job.take": "Work for a worker",
@@ -224,6 +228,9 @@ func (e event) Setting() string {
 		if called := e.text("role_name"); called != "" { // only of a custom role. Who reads this may not list them.
 			name = role{Name: visible(called), Custom: true}.Full()
 		}
+		if strings.HasPrefix(e.Action, "role.") {
+			return name // the role itself, not who has it
+		}
 		to := e.text("group")
 		if to == everyone {
 			to = group{Name: to}.title()
@@ -300,6 +307,15 @@ func (u *ui) listed(key string, v any, names map[string]string) ([]entryOf, bool
 		}
 	case severalUsers[key] != "":
 		users(v)
+	case key == "permissions" || key == "permissions_added" || key == "permissions_removed":
+		var ids []string
+		some, _ := v.([]any)
+		for _, id := range some {
+			ids = append(ids, u.detail(id))
+		}
+		for _, p := range flat(ids) { // in the order of the pages
+			all = append(all, entryOf{Name: p.Text})
+		}
 	case key == "same_address_as":
 		ok = true
 		users([]any{v})
@@ -348,8 +364,9 @@ func (e event) Facts(u *ui) []fact {
 	if e.About != nil && e.text("username") == "" { // otherwise the name is there already
 		add("User", e.whom(), false)
 	}
-	keys := make([]string, 0, len(e.Details))
-	for key := range e.Details {
+	details := e.changed()
+	keys := make([]string, 0, len(details))
+	for key := range details {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
@@ -360,7 +377,7 @@ func (e event) Facts(u *ui) []fact {
 		}
 	}
 	for _, key := range keys {
-		if all, ok := u.listed(key, e.Details[key], names); ok {
+		if all, ok := u.listed(key, details[key], names); ok {
 			if len(all) == 0 {
 				continue
 			}
@@ -371,8 +388,8 @@ func (e event) Facts(u *ui) []fact {
 			facts = append(facts, f)
 			continue
 		}
-		value := u.detail(e.Details[key])
-		if key == "expires_at" && e.Details[key] == nil {
+		value := u.detail(details[key])
+		if key == "expires_at" && details[key] == nil {
 			value = "No end"
 		}
 		add(factName(key), value, strings.HasSuffix(key, "_id") || strings.HasSuffix(key, "_version"))
@@ -384,6 +401,29 @@ func (e event) Facts(u *ui) []fact {
 	add("Event", e.ID, true)
 	add("Request", e.Request, true)
 	return facts
+}
+
+// changed are the details. For a custom role, they say which permissions are new and which are gone, and leave out what is as before.
+func (e event) changed() map[string]any {
+	before, ok := e.Details["permissions_before"].([]any)
+	if !ok {
+		return e.Details
+	}
+	details, after := maps.Clone(e.Details), []any{}
+	if all, ok := e.Details["permissions"].([]any); ok {
+		after = all
+	}
+	without := func(all, some []any) []any {
+		return slices.DeleteFunc(slices.Clone(all), func(p any) bool { return slices.Contains(some, p) })
+	}
+	delete(details, "permissions_before")
+	details["permissions_added"], details["permissions_removed"] = without(after, before), without(before, after)
+	for _, key := range []string{"role_name", "description"} {
+		if details[key] == details[key+"_before"] {
+			delete(details, key+"_before")
+		}
+	}
+	return details
 }
 
 func factName(key string) string {
