@@ -400,7 +400,7 @@ func TestListWithTwoLimits(t *testing.T) {
 		if first, err := uploads.List(t.Context(), u, tt.f, nil, 1); err != nil || len(first) != 1 || first[0].ID != all[0].ID {
 			t.Errorf("%s, %+v: a page of one has %+v, %v", tt.group, tt.f, first, err)
 		}
-		counts, err := uploads.Count(t.Context(), u, nil, tt.f.Releasable, tt.f.IncludeOwn)
+		counts, _, err := uploads.Count(t.Context(), u, nil, tt.f.Releasable, tt.f.IncludeOwn, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

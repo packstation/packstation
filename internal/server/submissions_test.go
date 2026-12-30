@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -257,6 +258,78 @@ func testListSubmissions(t *testing.T) {
 		expect(t, "counts with "+query, call(t, h, admin, "GET", submissions+"/counts?"+query, ""), 400, "bad_request")
 	}
 	expect(t, "without a role", call(t, h, "zoe", "GET", submissions, ""), 403, "forbidden")
+}
+
+func TestCountsUpToAMaximum(t *testing.T) {
+	h, db := newUploads(t)
+	call(t, h, "ada:staff", "GET", "/api/v1/me", "")
+	dbtest.AsOwner(t, db, `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+		SELECT 'sub_n' || i, id, '{staff}', 'f', '{central}', now(), CASE WHEN i <= 3 THEN 'PENDING_RELEASE' WHEN i <= 5 THEN 'RELEASE_FAILED' ELSE 'RELEASED' END, now() FROM users, generate_series(1, 9) i WHERE name = 'ada'`)
+	const states = "/counts?state=PENDING_RELEASE&state=RELEASE_FAILED&state=RELEASING"
+	for query, want := range map[string]string{
+		"":                           "map[PENDING_RELEASE:3 RELEASE_FAILED:2 RELEASING:0] []",
+		"&max=1":                     "map[PENDING_RELEASE:1 RELEASE_FAILED:1 RELEASING:0] [PENDING_RELEASE RELEASE_FAILED]",
+		"&max=2":                     "map[PENDING_RELEASE:2 RELEASE_FAILED:2 RELEASING:0] [PENDING_RELEASE]",
+		"&max=3":                     "map[PENDING_RELEASE:3 RELEASE_FAILED:2 RELEASING:0] []",
+		"&max=10000&releasable=true": "map[PENDING_RELEASE:3 RELEASE_FAILED:2 RELEASING:0] []",
+	} {
+		a := call(t, h, "bob:leads", "GET", submissions+states+query, "")
+		if got := fmt.Sprint(a.body["counts"], " ", a.body["more"]); got != want {
+			t.Errorf("%q: %d %s, want %s", query, a.Code, got, want)
+		}
+	}
+	for _, most := range []string{"0", "-1", "10001", "x", "1.5"} {
+		expect(t, "max="+most, call(t, h, "bob:leads", "GET", submissions+states+"&max="+most, ""), 400, "bad_request")
+	}
+}
+
+// The page with the numbers stops waiting for them. The database must stop too, or each reload adds one more query.
+func TestCountsStopInTheDatabase(t *testing.T) {
+	h, db := newUploads(t)
+	call(t, h, "bob:leads", "GET", submissions+"/counts", "")
+	cfg := db.Config().ConnConfig
+	cfg.User += "_owner"
+	owner, err := pgx.ConnectConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(context.WithoutCancel(t.Context())) //nolint:errcheck // this ends the lock
+	tx, err := owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), "LOCK TABLE submissions IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	waiting := func() (n int) {
+		t.Helper()
+		if err := tx.QueryRow(t.Context(), "SELECT count(*) FROM pg_locks WHERE relation = 'submissions'::regclass AND NOT granted").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan int)
+	go func() {
+		w, r := httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, submissions+"/counts?max=1000", http.NoBody)
+		r.Header.Set("Authorization", "Bearer bob:leads")
+		h.ServeHTTP(w, r)
+		done <- w.Code
+	}()
+	until := func(what string, n int) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); waiting() != n; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: %d queries wait in the database, want %d", what, waiting(), n)
+			}
+		}
+	}
+	until("asked", 1)
+	stop()
+	if code := <-done; code != http.StatusServiceUnavailable {
+		t.Errorf("stopped: %d", code)
+	}
+	until("stopped", 0)
 }
 
 // With include_own, releasers also see what they cannot release because it is their own, and their uploads outside the limit.

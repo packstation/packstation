@@ -70,6 +70,14 @@ func (u *ui) showPaused(v *visit, status int, page queuePage) error {
 			page.All.At = last.At
 		}
 	}
+	if page.Tab.Count == "" && page.All != nil && page.All.Asks { // here the number may take longer. RECEIVING has nothing to do with it.
+		var found struct {
+			Paused int `json:"paused_releases"`
+		}
+		if v.call(http.MethodGet, "/api/v1/submissions/counts?max=1&releasable=true&state=RECEIVING", nil, &found) == nil {
+			page.Tab.Count = strconv.Itoa(found.Paused)
+		}
+	}
 	q := url.Values{"status": {"paused"}, "releasable": {"true"}, "limit": {"50"}}
 	if cursor := v.r.URL.Query().Get("cursor"); cursor != "" {
 		q.Set("cursor", cursor)
