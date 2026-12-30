@@ -59,6 +59,25 @@ func TestGroups(t *testing.T) {
 	}
 }
 
+// The database cannot store such a name. The ID is what counts, so an admin can add the group with another name.
+func TestGroupWithANameThatCannotBeStored(t *testing.T) {
+	for _, name := range []string{"Lab\xff", "Lab\x00"} {
+		p := newPlace(t)
+		p.dir.groups, p.dir.names = []string{"g1"}, map[string]string{"g1": name}
+		p.want("a member signs in", "jane", right, "", "192.0.2.1", "ok")
+		if found, _, err := p.SearchGroups(t.Context(), "Lab"); err != nil || len(found) != 1 || found[0].Name != "ldap:g1" {
+			t.Errorf("%q: found %+v, %v", name, found, err)
+		}
+		if _, runs, err := p.add("ldap:g1", ""); !errors.Is(err, ErrDisplayName) || runs != 0 {
+			t.Errorf("%q: %d runs, %v", name, runs, err)
+		}
+		if g, _, err := p.add("ldap:g1", "Lab"); err != nil || *g.DisplayName != "Lab" {
+			t.Errorf("%q: added %+v, %v", name, g, err)
+		}
+		p.want("a member signs in again", "jane", right, "", "192.0.2.1", "ok")
+	}
+}
+
 // init adds the first admin group before the first start, so the directory has no row yet.
 func TestAddTheFirstGroup(t *testing.T) {
 	p := newPlace(t)

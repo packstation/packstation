@@ -448,7 +448,7 @@ func TestAddGroupsOfADirectory(t *testing.T) {
 	expect(t, "search without a directory", call(t, h, admin, "GET", search+"ab", ""), 404, "not_found")
 	expect(t, "add without a directory", call(t, h, admin, "POST", "/api/v1/groups", `{"name":"ldap:g1"}`), 422, "invalid")
 
-	l := &ldap{user: directory.User{ID: "ann", Name: "Ann"}, names: map[string]string{"g1": "Lab operators", "g2": "Lab operators", "g3": "Lab visitors", "g4": "local:lab"}}
+	l := &ldap{user: directory.User{ID: "ann", Name: "Ann"}, names: map[string]string{"g1": "Lab operators", "g2": "Lab operators", "g3": "Lab visitors", "g4": "local:lab", "g6": "Night\xff"}}
 	withDirectory(t, db, l, access.Provider{Issuer: "i"})
 	if _, err := access.Identify(t.Context(), db, auth.Token{Issuer: "d1", Claim: "entryUUID", Prefix: "ldap:", Subject: "ann", Name: "Ann", Groups: []string{"ldap:g3"}}, false); err != nil {
 		t.Fatal(err)
@@ -483,6 +483,7 @@ func TestAddGroupsOfADirectory(t *testing.T) {
 	for _, tt := range []struct{ what, body, field string }{
 		{"a name that is taken", `{"name":"ldap:g2"}`, "display_name"},
 		{"a name that is not allowed", `{"name":"ldap:g4"}`, "display_name"},
+		{"a name that cannot be stored", `{"name":"ldap:g6"}`, "display_name"},
 		{"not in the directory", `{"name":"ldap:g9"}`, "name"},
 	} {
 		if a := add(tt.what, tt.body, 422, "invalid"); !strings.Contains(a.Body.String(), `"field":"`+tt.field+`"`) {

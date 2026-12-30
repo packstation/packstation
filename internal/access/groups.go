@@ -157,7 +157,7 @@ func lockGroups(ctx context.Context, tx pgx.Tx) error {
 // ValidDisplayName reports whether a display name can be shown without misleading anyone.
 func ValidDisplayName(s string) bool {
 	n := utf8.RuneCountInString(s)
-	return n >= 1 && n <= auth.MaxLength && strings.TrimSpace(s) == s && !auth.Reserved(s) &&
+	return n >= 1 && n <= auth.MaxLength && utf8.ValidString(s) && strings.TrimSpace(s) == s && !auth.Reserved(s) &&
 		!strings.ContainsFunc(s, func(r rune) bool { return unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) })
 }
 
