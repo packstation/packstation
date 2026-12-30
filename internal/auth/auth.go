@@ -36,8 +36,9 @@ func Reserved(name string) bool {
 	return strings.HasPrefix(name, "local:") || strings.HasPrefix(name, "service:") || strings.HasPrefix(name, "ldap:")
 }
 
-// ErrUnavailable means that a token cannot be checked, because the provider does not answer.
-var ErrUnavailable = errors.New("the identity provider does not answer")
+// ErrUnavailable means that a token cannot be checked, because the provider does not answer, or not in
+// a way that can be used.
+var ErrUnavailable = errors.New("the identity provider cannot be used")
 
 // algorithms are the signatures to accept. All of them use a key pair: with a shared secret, the public key of the
 // provider could be used to sign.
@@ -134,7 +135,7 @@ func (v *Verifier) connect(ctx context.Context) (*keys, error) {
 		return v.keys, nil
 	}
 	if time.Since(v.failed) < v.pause { // requests must not queue up behind a provider that does not answer
-		return nil, ErrUnavailable
+		return nil, fmt.Errorf("%w: the last attempt failed a moment ago", ErrUnavailable)
 	}
 	// Not the context of the request: others wait for this answer too.
 	p, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), v.http), v.cfg.Issuer)

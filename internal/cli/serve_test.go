@@ -234,6 +234,57 @@ func TestServeWithAnotherIssuer(t *testing.T) {
 	}
 }
 
+// Without another way to sign in, a person still gets a page, and not the answer of the API.
+func TestServeWithOnlyARefusedProvider(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	addr := freeAddress(t)
+	for name, value := range map[string]string{
+		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "QUARANTINE_PATH": t.TempDir(), "RELEASE_PATH": t.TempDir(), "LISTEN": addr,
+		"OIDC_ISSUER": "https://new.example", "OIDC_API_AUDIENCES": "packstation", "OIDC_CLIENT_ID": "ui", "OIDC_CLIENT_SECRET": "geheim", "UI_PUBLIC_URL": "https://p.example",
+	} {
+		t.Setenv("PACKSTATION_"+name, value)
+	}
+	if out, err := run(t, "migrate"); err != nil {
+		t.Fatalf("migrate: %v\n%s", err, out)
+	}
+	conn, err := pgx.Connect(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := conn.Exec(t.Context(), "INSERT INTO sources (issuer, prefix, claim) VALUES ('https://old.example', '', 'sub'); INSERT INTO users (id, issuer, claim, subject) VALUES ('usr_1', 'https://old.example', 'sub', 'ada')"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	root := newRootCommand()
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"serve"})
+	done := make(chan error, 1)
+	go func() { done <- root.ExecuteContext(ctx) }()
+	defer func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitFor(t, "http://"+addr+"/readyz", http.StatusNoContent)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "text/html")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	page, _ := io.ReadAll(res.Body)
+	if res.Request.URL.Path != "/sign-in" || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") || !strings.Contains(string(page), "Sign-in is not available") {
+		t.Errorf("%s: %d %s", res.Request.URL, res.StatusCode, page)
+	}
+}
+
 // One that does not fit to the database stays away alone, and the log says why.
 func TestServeWithSeveralProviders(t *testing.T) {
 	server, owner := dbtest.Empty(t)

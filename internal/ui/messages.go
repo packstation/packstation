@@ -74,11 +74,14 @@ func (v *visit) explain(no *refusal) error {
 		m.To, m.Main = v.signInAddress("/"), true
 	case strings.HasPrefix(v.r.URL.Path, "/sign-in") && no.Code == "forbidden":
 		m = message{Heading: "Your account is blocked", Text: "Ask an administrator", Request: no.Request, Alert: true}
-	case v.r.URL.Path == "/sign-in" && no.Status == http.StatusNotFound: // there is no identity provider
+	case v.r.URL.Path == "/sign-in" && no.Status == http.StatusNotFound: // no identity provider is in use
 		if m, err := v.methods(); err == nil && m.choice() {
 			return v.goTo(withReturn("/sign-in/local", v.r.URL.Query().Get("return_to")))
 		}
-		m = message{Heading: "There is nothing here"}
+		m.Heading, m.Text, m.Request = "Sign-in is not available", "Contact an administrator. The server log shows the reason.", ""
+	case strings.HasPrefix(v.r.URL.Path, "/sign-in/callback") && no.Status == http.StatusServiceUnavailable: // the browser has just reached the provider
+		m.Heading, m.Text = "Sign-in is not available", "Packstation could not complete it. If this happens again, ask an administrator."
+		m.To, m.Main = v.signInAddress("/"), true
 	case strings.HasPrefix(v.r.URL.Path, "/sign-in") && no.Status == http.StatusServiceUnavailable:
 		if m, err := v.methods(); err == nil && m.choice() {
 			q := v.r.URL.Query()
