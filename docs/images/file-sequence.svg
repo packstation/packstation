@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 668" width="800" height="668" role="img" aria-labelledby="title">
+  <title id="title">The user uploads a file. Central stores it in quarantine and creates one job for each scanner that the policy requires. The worker takes a job from Central, reads the file, streams it to the scanner, gets the verdict and sends the result to Central. Central applies the policy: reject, release, or wait for an approval by a releaser. For a release, Central copies the file to the release store. Users download it from Central, which reads it from the release store.</title>
+  <style>
+    text { font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; fill: #121316; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+    .label { font-size: 13px; fill: #5b5c60; }
+    .middle { text-anchor: middle; }
+    .main { font-weight: 600; }
+    .page { fill: #f7f6f3; }
+    .host { fill: #fff; stroke: #85868a; }
+    .group { fill: none; stroke: #c4c4c2; }
+    .box { fill: #fff; stroke: #55565b; }
+    .outside { fill: none; stroke: #85868a; stroke-dasharray: 4 3; }
+    .accent { stroke: #1f6fe0; stroke-width: 2; }
+    .stop { stroke: #b3261e; }
+    .line { fill: none; stroke: #55565b; stroke-width: 1.5; }
+    .head { fill: #55565b; }
+    .life { stroke: #c4c4c2; stroke-dasharray: 2 4; }
+    .back { stroke-dasharray: 5 4; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="head" d="M0 0 8 4 0 8Z"/></marker>
+  </defs>
+  <rect class="page" width="800" height="668" rx="4"/>
+  <path class="life" d="M160 54V654"/>
+  <rect class="outside" x="118" y="20" width="84" height="34" rx="2"/>
+  <text class="middle" x="160" y="42">User</text>
+  <path class="life" d="M330 54V654"/>
+  <rect class="box accent" x="276" y="20" width="108" height="34" rx="2"/>
+  <text class="middle main" x="330" y="42">Central</text>
+  <path class="life" d="M478 54V654"/>
+  <rect class="box" x="432" y="20" width="92" height="34" rx="2"/>
+  <text class="middle" x="478" y="42">Storage</text>
+  <path class="life" d="M620 54V654"/>
+  <rect class="box accent" x="574" y="20" width="92" height="34" rx="2"/>
+  <text class="middle main" x="620" y="42">Worker</text>
+  <path class="life" d="M742 54V654"/>
+  <rect class="box" x="700" y="20" width="84" height="34" rx="2"/>
+  <text class="middle" x="742" y="42">Scanner</text>
+  <text class="main" x="16" y="92">Upload</text>
+  <path class="group" d="M16 182H784"/>
+  <text class="main" x="16" y="222">Scan</text>
+  <path class="group" d="M16 414H784"/>
+  <text class="main" x="16" y="447">Policy</text>
+  <path class="group" d="M16 508H784"/>
+  <text class="main" x="16" y="548">Release</text>
+  <path class="group" d="M16 560H784"/>
+  <text class="main" x="16" y="600">Download</text>
+  <text class="label middle" x="245" y="81">upload the file</text>
+  <path class="line" d="M160 88H327" marker-end="url(#arrow)"/>
+  <text class="label middle" x="404" y="117">store in quarantine</text>
+  <path class="line" d="M330 124H475" marker-end="url(#arrow)"/>
+  <rect class="box" x="228" y="138" width="204" height="28" rx="2"/>
+  <text class="label middle" x="330" y="156">one job per required scanner</text>
+  <rect class="page" x="438" y="199" width="74" height="16"/>
+  <text class="label middle" x="475" y="211">take a job</text>
+  <path class="line" d="M620 218H333" marker-end="url(#arrow)"/>
+  <rect class="page" x="428.1" y="235" width="93.8" height="16"/>
+  <text class="label middle" x="475" y="247">read the file</text>
+  <path class="line" d="M620 254H333" marker-end="url(#arrow)"/>
+  <rect class="page" x="388.5" y="271" width="173" height="16"/>
+  <text class="label middle" x="475" y="283">the file, from quarantine</text>
+  <path class="line back" d="M330 290H617" marker-end="url(#arrow)"/>
+  <text class="label middle" x="681" y="319">stream the file</text>
+  <path class="line" d="M620 326H739" marker-end="url(#arrow)"/>
+  <text class="label middle" x="681" y="355">verdict</text>
+  <path class="line back" d="M742 362H623" marker-end="url(#arrow)"/>
+  <rect class="page" x="421.5" y="379" width="107" height="16"/>
+  <text class="label middle" x="475" y="391">send the result</text>
+  <path class="line" d="M620 398H333" marker-end="url(#arrow)"/>
+  <rect class="box" x="241" y="428" width="178" height="28" rx="2"/>
+  <text class="label middle" x="330" y="446">reject, release or wait</text>
+  <text class="label middle" x="245" y="485">approval, if required</text>
+  <path class="line" d="M160 492H327" marker-end="url(#arrow)"/>
+  <text class="label middle" x="404" y="537">copy to release store</text>
+  <path class="line" d="M330 544H475" marker-end="url(#arrow)"/>
+  <text class="label middle" x="245" y="589">download the file</text>
+  <path class="line" d="M160 596H327" marker-end="url(#arrow)"/>
+  <text class="label middle" x="245" y="625">from the release store</text>
+  <path class="line back" d="M330 632H163" marker-end="url(#arrow)"/>
+</svg>
