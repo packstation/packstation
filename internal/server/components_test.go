@@ -21,6 +21,7 @@ import (
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/release"
 )
 
 const components = "/api/v1/components"
@@ -69,7 +70,7 @@ func newPublicPort(t *testing.T) (h http.Handler, users, owner *pgxpool.Pool, ca
 	if err != nil {
 		t.Fatal(err)
 	}
-	return checkContract(t, Handler(Options{DB: users, Submissions: files(users), CA: ca, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)})), users, owner, ca
+	return checkContract(t, Handler(Options{DB: users, Submissions: files(users), Releases: &release.Releases{DB: users}, CA: ca, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler)})), users, owner, ca
 }
 
 func count(t *testing.T, db *pgxpool.Pool, sql string, args ...any) (n int) {

@@ -453,6 +453,64 @@ func (p *port) missing(what, sub, want string) {
 	}
 }
 
+// Shipments warns an admin if new files wait because a scanner is not ready.
+func TestScannersNotReady(t *testing.T) {
+	p := newPort(t)
+	is := func(what, want string) {
+		t.Helper()
+		for _, query := range []string{"", "?max=1&releasable=true&state=PENDING_RELEASE"} {
+			a := call(t, p.public, admin, "GET", submissions+"/counts"+query, "")
+			expect(t, what, a, 200, "")
+			if got := fmt.Sprint(a.body["scanners_not_ready"]); got != want {
+				t.Errorf("%s: %s, want %s", what, got, want)
+			}
+		}
+	}
+	set := func(w *worker, sql string, args ...any) {
+		t.Helper()
+		if _, err := p.db.Exec(t.Context(), "UPDATE components SET "+sql+" WHERE id = $1", append([]any{w.id}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.policy("second, clamav", "48h")
+	is("no worker", "[clamav second]")
+	w, other := p.joined("scan-1"), p.joined("scan-2")
+	set(w, "scanners = '{clamav,second,third}'")
+	is("no worker has said anything", "[clamav second]")
+	says := func(second string) {
+		t.Helper()
+		expect(t, "ask", w.send(w.cert, "POST", jobs, `{"scanners":[{"name":"clamav","works":true,"signature_time":"`+signed(0)+`"},{"name":"second",`+second+`},{"name":"third","works":false}]}`), 204, "")
+	}
+	says(`"works":false,"signature_time":"` + signed(0) + `"`)
+	is("one does not work, and one that does not work is not in the policy", "[second]")
+	says(`"works":true`)
+	is("signatures without a date", "[second]")
+	says(`"works":true,"signature_time":"` + signed(49*time.Hour) + `"`)
+	is("old signatures", "[second]")
+	says(`"works":true,"signature_time":"` + signed(47*time.Hour) + `"`)
+	is("all are ready", "[]")
+	other.takeWith("clamav", `"works":false`, 204)
+	is("one of two workers is ready", "[]")
+	set(w, "used_at = now() - interval '181 seconds'")
+	is("a worker is off, and the other one is not ready", "[clamav second]")
+	other.take(204)
+	is("the other one is ready", "[second]")
+	p.policy("clamav", "48h")
+	is("the policy does not need it any more", "[]")
+	expect(t, "remove", call(t, p.public, admin, "DELETE", components+"/"+other.id, ""), 204, "")
+	is("the worker was removed", "[clamav]")
+
+	for who, role := range map[string]string{"bob:leads": "releaser", "ada:staff": "submitter"} {
+		_, group, _ := strings.Cut(who, ":")
+		expect(t, "grant "+role, call(t, p.public, admin, "POST", "/api/v1/grants", `{"role":"`+role+`","group":"`+group+`"}`), 201, "")
+		a := call(t, p.public, who, "GET", submissions+"/counts", "")
+		expect(t, role, a, 200, "")
+		if _, there := a.body["scanners_not_ready"]; there {
+			t.Errorf("a %s sees which scanners are not ready", role)
+		}
+	}
+}
+
 func TestWaitingForAScanner(t *testing.T) {
 	p := newPort(t)
 	content := []byte("x")

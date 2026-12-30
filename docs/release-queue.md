@@ -226,4 +226,6 @@ Without `state`, it counts all open states: `RECEIVING`, `QUARANTINED`, `INSPECT
 
 With very many open files, counting takes a few seconds. Add `max=1000` to stop at 1000 in each state. `more` in the answer names the states that have more.
 
+With the `admin` role, the answer also has `scanners_not_ready`: the scanners that the policy requires and that no worker has [ready](workers.md#states). New uploads wait until one does.
+
 Both requests leave out your own uploads if you don't have the `self_release` role. Add `include_own=true` to include them. `own_upload_reason` says why a file counts as your own upload.

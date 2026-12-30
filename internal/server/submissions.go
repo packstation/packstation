@@ -15,6 +15,7 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/inspection"
+	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/release"
 	"github.com/packstation/packstation/internal/submission"
 	"github.com/packstation/packstation/internal/workflow"
@@ -257,7 +258,13 @@ func (a *api) countSubmissions(w http.ResponseWriter, r *http.Request, c caller)
 	if err != nil {
 		return err
 	}
-	write(w, http.StatusOK, map[string]any{"counts": counts, "more": more, "paused_releases": paused})
+	found := map[string]any{"counts": counts, "more": more, "paused_releases": paused}
+	if c.Can(access.ComponentsManage) {
+		if found["scanners_not_ready"], err = policy.NotReady(r.Context(), a.DB); err != nil {
+			return err
+		}
+	}
+	write(w, http.StatusOK, found)
 	return nil
 }
 

@@ -47,27 +47,47 @@ func ShowScanners(ctx context.Context, db Reader, workers []component.Component)
 	return nil
 }
 
-// readyScanners returns the scanners that at least one worker in contact has ready.
+// readyScanners returns the policy in force, and the scanners that at least one worker in contact has ready.
 func readyScanners(ctx context.Context, db interface {
 	Reader
 	component.Reader
-}) (map[string]bool, error) {
+}) (p *Policy, ready map[string]bool, err error) {
+	p, now, err := Now(ctx, db)
+	if err != nil {
+		return nil, nil, err
+	}
 	workers, err := component.All(ctx, db)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := ShowScanners(ctx, db, workers); err != nil {
-		return nil, err
-	}
-	ready := map[string]bool{}
+	ready = map[string]bool{}
 	for _, w := range workers {
-		for _, s := range w.Shown {
-			if w.InContact && s.State == string(ScannerReady) {
-				ready[s.Name] = true
+		for _, name := range w.Scanners {
+			if said := w.Said[name]; w.Heard(now) && p.ScannerState(name, said.Works, said.Signatures, now) == ScannerReady {
+				ready[name] = true
 			}
 		}
 	}
-	return ready, nil
+	return p, ready, nil
+}
+
+// NotReady returns the names of the required scanners that no worker has ready. New files wait for them.
+func NotReady(ctx context.Context, db interface {
+	Reader
+	component.Reader
+},
+) ([]string, error) {
+	p, ready, err := readyScanners(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	missing := []string{}
+	for _, name := range p.Scanners() {
+		if !ready[name] {
+			missing = append(missing, name)
+		}
+	}
+	return missing, nil
 }
 
 // MissingScanners returns the names of the scanners that a scan of a submission waits for, and that no worker has ready. One that is
@@ -89,7 +109,7 @@ func MissingScanners(ctx context.Context, db interface {
 	if len(waiting) == 0 {
 		return missing, nil
 	}
-	ready, err := readyScanners(ctx, db)
+	_, ready, err := readyScanners(ctx, db)
 	if err != nil {
 		return nil, err
 	}
