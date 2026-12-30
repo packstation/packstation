@@ -230,11 +230,22 @@ Domain admins and members of other [protected groups](https://learn.microsoft.co
 
 ### Check the directory
 
-The API shows the state of the directory and what a sign-in would find for a user. Both requests require the `admin` role.
+**Administration > Sign-in** shows whether the directory answers, and its settings from the configuration file. The menu marks a problem.
+
+To find out why somebody can't sign in, select the directory and enter the username under **Test**. The page shows:
+
+- **State:** everything that prevents the sign-in. **Active** means that the user can sign in with the correct password.
+- **Groups:** the groups of the user with their roles. **Group not added** means that the group has no effect until you add it in **Administration > Groups**. If a group is missing, see [Groups of the directory](#groups-of-the-directory).
+
+The test doesn't need the password, and it doesn't count as a sign-in.
+
+#### With the API
+
+Both requests require the `admin` role.
 
 **State:** `GET /api/v1/sign-in-sources` lists all identity providers and the directory with their settings. If `state` isn't `in_use`, `reason` contains the cause, for example `no_answer` or `search_account`.
 
-**Test:** `POST /api/v1/directory-test` looks up a username. It sends no password, and it doesn't count as a sign-in:
+**Test:** `POST /api/v1/directory-test` looks up a username:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
@@ -242,7 +253,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 ```
 
 - `problems` lists everything that prevents the sign-in, for example `disabled` or `blocked`. If it is empty, the user can sign in with the correct password, unless `failed_sign_ins` shows too many wrong ones.
-- `groups` contains the groups of the user with their roles. If a group is missing, see [Groups of the directory](#groups-of-the-directory).
+- `groups` contains the groups of the user with their roles.
 - `422` means that the directory has no such user, several entries have this username, or the search account can't read an attribute or the groups. The message shows the reason. If the user exists, check `baseDn` and `userFilter`.
 
 ### Groups of the directory
@@ -271,7 +282,9 @@ Packstation sends only a few wrong passwords per user to the directory, so that 
 
 With Active Directory, you normally don't need `failedSignIns`. Packstation reads the lockout policy of the domain and stays below its threshold. OpenLDAP doesn't provide its policy this way. If yours locks accounts after 3 or fewer wrong passwords, or counts them for longer than an hour, change [`failedSignIns`](configuration.md#ldap-directory). If yours doesn't lock accounts, `failedSignIns.max` can be higher, for example 10.
 
-If a user is blocked by failed sign-ins, the page of the user in **Administration > Users** shows it, and an admin can select **Reset** there. In the API, it is `DELETE /api/v1/users/{id}/failed-sign-ins`. For a user who has never signed in, send the `id` from the [test](#check-the-directory) to `POST /api/v1/directory-test/reset-failed-sign-ins`.
+If a user is blocked by failed sign-ins, the page of the user in **Administration > Users** shows it, and an admin can select **Reset** there. In the API, it is `DELETE /api/v1/users/{id}/failed-sign-ins`.
+
+A user who has never signed in isn't listed in **Users**. [Look up the username](#check-the-directory) in **Administration > Sign-in** and select **Reset** there. In the API, send the `id` from the test to `POST /api/v1/directory-test/reset-failed-sign-ins`.
 
 After a reset, the user can sign in immediately. If they enter a wrong password again, the page can still show the old waiting time, but the next attempt counts.
 
