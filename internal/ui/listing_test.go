@@ -227,3 +227,8 @@ func TestOlderFiles(t *testing.T) {
 		has(t, path+", unknown state", page("?state=x", many(1, tt.entry), 1), toOlder)
 	}
 }
+
+func TestFilterWaitingUploads(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, "GET /api/v1/submissions?limit=50&state=PENDING_RELEASE&uploader=me": grants(sub("sub_1", "PENDING_RELEASE", "a.bin", ""))})
+	has(t, "waiting", ask(h, "GET", "/files?state=PENDING_RELEASE").Body.String(), "a.bin", `<option value="PENDING_RELEASE" selected>Waiting for release</option>`)
+}

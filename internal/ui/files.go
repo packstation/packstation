@@ -238,7 +238,7 @@ type filesPage struct {
 func (u *ui) showFiles(v *visit) error {
 	page := filesPage{parcels: v.parcels(true), listing: v.list("/files", "Filename", "")}
 	var states []choice
-	for _, s := range []string{"RELEASED", "EXPIRED", "REVOKED", "REJECTED", "CANCELLED"} {
+	for _, s := range []string{"PENDING_RELEASE", "RELEASED", "EXPIRED", "REVOKED", "REJECTED", "CANCELLED"} {
 		states = append(states, choice{s, stateOf(s).Text})
 	}
 	var err error
