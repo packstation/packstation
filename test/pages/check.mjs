@@ -400,6 +400,11 @@ const itsEvents = await run(`'/audit?submission=' + location.pathname.split('/')
 await open(itsEvents);
 await loads(() => run(`document.querySelector('.only a.btn').click()`));
 await backTo('Shipments /queue/all?by=fin', 'after a look at its events');
+for (const [path, name] of [['/access/groups?q=fin', 'Groups'], ['/access/users?q=ro', 'Users']]) {
+  await open(path);
+  await loads(() => run(`document.querySelector('td a.name, td a').click()`));
+  await backTo(`${name} ${path}`, 'from a search');
+}
 await open('/audit');
 await open(itsEvents);
 await loads(() => run(`document.querySelector('.only a.btn').click()`));
