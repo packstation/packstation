@@ -80,6 +80,7 @@ Back up the database first, and the files after it. Packstation can keep running
 2. **Volumes.** Use snapshots of your storage or a backup tool, or copy the files:
 
     ```bash
+    umask 077 # only you can read the new file
     kubectl apply -f examples/volumes.yaml
     kubectl wait --for=condition=ready pod/volumes
     kubectl exec volumes -- tar -c -C /volumes --exclude lost+found keys quarantine release > volumes.tar
@@ -255,7 +256,9 @@ These steps restore Packstation in a new namespace. Use the versions of the char
     helm upgrade packstation charts/packstation -f values.yaml
     ```
 
-Then continue with [step 6 of the restore](#restore), "End restore mode". Workers connect again automatically, because the CA is the same.
+Then continue with [step 6 of the restore](#restore), "End restore mode".
+
+**Workers** need no new join token, because the CA is the same. If they still use the address of the old namespace, run `helm upgrade` for each one with the new address in `config.worker.url`, such as `https://packstation-internal.NAMESPACE.svc:9443`.
 
 **If the volume `keys` is lost,** run `helm upgrade` with `--set 'command={ca,replace}'` before step 5. Then every worker has to join again. Unless the key for local users is in a Secret, also run it with `--set 'command={setup-code,ada}'` for each local user with an authenticator app, and give them the new setup codes.
 
