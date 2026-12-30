@@ -287,7 +287,7 @@ func TestGrantInTheWay(t *testing.T) {
 		want   string // reason and which grant
 	}{
 		{"everyone", own, []NewGrant{{Group: "g"}, {Group: Everyone}}, reads, "everyone 1"},
-		{"everyone still can", own, []NewGrant{{Group: Everyone}}, []Permission{SubmissionsCreate}, ""},
+		{"everyone still can", own, []NewGrant{{Group: Everyone}}, []Permission{SubmissionsReadOwn}, ""},
 		{"everyone, ended", own, []NewGrant{{Group: Everyone, ExpiresAt: &past}}, reads, ""},
 		{"a limit", reads, []NewGrant{{Group: "g"}, {Group: "h", Limit: limit}, {Group: "i", Limit: limit}}, []Permission{AuditRead}, "limit 1"},
 		{"a limit still has an effect", reads, []NewGrant{{Group: "h", Limit: limit}}, []Permission{AuditRead, SubmissionsRead}, ""},
@@ -325,10 +325,10 @@ func TestExtraRightAfterAChangeOfTheRole(t *testing.T) {
 	past := time.Now().Add(-time.Hour)
 	limit := &Limit{Groups: []string{"lab"}}
 	reads := []Permission{SubmissionsRead}
-	releases := append(slices.Clone(reads), SubmissionsRelease)
+	releases := append(slices.Clone(reads), SubmissionsRelease, ReleasesRead)
 	both := append(slices.Clone(releases), SubmissionsReleaseOwn)
 	audits := append(slices.Clone(reads), AuditRead)
-	releasesToo := append(slices.Clone(audits), SubmissionsRelease)
+	releasesToo := append(slices.Clone(audits), SubmissionsRelease, ReleasesRead)
 	const night, own = "night", "self_release"
 	remove, erase, releaser := "remove", "delete", "releaser"
 	for i, tt := range []struct {
@@ -513,7 +513,7 @@ func TestLeftoversOfManyAtOnce(t *testing.T) {
 // Every removed grant has its event, and they come before that of the role.
 func TestDeleteARoleWithEndedGrants(t *testing.T) {
 	db := dbtest.New(t)
-	r := newCustomRole(t, db, "Night shift", SubmissionsRead, SubmissionsRelease)
+	r := newCustomRole(t, db, "Night shift", SubmissionsRead, SubmissionsRelease, ReleasesRead)
 	mustGrant(t, db, NewGrant{Role: r.ID, Group: "a"})
 	mustGrant(t, db, NewGrant{Role: r.ID, Group: "b"})
 	mustGrant(t, db, NewGrant{Role: "self_release", Group: "b"})
@@ -627,7 +627,7 @@ func TestSameNameAtTheSameTime(t *testing.T) {
 func TestRoleAndGrantAtTheSameTime(t *testing.T) {
 	db := dbtest.New(t)
 	for round := range 20 {
-		r := newCustomRole(t, db, fmt.Sprint("r", round), SubmissionsCreate)
+		r := newCustomRole(t, db, fmt.Sprint("r", round), SubmissionsCreate, SubmissionsReadOwn)
 		changed, granted := make(chan error), make(chan error)
 		go func() {
 			if round%2 == 0 {
