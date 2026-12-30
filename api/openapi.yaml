@@ -736,6 +736,86 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/directory-test:
+    post:
+      tags: [Grants]
+      operationId: testDirectory
+      summary: Test the LDAP directory with a username
+      description: |
+        Shows what a sign-in with this username would find: the entry, the groups with their roles, and everything that stops the sign-in. It sends no password, and it doesn't count as a sign-in.
+
+        `invalid` for `username`: the directory has no such user, several entries have this username, or the search account can't read an attribute it needs. `not_found` if there is no directory, `unavailable` if it doesn't answer.
+
+        Each test is an event with the ID of the entry. The username is not in it.
+      x-permission: access:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source, username]
+              properties:
+                source: {type: string, enum: [default], description: The directory}
+                username: {type: string, minLength: 1, maxLength: 255}
+      responses:
+        "200":
+          description: What the directory and Packstation know about the user
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DirectoryTest"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        "429":
+          description: "`limit_reached`: you can run 30 tests in a minute, one at a time"
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+            Retry-After: {required: true, description: Seconds to wait, schema: {type: integer, minimum: 1}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/directory-test/reset-failed-sign-ins:
+    post:
+      tags: [Grants]
+      operationId: resetFailedSignInsInDirectory
+      summary: Reset the failed sign-ins of somebody in the LDAP directory
+      description: |
+        Same as `resetFailedSignIns`, but also for somebody who has never signed in. Without failed sign-ins, nothing changes.
+
+        `sign_in_running`: the directory checks a password of this user right now. This takes 30 seconds at most.
+      x-permission: access:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source, id]
+              properties:
+                source: {type: string, enum: [default], description: The directory}
+                id: {type: string, minLength: 1, maxLength: 255, description: The `id` from `testDirectory`}
+      responses:
+        "204":
+          description: Done
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/groups/{id}:
     get:
       tags: [Grants]
@@ -2933,6 +3013,61 @@ components:
         display_name: {type: string, description: Its name in the directory. Several groups can have the same one., examples: [Lab operators]}
         place: {type: string, description: The DN of the entry that contains the group, examples: ["OU=Lab,OU=Groups,DC=lab,DC=example"]}
         added: {type: boolean, description: Whether the group was added in Packstation}
+    DirectoryTest:
+      type: object
+      required: [name, id, entry, emails, problems, blocked_by, previous_group, user_id, own_policy, failed_sign_ins, groups, more_groups]
+      properties:
+        name: {type: string, description: Empty if the directory has none}
+        id: {type: string, description: The permanent ID of the entry}
+        entry: {type: string, description: The DN of the entry, examples: ["CN=Ada Berg,OU=People,DC=lab,DC=example"]}
+        emails: {type: array, items: {type: string}}
+        problems:
+          type: array
+          description: |
+            Everything that stops the sign-in, also with the correct password. Failed sign-ins are in `failed_sign_ins`.
+
+            Two problems are possible after the directory was replaced:
+            - `directory_copy`: nobody can sign in, because the directory is a copy of the previous one. Run `packstation move-sign-in` on the host and restart Packstation.
+            - `previous_directory_group`: the user is in `previous_group`, which belongs to the previous directory. Leave it out with `groupFilter`.
+          items: {type: string, enum: [disabled, expired, password_change_required, blocked, directory_copy, previous_directory_group]}
+        blocked_by:
+          description: "Only with `blocked`: the blocked account with the same email address, if the user is not blocked yet but would be at the sign-in. For all other blocks it is `null`, and the page of the user has the reason."
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+        previous_group: {type: [string, "null"], description: "Only with `previous_directory_group`: the name of the group in Packstation. If there are several, it is the first one."}
+        user_id:
+          description: "`null`: the user has never signed in"
+          oneOf:
+            - $ref: "#/components/schemas/UserId"
+            - type: "null"
+        own_policy: {type: boolean, description: The user has their own lockout or password policy in the directory. Packstation then sends 2 wrong passwords at most.}
+        failed_sign_ins:
+          description: "`null` if there are none"
+          oneOf:
+            - $ref: "#/components/schemas/FailedSignIns"
+            - type: "null"
+        groups:
+          type: array
+          maxItems: 200
+          description: The groups of the user, also those inside other groups. The ones in Packstation come first.
+          items:
+            allOf:
+              - $ref: "#/components/schemas/DirectoryGroup"
+              - type: object
+                required: [id, roles]
+                properties:
+                  display_name: {type: string, description: Empty if the search account can't see the group}
+                  id:
+                    description: "`null` if the group was not added in Packstation"
+                    oneOf:
+                      - $ref: "#/components/schemas/GroupId"
+                      - type: "null"
+                  roles:
+                    type: array
+                    description: The roles its members get, also through a Packstation group
+                    items: {$ref: "#/components/schemas/Role"}
+        more_groups: {type: boolean, description: The user has more groups than the 200 in `groups`}
     KnownGroup:
       allOf:
         - $ref: "#/components/schemas/Group"
@@ -4398,9 +4533,11 @@ components:
                 - `running_uploads`: your uploads that are running at the same time
                 - `running_downloads`: your downloads that are running at the same time
                 - `running_requests`: your other requests that are running at the same time
+                - `directory_tests`: your tests of the LDAP directory in the last minute
+                - `running_directory_tests`: your test of the LDAP directory that is still running
                 - `group_members`: members of the Packstation group
                 - `service_account_tokens`: valid tokens of the service account
-              enum: [open_submissions, quarantine_bytes, running_uploads, running_downloads, running_requests, group_members, service_account_tokens]
+              enum: [open_submissions, quarantine_bytes, running_uploads, running_downloads, running_requests, directory_tests, running_directory_tests, group_members, service_account_tokens]
             max: {type: integer, format: int64, minimum: 0}
             used: {type: integer, format: int64, minimum: 0}
         correlation_id: {type: string, description: Quote this when you report a problem}

@@ -31,7 +31,7 @@ func reasonOf(err error) string {
 		return otherGroup
 	case errors.As(err, &store):
 		return storing
-	case errors.Is(err, errNoGroups):
+	case errors.Is(err, ErrNoGroups):
 		return noGroups
 	case errors.As(err, &value):
 		return attribute

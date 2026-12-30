@@ -168,6 +168,9 @@ func TestActiveDirectory(t *testing.T) {
 			t.Errorf("%s: %+v, %v", text, found, err)
 		}
 	}
+	if got, err := d.ReadGroups(t.Context(), []string{"S-1-5-32-544", found[0].ID, "S-1-5-21-1-2-3-4", "staff"}); err != nil || !slices.Equal(got, found) {
+		t.Errorf("%+v, %v; want %+v", got, err, found)
+	}
 	for _, id := range []string{"S-1-5-32-544", "S-1-5-21-1-2-3-4", "S-1-5-21-01-2-3-4", "staff", ""} {
 		if _, err := d.ReadGroup(t.Context(), id); !errors.Is(err, directory.ErrNotFound) {
 			t.Errorf("%s: %v", id, err)
@@ -428,6 +431,12 @@ func TestOpenLDAP(t *testing.T) {
 		if g, err := d.ReadGroup(t.Context(), id); !errors.Is(err, directory.ErrNotFound) {
 			t.Errorf("%+v, %v", g, err)
 		}
+	}
+	if got, err := o.ReadGroups(t.Context(), append(ids, "cccccccc-2222-3333-4444-555555555555")); err != nil || len(got) != 2 {
+		t.Errorf("two of three IDs: %+v, %v", got, err)
+	}
+	if got, err := d.ReadGroups(t.Context(), ids); err != nil || len(got) != 0 {
+		t.Errorf("groups that the filter leaves out: %+v, %v", got, err)
 	}
 	none := func([]string) {}
 	if id, err := o.AnyGroup(t.Context(), []string{"cccccccc-2222-3333-4444-555555555555", ids[1]}, none); err != nil || id != ids[1] {

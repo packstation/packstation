@@ -69,6 +69,7 @@ type Source interface {
 	ReadForSignIn(ctx context.Context, id string) (directory.User, []string, error)
 	ReadGroup(ctx context.Context, id string) (directory.Group, error)
 	AnyGroup(ctx context.Context, ids []string, progress func(none []string)) (found string, err error)
+	ReadGroups(ctx context.Context, ids []string) ([]directory.Group, error)
 	SearchGroups(ctx context.Context, text string) (groups []directory.Group, more bool, err error)
 }
 
@@ -300,15 +301,40 @@ func (s *Users) refuse(ctx context.Context, by audit.Source, no refusal) (Result
 	return Result{}, &RefusedError{Reason: no.reason, UserID: by.Actor.ID, Cause: no.cause}
 }
 
-// inactive returns why somebody who is in the directory cannot sign in, or nothing.
+// Problems that stop a sign-in, also with the correct password.
+const (
+	disabled   = "disabled"
+	expired    = "expired"
+	mustChange = "password_change_required"
+	blocked    = "blocked"
+	isCopy     = "directory_copy"           // see takeOver
+	ofPrevious = "previous_directory_group" // see access.CheckDirectory
+)
+
+var reasons = map[string]string{
+	disabled:   "the user is disabled in the directory",
+	expired:    "the user is expired in the directory",
+	mustChange: "the password has to be changed in the directory",
+}
+
+// problems returns why somebody who is in the directory cannot sign in.
+func problems(u directory.User) []string {
+	all := []string{}
+	for _, p := range []struct {
+		is   bool
+		name string
+	}{{u.Disabled, disabled}, {u.Expired, expired}, {u.MustChange, mustChange}} {
+		if p.is {
+			all = append(all, p.name)
+		}
+	}
+	return all
+}
+
+// inactive returns the first of the problems for the log, or nothing.
 func inactive(u directory.User) string {
-	switch {
-	case u.Disabled:
-		return "the user is disabled in the directory"
-	case u.Expired:
-		return "the user is expired in the directory"
-	case u.MustChange:
-		return "the password has to be changed in the directory"
+	if all := problems(u); len(all) > 0 {
+		return reasons[all[0]]
 	}
 	return ""
 }
@@ -396,29 +422,9 @@ func (s *Users) record(ctx context.Context, by audit.Source, reason string) erro
 func (s *Users) takeOver(ctx context.Context, by audit.Source, run func(change func(pgx.Tx) error) error) error {
 	by.Actor = audit.Actor{Type: audit.System}
 	for range 3 { // groups can be added during the search
-		groups, err := access.GroupsToSearch(ctx, s.DB, s.Provider)
+		groups, err := s.searchPrevious(ctx)
 		if err != nil {
 			return err
-		}
-		var ids []string
-		for _, name := range groups {
-			id := strings.TrimPrefix(name, s.Provider.Prefix)
-			if _, done := s.searched.Load(id); !done && !s.OwnGroups {
-				ids = append(ids, id)
-			}
-		}
-		found, err := s.Directory.AnyGroup(ctx, ids, func(none []string) {
-			for _, id := range none {
-				s.searched.Store(id, true)
-			}
-		})
-		if err != nil {
-			return unavailable(err)
-		}
-		if found != "" {
-			s.Log.Error("nobody can sign in with the directory, because it is a copy of the previous one. Run packstation move-sign-in and restart the server.", "group", s.Provider.Prefix+found, "directory", s.Provider.Issuer)
-			s.copied.CompareAndSwap(0, time.Now().Unix())
-			return unavailable(ErrCopy)
 		}
 		err = run(func(tx pgx.Tx) error {
 			inForce, err := policy.InForce(ctx, tx)
@@ -431,12 +437,39 @@ func (s *Users) takeOver(ctx context.Context, by audit.Source, run func(change f
 			}
 			return access.TakeOver(ctx, tx, s.Provider, groups, p.RulesByGroup(), by)
 		})
-		if err == nil {
-			s.copied.Store(0) // the group was removed from it
-		}
 		if !errors.Is(err, access.ErrNotSearched) {
 			return err
 		}
 	}
 	return unavailable(access.ErrNotSearched)
+}
+
+// searchPrevious looks for the groups of the previous directory in this one, and returns their names if it has none of them. With
+// one, it is a copy, and the error is ErrCopy.
+func (s *Users) searchPrevious(ctx context.Context) (groups []string, err error) {
+	if groups, err = access.GroupsToSearch(ctx, s.DB, s.Provider); err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, name := range groups {
+		id := strings.TrimPrefix(name, s.Provider.Prefix)
+		if _, done := s.searched.Load(id); !done && !s.OwnGroups {
+			ids = append(ids, id)
+		}
+	}
+	found, err := s.Directory.AnyGroup(ctx, ids, func(none []string) {
+		for _, id := range none {
+			s.searched.Store(id, true)
+		}
+	})
+	if err != nil {
+		return nil, unavailable(err)
+	}
+	if found != "" {
+		s.Log.Error("nobody can sign in with the directory, because it is a copy of the previous one. Run packstation move-sign-in and restart the server.", "group", s.Provider.Prefix+found, "directory", s.Provider.Issuer)
+		s.copied.CompareAndSwap(0, time.Now().Unix())
+		return nil, unavailable(ErrCopy)
+	}
+	s.copied.Store(0) // the group was removed from it
+	return groups, nil
 }

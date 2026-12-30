@@ -53,6 +53,7 @@ type memory struct {
 	during, reading          func()        // when a password is checked, and when the user is read after it
 	searching                func()        // when an old group is searched
 	searched                 []string      // the IDs of these groups
+	most                     int           // groups that ReadGroups had to read at once
 }
 
 func (m *memory) Place(ctx context.Context) (func(), error) {
@@ -156,6 +157,19 @@ func (m *memory) AnyGroup(_ context.Context, ids []string, progress func([]strin
 		progress(part)
 	}
 	return "", nil
+}
+
+func (m *memory) ReadGroups(_ context.Context, ids []string) (found []directory.Group, err error) {
+	m.most = max(m.most, len(ids))
+	for _, id := range ids {
+		if slices.Contains(m.groups, id) {
+			found = append(found, directory.Group{ID: id, Name: m.names[id], DN: "CN=" + m.names[id] + ",OU=Lab,DC=example"})
+		}
+	}
+	if len(ids) == 0 { // nothing to ask for
+		return nil, nil
+	}
+	return found, m.group
 }
 
 func (m *memory) SearchGroups(_ context.Context, text string) (found []directory.Group, more bool, err error) {

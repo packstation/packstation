@@ -317,6 +317,18 @@ func notSeen(ctx context.Context, db querier, names []string) ([]string, error) 
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// CheckDirectory returns an *OtherDirectoryError if one of these groups belongs to another directory. Nobody who is in it can sign in.
+func CheckDirectory(ctx context.Context, db rower, directory string, names []string) error {
+	var other OtherDirectoryError
+	err := db.QueryRow(ctx, "SELECT name, coalesce(directory, '') FROM groups WHERE name = ANY ($1) AND directory IS DISTINCT FROM $2 ORDER BY name LIMIT 1", names, directory).Scan(&other.Group, &other.Directory)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("read the directory of groups: %w", err)
+	}
+	return &other
+}
+
 // addGroupsOf is rememberGroups for the groups of a source, in a transaction.
 func addGroupsOf(ctx context.Context, tx pgx.Tx, source string, names []string) error {
 	if found, err := notSeen(ctx, tx, names); err != nil || len(found) == 0 {
@@ -338,11 +350,7 @@ func addGroupsOf(ctx context.Context, tx pgx.Tx, source string, names []string) 
 		return err
 	}
 	if directory != nil { // TakeOver has set seen back, so a group of the previous directory is always among them
-		var other OtherDirectoryError
-		err := tx.QueryRow(ctx, "SELECT name, coalesce(directory, '') FROM groups WHERE name = ANY ($1) AND directory IS DISTINCT FROM $2 ORDER BY name LIMIT 1", added, directory).Scan(&other.Group, &other.Directory)
-		if err == nil {
-			return &other
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+		if err := CheckDirectory(ctx, tx, *directory, added); err != nil {
 			return err
 		}
 		// All at once, because there can be hundreds. An ID is never the display name of another group, see ValidDisplayName.
