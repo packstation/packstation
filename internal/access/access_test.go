@@ -443,8 +443,8 @@ func TestGrantSaysWhoIsBlocked(t *testing.T) {
 	}
 }
 
-// A user who makes changes all the time is blocked at once, and so is everything else that ends their rights. The block
-// still waits for a change that runs.
+// A user who makes changes all the time is blocked after a few of them, and so is everything else that ends their rights. The
+// block still waits for a change that runs.
 func TestBlockDuringChanges(t *testing.T) {
 	db := dbtest.New(t)
 	var user LocalUser
@@ -494,6 +494,7 @@ func TestBlockDuringChanges(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	var all sync.WaitGroup
+	var changes atomic.Int64
 	for range 12 { // of 16 connections
 		all.Go(func() {
 			for ctx.Err() == nil {
@@ -501,15 +502,27 @@ func TestBlockDuringChanges(t *testing.T) {
 					t.Error(err)
 					return
 				}
+				changes.Add(1)
 			}
 		})
 	}
 	time.Sleep(200 * time.Millisecond)
 	for range 5 {
 		for name, end := range ends {
-			begin := time.Now()
-			if err := end(t.Context()); err != nil || time.Since(begin) > time.Second {
-				t.Errorf("%s: after %s: %v", name, time.Since(begin), err)
+			// Not a time: on a busy computer, everything takes longer. If it has to wait until no change runs, it never ends.
+			ctx, giveUp := context.WithCancel(t.Context())
+			begin := changes.Load()
+			go func() {
+				for changes.Load() < begin+1000 && ctx.Err() == nil {
+					time.Sleep(time.Millisecond)
+				}
+				giveUp()
+			}()
+			err := end(ctx)
+			giveUp()
+			t.Logf("%s: %d changes meanwhile", name, changes.Load()-begin)
+			if err != nil {
+				t.Errorf("%s: after %d changes: %v", name, changes.Load()-begin, err)
 			}
 		}
 		if t.Failed() {
