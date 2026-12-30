@@ -235,9 +235,9 @@ On Kubernetes, use `kubectl exec -i deployment/postgres -- psql -U postgres` ins
 | Many events `release.file_missing` | Check that the volume `release` is the right one |
 | The log shows files without a record in the database | They were uploaded or released after the backup. Packstation deletes them one day after the end of restore mode. If you do not expect them, first check that the volumes and the database belong together |
 | The log shows more than 100 of these files, and they stay | See below |
-| A worker cannot connect | It was added after the backup: [add it again](workers.md#register-a-worker). Or its certificate expired, because restore mode lasted longer than about a week: [let it join again](workers.md#replace-a-join-token) |
+| A worker cannot connect | If it was added after the backup, [add it again](workers.md#register-a-worker). Otherwise, [let it join again](workers.md#replace-a-join-token) |
 
-**More than 100 files without a record** are not deleted if `central` was not running in the week after the end of restore mode, or if the storage does not belong to this database. First check that the volumes and the database belong together. Then let Packstation delete the files after one more day:
+**More than 100 files without a record** are not deleted if `central` was off in the days after the end of restore mode, or if the storage does not belong to this database. First check that the volumes and the database belong together. Then let Packstation delete the files after one more day:
 
 ```bash
 docker compose exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
@@ -254,8 +254,28 @@ The audit event `instance.finish_restore` contains the number of paused releases
 
 ## Update
 
-1. Back up the database.
-2. Replace `deploy` with the new one. Delete the old one first. Your settings are in `site`, so there is nothing to keep:
+An installation with Compose or `podman kube play` has two directories. An update replaces `deploy`. `site` is yours, and only the version of the image changes there:
+
+```text
+/opt/packstation
+|-- deploy                 from Packstation, replaced by an update
+|   |-- compose            files for Compose
+|   |-- kube               play.sh and files for podman kube play
+|   |-- example            what you copied to site at the start
+|   `-- ...                settings of nginx and ClamAV
+`-- site                   yours, kept by an update
+    |-- .env               image and version
+    |-- packstation.yaml   settings of Packstation
+    |-- compose.yaml       your changes to the Compose files
+    |-- secrets            certificate, join token, client secret
+    |-- ca                 your own CAs
+    `-- nginx.conf, kube   only if you made your own copies
+```
+
+The database, the uploaded files and the keys are in volumes, not in these directories.
+
+1. **[Back up the database.](#backup)**
+2. **Replace `deploy`** with the one of the new version:
 
     ```bash
     cd /opt/packstation
@@ -263,17 +283,23 @@ The audit event `instance.finish_restore` contains the number of paused releases
     cp -r /path/to/the/new/deploy deploy
     ```
 
-3. If you have your own copies of files in `site`, for example `nginx.conf` or files in `kube`, compare them with the new files in `deploy`.
-4. Set the new version of the image in `site/.env`.
-5. Start all containers again in `site`, so that they use the new files. Packstation is not available for a moment, because the database is restarted too. `migrate` updates the tables before `central` starts.
+3. **Set the new image** in `site/.env`:
+
+    ```text
+    PACKSTATION_IMAGE=packstation:1.1.0
+    ```
+
+4. **Only if you have your own `site/nginx.conf` or files in `site/kube`:** compare them with the new files in `deploy`.
+5. **Start all containers again,** so that they use the new files. Packstation is not available for a moment, because the database is restarted too. `migrate` updates the tables before `central` starts.
 
     ```bash
+    cd /opt/packstation/site
     docker compose up -d --force-recreate
     ```
 
     With `podman kube play`, use `../deploy/kube/play.sh central`, and `../deploy/kube/play.sh worker` for a worker. `play.sh central` first gives running uploads and downloads 30 seconds to finish. Longer ones are cut and have to be started again, and new requests fail during this time.
 
-6. Update the workers on other hosts one by one, with steps 2 to 5. Wait until the log shows `the scanner works` before you update the next one.
+6. **Update the workers on other hosts** one by one, with steps 2 to 5. Wait until the log shows `the scanner works` before you update the next one.
 
 Always update Central Packstation first. A worker from the previous release keeps working, but update it soon: it can miss things that a newer worker reports.
 
