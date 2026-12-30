@@ -233,7 +233,7 @@ func (u *ui) showFound(v *visit) error {
 func (u *ui) markOwn(e *entry, grants []grant) {
 	for _, x := range extras() {
 		g := extraGrant(grants, *e, x.ID)
-		if g == nil || leftover(grants, *e, x, g) {
+		if g == nil || x.left(*g, grants) {
 			continue
 		}
 		end := "no end"
@@ -254,20 +254,6 @@ func (e entry) has(right string) string {
 		return e.Own
 	}
 	return e.Auto
-}
-
-// leftover reports whether g, the grant of an extra right, is only left from a role that has expired. The API has the same rule.
-func leftover(grants []grant, e entry, x extra, g *grant) (is bool) {
-	for _, r := range grants {
-		if !r.of(e) || !r.Is.takes(x) {
-			continue
-		}
-		if !r.Expired {
-			return false
-		}
-		is = is || r.ExpiresAt.After(g.CreatedAt)
-	}
-	return is
 }
 
 // extraGrant returns the grant with which e has this extra right, or this role.

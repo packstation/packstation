@@ -602,6 +602,14 @@ function startPage(part = document) {
     say();
   }
 
+  // What a limit does not change depends on the role.
+  const limits = part.querySelector('#not-limited');
+  limits?.closest('form').addEventListener('change', (e) => {
+    if (e.target.name !== 'role') return;
+    limits.lastElementChild.textContent = e.target.dataset.notLimited ?? '';
+    limits.hidden = !e.target.dataset.notLimited;
+  });
+
   // Who already has an extra right starts with the tick. Taking it out revokes the right.
   const kinds = part.querySelectorAll('[name=kind]');
   const tick = () => {
@@ -633,6 +641,30 @@ function startPage(part = document) {
     refused?.scrollIntoView({ block: 'nearest' });
     part.querySelectorAll('a[href^="/downloads/"]').forEach((a) => a.addEventListener('click', () => sessionStorage.setItem('place', location.pathname.startsWith('/downloads') ? scrollY : '')));
   } catch { /* no storage: the button has the focus, so it can be seen */ }
+
+  // A permission brings those that it needs. They stay ticked as long as it is, and are then as before.
+  const can = [...part.querySelectorAll('[data-needs]')];
+  if (can.length) {
+    const form = can[0].form, from = form.querySelector('#from'), wish = new Set(can.filter((c) => c.checked).map((c) => c.value));
+    const needs = (c) => c.dataset.needs.split(' ').filter(Boolean);
+    const fit = () => {
+      const on = new Set(wish);
+      for (const id of on) can.filter((c) => c.value === id).flatMap(needs).forEach((n) => on.add(n));
+      for (const c of can) {
+        const by = can.filter((o) => on.has(o.value) && needs(o).includes(c.value)).map((o) => o.nextElementSibling.textContent), note = c.closest('label').querySelector('[data-for]');
+        c.checked = on.has(c.value);
+        c.setAttribute('aria-disabled', by.length > 0);
+        note.hidden = !by.length;
+        note.textContent = by.length ? `Needed for: ${by.join(', ')}` : '';
+      }
+    };
+    fit();
+    can.forEach((c) => c.addEventListener('change', () => { if (c.ariaDisabled !== 'true') wish[c.checked ? 'add' : 'delete'](c.value); fit(); }));
+    from?.removeAttribute('name'); // the ticks say everything
+    from?.addEventListener('change', () => { wish.clear(); from.selectedOptions[0].dataset.can.split(' ').filter((id) => can.some((c) => c.value === id)).forEach((id) => wish.add(id)); fit(); });
+    // Enter saves, although a button for the list below comes first.
+    form.querySelectorAll('#name, #what').forEach((e) => e.addEventListener('keydown', (k) => { if (k.key === 'Enter' && !k.isComposing) { k.preventDefault(); form.requestSubmit(form.querySelector('.btn-primary')); } }));
+  }
 
   const unsaved = part.querySelector('form#draft');
   if (unsaved) {

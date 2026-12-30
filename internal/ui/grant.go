@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,16 +18,18 @@ type grantForm struct {
 	Groups, Users    picker
 	Role             string
 	Of               origin
-	Own              bool // can release own uploads too
-	Auto             bool // can allow automatic releases too
+	Own              bool // Own uploads too
+	Auto             bool // Automatic releases too
 	Limited          bool
 	From             picker
 	Until            string
 	Zone             string
 	RoleError        string
 	UntilError       string
-	Problem, Details string // what the API says about the whole form
-	Again            bool   // the role is saved and only the rest is missing
+	Problem, Details string   // what the API says about the whole form
+	Again            bool     // the role is saved and only the rest is missing
+	Ends             []grant  // extra rights that the API revokes with the new role
+	seen             []string // those that this person was told about, by ID
 }
 
 // origin is the page with the link to this form: a role, or a user or group. Without one, it is Roles.
@@ -74,6 +77,68 @@ func (f *grantForm) chosen() role {
 		return f.Roles[at]
 	}
 	return role{ID: f.Role}
+}
+
+// roleChoice is a role to choose in this form.
+type roleChoice struct {
+	role
+	Of     *grantForm
+	Chosen bool
+}
+
+func (f *grantForm) choices(custom bool) []roleChoice {
+	var all []roleChoice
+	for _, r := range f.Roles {
+		if r.Custom == custom {
+			all = append(all, roleChoice{r, f, r.ID == f.Role})
+		}
+	}
+	return all
+}
+
+// Default are the roles that come first.
+func (f *grantForm) Default() []roleChoice { return f.choices(false) }
+
+// Custom are the roles that follow the default ones.
+func (f *grantForm) Custom() []roleChoice { return f.choices(true) }
+
+// NotLimited is what the limit of this form does not change in the chosen role.
+func (f *grantForm) NotLimited() string {
+	if !f.Limited {
+		return ""
+	}
+	return f.chosen().NotLimited
+}
+
+// Wants reports whether the tick for this extra right is set.
+func (f *grantForm) Wants(x extra) bool {
+	if x.Box == "own" {
+		return f.Own
+	}
+	return f.Auto
+}
+
+// outdated says that the role is not the one that this person has seen. It shows what the role allows now.
+func (f *grantForm) outdated() {
+	var now []string
+	for _, p := range flat(f.chosen().Permissions) {
+		now = append(now, p.Text)
+	}
+	f.Problem, f.Details = "Not saved, "+f.chosen().Name+" has changed", "It now allows: "+strings.Join(now, ", ")
+}
+
+// versionOf is the version of a custom role that the form has shown.
+func versionOf(in url.Values, role string) *int {
+	n, err := strconv.Atoi(in.Get("version." + role))
+	if err != nil {
+		return nil
+	}
+	return &n
+}
+
+// changedSince reports whether a custom role is another one than the form has shown.
+func (r role) changedSince(shown *int) bool {
+	return r.Custom && (shown == nil || r.Version == nil || *shown != *r.Version)
 }
 
 func (f *grantForm) Back() string     { return cmp.Or(f.Of.Address, "/access") }
@@ -141,6 +206,11 @@ func (v *visit) assignable() (some []role, err error) {
 			some = append(some, all[at])
 		}
 	}
+	for _, r := range all {
+		if r.Custom {
+			some = append(some, r)
+		}
+	}
 	return some, nil
 }
 
@@ -148,11 +218,21 @@ func (v *visit) assignable() (some []role, err error) {
 type firstRole struct {
 	Roles           []role
 	Role, RoleError string
+	version         *int // of a custom role
 }
 
 func (f *firstRole) read(in url.Values) {
-	if f.Role = in.Get("role"); f.Role != "" && !slices.ContainsFunc(f.Roles, func(r role) bool { return r.ID == f.Role }) {
+	if f.Role = in.Get("role"); f.Role == "" {
+		return
+	}
+	f.version = versionOf(in, f.Role)
+	at := slices.IndexFunc(f.Roles, func(r role) bool { return r.ID == f.Role })
+	if at < 0 {
 		f.RoleError = "Choose a role"
+	} else if r := f.Roles[at]; r.changedSince(f.version) {
+		g := grantForm{Roles: f.Roles, Role: f.Role}
+		g.outdated()
+		f.RoleError = r.Name + " has changed. " + g.Details + "."
 	}
 }
 
@@ -161,7 +241,7 @@ func (u *ui) giveFirst(v *visit, f firstRole, id string) bool {
 	if f.Role == "" {
 		return true
 	}
-	err := v.call(http.MethodPost, "/api/v1/grants", grantRequest{Role: f.Role, UserID: id}, nil)
+	err := v.call(http.MethodPost, "/api/v1/grants", grantRequest{Role: f.Role, Version: f.version, UserID: id}, nil)
 	if err != nil {
 		u.Log.Warn("role of a new user", "user", id, "role", f.Role, "error", err)
 	}
@@ -215,6 +295,7 @@ func (u *ui) showGrantForm(v *visit) error {
 
 type grantRequest struct {
 	Role      string         `json:"role"`
+	Version   *int           `json:"role_version,omitempty"` // of a custom role
 	Group     string         `json:"group,omitempty"`
 	UserID    string         `json:"user_id,omitempty"`
 	ExpiresAt *time.Time     `json:"expires_at"`
@@ -235,13 +316,14 @@ func (u *ui) giveRole(v *visit) error {
 	if err != nil {
 		return err
 	}
+	f.seen = in["ends"]
 	f.User, f.Role, f.Until = in.Get("kind") == "user", in.Get("role"), in.Get("until")
 	f.Of.ID = in.Get("of")
 	f.fromRole(f.Of.ID)
-	f.Limited = f.Role == "releaser" && in.Get("limit") == "some"
-	if x := f.chosen().extra(); x != nil {
-		f.Own = x.ID == "self_release" && slices.Contains(in["own"], f.Role)
-		f.Auto = x.ID == "automatic_release" && in.Get("auto") == f.Role
+	f.Limited = f.chosen().Limitable && in.Get("limit") == "some"
+	for _, x := range f.chosen().Extras() {
+		f.Own = f.Own || x.Box == "own" && slices.Contains(in["own"], f.Role)
+		f.Auto = f.Auto || x.Box == "auto" && slices.Contains(in["auto"], f.Role)
 	}
 	for _, p := range []*picker{&f.Groups, &f.Users, &f.From} {
 		if p == f.who() || p == &f.From && f.Limited {
@@ -251,6 +333,11 @@ func (u *ui) giveRole(v *visit) error {
 		}
 	}
 
+	version := versionOf(in, f.Role)
+	if f.chosen().changedSince(version) {
+		f.outdated()
+		return u.drawGrantForm(v, http.StatusConflict, f)
+	}
 	who := f.who()
 	if len(who.Chosen) == 0 && who.Error == "" {
 		who.Error = "Choose a " + strings.ToLower(who.Label)
@@ -261,7 +348,7 @@ func (u *ui) giveRole(v *visit) error {
 	if f.Limited && len(f.From.Chosen) == 0 && f.From.Error == "" {
 		f.From.Error = "Name a group or a user"
 	}
-	request := grantRequest{Role: f.Role}
+	request := grantRequest{Role: f.Role, Version: version}
 	request.ExpiresAt, f.UntilError = u.lastDay(f.Until)
 	if len(f.Mistakes()) > 0 {
 		return u.drawGrantForm(v, http.StatusUnprocessableEntity, f)
@@ -286,55 +373,83 @@ func (u *ui) giveRole(v *visit) error {
 	return u.save(v, f, request, holder)
 }
 
-// save gives the role, and then gives or revokes the extra right that belongs to it.
+// extraStep is what a form changes in one extra right.
+type extraStep struct {
+	extra
+	given        string // the grant that exists
+	wants        bool
+	give, revoke bool
+}
+
+// extraSteps are the changes in the extra rights that belong to the role.
+func (f *grantForm) extraSteps(grants []grant, holder entry) (all []extraStep, any bool) {
+	for _, x := range f.chosen().Extras() {
+		s := extraStep{extra: x, wants: f.Wants(x)}
+		if g := extraGrant(grants, holder, x.ID); g != nil {
+			s.given = g.ID
+		}
+		s.give = s.wants && s.given == "" && holder.Source.ID != service // they cannot have it
+		// Only somebody who has seen the tick can take it out.
+		s.revoke = !s.wants && s.given != "" && s.given == holder.has(x.ID)
+		all, any = append(all, s), any || s.give || s.revoke
+	}
+	return all, any
+}
+
+// endsWith returns the extra rights of the holder that are only left from another role. The API revokes them with the new one, and the
+// form gives one again only if it has the tick.
+func (f *grantForm) endsWith(grants []grant, holder entry) (ends []grant) {
+	for _, x := range extras() {
+		e := extraGrant(grants, holder, x.ID)
+		if e != nil && f.chosen().shows(x) && (!f.chosen().takes(x) || !f.Wants(x)) && x.left(*e, grants) {
+			ends = append(ends, *e)
+		}
+	}
+	return ends
+}
+
+// save gives the role, and then gives or revokes the extra rights that belong to it.
 func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) error {
 	grants, err := v.grants()
 	if err != nil {
 		return err
 	}
-	x, given := f.chosen().extra(), ""
-	give, revoke := false, false
-	if x != nil {
-		if g := extraGrant(grants, holder, x.ID); g != nil {
-			given = g.ID
-		}
-		give = (f.Own || f.Auto) && given == "" && holder.Source.ID != service // they cannot have it
-		// Only somebody who has seen the tick can take it out.
-		revoke = !f.Own && !f.Auto && given != "" && given == holder.has(x.ID)
+	steps, more := f.extraSteps(grants, holder)
+	if f.Ends = f.endsWith(grants, holder); slices.ContainsFunc(f.Ends, func(g grant) bool { return !slices.Contains(f.seen, g.ID) }) {
+		return u.drawGrantForm(v, http.StatusConflict, f)
 	}
 
 	var saved struct {
 		ID string `json:"id"`
 	}
 	err = v.call(http.MethodPost, "/api/v1/grants", request, &saved)
-	already := isRefusal(err, "already_exists")
-	if err != nil && (!already || !give && !revoke) {
+	if err != nil && (!isRefusal(err, "already_exists") || !more) {
 		return u.notGiven(v, f, err, holder.Source.full(holder.Title)+" already has the role "+f.chosen().Full())
 	}
 
-	// With the new role, the API deletes an extra right that is left from an expired one.
-	give = give || saved.ID != "" && (f.Own || f.Auto) && given != ""
-	switch {
-	case give:
-		request.Role, request.Uploads = x.ID, nil
-		err = v.call(http.MethodPost, "/api/v1/grants", request, nil)
-		if isRefusal(err, "already_exists") {
-			err = nil
-		}
-	case revoke:
-		err = v.call(http.MethodDelete, "/api/v1/grants/"+given, nil, nil)
-		if isRefusal(err, "not_found") {
-			err = nil
-		}
-	default:
+	request.Uploads, request.Version = nil, nil
+	for _, s := range steps {
 		err = nil
-	}
-	if err != nil {
+		switch {
+		// With the new role, the API deletes an extra right that is left from an expired one.
+		case s.give || saved.ID != "" && s.wants && s.given != "":
+			request.Role = s.ID
+			if err = v.call(http.MethodPost, "/api/v1/grants", request, nil); isRefusal(err, "already_exists") {
+				err = nil
+			}
+		case s.revoke:
+			if err = v.call(http.MethodDelete, "/api/v1/grants/"+s.given, nil, nil); isRefusal(err, "not_found") {
+				err = nil
+			}
+		}
+		if err == nil {
+			continue
+		}
 		var no *refusal
 		if !errors.As(err, &no) || no.Status == http.StatusUnauthorized {
 			return err
 		}
-		f.Again, f.Problem, f.Details = true, "The role is saved, but the change for "+x.Name+" is not", no.Message
+		f.Again, f.Problem, f.Details = true, "The role is saved, but the change for "+s.Name+" is not", no.Message
 		return u.drawGrantForm(v, no.Status, f)
 	}
 	if saved.ID == "" { // they had the role, and only the extra right has changed
@@ -354,6 +469,17 @@ func (u *ui) notGiven(v *visit, f *grantForm, err error, already string) error {
 		return err
 	}
 	switch no.Code {
+	case "role_outdated": // since this request began
+		v.known = nil
+		roles, err := v.assignable()
+		if err != nil {
+			return err
+		}
+		if f.Roles = roles; f.chosen().Name == "" {
+			f.RoleError = "This role was deleted"
+		} else {
+			f.outdated()
+		}
 	case "already_exists":
 		f.Problem, f.Details = "Not saved", already
 	case "invalid":

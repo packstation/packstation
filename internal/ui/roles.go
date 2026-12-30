@@ -22,8 +22,8 @@ func givenAddress(role, id string) string {
 	return roleAddress(role) + "?" + url.Values{"given": {id}}.Encode()
 }
 
-// Assignable reports whether Assign Role offers it. The forms do not know custom roles yet.
-func (r role) Assignable() bool { return !r.Risk && !r.Custom && r.place < len(defaultRoles()) }
+// Assignable reports whether Assign Role offers it.
+func (r role) Assignable() bool { return r.Kind() != "" }
 
 // Address is the page of the role.
 func (r role) Address() string { return roleAddress(r.ID) }
@@ -108,7 +108,12 @@ func (u *ui) showAccess(v *visit) error {
 	}
 	// These parts warn. They say nothing while nobody has the right.
 	all = slices.DeleteFunc(all, func(r role) bool { return r.Risk && len(r.Grants) == 0 })
-	return v.show(http.StatusOK, "access", "Roles", all)
+	return v.show(http.StatusOK, "access", "Roles", accessPage{all, v.r.URL.Query().Has("deleted")})
+}
+
+type accessPage struct {
+	Roles   []role
+	Deleted bool // somebody has deleted the role that this person wanted to change
 }
 
 // rolePage is one role and who has it.
@@ -117,9 +122,17 @@ type rolePage struct {
 	listing
 	Rows  []grant // of Grants, those on this page
 	Given *grant  // the entry that was just saved
-	Extra string  // the right that its holder has with it
+	Extra string  // the extra rights that its holder has with it
 	Saved int     // changes that were just saved
 	Gone  int     // entries that somebody else has revoked before this person did
+
+	Added, Delete bool         // a custom role that was just added, and the question before it is deleted
+	Ends          []endedRight // what else ends when it is deleted
+}
+
+// Free reports whether nobody has the role, so that it can be deleted. Its expired entries go with it.
+func (p rolePage) Free() bool {
+	return p.Everyone == nil && !slices.ContainsFunc(p.Grants, func(g grant) bool { return !g.Expired })
 }
 
 // Start reports whether this is the start of the whole list, where Everyone stands.
@@ -153,16 +166,21 @@ func (u *ui) showRole(v *visit) error {
 		p.page = at/onPage + 1
 		if q.Has("given") {
 			p.Given = &p.Grants[at]
-			if x := p.extra(); x != nil {
+			var too []string
+			for _, x := range p.Extras() {
 				if g := extraGrant(grants, p.Given.holder(), x.ID); g != nil {
-					p.Extra = g.Is.Name
+					too = append(too, g.Is.Name)
 				}
 			}
+			p.Extra = list(too)
 		}
 	} else if q.Has("given") && p.Everyone != nil && p.Everyone.ID == id {
 		p.Given = p.Everyone
 	}
 	p.cut()
+	if p.Added = p.Custom && q.Has("added"); p.Custom && q.Has("delete") {
+		p.ask(grants)
+	}
 	p.Saved, _ = strconv.Atoi(q.Get("saved"))
 	p.Gone, _ = strconv.Atoi(q.Get("gone"))
 	return v.show(http.StatusOK, "role", p.Name, p)
@@ -181,10 +199,14 @@ type roleDraft struct {
 	Question   *roleQuestion
 	Failed     string // the last Save did not do everything
 	Why        string
+	Form       *roleForm // of a custom role
+	Outdated   bool      // somebody else has changed the role in the meantime
 }
 
 // Changed reports whether something is not saved yet.
-func (d *roleDraft) Changed() bool { return len(d.Marked) > 0 || d.ToEveryone != (d.Everyone != nil) }
+func (d *roleDraft) Changed() bool {
+	return len(d.Marked) > 0 || d.ToEveryone != (d.Everyone != nil) || d.differs() > 0
+}
 
 // Others names those in Away. A long list is cut.
 func (d *roleDraft) Others() string {
@@ -219,6 +241,12 @@ func (d *roleDraft) Here() string {
 			q.Add("revoke", g.ID)
 		}
 	}
+	if f := d.Form; f != nil {
+		q.Set("name", f.Name)
+		q.Set("what", f.What)
+		q.Set("version", f.Version)
+		q["can"] = f.Can
+	}
 	return d.Address() + "/edit?" + q.Encode()
 }
 
@@ -227,6 +255,15 @@ type roleQuestion struct {
 	Give            bool // to everyone
 	Revoke          []lostGrant
 	LastAdmin, Mine bool
+
+	// Of a custom role.
+	Name, What     string // the new ones, empty without a change
+	Added, Removed []permission
+	Holders        string
+	NotLimited     []string // new permissions that a limit does not change
+	Limits         string
+	Ends           []endedRight
+	Starts         []string // extra rights that some have already, and that work from then on
 }
 
 type lostGrant struct {
@@ -284,14 +321,26 @@ func (d *roleDraft) draw(v *visit, status int) error {
 }
 
 func (u *ui) showRoleEdit(v *visit) error {
+	in := v.r.URL.Query()
 	p, grants, err := v.rolePage()
+	if in.Has("draft") && isRefusal(err, "not_found") {
+		return v.goTo(toDeleted)
+	}
 	if err != nil {
 		return err
 	}
-	d, in := &roleDraft{rolePage: p}, v.r.URL.Query()
+	d := &roleDraft{rolePage: p}
 	d.read(in)
-	if !in.Has("ask") {
+	if err := d.edited(v, in); err != nil {
+		return err
+	}
+	if !in.Has("ask") || d.Outdated {
 		return d.draw(v, http.StatusOK)
+	}
+	if d.Form != nil && d.differs() > 0 {
+		if d.Form.check(v.known, d.ID); len(d.Form.Mistakes()) > 0 {
+			return d.draw(v, http.StatusOK)
+		}
 	}
 	if !d.Changed() {
 		return v.goTo(d.Address() + outcome(0, d.Gone))
@@ -310,6 +359,7 @@ func (u *ui) showRoleEdit(v *visit) error {
 		d.Question.Revoke = append(d.Question.Revoke, lostGrant{g, alsoLost(g, gone, grants)})
 	}
 	d.Question.LastAdmin, d.Question.Mine = v.losses(gone, grants)
+	d.Question.tell(d, gone, grants)
 	return d.draw(v, http.StatusOK)
 }
 
@@ -335,8 +385,29 @@ func (u *ui) saveRole(v *visit) error {
 		return err
 	}
 	p, grants, err := v.rolePage()
+	if isRefusal(err, "not_found") {
+		return v.goTo(toDeleted)
+	}
 	if err != nil {
 		return err
+	}
+	in.Set("draft", "yes") // what the form says, also if everything was taken out
+	d := &roleDraft{rolePage: p}
+	if err := d.edited(v, in); err != nil {
+		return err
+	}
+	if d.Form != nil { // nothing is revoked if the role cannot be saved
+		if !d.Outdated && d.differs() > 0 {
+			d.Form.check(v.known, d.ID)
+		}
+		if d.Outdated || len(d.Form.Mistakes()) > 0 {
+			d.read(url.Values{"revoke": in["revoke"]})
+			status := http.StatusUnprocessableEntity
+			if d.Outdated {
+				status = http.StatusConflict
+			}
+			return d.draw(v, status)
+		}
 	}
 	var revoke []grant
 	for _, g := range grants {
@@ -375,6 +446,13 @@ func (u *ui) saveRole(v *visit) error {
 			err = nil
 		}
 	}
+	if n := d.differs(); err == nil && n > 0 {
+		if err = v.call(http.MethodPut, "/api/v1/roles/"+url.PathEscape(p.ID)+"?replaces="+url.QueryEscape(d.Form.Version), d.Form.request(), nil); err == nil {
+			done += n
+		} else if isRefusal(err, "not_found") {
+			return v.goTo(toDeleted)
+		}
+	}
 	if err != nil {
 		return u.roleNotSaved(v, err, in, done)
 	}
@@ -390,6 +468,7 @@ func (u *ui) roleNotSaved(v *visit, err error, in url.Values, done int) error {
 	if !errors.As(err, &no) || no.Status == http.StatusUnauthorized || no.Status == http.StatusForbidden {
 		return err
 	}
+	v.known = nil // it may have changed since
 	p, _, again := v.rolePage()
 	if again != nil {
 		return again
@@ -407,6 +486,25 @@ func (u *ui) roleNotSaved(v *visit, err error, in url.Values, done int) error {
 	}
 	if d.Failed = "Nothing was saved"; done > 0 {
 		d.Failed = "Only " + plural(done, "change") + " saved"
+	}
+	if d.Custom {
+		failed, why := d.Failed, d.Why
+		if err := d.edited(v, in); err != nil {
+			return err
+		}
+		switch {
+		case d.Outdated && done > 0:
+			d.Failed, d.Why = failed, d.Name+" has changed. "+d.Why
+		case d.Outdated:
+		case no.Code == "grant_in_the_way":
+			d.Why = d.inTheWay(no)
+		case d.Form.refused(err) && len(d.Form.Mistakes()) > 0 && done == 0:
+			d.Failed = ""
+		case len(d.Form.Mistakes()) > 0:
+			d.Why = "See the fields below"
+		default:
+			d.Failed, d.Why = failed, why
+		}
 	}
 	return d.draw(v, no.Status)
 }

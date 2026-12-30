@@ -81,12 +81,28 @@ func roles(more ...string) string {
 		aRole("self_release", "Own uploads", "submissions:release-own"),
 		aRole("automatic_release", "Automatic releases", "policy:automatic-release"),
 	}
-	return `200 {"items":[` + strings.Join(append(all, more...), ",") + `]}`
+	return `200 {"items":[` + strings.Join(append(all, more...), ",") + `],"permissions":[` + strings.Join(offered, ",") + `]}`
 }
+
+// offered are the permissions in the answer of the API, each with what it needs.
+var offered = func() (all []string) {
+	for _, p := range [][4]string{
+		{"submissions:create", `"submissions:read-own"`, "false", "true"}, {"submissions:read-own", "", "false", "true"}, {"submissions:cancel-own", "", "false", "true"},
+		{"submissions:read", "", "true", "false"}, {"submissions:release", `"submissions:read","releases:read"`, "true", "false"},
+		{"submissions:release-own", `"submissions:release"`, "true", "false"}, {"submissions:reject", `"submissions:read"`, "true", "false"},
+		{"submissions:retry", `"submissions:read"`, "true", "false"}, {"releases:read", "", "true", "false"}, {"releases:revoke", `"submissions:read"`, "true", "false"},
+		{"releases:confirm-all", `"submissions:release"`, "true", "false"}, {"policy:manage", "", "false", "false"},
+		{"policy:automatic-release", `"policy:manage"`, "false", "false"}, {"forms:manage", "", "false", "false"}, {"components:manage", "", "false", "false"},
+		{"audit:read", "", "false", "false"}, {"access:manage", "", "false", "false"},
+	} {
+		all = append(all, `{"id":"`+p[0]+`","needs":[`+p[1]+`],"limitable":`+p[2]+`,"everyone":`+p[3]+`}`)
+	}
+	return all
+}()
 
 func aRole(id, name string, permissions ...string) string {
 	list, _ := json.Marshal(permissions)
-	return `{"id":"` + id + `","name":"` + name + `","custom":` + strconv.FormatBool(strings.HasPrefix(id, "rol_")) + `,"permissions":` + string(list) + `}`
+	return `{"id":"` + id + `","name":"` + name + `","custom":` + strconv.FormatBool(strings.HasPrefix(id, "rol_")) + `,"version":1,"permissions":` + string(list) + `}`
 }
 
 func grants(items ...string) string {
@@ -311,6 +327,7 @@ func TestRoleQuestion(t *testing.T) {
 		"automatic releases, also an admin":  {[]string{g("x", "security_officer", "ops", ""), g("y", "automatic_release", "ops", ""), g("z", "admin", "ops", "")}, []string{auto}},
 		"automatic releases, officer twice":  {[]string{g("x", "security_officer", "ops", ""), g("y", "automatic_release", "ops", ""), g("z", "security_officer", "ops", "")}, nil},
 		"a releaser and automatic releases":  {[]string{g("x", "releaser", "ops", ""), g("y", "automatic_release", "ops", "")}, nil},
+		"own uploads, left from this role":   {[]string{g("x", "releaser", "ops", `,"expires_at":"2026-12-10T00:00:00Z"`), g("y", "self_release", "ops", "")}, []string{own}},
 		"own uploads themselves":             {[]string{g("x", "self_release", "ops", ""), g("y", "releaser", "ops", "")}, nil},
 		"expired role has no effect anymore": {[]string{g("x", "admin", me, over), g("y", "self_release", me, "")}, nil},
 		"other admin is blocked":             {[]string{g("x", "admin", "ops", ""), `{"id":"y","role":"admin","user":{"id":"u-9","name":"Eve","source":"local"},"blocked":true,"created_at":"2026-12-01T10:00:00Z"}`}, []string{last}},

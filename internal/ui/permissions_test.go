@@ -1,0 +1,47 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/packstation/packstation/internal/access"
+)
+
+func TestPermissionsOfRoles(t *testing.T) {
+	answers := map[string]string{
+		"GET /api/v1/me": anAdmin,
+		"GET /api/v1/roles": roles(
+			aRole("rol_1", "Night shift", "submissions:read", "submissions:release", "submissions:release-own", "components:manage", "parcels:<b>"),
+			aRole("rol_2", "Desk", "submissions:create")),
+		listGrants: noGrants,
+	}
+	h, _, _ := newUI(t, answers)
+	for role, want := range map[string]string{
+		"rol_1": "Night shift Custom Edit Assign Role Create a copy Delete Permissions Submissions See all files Release files Release own uploads No second review " +
+			"Components Manage workers With a worker, somebody can read every file that waits for a scan, and report it as clean Other parcels:&lt;b&gt; Assigned to",
+		"rol_2":        "Desk Custom Edit Assign Role Create a copy Delete Permissions Submissions Upload files Assigned to",
+		"admin":        "Access Manage users, groups, service accounts and roles",
+		"self_release": "Permissions Submissions Release own uploads No second review Assigned to",
+	} {
+		has(t, role, text(ask(h, "GET", "/access/roles/"+role)), want)
+	}
+	// A default role is known. Only the extra rights and custom roles warn.
+	admin := ask(h, "GET", "/access/roles/admin").Body.String()
+	_, admin, _ = strings.Cut(admin, `id="can"`)
+	hasNot(t, "admin", admin, "t-wait")
+	has(t, "list", text(ask(h, "GET", "/access")), "Desk Custom Nobody Night shift Custom Release own uploads Manage workers Nobody")
+}
+
+// Every permission of the API has words on the pages.
+func TestWordsForPermissions(t *testing.T) {
+	for _, p := range []access.Permission{
+		access.SubmissionsCreate, access.SubmissionsReadOwn, access.SubmissionsCancelOwn, access.SubmissionsRead, access.SubmissionsRelease,
+		access.SubmissionsReleaseOwn, access.SubmissionsReject, access.SubmissionsRetry, access.ReleasesRead, access.ReleasesRevoke,
+		access.ReleasesConfirmAll, access.AuditRead, access.AccessManage, access.PolicyManage, access.PolicyAutomaticRelease,
+		access.ComponentsManage, access.FormsManage,
+	} {
+		if of := grouped([]string{string(p)}); len(of) != 1 || of[0].Of == "Other" || of[0].All[0].Text == string(p) {
+			t.Errorf("%s: %v", p, of)
+		}
+	}
+}
