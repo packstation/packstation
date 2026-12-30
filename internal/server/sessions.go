@@ -247,9 +247,8 @@ func attempt(r *http.Request, state string) (at auth.Attempt, issuer, back strin
 
 // short keeps a line of the log readable. The text comes from the address, so it can be anything.
 func short(s string) string {
-	const longest = 200
-	if utf8.RuneCountInString(s) > longest {
-		return string([]rune(s)[:longest])
+	if utf8.RuneCountInString(s) > maxShown {
+		return string([]rune(s)[:maxShown])
 	}
 	return s
 }

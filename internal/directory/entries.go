@@ -43,11 +43,40 @@ func (d *Directory) find(c *conn, name, value string) (*ldap.Entry, error) {
 	case len(entries) > 1 && (err == nil || ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded)):
 		return nil, ErrAmbiguous
 	case err != nil:
-		return nil, noAnswer(err)
+		return nil, d.below(d.BaseDN, err)
 	case len(entries) == 0:
 		return nil, ErrNotFound
 	}
 	return entries[0], nil
+}
+
+// below returns the error of a search below a DN of the settings.
+func (d *Directory) below(dn string, err error) error {
+	if !ldap.IsErrorAnyOf(err, ldap.LDAPResultNoSuchObject, ldap.LDAPResultInsufficientAccessRights) {
+		return noAnswer(err)
+	}
+	setting := "baseDn"
+	if dn != d.BaseDN {
+		setting = "groupBaseDn"
+	}
+	return noAnswer(&BaseError{setting, dn})
+}
+
+// base checks that a search below a DN of the settings is possible. It does not ask for the entry: an account may be allowed to
+// read only what is below it.
+func (d *Directory) base(c *conn, dn string) error {
+	if _, err := c.search(dn, ldap.ScopeBaseObject, "(objectClass=*)", 0, "1.1"); err != nil {
+		return d.below(dn, err)
+	}
+	return nil
+}
+
+// bases checks the DNs without which nobody can sign in.
+func (d *Directory) bases(c *conn) error {
+	if err := d.base(c, d.BaseDN); err != nil || d.ActiveDirectory || d.GroupBaseDN == d.BaseDN {
+		return err
+	}
+	return d.base(c, d.GroupBaseDN)
 }
 
 func (d *Directory) userAttributes() []string {
@@ -154,7 +183,7 @@ func (d *Directory) groupsOf(c *conn, u *User) ([]string, error) {
 			}
 			entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, "(&"+d.GroupFilter+"(|"+filter.String()+"))", 0, "entryUUID")
 			if err != nil {
-				return nil, noAnswer(err)
+				return nil, d.below(d.GroupBaseDN, err)
 			}
 			for _, e := range entries {
 				id, ok := d.id(e)
@@ -198,7 +227,7 @@ func (d *Directory) noGroups(c *conn) (bool, error) {
 	for _, filter := range []string{"(&" + d.GroupFilter + "(" + d.MemberAttribute + "=*))", d.GroupFilter} {
 		entries, err := c.search(d.GroupBaseDN, ldap.ScopeWholeSubtree, filter, 1, "entryUUID")
 		if err != nil && !ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
-			return false, noAnswer(err)
+			return false, d.below(d.GroupBaseDN, err)
 		}
 		if len(entries) > 0 {
 			if filter == d.GroupFilter {
@@ -263,7 +292,7 @@ func (d *Directory) top(c *conn) (*ldap.Entry, error) {
 		}
 	}
 	if name == "" {
-		return nil, noAnswer(errors.New("the server does not have the baseDN"))
+		return nil, noAnswer(&BaseError{"baseDn", d.BaseDN})
 	}
 	entries, err = c.search(name, ldap.ScopeBaseObject, "(objectClass=*)", 0, d.groupID(), "lockoutThreshold", "lockOutObservationWindow")
 	if err == nil && len(entries) != 1 {

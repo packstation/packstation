@@ -203,7 +203,7 @@ func TestCallbackRefused(t *testing.T) {
 			q.Set("error_description", "geheim")
 		}, "geheim"},
 		"another person":      {func(s *site, _ jar, _ url.Values) { s.provider.ID["sub"] = "eve" }, "same user ID"},
-		"token for another":   {func(s *site, _ jar, _ url.Values) { s.provider.Access["aud"] = "other" }, "issued for"},
+		"token for another":   {func(s *site, _ jar, _ url.Values) { s.provider.Access["aud"] = "other" }, "not for one of apiAudiences"},
 		"refused with a text": {func(s *site, _ jar, _ url.Values) { s.provider.Refuse = "geheim" }, "geheim"},
 	} {
 		t.Run(name, func(t *testing.T) {

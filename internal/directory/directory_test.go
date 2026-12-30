@@ -1032,6 +1032,75 @@ func TestIdentities(t *testing.T) {
 	}
 }
 
+// The top entry is there, but one of the DNs in the settings is not, or the search account may not know about it.
+func TestABaseThatIsMissing(t *testing.T) {
+	const missing = "ou=poeple," + base
+	for _, code := range []int{32, 50} {
+		for setting, change := range map[string]func(*directory.Settings){
+			"baseDn":      func(s *directory.Settings) { s.BaseDN = missing },
+			"groupBaseDn": func(s *directory.Settings) { s.GroupBaseDN = missing },
+		} {
+			d := open(t, change, changed(t, func(b, _ string, r reply) reply {
+				if b == missing {
+					return reply{code: code}
+				}
+				return r
+			}))
+			about := func(what string, err error) {
+				t.Helper()
+				var no *directory.BaseError
+				if !errors.As(err, &no) || !errors.Is(err, directory.ErrNoAnswer) || !strings.Contains(err.Error(), setting+` "`+missing+`" is not in the directory, or the search account cannot read it`) {
+					t.Errorf("%s, code %d, %s: %v", setting, code, what, err)
+				}
+			}
+			found, silent, err := d.Identities(t.Context())
+			if len(found) != 0 || len(silent) != 1 || err != nil {
+				t.Fatalf("%s: %v, %v, %v", setting, found, silent, err)
+			}
+			about("start", silent[0])
+			_, _, err = d.Read(t.Context(), janeID)
+			about("read", err)
+			_, _, err = d.SearchGroups(t.Context(), "a")
+			about("groups", err)
+			_, err = d.ReadGroup(t.Context(), janeID)
+			about("group", err)
+			_, err = d.ReadGroups(t.Context(), []string{janeID})
+			about("some groups", err)
+			_, err = d.AnyGroup(t.Context(), []string{janeID}, func([]string) {})
+			about("any group", err)
+			if _, err := d.Find(t.Context(), "jane"); setting == "baseDn" {
+				about("find", err)
+			} else if err != nil {
+				t.Error(err)
+			}
+		}
+	}
+
+	// An account that may only read what is below the entry gets nothing, and no error. Such a directory works.
+	d := open(t, func(s *directory.Settings) { s.BaseDN = missing }, serve(t, "ldaps", "localhost"))
+	if found, silent, err := d.Identities(t.Context()); len(found) != 1 || len(silent) != 0 || err != nil {
+		t.Errorf("without the entry: %v, %v, %v", found, silent, err)
+	}
+	d = open(t, func(s *directory.Settings) { s.BaseDN = "dc=example,dc=org" }, serve(t, "ldaps", "localhost"))
+	if _, silent, _ := d.Identities(t.Context()); len(silent) != 1 || !strings.Contains(silent[0].Error(), `baseDn "dc=example,dc=org"`) {
+		t.Errorf("another domain: %v", silent)
+	}
+}
+
+func TestAnUnknownCA(t *testing.T) {
+	for _, scheme := range []string{"ldaps", "ldap"} {
+		other := serve(t, scheme, "localhost")
+		d := open(t, func(s *directory.Settings) { s.CAFile = other.ca }, serve(t, scheme, "localhost"))
+		_, silent, _ := d.Identities(t.Context())
+		if len(silent) != 1 || strings.Count(silent[0].Error(), `certificate signed by unknown authority`) != 1 || !strings.HasSuffix(silent[0].Error(), `. Add its CA, see "Trust a private CA" in the guide`) {
+			t.Errorf("%s: %v", scheme, silent)
+		}
+		if _, err := d.Find(t.Context(), "jane"); err == nil || strings.Count(err.Error(), "Trust a private CA") != 1 {
+			t.Errorf("%s: %v", scheme, err)
+		}
+	}
+}
+
 func TestAnyGroup(t *testing.T) {
 	var ids []string
 	for i := range 120 {

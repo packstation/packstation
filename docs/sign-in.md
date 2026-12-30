@@ -70,7 +70,7 @@ Users open `/sign-in` and sign in at the provider. The browser then has a sessio
 5. **Give Packstation its own host name.** Browsers send cookies to all ports of a host, so another service there would receive the session cookie.
 6. **Check the tokens of this client.** Its access tokens need the audience of Packstation and the groups, and its ID tokens need the claim in `auth.oidc.userIdClaim`.
 
-If a sign-in fails, the page shows a request ID. Search the server log for it to find the reason.
+If a sign-in fails, the page shows a request ID. Search the server log for it to find the reason. If the provider shows an error instead of its sign-in page, check `clientId` and the redirect URI: Packstation doesn't notice this error.
 
 **Refresh tokens.** When the access token expires, Packstation uses a refresh token to get a new one with the current groups of the user. If the provider rejects the request, for example because the user was removed, the session ends. If the provider doesn't issue a refresh token, the user has to sign in again. Most providers need the scope `offline_access`. If yours doesn't support it, change `auth.oidc.scopes`. During an outage of the provider, the session is kept.
 
@@ -326,6 +326,7 @@ After a reset, the user can sign in again. If they have tried 5 times or more, t
 Packstation sends a refused password only once, so that it doesn't lock the search account. The log shows `the directory refuses the search account` and the time of the next attempt.
 
 - **Wrong password:** correct the file. Packstation picks up the change within 30 seconds. If users still can't sign in after a minute, run `packstation retry-search-account` on the host: Packstation can rarely take the new password for the refused one.
+- **Expired password:** set a new one in the directory, then correct the file. The log shows the same message for it.
 - **Locked or disabled account:** unlock it in the directory, then run this on the host. Packstation tries the same password once more:
 
     ```bash
