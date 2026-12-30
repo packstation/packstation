@@ -378,7 +378,7 @@ func (q *roleQuestion) tell(d *roleDraft, gone, grants []grant) {
 	if d.Form.What != d.What {
 		q.What = cmp.Or(d.Form.What, "None")
 	}
-	for sign, some := range map[string][]permission{"added ": q.Added, "removed ": q.Removed, "stays ": q.Stays} {
+	for sign, some := range map[string][]permission{"added ": q.Added, "removed ": q.Removed} {
 		for _, p := range some {
 			q.says = append(q.says, sign+p.ID)
 		}

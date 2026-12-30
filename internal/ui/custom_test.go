@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -229,6 +230,58 @@ func TestSaveAsksAgain(t *testing.T) {
 	try("nobody has it", draft(), "", true)
 }
 
+// Whatever the question says, Save asks again if it was not in the one that this person has seen.
+func TestSaveAsksAboutEverything(t *testing.T) {
+	const (
+		all        = "submissions:read,submissions:reject,submissions:release"
+		notMe      = `200 {"id":"u-1","name":"Ada","groups":[{"name":"lab"}],"permissions":["access:manage"]}`
+		admin, sub = "/access/roles/admin/edit", "/access/roles/submitter/edit"
+		releaser   = "/access/roles/releaser/edit"
+	)
+	desk, ops := g("g-2", "rol_1", "desk", ""), g("g-3", "admin", "ops", "")
+	eve := aUserGrant("g-4", "admin", "u-4", "Eve", "")
+	rel, rel2, own := g("g-5", "releaser", "ops", ""), g("g-6", "releaser", "ops", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`), g("g-7", "self_release", "ops", "")
+	for name, tt := range map[string]struct {
+		path        string
+		shown, sent url.Values
+		before, now []string // the grants
+		meBefore    string
+		want        string
+	}{
+		"another name":            {path: nightEdit, shown: night("name", "Late"), sent: night("name", "Later"), before: []string{desk}, want: "New name Later"},
+		"another description":     {path: nightEdit, shown: night("what", "a"), sent: night("what", "b"), before: []string{desk}, want: "New description b"},
+		"another one is removed":  {path: nightEdit, shown: night("name", "Late"), sent: night("name", "Late", "can", "submissions:read"), before: []string{desk}, want: "Permissions removed Reject files"},
+		"an extra right starts":   {path: nightEdit, shown: night("can", all), sent: night("can", all), before: []string{desk}, now: []string{desk, g("g-8", "self_release", "desk", "")}, want: "Own uploads starts to work for 1 group"},
+		"another one is revoked":  {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3&revoke=g-4"), before: []string{ops, eve, g("g-9", "admin", "b", ""), aUserGrant("g-0", "admin", "u-5", "Bob", "")}, want: "Revoked from ops Eve"},
+		"the last admin by now":   {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3"), before: []string{ops, eve}, now: []string{ops}, want: "Nobody is an admin after this"},
+		"I am in the group now":   {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3"), before: []string{g("g-3", "admin", "research/admins", ""), eve}, meBefore: notMe, want: "You lose the role Admin"},
+		"an extra right is lost":  {path: releaser, shown: values(t, "revoke=g-5"), sent: values(t, "revoke=g-5"), before: []string{rel}, now: []string{rel, own}, want: "Own uploads is revoked too"},
+		"everyone gets it":        {path: sub, shown: values(t, "revoke=g-1"), sent: values(t, "revoke=g-1&everyone=yes"), before: []string{g("g-1", "submitter", "ops", "")}, want: "Assigned to Everyone"},
+		"lost once for two roles": {path: releaser, shown: values(t, "revoke=g-5"), sent: values(t, "revoke=g-5&revoke=g-6"), before: []string{rel, rel2, own}, want: "Revoked from ops Own uploads is revoked too ops Uploads from lab Save"},
+	} {
+		answers := map[string]string{"GET /api/v1/me": cmp.Or(tt.meBefore, anAdmin), "GET /api/v1/roles": roles(nightRole), sources: everyoneIn, listGrants: grants(tt.before...)}
+		h, api, _ := newUI(t, answers)
+		shown := url.Values{"draft": {"yes"}, "ask": {"yes"}}
+		for key, v := range tt.shown {
+			shown[key] = v
+		}
+		seen := seenIn(ask(h, "GET", tt.path+"?"+shown.Encode()).Body.String())
+		if seen == "" {
+			t.Errorf("%s: no question before", name)
+		}
+		answers["GET /api/v1/me"] = anAdmin
+		if tt.now != nil {
+			answers[listGrants] = grants(tt.now...)
+		}
+		tt.sent.Set("seen", seen)
+		w := send(h, tt.path, tt.sent)
+		if w.Code != http.StatusConflict || api.changes() != "" {
+			t.Errorf("%s: %d %s", name, w.Code, api.changes())
+		}
+		has(t, name, asked(t, w), "Not saved, this has changed in the meantime", tt.want)
+	}
+}
+
 // Somebody else has changed the role while the form was open. What this person has not touched is as the other one saved it.
 func TestMergeRole(t *testing.T) {
 	const reject = "submissions:read,submissions:reject"
@@ -344,7 +397,11 @@ func TestExtraRightsAfterChange(t *testing.T) {
 	} {
 		now := strings.Replace(nightRole, `"submissions:read","submissions:reject"`, `"`+strings.ReplaceAll(tt.from, ",", `","`)+`"`, 1)
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/roles": roles(now, aRole("rol_both", "Both", "submissions:read", "submissions:release", "submissions:release-own")), listGrants: grants(tt.grants...)})
-		q := asked(t, ask(h, "GET", nightEdit+"?"+withPermissions(tt.to).Encode()))
+		w := ask(h, "GET", nightEdit+"?"+withPermissions(tt.to).Encode())
+		q := asked(t, w)
+		if red := strings.Contains(w.Body.String(), "btn btn-stop"); red != (tt.want == ends) {
+			t.Errorf("%s: Save is red: %v", name, red)
+		}
 		for _, s := range []string{ends, starts} {
 			if strings.Contains(q, s) != (s == tt.want) {
 				t.Errorf("%s: %q in %s", name, s, q)
@@ -367,6 +424,13 @@ func TestStillAllowed(t *testing.T) {
 	} {
 		has(t, can, asked(t, ask(h, "GET", nightEdit+"?"+night("version", "1", "can", can, "ask", "yes").Encode())), "1 group, 1 user and 1 service account have this role", want)
 	}
+	const services = "Service accounts can't"
+	hasNot(t, "nothing new for the service account", text(ask(h, "GET", nightEdit+"?"+night("version", "1", "can", "submissions:read", "ask", "yes").Encode())), services)
+	answers["GET /api/v1/roles"] = roles(aRole("rol_1", "Night shift", "submissions:read"))
+	const more = "submissions:read,submissions:release,releases:read"
+	has(t, "a service account cannot do it", asked(t, ask(h, "GET", nightEdit+"?"+night("version", "1", "can", more, "ask", "yes").Encode())), services+" release files")
+	answers[listGrants] = grants(g("g-1", "rol_1", "ops", ""))
+	hasNot(t, "no service account", asked(t, ask(h, "GET", nightEdit+"?"+night("version", "1", "can", more, "ask", "yes").Encode())), services)
 }
 
 func withPermissions(can string) url.Values { return night("can", can, "ask", "yes") }
@@ -391,6 +455,7 @@ func TestDeleteRole(t *testing.T) {
 	}
 	page := text(ask(h, "GET", at))
 	has(t, "assigned", page, "Can be deleted when nobody has it. Revoke it in Edit")
+	has(t, "to the list", ask(h, "GET", at).Body.String(), `href="/access/roles/rol_1/edit#who">Revoke it in Edit`)
 	hasNot(t, "assigned", page, "Delete")
 
 	// An expired entry is no holder. What was only left from it ends too.

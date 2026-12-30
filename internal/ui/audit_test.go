@@ -186,10 +186,11 @@ func TestAuditRoles(t *testing.T) {
 		ev("e-1", "2026-12-27T10:00:00Z", "role.update", "ok", `,"details":{`+role+`"permissions":["future:thing","releases:revoke","submissions:read"],"permissions_before":["releases:read","submissions:read"],"role_name_before":"Late","description_before":"Rejects","role_version":2}`),
 		ev("e-2", "2026-12-27T09:00:00Z", "role.create", "ok", `,"details":{`+role+`"permissions":["submissions:read"],"role_version":1}`),
 		ev("e-3", "2026-12-27T08:00:00Z", "grant.update", "ok", `,"details":{`+role+`"group":"ops"}`),
+		ev("e-4", "2026-12-27T07:00:00Z", "grant.delete", "ok", `,"details":{`+role+`"group":"ops"}`),
 	)
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: list})
 	page := text(ask(h, "GET", "/audit"))
-	has(t, "rows", page, "Role changed Night (Custom) ", "Role added Night (Custom) ", "Assignment changed Night (Custom) to ops")
+	has(t, "rows", page, "Role changed Night (Custom) ", "Role added Night (Custom) ", "Assignment changed Night (Custom) to ops", "Role revoked Night (Custom) from ops")
 	hasNot(t, "rows", page, "Role changed Night (Custom) to", "Role added Night (Custom) to")
 	has(t, "filter", ask(h, "GET", "/audit").Body.String(), `<option value="role.update">Role changed</option>`, `<option value="role.delete">Role deleted</option>`)
 	page = text(ask(h, "GET", "/audit?event=e-1"))
