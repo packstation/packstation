@@ -64,6 +64,13 @@ if (question) {
   });
 }
 
+// A question that is on the page already opens without a request.
+for (const b of document.querySelectorAll('[data-opens]')) {
+  const asks = document.getElementById(b.dataset.opens);
+  b.addEventListener('click', (e) => { e.preventDefault(); asks.showModal(); });
+  asks.querySelector('[data-close]').addEventListener('click', (e) => { e.preventDefault(); asks.close(); });
+}
+
 // While Packstation works on a file or will do so later, the page keeps up with it.
 const live = [...document.querySelectorAll('[data-live]')];
 const working = () => live.some((part) => part.querySelector('.busy, .soon'));
@@ -130,6 +137,13 @@ for (const button of document.querySelectorAll('[data-copies]')) {
 // After a mistake, the sign-in page is the answer to its form. A reload must not send the password again: that counts as another attempt.
 const signIn = document.querySelector('form[action="/sign-in/local"]');
 if (signIn?.querySelector('.notice')) history.replaceState(null, '', `/sign-in/local?${new URLSearchParams({ return_to: signIn.elements.return_to.value })}`);
+
+// The same for a test of the directory: a reload or Back shows the page without the answer, and does not ask to send it again.
+const answered = document.querySelector('[data-answered]');
+if (answered) {
+  history.replaceState(null, '', answered.action);
+  if (answered.elements.username.autofocus) answered.elements.username.select(); // for the next one
+}
 
 // The code is asked for after the password, but everything is sent at once: the answer never says which part was wrong.
 const steps = document.querySelector('[data-at]');

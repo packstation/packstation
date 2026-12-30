@@ -1,0 +1,72 @@
+{{define "content"}}{{with .Page}}<a class="back" href="/sources">{{template "icon" "back"}}Sign-in</a>
+<div class="page-head"><div><h1>{{.Title}}</h1><p class="muted">{{.What}}</p></div></div>
+{{template "trouble" .}}
+{{if .CanTest}}<div class="split"><div class="tested">{{template "test" .}}</div>
+{{template "settings" .}}</div>{{else}}{{template "settings" .}}{{end}}{{end}}{{end}}
+
+{{define "trouble"}}{{if eq .State "unreachable"}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>Unavailable{{with .Since}} since {{stamp .}}{{end}}{{with .Why}}: {{.}}{{end}}</strong>
+{{if eq .Reason "search_account"}}<p>{{with .NextTry}}Next attempt: {{stamp .}}. {{end}}If the password is wrong, correct it in the file of <span class="value">searchPasswordFile</span>. If the account is locked, unlock it and run <span class="value">packstation retry-search-account</span> on the host.</p>{{end}}
+<p>Sign-in with {{.Title}} is unavailable.{{if .Over}} All sessions have ended.{{else}}{{with .Sessions}} Active sessions end at {{stamp .}} at the latest.{{end}}{{end}}</p></div></div>
+{{else if not .InUse}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>Not in use: {{.Why}}</strong>
+{{if eq .Reason "prefix_changed"}}<p>Previous prefix: {{with .Prefix}}<span class="value">{{visible .}}</span>{{else}}none{{end}}, configured prefix: {{with .Settings.Prefix}}<span class="value">{{visible .}}</span>{{else}}none{{end}}. Restore the previous prefix in the configuration file.</p>
+{{else if eq .Reason "prefix_of_other_source"}}<p>Choose another group prefix in the configuration file</p>
+{{else if eq .Reason "mixed_directories"}}<p>Keep only the addresses of one directory in the configuration file</p>
+{{else if eq .Reason "copy"}}<p>Users and groups are the same as in the previous directory. To use this one and keep all roles, run this on the host, then restart Packstation:</p>{{template "move" .}}{{end}}</div></div>
+{{else}}{{if .Replaced}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>Directory replaced</strong><p>All users are new. Groups from the previous directory no longer apply, add the groups again. Files uploaded by users of the previous directory can only be released by someone with the role Own uploads.</p></div></div>{{end}}
+{{if and .Directory (not .Settings.Lockout)}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>Lockout policy of the directory is not readable</strong><p>The limit from the configuration file applies. If it is too high, failed sign-ins in Packstation can lock accounts in the directory.</p></div></div>{{end}}{{end}}
+{{if .NoEmail}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>No email addresses</strong><p>Without email addresses, users of {{.Title}} and users of other providers cannot release each other's files. If users of {{.Title}} have no second account in Packstation, set <span class="value">withoutEmail: separate</span>.</p></div></div>{{end}}{{end}}
+
+{{define "move"}}{{if .Move}}<p class="value token whole" id="move">{{.Move}}</p><button class="btn" type="button" data-copies="move" hidden><span aria-live="polite">Copy</span></button>{{else}}<p class="value">packstation move-sign-in</p>{{end}}{{end}}
+
+{{define "settings"}}<section class="panel{{if not .CanTest}} wide{{end}}" aria-labelledby="settings"><h2 id="settings">Settings</h2><dl class="facts">{{with .Settings}}
+{{if $.Directory}}<div><dt>Address</dt><dd>{{range .Addresses}}<span class="line value">{{visible .}}</span>{{end}}</dd></div>{{else}}<div><dt>Address</dt><dd class="value">{{visible .Issuer}}</dd></div>{{end}}
+<div><dt>Group prefix</dt><dd>{{with .Prefix}}<span class="value">{{visible .}}</span>{{else}}<span class="muted">None</span>{{end}}</dd></div>
+<div><dt>In Everyone</dt><dd>{{if $.ForEveryone}}Yes{{else}}No{{end}}</dd></div>
+{{if $.Directory}}<div><dt>Search account</dt><dd class="value">{{visible .SearchAccount}}</dd></div>
+<div><dt>User search base</dt><dd class="value">{{visible .Users}}</dd></div>
+<div><dt>Group search base</dt><dd class="value">{{visible .Groups}}</dd></div>
+<div><dt>Username attribute</dt><dd class="value">{{visible .Username}}</dd></div>
+<div><dt>Email attribute</dt><dd class="value">{{visible .Email}}</dd></div>
+<div><dt>Failed sign-ins allowed</dt><dd>{{.Failed.Max}}, reset {{lasts .Failed.Reset}} after the last one<small>Fewer from a browser that the user has not used before</small>{{with .Lockout}}<small>{{if not .Threshold}}The directory never locks an account{{else}}Lockout policy of the directory: {{.Threshold}}{{with .Window}} in {{lasts .}}{{else}}, never reset{{end}}. Packstation stays below it.{{end}}</small>{{end}}</dd></div>
+{{else}}<div><dt>Client</dt><dd>{{with .Client}}<span class="value">{{visible .}}</span>{{else}}<span class="muted">None, only for the API</span>{{end}}</dd></div>
+<div><dt>Claim for the user ID</dt><dd class="value">{{visible .UserClaim}}</dd></div>
+<div><dt>Claim for groups</dt><dd class="value">{{visible .GroupsClaim}}</dd></div>{{end}}{{end}}</dl></section>{{end}}
+
+{{define "test"}}<section class="sub" aria-labelledby="test"><h2 id="test">Test</h2>
+{{if .Down}}<div class="notice t-stop" role="alert">{{template "icon" "alert"}}<div><strong>Connection to {{.Title}} failed</strong><p>Try again later</p></div></div>{{end}}
+<form class="find-line" method="post" action="{{.Address}}" novalidate data-long{{if .Username}} data-answered{{end}}><div class="field"><label for="username">Username</label><input class="input" id="username" name="username" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="255" value="{{.Username}}"{{if .Error}} aria-invalid="true" aria-describedby="username-error"{{end}}{{if and (or .Username .Error .InUse) (not .Ask)}} autofocus{{end}}></div>
+<button class="btn btn-primary" type="submit"><span>Look up</span><span hidden>{{template "icon" "busy"}}Looking up</span></button>{{with .Error}}<span class="error" id="username-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<p class="vh" role="status"></p></form></section>
+{{if .Reset}}<div class="notice t-ok" role="status">{{template "icon" "tick"}}<div><strong>Failed sign-ins reset</strong><p>After another wrong password, the sign-in page can still show the old waiting time</p></div></div>{{end}}
+{{if .Found}}{{template "found" .}}{{end}}{{end}}
+
+{{define "found"}}{{$page := .}}{{with .Found}}<section class="sub" aria-labelledby="found"><h2 id="found">{{visible $page.Who.Name}}</h2>
+{{with $page.Out}}<div class="notice t-wait">{{template "icon" "warn"}}<div>{{template "locked-out" .}}
+<form method="post" action="{{$page.Address}}"><input type="hidden" name="username" value="{{$page.Username}}"><button class="btn" id="reset" type="submit" name="ask" value="reset"{{if not $page.Ask}} data-opens="ask-reset"{{end}}>Reset</button></form></div></div>
+{{template "ask-reset" $page}}{{end}}
+{{if .OwnPolicy}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>A separate password policy applies to this user</strong><p>The directory can lock the account after fewer failed sign-ins</p></div></div>{{end}}
+<dl class="facts">{{if or .Problems (not $page.Out)}}<div><dt>State</dt><dd>{{range .Problems}}{{template "problem" .}}
+{{if eq . "blocked"}}{{with $page.Found.BlockedBy}}<small>Same email address as the blocked user <a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}</small>{{end}}
+{{else if eq . "password_change_required"}}<small>Not possible in Packstation</small>
+{{else if eq . "directory_copy"}}<small>To keep all roles, run this on the host, then restart Packstation:</small>{{template "move" $page}}
+{{else if eq . "previous_directory_group"}}<small>{{visible $page.Found.Previous}}<br>Exclude it with <span class="value">groupBaseDn</span> or <span class="value">groupFilter</span> in the configuration file</small>{{end}}
+{{else}}<span class="state t-ok">{{template "icon" "tick"}}Active</span>{{end}}</dd></div>{{end}}
+<div><dt>Email</dt><dd>{{range .Emails}}<span class="line">{{visible .}}</span>{{else}}<span class="state t-wait">{{template "icon" "warn"}}None</span>{{end}}</dd></div>
+<div><dt>User</dt><dd>{{with .User}}<a href="{{.}}">Show user</a>{{else}}<span class="muted">Has never signed in</span>{{end}}</dd></div>
+<div><dt>Entry</dt><dd class="value">{{visible .Entry}}</dd></div>
+<div><dt>ID</dt><dd class="value">{{visible .ID}}</dd></div></dl>
+{{if .Groups}}<table class="table"><caption class="vh">Groups</caption><thead><tr><th scope="col">Group</th><th scope="col" class="w-sides">Role</th></tr></thead><tbody>
+{{range .Groups}}<tr><td>{{if .Address}}<a class="name" href="{{.Address}}">{{.Title}}</a>{{else}}<span class="name">{{.Title}}</span>{{end}}{{with .Place}}<small class="value">{{visible .}}</small>{{end}}</td>
+<td data-label="Role">{{if not .Added}}<span class="muted">Group not added</span>{{else if .Held}}<span>{{.Held}}</span>{{else}}<span class="muted">None</span>{{end}}</td></tr>
+{{end}}</tbody></table>{{if .More}}<p class="help">Only the first {{len .Groups}} groups are shown</p>{{end}}{{else}}<p class="muted">No groups</p>{{end}}</section>{{end}}{{end}}
+
+{{define "problem"}}{{if eq . "disabled"}}<span class="state t-stop">{{template "icon" "slash"}}Disabled in the directory</span>
+{{- else if eq . "expired"}}<span class="state t-stop">{{template "icon" "slash"}}Expired in the directory</span>
+{{- else if eq . "password_change_required"}}<span class="state t-wait">{{template "icon" "clock"}}Password change required</span>
+{{- else if eq . "blocked"}}<span class="state t-stop">{{template "icon" "slash"}}Blocked in Packstation</span>
+{{- else if eq . "directory_copy"}}<span class="state t-stop">{{template "icon" "slash"}}Nobody can sign in: copy of the previous directory</span>
+{{- else if eq . "previous_directory_group"}}<span class="state t-stop">{{template "icon" "slash"}}Cannot sign in: in a group of the previous directory</span>
+{{- else}}<span class="state t-stop">{{template "icon" "slash"}}{{visible .}}</span>{{end}}{{end}}
+
+{{define "ask-reset"}}<dialog{{if .Ask}} open id="question" data-from="reset"{{else}} id="ask-reset"{{end}} aria-labelledby="question-h"><form class="stack" method="post" action="{{.Address}}/reset"><input type="hidden" name="username" value="{{.Username}}"><input type="hidden" name="id" value="{{.Found.ID}}">
+{{template "reset-text" .Question}}{{if .Running}}{{template "reset-running"}}{{end}}
+<div class="row"><button class="btn btn-primary" type="submit"{{if .Running}} aria-describedby="reset-error"{{end}} autofocus>Reset</button><a class="btn" href="{{.Address}}" data-close>Back</a></div></form></dialog>{{end}}

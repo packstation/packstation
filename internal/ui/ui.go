@@ -153,6 +153,10 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /workers/new", u.page(u.addWorker))
 	mux.HandleFunc("POST /workers/{id}/token", u.page(u.renewJoinToken))
 	mux.HandleFunc("POST /workers/{id}/remove", u.page(u.removeWorker))
+	mux.HandleFunc("GET "+sourcesPath, u.page(u.showSources))
+	mux.HandleFunc("GET "+sourcesPath+"/{kind}/{id}", u.page(u.showSource))
+	mux.HandleFunc("POST "+sourcesPath+"/{kind}/{id}", u.page(u.testSource))
+	mux.HandleFunc("POST "+sourcesPath+"/{kind}/{id}/reset", u.page(u.resetTested))
 	mux.HandleFunc("GET /restore", u.page(u.askRestored))
 	mux.HandleFunc("POST /restore", u.page(u.endRestore))
 	mux.HandleFunc("GET /sign-in/local", u.public(u.showSignIn))
@@ -201,6 +205,8 @@ func (u *ui) parse() map[string]*template.Template {
 		"asset":   func(name string) string { return u.assets + name },
 		"day":     u.day,
 		"until":   u.until,
+		"stamp":   u.stamp,
+		"lasts":   func(seconds int64) string { return period(time.Duration(seconds) * time.Second) },
 		"ended":   u.ended,
 		"clock":   func(t time.Time) string { return t.In(u.Zone).Format(time.TimeOnly) },
 		"facts":   func(e event) []fact { return e.Facts(u) },
@@ -267,6 +273,7 @@ type me struct {
 	Permissions []string `json:"permissions"`
 	Uploads     *uploads `json:"uploads_from"` // nil: of everyone, for those who release files
 	Restoring   bool     `json:"restoring"`    // restore mode is on
+	SignIn      bool     `json:"sign_in_problem"`
 }
 
 func (m *me) can(permission string) bool { return m.need(permission) == nil }
@@ -449,6 +456,7 @@ func all[T any](v *visit, path string) ([]T, error) {
 type link struct {
 	Name, Path string
 	Current    bool
+	Problem    bool // something needs an admin
 
 	needs string // the permission
 }
@@ -514,6 +522,7 @@ func (v *visit) administration() []section {
 		link{Name: approvalForm.Title, Path: approvalForm.Path, needs: "forms:manage"})
 	add("System",
 		link{Name: "Workers", Path: "/workers", needs: "components:manage"},
+		link{Name: "Sign-in", Path: sourcesPath, Problem: v.me.SignIn, needs: "access:manage"},
 		link{Name: "Audit", Path: "/audit", needs: "audit:read"})
 	for _, s := range all {
 		for i := range s.Links {

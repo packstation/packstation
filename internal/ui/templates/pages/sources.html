@@ -1,0 +1,7 @@
+{{define "content"}}<div class="page-head"><div><h1>Sign-in</h1><p class="muted">Set in the configuration file</p></div></div>
+<table class="table"><caption class="vh">Where users come from</caption>
+<thead><tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Users</th></tr></thead><tbody>
+{{range .Page}}<tr><td>{{if .Address}}<a class="name" href="{{.Address}}">{{.Title}}</a>{{else}}<span class="name">{{.Title}}</span>{{end}}<small>{{.What}}</small></td>
+<td data-label="State"><span>{{template "state" .Condition}}{{with .Why}}<small>{{.}}</small>{{end}}{{if and .Since (not .InUse)}}<small>Since {{stamp .Since}}</small>{{end}}{{if .NoEmail}}<small class="t-wait">No email addresses</small>{{end}}</span></td>
+<td data-label="Users"><span class="value">{{.Users}}</span></td></tr>
+{{end}}</tbody></table>{{end}}

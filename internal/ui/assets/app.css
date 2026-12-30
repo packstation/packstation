@@ -400,9 +400,18 @@ html:has(.release) { scroll-padding-bottom: 9rem; }
 @media (hover: hover) { .tabs a:hover { color: var(--color-ink); } }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) min(20rem, 34%); gap: var(--space-xl); align-items: start; }
 .sub { display: grid; gap: var(--space-sm); }
+.tested { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
+.tested .find-line { margin-bottom: 0; }
+.tested dd .state { display: flex; align-items: start; white-space: normal; }
+.tested dd .icon { flex: none; margin-top: 2px; }
+.tested dd .state ~ :is(small, .token, .btn) { margin-inline-start: calc(16px + var(--space-xs)); }
+.tested dd .token { margin-block: var(--space-2xs) var(--space-xs); }
+.tested dd .btn { margin-bottom: var(--space-xs); }
 .panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); padding: var(--space-lg); background: var(--color-paper-2); border: 1px solid var(--color-rule); }
 .panel .facts { margin: 0; }
 .panel .facts div { display: block; }
+.panel .facts dt { width: auto; }
+@media (min-width: 40.01rem) { .panel.wide .facts div { display: flex; } .panel.wide .facts dt { width: 11.5rem; } }
 .panel ul { margin: 0; padding: 0; list-style: none; gap: var(--space-sm); }
 .panel + .panel { margin-top: var(--space-lg); }
 .panel + .help { margin-top: var(--space-md); }
@@ -576,6 +585,7 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 }
 .side > div, .pick nav > div { display: grid; gap: 2px; align-content: start; }
 .side > div + div { margin-top: var(--space-lg); }
+.side .t-wait .icon, .pick .t-wait .icon { display: block; margin-inline-start: var(--space-xs); }
 .nav-head { padding: 0 var(--space-sm) var(--space-2xs); font-size: var(--text-xs); color: var(--color-muted); }
 /* On a small screen the menu of the administration is a line that opens. */
 .pick { display: none; }

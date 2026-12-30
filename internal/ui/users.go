@@ -442,12 +442,15 @@ type otherPage struct {
 	Reset   bool
 	Self    bool
 
-	Until   string // while failed sign-ins limit where this user can sign in
-	Later   bool   // Until is not today
-	Running bool   // not reset, because a sign-in is running
+	Out     *lockedOut // while failed sign-ins limit where this user can sign in
+	Running bool       // not reset, because a sign-in is running
+	Never   bool       // the directory never locks an account
 }
 
 func (p otherPage) Address() string { return userAddress(p.ID) }
+
+// Question is the one before the reset.
+func (p otherPage) Question() resetQuestion { return resetQuestion{p.person, !p.Never} }
 
 // showOther shows a user who is not a local user.
 func (u *ui) showOther(v *visit) error { return u.drawOther(v, false) }
@@ -462,9 +465,15 @@ func (u *ui) drawOther(v *visit, running bool) error {
 	}
 	q, status := v.r.URL.Query(), http.StatusOK
 	page := otherPage{person: a.User, blocking: a.blocking, Access: a, Block: q.Has("block") && !a.Blocked, Unblock: q.Has("unblock") && a.Blocked && !a.OnHost(), Self: a.User.ID == v.me.ID}
-	if f := a.Failed; f != nil && f.SignIn != "possible" && !a.Blocked {
-		page.Until, page.Later = u.at(f.Until, u.Now())+f.Until.In(u.Zone).Format(" MST"), u.day(f.Until) != u.day(u.Now())
+	if page.Out = u.lockedOut(a.Failed); page.Out != nil && !a.Blocked {
 		page.Reset, page.Running = running || q.Has("reset"), running
+		if page.Reset {
+			all, err := v.sources()
+			if err != nil {
+				return err
+			}
+			page.Never = slices.ContainsFunc(all, func(s signInSource) bool { return s.Source != nil && *s.Source == a.User.Source.ID && !s.CanLock() })
+		}
 	}
 	if page.Running {
 		status = http.StatusConflict
