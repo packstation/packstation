@@ -1,11 +1,11 @@
 {{define "content"}}{{with .Page}}{{template "parcels" .}}
 {{template "search" .}}
-{{if .Files}}<table class="table rows" data-live><caption class="vh">Your uploads, newest first</caption>
+{{if .Files}}{{template "zone"}}<table class="table rows" data-live><caption class="vh">Your uploads, newest first</caption>
 <thead><tr><th scope="col" class="w-file">File</th><th scope="col" class="w-reason">State</th><th scope="col">For</th><th scope="col" class="w-mid end">Uploaded</th></tr></thead><tbody>
 {{range .Files}}<tr><td><a class="row-link" href="{{.Address}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a>{{with .Size}}<small class="value">{{.}}</small>{{end}}</td>
 <td data-label="State"><span>{{template "state" .Condition}}{{with .Reason}}<small>{{visible .}}</small>{{end}}</span></td>
 <td{{if .For}} data-label="For"{{end}}>{{.For}}</td>
 <td class="end" data-label="Uploaded"><span class="value">{{at .CreatedAt}}</span></td></tr>
-{{end}}</tbody></table>{{template "zone"}}
+{{end}}</tbody></table>
 {{else}}<div class="blank"><h2>{{if .Limited}}Nothing found{{else if .ToMore}}No current files{{else}}No files yet{{end}}</h2></div>{{end}}
 {{template "turn" .}}{{end}}{{end}}

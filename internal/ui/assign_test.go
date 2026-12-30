@@ -376,6 +376,7 @@ func TestSeveralRolesOnThePage(t *testing.T) {
 	has(t, "page", text(page), "Auditor Reads the audit trail Not limited", "Desk See all files, Release files, Change the policy, Read the audit events Service accounts can't release files Not limited: Change the policy, Read the audit events",
 		"Own uploads Releases own uploads without a second review Not limited: for every role that can release files Already assigned, Will be revoked Automatic releases",
 		"Last day for all chosen roles , optional", "Night shift Rejects files See all files, Reject files")
+	hasNot(t, "the warning is below the name", page.Body.String(), `</svg>Own uploads`, `</svg>Automatic releases`)
 	has(t, "nobody is chosen", page.Body.String(), `data-given="own" hidden>`, `data-given="auto" hidden>`)
 	if n := strings.Count(page.Body.String(), `name="own"`); n != 1 {
 		t.Errorf("%d ticks for own uploads", n)

@@ -85,7 +85,7 @@ func TestWorkerQuestions(t *testing.T) {
 		if !strings.Contains(page.Body.String(), "<dialog") {
 			return ""
 		}
-		all, _, _ := strings.Cut(text(page), " Workers Name") // the table follows
+		all, _, _ := strings.Cut(text(page), " Times in ") // the table follows
 		return strings.TrimPrefix(all, "Workers Add a worker ")
 	}
 	one := wrk("cmp_1", "a", "clamav yara", "")
