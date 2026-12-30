@@ -13,7 +13,7 @@ Requires the `auditor` or `admin` role.
 **With the API,** filter by user, action, filename or time:
 
 ```bash
-curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/events?filename=report' | jq
+curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/events?filename=report' | jq
 ```
 
 If an event is about another user, for example a new grant, `about` contains their current name. `users` does the same for all user IDs in `details`, for example those a file was released to. To read a single event, use `GET /api/v1/events/{id}`.

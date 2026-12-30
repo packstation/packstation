@@ -27,7 +27,7 @@ You need the `admin` role, the [internal port](configuration.md#internal-port) a
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8080/api/v1/components \
+  https://packstation.example.org/api/v1/components \
   -d '{"kind": "worker", "name": "scanner-1", "scanners": ["clamav"]}' | jq
 ```
 
@@ -225,7 +225,7 @@ Removing a worker doesn't invalidate its earlier results. Files that it scanned 
 2. **Get its ID** from the audit log:
 
    ```bash
-   curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/events?action=component.delete' \
+   curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/events?action=component.delete' \
      | jq '.items[] | {time, details}'
    ```
 
@@ -233,7 +233,7 @@ Removing a worker doesn't invalidate its earlier results. Files that it scanned 
 
    ```bash
    curl -s -H "Authorization: Bearer $token" \
-     "http://127.0.0.1:8080/api/v1/events?actor_id=$worker&action=submission.scan&since=2026-12-01T00:00:00Z&limit=200" \
+     "https://packstation.example.org/api/v1/events?actor_id=$worker&action=submission.scan&since=2026-12-01T00:00:00Z&limit=200" \
      | jq -r '.next_cursor, (.items[] | [.submission_id, .filename] | @tsv)'
    ```
 

@@ -50,7 +50,7 @@ Requires the `admin` role:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8080/api/v1/grants -d '{"role": "auditor", "group": "audit-team"}' | jq
+  https://packstation.example.org/api/v1/grants -d '{"role": "auditor", "group": "audit-team"}' | jq
 ```
 
 Group names are case-sensitive and must match the token. The grant applies from the next request. Set `expires_at` for a temporary grant.
@@ -62,8 +62,8 @@ Group names are case-sensitive and must match the token. The grant applies from 
 **With the API,** use the `id` from the user search:
 
 ```bash
-curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/users?q=ada' | jq
-curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/users/usr_7Qk2mX9aLr4T/access | jq
+curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/users?q=ada' | jq
+curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/users/usr_7Qk2mX9aLr4T/access | jq
 ```
 
 Both show the roles of a user and the grants they come from. The groups are those of the user's newest token. `groups_as_of` is the time it was issued. If the groups have changed in the identity provider since then, Packstation picks up the change with the user's next token. `limits` lists the [limits](#limit-a-releaser) and the permissions they apply to.
@@ -75,8 +75,8 @@ Both show the roles of a user and the grants they come from. The groups are thos
 Requires the `admin` role. List all users, most recently active first, or only the members of a group:
 
 ```bash
-curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/users?source=people' | jq
-curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/users?group=grp_3Pd8kV5wQx1B' | jq
+curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/users?source=people' | jq
+curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/users?group=grp_3Pd8kV5wQx1B' | jq
 ```
 
 | Field or parameter | Description |
@@ -94,7 +94,7 @@ By default, a releaser can view and release the files of all users. Set `uploads
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8080/api/v1/grants \
+  https://packstation.example.org/api/v1/grants \
   -d '{"role": "releaser", "group": "finance-leads", "uploads_from": {"groups": ["finance"]}}' | jq
 ```
 
@@ -122,14 +122,14 @@ Create a role if the default ones allow too much or too little. Requires the `ad
 1. **List the permissions.** `needs` lists the permissions that a role must have too.
 
     ```bash
-    curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/roles | jq .permissions
+    curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/roles | jq .permissions
     ```
 
 2. **Create the role.** The response contains its `id` and `version`.
 
     ```bash
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      http://127.0.0.1:8080/api/v1/roles \
+      https://packstation.example.org/api/v1/roles \
       -d '{"name": "Night shift", "description": "Rejects files", "permissions": ["submissions:read", "submissions:reject"]}' | jq
     ```
 
@@ -139,7 +139,7 @@ To change a role, send all three fields and the version you started from:
 
 ```bash
 curl -s -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  'http://127.0.0.1:8080/api/v1/roles/rol_4Tz8wK1nYb6R?replaces=1' \
+  'https://packstation.example.org/api/v1/roles/rol_4Tz8wK1nYb6R?replaces=1' \
   -d '{"name": "Night shift", "permissions": ["submissions:read", "submissions:reject", "submissions:retry"]}' | jq
 ```
 
@@ -176,7 +176,7 @@ Some identity providers send IDs instead of group names, for example Entra ID. G
 1. **Search for the group.** `q` is a part of its name with at least 2 characters.
 
     ```bash
-    curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/groups?q=5f0c' | jq
+    curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/groups?q=5f0c' | jq
     ```
 
     To list all groups, leave out `q`. Packstation adds a group when it is first used in a token or a grant. To add it earlier, send its `name` with `POST /api/v1/groups`.
@@ -185,7 +185,7 @@ Some identity providers send IDs instead of group names, for example Entra ID. G
 
     ```bash
     curl -s -X PATCH -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      http://127.0.0.1:8080/api/v1/groups/grp_3Pd8kV5wQx1B -d '{"display_name": "Research"}' | jq
+      https://packstation.example.org/api/v1/groups/grp_3Pd8kV5wQx1B -d '{"display_name": "Research"}' | jq
     ```
 
 Search results contain `seen`. It is `false` if the group was never part of a token. In this case, check the name for typos.
@@ -211,7 +211,7 @@ Each display name can exist only once. If the name of a group is taken, Packstat
 1. **Search for the group:**
 
     ```bash
-    curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/directory-groups?source=default&q=lab' | jq
+    curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/directory-groups?source=default&q=lab' | jq
     ```
 
     The response contains up to 200 groups. If `more` is `true`, use a longer search text.
@@ -220,7 +220,7 @@ Each display name can exist only once. If the name of a group is taken, Packstat
 
     ```bash
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      http://127.0.0.1:8080/api/v1/groups -d '{"name": "ldap:6f1c2b9e-0d54-4a7b-9b0e-5a4c1f7e2d30", "display_name": "Lab operators"}' | jq
+      https://packstation.example.org/api/v1/groups -d '{"name": "ldap:6f1c2b9e-0d54-4a7b-9b0e-5a4c1f7e2d30", "display_name": "Lab operators"}' | jq
     ```
 
 ## Packstation groups
@@ -235,14 +235,14 @@ If you cannot change the groups of your identity provider, create a group in Pac
 
     ```bash
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      http://127.0.0.1:8080/api/v1/groups -d '{"name": "local:finance-releasers", "display_name": "Finance releasers"}' | jq
+      https://packstation.example.org/api/v1/groups -d '{"name": "local:finance-releasers", "display_name": "Finance releasers"}' | jq
     ```
 
 2. **Add members.** A member is a `user_id` or a `group` of your identity provider.
 
     ```bash
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      http://127.0.0.1:8080/api/v1/groups/grp_3Pd8kV5wQx1B/members -d '{"group": "finance"}' | jq
+      https://packstation.example.org/api/v1/groups/grp_3Pd8kV5wQx1B/members -d '{"group": "finance"}' | jq
     ```
 
 3. **Grant a role** to `local:finance-releasers`, as for any other group.
@@ -263,7 +263,7 @@ With [several identity providers](sign-in.md#several-identity-providers), the `e
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8080/api/v1/grants -d '{"role": "submitter", "user_id": "usr_7Qk2mX9aLr4T"}' | jq
+  https://packstation.example.org/api/v1/grants -d '{"role": "submitter", "user_id": "usr_7Qk2mX9aLr4T"}' | jq
 ```
 
 You can also add it to a [Packstation group](#packstation-groups). It is not part of `local:everyone`.
