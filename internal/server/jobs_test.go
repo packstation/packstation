@@ -1007,7 +1007,12 @@ func TestEndOfADownload(t *testing.T) {
 			defer tr.CloseIdleConnections()
 			for range 10 { // on a busy computer, the job can end before the download begins, and then the next one is taken
 				p.file(bytes.Repeat([]byte("a"), 20*filePart), "clamav")
-				path, _ := w.take(200)
+				a := w.send(w.cert, "POST", jobs, `{"scanners":[{"name":"clamav","works":true,"signature_time":"`+signed(0)+`"}]}`)
+				if a.Code == http.StatusConflict && text(a, "code") == "not_held" { // it ended before the answer
+					continue
+				}
+				expect(t, "take a job", a, 200, "")
+				path := fmt.Sprintf("%s/%s/attempts/%v", jobs, text(a, "job_id"), a.body["attempt"])
 				start := time.Now()
 				late := make(chan struct{})
 				go func() {
