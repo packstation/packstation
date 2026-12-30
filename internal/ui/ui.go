@@ -127,6 +127,8 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /access/users/new", u.page(u.createUser))
 	mux.HandleFunc("GET /access/users/{id}", u.page(u.showUser))
 	mux.HandleFunc("GET /access/users/{id}/edit", u.page(u.showUserChange))
+	mux.HandleFunc("GET /access/users/{id}/groups", u.page(u.showJoining))
+	mux.HandleFunc("POST /access/users/{id}/groups", u.page(u.join))
 	mux.HandleFunc("POST /access/users/{id}/edit", u.page(u.changeUser))
 	mux.HandleFunc("POST /access/users/{id}/code", u.page(u.renewCode))
 	mux.HandleFunc("POST /access/users/{id}/block", u.page(u.blockUser(true)))
@@ -215,6 +217,7 @@ func (u *ui) parse() map[string]*template.Template {
 		"clock":   func(t time.Time) string { return t.In(u.Zone).Format(time.TimeOnly) },
 		"facts":   func(e event) []fact { return e.Facts(u) },
 		"visible": visible,
+		"lower":   func(s string) string { return strings.ToLower(s[:1]) + s[1:] },
 		"zone":    u.Zone.String,
 		"at":      u.at,
 		"fours":   fours,

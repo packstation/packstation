@@ -11,15 +11,15 @@
 <div class="notice t-wait">{{template "icon" "warn"}}<div><strong>You lose the role Admin</strong></div></div>{{end}}
 <div class="row"><button class="btn btn-stop" type="submit">Remove</button><a class="btn" href="{{$.Page.Back}}#{{.ID}}" data-close autofocus>Keep</a></div></form></dialog>{{end}}
 <div class="split"><section class="sub" aria-labelledby="members"><h2 id="members">Members</h2>
-{{if .Local}}<form class="adding" method="post" action="{{.Address}}/members" novalidate>{{template "picker" .Add}}
+{{if .Local}}{{with .Partly}}{{template "partly" .}}{{end}}<form class="adding" method="post" action="{{.Address}}/members" novalidate>{{template "picker" .Add}}
 <p class="help">New members can also download files already released to this group</p><button class="btn" type="submit">Add</button></form>
-{{with .Added}}<div class="notice t-ok" role="status">{{template "icon" "tick"}}<div><strong>Added: <a href="#{{.ID}}">{{.Name}}</a></strong></div></div>{{end}}
+{{template "all-saved" .Done}}
 {{template "search" .}}
 {{if .Members}}<table class="table"><caption class="vh">Members</caption><thead class="vh"><tr><th scope="col">Member</th><th scope="col" class="w-act">Action</th></tr></thead><tbody>
-{{range $row := .Members}}<tr id="{{.ID}}"{{with $.Page.Added}}{{if eq .ID $row.ID}} class="new"{{end}}{{end}}>{{with .User}}<td><span class="who">{{template "icon" "person"}}<span><a class="name" href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{with .Email}}<small>{{visible .}}</small>{{end}}</span></span></td>{{end}}{{with .Group}}<td><span class="who">{{template "icon" "group"}}<span><span class="name">{{.Title}}</span><small>Directory group</small>{{if .Named}}<small class="value">{{visible .Name}}</small>{{end}}</span></span></td>{{end}}
+{{range $row := .Members}}<tr id="{{.ID}}"{{if $.Page.Marked $row}} class="new"{{end}}>{{with .User}}<td><span class="who">{{template "icon" "person"}}<span><a class="name" href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{with .Email}}<small>{{visible .}}</small>{{end}}</span></span></td>{{end}}{{with .Group}}<td><span class="who">{{template "icon" "group"}}<span><span class="name">{{.Title}}</span><small>Directory group</small>{{if .Named}}<small class="value">{{visible .Name}}</small>{{end}}</span></span></td>{{end}}
 <td class="end"><a data-asks class="btn away" href="{{$.Page.With "remove" .ID}}" aria-label="{{template "removes" .}}" title="{{template "removes" .}}">{{template "icon" "bin"}}</a></td></tr>
 {{end}}</tbody></table>{{template "turn" .}}{{else}}<p class="muted">{{if .Search}}Nothing found{{else}}None{{end}}</p>{{end}}
-{{else}}<p class="muted">{{with .From}}From {{.}}, as of the last use by each person{{else}}From single sign-on, as of the last sign-in of each person{{end}}</p>
+{{else}}<p class="muted">{{with .From}}Members are managed in {{.}}, not here. This list is as of the last use by each person.{{else}}Members are managed in single sign-on, not here. This list is as of the last sign-in of each person.{{end}}</p>
 {{template "search" .}}
 {{if .People}}<table class="table"><caption class="vh">Members</caption><thead><tr><th scope="col">Name</th><th scope="col" class="w-time">Last used</th></tr></thead><tbody>
 {{range .People}}<tr><td><span class="who">{{template "icon" "person"}}<span><a class="name" href="{{.Address}}">{{visible .Name}}</a>{{template "mark" .}}{{with .Email}}<small>{{visible .}}</small>{{end}}</span></span></td>

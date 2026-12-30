@@ -118,13 +118,13 @@ func TestDirectoryGroups(t *testing.T) {
 	has(t, "list", text(w), "Add from Lab &lt;b&gt; Add a group", "Added: Lab operators and 3 more", "Lab operators ldap:2 None From Lab &lt;b&gt;", "ops Never seen in a sign-in None From single sign-on")
 	hasNot(t, "list", text(w), "ldap:2 Never seen")
 	page := text(ask(h, "GET", "/access/groups/grp_7"))
-	has(t, "group", page, "From Lab &lt;b&gt;, as of the last use by each person")
+	has(t, "group", page, "Members are managed in Lab &lt;b&gt;, not here. This list is as of the last use by each person.")
 	hasNot(t, "group", page, "Never seen", "typing error")
 
 	delete(answers, signInWays) // turned off
 	h, _, _ = newUI(t, answers)
 	has(t, "off", text(ask(h, "GET", "/access/groups")), "ldap:2 None From the directory")
-	has(t, "off", text(ask(h, "GET", "/access/groups/grp_7")), "From the directory, as of")
+	has(t, "off", text(ask(h, "GET", "/access/groups/grp_7")), "Members are managed in the directory, not here.")
 	hasNot(t, "off", ask(h, "GET", "/access/groups").Body.String(), directoryPath)
 }
 

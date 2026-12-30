@@ -346,6 +346,7 @@ type userAccess struct {
 	Events string      `json:"-"` // what they did, empty: this person cannot read it
 	Revoke *revocation `json:"-"` // the question
 	Given  *allSaved   `json:"-"` // after Assign Role
+	Joined *allSaved   `json:"-"` // groups that they were just added to
 }
 
 // attempts are the failed sign-ins of a user of the directory.
@@ -367,6 +368,7 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 	if err := v.call(http.MethodGet, "/api/v1/users/"+url.PathEscape(id)+"/access", nil, &a); err != nil {
 		return a, err
 	}
+	a.Joined = v.joined(a.Groups)
 	a.Looked = v.DirectoryName != "" && v.IsDirectory(a.User.Source.ID)
 	if err := v.named(a.Grants); err != nil {
 		return a, err

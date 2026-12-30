@@ -28,6 +28,7 @@ for (const menu of document.querySelectorAll('.menu, .pick')) {
 }
 
 // The Back link of a file, a user, a group or a service account leads to the list that the person came from, with its search. If that is not known, it stays as it is.
+// It also stays on a page below, such as Add to Group, where it leads to the user.
 const backLink = document.querySelector('a.back'), fileOf = location.pathname.match(/^\/(files\/sub|received\/[a-z]{3}|access\/(users|groups|accounts)\/[a-z]{3})_[^/]+/)?.[0];
 const lists = [[/^\/queue(\/(retry|paused|all))?$/, 'Shipments'], [/^\/(files|downloads)$/, 'My Parcels'], [/^\/audit$/, 'Audit'], [/^\/access\/users$/, 'Users'], [/^\/access\/groups$/, 'Groups'], [/^\/access\/accounts$/, 'Service accounts']];
 const listAt = (address) => {
@@ -40,8 +41,8 @@ try {
   if (backLink && fileOf) {
     const last = listAt(document.referrer), before = JSON.parse(sessionStorage.getItem('list')), known = before?.file === fileOf && before;
     const from = known && (!last || last.events) ? known : last; // after a button, the page before is the file itself
-    if (from) {
-      sessionStorage.setItem('list', JSON.stringify(from));
+    if (from) sessionStorage.setItem('list', JSON.stringify(from));
+    if (from && backLink.getAttribute('href') !== fileOf) {
       backLink.href = from.to;
       backLink.lastChild.data = from.name;
       const places = [...document.querySelectorAll('.nav a')]; // the place in the head is that of the list
