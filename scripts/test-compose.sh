@@ -51,6 +51,7 @@ cleanup() {
   for n in $workers; do
     w "$n" down -v -t 1 >/dev/null 2>&1 || echo "cannot remove the containers of $name-worker-$n" >&2
   done
+  [ ! -d "$dir/install/site" ] || (cd "$dir/install/site" && COMPOSE_PROJECT_NAME=$name-install "${compose[@]}" down -v -t 1 >/dev/null 2>&1) || true
   c down -v -t 1 >/dev/null 2>&1 || echo "cannot remove the containers of $name" >&2
   "$ENGINE" rmi "localhost/scanner-clamav:$name" >/dev/null 2>&1 || true
   [ -z "$service" ] || kill "$service"
@@ -205,3 +206,22 @@ c up -d clamav
 [ "$(container clamav)" != "$before" ] || fail "ClamAV goes on with the old version of scanner-clamav"
 echo "ok    ClamAV starts again with a new image of scanner-clamav"
 diff -r "$root/deploy" "$dir/deploy" || fail "the test has changed a file that an update replaces"
+
+# With the join token of install.sh, the worker joins. ClamAV has no part in that.
+c stop -t 1 >/dev/null
+(
+  mkdir "$dir/bin"
+  printf '#!/bin/sh\nshift\nexec %s --progress quiet "$@"\n' "${compose[*]}" >"$dir/bin/docker"
+  chmod 755 "$dir/bin/docker"
+  export COMPOSE_PROJECT_NAME=$name-install PATH=$dir/bin:$PATH
+  installs
+  docker compose up -d --no-deps --wait database
+  docker compose up -d --no-deps central gate worker
+  for _ in {1..60}; do
+    found=$(docker compose exec -T database psql -At packstation -c "SELECT count(*) FROM components WHERE name = 'scanner-1' AND joined_at IS NOT NULL")
+    [ "$found" = 0 ] || break
+    sleep 0.5
+  done
+  [ "$found" = 1 ] || fail "the worker does not join: $(docker compose logs worker 2>&1 | tail -3)"
+)
+echo "ok    install.sh sets up Packstation once, and the worker joins"

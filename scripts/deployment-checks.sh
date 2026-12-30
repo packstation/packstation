@@ -35,6 +35,47 @@ TEXT
   url=https://localhost:$port
 }
 
+# install.sh as in the guide, in a directory of its own. The caller sets the names of the containers, and starts them afterwards.
+installs() { # options
+  mkdir "$dir/install"
+  cp -r "$root/deploy" "$dir/install/deploy"
+  cd "$dir/install"
+  local try=(deploy/install.sh --host Packstation.test --certificate "$dir/site/secrets/tls/tls.crt" --key "$dir/site/secrets/tls/tls.key" "$@")
+  chmod o-r deploy/compose/postgres/pg_hba.conf
+  ! "${try[@]}" --image "$IMAGE" >out 2>&1 || fail "install.sh goes on with files that the containers cannot read"
+  grep -q "chmod -R a+rX deploy" out && [ ! -e site ] || fail "install.sh does not say how to make the files readable: $(cat out)"
+  chmod o+r deploy/compose/postgres/pg_hba.conf
+  ! "${try[@]}" --image localhost/packstation:none >out 2>&1 || fail "install.sh accepts an image that does not exist"
+  grep -q 'run the same command again' out || fail "install.sh does not say how to go on: $(cat out)"
+  [ ! -e site ] || fail "install.sh leaves a part of site after an error"
+  "${try[@]}" --image "$IMAGE" >out || fail "install.sh: $(cat out)"
+  [ "$(grep -c '^setup code: ' out)" = 1 ] || fail "install.sh shows no setup code"
+  ! grep -q pkj_ out || fail "install.sh shows the join token"
+  ! grep -rqF "$(sed -n 's/^setup code: //p' out)" site || fail "install.sh saves the setup code"
+  grep -q '^pkj_' site/secrets/worker/join-token || fail "install.sh saves no join token"
+  [ "$(stat -c %a site site/secrets site/secrets/tls/tls.key site/secrets/worker/join-token | paste -sd' ')" = '755 700 644 644' ] || fail "the permissions of site are wrong"
+  cmp site/secrets/tls/tls.key "$dir/site/secrets/tls/tls.key"
+  grep -q 'publicUrl: https://packstation.test$' site/packstation.yaml || fail "install.sh does not set the host name"
+  find site -type f -exec sha256sum {} + | sort >before
+  ! "${try[@]}" --image "$IMAGE" >out 2>&1 || fail "install.sh runs a second time"
+  find site -type f -exec sha256sum {} + | sort | cmp - before || fail "a second install.sh changes site"
+
+  # From another directory, with the same names: not next to the containers, and not into the database that they leave.
+  mkdir "$dir/install-again"
+  cp -r deploy "$dir/install-again/deploy"
+  try[0]=$dir/install-again/deploy/install.sh
+  ! "${try[@]}" --image "$IMAGE" >out 2>&1 || fail "install.sh sets up a second installation on the same host"
+  grep -q 'already has containers' out || fail "install.sh does not say that Packstation is there: $(cat out)"
+  case " $* " in
+    *' --kube-play '*) deploy/kube/play.sh down ;;
+    *) (cd site && docker compose down) ;;
+  esac
+  ! "${try[@]}" --image "$IMAGE" >out 2>&1 || fail "install.sh uses a database that has an admin"
+  grep -q 'The database already has an admin' out || fail "install.sh does not say what to do with the old database: $(cat out)"
+  [ ! -e "$dir/install-again/site" ] || fail "install.sh leaves a site that does not work"
+  cd site
+}
+
 setting() { # name, value. Changes it in the file .env.
   sed -i "/^$1=/d" .env
   echo "$1=$2" >>.env
