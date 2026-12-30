@@ -10,8 +10,10 @@ import (
 	"io"
 	"net"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -409,13 +411,22 @@ func TestTimeIsOver(t *testing.T) {
 	}
 }
 
-// fake is a scanner that answers with judge for each file.
+// fake is a scanner without its own tests that answers with judge for each file.
 func fake(t *testing.T, judge func(file []byte) string) *Engine {
+	t.Helper()
+	return fakeWithTests(t, func() string { return "HTTP/1.1 404 No\r\n\r\n" }, judge)
+}
+
+func fakeWithTests(t *testing.T, tests func() string, judge func(file []byte) string) *Engine {
 	t.Helper()
 	e := raw(t, func(c net.Conn, r *bufio.Reader) {
 		head, file := request(r, everything)
 		if strings.HasPrefix(head, "GET "+nowhere+" ") {
 			_, _ = io.WriteString(c, "HTTP/1.1 404 Not Found\r\n\r\n")
+			return
+		}
+		if strings.HasPrefix(head, "GET /v1/tests HTTP/1.1\r\n") {
+			_, _ = io.WriteString(c, tests())
 			return
 		}
 		_, _ = io.WriteString(c, judge(file))
@@ -438,7 +449,7 @@ func TestUnknownAddress(t *testing.T) {
 	} {
 		e := says(t, answer)
 		e.checked = time.Time{}
-		if err := e.Check(t.Context()); err == nil || !strings.Contains(err.Error(), want) || !e.checked.IsZero() {
+		if _, err := e.Check(t.Context()); err == nil || !strings.Contains(err.Error(), want) || !e.checked.IsZero() {
 			t.Errorf("%q: %v, want %q", answer, err, want)
 		}
 	}
@@ -511,14 +522,218 @@ func TestTheTest(t *testing.T) {
 	} {
 		for what, want := range map[string]string{"check": tt.check, "test": tt.test} {
 			e := fake(t, tt.judge)
-			run := map[string]func(context.Context) error{"check": e.Check, "test": e.Test}[what]
-			if err := run(t.Context()); (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {
+			run := map[string]func(context.Context) (scanner.Tested, error){"check": e.Check, "test": e.Test}[what]
+			tested, err := run(t.Context())
+			if (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {
 				t.Errorf("%s, %s: %v", name, what, err)
+			}
+			if tested != (scanner.Tested{Malware: err == nil}) {
+				t.Errorf("%s, %s: %+v", name, what, tested)
 			}
 			if checked := !e.checked.IsZero(); checked != (tt.check == "") {
 				t.Errorf("%s, %s: checked is %v", name, what, checked)
 			}
 		}
+	}
+}
+
+// own returns the answer with the own tests of a scanner: pairs of a content and its verdict.
+func own(pairs ...string) string {
+	type test struct {
+		Name    string `json:"name"`
+		Content []byte `json:"content"`
+		Verdict string `json:"verdict"`
+	}
+	all := []test{}
+	for pair := range slices.Chunk(pairs, 2) {
+		all = append(all, test{"file " + strconv.Itoa(len(all)+1), []byte(pair[0]), pair[1]})
+	}
+	body, _ := json.Marshal(map[string]any{"tests": all})
+	return ok(string(body))
+}
+
+// judgeSecrets looks for a word and not for malware.
+func judgeSecrets(file []byte) string {
+	switch {
+	case bytes.Contains(file, []byte("PK\x03\x04")):
+		return result("UNKNOWN", len(file))
+	case bytes.Contains(file, []byte("SECRET")):
+		return result("SUSPICIOUS", len(file))
+	}
+	return result("CLEAN", len(file))
+}
+
+// A scanner that passes must really scan, also with files that it has chosen itself.
+func TestOwnTests(t *testing.T) {
+	good := own("a SECRET", "SUSPICIOUS", "a text", "CLEAN")
+	zipped := func(file []byte) bool { return bytes.HasPrefix(file, []byte("PK\x03\x04")) }
+	locked := func(file []byte) bool { return zipped(file) && file[6]&1 == 1 }
+	virus := func(file []byte) bool { return bytes.Equal(file, testVirus()) }
+	instead := func(is func([]byte) bool, answer func(size int) string) func([]byte) string {
+		return func(file []byte) string {
+			if is(file) {
+				return answer(len(file))
+			}
+			return judgeSecrets(file)
+		}
+	}
+	says := func(verdict string) func(int) string { return func(size int) string { return result(verdict, size) } }
+	all := func([]byte) bool { return true }
+	for name, tt := range map[string]struct {
+		tests   string
+		judge   func([]byte) string
+		malware bool
+		want    string // what the error has. Empty: there is none.
+	}{
+		"right":               {good, judgeSecrets, false, ""},
+		"finds malware too":   {good, instead(virus, says("MALICIOUS")), true, ""},
+		"not sure about it":   {good, instead(virus, says("SUSPICIOUS")), false, ""},
+		"an error for EICAR":  {good, instead(virus, func(int) string { return "HTTP/1.1 500 No\r\n\r\n" }), false, ""},
+		"EICAR ends it":       {good, instead(virus, func(int) string { return "" }), false, ""},
+		"its own malware":     {own("a SECRET", "MALICIOUS"), instead(func(f []byte) bool { return string(f) == "a SECRET" }, says("MALICIOUS")), false, ""},
+		"twenty":              {own(slices.Repeat([]string{"SECRET", "SUSPICIOUS"}, 20)...), judgeSecrets, false, ""},
+		"an empty one":        {own("a SECRET", "SUSPICIOUS", "", "CLEAN"), judgeSecrets, false, ""},
+		"opens ZIP files":     {good, instead(func(f []byte) bool { return zipped(f) && !locked(f) }, says("SUSPICIOUS")), false, ""},
+		"calls all clean":     {good, instead(all, says("CLEAN")), false, "must be"},
+		"calls all malware":   {good, instead(all, says("MALICIOUS")), false, "must be"},
+		"is not sure":         {good, instead(all, says("SUSPICIOUS")), false, "a text: the result must be CLEAN, but it is SUSPICIOUS, A name"},
+		"misses its own file": {own("nothing", "SUSPICIOUS"), judgeSecrets, false, `test with its own file "file 1": the result must be SUSPICIOUS, but it is CLEAN`},
+		"finds too much":      {own("a SECRET", "SUSPICIOUS", "a second SECRET", "CLEAN"), judgeSecrets, false, `its own file "file 2": the result must be CLEAN`},
+		"another verdict":     {own("a SECRET", "MALICIOUS"), judgeSecrets, false, `its own file "file 1": the result must be MALICIOUS, but it is SUSPICIOUS`},
+		"calls ZIP files clean": {own("a text", "CLEAN", "a SECRET", "SUSPICIOUS"), instead(func(f []byte) bool { return zipped(f) && !locked(f) }, says("CLEAN")), false,
+			`a ZIP file with its own file "file 2": the result must be MALICIOUS, SUSPICIOUS or UNKNOWN, but it is CLEAN`},
+		"does not support ZIP files": {good, instead(func(f []byte) bool { return zipped(f) && !locked(f) }, says("UNSUPPORTED")), false,
+			`a ZIP file with its own file "file 1": the result must be MALICIOUS, SUSPICIOUS or UNKNOWN, but it is UNSUPPORTED`},
+		"does not support encryption": {good, instead(locked, says("UNSUPPORTED")), false, "an encrypted ZIP file: the result must be UNKNOWN or SUSPICIOUS, but it is UNSUPPORTED"},
+		"a format it does not check":  {own("a SECRET", "SUSPICIOUS", "GIF89a", "UNSUPPORTED"), instead(func(f []byte) bool { return string(f) == "GIF89a" }, says("UNSUPPORTED")), false, ""},
+		"it checks that format":       {own("a SECRET", "SUSPICIOUS", "GIF89a", "UNSUPPORTED"), judgeSecrets, false, `its own file "file 2": the result must be UNSUPPORTED, but it is CLEAN`},
+		"calls encrypted files clean": {good, instead(locked, says("CLEAN")), false, "an encrypted ZIP file: the result must be UNKNOWN or SUSPICIOUS"},
+		"deletes empty files":         {good, instead(func(f []byte) bool { return len(f) == 0 }, says("MALICIOUS")), false, "an empty file"},
+		// With EICAR alone, all of these would pass.
+		"lost tests":        {"HTTP/1.1 500 No\r\n\r\n", judge, false, "its own tests: scanner: status 500"},
+		"not allowed":       {"HTTP/1.1 405 No\r\n\r\n", judge, false, "its own tests: scanner: status 405"},
+		"gone":              {"HTTP/1.1 410 No\r\n\r\n", judge, false, "its own tests: scanner: status 410"},
+		"busy":              {"HTTP/1.1 503 No\r\n\r\n", judge, false, "its own tests: scanner: status 503"},
+		"no answer":         {"", judge, false, "its own tests: "},
+		"nothing in it":     {ok(`{}`), judge, false, "its own tests: there are 0"},
+		"null":              {ok(`{"tests":null}`), judge, false, "its own tests: there are 0"},
+		"no tests":          {own(), judge, false, "its own tests: there are 0"},
+		"too many":          {own(slices.Repeat([]string{"SECRET", "SUSPICIOUS"}, 21)...), judgeSecrets, false, "its own tests: there are 21"},
+		"only clean ones":   {own("a text", "CLEAN", "\x1f\x8b", "UNKNOWN", "GIF89a", "UNSUPPORTED"), judge, false, "its own tests: at least one file must be SUSPICIOUS or MALICIOUS"},
+		"another verdict 2": {own("a SECRET", "SUSPICIOUS", "a text", "HARMLESS\n"), judgeSecrets, false, `its own tests: "file 2" has the verdict "HARMLESS?"`},
+		"no verdict":        {ok(`{"tests":[{"name":"a","content":"YQ=="}]}`), judge, false, `its own tests: "a" has the verdict ""`},
+		"no content":        {ok(`{"tests":[{"name":"a\u0007b","verdict":"SUSPICIOUS"}]}`), judge, false, `its own tests: "a?b" has no content`},
+		"null as content":   {ok(`{"tests":[{"name":"a","content":null,"verdict":"SUSPICIOUS"}]}`), judge, false, `its own tests: "a" has no content`},
+		"no base64":         {ok(`{"tests":[{"name":"a","content":"a SECRET","verdict":"SUSPICIOUS"}]}`), judge, false, "its own tests: scanner: the answer breaks the rules"},
+		"no name":           {ok(`{"tests":[{"content":"YQ==","verdict":"SUSPICIOUS"}]}`), judge, false, "its own tests: number 1 has no name"},
+		"another field":     {ok(`{"tests":[{"name":"a","content":"YQ==","verdict":"SUSPICIOUS","reason":"b"}]}`), judge, false, "its own tests: scanner: the answer breaks the rules"},
+		"a very long name":  {ok(`{"tests":[{"name":"` + strings.Repeat("a", 101) + `","content":"YQ==","verdict":"SUSPICIOUS"}]}`), judgeSecrets, false, `"` + strings.Repeat("a", 100) + `"`},
+		"more than 1 MiB":   {own("a SECRET"+strings.Repeat("a", 800<<10), "SUSPICIOUS"), judgeSecrets, false, "its own tests: scanner: the answer is too long"},
+	} {
+		// The contract says the same, except for what it says in words.
+		words := []string{"only clean ones", "no base64", "more than 1 MiB"}
+		if _, body, _ := strings.Cut(tt.tests, "\r\n\r\n"); body != "" && !slices.Contains(words, name) {
+			if err := follows(t, schema(t, "Tests"), body); (err == nil) == strings.HasPrefix(tt.want, "its own tests: ") {
+				t.Errorf("%s: the contract says %v", name, err)
+			}
+		}
+		for what, run := range map[string]func(*Engine, context.Context) (scanner.Tested, error){"check": (*Engine).Check, "test": (*Engine).Test} {
+			e := fakeWithTests(t, func() string { return tt.tests }, tt.judge)
+			tested, err := run(e, t.Context())
+			if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("%s, %s: %v", name, what, err)
+			}
+			if want := (scanner.Tested{Own: err == nil, Malware: tt.malware}); tested != want {
+				t.Errorf("%s, %s: %+v, want %+v", name, what, tested, want)
+			}
+			if checked := !e.checked.IsZero(); checked != (err == nil) {
+				t.Errorf("%s, %s: checked is %v", name, what, checked)
+			}
+		}
+	}
+}
+
+// Its own files are always the same. So a scanner that remembers results could pass although its engine is dead.
+func TestOwnTestsOfADeadEngine(t *testing.T) {
+	dead, known := false, map[string]string{}
+	e := fakeWithTests(t, func() string { return own("a SECRET", "SUSPICIOUS") }, func(file []byte) string {
+		if known[string(file)] == "" {
+			if dead {
+				return result("CLEAN", len(file))
+			}
+			known[string(file)] = judgeSecrets(file)
+		}
+		return known[string(file)]
+	})
+	if _, err := e.Check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]bool{}
+	for range 100 {
+		text := words()
+		if texts[text] = true; len(strings.Fields(text)) != 8 || strings.Trim(text, "abcdefghijklmnopqrstuvwxyz \n") != "" {
+			t.Errorf("the text is %q", text)
+		}
+	}
+	if len(texts) != 100 {
+		t.Errorf("%d different texts of 100", len(texts))
+	}
+	if dead = true; known["a SECRET"] == "" {
+		t.Fatal("it remembers nothing")
+	}
+	if _, err := e.Check(t.Context()); err == nil {
+		t.Error("it passes with a dead engine")
+	}
+}
+
+// EICAR comes first and has a time limit of its own. After it, the scanner has to work.
+func TestEICARBeforeOwnTests(t *testing.T) {
+	defer func(d time.Duration) { shortTime = d }(shortTime)
+	if shortTime != time.Minute {
+		t.Errorf("it waits %v", shortTime)
+	}
+	shortTime = 200 * time.Millisecond
+	for name, tt := range map[string]struct {
+		stops bool // the scanner is gone afterwards
+		want  string
+	}{"it hangs": {false, ""}, "it stops": {true, "test with "}} {
+		var files []string
+		var mu sync.Mutex
+		stopped := false
+		e := raw(t, func(c net.Conn, r *bufio.Reader) {
+			head, file := request(r, everything)
+			if strings.HasPrefix(head, "GET "+nowhere+" ") {
+				_, _ = io.WriteString(c, "HTTP/1.1 404 Not Found\r\n\r\n")
+				return
+			}
+			if strings.HasPrefix(head, "GET") {
+				_, _ = io.WriteString(c, own("a SECRET", "SUSPICIOUS"))
+				return
+			}
+			mu.Lock()
+			files = append(files, string(file))
+			gone := stopped
+			stopped = stopped || tt.stops
+			mu.Unlock()
+			switch {
+			case gone:
+			case bytes.Equal(file, testVirus()):
+				if !tt.stops {
+					_, _ = r.ReadByte() // until nobody waits any more
+				}
+			default:
+				_, _ = io.WriteString(c, judgeSecrets(file))
+			}
+		})
+		tested, err := e.Check(t.Context())
+		if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) || tested.Malware {
+			t.Errorf("%s: %+v, %v", name, tested, err)
+		}
+		mu.Lock()
+		if len(files) == 0 || files[0] != string(testVirus()) {
+			t.Errorf("%s: the first file is %.20q", name, files)
+		}
+		mu.Unlock()
 	}
 }
 

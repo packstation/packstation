@@ -22,7 +22,7 @@ import (
 // The ZIP files of the test have to be what they say, or a scanner is right to complain about them.
 func TestTheFiles(t *testing.T) {
 	for _, compressed := range []bool{true, false} {
-		data, err := virusInZip(compressed)
+		data, err := inZip(testVirus(), compressed)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,8 +95,8 @@ func TestExample(t *testing.T) {
 	if v, err := e.Version(t.Context()); err != nil || v.Engine != "example" || !v.SignatureTime.IsZero() {
 		t.Errorf("%+v, %v", v, err)
 	}
-	if err := e.Test(t.Context()); err != nil {
-		t.Error(err)
+	if tested, err := e.Test(t.Context()); err != nil || tested != (scanner.Tested{Malware: true}) {
+		t.Errorf("%+v, %v", tested, err)
 	}
 
 	doc, err := openapi3.NewLoader().LoadFromFile("../../api/scanner.yaml")

@@ -33,7 +33,9 @@ const (
 	fresh       = time.Minute // how old a check can be when the scanner reports malware
 )
 
-// Engine is a scanner behind two HTTP requests.
+var verdicts = []string{scanner.Clean, scanner.Malicious, scanner.Suspicious, scanner.Unknown, scanner.Unsupported}
+
+// Engine is a scanner behind a few HTTP requests.
 type Engine struct {
 	name, host, address string
 
@@ -99,7 +101,7 @@ func (e *Engine) Scan(ctx context.Context, file io.Reader, size int64) (scanner.
 	if time.Since(checked) < fresh {
 		return r, err
 	}
-	if failed := e.Check(ctx); failed != nil {
+	if _, failed := e.Check(ctx); failed != nil {
 		// Not a failed attempt: the scanner is the reason, not the file. It gets no files until it passes its test. The reason is
 		// only a text here, because it can be a *scanner.TimeError itself.
 		return scanner.Result{}, &scanner.ConnectionError{Err: fmt.Errorf("the scanner fails its test after its answer (%s): %v", said, failed)} //nolint:errorlint // see above
@@ -125,7 +127,7 @@ func (e *Engine) scan(ctx context.Context, file io.Reader, size int64) (scanner.
 	}
 	wrong := ""
 	switch {
-	case !slices.Contains([]string{scanner.Clean, scanner.Malicious, scanner.Suspicious, scanner.Unknown, scanner.Unsupported}, in.Verdict):
+	case !slices.Contains(verdicts, in.Verdict):
 		wrong = fmt.Sprintf("verdict is %q", printable(in.Verdict, maxText))
 	case in.Bytes == nil:
 		wrong = "bytes is missing"

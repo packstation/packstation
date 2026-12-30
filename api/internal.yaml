@@ -113,6 +113,7 @@ paths:
                       name: {type: string}
                       works: {type: boolean, default: false}
                       signature_time: {type: [string, "null"], format: date-time, description: "Without it, you get a scan only if the policy has no limit for the age of the signatures"}
+                      finds_malware: {type: [boolean, "null"], description: "Whether the scanner called the EICAR test file malware in its last test. Always say it together with `works: true`. Without it, the last answer stays."}
       responses:
         "200":
           description: The job

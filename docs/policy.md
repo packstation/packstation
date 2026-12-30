@@ -105,8 +105,8 @@ Before you add a provider, check the rules with `local:everyone` in `from.groups
 ### In the browser
 
 1. Open **Administration > Policy** and select **Change the policy**.
-2. Edit the document and select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. If the document has errors, they are listed above it. If no worker has a scanner that the policy requires, the preview shows the name of the scanner, because new uploads would wait for it.
-3. Select **Save as policy-2**. If the policy rejects or releases files, Packstation counts them again and asks you to confirm.
+2. Edit the document and select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. If the document has errors, they are listed above it. If no worker has a scanner that the policy requires, the preview shows the name of the scanner, because new uploads would wait for it. **No scanner here has shown that it finds malware** means that no required scanner has reported the EICAR test file, see [below](#scanners-that-dont-find-malware).
+3. Select **Save as policy-2**. If the policy rejects or releases files, or no scanner has shown that it finds malware, Packstation asks you to confirm. It counts the files again before that.
 
 The draft only exists on this page. If you leave the page, it is lost. If another user saves the policy in the meantime, your draft isn't saved. You see their version with the changed lines marked. Copy their changes into your draft if you want to keep them, then preview it again.
 
@@ -145,7 +145,22 @@ The draft only exists on this page. If you leave the page, it is lost. If anothe
 
 If `scanners_without_worker` in the response isn't empty, no worker has these scanners, and new uploads wait for them. Check the names, or [add a worker](workers.md).
 
+If `no_malware_scanner` is `true`, see [Scanners that don't find malware](#scanners-that-dont-find-malware).
+
 If `unknown_groups` isn't empty, Packstation makes no automatic releases. See [Groups of an LDAP directory](#groups-of-an-ldap-directory).
+
+### Scanners that don't find malware
+
+A [custom scanner](custom-scanners.md#your-own-test-files) can look for something else, for example passwords. If the policy only requires such scanners, nobody looks for malware. So each worker also sends the EICAR test file to its scanner, and tells Packstation whether the scanner reported it.
+
+**Administration > Policy**, the preview and the API show a warning if no required scanner has reported it, and one of these applies:
+
+- A worker says that its scanner did not report it.
+- A rule has `action: release`. Then the warning also shows as long as no worker has tested its scanner, for example in a new installation.
+
+If several workers have the same scanner, all of them must report it. Workers without contact only count if no other one has contact.
+
+To fix it, add a scanner for malware, for example ClamAV, to `scanners` in the policy. You can still save the policy with this warning, and it doesn't stop releases.
 
 ## Waiting files after a change
 

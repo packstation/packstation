@@ -49,6 +49,8 @@ type fake struct {
 	version  func() error
 	number   atomic.Int32 // of the signatures, on top of 28210
 	test     func() error
+	own      atomic.Bool // the scanner has its own tests
+	harmless atomic.Bool // it does not find malware
 	scan     func(ctx context.Context, file io.Reader) (scanner.Result, error)
 	answer   func(what string) error // of extend, result and failure
 }
@@ -120,22 +122,26 @@ func (f *fake) Version(context.Context) (scanner.Version, error) {
 	return v, nil
 }
 
-func (f *fake) Check(context.Context) error {
+func (f *fake) Check(context.Context) (scanner.Tested, error) {
 	f.checks.Add(1)
 	if f.check != nil {
-		return f.check()
+		return f.shown(), f.check()
 	}
-	return nil
+	return f.shown(), nil
 }
 
-func (f *fake) Test(context.Context) error {
+func (f *fake) shown() scanner.Tested {
+	return scanner.Tested{Own: f.own.Load(), Malware: !f.harmless.Load()}
+}
+
+func (f *fake) Test(context.Context) (scanner.Tested, error) {
 	f.mu.Lock()
 	f.tests++
 	f.mu.Unlock()
 	if f.test != nil {
-		return f.test()
+		return f.shown(), f.test()
 	}
-	return nil
+	return f.shown(), nil
 }
 
 func (f *fake) Scan(ctx context.Context, file io.Reader, size int64) (scanner.Result, error) {
@@ -418,13 +424,13 @@ func TestNoJobsWithoutAScanner(t *testing.T) {
 		return func() bool {
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			return f.said == `{"scanners":[{"name":"clamav",`+what+`}]}`
+			return f.said == `{"scanners":[{`+what+`}]}`
 		}
 	}
-	const dated = `"signature_time":"2026-12-13T06:26:32Z",`
+	const dated = `"name":"clamav","signature_time":"2026-12-13T06:26:32Z",`
 	f.addJob("job_1", time.Hour)
 	log, stop := start(t, f, func(w *Worker) { w.Parallel = 3 })
-	until(t, "a question without a scanner", says(`"works":false`))
+	until(t, "a question without a scanner", says(`"name":"clamav","works":false`))
 	if _, tests, n := f.count(); tests != 0 || n != 0 {
 		t.Errorf("without a scanner: %d tests, %d scans", tests, n)
 	}
@@ -436,10 +442,10 @@ func TestNoJobsWithoutAScanner(t *testing.T) {
 	}
 	wrong.Store(false)
 	until(t, "a scan", func() bool { _, _, n := f.count(); return n == 1 })
-	until(t, "a question with a scanner", says(dated+`"works":true`))
+	until(t, "a question with a scanner", says(`"finds_malware":true,`+dated+`"works":true`))
 	_, before, _ := f.count()
 	broken.Store(true)
-	until(t, "a question after the scanner has gone", says(`"works":false`))
+	until(t, "a question after the scanner has gone", says(`"name":"clamav","works":false`))
 	broken.Store(false)
 	until(t, "another test", func() bool { _, tests, _ := f.count(); return tests == before+1 })
 	stop()
@@ -447,6 +453,46 @@ func TestNoJobsWithoutAScanner(t *testing.T) {
 		t.Errorf("%d lines about the connection in %s", n, log)
 	}
 	if strings.Count(log.String(), "takes no jobs\" error=\"set AlertEncrypted to yes") != 1 || !strings.Contains(log.String(), "msg=solved") {
+		t.Errorf("the log has %s", log)
+	}
+}
+
+// Central Packstation learns from each test and each check whether the scanner finds malware. Without a scanner that works, it is
+// told nothing, and keeps the last answer.
+func TestFindsMalware(t *testing.T) {
+	fast(t)
+	again = 30 * time.Millisecond
+	f := &fake{}
+	var broken atomic.Bool
+	fails := func() error {
+		if broken.Load() {
+			return errors.New("the last rule is missing")
+		}
+		return nil
+	}
+	f.check, f.test = fails, fails
+	f.own.Store(true)
+	f.harmless.Store(true)
+	says := func(what string) func() bool {
+		return func() bool {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if works := strings.Contains(f.said, `"works":true`); works != strings.Contains(f.said, "finds_malware") {
+				t.Errorf("it says %s", f.said)
+			}
+			return strings.Contains(f.said, what)
+		}
+	}
+	log, stop := start(t, f, nil)
+	until(t, "a no", says(`"finds_malware":false`))
+	f.harmless.Store(false)
+	until(t, "a yes, after a check", says(`"finds_malware":true`))
+	f.harmless.Store(true)
+	until(t, "a no, after a check", says(`"finds_malware":false`))
+	broken.Store(true)
+	until(t, "no answer", says(`"works":false`))
+	stop()
+	if !strings.Contains(log.String(), `tests="its own" finds_malware=false`) {
 		t.Errorf("the log has %s", log)
 	}
 }
@@ -500,7 +546,7 @@ func TestReady(t *testing.T) {
 	w := &Worker{Engine: f, Log: slog.New(slog.DiscardHandler)}
 	step := func(what string, want error, checks, tests int) {
 		t.Helper()
-		_, err := w.ready(t.Context())
+		_, _, err := w.ready(t.Context())
 		if _, n, _ := f.count(); !errors.Is(err, want) || int(f.checks.Load()) != checks || n != tests {
 			t.Errorf("%s: %v with %d checks and %d tests, want %v with %d and %d", what, err, f.checks.Load(), n, want, checks, tests)
 		}

@@ -25,6 +25,7 @@ type savedPolicy struct {
 	SavedBy  *access.Person `json:"saved_by"`
 	policy.Progress
 	WithoutWorker []string           `json:"scanners_without_worker"`
+	NoMalware     bool               `json:"no_malware_scanner"`
 	UnknownGroups []policy.RuleGroup `json:"unknown_groups"`
 }
 
@@ -49,11 +50,15 @@ func (a *api) writePolicy(w http.ResponseWriter, r *http.Request, v policy.Versi
 	if err != nil {
 		return err
 	}
+	noMalware, err := p.NoMalwareScanner(r.Context(), a.DB)
+	if err != nil {
+		return err
+	}
 	unknown, err := p.UnknownGroups(r.Context(), a.DB)
 	if err != nil {
 		return err
 	}
-	write(w, http.StatusOK, savedPolicy{v.Name(), v.Document, v.SavedAt, v.SavedBy, progress, missing, unknown})
+	write(w, http.StatusOK, savedPolicy{v.Name(), v.Document, v.SavedAt, v.SavedBy, progress, missing, noMalware, unknown})
 	return nil
 }
 
@@ -123,10 +128,15 @@ func (a *api) previewPolicy(w http.ResponseWriter, r *http.Request, _ caller) er
 	if err != nil {
 		return err
 	}
+	noMalware, err := p.NoMalwareScanner(r.Context(), a.DB)
+	if err != nil {
+		return err
+	}
 	write(w, http.StatusOK, struct {
 		*policy.Preview
 		WithoutWorker []string `json:"scanners_without_worker"`
-	}{preview, missing})
+		NoMalware     bool     `json:"no_malware_scanner"`
+	}{preview, missing, noMalware})
 	return nil
 }
 

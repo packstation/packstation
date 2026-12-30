@@ -251,7 +251,7 @@ CREATE TABLE components (
     kind                   text NOT NULL CHECK (kind IN ('worker', 'substation')),
     name                   text NOT NULL,
     scanners               text[] NOT NULL, -- whose jobs a worker gets
-    said                   jsonb NOT NULL DEFAULT '{}', -- by scanner: whether it works and how old its signatures are, in the last question for a job
+    said                   jsonb NOT NULL DEFAULT '{}', -- by scanner: whether it works, how old its signatures are and whether it finds malware, in the last question for a job
     created_at             timestamptz NOT NULL,
     removed_at             timestamptz,
     joined_at              timestamptz, -- the last time
