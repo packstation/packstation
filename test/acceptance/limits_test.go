@@ -1,6 +1,7 @@
 package acceptance
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -33,6 +34,9 @@ func uploaderIn(t *testing.T, group string) person {
 	return p
 }
 
+// openStates are the states of files that somebody or something still has to work on. Only these can be counted.
+var openStates = []string{"RECEIVING", "QUARANTINED", "INSPECTING", "INSPECTION_FAILED", "EVALUATING", "PENDING_RELEASE", "RELEASING", "RELEASE_FAILED"}
+
 // sees tells whether a file exists for a person. The file, the lists and the counts must agree.
 func sees(t *testing.T, who person, id string) bool {
 	t.Helper()
@@ -41,10 +45,35 @@ func sees(t *testing.T, who person, id string) bool {
 	if is := slices.Contains(listed, id); is != (r.status == http.StatusOK) {
 		t.Errorf("%s: listed %v, but reading it gives %d", id, is, r.status)
 	}
-	if n := counted(t, who, ""); n != len(listed) {
-		t.Errorf("counted %d files, but %d are listed", n, len(listed))
+	compare := func() (n, open int) {
+		return counted(t, who, ""), len(every(t, who, "/api/v1/submissions?limit=200&state="+strings.Join(openStates, "&state=")))
+	}
+	n, open := compare()
+	if n != open { // a file can leave the open states between the two requests
+		n, open = compare()
+	}
+	if n != open {
+		t.Errorf("counted %d open files, but %d are listed", n, open)
 	}
 	return r.status == http.StatusOK
+}
+
+// A large site has millions of closed files. Counting them would take too long for some people, so nobody can.
+func TestOnlyOpenFilesAreCounted(t *testing.T) {
+	releaser := newPerson(t, "releaser")
+	for _, releasable := range []string{"", "&releasable=true"} {
+		for _, closed := range []string{"RELEASED", "REJECTED", "CANCELLED", "REVOKED", "EXPIRED"} {
+			for _, query := range []string{"?state=" + closed, "?state=PENDING_RELEASE&state=" + closed} {
+				if r := call(t, releaser, "GET", "/api/v1/submissions/counts"+query+releasable, nil); r.status != http.StatusBadRequest {
+					t.Errorf("%s%s: %d %.200s, want 400", query, releasable, r.status, r.body)
+				}
+			}
+		}
+		counts, _ := call(t, releaser, "GET", "/api/v1/submissions/counts?"+strings.TrimPrefix(releasable, "&"), nil).want(t, http.StatusOK).at("counts").(map[string]any)
+		if got := slices.Sorted(maps.Keys(counts)); !slices.Equal(got, slices.Sorted(slices.Values(openStates))) {
+			t.Errorf("without a state%s: %v, want all open ones", releasable, got)
+		}
+	}
 }
 
 func counted(t *testing.T, who person, query string) int {

@@ -1736,22 +1736,21 @@ paths:
     get:
       tags: [Submissions]
       operationId: countSubmissions
-      summary: Count submissions by state
-      description: Counts the submissions that you can list, and the releases that wait for a confirmation after a restore.
+      summary: Count open submissions by state
+      description: Counts the open submissions that you can list, and the releases that wait for a confirmation after a restore.
       x-permission: submissions:read-own or submissions:read
       parameters:
         - name: state
           in: query
           description: >-
-            Only these states. Repeat the parameter for several. With `releasable=true`, at least one is required, and only
-            `RECEIVING`, `QUARANTINED`, `INSPECTING`, `INSPECTION_FAILED`, `EVALUATING`, `PENDING_RELEASE`, `RELEASING` and
-            `RELEASE_FAILED` are possible.
+            Only these states. Repeat the parameter for several. Without it, all open states are counted. Closed states such as
+            `RELEASED` and `REJECTED` are not possible.
           schema:
             type: array
-            items: {$ref: "#/components/schemas/State"}
+            items: {type: string, enum: [RECEIVING, QUARANTINED, INSPECTING, INSPECTION_FAILED, EVALUATING, PENDING_RELEASE, RELEASING, RELEASE_FAILED]}
         - name: releasable
           in: query
-          description: With `true`, only submissions that your roles let you release. Needs a `state`. Your own are included only with `submissions:release-own`.
+          description: With `true`, only submissions that your roles let you release. Your own are included only with `submissions:release-own`.
           schema: {type: boolean, default: false}
         - name: include_own
           in: query
@@ -1774,13 +1773,14 @@ paths:
                 properties:
                   counts:
                     type: object
-                    description: Every state, or those in the parameter `state`, also those with no submissions
+                    description: Every open state, or those in the parameter `state`, also those with no submissions
                     additionalProperties: {type: integer, minimum: 0}
-                    examples: [{PENDING_RELEASE: 6, RELEASED: 214, REJECTED: 0}]
+                    examples: [{PENDING_RELEASE: 6, INSPECTION_FAILED: 1, RELEASE_FAILED: 0}]
                   paused_releases:
                     type: integer
                     minimum: 0
                     description: The releases with the status `paused` that you can list. With `releasable`, only those of files that your roles let you release. `include_own` changes nothing here.
+        "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
         default: {$ref: "#/components/responses/Failed"}

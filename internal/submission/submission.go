@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -431,37 +432,27 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 	return all, err
 }
 
-// Count returns how many submissions user can see in each of these states, or in every state without any. For releasable and
-// includeOwn see Filter.
+// Count returns how many submissions user can see in each of these open states, or in all open ones without any. Closed states
+// are left out: a large site has few open files and an index for them, but for a limit it would have to read every closed file.
+// For releasable and includeOwn see Filter.
 func (m *Submissions) Count(ctx context.Context, user access.User, states []string, releasable, includeOwn bool) (map[workflow.State]int64, error) {
-	args := pgx.NamedArgs{}
-	from := "submissions s"
-	if !onlyOpen(states) {
-		var err error
-		if from, _, err = user.From(ctx, m.DB, args, inside(releasable && !includeOwn)...); err != nil {
-			return nil, fmt.Errorf("count submissions: %w", err)
+	counts := map[workflow.State]int64{}
+	for _, s := range workflow.Open {
+		if len(states) == 0 || slices.Contains(states, string(s)) {
+			counts[s] = 0
 		}
 	}
-	where := user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)
-	if len(states) > 0 {
-		args["states"] = states
-		where += " AND s.state = ANY (@states)"
-	}
+	args := pgx.NamedArgs{"states": slices.Collect(maps.Keys(counts))}
+	where := "s.state = ANY (@states) AND " + user.Where(args, access.SubmissionsReadOwn, access.SubmissionsRead)
 	switch {
 	case releasable && includeOwn:
 		where += " AND " + user.Where(args, access.SubmissionsRelease, access.SubmissionsReadOwn)
 	case releasable:
 		where += " AND " + user.WhereReleasableJoined(args)
 	}
-	rows, err := m.DB.Query(ctx, "SELECT s.state, count(*) FROM "+from+access.JoinAccount+"WHERE "+where+" GROUP BY s.state", database.OwnPlan, args)
+	rows, err := m.DB.Query(ctx, "SELECT s.state, count(*) FROM submissions s"+access.JoinAccount+"WHERE "+where+" GROUP BY s.state", database.OwnPlan, args)
 	if err != nil {
 		return nil, fmt.Errorf("count submissions: %w", err)
-	}
-	counts := map[workflow.State]int64{}
-	for _, s := range workflow.States {
-		if len(states) == 0 || slices.Contains(states, string(s)) {
-			counts[s] = 0
-		}
 	}
 	var state workflow.State
 	var n int64

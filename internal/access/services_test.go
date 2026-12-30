@@ -14,6 +14,7 @@ import (
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/submission"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 func change(t *testing.T, db *pgxpool.Pool, f func(tx pgx.Tx) error) {
@@ -209,12 +210,17 @@ func releasable(t *testing.T, db *pgxpool.Pool, u User) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		counted := int64(0)
+		var open, counted int64
+		for id := range strings.FieldsSeq(read("SELECT id FROM submissions WHERE "+workflow.WhereOpen, nil)) {
+			if slices.Contains(want, id) {
+				open++
+			}
+		}
 		for _, n := range counts {
 			counted += n
 		}
-		if !slices.Equal(got, want) || counted != int64(len(want)) {
-			t.Errorf("with own uploads, %v: a list has %q, and the counts %d, want %q", u.Permissions, got, counted, want)
+		if !slices.Equal(got, want) || counted != open {
+			t.Errorf("with own uploads, %v: a list has %q, want %q, and the counts %d, want %d", u.Permissions, got, want, counted, open)
 		}
 	}
 	return list

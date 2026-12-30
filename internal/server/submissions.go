@@ -225,7 +225,7 @@ func choice(r *http.Request, name string) (*bool, error) {
 	return &value, err
 }
 
-// openStates names the states that can be counted with releasable=true.
+// openStates names the states that can be counted.
 var openStates = func() string {
 	names := make([]string, len(workflow.Open))
 	for i, s := range workflow.Open {
@@ -240,13 +240,8 @@ func (a *api) countSubmissions(w http.ResponseWriter, r *http.Request, c caller)
 		return err
 	}
 	states := r.URL.Query()["state"]
-	if err := knownStates(states); err != nil {
-		return err
-	}
-	// For each file, the server checks whether it can be an own upload. For every file of a large site, that takes too long.
-	closed := func(state string) bool { return !slices.Contains(workflow.Open, workflow.State(state)) }
-	if only && (len(states) == 0 || slices.ContainsFunc(states, closed)) {
-		return badRequest(fmt.Sprintf("releasable=true needs at least one state, and only these are possible: %s.", openStates))
+	if slices.ContainsFunc(states, func(s string) bool { return !slices.Contains(workflow.Open, workflow.State(s)) }) {
+		return badRequest(fmt.Sprintf("Only files in these states can be counted: %s.", openStates))
 	}
 	counts, err := a.Submissions.Count(r.Context(), c.User, states, only, includeOwn)
 	if err != nil {
