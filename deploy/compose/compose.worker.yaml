@@ -8,6 +8,15 @@ x-locked: &locked
   security_opt: ["no-new-privileges:true"]
   restart: always # podman-restart.service starts no others after a reboot
 
+# scanner-clamav is copied to a volume, and the containers with ClamAV run it from there. Keep the label: with a new image of
+# scanner-clamav, it is the only change of these containers. Without it, Compose would leave them running with the old version.
+x-scanner-clamav: &scanner-clamav ${SCANNER_CLAMAV_IMAGE:-localhost/scanner-clamav:9866f7d324685ec087d97e4f48e8418c40cc4637}
+x-clamav: &clamav
+  <<: *locked
+  image: docker.io/clamav/clamav:1.5.5@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
+  user: clamav
+  labels: {packstation.scanner-clamav: *scanner-clamav}
+
 services:
   worker:
     <<: *locked
@@ -17,7 +26,7 @@ services:
       PACKSTATION_WORKER_URL: https://gate:9443
       PACKSTATION_WORKER_JOIN_TOKEN_FILE: /etc/packstation/secrets/join-token
       PACKSTATION_WORKER_DIR: /var/lib/packstation/worker
-      PACKSTATION_WORKER_CLAMAV: tcp://clamav:3310
+      PACKSTATION_WORKER_SCANNERS: clamav=http://clamav:8000
       PACKSTATION_WORKER_PARALLEL: ${PACKSTATION_WORKER_PARALLEL:-1}
     depends_on: [gate]
     networks: [gate, scan]
@@ -45,25 +54,30 @@ services:
     cpus: 1
     pids_limit: 50
 
+  # Copies scanner-clamav to the volume, and ends.
+  scanner-clamav:
+    <<: *locked
+    image: *scanner-clamav
+    restart: "no"
+    network_mode: none
+    volumes: [scanner-clamav:/scanner]
+    mem_limit: 64m
+    pids_limit: 20
+
   # It reads files from people you may not trust, so it reaches nothing but the worker.
   clamav:
-    <<: *locked
-    image: docker.io/clamav/clamav:1.5.5@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
-    user: clamav
-    entrypoint: [sh, /etc/clamav/clamav.sh]
+    <<: *clamav
+    entrypoint: [sh, -c, 'cd /scanner/current || { echo "scanner-clamav is missing, run docker compose up -d"; exit 1; }; exec sh clamav.sh']
     environment:
       TMPDIR: /var/log/clamav # belongs to this user in the image. With Podman, /tmp would be in memory.
-      TZ: UTC
-      PACKSTATION_WORKER_PARALLEL: ${PACKSTATION_WORKER_PARALLEL:-1}
+      PARALLEL: ${PACKSTATION_WORKER_PARALLEL:-1}
     depends_on:
+      scanner-clamav: {condition: service_completed_successfully}
       signatures: {condition: service_healthy}
     networks: [scan]
     dns: 127.0.0.1
     volumes:
-      - ../clamav.sh:/etc/clamav/clamav.sh:ro,z
-      - ../clamd.conf:/etc/clamav/clamd.conf:ro,z
-      - ../packstation.ldb:/etc/clamav/packstation.ldb:ro,z
-      - ../packstation.yar:/etc/clamav/packstation.yar:ro,z
+      - scanner-clamav:/scanner:ro
       - signatures:/var/lib/clamav:ro
       - scanning:/var/log/clamav # the files while they are scanned, up to 6 GB for each
     mem_limit: 6g # 2 GB, and 4 GB for each file that is scanned at the same time
@@ -71,21 +85,18 @@ services:
     pids_limit: 100
 
   signatures:
-    <<: *locked
-    image: docker.io/clamav/clamav:1.5.5@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
-    user: clamav
-    entrypoint: [sh, /etc/clamav/signatures.sh]
+    <<: *clamav
+    entrypoint: [sh, -c, 'cd /scanner/current || { echo "scanner-clamav is missing, run docker compose up -d"; exit 1; }; exec sh signatures.sh']
     environment: # for a network without internet, see docs/closed-networks.md
       CLAMAV_MIRROR: ${CLAMAV_MIRROR:-}
+    depends_on:
+      scanner-clamav: {condition: service_completed_successfully}
     healthcheck:
       test: [CMD, test, -s, /var/lib/clamav/packstation.ldb, -a, -s, /var/lib/clamav/packstation.yar]
       interval: 5s
     networks: [updates]
     volumes:
-      - ../signatures.sh:/etc/clamav/signatures.sh:ro,z
-      - ../freshclam.conf:/etc/clamav/freshclam.conf:ro,z
-      - ../packstation.ldb:/etc/clamav/packstation.ldb:ro,z
-      - ../packstation.yar:/etc/clamav/packstation.yar:ro,z
+      - scanner-clamav:/scanner:ro
       - ../../site/secrets/updates:/etc/packstation/secrets:ro,z
       - ../../site/ca:/etc/packstation/ca:ro,z
       - signatures:/var/lib/clamav # the first start copies the signatures of the image into it
@@ -104,5 +115,6 @@ networks:
 
 volumes:
   worker:
+  scanner-clamav:
   signatures:
   scanning:

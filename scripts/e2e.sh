@@ -10,6 +10,7 @@ POSTGRES=$(scripts/image.sh postgres)
 DEX=ghcr.io/dexidp/dex:v2.46.1
 S3=docker.io/versity/versitygw:v1.12.0
 CLAMAV=$(scripts/image.sh clamav) # the tag comes with signatures
+SCANNER=$(scripts/image.sh scanner-clamav)
 
 name=packstation-e2e-$$
 logs=$PWD/dist/e2e
@@ -29,7 +30,7 @@ cleanup() {
     tail -n 15 "$logs/$c.log"
   done >&2
   podman rm -f -v -t 1 --ignore "$name"-{worker,central,clamav,s3,dex,db} >/dev/null
-  podman volume rm -f "$name-keys" "$name-worker" >/dev/null
+  podman volume rm -f "$name-keys" "$name-worker" "$name-scanner" >/dev/null
   podman network rm -f "$name-scan" "$name-data" >/dev/null
   rm -rf "$dir"
   [ "$status" = 0 ] || echo "all logs of the containers are in dist/e2e" >&2
@@ -66,9 +67,11 @@ start s3 --network "$name-data" --memory 512m --tmpfs /data:size=300m -e ROOT_AC
   --entrypoint sh "$S3" -c 'mkdir -p /data/quarantine /data/release && exec versitygw --port :7070 posix /data'
 # ClamAV unpacks up to 2 GB. In a read-only container, Podman keeps /tmp in memory, so it uses another directory, which
 # belongs to this user in the image.
-start clamav --network "$name-scan" "${locked[@]}" --user clamav --memory 3g -v /var/log/clamav -e TMPDIR=/var/log/clamav \
-  -v "$PWD/deploy/clamd.conf:/etc/clamav/clamd.conf:ro,z" -v "$PWD/deploy/packstation.ldb:/var/lib/clamav/packstation.ldb:ro,z" \
-  -v "$PWD/deploy/packstation.yar:/var/lib/clamav/packstation.yar:ro,z" --entrypoint clamd "$CLAMAV" --config-file=/etc/clamav/clamd.conf
+podman run --rm --network none "${locked[@]}" --memory 64m -v "$name-scanner:/scanner" "$SCANNER"
+start clamav --network "$name-scan" "${locked[@]}" --user clamav --memory 3g -v /var/log/clamav -v /var/lib/clamav -e TMPDIR=/var/log/clamav \
+  -v "$name-scanner:/scanner:ro" --entrypoint sh "$CLAMAV" -c 'cp /scanner/current/packstation.* /var/lib/clamav/
+    date "+ClamAV-VDB:%d %b %Y" >/var/lib/clamav/daily.ctd # clamav.sh waits for signatures of today
+    exec sh /scanner/current/clamav.sh'
 
 # Over TCP: while the image sets itself up, the server listens on its socket only.
 wait_for db podman exec "$name-db" pg_isready -q -h 127.0.0.1 -U postgres
@@ -124,7 +127,7 @@ cat >"$dir/worker" <<TEXT
 PACKSTATION_WORKER_URL=https://central:9443
 PACKSTATION_WORKER_DIR=/var/lib/packstation
 PACKSTATION_WORKER_JOIN_TOKEN=$join
-PACKSTATION_WORKER_CLAMAV=tcp://clamav:3310
+PACKSTATION_WORKER_SCANNERS=clamav=http://clamav:8000
 TEXT
 start worker --network "$name-scan" "${locked[@]}" --memory 256m --env-file "$dir/worker" -v "$name-worker:/var/lib/packstation" "$IMAGE" worker
 

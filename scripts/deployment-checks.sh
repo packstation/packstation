@@ -48,16 +48,18 @@ no_downloads() { # a command for the signatures of the image. Prints a part for 
   cat >signatures.sh <<TEXT
 #!/bin/sh
 $1
-cp /etc/clamav/packstation.* /var/lib/clamav/
+cp /scanner/current/packstation.* /var/lib/clamav/
 date '+ClamAV-VDB:%d %b %Y' >/var/lib/clamav/daily.ctd # clamav.sh waits for signatures of today
 trap 'exit 0' TERM
 sleep infinity & wait
 TEXT
   chmod 644 signatures.sh
   mkdir -p kube
-  sed 's#path: ../signatures.sh#path: ../../site/signatures.sh#' ../deploy/kube/signatures.yaml >kube/signatures.yaml
-  grep -q 'site/signatures.sh' kube/signatures.yaml || fail "signatures.yaml still downloads"
-  echo '  signatures: {volumes: ["../../site/signatures.sh:/etc/clamav/signatures.sh:ro,z"]}'
+  sed 's#/scanner/current/signatures.sh#/signatures.sh#
+    s#^      volumeMounts:$#&\n        - {name: test, mountPath: "/signatures.sh:ro,z"}#
+    s#^  volumes:$#&\n    - {name: test, hostPath: {path: ../../site/signatures.sh, type: File}}#' ../deploy/kube/signatures.yaml >kube/signatures.yaml
+  [ "$(grep -c '/signatures.sh' kube/signatures.yaml)" = 3 ] || fail "signatures.yaml still downloads"
+  echo '  signatures: {entrypoint: [sh, /signatures.sh], volumes: ["../../site/signatures.sh:/signatures.sh:ro,z"]}'
 }
 only_new='rm -f /var/lib/clamav/main*' # they take a third of the memory
 
