@@ -47,6 +47,14 @@ try {
 // The address can name a field. Firefox only scrolls there, and takes the focus away if it is set before the page has loaded.
 if (location.hash) addEventListener('load', () => document.querySelector(`input#${CSS.escape(location.hash.slice(1))}`)?.focus());
 
+// A mistake that has been corrected no longer looks like one. The list at the top stays.
+const corrected = (e) => {
+  const field = e.target;
+  if (field.getAttribute?.('aria-invalid') === 'true' && field.value) { field.removeAttribute('aria-invalid'); document.getElementById(`${field.id}-error`)?.remove(); }
+  if (field.matches?.('[type=checkbox], .picker')) field.closest('fieldset')?.querySelector('#self-error')?.remove();
+};
+for (const type of ['input', 'change', 'picked']) document.addEventListener(type, corrected);
+
 // One click, one request.
 document.addEventListener('submit', (e) => {
   const form = e.target;
@@ -54,6 +62,7 @@ document.addEventListener('submit', (e) => {
   form.dataset.sent = 'yes';
   if (e.defaultPrevented) return;
   if ('stays' in form.dataset || form.closest('#question')) { e.preventDefault(); send(form, e.submitter); } else if (form.id === 'draft') ask(false);
+  if (!e.defaultPrevented && !form.hasAttribute('data-long')) e.submitter?.setAttribute('aria-busy', 'true');
 });
 addEventListener('pageshow', (e) => { // also when the browser brings a page back from its memory
   if (e.persisted && document.querySelector('form[method=post][data-sent]')) location.reload(); // it shows what was before its form was sent

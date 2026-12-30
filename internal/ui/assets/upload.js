@@ -149,6 +149,9 @@ const start = () => {
   if (transfer) startTransfer(transfer);
 };
 start();
+const over = (e, yes) => e.target.closest?.('.drop')?.classList.toggle('over', yes);
+addEventListener('dragenter', (e) => { if (e.dataTransfer.types.includes('Files')) over(e, true); });
+for (const type of ['dragleave', 'drop']) addEventListener(type, (e) => over(e, false));
 // The browser would open a file that is dropped next to the area, and the form would be gone.
 for (const type of ['dragover', 'drop']) addEventListener(type, (e) => {
   if (e.target.matches?.('[type=file]') || !e.dataTransfer.types.includes('Files')) return;
