@@ -32,18 +32,21 @@ func TestAudit(t *testing.T) {
 	hasNot(t, "rows", w.Body.String(), "\u202e", "<i>permission")
 
 	got := text(ask(h, "GET", "/audit?event=e-2&result=failed"))
-	has(t, "file", got, "State Uploading, then Waiting for scan", "Personal data No", "Form form-4", "SHA-256 ab12", "Submission s-1", "Event e-2 Request req-9", "All events of this file", "Clear")
+	has(t, "file", got, "State Uploading, then Waiting for scan", "Personal data No", "Form form-4", "SHA-256 ab12", "Submission s-1", "Event e-2 Request req-9", "All events of this upload", "Clear")
 	hasNot(t, "file", got, "Ticket")
 	has(t, "role without end", text(ask(h, "GET", "/audit?event=e-3")), "Expires No end", "Grant ID g-1")
 	has(t, "role with an end", text(ask(h, "GET", "/audit?event=e-4")), "Expires 31 Dec 2026")
 
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: list})
 	got = text(ask(h, "GET", "/audit?submission=s-1&event=e-1"))
-	has(t, "one file", got, "[U&#43;202E]exe All files")
-	hasNot(t, "one file", got, "All events of this file", "File or setting")
+	has(t, "one file", got, "[U&#43;202E]exe All events")
+	hasNot(t, "one file", got, "All events of this upload", "File or setting")
 	if q := f.got[len(f.got)-1].URL.Query(); q.Get("submission_id") != "s-1" {
 		t.Errorf("asked for %v", q)
 	}
+	has(t, "hash", ask(h, "GET", "/audit?event=e-2").Body.String(), `href="/audit?file=ab12">All events of this hash`, `id="sha">ab12</span>`, `data-copies="sha"`)
+	hasNot(t, "already by hash", text(ask(h, "GET", "/audit?event=e-2&file=ab12")), "All events of this hash")
+	hasNot(t, "no hash", text(ask(h, "GET", "/audit?event=e-3")), "All events of this")
 }
 
 func TestAuditOpensFile(t *testing.T) {
@@ -110,7 +113,7 @@ func TestAuditWorker(t *testing.T) {
 		return ask(h, "GET", "/audit?event=e-1").Body.String()
 	}
 	has(t, "removed", page("component.delete", `,"actor":{"type":"user","id":"u-1","name":"Ada"},"details":{"component_id":"cmp_1","kind":"worker","name":"scan-1"}`), all, "Worker removed")
-	has(t, "by the worker", page("submission.scan", `,"actor":{"type":"worker","id":"cmp_1","name":"scan-1"},"submission_id":"sub_1"`), all, "All events of this file")
+	has(t, "by the worker", page("submission.scan", `,"actor":{"type":"worker","id":"cmp_1","name":"scan-1"},"submission_id":"sub_1"`), all, "All events of this upload")
 	hasNot(t, "by a user", page("submission.reject", `,"actor":{"type":"user","id":"u-1","name":"Ada"},"submission_id":"sub_1"`), "of this worker")
 	has(t, "names", page("release.download", `,"details":{"step":"start"}`), "Download</span>")
 }

@@ -44,6 +44,27 @@ try {
   } else if (!document.querySelector('.topbar') || listAt(location.href)?.events === false) sessionStorage.removeItem('list'); // another person may sign in, or this one looks elsewhere
 } catch { /* no storage: the link stays as it is */ }
 
+// It also leads to the same place in that list: the link that was used is again where it was, also if there are new entries above it.
+try {
+  const list = () => { const at = listAt(location.href); return at && !at.events ? at.to : null; };
+  const same = (href) => [...document.querySelectorAll('main a[href]')].filter((a) => a.getAttribute('href') === href);
+  const row = JSON.parse(sessionStorage.getItem('row')), keep = (r) => sessionStorage.setItem('row', JSON.stringify(r));
+  if (backLink && fileOf) backLink.addEventListener('click', (e) => { if (row?.list === backLink.getAttribute('href') && !e.ctrlKey && !e.metaKey && !e.shiftKey) keep({ ...row, back: true }); });
+  else if (list()) {
+    sessionStorage.removeItem('row');
+    if (row?.back && row.list === list()) {
+      scrollTo(0, row.y);
+      const link = same(row.href).at(-row.last);
+      if (link) scrollBy(0, link.getBoundingClientRect().top - row.top);
+      if (row.keys) link?.focus({ preventScroll: true });
+    }
+    document.addEventListener('click', (e) => {
+      const link = e.target.closest('main a[href]'), href = link?.getAttribute('href'), all = link && same(href);
+      if (link) keep({ list: list(), href, last: all.length - all.indexOf(link), top: link.getBoundingClientRect().top, y: scrollY, keys: !e.detail });
+    });
+  }
+} catch { /* no storage: the list starts at the top */ }
+
 // The address can name a field. Firefox only scrolls there, and takes the focus away if it is set before the page has loaded.
 if (location.hash) addEventListener('load', () => document.querySelector(`input#${CSS.escape(location.hash.slice(1))}`)?.focus());
 
@@ -54,6 +75,18 @@ const corrected = (e) => {
   if (field.matches?.('[type=checkbox], .picker')) field.closest('fieldset')?.querySelector('#self-error')?.remove();
 };
 for (const type of ['input', 'change', 'picked']) document.addEventListener(type, corrected);
+
+// A copy button says that it has copied. One with an icon does so for a moment, and stands before the text for screen readers.
+document.addEventListener('click', async (e) => {
+  const button = e.target.closest('[data-copies]');
+  if (!button) return;
+  const what = document.getElementById(button.dataset.copies), small = button.matches('.copy'), said = small ? button.nextElementSibling : button.firstElementChild;
+  try { await navigator.clipboard.writeText(what.textContent); } catch { getSelection().selectAllChildren(what); return; }
+  said.textContent = 'Copied';
+  if (!small) return;
+  button.classList.add('copied');
+  setTimeout(() => { button.classList.remove('copied'); said.textContent = ''; }, 2000);
+});
 
 // One click, one request.
 document.addEventListener('submit', (e) => {
@@ -70,8 +103,23 @@ addEventListener('pageshow', (e) => { // also when the browser brings a page bac
   document.querySelectorAll('[aria-busy]').forEach((e) => e.removeAttribute('aria-busy'));
 });
 
+// A click in a navigation marks the new place at once and not only on the next page. Between the two, no entry goes on and off.
+let unmark = () => {}, unmarks;
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('.side a, .nav a, .tabs a'), was = link?.closest('nav').querySelector('[aria-current]');
+  if (!link || link === was || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  const value = was?.getAttribute('aria-current');
+  unmark = () => { link.removeAttribute('aria-current'); was?.setAttribute('aria-current', value); unmark = () => {}; };
+  was?.removeAttribute('aria-current');
+  link.setAttribute('aria-current', 'page');
+  clearTimeout(unmarks);
+  unmarks = setTimeout(() => unmark(), 10000); // browsers don't say that a load was stopped
+});
+addEventListener('keydown', (e) => { if (e.key === 'Escape') unmark(); }); // it stops a load
+addEventListener('pageshow', () => unmark());
+
 // ask says whether the browser asks before a draft is lost.
-const leaving = (e) => e.preventDefault();
+const leaving = (e) => { e.preventDefault(); unmark(); }; // the person may stay
 const ask = (yes) => (yes ? addEventListener : removeEventListener)('beforeunload', leaving);
 
 // send gives a form with data-stays, or that of a question, to the server and puts the answer in the place of this page. If
@@ -158,6 +206,7 @@ const renew = (page, used, tells) => {
   document.title = page.title;
   renewed = performance.now(); last = verb(used); asking = false;
   main.replaceChildren(...page.querySelector('main').childNodes);
+  if (backLink && location.pathname.startsWith(fileOf)) main.querySelector('a.back')?.replaceWith(backLink); // it knows the list and the place
   for (const e of main.querySelectorAll('summary')) if (open.includes(e.textContent)) e.parentElement.open = true;
   for (const [id, from, to, top, left] of boxes) {
     const box = document.getElementById(id);
@@ -455,14 +504,6 @@ function startPage(part = document) {
     };
     timer = setTimeout(look, pause);
     document.addEventListener('visibilitychange', () => { if (!document.hidden && timer && performance.now() >= soonest) look(); });
-  }
-
-  for (const button of part.querySelectorAll('[data-copies]')) {
-    const what = document.getElementById(button.dataset.copies), said = button.firstElementChild;
-    button.hidden = false;
-    button.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(what.textContent); said.textContent = 'Copied'; } catch { getSelection().selectAllChildren(what); }
-    });
   }
 
   // After a mistake, the sign-in page is the answer to its form. A reload must not send the password again: that counts as another attempt.

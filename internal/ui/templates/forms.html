@@ -78,4 +78,6 @@
 <p>{{.Text}} {{if .Add}}Add {{.Add}} under <a href="/access/groups">Groups</a>, or change{{else}}Change{{end}} {{.Change}}.</p><dl class="unknown">
 {{- range .Groups}}<div><dt>{{visible .Rule}}</dt><dd>{{if .Member}}<span class="value">{{visible .Member}}</span><br>Member of <a class="value" href="/access/groups?q={{.Group}}">{{visible .Group}}</a>{{else}}<span class="value">{{visible .Group}}</span>{{end}}</dd></div>{{end}}</dl>{{end}}</div></div>{{end}}
 
+{{define "copy"}}<button class="btn copy" type="button" data-copies="{{.}}" aria-label="Copy SHA-256" title="Copy SHA-256">{{template "icon" "copy"}}{{template "icon" "tick"}}</button><span class="vh" role="status"></span>{{end}}
+
 {{define "no-worker"}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>No worker scans with {{.Any}}</strong><p>Files wait until one does. <a href="/workers">Workers</a></p></div></div>{{end}}
