@@ -17,6 +17,7 @@
 {{- with .Said}}<p>"{{visible .}}"</p>{{end}}{{with .Text}}<p>{{visible .}}</p>{{end}}
 {{- with .Digest}}<p class="muted">SHA-256</p><p class="value digest">{{range fours .}}<span>{{.}}</span><wbr>{{end}}</p>{{end}}
 {{- with .Before}}<p{{if .Bad}} class="t-wait"{{end}}>Uploaded {{.Times}} before: {{range $i, $f := .Files}}{{if $i}}, {{end}}<a href="{{.Address}}">{{.What}} on {{day .Changed}}</a>{{end}}</p>{{end}}
+{{- if .Refused}}<p class="t-wait">The same content was refused before</p>{{end}}
 {{- with .Rows}}{{template "rows" .}}{{end}}{{range .Folded}}<details><summary>{{.Name}}</summary>{{template "rows" .Rows}}</details>{{end}}</div></li>
 {{end}}</ol></section>
 {{if .Form}}<div class="rule t-{{.Condition.Tone}}"></div>{{template "release" .}}

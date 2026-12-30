@@ -17,7 +17,7 @@ Open **Shipments** to see the files you may release. Requires the `releaser` or 
 - With a [limited role](roles.md#limit-a-releaser), the list only contains files of the groups and users shown next to its title. The numbers on the tabs count only these files.
 - **Misleading name** marks a filename with characters that change how other programs display it. Packstation shows their code points instead, for example `invoice[U+202E]fdp.exe`.
 
-Select a file to see its uploader, SHA-256, scan results, history and the requested audience. **Uploaded once before** links to an earlier upload of the same content.
+Select a file to see its uploader, SHA-256, scan results, history and the requested audience. **Uploaded once before** links to an earlier upload of the same content. **The same content was refused before** means that a releaser rejected it, its release was revoked, or a scanner found malware in it, possibly in an upload that you can't see.
 
 In the API, `refused_before` is `true` if the same content was [refused in another upload](policy.md#rules). For your own uploads, the field is missing.
 

@@ -188,7 +188,14 @@ func (p filePage) Risk() string {
 		if p.Misleading() {
 			scan += ", misleading name"
 		}
+		if p.RefusedBefore {
+			scan += ", content was refused before"
+		}
 		return scan
+	case p.RefusedBefore && p.Misleading():
+		return "The same content was refused before, misleading name"
+	case p.RefusedBefore:
+		return "The same content was refused before"
 	case p.Misleading():
 		return "Release " + name + " with misleading name"
 	case p.mine():
@@ -212,7 +219,7 @@ func (p filePage) Go() string {
 	switch {
 	case p.mine():
 		return "Release Your Own File"
-	case p.Misleading() && p.scanRisk() == "":
+	case p.Misleading() && p.scanRisk() == "" && !p.RefusedBefore:
 		return "Release File with Misleading Name"
 	case p.Risk() != "":
 		return "Release Anyway"
@@ -524,9 +531,11 @@ func repeats(before []earlier) *repeated {
 	if len(before) > 1 {
 		r.Times = strconv.Itoa(len(before)) + " times"
 	}
-	r.Bad = slices.ContainsFunc(before, func(a earlier) bool { return a.State == "REJECTED" || a.State == "REVOKED" })
+	r.Bad = slices.ContainsFunc(before, earlier.bad)
 	return r
 }
+
+func (a earlier) bad() bool { return a.State == "REJECTED" || a.State == "REVOKED" }
 
 // What is the state in the middle of a sentence.
 func (a earlier) What() string { return strings.ToLower(a.Condition().Text) }
