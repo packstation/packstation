@@ -330,7 +330,7 @@ func worst(all []scan) *condition {
 	return &c
 }
 
-// covers reports whether a releaser with this limit can work on a file.
+// covers reports whether the file is from one of these groups and users, or whether there is no limit.
 func (from *uploads) covers(f file) bool {
 	return from == nil || slices.ContainsFunc(from.Users, func(p person) bool { return p.ID == f.Uploader.ID }) ||
 		slices.ContainsFunc(from.Groups, func(g group) bool {
@@ -341,7 +341,7 @@ func (from *uploads) covers(f file) bool {
 // again names what this person can start again: what has failed, or the scan of an expired file if it is too old for another
 // release. It is empty if there is nothing.
 func (m *me) again(f file, now time.Time) string {
-	if !m.can("submissions:retry") || !m.Uploads.covers(f) {
+	if !m.can("submissions:retry") || !m.covers("submissions:retry", f) {
 		return ""
 	}
 	if f.stale(now) {

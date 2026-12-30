@@ -2,7 +2,6 @@ package access_test
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -68,12 +67,12 @@ func TestOverview(t *testing.T) {
 	}
 	// It says what the user can really do.
 	u := identify(t, db, token)
-	if !slices.Equal(o.Rights.Permissions, u.Permissions) || !slices.Equal(names(o.Groups), u.Groups) || o.Rights.ID != u.ID ||
-		!slices.Equal(o.Rights.Uploads.Groups, u.Uploads.Groups) || !slices.Equal(o.Rights.Uploads.Users, u.Uploads.Users) {
+	if !slices.Equal(o.Rights.Permissions, u.Permissions) || !slices.Equal(names(o.Groups), u.Groups) || o.Rights.ID != u.ID {
 		t.Errorf("the overview has %+v, the user %+v", o.Rights, u)
 	}
-	if fmt.Sprint(names(o.Uploads.Groups)) != "[lab]" || !slices.Equal(o.Uploads.Users, []Person{{ID: ada, Name: "Ada", Source: "https://sso"}}) {
-		t.Errorf("uploads from %+v", o.Uploads)
+	limits, err := u.ShowLimits(t.Context(), db)
+	if err != nil || len(limits) != 2 || asJSON(t, o.Limits) != asJSON(t, limits) {
+		t.Errorf("the overview has the limits %+v, the user %+v, %v", o.Limits, limits, err)
 	}
 
 	if err := removeMember(t, db, direct.ID, member.ID); err != nil {

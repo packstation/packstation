@@ -31,7 +31,8 @@ func TestTheAccessOfAUserIsWhatTheyCanDo(t *testing.T) {
 	local, name := localGroup(t)
 	membership := addTo(t, local, "group", leads)
 	auditor := grantTo(t, "auditor", name)
-	limit := limitTo(t, leads, from(unique("finance")))
+	finance := unique("finance")
+	limit := limitTo(t, leads, from(finance))
 	ended := "/api/v1/grants/" + call(t, admin, "POST", "/api/v1/grants", map[string]any{
 		"role": "security_officer", "group": leads, "expires_at": time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano),
 	}).want(t, http.StatusCreated).str("id")
@@ -44,13 +45,14 @@ func TestTheAccessOfAUserIsWhatTheyCanDo(t *testing.T) {
 		if a, b := o.texts("permissions"), me.texts("permissions"); !slices.Equal(a, b) {
 			t.Errorf("%s: the overview has the permissions %q, the user %q", what, a, b)
 		}
-		for _, field := range []string{"groups", "uploads_from.groups"} {
-			a, b := o.names(field), me.names(field)
-			slices.Sort(a)
-			slices.Sort(b)
-			if !slices.Equal(a, b) {
-				t.Errorf("%s: %s are %q in the overview and %q for the user", what, field, a, b)
-			}
+		a, b := o.names("groups"), me.names("groups")
+		slices.Sort(a)
+		slices.Sort(b)
+		if !slices.Equal(a, b) {
+			t.Errorf("%s: groups are %q in the overview and %q for the user", what, a, b)
+		}
+		if a, b := o.limits(t), me.limits(t); !slices.Equal(a, b) {
+			t.Errorf("%s: the limits are %q in the overview and %q for the user", what, a, b)
 		}
 		list, _ := o.at("grants").([]any)
 		for _, g := range list {
@@ -61,6 +63,9 @@ func TestTheAccessOfAUserIsWhatTheyCanDo(t *testing.T) {
 	grants := check("with all grants")
 	if len(grants) != 3 || !slices.Contains(grants, auditor) || !slices.Contains(grants, limit) || slices.Contains(grants, ended) || slices.Contains(grants, other) {
 		t.Errorf("the grants are %q, want the submitter grant, %s and %s", grants, auditor, limit)
+	}
+	if got, want := overview(t, id).limits(t), []string{releaserLimit(finance)}; !slices.Equal(got, want) {
+		t.Errorf("the overview has the limits %q, want %q", got, want)
 	}
 	call(t, admin, "DELETE", membership, nil).want(t, http.StatusNoContent)
 	if o := overview(t, id); slices.Contains(o.texts("permissions"), "audit:read") {

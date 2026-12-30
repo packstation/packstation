@@ -271,8 +271,8 @@ type me struct {
 	Groups      []group  `json:"groups"`
 	OtherGroups int      `json:"other_groups"` // of the directory, that no admin has added
 	Permissions []string `json:"permissions"`
-	Uploads     *uploads `json:"uploads_from"` // nil: of everyone, for those who release files
-	Restoring   bool     `json:"restoring"`    // restore mode is on
+	Limits      []limit  `json:"limits"`
+	Restoring   bool     `json:"restoring"` // restore mode is on
 	SignIn      bool     `json:"sign_in_problem"`
 }
 
@@ -280,6 +280,40 @@ func (m *me) can(permission string) bool { return m.need(permission) == nil }
 
 // has also counts what is paused.
 func (m *me) has(permission string) bool { return slices.Contains(m.Permissions, permission) }
+
+// limit is for which files somebody has these permissions. Those in no limit are for all files.
+type limit struct {
+	Permissions []string `json:"permissions"`
+	Uploads     uploads  `json:"uploads_from"`
+}
+
+// from is whose uploads a permission of this person is for, or nil for everyone's. One of several limits is enough.
+func (m *me) from(permission string) (all *uploads) {
+	for _, l := range m.Limits {
+		if !slices.Contains(l.Permissions, permission) {
+			continue
+		}
+		if all == nil {
+			all = &uploads{}
+		}
+		for _, g := range l.Uploads.Groups {
+			if !slices.ContainsFunc(all.Groups, func(have group) bool { return have.Name == g.Name }) {
+				all.Groups = append(all.Groups, g)
+			}
+		}
+		for _, p := range l.Uploads.Users {
+			if !slices.ContainsFunc(all.Users, func(have person) bool { return have.ID == p.ID }) {
+				all.Users = append(all.Users, p)
+			}
+		}
+	}
+	return all
+}
+
+// covers reports whether this person can do this with the file, as far as it depends on who uploaded it.
+func (m *me) covers(permission string, f file) bool {
+	return m.has(permission) && m.from(permission).covers(f)
+}
 
 // need returns the answer of the API to somebody who can't do this now.
 func (m *me) need(permission string) error {

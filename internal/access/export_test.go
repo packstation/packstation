@@ -2,6 +2,8 @@ package access
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -25,4 +27,41 @@ func UseProvider(ctx context.Context, db *pgxpool.Pool, p *Provider) error {
 		return err
 	}
 	return refused[p.Issuer]
+}
+
+// Roles that only the tests have. Fixed roles can't show that a limit counts for the permissions of its own grant only.
+func init() {
+	roles["test:reader"] = []Permission{SubmissionsRead}
+	roles["test:releases"] = []Permission{ReleasesRead, ReleasesRevoke}
+	roles["test:own"] = []Permission{SubmissionsRead, SubmissionsRelease, SubmissionsReleaseOwn}
+	roles["test:confirm"] = []Permission{SubmissionsRead, SubmissionsRelease, ReleasesConfirmAll}
+	roles["test:only-release"] = []Permission{SubmissionsRelease}
+	roles["test:only-confirm"] = []Permission{ReleasesConfirmAll}
+	roles["test:mixed"] = []Permission{SubmissionsReadOwn, SubmissionsCancelOwn, SubmissionsRetry, AuditRead}
+}
+
+// PermissionsOf returns the permissions of a role.
+func PermissionsOf(role string) []Permission { return roles[role] }
+
+// WithScope returns a copy of a user whose rights with these permissions are for the files that one of the limits covers, or
+// for all files if limits is nil. The other permissions stay.
+func (u User) WithScope(limits []Limit, permissions ...Permission) User {
+	scopes := maps.Clone(u.scopes)
+	if scopes == nil {
+		scopes = map[Permission]scope{}
+	}
+	for _, p := range permissions {
+		scopes[p] = scope{all: limits == nil}
+		for _, l := range limits {
+			scopes[p] = scopes[p].with(p, l.Groups, l.Users)
+		}
+	}
+	u.scopes, u.Permissions = scopes, slices.Sorted(maps.Keys(scopes))
+	return u
+}
+
+// WithoutRights returns a copy of a user who has no permission.
+func (u User) WithoutRights() User {
+	u.scopes, u.Permissions = nil, nil
+	return u
 }

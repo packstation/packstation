@@ -277,7 +277,7 @@ func (v *visit) released(f file) (*released, error) {
 	if r.Status == "active" {
 		out.Where = []row{{Name: place(r.Place), State: &condition{"tick", "ok", "Since " + v.at(r.Since, time.Time{})}}}
 	}
-	out.Revoke = (r.Status == "active" || out.Paused) && v.me.can("releases:revoke") && v.me.Uploads.covers(f)
+	out.Revoke = (r.Status == "active" || out.Paused) && v.me.can("releases:revoke") && v.me.covers("releases:revoke", f)
 	return out, nil
 }
 
@@ -299,7 +299,7 @@ func (u *ui) next(f file) []row {
 // earlierReleases lists the releases of a file, newest first, for those who release files. The page already shows the newest
 // one, unless the file waits for the next.
 func (v *visit) earlierReleases(f file, waits bool) (rows []row, err error) {
-	if f.ReleaseID == nil || !v.me.has("releases:read") || !v.me.Uploads.covers(f) {
+	if f.ReleaseID == nil || !v.me.covers("releases:read", f) {
 		return nil, nil
 	}
 	all, err := all[release](v, "/api/v1/releases?submission_id="+url.QueryEscape(f.ID))

@@ -75,14 +75,14 @@ func lastRestore(ctx context.Context, db interface {
 	return nil
 }
 
-// Paused returns the paused releases of all files that user can release, own uploads included. err can be ErrOtherRestore.
+// Paused returns the paused releases that user can confirm all at once, own uploads included. err can be ErrOtherRestore.
 func (m *Releases) Paused(ctx context.Context, user access.User, restoredAt time.Time) ([]PausedRelease, error) {
 	if err := lastRestore(ctx, m.DB, restoredAt); err != nil {
 		return nil, err
 	}
 	args := pgx.NamedArgs{}
 	rows, err := m.DB.Query(ctx, "SELECT r.id, s.id FROM "+tables+`
-		WHERE r.status = 'paused' AND `+status+" = 'paused' AND "+user.Where(args, access.SubmissionsRelease)+" ORDER BY r.id", args)
+		WHERE r.status = 'paused' AND `+status+" = 'paused' AND "+user.Where(args, access.SubmissionsRelease)+" AND "+user.Where(args, access.ReleasesConfirmAll)+" ORDER BY r.id", args)
 	if err != nil {
 		return nil, fmt.Errorf("find paused releases: %w", err)
 	}

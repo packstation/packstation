@@ -81,7 +81,7 @@ func TestRightsForAFile(t *testing.T) {
 		{"staff", read, ""},
 		{"staff finance-leads", both, "finance mine mine-finance"},
 		{"staff finance-leads", read, "finance mine-finance"},
-		{"self", []Permission{SubmissionsReleaseOwn}, "mine mine-finance"},
+		{"self", []Permission{SubmissionsReleaseOwn}, everything},
 		{"self", []Permission{SubmissionsRelease}, ""},
 		{"auditors finance-leads", read, "finance mine-finance"},
 	} {
@@ -371,7 +371,7 @@ func TestLimitsOfGrants(t *testing.T) {
 		t.Errorf("shown as %s, %+v", got, g.Uploads)
 	}
 	u := identify(t, db, auth.Token{Subject: "rob", Groups: []string{"leads"}})
-	if shown, err := u.ShowUploads(t.Context(), db); err != nil || fmt.Sprint(names(shown.Groups), shown.Users) != fmt.Sprint(names(g.Uploads.Groups), g.Uploads.Users) || shown.Groups[2].Kind != "packstation" {
+	if shown, err := u.ShowLimits(t.Context(), db); err != nil || len(shown) != 1 || len(shown[0].Permissions) != 6 || asJSON(t, shown[0].Uploads) != asJSON(t, g.Uploads) {
 		t.Errorf("the user sees %+v, %v", shown, err)
 	}
 	if got := shown(t, db, "b"); got != "b" {

@@ -1,7 +1,6 @@
 package acceptance
 
 import (
-	"bytes"
 	"net/http"
 	"slices"
 	"strings"
@@ -202,37 +201,66 @@ func TestALimitThatWouldNotWorkIsRefused(t *testing.T) {
 	}
 }
 
+// limits returns what the answer says about limits, one line for each: the permissions and the names of the groups and users.
+func (r reply) limits(t *testing.T) (all []string) {
+	t.Helper()
+	list, ok := r.at("limits").([]any)
+	if !ok {
+		t.Fatalf("the answer has no limits: %s", r.body)
+	}
+	texts := func(v any, key string) string {
+		values, ok := v.([]any)
+		if !ok {
+			t.Fatalf("a limit is not complete: %s", r.body)
+		}
+		var all []string
+		for _, one := range values {
+			if m, ok := one.(map[string]any); ok {
+				one = m[key]
+			}
+			all = append(all, one.(string))
+		}
+		slices.Sort(all)
+		return strings.Join(all, " ")
+	}
+	for _, v := range list {
+		limit, _ := v.(map[string]any)
+		uploads, _ := limit["uploads_from"].(map[string]any)
+		all = append(all, texts(limit["permissions"], "")+", groups "+texts(uploads["groups"], "name")+", users "+texts(uploads["users"], "id"))
+	}
+	slices.Sort(all)
+	return all
+}
+
+// releaserLimit is how limits shows the limit of a releaser.
+func releaserLimit(groups ...string) string {
+	return "releases:read releases:revoke submissions:read submissions:reject submissions:release submissions:retry, groups " + strings.Join(groups, " ") + ", users "
+}
+
 func TestAReleaserKnowsTheirLimit(t *testing.T) {
-	limit := func(p person) (names []string, null, missing bool) {
-		r := call(t, p, "GET", "/api/v1/me", nil).want(t, http.StatusOK)
-		there := bytes.Contains(r.body, []byte(`"uploads_from"`))
-		return r.names("uploads_from.groups"), there && r.at("uploads_from") == nil, !there
+	limit := func(p person) []string {
+		return call(t, p, "GET", "/api/v1/me", nil).want(t, http.StatusOK).limits(t)
 	}
 	finance, lab := unique("finance"), unique("lab")
-	for _, role := range []string{"releaser", "admin"} {
-		if _, null, _ := limit(newPerson(t, role)); !null {
-			t.Errorf("%s: the limit is not null", role)
+	for _, role := range []string{"releaser", "admin", "submitter", "auditor", "self_release"} {
+		if got := limit(newPerson(t, role)); len(got) != 0 {
+			t.Errorf("%s: there is a limit: %q", role, got)
 		}
 	}
-	for _, role := range []string{"submitter", "auditor", "self_release"} {
-		if _, _, missing := limit(newPerson(t, role)); !missing {
-			t.Errorf("%s: there is a limit without a role that has one", role)
-		}
+	p := limited(t, from(finance), "submitter")
+	limitTo(t, p.groups[len(p.groups)-1], from(lab))
+	both := []string{releaserLimit(finance), releaserLimit(lab)}
+	slices.Sort(both)
+	if got := limit(p); !slices.Equal(got, both) {
+		t.Errorf("the limits are %q, want %q", got, both)
 	}
-	p := limited(t, from(finance))
-	limitTo(t, p.groups[0], from(lab))
-	got, _, _ := limit(p)
-	slices.Sort(got)
-	if !slices.Equal(got, []string{finance, lab}) {
-		t.Errorf("the limit is %q, want %q", got, []string{finance, lab})
-	}
-	all := grantTo(t, "releaser", p.groups[0])
-	if _, null, _ := limit(p); !null {
-		t.Error("a grant without a limit does not cover all files")
+	all := grantTo(t, "releaser", p.groups[len(p.groups)-1])
+	if got := limit(p); len(got) != 0 {
+		t.Errorf("a grant without a limit does not cover all files: %q", got)
 	}
 	call(t, admin, "DELETE", all, nil).want(t, http.StatusNoContent)
-	if got, _, _ := limit(p); len(got) != 2 {
-		t.Errorf("after the end of that grant the limit is %q", got)
+	if got := limit(p); !slices.Equal(got, both) {
+		t.Errorf("after the end of that grant the limits are %q, want %q", got, both)
 	}
 }
 

@@ -18,7 +18,7 @@ func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
 	if err != nil {
 		return err
 	}
-	uploads, err := c.ShowUploads(r.Context(), a.DB)
+	limits, err := c.ShowLimits(r.Context(), a.DB)
 	if err != nil {
 		return err
 	}
@@ -35,20 +35,11 @@ func (a *api) me(w http.ResponseWriter, r *http.Request, c caller) error {
 		Groups      []access.Group      `json:"groups"`
 		OtherGroups int                 `json:"other_groups"`
 		Permissions []access.Permission `json:"permissions"`
-		Uploads     any                 `json:"uploads_from,omitempty"`
+		Limits      []access.ShownLimit `json:"limits"`
 		Restoring   bool                `json:"restoring"`
 		SignIn      *bool               `json:"sign_in_problem,omitempty"`
-	}{c.ID, c.Name, c.Source, c.Username, append([]access.Group{}, groups...), others, append([]access.Permission{}, c.Permissions...), uploadsFrom(c.User, uploads), c.Restoring, signIn})
+	}{c.ID, c.Name, c.Source, c.Username, append([]access.Group{}, groups...), others, append([]access.Permission{}, c.Permissions...), limits, c.Restoring, signIn})
 	return nil
-}
-
-// uploadsFrom leaves the limit out for a user whose rights do not depend on it. An interface with a nil pointer is
-// written as null.
-func uploadsFrom(u access.User, uploads *access.Uploads) any {
-	if !u.Can(access.SubmissionsRead) {
-		return nil
-	}
-	return uploads
 }
 
 func noSuchUser() error {
@@ -128,12 +119,12 @@ func (a *api) userAccess(w http.ResponseWriter, r *http.Request, _ caller) error
 		Groups      []access.Group      `json:"groups"`
 		GroupsAt    *time.Time          `json:"groups_as_of"`
 		Permissions []access.Permission `json:"permissions"`
-		Uploads     any                 `json:"uploads_from,omitempty"`
+		Limits      []access.ShownLimit `json:"limits"`
 		Grants      []access.Grant      `json:"grants"`
 		Failed      *attempts.Failed    `json:"failed_sign_ins"`
 	}{
 		o.User, o.Email, o.Earlier, o.UsedAt, o.Accounts, o.BlockedAt != nil, o.BlockedAt, o.BlockedBy, o.BlockedFor, o.Disabled, append([]access.Group{}, o.Groups...), o.GroupsAt, append([]access.Permission{}, o.Rights.Permissions...),
-		uploadsFrom(o.Rights, o.Uploads), o.Grants, failed,
+		o.Limits, o.Grants, failed,
 	})
 	return nil
 }

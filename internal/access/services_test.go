@@ -132,9 +132,12 @@ func TestWhoCanRelease(t *testing.T) {
 	}
 	// Being responsible gives no right to see or cancel an upload.
 	grantedTo := identify(t, db, auth.Token{Subject: "me", Groups: []string{"ops"}})
-	grantedTo.Permissions = []Permission{SubmissionsReadOwn, SubmissionsCancelOwn}
+	grantedTo = grantedTo.WithScope(nil, SubmissionsReadOwn, SubmissionsCancelOwn)
 	if f, _ := ReadFile(t.Context(), db, "by-me"); grantedTo.CanOn(f, SubmissionsReadOwn, SubmissionsCancelOwn) {
 		t.Error("a responsible person sees the upload")
+	}
+	if !grantedTo.CanOn(File{Uploader: grantedTo.ID}, SubmissionsReadOwn) {
+		t.Error("the user can't see their own upload")
 	}
 	if _, err := ReadFile(t.Context(), db, "sub_none"); err != ErrNoFile { //nolint:errorlint // it has to be this one
 		t.Errorf("unknown submission: %v", err)
@@ -163,11 +166,9 @@ func releasable(t *testing.T, db *pgxpool.Pool, u User) string {
 	}
 
 	// With own uploads, no reason why they are own ones matters, only the limit and the uploader.
-	u.Permissions = append(slices.Clone(u.Permissions), SubmissionsReadOwn)
-	limited := u
-	limited.Uploads = &Limit{Groups: []string{"nobody"}}
-	reader := u
-	reader.Permissions = []Permission{SubmissionsRead, SubmissionsReadOwn}
+	u = u.WithScope(nil, SubmissionsReadOwn)
+	limited := u.WithScope([]Limit{{Groups: []string{"nobody"}}}, u.Permissions...)
+	reader := u.WithoutRights().WithScope(nil, SubmissionsRead, SubmissionsReadOwn)
 	for _, u := range []User{u, limited, reader} {
 		var want []string
 		for id := range strings.FieldsSeq(read("SELECT id FROM submissions", nil)) {
@@ -198,7 +199,7 @@ func releasable(t *testing.T, db *pgxpool.Pool, u User) string {
 			counted += n
 		}
 		if !slices.Equal(got, want) || counted != int64(len(want)) {
-			t.Errorf("with own uploads, limit %v, %v: a list has %q, and the counts %d, want %q", u.Uploads, u.Permissions, got, counted, want)
+			t.Errorf("with own uploads, %v: a list has %q, and the counts %d, want %q", u.Permissions, got, counted, want)
 		}
 	}
 	return list

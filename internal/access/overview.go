@@ -25,8 +25,8 @@ type Overview struct {
 	Rights     User       // as if the user sent the newest token again now
 	Groups     []Group
 	GroupsAt   *time.Time // when the newest token was issued; nil if there was none
-	Uploads    *Uploads   // nil: all, or the user is no releaser
-	Grants     []Grant    // all that are in force for this user, newest first
+	Limits     []ShownLimit
+	Grants     []Grant // all that are in force for this user, newest first
 }
 
 // ReadOverview returns the overview of a user. The groups of the identity provider are those of the newest token:
@@ -58,7 +58,7 @@ func ReadOverview(ctx context.Context, db *pgxpool.Pool, user string) (Overview,
 		if o.Groups, _, err = ShownGroups(ctx, tx, o.Rights.Groups); err != nil {
 			return err
 		}
-		if o.Uploads, err = o.Rights.ShowUploads(ctx, tx); err != nil {
+		if o.Limits, err = o.Rights.ShowLimits(ctx, tx); err != nil {
 			return err
 		}
 		accounts, err := connected(ctx, tx, []string{user})

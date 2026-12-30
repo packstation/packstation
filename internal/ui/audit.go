@@ -485,7 +485,7 @@ var auditFields = []string{"file", "actor", "action", "result", "since", "until"
 
 func (u *ui) showAudit(v *visit) error {
 	in := v.r.URL.Query()
-	page := auditPage{Actions: actions, Results: []action{{"ok", "Done"}, {"refused", "Refused"}, {"failed", "Failed"}}, Search: map[string]string{}, OneFile: in.Get("submission") != "", Opens: v.me.can("submissions:read") && v.me.Uploads == nil, Zone: u.Zone.String()}
+	page := auditPage{Actions: actions, Results: []action{{"ok", "Done"}, {"refused", "Refused"}, {"failed", "Failed"}}, Search: map[string]string{}, OneFile: in.Get("submission") != "", Opens: v.me.can("submissions:read") && v.me.from("submissions:read") == nil, Zone: u.Zone.String()}
 	for _, name := range auditFields {
 		page.Search[name] = strings.TrimSpace(in.Get(name))
 		page.Searching = page.Searching || page.Search[name] != ""
