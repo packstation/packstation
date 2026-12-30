@@ -32,9 +32,11 @@ Packstation isn't a long-term storage. It deletes a file some time after its rel
 Back up the database first, and the files after it. This way, the backup contains every file that the database references.
 
 ```bash
-umask 077 # only you can read the new files
-docker compose exec -T database pg_dump -Fc packstation > packstation.dump
-docker compose cp central:/var/lib/packstation/keys keys # move it to another place than the database
+(
+  umask 077 # only you can read the new files
+  docker compose exec -T database pg_dump -Fc packstation > packstation.dump
+  docker compose cp central:/var/lib/packstation/keys keys # move it to another place than the database
+)
 ```
 
 With `podman kube play`, use `podman cp packstation-central-packstation:/var/lib/packstation/keys keys` for the keys.
@@ -279,6 +281,7 @@ The database, the uploaded files and the keys are in volumes, not in these direc
 
     ```bash
     cd /opt/packstation
+    umask 022 # the containers have to read these files
     rm -r deploy
     cp -r /path/to/the/new/deploy deploy
     ```
@@ -302,6 +305,13 @@ The database, the uploaded files and the keys are in volumes, not in these direc
     With `podman kube play`, use `../deploy/kube/play.sh central`, and `../deploy/kube/play.sh worker` for a worker.
 
     Both first give running uploads and downloads 30 seconds to finish. Longer ones are cut and have to be started again, and new requests fail during this time.
+
+    **If the command doesn't finish,** and `docker compose logs database` shows `could not open file "/etc/postgresql/pg_hba.conf": Permission denied`, the containers can't read `deploy`. Stop the command with Ctrl+C, and repair the permissions. Don't do this for `site`, because it contains secrets:
+
+    ```bash
+    chmod -R a+rX ../deploy
+    docker compose up -d
+    ```
 
 6. **Update the workers on other hosts** one by one, with steps 2 to 5. Wait until the log shows `the scanner works` before you update the next one.
 
