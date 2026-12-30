@@ -121,6 +121,7 @@ var transitions = []struct {
 
 	// waited for too long
 	{Quarantined, Cancelled, audit.System, "submission.cancel"},
+	{Inspecting, Cancelled, audit.System, "submission.cancel"}, // a scanner that is still missing
 	{InspectionFailed, Cancelled, audit.System, "submission.cancel"},
 	{PendingRelease, Cancelled, audit.System, "submission.cancel"},
 	{ReleaseFailed, Cancelled, audit.System, "submission.cancel"},
