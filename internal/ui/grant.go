@@ -266,7 +266,7 @@ func (u *ui) showGrantForm(v *visit) error {
 		if err != nil {
 			return err
 		}
-		e := entry{ID: p.ID, Title: visible(p.Name), Source: p.Source}
+		e := p.entry()
 		f.fromUser(p)
 		f.User, f.Users.Chosen = true, []entry{e}
 	}
@@ -516,7 +516,7 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry, gr
 		return u.notGiven(v, f, failed, holder, done, err)
 	}
 	if len(f.Done) == 0 {
-		f.Problem = holder.Source.full(holder.Title) + " already has " + done.Had.roles()
+		f.Problem = holder.Full() + " already has " + done.Had.roles()
 		return u.drawGrantForm(v, http.StatusConflict, f)
 	}
 	return v.goTo(f.after(holder, kept))

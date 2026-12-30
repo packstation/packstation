@@ -299,8 +299,8 @@ addEventListener('popstate', (e) => {
 // Escape would look as if it had stopped what is on its way.
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.querySelector('dialog:modal form[inert]')) e.preventDefault(); });
 
-// The name for a sentence, with the source if the page shows one.
-const full = ({ dataset: { title, mark } }) => mark ? `${title} (${mark})` : title;
+// The name for a sentence, with what tells it from the same name of somebody else.
+const full = ({ dataset }) => dataset.full ?? dataset.title;
 
 // Letters that match are marked with elements made here, never by writing a name into HTML.
 const underline = (part, q) => {
@@ -445,7 +445,7 @@ function startPicker(picker) {
     choose: (option) => {
       box.value = '';
       const li = document.createElement('li'), value = document.createElement('input');
-      for (const k of ['title', 'mark', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
+      for (const k of ['title', 'full', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
       value.type = 'hidden'; value.name = `${box.name}_chosen`; value.value = option.dataset.value;
       li.append(option.firstElementChild, value); addRemove(li); picked.append(li);
       box.removeAttribute('aria-invalid'); picker.querySelector('.error')?.remove(); tidy();
@@ -459,11 +459,11 @@ function startPicker(picker) {
 
 // fill puts the name that was chosen into the box of a filter, and searches.
 const fill = (box, then) => suggest(box, { label: box.closest('.field').querySelector('label').textContent, finds: box.dataset.suggests, free: true, choose: (o) => {
-  box.value = o.dataset.title;
+  box.value = o.dataset.signs ?? o.dataset.title;
   const { id, group } = JSON.parse(o.dataset.value), names = [`${box.name}_id`, `${box.name}_name`];
   box.form.querySelectorAll(names.map((n) => `[name=${n}]`).join()).forEach((i) => i.remove());
   if (!group) { // two people can have the same name
-    for (const [name, value] of [[names[0], id], [names[1], o.dataset.title]]) { const i = document.createElement('input'); i.type = 'hidden'; i.name = name; i.value = value; box.form.append(i); }
+    for (const [name, value] of [[names[0], id], [names[1], box.value]]) { const i = document.createElement('input'); i.type = 'hidden'; i.name = name; i.value = value; box.form.append(i); }
   }
   then();
 } });

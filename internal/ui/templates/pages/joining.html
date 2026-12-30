@@ -3,7 +3,7 @@
 {{if not .Any}}<div class="blank"><h2>No Packstation groups</h2><p>Members of all other groups are managed in single sign-on or the directory</p><a class="btn" href="/access/groups">Groups</a></div>
 {{else}}<form class="form" method="post" action="{{.Address}}/groups" novalidate>
 {{with .Partly}}{{template "partly" .}}{{else}}{{with .Mistakes}}{{template "mistakes" .}}{{end}}{{end}}
-<div class="part"><h2>User</h2><p>{{visible .User.Name}}{{template "mark" .User}}{{with .Email}}<br><span class="help">{{visible .}}</span>{{end}}</p></div>
+<div class="part"><h2>User</h2><p>{{visible .User.Name}}{{template "mark" .User}}{{if .User.Username}}{{with .User.Login}}<br><span class="help value">{{.}}</span>{{end}}{{else}}{{with .Email}}<br><span class="help">{{visible .}}</span>{{end}}{{end}}</p></div>
 <fieldset class="part" id="groups" tabindex="-1"{{if .Error}} aria-describedby="groups-error"{{end}}><legend>Packstation groups</legend><div class="part-body">
 {{if .Several}}<div class="find-line"><div class="field"><label for="q">Name</label><input class="input" id="q" name="q" type="search" autocomplete="off" maxlength="255" value="{{.Search}}"></div><button class="btn" type="submit" name="search" value="yes">Search</button></div>{{end}}
 {{if not .Found}}<p class="muted">Nothing found</p>{{end}}{{if .Groups}}<div class="checks">{{range .Groups}}<label class="check"><input type="checkbox" name="group" value="{{.ID}}"{{if .Member}} checked disabled{{else if .Chosen}} checked{{end}}><span>{{.Title}}{{if .Member}} <span class="tag">Member</span>{{end}}</span>

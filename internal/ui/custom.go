@@ -328,7 +328,7 @@ func (d *roleDraft) outdated(merged bool) {
 		}
 	}
 	if d.UpdatedBy != nil {
-		d.Failed = "Not saved, " + d.Name + " was changed by " + visible(d.UpdatedBy.Name)
+		d.Failed = "Not saved, " + d.Name + " was changed by " + d.UpdatedBy.Full()
 	}
 }
 

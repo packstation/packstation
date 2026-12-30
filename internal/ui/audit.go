@@ -129,10 +129,11 @@ type event struct {
 	ID    string    `json:"id"`
 	Time  time.Time `json:"time"`
 	Actor struct {
-		ID     string `json:"id"`
-		Type   string `json:"type"`
-		Name   string `json:"name"`
-		Source source `json:"source"`
+		ID       string `json:"id"`
+		Type     string `json:"type"`
+		Name     string `json:"name"`
+		Username string `json:"username"` // at that time
+		Source   source `json:"source"`
 	} `json:"actor"`
 	Action       string `json:"action"`
 	Result       string `json:"result"`
@@ -152,8 +153,8 @@ type event struct {
 		} `json:"answers"`
 	} `json:"compliance"`
 	Details  map[string]any `json:"details"`
-	About    *namedUser     `json:"about"` // the user that the event as a whole is about
-	Users    []namedUser    `json:"users"` // all that the details name with an ID
+	About    *person        `json:"about"` // the user that the event as a whole is about
+	Users    []person       `json:"users"` // all that the details name with an ID
 	Reason   string         `json:"reason"`
 	Request  string         `json:"correlation_id"`
 	SourceIP string         `json:"source_ip"`
@@ -163,28 +164,20 @@ type event struct {
 	Open bool   `json:"-"`
 }
 
-// namedUser is a user that the details of an event name with an ID.
-type namedUser struct {
-	person
-	Username string `json:"username"`
-}
-
-func (n namedUser) called() string {
-	if n.Username != "" {
-		return n.Name + " (" + n.Username + ")"
-	}
-	return n.Full()
-}
-
 // Who is the name of the actor.
 func (e event) Who() string {
 	switch {
-	case e.Actor.Name != "":
-		return visible(e.Actor.Name)
+	case e.Actor.Name != "" || e.Actor.Username != "":
+		return visible(cmp.Or(e.Actor.Name, e.Actor.Username))
 	case e.Actor.Type == "system":
 		return "Packstation"
 	}
 	return "Unknown"
+}
+
+// Login is the username of the actor.
+func (e event) Login() string {
+	return person{Name: e.Who(), Username: e.Actor.Username}.Login()
 }
 
 // Kind tells actors that are no users apart, whatever they are called.
@@ -192,7 +185,7 @@ func (e event) Kind() string {
 	if e.Actor.Type == "user" {
 		return e.Actor.Source.Mark
 	}
-	return map[string]string{"operator": "On the host", "worker": "Worker", "substation": "Substation"}[e.Actor.Type]
+	return map[string]string{"operator": "Packstation CLI", "worker": "Worker", "substation": "Substation"}[e.Actor.Type]
 }
 
 // What is the action, with its result unless that is a success or part of the name.
@@ -219,7 +212,7 @@ func (e event) whom() string {
 	if e.About == nil || e.About.Name == "" {
 		return cmp.Or(e.text("user_id"), e.text("member_user_id"))
 	}
-	return e.About.called()
+	return e.About.Full()
 }
 
 // Setting is what an event is about that is not about a file.
@@ -384,7 +377,7 @@ func (e event) Facts(u *ui) []fact {
 	names := map[string]string{}
 	for _, n := range e.Users {
 		if n.Name != "" {
-			names[n.ID] = n.called()
+			names[n.ID] = n.Full()
 		}
 	}
 	for _, key := range keys {
@@ -640,15 +633,19 @@ func (v *visit) findActor(page *auditPage, name string, in url.Values) (string, 
 	if len(found.Items) == 1 {
 		return found.Items[0].ID, nil
 	}
+	same := slices.DeleteFunc(slices.Clone(found.Items), func(p user) bool { return !strings.EqualFold(p.Username, name) && !strings.EqualFold(p.Name, name) })
+	if len(same) == 1 && strings.EqualFold(same[0].Username, name) { // if another one has it as a name, the page asks
+		return same[0].ID, nil
+	}
 	for _, p := range found.Items {
-		one := url.Values{}
+		one, called := url.Values{}, strings.TrimSpace(cmp.Or(p.Username, p.Name))
 		for _, field := range auditFields {
 			if s := page.Search[field]; s != "" {
 				one.Set(field, s)
 			}
 		}
-		one.Set("actor", strings.TrimSpace(p.Name))
-		one.Set("actor_name", strings.TrimSpace(p.Name))
+		one.Set("actor", called)
+		one.Set("actor_name", called)
 		p.Link = auditLink(one, "actor_id", p.ID)
 		page.People = append(page.People, p)
 	}

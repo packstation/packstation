@@ -180,7 +180,9 @@ func (p sourcePage) Replaced() bool {
 }
 
 // Who is the user in the answer. An entry can be without a name.
-func (p sourcePage) Who() person { return person{Name: cmp.Or(p.Found.Name, p.Username)} }
+func (p sourcePage) Who() person {
+	return person{Name: cmp.Or(p.Found.Name, p.Username), Username: p.Username}
+}
 
 // Question is the one before the reset.
 func (p sourcePage) Question() resetQuestion { return resetQuestion{p.Who(), p.CanLock()} }

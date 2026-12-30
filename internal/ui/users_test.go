@@ -40,7 +40,7 @@ func TestShowUsers(t *testing.T) {
 		{"id":"g-3","role":"something_new","user":{"id":"u-3","name":"Jade"}},{"id":"g-2","role":"submitter","group":{"id":"grp_0","name":"local:everyone"}},
 		{"id":"g-1","role":"releaser","group":{"id":"grp_1","name":"ops","display_name":"Operations"},"expires_at":"2026-12-31T23:00:00Z","uploads_from":{"groups":[{"name":"research"}],"users":[]}}]}`
 	local := func(id, name, rest string) string {
-		return `{"id":"` + id + `","name":"` + name + `","source":"local","username":"` + strings.ToLower(name) + `","email":"x@example.org","blocked":false,"last_used_at":null,"grants":[],"other_accounts":[]` + rest + `}`
+		return `{"id":"` + id + `","name":"` + name + `","source":"local","username":"` + strings.ToLower(name) + `.l","email":"x@example.org","blocked":false,"last_used_at":null,"grants":[],"other_accounts":[]` + rest + `}`
 	}
 	shared := func(id, name string, n int) string {
 		return strings.Replace(local(id, name, ""), `"other_accounts":[]`, `"other_accounts":[`+strings.Join([]string{`{"id":"1","name":"One"}`, `{"id":"2","name":"Two"}`, `{"id":"3","name":"Three"}`, `{"id":"4","name":"Four"}`}[:n], ",")+`]`, 1)
@@ -49,7 +49,7 @@ func TestShowUsers(t *testing.T) {
 		"GET /api/v1/me": anAdmin, signInWays: bothWays,
 		listLocal: grants(loc("usr_8", "Bo", "bo", waiting), loc("usr_9", "Cy", "cy", `,"state":"not_set_up","setup_code_expires_at":"2026-12-28T11:59:00Z"`), loc("usr_6", "Al", "al", "")),
 		listUsers: `200 {"items":[` + strings.Join([]string{jade, local("usr_8", "Bo", ""), local("usr_9", "Cy", ""), local("usr_6", "Al", `,"blocked":true`)}, ",") + `],"next_cursor":"n+1"}`,
-		findUsers + "?cursor=n%2B1&limit=50&source=people":  grants(local("usr_5", "Di", ""), strings.Replace(local("usr_2", "Gro", ""), `"gro"`, `"jade\u202egro"`, 1), shared("usr_4", "Ed", 3), shared("usr_3", "Fy", 4)),
+		findUsers + "?cursor=n%2B1&limit=50&source=people":  grants(local("usr_5", "Di", ""), strings.Replace(local("usr_2", "Gro", ""), `"gro.l"`, `"jade\u202egro"`, 1), shared("usr_4", "Ed", 3), shared("usr_3", "Fy", 4)),
 		findUsers + "?limit=50&q=ja&source=people":          `200 {"items":[` + jade + `],"next_cursor":"m"}`,
 		findUsers + "?cursor=m&limit=50&q=ja&source=people": grants(jade),
 		findUsers + "?limit=50&q=zz&source=people":          noGrants,
@@ -57,13 +57,13 @@ func TestShowUsers(t *testing.T) {
 	h, f, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/users")
 	has(t, "list", text(w), "Jade &lt;b&gt; jade@example.org Same email address as Jade (Local), Jo (Service account) and more Releaser Through Operations, uploads from research, until 31 Dec 2026",
-		"Submitter Through Everyone something_new Active 27 Dec 2026", "Bo Local bo None Not set up yet Never", "Cy Local cy None Setup code expired Never", "Al Local al None Blocked Never")
+		"Submitter Through Everyone something_new Active 27 Dec 2026", "Bo Local bo.l x@example.org None Not set up yet Never", "Cy Local cy.l x@example.org None Setup code expired Never", "Al Local al.l x@example.org None Blocked Never")
 	has(t, "list", w.Body.String(), `href="/access/users/u-3"`, `href="/access/users/new"`, `aria-current="page">Users</a>`, `href="/access/users?cursor=n%2B1">More users`)
 	hasNot(t, "list", text(w), "They cannot sign in", "First users")
 	w = ask(h, "GET", "/access/users?cursor=n%2B1")
 	has(t, "second page", w.Body.String(), ">Di<", `href="/access/users">First users`)
 	hasNot(t, "second page", w.Body.String(), "More users", "Four", "\u202e")
-	has(t, "second page", text(w), "jade[U&#43;202E]gro", "Ed Local ed Same email address as One, Two, Three None", "Fy Local fy Same email address as One, Two, Three and more None")
+	has(t, "second page", text(w), "jade[U&#43;202E]gro", "Ed Local ed.l x@example.org Same email address as One, Two, Three None", "Fy Local fy.l x@example.org Same email address as One, Two, Three and more None")
 
 	f.got = nil
 	w = ask(h, "GET", "/access/users?q=+ja+")
@@ -73,7 +73,7 @@ func TestShowUsers(t *testing.T) {
 	}
 	has(t, "second page of a search", ask(h, "GET", "/access/users?q=ja&cursor=m").Body.String(), `href="/access/users?q=ja">First users`)
 	has(t, "nothing", text(ask(h, "GET", "/access/users?q=zz")), "Nothing found")
-	has(t, "too short", text(ask(h, "GET", "/access/users?q=z")), "Bo Local bo")
+	has(t, "too short", text(ask(h, "GET", "/access/users?q=z")), "Bo Local bo.l x@example.org")
 
 	answers[signInWays] = noLocal
 	h, _, _ = newUI(t, answers)
@@ -159,7 +159,7 @@ func TestShowUser(t *testing.T) {
 	says, _ = page("", bothWays, "?code")
 	has(t, "new code", says, "New setup code? The password and the authenticator app stop working at once, and all sessions end")
 	says, _ = page("", bothWays, "?block")
-	has(t, "block", says, "Block Jane[U&#43;202E] Local ? All sessions end at once Same email address Not blocked by this: Ada Block Back")
+	has(t, "block", says, "Block Jane[U&#43;202E] (jane) Local ? All sessions end at once Same email address Not blocked by this: Ada Block Back")
 	more = "true"
 	says, _ = page("", bothWays, "?block")
 	has(t, "block one of many", says, "Same email address Not blocked by this: Ada and more Block Back", "Same email address Ada and more No account")
@@ -171,7 +171,7 @@ func TestShowUser(t *testing.T) {
 	has(t, "blocked", says, "Blocked on 4 Dec 2026 by Ada", "Unblock")
 	hasNot(t, "blocked", body, "<dialog", "New setup code", "Not set up yet", "/unblock")
 	says, body = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_by":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "?unblock")
-	has(t, "unblock", says, "Unblock Jane[U&#43;202E] Local ? This user can sign in again and has the roles on this page Unblock Back")
+	has(t, "unblock", says, "Unblock Jane[U&#43;202E] (jane) Local ? This user can sign in again and has the roles on this page Unblock Back")
 	has(t, "unblock", body, `action="`+janePath+`/unblock"`)
 	_, body = page("", bothWays, "?unblock")
 	hasNot(t, "unblock, not blocked", body, "<dialog")

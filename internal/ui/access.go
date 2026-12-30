@@ -52,8 +52,16 @@ type person struct {
 
 func (p person) Mark() string { return p.Source.Mark }
 
+// Login is the username as the pages show it, next to the name. It is empty if it says nothing new.
+func (p person) Login() string {
+	if strings.EqualFold(p.Username, p.Name) {
+		return ""
+	}
+	return visible(p.Username)
+}
+
 // Full is the name for a sentence.
-func (p person) Full() string { return p.Source.full(visible(p.Name)) }
+func (p person) Full() string { return p.Source.full(visible(p.Name), p.Login()) }
 
 // source is where a user signs in.
 type source struct {
@@ -61,11 +69,13 @@ type source struct {
 	Mark string // says where a user is from if that is not clear. A name cannot be trusted for that. See ui.read.
 }
 
-func (s source) full(name string) string {
-	if s.Mark == "" {
+// full is a name with what tells it from the same name of somebody else.
+func (s source) full(name, login string) string {
+	tells := slices.DeleteFunc([]string{login, s.Mark}, func(s string) bool { return s == "" })
+	if len(tells) == 0 {
 		return name
 	}
-	return name + " (" + s.Mark + ")"
+	return name + " (" + strings.Join(tells, ", ") + ")"
 }
 
 func (s source) MarshalJSON() ([]byte, error) { return json.Marshal(s.ID) }

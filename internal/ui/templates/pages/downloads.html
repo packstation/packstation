@@ -4,7 +4,7 @@
 {{if .Files}}{{template "zone"}}<table class="table rows"><caption class="vh">Files released to you, those you can download first</caption>
 <thead><tr><th scope="col" class="w-file">File</th><th scope="col">Uploaded by</th><th scope="col" class="w-day">Released</th><th scope="col" class="w-digest wide-only">SHA-256</th><th scope="col">Until</th><th scope="col" class="w-act"><span class="vh">Download</span></th></tr></thead><tbody>
 {{range .Files}}<tr><td><a class="row-link" href="{{.Page}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a><small class="value">{{.Size}}</small>{{if not .Over}}{{with .Warning}}<div>{{template "state" .}}</div>{{end}}<div class="tablet-only">{{template "sha" (.Sum "SHA-256")}}</div>{{end}}</td>
-<td data-label="Uploaded by"><span>{{if eq .Uploader.ID $.Me.ID}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{end}}</span></td>
+<td data-label="Uploaded by"><span>{{if eq .Uploader.ID $.Me.ID}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{template "login" .Uploader}}{{end}}</span></td>
 <td data-label="Released"><span class="value">{{at .Since}}</span></td>
 <td class="wide-only"{{if not .Over}} data-label="SHA-256">{{template "sha" (.Sum "")}}{{else}}>{{end}}</td>
 <td data-label="Until"><span>{{if .Over}}{{ended .}}{{else}}{{until .Ends}}{{end}}</span></td>

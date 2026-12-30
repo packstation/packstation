@@ -367,7 +367,7 @@ func TestRequestedPeople(t *testing.T) {
 		`{"id":"usr_4","name":"Jo","source":"local","username":"jo.b","email":null},{"id":"usr_6","name":"Jo","source":"https://sso"}]}`
 	file := sub("sub_1", "PENDING_RELEASE", "data.zip", asked)
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + file, itsHistory: grants(received, started), itsScans: noGrants, sameContent: noGrants})
-	has(t, "page", text(ask(h, "GET", "/files/sub_1")), "Requested For Kim (kim@example.org), Jo (Local, jo.b) and Jo ")
+	has(t, "page", text(ask(h, "GET", "/files/sub_1")), "Requested For Kim (kim@example.org), Jo (jo.b, Local) and Jo ")
 }
 
 // The API returns ten users at most to somebody who can only upload.
@@ -396,9 +396,11 @@ func TestChosenByUsername(t *testing.T) {
 		people("quinn"):    grants(aPerson("usr_98", "Q", "https://sso", `,"username":"quinn"`)), // the name is too short for a search
 		people("rita.old"): grants(aPerson("usr_96", "Somebody new", "https://sso", `,"username":"rita.old"`)),
 		people("Rita"):     grants(aPerson("usr_97", "Rita", "https://sso", `,"username":"rita.new"`)),
+		people("Ute"):      grants(aPerson("usr_94", "Ute", "https://sso", "")),
 		people("sam.1"):    grants(aPerson("usr_95", "Sam", "https://sso", `,"username":"sam.1","same_name":true`)),
 	})
-	for chosen, id := range map[string]string{anna: "usr_99", q: "usr_98", renamed: "usr_97"} {
+	endless := `{"id":"usr_94","title":"Ute","username":"` + strings.Repeat("u", 256) + `"}` // too long for a search
+	for chosen, id := range map[string]string{anna: "usr_99", q: "usr_98", renamed: "usr_97", endless: "usr_94"} {
 		w := send(h, "/files/new", values(t, file1+"&for_chosen="+chosen))
 		if w.Code != http.StatusSeeOther {
 			t.Errorf("%s: status %d: %s", id, w.Code, text(w))

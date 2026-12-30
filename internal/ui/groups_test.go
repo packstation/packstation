@@ -152,7 +152,7 @@ func TestShowDirectoryGroup(t *testing.T) {
 	has(t, "page", w.Body.String(), `href="/access/new?group=grp_2"`, `href="/access/users/u-3"`, `<a class="name" href="/access/groups/grp_1">Releaser, through`)
 	hasNot(t, "page", w.Body.String(), "Delete", "Add a user", "<dialog")
 	has(t, "rename", ask(h, "GET", "/access/groups/grp_2?rename").Body.String(), "Name this group", `action="/access/groups/grp_2/name"`)
-	has(t, "assign", ask(h, "GET", "/access/new?group=grp_2").Body.String(), `<li data-title="ops">`)
+	has(t, "assign", ask(h, "GET", "/access/new?group=grp_2").Body.String(), `<li data-title="ops" data-full="ops">`)
 
 	answers[inOps] = noGrants
 	h, _, _ = newUI(t, answers)

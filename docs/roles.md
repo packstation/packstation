@@ -4,7 +4,7 @@ Roles are granted to groups of the identity provider or to single users. New use
 
 | Role | Permissions |
 |---|---|
-| `submitter` | Upload files and view your own uploads |
+| `submitter` | Upload files and view your own uploads. Find all groups, and all users by name or username, but not their email addresses. |
 | `releaser` | View all files. Release, reject and revoke files of other users. Can be [limited](#limit-a-releaser) to certain uploaders. |
 | `auditor` | Read audit events |
 | `security_officer` | Edit the [policy](policy.md), the [Parcel Form](compliance-form.md) and the [Approval Form](compliance-form.md#approval-form). Rules with `action: release` require an [extra permission](#automatic-releases). |

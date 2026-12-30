@@ -46,7 +46,7 @@ This doesn't protect against an attacker who controls nginx, or both the storage
 
 | Role | Can | Can't |
 |---|---|---|
-| `submitter` | Upload files, and suggest who receives them | Release a file |
+| `submitter` | Upload files, suggest who receives them, and find all users and groups by name | Release a file |
 | `releaser` | Release files of other users to any user or group that the policy allows | Release their own uploads without [`submissions:release-own`](roles.md#own-uploads), change roles or the policy |
 | `security_officer` | Change the questions of both forms and the [policy](#security-officers-can-weaken-the-policy) | Read or release files, or save a policy with automatic releases without [`policy:automatic-release`](roles.md#automatic-releases) |
 | `auditor` | Read all audit events | Change anything |

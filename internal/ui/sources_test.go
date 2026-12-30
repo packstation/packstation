@@ -23,7 +23,7 @@ func TestSourceOfUsers(t *testing.T) {
 	const bMark, goneMark = mark + "https://<span>b</span></span>", mark + "https://<span>gone</span></span>"
 	page := ask(h, "GET", "/access/find?in=all&q=jane").Body.String()
 	has(t, "several", page, "Jane"+mark+"Berlin &lt;b&gt;</span>", "Jane"+bMark, "Jane"+goneMark, "Jane"+mark+"Local</span>", "Jane"+mark+"Service account</span>",
-		`data-title="Jane" data-mark="Berlin &lt;b&gt;"`)
+		`data-title="Jane" data-full="Jane (Berlin &lt;b&gt;)"`)
 	w := ask(h, "GET", "/access/roles/releaser/edit")
 	has(t, "roles", text(w), "Jane Berlin &lt;b&gt; Uploads from Jane (https://b)", "Jane https:// gone 1 Dec 2026")
 	has(t, "roles", w.Body.String(), `aria-label="Revoke Releaser from Jane (Berlin &lt;b&gt;), uploads from Jane (https://b)"`)
@@ -33,8 +33,8 @@ func TestSourceOfUsers(t *testing.T) {
 
 	h, _, _ = newUIFor(t, one, answers)
 	page = ask(h, "GET", "/access/find?in=all&q=jane").Body.String()
-	has(t, "one", page, `data-title="Jane">`, "Jane"+bMark, "Jane"+goneMark, "Jane"+mark+"Local</span>")
-	hasNot(t, "one", page, "Berlin", `data-mark="`+berlin, mark+berlin)
+	has(t, "one", page, `data-title="Jane" data-full="Jane">`, "Jane"+bMark, "Jane"+goneMark, "Jane"+mark+"Local</span>")
+	hasNot(t, "one", page, "Berlin", `(`+berlin, mark+berlin)
 }
 
 // A line can end after the scheme and after a dot. The text stays the same.
@@ -58,7 +58,7 @@ func TestSourceOfChosenUser(t *testing.T) {
 	in := aRelease(nil)
 	in["audience_chosen"] = []string{`{"id":"u-1","title":"Jane","source":"https://sso"}`, `{"id":"u-2","title":"Jane","source":"https://b","Mark":"Local","mark":"Local"}`}
 	w := send(h, "/files/sub_1/release", in)
-	has(t, "chosen", w.Body.String(), `data-title="Jane" data-mark="Berlin"`, `data-title="Jane" data-mark="Partner"`, `&#34;source&#34;:&#34;https://b&#34;`)
+	has(t, "chosen", w.Body.String(), `data-title="Jane" data-full="Jane (Berlin)"`, `data-title="Jane" data-full="Jane (Partner)"`, `&#34;source&#34;:&#34;https://b&#34;`)
 	hasNot(t, "chosen", w.Body.String(), "Local")
 	has(t, "refused", text(w), "the policy blocks Jane (Partner)")
 	if got := sent(t, f, releaseIt)["audience"]; !strings.Contains(fmt.Sprint(got), "u-2") {

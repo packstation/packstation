@@ -135,7 +135,7 @@ func TestEditCustomRole(t *testing.T) {
 
 	// Somebody else has changed the role.
 	w = save(night("version", "2", "name", "Late shift", "revoke", "g-2"))
-	if has(t, "outdated", text(w), "Not saved, Night shift was changed by Jane Miller The question before saving shows the difference to the new version"); api.changes() != "" || w.Code != 409 {
+	if has(t, "outdated", text(w), "Not saved, Night shift was changed by Jane Miller (Local) The question before saving shows the difference to the new version"); api.changes() != "" || w.Code != 409 {
 		t.Errorf("outdated: %d %s", w.Code, api.changes())
 	}
 	has(t, "outdated", w.Body.String(), `value="Late shift"`, `name="version" value="3"`)
@@ -319,7 +319,7 @@ func TestMergeRole(t *testing.T) {
 		}
 		for _, w := range []*httptest.ResponseRecorder{send(h, nightEdit, in), ask(h, "GET", nightEdit+"?ask=yes&"+in.Encode())} {
 			page := w.Body.String()
-			has(t, name, text(w), "Not saved, ", "was changed by Jane "+tt.says)
+			has(t, name, text(w), "Not saved, ", "was changed by Jane (Local) "+tt.says)
 			has(t, name, page, `name="name" type="text" autocomplete="off" maxlength="60" value="`+tt.name+`"`, `maxlength="200" value="`+tt.what+`"`, `name="version" value="4"`)
 			var can []string
 			for _, box := range strings.Split(page, `name="can" value="`)[1:] {
@@ -378,7 +378,7 @@ func TestBackAfterSave(t *testing.T) {
 		t.Errorf("own, with the question: %q", to)
 	}
 	answers["GET /api/v1/roles"] = role("u-9", saved)
-	has(t, "somebody else", text(ask(h, "GET", nightEdit+"?"+draft.Encode())), "Not saved, Night shift was changed by Ada Example Nothing left to save")
+	has(t, "somebody else", text(ask(h, "GET", nightEdit+"?"+draft.Encode())), "Not saved, Night shift was changed by Ada Example (Local) Nothing left to save")
 	// In another tab, this person has added something that needs what this draft takes out.
 	answers["GET /api/v1/roles"] = role("u-1", "submissions:read,submissions:release,releases:read")
 	tab := night("can", "submissions:read", "was.name", "Night shift", "was.what", "Rejects files", "was.can", "submissions:read,releases:read")

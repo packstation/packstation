@@ -112,14 +112,14 @@ func TestTestADirectory(t *testing.T) {
 		status    int
 		says, not []string
 	}{
-		"works": {anEntry(""), 200, []string{"Tom &lt;b&gt; State Active Email tom@example.org User Has never signed in Entry CN=Tom,OU=People ID e-1 No groups"}, []string{"Reset", "policy applies"}},
+		"works": {anEntry(""), 200, []string{"Tom &lt;b&gt; (tom) State Active Email tom@example.org User Has never signed in Entry CN=Tom,OU=People ID e-1 No groups"}, []string{"Reset", "policy applies"}},
 		"groups": {anEntry(`,"user_id":"u-7","more_groups":true,"groups":[` + added + `,{"name":"ldap:2","display_name":"Staff","place":"OU=Lab","added":true,"id":"grp_2","roles":[]},{"name":"ldap:3","display_name":"","place":"","added":false,"id":null,"roles":[]}]`), 200,
 			[]string{"User Show user", "Lab ops OU=Lab Admin, Submitter, later Staff OU=Lab None ldap:3 Group not added Only the first 3 groups are shown"}, []string{"No groups"}},
 		"every problem": {anEntry(`,"name":"","emails":[],"own_policy":true,"previous_group":"Old <i>","problems":["disabled","expired","password_change_required","blocked","directory_copy","previous_directory_group","later"],"blocked_by":{"id":"u-9","name":"Tim","source":"local"}`), 200, []string{
 			"Look up Looking up tom A separate", "State Disabled in the directory Expired in the directory Password change required Not possible in Packstation Blocked in Packstation Same email address as the blocked user Tim Local Nobody can sign in: copy of the previous directory",
 			"packstation move-sign-in", "Cannot sign in: in a group of the previous directory Old &lt;i&gt; Exclude it with", "later Email None", "A separate password policy applies to this user",
 		}, []string{"Active"}},
-		"locked out":       {anEntry(`,"failed_sign_ins":{"count":2,"until":"2026-12-28T14:40:00Z","sign_in":"impossible"}`), 200, []string{"Too many failed sign-ins Sign-in is possible again on 28 Dec 2026, 15:40 CET Reset Reset the failed sign-ins of Tom &lt;b&gt;?"}, []string{"Active", "Not reset"}},
+		"locked out":       {anEntry(`,"failed_sign_ins":{"count":2,"until":"2026-12-28T14:40:00Z","sign_in":"impossible"}`), 200, []string{"Too many failed sign-ins Sign-in is possible again on 28 Dec 2026, 15:40 CET Reset Reset the failed sign-ins of Tom &lt;b&gt; (tom)?"}, []string{"Active", "Not reset"}},
 		"new browser":      {anEntry(`,"failed_sign_ins":{"count":2,"until":"2026-12-28T14:40:00Z","sign_in":"known_browser"}`), 200, []string{"Too many failed sign-ins Sign-in is possible again on 28 Dec 2026, 15:40 CET"}, []string{"used before Reset"}},
 		"known browser":    {anEntry(`,"user_id":"u-7","failed_sign_ins":{"count":2,"until":"2026-12-28T14:40:00Z","sign_in":"known_browser"}`), 200, []string{"2 failed sign-ins Until 28 Dec 2026, 15:40 CET, sign-in is only possible in a browser that this user has used before"}, nil},
 		"still possible":   {anEntry(`,"failed_sign_ins":{"count":1,"until":"2026-12-28T14:40:00Z","sign_in":"possible"}`), 200, []string{"State Active"}, []string{"Reset"}},
@@ -177,7 +177,7 @@ func TestResetInDirectory(t *testing.T) {
 	answers[resetIt], answers[testIt] = "204 ", anEntry("")
 	h, f, _ = newUI(t, answers)
 	w = send(h, labPath+"/reset", in)
-	has(t, "reset", text(w), "Failed sign-ins reset After another wrong password, the sign-in page can still show the old waiting time Tom &lt;b&gt; State Active")
+	has(t, "reset", text(w), "Failed sign-ins reset After another wrong password, the sign-in page can still show the old waiting time Tom &lt;b&gt; (tom) State Active")
 	if got := sent(t, f, resetIt); w.Code != 200 || got["id"] != "e-1" || got["source"] != "default" {
 		t.Errorf("%d, sent %v", w.Code, got)
 	}
