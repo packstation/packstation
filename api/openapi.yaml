@@ -4227,6 +4227,7 @@ components:
         - filename
         - digest
         - bytes
+        - scan_warning
         - uploader
         - destination
         - released_at
@@ -4241,6 +4242,15 @@ components:
         filename: {type: string}
         digest: {$ref: "#/components/schemas/Digest"}
         bytes: {type: integer, format: int64, minimum: 0}
+        scan_warning:
+          type: [string, "null"]
+          description: |
+            The scan result that the file was released with, if it was not clean. It never changes for this release.
+
+            - `suspicious`: a scanner found the file suspicious. A file that was not fully scanned either also has this value.
+            - `unknown`: a scanner did not scan all of the file
+            - `null`: neither of them
+          enum: [suspicious, unknown, null]
         uploader: {$ref: "#/components/schemas/User"}
         audience:
           $ref: "#/components/schemas/Audience"

@@ -14,6 +14,7 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/compliance"
 	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/submission"
 	"github.com/packstation/packstation/internal/workflow"
 )
@@ -49,6 +50,7 @@ type Info struct {
 	Filename     string                 `json:"filename"`
 	Digest       submission.Digest      `json:"digest"`
 	Bytes        int64                  `json:"bytes"`
+	ScanWarning  *string                `json:"scan_warning"` // see policy.ScanWarning
 	Uploader     access.Person          `json:"uploader"`
 	Destination  string                 `json:"destination"`
 	ReleasedAt   time.Time              `json:"released_at"`
@@ -376,7 +378,7 @@ func (m *Releases) Read(ctx context.Context, db querier, user access.User, id st
 
 func read(ctx context.Context, db querier, user access.User, mode pgx.QueryExecMode, args pgx.NamedArgs, condition string) ([]Info, error) {
 	rows, err := db.Query(ctx, `
-		SELECT r.id, s.id, `+status+`, `+here+" AND "+inAudience(user, args)+`, `+status+" = 'paused' AND "+user.WhereReleasable(args)+`, s.filename, o.digest, o.bytes, `+access.PersonColumns("u")+`,
+		SELECT r.id, s.id, `+status+`, `+here+" AND "+inAudience(user, args)+`, `+status+" = 'paused' AND "+user.WhereReleasable(args)+`, s.filename, o.digest, o.bytes, `+policy.ScanWarning+`, `+access.PersonColumns("u")+`,
 			v.destinations[1], r.released_at, r.expires_at, CASE WHEN r.status = 'revoked' THEN r.status_changed_at END, `+user.Where(args, access.ReleasesRead)+`,
 			v.audience, v.id, v.policy_version, `+access.PersonColumns("p")+`, z.policy_rule, z.own_upload, z.reason, r.downloads, z.id
 		FROM `+tables+` JOIN users u ON u.id = s.uploader LEFT JOIN users p ON p.id = z.releaser WHERE `+condition, mode, args)
@@ -412,7 +414,7 @@ func scan(row pgx.CollectableRow, user access.User) (i Info, err error) {
 	var audience workflow.Audience
 	var d Decision
 	var version int
-	err = row.Scan(&i.ID, &i.Submission, &i.Status, &member, &i.Confirmable, &i.Filename, &i.Digest.Value, &i.Bytes, &uploader[0], &uploader[1], &uploader[2], &uploader[3],
+	err = row.Scan(&i.ID, &i.Submission, &i.Status, &member, &i.Confirmable, &i.Filename, &i.Digest.Value, &i.Bytes, &i.ScanWarning, &uploader[0], &uploader[1], &uploader[2], &uploader[3],
 		&i.Destination, &i.ReleasedAt, &i.ExpiresAt, &i.RevokedAt, &full,
 		&audience, &d.Evaluation, &version, &releaser[0], &releaser[1], &releaser[2], &releaser[3], &d.PolicyRule, &d.SelfRelease, &d.Reason, &d.Downloads, &d.authorization)
 	if err != nil {

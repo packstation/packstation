@@ -1,6 +1,7 @@
 package server
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
@@ -835,6 +836,34 @@ func TestConnectionAfterACancel(t *testing.T) {
 	for range 3 {
 		if code := send("eve:staff", "GET", submissions, ""); code != 200 {
 			t.Errorf("a request after it: %d", code)
+		}
+	}
+}
+
+// What is inside of a file stays as it is: the dates and permissions in an archive, and the data of a camera in a picture.
+func TestFileIsNotChanged(t *testing.T) {
+	var archive bytes.Buffer
+	z := zip.NewWriter(&archive)
+	h := &zip.FileHeader{Name: "bin/run.sh", Comment: "a comment", Modified: time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)}
+	h.SetMode(0o750)
+	w, err := z.CreateHeader(h)
+	if err == nil {
+		_, err = w.Write([]byte("#!/bin/sh\r\n"))
+	}
+	if err := errors.Join(err, z.SetComment("of the archive"), z.Close()); err != nil {
+		t.Fatal(err)
+	}
+	const camera = "Exif\x00\x00MM\x00*\x00\x00\x00\x08\x00\x01\x01\x0f\x00\x02\x00\x00\x00\x04Cam\x00\x00\x00\x00\x00"
+	picture := "\xff\xd8\xff\xe1" + string([]byte{0, byte(len(camera) + 2)}) + camera + "\xff\xd9"
+
+	s := newScanning(t)
+	for name, data := range map[string]string{"old.zip": archive.String(), "photo.jpg": picture, "text.txt": "\ufeffa\r\nb\n\x00\n\n"} {
+		id, submission := s.publish(name, data, toStaff, "")
+		if got := s.read("ada:staff", submission)["filename"]; got != name {
+			t.Errorf("%s: the name is %v", name, got)
+		}
+		if a := call(t, s, "eve:staff", "GET", download(id), ""); a.Code != 200 || a.Body.String() != data {
+			t.Errorf("%s: %d with %d bytes, the upload has %d", name, a.Code, a.Body.Len(), len(data))
 		}
 	}
 }

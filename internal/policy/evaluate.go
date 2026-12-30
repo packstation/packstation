@@ -382,6 +382,9 @@ func (d Decision) AboutRequest() bool { return d.Code == byRule || d.Code == byD
 // NeedsReason reports whether a person has to say why they release the file: a scanner did not find it clean.
 func (d Decision) NeedsReason() bool { return d.Code == suspicious || d.Code == unknown }
 
+// ScanWarning is the code of the evaluation v if NeedsReason is true for it, and null otherwise.
+const ScanWarning = "CASE WHEN v.reason_code IN ('" + suspicious + "', '" + unknown + "') THEN v.reason_code END"
+
 // Blocked returns the parts of a denied audience that the policy denies also on their own. It is empty if only the
 // combination is denied.
 func (p *Policy) Blocked(in Input) (blocked workflow.Audience) {
