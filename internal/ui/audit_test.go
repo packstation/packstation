@@ -183,7 +183,7 @@ func TestAuditPages(t *testing.T) {
 func TestAuditRoles(t *testing.T) {
 	const role = `"role":"rol_1","role_name":"Night","description":"Rejects",`
 	list := grants(
-		ev("e-1", "2026-12-27T10:00:00Z", "role.update", "ok", `,"details":{`+role+`"permissions":["submissions:read","future:thing"],"permissions_before":["submissions:read","releases:read"],"role_name_before":"Late","description_before":"Rejects","role_version":2}`),
+		ev("e-1", "2026-12-27T10:00:00Z", "role.update", "ok", `,"details":{`+role+`"permissions":["future:thing","releases:revoke","submissions:read"],"permissions_before":["releases:read","submissions:read"],"role_name_before":"Late","description_before":"Rejects","role_version":2}`),
 		ev("e-2", "2026-12-27T09:00:00Z", "role.create", "ok", `,"details":{`+role+`"permissions":["submissions:read"],"role_version":1}`),
 		ev("e-3", "2026-12-27T08:00:00Z", "grant.update", "ok", `,"details":{`+role+`"group":"ops"}`),
 	)
@@ -193,7 +193,7 @@ func TestAuditRoles(t *testing.T) {
 	hasNot(t, "rows", page, "Role changed Night (Custom) to", "Role added Night (Custom) to")
 	has(t, "filter", ask(h, "GET", "/audit").Body.String(), `<option value="role.update">Role changed</option>`, `<option value="role.delete">Role deleted</option>`)
 	page = text(ask(h, "GET", "/audit?event=e-1"))
-	has(t, "change", page, "Permissions See all files future:thing Permissions added future:thing Permissions removed See all releases", "Role name Night Role name before Late")
+	has(t, "change", page, "Permissions See all files Revoke releases future:thing Permissions added Revoke releases future:thing Permissions removed See all releases", "Role name Night Role name before Late")
 	hasNot(t, "change", page, "Description before", "Permissions before")
 }
 

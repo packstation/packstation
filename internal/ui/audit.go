@@ -308,7 +308,14 @@ func (u *ui) listed(key string, v any, names map[string]string) ([]entryOf, bool
 	case severalUsers[key] != "":
 		users(v)
 	case key == "permissions" || key == "permissions_added" || key == "permissions_removed":
-		add(v, func(id string) entryOf { return entryOf{Name: flat([]string{id})[0].Text} })
+		var ids []string
+		some, _ := v.([]any)
+		for _, id := range some {
+			ids = append(ids, u.detail(id))
+		}
+		for _, p := range flat(ids) { // in the order of the pages
+			all = append(all, entryOf{Name: p.Text})
+		}
 	case key == "same_address_as":
 		ok = true
 		users([]any{v})
