@@ -458,7 +458,7 @@ Each account has its own roles and groups, and a block applies to one account. O
 If a local user also has an account at your identity provider, enter the same address under **Email** when you create or edit the user. In the API, it is `email`. Packstation doesn't recognize accounts with different addresses as the same person.
 
 > [!IMPORTANT]
-> With a single identity provider, a missing address isn't checked. If you keep a local user for emergencies, enter the address of your other account there. If your provider sends no email addresses, give only one of the two accounts the role `releaser`.
+> With a single identity provider, a missing address isn't checked. If you keep a local user for emergencies, enter the address of your other account there. If your provider sends no email addresses, give only one of the two accounts a role that can release files.
 
 The page of a user lists the other accounts under **Same email address**. In the API, `GET /api/v1/users/{id}/access` returns up to 20 of them in `other_accounts`, and `more_accounts` is `true` if there are more. All users of a shared mailbox count as the same person.
 

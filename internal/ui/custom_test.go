@@ -462,9 +462,10 @@ func TestAssignCustomRole(t *testing.T) {
 	h, api, _ := newUI(t, answers)
 	page := ask(h, "GET", "/access/new?role=rol_2")
 	has(t, "page", text(page), "Admin Everything, including releasing files, except own uploads Service accounts can't release files Not limited Custom roles Desk See all files, Release files, Change the policy, Read the audit events Service accounts can't release files",
-		"Night shift Rejects files See all files, Reject files Uploads from")
+		"Night shift Rejects files See all files, Reject files Uploads from",
+		"plus the policy and the forms Service accounts can't release files Not limited: Change the policy, Change the Parcel Form and the Approval Form")
 	has(t, "page", page.Body.String(), `value="rol_2" checked data-limitable data-unlimited="Desk (Custom): Change the policy, Read the audit events"`, `name="version.rol_2" value="7"`,
-		`value="releaser" data-limitable>`, `value="admin" data-unlimited="Admin">`, `value="security_officer" data-unlimited="Security officer">`, `value="auditor" data-unlimited="Auditor">`, `value="rol_1" data-limitable>`)
+		`value="releaser" data-limitable>`, `value="admin" data-unlimited="Admin">`, `value="security_officer" data-limitable data-unlimited="Security officer: Change the policy, Change the Parcel Form and the Approval Form">`, `value="auditor" data-unlimited="Auditor">`, `value="rol_1" data-limitable>`)
 
 	give := func(form string) *httptest.ResponseRecorder {
 		api.got, api.bodies = nil, nil

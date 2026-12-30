@@ -491,7 +491,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 
 // Whoever grants a role can look for its user or group.
 func TestWhoCanSearch(t *testing.T) {
-	want := map[string]string{"/api/v1/users": "admin auditor releaser submitter", "/api/v1/groups": "admin releaser security_officer submitter"}
+	want := map[string]string{"/api/v1/users": "admin auditor releaser security_officer submitter", "/api/v1/groups": "admin releaser security_officer submitter"}
 	h, _ := newAPI(t)
 	got := map[string][]string{}
 	for _, role := range []string{"admin", "auditor", "releaser", "security_officer", "submitter"} {
@@ -518,30 +518,28 @@ func TestWhoCanSearch(t *testing.T) {
 func TestPolicyEditorsFindGroups(t *testing.T) {
 	h, _ := newAPI(t)
 	call(t, h, "ada:staff", "GET", "/api/v1/me", "")
-	expect(t, "officer", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"security_officer","group":"officers"}`), 201, "")
 	for _, name := range []string{"policy", "forms"} {
 		role := call(t, h, admin, "POST", "/api/v1/roles", fmt.Sprintf(`{"name":%q,"permissions":[%q]}`, name, name+":manage"))
 		expect(t, name, role, 201, "")
 		expect(t, name, call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":%q,"group":%q}`, text(role, "id"), name)), 201, "")
 	}
 	staff, _ := call(t, h, admin, "GET", "/api/v1/groups?q=staff", "").items()[0].(map[string]any)["id"].(string)
-	for _, who := range []string{"bob:officers", "bob:policy"} {
-		a := call(t, h, who, "GET", "/api/v1/groups?q=staff", "")
-		if expect(t, who, a, 200, ""); len(a.items()) != 1 {
-			t.Fatalf("%s: %s", who, a.Body)
+	const who = "bob:policy"
+	a := call(t, h, who, "GET", "/api/v1/groups?q=staff", "")
+	if expect(t, who, a, 200, ""); len(a.items()) != 1 {
+		t.Fatalf("%s: %s", who, a.Body)
+	}
+	g := a.items()[0].(map[string]any)
+	if g["name"] != "staff" {
+		t.Errorf("%s found %v", who, g)
+	}
+	for _, key := range []string{"grants", "member_count"} {
+		if _, there := g[key]; there {
+			t.Errorf("%s sees %s", who, key)
 		}
-		g := a.items()[0].(map[string]any)
-		if g["name"] != "staff" {
-			t.Errorf("%s found %v", who, g)
-		}
-		for _, key := range []string{"grants", "member_count"} {
-			if _, there := g[key]; there {
-				t.Errorf("%s sees %s", who, key)
-			}
-		}
-		for _, path := range []string{"/api/v1/groups", "/api/v1/groups?limit=1", "/api/v1/groups/" + staff, "/api/v1/groups/" + staff + "/members", "/api/v1/users?q=ada", "/api/v1/users"} {
-			expect(t, who+" "+path, call(t, h, who, "GET", path, ""), 403, "forbidden")
-		}
+	}
+	for _, path := range []string{"/api/v1/groups", "/api/v1/groups?limit=1", "/api/v1/groups/" + staff, "/api/v1/groups/" + staff + "/members", "/api/v1/users?q=ada", "/api/v1/users"} {
+		expect(t, who+" "+path, call(t, h, who, "GET", path, ""), 403, "forbidden")
 	}
 	for _, who := range []string{"bob:forms", "bob"} {
 		expect(t, who, call(t, h, who, "GET", "/api/v1/groups?q=staff", ""), 403, "forbidden")
@@ -697,7 +695,7 @@ func TestUserAccess(t *testing.T) {
 		r := r.(map[string]any)
 		names = append(names, fmt.Sprint(r["id"], " ", len(r["permissions"].([]any))))
 	}
-	if got := strings.Join(names, ", "); got != "submitter 3, releaser 6, auditor 1, security_officer 2, admin 16" {
+	if got := strings.Join(names, ", "); got != "submitter 3, releaser 6, auditor 1, security_officer 8, admin 16" {
 		t.Errorf("roles: %s", got)
 	}
 }

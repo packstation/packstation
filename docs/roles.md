@@ -7,7 +7,7 @@ Roles are granted to groups of the identity provider or to single users. New use
 | `submitter` | Upload files and view your own uploads. Find all groups, and all users by name or username, but not their email addresses. |
 | `releaser` | View all files. Release, reject and revoke files of other users. Can be [limited](#limit-a-releaser) to certain uploaders. |
 | `auditor` | Read audit events |
-| `security_officer` | Edit the [policy](policy.md), the [Parcel Form](compliance-form.md) and the [Approval Form](compliance-form.md#approval-form). Rules with `action: release` require an [extra permission](#automatic-releases). |
+| `security_officer` | The same as `releaser`, and edit the [policy](policy.md), the [Parcel Form](compliance-form.md) and the [Approval Form](compliance-form.md#approval-form). Rules with `action: release` require an [extra permission](#automatic-releases). |
 | `admin` | All of the above, [confirm all releases](release-queue.md#confirm-all-releases) after a restore, and manage roles and components. Your own uploads require an [extra permission](#own-uploads). |
 
 Downloads do not need a role. They depend on the users and groups a file was released to. See [Downloads](downloads.md).
@@ -26,7 +26,7 @@ In the form of **Assign Role**:
 
 - **Group** finds groups by name or display name. For a group that isn't in Packstation yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
 - **User** finds users who have signed in at least once, and service accounts.
-- **Uploads from** [limits a releaser](#limit-a-releaser) to the files of certain groups or users. The form names the selected roles that this limit does not change.
+- **Uploads from** [limits a releaser or a security officer](#limit-a-releaser) to the files of certain groups or users. The form names the selected roles that this limit does not change.
 - **Last day** is the last day on which the grants are valid, in the zone of `ui.timeZone`. A role that the group or user already has keeps its own.
 
 The form saves one role after the other. If one fails, the page shows what is saved, and **Retry** sends only the rest.
@@ -68,7 +68,7 @@ curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v
 
 | Field or parameter | Description |
 |---|---|
-| `grants` | All active roles of the user. `group` is the group a role comes from, `uploads_from` the [limit of a releaser](#limit-a-releaser) |
+| `grants` | All active roles of the user. `group` is the group a role comes from, `uploads_from` its [limit](#limit-a-releaser) |
 | `other_accounts` | Other accounts with the [same email address](sign-in.md#accounts-of-the-same-person), at most 20. `more_accounts` is `true` if there are more |
 | `source=people` | Excludes service accounts |
 | `group` | ID of a group. For identity provider groups, members who haven't signed in yet are missing |
@@ -89,7 +89,7 @@ Members of `finance-leads` can only view and release files that a member of `fin
 
 - Packstation uses the groups that the uploader had at the time of the upload.
 - With several grants, a user can view and release the files that any of them covers.
-- Of the default roles, only `releaser` can be limited. A [custom role](#custom-roles) can be limited if it has a permission for files of other users.
+- Of the default roles, `releaser` and `security_officer` can be limited. A security officer with a limit can still change the policy and the forms, and both apply to all files. A [custom role](#custom-roles) can be limited if it has a permission for files of other users.
 - Permissions that aren't about files, for example `audit:read`, apply without the limit.
 - [Shipments](release-queue.md) shows the limit next to its title.
 
@@ -170,7 +170,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 >
 > - **Set the same limit** as for the user's `releaser` role. Without [**Uploads from**](#limit-a-releaser), the role applies to all files.
 > - **Assign it to the same group** as `releaser`, or set a last day. If you assign it to a user directly, they can still release files after they leave the group.
-> - **Revoke both roles** if a user must not release files any more.
+> - **Revoke both roles,** and `security_officer`, if a user must not release files any more.
 
 These files count as own uploads too:
 
@@ -296,7 +296,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 
 You can also add it to a [Packstation group](#packstation-groups). It is not part of `local:everyone`.
 
-A service account cannot release files or [confirm releases](release-queue.md#confirm-releases-after-a-restore). Use an automatic rule in the policy. The roles `releaser` and `admin` give it all their other permissions.
+A service account cannot release files or [confirm releases](release-queue.md#confirm-releases-after-a-restore). Use an automatic rule in the policy. The roles `releaser`, `security_officer` and `admin` give it all their other permissions, for example to view all files, and to reject and revoke them. For an account that only changes the policy, create a [custom role](#custom-roles) with only `policy:manage`.
 
 For a client of the identity provider, request `/api/v1/me` with its token to get the `id`.
 

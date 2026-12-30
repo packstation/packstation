@@ -128,6 +128,62 @@ func TestNoCustomRoleManagesAccess(t *testing.T) {
 	expect(t, "change the own role", call(t, h, "ada:night", "PUT", "/api/v1/roles/"+id+"?replaces=1", nightShift), 403, "forbidden")
 }
 
+// A security officer decides about files of others like a releaser, and changes the policy and the forms. A limit is for the files
+// only.
+func TestSecurityOfficer(t *testing.T) {
+	const who, limited, releaser = "olga:officers", "liv:few", "bob:leads"
+	const staff, others = `,"uploads_from":{"groups":["staff"]}`, `,"uploads_from":{"groups":["finance"]}`
+	s := newScanning(t)
+	s.grant("security_officer", "officers", "")
+	s.grant("security_officer", "few", others)
+	seen := func(who string) int { t.Helper(); return len(call(t, s, who, "GET", submissions, "").items()) }
+
+	released, ofReleased := s.publish("a", "data", toStaff, "")
+	waits, wrong := s.waiting("CLEAN"), s.waiting("CLEAN")
+	own := s.upload("olga:staff", "mine", toStaff)
+	s.scan("CLEAN")
+	failed := s.stored()
+	for s.state(failed) != "INSPECTION_FAILED" {
+		s.scan("")
+	}
+	revoke := func(who string) answer {
+		t.Helper()
+		return call(t, s, who, "POST", releases+"/"+released+"/revoke", `{"reason":"No"}`)
+	}
+
+	expect(t, "release outside of the limit", s.release(limited, waits, toStaff, ""), 404, "not_found")
+	expect(t, "reject outside of the limit", s.reject(limited, wrong), 404, "not_found")
+	expect(t, "retry outside of the limit", s.retry(limited, failed), 404, "not_found")
+	expect(t, "revoke outside of the limit", revoke(limited), 404, "not_found")
+	expect(t, "read outside of the limit", call(t, s, limited, "GET", submissions+"/"+ofReleased, ""), 404, "not_found")
+	if a, b := seen(who), seen(limited); a != 5 || b != 0 {
+		t.Errorf("an officer sees %d files, one with a limit to others %d", a, b)
+	}
+
+	expect(t, "release an own upload", s.release(who, own, toStaff, ""), 403, "own_upload")
+	expect(t, "download", call(t, s, who, "GET", download(released), ""), 403, "forbidden") // it was released to others
+	expect(t, "reject", s.reject(who, wrong), 200, "")
+	expect(t, "retry", s.retry(who, failed), 200, "")
+	expect(t, "revoke", revoke(who), 200, "")
+	s.grant("security_officer", "few", staff)
+	expect(t, "release within the limit", s.release(limited, waits, toStaff, ""), 202, "")
+
+	version := func(path string) string { t.Helper(); return text(call(t, s, admin, "GET", path, ""), "version") }
+	const auto = "rules: [{name: yes, from: {groups: [staff]}, to: {groups: [staff], destinations: [central]}, action: release}]\n"
+	for _, tt := range []struct{ path, body string }{{policyPath, byHand + "# why\n"}, {formPath, ticket}, {approvalPath, `{"reason_required":true,"fields":[]}`}} {
+		put := func(who, body string) answer {
+			t.Helper()
+			return call(t, s, who, "PUT", tt.path+"?replaces="+version(tt.path), body)
+		}
+		expect(t, "a releaser changes "+tt.path, put(releaser, tt.body), 403, "forbidden")
+		expect(t, "an officer changes "+tt.path, put(who, tt.body), 200, "")
+		expect(t, "an officer with a limit changes "+tt.path, put(limited, tt.body+"\n"), 200, "")
+		if tt.path == policyPath {
+			expect(t, "an automatic rule", put(who, byHand+auto), 403, "automatic_release")
+		}
+	}
+}
+
 // Every request that changes something succeeds for somebody who has only the permission for it, and what the list says that this
 // one needs. Only success counts: a server that lacks a right for its answer fails after everything else was fine.
 func TestTheSmallestRoleIsEnough(t *testing.T) {

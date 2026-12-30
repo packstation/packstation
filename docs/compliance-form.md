@@ -78,7 +78,7 @@ Answers cannot be changed. If one is wrong, cancel the submission and upload the
 
 ## Who can see the answers
 
-The uploader, releasers who can view the file, and admins. A single submission contains the answers, the list of submissions does not. The [audit event](audit-events.md) of the new submission contains them too, so auditors can read them. Users who only download the file do not see them.
+The uploader, releasers and security officers who can view the file, and admins. A single submission contains the answers, the list of submissions does not. The [audit event](audit-events.md) of the new submission contains them too, so auditors can read them. Users who only download the file do not see them.
 
 Audit events cannot be deleted. Prefer `choice` over `text` to keep personal data out of the answers.
 
@@ -118,7 +118,7 @@ Both forms are versioned separately. A new version only applies to new releases.
 
 ### Who can see the reason and the answers
 
-Admins, auditors, and releasers who can view the file. [Custom roles](roles.md#custom-roles) need one of these permissions:
+Admins, auditors, and releasers and security officers who can view the file. [Custom roles](roles.md#custom-roles) need one of these permissions:
 
 - `submissions:read` or `releases:read`, for the files that the role is limited to
 - `audit:read`, because the [audit event](audit-events.md) of the release contains them too

@@ -48,7 +48,7 @@ This doesn't protect against an attacker who controls nginx, or both the storage
 |---|---|---|
 | `submitter` | Upload files, suggest who receives them, and find all users and groups by name | Release a file |
 | `releaser` | Release files of other users to any user or group that the policy allows | Release their own uploads without [`submissions:release-own`](roles.md#own-uploads), change roles or the policy |
-| `security_officer` | Change the questions of both forms and the [policy](#security-officers-can-weaken-the-policy) | Read or release files, or save a policy with automatic releases without [`policy:automatic-release`](roles.md#automatic-releases) |
+| `security_officer` | The same as `releaser`. Change the questions of both forms and the [policy](#security-officers-can-weaken-the-policy) | Release their own uploads without [`submissions:release-own`](roles.md#own-uploads), change roles, or save a policy with automatic releases without [`policy:automatic-release`](roles.md#automatic-releases) |
 | `auditor` | Read all audit events | Change anything |
 | `admin` | Release files, change roles and the policy | Release their own uploads directly without [`submissions:release-own`](roles.md#own-uploads) |
 | [Custom role](roles.md#custom-roles) | What its permissions allow | Manage roles and users |
@@ -65,9 +65,14 @@ All of these are in the audit log.
 
 ### Security officers can weaken the policy
 
-Without `policy:automatic-release`, a security officer can't release files, but can make the checks weaker. For example, they can remove a required scanner, or allow older scan results and signatures. Every file still needs a releaser.
+A security officer can make the checks weaker and then release a file of another user, without a second person. For example, they can allow older scan results and signatures, or remove a required scanner. All of these are in the audit log.
 
-With `policy:automatic-release`, they can also release files without a releaser, including their own. If a user loses the role, the policy they saved stays in force. Check it when you revoke the role.
+- A file that a scanner reported as malicious is always rejected.
+- If the policy only requires [scanners that don't find malware](policy.md#scanners-that-dont-find-malware), nobody looks for malware.
+
+To require two people, don't assign `security_officer`. Create a [custom role](roles.md#custom-roles) with only `policy:manage` and `forms:manage`, and assign it to users who aren't releasers.
+
+With `policy:automatic-release`, they can also release their own files, through a rule in the policy. If a user loses the role, the policy they saved stays in force. Check it when you revoke the role.
 
 ## Detect misuse
 

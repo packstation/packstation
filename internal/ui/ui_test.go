@@ -82,7 +82,7 @@ func roles(more ...string) string {
 		aRole("submitter", "Submitter", "submissions:create", "submissions:read-own", "submissions:cancel-own"),
 		aRole("releaser", "Releaser", "submissions:read", "submissions:release", "submissions:reject", "submissions:retry", "releases:read", "releases:revoke"),
 		aRole("auditor", "Auditor", "audit:read"),
-		aRole("security_officer", "Security officer", "policy:manage", "forms:manage"),
+		aRole("security_officer", "Security officer", "submissions:read", "submissions:release", "submissions:reject", "submissions:retry", "releases:read", "releases:revoke", "policy:manage", "forms:manage"),
 		aRole("admin", "Admin", "submissions:read", "submissions:release", "access:manage", "policy:manage", "policy:automatic-release"),
 	}
 	return `200 {"items":[` + strings.Join(append(all, more...), ",") + `],"permissions":[` + strings.Join(offered, ",") + `]}`
@@ -290,7 +290,7 @@ func TestAccess(t *testing.T) {
 		"Admin Default Everything, including releasing files, except own uploads 1 group",
 		"Releaser Default Sees files, releases, rejects and revokes 1 user", // the entry of the group has expired
 		"Submitter Default Uploads files and sees their own Nobody",
-		"Security officer Default Changes the policy and the forms Nobody",
+		"Security officer Default Everything a releaser can, plus the policy and the forms Nobody",
 		"new_role 1 group")
 	hasNot(t, "page", got, "late", "Expired")
 	hasNot(t, "page", w.Body.String(), "<script>alert", "<dialog")

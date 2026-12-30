@@ -3722,7 +3722,7 @@ components:
 
     UploadsFromRequest:
       type: object
-      description: Only for the role `releaser`. Name at least one group or user.
+      description: Only for a role with a permission that can be limited, such as `releaser`. Name at least one group or user.
       additionalProperties: false
       properties:
         groups:
@@ -4560,7 +4560,7 @@ components:
         - `submitter`: uploads files and follows their own
         - `releaser`: reads all submissions, releases, rejects and revokes
         - `auditor`: reads the audit trail
-        - `security_officer`: changes the policy, the compliance form and the questions for releasers
+        - `security_officer`: everything a `releaser` can, and changes the policy, the compliance form and the questions for releasers
         - `admin`: everything except releasing own uploads. This requires a custom role with `submissions:release-own`
       examples: [releaser, rol_4Tz8wK1nYb6R]
 

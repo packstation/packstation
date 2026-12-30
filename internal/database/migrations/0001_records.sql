@@ -126,7 +126,7 @@ CREATE TABLE grants (
     CHECK ((group_name IS NULL) <> (user_id IS NULL)),
     CHECK ((from_groups IS NULL) = (from_users IS NULL)),
     CHECK (from_groups IS NULL OR cardinality(from_groups) + cardinality(from_users) > 0
-        AND role NOT IN ('submitter', 'auditor', 'security_officer', 'admin'))
+        AND role NOT IN ('submitter', 'auditor', 'admin'))
 );
 CREATE INDEX ON grants (group_name);
 CREATE INDEX ON grants (user_id);
