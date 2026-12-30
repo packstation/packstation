@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -215,6 +216,7 @@ func (u *ui) parse() map[string]*template.Template {
 		"zone":    u.Zone.String,
 		"at":      func(t time.Time) string { return u.at(t, time.Time{}) },
 		"fours":   fours,
+		"breaks":  breaks,
 		"qr":      drawCode,
 		"kinds":   func() []kind { return kinds },
 	}
@@ -230,6 +232,11 @@ func (u *ui) parse() map[string]*template.Template {
 	}
 	return all
 }
+
+// breaks cuts an address after its scheme and its dots, where a line can end without cutting a word.
+func breaks(s string) []string { return addressParts.FindAllString(s, -1) }
+
+var addressParts = regexp.MustCompile(`^[a-z]+://|[^.]+\.?|\.`)
 
 // fours cuts a digest into groups of four, so that two of them can be compared by eye.
 func fours(s string) []string {
