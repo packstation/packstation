@@ -498,7 +498,7 @@ Create a service account for automation, such as a CI job that uploads files. It
 3. **[Grant a role](roles.md#grant-a-role-to-a-service-account)**, for example `submitter`.
 4. **Use the token** as `Authorization: Bearer pks_...`.
 
-To replace a token, create a new one, change the job, and then revoke the old one on the page of the account or with `DELETE /api/v1/service-accounts/{id}/tokens/{token}`. To turn off the account, select **Turn off** or send `{"disabled": true}` with `PATCH /api/v1/service-accounts/{id}`. Both apply from the next request.
+To replace a token, create a new one, change the job, and then revoke the old one on the page of the account or with `DELETE /api/v1/service-accounts/{id}/tokens/{token}`. To turn off the account, select **Turn off** or send `{"disabled": true}` with `PATCH /api/v1/service-accounts/{id}`. To revoke all tokens at once, send `{"revoke_tokens": true}` the same way. All of this applies from the next request.
 
 If a token is refused, the response is always the same `401`. The log shows the reason and the ID of the token.
 
@@ -507,7 +507,12 @@ If a token is refused, the response is always the same `401`. The log shows the 
 - Users who were responsible at the time of the upload.
 - Users who are no longer responsible, as long as the account has a valid token from that time. Files that were uploaded until then stay their own uploads. Leaving a responsible Packstation group counts too.
 
-When you change who is responsible, replace the tokens too. Packstation can't recognize a former responsible user who has another account with a different email address, or who has left a group of your identity provider or LDAP directory.
+When you remove a responsible user or group, you can also select **Revoke all tokens**, or add `"revoke_tokens": true` to the request. Jobs fail until you give them a new token. If you keep the old tokens:
+
+- Packstation can't recognize a former responsible user who has another account with a different email address.
+- After you remove a group of a provider whose tokens never contain groups, files count as own uploads of all users of this provider until the old tokens end.
+
+If a user only leaves a group of your identity provider or LDAP directory, Packstation doesn't notice it, and the page doesn't offer the checkbox. Revoke the tokens in the list, or send `{"revoke_tokens": true}`.
 
 With several identity providers, a single responsible user [without an email address](#users-without-an-email-address) is enough to require the role from the users of all other sources.
 

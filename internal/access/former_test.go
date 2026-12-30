@@ -414,3 +414,33 @@ func TestFormerResponsibleDuringANewToken(t *testing.T) {
 		})
 	}
 }
+
+// A token that is being created while all are revoked must not stay valid.
+func TestRevokeAllDuringANewToken(t *testing.T) {
+	db := dbtest.New(t)
+	account := service(t, db, "robot", Limit{Users: []string{identify(t, db, auth.Token{Subject: "eve"}).ID}}).ID
+	tx, err := db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, _, err := AddToken(t.Context(), tx, account, NewToken{Name: "t", ExpiresAt: time.Now().Add(time.Hour), Destination: Central}, operator); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		change(t, db, func(tx pgx.Tx) error {
+			_, err := ChangeService(t.Context(), tx, account, ServiceChange{RevokeTokens: true}, operator)
+			return err
+		})
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if a, err := ReadService(t.Context(), db, account); err != nil || a.NextExpiry != nil {
+		t.Errorf("a token is still valid until %v, %v", a.NextExpiry, err)
+	}
+}

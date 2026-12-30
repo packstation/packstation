@@ -1221,6 +1221,7 @@ paths:
                     - type: "null"
                 responsible: {$ref: "#/components/schemas/ResponsibleRequest"}
                 disabled: {type: boolean}
+                revoke_tokens: {type: boolean, default: false, description: "`true` also revokes all valid tokens of the account. If the change fails, no token is revoked."}
       responses:
         "200":
           description: The service account after the change
