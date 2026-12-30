@@ -48,6 +48,9 @@ type options struct {
 	clientID, clientSecret string // for the sign-in with a browser
 }
 
+// makeOlder moves the results that a scanner has for a submission into the past. A test cannot wait for days.
+var makeOlder func(submission, scanner string, by time.Duration) error
+
 // launch starts a Central Packstation with the first policy of a new installation. This is the only file here to
 // change while the server grows.
 //
@@ -123,6 +126,19 @@ func launch(o options) (url string, stop func(), err error) {
 		Submissions: files, Releases: releases,
 		Browsers: &server.Browsers{PublicURL: o.publicURL, Providers: []server.Provider{{Browser: provider}}, Sessions: sessions},
 	}))
+	makeOlder = func(submission, scanner string, by time.Duration) error {
+		c, err := pgx.Connect(ctx, owner) // Central Packstation itself may not change a result
+		if err != nil {
+			return err
+		}
+		defer c.Close(ctx) //nolint:errcheck // the change is saved by then
+		done, err := c.Exec(ctx, `UPDATE evidence v SET finished_at = v.finished_at - make_interval(secs => $3), signature_time = v.signature_time - make_interval(secs => $3)
+			FROM jobs j WHERE j.id = v.job_id AND j.submission_id = $1 AND j.scanner = $2`, submission, scanner, by.Seconds())
+		if err == nil && done.RowsAffected() == 0 {
+			err = fmt.Errorf("%s has no result for %s", scanner, submission)
+		}
+		return err
+	}
 	work, stopWork := context.WithCancel(ctx)
 	var working sync.WaitGroup
 	working.Go(func() { scan(work, &inspection.Inspections{DB: db, Queue: jobs}, quarantine, log) })
