@@ -2,7 +2,7 @@
 <nav class="tabs" aria-label="Files by state">{{range .Tabs}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}{{with .Count}} <span class="value">{{.}}</span>{{end}}</a>{{end}}</nav>
 {{if .Tab.Paused}}{{with .Problem}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong></div></div>{{end}}
 {{with .Confirmed}}<div class="notice {{if .Left}}t-wait{{else}}t-ok{{end}} gap-under" role="status">{{template "icon" (or (and .Left "warn") "tick")}}<div><strong>{{.Confirmed}} confirmed</strong>{{range .Left}}<p>{{.}}</p>{{end}}</div></div>
-{{else}}{{if .Releases}}<div class="why"><p>They could have been revoked since the backup</p>{{with .All}}<a class="btn" id="all" href="/queue/paused?confirm={{.At}}">Confirm All</a>{{end}}</div>
+{{else}}{{if .Releases}}<div class="why"><p>They could have been revoked since the backup</p>{{with .All}}<a data-asks class="btn" id="all" href="/queue/paused?confirm={{.At}}">Confirm All</a>{{end}}</div>
 {{with .All}}{{if .Asks}}<dialog open id="question" aria-labelledby="question-h" data-from="all"><form class="stack" method="post" action="/queue/paused" novalidate data-long><input type="hidden" name="restored_at" value="{{.At}}">
 <h2 id="question-h">Confirm {{$.Page.Tab.Count}} release{{if ne $.Page.Tab.Count "1"}}s{{end}}?</h2>{{with .Problem}}<div class="notice t-stop" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong></div></div>{{end}}
 <p>They could have been revoked since the backup</p>

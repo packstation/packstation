@@ -1,4 +1,4 @@
-{{define "content"}}<div class="page-head"><h1>Service accounts</h1><a class="btn btn-primary" id="add" href="/access/accounts/new">Add a service account</a></div>
+{{define "content"}}<div class="page-head"><h1>Service accounts</h1><a data-asks class="btn btn-primary" id="add" href="/access/accounts/new">Add a service account</a></div>
 {{with .Page.Add}}{{template "ask-account" .}}{{end}}
 {{template "search" .Page}}
 {{if .Page.Rows}}<table class="table rows"><caption class="vh">Service accounts</caption>

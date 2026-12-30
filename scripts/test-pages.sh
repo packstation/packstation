@@ -39,4 +39,4 @@ done
 podman exec -i packstation-dev-db psql -q -v ON_ERROR_STOP=1 -U postgres packstation <test/pages/data.sql
 
 sql="podman exec packstation-dev-db psql -q -v ON_ERROR_STOP=1 -U postgres packstation -c"
-RESTORE="$sql 'UPDATE instance SET restored_at = now(), finished_at = NULL'" CHROME=$CHROME PROFILE=$dir/profile URL=$url AXE=$dir/package/axe.min.js node test/pages/check.mjs
+RESTORE="$sql 'UPDATE instance SET restored_at = now(), finished_at = NULL; UPDATE releases SET status = \$\$paused\$\$ WHERE status = \$\$active\$\$'" CHROME=$CHROME PROFILE=$dir/profile URL=$url AXE=$dir/package/axe.min.js node test/pages/check.mjs

@@ -3,7 +3,8 @@
 <div class="row"><a class="btn btn-primary" href="/access/new?user={{.ID}}">Assign Role</a>{{template "block-or-not" .}}</div></div>
 {{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .}}</strong></div></div>
 {{else if .Out}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div>{{template "locked-out" .Out}}
-<a class="btn" id="reset" href="{{.Address}}?reset">Reset</a></div></div>{{end}}
+<a data-asks class="btn" id="reset" href="{{.Address}}?reset">Reset</a></div></div>
+{{else if .Done}}<div class="notice t-ok gap-under" role="status">{{template "icon" "tick"}}<div><strong>Failed sign-ins reset</strong></div></div>{{end}}
 {{if .Reset}}<dialog open id="question" aria-labelledby="question-h" data-from="reset"><form class="stack" method="post" action="{{.Address}}/reset">{{template "reset-text" .Question}}{{if .Running}}{{template "reset-running"}}{{end}}
 <div class="row"><button class="btn btn-primary" type="submit" autofocus{{if .Running}} aria-describedby="reset-error"{{end}}>Reset</button><a class="btn" href="{{.Address}}" data-close>Back</a></div></form></dialog>{{end}}
 {{if .Block}}{{template "ask-block" .}}{{end}}{{if .Unblock}}{{template "ask-unblock" .}}{{end}}

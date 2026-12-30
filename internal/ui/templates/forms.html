@@ -62,7 +62,7 @@
 {{range .Grants}}<tr id="{{.ID}}"><td><a class="name" href="{{.Entry}}">{{.RoleName}}</a>{{with .From}}<small>Uploads from {{.}}</small>{{end}}</td>
 <td data-label="From">{{if .User}}<span>Given to this user</span>{{else if .Address}}<span>Group <a href="{{.Address}}">{{.Name}}</a></span>{{else}}<span>{{.Name}}</span>{{end}}</td>
 <td data-label="Last day"{{if not .ExpiresAt}} class="usual"{{end}}>{{template "last-day" .}}</td>
-<td class="end">{{if .User}}<a class="btn away" href="{{.Address}}?revoke={{.ID}}" aria-label="{{template "revokes" .}}" title="{{template "revokes" .}}">{{template "icon" "bin"}}</a>{{end}}</td></tr>
+<td class="end">{{if .User}}<a data-asks class="btn away" href="{{.Address}}?revoke={{.ID}}" aria-label="{{template "revokes" .}}" title="{{template "revokes" .}}">{{template "icon" "bin"}}</a>{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="muted">None</p>{{end}}</section>{{end}}
 
 {{define "accounts-of"}}{{range $i, $o := .}}{{if $i}}, {{end}}<a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{end}}{{end}}

@@ -1,4 +1,4 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Workers</h1>{{if not (or .Off .Alone)}}<a class="btn btn-primary" id="add" href="/workers/new">Add a worker</a>{{end}}</div>
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Workers</h1>{{if not (or .Off .Alone)}}<a data-asks class="btn btn-primary" id="add" href="/workers/new">Add a worker</a>{{end}}</div>
 {{if .Alone}}{{else if .Off}}<div class="notice t-stop gap-under">{{template "icon" "alert"}}<div><strong>Workers cannot join</strong><p>Set <span class="value">internal.listen</span> and <span class="value">keysDir</span> in the configuration</p></div></div>
 {{else if not .Total}}<div class="notice t-stop gap-under">{{template "icon" "alert"}}<div><strong>No file is scanned without a worker</strong></div></div>{{end}}
 {{with .Add}}{{template "ask-worker" .}}{{end}}
@@ -18,6 +18,6 @@
 <td data-label="Scanners"><span>{{range .Shown}}<span class="scanner">{{visible .Name}}{{if .Signatures}} <small{{if .Old}} class="t-wait"{{end}}>Signatures {{.Signatures}}</small>{{end}}</span>{{end}}</span></td>
 <td data-label="State"><span>{{template "state" .Condition}}{{range .Notes}}<small>{{.}}</small>{{end}}</span></td>
 {{if .Contact}}<td data-label="Last contact"><span><span class="value">{{.LastContact}}</span>{{with .UsedFrom}}<small class="value">{{visible .}}</small>{{end}}</span></td>{{else}}<td></td>{{end}}
-<td class="end"><div class="row ends">{{if not $.Page.Off}}<a class="btn" href="{{$.Page.With "token" .ID}}" aria-label="New join token for {{visible .Name}}">New join token</a>{{end}}<a class="btn away" href="{{$.Page.With "remove" .ID}}" aria-label="Remove {{visible .Name}}" title="Remove {{visible .Name}}">{{template "icon" "bin"}}</a></div></td></tr>
+<td class="end"><div class="row ends">{{if not $.Page.Off}}<a data-asks class="btn" href="{{$.Page.With "token" .ID}}" aria-label="New join token for {{visible .Name}}">New join token</a>{{end}}<a data-asks class="btn away" href="{{$.Page.With "remove" .ID}}" aria-label="Remove {{visible .Name}}" title="Remove {{visible .Name}}">{{template "icon" "bin"}}</a></div></td></tr>
 {{end}}</tbody></table>{{template "zone"}}
 {{template "turn" .}}{{else if .Total}}<div class="blank"><h2>Nothing found</h2></div>{{end}}{{end}}{{end}}

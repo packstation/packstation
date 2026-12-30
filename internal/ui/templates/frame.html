@@ -82,7 +82,7 @@
 
 {{define "blocked"}}Blocked{{with .BlockedAt}} on {{day .}}{{end}}{{if .BlockedFor}}, same email address as {{with .BlockedFor}}<a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{end}}{{else}} by {{with .BlockedBy}}{{visible .Name}}{{template "mark" .}}{{else}}a command on the host{{end}}{{end}}{{end}}
 
-{{define "block-or-not"}}{{if not .Blocked}}<a class="btn btn-stop" id="block" href="{{.Address}}?block">Block</a>{{else if not .OnHost}}<a class="btn" id="unblock" href="{{.Address}}?unblock">Unblock</a>{{end}}{{end}}
+{{define "block-or-not"}}{{if not .Blocked}}<a data-asks class="btn btn-stop" id="block" href="{{.Address}}?block">Block</a>{{else if not .OnHost}}<a data-asks class="btn" id="unblock" href="{{.Address}}?unblock">Unblock</a>{{end}}{{end}}
 
 {{define "locked-out"}}{{if .Never}}<strong>Too many failed sign-ins</strong><p>Sign-in is possible again {{if .OnADay}}on{{else}}at{{end}} {{.Until}}</p>
 {{else}}<strong>{{.Count}} failed sign-in{{if ne .Count 1}}s{{end}}</strong><p>Until {{.Until}}, sign-in is only possible in a browser that this user has used before</p>{{end}}{{end}}

@@ -444,6 +444,7 @@ type otherPage struct {
 
 	Out     *lockedOut // while failed sign-ins limit where this user can sign in
 	Running bool       // not reset, because a sign-in is running
+	Done    bool       // reset a moment ago
 	Never   bool       // the directory never locks an account
 }
 
@@ -464,7 +465,7 @@ func (u *ui) drawOther(v *visit, running bool) error {
 		return v.goTo(account{person: a.User}.Address())
 	}
 	q, status := v.r.URL.Query(), http.StatusOK
-	page := otherPage{person: a.User, blocking: a.blocking, Access: a, Block: q.Has("block") && !a.Blocked, Unblock: q.Has("unblock") && a.Blocked && !a.OnHost(), Self: a.User.ID == v.me.ID}
+	page := otherPage{person: a.User, blocking: a.blocking, Access: a, Block: q.Has("block") && !a.Blocked, Unblock: q.Has("unblock") && a.Blocked && !a.OnHost(), Self: a.User.ID == v.me.ID, Done: q.Has("done")}
 	if page.Out = u.lockedOut(a.Failed); page.Out != nil && !a.Blocked {
 		page.Reset, page.Running = running || q.Has("reset"), running
 		if page.Reset {
@@ -490,7 +491,7 @@ func (u *ui) resetSignIns(v *visit) error {
 	if err != nil {
 		return err
 	}
-	return v.goTo(userAddress(id))
+	return v.goTo(userAddress(id) + "?done")
 }
 
 func (u *ui) showUser(v *visit) error {

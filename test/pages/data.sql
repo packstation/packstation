@@ -22,8 +22,13 @@ INSERT INTO groups (name, id, display_name, seen) VALUES
   ('finance', 'grp_finance', NULL, true), ('finance-leads', 'grp_leads', 'Finance leads', true),
   ('staff', 'grp_staff', NULL, true), ('auditors', 'grp_auditors', NULL, true),
   ('company/departments/very-long-department-name/platform-engineering-and-operations', 'grp_long', NULL, true);
+INSERT INTO groups (name, id, display_name, seen) VALUES ('local:site-team', 'grp_site', 'Site team', false);
+INSERT INTO group_members (id, group_name, user_id) SELECT 'mem_' || subject, 'local:site-team', id FROM users WHERE id IN ('usr_james', 'usr_robert', 'usr_tomas');
 INSERT INTO grants (id, role, user_id, from_groups, from_users)
 SELECT 'grt_limited', 'releaser', id, '{finance}', '{}' FROM users WHERE email = 'uma@example.org';
+
+-- James has no sign-in left, and one is running, so that a reset is refused.
+INSERT INTO directory_attempts (directory, entry, used, strangers, until, allowed, quiet) VALUES ('https://sso.example.org', 'james', 6, 6, now() + interval '1 day', 5, '1 hour');
 
 CREATE TEMP TABLE files AS
 SELECT 'sub_' || lower(replace(state, '_', '')) AS id, u.id AS uploader, f.name, f.state, f.reason, now() - age::interval AS created_at
@@ -140,8 +145,9 @@ FROM submissions WHERE state IN ('RELEASING', 'RELEASE_FAILED');
 SET session_replication_role = origin; -- a trigger lists the releases for each recipient
 INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at)
 SELECT 'aut_' || id, 'evl_' || id, 'research-to-itself', CASE state WHEN 'EXPIRED' THEN created_at ELSE now() END + interval '30 days' FROM submissions WHERE state IN ('RELEASED', 'REVOKED', 'EXPIRED');
+-- The store has none of these files. For the active one it looks, and that needs a possible key: 26 characters of A-Z and 2-7.
 INSERT INTO releases (id, submission_id, authorization_id, storage_key, released_at, status, status_changed_at, expires_at)
-SELECT 'rel_' || replace(s.id, '_', ''), s.id, a.id, 'none/' || s.id, s.created_at + interval '8 minutes', CASE s.state WHEN 'RELEASED' THEN 'active' ELSE lower(s.state) END, s.state_changed_at, a.expires_at
+SELECT 'rel_' || replace(s.id, '_', ''), s.id, a.id, CASE s.state WHEN 'RELEASED' THEN translate(upper(left(md5(s.id), 26)), '0189', 'GHIJ') ELSE 'none/' || s.id END, s.created_at + interval '8 minutes', CASE s.state WHEN 'RELEASED' THEN 'active' ELSE lower(s.state) END, s.state_changed_at, a.expires_at
 FROM submissions s JOIN authorizations a ON a.id = 'aut_' || s.id WHERE s.state IN ('RELEASED', 'REVOKED', 'EXPIRED');
 SET session_replication_role = replica;
 
