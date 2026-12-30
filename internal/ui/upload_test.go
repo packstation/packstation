@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -430,6 +431,30 @@ func TestTooManyChosen(t *testing.T) {
 	}
 	if searches != mostPeople {
 		t.Errorf("%d searches, want %d", searches, mostPeople)
+	}
+}
+
+// Back brings a form back after a search, but nothing else may stay in the browser. The script asks for no copy of the answer.
+func TestCacheOfSearch(t *testing.T) {
+	answers := map[string]string{"GET /api/v1/me": aSubmitter, theForm: nothing1, "GET /api/v1/groups?limit=200&q=kim": noGrants, people("kim"): grants(aPerson("usr_3", "Kim", "https://sso", ""))}
+	h, _, _ := newUI(t, answers)
+	check := func(path string, status int, want string) {
+		t.Helper()
+		if w := ask(h, "GET", path); w.Code != status || w.Header().Get("Cache-Control") != want {
+			t.Errorf("%s: status %d, Cache-Control %q, want %q", path, w.Code, w.Header().Get("Cache-Control"), want)
+		}
+	}
+	check("/access/find?in=audience&q=kim", http.StatusOK, "private, no-cache")
+	check("/files/new", http.StatusOK, "no-store")
+	check("/no-such-page", http.StatusNotFound, "no-store")
+	check("/access/find?in=users&q=kim", http.StatusNotFound, "no-store") // only for admins
+	answers[people("kim")] = `500 {"code":"internal","message":"x"}`
+	check("/access/find?in=audience&q=kim", http.StatusInternalServerError, "no-store")
+	answers["GET /api/v1/me"] = `401 {"code":"unauthenticated","message":"x"}`
+	check("/access/find?in=audience&q=kim", http.StatusSeeOther, "no-store")
+	script, err := os.ReadFile("assets/app.js")
+	if err != nil || !strings.Contains(string(script), "fetch(`/access/find?${new URLSearchParams({ in: finds, q })}`, { cache: 'no-store' })") {
+		t.Errorf("the script lets the browser store names: %v", err)
 	}
 }
 

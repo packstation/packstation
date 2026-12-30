@@ -368,7 +368,7 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
     if (q && short && finds !== 'groups') { wait(false); list.replaceChildren(); return show(false, said.textContent = 'Type 2 characters'); }
     wait(true);
     try {
-      const answer = await fetch(`/access/find?${new URLSearchParams({ in: finds, q })}`);
+      const answer = await fetch(`/access/find?${new URLSearchParams({ in: finds, q })}`, { cache: 'no-store' });
       const html = await answer.text();
       if (mine !== asked) return; // somebody has typed on
       if (!answer.ok) throw new Error(String(answer.status));
