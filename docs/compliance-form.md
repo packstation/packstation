@@ -22,14 +22,14 @@ The **ID for automation** identifies the question in requests. It cannot be chan
 1. **Get the current form.** Note its `version`.
 
     ```bash
-    curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/compliance-form | jq
+    curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/compliance-form | jq
     ```
 
 2. **Save the new form.** `replaces` is the version from step 1. Send all fields, in the order in which the form should show them.
 
     ```bash
     curl -s -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      'http://127.0.0.1:8080/api/v1/compliance-form?replaces=form-1' -d '{
+      'https://packstation.example.org/api/v1/compliance-form?replaces=form-1' -d '{
         "fields": [
           {"id": "classification", "label": "Classification", "type": "choice", "choices": ["Public", "Internal"], "required": true},
           {"id": "personal_data", "label": "Does the file contain personal data?", "type": "yes_no", "required": true},
@@ -64,7 +64,7 @@ Send the answers when you create the submission, by the `id` of each field:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8080/api/v1/submissions -d '{
+  https://packstation.example.org/api/v1/submissions -d '{
     "filename": "report.pdf",
     "compliance": {"answers": {"classification": "Internal", "personal_data": false}}
   }' | jq
@@ -95,14 +95,14 @@ With the API:
 1. **Get the current form.** Note its `version`.
 
     ```bash
-    curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/approval-form | jq
+    curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/approval-form | jq
     ```
 
 2. **Save the new form.** Send both `reason_required` and all fields.
 
     ```bash
     curl -s -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      'http://127.0.0.1:8080/api/v1/approval-form?replaces=approval-1' -d '{
+      'https://packstation.example.org/api/v1/approval-form?replaces=approval-1' -d '{
         "reason_required": true,
         "fields": [
           {"id": "change_ticket", "label": "Change ticket", "help": "For example CHG-2041", "type": "text", "required": true}

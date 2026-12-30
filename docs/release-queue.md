@@ -46,14 +46,14 @@ A release applies to the scan result and policy version on the page. If one of t
 1. **Read the file** and check its scan results and `evaluation`:
 
    ```bash
-   curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/submissions/$id | jq
+   curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/submissions/$id | jq
    ```
 
 2. **Release it** to users and groups. `evaluation_id` is the `id` of the evaluation you read:
 
    ```bash
    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-     http://127.0.0.1:8080/api/v1/submissions/$id/release \
+     https://packstation.example.org/api/v1/submissions/$id/release \
      -d '{"evaluation_id": "evl_...", "audience": {"groups": ["research"]}, "expires_at": "2027-01-31T00:00:00Z", "reason": "Requested by the project lead"}' | jq
    ```
 
@@ -82,7 +82,7 @@ With the API:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8080/api/v1/submissions/$id/reject -d '{"reason": "Wrong version"}' | jq
+  https://packstation.example.org/api/v1/submissions/$id/reject -d '{"reason": "Wrong version"}' | jq
 ```
 
 ## Retry a failed release
@@ -101,7 +101,7 @@ With the API, `$release` is the `release_id` of the submission:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8080/api/v1/releases/$release/revoke -d '{"reason": "Wrong version"}' | jq
+  https://packstation.example.org/api/v1/releases/$release/revoke -d '{"reason": "Wrong version"}' | jq
 ```
 
 If you cannot sign in, run the command on the host. It takes the ID of the release or of the submission:
@@ -152,9 +152,9 @@ After a [restore from a backup](backup.md#restore), all active releases are paus
 With the API:
 
 ```bash
-curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/releases?status=paused' | jq
+curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/releases?status=paused' | jq
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8080/api/v1/releases/$release/confirm -d '{}' | jq
+  https://packstation.example.org/api/v1/releases/$release/confirm -d '{}' | jq
 ```
 
 - **Your own upload** needs another releaser, or the role `self_release` and a `reason`. This also applies if a rule of the policy released it.
@@ -174,7 +174,7 @@ With the API:
 1. Read the time of the restore, before you look at the paused releases:
 
     ```bash
-    at=$(curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/restore | jq .restored_at)
+    at=$(curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/restore | jq .restored_at)
     ```
 
 2. Look at the releases, and revoke those that must not be active again.
@@ -183,7 +183,7 @@ With the API:
 
     ```bash
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      http://127.0.0.1:8080/api/v1/releases/confirm \
+      https://packstation.example.org/api/v1/releases/confirm \
       -d "{\"reason\": \"Compared with the exported events\", \"restored_at\": $at}" | jq
     ```
 
@@ -202,7 +202,7 @@ If no file matches, **Search all files** repeats the search in every state. **No
 
 ```bash
 curl -s -H "Authorization: Bearer $token" \
-  'http://127.0.0.1:8080/api/v1/submissions?releasable=true&state=PENDING_RELEASE&order=oldest' | jq
+  'https://packstation.example.org/api/v1/submissions?releasable=true&state=PENDING_RELEASE&order=oldest' | jq
 ```
 
 To find the files of a person or a group, add `uploaded_by` with at least 2 characters. It is a part of the name or username of the uploader, or of the name or display name of one of their groups at the time of the upload. An email address must be complete.
@@ -211,7 +211,7 @@ To find the files of a person or a group, add `uploaded_by` with at least 2 char
 
 ```bash
 curl -s -H "Authorization: Bearer $token" \
-  'http://127.0.0.1:8080/api/v1/submissions/counts?releasable=true&state=PENDING_RELEASE&state=RELEASE_FAILED' | jq
+  'https://packstation.example.org/api/v1/submissions/counts?releasable=true&state=PENDING_RELEASE&state=RELEASE_FAILED' | jq
 ```
 
 Without `state`, it counts all open states: `RECEIVING`, `QUARANTINED`, `INSPECTING`, `INSPECTION_FAILED`, `EVALUATING`, `PENDING_RELEASE`, `RELEASING` and `RELEASE_FAILED`. Other states are not possible.
