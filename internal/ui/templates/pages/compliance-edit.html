@@ -1,13 +1,13 @@
 {{define "content"}}{{with .Page}}<div class="page-head"><h1>{{.Of.Title}}</h1></div>
-<div class="editor"><form class="stack" id="draft" method="post" action="{{.Of.Path}}/edit" novalidate{{if .Differs}} data-unsaved{{end}}>
+<div class="editor"><form class="stack" id="draft" method="post" action="{{.Of.Path}}/edit" novalidate data-stays="{{.Of.Path}}"{{if .Differs}} data-unsaved{{end}}>
 {{/* The first button is the one that the Enter key presses. */ -}}
 <button class="vh" name="do" value="show" tabindex="-1" aria-hidden="true">Show</button><input type="hidden" name="base" value="{{.Base}}">
-{{if .Changed}}<div class="notice t-wait" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>{{.Title}}{{.Changed}} has changed the form</strong><p>Saving replaces their {{.Base}} with your draft. Changes compares the two</p></div></div>
+{{if .Changed}}<div class="notice t-wait" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>{{.Title}}{{if .Own}}{{if .Title}}you{{else}}You{{end}} have already saved {{.Base}}{{else}}{{.Changed}} has changed the form{{end}}</strong><p>Saving replaces {{if not .Own}}their {{end}}{{.Base}} with your draft. Changes compares the two</p></div></div>
 {{else if or .Refused .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not saved</strong>{{with .Refused}}<p>{{.}}</p>{{end}}{{with .Mistakes}}<ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul>{{end}}</div></div>{{end}}
 <section aria-labelledby="questions"><h2 id="questions">Questions</h2><p class="muted">Draft, lost when you leave this page</p>
 <ol class="fields">{{if .Of.Reason}}<li><p><strong class="name">Reason</strong><br><span class="muted">Text</span></p>
 <label class="check"><input type="checkbox" name="reason_required" value="yes"{{if .Reason}} checked{{end}} aria-describedby="reason-help"><span>Required</span><span class="help" id="reason-help">Own uploads and files that are not clean always need one</span></label></li>{{end}}
-{{- range $row := .Rows}}{{$name := visible .Label}}{{if not $name}}{{$name = "New question"}}{{end}}<li><input type="hidden" name="row" value="{{.N}}">{{if .New}}<input type="hidden" name="new.{{.N}}" value="yes">{{end}}{{if .Open}}<input type="hidden" name="open.{{.N}}" value="yes">{{end}}
+{{- range $row := .Rows}}{{$name := visible .Label}}{{if not $name}}{{$name = "New question"}}{{end}}<li{{if eq .Focus "row"}} tabindex="-1" autofocus{{end}}><input type="hidden" name="row" value="{{.N}}">{{if .New}}<input type="hidden" name="new.{{.N}}" value="yes">{{end}}{{if .Open}}<input type="hidden" name="open.{{.N}}" value="yes">{{end}}
 <div class="top"><p><strong class="name">{{$name}}</strong>{{if not .Open}}<br><span class="muted">{{.Kind}}</span>{{end}}</p><div class="row">
 <button class="btn btn-icon" name="do" value="up.{{.N}}" aria-label="Move {{$name}} up"{{if .First}} disabled{{end}}{{if eq .Focus "up"}} autofocus{{end}}>{{template "icon" "up"}}</button><button class="btn btn-icon" name="do" value="down.{{.N}}" aria-label="Move {{$name}} down"{{if .Last}} disabled{{end}}{{if eq .Focus "down"}} autofocus{{end}}>{{template "icon" "down"}}</button>
 {{- if not .Open}}<button class="btn" name="do" value="edit.{{.N}}" aria-label="Edit {{$name}}">Edit</button>{{end}}<button class="btn btn-stop" name="do" value="remove.{{.N}}" aria-label="Remove {{$name}}">Remove</button></div></div>
@@ -24,7 +24,7 @@
 <div><section class="panel" aria-labelledby="changes"><h2 id="changes">Changes</h2>
 {{with .Breaking}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>Automation has to change too</strong><ul>{{range .}}{{template "edit" .}}{{end}}</ul></div></div>{{end}}
 {{with .Other}}<ul>{{range .}}{{template "edit" .}}{{end}}</ul>{{end}}{{if not .Differs}}<p class="muted">None yet</p>{{end}}
-<div class="row"><button class="btn btn-primary" form="draft" name="do" value="save">Save as {{.Next}}</button><a class="btn btn-stop" href="{{.Of.Path}}">Discard draft</a></div></section>
+<div class="row"><button class="btn btn-primary" form="draft" name="do" value="save" data-saves>Save as {{.Next}}</button><a class="btn btn-stop" href="{{.Of.Path}}">Discard draft</a></div></section>
 {{template "preview" .Preview}}{{if .Of.Reason}}<p class="help">{{.Of.Note}}</p>{{end}}</div></div>{{end}}{{end}}
 
 {{define "edit"}}<li>{{.Text}}{{with .ID}} <span class="value">{{visible .}}</span>{{end}}</li>{{end}}

@@ -276,6 +276,49 @@ const offers = async (path, box) => {
   await opened('after Enter');
 };
 
+// presses a button whose answer takes the place of the page, without loading another one.
+const stay = async (button) => {
+  await run(`new Promise((done, fail) => {
+    window.stays = true;
+    new MutationObserver((_, all) => { if (!document.querySelector('[aria-busy=true]')) { all.disconnect(); done(0); } }).observe(document.querySelector('main'), { childList: true, subtree: true, attributes: true });
+    setTimeout(() => fail(new Error('no answer to ${button}')), 10000);
+    document.querySelector('button[value="${button}"]').click();
+  })`);
+  if (!await run('!!window.stays')) problem(`${button} loads another page`, here);
+};
+// Whatever comes instead of the page, the draft stays, the page says what is known, and nothing is sent a second time.
+const troubles = async () => {
+  await open('/compliance/edit');
+  await stay('edit.0');
+  await run(`document.getElementById('label.0').value = 'A long question'`);
+  const real = 'window.real ??= window.fetch';
+  for (const [what, button, answer, says] of [
+    ['no network', 'add', `Promise.reject(new TypeError('no network'))`, 'No answer from Packstation'],
+    ['a page of a proxy', 'add', `Promise.resolve(new Response('<h1>Sign in to the company</h1>'))`, 'No answer from Packstation'],
+    ['a lost answer', 'save', `real('/healthz').then(() => { throw new TypeError('no network'); })`, 'No answer from PackstationIt may be saved alreadyCheck'],
+    ['the end of the session', 'save', `real(address, { ...options, credentials: 'omit' })`, 'Not saved, your session has endedWhat you typed stays in this tabSign in'],
+  ]) {
+    await run(`${real}; window.sent = 0; window.fetch = (address, options) => { sent++; return ${answer}; }; 0`);
+    await stay(button);
+    await run(`new Promise((done) => { setTimeout(done, 300); })`); // time for a second attempt
+    const now = await run(`({ sent, says: document.querySelector('[data-trouble]')?.textContent, draft: document.getElementById('label.0')?.value, inert: !!document.querySelector('main [inert]') })`);
+    if (now.sent !== 1 || now.says !== says || now.draft !== 'A long question' || now.inert) problem(`the draft after ${what}`, JSON.stringify(now));
+  }
+  await look('ada: a draft after the end of the session');
+  await run(`window.fetch = real; window.sent = 0; window.fetch = (...what) => { sent++; return real(...what); }; document.querySelector('button[value=add]').click(); 0`);
+  await stay('add'); // the second click
+  if (await run('sent') !== 1) problem('two clicks add two questions', here);
+  await stay('add');
+  const { x, y, before } = await run(`(() => { const b = document.querySelector('button[value="remove.0"]'); b.scrollIntoView({ block: 'center' }); const { left, top, width, height } = b.getBoundingClientRect(); sent = 0; return { x: left + width / 2, y: top + height / 2, before: document.querySelectorAll('button[value^="remove."]').length }; })()`);
+  const click = async (clickCount) => { for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount }); };
+  await click(1);
+  await until(`document.querySelectorAll('button[value^="remove."]').length < ${before}`); // the next question is under the pointer now
+  await click(2);
+  await run(`new Promise((done) => { setTimeout(done, 300); })`);
+  if (await run('sent') !== 1) problem('a double click removes two questions', here);
+  await run(`ask(false)`); // after a real click the browser would ask before it leaves the draft
+};
+
 // --- The way through
 
 await signIn('ada');
@@ -326,28 +369,28 @@ await loads(() => run(`document.querySelector('main form').requestSubmit()`));
 await backTo(`Robert Klein ${user}`, 'in Assign Role, after a mistake');
 await open('/policy/edit');
 const write = (from, to) => run(`(() => { const e = document.getElementById('document'); e.value = e.value.replace(${JSON.stringify(from)}, ${JSON.stringify(to)}); })()`);
-const press = (what) => loads(() => run(`document.querySelector('button[value="${what}"]').click()`));
 await write('suspicious: deny', 'suspicious: allow');
-await press('preview');
+await stay('preview');
 await look('ada: mistakes in the policy');
 await write('suspicious: allow', 'suspicious: review');
 await write('required: [clamav]', 'required: [clamav, sandbox]'); // no worker has it
 await write('    clamav: 48h', '    clamav: 48h\n    sandbox: ignore');
-await press('preview');
+await stay('preview');
 await look('ada: a policy with a scanner that no worker has');
 await write('[clamav, sandbox]', '[clamav]');
 await write('\n    sandbox: ignore', '');
 await write('default: approval', 'default: deny'); // rejects the files that wait
-await press('preview');
+await stay('preview');
 await look('ada: preview of a policy');
-await press('save');
+await stay('save');
 await look('ada: a policy that rejects files', 'dialog');
 await open('/approval/edit');
 await open('/compliance/edit');
-for (const button of ['edit.0', 'add', 'save']) await loads(() => run(`document.querySelector('button[value="${button}"]').click()`)); // the new question is empty
+for (const button of ['edit.0', 'add', 'save']) await stay(button); // the new question is empty
 await look('ada: mistakes in the Parcel Form');
-await loads(() => run(`document.querySelector('button[value="remove.1"]').click()`));
+await stay('remove.1');
 await look('ada: a change that breaks automation');
+await troubles();
 await open('/access/roles/admin/edit');
 await run(`document.querySelector('.undo input').click()`);
 await look('ada: an entry to revoke');
@@ -364,6 +407,8 @@ await run(`fetch(document.querySelector('main form').action, { method: 'POST' })
 await loads(() => run(`document.querySelector('main form').requestSubmit()`));
 await look('rob: a scan that has started already');
 await send('rob', '/files/sub_more9'); // scans it again
+await send('rob', '/files/sub_more5'); // copies it again
+await says('Releasing');
 for (const [id, why] of Object.entries({ sub_more0: 'with your email address', sub_more1: 'email address is missing', sub_more2: '', sub_more3: 'role Own uploads' })) {
   await open(`/files/${id}`);
   if (!await run(`document.querySelector('main').textContent.includes('${why}')`)) problem(`does not say: ${why}`, here); // why rob cannot release it

@@ -120,10 +120,12 @@ func TestDraft(t *testing.T) {
 		html   []string
 	}{
 		"up":           {"up.2", nil, []string{"Classification One of Public, Internal, required Edit Remove Public Internal Ticket Text, optional Edit Remove Personal data?", "Other order of the questions"}, []string{`value="up.1" aria-label="Move Ticket up" autofocus`, "data-unsaved"}},
-		"up to first":  {"up.1", nil, []string{"Other order"}, []string{`value="down.0" aria-label="Move Personal data? down" autofocus`}},
-		"down to last": {"down.1", nil, []string{"Other order"}, []string{`value="up.2" aria-label="Move Personal data? up" autofocus`}},
+		"up to first":  {"up.1", nil, []string{"Other order"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="0">`}},
+		"down to last": {"down.1", nil, []string{"Other order"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="2">`}},
 		"edit":         {"edit.0", map[string]string{"open.2": "yes"}, []string{"Question Help text, optional Answer"}, []string{`name="label.0" type="text" maxlength="200" autocomplete="off" value="Classification" aria-required="true" autofocus`, `<dd class="value">class</dd>`, `name="label.2" value="Ticket"`}},
-		"remove":       {"remove.1", nil, []string{"Automation has to change too Removed personal"}, []string{`value="add" autofocus`}},
+		"remove":       {"remove.1", nil, []string{"Automation has to change too Removed personal"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="1">`}},
+		"remove last":  {"remove.2", nil, []string{"Removed ticket"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="1">`}},
+		"remove only":  {"remove.0", map[string]string{"row": "0"}, []string{"Removed class"}, []string{`value="add" autofocus`}},
 		"add":          {"add", nil, []string{"New question Remove Question", "None yet"}, []string{`name="new.3"`, `name="label.3" type="text" maxlength="200" autocomplete="off" value="" aria-required="true" autofocus`}},
 		"nothing":      {"up.9", nil, []string{"None yet"}, nil},
 		"no number":    {"remove.x", nil, []string{"None yet"}, nil},
@@ -184,7 +186,7 @@ func TestSaveForm(t *testing.T) {
 	}
 
 	// Somebody else has saved form-5 without the ticket. What the page compares, and replaces next, is that one.
-	theirs := formInForce("form-5", strings.Replace(saved4, "Nadia", "Sam", 1), class, personal)
+	theirs := formInForce("form-5", strings.NewReplacer("Nadia", "Sam", "usr_7", "usr_8").Replace(saved4), class, personal)
 	check := func(what, title string, w int, page string) {
 		if has(t, what, page, title+"Sam has changed the form Saving replaces their form-5 with your draft. Changes compares the two", "Changes New question ticket", "Save as form-6"); w != http.StatusConflict {
 			t.Errorf("%s: %d", what, w)
@@ -192,6 +194,10 @@ func TestSaveForm(t *testing.T) {
 	}
 	answers[theForm] = theirs
 	before := f.changes()
+	answers[theForm] = strings.NewReplacer("Sam", "Nadia", "usr_8", "usr_7").Replace(theirs) // for example, the answer to Save was lost
+	has(t, "own", text(send(h, "/compliance/edit", aDraft("save", nil))), "Not saved, you have already saved form-5 Saving replaces form-5 with your draft.")
+	has(t, "own", text(send(h, "/compliance/edit", aDraft("show", nil))), "You have already saved form-5 Saving")
+	answers[theForm] = theirs
 	w = send(h, "/compliance/edit", aDraft("save", nil))
 	check("outdated", "Not saved, ", w.Code, text(w))
 	has(t, "outdated", w.Body.String(), `name="base" value="form-5"`)

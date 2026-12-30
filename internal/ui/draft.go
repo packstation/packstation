@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -48,7 +49,7 @@ func (q question) Kind() string {
 		for _, c := range q.Choices {
 			names = append(names, visible(c))
 		}
-		what = "One of " + strings.Join(names, ", ")
+		what = "One of " + cmp.Or(strings.Join(names, ", "), "a list")
 	}
 	if q.Required {
 		return what + ", required"
@@ -65,6 +66,7 @@ type draft struct {
 	Next     string
 	Title    string // of the message
 	Changed  string // who has saved another form since
+	Own      bool   // it was the same person, for example in another tab
 	Refused  string
 	Breaking []edit // what automation has to follow
 	Other    []edit
@@ -78,7 +80,7 @@ type draftRow struct {
 	Open       bool
 	First      bool
 	Last       bool
-	Focus      string // up, down or label: where the focus goes
+	Focus      string // up, down, label or row: where the focus goes
 	LabelError string
 	HelpError  string
 	KindError  string
@@ -272,10 +274,8 @@ func (d *draft) change(do string) {
 		to := n + map[string]int{"up": -1, "down": 1}[what]
 		if to >= 0 && to < len(d.Rows) {
 			d.Rows[n], d.Rows[to] = d.Rows[to], r
-			if r.Focus = what; to == 0 {
-				r.Focus = "down"
-			} else if to == len(d.Rows)-1 {
-				r.Focus = "up"
+			if r.Focus = what; to == 0 && what == "up" || to == len(d.Rows)-1 && what == "down" {
+				r.Focus = "row" // the button is off now
 			}
 		}
 	case "edit":
@@ -284,8 +284,11 @@ func (d *draft) change(do string) {
 		copy(d.Rows[n+1:], d.Rows[n:])
 		d.Rows[n] = r
 	case "remove":
-		d.Rows = slices.Delete(d.Rows, n, n+1)
-		d.AddFocus = true
+		if d.Rows = slices.Delete(d.Rows, n, n+1); len(d.Rows) == 0 {
+			d.AddFocus = true
+		} else {
+			d.Rows[min(n, len(d.Rows)-1)].Focus = "row"
+		}
 	}
 }
 
@@ -396,7 +399,7 @@ func (v *visit) changeDraft(of *formOf) error {
 	outdated := func(title string) error {
 		d.Title, d.Changed = title, "Somebody else"
 		if f.SavedBy != nil {
-			d.Changed = f.SavedBy.Full()
+			d.Changed, d.Own = f.SavedBy.Full(), f.SavedBy.ID == v.me.ID
 		}
 		return v.drawDraft(http.StatusConflict, d, f)
 	}

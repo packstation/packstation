@@ -62,7 +62,7 @@ func TestDownloads(t *testing.T) {
 	}
 
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser, "GET /api/v1/releases?current=true&cursor=c2&limit=50&received=true": grants(rel("active", ""))})
-	has(t, "next page", ask(h, "GET", "/downloads?cursor=c2").Body.String(), `href="/downloads/rel_1"`, `href="/downloads">Newest files`, `id="sha-rel_1"`, `data-copies="sha-rel_1"`, `id="sha-row-rel_1"`, `data-copies="sha-row-rel_1"`)
+	has(t, "next page", ask(h, "GET", "/downloads?cursor=c2").Body.String(), `href="/downloads/rel_1?cursor=c2"`, `href="/downloads">Newest files`, `id="sha-rel_1"`, `data-copies="sha-rel_1"`, `id="sha-row-rel_1"`, `data-copies="sha-row-rel_1"`)
 }
 
 func TestDownload(t *testing.T) {
@@ -92,6 +92,33 @@ func TestDownload(t *testing.T) {
 		if w.Header().Get("Content-Type") != "text/html; charset=utf-8" || w.Header().Get("Content-Security-Policy") != contentPolicy {
 			t.Errorf("%s: header %v", answer, w.Header())
 		}
+	}
+}
+
+// A refused download draws the list that it was started from, with the reason at its row.
+func TestDownloadKeepsPlace(t *testing.T) {
+	const (
+		here = "GET /api/v1/releases?cursor=c2&filename=a&limit=50&received=true"
+		none = "GET /api/v1/releases?filename=none&limit=50&received=true"
+	)
+	row := grants(rel("active", ""))
+	for path, c := range map[string]struct {
+		list, answer string
+		want         []string
+		not          string
+	}{
+		"/downloads/rel_1":                    {myDownloads, row, []string{"data-refused>", `aria-describedby="refused"`, `href="/downloads/rel_1" autofocus`}, `<div class="notice`},
+		"/downloads/rel_1?q=a&cursor=c2&else": {here, row, []string{"data-refused>", `value="a"`, `href="/downloads/rel_1?cursor=c2&amp;q=a" autofocus`}, "else"},
+		"/downloads/rel_1?q=none":             {none, noGrants, []string{`<div class="notice`, `value="none"`}, "data-refused"},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser, oneRelease: "200 " + rel("active", ""), itsContent: "503 ", c.list: c.answer})
+		w := ask(h, "GET", path)
+		_, main, _ := strings.Cut(w.Body.String(), "<main")
+		if w.Code != http.StatusServiceUnavailable || strings.Count(main, "Not downloaded, try again later") != 1 {
+			t.Errorf("%s: status %d, or the reason is not there once", path, w.Code)
+		}
+		has(t, path, main, c.want...)
+		hasNot(t, path, main, c.not)
 	}
 }
 

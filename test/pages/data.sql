@@ -133,6 +133,10 @@ SELECT 'evl_' || submission, 'evd_' || submission || round || scanner FROM scans
 
 INSERT INTO authorizations (id, evaluation_id, releaser, expires_at)
 SELECT 'aut_' || id, 'evl_' || id, 'usr_james', now() + interval '30 days' FROM submissions WHERE state IN ('RELEASING', 'RELEASE_FAILED');
+INSERT INTO jobs (id, submission_id, uploader, kind, authorization_id, status, attempts, error, holder, taken_at, held_until, created_at)
+SELECT 'job_' || id || 'copy', id, uploader, 'release', 'aut_' || id, CASE state WHEN 'RELEASING' THEN 'running' ELSE 'failed' END, CASE state WHEN 'RELEASING' THEN 1 ELSE 3 END, state_reason,
+  'cmp_2', now(), now() + interval '1 day', created_at + interval '7 minutes'
+FROM submissions WHERE state IN ('RELEASING', 'RELEASE_FAILED');
 SET session_replication_role = origin; -- a trigger lists the releases for each recipient
 INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at)
 SELECT 'aut_' || id, 'evl_' || id, 'research-to-itself', CASE state WHEN 'EXPIRED' THEN created_at ELSE now() END + interval '30 days' FROM submissions WHERE state IN ('RELEASED', 'REVOKED', 'EXPIRED');
