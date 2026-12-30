@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -23,6 +25,13 @@ type entry struct {
 	AutoEnd string `json:"auto_end,omitempty"`
 	Exact   bool   `json:"exact,omitempty"` // it was typed and is not known
 	Kind    string `json:"kind,omitempty"`  // where groups and users are mixed, and of the own groups
+
+	// Only where uploaders choose. They get no email addresses.
+	Username string `json:"username,omitempty"`
+	Raw      string `json:"raw,omitempty"` // the name, if the title shows hidden characters of it
+	Called   string `json:"-"`             // the name of the person who asks, whose title is "Me"
+	Login    string `json:"-"`             // the username of the person who asks, which is not shown
+	Twin     bool   `json:"-"`             // nothing tells this user from another one, so nobody can choose them
 }
 
 // Value is the entry as the form sends it.
@@ -33,19 +42,22 @@ func (e entry) Value() (string, error) {
 
 func (e entry) Mark() string { return e.Source.Mark }
 
-// Name is the value of a group that is called something else.
+// Name is the value of a group that is called something else, or the username.
 func (e entry) Name() string {
 	if e.Group && e.ID != e.Title {
 		return visible(e.ID)
 	}
-	return ""
+	if strings.EqualFold(e.Username, e.Title) {
+		return ""
+	}
+	return visible(e.Username)
 }
 
 // picker is a search box for groups or users. Its options come from the page /access/find.
 type picker struct {
 	Name   string // of the text field. What was chosen is sent as <Name>_chosen.
 	Label  string
-	Finds  string // groups, audience: the person who asks, and groups that can get a file, users, actors: users in a filter, all, people: all without service accounts, readers: whoever can get a file, or members: whoever can be in a group of Packstation
+	Finds  string // groups, audience: the person who asks, and whoever an uploader can name, users, actors: users in a filter, all, people: all without service accounts, readers: whoever can get a file, or members: whoever can be in a group of Packstation
 	One    bool
 	Hint   string // in the empty field
 	Help   string
@@ -56,7 +68,7 @@ type picker struct {
 }
 
 func (p *picker) mixed() bool {
-	return !slices.Contains([]string{"groups", "audience", "users", "actors"}, p.Finds)
+	return !slices.Contains([]string{"groups", "users", "actors"}, p.Finds)
 }
 
 // readPicker reads what was chosen. Text that was typed but not chosen counts if it names exactly one entry.
@@ -64,19 +76,14 @@ func (v *visit) readPicker(p *picker) error {
 	p.Text = strings.TrimSpace(v.r.PostForm.Get(p.Name))
 	for _, s := range v.r.PostForm[p.Name+"_chosen"] {
 		var e entry
-		if err := v.read([]byte(s), &e); err == nil && e.ID != "" && (p.mixed() || e.Group == (p.Finds == "groups" || p.Finds == "audience") || p.Finds == "audience" && e.ID == v.me.ID) {
+		if err := v.read([]byte(s), &e); err == nil && e.ID != "" && (p.mixed() || e.Group == (p.Finds == "groups")) {
 			p.Chosen = append(p.Chosen, e)
 		}
 	}
-	if p.Finds == "audience" { // as in the list, so that nothing that is chosen is offered again
-		mine := v.audienceOfMine()
-		var once []entry
-		for _, e := range p.Chosen {
-			if !slices.ContainsFunc(once, e.same) {
-				once = append(once, known(mine, e))
-			}
+	if p.Finds == "audience" {
+		if err := v.checkAudience(p); err != nil {
+			return err
 		}
-		p.Chosen = once
 	}
 	if p.One && len(p.Chosen) > 1 {
 		p.Chosen = p.Chosen[:1]
@@ -89,36 +96,142 @@ func (v *visit) readPicker(p *picker) error {
 		return err
 	}
 	same := slices.DeleteFunc(slices.Clone(found), func(e entry) bool {
-		if e.ID == v.me.ID && strings.EqualFold(v.me.Name, p.Text) { // it can be called "Me"
-			return false
-		}
-		return e.Exact || e.ID != p.Text && !strings.EqualFold(e.Title, p.Text) && !strings.EqualFold(e.Email, p.Text)
+		return e.Exact || e.ID != p.Text && !e.called(p.Text) && !strings.EqualFold(e.Email, p.Text)
 	})
 	if exact := slices.IndexFunc(same, func(e entry) bool { return e.ID == p.Text }); exact >= 0 {
 		same = same[exact : exact+1]
 	}
+	if slices.ContainsFunc(same, func(e entry) bool { return e.signsInAs(p.Text) }) { // somebody else can have it as a name
+		same = slices.DeleteFunc(same, func(e entry) bool { return !e.signsInAs(p.Text) })
+	}
 	switch {
+	case slices.ContainsFunc(same, func(e entry) bool { return e.Twin }):
+		p.wrong(namesakes(visible(p.Text)))
 	case len(same) == 1:
 		if !slices.ContainsFunc(p.Chosen, same[0].same) {
 			p.Chosen = append(p.Chosen, same[0])
 		}
 		p.Text = ""
 	case slices.ContainsFunc(found, func(e entry) bool { return !e.Exact }):
-		p.Error = `Choose one from the list, or enter the full name: "` + visible(p.Text) + `"` // without scripts there is no list
+		p.wrong(`Choose one from the list, or enter the full name: "` + visible(p.Text) + `"`) // without scripts there is no list
+	case p.Finds == "groups":
+		p.wrong(`There is no group "` + visible(p.Text) + `"`)
 	default:
-		p.Error = `Not found: "` + visible(p.Text) + `"`
-		if p.Finds == "groups" || p.Finds == "audience" {
-			p.Error = `There is no group "` + visible(p.Text) + `"`
-		}
+		p.wrong(`Not found: "` + visible(p.Text) + `"`)
 	}
 	return nil
 }
+
+// wrong adds a mistake to those that are known.
+func (p *picker) wrong(text string) {
+	if p.Error != "" {
+		text = p.Error + ". " + text
+	}
+	p.Error = text
+}
+
+func namesakes(name string) string {
+	return `Several people have the name "` + name + `"`
+}
+
+// called reports whether text is the whole name.
+func (e entry) called(text string) bool {
+	return strings.EqualFold(e.Title, text) || e.Called != "" && strings.EqualFold(e.Called, text) || e.signsInAs(text)
+}
+
+// Signs is the username, also if it is not shown.
+func (e entry) Signs() string { return visible(cmp.Or(e.Login, e.Username)) }
+
+func (e entry) signsInAs(text string) bool {
+	return e.Signs() != "" && strings.EqualFold(e.Signs(), text)
+}
+
+const mostPeople = 100 // that the API takes for a file
+
+// checkAudience brings what was chosen in line with the search: once, called as in the list, and only people who can be found. The
+// form could name anybody. Whoever is taken out is in the mistake.
+func (v *visit) checkAudience(p *picker) error {
+	mine, people := v.audienceOfMine(), 0
+	var checked []entry
+	for _, e := range p.Chosen {
+		if slices.ContainsFunc(checked, e.same) {
+			continue
+		}
+		if e = known(mine, e); !e.Group && e.ID != v.me.ID {
+			if people++; people > mostPeople {
+				p.wrong("Choose at most " + strconv.Itoa(mostPeople) + " people")
+				break
+			}
+			found, _, err := v.findPeople(cmp.Or(e.Raw, e.Title))
+			if err != nil {
+				return err
+			}
+			i := slices.IndexFunc(found, e.same)
+			if i < 0 {
+				p.wrong(`Not found: "` + visible(e.Title) + `"`)
+				continue
+			}
+			if e = found[i]; e.Twin {
+				p.wrong(namesakes(e.Title))
+				continue
+			}
+		}
+		checked = append(checked, e)
+	}
+	p.Chosen = checked
+	return nil
+}
+
+// entry is p as an uploader sees them.
+func (p person) entry() entry {
+	e := entry{ID: p.ID, Title: visible(p.Name), Source: p.Source, Username: p.Username}
+	if e.Title != p.Name {
+		e.Raw = p.Name
+	}
+	return e
+}
+
+const mostFound = 10 // users that the API returns to somebody who can only upload
+
+// findPeople searches users for an uploader, by name and username. It never reads an email address, so none can get into the page.
+func (v *visit) findPeople(text string) (found []entry, more bool, err error) {
+	if len([]rune(text)) < 2 {
+		return nil, false, nil
+	}
+	var users struct {
+		Items []struct {
+			person
+			SameName bool `json:"same_name"` // also of a user who is not in the answer. Only for somebody who can only upload.
+		} `json:"items"`
+		Next *string `json:"next_cursor"`
+	}
+	if err := v.call(http.MethodGet, "/api/v1/users?"+url.Values{"limit": {"200"}, "q": {text}, "source": {"people"}}.Encode(), nil, &users); err != nil {
+		return nil, false, err
+	}
+	low := strings.ToLower(text)
+	for i, p := range users.Items {
+		if !strings.Contains(strings.ToLower(p.Name), low) && !strings.Contains(strings.ToLower(p.Username), low) {
+			continue // somebody who can search email addresses would not see why this one is here
+		}
+		e := p.entry()
+		e.Twin = p.SameName
+		for j, o := range users.Items {
+			e.Twin = e.Twin || i != j && p.Source.ID == o.Source.ID && strings.EqualFold(p.Name, o.Name)
+		}
+		e.Twin = e.Twin && p.Username == "" // a username is unique in its source
+		found = append(found, e)
+	}
+	searches := v.me.can("submissions:release") || v.me.can("audit:read") || v.me.can("access:manage")
+	return found, users.Next != nil || !searches && len(users.Items) >= mostFound, nil
+}
+
+const yourGroup = "Your group"
 
 // ownGroups are the groups of this person, without the one for everyone.
 func (v *visit) ownGroups() (own []entry) {
 	for _, g := range v.me.Groups {
 		if g.Name != everyone {
-			own = append(own, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Your group"})
+			own = append(own, entry{Group: true, ID: g.Name, Title: g.title(), Kind: yourGroup})
 		}
 	}
 	slices.SortStableFunc(own, func(a, b entry) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
@@ -127,7 +240,7 @@ func (v *visit) ownGroups() (own []entry) {
 
 // audienceOfMine is the person who asks, and then the own groups.
 func (v *visit) audienceOfMine() []entry {
-	return append([]entry{{ID: v.me.ID, Title: "Me"}}, v.ownGroups()...)
+	return append([]entry{{ID: v.me.ID, Title: "Me", Called: v.me.Name}}, v.ownGroups()...)
 }
 
 // same says whether both are the same group or user.
@@ -148,7 +261,7 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 	if what == "audience" {
 		mine = v.audienceOfMine()
 		if text == "" {
-			return mine, true, nil // the other groups come with a search
+			return mine, true, nil // the others come with a search
 		}
 		low := strings.ToLower(text)
 		if len([]rune(text)) >= 2 && (low == "me" || strings.Contains(strings.ToLower(v.me.Name), low)) {
@@ -184,6 +297,7 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 				case "all", "people", "readers":
 					e.Kind = "Group"
 				case "audience":
+					e.Kind = "Group"
 					e = known(mine, e)
 				case "members":
 					e.Kind = "Directory group"
@@ -191,7 +305,22 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 				found = append(found, e)
 			}
 		}
-		if what != "groups" && what != "audience" {
+		if what == "audience" {
+			people, others, err := v.findPeople(text)
+			if err != nil {
+				return nil, false, err
+			}
+			more = more || others
+			for _, p := range people {
+				if p.ID == v.me.ID {
+					mine[0].Login = p.Username
+					found = slices.DeleteFunc(found, p.same) // it was added without the username
+				}
+				if p = known(mine, p); !slices.ContainsFunc(found, p.same) {
+					found = append(found, p)
+				}
+			}
+		} else if what != "groups" {
 			var users struct {
 				Items []user  `json:"items"`
 				Next  *string `json:"next_cursor"`
@@ -208,12 +337,15 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 			}
 		}
 	}
-	slices.SortStableFunc(found, func(a, b entry) int { // the full name first, then the person who asks and the own groups
+	slices.SortStableFunc(found, func(a, b entry) int { // the username first, then the full name, the person who asks and the own groups
 		same := func(e entry) int {
-			if e.ID == text || strings.EqualFold(e.Title, text) {
+			if e.signsInAs(text) {
+				return -1
+			}
+			if e.ID == text || e.called(text) {
 				return 0
 			}
-			if what == "audience" && (!e.Group || e.Kind != "") {
+			if what == "audience" && (e.ID == v.me.ID || e.Kind == yourGroup) {
 				return 1
 			}
 			return 2
@@ -237,6 +369,16 @@ func (u *ui) showFound(v *visit) error {
 	if err != nil {
 		return err
 	}
+	// Of users that nothing tells apart, the list has one entry, which says so.
+	var twins []entry
+	found = slices.DeleteFunc(found, func(e entry) bool {
+		if !e.Twin {
+			return false
+		}
+		again := slices.ContainsFunc(twins, func(t entry) bool { return t.Source.ID == e.Source.ID && strings.EqualFold(t.Title, e.Title) })
+		twins = append(twins, e)
+		return again
+	})
 	most, shown := 50, map[bool]int{}
 	if (&picker{Finds: what}).mixed() {
 		most = 25 // of each, so that many groups do not hide the users

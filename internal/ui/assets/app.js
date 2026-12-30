@@ -376,22 +376,27 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
       list.innerHTML = html; old = false;
       wait(false);
       const all = [...list.children].filter((o) => !o.querySelector('.typed')).length, more = !!list.querySelector('[data-more]'), have = chosen();
+      // A username that fits is the person, even if it is also a name of somebody else.
+      const users = [...list.children].filter((o) => o.dataset.signs?.toLowerCase() === q.toLowerCase());
       [...list.children].forEach((o, i) => { o.id = `${list.id}-${i}`; if (have.includes(o.dataset.value)) o.remove(); else if (q) underline(o.firstElementChild, q); });
       const options = [...list.children], typed = list.querySelector('.typed'), left = options.length - (typed ? 1 : 0);
-      const text = q && short ? 'Type 2 characters' : more ? `Type ${q ? 'more ' : ''}to find others` : left ? '' : all ? 'Already chosen' : ['audience', 'groups'].includes(finds) ? 'No group found' : 'Nothing found';
+      const text = q && short ? 'Type 2 characters' : more ? `Type ${q ? 'more ' : ''}to find others` : left ? '' : all ? 'Already chosen' : finds === 'groups' ? 'No group found' : 'Nothing found';
       found.classList.toggle('first', !left);
       show(options.length > 0, text);
       said.textContent = text || (options.length ? `${options.length} found` : '');
       // Enter chooses what is marked: the only option, or a full name that nobody else has. Of several, nobody is chosen by accident.
-      const called = options.filter((o) => !o.querySelector('.typed') && o.dataset.title.toLowerCase() === q.toLowerCase());
-      const sure = called.length === 1 ? called[0] : options.length === 1 && !typed ? options[0] : null;
+      const called = options.filter((o) => !o.querySelector('.typed') && [o.dataset.title, o.dataset.called].some((name) => name?.toLowerCase() === q.toLowerCase()));
+      const sure = users.length ? (users.length === 1 && users[0].isConnected ? users[0] : null) : called.length === 1 ? called[0] : options.length === 1 && !typed ? options[0] : null;
       if (kept) mark(options.find((o) => o.dataset.value === kept));
-      else mark(free || !q ? null : sure);
+      else mark(free || !q || sure?.matches('[aria-disabled]') ? null : sure);
     } catch {
       if (mine === asked) { wait(false); list.replaceChildren(); show(false, said.textContent = 'The search did not work'); }
     }
   };
-  const pick = (option) => { asked++; clearTimeout(timer); close(); plain(option); said.textContent = choose(option) ?? ''; };
+  const pick = (option) => {
+    if (option.matches('[aria-disabled]')) return; // it says why
+    asked++; clearTimeout(timer); close(); plain(option); said.textContent = choose(option) ?? '';
+  };
 
   box.addEventListener('input', () => {
     clearTimeout(timer); asked++;

@@ -68,7 +68,7 @@ func (f *releaseForm) start(a *audience) {
 		f.People.Chosen = append(f.People.Chosen, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group"})
 	}
 	for _, p := range a.Users {
-		f.People.Chosen = append(f.People.Chosen, entry{ID: p.ID, Title: visible(p.Name), Source: p.Source})
+		f.People.Chosen = append(f.People.Chosen, entry{ID: p.ID, Title: visible(p.Name), Email: visible(p.Email), Source: p.Source})
 	}
 }
 

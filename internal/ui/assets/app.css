@@ -674,6 +674,7 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .picked button:focus-visible { outline-offset: -2px; }
 .options li { padding: var(--space-xs) var(--space-sm); cursor: pointer; overflow-wrap: anywhere; }
 .options small { display: block; font-size: var(--text-xs); color: var(--color-muted); }
+.options [aria-disabled] { color: var(--color-muted); cursor: default; }
 .options [aria-selected='true'] { background: var(--color-paper-3); }
 @media (hover: hover) { .options li:hover { background: var(--color-paper-3); } }
 .admin { display: grid; grid-template-columns: min(12rem, 20%) minmax(0, 1fr); gap: var(--space-xl); align-items: start; }

@@ -3,7 +3,10 @@ package ui
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -33,7 +36,7 @@ func TestUploadForm(t *testing.T) {
 	has(t, "list", ask(h, "GET", "/files").Body.String(), `href="/files/new">Upload a file`)
 	w := ask(h, "GET", "/files/new")
 	has(t, "form", text(w), "Uploads need JavaScript", "Choose a file Up to 2 GB", "For Me")
-	has(t, "form", w.Body.String(), myself, ` data-offers`, `placeholder="Search for a group"`, `data-in="audience"`, `type="submit" hidden>Upload<`, "/upload.js")
+	has(t, "form", w.Body.String(), myself, ` data-offers`, `placeholder="Search for a person or group"`, `data-in="audience"`, `type="submit" hidden>Upload<`, "/upload.js")
 	hasNot(t, "form", w.Body.String(), `aria-invalid`, "Not uploaded</strong><ul>", "Parcel Form")
 
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": strings.Replace(aSubmitter, `"submissions:create",`, "", 1), myFiles: noGrants})
@@ -53,7 +56,7 @@ func TestUploadNewVersion(t *testing.T) {
 	}{
 		"rejected":               {aSubmitter, rejected, true},
 		"no audience":            {aSubmitter, sub("sub_1", "REJECTED", "data.zip", `,"requested_audience":null`), true},
-		"audience with a user":   {aSubmitter, sub("sub_1", "REJECTED", "data.zip", ""), false},
+		"audience with a user":   {aSubmitter, sub("sub_1", "REJECTED", "data.zip", ""), true},
 		"waiting":                {aSubmitter, sub("sub_1", "PENDING_RELEASE", "data.zip", toGroup), false},
 		"of somebody":            {aReleaser, rejected, false},
 		"without the permission": {strings.Replace(aSubmitter, `"submissions:create",`, "", 1), rejected, false},
@@ -87,23 +90,24 @@ func TestCreateFile(t *testing.T) {
 		status       int
 		want         string // in the request if it worked, else on the page
 	}{
-		"for the uploader":    {file + "&for_chosen=" + meChosen, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true}}`},
-		"for a group":         {file + "&for_chosen=" + research, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false}}`},
-		"both, one twice":     {file + "&for_chosen=" + research + "&for_chosen=" + meChosen + "&for_chosen=" + research, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":true}}`},
-		"typed me":            {file + "&for=me", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true}}`},
-		"typed own name":      {file + "&for=Ada", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true}}`},
-		"another user":        {file + `&for_chosen={"id":"usr_9","title":"Me"}`, "", 422, "Not uploaded Choose yourself or a group"},
-		"typed group":         {file + "&for=Research", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false}}`},
-		"nothing":             {"form_version=form-1", "", 422, "Not uploaded Choose a file Choose yourself or a group"},
+		"for the uploader":    {file + "&for_chosen=" + meChosen, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]}}`},
+		"for a group":         {file + "&for_chosen=" + research, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false,"users":[]}}`},
+		"both, one twice":     {file + "&for_chosen=" + research + "&for_chosen=" + meChosen + "&for_chosen=" + research, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":true,"users":[]}}`},
+		"typed me":            {file + "&for=me", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]}}`},
+		"typed own name":      {file + "&for=Ada", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]}}`},
+		"another user":        {file + `&for_chosen={"id":"usr_9","title":"Me"}`, "", 422, `Not uploaded Not found: &#34;Me&#34;`},
+		"typed group":         {file + "&for=Research", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false,"users":[]}}`},
+		"nothing":             {"form_version=form-1", "", 422, "Not uploaded Choose a file Choose a person or a group"},
 		"too large":           {"form_version=form-1&filename=data.zip&size=3400000000&for_chosen=" + meChosen, "", 422, "3.40 GB is too large"},
-		"unknown group":       {file + "&for=nope", "", 422, `There is no group &#34;nope&#34;`},
+		"unknown group":       {file + "&for=nope", "", 422, `Not found: &#34;nope&#34;`},
 		"filename":            {file + "&for_chosen=" + meChosen, `422 {"code":"invalid","fields":[{"field":"filename","message":"No <b>."}]}`, 422, "Rename the file. No &lt;b&gt;."},
 		"group is gone":       {file + "&for_chosen=" + research, `422 {"code":"invalid","fields":[{"field":"requested_audience.groups[0]","message":"There is no such group."}]}`, 422, "There is no such group."},
 		"too many open files": {file + "&for_chosen=" + meChosen, `429 {"code":"limit_reached","limit":{"name":"open_submissions","max":20,"used":20}}`, 429, "Not uploaded, 20 of your 20 places are taken"},
 		"no permission":       {file + "&for_chosen=" + meChosen, "403 " + refused, 403, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, newFile: c.answer, theForm: nothing1, "GET /api/v1/groups?limit=200&q=Research": grants(aGroup), "GET /api/v1/groups?limit=200&q=nope": noGrants, "GET /api/v1/groups?limit=200&q=me": noGrants, "GET /api/v1/groups?limit=200&q=Ada": noGrants})
+			h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, newFile: c.answer, theForm: nothing1, "GET /api/v1/groups?limit=200&q=Research": grants(aGroup), "GET /api/v1/groups?limit=200&q=nope": noGrants, "GET /api/v1/groups?limit=200&q=me": noGrants, "GET /api/v1/groups?limit=200&q=Ada": noGrants,
+				people("Research"): noGrants, people("nope"): noGrants, people("me"): noGrants, people("Me"): noGrants, people("Ada"): noGrants})
 			w := send(h, "/files/new", values(t, c.form))
 			if w.Code != c.status {
 				t.Fatalf("status %d, want %d: %s", w.Code, c.status, text(w))
@@ -237,6 +241,142 @@ func inGroups(names ...string) string {
 	return strings.Replace(aSubmitter, `"permissions"`, `"groups":[`+strings.Join(groups, ",")+`],"permissions"`, 1)
 }
 
+// people is the search of an uploader for users.
+func people(q string) string {
+	return "GET /api/v1/users?limit=200&q=" + url.QueryEscape(q) + "&source=people"
+}
+
+// aPerson is a user in the answer to an uploader. The API sends them no email address. The one here would show if a page used it.
+func aPerson(id, name, source, rest string) string {
+	return `{"id":"` + id + `","name":"` + name + `","source":"` + source + `","email":"secret@example.org"` + rest + `}`
+}
+
+const file1 = "filename=data.zip&size=1000&form_version=form-1"
+
+func TestUploadForPeople(t *testing.T) {
+	const kim, jo = `{"id":"usr_3","title":"Kim"}`, `{"id":"usr_4","title":"Jo"}`
+	answers := map[string]string{"GET /api/v1/me": aSubmitter, theForm: nothing1, newFile: "201 " + toUpload("")}
+	for q, found := range map[string][]string{
+		"kim":  {aPerson("usr_3", "Kim", "https://sso", ""), aPerson("usr_13", "Found by address", "https://sso", "")},
+		"jo":   {aPerson("usr_4", "Jo", "local", `,"username":"jo.b"`), aPerson("usr_5", "Jo", "local", `,"username":"jo.c"`), aPerson("usr_6", "Jo", "https://sso", "")},
+		"jo.b": {aPerson("usr_4", "Jo", "local", `,"username":"jo.b"`)},
+		"sam":  {aPerson("usr_7", "Sam", "https://sso", ""), aPerson("usr_8", "sam", "https://sso", "")},
+		"max":  {aPerson("usr_9", "Max", "https://sso", `,"same_name":true`)}, // the other one is not in the answer
+		"ada":  {aPerson("usr_1", "Ada", "https://sso", ""), aPerson("usr_10", "Ada", "local", `,"username":"ada.l"`)},
+		// With usernames, people from single sign-on can be told apart too. Without one, nobody knows which of the two it is.
+		"lin":  {aPerson("usr_14", "Lin", "https://sso", `,"username":"lin1"`), aPerson("usr_15", "Lin", "https://sso", `,"username":"lin2"`)},
+		"pat":  {aPerson("usr_16", "Pat", "https://sso", `,"username":"pat1"`), aPerson("usr_17", "Pat", "https://sso", "")},
+		"eve":  {aPerson("usr_18", "eve", "https://sso", `,"username":"eve"`)},
+		"lin2": {aPerson("usr_15", "Lin", "https://sso", `,"username":"lin2"`)},
+		// Some have the username of somebody else as their name.
+		"max2": {aPerson("usr_19", "max2", "https://sso", ""), aPerson("usr_20", "Max", "https://sso", `,"username":"max2"`)},
+		"kit":  {aPerson("usr_21", "Kit", "https://sso", `,"username":"kit"`), aPerson("usr_22", "Kit", "local", `,"username":"kit"`), aPerson("usr_23", "Kit", "https://sso", `,"username":"kit3"`)},
+		"ada1": {aPerson("usr_24", "ada1", "https://sso", ""), aPerson("usr_1", "Ada", "https://sso", `,"username":"ada1"`)},
+		"nob":  {},
+	} {
+		for _, q := range []string{q, strings.ToUpper(q[:1]) + q[1:]} {
+			answers["GET /api/v1/groups?limit=200&q="+q], answers[people(q)] = noGrants, grants(found...)
+		}
+	}
+	h, f, _ := newUI(t, answers)
+
+	for q, want := range map[string]string{
+		"kim":  "Kim",
+		"jo":   "Jo Local jo.b Jo Local jo.c Jo",
+		"sam":  "Sam Several people have this name",
+		"max":  "Max Several people have this name",
+		"ada":  "Me Ada Local ada.l",
+		"lin":  "Lin lin1 Lin lin2",
+		"pat":  "Pat pat1 Pat Several people have this name",
+		"eve":  "eve",
+		"kit":  "Kit Kit Local Kit kit3",
+		"ada1": "Me ada1",
+	} {
+		w := ask(h, "GET", "/access/find?in=audience&q="+q)
+		if got := options(w); got != want {
+			t.Errorf("%s finds %q, want %q", q, got, want)
+		}
+		if got, want := strings.Count(w.Body.String(), "aria-disabled"), strings.Count(want, "Several"); got != want {
+			t.Errorf("%s: %d entries cannot be chosen, want %d", q, got, want)
+		}
+		hasNot(t, q, w.Body.String(), "secret")
+	}
+
+	for name, c := range map[string]struct{ form, users, page string }{
+		"chosen":              {"&for_chosen=" + kim, `["usr_3"]`, ""},
+		"twice":               {"&for_chosen=" + kim + "&for=kim", `["usr_3"]`, ""},
+		"typed username":      {"&for=jo.b", `["usr_4"]`, ""},
+		"typed, of two":       {"&for=lin2", `["usr_15"]`, ""},
+		"chosen of two":       {`&for_chosen={"id":"usr_14","title":"Lin"}`, `["usr_14"]`, ""},
+		"typed, also a name":  {"&for=max2", `["usr_20"]`, ""},
+		"typed, two sources":  {"&for=kit", "", "Choose one from the list, or enter the full name: &#34;kit&#34;"},
+		"typed, mine":         {"&for=ada1", `[]`, ""},
+		"typed, three of it":  {"&for=jo", "", "Choose one from the list, or enter the full name: &#34;jo&#34;"},
+		"typed, no telling":   {"&for=sam", "", "Several people have the name &#34;sam&#34;"},
+		"typed, one unseen":   {"&for=max", "", "Several people have the name &#34;max&#34;"},
+		"my name, of two":     {"&for=ada", "", "Choose one from the list, or enter the full name: &#34;ada&#34;"},
+		"chosen, no telling":  {`&for_chosen={"id":"usr_7","title":"Sam"}`, "", "Several people have the name &#34;Sam&#34;"},
+		"gone":                {`&for_chosen={"id":"usr_11","title":"Nob"}&for_chosen=` + kim, "", "Not found: &#34;Nob&#34;"},
+		"forged name":         {`&for_chosen={"id":"usr_9","title":"Kim"}`, "", "Not found: &#34;Kim&#34;"},
+		"forged, called Me":   {`&for_chosen={"id":"usr_3","title":"Me"}`, "", "Not found: &#34;Me&#34;"},
+		"forged email":        {`&for_chosen={"id":"usr_3","title":"Kim","email":"secret@example.org"}`, `["usr_3"]`, ""},
+		"two gone, both said": {`&for_chosen={"id":"usr_11","title":"Nob"}&for=nob`, "", "Not found: &#34;Nob&#34;. Not found: &#34;nob&#34;"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answers[people("Me")] = grants(aPerson("usr_12", "James", "https://sso", ""))
+			before := len(f.got)
+			w := send(h, "/files/new", values(t, file1+c.form))
+			if c.page != "" {
+				if w.Code != http.StatusUnprocessableEntity || slices.ContainsFunc(f.got[before:], func(r *http.Request) bool { return r.Method == http.MethodPost }) {
+					t.Errorf("status %d, or the file was created", w.Code)
+				}
+				has(t, "page", text(w), "Not uploaded "+c.page)
+				hasNot(t, "page", w.Body.String(), "secret")
+				return
+			}
+			if w.Code != http.StatusSeeOther {
+				t.Fatalf("status %d: %s", w.Code, text(w))
+			}
+			has(t, "request", f.bodies[len(f.bodies)-1], `"users":`+c.users)
+		})
+	}
+
+	// After a mistake elsewhere the person is still there, as the API calls them.
+	page := send(h, "/files/new", values(t, `form_version=form-1&for_chosen={"id":"usr_3","title":"kim","email":"secret@example.org"}&for_chosen=`+jo))
+	has(t, "mistake", text(page), "For Kim Jo Local jo.b")
+	hasNot(t, "mistake", page.Body.String(), "secret")
+	if n := strings.Count(page.Body.String(), "aria-invalid"); n != 1 {
+		t.Errorf("%d fields are marked, want only the file", n)
+	}
+
+	answers[oneFile] = "200 " + sub("sub_1", "REJECTED", "data.zip", `,"requested_audience":{"uploader":true,"users":[`+aPerson("usr_3", "Kim", "https://sso", "")+`],"groups":[{"name":"ops","display_name":null}]}`)
+	page = ask(h, "GET", "/files/new?from=sub_1")
+	has(t, "new version", text(page), "For Me ops Group Kim")
+	hasNot(t, "new version", page.Body.String(), "secret")
+}
+
+// Whoever releases the file sees who exactly was asked for, if the API says it.
+func TestRequestedPeople(t *testing.T) {
+	const asked = `,"requested_audience":{"uploader":false,"groups":[],"users":[{"id":"usr_3","name":"Kim","source":"https://sso","email":"kim@example.org"},` +
+		`{"id":"usr_4","name":"Jo","source":"local","username":"jo.b","email":null},{"id":"usr_6","name":"Jo","source":"https://sso"}]}`
+	file := sub("sub_1", "PENDING_RELEASE", "data.zip", asked)
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + file, itsHistory: grants(received, started), itsScans: noGrants, sameContent: noGrants})
+	has(t, "page", text(ask(h, "GET", "/files/sub_1")), "Requested For Kim (kim@example.org), Jo (Local, jo.b) and Jo ")
+}
+
+// The API returns ten users at most to somebody who can only upload.
+func TestMorePeople(t *testing.T) {
+	var ten []string
+	for i := range 10 {
+		ten = append(ten, aPerson("usr_2"+strconv.Itoa(i), "Lee "+strconv.Itoa(i), "https://sso", ""))
+	}
+	answers := map[string]string{"GET /api/v1/me": aSubmitter, "GET /api/v1/groups?limit=200&q=lee": noGrants, people("lee"): grants(ten...)}
+	h, _, _ := newUI(t, answers)
+	has(t, "ten", ask(h, "GET", "/access/find?in=audience&q=lee").Body.String(), " data-more")
+	answers[people("lee")] = grants(ten[:9]...)
+	hasNot(t, "nine", ask(h, "GET", "/access/find?in=audience&q=lee").Body.String(), " data-more")
+}
+
 // options are the texts of the entries in a list that was searched, in their order.
 func options(w *httptest.ResponseRecorder) string {
 	return strings.Join(strings.Fields(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(w.Body.String(), " ")), " ")
@@ -259,15 +399,16 @@ func TestOwnGroups(t *testing.T) {
 	if strings.Count(page, `name="for_chosen"`) != 1 {
 		t.Errorf("a group that was sent twice is shown twice: %s", page)
 	}
-	hasNot(t, "mistake", page, myself, "Choose yourself or a group")
+	hasNot(t, "mistake", page, myself, "Choose a person or a group")
 
 	answers[oneFile] = "200 " + sub("sub_1", "REJECTED", "data.zip", `,"requested_audience":{"uploader":true,"users":[],"groups":[{"name":"research"},{"name":"ops"}]}`)
 	page = ask(h, "GET", "/files/new?from=sub_1").Body.String()
 	has(t, "new version", page, myself, `name="for_chosen" value="`+option(offered.Body.String())+`"`, `data-title="ops"`)
 
 	answers["GET /api/v1/groups?limit=200&q=re"] = grants(`{"name":"red","display_name":null,"seen":true}`, `{"name":"research","display_name":null,"seen":false}`)
+	answers[people("re")] = noGrants
 	found := ask(h, "GET", "/access/find?in=audience&q=re")
-	has(t, "found", options(found), "research Your group red")
+	has(t, "found", options(found), "research Your group red Group")
 	if option(found.Body.String()) != option(offered.Body.String()) {
 		t.Errorf("the own group is another one after a search: %s", found.Body)
 	}
@@ -290,12 +431,12 @@ func TestOwnGroupsWithTheSameName(t *testing.T) {
 
 func TestFindAudience(t *testing.T) {
 	all := strings.Replace(aGroup, "research", "local:everyone", 1)
-	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, "GET /api/v1/groups?limit=200&q=re": grants(aGroup, all)})
+	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, "GET /api/v1/groups?limit=200&q=re": grants(aGroup, all), people("re"): noGrants})
 	page := ask(h, "GET", "/access/find?in=audience&q=re").Body.String()
 	has(t, "found", page, `data-title="Research"`, "local:everyone")
 	hasNot(t, "found", page, `data-title="re"`) // a group that is not known cannot get a file
 	for _, r := range f.got {
-		if strings.HasSuffix(r.URL.Path, "/grants") || strings.HasSuffix(r.URL.Path, "/users") {
+		if strings.HasSuffix(r.URL.Path, "/grants") {
 			t.Errorf("asked for %s, which a submitter cannot read", r.URL.Path)
 		}
 	}

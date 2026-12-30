@@ -33,7 +33,7 @@ func (f *uploadForm) Mistakes() []Mistake {
 
 func (u *ui) newUploadForm(v *visit) (*uploadForm, error) {
 	asked, err := v.asked(parcelForm)
-	return &uploadForm{Asked: asked, Max: round(u.MaxBytes), For: picker{Name: "for", Label: "For", Finds: "audience", Hint: "Search for a group", Offers: true}}, err
+	return &uploadForm{Asked: asked, Max: round(u.MaxBytes), For: picker{Name: "for", Label: "For", Finds: "audience", Hint: "Search for a person or group", Offers: true}}, err
 }
 
 // round is the size without zeros at the end. Limits are round numbers.
@@ -73,7 +73,10 @@ func (v *visit) audience(from string) ([]entry, error) {
 		all = mine[:1:1]
 	}
 	for _, g := range old.Audience.Groups {
-		all = append(all, known(mine, entry{Group: true, ID: g.Name, Title: g.title()}))
+		all = append(all, known(mine, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group"}))
+	}
+	for _, p := range old.Audience.Users { // the form checks them when it is sent
+		all = append(all, p.entry())
 	}
 	return all, nil
 }
@@ -98,14 +101,17 @@ func (u *ui) createFile(v *visit) error {
 		f.FileError = size(n) + " is too large"
 	}
 	if len(f.For.Chosen) == 0 && f.For.Error == "" {
-		f.For.Error = "Choose yourself or a group"
+		f.For.Error = "Choose a person or a group"
 	}
-	self, groups := false, []string{}
+	self, users, groups := false, []string{}, []string{}
 	for _, e := range f.For.Chosen {
-		if e.Group {
+		switch {
+		case e.Group:
 			groups = append(groups, e.ID)
-		} else {
+		case e.ID == v.me.ID:
 			self = true
+		default:
+			users = append(users, e.ID)
 		}
 	}
 	again := func(status int) error { return v.show(status, "upload-new", uploadTitle, f) }
@@ -118,7 +124,7 @@ func (u *ui) createFile(v *visit) error {
 
 	var created file
 	err = v.call(http.MethodPost, "/api/v1/submissions", map[string]any{
-		"filename": f.Name, "requested_audience": map[string]any{"uploader": self, "groups": groups},
+		"filename": f.Name, "requested_audience": map[string]any{"uploader": self, "users": users, "groups": groups},
 		"compliance": f.Asked.request(),
 	}, &created)
 	if err == nil {

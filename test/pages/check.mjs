@@ -703,8 +703,8 @@ await run(`window.stays = true`);
 await open('/files/new');
 if (!await back(`location.pathname === '/files' && window.stays`)) problem('Back loads a list again, although nothing has changed', here);
 await open('/files/new');
-await run(`{ const box = document.getElementById('for'); box.focus(); box.value = 'rob example'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
-await until(`document.querySelector('.find .note-line').textContent === 'No group found'`);
+await run(`{ const box = document.getElementById('for'); box.focus(); box.value = 'nobody at all'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
+await until(`document.querySelector('.find .note-line').textContent === 'Nothing found'`);
 await open('/files/new');
 await run(`{ const box = document.getElementById('for'); box.value = 'r'; box.dispatchEvent(new Event('input', { bubbles: true })); }`); // too short for a search: after one, the browser keeps no page
 await open('/files?q=twice.txt'); // empty: a list with files that are being scanned loads itself again
