@@ -425,24 +425,27 @@ CREATE TABLE authorizations (
     answers       jsonb NOT NULL DEFAULT '{}', -- to that form, by field ID
     expires_at    timestamptz NOT NULL,
     created_at    timestamptz NOT NULL DEFAULT now(),
-    CHECK ((releaser IS NULL) <> (policy_rule IS NULL))
+    CHECK ((releaser IS NULL) <> (policy_rule IS NULL)),
+    UNIQUE (id, expires_at) -- for the copy in releases
 );
 CREATE INDEX ON authorizations (evaluation_id);
-CREATE INDEX ON authorizations (expires_at);
 ALTER TABLE jobs ADD FOREIGN KEY (authorization_id) REFERENCES authorizations;
 
 CREATE TABLE releases (
     id                text PRIMARY KEY,
     seq               bigint GENERATED ALWAYS AS IDENTITY, -- order of the releases of a submission, as in jobs
     submission_id     text NOT NULL REFERENCES submissions,
-    authorization_id  text NOT NULL UNIQUE REFERENCES authorizations,
+    authorization_id  text NOT NULL UNIQUE,
     storage_key       text NOT NULL UNIQUE,
     released_at       timestamptz NOT NULL DEFAULT now(),
+    expires_at        timestamptz NOT NULL, -- a copy from the authorization, so that one index finds what is over. The server never changes it, and the foreign key keeps the two the same
     status            text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'revoked', 'expired')), -- paused: waits for a confirmation after a restore
     status_changed_at timestamptz NOT NULL DEFAULT now(),
     downloads         bigint NOT NULL DEFAULT 0, -- complete ones
-    removed_at        timestamptz                -- when the bytes were deleted, some time after the end of the release
+    removed_at        timestamptz,               -- when the bytes were deleted, some time after the end of the release
+    FOREIGN KEY (authorization_id, expires_at) REFERENCES authorizations (id, expires_at) ON UPDATE CASCADE
 );
+CREATE INDEX ON releases (expires_at) WHERE status IN ('active', 'paused');
 CREATE INDEX ON releases (released_at, id);
 CREATE INDEX ON releases (submission_id, seq);
 CREATE UNIQUE INDEX ON releases (submission_id) WHERE status NOT IN ('revoked', 'expired'); -- one that has expired can be followed by another
@@ -466,7 +469,7 @@ CREATE INDEX ON release_recipients (recipient, ends_at) INCLUDE (released_at, re
 CREATE FUNCTION list_release() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
     INSERT INTO release_recipients (recipient, released_at, release_id, destination, status, ends_at, filename)
-    SELECT DISTINCT who, NEW.released_at, NEW.id, v.destinations[1], NEW.status, CASE NEW.status WHEN 'revoked' THEN NEW.status_changed_at ELSE z.expires_at END, s.filename
+    SELECT DISTINCT who, NEW.released_at, NEW.id, v.destinations[1], NEW.status, CASE NEW.status WHEN 'revoked' THEN NEW.status_changed_at ELSE NEW.expires_at END, s.filename
     FROM authorizations z JOIN evaluations v ON v.id = z.evaluation_id JOIN submissions s ON s.id = NEW.submission_id, LATERAL (
         SELECT 'user:' || s.uploader AS who WHERE v.audience->'uploader' = 'true'
         UNION ALL SELECT 'user:' || jsonb_array_elements_text(v.audience->'users') WHERE jsonb_typeof(v.audience->'users') = 'array'
@@ -476,7 +479,7 @@ BEGIN
     ON CONFLICT (recipient, released_at, release_id) DO UPDATE SET status = excluded.status, ends_at = excluded.ends_at;
     RETURN NULL;
 END $$;
-CREATE TRIGGER list_release AFTER INSERT OR UPDATE OF status, status_changed_at ON releases FOR EACH ROW EXECUTE FUNCTION list_release();
+CREATE TRIGGER list_release AFTER INSERT OR UPDATE OF status, status_changed_at, expires_at ON releases FOR EACH ROW EXECUTE FUNCTION list_release();
 
 -- No foreign keys: a refused attempt can name something that does not exist. An event about a release also names its
 -- submission, which has the filename.

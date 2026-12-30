@@ -207,7 +207,6 @@ func TestDownloadOfAnInactiveRelease(t *testing.T) {
 	expired, _ := s.publish("b", "data", toStaff, "")
 	// Its time has just ended, and no job has seen it yet.
 	dbtest.AsOwner(t, s.db, "UPDATE authorizations SET expires_at = now() WHERE id = (SELECT authorization_id FROM releases WHERE id = $1)", expired)
-	dbtest.AsOwner(t, s.db, "UPDATE releases SET status = status WHERE id = $1", expired) // the list has a copy of the time
 	for id, status := range map[string]string{revoked: "revoked", expired: "expired"} {
 		for _, who := range []string{"eve:staff", "bob:leads"} {
 			expect(t, status, call(t, s, who, "GET", download(id), ""), 410, "release_inactive")
@@ -440,8 +439,8 @@ func TestPagesOfReceivedReleases(t *testing.T) {
 			part = "ended"
 		}
 		// Three at the same time. The table for the list has the time in its key, so it gets new rows.
-		dbtest.AsOwner(t, s.db, fmt.Sprintf(`DELETE FROM release_recipients WHERE release_id = '%[1]s';
-			UPDATE authorizations SET expires_at = now() + interval '%[2]s' WHERE id = (SELECT authorization_id FROM releases WHERE id = '%[1]s');
+		dbtest.AsOwner(t, s.db, fmt.Sprintf(`UPDATE authorizations SET expires_at = now() + interval '%[2]s' WHERE id = (SELECT authorization_id FROM releases WHERE id = '%[1]s');
+			DELETE FROM release_recipients WHERE release_id = '%[1]s';
 			UPDATE releases SET status = '%[3]s', released_at = '2026-01-01'::timestamptz + interval '%[4]d hours' WHERE id = '%[1]s'`, id, end, stored, i/3))
 		want[part] = append(want[part], fmt.Sprintf("%d %s", i/3, id))
 	}

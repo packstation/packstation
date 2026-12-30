@@ -36,8 +36,8 @@ var (
 	// time begins again.
 	finished = ended + ` AND NOT ` + policy.WhereMalware + `
 		AND NOT EXISTS (
-			SELECT FROM releases r JOIN authorizations z ON z.id = r.authorization_id
-			WHERE r.submission_id = s.id AND r.status IN ('active', 'paused') AND z.expires_at < s.state_changed_at + make_interval(secs => $1))`
+			SELECT FROM releases r
+			WHERE r.submission_id = s.id AND r.status IN ('active', 'paused') AND r.expires_at < s.state_changed_at + make_interval(secs => $1))`
 	malware = ended + ` AND ` + policy.WhereMalware + `
 		AND NOT EXISTS (SELECT FROM releases r WHERE r.submission_id = s.id AND r.status IN ('active', 'paused'))`
 )

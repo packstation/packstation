@@ -454,7 +454,7 @@ func TestDeleteGroup(t *testing.T) {
 	inUse("releasing", "release")
 	run("UPDATE submissions SET state = 'RELEASE_FAILED'")
 	inUse("a release that can be tried again", "release")
-	run("INSERT INTO releases (id, submission_id, authorization_id, storage_key) VALUES ('rel_1', 'sub_1', 'aut_1', 'k')")
+	run("INSERT INTO releases (id, submission_id, authorization_id, storage_key, expires_at) SELECT 'rel_1', 'sub_1', id, 'k', expires_at FROM authorizations")
 	run("UPDATE submissions SET state = 'RELEASED'")
 	inUse("released", "release")
 	run("UPDATE releases SET status = 'revoked'")

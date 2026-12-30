@@ -189,8 +189,7 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 func (m *Releases) Current(ctx context.Context, tx pgx.Tx, id, correlationID string) (state workflow.State, err error) {
 	var over string
 	err = tx.QueryRow(ctx, `
-		SELECT r.id FROM releases r JOIN authorizations z ON z.id = r.authorization_id
-		WHERE r.submission_id = $1 AND r.status IN ('active', 'paused') AND z.expires_at <= clock_timestamp()`, id).Scan(&over)
+		SELECT id FROM releases WHERE submission_id = $1 AND status IN ('active', 'paused') AND expires_at <= clock_timestamp()`, id).Scan(&over)
 	if err == nil {
 		err = m.expire(ctx, tx, over, correlationID)
 	}

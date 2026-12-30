@@ -217,7 +217,7 @@ func TestRestoredTakesLong(t *testing.T) {
 		INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
 			SELECT 'evl_1', 'sub_1', false, max(version), repeat('a', 64), '{}', '{}', '{central}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400 FROM policy_versions;
 		INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_1', 'evl_1', 'r', now() + interval '1 day');
-		INSERT INTO releases (id, submission_id, authorization_id, storage_key) VALUES ('rel_1', 'sub_1', 'aut_1', repeat('b', 32))`); err != nil {
+		INSERT INTO releases (id, submission_id, authorization_id, storage_key, expires_at) SELECT 'rel_1', 'sub_1', id, repeat('b', 32), expires_at FROM authorizations`); err != nil {
 		t.Fatal(err)
 	}
 
