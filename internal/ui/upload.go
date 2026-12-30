@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -13,36 +12,10 @@ import (
 type uploadForm struct {
 	Name      string // of the file
 	FileError string
-	Self      bool
-	WhoError  string
-	Own       []ownGroup // none if there are too many for checkboxes
-	Groups    picker
+	For       picker // "Me" is the entry that is no group
 	Asked     *askedForm
 	Max       string
 	Taken     *taken
-}
-
-// ownGroup is a checkbox for a group of the person who uploads.
-type ownGroup struct {
-	entry
-	On bool
-}
-
-const mostOwn = 5 // checkboxes. With more groups, the search box offers them.
-
-// split takes the own groups out of those that were chosen, because they have checkboxes.
-func (f *uploadForm) split(own []entry) {
-	f.Own = nil
-	if f.Groups.Offers = len(own) > mostOwn; f.Groups.Offers || len(own) == 0 {
-		return
-	}
-	f.Groups.Label = "Other groups"
-	for _, g := range own {
-		same := func(e entry) bool { return e.ID == g.ID }
-		g.Kind = ""
-		f.Own = append(f.Own, ownGroup{g, slices.ContainsFunc(f.Groups.Chosen, same)})
-		f.Groups.Chosen = slices.DeleteFunc(f.Groups.Chosen, same)
-	}
 }
 
 // taken says that a user has as many open submissions as possible.
@@ -50,7 +23,7 @@ type taken struct{ Used, Max int64 }
 
 func (f *uploadForm) Mistakes() []Mistake {
 	var all []Mistake
-	for _, m := range []Mistake{{"file", f.FileError}, {"self", f.WhoError}, {f.Groups.Name, f.Groups.Error}} {
+	for _, m := range []Mistake{{"file", f.FileError}, {f.For.Name, f.For.Error}} {
 		if m.Text != "" {
 			all = append(all, m)
 		}
@@ -60,7 +33,7 @@ func (f *uploadForm) Mistakes() []Mistake {
 
 func (u *ui) newUploadForm(v *visit) (*uploadForm, error) {
 	asked, err := v.asked(parcelForm)
-	return &uploadForm{Self: true, Asked: asked, Max: round(u.MaxBytes), Groups: picker{Name: "groups", Label: "Groups", Finds: "audience"}}, err
+	return &uploadForm{Asked: asked, Max: round(u.MaxBytes), For: picker{Name: "for", Label: "For", Finds: "audience", Hint: "Search for a person or group", Offers: true}}, err
 }
 
 // round is the size without zeros at the end. Limits are round numbers.
@@ -76,27 +49,36 @@ func (u *ui) showUploadForm(v *visit) error {
 	if err != nil {
 		return err
 	}
-	if id := v.r.URL.Query().Get("from"); id != "" {
-		var old file
-		if err := v.call(http.MethodGet, "/api/v1/submissions/"+url.PathEscape(id), nil, &old); err != nil {
-			return err
-		}
-		f.request(old)
+	if f.For.Chosen, err = v.audience(v.r.URL.Query().Get("from")); err != nil {
+		return err
 	}
-	f.split(v.ownGroups())
 	return v.show(http.StatusOK, "upload-new", uploadTitle, f)
 }
 
-// request fills the form with what was asked for with an earlier file.
-func (f *uploadForm) request(from file) {
-	a := from.Audience
-	if a == nil {
-		return
+// audience is who the file with this ID was for, or only the person who asks.
+func (v *visit) audience(from string) ([]entry, error) {
+	mine := v.audienceOfMine()
+	if from == "" {
+		return mine[:1], nil
 	}
-	f.Self = a.Uploader
-	for _, g := range a.Groups {
-		f.Groups.Chosen = append(f.Groups.Chosen, entry{Group: true, ID: g.Name, Title: g.title()})
+	var old file
+	if err := v.call(http.MethodGet, "/api/v1/submissions/"+url.PathEscape(from), nil, &old); err != nil {
+		return nil, err
 	}
+	if old.Audience == nil {
+		return mine[:1], nil
+	}
+	var all []entry
+	if old.Audience.Uploader {
+		all = mine[:1:1]
+	}
+	for _, g := range old.Audience.Groups {
+		all = append(all, known(mine, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group"}))
+	}
+	for _, p := range old.Audience.Users { // the form checks them when it is sent
+		all = append(all, p.entry())
+	}
+	return all, nil
 }
 
 func (u *ui) createFile(v *visit) error {
@@ -109,8 +91,8 @@ func (u *ui) createFile(v *visit) error {
 		return err
 	}
 	f.Asked.read(in)
-	f.Name, f.Self = in.Get("filename"), in.Has("self")
-	if err := v.readPicker(&f.Groups); err != nil {
+	f.Name = in.Get("filename")
+	if err := v.readPicker(&f.For); err != nil {
 		return err
 	}
 	if n, _ := strconv.ParseInt(in.Get("size"), 10, 64); f.Name == "" {
@@ -118,16 +100,20 @@ func (u *ui) createFile(v *visit) error {
 	} else if n > u.MaxBytes {
 		f.FileError = size(n) + " is too large"
 	}
-	if !f.Self && len(f.Groups.Chosen) == 0 && f.Groups.Error == "" {
-		f.WhoError = "Choose yourself or a group"
+	if len(f.For.Chosen) == 0 && f.For.Error == "" {
+		f.For.Error = "Choose a person or a group"
 	}
-	groups := []string{}
-	for _, e := range f.Groups.Chosen {
-		if !slices.Contains(groups, e.ID) {
+	self, users, groups := false, []string{}, []string{}
+	for _, e := range f.For.Chosen {
+		switch {
+		case e.Group:
 			groups = append(groups, e.ID)
+		case e.ID == v.me.ID:
+			self = true
+		default:
+			users = append(users, e.ID)
 		}
 	}
-	f.split(v.ownGroups())
 	again := func(status int) error { return v.show(status, "upload-new", uploadTitle, f) }
 	switch {
 	case f.Asked.Changed:
@@ -138,7 +124,7 @@ func (u *ui) createFile(v *visit) error {
 
 	var created file
 	err = v.call(http.MethodPost, "/api/v1/submissions", map[string]any{
-		"filename": f.Name, "requested_audience": map[string]any{"uploader": f.Self, "groups": groups},
+		"filename": f.Name, "requested_audience": map[string]any{"uploader": self, "users": users, "groups": groups},
 		"compliance": f.Asked.request(),
 	}, &created)
 	if err == nil {
@@ -162,7 +148,7 @@ func (u *ui) createFile(v *visit) error {
 		case name == "filename":
 			f.FileError = "Rename the file. " + text
 		case strings.HasPrefix(name, "requested_audience"):
-			f.Groups.Error = text
+			f.For.Error = text
 		}
 	}
 	if len(f.Mistakes()) == 0 {

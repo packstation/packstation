@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -55,10 +56,10 @@ type file struct {
 
 // audience is who can download a file.
 type audience struct {
-	Uploader bool     `json:"uploader"`
-	Users    []person `json:"users"`
-	Groups   []group  `json:"groups"`
-	Others   int      `json:"other_people"` // users without a name, for the uploader
+	Uploader bool    `json:"uploader"`
+	Users    []user  `json:"users"` // with an email address only for those who can release the file
+	Groups   []group `json:"groups"`
+	Others   int     `json:"other_people"` // users without a name, for the uploader
 }
 
 // short names an audience in a table, everyone first, so that a long list does not hide it.
@@ -400,8 +401,7 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	if !v.me.can("submissions:create") {
 		page.Upload = nil
 	}
-	page.Replace = page.Mine && f.State == "REJECTED" && v.me.can("submissions:create") &&
-		(f.Audience == nil || len(f.Audience.Users) == 0) // the form offers groups only
+	page.Replace = page.Mine && f.State == "REJECTED" && v.me.can("submissions:create")
 	page.Release = v.me.canRelease(f, u.Now())
 	if v.me.can("audit:read") {
 		page.Events = auditLink(nil, "submission", f.ID)
@@ -511,7 +511,11 @@ func (a *audience) names(f file, mine bool) string {
 		names = append(names, g.title())
 	}
 	for _, p := range a.Users {
-		names = append(names, p.Full())
+		name := visible(p.Name)
+		if tells := slices.DeleteFunc([]string{p.Source.Mark, visible(cmp.Or(p.Email, p.Username))}, func(s string) bool { return s == "" }); len(tells) > 0 {
+			name += " (" + strings.Join(tells, ", ") + ")"
+		}
+		names = append(names, name)
 	}
 	if a.Others > 0 {
 		names = append(names, a.others())

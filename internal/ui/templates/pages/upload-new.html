@@ -8,10 +8,7 @@
 <div class="notice t-stop" id="silent" role="alert" tabindex="-1" hidden>{{template "icon" "alert"}}<div><strong>Not uploaded, Packstation does not answer</strong></div></div>
 <div class="part"><label for="file">File</label><div class="drop">{{template "icon" "upload"}}<span class="name" id="file-name"></span><span class="btn" id="file-pick" aria-hidden="true">Choose a file</span><span class="help" id="file-help">Up to {{.Max}}</span>
 {{with .FileError}}<span class="error" id="file-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<input id="file" type="file" aria-describedby="file-name file-help{{if .FileError}} file-error" aria-invalid="true{{end}}"></div></div>
-<fieldset class="part"{{if .WhoError}} aria-describedby="self-error"{{end}}><legend>For</legend><div class="part-body"><div class="checks"><label class="check"><input type="checkbox" id="self" name="self"{{if .Self}} checked{{end}}><span>Me</span></label>{{range .Own}}
-<label class="check"><input type="checkbox" name="groups_chosen" value="{{.Value}}"{{if .On}} checked{{end}}><span>{{.Title}}</span>{{with .Name}}<span class="help value">{{.}}</span>{{end}}</label>{{end}}
-{{with .WhoError}}<span class="error" id="self-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
-{{template "picker" .Groups}}</div></fieldset>
+<div class="part part-picker">{{template "picker" .For}}</div>
 {{with .Asked}}{{if .Questions}}<fieldset class="part" id="compliance" tabindex="-1"{{if .Error}} aria-describedby="compliance-error"{{end}}><legend>Parcel Form</legend><div class="part-body">{{with .Error}}<span class="error" id="compliance-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<p class="help">Cannot be changed later</p>
 {{range .Questions}}{{template "question" .}}<input type="hidden" name="print.{{.ID}}" value="{{.Print}}">
 {{end}}</div></fieldset>{{end}}

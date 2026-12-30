@@ -79,7 +79,6 @@ if (location.hash) addEventListener('load', () => document.querySelector(`input#
 const corrected = (e) => {
   const field = e.target;
   if (field.getAttribute?.('aria-invalid') === 'true' && field.value) { field.removeAttribute('aria-invalid'); document.getElementById(`${field.id}-error`)?.remove(); }
-  if (field.matches?.('[type=checkbox], .picker')) field.closest('fieldset')?.querySelector('#self-error')?.remove();
 };
 for (const type of ['input', 'change', 'picked']) document.addEventListener(type, corrected);
 
@@ -362,11 +361,11 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
   const close = () => { wait(false); show(false); };
 
   let asked = 0, timer, old = false; // the list belongs to the text before
-  const search = async () => {
+  const search = async (entered) => {
     clearTimeout(timer); // Enter does not wait for it
     const mine = ++asked, q = box.value.trim(), short = [...q].length < 2;
     if (!q && !offers) return close();
-    if (q && short && finds !== 'groups') { wait(false); list.replaceChildren(); return show(false, 'Type 2 characters'); }
+    if (q && short && finds !== 'groups') { wait(false); list.replaceChildren(); return show(false, said.textContent = 'Type 2 characters'); }
     wait(true);
     try {
       const answer = await fetch(`/access/find?${new URLSearchParams({ in: finds, q })}`);
@@ -377,22 +376,28 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
       list.innerHTML = html; old = false;
       wait(false);
       const all = [...list.children].filter((o) => !o.querySelector('.typed')).length, more = !!list.querySelector('[data-more]'), have = chosen();
+      // A username that fits is the person, even if it is also a name of somebody else.
+      const users = [...list.children].filter((o) => o.dataset.signs?.toLowerCase() === q.toLowerCase());
       [...list.children].forEach((o, i) => { o.id = `${list.id}-${i}`; if (have.includes(o.dataset.value)) o.remove(); else if (q) underline(o.firstElementChild, q); });
       const options = [...list.children], typed = list.querySelector('.typed'), left = options.length - (typed ? 1 : 0);
-      const text = q && short ? 'Type 2 characters' : more ? `Type ${q ? 'more ' : ''}to find others` : left ? '' : all ? 'Already chosen' : ['audience', 'groups'].includes(finds) ? 'No group found' : 'Nothing found';
+      const text = q && short ? 'Type 2 characters' : more ? `Type ${q ? 'more ' : ''}to find others` : left ? '' : all ? 'Already chosen' : finds === 'groups' ? 'No group found' : 'Nothing found';
       found.classList.toggle('first', !left);
       show(options.length > 0, text);
-      said.textContent = text || (options.length ? `${options.length} found` : '');
+      said.textContent = text || (options.length === 1 && options[0].matches('[aria-disabled]') ? options[0].innerText.replace(/\s*\n\s*/g, ', ') : options.length ? `${options.length} found` : '');
       // Enter chooses what is marked: the only option, or a full name that nobody else has. Of several, nobody is chosen by accident.
-      const called = options.filter((o) => !o.querySelector('.typed') && o.dataset.title.toLowerCase() === q.toLowerCase());
-      const sure = called.length === 1 ? called[0] : options.length === 1 && !typed ? options[0] : null;
+      const called = options.filter((o) => !o.querySelector('.typed') && [o.dataset.title, o.dataset.called].some((name) => name?.toLowerCase() === q.toLowerCase()));
+      const sure = users.length ? (users.length === 1 && users[0].isConnected ? users[0] : null) : called.length === 1 ? called[0] : options.length === 1 && !typed ? options[0] : null;
       if (kept) mark(options.find((o) => o.dataset.value === kept));
-      else mark(free || !q ? null : sure);
+      else mark(free || !q || sure?.matches('[aria-disabled]') ? null : sure);
+      if (entered && active() && (users.length || called.length)) pick(active()); // Enter came before the list, after a full name
     } catch {
       if (mine === asked) { wait(false); list.replaceChildren(); show(false, said.textContent = 'The search did not work'); }
     }
   };
-  const pick = (option) => { asked++; clearTimeout(timer); close(); plain(option); said.textContent = choose(option) ?? ''; };
+  const pick = (option) => {
+    if (option.matches('[aria-disabled]')) return; // it says why
+    asked++; clearTimeout(timer); close(); plain(option); said.textContent = choose(option) ?? '';
+  };
 
   box.addEventListener('input', () => {
     clearTimeout(timer); asked++;
@@ -402,13 +407,13 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
     timer = setTimeout(search, 150);
   });
   box.addEventListener('blur', () => { asked++; clearTimeout(timer); close(); });
-  if (offers) box.addEventListener('click', () => { if (!box.value && list.hidden) search(); }); // not when it only gets the focus: the list would cover what is below
+  if (!free) box.addEventListener('click', () => { if ((box.value || offers) && list.hidden) search(); }); // not when it only gets the focus: the list would cover what is below
   found.addEventListener('pointerdown', (e) => e.preventDefault()); // the box keeps the focus
   list.addEventListener('click', (e) => { const o = e.target.closest('[role=option]'); if (o) { if (old && o.querySelector('.typed')) search(); else pick(o); } }); // "Use exactly" is about the text before
   box.addEventListener('keydown', (e) => {
     const all = [...list.children], at = all.indexOf(active());
     if (e.key === 'Enter') {
-      if (at >= 0) { e.preventDefault(); pick(all[at]); } else if (free) close(); else { e.preventDefault(); search(); }
+      if (at >= 0) { e.preventDefault(); pick(all[at]); } else if (free) close(); else { e.preventDefault(); search(true); }
     }
     if (e.key === 'Escape' && (!found.hidden || box.value && !free)) { // a question closes only after that
       e.preventDefault(); asked++; clearTimeout(timer);
@@ -438,10 +443,7 @@ function startPicker(picker) {
     label: picker.querySelector('label').textContent, finds: picker.dataset.in, offers: 'offers' in picker.dataset,
     chosen: () => [...picked.querySelectorAll('input')].map((i) => i.value),
     choose: (option) => {
-      // A group with a checkbox is not added a second time.
-      const check = [...picker.closest('form').querySelectorAll(`[type=checkbox][name="${box.name}_chosen"]`)].find((c) => JSON.parse(c.value).id === JSON.parse(option.dataset.value).id);
       box.value = '';
-      if (check) { check.checked = true; return `${full(option)} added`; }
       const li = document.createElement('li'), value = document.createElement('input');
       for (const k of ['title', 'mark', 'own', 'auto', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
       value.type = 'hidden'; value.name = `${box.name}_chosen`; value.value = option.dataset.value;

@@ -269,24 +269,16 @@ const enters = async (path, box, text, options, sure = false) => { // options: 1
   if (await more() - taken !== 1) problem('the arrow key and Enter do not choose', what);
 };
 
-// Somebody with many own groups gets them offered after a click into the empty box. Nobody in the test data has that
-// many, so the box is started again as one that offers them. Of several, Enter chooses none here too.
+// The own groups are offered after a click into the empty box. Of several, Enter chooses none here too.
 const offers = async (path, box) => {
   await open(path);
-  await run(`fetch(location.href).then((answer) => answer.text()).then((html) => {
-    const fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('${box}').closest('.picker');
-    fresh.dataset.offers = '';
-    document.getElementById('${box}').closest('.picker').replaceWith(fresh);
-    startPicker(fresh);
-    window.stays = true;
-    document.getElementById('${box}').focus();
-    document.getElementById('${box}').click();
-  })`);
+  await run(`{ window.stays = true; const box = document.getElementById('${box}'); box.focus(); box.click(); }`);
   const list = `document.getElementById('${box}-options')`, picker = `${list}.closest('.picker')`;
+  const before = await run(`${picker}.querySelectorAll('.picked li').length`);
   const opened = async (when) => {
     await run(`new Promise((done) => { setTimeout(done, 300); })`);
     const now = await run(`({ stays: !!window.stays, open: !${list}.hidden, options: ${list}.children.length, marked: ${list}.querySelectorAll('[aria-selected=true]').length, chosen: ${picker}.querySelectorAll('.picked li').length, says: ${picker}.querySelector('[role=status]').textContent })`);
-    if (!now.stays || !now.open || now.options < 2 || now.marked || now.chosen || now.says !== `${now.options} found`) problem(`an empty box does not offer the groups ${when}`, `${path}, ${box}: ${JSON.stringify(now)}`);
+    if (!now.stays || !now.open || now.options < 2 || now.marked || now.chosen !== before || now.says !== 'Type to find others') problem(`an empty box does not offer the groups ${when}`, `${path}, ${box}: ${JSON.stringify(now)}`);
   };
   await until(`${list}.children.length`);
   await opened('after a click');
@@ -391,13 +383,13 @@ const code = await run(`document.getElementById('secret').textContent`);
 await save('/access/accounts/new', { name: 'build-server', responsible: 'research' });
 await typesOn('/access/new', 'user', 'rob', 'ert', 'Robert Klein');
 await typesOn('/access/new', 'group', 'research', '/admins', 'research/admins');
-await typesOn('/files/new', 'groups', 'fi', 'nance', 'finance');
+await typesOn('/files/new', 'for', 'fi', 'nance', 'finance');
 await typesOn('/files/sub_pendingrelease?release', 'audience', 'rob', 'ert', 'Robert Klein');
 await enters('/access/new', 'user', 'example', 3);
 await enters('/access/new', 'user', 'robert', 1, true);
 await enters('/access/new', 'group', 'nobody-has-seen-it', 1); // "Use exactly ..."
-await enters('/files/new', 'groups', 'res', 2);
-await enters('/files/new', 'groups', 'staf', 1, true);
+await enters('/files/new', 'for', 'res', 2);
+await enters('/files/new', 'for', 'staf', 1, true);
 // The line beside the button names everybody who gets the file, also a full name that was not chosen from the list.
 await open('/files/sub_pendingrelease?release');
 await run(`{ const box = document.getElementById('audience'); box.value = 'finance'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
@@ -417,7 +409,7 @@ await open('/access/new');
 const right = await run(`(() => { document.querySelector('[name=role][value=releaser]').click(); const own = document.querySelector('[name=own]').getBoundingClientRect(); return { x: document.getElementById('role').getBoundingClientRect().right - 20, y: own.top + own.height / 2 }; })()`);
 for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, ...right, button: 'left', clickCount: 1 });
 if (await run(`document.querySelector('[name=own]').checked`)) problem('a click next to a check box ticks it', here);
-await offers('/files/new', 'groups');
+await offers('/files/new', 'for');
 // A tick can add a line above the box. A second click on the same spot takes the tick back, and does not hit another box.
 for (const from of ['', '?from=releaser']) for (const block of ['nearest', 'center']) {
   await open(`/access/roles/new${from}`);
@@ -711,10 +703,10 @@ await run(`window.stays = true`);
 await open('/files/new');
 if (!await back(`location.pathname === '/files' && window.stays`)) problem('Back loads a list again, although nothing has changed', here);
 await open('/files/new');
-await run(`{ const box = document.getElementById('groups'); box.focus(); box.value = 'rob example'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
-await until(`document.querySelector('.find .note-line').textContent === 'No group found'`);
+await run(`{ const box = document.getElementById('for'); box.focus(); box.value = 'nobody at all'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
+await until(`document.querySelector('.find .note-line').textContent === 'Nothing found'`);
 await open('/files/new');
-await run(`{ const box = document.getElementById('groups'); box.value = 'r'; box.dispatchEvent(new Event('input', { bubbles: true })); }`); // too short for a search: after one, the browser keeps no page
+await run(`{ const box = document.getElementById('for'); box.value = 'r'; box.dispatchEvent(new Event('input', { bubbles: true })); }`); // too short for a search: after one, the browser keeps no page
 await open('/files?q=twice.txt'); // empty: a list with files that are being scanned loads itself again
 // Two clicks in a row send a file once, also after an attempt that has failed.
 await open('/files/new');
@@ -737,7 +729,7 @@ await loads(() => run(twice)); // opens the page of the file
 const uploads = await run(`fetch('/files?q=twice.txt').then((a) => a.text()).then((t) => t.split('<bdi>twice.txt</bdi>').length - 1)`);
 if (uploads !== 1) problem(`two clicks upload a file ${uploads} times`, '/files/new');
 if (!await back(`location.pathname === '/files' && document.querySelector('main .row-link')?.textContent.includes('twice.txt')`)) problem('Back after an upload does not show the new file', await run(`location.href`));
-if (!await back(`location.pathname === '/files/new' && document.getElementById('groups').value === 'r'`)) problem('Back loses what was typed', await run(`location.href`));
+if (!await back(`location.pathname === '/files/new' && document.getElementById('for').value === 'r'`)) problem('Back loses what was typed', await run(`location.href`));
 // Whoever received a file that was not clean reads that before the download.
 for (const [name, warning] of Object.entries({ 'field-notes.docm': 'Suspicious', 'field-photos': 'Not fully scanned', 'measurements-january.csv': '' })) {
   await open('/downloads');

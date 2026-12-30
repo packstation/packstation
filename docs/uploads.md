@@ -7,7 +7,7 @@ Packstation doesn't change the file. Its dates and permissions on your disk are 
 ## Upload a file in the browser
 
 1. Open **My Parcels** and select **Upload a file**.
-2. Choose the file, and under **For**, select who should be able to download it: yourself, groups, or both. Up to five of your own groups have a checkbox. If you have more, select the field **Groups** to list them.
+2. Choose the file. Under **For**, choose who can download it. You are already in the list. Select the field to choose one of your own groups, or type to find other groups and people.
 3. Answer the questions under **Parcel Form**, if there are any. The answers cannot be changed later.
 4. Select **Upload** and keep the page open until the file is complete.
 

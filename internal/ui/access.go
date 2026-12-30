@@ -44,9 +44,10 @@ func (g group) Address() string {
 }
 
 type person struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Source source `json:"source"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Source   source `json:"source"`
+	Username string `json:"username"` // if it is known
 }
 
 func (p person) Mark() string { return p.Source.Mark }
