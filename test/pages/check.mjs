@@ -103,6 +103,7 @@ const covered = (part) => [...document.querySelector(part ?? 'dialog:modal, body
   e.scrollIntoView({ block: 'center', behavior: 'instant' });
   const { left, top, width, height } = e.getClientRects()[0], hit = document.elementFromPoint(left + width / 2, top + height / 2);
   if (!hit || e.contains(hit) || [...e.labels ?? []].some((l) => l.contains(hit))) return [];
+  if (hit.matches(':is(.menu, .pick)[open] > summary') && !e.closest(':is(.menu, .pick)[open]')) return []; // without a mouse, a tap beside an open menu closes it
   return [`covered by ${hit.localName}.${hit.className}: ${e.localName}.${e.className} "${(e.textContent || e.name).trim().slice(0, 40)}"`];
 });
 const violations = async (part) => (await axe.run(part ?? document, {

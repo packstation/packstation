@@ -163,6 +163,8 @@ a { color: var(--color-accent-ink); text-underline-offset: 0.2em; text-decoratio
 .menu[open] summary { color: var(--color-bar-ink); }
 .menu[open] summary .icon { transform: scaleY(-1); }
 .menu-list { position: absolute; z-index: 10; inset-inline-end: 0; top: calc(100% + var(--space-2xs)); width: 17rem; max-width: calc(100vw - 2 * var(--gutter)); background: var(--color-paper-2); color: var(--color-ink); border: 1px solid var(--color-outline); border-radius: var(--radius); }
+/* A tap beside an open menu only closes it: it hits the summary, and not the row of a list below. */
+@media (hover: none) { :is(.menu, .pick)[open] > summary::before { content: ''; position: fixed; z-index: 9; inset: 0; } }
 .menu-list :focus-visible { outline-color: var(--color-focus); }
 .menu-list > * + * { border-top: 1px solid var(--color-rule); }
 .menu-who { display: grid; padding: var(--space-sm) var(--space-md); overflow-wrap: anywhere; }
