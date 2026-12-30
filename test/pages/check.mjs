@@ -239,7 +239,8 @@ const enters = async (path, box, text, options, sure = false) => { // options: 1
   await run(`{ window.stays = true; document.querySelector('[name=kind][value=${box}]')?.click(); document.getElementById('${box}').focus(); }`);
   const before = await run(`${picked}.length`), more = async () => await run(`${picked}.length`) - before;
   await keys(...text);
-  await until(`!${list}.hidden && [...${list}.children].every((o) => o.textContent.toLowerCase().includes('${text}'))`);
+  // On a busy computer, the list for the text before can look the same. Only that of the whole text has a mark.
+  await until(`!${list}.hidden && [...${list}.children].every((o) => o.textContent.toLowerCase().includes('${text}'))${sure ? ` && ${list}.querySelector('[aria-selected=true]')` : ''}`);
   const found = await run(`${list}.children.length`), what = `${path}, ${box}: "${text}"`;
   if (options === 1 ? found !== 1 : found < 2) problem(`the search finds ${found}`, what);
   await keys('Enter');
