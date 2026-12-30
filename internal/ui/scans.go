@@ -231,15 +231,15 @@ type folded struct {
 
 // showScans adds scans to a step, the newest first in all. Every result of a file counts, also those of earlier scans.
 // So an earlier one is folded only if the newest one of the same scanner is not better. named says that the heading of the
-// step is the result, and at is the time next to it. waits says that a decision is still to be made.
-func (u *ui) showScans(s *stop, at time.Time, all []scan, named, full, waits bool) {
+// step is the result. waits says that a decision is still to be made.
+func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
 	byScanner := map[string][]scan{}
 	for _, c := range all {
 		byScanner[c.Scanner] = append(byScanner[c.Scanner], c)
 	}
 	line := func(name string, c scan, timed bool) row {
 		if timed {
-			return c.row(name, u.at(c.at(), at))
+			return c.row(name, u.at(c.at()))
 		}
 		return c.row(name, "")
 	}

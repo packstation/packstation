@@ -27,16 +27,16 @@ const (
 
 func TestShowWorkers(t *testing.T) {
 	for name, tt := range map[string]struct{ rest, want string }{
-		"healthy":            {"", "Joined 12:59 192.0.2.10 New join token"},
-		"with a new token":   {pending, "Joined Join token works until 13:40 12:59"},
-		"waiting":            {fresh + pending, "Waiting to join Join token works until 13:40 New join token"},
+		"healthy":            {"", "Joined 28 Dec 2026, 12:59 192.0.2.10 New join token"},
+		"with a new token":   {pending, "Joined Join token works until 28 Dec 2026, 13:40 28 Dec 2026, 12:59"},
+		"waiting":            {fresh + pending, "Waiting to join Join token works until 28 Dec 2026, 13:40 New join token"},
 		"token over":         {fresh, "Join token expired New join token"},
 		"expired":            {`,"state":"expired","in_contact":false,"certificate_expires_at":"2026-12-25T10:00:00Z","last_used_at":"2026-12-24T02:12:00Z"`, "Certificate expired 24 Dec 2026, 03:12 192.0.2.10"},
-		"no contact":         {`,"in_contact":false,"last_used_at":"2026-12-28T11:56:00Z"`, "No contact 12:56"},
-		"just joined":        {`,"joined_at":"2026-12-28T11:55:00Z","last_used_at":null,"last_used_from":null`, "Joined 12:55 New join token"},
-		"never after that":   {`,"in_contact":false,"joined_at":"2026-12-28T11:00:00Z","last_used_at":null,"last_used_from":null`, "No contact 12:00 New join token"},
-		"seven days":         {`,"certificate_expires_at":"2027-01-04T12:00:00Z"`, "Joined 12:59"},
-		"fewer":              {`,"certificate_expires_at":"2027-01-04T11:59:59Z"`, "Certificate not renewed It ends on 4 Jan 2027 12:59"},
+		"no contact":         {`,"in_contact":false,"last_used_at":"2026-12-28T11:56:00Z"`, "No contact 28 Dec 2026, 12:56"},
+		"just joined":        {`,"joined_at":"2026-12-28T11:55:00Z","last_used_at":null,"last_used_from":null`, "Joined 28 Dec 2026, 12:55 New join token"},
+		"never after that":   {`,"in_contact":false,"joined_at":"2026-12-28T11:00:00Z","last_used_at":null,"last_used_from":null`, "No contact 28 Dec 2026, 12:00 New join token"},
+		"seven days":         {`,"certificate_expires_at":"2027-01-04T12:00:00Z"`, "Joined 28 Dec 2026, 12:59"},
+		"fewer":              {`,"certificate_expires_at":"2027-01-04T11:59:59Z"`, "Certificate not renewed It ends on 4 Jan 2027 28 Dec 2026, 12:59"},
 		"silent and expires": {`,"certificate_expires_at":"2027-01-02T12:00:00Z","last_used_at":"2026-12-27T12:00:00Z","in_contact":false`, "No contact Certificate ends on 2 Jan 2027 27 Dec 2026, 13:00"},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "scanner-1", "clamav yara", tt.rest))})
@@ -208,14 +208,14 @@ func TestScannersOfWorkers(t *testing.T) {
 		ending = `,"certificate_expires_at":"2027-01-02T12:00:00Z"`
 	)
 	for name, tt := range map[string]struct{ scanners, rest, want, amber string }{
-		"ready":              {"clamav", says("clamav ready 2026-12-28"), "clamav Signatures 28 Dec 2026 Joined 12:59", ""},
-		"too old":            {"clamav", says("clamav signatures_too_old 2026-12-24"), "clamav Signatures 24 Dec 2026 Signatures too old 12:59", "24 Dec 2026"},
-		"undated":            {"macros", says("macros signatures_undated"), "macros Signatures without a date 12:59", ""},
-		"not asked yet":      {"clamav", says("clamav not_ready"), "clamav Scanner not ready 12:59", ""},
-		"one of two":         {"clamav yara", says("clamav ready 2026-12-28", "yara not_ready 2026-12-21"), "clamav Signatures 28 Dec 2026 yara Signatures 21 Dec 2026 Scanner not ready yara 12:59", ""},
-		"every reason":       {"a b c", says("a signatures_too_old 2026-12-24", "b signatures_undated", "c not_ready"), "Scanner not ready c Signatures without a date: b Signatures too old: a 12:59", "24 Dec 2026"},
-		"no contact":         {"clamav", silent + says("clamav signatures_too_old 2026-12-24"), "clamav Signatures 24 Dec 2026 No contact 12:00", ""},
-		"expired":            {"clamav", `,"state":"expired","in_contact":false` + says("clamav not_ready 2026-12-24"), "clamav Signatures 24 Dec 2026 Certificate expired 12:59", ""},
+		"ready":              {"clamav", says("clamav ready 2026-12-28"), "clamav Signatures 28 Dec 2026 Joined 28 Dec 2026, 12:59", ""},
+		"too old":            {"clamav", says("clamav signatures_too_old 2026-12-24"), "clamav Signatures 24 Dec 2026 Signatures too old 28 Dec 2026, 12:59", "24 Dec 2026"},
+		"undated":            {"macros", says("macros signatures_undated"), "macros Signatures without a date 28 Dec 2026, 12:59", ""},
+		"not asked yet":      {"clamav", says("clamav not_ready"), "clamav Scanner not ready 28 Dec 2026, 12:59", ""},
+		"one of two":         {"clamav yara", says("clamav ready 2026-12-28", "yara not_ready 2026-12-21"), "clamav Signatures 28 Dec 2026 yara Signatures 21 Dec 2026 Scanner not ready yara 28 Dec 2026, 12:59", ""},
+		"every reason":       {"a b c", says("a signatures_too_old 2026-12-24", "b signatures_undated", "c not_ready"), "Scanner not ready c Signatures without a date: b Signatures too old: a 28 Dec 2026, 12:59", "24 Dec 2026"},
+		"no contact":         {"clamav", silent + says("clamav signatures_too_old 2026-12-24"), "clamav Signatures 24 Dec 2026 No contact 28 Dec 2026, 12:00", ""},
+		"expired":            {"clamav", `,"state":"expired","in_contact":false` + says("clamav not_ready 2026-12-24"), "clamav Signatures 24 Dec 2026 Certificate expired 28 Dec 2026, 12:59", ""},
 		"not joined":         {"clamav", fresh + pending + says("clamav not_ready"), "clamav Waiting to join Join token works", ""},
 		"certificate, ready": {"clamav", ending + says("clamav ready 2026-12-28"), "Certificate not renewed It ends on 2 Jan 2027", ""},
 		"certificate, not":   {"clamav", ending + says("clamav not_ready"), "Scanner not ready Certificate ends on 2 Jan 2027", ""},

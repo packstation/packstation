@@ -113,14 +113,6 @@ func (u *ui) unused(a account) string {
 	return ""
 }
 
-// moment writes when something was used: the time today, and the day before that.
-func (u *ui) moment(t time.Time) string {
-	if u.day(t) == u.day(u.Now()) {
-		return t.In(u.Zone).Format("15:04")
-	}
-	return u.day(t)
-}
-
 type accountRow struct {
 	account
 	Roles     string

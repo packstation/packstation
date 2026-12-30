@@ -34,7 +34,7 @@ func TestSources(t *testing.T) {
 	unknown := strings.Replace(partner("in_use", ""), `"name":"Northwind"`, `"name":"single sign-on"`, 1)
 	h, _, log := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, sources: grants(lab("unreachable", `,"reason":"no_answer","since":"2026-12-28T10:21:00Z"`), partner("in_use", `,"without_email":true`), unknown, local, removed)})
 	w := ask(h, "GET", "/sources")
-	has(t, "list", text(w), "Lab &lt;b&gt; LDAP directory Unavailable Since 11:21 CET 96", "Northwind Single sign-on In use No email addresses 38",
+	has(t, "list", text(w), "Lab &lt;b&gt; LDAP directory Unavailable Since 28 Dec 2026, 11:21 CET 96", "Northwind Single sign-on In use No email addresses 38",
 		"Single sign-on https://nw In use 38", "Local users Password and authenticator app In use 3", "Old partner Single sign-on Not in use Not in the configuration file 12")
 	has(t, "list", w.Body.String(), `href="/sources/directory/default"`, `href="/sources/provider/p"`, `<a href="/sources" aria-current="page">Sign-in</a>`)
 	if n := strings.Count(w.Body.String(), `class="name" href=`); n != 3 {
@@ -68,9 +68,9 @@ func TestStateOfASource(t *testing.T) {
 			"Failed sign-ins allowed 3, reset 35 minutes after the last one Fewer from a browser that the user has not used before Lockout policy of the directory: 5 in 30 minutes. Packstation stays below it.",
 		}, []string{"Unavailable", "Not in use", "readable", "replaced"}},
 		"never locks":     {strings.Replace(lab("in_use", ""), `"threshold":5`, `"threshold":0`, 1), []string{"The directory never locks an account"}, nil},
-		"no answer":       {lab("unreachable", `,"reason":"no_answer","sessions_end_at":"2026-12-28T13:21:00Z"`+since), []string{"Unavailable since 11:21 CET Sign-in with Lab &lt;b&gt; is unavailable. Active sessions end at 14:21 CET at the latest. Test"}, []string{"password"}},
+		"no answer":       {lab("unreachable", `,"reason":"no_answer","sessions_end_at":"2026-12-28T13:21:00Z"`+since), []string{"Unavailable since 28 Dec 2026, 11:21 CET Sign-in with Lab &lt;b&gt; is unavailable. Active sessions end on 28 Dec 2026, 14:21 CET at the latest. Test"}, []string{"password"}},
 		"all ended":       {lab("unreachable", `,"reason":"no_answer","sessions_end_at":"2026-12-28T11:21:00Z"`+since), []string{"All sessions have ended."}, []string{"at the latest"}},
-		"search account":  {lab("unreachable", `,"reason":"search_account","next_try_at":"2026-12-28T12:21:00Z"`+since), []string{"Unavailable since 11:21 CET: Search account rejected Next attempt: 13:21 CET. If the password is wrong, correct it in the file of searchPasswordFile", "packstation retry-search-account"}, nil},
+		"search account":  {lab("unreachable", `,"reason":"search_account","next_try_at":"2026-12-28T12:21:00Z"`+since), []string{"Unavailable since 28 Dec 2026, 11:21 CET: Search account rejected Next attempt: 28 Dec 2026, 13:21 CET. If the password is wrong, correct it in the file of searchPasswordFile", "packstation retry-search-account"}, nil},
 		"mixed":           {lab("not_in_use", `,"reason":"mixed_directories"`+since), []string{"Not in use: Addresses of different directories Keep only"}, []string{"Look up"}},
 		"copy":            {lab("not_in_use", `,"reason":"copy","previous_source":"S-1-5-21-9"`+since), []string{"Not in use: Copy of the previous directory", "packstation move-sign-in S-1-5-21-9 S-1-5-21-1 Copy Settings"}, []string{"Look up", "Directory replaced"}},
 		"replaced":        {lab("in_use", `,"previous_source":"S-1-5-21-9"`), []string{"Directory replaced All users are new."}, []string{"move-sign-in"}},
@@ -119,9 +119,9 @@ func TestTestADirectory(t *testing.T) {
 			"Look up Looking up tom A separate", "State Disabled in the directory Expired in the directory Password change required Not possible in Packstation Blocked in Packstation Same email address as the blocked user Tim Local Nobody can sign in: copy of the previous directory",
 			"packstation move-sign-in", "Cannot sign in: in a group of the previous directory Old &lt;i&gt; Exclude it with", "later Email None", "A separate password policy applies to this user",
 		}, []string{"Active"}},
-		"locked out":       {anEntry(`,"failed_sign_ins":{"count":2,"until":"2026-12-28T14:40:00Z","sign_in":"impossible"}`), 200, []string{"Too many failed sign-ins Sign-in is possible again at 15:40 CET Reset Reset the failed sign-ins of Tom &lt;b&gt;?"}, []string{"Active", "Not reset"}},
-		"new browser":      {anEntry(`,"failed_sign_ins":{"count":2,"until":"2026-12-28T14:40:00Z","sign_in":"known_browser"}`), 200, []string{"Too many failed sign-ins Sign-in is possible again at 15:40 CET"}, []string{"used before Reset"}},
-		"known browser":    {anEntry(`,"user_id":"u-7","failed_sign_ins":{"count":2,"until":"2026-12-28T14:40:00Z","sign_in":"known_browser"}`), 200, []string{"2 failed sign-ins Until 15:40 CET, sign-in is only possible in a browser that this user has used before"}, nil},
+		"locked out":       {anEntry(`,"failed_sign_ins":{"count":2,"until":"2026-12-28T14:40:00Z","sign_in":"impossible"}`), 200, []string{"Too many failed sign-ins Sign-in is possible again on 28 Dec 2026, 15:40 CET Reset Reset the failed sign-ins of Tom &lt;b&gt;?"}, []string{"Active", "Not reset"}},
+		"new browser":      {anEntry(`,"failed_sign_ins":{"count":2,"until":"2026-12-28T14:40:00Z","sign_in":"known_browser"}`), 200, []string{"Too many failed sign-ins Sign-in is possible again on 28 Dec 2026, 15:40 CET"}, []string{"used before Reset"}},
+		"known browser":    {anEntry(`,"user_id":"u-7","failed_sign_ins":{"count":2,"until":"2026-12-28T14:40:00Z","sign_in":"known_browser"}`), 200, []string{"2 failed sign-ins Until 28 Dec 2026, 15:40 CET, sign-in is only possible in a browser that this user has used before"}, nil},
 		"still possible":   {anEntry(`,"failed_sign_ins":{"count":1,"until":"2026-12-28T14:40:00Z","sign_in":"possible"}`), 200, []string{"State Active"}, []string{"Reset"}},
 		"nobody":           {fmt.Sprintf(invalid, "username", "No user found."), 422, []string{"Look up Looking up No user found."}, []string{"State"}},
 		"limit":            {`429 {"code":"limit_reached","message":"You can run 30 tests in a minute."}`, 429, []string{"You can run 30 tests in a minute."}, []string{"State"}},

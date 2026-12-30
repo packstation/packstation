@@ -357,10 +357,9 @@ func (u *ui) drawTest(v *visit, page sourcePage, username string) error {
 
 // lockedOut says where failed sign-ins still let a user sign in.
 type lockedOut struct {
-	Count  int
-	Never  bool   // nowhere, not even in a browser that they have used before
-	Until  string // with the zone
-	OnADay bool   // Until is not today
+	Count int
+	Never bool   // nowhere, not even in a browser that they have used before
+	Until string // with the zone
 }
 
 // lockedOut is nil if the user can sign in everywhere.
@@ -368,8 +367,8 @@ func (u *ui) lockedOut(f *attempts) *lockedOut {
 	if f == nil || f.SignIn == "possible" {
 		return nil
 	}
-	return &lockedOut{f.Count, f.SignIn == "impossible", u.stamp(f.Until), u.day(f.Until) != u.day(u.Now())}
+	return &lockedOut{f.Count, f.SignIn == "impossible", u.stamp(f.Until)}
 }
 
-// stamp writes a time for a sentence, with the day if it is not today.
-func (u *ui) stamp(t time.Time) string { return u.at(t, u.Now()) + t.In(u.Zone).Format(" MST") }
+// stamp writes a time for a sentence, with the zone.
+func (u *ui) stamp(t time.Time) string { return u.at(t) + t.In(u.Zone).Format(" MST") }

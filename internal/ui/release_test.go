@@ -338,7 +338,7 @@ func TestReleaseTooLate(t *testing.T) {
 			}
 			has(t, "page", text(w), c.want)
 			if strings.Contains(c.file, "QUARANTINED") {
-				has(t, "steps", text(w), "Nothing found 10:06", "No rule matches Waiting for a new scan 12:00 Requested")
+				has(t, "steps", text(w), "Nothing found 28 Dec 2026, 10:06", "No rule matches Waiting for a new scan 28 Dec 2026, 12:00 Requested")
 			}
 			if got := strings.Contains(w.Body.String(), `name="evaluation" value="evl_2"`) && strings.Contains(w.Body.String(), `value="2026-12-31"`); got != c.form {
 				t.Errorf("form with the new evaluation and the old entries: %v", got)
@@ -415,7 +415,7 @@ func TestReleasing(t *testing.T) {
 	answers[oneFile], answers[itsHistory] = "200 "+sub("sub_1", "RELEASING", "a.bin", nothing17+askedFor+allowed), grants(started2, needsApproval, scanned, received, started)
 	h, _, _ := newUI(t, answers)
 	page := text(ask(h, "GET", "/files/sub_1"))
-	has(t, "page", page, "Copying and checking the copy 12:00", "Approved by Sam For Operations Until 31 Dec 2026", "Reject")
+	has(t, "page", page, "Copying and checking the copy 28 Dec 2026, 12:00", "Approved by Sam For Operations Until 31 Dec 2026", "Reject")
 	hasNot(t, "page", page, "Requested", "Retry")
 	has(t, "stop", text(ask(h, "GET", "/files/sub_1?reject")), "Reject this file? a.bin This stops the release and cannot be undone Reason")
 
@@ -427,14 +427,14 @@ func TestReleasing(t *testing.T) {
 	failed := step("RELEASING", "RELEASE_FAILED", second, "system", "The copy did not match.")
 	answers[oneFile] = "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", nothing17)
 	answers[itsHistory] = grants(step("EVALUATING", "PENDING_RELEASE", "2026-12-28T11:05:00Z", "policy", ""), step("RELEASE_FAILED", "EVALUATING", "2026-12-28T11:05:00Z", "system", ""), failed, started2, needsApproval, scanned, received, started)
-	steps := regexp.MustCompile("Nothing found 10:06|Release failed 12:00|Needs approval 12:05").FindAllString(text(ask(h, "GET", "/files/sub_1")), -1)
-	if len(steps) != 3 || steps[0] != "Nothing found 10:06" || steps[1] != "Release failed 12:00" {
+	steps := regexp.MustCompile("Nothing found 28 Dec 2026, 10:06|Release failed 28 Dec 2026, 12:00|Needs approval 28 Dec 2026, 12:05").FindAllString(text(ask(h, "GET", "/files/sub_1")), -1)
+	if len(steps) != 3 || steps[0] != "Nothing found 28 Dec 2026, 10:06" || steps[1] != "Release failed 28 Dec 2026, 12:00" {
 		t.Errorf("checked again: %q", steps)
 	}
 
 	answers[oneFile] = "200 " + sub("sub_1", "RELEASED", "a.bin", "")
 	answers[itsHistory] = grants(step("RELEASING", "RELEASED", second, "system", ""), started2, needsApproval, scanned, received, started)
-	has(t, "released", text(ask(h, "GET", "/files/sub_1")), `Released by Sam 12:00 "Checked by hand"`)
+	has(t, "released", text(ask(h, "GET", "/files/sub_1")), `Released by Sam 28 Dec 2026, 12:00 "Checked by hand"`)
 }
 
 // The links to earlier uploads already say it if one of them was refused. Not everybody can see all of them.

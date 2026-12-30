@@ -151,7 +151,7 @@ func TestShowFile(t *testing.T) {
 	}{
 		"waiting for the scan": {
 			sub("sub_1", "QUARANTINED", "data.zip", answered), grants(received, started),
-			[]string{"data.zip State Waiting for scan Size 48.2 MB", "Declared 28 Dec 2026, 10:00 Class &lt;b&gt; Internal Personal data? No Ticket No answer Received 10:04 SHA-256 9f86 d081", "Requested For You, Research and Bo Download from Central Packstation", "Withdraw file"},
+			[]string{"data.zip State Waiting for scan Size 48.2 MB", "Declared 28 Dec 2026, 10:00 Class &lt;b&gt; Internal Personal data? No Ticket No answer Received 28 Dec 2026, 10:04 SHA-256 9f86 d081", "Requested For You, Research and Bo Download from Central Packstation", "Withdraw file"},
 			[]string{"By", "Upload started", "<dialog"},
 		},
 		"without answers and audience": {
@@ -162,24 +162,24 @@ func TestShowFile(t *testing.T) {
 		"rejected by a person": {
 			sub("sub_1", "REJECTED", "data.zip", ""),
 			grants(step("PENDING_RELEASE", "REJECTED", "2026-12-29T09:00:00Z", "person", "Not <b> now"), step("EVALUATING", "PENDING_RELEASE", "2026-12-28T09:07:00Z", "policy", "Rule 3 asks for a person"), step("INSPECTING", "EVALUATING", "2026-12-28T09:07:00Z", "system", ""), step("QUARANTINED", "INSPECTING", "2026-12-28T09:05:00Z", "system", ""), received, started),
-			[]string{"Needs approval 10:07 Rule 3 asks for a person", `Rejected by a person 29 Dec 2026, 10:00 "Not &lt;b&gt; now"`},
+			[]string{"Needs approval 28 Dec 2026, 10:07 Rule 3 asks for a person", `Rejected by a person 29 Dec 2026, 10:00 "Not &lt;b&gt; now"`},
 			[]string{"Checking policy", "Scanning", "Requested", "Withdraw file"},
 		},
 		"scanning": {
 			sub("sub_1", "INSPECTING", "data.zip", ""), grants(step("QUARANTINED", "INSPECTING", "2026-12-28T09:05:00Z", "system", ""), received, started),
-			[]string{"Received 10:04", "Scanning 10:05", "Withdraw file"}, nil,
+			[]string{"Received 28 Dec 2026, 10:04", "Scanning 28 Dec 2026, 10:05", "Withdraw file"}, nil,
 		},
 		"checking policy": {
 			sub("sub_1", "EVALUATING", "data.zip", ""), grants(step("INSPECTING", "EVALUATING", "2026-12-28T09:05:00Z", "system", ""), received, started),
-			[]string{"Checking policy 10:05", "Requested"}, []string{"Withdraw file"},
+			[]string{"Checking policy 28 Dec 2026, 10:05", "Requested"}, []string{"Withdraw file"},
 		},
 		"upload ran out": {
 			sub("sub_1", "CANCELLED", "data.zip", `,"object":null`), grants(step("RECEIVING", "CANCELLED", "2026-12-28T10:00:00Z", "system", "The upload was not complete in time."), started),
-			[]string{"Cancelled 11:00 The upload was not complete in time."}, []string{"Withdrawn", "Requested"},
+			[]string{"Cancelled 28 Dec 2026, 11:00 The upload was not complete in time."}, []string{"Withdrawn", "Requested"},
 		},
 		"nobody decided": {
 			sub("sub_1", "CANCELLED", "data.zip", ""), grants(step("PENDING_RELEASE", "CANCELLED", "2026-12-28T10:00:00Z", "system", "Nobody decided within 30 days."), received, started),
-			[]string{"Cancelled 11:00 Nobody decided within 30 days."}, []string{"Withdrawn", "Upload not completed", "Waits until"},
+			[]string{"Cancelled 28 Dec 2026, 11:00 Nobody decided within 30 days."}, []string{"Withdrawn", "Upload not completed", "Waits until"},
 		},
 		"waits for a decision": {
 			sub("sub_1", "PENDING_RELEASE", "data.zip", `,"cancelled_after":"2027-01-26T11:28:00Z"`), grants(step("EVALUATING", "PENDING_RELEASE", "2026-12-27T11:28:00Z", "policy", ""), received, started),
@@ -195,11 +195,11 @@ func TestShowFile(t *testing.T) {
 		},
 		"withdrawn": {
 			sub("sub_1", "CANCELLED", "data.zip", ""), grants(step("QUARANTINED", "CANCELLED", "2026-12-28T10:00:00Z", "person", ""), received, started),
-			[]string{"Withdrawn 11:00"}, []string{"Withdraw file"},
+			[]string{"Withdrawn 28 Dec 2026, 11:00"}, []string{"Withdraw file"},
 		},
 		"released by policy": {
 			sub("sub_1", "RELEASED", "data.zip", ""), grants(step("RELEASING", "RELEASED", "2026-12-28T09:06:00Z", "system", ""), step("EVALUATING", "RELEASING", "2026-12-28T09:05:00Z", "policy", ""), received, started),
-			[]string{"Released by policy 10:06"}, []string{"Releasing", "Requested", "Withdraw file"},
+			[]string{"Released by policy 28 Dec 2026, 10:06"}, []string{"Releasing", "Requested", "Withdraw file"},
 		},
 		"of another user": {
 			sub("sub_1", "QUARANTINED", "data.zip", `,"uploader":{"id":"usr_9","name":"Cy","source":"local"}`), grants(received, started),
@@ -255,15 +255,9 @@ func TestSize(t *testing.T) {
 }
 
 func TestAt(t *testing.T) {
-	u := &ui{Options: Options{Zone: time.UTC}}
-	a := time.Date(2026, 12, 28, 23, 59, 0, 0, time.UTC)
-	for _, c := range []struct {
-		before time.Time
-		want   string
-	}{{time.Time{}, "28 Dec 2026, 23:59"}, {a.Add(-time.Hour), "23:59"}, {a.Add(-24 * time.Hour), "28 Dec 2026, 23:59"}} {
-		if got := u.at(a, c.before); got != c.want {
-			t.Errorf("at after %v = %q, want %q", c.before, got, c.want)
-		}
+	u := &ui{Options: Options{Zone: time.FixedZone("", 3600)}}
+	if got := u.at(time.Date(2026, 12, 28, 23, 2, 0, 0, time.UTC)); got != "29 Dec 2026, 00:02" {
+		t.Error(got)
 	}
 }
 
@@ -283,17 +277,17 @@ func TestFileWaitsForScanner(t *testing.T) {
 		"first scan":         {"QUARANTINED", waits, grants(received, started), noGrants, "0a08 Waiting for scan " + starts + " Requested", false},
 		"two scanners":       {"QUARANTINED", both, grants(received, started), noGrants, "0a08 Waiting for scan clamav and yara are not ready. The scan starts automatically. Requested", false},
 		"its turn comes":     {"QUARANTINED", `,"missing_scanners":[]`, grants(received, started), noGrants, "0a08 Requested", true},
-		"new scan":           {"QUARANTINED", waits, again, noGrants, `Waiting for a new scan 11:40 "Please scan it once more" ` + starts, false},
-		"one scanner":        {"INSPECTING", waits, grants(inspecting, received, started), grants(clean, waiting), "Scanning 10:05 " + continues + " clamav Nothing found", false},
-		"the other one runs": {"INSPECTING", waits, grants(inspecting, received, started), grants(strings.Replace(waiting, `"waiting"`, `"running"`, 1), waiting), "Scanning 10:05 " + continues, true},
-		"scanning":           {"INSPECTING", "", grants(inspecting, received, started), grants(waiting), "Scanning 10:05 Requested", true},
-		"pause at first":     {"QUARANTINED", "", grants(received, started), grants(paused("2026-12-28T12:30:00Z", "null")), "0a08 Waiting for scan Next scan after 13:30 Requested", false},
-		"pause":              {"QUARANTINED", "", again, grants(paused("2026-12-28T11:00:30Z", "null")), `Waiting for a new scan 11:40 "Please scan it once more" Next scan after 12:00 Requested`, false},
-		"scanner stopped":    {"INSPECTING", "", grants(inspecting, received, started), grants(clean, paused("2026-12-28T23:10:00Z", `"The scanner stopped during the scan."`)), "Scanning 10:05 Next scan after 29 Dec 2026, 00:10 clamav Nothing found yara Trying again The scanner stopped during the scan Requested", false},
+		"new scan":           {"QUARANTINED", waits, again, noGrants, `Waiting for a new scan 28 Dec 2026, 11:40 "Please scan it once more" ` + starts, false},
+		"one scanner":        {"INSPECTING", waits, grants(inspecting, received, started), grants(clean, waiting), "Scanning 28 Dec 2026, 10:05 " + continues + " clamav Nothing found", false},
+		"the other one runs": {"INSPECTING", waits, grants(inspecting, received, started), grants(strings.Replace(waiting, `"waiting"`, `"running"`, 1), waiting), "Scanning 28 Dec 2026, 10:05 " + continues, true},
+		"scanning":           {"INSPECTING", "", grants(inspecting, received, started), grants(waiting), "Scanning 28 Dec 2026, 10:05 Requested", true},
+		"pause at first":     {"QUARANTINED", "", grants(received, started), grants(paused("2026-12-28T12:30:00Z", "null")), "0a08 Waiting for scan Next scan after 28 Dec 2026, 13:30 Requested", false},
+		"pause":              {"QUARANTINED", "", again, grants(paused("2026-12-28T11:00:30Z", "null")), `Waiting for a new scan 28 Dec 2026, 11:40 "Please scan it once more" Next scan after 28 Dec 2026, 12:00 Requested`, false},
+		"scanner stopped":    {"INSPECTING", "", grants(inspecting, received, started), grants(clean, paused("2026-12-28T23:10:00Z", `"The scanner stopped during the scan."`)), "Scanning 28 Dec 2026, 10:05 Next scan after 29 Dec 2026, 00:10 clamav Nothing found yara Trying again The scanner stopped during the scan Requested", false},
 		"no scanner, pause":  {"QUARANTINED", waits, again, grants(paused("2026-12-28T11:00:30Z", "null")), `"Please scan it once more" ` + starts + " Requested", false},
-		"another one runs":   {"INSPECTING", "", grants(inspecting, received, started), grants(strings.Replace(waiting, `"waiting"`, `"running"`, 1), paused("2026-12-28T11:00:30Z", "null")), "Scanning 10:05 Requested", true},
-		"another one waits":  {"INSPECTING", "", grants(inspecting, received, started), grants(waiting, paused("2026-12-28T11:00:30Z", "null")), "Scanning 10:05 Requested", true},
-		"in the queue":       {"INSPECTING", `,"cancelled_after":"2027-01-26T11:28:00Z"`, grants(inspecting, received, started), grants(waiting), "Scanning 10:05 Requested", true},
+		"another one runs":   {"INSPECTING", "", grants(inspecting, received, started), grants(strings.Replace(waiting, `"waiting"`, `"running"`, 1), paused("2026-12-28T11:00:30Z", "null")), "Scanning 28 Dec 2026, 10:05 Requested", true},
+		"another one waits":  {"INSPECTING", "", grants(inspecting, received, started), grants(waiting, paused("2026-12-28T11:00:30Z", "null")), "Scanning 28 Dec 2026, 10:05 Requested", true},
+		"in the queue":       {"INSPECTING", `,"cancelled_after":"2027-01-26T11:28:00Z"`, grants(inspecting, received, started), grants(waiting), "Scanning 28 Dec 2026, 10:05 Requested", true},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + sub("sub_1", c.state, "data.zip", c.rest), itsHistory: c.history, itsScans: c.scans, sameContent: noGrants})
 		w := ask(h, "GET", "/files/sub_1")

@@ -294,7 +294,7 @@ func (v *visit) released(f file) (*released, error) {
 		out.Another = releaser && out.Own && !r.Confirmable
 	}
 	if r.Status == "active" {
-		out.Where = []row{{Name: place(r.Place), State: &condition{"tick", "ok", "Since " + v.at(r.Since, time.Time{})}}}
+		out.Where = []row{{Name: place(r.Place), State: &condition{"tick", "ok", "Since " + v.at(r.Since)}}}
 	}
 	out.Revoke = (r.Status == "active" || out.Paused) && v.me.can("releases:revoke") && v.me.covers("releases:revoke", f)
 	return out, nil
@@ -308,7 +308,7 @@ func (u *ui) next(f file) []row {
 	case f.AgainUntil == nil:
 		return []row{{Name: "File", Text: "Deleted"}}
 	}
-	until := "until " + u.at(*f.AgainUntil, time.Time{})
+	until := "until " + u.at(*f.AgainUntil)
 	if f.stale(u.Now()) {
 		return []row{{Name: "Scan", Text: "Too old for a release"}, {Name: "Can be scanned again", Text: until}}
 	}
@@ -329,7 +329,7 @@ func (v *visit) earlierReleases(f file, waits bool) (rows []row, err error) {
 		if r.ID == *f.ReleaseID && !waits {
 			continue
 		}
-		by, until := "policy", "until "+v.at(r.Ends, time.Time{})+", "
+		by, until := "policy", "until "+v.at(r.Ends)+", "
 		if r.By != nil {
 			by = strings.Replace(v.me.call(*r.By), "You", "you", 1)
 		}
@@ -337,7 +337,7 @@ func (v *visit) earlierReleases(f file, waits bool) (rows []row, err error) {
 			until = ""
 		}
 		rows = append(rows, row{
-			Name: v.at(r.Since, time.Time{}), Text: r.Audience.names(f, f.Uploader.ID == v.me.ID),
+			Name: v.at(r.Since), Text: r.Audience.names(f, f.Uploader.ID == v.me.ID),
 			Small: "Released by " + by + ", " + until + r.downloaded(),
 		})
 		if r.Reason != "" {

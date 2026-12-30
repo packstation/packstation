@@ -41,10 +41,10 @@ func TestExpiredFile(t *testing.T) {
 		"scan too old":       {"", expired(tooOld), []string{"Scan Too old for a release Can be scanned again until 4 Jan 2027, 11:00 Scan again Reject"}, []string{"Release Again", "Can be released"}},
 		"deleted":            {"", expired(`,"release_again_until":null`), []string{"File Deleted"}, []string{"Release Again", "Scan again", "Reject", "Can be"}},
 		"suspicious":         {"", expired(evaluated("evl_1", "suspicious", "policy-17")), []string{"Release Anyway Reject"}, nil},
-		"own":                {"", expired(`,"own_upload":true`), []string{"11:00 Only someone else can release your file again Reject"}, []string{"Release Again"}},
-		"old provider":       {"", expired(`,"own_upload":true,"own_upload_reason":"source_not_in_use"`), []string{"11:00 Only someone with the role Own uploads can release this file again Reject"}, []string{"Release Again", "your file"}},
-		"same address":       {"", expired(`,"own_upload":true,"own_upload_reason":"same_address"`), []string{"11:00 It belongs to an account with your email address, so someone else has to release this file again Reject"}, []string{"Release Again", "your file"}},
-		"no address":         {"", expired(`,"own_upload":true,"own_upload_reason":"no_address"`), []string{"11:00 An email address is missing for the uploader or for you, so someone else has to release this file again Reject"}, []string{"Release Again", "your file"}},
+		"own":                {"", expired(`,"own_upload":true`), []string{"until 4 Jan 2027, 11:00 Only someone else can release your file again Reject"}, []string{"Release Again"}},
+		"old provider":       {"", expired(`,"own_upload":true,"own_upload_reason":"source_not_in_use"`), []string{"until 4 Jan 2027, 11:00 Only someone with the role Own uploads can release this file again Reject"}, []string{"Release Again", "your file"}},
+		"same address":       {"", expired(`,"own_upload":true,"own_upload_reason":"same_address"`), []string{"until 4 Jan 2027, 11:00 It belongs to an account with your email address, so someone else has to release this file again Reject"}, []string{"Release Again", "your file"}},
+		"no address":         {"", expired(`,"own_upload":true,"own_upload_reason":"no_address"`), []string{"until 4 Jan 2027, 11:00 An email address is missing for the uploader or for you, so someone else has to release this file again Reject"}, []string{"Release Again", "your file"}},
 		"only release":       {may(`,"submissions:release"`), "", []string{"Release Again"}, []string{"Reject", "Scan again"}},
 		"only reject":        {may(`,"submissions:reject"`), "", []string{"Reject"}, []string{"Release Again", "Scan again"}},
 		"only scan":          {may(`,"submissions:retry"`), expired(tooOld), []string{"Scan again"}, []string{"Release Again", "Reject"}},
@@ -172,7 +172,7 @@ func TestEarlierReleases(t *testing.T) {
 	if n := strings.Count(page, "Released by"); n != 2 { // each release once
 		t.Errorf("%d releases on the page: %s", n, page)
 	}
-	has(t, "expired", page, "Released by you 12:00 Expired 12:30 For")
+	has(t, "expired", page, "Released by you 28 Dec 2026, 12:00 Expired 28 Dec 2026, 12:30 For")
 
 	// While the file waits for the next release, both are earlier ones.
 	answers[oneFile] = "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", itsRelease+askedFor+notOwn)
