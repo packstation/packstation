@@ -43,9 +43,10 @@ if (question) {
   });
 }
 
-// While Packstation works on a file, the page keeps up with it.
+// While Packstation works on a file or will do so later, the page keeps up with it.
 const live = [...document.querySelectorAll('[data-live]')];
-if (live.some((part) => part.querySelector('.busy'))) {
+const working = () => live.some((part) => part.querySelector('.busy, .soon'));
+if (working()) {
   // The answer to a form has the address of the form. Asking there again would send it again.
   const page = live[0].dataset.live || location.href.split('#')[0], first = 2000, longest = 15000;
   const said = document.createElement('p');
@@ -73,7 +74,7 @@ if (live.some((part) => part.querySelector('.busy'))) {
     // Another page, such as the sign-in or an error, or a new form, which needs its scripts: the browser opens it anew.
     if (parts.length !== live.length || changed && parts.some((part) => part.querySelector('form'))) { location.replace(page); return false; }
     if (changed) { show(parts); shown = now; pause = first; }
-    return live.some((part) => part.querySelector('.busy'));
+    return working();
   };
   const look = async () => {
     timer = clearTimeout(timer);

@@ -147,16 +147,17 @@ func (f file) open() bool {
 	return slices.Contains([]string{"RECEIVING", "QUARANTINED", "INSPECTING", "INSPECTION_FAILED", "PENDING_RELEASE"}, f.State)
 }
 
-// idle reports whether the file waits for a scanner and no other one scans it.
+// idle reports whether nothing scans the file until a scanner is ready or a pause has ended.
 func (f file) idle(scans []scan) bool {
-	return f.Waits && !slices.ContainsFunc(scans, func(s scan) bool { return s.Status == "running" })
+	return !nextScan(scans).IsZero() || f.Waits && !slices.ContainsFunc(scans, func(s scan) bool { return s.Status == "running" })
 }
 
 func (f file) Condition() condition { return stateOf(f.State) }
 
 var pausedState = condition{"warn", "wait", "Paused after a restore"}
 
-// stateOf names a state. The icon busy is for those in which Packstation itself has to do the next step.
+// stateOf names a state. The icon busy is for those in which Packstation itself has to do the next step. While it cannot
+// do it yet, the icon is soon, which looks like a clock. With both, the page updates.
 func stateOf(state string) condition {
 	c, ok := map[string]condition{
 		"RECEIVING":         {"upload", "", "Uploading"},
@@ -266,7 +267,7 @@ type answered struct{ Label, Value string } // no value: no answer
 
 type filePage struct {
 	file
-	Idle     bool // it waits for a scanner, and nothing else scans it
+	Idle     bool // nothing scans it for now
 	Mine     bool
 	Received bool // opened in the list Received
 	Stops    []stop
@@ -303,7 +304,7 @@ func (p filePage) Condition() condition {
 	}
 	c := p.file.Condition()
 	if p.Idle {
-		c.Icon = "clock"
+		c.Icon = "soon"
 	}
 	return c
 }
@@ -536,6 +537,8 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 		}
 	}
 	const noScanner = "No scanner is ready. The scan starts automatically."
+	next := nextScan(running)
+	pause := "Next scan after " + u.at(next, u.Now())
 	var stops []stop
 	var before time.Time
 	var decided change // who started the release
@@ -571,6 +574,8 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 				s.Rows = progress(running)
 				if f.Waits {
 					s.Text = noScanner
+				} else if !next.IsZero() {
+					s.Text = pause
 				}
 			}
 		case "INSPECTION_FAILED":
@@ -604,6 +609,8 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 				s.Rows = progress(running)
 				if f.Waits {
 					s.Text = "A scanner is not ready. The scan continues automatically."
+				} else if !next.IsZero() {
+					s.Text = pause
 				}
 			} else {
 				s.Head.Text, s.Said, s.Text = "Copying and checking the copy", "", ""
@@ -639,14 +646,18 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 		s.Time, before = u.at(c.At, before), c.At
 		stops = append(stops, s)
 	}
-	if f.Waits && f.State == "QUARANTINED" && len(stops) > 0 && stops[len(stops)-1].Digest != "" { // the first scan has no step yet
-		stops = append(stops, stop{Head: stateOf(f.State), Text: noScanner})
+	if f.State == "QUARANTINED" && f.idle(scans) && len(stops) > 0 && stops[len(stops)-1].Digest != "" { // the first scan has no step yet
+		s := stop{Head: stateOf(f.State), Text: pause}
+		if f.Waits {
+			s.Text = noScanner
+		}
+		stops = append(stops, s)
 	}
 	if (f.State == "REJECTED" || f.State == "CANCELLED") && f.Object != nil && f.Object.DeletedAt != nil { // others can have a copy in the release store
 		stops = append(stops, stop{Head: condition{"bin", "", "File deleted"}, Time: u.at(*f.Object.DeletedAt, before)})
 	}
 	if f.idle(scans) && len(stops) > 0 {
-		stops[len(stops)-1].Head.Icon = "clock"
+		stops[len(stops)-1].Head.Icon = "soon"
 	}
 	return stops
 }

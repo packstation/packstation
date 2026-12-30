@@ -97,7 +97,13 @@ func TestReleaseForm(t *testing.T) {
 				}
 			}
 			h, _, log := newUI(t, answers)
-			has(t, "page", text(ask(h, "GET", "/files/sub_1")), c.page)
+			page := text(ask(h, "GET", "/files/sub_1"))
+			has(t, "page", page, c.page)
+			if strings.Contains(c.file, "u202e") {
+				has(t, "head", page, "State Waiting for release Name Misleading name Uploaded by")
+			} else {
+				hasNot(t, "head", page, "Misleading name")
+			}
 			w := ask(h, "GET", "/files/sub_1?release")
 			if log.Len() > 0 {
 				t.Fatal(log)

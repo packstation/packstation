@@ -12,12 +12,13 @@ import (
 
 // scan is one scan by one scanner.
 type scan struct {
-	Scanner   string    `json:"scanner"`
-	Status    string    `json:"status"` // waiting, running, finished, failed or cancelled
-	Attempts  int       `json:"attempts"`
-	Error     string    `json:"error"` // of the last attempt
-	Result    *result   `json:"evidence"`
-	CreatedAt time.Time `json:"created_at"`
+	Scanner   string     `json:"scanner"`
+	Status    string     `json:"status"` // waiting, running, finished, failed or cancelled
+	Attempts  int        `json:"attempts"`
+	Error     string     `json:"error"` // of the last attempt
+	Result    *result    `json:"evidence"`
+	CreatedAt time.Time  `json:"created_at"`
+	Next      *time.Time `json:"next_attempt_at"` // only while it has to wait
 }
 
 type result struct {
@@ -156,9 +157,12 @@ func (s scan) row(name, at string) row {
 		found, moreFound := few(s.findings())
 		parts, r.More = append(parts, gaps, found), slices.Concat(moreGaps, moreFound)
 	} else if s.Error != "" {
-		attempts := "1 attempt"
-		if s.Attempts != 1 {
-			attempts = strconv.Itoa(s.Attempts) + " attempts"
+		attempts := strconv.Itoa(s.Attempts) + " attempts"
+		switch s.Attempts {
+		case 0: // the scanner stopped, which is not an attempt
+			attempts = ""
+		case 1:
+			attempts = "1 attempt"
 		}
 		parts = append(parts, strings.TrimSuffix(visible(s.Error), "."), attempts)
 	}
@@ -184,6 +188,19 @@ func splitScans(f file, scans []scan) (done, running []scan) {
 		return nil, scans
 	}
 	return scans[i:], scans[:i]
+}
+
+// nextScan is when the next scan can start. It is zero if one runs already or can start now.
+func nextScan(scans []scan) (next time.Time) {
+	for _, s := range scans {
+		switch {
+		case s.Status == "running", s.Status == "waiting" && s.Next == nil:
+			return time.Time{}
+		case s.Status == "waiting" && (next.IsZero() || s.Next.Before(next)):
+			next = *s.Next
+		}
+	}
+	return next
 }
 
 // progress is what is worth showing while a file is scanned: results that are there already, and attempts that failed.

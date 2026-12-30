@@ -15,7 +15,7 @@ Select a file to see its history: the answers given at the upload, its SHA-256, 
 
 **For** shows the audience you requested. After the release, it shows who can download the file: you, groups, and the number of other people. Releasers also see the names of these people, and the number of downloads.
 
-While Packstation scans, checks or copies a file, a spinner is shown next to the state, and the page updates automatically.
+While Packstation scans, checks or copies a file, a spinner is shown next to the state, and the page updates automatically. While the file has to wait for its next scan, a clock is shown instead, and the page still updates.
 
 ## States
 
@@ -74,7 +74,7 @@ A file in the state Scan incomplete stays there until you scan it again or withd
 
 Select **Scan again** on the page of the file, or in [Shipments](release-queue.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file that a scanner found suspicious.
 
-If the scanner [stopped](workers.md#start-a-worker) while it scanned the file, the new scan starts after a pause of up to 20 minutes.
+If the scanner [stopped](workers.md#start-a-worker) while it scanned the file, the new scan starts after a pause of up to 20 minutes. The page of the file shows when.
 
 If the server log shows that a file in quarantine is missing, first check that its volume is mounted and that the [storage settings](configuration.md#storage) are right.
 
