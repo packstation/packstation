@@ -3338,6 +3338,18 @@ components:
       examples: [K7QF-2M9X-PL4T-W3HD-6RVB-NC5S-JYGA]
     SecondFactorCode: {type: string, minLength: 6, maxLength: 16, description: The 6 digits of the authenticator app. Spaces are ignored. A code works once., examples: ["492039"]}
 
+    ResponsibleUser:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          properties:
+            inactive:
+              type: boolean
+              const: true
+              description: |
+                This user is blocked, or was missing, disabled or expired in the LDAP directory at the last check. They may still know a token of the account, so replace its tokens.
+
+                Without this field, the user isn't known to be inactive. Packstation doesn't know which users an identity provider has disabled.
     ServiceAccount:
       type: object
       required: [id, name, source, description, responsible, disabled, blocked, created_at, last_used_at, next_expiry, waiting_for_confirmation]
@@ -3355,7 +3367,7 @@ components:
               items: {$ref: "#/components/schemas/Group"}
             users:
               type: array
-              items: {$ref: "#/components/schemas/User"}
+              items: {$ref: "#/components/schemas/ResponsibleUser"}
         disabled: {type: boolean, description: An admin has turned the account off}
         blocked: {type: boolean, description: "The account is blocked, see `updateUser`"}
         created_at: {type: string, format: date-time}

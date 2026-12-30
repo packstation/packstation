@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"strings"
 	"testing"
@@ -43,18 +45,25 @@ func TestCondition(t *testing.T) {
 		return &v
 	}
 	far, today := at("2027-03-01T00:00:00Z"), at("2026-12-28T10:00:00Z")
+	left := func(a account) account {
+		if err := json.Unmarshal([]byte(`{"responsible":{"users":[{"id":"u-1","name":"Bo"},{"id":"u-2","name":"Ada","inactive":true}]}}`), &a); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
 	for want, a := range map[string]account{
-		"":                       {LastUsed: today, NextExpiry: far},
-		"Blocked":                {Blocked: true, Disabled: true},
-		"Turned off":             {Disabled: true, NextExpiry: far, Waiting: true},
-		"No token":               {LastUsed: today},
-		"Not confirmed":          {Waiting: true},
-		"Token ends today":       {LastUsed: today, NextExpiry: at("2026-12-28T23:00:00Z")}, // midnight in Berlin
-		"Token ends tomorrow":    {LastUsed: today, NextExpiry: at("2026-12-29T23:00:00Z")},
-		"Token ends in 14 days":  {LastUsed: today, NextExpiry: at("2027-01-11T23:00:00Z")},
-		"Not used for 90 days":   {LastUsed: at("2026-09-29T12:00:00Z"), NextExpiry: far},
-		"Not used for 100 days":  {CreatedAt: *at("2026-09-19T12:00:00Z"), NextExpiry: far},
-		"Not used for 1000 days": {CreatedAt: *at("2024-04-02T12:00:00Z"), NextExpiry: at("2027-01-12T23:00:00Z")},
+		"":                               {LastUsed: today, NextExpiry: far},
+		"Blocked":                        left(account{Blocked: true, Disabled: true, NextExpiry: far}),
+		"Turned off":                     left(account{Disabled: true, NextExpiry: far, Waiting: true}),
+		"No token":                       left(account{LastUsed: today}),
+		"Not confirmed":                  left(account{Waiting: true, NextExpiry: far}),
+		"Responsible user can't sign in": left(account{LastUsed: today, NextExpiry: at("2026-12-28T23:00:00Z")}),
+		"Token ends today":               {LastUsed: today, NextExpiry: at("2026-12-28T23:00:00Z")}, // midnight in Berlin
+		"Token ends tomorrow":            {LastUsed: today, NextExpiry: at("2026-12-29T23:00:00Z")},
+		"Token ends in 14 days":          {LastUsed: today, NextExpiry: at("2027-01-11T23:00:00Z")},
+		"Not used for 90 days":           {LastUsed: at("2026-09-29T12:00:00Z"), NextExpiry: far},
+		"Not used for 100 days":          {CreatedAt: *at("2026-09-19T12:00:00Z"), NextExpiry: far},
+		"Not used for 1000 days":         {CreatedAt: *at("2024-04-02T12:00:00Z"), NextExpiry: at("2027-01-12T23:00:00Z")},
 	} {
 		got := ""
 		if c := u.condition(a); c != nil {
@@ -192,6 +201,29 @@ func TestShowAccount(t *testing.T) {
 	h, _, _ = newUI(t, answers)
 	has(t, "unblock, turned off", text(ask(h, "GET", accountPath+"?unblock")), "Unblock ci? Its tokens still do not work, because the account is turned off")
 	has(t, "turn on, blocked", text(ask(h, "GET", accountPath+"?on")), "Turn on ci? Its tokens still do not work, because the account is blocked")
+}
+
+// A responsible user who has left can still know a token.
+func TestAccountOfSomebodyWhoLeft(t *testing.T) {
+	const hint = "can't sign in any more, but may still have a token"
+	ada := `"users":[{"id":"u-1","name":"Ada","source":"https://sso","inactive":true}`
+	for name, c := range map[string]struct{ users, rest, want string }{
+		"one of two":                   {ada + `,{"id":"u-2","name":"Bo","source":"https://sso"}]`, "", "Ada " + hint},
+		"two":                          {ada + `,{"id":"u-2","name":"Bo\u202e","source":"https://sso","inactive":true}]`, "", "Ada and Bo[U+202E] " + hint},
+		"no valid token":               {ada + "]", `,"next_expiry":null`, ""},
+		"turned off":                   {ada + "]", `,"disabled":true`, ""},
+		"blocked":                      {ada + "]", `,"blocked":true`, ""},
+		"somebody else after a change": {`"users":[{"id":"u-2","name":"Bo","source":"https://sso"}]`, "", ""},
+	} {
+		account := acc("usr_1", "ci", `,"responsible":{"groups":[],`+c.users+`}`+c.rest)
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + account, listIssued: noGrants, itsAccess: `200 {"user":{"id":"usr_1","name":"ci","source":"service"},"grants":[]}`})
+		page := html.UnescapeString(text(ask(h, "GET", accountPath)))
+		if c.want == "" {
+			hasNot(t, name, page, "sign in any more")
+		} else {
+			has(t, name, page, c.want)
+		}
+	}
 }
 
 func TestCreateToken(t *testing.T) {

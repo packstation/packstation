@@ -17,8 +17,11 @@ type account struct {
 	person
 	Description string `json:"description"`
 	Responsible struct {
-		Groups []group  `json:"groups"`
-		Users  []person `json:"users"`
+		Groups []group `json:"groups"`
+		Users  []struct {
+			person
+			Inactive bool `json:"inactive"`
+		} `json:"users"`
 	} `json:"responsible"`
 	Disabled   bool       `json:"disabled"`
 	Blocked    bool       `json:"blocked"`
@@ -42,6 +45,17 @@ func (a account) ResponsibleNames() string {
 	return list(names)
 }
 
+// Left names the responsible users who can't sign in any more. While a token is valid, they can still use it.
+func (a account) Left() string {
+	var names []string
+	for _, p := range a.Responsible.Users {
+		if p.Inactive && a.NextExpiry != nil {
+			names = append(names, p.Full())
+		}
+	}
+	return list(names)
+}
+
 const (
 	soon   = 14 // days before the end of a token at which the pages point to it
 	unused = 90 // days after which an account may not be needed any more
@@ -60,6 +74,8 @@ func (u *ui) condition(a account) *condition {
 		return &condition{"warn", "wait", "Not confirmed"}
 	case a.NextExpiry == nil:
 		return &condition{"minus", "closed", "No token"}
+	case a.Left() != "":
+		return &condition{"warn", "wait", "Responsible user can't sign in"}
 	}
 	switch days := u.daysTo(*a.NextExpiry); {
 	case days < 1:

@@ -326,6 +326,59 @@ func TestManyServiceAccountsAndTokens(t *testing.T) {
 	}
 }
 
+// An account shows which responsible users are known not to get in any more. Nothing else shows it.
+func TestInactiveResponsibleUser(t *testing.T) {
+	h, db := newAPI(t)
+	ann, _ := withDirectory(t, db, &ldap{}, access.Provider{Issuer: "i"})
+	ada := text(call(t, h, "ada:staff", "GET", "/api/v1/me", ""), "id")
+	a := call(t, h, admin, "POST", services, fmt.Sprintf(`{"name":"robot","responsible":{"users":[%q,%q]}}`, ada, ann))
+	if expect(t, "create", a, 201, ""); t.Failed() {
+		return
+	}
+	account := services + "/" + text(a, "id")
+	inactive := func(account map[string]any) string {
+		var names []string
+		for _, u := range account["responsible"].(map[string]any)["users"].([]any) {
+			u := u.(map[string]any)
+			if value, ok := u["inactive"]; ok {
+				names = append(names, fmt.Sprint(u["id"], " ", value))
+			}
+		}
+		return strings.Join(names, ", ")
+	}
+	check := func(what, want string) {
+		t.Helper()
+		one, list := call(t, h, admin, "GET", account, ""), call(t, h, admin, "GET", services, "")
+		if expect(t, what, one, 200, ""); inactive(one.body) != want || inactive(list.items()[0].(map[string]any)) != want {
+			t.Errorf("%s: want %q, got %s and in the list %s", what, want, one.Body, list.Body)
+		}
+	}
+	check("nobody was asked about ann yet", "")
+	for state, want := range map[string]string{"active": "", "must_change": "", "not_found": ann + " true", "disabled": ann + " true", "expired": ann + " true"} {
+		if _, err := db.Exec(t.Context(), "INSERT INTO directory_users (user_id, looked_at, state) VALUES ($1, now(), $2) ON CONFLICT (user_id) DO UPDATE SET state = excluded.state", ann, state); err != nil {
+			t.Fatal(err)
+		}
+		check(state, want)
+	}
+	if _, err := db.Exec(t.Context(), "UPDATE directory_users SET state = 'disabled'"); err != nil {
+		t.Fatal(err)
+	}
+	grant := call(t, h, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":"releaser","group":"staff","uploads_from":{"users":[%q]}}`, ann))
+	expect(t, "grant", grant, 201, "")
+	for _, other := range []string{"/api/v1/grants", account + "/confirmation"} {
+		if got := call(t, h, admin, "GET", other, "").Body.String(); !strings.Contains(got, ann) || strings.Contains(got, "inactive") {
+			t.Errorf("%s: %s", other, got)
+		}
+	}
+
+	expect(t, "another user", call(t, h, admin, "PATCH", account, fmt.Sprintf(`{"responsible":{"users":[%q]}}`, ada)), 200, "")
+	check("ann is not responsible any more", "")
+	expect(t, "block ada", call(t, h, admin, "PATCH", "/api/v1/users/"+ada, block), 200, "")
+	check("blocked", ada+" true")
+	expect(t, "unblock ada", call(t, h, admin, "PATCH", "/api/v1/users/"+ada, unblock), 200, "")
+	check("unblocked", "")
+}
+
 func TestResponsibleGroupIsInUse(t *testing.T) {
 	h, db := newAPI(t)
 	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return policy.Init(t.Context(), tx, operator) }); err != nil {
