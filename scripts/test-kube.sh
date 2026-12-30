@@ -124,6 +124,32 @@ ready
 kube central
 ready
 echo "ok    central starts at the first try, also after a change"
+
+# An upload that needs longer than the 10 seconds that Podman gives a container
+head -c 32000000 /dev/zero >"$dir/slow"
+upload=$(curl -fsS -H "Authorization: Bearer $(token uma)" -H 'Content-Type: application/json' "$url/api/v1/submissions" -d '{"filename": "slow"}' |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+curl -sS --limit-rate 1600k -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $(token uma)" -H 'Content-Type: application/octet-stream' \
+  -T "$dir/slow" "$url/api/v1/submissions/$upload/content" >"$dir/code" 2>"$dir/out" & slow=$!
+sleep 2
+kube central
+wait "$slow" || true
+[ "$(cat "$dir/code")" = 200 ] || fail "an upload during play.sh central ends with $(cat "$dir/code" "$dir/out")"
+ready
+echo "ok    play.sh central waits for a running upload"
+
+sed 's/args: \[migrate\]/args: [no-such-command]/' ../deploy/kube/migrate.yaml >kube/migrate.yaml
+! kube central 2>"$dir/out" || fail "play.sh central has the exit code 0, but migrate fails"
+grep -q 'no-such-command' "$dir/out" || fail "play.sh central with a migrate that fails says: $(cat "$dir/out")"
+rm kube/migrate.yaml
+answers
+echo "ok    central goes on if the new version cannot prepare the database"
+
+started() { podman inspect -f '{{.State.StartedAt}}' "$(container central)"; }
+before=$(started)
+! PACKSTATION_IMAGE=localhost/no-such-image:1 kube central 2>"$dir/out" || fail "play.sh central has the exit code 0, but the image is missing"
+[ "$(started)" = "$before" ] || fail "play.sh central stops the server before it has the new image"
+echo "ok    central is not stopped if the new image is missing"
 [ "$(open_on 9443)" = "$other" ] || fail "without PLAY_CENTRAL_OPTIONS, port 9443 is open on $(open_on 9443), and before the test on ${other:-none}"
 
 # After a restart of the host, podman-restart.service starts everything at once. The order can be the wrong one.
