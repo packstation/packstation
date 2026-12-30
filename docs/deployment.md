@@ -57,6 +57,30 @@ A client has 60 seconds to receive a response, not counting downloads. Then the 
 
 With Compose and `podman kube play`, nginx also [limits the requests of each address](compose.md#limits-of-nginx).
 
+## Sizing
+
+Measured with 500 users working at the same time, in a company with 10,000 users and 2.5 million files:
+
+| PostgreSQL | 4 GB of memory | 2 GB of memory |
+|---|---|---|
+| **Shipments**, half of the requests take less than | 0.2 s | 1.0 s |
+| **Shipments**, 95 of 100 requests take less than | 0.2 s | 2.3 s |
+| Processors in use | 2.3 | 4.4 |
+| Size of the database | 19 GB | 19 GB |
+
+For this size, give PostgreSQL 4 GB of memory and 4 processors:
+
+```ini
+shared_buffers = 512MB
+effective_cache_size = 1500MB
+```
+
+The database of Docker Compose has 1 GB and 2 processors. It is for small sites and trials.
+
+For about 10 seconds after a restart of PostgreSQL, pages load slowly.
+
+These numbers are for reading pages, without uploads and scans at the same time. They don't apply to slower disks or many more files, so test with your own numbers. For workers, see [Files at the same time](workers.md#files-at-the-same-time).
+
 ## Before production
 
 - [ ] `ui.publicUrl` has the right host name, and the certificate is valid for it.
