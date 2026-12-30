@@ -91,6 +91,46 @@ func TestGiveRole(t *testing.T) {
 	}
 }
 
+// Back leads to the page with the link to the form, also after a mistake. Only a role, user or group can be named.
+func TestGiveRoleBack(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{
+		"GET /api/v1/me": anAdmin, listGrants: noGrants,
+		"GET /api/v1/users/usr_1/access": `200 {"user":{"id":"usr_1","name":"Uma"},"grants":[]}`,
+		"GET /api/v1/users/usr_5/access": `200 {"user":{"id":"usr_5","name":"build-server","source":"service"},"grants":[]}`,
+		"GET /api/v1/users/usr_9/access": `404 {"code":"not_found","message":"x"}`,
+		"GET /api/v1/groups/grp_1":       `200 {"id":"grp_1","name":"ops","display_name":"Ops","kind":"external"}`,
+	})
+	for _, tt := range []struct{ query, of, address, name string }{
+		{"?user=usr_1", "user:usr_1", "/access/users/usr_1", "Uma"},
+		{"?user=usr_5", "user:usr_5", "/access/accounts/usr_5", "build-server"},
+		{"?group=grp_1", "group:grp_1", "/access/groups/grp_1", "Ops"},
+		{"?role=auditor", "auditor", "/access/roles/auditor", "Auditor"},
+		{"", "", "/access", "Roles"},
+	} {
+		has := func(when, page string) {
+			t.Helper()
+			for _, want := range []string{`<a class="back" href="` + tt.address + `">`, "</svg>" + tt.name + "</a>", `<a class="btn" href="` + tt.address + `">Back</a>`} {
+				if !strings.Contains(page, want) {
+					t.Errorf("%q %s: no %s", tt.query, when, want)
+				}
+			}
+			if tt.of != "" && !strings.Contains(page, `name="of" value="`+tt.of+`"`) {
+				t.Errorf("%q %s: the form does not keep %q", tt.query, when, tt.of)
+			}
+		}
+		has("opened", ask(h, "GET", "/access/new"+tt.query).Body.String())
+		has("after a mistake", send(h, "/access/new", url.Values{"of": {tt.of}}).Body.String())
+	}
+	for _, of := range []string{"user:usr_9", "user:", "group:", "https://example.org", "user:https://example.org", "//example.org", "user://example.org", "javascript:alert(1)", "user:javascript:alert(1)", "group:../../policy", "self_release"} {
+		if w := send(h, "/access/new", url.Values{"of": {of}}); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `<a class="btn" href="/access">Back</a>`) {
+			t.Errorf("%q: %d, Back does not lead to Roles", of, w.Code)
+		}
+		if page := ask(h, "GET", "/access/new?of="+url.QueryEscape(of)+"&back="+url.QueryEscape(of)).Body.String(); !strings.Contains(page, `<a class="back" href="/access">`) {
+			t.Errorf("%q in the address: Back does not lead to Roles", of)
+		}
+	}
+}
+
 func TestGiveRoleMistakes(t *testing.T) {
 	const twins = `200 {"items":[{"id":"u-1","name":"Alex"},{"id":"u-2","name":"Alex","source":"local"}]}`
 	for name, tt := range map[string]struct{ form, want string }{

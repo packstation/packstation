@@ -2,8 +2,8 @@
 
 Open **My Parcels** to see your files. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
-- **Received** lists the files that were released to you or to one of your groups. You can [download](downloads.md) them there. This does not need a role.
 - **Sent** lists the files you uploaded, with their state and audience. Requires the `submitter` role.
+- **Received** lists the files that were released to you or to one of your groups. You can [download](downloads.md) them there. This does not need a role.
 
 A file that you uploaded and that was released to you is in both lists.
 

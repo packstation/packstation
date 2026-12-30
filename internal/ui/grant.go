@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"net/url"
@@ -15,9 +16,9 @@ type grantForm struct {
 	User             bool // the role is for a user and not for a group
 	Groups, Users    picker
 	Role             string
-	Of               string // the role whose page has the link to this form
-	Own              bool   // can release own uploads too
-	Auto             bool   // can allow automatic releases too
+	Of               origin
+	Own              bool // can release own uploads too
+	Auto             bool // can allow automatic releases too
 	Limited          bool
 	From             picker
 	Until            string
@@ -27,6 +28,9 @@ type grantForm struct {
 	Problem, Details string // what the API says about the whole form
 	Again            bool   // the role is saved and only the rest is missing
 }
+
+// origin is the page with the link to this form: a role, or a user or group. Without one, it is Roles.
+type origin struct{ ID, Name, Address string } // ID is "auditor", "user:ID" or "group:ID"
 
 // Mistake is one line of the summary, with a link to the field.
 type Mistake struct{ Field, Text string }
@@ -60,19 +64,58 @@ func (u *ui) newGrantForm() *grantForm {
 	return f
 }
 
-// Back is the page with the link to this form.
-func (f *grantForm) Back() string {
-	if f.Of == "" {
-		return "/access"
+func (f *grantForm) Back() string     { return cmp.Or(f.Of.Address, "/access") }
+func (f *grantForm) BackName() string { return cmp.Or(f.Of.Name, "Roles") }
+
+func (f *grantForm) fromRole(id string) {
+	if at := slices.IndexFunc(f.Roles, func(r role) bool { return r.ID == id }); at >= 0 {
+		f.Of = origin{id, f.Roles[at].Name, f.Roles[at].Address()}
 	}
-	return roleAddress(f.Of)
 }
 
-func (f *grantForm) BackName() string {
-	if at := slices.IndexFunc(f.Roles, func(r role) bool { return r.ID == f.Of }); at >= 0 {
-		return f.Roles[at].Name
+func (f *grantForm) fromUser(p person) {
+	f.Of = origin{"user:" + p.ID, visible(p.Name), userAddress(p.ID)}
+	if p.Source.ID == service {
+		f.Of.Address = account{ID: p.ID}.Address()
 	}
-	return "Roles"
+}
+
+func (f *grantForm) fromGroup(g group) {
+	if at := g.Address(); at != "" {
+		f.Of = origin{"group:" + g.ID, g.title(), at}
+	}
+}
+
+// drawGrantForm shows the form. After a mistake, only the ID of the page with the link is known.
+func (u *ui) drawGrantForm(v *visit, status int, f *grantForm) error {
+	if kind, id, _ := strings.Cut(f.Of.ID, ":"); id != "" && f.Of.Name == "" {
+		f.Of = origin{} // the user or group may be gone
+		switch kind {
+		case "user":
+			if p, err := v.userWithAccess(id); err == nil {
+				f.fromUser(p)
+			}
+		case "group":
+			if g, err := v.knownGroup(id); err == nil {
+				f.fromGroup(g.group)
+			}
+		}
+	}
+	return v.show(status, "grant", "Assign Role", f)
+}
+
+func (v *visit) userWithAccess(id string) (person, error) {
+	var access struct {
+		User person `json:"user"`
+	}
+	err := v.call(http.MethodGet, "/api/v1/users/"+url.PathEscape(id)+"/access", nil, &access)
+	return access.User, err
+}
+
+func (v *visit) knownGroup(id string) (knownGroup, error) {
+	var g knownGroup
+	err := v.call(http.MethodGet, "/api/v1/groups/"+url.PathEscape(id), nil, &g)
+	return g, err
 }
 
 // assignable lists the roles to choose from, those with the fewest rights first. The extra rights are no roles.
@@ -114,24 +157,23 @@ func (u *ui) showGrantForm(v *visit) error {
 	}
 	f := u.newGrantForm()
 	if id := v.r.URL.Query().Get("user"); id != "" { // the link on the page of a user
-		var access struct {
-			User person `json:"user"`
-		}
-		if err := v.call(http.MethodGet, "/api/v1/users/"+url.PathEscape(id)+"/access", nil, &access); err != nil {
+		p, err := v.userWithAccess(id)
+		if err != nil {
 			return err
 		}
 		grants, err := v.grants()
 		if err != nil {
 			return err
 		}
-		e := entry{ID: access.User.ID, Title: visible(access.User.Name), Source: access.User.Source}
+		e := entry{ID: p.ID, Title: visible(p.Name), Source: p.Source}
+		f.fromUser(p)
 		u.markOwn(&e, grants)
 		f.User, f.Users.Chosen, f.Own = true, []entry{e}, e.Own != ""
 		f.Auto = e.Auto != ""
 	}
 	if id := v.r.URL.Query().Get("group"); id != "" { // the link on the page of a group
-		var g knownGroup
-		if err := v.call(http.MethodGet, "/api/v1/groups/"+url.PathEscape(id), nil, &g); err != nil {
+		g, err := v.knownGroup(id)
+		if err != nil {
 			return err
 		}
 		grants, err := v.grants()
@@ -139,14 +181,16 @@ func (u *ui) showGrantForm(v *visit) error {
 			return err
 		}
 		e := entry{Group: true, ID: g.Name, Title: g.title()}
+		f.fromGroup(g.group)
 		u.markOwn(&e, grants)
 		f.User, f.Groups.Chosen, f.Own = false, []entry{e}, e.Own != ""
 		f.Auto = e.Auto != ""
 	}
 	if id := v.r.URL.Query().Get("role"); slices.ContainsFunc(f.Roles, func(r role) bool { return r.ID == id }) { // the link on the page of a role
-		f.Role, f.Of = id, id
+		f.Role = id
+		f.fromRole(id)
 	}
-	return v.show(http.StatusOK, "grant", "Assign Role", f)
+	return u.drawGrantForm(v, http.StatusOK, f)
 }
 
 type grantRequest struct {
@@ -169,9 +213,8 @@ func (u *ui) giveRole(v *visit) error {
 	}
 	f := u.newGrantForm()
 	f.User, f.Role, f.Until = in.Get("kind") == "user", in.Get("role"), in.Get("until")
-	if of := in.Get("of"); slices.ContainsFunc(f.Roles, func(r role) bool { return r.ID == of }) {
-		f.Of = of
-	}
+	f.Of.ID = in.Get("of")
+	f.fromRole(f.Of.ID)
 	f.Limited = f.Role == "releaser" && in.Get("limit") == "some"
 	f.Own = slices.Contains(in["own"], f.Role) && (f.Role == "releaser" || f.Role == "admin")
 	f.Auto = in.Get("auto") == f.Role && f.Role == "security_officer"
@@ -196,7 +239,7 @@ func (u *ui) giveRole(v *visit) error {
 	request := grantRequest{Role: f.Role}
 	request.ExpiresAt, f.UntilError = u.lastDay(f.Until)
 	if len(f.Mistakes()) > 0 {
-		return v.show(http.StatusUnprocessableEntity, "grant", "Assign Role", f)
+		return u.drawGrantForm(v, http.StatusUnprocessableEntity, f)
 	}
 
 	holder := who.Chosen[0]
@@ -266,7 +309,7 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) er
 			return err
 		}
 		f.Again, f.Problem, f.Details = true, "The role is saved, but the change for "+x.Name+" is not", no.Message
-		return v.show(no.Status, "grant", "Assign Role", f)
+		return u.drawGrantForm(v, no.Status, f)
 	}
 	if saved.ID == "" { // they had the role, and only the extra right has changed
 		had := extraGrant(grants, holder, f.Role)
@@ -306,5 +349,5 @@ func (u *ui) notGiven(v *visit, f *grantForm, err error, already string) error {
 	default:
 		return err
 	}
-	return v.show(no.Status, "grant", "Assign Role", f)
+	return u.drawGrantForm(v, no.Status, f)
 }
