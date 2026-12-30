@@ -118,6 +118,12 @@ start_central() {
   url=http://$(podman port "$name-central-central" 8080/tcp)
   wait_for central curl -fs "$url/readyz"
 }
+# Podman ends all containers of a pod at once, also the one with the network. If that one is first, central cannot tell the
+# database that it leaves, and its connections stay open for hours.
+stop_central() {
+  podman stop "$name-central-central" >/dev/null
+  podman kube down "$dir/central.yaml" >/dev/null
+}
 token() { # person
   curl -fsS -u cli:cli-secret "$dex/token" -d grant_type=password -d "username=$1@example.org" -d password=password \
     --data-urlencode 'scope=openid profile email groups audience:server:client_id:packstation' |
@@ -192,7 +198,7 @@ may "after the backup" "submissions:read"
 events | tail -n +"$(($(wc -l <"$dir/before.jsonl") + 1))" >"$dir/events.jsonl"
 
 # The database is lost
-podman kube down "$dir/central.yaml" >/dev/null
+stop_central
 podman kube down --force "$dir/db.yaml" >/dev/null
 ! podman volume exists "$name-database" || fail "the volume of the database is still there"
 start_db
@@ -246,7 +252,7 @@ download "after the confirmation" 200
 echo "ok    a released file waits for a confirmation"
 
 # Moved without a loss
-podman kube down "$dir/central.yaml" >/dev/null
+stop_central
 sql -c 'ALTER DATABASE packstation RENAME TO before' -c 'CREATE DATABASE packstation OWNER packstation_owner TEMPLATE before'
 once "$IMAGE" restored --moved
 start_central
