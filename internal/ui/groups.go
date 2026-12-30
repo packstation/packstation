@@ -242,7 +242,7 @@ type groupPage struct {
 	knownGroup
 	listing // of the members
 	Members []member
-	Added   string       // the ID of the member that was just added
+	Added   *member      // who was just added
 	People  []listedUser // who was in this directory group at their last sign-in
 	Uses    []use
 	Add     picker
@@ -351,8 +351,8 @@ func (u *ui) cutMembers(v *visit, page *groupPage) {
 		}
 		return strings.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name()))
 	})
-	page.Added = v.r.URL.Query().Get("added")
-	if at := slices.IndexFunc(members, func(m member) bool { return m.ID == page.Added }); at >= 0 {
+	if at := slices.IndexFunc(members, func(m member) bool { return m.ID == v.r.URL.Query().Get("added") }); at >= 0 {
+		page.Added = &members[at]
 		page.page = at/onPage + 1 // it may not be on the first one
 	}
 	page.Members = cut(&page.listing, members, func(m member) []string {
