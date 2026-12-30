@@ -126,6 +126,11 @@ func (s signInSource) Why() string {
 	}[s.Reason]
 }
 
+// NeedsPrefix reports whether its groups had no prefix, although only the provider in auth.oidc can be without one.
+func (s signInSource) NeedsPrefix() bool {
+	return !s.Directory() && s.Prefix == "" && s.ID != nil && *s.ID != "default"
+}
+
 // CanLock reports whether the directory locks accounts, as far as it says so.
 func (s signInSource) CanLock() bool {
 	return s.Settings == nil || s.Settings.Lockout == nil || s.Settings.Lockout.Threshold > 0
