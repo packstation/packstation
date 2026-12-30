@@ -44,162 +44,100 @@ try {
   } else if (!document.querySelector('.topbar') || listAt(location.href)?.events === false) sessionStorage.removeItem('list'); // another person may sign in, or this one looks elsewhere
 } catch { /* no storage: the link stays as it is */ }
 
-document.querySelectorAll('[data-copies]').forEach((b) => { b.hidden = false; }); // before a dialog looks where the focus goes
-
-// A question that the server has put on the page becomes a dialog over it.
-const question = document.getElementById('question');
-if (question) {
-  const row = document.getElementById(question.dataset.from);
-  const opener = row?.matches('.btn') ? row : [...row?.querySelectorAll('a.btn') ?? []].find((a) => a.href === location.href) ?? row?.querySelector('.btn');
-  question.removeAttribute('open');
-  row?.scrollIntoView({ block: 'center' });
-  question.showModal();
-  question.querySelector('[data-close]').addEventListener('click', (e) => { e.preventDefault(); question.close(); });
-  // A reload must neither ask for a new secret nor show this one again.
-  if ('secret' in question.dataset) {
-    history.replaceState(null, '', question.querySelector('[data-close]').href);
-    question.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.preventDefault(); }); // only its button closes it, also in browsers without closedby
-  }
-  question.addEventListener('close', () => {
-    history.replaceState(null, '', question.querySelector('[data-close]').href); // so a reload does not ask again
-    opener?.focus();
-  });
-}
-
-// A question that is on the page already opens without a request.
-for (const b of document.querySelectorAll('[data-opens]')) {
-  const asks = document.getElementById(b.dataset.opens);
-  b.addEventListener('click', (e) => { e.preventDefault(); asks.showModal(); });
-  asks.querySelector('[data-close]').addEventListener('click', (e) => { e.preventDefault(); asks.close(); });
-}
-
-// While Packstation works on a file or will do so later, the page keeps up with it.
-const live = [...document.querySelectorAll('[data-live]')];
-const working = () => live.some((part) => part.querySelector('.busy, .soon'));
-if (working()) {
-  // The answer to a form has the address of the form. Asking there again would send it again.
-  const page = live[0].dataset.live || location.href.split('#')[0], first = 2000, longest = 15000;
-  const said = document.createElement('p');
-  let shown = live.map((part) => part.innerHTML), pause = first, soonest = 0, timer;
-  said.className = 'vh'; said.setAttribute('role', 'status');
-  document.querySelector('main').append(said);
-
-  const show = (parts) => {
-    const at = document.activeElement?.getAttribute('href'), open = live.flatMap((part) => [...part.querySelectorAll('details[open] > summary')].map((s) => s.textContent));
-    const inside = live.some((part) => part.contains(document.activeElement));
-    live.forEach((part, i) => { part.innerHTML = parts[i].innerHTML; });
-    for (const part of live) {
-      for (const s of part.querySelectorAll('summary')) if (open.includes(s.textContent)) s.parentElement.open = true;
-      if (inside && at) part.querySelector(`a[href="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
-    }
-    if (live[0].matches('header')) said.textContent = live[0].querySelector('.state').textContent; // the page of one file
-  };
-  // take returns whether to ask again.
-  const take = async (answer) => {
-    const { status } = answer;
-    if (status === 429 || status >= 500) return true;
-    let parts = [];
-    if (answer.ok && !answer.redirected) parts = [...new DOMParser().parseFromString(await answer.text(), 'text/html').querySelectorAll('[data-live]')];
-    const now = parts.map((part) => part.innerHTML), changed = now.join() !== shown.join();
-    // Another page, such as the sign-in or an error, or a new form, which needs its scripts: the browser opens it anew.
-    if (parts.length !== live.length || changed && parts.some((part) => part.querySelector('form'))) { location.replace(page); return false; }
-    if (changed) { show(parts); shown = now; pause = first; }
-    return working();
-  };
-  const look = async () => {
-    timer = clearTimeout(timer);
-    let wait = pause, more = true, after = 0;
-    if (!document.hidden && !question?.open) {
-      pause = Math.min(pause * 1.5, longest); // also if nothing answers
-      try {
-        const answer = await fetch(page, { headers: { Accept: 'text/html', 'X-Packstation-Background': 'true' } });
-        after = answer.headers.get('Retry-After') * 1000 || 0;
-        more = await take(answer);
-      } catch { /* no network: the next try may work */ }
-      wait = Math.max(pause, after);
-      soonest = performance.now() + Math.max(first, after); // also when the person comes back to this tab
-    }
-    if (more) timer = setTimeout(look, wait);
-  };
-  timer = setTimeout(look, pause);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && timer && performance.now() >= soonest) look(); });
-}
-
 // The address can name a field. Firefox only scrolls there, and takes the focus away if it is set before the page has loaded.
 if (location.hash) addEventListener('load', () => document.querySelector(`input#${CSS.escape(location.hash.slice(1))}`)?.focus());
 
-for (const button of document.querySelectorAll('[data-copies]')) {
-  const what = document.getElementById(button.dataset.copies), said = button.firstElementChild;
-  button.hidden = false;
-  button.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(what.textContent); said.textContent = 'Copied'; } catch { getSelection().selectAllChildren(what); }
-  });
-}
-
-// After a mistake, the sign-in page is the answer to its form. A reload must not send the password again: that counts as another attempt.
-const signIn = document.querySelector('form[action="/sign-in/local"]');
-if (signIn?.querySelector('.notice')) history.replaceState(null, '', `/sign-in/local?${new URLSearchParams({ return_to: signIn.elements.return_to.value })}`);
-
-// The same for a test of the directory: a reload or Back shows the page without the answer, and does not ask to send it again.
-const answered = document.querySelector('[data-answered]');
-if (answered) {
-  history.replaceState(null, '', answered.action);
-  if (answered.elements.username.autofocus) answered.elements.username.select(); // for the next one
-}
-
-// The code is asked for after the password, but everything is sent at once: the answer never says which part was wrong.
-const steps = document.querySelector('[data-at]');
-if (steps) {
-  const form = steps.querySelector('form'), { username, password, code } = form.elements;
-  const local = () => form.elements.source.value === 'local'; // the others have no code
-  const choice = form.querySelector('[type=radio][value=local]'), whose = form.querySelector('[data-whose]');
-  const back = form.querySelector('[type=button]'), button = form.querySelector('[type=submit]'), quiet = !button.matches('.btn-primary');
-  const go = (step, field) => {
-    steps.dataset.at = step;
-    if (quiet) button.classList.toggle('btn-primary', step === '2');
-    if (whose) whose.querySelector('strong').textContent = username.value;
-    field.focus();
-  };
-  back.hidden = false;
-  if (choice) {
-    whose.hidden = false;
-    // Local users find their choice again, also after a reload.
-    try { if (!location.search.includes('source=') && localStorage.getItem('source') === 'local') choice.checked = true; } catch { /* no storage */ }
-    form.addEventListener('submit', () => { try { localStorage.setItem('source', local() ? 'local' : ''); } catch { /* no storage */ } });
-    form.addEventListener('change', (e) => { if (e.target.name === 'source') form.querySelectorAll('.notice').forEach((n) => n.remove()); });
-  }
-  back.addEventListener('click', () => go('1', password));
-  form.addEventListener('submit', (e) => {
-    const first = steps.dataset.at === '1', complete = (first ? [username, password] : [code]).every((field) => field.reportValidity());
-    if (complete && !(first && local())) return;
-    e.preventDefault();
-    e.stopImmediatePropagation(); // nothing is sent yet
-    if (complete) go('2', code);
-  });
-}
-
 // One click, one request.
 document.addEventListener('submit', (e) => {
-  if (e.target.dataset.sent) e.preventDefault();
-  e.target.dataset.sent = 'yes';
+  const form = e.target;
+  if (form.dataset.sent) { e.preventDefault(); return; }
+  form.dataset.sent = 'yes';
+  if (e.defaultPrevented) return;
+  if ('stays' in form.dataset) { e.preventDefault(); send(form, e.submitter); } else if (form.id === 'draft') ask(false);
 });
-addEventListener('pageshow', () => document.querySelectorAll('form').forEach((f) => delete f.dataset.sent));
+addEventListener('pageshow', () => { // also when the browser brings a page back from its memory
+  document.querySelectorAll('form').forEach((f) => { delete f.dataset.sent; f.inert = false; });
+  document.querySelectorAll('[aria-busy]').forEach((e) => e.removeAttribute('aria-busy'));
+});
 
-// The button says that a long request is at work.
-for (const form of document.querySelectorAll('[data-long]')) {
-  const [name, busy] = form.querySelectorAll('[type=submit] > span');
-  const say = (working) => { name.hidden = working; busy.hidden = !working; form.querySelector('[role=status]').textContent = working ? busy.textContent : ''; };
-  form.addEventListener('submit', () => say(true));
-  addEventListener('pageshow', () => say(false));
-}
+// ask says whether the browser asks before a draft is lost.
+const leaving = (e) => e.preventDefault();
+const ask = (yes) => (yes ? addEventListener : removeEventListener)('beforeunload', leaving);
 
-// A new password can be checked before it is saved.
-for (const box of document.querySelectorAll('[data-shows]')) {
-  const field = document.getElementById(box.dataset.shows);
-  box.closest('label').hidden = false;
-  box.addEventListener('change', () => { field.type = box.checked ? 'text' : 'password'; });
-  field.form.addEventListener('submit', () => { field.type = 'password'; }); // browsers may keep what stands in a text field
-}
+// send gives a form with data-stays to the server and puts the answer in the place of this page. If the answer is anything
+// else, such as an error, the page stays as it is, with all that was typed, and says so. Nothing is ever sent again by itself.
+const send = async (form, button) => {
+  const body = new URLSearchParams(new FormData(form)), used = button?.matches('.vh') ? document.activeElement : button;
+  if (button?.name) body.append(button.name, button.value);
+  document.querySelector('.notice[data-trouble]')?.remove();
+  used?.setAttribute('aria-busy', 'true');
+  form.inert = true; // what is typed now would be lost
+  let answer, page;
+  try {
+    answer = await fetch(form.action, { method: 'POST', body });
+    page = new DOMParser().parseFromString(await answer.text(), 'text/html');
+  } catch { /* nobody knows how far it got */ }
+  const ours = page?.querySelector('link[href^="/assets/"]') && page.querySelector('main');
+  if (ours && answer.redirected && page.querySelector('.topbar')) { ask(false); location.assign(answer.url); return; } // saved
+  if (ours && !answer.redirected && page.getElementById(form.id)) { renew(page, used); return; }
+  form.inert = false;
+  used?.removeAttribute('aria-busy');
+  delete form.dataset.sent;
+  trouble(form, used, !answer?.redirected && ours, button && 'saves' in button.dataset);
+};
+
+// trouble says next to the button what went wrong. page is the answer, if it comes from Packstation.
+const trouble = (form, used, page, saves) => {
+  const notice = document.createElement('div'), text = document.createElement('div'), heading = document.createElement('strong');
+  const add = (tag, words) => { const e = document.createElement(tag); e.textContent = words; text.append(e); return e; };
+  notice.className = 'notice t-stop'; notice.dataset.trouble = ''; notice.tabIndex = -1;
+  notice.setAttribute('role', 'alert');
+  notice.innerHTML = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.25" y="2.25" width="11.5" height="11.5"/><path d="M8 4.8v4M8 10.4v1.2"/></svg>';
+  notice.append(text); text.append(heading);
+  heading.textContent = page ? page.querySelector('h1').textContent : 'No answer from Packstation';
+  if (page) page.querySelectorAll('.blank > p').forEach((p) => { add('p', p.textContent).className = p.className; });
+  else if (saves) add('p', 'It may be saved already');
+  const to = page ? page.querySelector('.blank > a.btn[href^="/sign-in"]') : saves && { textContent: 'Check', href: form.dataset.stays };
+  if (page && to) add('p', 'What you typed stays in this tab');
+  if (to) { const a = add('a', to.textContent); a.className = 'btn'; a.href = to.getAttribute?.('href') ?? to.href; a.target = '_blank'; }
+  const by = used?.closest('li, .row, .field') ?? (used?.matches('button, input') ? used : form.lastElementChild);
+  if (by.matches('li')) by.append(notice); else by.after(notice);
+  notice.focus();
+};
+
+// The second click of a double click must not press what has come under the pointer in the meantime, or remove the next one.
+let renewed = -Infinity, last, clicked = {};
+const verb = (button) => button?.value?.split('.')[0]; // up of up.2
+document.addEventListener('click', (e) => {
+  const same = e.detail && Math.hypot(e.clientX - clicked.clientX, e.clientY - clicked.clientY) < 5; // not from the keyboard
+  clicked = e;
+  if (same && performance.now() - renewed < 500 && (last === 'remove' || verb(e.target.closest('button')) !== last)) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+
+// renew puts another page in the place of this one. The place on the page stays, and so does what is open.
+const renew = (page, used) => {
+  const main = document.querySelector('main'), row = (e) => e?.closest('li')?.getBoundingClientRect().top, at = row(used), y = scrollY;
+  const boxes = [...main.querySelectorAll('textarea[id]')].map((e) => [e.id, e.selectionStart, e.selectionEnd, e.scrollTop, e.scrollLeft]);
+  const open = [...main.querySelectorAll('details[open] > summary')].map((e) => e.textContent);
+  document.title = page.title;
+  renewed = performance.now(); last = verb(used);
+  main.replaceChildren(...page.querySelector('main').childNodes);
+  for (const e of main.querySelectorAll('summary')) if (open.includes(e.textContent)) e.parentElement.open = true;
+  for (const [id, from, to, top, left] of boxes) {
+    const box = document.getElementById(id);
+    box?.setSelectionRange(from, to); box?.scrollTo(left, top);
+  }
+  scrollTo(scrollX, y);
+  startPage();
+  if (document.querySelector('dialog:modal')) return;
+  const same = (e) => used && e.name === used.name && (e.type !== 'submit' || e.value === used.value);
+  const next = main.querySelector('[autofocus]') ?? [...main.querySelectorAll('button, input, select, textarea')].find(same);
+  next?.focus({ preventScroll: true });
+  if (next && same(next) && used.selectionEnd > 0) next.setSelectionRange(used.selectionStart, used.selectionEnd);
+  const now = row(next);
+  if (at !== undefined && now !== undefined && verb(used) !== 'remove') scrollBy(0, now - at); // the question stays where it was used
+  if (!next?.matches('li')) next?.scrollIntoView({ block: 'nearest' }); // a whole question can be higher than the window
+};
 
 // The name for a sentence, with the source if the page shows one.
 const full = ({ dataset: { title, mark } }) => mark ? `${title} (${mark})` : title;
@@ -296,70 +234,226 @@ function startPicker(picker) {
   [...picked.children].forEach(addRemove);
   box.hidden = one && picked.children.length > 0;
 }
-document.querySelectorAll('.picker').forEach(startPicker);
 
-// On a phone, the filters that are not in use are folded, below the button.
-document.querySelectorAll('.fold').forEach((fold) => {
-  fold.addEventListener('invalid', () => { fold.open = true; }, true); // the browser cannot show its message in a closed one
-  const phone = matchMedia('(max-width: 40rem)'), row = fold.nextElementSibling;
-  const fit = () => { fold.open = !phone.matches || 'used' in fold.dataset; if (phone.matches) row.after(fold); else row.before(fold); };
-  phone.addEventListener('change', fit); fit();
-});
+// What belongs to one page. It runs again when a form has put another page in its place.
+function startPage() {
+  document.querySelectorAll('[data-copies]').forEach((b) => { b.hidden = false; }); // before a dialog looks where the focus goes
 
-// One line that says what the button will do.
-const release = document.querySelector('form.release');
-if (release) {
-  const sum = release.querySelector('.sum'), until = release.elements.until, late = document.getElementById('until-late');
-  const say = () => {
-    const names = [...release.querySelectorAll('[name=uploader]:checked, .picked > li')].map(full);
-    const some = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
-    const day = until.value && new Date(`${until.value}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-    sum.textContent = !names.length ? 'No audience yet' : [some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0], ...(day ? [`until ${day}`] : [])].join(', ');
-    late.hidden = until.value < until.dataset.late;
+  // A question that the server has put on the page becomes a dialog over it.
+  const question = document.getElementById('question');
+  if (question) {
+    const row = document.getElementById(question.dataset.from);
+    const opener = row?.matches('.btn') ? row : [...row?.querySelectorAll('a.btn') ?? []].find((a) => a.href === location.href) ?? row?.querySelector('.btn');
+    question.removeAttribute('open');
+    row?.scrollIntoView({ block: 'center' });
+    question.showModal();
+    question.querySelector('[data-close]').addEventListener('click', (e) => { e.preventDefault(); question.close(); });
+    // A reload must neither ask for a new secret nor show this one again.
+    if ('secret' in question.dataset) {
+      history.replaceState(null, '', question.querySelector('[data-close]').href);
+      question.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.preventDefault(); }); // only its button closes it, also in browsers without closedby
+    }
+    question.addEventListener('close', () => {
+      history.replaceState(null, '', question.querySelector('[data-close]').href); // so a reload does not ask again
+      opener?.focus();
+    });
+  }
+
+  // A question that is on the page already opens without a request.
+  for (const b of document.querySelectorAll('[data-opens]')) {
+    const asks = document.getElementById(b.dataset.opens);
+    b.addEventListener('click', (e) => { e.preventDefault(); asks.showModal(); });
+    asks.querySelector('[data-close]').addEventListener('click', (e) => { e.preventDefault(); asks.close(); });
+  }
+
+  // While Packstation works on a file or will do so later, the page keeps up with it.
+  const live = [...document.querySelectorAll('[data-live]')];
+  const working = () => live.some((part) => part.querySelector('.busy, .soon'));
+  if (working()) {
+    // The answer to a form has the address of the form. Asking there again would send it again.
+    const page = live[0].dataset.live || location.href.split('#')[0], first = 2000, longest = 15000;
+    const said = document.createElement('p');
+    let shown = live.map((part) => part.innerHTML), pause = first, soonest = 0, timer;
+    said.className = 'vh'; said.setAttribute('role', 'status');
+    document.querySelector('main').append(said);
+
+    const show = (parts) => {
+      const at = document.activeElement?.getAttribute('href'), open = live.flatMap((part) => [...part.querySelectorAll('details[open] > summary')].map((s) => s.textContent));
+      const inside = live.some((part) => part.contains(document.activeElement));
+      live.forEach((part, i) => { part.innerHTML = parts[i].innerHTML; });
+      for (const part of live) {
+        for (const s of part.querySelectorAll('summary')) if (open.includes(s.textContent)) s.parentElement.open = true;
+        if (inside && at) part.querySelector(`a[href="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
+      }
+      if (live[0].matches('header')) said.textContent = live[0].querySelector('.state').textContent; // the page of one file
+    };
+    // take returns whether to ask again.
+    const take = async (answer) => {
+      const { status } = answer;
+      if (status === 429 || status >= 500) return true;
+      let parts = [];
+      if (answer.ok && !answer.redirected) parts = [...new DOMParser().parseFromString(await answer.text(), 'text/html').querySelectorAll('[data-live]')];
+      const now = parts.map((part) => part.innerHTML), changed = now.join() !== shown.join();
+      // Another page, such as the sign-in or an error, or a new form, which needs its scripts: the browser opens it anew.
+      if (parts.length !== live.length || changed && parts.some((part) => part.querySelector('form'))) { location.replace(page); return false; }
+      if (changed) { show(parts); shown = now; pause = first; }
+      return working();
+    };
+    const look = async () => {
+      timer = clearTimeout(timer);
+      let wait = pause, more = true, after = 0;
+      if (!document.hidden && !question?.open) {
+        pause = Math.min(pause * 1.5, longest); // also if nothing answers
+        try {
+          const answer = await fetch(page, { headers: { Accept: 'text/html', 'X-Packstation-Background': 'true' } });
+          after = answer.headers.get('Retry-After') * 1000 || 0;
+          more = await take(answer);
+        } catch { /* no network: the next try may work */ }
+        wait = Math.max(pause, after);
+        soonest = performance.now() + Math.max(first, after); // also when the person comes back to this tab
+      }
+      if (more) timer = setTimeout(look, wait);
+    };
+    timer = setTimeout(look, pause);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && timer && performance.now() >= soonest) look(); });
+  }
+
+  for (const button of document.querySelectorAll('[data-copies]')) {
+    const what = document.getElementById(button.dataset.copies), said = button.firstElementChild;
+    button.hidden = false;
+    button.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(what.textContent); said.textContent = 'Copied'; } catch { getSelection().selectAllChildren(what); }
+    });
+  }
+
+  // After a mistake, the sign-in page is the answer to its form. A reload must not send the password again: that counts as another attempt.
+  const signIn = document.querySelector('form[action="/sign-in/local"]');
+  if (signIn?.querySelector('.notice')) history.replaceState(null, '', `/sign-in/local?${new URLSearchParams({ return_to: signIn.elements.return_to.value })}`);
+
+  // The same for a test of the directory: a reload or Back shows the page without the answer, and does not ask to send it again.
+  const answered = document.querySelector('[data-answered]');
+  if (answered) {
+    history.replaceState(null, '', answered.action);
+    if (answered.elements.username.autofocus) answered.elements.username.select(); // for the next one
+  }
+
+  // The code is asked for after the password, but everything is sent at once: the answer never says which part was wrong.
+  const steps = document.querySelector('[data-at]');
+  if (steps) {
+    const form = steps.querySelector('form'), { username, password, code } = form.elements;
+    const local = () => form.elements.source.value === 'local'; // the others have no code
+    const choice = form.querySelector('[type=radio][value=local]'), whose = form.querySelector('[data-whose]');
+    const back = form.querySelector('[type=button]'), button = form.querySelector('[type=submit]'), quiet = !button.matches('.btn-primary');
+    const go = (step, field) => {
+      steps.dataset.at = step;
+      if (quiet) button.classList.toggle('btn-primary', step === '2');
+      if (whose) whose.querySelector('strong').textContent = username.value;
+      field.focus();
+    };
+    back.hidden = false;
+    if (choice) {
+      whose.hidden = false;
+      // Local users find their choice again, also after a reload.
+      try { if (!location.search.includes('source=') && localStorage.getItem('source') === 'local') choice.checked = true; } catch { /* no storage */ }
+      form.addEventListener('submit', () => { try { localStorage.setItem('source', local() ? 'local' : ''); } catch { /* no storage */ } });
+      form.addEventListener('change', (e) => { if (e.target.name === 'source') form.querySelectorAll('.notice').forEach((n) => n.remove()); });
+    }
+    back.addEventListener('click', () => go('1', password));
+    form.addEventListener('submit', (e) => {
+      const first = steps.dataset.at === '1', complete = (first ? [username, password] : [code]).every((field) => field.reportValidity());
+      if (complete && !(first && local())) return;
+      e.preventDefault();
+      e.stopImmediatePropagation(); // nothing is sent yet
+      if (complete) go('2', code);
+    });
+  }
+
+  // The button says that a long request is at work.
+  for (const form of document.querySelectorAll('[data-long]')) {
+    const [name, busy] = form.querySelectorAll('[type=submit] > span');
+    const say = (working) => { name.hidden = working; busy.hidden = !working; form.querySelector('[role=status]').textContent = working ? busy.textContent : ''; };
+    form.addEventListener('submit', () => say(true));
+    addEventListener('pageshow', () => say(false));
+  }
+
+  // A new password can be checked before it is saved.
+  for (const box of document.querySelectorAll('[data-shows]')) {
+    const field = document.getElementById(box.dataset.shows);
+    box.closest('label').hidden = false;
+    box.addEventListener('change', () => { field.type = box.checked ? 'text' : 'password'; });
+    field.form.addEventListener('submit', () => { field.type = 'password'; }); // browsers may keep what stands in a text field
+  }
+
+  document.querySelectorAll('.picker').forEach(startPicker);
+
+  // On a phone, the filters that are not in use are folded, below the button.
+  document.querySelectorAll('.fold').forEach((fold) => {
+    fold.addEventListener('invalid', () => { fold.open = true; }, true); // the browser cannot show its message in a closed one
+    const phone = matchMedia('(max-width: 40rem)'), row = fold.nextElementSibling;
+    const fit = () => { fold.open = !phone.matches || 'used' in fold.dataset; if (phone.matches) row.after(fold); else row.before(fold); };
+    phone.addEventListener('change', fit); fit();
+  });
+
+  // One line that says what the button will do.
+  const release = document.querySelector('form.release');
+  if (release) {
+    const sum = release.querySelector('.sum'), until = release.elements.until, late = document.getElementById('until-late');
+    const say = () => {
+      const names = [...release.querySelectorAll('[name=uploader]:checked, .picked > li')].map(full);
+      const some = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
+      const day = until.value && new Date(`${until.value}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      sum.textContent = !names.length ? 'No audience yet' : [some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0], ...(day ? [`until ${day}`] : [])].join(', ');
+      late.hidden = until.value < until.dataset.late;
+    };
+    for (const type of ['input', 'change', 'picked']) release.addEventListener(type, say);
+    // The answer of the policy is over when nobody that it blocks is chosen anymore.
+    const changed = () => {
+      const no = release.querySelector('[data-blocks]'), now = [...release.querySelectorAll('.picked > li')].map(full);
+      if (release.elements.uploader.checked) now.push('the uploader');
+      if (no && !no.dataset.blocks.split('\n').some((name) => now.includes(name))) no.remove();
+    };
+    for (const type of ['change', 'picked']) release.addEventListener(type, changed);
+    addEventListener('pageshow', say); // the browser may have filled in the form again
+    sum.hidden = false;
+    say();
+  }
+
+  // Who already has an extra right starts with the tick. Taking it out revokes the right.
+  const kinds = document.querySelectorAll('[name=kind]');
+  const tick = () => {
+    const chosen = document.querySelector(`.for-${[...kinds].find((k) => k.checked).value} .picked li`);
+    document.querySelectorAll('[name=own], [name=auto]').forEach((box) => { box.checked = !!chosen && box.name in chosen.dataset; });
+    // A last day in this form does not change the right that exists.
+    document.querySelectorAll('[data-given]').forEach((note) => { const end = chosen?.dataset[note.dataset.given]; note.hidden = !end; note.textContent = end ? `Already assigned, ${end}` : ''; });
   };
-  for (const type of ['input', 'change', 'picked']) release.addEventListener(type, say);
-  // The answer of the policy is over when nobody that it blocks is chosen anymore.
-  const changed = () => {
-    const no = release.querySelector('[data-blocks]'), now = [...release.querySelectorAll('.picked > li')].map(full);
-    if (release.elements.uploader.checked) now.push('the uploader');
-    if (no && !no.dataset.blocks.split('\n').some((name) => now.includes(name))) no.remove();
-  };
-  for (const type of ['change', 'picked']) release.addEventListener(type, changed);
-  addEventListener('pageshow', say); // the browser may have filled in the form again
-  sum.hidden = false;
-  say();
-}
+  if (kinds.length) {
+    kinds.forEach((k) => k.addEventListener('change', tick));
+    document.querySelectorAll('.for-group, .for-user').forEach((p) => p.addEventListener('picked', tick));
+  }
 
-// Who already has an extra right starts with the tick. Taking it out revokes the right.
-const kinds = document.querySelectorAll('[name=kind]');
-const tick = () => {
-  const chosen = document.querySelector(`.for-${[...kinds].find((k) => k.checked).value} .picked li`);
-  document.querySelectorAll('[name=own], [name=auto]').forEach((box) => { box.checked = !!chosen && box.name in chosen.dataset; });
-  // A last day in this form does not change the right that exists.
-  document.querySelectorAll('[data-given]').forEach((note) => { const end = chosen?.dataset[note.dataset.given]; note.hidden = !end; note.textContent = end ? `Already assigned, ${end}` : ''; });
-};
-if (kinds.length) {
-  kinds.forEach((k) => k.addEventListener('change', tick));
-  document.querySelectorAll('.for-group, .for-user').forEach((p) => p.addEventListener('picked', tick));
-}
+  // The numbers of a preview are only true for the text that was previewed.
+  const previewed = document.querySelector('[data-previewed]');
+  if (previewed) document.getElementById('document').addEventListener('input', () => {
+    document.getElementById('preview').hidden = false;
+    document.querySelectorAll('[data-previewed]').forEach((e) => e.remove());
+  }, { once: true });
 
-// The numbers of a preview are only true for the text that was previewed.
-const previewed = document.querySelector('[data-previewed]');
-if (previewed) document.getElementById('document').addEventListener('input', () => {
-  document.getElementById('preview').hidden = false;
-  document.querySelectorAll('[data-previewed]').forEach((e) => e.remove());
-}, { once: true });
+  // A form with questions. The kind of answer decides which fields a question has.
+  document.querySelectorAll('[data-kind]').forEach((select) => select.addEventListener('change', () => {
+    select.closest('.edit').querySelectorAll('[data-for]').forEach((e) => { e.hidden = e.dataset.for !== select.value; });
+  }));
+  // A download that was refused draws the list again. It then stands where it was.
+  try {
+    const refused = document.querySelector('[data-refused]'), place = sessionStorage.getItem('place');
+    if (refused && place) scrollTo(0, place);
+    refused?.scrollIntoView({ block: 'nearest' });
+    document.querySelectorAll('a[href^="/downloads/"]').forEach((a) => a.addEventListener('click', () => sessionStorage.setItem('place', location.pathname.startsWith('/downloads') ? scrollY : '')));
+  } catch { /* no storage: the button has the focus, so it can be seen */ }
 
-// A form with questions. The kind of answer decides which fields a question has.
-document.querySelectorAll('[data-kind]').forEach((select) => select.addEventListener('change', () => {
-  select.closest('.edit').querySelectorAll('[data-for]').forEach((e) => { e.hidden = e.dataset.for !== select.value; });
-}));
-const unsaved = document.querySelector('form#draft');
-if (unsaved) {
-  let sent = false;
-  const leave = (e) => { if (!sent) e.preventDefault(); };
-  const watch = () => addEventListener('beforeunload', leave);
-  if ('unsaved' in unsaved.dataset) watch();
-  unsaved.addEventListener('input', watch);
-  unsaved.addEventListener('submit', () => { sent = true; });
+  const unsaved = document.querySelector('form#draft');
+  if (unsaved) {
+    ask('unsaved' in unsaved.dataset);
+    unsaved.addEventListener('input', () => ask(true));
+  }
 }
+startPage();

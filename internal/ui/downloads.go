@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -92,15 +93,20 @@ type downloadsPage struct {
 	Files    []release
 	NoGroups bool   // the sign-in named none, so files for a group do not arrive
 	Problem  string // with the file somebody wanted
+	Refused  string // the ID of its release, if it is on the page
 }
 
 func (u *ui) showDownloads(v *visit) error { return u.drawDownloads(v, http.StatusOK, "") }
 
+// drawDownloads also shows why a download was refused, at the row of the file. Its address ends with the query of the list.
 func (u *ui) drawDownloads(v *visit, status int, problem string) error {
 	page := downloadsPage{parcels: v.parcels(false), listing: v.list("/downloads", "Filename", ""), Problem: problem, NoGroups: v.me.GroupNames() == "" && v.me.OtherGroups == 0 && v.me.Source.ID != "local"}
 	var err error
 	if page.Files, err = parcelList[release](v, &page.listing, "/api/v1/releases", url.Values{"received": {"true"}}, "status", []choice{{"active", "Available"}, {"expired", "Expired"}, {"revoked", "Revoked"}}); err != nil {
 		return err
+	}
+	if id := v.r.PathValue("id"); problem != "" && slices.ContainsFunc(page.Files, func(r release) bool { return r.ID == id }) {
+		page.Refused = id
 	}
 	return v.show(status, "downloads", parcelsTitle, page)
 }

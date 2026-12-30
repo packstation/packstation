@@ -200,6 +200,16 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .btn-stop { color: var(--color-stop); }
 .btn:active { transform: translateY(1px); }
 .between { justify-content: space-between; }
+/* The button of a form that is on its way. It only says so if the answer takes a moment. The word keeps its place. */
+.btn[aria-busy='true'] { position: relative; animation: fade-word 0s 300ms forwards; }
+.btn[aria-busy='true']::after { content: ''; position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; border: 1.5px solid; border-color: var(--color-ink) transparent transparent; border-radius: 50%; visibility: hidden; animation: late 0s 300ms forwards; }
+.btn-primary[aria-busy='true']::after { border-top-color: var(--color-on-accent); }
+@media (prefers-reduced-motion: no-preference) { .btn[aria-busy='true']::after { animation: turn 1.2s linear infinite, late 0s 300ms forwards; } }
+@keyframes fade-word { to { color: transparent; } }
+/* Nothing can be typed while the answer is on its way. */
+form[inert] { animation: locked 0s 300ms forwards; }
+@keyframes locked { to { opacity: .55; } }
+@keyframes late { to { visibility: visible; } }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
 @media (hover: hover) {
   .btn:hover:enabled, a.btn:hover { background: var(--color-paper-3); border-color: var(--color-ink); }
@@ -496,6 +506,7 @@ legend { padding: 0; font-weight: 500; }
 textarea.input { min-height: 80px; padding-block: var(--space-xs); resize: vertical; }
 .input[aria-invalid='true'] { border-color: var(--color-stop); }
 .error, .late { display: flex; gap: var(--space-xs); color: var(--color-stop); font-size: var(--text-xs); }
+td > .error { margin-block-start: var(--space-sm); text-align: start; }
 .late { color: var(--color-wait); }
 .error .icon, .late .icon { margin-top: 2px; }
 .centred { margin-inline: auto; }
