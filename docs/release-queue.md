@@ -167,7 +167,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 An admin can confirm all paused releases at once: revoke those that must not be active again, then select **Confirm All** in **Shipments > Paused**. A reason is required, and the audit event of each release contains it.
 
 > [!WARNING]
-> Releases that were revoked after the backup are paused too, and this makes them active again. Revoke these first: see the [restore guide](backup.md#restore).
+> Releases that were revoked after the backup are paused too, and this makes them active again. Revoke these first: see [how to find them](backup.md#optional-repeat-changes-made-after-the-backup).
 
 With the API:
 

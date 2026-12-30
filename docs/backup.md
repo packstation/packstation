@@ -8,9 +8,11 @@ Run the commands for Compose and `podman kube play` in the directory [`site`](co
 
 | | Compose | `podman kube play` | Kubernetes |
 |---|---|---|---|
-| Stop Packstation | `down` | `../deploy/kube/play.sh down` | `kubectl scale deployment/packstation --replicas 0` |
-| Run a command while it is stopped | `run --rm central restored` | `../deploy/kube/play.sh run restored --yes` | `helm upgrade ... --set 'command={restored,--yes}'` |
-| Start it again | `up -d` | `../deploy/kube/play.sh central` | `helm upgrade ...` without `command` |
+| Stop Packstation | `docker compose down` | `../deploy/kube/play.sh down` | `kubectl scale deployment/packstation --replicas 0` |
+| Run a command of Packstation, such as `restored` | `docker compose run --rm central restored` | `../deploy/kube/play.sh run restored --yes` | `helm upgrade packstation charts/packstation -f values.yaml --set 'command={restored,--yes}'` |
+| Start Packstation | `docker compose up -d` | `../deploy/kube/play.sh central` | `helm upgrade packstation charts/packstation -f values.yaml` |
+
+`restored` and `block-user` are commands of the program `packstation`, which is in the image. The commands above run it in a container of its own.
 
 ## Backup
 
@@ -66,11 +68,11 @@ Back up the database first, and the files after it. Packstation can keep running
 
 ## Restore
 
-A restored database is out of date: users that you blocked after the backup can sign in again, and revoked tokens work again. In restore mode, only admins can use Packstation until you have repeated these changes. You need the [exported audit events](audit-events.md#export-events) and `jq`.
+After a restore, Packstation starts in restore mode: only admins can use it until you end this mode. You can then check it before everyone else is back.
 
 On a new host, first copy the backup of `site` and the `deploy` of the same version to it.
 
-1. **Restore the database** into an empty volume. Remove the containers first, so that a reboot does not start `central` too early:
+1. **Restore the database** into an empty volume:
 
     ```bash
     docker compose down
@@ -78,32 +80,26 @@ On a new host, first copy the backup of `site` and the `deploy` of the same vers
     docker compose exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
     ```
 
-    Update the statistics of the database, which are not in the backup. Otherwise, lists can be slow at first:
+    Optional: update the statistics of the database, so that lists are fast from the start:
 
     ```bash
     docker compose exec -T database psql -d packstation -c 'VACUUM ANALYZE'
     ```
 
-    Restore the other volumes too. Use the newest copy of the two keys. This command copies `keys` into its volume and sets the owner. With `podman kube play`, the volume is `packstation-keys`:
+2. **Restore the volumes** `quarantine`, `release` and `keys` from your backup. For `keys`, use the newest copy. This command copies the directory `keys` into its volume. With `podman kube play`, the volume is `packstation-keys`:
 
     ```bash
     docker run --rm -v packstation_keys:/new -v "$PWD/keys:/old:ro,z" busybox \
       sh -c 'cp /old/* /new/ && chown -R 65532:65532 /new && chmod 600 /new/*'
     ```
 
-2. **Turn on restore mode** before you start `central`:
+3. **Turn on restore mode** and confirm with `y`:
 
     ```bash
     docker compose run --rm central restored
     ```
 
-    The command asks for confirmation before it changes anything. In a script, use `--yes`. With `podman kube play`, always use it: `../deploy/kube/play.sh run restored --yes`, because that container can't prompt you. The command invalidates all browser sessions, join tokens and setup codes, stops unfinished releases, and pauses all other releases. The output lists the admins of the restored database.
-
-3. **Block former admins.** An admin that you removed after the backup is an admin again. Repeat for each one:
-
-    ```bash
-    docker compose run --rm central block-user ada@example.org
-    ```
+    This ends all sessions, join tokens and setup codes, and pauses all releases. The output lists who can sign in as an admin. If somebody should not, [block them](#optional-repeat-changes-made-after-the-backup) before you start Packstation.
 
 4. **Start Packstation:**
 
@@ -111,68 +107,20 @@ On a new host, first copy the backup of `site` and the `deploy` of the same vers
     docker compose up -d
     ```
 
-    Everyone except admins gets a notice that Packstation was restored. Their API requests, and those of service accounts, get `503` with `restore_mode`. Uploads, scans, releases and downloads are paused, also for admins.
+5. **End restore mode:** sign in as an admin and select **End restore mode** at the top of any page. Everyone can work again.
 
-5. **Find the lost changes** in the exported events. `since` is the time from step 2:
+    Changes made after the backup are lost, for example a blocked user or a revoked release. If you want to repeat some, do it [before you end restore mode](#optional-repeat-changes-made-after-the-backup).
 
-    ```bash
-    jq -c --arg since 2026-12-28T18:00:00Z 'select(.time[:19] >= $since[:19] and .result == "ok" and (.action |
-      IN("user.block", "role.update", "role.delete", "grant.delete", "grant.update", "group.delete", "group.remove_member", "token.revoke", "service_account.update",
-        "service_account.disable", "local_user.update", "local_user.setup_code", "component.delete", "policy.save", "form.save", "submission.reject", "submission.cancel", "release.revoke"))) | {time, action, submission_id, release_id, details}' events.jsonl
-    ```
+6. **Confirm the releases:** a releaser [confirms or revokes](release-queue.md#confirm-releases-after-a-restore) each paused release, or an admin [confirms all at once](release-queue.md#confirm-all-releases). Then these files can be downloaded again.
 
-    Repeat each change in the browser or with the API. For `local_user.setup_code`, create a new setup code, because the old password works again. For `submission.cancel`, reject the file, because an admin cannot cancel it.
-
-    For `release.revoke`, revoke the release again. All other releases stay paused until step 7, so they can wait.
-
-    Packstation also no longer knows which content was refused after the backup. If someone uploads it again, an automatic rule could release it. Add the hashes from the events, with the same `since`:
-
-    ```bash
-    jq -r --arg since 2026-12-28T18:00:00Z 'select(.time[:19] >= $since[:19] and .result == "ok" and (.action == "release.revoke" or
-      (.action == "submission.reject" and .actor.type != "system") or (.action == "submission.scan" and .details.verdict == "MALICIOUS"))) | .digest.value' events.jsonl |
-      docker compose exec -T database psql -d packstation -v ON_ERROR_STOP=1 -c 'CREATE TEMP TABLE refused (digest text)' \
-        -c 'COPY refused FROM STDIN' -c 'INSERT INTO refused_contents SELECT digest FROM refused ON CONFLICT DO NOTHING'
-    ```
-
-    On Kubernetes, use `kubectl exec -i deployment/postgres -- psql -U postgres` instead of `docker compose exec -T database psql`.
-
-    Files whose release was stopped are in **Shipments** under **Needs a retry**. After step 6, Packstation evaluates them again, and they wait for a new decision. Reject those that should not be released.
-
-    Without exported events, revoke all tokens of service accounts, create new setup codes for all local users, and check all roles, groups and workers. Before step 6, also change automatic rules in the policy to `approval`, because nobody can tell which content was refused after the backup.
-
-6. **Turn off restore mode:** sign in as an admin and select **End restore mode** at the top of any page. Or use the API with the [access token](api.md) of an admin:
-
-    ```bash
-    at=$(curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/restore | jq .restored_at)
-    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' https://packstation.example.org/api/v1/restore/finish -d "{\"restored_at\": $at}"
-    ```
-
-    Packstation continues without a restart. Files that were uploaded after the backup have to be uploaded again, and files that were released after it need a new release. Packstation deletes the old copies from quarantine and the release store after one day. Until then, Packstation logs the number of these files once an hour. If you do not expect them, check that the volumes and the database belong together.
-
-7. **Confirm the releases:** a releaser [confirms or revokes](release-queue.md#confirm-releases-after-a-restore) each release from before the backup. An admin can also [confirm all at once](release-queue.md#confirm-all-releases). Until then, these files can't be downloaded.
-
-    Decisions made after the backup are lost: a file that was rejected is waiting for release again, and a file that was released again and then revoked only shows as expired. Packstation doesn't release any of these files without a manual decision. Before the first release, compare with the events from step 5, and reject these files again.
-
-    After step 6, Packstation evaluates all waiting files again in the background. A release request with an `evaluation_id` from before that returns `409 evaluation_outdated`. Check the file again before you repeat the request: it may have been rejected after the backup.
-
-    The audit event `instance.finish_restore` contains the number of paused releases (`paused_releases`) and the number of those with a missing file (`missing_files`). For each lost file there is an event `release.file_missing`. If many are missing, check first that the right volume is in use. `missing_files` is `null` if the storage did not respond.
-
-    In the event `instance.restore`, `paused_releases` also counts releases that have expired since the backup. You don't need to confirm these. `paused_releases_expired` contains their number.
-
-**If the log shows that more than 100 files have no record in the database,** `central` was not running in the week after step 6, or the storage does not belong to this database. Packstation then deletes none of these files. Check first that the volumes and the database are the right ones. Then let Packstation delete them after one more day:
-
-```bash
-docker compose exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
-```
-
-Restore mode should not last longer than a week. Workers cannot renew their certificates meanwhile, and have to join again if one expires.
+Files that were uploaded after the backup have to be uploaded again.
 
 > [!WARNING]
-> If you skip step 2, `central` does not start: `the database was restored from a dump or moved to another server: run packstation restored first`. Packstation does not detect a restored copy of the volume or a snapshot of the host. In those cases, always run step 2 before `central` starts.
+> Never skip step 3. Packstation refuses to start with a restored dump, but it does not detect a restored snapshot of the volume or the host.
 
 ### Move the database
 
-Packstation treats a dump and restore for a new server or a new major version of PostgreSQL like a restore, and `pg_upgrade` too. Remove the containers with `docker compose down` before you begin. Then run this instead of step 2:
+Packstation treats a dump and restore for a new server or a new major version of PostgreSQL like a restore, and `pg_upgrade` too. Remove the containers with `docker compose down` before you begin. Then run this instead of step 3:
 
 ```bash
 docker compose run --rm central restored --moved
@@ -194,7 +142,7 @@ These steps restore Packstation in a new namespace. Use the versions of the char
     kubectl exec -i deployment/postgres -- pg_restore --exit-on-error -U postgres -d packstation < packstation.dump
     ```
 
-    Update the statistics of the database, which are not in the backup. Otherwise, lists can be slow at first:
+    Optional: update the statistics of the database, so that lists are fast from the start:
 
     ```bash
     kubectl exec deployment/postgres -- psql -U postgres -d packstation -c 'VACUUM ANALYZE'
@@ -207,16 +155,12 @@ These steps restore Packstation in a new namespace. Use the versions of the char
     kubectl logs job/packstation-command
     ```
 
+    The log lists who can sign in as an admin. If somebody should not, [block them](#optional-repeat-changes-made-after-the-backup) before you start Packstation.
+
     > [!WARNING]
     > Packstation doesn't detect a restored snapshot of the database volume. Without `command`, it starts with the old database, and blocked users can sign in again.
 
-4. **Block former admins.** An admin that you removed after the backup is an admin again. Repeat for each one:
-
-    ```bash
-    helm upgrade packstation charts/packstation -f values.yaml --set 'command={block-user,ada@example.org}'
-    ```
-
-5. **Restore the volumes:**
+4. **Restore the volumes:**
 
     ```bash
     kubectl apply -f examples/volumes.yaml
@@ -227,15 +171,86 @@ These steps restore Packstation in a new namespace. Use the versions of the char
 
     After a restore with another tool, [repair the permissions](https://github.com/packstation/charts#backup).
 
-6. **Start Packstation:**
+5. **Start Packstation:**
 
     ```bash
     helm upgrade packstation charts/packstation -f values.yaml
     ```
 
-Then continue with step 5 of [Restore](#restore), "Find the lost changes". The time for `since` is in the log of step 3. Workers connect again automatically, because the CA is the same.
+Then continue with [step 5 of the restore](#restore), "End restore mode". Workers connect again automatically, because the CA is the same.
 
-**If the volume `keys` is lost,** run `helm upgrade` with `--set 'command={ca,replace}'` before step 6. Then every worker has to join again. Unless the key for local users is in a Secret, also run it with `--set 'command={setup-code,ada}'` for each local user with an authenticator app, and give them the new setup codes.
+**If the volume `keys` is lost,** run `helm upgrade` with `--set 'command={ca,replace}'` before step 5. Then every worker has to join again. Unless the key for local users is in a Secret, also run it with `--set 'command={setup-code,ada}'` for each local user with an authenticator app, and give them the new setup codes.
+
+### Optional: repeat changes made after the backup
+
+A restored database is as old as the backup. Users that you blocked since then can sign in again, revoked tokens work again, and removed admins are admins again. If you remember what changed, repeat it in the browser before you end restore mode.
+
+**To block somebody before Packstation starts,** for example a former admin (for Kubernetes, see [Commands](#commands)):
+
+```bash
+docker compose run --rm central block-user ada@example.org
+```
+
+**To look up what changed,** you need the [exported audit events](audit-events.md#export-events) and `jq`. This lists what was blocked, changed, deleted, revoked or rejected. The time is in the output of `restored`, after `look at exported audit events since`:
+
+```bash
+since=2026-12-28T18:00:00Z
+jq -c --arg since "$since" 'select(.time >= $since and .result == "ok"
+  and (.action | test("\\.(block|update|delete|remove_member|revoke|disable|setup_code|save|reject|cancel)$")))
+  | {time, action, submission_id, release_id, details}' events.jsonl
+```
+
+- **`local_user.setup_code`:** create a new setup code, because the old password works again.
+- **`release.revoke`:** revoke the release again before you confirm the others.
+- **`submission.reject` and `submission.cancel`:** reject the file again. It is in **Shipments**.
+
+**Without exported events,** revoke all tokens of service accounts, create new setup codes for all local users, and check roles, groups and workers.
+
+**If your policy releases files automatically,** Packstation no longer knows which files were refused after the backup. If someone uploads one again, a rule could release it. Either change these rules to `approval`, or add the refused files to the database again. Packstation stores the SHA-256 of each. Run this in the same terminal, because it uses `since` from above:
+
+```bash
+# 1. Write the SHA-256 of each refused file to refused.txt
+jq -r --arg since "$since" 'select(.time >= $since and .result == "ok" and (.action == "release.revoke"
+  or (.action == "submission.reject" and .actor.type != "system")
+  or (.action == "submission.scan" and .details.verdict == "MALICIOUS")))
+  | .digest.value' events.jsonl > refused.txt
+
+# 2. Add them to the database
+docker compose exec -T database psql -d packstation -v ON_ERROR_STOP=1 \
+  -c 'CREATE TEMP TABLE refused (digest text)' \
+  -c 'COPY refused FROM STDIN' \
+  -c 'INSERT INTO refused_contents SELECT digest FROM refused ON CONFLICT DO NOTHING' < refused.txt
+```
+
+On Kubernetes, use `kubectl exec -i deployment/postgres -- psql -U postgres` instead of `docker compose exec -T database psql`.
+
+### If something is different after a restore
+
+| What you see | What to do |
+|---|---|
+| `central` does not start: `run packstation restored first` | Turn on restore mode, step 3 |
+| API requests get `503` with `restore_mode` | End restore mode, step 5 |
+| `409 evaluation_outdated` for a release request | Packstation has evaluated the file again. Check the file, then repeat the request |
+| A file is under **Needs a retry** in **Shipments** | Its release was stopped by the restore. It waits for a new decision |
+| Many events `release.file_missing` | Check that the volume `release` is the right one |
+| The log shows files without a record in the database | They were uploaded or released after the backup. Packstation deletes them one day after the end of restore mode. If you do not expect them, first check that the volumes and the database belong together |
+| The log shows more than 100 of these files, and they stay | See below |
+| A worker cannot connect | It was added after the backup: [add it again](workers.md#register-a-worker). Or its certificate expired, because restore mode lasted longer than about a week: [let it join again](workers.md#replace-a-join-token) |
+
+**More than 100 files without a record** are not deleted if `central` was not running in the week after the end of restore mode, or if the storage does not belong to this database. First check that the volumes and the database belong together. Then let Packstation delete the files after one more day:
+
+```bash
+docker compose exec -T database psql -d packstation -c 'UPDATE instance SET finished_at = now() WHERE finished_at IS NOT NULL'
+```
+
+**To end restore mode with the API,** use the [access token](api.md) of an admin:
+
+```bash
+at=$(curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/restore | jq .restored_at)
+curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' https://packstation.example.org/api/v1/restore/finish -d "{\"restored_at\": $at}"
+```
+
+The audit event `instance.finish_restore` contains the number of paused releases (`paused_releases`) and of those with a missing file (`missing_files`, or `null` if the storage did not respond). In `instance.restore`, `paused_releases` also counts releases that have expired since the backup, and `paused_releases_expired` contains their number.
 
 ## Update
 
