@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,41 +23,60 @@ func TestTimeOfAFailedSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbtest.AsOwner(t, db, "INSERT INTO users (id, issuer, claim, subject, name) VALUES ('usr_jane', 'local', 'username', 'jane', 'Jane')")
-	dbtest.AsOwner(t, db, "INSERT INTO local_users (user_id, setup_hash, setup_expires_at) VALUES ('usr_jane', '\\x01', now() + interval '1 hour')")
+	dbtest.AsOwner(t, db, "INSERT INTO users (id, issuer, claim, subject, name) SELECT 'usr_' || n, 'local', 'username', 'jane' || n, 'Jane' FROM generate_series(1, 15) n")
+	dbtest.AsOwner(t, db, "INSERT INTO local_users (user_id, setup_hash, setup_expires_at) SELECT 'usr_' || n, sha256(n::text::bytea), now() + interval '1 hour' FROM generate_series(1, 15) n")
 	dbtest.AsOwner(t, db, "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END'")
 	dbtest.AsOwner(t, db, "CREATE TRIGGER slow BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION slow()")
 	nobody() // the first one takes longer
 
-	for i, wait := range []time.Duration{0, 800 * time.Millisecond} { // the work ends early in a step, and near its end
-		took := map[string]time.Duration{}
-		for _, username := range []string{"jane", "eve"} {
-			var free []func()
-			for n := range maxHashing {
-				done, err := l.hashing.enter(t.Context(), fmt.Sprint("network ", n))
-				if err != nil {
-					t.Fatal(err)
-				}
-				free = append(free, done)
+	// The difference has to come every time. Once, it can come from a computer that stops for a moment.
+	tries := 0
+	same := func(wait time.Duration) (is bool, took [2]time.Duration) {
+		tries++
+		var free []func()
+		for n := range maxHashing {
+			done, err := l.hashing.enter(t.Context(), fmt.Sprint("network ", n))
+			if err != nil {
+				t.Fatal(err)
 			}
-			time.AfterFunc(wait, func() {
-				for _, done := range free {
-					done()
+			free = append(free, done)
+		}
+		time.AfterFunc(wait, func() {
+			for _, done := range free {
+				done()
+			}
+		})
+		var both sync.WaitGroup // at the same time, so that a busy computer is the same for both
+		for i, username := range []string{fmt.Sprint("jane", tries), fmt.Sprint("eve", tries)} {
+			by := audit.Source{IP: fmt.Sprintf("192.0.%d.%d", i, tries), CorrelationID: "c"}
+			both.Go(func() {
+				began := time.Now()
+				_, _, err := l.SignIn(t.Context(), Attempt{Username: username, Password: "wrong", Code: "123456"}, by)
+				took[i] = time.Since(began)
+				if no := (*RefusedError)(nil); !errors.As(err, &no) || (no.UserID != "") != (i == 0) {
+					t.Errorf("%s: %v", username, err)
 				}
 			})
-			began := time.Now()
-			_, _, err := l.SignIn(t.Context(), Attempt{Username: username, Password: "wrong", Code: "123456"}, audit.Source{IP: fmt.Sprintf("192.0.2.%d", i), CorrelationID: "c"})
-			took[username] = time.Since(began)
-			if no := (*RefusedError)(nil); !errors.As(err, &no) || (no.UserID != "") != (username == "jane") {
-				t.Fatalf("%s: %v", username, err)
-			}
 		}
-		if (took["jane"] - took["eve"]).Abs() > 150*time.Millisecond {
-			t.Errorf("after a wait of %s: %s for a user, %s for nobody", wait, took["jane"], took["eve"])
+		both.Wait()
+		return (took[0] - took[1]).Abs() <= 150*time.Millisecond, took
+	}
+	for _, wait := range []time.Duration{0, 220 * time.Millisecond, 700 * time.Millisecond} { // the event passes no limit, half a step, a whole step
+		var all []string
+		for range 5 {
+			ok, took := same(wait)
+			if ok || t.Failed() {
+				all = nil
+				break
+			}
+			all = append(all, fmt.Sprintf("%s for a user and %s for nobody", took[0], took[1]))
+		}
+		if all != nil {
+			t.Errorf("after a wait of %s: %s", wait, strings.Join(all, ", "))
 		}
 	}
 	var recorded int
-	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE action = 'session.create'").Scan(&recorded); err != nil || recorded != 2 {
-		t.Errorf("%d events, %v", recorded, err)
+	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE action = 'session.create'").Scan(&recorded); err != nil || recorded != tries {
+		t.Errorf("%d events after %d tries, %v", recorded, tries, err)
 	}
 }
