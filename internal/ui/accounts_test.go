@@ -190,7 +190,7 @@ func TestShowAccount(t *testing.T) {
 	answers[itsAccess] = `200 {"user":{"id":"usr_1","name":"ci","source":"service"},"grants":[],"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_by":null}`
 	h, _, _ = newUI(t, answers)
 	page = ask(h, "GET", accountPath+"?unblock&on").Body.String()
-	has(t, "blocked on the host", page, "Blocked on 4 Dec 2026 by a command on the host", "Its tokens do not work")
+	has(t, "blocked on the host", page, "Blocked on 4 Dec 2026 by the Packstation CLI", "Its tokens do not work")
 	hasNot(t, "blocked on the host", page, "Unblock", "<dialog")
 	answers[itsAccess] = strings.Replace(answers[itsAccess], `"blocked_by":null`, `"blocked_by":{"id":"u-1","name":"Ada","source":"https://sso"}`, 1)
 	h, _, _ = newUI(t, answers)
@@ -389,7 +389,7 @@ func TestConfirmAccount(t *testing.T) {
 	}
 	h, f, _ := newUI(t, answers)
 	w := ask(h, "GET", accountPath)
-	has(t, "page", text(w), "Confirm who is responsible The identity provider was replaced", "Files uploaded before you confirm can only be released by someone with the role Own uploads", "Team 2 users devs Never seen in a sign-in ops qa&lt;b&gt; Never seen in a sign-in Ada[U&#43;202E] Confirm")
+	has(t, "page", text(w), "Confirm who is responsible The identity provider was replaced", "Files uploaded before you confirm can only be released by someone with the permission Release own uploads", "Team 2 users devs Never seen in a sign-in ops qa&lt;b&gt; Never seen in a sign-in Ada[U&#43;202E] Confirm")
 	has(t, "page", w.Body.String(), `action="/access/accounts/usr_1/confirm"`, `name="version" value="v-2"`, `href="/access/groups/grp_3"`, `href="/access/users/u-1"`)
 
 	w = send(h, accountPath+"/confirm", values(t, "version=v-1"))

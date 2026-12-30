@@ -5,7 +5,7 @@
 {{else if .Disabled}}<div class="notice gap-under">{{template "icon" "minus"}}<div><strong>Turned off</strong><p>Its tokens do not work</p></div></div>
 {{end}}
 {{with .Confirm}}<div class="notice t-wait gap-under" id="confirm"{{if .Changed}} role="alert"{{end}}>{{template "icon" "warn"}}<div><strong>{{if .Changed}}Not confirmed, this list has changed since you opened the page{{else}}Confirm who is responsible{{end}}</strong><p>{{if .Moved}}The address of the identity provider was changed. This notice disappears when a user who signed in before the change signs in again{{else}}The identity provider was replaced, so these groups can have other members now{{end}}</p>
-<p>Files uploaded before you confirm can only be released by someone with the role Own uploads</p>
+<p>Files uploaded before you confirm can only be released by someone with the permission <em>Release own uploads</em></p>
 <ul>{{range .Groups}}<li><a href="{{.Address}}">{{.Title}}</a>{{with .People}} <small>{{.}}</small>{{end}}{{if .Members}}{{with .Members.Groups}}<ul>{{range .}}<li><a href="{{.Address}}">{{.Title}}</a>{{template "never-seen" .}}</li>{{end}}</ul>{{end}}{{else}}{{template "never-seen" .}}{{end}}</li>
 {{end}}{{range .Users}}<li><a href="/access/users/{{.ID}}">{{visible .Name}}</a></li>
 {{end}}</ul><form method="post" action="{{$.Page.Address}}/confirm"><input type="hidden" name="version" value="{{.Version}}"><button class="btn" type="submit">Confirm</button></form></div></div>{{end}}

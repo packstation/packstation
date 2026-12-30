@@ -37,4 +37,4 @@
 {{if or .Older .Newest}}<p class="foot">{{if .Newest}}<a class="btn" href="{{.Newest}}">{{if .Tab.Waiting}}Oldest{{else}}Newest{{end}} files</a>{{end}}{{if .Older}}<a class="btn older" href="{{.Older}}">{{if .Tab.Waiting}}Newer{{else}}Older{{end}} files</a>{{end}}</p>{{end}}{{end}}{{end}}
 
 {{define "requested"}}<td data-label="Requested for"><span>{{with .For}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</span></td>{{end}}
-{{define "uploader"}}<td data-label="Uploaded by"><span>{{if .You}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}<small>{{.}}</small>{{end}}{{end}}{{with .Why}}<small class="not-you">{{.}}</small>{{end}}</span></td>{{end}}
+{{define "uploader"}}<td data-label="Uploaded by"><span>{{if .You}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}<small>{{.}}</small>{{end}}{{end}}{{with .Why}}<small class="not-you">{{template "says" .}}</small>{{end}}</span></td>{{end}}

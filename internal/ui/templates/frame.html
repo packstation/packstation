@@ -82,7 +82,9 @@
 
 {{define "compare"}}<details class="help gap-over"><summary>Compare the SHA-256</summary><p>Linux: <span class="value">sha256sum FILE</span></p><p>macOS: <span class="value">shasum -a 256 FILE</span></p><p>Windows: <span class="value">Get-FileHash FILE</span></p></details>{{end}}
 
-{{define "blocked"}}Blocked{{with .BlockedAt}} on {{day .}}{{end}}{{if .BlockedFor}}, same email address as {{with .BlockedFor}}<a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{end}}{{else}} by {{with .BlockedBy}}{{visible .Name}}{{template "mark" .}}{{else}}a command on the host{{end}}{{end}}{{end}}
+{{define "says"}}{{with parts .}}{{.Before}}{{with .Name}}<em>{{.}}</em>{{end}}{{.After}}{{end}}{{end}}
+
+{{define "blocked"}}Blocked{{with .BlockedAt}} on {{day .}}{{end}}{{if .BlockedFor}}, same email address as {{with .BlockedFor}}<a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{end}}{{else}} by {{with .BlockedBy}}{{visible .Name}}{{template "mark" .}}{{else}}the Packstation CLI{{end}}{{end}}{{end}}
 
 {{define "block-or-not"}}{{if not .Blocked}}<a data-asks class="btn btn-stop" id="block" href="{{.Address}}?block">Block</a>{{else if not .OnHost}}<a data-asks class="btn" id="unblock" href="{{.Address}}?unblock">Unblock</a>{{end}}{{end}}
 

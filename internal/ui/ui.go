@@ -218,6 +218,7 @@ func (u *ui) parse() map[string]*template.Template {
 		"zone":    u.Zone.String,
 		"at":      u.at,
 		"fours":   fours,
+		"parts":   parts,
 		"breaks":  breaks,
 		"qr":      drawCode,
 		"kinds":   func() []kind { return kinds },

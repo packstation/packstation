@@ -42,7 +42,7 @@ func TestExpiredFile(t *testing.T) {
 		"deleted":            {"", expired(`,"release_again_until":null`), []string{"File Deleted"}, []string{"Release Again", "Scan again", "Reject", "Can be"}},
 		"suspicious":         {"", expired(evaluated("evl_1", "suspicious", "policy-17")), []string{"Release Anyway Reject"}, nil},
 		"own":                {"", expired(`,"own_upload":true`), []string{"until 4 Jan 2027, 11:00 Only someone else can release your file again Reject"}, []string{"Release Again"}},
-		"old provider":       {"", expired(`,"own_upload":true,"own_upload_reason":"source_not_in_use"`), []string{"until 4 Jan 2027, 11:00 Only someone with the role Own uploads can release this file again Reject"}, []string{"Release Again", "your file"}},
+		"old provider":       {"", expired(`,"own_upload":true,"own_upload_reason":"source_not_in_use"`), []string{"until 4 Jan 2027, 11:00 Only someone with the permission Release own uploads can release this file again Reject"}, []string{"Release Again", "your file"}},
 		"same address":       {"", expired(`,"own_upload":true,"own_upload_reason":"same_address"`), []string{"until 4 Jan 2027, 11:00 It belongs to an account with your email address, so someone else has to release this file again Reject"}, []string{"Release Again", "your file"}},
 		"no address":         {"", expired(`,"own_upload":true,"own_upload_reason":"no_address"`), []string{"until 4 Jan 2027, 11:00 An email address is missing for the uploader or for you, so someone else has to release this file again Reject"}, []string{"Release Again", "your file"}},
 		"only release":       {may(`,"submissions:release"`), "", []string{"Release Again"}, []string{"Reject", "Scan again"}},

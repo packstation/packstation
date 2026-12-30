@@ -176,7 +176,7 @@ func TestShowUser(t *testing.T) {
 	_, body = page("", bothWays, "?unblock")
 	hasNot(t, "unblock, not blocked", body, "<dialog")
 	says, _ = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z"`, bothWays, "?unblock")
-	has(t, "blocked on the host", says, "Blocked on 4 Dec 2026 by a command on the host")
+	has(t, "blocked on the host", says, "Blocked on 4 Dec 2026 by the Packstation CLI")
 	hasNot(t, "blocked on the host", says, "Unblock")
 	says, _ = page(`,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_for":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "?unblock")
 	has(t, "blocked by address", says, "Blocked on 4 Dec 2026, same email address as Ada", "The account stays unblocked, even if Ada is blocked again")
@@ -282,7 +282,7 @@ func TestShowOtherUser(t *testing.T) {
 	has(t, "own account", page(strings.Replace(jade, "u-3", "u-1", 1)+`false}`, "?block"), "Block yourself? You are signed out")
 	const since = `true,"blocked_at":"2026-12-04T10:00:00Z"`
 	says = page(jade+since+`}`, "?block")
-	has(t, "blocked on the host", says, "Jade Assign Role Blocked on 4 Dec 2026 by a command on the host Roles None")
+	has(t, "blocked on the host", says, "Jade Assign Role Blocked on 4 Dec 2026 by the Packstation CLI Roles None")
 	hasNot(t, "blocked on the host", says, "Unblock", "Block Jade")
 	has(t, "blocked", page(jade+since+`,"blocked_by":{"id":"usr_9","name":"Root","source":"local"}}`), "Jade Assign Role Unblock Blocked on 4 Dec 2026 by Root Local Roles None")
 	has(t, "unblock", page(jade+since+`,"blocked_by":{"id":"usr_9","name":"Root","source":"local"}}`, "?unblock"), "Unblock Jade? This user can sign in again Unblock Back")

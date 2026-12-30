@@ -100,7 +100,7 @@ func (v *visit) explain(no *refusal) error {
 			m.Heading, m.Action = "Not saved, too many requests at the same time", "Back"
 		}
 	case no.Code == "forbidden":
-		m = message{Heading: "No access", Text: "Access comes from your groups. Ask an administrator."}
+		m = message{Heading: "No access", Text: "Access comes from your roles. Ask an administrator."}
 	case no.Status == http.StatusNotFound:
 		m = message{Heading: "There is nothing here", Action: "Start page", To: "/"}
 	case no.Status >= http.StatusInternalServerError:
