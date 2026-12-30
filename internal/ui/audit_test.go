@@ -98,6 +98,7 @@ func TestAuditResult(t *testing.T) {
 	for _, tt := range [][3]string{
 		{"submission.fail_inspection", "failed", "Scan failed"}, {"submission.fail_inspection", "ok", "Scan failed"}, {"submission.fail_inspection", "refused", "Scan failed, refused"},
 		{"submission.store", "failed", "Upload, failed"}, {"submission.store", "ok", "Upload"},
+		{"release.download", "failed", "Download, failed"}, {"release.download", "refused", "Download, refused"},
 	} {
 		if got := (event{Action: tt[0], Result: tt[1]}).What(); got != tt[2] {
 			t.Errorf("%s %s: %q", tt[0], tt[1], got)
@@ -115,7 +116,8 @@ func TestAuditWorker(t *testing.T) {
 	has(t, "removed", page("component.delete", `,"actor":{"type":"user","id":"u-1","name":"Ada"},"details":{"component_id":"cmp_1","kind":"worker","name":"scan-1"}`), all, "Worker removed")
 	has(t, "by the worker", page("submission.scan", `,"actor":{"type":"worker","id":"cmp_1","name":"scan-1"},"submission_id":"sub_1"`), all, "All events of this upload")
 	hasNot(t, "by a user", page("submission.reject", `,"actor":{"type":"user","id":"u-1","name":"Ada"},"submission_id":"sub_1"`), "of this worker")
-	has(t, "names", page("release.download", `,"details":{"step":"start"}`), "Download</span>")
+	has(t, "start", page("release.download", `,"details":{"step":"start"}`), "Download started</span>")
+	has(t, "end", page("release.download", `,"details":{"step":"end","bytes":5}`), "Download finished</span>", `<option value="release.download">Download</option>`)
 }
 
 func TestAuditSearch(t *testing.T) {

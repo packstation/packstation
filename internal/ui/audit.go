@@ -198,6 +198,14 @@ func (e event) Kind() string {
 // What is the action, with its result unless that is a success or part of the name.
 func (e event) What() string {
 	name := actionName(e.Action)
+	if e.Action == "release.download" && e.Result == "ok" { // each one has two events
+		switch e.text("step") {
+		case "start":
+			return "Download started"
+		case "end":
+			return "Download finished"
+		}
+	}
 	if e.Result == "ok" || strings.HasSuffix(name, " "+e.Result) {
 		return name
 	}

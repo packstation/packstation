@@ -199,13 +199,14 @@ func TestReleaseNeedsAReason(t *testing.T) {
 	answers := releaseAnswers()
 	answers[theApproval] = `200 {"version":"approval-2","reason_required":true,"fields":[]}`
 	h, f, _ := newUI(t, answers)
-	has(t, "form", ask(h, "GET", "/files/sub_1?release").Body.String(), `<textarea class="input" id="reason"`)
+	has(t, "form", ask(h, "GET", "/files/sub_1?release").Body.String(), `<textarea class="input" id="reason"`, `aria-describedby="reason-help"`, `id="reason-help">Releasers and auditors can read this<`)
 
 	w := send(h, "/files/sub_1/release", aRelease(nil))
 	if w.Code != http.StatusUnprocessableEntity || sent(t, f, releaseIt) != nil {
 		t.Errorf("without a reason: %d, sent %v", w.Code, sent(t, f, releaseIt))
 	}
 	has(t, "page", text(w), "Not released Enter a reason")
+	has(t, "page", w.Body.String(), `aria-describedby="reason-help reason-error"`)
 
 	send(h, "/files/sub_1/release", aRelease(map[string]string{"reason": "Checked"}))
 	if got := sent(t, f, releaseIt)["reason"]; got != "Checked" {
