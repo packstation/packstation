@@ -527,7 +527,7 @@ progress::-webkit-progress-bar { background: var(--color-rule); }
 progress::-webkit-progress-value { background: var(--bar, var(--color-accent)); }
 progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .stopped progress { --bar: var(--color-stop); }
-.check { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-sm); padding-block: var(--space-xs); cursor: pointer; }
+.check { display: grid; width: fit-content; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-sm); padding-block: var(--space-xs); cursor: pointer; }
 .check input { appearance: none; display: grid; width: 16px; height: 16px; margin: 2px 0 0; border: 1px solid var(--color-outline); border-radius: var(--radius); cursor: pointer; }
 .check input:checked { border-color: var(--color-accent-fill); background: var(--color-accent-fill); }
 .check input:checked::before { content: ''; background: var(--color-on-accent); clip-path: polygon(16% 48%, 27% 37%, 42% 52%, 74% 20%, 85% 31%, 42% 74%); }

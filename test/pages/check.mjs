@@ -386,6 +386,10 @@ await enters('/files/new', 'groups', 'staf', 1, true);
 await enters('/files/sub_pendingrelease?release', 'audience', 'example', 3);
 for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
 if (!await run(`document.activeElement.matches('input, button, textarea, select, a')`)) problem('Tab from an open list loses the focus', here);
+await open('/access/new');
+const right = await run(`(() => { document.querySelector('[name=role][value=releaser]').click(); const own = document.querySelector('[name=own][value=releaser]').getBoundingClientRect(); return { x: document.getElementById('role').getBoundingClientRect().right - 20, y: own.top + own.height / 2 }; })()`);
+for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, ...right, button: 'left', clickCount: 1 });
+if (await run(`document.querySelector('[name=own][value=releaser]').checked`)) problem('a click next to a check box ticks it', here);
 await offers('/files/new', 'groups');
 await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
 // The Back link of a file leads to the list with its search, also when the page has loaded again after a button.
