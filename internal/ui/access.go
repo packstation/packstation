@@ -408,17 +408,22 @@ func left(gone, grants []grant) []grant {
 
 // alsoLost names the rights that end for the holder of g when all of gone are revoked, and is empty without one.
 func alsoLost(g grant, gone, grants []grant) string {
-	isGone := func(o grant) bool { return slices.ContainsFunc(gone, func(g grant) bool { return g.ID == o.ID }) }
 	var ends []string
 	for _, x := range extras() {
-		e := x.of(g, grants)
-		if e != nil && !isGone(*e) && g.Is.shows(x) && x.leftover(*e, grants,
-			func(o grant) bool { return o.Is.shows(x) },
-			func(o grant) bool { return o.Is.takes(x) && !isGone(o) }) {
+		if x.lost(g, gone, grants) {
 			ends = append(ends, x.Ends)
 		}
 	}
 	return strings.Join(ends, ". ")
+}
+
+// lost reports whether x ends for the holder of g, one of gone, when all of them are revoked.
+func (x extra) lost(g grant, gone, grants []grant) bool {
+	isGone := func(o grant) bool { return slices.ContainsFunc(gone, func(g grant) bool { return g.ID == o.ID }) }
+	e := x.of(g, grants)
+	return e != nil && !isGone(*e) && g.Is.shows(x) && x.leftover(*e, grants,
+		func(o grant) bool { return o.Is.shows(x) },
+		func(o grant) bool { return o.Is.takes(x) && !isGone(o) })
 }
 
 // losses says whether nobody is an admin when all of gone are revoked, or else whether this person loses a role.

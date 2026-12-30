@@ -375,7 +375,7 @@ func (d *roleDraft) extraAfter(x extra, gone, grants []grant) (ends, starts []gr
 		}
 		seen = append(seen, g)
 		e := x.of(g, rest)
-		if e == nil {
+		if e == nil || slices.ContainsFunc(gone, func(o grant) bool { return o.sameHolder(g) && x.lost(o, gone, grants) }) { // the entry that is revoked says so
 			continue
 		}
 		works := func(changed role) bool {

@@ -114,7 +114,7 @@ Create a role if the default ones allow too much or too little. Requires the `ad
 
 - **To create a role,** select **Add a role** and choose its permissions. **Start from** copies those of another role. If a permission requires another one, the page selects that too.
 - **To assign it,** use **Assign Role**, as for the default roles.
-- **To change it,** select the role and then **Edit**. If anyone has the role, the page lists what changes before it saves, also for `self_release` and `automatic_release`.
+- **To change it,** select the role and then **Edit**. If the role is assigned, the page lists what changes before it saves, also for `self_release` and `automatic_release`.
 - **To delete it,** revoke its grants in **Edit**. Then select **Delete**.
 
 **With the API:**

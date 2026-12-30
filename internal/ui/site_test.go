@@ -157,7 +157,7 @@ func TestWithTheServer(t *testing.T) {
 func TestQuestionAndServerAgree(t *testing.T) {
 	db, do := asAdmin(t)
 	const night, releaser, own = "night", "releaser", "self_release"
-	const change, revoke, remove, assign, assignReleaser = "change", "revoke", "delete", "assign", "assign a releaser"
+	const change, revoke, revokeAndChange, remove, assign, assignReleaser = "change", "revoke", "revoke and change", "delete", "assign", "assign a releaser"
 	type has struct {
 		role  string
 		ended bool // after all of them were given
@@ -198,6 +198,13 @@ func TestQuestionAndServerAgree(t *testing.T) {
 		{"revoked after it has ended", releases, []has{{role: night, ended: true}, {role: own}}, revoke, nil, true},
 		{"revoked, with another limit too", releases, []has{{role: night}, {role: night, limit: true}, {role: own}}, revoke, nil, false},
 		{"revoked, without files", reads, []has{{role: night}, {role: own}}, revoke, nil, false},
+		{"one revoked, release-own is taken out", both, []has{{role: night}, {role: night, limit: true}, {role: own}}, revokeAndChange, releases, true},
+		{"one revoked, release is taken out", releases, []has{{role: night}, {role: night, limit: true}, {role: own}}, revokeAndChange, reads, true},
+		{"one revoked, release-own is added", releases, []has{{role: night}, {role: night, limit: true}, {role: own}}, revokeAndChange, both, true},
+		{"one revoked, release is added", reads, []has{{role: night}, {role: night, limit: true}, {role: own}}, revokeAndChange, releases, false},
+		{"one revoked, something else is taken out", audits, []has{{role: night}, {role: night, limit: true}, {role: own}}, revokeAndChange, releases, false},
+		{"one revoked, release-own is taken out, a releaser too", both, []has{{role: night}, {role: night, limit: true}, {role: releaser}, {role: own}}, revokeAndChange, releases, false},
+		{"revoked, release-own is taken out", both, []has{{role: night}, {role: own}}, revokeAndChange, releases, true},
 		{"deleted after it has ended", releases, []has{{role: night, ended: true}, {role: own}}, remove, nil, true},
 		{"deleted after it has ended, both", both, []has{{role: night, ended: true}, {role: own}}, remove, nil, true},
 		{"deleted after it has ended, a releaser too", releases, []has{{role: night, ended: true}, {role: releaser}, {role: own}}, remove, nil, false},
@@ -258,11 +265,12 @@ func TestQuestionAndServerAgree(t *testing.T) {
 		case change:
 			_, _, page = do("GET", path+"/edit?draft=yes&ask=yes&"+draft.Encode(), "")
 			save = func() (int, string, string) { return do("POST", path+"/edit", "same-origin", draft) }
-		case revoke:
+		case revoke, revokeAndChange:
 			draft.Set("revoke", first)
-			draft["can"] = nil
-			for _, p := range tt.before {
-				draft.Add("can", string(p))
+			if tt.do == revoke {
+				for _, p := range tt.before {
+					draft.Add("can", string(p))
+				}
 			}
 			_, _, page = do("GET", path+"/edit?draft=yes&ask=yes&"+draft.Encode(), "")
 			save = func() (int, string, string) { return do("POST", path+"/edit", "same-origin", draft) }
@@ -301,6 +309,9 @@ func TestQuestionAndServerAgree(t *testing.T) {
 		}
 		if says := strings.Contains(question, "Own uploads") && !strings.Contains(question, "Own uploads starts to work"); says != tt.gone {
 			t.Errorf("%s: the question says that the right ends: %v, want %v", tt.what, says, tt.gone)
+		}
+		if n := strings.Count(question, "Own uploads"); n > 1 {
+			t.Errorf("%s: the question names the right %d times", tt.what, n)
 		}
 		if save != nil {
 			status, _, page = save()
