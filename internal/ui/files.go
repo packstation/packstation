@@ -49,8 +49,8 @@ type file struct {
 		ExpiresAt time.Time `json:"expires_at"`
 	} `json:"upload"`
 	CreatedAt time.Time  `json:"created_at"`
-	Cancelled *time.Time `json:"cancelled_after"`     // when the system cancels it if nothing happens
-	Waits     bool       `json:"waiting_for_scanner"` // no scanner is ready for a scan of it. Only for a single file.
+	Cancelled *time.Time `json:"cancelled_after"`  // when the system cancels it if nothing happens
+	Missing   []string   `json:"missing_scanners"` // a scan of it waits for them, and they are not ready. Only for a single file.
 }
 
 // audience is who can download a file.
@@ -150,7 +150,16 @@ func (f file) open() bool {
 
 // idle reports whether nothing scans the file until a scanner is ready or a pause has ended.
 func (f file) idle(scans []scan) bool {
-	return !nextScan(scans).IsZero() || f.Waits && !slices.ContainsFunc(scans, func(s scan) bool { return s.Status == "running" })
+	return !nextScan(scans).IsZero() || len(f.Missing) > 0 && !slices.ContainsFunc(scans, func(s scan) bool { return s.Status == "running" })
+}
+
+// noScanner says what the scan waits for. then is what it does when that is ready.
+func (f file) noScanner(then string) string {
+	is := " is"
+	if len(f.Missing) > 1 {
+		is = " are"
+	}
+	return list(f.Missing) + is + " not ready. The scan " + then + " automatically."
 }
 
 func (f file) Condition() condition { return stateOf(f.State) }
@@ -534,7 +543,6 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			s.Text = ""
 		}
 	}
-	const noScanner = "No scanner is ready. The scan starts automatically."
 	next := nextScan(running)
 	pause := "Next scan after " + u.at(next, u.Now())
 	var stops []stop
@@ -570,8 +578,8 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			} else {
 				s.Head.Text = "Waiting for a new scan"
 				s.Rows = progress(running)
-				if f.Waits {
-					s.Text = noScanner
+				if len(f.Missing) > 0 {
+					s.Text = f.noScanner("starts")
 				} else if !next.IsZero() {
 					s.Text = pause
 				}
@@ -605,8 +613,8 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			}
 			if c.To == "INSPECTING" {
 				s.Rows = progress(running)
-				if f.Waits {
-					s.Text = "A scanner is not ready. The scan continues automatically."
+				if len(f.Missing) > 0 {
+					s.Text = f.noScanner("continues")
 				} else if !next.IsZero() {
 					s.Text = pause
 				}
@@ -646,8 +654,8 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 	}
 	if f.State == "QUARANTINED" && f.idle(scans) && len(stops) > 0 && stops[len(stops)-1].Digest != "" { // the first scan has no step yet
 		s := stop{Head: stateOf(f.State), Text: pause}
-		if f.Waits {
-			s.Text = noScanner
+		if len(f.Missing) > 0 {
+			s.Text = f.noScanner("starts")
 		}
 		stops = append(stops, s)
 	}

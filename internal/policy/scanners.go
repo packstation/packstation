@@ -70,23 +70,34 @@ func readyScanners(ctx context.Context, db interface {
 	return ready, nil
 }
 
-// WaitsForScanner reports whether a scan of a submission waits and no worker has the scanner for it ready.
-func WaitsForScanner(ctx context.Context, db interface {
+// MissingScanners returns the names of the scanners that a scan of a submission waits for, and that no worker has ready. One that is
+// only busy is not missing.
+func MissingScanners(ctx context.Context, db interface {
 	Reader
 	component.Reader
 }, submission string,
-) (bool, error) {
+) ([]string, error) {
 	rows, err := db.Query(ctx, "SELECT DISTINCT scanner FROM jobs WHERE submission_id = $1 AND kind = 'scan' AND status = 'waiting'", submission)
 	if err != nil {
-		return false, fmt.Errorf("read waiting scans: %w", err)
+		return nil, fmt.Errorf("read waiting scans: %w", err)
 	}
 	waiting, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return false, fmt.Errorf("read waiting scans: %w", err)
+		return nil, fmt.Errorf("read waiting scans: %w", err)
 	}
+	missing := []string{}
 	if len(waiting) == 0 {
-		return false, nil
+		return missing, nil
 	}
 	ready, err := readyScanners(ctx, db)
-	return slices.ContainsFunc(waiting, func(s string) bool { return !ready[s] }), err
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range waiting {
+		if !ready[s] {
+			missing = append(missing, s)
+		}
+	}
+	slices.Sort(missing)
+	return missing, nil
 }

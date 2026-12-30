@@ -168,8 +168,8 @@ func TestShowFile(t *testing.T) {
 			[]string{"Waits until 26 Jan 2027, 12:28 CET, then cancelled"}, nil,
 		},
 		"waits for the second scanner": {
-			sub("sub_1", "INSPECTING", "data.zip", `,"cancelled_after":"2027-01-26T11:28:00Z","waiting_for_scanner":true`), grants(step("QUARANTINED", "INSPECTING", "2026-12-27T11:28:00Z", "worker", ""), received, started),
-			[]string{"A scanner is not ready. The scan continues automatically.", "Waits until 26 Jan 2027, 12:28 CET, then cancelled"}, nil,
+			sub("sub_1", "INSPECTING", "data.zip", `,"cancelled_after":"2027-01-26T11:28:00Z","missing_scanners":["clamav"]`), grants(step("QUARANTINED", "INSPECTING", "2026-12-27T11:28:00Z", "worker", ""), received, started),
+			[]string{"clamav is not ready. The scan continues automatically.", "Waits until 26 Jan 2027, 12:28 CET, then cancelled"}, nil,
 		},
 		"waits for ever": {
 			sub("sub_1", "PENDING_RELEASE", "data.zip", `,"cancelled_after":null`), grants(step("EVALUATING", "PENDING_RELEASE", "2026-12-27T11:28:00Z", "policy", ""), received, started),
@@ -250,20 +250,21 @@ func TestAt(t *testing.T) {
 }
 
 func TestFileWaitsForScanner(t *testing.T) {
-	const waits = `,"waiting_for_scanner":true`
+	const waits, both = `,"missing_scanners":["yara"]`, `,"missing_scanners":["clamav","yara"]`
 	inspecting := step("QUARANTINED", "INSPECTING", "2026-12-28T09:05:00Z", "system", "")
 	again := grants(step("INSPECTION_FAILED", "QUARANTINED", "2026-12-28T10:40:00Z", "person", "Please scan it once more"), step("INSPECTING", "INSPECTION_FAILED", "2026-12-28T09:20:00Z", "system", "x"), inspecting, received, started)
 	clean, waiting := aScan("clamav", "2026-12-28T09:04:00Z", "finished", found("CLEAN", "2026-12-28T09:06:00Z", "")), aScan("yara", "2026-12-28T09:04:00Z", "waiting", `"error":null,"evidence":null`)
 	paused := func(next, err string) string {
 		return strings.Replace(aScan("yara", "2026-12-28T09:04:00Z", "waiting", `"error":`+err+`,"evidence":null,"next_attempt_at":"`+next+`"`), `"attempts":3`, `"attempts":0`, 1)
 	}
-	const starts, continues = "No scanner is ready. The scan starts automatically.", "A scanner is not ready. The scan continues automatically."
+	const starts, continues = "yara is not ready. The scan starts automatically.", "yara is not ready. The scan continues automatically."
 	for name, c := range map[string]struct {
 		state, rest, history, scans, want string
 		busy                              bool
 	}{
 		"first scan":         {"QUARANTINED", waits, grants(received, started), noGrants, "0a08 Waiting for scan " + starts + " Requested", false},
-		"its turn comes":     {"QUARANTINED", "", grants(received, started), noGrants, "0a08 Requested", true},
+		"two scanners":       {"QUARANTINED", both, grants(received, started), noGrants, "0a08 Waiting for scan clamav and yara are not ready. The scan starts automatically. Requested", false},
+		"its turn comes":     {"QUARANTINED", `,"missing_scanners":[]`, grants(received, started), noGrants, "0a08 Requested", true},
 		"new scan":           {"QUARANTINED", waits, again, noGrants, `Waiting for a new scan 11:40 "Please scan it once more" ` + starts, false},
 		"one scanner":        {"INSPECTING", waits, grants(inspecting, received, started), grants(clean, waiting), "Scanning 10:05 " + continues + " clamav Nothing found", false},
 		"the other one runs": {"INSPECTING", waits, grants(inspecting, received, started), grants(strings.Replace(waiting, `"waiting"`, `"running"`, 1), waiting), "Scanning 10:05 " + continues, true},
@@ -284,7 +285,7 @@ func TestFileWaitsForScanner(t *testing.T) {
 		if soon := strings.Contains(w.Body.String(), `class="icon soon"`); soon == c.busy { // one of them, or the page does not update
 			t.Errorf("%s: soon is %t", name, soon)
 		}
-		if c.rest == "" {
+		if !strings.Contains(c.rest, "yara") {
 			hasNot(t, name, text(w), "automatically")
 		}
 	}

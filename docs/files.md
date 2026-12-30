@@ -24,7 +24,7 @@ On a rejected file, select **Upload a new version**, and answer the questions of
 | My Parcels | API | Meaning |
 |---|---|---|
 | Uploading | `RECEIVING` | The file is not complete yet |
-| Waiting for scan | `QUARANTINED` | The file is complete. If no scanner is ready, the page of the file says so, and the scan starts automatically later. |
+| Waiting for scan | `QUARANTINED` | The file is complete. If a scanner is not ready, the page of the file names it, and the scan starts automatically later. |
 | Scanning | `INSPECTING` | Scanners check the file |
 | Scan incomplete | `INSPECTION_FAILED` | A scanner failed, or its result cannot be used. A releaser can [scan the file again](#scan-a-file-again). |
 | Checking policy | `EVALUATING` | The policy decides what happens next |
@@ -66,7 +66,7 @@ To examine such files, keep them for some time with [`uploads.keepMalware`](conf
 
 ## Files that wait for too long
 
-If nothing happens to a file for 30 days, Packstation cancels it, and the uploader can read the reason. The page of the file shows the date. When less than 7 days are left, [Shipments](release-queue.md) shows the remaining time under **Waiting for release** and **Needs a retry**. This applies in the states Waiting for scan, Scan incomplete, Waiting for release and Release failed, and in the state Scanning while no scan runs, for example because one of several scanners is not ready. Every state change and every start of a scan begins a new period. A running scan is never cancelled for this reason. After a [restore](backup.md#restore), the period begins at the end of restore mode.
+If nothing happens to a file for 30 days, Packstation cancels it, and the uploader can read the reason. The page of the file shows the date. When less than 7 days are left, [Shipments](release-queue.md) shows the remaining time. This applies in the states Waiting for scan, Scan incomplete, Waiting for release and Release failed, and in the state Scanning while no scan runs, for example because one of several scanners is not ready. Every state change and every start of a scan begins a new period. A running scan is never cancelled for this reason. After a [restore](backup.md#restore), the period begins at the end of restore mode.
 
 If a scanner will not come back, remove it from `scanners.required` in the [policy](policy.md). Files that only wait for this scanner are then evaluated without it.
 

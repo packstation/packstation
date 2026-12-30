@@ -3958,7 +3958,7 @@ components:
         created_at: {type: string, format: date-time}
         state_changed_at: {type: string, format: date-time}
         cancelled_after: {type: [string, "null"], format: date-time, description: "When the submission is cancelled if nothing happens until then. Every change of the state and every start of a scan begins a new period. Only in `QUARANTINED`, `INSPECTION_FAILED`, `PENDING_RELEASE` and `RELEASE_FAILED`, and in `INSPECTING` while no scan runs. `null` in every other state, during a scan, in restore mode, and if `uploads.keepWaiting` is 0."}
-        waiting_for_scanner: {type: boolean, description: "Whether a scan of the file waits and no scanner is ready for it. The scan starts automatically when a scanner is ready. Only returned for a single submission, not in lists."}
+        missing_scanners: {type: array, items: {type: string}, examples: [[clamav]], description: "The scanners that a scan of the file waits for and that no worker has ready, sorted by name. The scan starts automatically when they are ready. Empty if no scanner is missing. A scanner that is only busy is not missing. Only returned for a single submission, not in lists of submissions."}
 
     FormVersion: {type: string, pattern: "^form-[0-9]+$", examples: [form-4]}
 
