@@ -1,5 +1,7 @@
 // @ts-check
+import fs from 'node:fs';
 import path from 'node:path';
+import sidebars from './sidebars.js';
 
 const repo = 'https://github.com/packstation/packstation';
 const docs = path.resolve(__dirname, '../docs');
@@ -33,6 +35,27 @@ function repositoryLinks() {
     node.url = `${repo}/blob/main/${target}`;
   };
   return (tree, file) => walk(tree, path.dirname(file.path));
+}
+
+// llms.txt lists the pages for language models, see https://llmstxt.org: the sidebar, with the first sentence of each page.
+// The links go to the Markdown files.
+function llms() {
+  const raw = repo.replace('github.com', 'raw.githubusercontent.com') + '/main/docs';
+  const entry = (item) => {
+    const id = item.id ?? item;
+    const text = fs.readFileSync(path.join(docs, `${id}.md`), 'utf8');
+    const title = item.label ?? /^# (.+)$/m.exec(text)[1];
+    const paragraph = text.split(/\n{2,}/).find((p) => /^[A-Z`]/.test(p)) ?? '';
+    const sentence = /^.*?[.:](?=\s|$)/s.exec(paragraph)?.[0] ?? '';
+    return `- [${title}](${raw}/${id}.md): ${sentence.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\s+/g, ' ')}`;
+  };
+  return {
+    name: 'llms',
+    async postBuild({ outDir, siteConfig }) {
+      const parts = sidebars.docs.map((s) => (s.items ? `\n## ${s.label}\n\n${s.items.map(entry).join('\n')}` : entry(s)));
+      fs.writeFileSync(path.join(outDir, 'llms.txt'), `# ${siteConfig.title}\n\n> ${siteConfig.tagline}\n\n${parts.join('\n')}\n`);
+    },
+  };
 }
 
 // One code theme for light and dark: the colours are variables in src/custom.css.
@@ -80,6 +103,8 @@ export default {
       }),
     ],
   ],
+
+  plugins: [llms],
 
   themes: [
     [
