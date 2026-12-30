@@ -8,6 +8,19 @@ Don't use the file from Git: [api/openapi.yaml](../api/openapi.yaml) always has 
 
 `v1` in the paths is the version of the API, not of Packstation.
 
+## Send requests
+
+The examples in this documentation use `curl` and `jq`. Replace `packstation.example.org` with your host name, and set `$token`. If your certificate is from a private CA, add `--cacert ca.crt` to `curl`.
+
+```bash
+token=... # an access token of your identity provider, or the token of a service account
+curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/me | jq
+```
+
+The response contains your permissions.
+
+[Local users](sign-in.md#local-users) and users of an [LDAP directory](sign-in.md#ldap) have no access token. For their requests, create a [service account](sign-in.md#service-accounts) in the browser and [grant it a role](roles.md#grant-a-role-to-a-service-account). With `admin`, it can send all requests in this documentation, except to release files and to confirm releases. Treat its token like the password of an admin: anyone who has it can also manage roles.
+
 ## Browse the API
 
 Run Swagger UI with a mock server that returns sample data. Requires Podman.

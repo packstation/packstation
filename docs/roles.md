@@ -46,7 +46,7 @@ In the form of **Assign Role**:
 
 ## Grant a role to a group
 
-Requires the `admin` role:
+Requires the `admin` role. See [Send requests](api.md#send-requests) for `$token`.
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
@@ -274,7 +274,7 @@ For a client of the identity provider, request `/api/v1/me` with its token to ge
 
 ## Grant a role on the host
 
-Use this if no admin can sign in. The command uses the configuration of the server and is recorded as an audit event.
+Use this if no admin can sign in. See [Commands](backup.md#commands) to run it with Compose, `podman kube play` or Kubernetes. It uses the configuration of the server and is recorded as an audit event.
 
 ```bash
 packstation grant --role admin --group new-admins

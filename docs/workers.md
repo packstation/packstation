@@ -28,7 +28,7 @@ You need the `admin` role, the [internal port](configuration.md#internal-port) a
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   https://packstation.example.org/api/v1/components \
-  -d '{"kind": "worker", "name": "scanner-1", "scanners": ["clamav"]}' | jq
+  -d '{"kind": "worker", "name": "scanner-2", "scanners": ["clamav"]}' | jq
 ```
 
 **With the first admin,** add `--worker` to `packstation init`. It registers a worker with the scanners that the policy requires, and prints the join token. With `--join-token-file`, it writes the token to a new file instead:
@@ -198,7 +198,7 @@ To join again, set the new token and restart the worker.
 
 ## Replace the CA
 
-If `ca.pem` was stolen or lost, create a new CA. Run this on the host as the user that runs Packstation:
+If `ca.pem` was stolen or lost, create a new CA. Run this [on the host](backup.md#commands) as the user that runs Packstation:
 
 ```bash
 packstation ca replace

@@ -18,7 +18,7 @@ Compare the SHA-256 of your copy with the one on the page of the file:
 
 ## Download a file with the API
 
-Set `$token` to an access token of your identity provider or to the token of a service account.
+See [Send requests](api.md#send-requests) for `$token`.
 
 1. **List the files** you can download, newest first:
 
