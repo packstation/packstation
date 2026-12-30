@@ -179,13 +179,13 @@ func (e *InUseError) Error() string {
 // nothing. inPolicy lists the groups that the policy in force names.
 func UsedBy(ctx context.Context, tx pgx.Tx, g Group, inPolicy []string) ([]string, error) {
 	var granted, released, responsible bool
+	// While a file is being released, there is no release yet, or only an earlier one. Then only the authorization names the groups.
 	err := tx.QueryRow(ctx, `
 		SELECT EXISTS (SELECT FROM grants WHERE (group_name = $1 OR $1 = ANY (from_groups)) AND (expires_at IS NULL OR expires_at > clock_timestamp())),
-			EXISTS (
-				SELECT FROM authorizations a JOIN evaluations e ON e.id = a.evaluation_id JOIN submissions s ON s.id = e.submission_id
-				LEFT JOIN releases r ON r.authorization_id = a.id
-				WHERE e.audience->'groups' ? $1 AND a.expires_at > clock_timestamp()
-					AND (r.status IN ('active', 'paused') OR s.state IN ('RELEASING', 'RELEASE_FAILED'))),
+			EXISTS (SELECT FROM release_recipients WHERE recipient = 'group:' || $1 AND status IN ('active', 'paused') AND ends_at > clock_timestamp())
+				OR EXISTS (
+					SELECT FROM submissions s JOIN evaluations e ON e.submission_id = s.id JOIN authorizations a ON a.evaluation_id = e.id
+					WHERE s.state IN ('RELEASING', 'RELEASE_FAILED') AND e.audience->'groups' ? $1 AND a.expires_at > clock_timestamp()),
 			EXISTS (SELECT FROM service_accounts WHERE $1 = ANY (responsible_groups))`, g.Name).Scan(&granted, &released, &responsible)
 	if err != nil {
 		return nil, fmt.Errorf("find uses of a group: %w", err)

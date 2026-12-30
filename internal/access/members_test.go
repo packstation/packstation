@@ -444,6 +444,16 @@ func TestDeleteGroup(t *testing.T) {
 	inUse("grant with an end", "grant")
 	run("UPDATE grants SET expires_at = now() - interval '1 hour' WHERE id = $1", g.ID)
 
+	uses := func(what, group, want string) {
+		t.Helper()
+		change(t, db, func(tx pgx.Tx) error {
+			if by, err := UsedBy(t.Context(), tx, Group{Name: group}, nil); err != nil || strings.Join(by, ", ") != want {
+				t.Errorf("%s: %s is used by %q, %v, want %q", what, group, by, err, want)
+			}
+			return nil
+		})
+	}
+
 	// A release, from the approval to its end.
 	run("INSERT INTO policy_versions (version, document) VALUES (1, '')")
 	run(`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
@@ -452,11 +462,26 @@ func TestDeleteGroup(t *testing.T) {
 		VALUES ('evl_1', 'sub_1', true, 1, repeat('a', 64), '{}', '{}', '{"uploader": false, "users": [], "groups": ["x", "local:team"]}', '{central}', 'REQUIRE_APPROVAL', 'default', now(), 86400)`)
 	run("INSERT INTO authorizations (id, evaluation_id, releaser, expires_at) VALUES ('aut_1', 'evl_1', $1, now() + interval '1 day')", id)
 	inUse("releasing", "release")
+	uses("releasing to others", "local:other", "grant")
 	run("UPDATE submissions SET state = 'RELEASE_FAILED'")
 	inUse("a release that can be tried again", "release")
 	run("INSERT INTO releases (id, submission_id, authorization_id, storage_key, expires_at) SELECT 'rel_1', 'sub_1', id, 'k', expires_at FROM authorizations")
 	run("UPDATE submissions SET state = 'RELEASED'")
 	inUse("released", "release")
+	uses("released to others", "local:other", "grant")
+	run("UPDATE releases SET status = 'paused'")
+	inUse("paused after a restore", "release")
+	run("UPDATE submissions SET state = 'RELEASING'")
+	run("UPDATE releases SET status = 'expired'")
+	inUse("released again", "release")
+	run("UPDATE submissions SET state = 'RELEASED'")
+	uses("expired", "local:team", "")
+	dbtest.AsOwner(t, db, "UPDATE authorizations SET expires_at = now() - interval '1 minute'")
+	run("UPDATE releases SET status = 'active'")
+	uses("over, but still active", "local:team", "")
+	run("UPDATE submissions SET state = 'RELEASE_FAILED'")
+	uses("over before it could be tried again", "local:team", "")
+	run("UPDATE submissions SET state = 'RELEASED'")
 	run("UPDATE releases SET status = 'revoked'")
 
 	if err := deleteGroup(t, db, team.ID, "a"); err != nil {
