@@ -55,7 +55,7 @@ Group names are case-sensitive and must match the token. The grant applies from 
 
 ## Check the access of a user
 
-**In the browser,** open **Administration > Users** and select the user. The list shows the roles of each user and the group they come from. The most recently active users are at the top.
+**In the browser,** open **Administration > Users** and select the user. You see their roles, and the group that each role comes from.
 
 **With the API,** use the `id` from the user search:
 

@@ -230,7 +230,7 @@ Domain admins and members of other [protected groups](https://learn.microsoft.co
 
 ### Check the directory
 
-**Administration > Sign-in** shows whether the directory answers, and its settings from the configuration file. The menu marks a problem.
+Open **Administration > Sign-in** to check whether the directory answers and which settings it uses.
 
 To find out why somebody can't sign in, select the directory and enter the username under **Test**. The page shows:
 
