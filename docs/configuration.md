@@ -165,7 +165,7 @@ Run `packstation migrate` as `packstation-admin` and the server as `packstation`
 
 Each instance opens up to 16 connections, and 4 more for workers if `internal.listen` is set. Make sure `max_connections` in PostgreSQL allows them. To change the 16, add `pool_max_conns` to `database.url`. The 4 for workers are separate, so that workers never slow down users.
 
-**PgBouncer:** most installations do not need it, because Packstation has its own connection pool. If you use it:
+**PgBouncer:** most installations do not need it, because Packstation has its own connection pool. If you use it, you need version 1.21 or newer:
 
 1. Allow the two parameters that Packstation sets when it connects. Otherwise PgBouncer refuses the connection:
 
@@ -173,14 +173,24 @@ Each instance opens up to 16 connections, and 4 more for workers if `internal.li
     ignore_startup_parameters = statement_timeout, jit
     ```
 
-2. PgBouncer ignores them, so set them for the user of the server in PostgreSQL:
+    Before version 1.24, also turn on prepared statements. Otherwise Packstation fails with `prepared statement "..." already exists`:
+
+    ```ini
+    max_prepared_statements = 200
+    ```
+
+2. PgBouncer ignores `statement_timeout` and `jit`, so set them for the user of the server in PostgreSQL:
 
     ```sql
     ALTER ROLE packstation SET statement_timeout = '10s';
     ALTER ROLE packstation SET jit = off;
     ```
 
+    Open connections of PgBouncer keep the old values. Run `RECONNECT` in its admin console, or restart it.
+
 3. Use the address of PostgreSQL, not of PgBouncer, in `database.migrationUrl`. `packstation migrate` uses a lock for its whole session, which does not work with transaction pooling.
+
+Before you [restore the database](backup.md#restore), stop all instances of Packstation. PgBouncer keeps their connections open, so a running instance can use the restored database for up to 5 seconds before it detects the restore.
 
 ## Sign-in
 
