@@ -5,7 +5,7 @@ Install Packstation with the [Helm charts](https://github.com/packstation/charts
 ## What you need
 
 - Kubernetes 1.25 or newer, and Helm 3.10 or newer.
-- PostgreSQL with backups. The charts don't install one for production.
+- PostgreSQL with backups. The charts don't install one for production. See [Sizing](deployment.md#sizing) for its memory and processors.
 - A storage class whose volumes keep the permissions of files. Block storage does. With [S3](#volumes-or-s3), Central Packstation only needs a volume for its keys.
 - A network plugin that supports NetworkPolicies. See [What runs where](#what-runs-where).
 - A certificate, or cert-manager.
