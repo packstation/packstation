@@ -134,16 +134,6 @@ func changed(from, to string) (gone, added []string) {
 	return gone, added
 }
 
-func comments(document string) []string {
-	var all []string
-	for line := range strings.Lines(document) {
-		if at := strings.Index(line, "#"); at >= 0 {
-			all = append(all, strings.TrimSpace(line[at:]))
-		}
-	}
-	return all
-}
-
 func TestAwkwardPoliciesAreValid(t *testing.T) {
 	for name, document := range awkward {
 		if _, err := policy.Parse(document); err != nil {

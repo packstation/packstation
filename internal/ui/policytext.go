@@ -163,12 +163,14 @@ func (p *policyDoc) become(lines []string, meant func(says map[string]any)) erro
 	}
 	want, _ := says.(map[string]any)
 	meant(want)
-	if !reflect.DeepEqual(next.says, want) {
+	if !deepEqual(next.says, want) {
 		return onlyYAML("written in an unusual way")
 	}
 	*p = *next
 	return nil
 }
+
+func deepEqual(a, b any) bool { return reflect.DeepEqual(a, b) }
 
 // place returns where a node starts: its line, and the byte in it. The library counts characters.
 func (p *policyDoc) place(n *yaml.Node) (line, from int) {
@@ -290,12 +292,7 @@ func (p *policyDoc) takeOut(scanner string, block *yaml.Node, at int) error {
 	lines := slices.Clone(p.lines)
 	switch {
 	case block.Style&yaml.FlowStyle != 0:
-		if rest, found := strings.CutPrefix(strings.TrimLeft(after, " "), ","); found {
-			after = strings.TrimLeft(rest, " ")
-		} else {
-			before = strings.TrimSuffix(strings.TrimRight(before, " "), ",")
-		}
-		lines[line] = before + after
+		lines = p.without(line, from, to)
 	case strings.TrimSpace(after) != "":
 		lines[line] = before + strings.TrimLeft(after, " ")
 	default:
@@ -304,30 +301,83 @@ func (p *policyDoc) takeOut(scanner string, block *yaml.Node, at int) error {
 	return p.become(lines, func(says map[string]any) { delete(settingsIn(says, scanner), unsupported) })
 }
 
+// without returns the document without a setting in braces, and without its comma.
+func (p *policyDoc) without(line, from, to int) []string {
+	before, after := p.lines[line][:from], p.lines[line][to:]
+	if rest, found := strings.CutPrefix(strings.TrimLeft(after, " "), ","); found {
+		after = strings.TrimLeft(rest, " ")
+	} else {
+		before = strings.TrimSuffix(strings.TrimRight(before, " "), ",")
+	}
+	lines := slices.Clone(p.lines)
+	lines[line] = before + after
+	return lines
+}
+
 // Scanners
 
 func isComment(line string) bool { return strings.HasPrefix(strings.TrimLeft(line, " "), "#") }
 func isBlank(line string) bool   { return strings.TrimSpace(line) == "" }
 func indent(line string) int     { return len(line) - len(strings.TrimLeft(line, " ")) }
 
-// span returns the lines of a scanner: from the comments directly above it up to the last line that is further in than its name.
-func (p *policyDoc) span(i int) (from, to int) {
-	block, at := p.entry("scanners")
-	name := block.Content[at+1].Content[2*i]
-	in := name.Column - 1
-	from, to = name.Line-1, name.Line
-	for from > block.Content[at].Line && isComment(p.lines[from-1]) && indent(p.lines[from-1]) == in {
+// around returns the lines of an entry that starts in line at and stands in characters from the left: from the comments directly
+// above it, but not above line first, up to the last line that is further in.
+func (p *policyDoc) around(at, in, first int) (from, to int) {
+	from, to = at, at+1
+	for from > first && isComment(p.lines[from-1]) && indent(p.lines[from-1]) == in {
 		from--
 	}
-	for n, line := range p.lines[to:] {
+	for n, line := range p.lines[at+1:] {
 		inside := !isBlank(line) && (indent(line) > in || indent(line) == in && strings.HasPrefix(line[in:], "}"))
 		if inside {
-			to = name.Line + n + 1
+			to = at + n + 2
 		} else if !isBlank(line) && !isComment(line) {
 			break
 		}
 	}
 	return from, to
+}
+
+func (p *policyDoc) span(i int) (from, to int) {
+	block, at := p.entry("scanners")
+	name := block.Content[at+1].Content[2*i]
+	return p.around(name.Line-1, name.Column-1, block.Content[at].Line)
+}
+
+// withBlank adds the empty lines between two entries: those below the first one, and those above any other.
+func (p *policyDoc) withBlank(from, to int, below bool) (int, int) {
+	for below && isBlank(p.lines[to]) {
+		to++
+	}
+	for !below && isBlank(p.lines[from-1]) {
+		from--
+	}
+	return from, to
+}
+
+// emptied writes {} or [] behind the name of a list that has lost its last entry. Without a value it would be a mistake.
+func (p *policyDoc) emptied(lines []string, name, nothing string) ([]string, error) {
+	block, at := p.entry(name)
+	line, _, end, err := p.written(block.Content[at])
+	if err != nil || !strings.HasPrefix(lines[line][end:], ":") {
+		return nil, onlyYAML("written in an unusual way")
+	}
+	lines[line] = lines[line][:end+1] + " " + nothing + lines[line][end+1:]
+	return lines, nil
+}
+
+// filled takes {} or [] away again, and returns where the first entry starts.
+func (p *policyDoc) filled(n *yaml.Node, closes string) (lines []string, at int, err error) {
+	lines = slices.Clone(p.lines)
+	line, from := p.place(n)
+	end := strings.Index(lines[line][from:], closes)
+	if end < 0 {
+		return nil, 0, onlyYAML("written in an unusual way")
+	}
+	lines[line] = strings.TrimSuffix(lines[line][:from], " ") + lines[line][from+end+1:]
+	for at = line + 1; at < len(lines) && isComment(lines[at]) && indent(lines[at]) > 0; at++ { // about all of them
+	}
+	return lines, at, nil
 }
 
 // remove takes a scanner out and returns its lines, for restore.
@@ -338,24 +388,14 @@ func (p *policyDoc) remove(scanner string) (string, error) {
 		return "", onlyYAML("the scanners are not in lines of their own")
 	}
 	from, to := p.span(i)
-	if i == 0 && len(names) > 1 { // the empty lines between two scanners go with it
-		for isBlank(p.lines[to]) {
-			to++
-		}
-	} else {
-		for isBlank(p.lines[from-1]) {
-			from--
-		}
-	}
+	from, to = p.withBlank(from, to, i == 0 && len(names) > 1)
 	text := strings.Join(p.lines[from:to], "\n")
 	lines := slices.Delete(slices.Clone(p.lines), from, to)
-	if len(names) == 1 { // a setting without a value would be a mistake of another kind
-		block, at := p.entry("scanners")
-		line, _, end, err := p.written(block.Content[at])
-		if err != nil || !strings.HasPrefix(lines[line][end:], ":") {
-			return "", onlyYAML("the scanners are not in lines of their own")
+	if len(names) == 1 {
+		var err error
+		if lines, err = p.emptied(lines, "scanners", "{}"); err != nil {
+			return "", err
 		}
-		lines[line] = lines[line][:end+1] + " {}" + lines[line][end+1:]
 	}
 	return text, p.become(lines, func(says map[string]any) {
 		blocks, _ := says["scanners"].(map[string]any)
@@ -383,13 +423,8 @@ func (p *policyDoc) restore(scanner, text string, order []string) error {
 	case slices.Contains(names, scanner):
 		return onlyYAML("the scanner is there already")
 	case len(names) == 0:
-		line, from := p.place(all)
-		end := strings.Index(lines[line][from:], "}")
-		if end < 0 {
-			return onlyYAML("the scanners are not in lines of their own")
-		}
-		lines[line] = strings.TrimSuffix(lines[line][:from], " ") + lines[line][from+end+1:]
-		for at = line + 1; at < len(lines) && isComment(lines[at]) && indent(lines[at]) > 0; at++ { // about all of them
+		if lines, at, err = p.filled(all, "}"); err != nil {
+			return err
 		}
 	case all.Style&yaml.FlowStyle != 0:
 		return onlyYAML("the scanners are not in lines of their own")
