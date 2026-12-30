@@ -99,7 +99,7 @@ type workerRow struct {
 func (u *ui) workerRow(w worker) workerRow {
 	row := workerRow{worker: w}
 	if last := w.Contact(); last != nil {
-		row.LastContact = u.at(*last, u.Now())
+		row.LastContact = u.at(*last)
 	}
 	var unready []string
 	if w.InContact { // the last answer of the others may be long over
@@ -139,7 +139,7 @@ func (u *ui) workerRow(w worker) workerRow {
 		row.Notes = append(row.Notes, what+" ends on "+u.day(*w.CertificateEnd))
 	}
 	if w.TokenEnd != nil {
-		row.Notes = append(row.Notes, "Join token works until "+w.TokenEnd.In(u.Zone).Format("15:04"))
+		row.Notes = append(row.Notes, "Join token works until "+u.at(*w.TokenEnd))
 	}
 	return row
 }

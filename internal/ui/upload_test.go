@@ -202,7 +202,7 @@ func TestShowUpload(t *testing.T) {
 	answers := map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + toUpload(""), itsHistory: grants(started)}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/files/sub_1/upload")
-	has(t, "page", text(w), "Uploads need JavaScript", "data.zip", "Choose the same file again before 14:00", "Cancel upload")
+	has(t, "page", text(w), "Uploads need JavaScript", "data.zip", "Choose the same file again before 28 Dec 2026, 14:00", "Cancel upload")
 	has(t, "page", w.Body.String(), `data-to="/api/v1/submissions/sub_1/content"`, `data-file="/files/sub_1"`, `action="/files/sub_1/withdraw"`)
 	for _, code := range []string{"too_large", "state_conflict", "upload_in_progress", "quarantine_bytes", "running_uploads", "storage_full", "busy", "signed_out", "failed"} {
 		has(t, "answers", w.Body.String(), `<template data-answer="`+code+`">`)

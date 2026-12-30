@@ -197,13 +197,8 @@ func stateOf(state string) condition {
 	return c
 }
 
-// at writes the time of something. The day is left out if it is the same as that of before.
-func (u *ui) at(t, before time.Time) string {
-	if !before.IsZero() && u.day(t) == u.day(before) {
-		return t.In(u.Zone).Format("15:04")
-	}
-	return t.In(u.Zone).Format(dayFormat + ", 15:04")
-}
+// at writes the time of something, always with the day.
+func (u *ui) at(t time.Time) string { return t.In(u.Zone).Format(dayFormat + ", 15:04") }
 
 // parcels is the head of both lists under My Parcels.
 type parcels struct {
@@ -553,9 +548,8 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 		}
 	}
 	next := nextScan(running)
-	pause := "Next scan after " + u.at(next, u.Now())
+	pause := "Next scan after " + u.at(next)
 	var stops []stop
-	var before time.Time
 	var decided change // who started the release
 	for i, c := range changes {
 		s := stop{Head: stateOf(c.To)}
@@ -597,18 +591,18 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			if i != ended {
 				continue
 			}
-			u.showScans(&s, c.At, done, false, full, f.undecided())
+			u.showScans(&s, done, false, full, f.undecided())
 			if slices.ContainsFunc(done, func(s scan) bool { return s.Status == "failed" && s.CreatedAt.Equal(done[0].CreatedAt) }) {
 				s.Text = "" // the rows say it with the reason
 			}
 		case "EVALUATING":
 			if found := worst(done); i == ended && found != nil {
-				r := stop{Head: *found, Time: u.at(c.At, before)}
-				u.showScans(&r, c.At, done, true, full, f.undecided())
+				r := stop{Head: *found, Time: u.at(c.At)}
+				u.showScans(&r, done, true, full, f.undecided())
 				if e := f.Evaluation; full && f.State == "PENDING_RELEASE" && e != nil && e.ValidUntil != nil && len(r.Folded) > 0 {
-					r.Folded[0].Rows = append(r.Folded[0].Rows, row{Name: "Good until", Text: u.at(*e.ValidUntil, time.Time{})})
+					r.Folded[0].Rows = append(r.Folded[0].Rows, row{Name: "Good until", Text: u.at(*e.ValidUntil)})
 				}
-				stops, before = append(stops, r), c.At
+				stops = append(stops, r)
 			}
 			if i < len(changes)-1 {
 				continue
@@ -658,7 +652,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 				s.Head.Text = "Withdrawn"
 			}
 		}
-		s.Time, before = u.at(c.At, before), c.At
+		s.Time = u.at(c.At)
 		stops = append(stops, s)
 	}
 	if f.State == "QUARANTINED" && f.idle(scans) && len(stops) > 0 && stops[len(stops)-1].Digest != "" { // the first scan has no step yet
@@ -669,7 +663,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 		stops = append(stops, s)
 	}
 	if (f.State == "REJECTED" || f.State == "CANCELLED") && f.Object != nil && f.Object.DeletedAt != nil { // others can have a copy in the release store
-		stops = append(stops, stop{Head: condition{"bin", "", "File deleted"}, Time: u.at(*f.Object.DeletedAt, before)})
+		stops = append(stops, stop{Head: condition{"bin", "", "File deleted"}, Time: u.at(*f.Object.DeletedAt)})
 	}
 	if f.idle(scans) && len(stops) > 0 {
 		stops[len(stops)-1].Head.Icon = "soon"

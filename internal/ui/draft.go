@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 const mostQuestion = 50 // in a form
@@ -26,7 +25,7 @@ func (u *ui) showQuestions(of *formOf) func(*visit) error {
 		if err != nil {
 			return err
 		}
-		return v.show(http.StatusOK, "compliance", of.Title, formPage{f, u.at(f.SavedAt, time.Time{}) + f.SavedAt.In(u.Zone).Format(" MST")})
+		return v.show(http.StatusOK, "compliance", of.Title, formPage{f, u.stamp(f.SavedAt)})
 	}
 }
 

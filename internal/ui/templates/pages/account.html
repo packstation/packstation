@@ -25,7 +25,7 @@
 <div class="field"><p class="value token whole" id="secret">{{.Value}}</p><span class="help">Not shown again</span></div>
 <div class="row"><button class="btn btn-primary" type="button" data-copies="secret" autofocus hidden><span aria-live="polite">Copy</span></button><a class="btn" href="{{$.Page.Address}}" data-close>Close</a></div></div></dialog>{{end}}
 {{with .Revoke}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}"><form class="stack" method="post" action="{{$.Page.Address}}/tokens/{{.ID}}/revoke"><h2 id="question-h">Revoke token {{visible .Name}}?</h2>
-<p>{{with .LastUsed}}Last used {{moment .}}{{else}}Never used{{end}}</p><div class="row"><button class="btn btn-stop" type="submit">Revoke</button><a class="btn" href="{{$.Page.Address}}" data-close autofocus>Keep</a></div></form></dialog>{{end}}
+<p>{{with .LastUsed}}Last used {{at .}}{{else}}Never used{{end}}</p><div class="row"><button class="btn btn-stop" type="submit">Revoke</button><a class="btn" href="{{$.Page.Address}}" data-close autofocus>Keep</a></div></form></dialog>{{end}}
 {{if .Off}}<dialog open id="question" aria-labelledby="question-h" data-from="off"><form class="stack" method="post" action="{{.Address}}/off"><h2 id="question-h">Turn off {{visible .Name}}?</h2>
 <p>All its tokens stop working</p><div class="row"><button class="btn btn-stop" type="submit">Turn off</button><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></form></dialog>{{end}}
 {{if .On}}<dialog open id="question" aria-labelledby="question-h" data-from="on"><form class="stack" method="post" action="{{.Address}}/on"><h2 id="question-h">Turn on {{visible .Name}}?</h2>
@@ -33,11 +33,11 @@
 {{if .Unblock}}<dialog open id="question" aria-labelledby="question-h" data-from="unblock"><form class="stack" method="post" action="/access/users/{{.ID}}/unblock"><h2 id="question-h">Unblock {{visible .Name}}?</h2>
 <p>{{if .Disabled}}Its tokens still do not work, because the account is turned off{{else}}Its tokens work again{{end}}</p><div class="row"><button class="btn btn-primary" type="submit">Unblock</button><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></form></dialog>{{end}}
 {{if not .Alone}}<div class="split"><section class="sub" aria-labelledby="tokens"><div class="row between"><h2 id="tokens">Tokens</h2>{{if not .Disabled}}<a data-asks class="btn btn-primary" id="new" href="{{.Address}}?new">New token</a>{{end}}</div>
-{{if .Tokens}}<table class="table"><caption class="vh">Tokens</caption><thead><tr><th scope="col">Name</th><th scope="col">Works at</th><th scope="col">Last day</th><th scope="col">Last used</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead><tbody>
+{{if .Tokens}}<table class="table"><caption class="vh">Tokens</caption><thead><tr><th scope="col">Name</th><th scope="col">Works at</th><th scope="col">Last day</th><th scope="col" class="w-time">Last used</th><th scope="col" class="w-act"><span class="vh">Action</span></th></tr></thead><tbody>
 {{range .Tokens}}<tr id="{{.ID}}"><td><span class="name">{{visible .Name}}</span></td>
 <td data-label="Works at"><span>{{.Place}}{{with .From}}<small class="value">{{.}}</small>{{end}}</span></td>
 <td data-label="Last day">{{if not .Active}}<span class="state t-closed">{{template "icon" "clock"}}Expired, {{until .ExpiresAt}}</span>{{else if .Soon}}<span class="state t-wait">{{template "icon" "clock"}}{{until .ExpiresAt}}</span>{{else}}<span>{{until .ExpiresAt}}</span>{{end}}</td>
-<td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td>
+<td data-label="Last used">{{with .LastUsed}}<span class="value">{{at .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td>
 <td class="end">{{if .Active}}<a data-asks class="btn away" href="{{$.Page.Address}}?revoke={{.ID}}" aria-label="Revoke token {{visible .Name}}" title="Revoke token {{visible .Name}}">{{template "icon" "bin"}}</a>{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="muted">None yet</p>{{end}}</section>
 <section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts"><div><dt>Responsible</dt><dd>{{.ResponsibleNames}}</dd></div>

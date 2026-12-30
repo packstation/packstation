@@ -147,7 +147,7 @@ func TestShowUser(t *testing.T) {
 		return text(w), w.Body.String()
 	}
 	says, body := page(`,"email":"j@example.org"`, bothWays, "")
-	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same email address Ada No account can release what another one uploads Groups Team Last used 11:05 Show in Audit")
+	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same email address Ada No account can release what another one uploads Groups Team Last used 28 Dec 2026, 11:05 Show in Audit")
 	has(t, "user", body, `href="/access/users/usr_7?revoke=g-2" aria-label="Revoke Auditor from Jane"`, `href="/access/roles/auditor?entry=g-2#g-2">Auditor</a>`, `href="/access/new?user=usr_7"`, `href="/access/users/u-1"`, `href="/access/groups/grp_1">Team</a>`, `actor_id=usr_7`)
 	hasNot(t, "a role through a group", body, "revoke=g-1")
 	hasNot(t, "user", body, "<dialog", "notice")
@@ -315,9 +315,9 @@ func TestFailedSignIns(t *testing.T) {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, its: answer, sources: from})
 		return text(ask(h, "GET", path+query))
 	}
-	has(t, "impossible", page(user(3, today, "impossible", "false"), ""), "Block Too many failed sign-ins Sign-in is possible again at 15:40 CET Reset Roles")
+	has(t, "impossible", page(user(3, today, "impossible", "false"), ""), "Block Too many failed sign-ins Sign-in is possible again on 28 Dec 2026, 15:40 CET Reset Roles")
 	has(t, "until tomorrow", page(user(3, tomorrow, "impossible", "false"), ""), "Sign-in is possible again on 29 Dec 2026, 00:20 CET Reset")
-	has(t, "known browser", page(user(2, today, "known_browser", "false"), ""), "2 failed sign-ins Until 15:40 CET, sign-in is only possible in a browser that this user has used before Reset")
+	has(t, "known browser", page(user(2, today, "known_browser", "false"), ""), "2 failed sign-ins Until 28 Dec 2026, 15:40 CET, sign-in is only possible in a browser that this user has used before Reset")
 	has(t, "one", page(user(1, today, "known_browser", "false"), ""), "1 failed sign-in Until")
 	hasNot(t, "possible", page(user(1, today, "possible", "false"), "?reset"), "failed sign-in", "Reset")
 	has(t, "done", page(user(0, today, "possible", "false"), "?done"), "Failed sign-ins reset Roles")

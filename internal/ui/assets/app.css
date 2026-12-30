@@ -375,6 +375,7 @@ a.above { position: relative; z-index: 1; width: fit-content; }
 .w-day { width: 17%; }
 .w-group { width: 38%; }
 .w-wait { width: 7rem; }
+.w-time { width: 9.5rem; } /* a day with its time on one line */
 /* One file is one document: the steps of its way, and what was asked for at the end. */
 .title { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); padding-bottom: var(--space-lg); }
 .title h1 { overflow-wrap: anywhere; white-space: pre-wrap; }

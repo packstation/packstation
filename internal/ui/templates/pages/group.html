@@ -21,9 +21,9 @@
 {{end}}</tbody></table>{{template "turn" .}}{{else}}<p class="muted">{{if .Search}}Nothing found{{else}}None{{end}}</p>{{end}}
 {{else}}<p class="muted">{{with .From}}From {{.}}, as of the last use by each person{{else}}From single sign-on, as of the last sign-in of each person{{end}}</p>
 {{template "search" .}}
-{{if .People}}<table class="table"><caption class="vh">Members</caption><thead><tr><th scope="col">Name</th><th scope="col" class="w-mid">Last used</th></tr></thead><tbody>
+{{if .People}}<table class="table"><caption class="vh">Members</caption><thead><tr><th scope="col">Name</th><th scope="col" class="w-time">Last used</th></tr></thead><tbody>
 {{range .People}}<tr><td><span class="who">{{template "icon" "person"}}<span><a class="name" href="{{.Address}}">{{visible .Name}}</a>{{template "mark" .}}{{with .Email}}<small>{{visible .}}</small>{{end}}</span></span></td>
-<td data-label="Last used">{{with .LastUsed}}<span class="value">{{moment .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td></tr>
+<td data-label="Last used">{{with .LastUsed}}<span class="value">{{at .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td></tr>
 {{end}}</tbody></table>{{template "zone"}}{{template "turn" .}}{{else}}<p class="muted">{{if .Search}}Nothing found{{else}}Nobody yet{{end}}</p>{{end}}{{end}}</section>
 <section class="panel" aria-labelledby="uses"><h2 id="uses">Used in</h2>{{if .Uses}}<ul class="stack">{{range .Uses}}<li>{{if .Link}}<a href="{{.Link}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}</li>{{end}}</ul>{{else}}<p class="muted">Nothing</p>{{end}}</section></div>{{end}}{{end}}
 {{define "removes"}}Remove {{.Name}}{{with .User}}{{with .Email}}, {{visible .}}{{end}}{{end}}{{end}}

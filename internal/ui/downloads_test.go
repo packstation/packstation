@@ -334,7 +334,7 @@ func TestReleasedFile(t *testing.T) {
 		want, not                []string
 	}{
 		"released": {aRevoker, "RELEASED", "200 " + rel("active", forOps+"6"), "",
-			[]string{`Released by Sam 12:00 "Checked by hand" For Ada (uploader) and Operations Until 29 Dec 2026, 12:00 CET Downloads 6 Central Packstation Since 28 Dec 2026, 12:00 Download Revoke`}, []string{"Requested", "Copying"}},
+			[]string{`Released by Sam 28 Dec 2026, 12:00 "Checked by hand" For Ada (uploader) and Operations Until 29 Dec 2026, 12:00 CET Downloads 6 Central Packstation Since 28 Dec 2026, 12:00 Download Revoke`}, []string{"Requested", "Copying"}},
 		"answers": {aRevoker, "RELEASED", "200 " + rel("active", forOps+`6,"compliance":{"form_version":"approval-2","answers":[{"field_id":"a","label":"Ticket <b>","type":"text","value":"T-1"},{"field_id":"b","label":"Checked","type":"yes_no","value":true},{"field_id":"c","label":"Note","type":"text","value":null}]}`), "",
 			[]string{"12:00 CET Ticket &lt;b&gt; T-1 Checked Yes Note No answer Downloads 6"}, nil},
 		"restoring": {strings.Replace(aRevoker, `"permissions"`, `"restoring":true,"permissions"`, 1), "RELEASED", "200 " + rel("active", forOps+"6"), "",
@@ -344,11 +344,11 @@ func TestReleasedFile(t *testing.T) {
 		"another place": {aRevoker, "RELEASED", "200 " + rel("active", `,"destination":"lab"`), "",
 			[]string{"lab Since 28 Dec 2026, 12:00"}, []string{"Central Packstation"}},
 		"revoked": {aRevoker, "REVOKED", "200 " + rel("revoked", forOps+`1,"downloadable":false`), revoked,
-			[]string{`Revoked by you 12:30 "Wrong version" For Ada (uploader) and Operations Downloads 1`}, []string{"Revoke ", "Download Revoke", "Until", "Central Packstation"}},
+			[]string{`Revoked by you 28 Dec 2026, 12:30 "Wrong version" For Ada (uploader) and Operations Downloads 1`}, []string{"Revoke ", "Download Revoke", "Until", "Central Packstation"}},
 		"expired": {aRevoker, "EXPIRED", "200 " + rel("expired", forOps+`1,"downloadable":false,"expires_at":"2026-12-28T11:30:00Z"`), step("RELEASED", "EXPIRED", "2026-12-28T11:30:00Z", "system", ""),
-			[]string{"Expired 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET Downloads 1"}, []string{"Central Packstation"}},
+			[]string{"Expired 28 Dec 2026, 12:30 For Ada (uploader) and Operations Until 28 Dec 2026, 12:30 CET Downloads 1"}, []string{"Central Packstation"}},
 		"the uploader": {aSubmitter, "RELEASED", "200 " + rel("active", ""), "",
-			[]string{"Released by a person 12:00 For You, Operations and 2 other people Until 29 Dec 2026, 12:00 CET Central Packstation Since 28 Dec 2026, 12:00 Download"}, []string{"Reason", "Downloads", "Revoke"}},
+			[]string{"Released by a person 28 Dec 2026, 12:00 For You, Operations and 2 other people Until 29 Dec 2026, 12:00 CET Central Packstation Since 28 Dec 2026, 12:00 Download"}, []string{"Reason", "Downloads", "Revoke"}},
 		"revoked, for the uploader": {aSubmitter, "REVOKED", "200 " + rel("revoked", `,"downloadable":false`), revoked,
 			[]string{"For You, Operations and 2 other people"}, []string{"Until", "Central Packstation"}},
 		"not for the uploader": {aSubmitter, "RELEASED", `404 {"code":"not_found","message":"x"}`, "",

@@ -6,7 +6,7 @@
 
 {{define "trouble"}}{{if eq .State "unreachable"}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>Unavailable{{with .Since}} since {{stamp .}}{{end}}{{with .Why}}: {{.}}{{end}}</strong>
 {{if eq .Reason "search_account"}}<p>{{with .NextTry}}Next attempt: {{stamp .}}. {{end}}If the password is wrong, correct it in the file of <span class="value">searchPasswordFile</span>. If the account is locked, unlock it and run <span class="value">packstation retry-search-account</span> on the host.</p>{{end}}
-<p>Sign-in with {{.Title}} is unavailable.{{if .Over}} All sessions have ended.{{else}}{{with .Sessions}} Active sessions end at {{stamp .}} at the latest.{{end}}{{end}}</p></div></div>
+<p>Sign-in with {{.Title}} is unavailable.{{if .Over}} All sessions have ended.{{else}}{{with .Sessions}} Active sessions end on {{stamp .}} at the latest.{{end}}{{end}}</p></div></div>
 {{else if not .InUse}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>Not in use: {{.Why}}</strong>
 {{if eq .Reason "prefix_changed"}}<p>Previous prefix: {{with .Prefix}}<span class="value">{{visible .}}</span>{{else}}none{{end}}, configured prefix: {{with .Settings.Prefix}}<span class="value">{{visible .}}</span>{{else}}none{{end}}. {{if .NeedsPrefix}}Only the provider in <span class="value">auth.oidc</span> can have no prefix. Check the server log for the steps.{{else}}Restore the previous prefix in the configuration file.{{end}}</p>
 {{else if eq .Reason "prefix_of_other_source"}}<p>Choose another group prefix in the configuration file</p>
