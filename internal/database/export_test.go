@@ -1,3 +1,6 @@
 package database
 
-var Oldest = &oldest
+var (
+	Oldest         = &oldest
+	ConnectTimeout = &connectTimeout
+)
