@@ -3,6 +3,7 @@ package database_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/url"
 	"slices"
@@ -121,6 +122,46 @@ func TestMigrate(t *testing.T) {
 	}
 	_, err = database.Open(t.Context(), server)
 	wantError(t, err, "too old")
+}
+
+// Nothing may work with a version of PostgreSQL that is too old, and a migration must not begin.
+func TestOldPostgreSQL(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	conn := connect(t, owner)
+	var have int
+	if err := conn.QueryRow(t.Context(), "SELECT split_part(current_setting('server_version'), '.', 1)::int").Scan(&have); err != nil {
+		t.Fatal(err)
+	}
+	defer func(n int) { *database.Oldest = n }(*database.Oldest)
+	try := func(want string) {
+		t.Helper()
+		_, _, migrate := database.Migrate(t.Context(), owner, server)
+		_, open := database.Open(t.Context(), server)
+		_, restored := database.OpenRestored(t.Context(), server)
+		for name, err := range map[string]error{"migrate": migrate, "open": open, "open after a restore": restored} {
+			if err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("%s: got error %v, want %q", name, err, want)
+			}
+		}
+	}
+	*database.Oldest = have + 1
+	want := fmt.Sprintf("this is PostgreSQL %d, but Packstation needs PostgreSQL %d or newer", have, have+1)
+	try(want) // before the first migration
+	var tables int
+	if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").Scan(&tables); err != nil || tables != 0 {
+		t.Errorf("the migration has made %d tables, %v", tables, err)
+	}
+	*database.Oldest = have
+	if _, _, err := database.Migrate(t.Context(), owner, server); err != nil {
+		t.Fatalf("with the oldest version that works: %v", err)
+	}
+	db, err := database.Open(t.Context(), server)
+	if err != nil {
+		t.Fatalf("with the oldest version that works: %v", err)
+	}
+	db.Close()
+	*database.Oldest = have + 1
+	try(want)
 }
 
 func TestTheServerCannotRunAsTheOwner(t *testing.T) {
