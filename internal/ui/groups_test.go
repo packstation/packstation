@@ -113,7 +113,7 @@ func TestShowGroup(t *testing.T) {
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/groups/grp_1")
 	has(t, "group", w.Body.String(), "Team &lt;b&gt;", `<span class="tag">Local</span>`, "[U&#43;202E]Lab", "0f-ee", `href="/access/groups/grp_1?remove=mbr_2" aria-label="Remove [U&#43;202E]Lab"`, `href="/access/users/u-9"`,
-		`<a href="/access/roles/releaser?entry=g-1#g-1">Releaser, uploads from ops</a>`, `<a href="/access/roles/releaser?entry=g-2#g-2">Releaser of ops, for uploads from this group</a>`, "Policy", "Active releases", "Service accounts, as responsible")
+		`<a class="name" href="/access/roles/releaser?entry=g-1#g-1">Releaser, uploads from ops</a>`, `<a class="name" href="/access/roles/releaser?entry=g-2#g-2">Releaser of ops, for uploads from this group</a>`, "Policy", "Active releases", "Service accounts, as responsible")
 	hasNot(t, "group", w.Body.String(), "#g-3", "#g-4", "<dialog")
 	in := ask(h, "GET", "/access/groups/grp_1?delete").Body.String()
 	has(t, "in use", in, "This group is still in use")
@@ -149,7 +149,7 @@ func TestShowDirectoryGroup(t *testing.T) {
 	w := ask(h, "GET", "/access/groups/grp_2?delete")
 	has(t, "page", text(w), "ops Assign Role Rename Never seen in a sign-in Check the name for a typing error Members From single sign-on, as of the last sign-in of each person",
 		"Jade &lt;b&gt; jade@example.org 28 Dec 2026, 11:05 Times in Europe/Berlin More members", "Used in Submitter Releaser, through Team, uploads from research")
-	has(t, "page", w.Body.String(), `href="/access/new?group=grp_2"`, `href="/access/users/u-3"`, `<a href="/access/groups/grp_1">Releaser, through`)
+	has(t, "page", w.Body.String(), `href="/access/new?group=grp_2"`, `href="/access/users/u-3"`, `<a class="name" href="/access/groups/grp_1">Releaser, through`)
 	hasNot(t, "page", w.Body.String(), "Delete", "Add a user", "<dialog")
 	has(t, "rename", ask(h, "GET", "/access/groups/grp_2?rename").Body.String(), "Name this group", `action="/access/groups/grp_2/name"`)
 	has(t, "assign", ask(h, "GET", "/access/new?group=grp_2").Body.String(), `<li data-title="ops">`)

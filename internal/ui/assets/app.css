@@ -277,7 +277,6 @@ form[inert] { animation: locked 0s 300ms forwards; }
 .table .group small { font-weight: 400; }
 .who { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-xs); }
 .who > .icon { margin-top: 2px; color: var(--color-muted); }
-.table a.name { color: var(--color-ink); text-decoration-color: var(--color-outline); text-underline-offset: 0.25em; }
 .btn.copy { width: 28px; min-height: 28px; margin-block: -6px; margin-inline-start: var(--space-2xs); padding: 0; border-color: transparent; color: var(--color-muted); vertical-align: middle; }
 .btn.copy:hover, .btn.copy:focus-visible { border-color: currentColor; color: var(--color-ink); }
 .copy .icon + .icon, .copied .icon:first-child { display: none; }
@@ -351,11 +350,15 @@ input[type='date'].input { appearance: none; min-width: 0; }
 /* Events. The time is a link that covers the row. */
 .fn { display: block; min-width: 0; font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }
 .table.rows tbody tr { position: relative; }
-.row-link { display: flex; align-items: center; gap: var(--space-2xs); color: var(--color-ink); text-decoration: none; }
-.row-link :is(.name, .fn) { text-decoration: underline; text-decoration-color: var(--color-outline); text-underline-offset: 0.25em; }
+.row-link { display: flex; align-items: center; gap: var(--space-2xs); }
 .row-link .icon { color: var(--color-muted); }
 .row-link[aria-expanded='true'] .icon { transform: scaleY(-1); }
 .row-link::after { content: ''; position: absolute; inset: 0; }
+/* A name that leads somewhere looks like any other name. The underline comes with the pointer or the focus, in a row that leads
+   somewhere with the whole row. Links in a sentence or a notice keep theirs. */
+a:is(.name, .fn), .row-link { color: var(--color-ink); text-decoration-line: none; text-underline-offset: 0.25em; }
+a:is(.name, .fn):focus-visible, .row-link:focus-visible :is(.name, .fn) { text-decoration-line: underline; }
+@media (hover: hover) { a:is(.name, .fn):hover, tr:hover .row-link :is(.name, .fn) { text-decoration-line: underline; } }
 a.above { position: relative; z-index: 1; width: fit-content; }
 .table.rows :is(.btn, .sha) { position: relative; z-index: 1; } /* or the link of the row gets the click */
 /* The whole row is the link, so the whole row answers. */
@@ -794,6 +797,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
 @media (forced-colors: active) {
   .check input, select.input { appearance: auto; }
   .busy { color: CanvasText; }
+  a:is(.name, .fn), .row-link :is(.name, .fn) { text-decoration-line: underline; }
   .table:not(.rows) tr:is(.new, :target) { outline: 2px solid Highlight; outline-offset: -2px; }
   progress { forced-color-adjust: none; border: 1px solid CanvasText; background: Canvas; }
   progress::-webkit-progress-bar { background: Canvas; }
