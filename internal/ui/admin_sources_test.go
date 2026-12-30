@@ -76,13 +76,16 @@ func TestStateOfASource(t *testing.T) {
 		"replaced":        {lab("in_use", `,"previous_source":"S-1-5-21-9"`), []string{"Directory replaced All users are new."}, []string{"move-sign-in"}},
 		"provider":        {partner("in_use", ""), []string{"Northwind Single sign-on Settings Address https://nw Group prefix nw: In Everyone Yes Client None, only for the API Claim for the user ID sub Claim for groups groups"}, []string{"Look up", "readable"}},
 		"no email":        {partner("in_use", `,"without_email":true`), []string{"No email addresses Without email addresses, users of Northwind", "withoutEmail: separate"}, nil},
-		"prefix":          {partner("not_in_use", `,"reason":"prefix_changed","previous_prefix":"old:"`), []string{"Not in use: Group prefix changed Previous prefix: old: , configured prefix: nw: ."}, nil},
-		"prefix was none": {partner("not_in_use", `,"reason":"prefix_changed","previous_prefix":""`), []string{"Previous prefix: none, configured"}, nil},
+		"prefix":          {partner("not_in_use", `,"reason":"prefix_changed","previous_prefix":"old:"`), []string{"Not in use: Group prefix changed Previous prefix: old: , configured prefix: nw: . Restore the previous prefix"}, []string{"server log"}},
+		"prefix was none": {partner("not_in_use", `,"reason":"prefix_changed","previous_prefix":""`), []string{"Previous prefix: none, configured prefix: nw: . Only the provider in auth.oidc can have no prefix. Check the server log for the steps."}, []string{"Restore"}},
+		"main had none":   {partner("not_in_use", `,"id":"default","reason":"prefix_changed","previous_prefix":""`), []string{"Previous prefix: none, configured prefix: nw: . Restore the previous prefix"}, []string{"server log"}},
 		"other prefix":    {partner("not_in_use", `,"reason":"prefix_of_other_source"`), []string{"Not in use: Group prefix of another source Choose another"}, nil},
 	} {
 		path := "/sources/provider/p"
 		if strings.Contains(tt.source, `"directory"`) {
 			path = labPath
+		} else if strings.Contains(tt.source, `"id":"default"`) {
+			path = "/sources/provider/default"
 		}
 		h, _, log := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, sources: grants(tt.source)})
 		got := text(ask(h, "GET", path))
