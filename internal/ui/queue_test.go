@@ -10,11 +10,11 @@ import (
 const (
 	aReleaser = `200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read-own","submissions:read","submissions:retry","submissions:release","submissions:reject"],"limits":[]}`
 	aLimited  = `200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read-own","submissions:read","submissions:retry","submissions:release","submissions:reject"],"limits":[{"permissions":["submissions:read","submissions:retry","submissions:release","submissions:reject"],"uploads_from":{"groups":[{"id":"grp_2","name":"finance","display_name":null}],"users":[{"id":"usr_7","name":"Bo"}]}}]}`
-	counts    = "GET /api/v1/submissions/counts?releasable=true&state=PENDING_RELEASE&state=INSPECTION_FAILED&state=RELEASE_FAILED"
+	counts    = "GET /api/v1/submissions/counts?include_own=true&releasable=true&state=PENDING_RELEASE&state=INSPECTION_FAILED&state=RELEASE_FAILED"
 	someCount = `200 {"counts":{"PENDING_RELEASE":3,"INSPECTION_FAILED":1,"RELEASE_FAILED":4}}`
-	toRelease = "GET /api/v1/submissions?limit=50&order=oldest&releasable=true&state=PENDING_RELEASE"
-	retries   = "GET /api/v1/submissions?limit=50&releasable=true&state=INSPECTION_FAILED&state=RELEASE_FAILED"
-	allFiles  = "GET /api/v1/submissions?limit=50&releasable=true"
+	toRelease = "GET /api/v1/submissions?include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE"
+	retries   = "GET /api/v1/submissions?include_own=true&limit=50&releasable=true&state=INSPECTION_FAILED&state=RELEASE_FAILED"
+	allFiles  = "GET /api/v1/submissions?include_own=true&limit=50&releasable=true"
 )
 
 func listOf(subs ...string) string {
@@ -27,8 +27,8 @@ func TestQueue(t *testing.T) {
 		"GET /api/v1/me": aReleaser,
 		counts:           someCount,
 		toRelease: `200 {"items":[` + sub("sub_1", "PENDING_RELEASE", "in\u202evoice<b>.exe", many) + "," +
-			sub("sub_2", "PENDING_RELEASE", "b.bin", `,"requested_audience":null,"uploader_groups":[{"name":"local:everyone"}]`) + "," +
-			sub("sub_6", "PENDING_RELEASE", "c.bin", `,"requested_audience":{"uploader":false,"users":[],"groups":[{"name":"research","display_name":"Research"},{"name":"local:everyone"}]}`) + `],"next_cursor":"n+1"}`,
+			sub("sub_2", "PENDING_RELEASE", "b.bin", `,"own_upload":false,"requested_audience":null,"uploader_groups":[{"name":"local:everyone"}]`) + "," +
+			sub("sub_6", "PENDING_RELEASE", "c.bin", `,"own_upload":false,"requested_audience":{"uploader":false,"users":[],"groups":[{"name":"research","display_name":"Research"},{"name":"local:everyone"}]}`) + `],"next_cursor":"n+1"}`,
 	}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/queue")
@@ -40,7 +40,7 @@ func TestQueue(t *testing.T) {
 		t.Errorf("home: %d to %q", w.Code, w.Header().Get("Location"))
 	}
 
-	answers["GET /api/v1/submissions?cursor=n%2B1&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE"] = noGrants
+	answers["GET /api/v1/submissions?cursor=n%2B1&include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE"] = noGrants
 	has(t, "next page", ask(h, "GET", "/queue?cursor=n%2B1").Body.String(), `href="/queue">Oldest files`)
 
 	answers[retries] = listOf(sub("sub_3", "INSPECTION_FAILED", "c.bin", `,"state_reason":"A scanner <did> not answer"`))
@@ -101,16 +101,16 @@ func TestQueueSearch(t *testing.T) {
 		path, asked string
 		want, not   []string
 	}{
-		"filename":            {path: "/queue?file=+a%26b+", asked: "filename=a%26b&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin", `value="a&amp;b"`, `href="/queue">Clear`}},
-		"digest":              {path: "/queue?file=" + strings.ReplaceAll(spaced, " ", "+"), asked: "digest=" + aDigest + "&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}},
-		"state":               {path: "/queue/all?state=REVOKED", asked: "limit=50&releasable=true&state=REVOKED", want: []string{"b.bin", `<option value="REVOKED" selected>`, `open data-used><summary>More filters (1)`}},
-		"state in a tab":      {path: "/queue?state=REVOKED", asked: "limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}, not: []string{"Clear"}},
-		"uploader":            {path: "/queue?by=+Ada+", asked: "limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploaded_by=Ada", want: []string{"b.bin", `value="Ada"`, `open data-used><summary>More filters (1)`}},
-		"uploader everywhere": {path: "/queue/all?by=ops&file=a&state=REVOKED", asked: "filename=a&limit=50&releasable=true&state=REVOKED&uploaded_by=ops", want: []string{"b.bin", "More filters (2)"}},
-		"one letter":          {path: "/queue?by=%C3%A4", asked: "limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}, not: []string{"Clear"}},
-		"nobody in a tab":     {path: "/queue/retry?by=zz", want: []string{"No file that you can release matches", `href="/queue/all?by=zz">Search all files`}},
-		"nothing in a tab":    {path: "/queue/retry?file=zz", want: []string{"No file that you can release matches", `href="/queue/all?file=zz">Search all files`, `<details class="more fold" open><summary>More filters</summary>`}},
-		"nothing everywhere":  {path: "/queue/all?file=zz", want: []string{"No file that you can release matches"}, not: []string{"Search all files"}},
+		"filename":            {path: "/queue?file=+a%26b+", asked: "filename=a%26b&include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin", `value="a&amp;b"`, `href="/queue">Clear`}},
+		"digest":              {path: "/queue?file=" + strings.ReplaceAll(spaced, " ", "+"), asked: "digest=" + aDigest + "&include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}},
+		"state":               {path: "/queue/all?state=REVOKED", asked: "include_own=true&limit=50&releasable=true&state=REVOKED", want: []string{"b.bin", `<option value="REVOKED" selected>`, `open data-used><summary>More filters (1)`}},
+		"state in a tab":      {path: "/queue?state=REVOKED", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}, not: []string{"Clear"}},
+		"uploader":            {path: "/queue?by=+Ada+", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploaded_by=Ada", want: []string{"b.bin", `value="Ada"`, `open data-used><summary>More filters (1)`}},
+		"uploader everywhere": {path: "/queue/all?by=ops&file=a&state=REVOKED", asked: "filename=a&include_own=true&limit=50&releasable=true&state=REVOKED&uploaded_by=ops", want: []string{"b.bin", "More filters (2)"}},
+		"one letter":          {path: "/queue?by=%C3%A4", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}, not: []string{"Clear"}},
+		"nobody in a tab":     {path: "/queue/retry?by=zz", want: []string{"No file matches", `href="/queue/all?by=zz">Search all files`}},
+		"nothing in a tab":    {path: "/queue/retry?file=zz", want: []string{"No file matches", `href="/queue/all?file=zz">Search all files`, `<details class="more fold" open><summary>More filters</summary>`}},
+		"nothing everywhere":  {path: "/queue/all?file=zz", want: []string{"No file matches"}, not: []string{"Search all files"}},
 	} {
 		answers := map[string]string{"GET /api/v1/me": aReleaser, counts: someCount, "GET /api/v1/submissions": noGrants}
 		if c.asked != "" {
@@ -126,14 +126,51 @@ func TestQueueSearch(t *testing.T) {
 	}
 }
 
-// Only for somebody who can release every file is a search without a result complete.
+// Own uploads are in the list too, with the reason if this person cannot release them.
+func TestQueueShowsOwnUploads(t *testing.T) {
+	trusted := strings.Replace(aReleaser, `"submissions:release"`, `"submissions:release","submissions:release-own"`, 1)
+	mine := strings.Replace(aReleaser, `"usr_9"`, `"usr_1"`, 1)
+	partly := func(group string) string { // an own upload needs both rights, and the one for own uploads has a limit
+		return strings.Replace(strings.Replace(trusted, `"usr_9"`, `"usr_1"`, 1), `"limits":[]`, `"limits":[{"permissions":["submissions:release-own"],"uploads_from":{"groups":[{"id":"grp_2","name":"`+group+`","display_name":null}],"users":[]}}]`, 1)
+	}
+	for name, c := range map[string]struct{ me, state, rest, want string }{
+		"mine, in the limit":  {partly("finance"), "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"account","uploader_groups":[{"name":"finance"}]`, "You Uploader"},
+		"mine, outside of it": {partly("lab"), "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"account","uploader_groups":[{"name":"finance"}]`, "You Someone else has to release it"},
+		"of others":           {aReleaser, "PENDING_RELEASE", `,"own_upload":false`, "Ada Uploader, Research and Bo"},
+		"mine":                {mine, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"account"`, "You Someone else has to release it Uploader"},
+		"mine, allowed":       {strings.Replace(trusted, `"usr_9"`, `"usr_1"`, 1), "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"account"`, "You Uploader"},
+		"mine, failed":        {mine, "INSPECTION_FAILED", `,"own_upload":true,"own_upload_reason":"account"`, "You Scan again"},
+		"failed, no button":   {strings.Replace(mine, `"submissions:retry",`, "", 1), "INSPECTION_FAILED", `,"own_upload":true,"own_upload_reason":"account"`, "You Someone else has to scan it again"},
+		"no copy, no button":  {strings.Replace(mine, `"submissions:retry",`, "", 1), "RELEASE_FAILED", `,"own_upload":true,"own_upload_reason":"account"`, "You Someone else has to retry it"},
+		"of a service":        {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"account"`, "Ada Someone else has to release it"},
+		"same address":        {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"same_address"`, "Ada Someone else has to release it, same email address as yours"},
+		"no address":          {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"no_address"`, "Ada Someone else has to release it, an email address is missing"},
+		"old provider":        {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"source_not_in_use"`, "Ada Someone with the role Own uploads has to release it"},
+		"service, unclear":    {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"service_account_not_confirmed"`, "Ada Someone with the role Own uploads has to release it"},
+		"old connection":      {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"connection_not_in_use"`, "Ada Someone else has to release it, your new account is not connected"},
+		"address, allowed":    {trusted, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"same_address"`, "Ada Uploader"},
+	} {
+		path, list := "/queue", toRelease
+		if c.state != "PENDING_RELEASE" {
+			path, list = "/queue/retry", retries
+		}
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, counts: someCount, list: listOf(sub("sub_1", c.state, "a.bin", c.rest))})
+		page := text(ask(h, "GET", path))
+		has(t, name, page, c.want)
+		if !strings.HasPrefix(c.want, "You") {
+			hasNot(t, name, page, " You ")
+		}
+	}
+}
+
+// Only for somebody who can release files of every group is a search without a result complete.
 func TestNoFileMatches(t *testing.T) {
 	own := func(who string) string {
 		return strings.Replace(who, `"submissions:release"`, `"submissions:release","submissions:release-own"`, 1)
 	}
 	for name, c := range map[string]struct{ me, want string }{
 		"every file":      {own(aReleaser), "No file matches"},
-		"not the own":     {aReleaser, "No file that you can release matches"},
+		"not the own":     {aReleaser, "No file matches"},
 		"of some, as own": {own(aLimited), "No file that you can release matches"},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, counts: someCount, "GET /api/v1/submissions": noGrants})

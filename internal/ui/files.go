@@ -408,6 +408,9 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 		page.Turn = &condition{"person", "wait", "A releaser has to release your file"}
 	case f.State == "INSPECTION_FAILED" && page.Again == "":
 		page.Turn = &condition{"warn", "wait", "A releaser can scan it again"}
+		if v.me.has("submissions:release") {
+			page.Turn.Text = "Someone else has to scan it again"
+		}
 	}
 	page.CanTurn = v.me.canReject(f) && !page.Can // who can withdraw a file does not have to reject it
 	if page.CanTurn {

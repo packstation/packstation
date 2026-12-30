@@ -61,6 +61,8 @@ INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audi
   ('sub_more7', 'usr_james', '{finance}', 'sensor-logs-2026-12.tar.gz', '{"groups": ["finance"]}', '{central}', now() - interval '4 hours', 'INSPECTION_FAILED', 'clamav could not scan the file.', now()),
   ('sub_more8', 'usr_james', '{finance}', 'plate-scans.zip', '{"groups": ["finance"]}', '{central}', now() - interval '5 hours', 'INSPECTING', NULL, now()),
   ('sub_more9', 'usr_james', '{finance}', 'ledger.ods', '{"groups": ["finance"]}', '{central}', now() - interval '7 hours', 'INSPECTION_FAILED', 'clamav scanned the file with signatures that are too old.', now());
+INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_changed_at) -- the releaser's own
+SELECT 'sub_moreown', id, '{research}', 'calibration-tables.csv', '{"groups": ["research"]}', '{central}', now() - interval '2 hours', 'PENDING_RELEASE', now() FROM users WHERE email = 'rob@example.org' AND id <> 'usr_robert';
 INSERT INTO objects (id, submission_id, digest, bytes, storage_key)
 SELECT 'obj_' || id, id, encode(sha256(id::bytea), 'hex'), 48210932, id FROM submissions WHERE id LIKE 'sub_more%';
 

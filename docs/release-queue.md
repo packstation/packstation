@@ -13,8 +13,8 @@ Open **Shipments** to see the files you may release. Requires the `releaser` or 
 - **Requested for** shows the audience that the uploader requested. The page of the file shows who can download it after the release.
 - **Waiting** shows the time since the upload.
 - **Scan again** starts a [new scan](files.md#scan-a-file-again). **Retry** [copies the file again](#retry-a-failed-release) after a failed release.
-- Your own uploads are only in **Shipments** if you have the `self_release` role. They are always in [My Parcels](files.md).
-- With a [limited role](roles.md#limit-a-releaser), the list only contains files of the groups and users shown next to its title. The numbers on the tabs count only these files.
+- Your own uploads are in the list too. Another releaser has to release them, unless you have the `self_release` role.
+- With a [limited role](roles.md#limit-a-releaser), the list only contains your own uploads and the files of the groups and users shown next to its title. The numbers on the tabs count only these files.
 - **Misleading name** marks a filename with characters that change how other programs display it. Packstation shows their code points instead, for example `invoice[U+202E]fdp.exe`.
 
 Select a file to see its uploader, SHA-256, scan results, history and the requested audience. **Uploaded once before** links to an earlier upload of the same content. **The same content was refused before** means that a releaser rejected it, its release was revoked, or a scanner found malware in it, possibly in an upload that you can't see.
@@ -199,7 +199,7 @@ With the API:
 
 On a phone, the uploader and the state are under **More filters**.
 
-If no file matches, **Search all files** repeats the search in every state. **No file that you can release matches** means that there can be a matching file, but your roles don't allow you to release it. Your own uploads are in [My Parcels](files.md).
+If no file matches, **Search all files** repeats the search in every state. **No file that you can release matches** means that there can be a matching file, but your roles don't allow you to release it.
 
 ## API
 

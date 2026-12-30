@@ -38,6 +38,8 @@ try {
       sessionStorage.setItem('list', JSON.stringify(from));
       backLink.href = from.to;
       backLink.lastChild.data = from.name;
+      const places = [...document.querySelectorAll('.nav a')]; // the place in the head is that of the list
+      if (places.some((a) => a.textContent === from.name)) for (const a of places) { if (a.textContent === from.name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
     }
   } else if (!document.querySelector('.topbar') || listAt(location.href)?.events === false) sessionStorage.removeItem('list'); // another person may sign in, or this one looks elsewhere
 } catch { /* no storage: the link stays as it is */ }

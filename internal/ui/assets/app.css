@@ -467,6 +467,7 @@ a.line { width: fit-content; padding-block: 2px; } /* 24px for a finger */
 .table small.t-wait { color: var(--color-wait); }
 .scanner { display: block; }
 .scanner + .scanner { margin-top: var(--space-2xs); }
+.table small.not-you { margin-top: var(--space-2xs); color: var(--color-ink); } /* about the reader, not about the uploader above it */
 .table small + .line { margin-top: var(--space-2xs); }
 .gap-over { margin-top: var(--space-lg); }
 .ways { display: grid; gap: var(--space-sm); width: 100%; }

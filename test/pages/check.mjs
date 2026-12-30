@@ -303,6 +303,8 @@ await walk('ada', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', 
 const backTo = async (want, when) => {
   const link = await run(`(({ href, textContent }) => \`\${textContent} \${href.replace(location.origin, '')}\`)(document.querySelector('a.back'))`);
   if (link !== want) problem(`the Back link leads to "${link}" instead of "${want}"`, when);
+  const place = await run(`document.querySelector('.nav [aria-current]')?.textContent`);
+  if (/^(Shipments|My Parcels) /.test(want) && !want.startsWith(place)) problem(`the head marks "${place}"`, `${want}, ${when}`);
 };
 await open('/queue/all?by=fin');
 await loads(() => run(`document.querySelector('.row-link').click()`));
@@ -361,6 +363,13 @@ await look('ada: menu', 'header'); // it covers a part of the page
 
 await signIn('rob');
 await walk('rob', '/', '/queue/retry', '/access');
+await open('/queue');
+for (const [name, by] of Object.entries({ 'calibration-tables.csv': 'You Someone else has to release it', 'badge-photos.zip': 'Someone else has to release it, same email address as yours', 'driver-package': 'Someone else has to release it, an email address is missing', 'audit-evidence.zip': 'Someone with the role Own uploads has to release it' })) {
+  const cell = await run(`[...document.querySelectorAll('main tbody tr')].find((r) => r.textContent.includes('${name}'))?.querySelector('[data-label="Uploaded by"]').innerText.replace(/\\s+/g, ' ')`);
+  if (!cell?.includes(by)) problem('Shipments does not say why somebody cannot release a file', `${name}: ${cell}`);
+}
+await loads(() => run(`[...document.querySelectorAll('.row-link')].find((a) => a.textContent.includes('calibration-tables.csv')).click()`));
+await backTo('Shipments /queue', 'on the page of an own file');
 await open('/files/sub_more7');
 await run(`fetch(document.querySelector('main form').action, { method: 'POST' }).then(() => 0)`); // somebody else is faster
 await loads(() => run(`document.querySelector('main form').requestSubmit()`));

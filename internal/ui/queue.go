@@ -50,6 +50,8 @@ type queued struct {
 	Since string // how long it has waited
 	Again string // the button that starts a scan or a release again
 	Soon  string // in how much time the system cancels it, if that is less than a week
+	You   bool   // the person who asks has uploaded it
+	Why   string // this person cannot release it, although it waits for that
 }
 
 // Misleading reports whether the name has characters that change how other programs show it.
@@ -57,6 +59,29 @@ func (q queued) Misleading() bool { return visible(q.Name) != q.Name }
 
 // For names whom the uploader wants to give the file.
 func (q queued) For() string { return q.Audience.short("Uploader") }
+
+// whyNot says in a few words why this person cannot release a file that waits for it, or cannot start it again. The page of the
+// file has a sentence.
+func (m *me) whyNot(f file, again string) string {
+	const other = "Someone else has to release it"
+	switch {
+	case f.State == "INSPECTION_FAILED" && again == "":
+		return "Someone else has to scan it again"
+	case f.State == "RELEASE_FAILED" && again == "":
+		return "Someone else has to retry it"
+	case f.State != "PENDING_RELEASE", f.OwnUpload != nil && (!f.own() || m.covers("submissions:release-own", f)):
+		return ""
+	case f.away(), f.unclear():
+		return "Someone with the role Own uploads has to release it"
+	case f.shared():
+		return other + ", same email address as yours"
+	case f.unknown():
+		return other + ", an email address is missing"
+	case f.unconnected():
+		return other + ", your new account is not connected"
+	}
+	return other
+}
 
 // some lists names and shortens a long list.
 func some(names []string) string {
@@ -113,7 +138,7 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
 	page.Tabs, page.Search, page.From = queueTabs(), map[string]string{}, v.me.from("submissions:release").names()
-	page.Limited = v.me.from("submissions:release") != nil || v.me.from("submissions:release-own") != nil || !v.me.has("submissions:release-own")
+	page.Limited = v.me.from("submissions:release") != nil
 	at := slices.IndexFunc(page.Tabs, func(t queueTab) bool { return t.Path == v.r.URL.Path })
 	page.Tabs[at].Current = true
 
@@ -121,7 +146,7 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		Counts map[string]int `json:"counts"`
 		Paused int            `json:"paused_releases"`
 	}
-	count := url.Values{"releasable": {"true"}} // only what the tabs show, because each file takes time
+	count := url.Values{"releasable": {"true"}, "include_own": {"true"}} // only what the tabs show, because each file takes time
 	for _, t := range page.Tabs {
 		count["state"] = append(count["state"], t.states...)
 	}
@@ -151,7 +176,7 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	}
 
 	in := v.r.URL.Query()
-	q := url.Values{"limit": {"50"}, "releasable": {"true"}, "state": page.Tab.states}
+	q := url.Values{"limit": {"50"}, "releasable": {"true"}, "include_own": {"true"}, "state": page.Tab.states}
 	if page.Tab.oldest {
 		q.Set("order", "oldest")
 	}
@@ -205,6 +230,7 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	for i, f := range files.Items {
 		files.Items[i].Since = lasted(u.Now().Sub(f.CreatedAt))
 		files.Items[i].Again = v.me.again(f.file, u.Now())
+		files.Items[i].You, files.Items[i].Why = f.Uploader.ID == v.me.ID, v.me.whyNot(f.file, files.Items[i].Again)
 		if f.Cancelled == nil {
 			continue
 		}
