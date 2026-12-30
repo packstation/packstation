@@ -261,7 +261,7 @@ form[inert] { animation: locked 0s 300ms forwards; }
 .table .group small { font-weight: 400; }
 .who { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-xs); }
 .who > .icon { margin-top: 2px; color: var(--color-muted); }
-.table a.name { color: var(--color-ink); text-decoration-color: var(--color-outline); }
+.table a.name { color: var(--color-ink); text-decoration-color: var(--color-outline); text-underline-offset: 0.25em; }
 /* What takes something away is a grey icon. It turns red when it is pointed at or has the focus, and always asks first. */
 .btn.away { width: var(--control); padding: 0; border-color: transparent; color: var(--color-muted); }
 .btn.away:hover, .btn.away:focus-visible { border-color: currentColor; color: var(--color-stop); }
@@ -331,6 +331,7 @@ input[type='date'].input { appearance: none; min-width: 0; }
 .fn { display: block; min-width: 0; font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }
 .table.rows tbody tr { position: relative; }
 .row-link { display: flex; align-items: center; gap: var(--space-2xs); color: var(--color-ink); text-decoration: none; }
+.row-link :is(.name, .fn) { text-decoration: underline; text-decoration-color: var(--color-outline); text-underline-offset: 0.25em; }
 .row-link .icon { color: var(--color-muted); }
 .row-link[aria-expanded='true'] .icon { transform: scaleY(-1); }
 .row-link::after { content: ''; position: absolute; inset: 0; }
