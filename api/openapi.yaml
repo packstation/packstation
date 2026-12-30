@@ -501,6 +501,10 @@ paths:
                         - description: With only `submissions:create`
                           allOf:
                             - $ref: "#/components/schemas/User"
+                            - type: object
+                              required: [same_name]
+                              properties:
+                                same_name: {type: boolean, description: "`true`: another user has the same name and `source`, and neither has a `username`. Ask the user which one is right. Blocked users don't count."}
                   next_cursor: {$ref: "#/components/schemas/NextCursor"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}

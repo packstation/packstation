@@ -178,7 +178,7 @@ func (a *api) searchUsers(w http.ResponseWriter, r *http.Request, c caller) erro
 		if err != nil {
 			return err
 		}
-		writePage(w, people, len(people), func(access.Person) any { return nil })
+		writePage(w, people, len(people), func(access.FoundPerson) any { return nil })
 		return nil
 	}
 	if !c.Can(access.AccessManage) {

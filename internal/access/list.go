@@ -63,12 +63,20 @@ func SearchUsers(ctx context.Context, db querier, f UserFilter, after *UserPosit
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Found])
 }
 
+// FoundPerson is a user that FindPeople has found.
+type FoundPerson struct {
+	Person
+	SameName bool `json:"same_name"` // another one has the same name and source, and there is no username to tell them apart
+}
+
 // FindPeople returns users whose name or username contains the text, for somebody who must not learn an email address. So it
 // does not search in them, and leaves out names with an @: without a name in the token, the name of a user can be their
 // address. Service accounts and blocked users are left out too. Those with exactly this name or username come first, or a
 // short name would never be among the first results. It ignores UserFilter.Group.
-func FindPeople(ctx context.Context, db querier, f UserFilter, limit int) ([]Person, error) {
-	rows, err := db.Query(ctx, "SELECT "+PersonColumns("u")+` FROM users u
+func FindPeople(ctx context.Context, db querier, f UserFilter, limit int) ([]FoundPerson, error) {
+	// All with the same name match the text, so the window has them too, also those after the limit.
+	rows, err := db.Query(ctx, "SELECT "+PersonColumns("u")+`, u.issuer <> 'local' AND count(*) OVER (PARTITION BY u.issuer, lower(u.name)) > 1
+		FROM users u
 		WHERE (u.name ILIKE @text OR u.issuer = 'local' AND u.subject ILIKE @text) AND u.name NOT LIKE '%@%'
 			AND u.issuer <> 'service' AND u.blocked_at IS NULL AND `+ofKind(f.Source)+`
 		ORDER BY lower(u.name) = lower(@exact) OR u.issuer = 'local' AND u.subject = lower(@exact) DESC, u.name, u.id LIMIT @limit`,
@@ -76,7 +84,9 @@ func FindPeople(ctx context.Context, db querier, f UserFilter, limit int) ([]Per
 	if err != nil {
 		return nil, fmt.Errorf("find people: %w", err)
 	}
-	people, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Person])
+	people, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (p FoundPerson, err error) {
+		return p, row.Scan(&p.ID, &p.Name, &p.Source, &p.Username, &p.SameName)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("find people: %w", err)
 	}

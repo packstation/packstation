@@ -738,7 +738,7 @@ func TestUploadersFindPeople(t *testing.T) {
 		for _, item := range a.items() {
 			user, _ := item.(map[string]any)
 			names = append(names, fmt.Sprint(user["name"]))
-			want := []string{"id", "name", "source"}
+			want := []string{"id", "name", "same_name", "source"}
 			if user["source"] == access.Local {
 				want = append(want, "username")
 			}
@@ -790,6 +790,43 @@ func TestUploadersFindPeople(t *testing.T) {
 		without, with := call(t, h, "eve:"+role, "GET", path, ""), call(t, h, "eve:"+role+",submitter", "GET", path, "")
 		if without.Code != 200 || without.Body.String() != with.Body.String() || !strings.Contains(without.Body.String(), "@example.org") || without.body["next_cursor"] == nil {
 			t.Errorf("%s: %s, and with the right to upload: %s", role, without.Body, with.Body)
+		}
+	}
+}
+
+// Two people who look the same to an uploader are marked, also if only one of them is in the answer.
+func TestUploadersSeeTheSameName(t *testing.T) {
+	h, db := newAPI(t)
+	expect(t, "submitter", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"submitter","group":"submitter"}`), 201, "")
+	call(t, h, "bob:submitter", "GET", "/api/v1/me", "")
+	if _, err := db.Exec(t.Context(), `INSERT INTO users (id, issuer, subject, name, blocked_at) VALUES
+		('usr_twin1', 'i', 'twin1', 'Kim Twin', NULL), ('usr_twin2', 'i', 'twin2', 'KIM TWIN', NULL),
+		('usr_far1', 'i', 'far1', 'Kim Far', NULL), ('usr_far2', 'other', 'far2', 'Kim Far', NULL),
+		('usr_local1', 'local', 'kim1', 'Kim Local', NULL), ('usr_local2', 'local', 'kim2', 'Kim Local', NULL),
+		('usr_blocked1', 'i', 'blocked1', 'Kim Blocked', NULL), ('usr_blocked2', 'i', 'blocked2', 'Kim Blocked', now()),
+		('usr_service1', 'i', 'service1', 'kim-robot', NULL), ('usr_service2', 'service', 'kim-robot', 'kim-robot', NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 12 {
+		call(t, h, fmt.Sprintf("many %02d", i), "GET", "/api/v1/me", "")
+	}
+	if _, err := db.Exec(t.Context(), "UPDATE users SET name = 'many' WHERE name LIKE 'many%'"); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]string{
+		"twin": "usr_twin1 usr_twin2", "twin&limit=1": "one", "far": "", "local": "", "kim1": "", "blocked": "", "robot": "", "many": "all",
+	} {
+		a := call(t, h, "bob:submitter", "GET", "/api/v1/users?q="+query, "")
+		expect(t, query, a, 200, "")
+		var same []string
+		for _, item := range a.items() {
+			if user := item.(map[string]any); user["same_name"] == true {
+				same = append(same, fmt.Sprint(user["id"]))
+			}
+		}
+		slices.Sort(same)
+		if got := strings.Join(same, " "); len(a.items()) == 0 || got != want && (want != "one" || len(same) != 1) && (want != "all" || len(same) != 10) {
+			t.Errorf("%s: the same name for %q, want %q: %s", query, got, want, a.Body)
 		}
 	}
 }
