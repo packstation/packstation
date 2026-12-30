@@ -31,8 +31,6 @@ var (
 	ErrNoLocalUser = errors.New("there is no such local user")
 	// ErrUsernameTaken means that the username belongs to somebody, or did so before.
 	ErrUsernameTaken = errors.New("this username is taken")
-	// ErrNotOfProvider means that the other account of a person is not one of the identity provider.
-	ErrNotOfProvider = errors.New("this is not a user of the identity provider")
 )
 
 // ValidUsername reports whether a local user can have this username.
@@ -45,7 +43,6 @@ type LocalUser struct {
 	Source     string     `json:"source"`
 	Username   string     `json:"username"`
 	Email      *string    `json:"email"`
-	SamePerson *Person    `json:"same_person"`
 	State      string     `json:"state"` // not_set_up or ready
 	SetupEnds  *time.Time `json:"setup_code_expires_at"`
 	Blocked    bool       `json:"blocked"`
@@ -58,19 +55,17 @@ type LocalUser struct {
 
 var selectLocalUsers = `
 	SELECT u.id, u.name, u.issuer, u.subject, u.email, CASE WHEN l.password IS NULL THEN 'not_set_up' ELSE 'ready' END, l.setup_expires_at,
-		u.blocked_at, u.created_at, u.used_at, ` + PersonColumns("p") + `, ` + PersonColumns("b") + `, ` + PersonColumns("f") + `, f.email
-	FROM local_users l JOIN users u ON u.id = l.user_id LEFT JOIN users b ON b.id = u.blocked_by LEFT JOIN users f ON f.id = u.blocked_for
-		LEFT JOIN same_persons s ON s.local_user = u.id AND s.until IS NULL LEFT JOIN users p ON p.id = s.user_id`
+		u.blocked_at, u.created_at, u.used_at, ` + PersonColumns("b") + `, ` + PersonColumns("f") + `, f.email
+	FROM local_users l JOIN users u ON u.id = l.user_id LEFT JOIN users b ON b.id = u.blocked_by LEFT JOIN users f ON f.id = u.blocked_for`
 
 func scanLocalUser(row pgx.CollectableRow) (LocalUser, error) {
 	var u LocalUser
-	var same, by, of [4]*string
+	var by, of [4]*string
 	var email *string
 	err := row.Scan(&u.ID, &u.Name, &u.Source, &u.Username, &u.Email, &u.State, &u.SetupEnds, &u.BlockedAt, &u.CreatedAt, &u.UsedAt,
-		&same[0], &same[1], &same[2], &same[3], &by[0], &by[1], &by[2], &by[3], &of[0], &of[1], &of[2], &of[3], &email)
+		&by[0], &by[1], &by[2], &by[3], &of[0], &of[1], &of[2], &of[3], &email)
 	u.Blocked = u.BlockedAt != nil
-	u.SamePerson, u.BlockedBy = NewPerson(same[0], same[1], same[2], same[3]), NewPerson(by[0], by[1], by[2], by[3])
-	u.BlockedFor = blockedFor(NewPerson(of[0], of[1], of[2], of[3]), email)
+	u.BlockedBy, u.BlockedFor = NewPerson(by[0], by[1], by[2], by[3]), blockedFor(NewPerson(of[0], of[1], of[2], of[3]), email)
 	return u, err
 }
 
@@ -106,15 +101,11 @@ func ListLocalUsers(ctx context.Context, db *pgxpool.Pool, after *LocalUser, lim
 }
 
 func (u LocalUser) event(action string, by audit.Source) audit.Event {
-	details := map[string]any{"user_id": u.ID, "username": u.Username, "name": u.Name, "email": u.Email, "same_person": nil}
-	if u.SamePerson != nil {
-		details["same_person"] = u.SamePerson.ID
-	}
-	return audit.Event{Source: by, Action: action, Result: audit.OK, Details: details}
+	return audit.Event{Source: by, Action: action, Result: audit.OK, Details: map[string]any{"user_id": u.ID, "username": u.Username, "name": u.Name, "email": u.Email}}
 }
 
-// NewLocalUser is a local user to add. Email and SamePerson are empty for none.
-type NewLocalUser struct{ Username, Name, Email, SamePerson string }
+// NewLocalUser is a local user to add. Email is empty for none.
+type NewLocalUser struct{ Username, Name, Email string }
 
 // AddLocalUser creates a local user and records it. It returns the setup code, which is stored nowhere. The user is blocked
 // at once if the email address belongs to a blocked account.
@@ -136,9 +127,6 @@ func AddLocalUser(ctx context.Context, tx pgx.Tx, n NewLocalUser, by audit.Sourc
 	if err != nil {
 		return LocalUser{}, "", fmt.Errorf("add local user: %w", err)
 	}
-	if err := connect(ctx, tx, user, n.SamePerson); err != nil {
-		return LocalUser{}, "", err
-	}
 	if u, err = ReadLocalUser(ctx, tx, user); err != nil {
 		return LocalUser{}, "", err
 	}
@@ -152,36 +140,11 @@ func AddLocalUser(ctx context.Context, tx pgx.Tx, n NewLocalUser, by audit.Sourc
 	return u, code, err
 }
 
-// connect names the user of the provider that is the same person, or none.
-func connect(ctx context.Context, tx pgx.Tx, user, same string) error {
-	if same != "" {
-		var source string
-		err := tx.QueryRow(ctx, "SELECT issuer FROM users WHERE id = $1", same).Scan(&source)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrUnknownUser
-		}
-		if err != nil {
-			return fmt.Errorf("connect accounts: %w", err)
-		}
-		if source == Local || source == Service {
-			return ErrNotOfProvider
-		}
-	}
-	_, err := tx.Exec(ctx, "UPDATE same_persons SET until = clock_timestamp() WHERE local_user = $1 AND until IS NULL AND user_id <> $2", user, same)
-	if err == nil && same != "" {
-		_, err = tx.Exec(ctx, "INSERT INTO same_persons (local_user, user_id, since) VALUES ($1, $2, clock_timestamp()) ON CONFLICT (local_user) WHERE until IS NULL DO NOTHING", user, same)
-	}
-	if err != nil {
-		return fmt.Errorf("connect accounts: %w", err)
-	}
-	return nil
-}
-
 // LocalUserChange says what to change. nil: nothing.
 type LocalUserChange struct {
-	Name              *string
-	Email, SamePerson *string // empty: none
-	Blocked           *bool
+	Name    *string
+	Email   *string // empty: none
+	Blocked *bool
 }
 
 // ChangeLocalUser changes a local user and records it. Blocking ends all sessions. An email address can block the user, see
@@ -197,11 +160,6 @@ func ChangeLocalUser(ctx context.Context, tx pgx.Tx, user string, c LocalUserCha
 	if _, err := tx.Exec(ctx, `
 		UPDATE users SET name = coalesce($2, name), email = CASE WHEN $3::text IS NULL THEN email ELSE nullif($3, '') END WHERE id = $1`, user, c.Name, c.Email); err != nil {
 		return LocalUser{}, fmt.Errorf("change local user: %w", err)
-	}
-	if c.SamePerson != nil {
-		if err := connect(ctx, tx, user, *c.SamePerson); err != nil {
-			return LocalUser{}, err
-		}
 	}
 	after, err := ReadLocalUser(ctx, tx, user)
 	if err != nil {
@@ -319,100 +277,86 @@ func IdentifyLocal(ctx context.Context, db *pgxpool.Pool, user string, setups in
 	return u, u.readRights(ctx, db)
 }
 
-// account is another account of the same person.
+// account is another account with the same email address.
 type account struct {
-	ID           string
-	Groups       []string  // all of them, those of the provider from its newest token. If no token named them, also the missing ones.
-	Unknown      []string  // see User.unknown
-	Since, Until time.Time // the uploads that it counts for: all, or those from the time of connections that have ended
-	Away         bool      // it is from a source that is not in use
-	SameAddress  bool      // an email address connects the two, and not only an admin
-	origin
+	ID      string
+	Groups  []string // all of them, those of the provider from its newest token. If no token named them, also the missing ones.
+	Unknown []string // see User.unknown
+	Source  string   // see inSource
+	Email   *string  // the current one
 }
 
-// origin is what person asks about an account of the releaser.
-type origin struct {
-	Source    string // empty if it is a local user, or from a source that is not in use
-	NoAddress bool
-}
-
-const originColumns = "CASE WHEN " + fromSource + " THEN w.issuer ELSE '' END, " + noAddress
-
-func (a account) counts(upload time.Time) bool {
-	return !upload.Before(a.Since) && upload.Before(a.Until)
-}
-
-// connections is a table of the accounts (id) that are or were connected with a user (one), for FROM or JOIN. local says
-// whether id is a local user. A user of the provider connects all of their local users with each other, too. A local user
-// never connects two users of the provider.
-//
-// Each connection on the way has to hold now, or at the time of the upload. So one that holds is there for all time, and
-// since and until are the time that those that have ended have in common. They do not have to hold at the same time as the
-// others, or changing one of them would be a way around the rule.
-//
-// Nothing else decides who is connected: not for the rights of a user, not for what an admin sees, and not for Away.
-const connections = `(
-	SELECT local_user AS one, user_id AS id, false AS local, since, until FROM ` + connection + ` c
-	UNION ALL SELECT user_id, local_user, true, since, until FROM ` + connection + ` c
-	UNION ALL SELECT a.local_user, b.local_user, true, greatest(a.since, b.since), least(a.until, b.until)
-		FROM ` + connection + ` a JOIN ` + connection + ` b ON b.user_id = a.user_id AND b.local_user <> a.local_user)`
-
-const connection = `(SELECT local_user, user_id, CASE WHEN until IS NULL THEN '0001-01-01 00:00Z' ELSE since END AS since, coalesce(until, '9999-01-01 00:00Z') AS until FROM same_persons)`
-
-// The same in Go, which has no infinity.
-var always, never = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
-
-// connected returns the accounts that are connected now with each of these users.
-func connected(ctx context.Context, db querier, users []string) (map[string][]Person, error) {
-	rows, err := db.Query(ctx, `
-		SELECT o.one, `+PersonColumns("u")+` FROM `+connections+` o JOIN users u ON u.id = o.id
-		WHERE o.one = ANY ($1) AND o.until > clock_timestamp() ORDER BY u.created_at, u.id`, users)
-	if err != nil {
-		return nil, fmt.Errorf("read connected accounts: %w", err)
-	}
-	all := map[string][]Person{}
-	var one string
-	var p Person
-	if _, err := pgx.ForEachRow(rows, []any{&one, &p.ID, &p.Name, &p.Source, &p.Username}, func() error {
-		all[one] = append(all[one], p)
-		return nil
-	}); err != nil {
-		return nil, fmt.Errorf("read connected accounts: %w", err)
-	}
-	return all, nil
-}
-
-// otherAccounts returns the accounts that count as the same person: those that are or were connected with a user, those with
-// the same email address, and those connected with them. An address never leads to another address, or a stranger could
-// make two others one person. The first one is that of the newest connection of a local user with a provider, if there is
-// one.
+// otherAccounts returns the accounts that count as the same person: those that have or had one of the email addresses of the
+// user. An address never leads to another address, or a stranger could make two others one person.
 func otherAccounts(ctx context.Context, db querier, user string) ([]account, error) {
 	rows, err := db.Query(ctx, `
-		WITH near AS (
-			SELECT $1::text AS id, false AS local, $2::timestamptz AS since, $3::timestamptz AS until
-			UNION ALL SELECT id, local, since, until FROM `+connections+` o WHERE one = $1
-		), addressed AS (
-			SELECT DISTINCT b.user_id AS id, n.since, n.until
-			FROM near n JOIN user_addresses a ON a.user_id = n.id JOIN user_addresses b ON b.address = a.address AND b.user_id <> n.id
-		), other AS (
-			SELECT id, local, since, until, false AS same_address FROM near
-			UNION ALL (
-				SELECT id, false, since, until, true FROM addressed
-				UNION SELECT o.id, false, greatest(n.since, o.since), least(n.until, o.until), true FROM addressed n JOIN `+connections+` o ON o.one = n.id)
-		)
 		SELECT w.id, ARRAY(SELECT unnest(w.token_groups) UNION SELECT group_name FROM group_members m WHERE m.user_id = w.id OR m.member_group = ANY (w.token_groups)) ||
 				CASE WHEN n.sources IS NOT NULL THEN `+missingGroups+` END,
-			n.sources, o.since, o.until, NOT `+UserInUse+`, o.same_address, `+originColumns+`
-		FROM other o JOIN users w ON w.id = o.id
+			n.sources, `+inSource+`, w.email
+		FROM (SELECT DISTINCT b.user_id FROM user_addresses a JOIN user_addresses b ON b.address = a.address WHERE a.user_id = $1 AND b.user_id <> $1) o JOIN users w ON w.id = o.user_id
 			CROSS JOIN LATERAL (SELECT CASE WHEN w.token_groups IS NULL AND w.issuer NOT IN ('local', 'service') THEN `+UnknownSources+` END AS sources) n
-		WHERE o.id <> $1
-		ORDER BY o.same_address, o.local, o.until < $3, o.since DESC`, user, always, never)
+		ORDER BY w.id`, user)
 	if err != nil {
 		return nil, fmt.Errorf("read other accounts: %w", err)
 	}
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[account])
 	if err != nil {
 		return nil, fmt.Errorf("read other accounts: %w", err)
+	}
+	return all, nil
+}
+
+// ownSources are the sources where a person has an account, for person. source is the one of the account that they use now.
+//
+// This allows something, so only the current addresses count: an earlier one can belong to somebody else by now.
+func ownSources(source string, email *string, others []account) []string {
+	all := []string{source}
+	for _, a := range others {
+		if a.Source != "" && email != nil && a.Email != nil && sameAddress(*a.Email) == sameAddress(*email) && !slices.Contains(all, a.Source) {
+			all = append(all, a.Source)
+		}
+	}
+	return all
+}
+
+// maxAccounts is how many accounts with the same address are shown for a user. A shared mailbox can have many.
+const maxAccounts = 20
+
+// SameAddress is the accounts that have or had one of the email addresses of a user, for people to see.
+type SameAddress struct {
+	Accounts []Person `json:"other_accounts"`
+	More     bool     `json:"more_accounts"` // there are others
+}
+
+// withSameAddress returns the other accounts for each of these users.
+func withSameAddress(ctx context.Context, db querier, users []string) (map[string]SameAddress, error) {
+	rows, err := db.Query(ctx, `
+		SELECT one, `+PersonColumns("u")+` FROM unnest($1::text[]) one
+			CROSS JOIN LATERAL (SELECT DISTINCT b.user_id FROM user_addresses a
+				CROSS JOIN LATERAL (SELECT user_id FROM user_addresses WHERE address = a.address AND user_id <> one ORDER BY user_id LIMIT $2) b -- not all of a shared mailbox
+				WHERE a.user_id = one ORDER BY b.user_id LIMIT $2) o
+			JOIN users u ON u.id = o.user_id
+		ORDER BY u.id`, users, maxAccounts+1)
+	if err != nil {
+		return nil, fmt.Errorf("read accounts with the same address: %w", err)
+	}
+	all := map[string]SameAddress{}
+	for _, u := range users {
+		all[u] = SameAddress{Accounts: []Person{}}
+	}
+	var one string
+	var p Person
+	if _, err := pgx.ForEachRow(rows, []any{&one, &p.ID, &p.Name, &p.Source, &p.Username}, func() error {
+		s := all[one]
+		if len(s.Accounts) == maxAccounts {
+			s.More = true
+		} else {
+			s.Accounts = append(s.Accounts, p)
+		}
+		all[one] = s
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read accounts with the same address: %w", err)
 	}
 	return all, nil
 }

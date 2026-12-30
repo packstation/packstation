@@ -187,18 +187,6 @@ CREATE TABLE search_accounts (
     PRIMARY KEY (server, account)
 );
 
--- Which user of the identity provider is the same person as a local user, and when. A connection that has ended still
--- counts for the uploads from its time.
-CREATE TABLE same_persons (
-    local_user text NOT NULL REFERENCES local_users,
-    user_id    text NOT NULL REFERENCES users,
-    since      timestamptz NOT NULL,
-    until      timestamptz
-);
-CREATE UNIQUE INDEX ON same_persons (local_user) WHERE until IS NULL;
-CREATE INDEX ON same_persons (local_user);
-CREATE INDEX ON same_persons (user_id);
-
 -- Users for automation. Their issuer is "service", and the subject is their name.
 CREATE TABLE service_accounts (
     user_id            text PRIMARY KEY REFERENCES users,

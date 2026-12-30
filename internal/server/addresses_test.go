@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/access"
+	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/database/dbtest"
 )
@@ -84,6 +87,63 @@ func TestReleaseWithoutAnAddress(t *testing.T) {
 		t.Errorf("both have an address: %v %v", f["own_upload"], f["own_upload_reason"])
 	}
 	expect(t, "both have an address", s.release("bob:leads", second, toStaff, ""), 202, "")
+}
+
+// A local user without an address can be the uploader too. They learn what is missing.
+func TestReleaseByALocalUserWithoutAnAddress(t *testing.T) {
+	s := newScanning(t)
+	id := s.waiting("CLEAN")
+	s.exec("INSERT INTO sources (issuer, prefix, claim) VALUES ('https://other', 'other:', '')")
+	var jane string
+	if err := pgx.BeginFunc(t.Context(), s.db, func(tx pgx.Tx) error {
+		u, _, err := access.AddLocalUser(t.Context(), tx, access.NewLocalUser{Username: "jane", Name: "Jane Doe"}, operator)
+		jane = u.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.exec("UPDATE local_users SET password = 'x', secret = 'x', setup_hash = NULL, setup_expires_at = NULL")
+	expect(t, "grant", call(t, s, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"role":"releaser","user_id":%q}`, jane)), 201, "")
+	f, err := access.ReadFile(t.Context(), s.db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(email string) string {
+		t.Helper()
+		if err := pgx.BeginFunc(t.Context(), s.db, func(tx pgx.Tx) error {
+			_, err := access.ChangeLocalUser(t.Context(), tx, jane, access.LocalUserChange{Email: &email}, operator)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		u, err := access.IdentifyLocal(t.Context(), s.db, jane, 0, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u.CanRelease(f) {
+			return ""
+		}
+		r := httptest.NewRequestWithContext(t.Context(), "POST", submissions+"/"+id+"/release", nil)
+		var p *problem
+		if err := (&api{Options{DB: s.db}}).refuseOwnUpload(r, caller{User: u, source: audit.Source{Actor: audit.Actor{Type: audit.User, ID: u.ID, Source: u.Source}, CorrelationID: "c"}, route: route{action: "test"}, upload: id}, f); !errors.As(err, &p) || p.status != http.StatusForbidden || p.code != "own_upload" {
+			t.Fatalf("%q: %v", email, err)
+		}
+		return p.message
+	}
+	if got := refused(""); got != "Your user has no email address, so this could be your own upload. Ask an admin to add one, or somebody else to release the file." {
+		t.Errorf("no address: %q", got)
+	}
+	if got := refused("jane@example.org"); !strings.Contains(got, "One of your accounts, or an account of the uploader") {
+		t.Errorf("only the uploader has no address: %q", got)
+	}
+	signIn(t, s.db, "ada", "ada@example.org")
+	if got := refused("ada@example.org"); !strings.Contains(got, "has the same email address as one of your accounts") {
+		t.Errorf("same address: %q", got)
+	}
+	signIn(t, s.db, "ada", "new@example.org")
+	if got := refused("other@example.org"); !strings.Contains(got, "has the same email address as one of your accounts") {
+		t.Errorf("both had the address: %q", got)
+	}
 }
 
 // A local user with the address of a blocked account is blocked, but an admin cannot do that to their own account.

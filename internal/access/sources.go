@@ -282,7 +282,7 @@ type Moved struct {
 	Users, Sessions int64
 	Groups          []string // Replace: what applies to the groups of NEW with these names, such as "admin: ops"
 	Blocked         []string // Replace: names of the blocked users of OLD. Their new accounts are blocked only with the same email address.
-	Connected       []string // Replace: names of the local users who are connected with an account of OLD
+	NoAddress       []string // Replace: names of the local users without an email address, who are not recognized with a new account
 	Accounts        []string // Replace: names of the service accounts for which an admin has to confirm who is responsible
 }
 
@@ -410,8 +410,8 @@ func change(ctx context.Context, tx pgx.Tx, from, to string, replace bool, inPol
 		if _, err = pgx.ForEachRow(rows, []any{&name, &id}, func() error { m.Blocked, blocked = append(m.Blocked, name), append(blocked, id); return nil }); err != nil {
 			return fail(err)
 		}
-		rows, _ = tx.Query(ctx, "SELECT l.subject FROM same_persons c JOIN users w ON w.id = c.user_id JOIN users l ON l.id = c.local_user WHERE w.issuer = $1 AND c.until IS NULL ORDER BY 1", from)
-		if m.Connected, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		rows, _ = tx.Query(ctx, "SELECT subject FROM users u WHERE issuer = '"+Local+"' AND NOT EXISTS (SELECT FROM user_addresses WHERE user_id = u.id) ORDER BY 1")
+		if m.NoAddress, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return fail(err)
 		}
 		action, details["groups"], details["service_accounts"], details["blocked_user_ids"] = "identity_provider.replace", m.Groups, m.Accounts, blocked
@@ -477,10 +477,6 @@ func notBack(group string) string {
 // is from a source that is not in use. They can have another account now, and nobody knows which one. So the file counts
 // as an own upload of everybody.
 //
-// It counts too if one of these people has a connected account from such a source, now or at the time of the upload: the
-// connection does not say who has a new account there. For a group of Packstation, these are its members. The members of
-// a group of a provider are not known here, so accounts connected with them do not count.
-//
 // The name of a group says nothing about who was in it before Replace, and nothing about who is in it now. So a file counts
 // too if it is from before an admin has confirmed who is responsible for the service account, see Confirm.
 //
@@ -498,13 +494,7 @@ var sourceAway = `(EXISTS (SELECT FROM users w WHERE w.id = ANY (s.uploader || s
 			OR g = ANY (ARRAY(SELECT m.group_name FROM group_members m JOIN sources x ON x.prefix = ` + sourceOf("m.member_group") + ` WHERE x.moved_at IS NOT NULL))
 				AND EXISTS (SELECT FROM group_members m WHERE m.group_name = g AND ` + notBack("m.member_group") + `)
 			OR s.created_at < (SELECT max(since) FROM sources) AND g = ANY (ARRAY(SELECT m.group_name FROM group_members m JOIN sources x ON x.prefix = ` + sourceOf("m.member_group") + ` WHERE x.since IS NOT NULL))
-			OR g = ANY (ARRAY(SELECT m.group_name FROM ` + awayConnections + ` JOIN group_members m ON m.user_id = o.one))
-				AND EXISTS (SELECT FROM ` + awayConnections + ` JOIN group_members m ON m.user_id = o.one WHERE m.group_name = g AND s.created_at >= o.since AND s.created_at < o.until)
-		ELSE NOT ` + groupInUse("g", ofItsTime) + ` OR ` + notBack("g") + ` END)
-	OR EXISTS (SELECT FROM ` + awayConnections + ` WHERE o.one = ANY (s.uploader || s.responsible_users || ` + ofAccount("responsible_users") + `) AND s.created_at >= o.since AND s.created_at < o.until))`
-
-// awayConnections are the connections with an account from a source that is not in use. Local users are always in use.
-const awayConnections = connections + " o JOIN users w ON w.id = o.id AND NOT o.local AND NOT " + UserInUse
+		ELSE NOT ` + groupInUse("g", ofItsTime) + ` OR ` + notBack("g") + ` END))`
 
 // JoinAccount adds the service account that uploaded a submission s, if it was one. The conditions in this package read it
 // from there, also those that are only a part of WhereReleasable and Away.

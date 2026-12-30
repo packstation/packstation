@@ -8,15 +8,24 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/legible"
 )
 
 // ErrOwnBlock means that an admin would block their own account with an email address.
 var ErrOwnBlock = errors.New("the email address belongs to a blocked account")
+
+// ValidEmail reports whether a local user can have this email address.
+func ValidEmail(s string) bool {
+	at := strings.LastIndexByte(s, '@')
+	return at > 0 && at < len(s)-1 && utf8.RuneCountInString(s) <= auth.MaxLength && strings.TrimSpace(s) == s && legible.All(s)
+}
 
 // sameAddress returns an email address as it is compared. SQL does not do that: there it depends on the locale of the database.
 func sameAddress(address string) string { return strings.ToLower(address) }
@@ -159,27 +168,26 @@ func addEmails(ctx context.Context, tx pgx.Tx, user string, addresses []string, 
 }
 
 // Without an email address, nobody knows whether two accounts from different sources are the same person. So a file counts
-// as an own upload if a person of the file and an account of the releaser are from different sources, and one of the two has
-// no address. Otherwise a token without the address would be a way around the rule.
+// as an own upload if one of its people is from a source where the releaser has no account, and this person or the releaser
+// has no address. Otherwise a token without the address would be a way around the rule. Two accounts from one source are two
+// people.
 //
-// A local user never counts for this: an admin has made it, and was asked for the other account. That one counts. Sources
-// that are not in use have rules of their own, see Away and unknownUntil.
+// Local users are a source here. Sources that are not in use have a rule of their own, see Away.
 //
 // Conditions for a user w. A source can be separate: then its people without an address have no other account here.
 const (
-	fromSource = "EXISTS (SELECT FROM sources x WHERE x.issuer = w.issuer AND x.claim = w.claim)" // in use, and not local
-	noAddress  = "EXISTS (SELECT FROM sources x WHERE x.issuer = w.issuer AND x.claim = w.claim AND NOT x.separate) AND NOT EXISTS (SELECT FROM user_addresses e WHERE e.user_id = w.id)"
+	fromSource = "(w.issuer = '" + Local + "' OR EXISTS (SELECT FROM sources x WHERE x.issuer = w.issuer AND x.claim = w.claim))" // in use, and not a service account
+	noAddress  = "((w.issuer = '" + Local + "' OR EXISTS (SELECT FROM sources x WHERE x.issuer = w.issuer AND x.claim = w.claim AND NOT x.separate)) AND NOT EXISTS (SELECT FROM user_addresses e WHERE e.user_id = w.id))"
+	inSource   = "CASE WHEN " + fromSource + " THEN w.issuer ELSE '' END"
 )
 
 // SeveralSources selects whether more than one provider is configured. One that is turned off because of a mistake counts, or
 // the mistake would turn off what applies to several. It is false in most installations. Then nobody has to look at the people
-// of a file.
+// of a file. Local users are none of them: with one provider and local users, a missing address changes nothing.
 const SeveralSources = "((SELECT several_sources FROM instance) OR (SELECT count(*) > 1 FROM sources WHERE claim IS NOT NULL))"
 
-// The people of a submission s are the uploader and everybody responsible for the service account that uploaded it, with the
-// accounts that are connected with them now or were at the time of the upload. Of a group, only the members that have
-// signed in are known.
-const connectedThen = "NOT o.local AND s.created_at >= o.since AND s.created_at < o.until"
+// The people of a submission s are the uploader and everybody responsible for the service account that uploaded it. Of a group,
+// only the members that have signed in are known.
 
 // origins selects where the people of a file come from, for File: the source, with a minus sign in front if this person has
 // no email address.
@@ -187,7 +195,6 @@ var origins = func() string {
 	groups := "(s.responsible_groups || " + ofAccount("responsible_groups") + ")"
 	people := "s.uploader || s.responsible_users || " + ofAccount("responsible_users") + " || ARRAY(SELECT user_id FROM group_members WHERE group_name = ANY (" + groups + ") AND user_id IS NOT NULL)"
 	return "CASE WHEN " + SeveralSources + " THEN ARRAY(SELECT DISTINCT CASE WHEN " + noAddress + ` THEN '-' ELSE '+' END || w.issuer FROM users w WHERE ` + fromSource + ` AND w.id = ANY (` + people + `
-		|| ARRAY(SELECT o.id FROM ` + connections + ` o WHERE o.one = ANY (` + people + `) AND ` + connectedThen + `)
 		|| ARRAY(SELECT id FROM users WHERE token_groups && (` + groups + ` || ARRAY(SELECT member_group FROM group_members WHERE group_name = ANY (` + groups + `) AND member_group IS NOT NULL))))) ELSE '{}' END`
 }()
 
@@ -200,10 +207,8 @@ func person(fits string) string {
 		return "ARRAY(SELECT r.g FROM (" + usualGroups + ") r (g) WHERE " + condition + ")"
 	}
 	return SeveralSources + ` AND (EXISTS (SELECT FROM users w WHERE w.id = ANY ` + people + ` AND ` + fits + `)
-		OR EXISTS (SELECT FROM ` + connections + ` o JOIN users w ON w.id = o.id WHERE o.one = ANY ` + people + ` AND ` + connectedThen + ` AND ` + fits + `)
 		OR EXISTS (SELECT FROM unnest(s.responsible_groups || ` + ofAccount("responsible_groups") + `) g WHERE g = ANY (` + once(member("r.g", fits)) + `)
-			OR g = ANY (` + once(connectedMember("r.g", fits, "NOT o.local")) + `) AND ` + connectedMember("g", fits, connectedThen) + `
-			OR g <> ALL (` + once("true") + `) AND (` + member("g", fits) + ` OR ` + connectedMember("g", fits, connectedThen) + `)))`
+			OR g <> ALL (` + once("true") + `) AND ` + member("g", fits) + `))`
 }
 
 // usualGroups selects the groups that are responsible for a service account or for a file that is still open.
@@ -216,10 +221,4 @@ func member(group, fits string) string {
 	return `EXISTS (SELECT FROM users w WHERE w.id = ANY (
 			ARRAY(SELECT id FROM users WHERE token_groups && (ARRAY[` + group + `] || ARRAY(SELECT member_group FROM group_members WHERE group_name = ` + group + ` AND member_group IS NOT NULL)))
 			|| ARRAY(SELECT user_id FROM group_members WHERE group_name = ` + group + ` AND user_id IS NOT NULL)) AND ` + fits + `)`
-}
-
-// connectedMember is the same for an account o that is connected with a member.
-func connectedMember(group, fits, connected string) string {
-	return `EXISTS (SELECT FROM group_members m JOIN ` + connections + ` o ON o.one = m.user_id JOIN users w ON w.id = o.id
-		WHERE m.group_name = ` + group + ` AND ` + connected + ` AND ` + fits + `)`
 }

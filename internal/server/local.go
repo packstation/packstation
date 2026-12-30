@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -304,7 +303,7 @@ func checkName(s string) []field {
 }
 
 func checkEmail(s string) []field {
-	if at := strings.LastIndexByte(s, '@'); !visible(s, auth.MaxLength) || at < 1 || at == len(s)-1 {
+	if !access.ValidEmail(s) {
 		return []field{{"email", "This is not an email address."}}
 	}
 	return nil
@@ -326,10 +325,9 @@ func (a *api) createLocalUser(w http.ResponseWriter, r *http.Request, c caller) 
 		return err
 	}
 	var in struct {
-		Username   string  `json:"username"`
-		Name       string  `json:"name"`
-		Email      *string `json:"email"`
-		SamePerson *string `json:"same_person"`
+		Username string  `json:"username"`
+		Name     string  `json:"name"`
+		Email    *string `json:"email"`
 	}
 	if _, err := decode(w, r, &in); err != nil {
 		return err
@@ -343,11 +341,6 @@ func (a *api) createLocalUser(w http.ResponseWriter, r *http.Request, c caller) 
 	if in.Email != nil {
 		n.Email = *in.Email
 		wrong = append(wrong, checkEmail(n.Email)...)
-	}
-	if in.SamePerson != nil {
-		if n.SamePerson = *in.SamePerson; n.SamePerson == "" {
-			wrong = append(wrong, field{"same_person", "There is no such user."})
-		}
 	}
 	if len(wrong) > 0 {
 		return invalid(wrong...)
@@ -387,10 +380,9 @@ func orNone(name string, raw json.RawMessage) (*string, []field) {
 
 func (a *api) updateLocalUser(w http.ResponseWriter, r *http.Request, c caller) error {
 	var in struct {
-		Name       *string         `json:"name"`
-		Email      json.RawMessage `json:"email"`
-		SamePerson json.RawMessage `json:"same_person"`
-		Blocked    *bool           `json:"blocked"`
+		Name    *string         `json:"name"`
+		Email   json.RawMessage `json:"email"`
+		Blocked *bool           `json:"blocked"`
 	}
 	if _, err := decode(w, r, &in); err != nil {
 		return err
@@ -404,12 +396,11 @@ func (a *api) updateLocalUser(w http.ResponseWriter, r *http.Request, c caller) 
 	if wrong = append(wrong, problem...); change.Email != nil && *change.Email != "" {
 		wrong = append(wrong, checkEmail(*change.Email)...)
 	}
-	change.SamePerson, problem = orNone("same_person", in.SamePerson)
-	if wrong = append(wrong, problem...); len(wrong) > 0 {
+	if len(wrong) > 0 {
 		return invalid(wrong...)
 	}
 	if change == (access.LocalUserChange{}) {
-		return invalid(field{"name", "Change at least one of name, email, same_person and blocked."})
+		return invalid(field{"name", "Change at least one of name, email and blocked."})
 	}
 	var user access.LocalUser
 	err := a.change(r, c, func(tx pgx.Tx) (err error) {
@@ -457,10 +448,6 @@ func localUserProblem(err error) error {
 		return hostBlock()
 	case errors.Is(err, access.ErrOwnBlock):
 		return invalid(field{"email", "This address belongs to a blocked account, so it would block your own."})
-	case errors.Is(err, access.ErrUnknownUser):
-		return invalid(field{"same_person", "There is no such user. A user must have used Packstation once."})
-	case errors.Is(err, access.ErrNotOfProvider):
-		return invalid(field{"same_person", "Choose a user of the identity provider."})
 	}
 	return err
 }

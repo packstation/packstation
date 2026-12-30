@@ -33,8 +33,10 @@ func TestListAndFileAgree(t *testing.T) {
 	twin := person(b, "me-too", "me@x")
 	carol, dave := person(a, "carol", "carol@x", "finance"), person(b, "dave", "dave@x", "b:lab")
 	silent := person(b, "silent", "")
-	desk := localUser(t, db, "desk", me.ID)
-	for name, member := range map[string][2]string{"local:ops": {"", "ops"}, "local:me": {me.ID, ""}, "local:lab": {"", "b:lab"}} {
+	desk, mute := localUser(t, db, "desk", "Me@x"), localUser(t, db, "mute", "")
+	early := localUser(t, db, "early", "me@x") // only an earlier address is the same
+	setEmail(t, db, early, "early@x")
+	for name, member := range map[string][2]string{"local:ops": {"", "ops"}, "local:me": {me.ID, ""}, "local:lab": {"", "b:lab"}, "local:mute": {mute, ""}} {
 		if _, err := addMember(t, db, create(t, db, name).ID, member[0], member[1]); err != nil {
 			t.Fatal(err)
 		}
@@ -53,6 +55,7 @@ func TestListAndFileAgree(t *testing.T) {
 	for name, who := range map[string]Limit{
 		"by-me": {Users: []string{me.ID}}, "by-ops": {Groups: []string{"ops"}}, "by-local-ops": {Groups: []string{"local:ops"}}, "by-local-me": {Groups: []string{"local:me"}},
 		"by-carol": {Users: []string{carol.ID}}, "by-lab": {Groups: []string{"b:lab"}}, "by-local-lab": {Groups: []string{"local:lab"}},
+		"by-mute": {Users: []string{mute}}, "by-local-mute": {Groups: []string{"local:mute"}},
 		"off-me": {Users: []string{me.ID}}, "off-carol": {Users: []string{carol.ID}},
 	} {
 		accounts[name] = service(t, db, name, who).ID
@@ -67,6 +70,8 @@ func TestListAndFileAgree(t *testing.T) {
 		upload("carol"+when, carol.ID, "finance")
 		upload("dave"+when, dave.ID, "b:lab")
 		upload("silent"+when, silent.ID)
+		upload("mute"+when, mute)
+		upload("early"+when, early)
 	}
 	round("")
 	for _, name := range []string{"off-me", "off-carol"} { // the files of a disabled account stay
@@ -76,9 +81,9 @@ func TestListAndFileAgree(t *testing.T) {
 		})
 	}
 
-	rob, small := localUser(t, db, "rob", ""), localUser(t, db, "small", "")
+	rob, small := localUser(t, db, "rob", "rob@x"), localUser(t, db, "small", "small@x")
 	for _, n := range []NewGrant{
-		{Role: "releaser", UserID: me.ID}, {Role: "releaser", UserID: desk}, {Role: "releaser", UserID: rob}, {Role: "releaser", UserID: silent.ID},
+		{Role: "releaser", UserID: me.ID}, {Role: "releaser", UserID: desk}, {Role: "releaser", UserID: rob}, {Role: "releaser", UserID: mute}, {Role: "releaser", UserID: early}, {Role: "releaser", UserID: silent.ID},
 		{Role: "releaser", UserID: small, Limit: &Limit{Groups: []string{"finance", "b:lab"}, Users: []string{accounts["by-me"], accounts["by-lab"], me.ID}}},
 		{Role: "releaser", UserID: carol.ID, Limit: &Limit{Groups: []string{"robots", "finance"}}},
 		{Role: "releaser", UserID: dave.ID}, {Role: "self_release", UserID: dave.ID},
@@ -89,6 +94,7 @@ func TestListAndFileAgree(t *testing.T) {
 	}
 	releasers := map[string]User{ // as they were before the providers change, so that nobody comes back by signing in
 		"me": person(a, "me", "me@x", "ops"), "me without groups": person(a, "me", "me@x"), "desk": identifyLocal(t, db, desk), "rob": identifyLocal(t, db, rob), "small": identifyLocal(t, db, small),
+		"mute": identifyLocal(t, db, mute), "early": identifyLocal(t, db, early),
 		"carol": person(a, "carol", "carol@x", "finance"), "dave with self_release": person(b, "dave", "dave@x", "b:lab"), "silent": person(b, "silent", ""), "twin, no role": twin,
 	}
 
@@ -143,21 +149,32 @@ func TestListAndFileAgree(t *testing.T) {
 			}
 		}
 	}
-	const ofA, ofB = "by-local-me by-local-ops by-me by-ops", "by-lab by-local-lab"
-	const all = "by-carol " + ofB + " " + ofA + " carol dave desk me off-carol off-me silent twin"
+	const ofA, ofB, ofMute = "by-local-me by-local-ops by-me by-ops", "by-lab by-local-lab", "by-local-mute by-mute"
+	sorted := func(names string) string {
+		all := strings.Fields(names)
+		slices.Sort(all)
+		return strings.Join(all, " ")
+	}
+	const others = "by-carol " + ofB + " " + ofA + " " + ofMute + " carol dave desk early me mute off-carol off-me twin"
 	inUse := map[string]string{
-		"rob":                    all,
-		"me":                     "by-carol carol dave off-carol", // the twin did not name its groups, so it can be in b:lab
+		"rob": sorted(others), // not silent, who can be anybody at the other provider
+		// She has an account at each source, so nobody without an address can be her. The twin did not name its groups, so it can be in b:lab.
+		"me":                     sorted("by-carol carol dave mute off-carol silent " + ofMute),
 		"small":                  "by-lab by-me carol dave me",
-		"carol":                  ofB + " " + ofA + " off-me",
-		"silent":                 "dave twin", // everybody at the other provider can be the same person
+		"carol":                  sorted(ofB + " " + ofA + " off-me"),
+		"silent":                 "dave twin", // everybody from another source can be the same person
+		"mute":                   "desk early",
+		"early":                  sorted("by-carol carol dave mute off-carol " + ofMute), // not silent: only an earlier address leads to b
 		"twin, no role":          "",
-		"me with some own":       "by-carol " + ofB + " " + ofA + " carol dave off-carol off-me", // not me, twin, desk and silent
-		"dave with self_release": all,
+		"me with some own":       sorted("by-carol " + ofB + " " + ofA + " " + ofMute + " carol dave mute off-carol off-me silent"), // not me, twin, desk and early
+		"dave with self_release": sorted(others + " silent"),
 	}
 	check("both in use", inUse)
 	start(t, db, a)
-	check("b not in use", map[string]string{"rob": "by-carol " + ofA + " carol desk me off-carol off-me", "me": "by-carol carol off-carol", "small": "by-me carol me", "carol": ofA + " off-me"})
+	check("b not in use", map[string]string{ // one provider, so an address that is missing changes nothing
+		"rob": sorted("by-carol " + ofA + " " + ofMute + " carol desk early me mute off-carol off-me"), "me": sorted("by-carol carol mute off-carol " + ofMute), "small": "by-me carol me",
+		"carol": sorted(ofA + " " + ofMute + " off-me"), "mute": sorted("by-carol " + ofA + " carol desk early me off-carol off-me"),
+	})
 	start(t, db, a, b)
 	check("b back", inUse)
 	moved := provider("https://a2", "")
@@ -166,17 +183,24 @@ func TestListAndFileAgree(t *testing.T) {
 		return err
 	})
 	start(t, db, moved, b)
-	check("a moved", map[string]string{"rob": ofB + " dave silent twin", "me": "dave", "small": "by-lab dave", "carol": ofB})
+	check("a moved", map[string]string{"rob": sorted(ofB + " " + ofMute + " dave desk early mute twin"), "me": sorted("dave mute silent " + ofMute), "small": "by-lab dave", "carol": ofB, "mute": "desk early"})
 	for _, name := range []string{"by-ops", "by-local-ops"} {
 		if err := confirm(t, db, accounts[name], version(t, db, accounts[name])); err != nil {
 			t.Fatal(err)
 		}
 	}
 	round("-later")
+	twice := func(names string) string {
+		all := strings.Fields(names)
+		for _, n := range all {
+			all = append(all, n+"-later")
+		}
+		return strings.Join(all, " ")
+	}
 	check("a moved, confirmed", map[string]string{
-		"rob":   "by-lab by-lab-later by-local-lab by-local-lab-later by-local-ops-later by-ops-later dave dave-later silent silent-later twin twin-later",
-		"me":    "dave dave-later",
-		"small": "by-lab by-lab-later dave dave-later",
-		"carol": "by-lab by-lab-later by-local-lab by-local-lab-later by-local-ops-later by-ops-later",
+		"rob":   sorted(twice(ofB+" "+ofMute+" dave desk early mute twin") + " by-local-ops-later by-ops-later"),
+		"me":    sorted(twice("dave mute silent " + ofMute)),
+		"small": sorted(twice("by-lab dave")),
+		"carol": sorted(twice(ofB) + " by-local-ops-later by-ops-later"),
 	})
 }

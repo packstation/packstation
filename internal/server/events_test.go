@@ -61,7 +61,7 @@ func TestEventNamesTheUsersInItsDetails(t *testing.T) {
 		want    string
 	}{
 		{"nothing", nil, ""},
-		{"nobody", map[string]any{"policy_version": "policy-2", "same_person": nil, "audience": nil}, ""},
+		{"nobody", map[string]any{"policy_version": "policy-2", "same_address_as": nil, "audience": nil}, ""},
 		{"a release", map[string]any{"audience": map[string]any{"uploader": true, "users": []string{jane, ada}, "groups": []string{bob}}, "destination": "central"}, "Jane Doe ada"},
 		{"a release for groups", map[string]any{"audience": map[string]any{"uploader": false, "users": []string{}, "groups": []string{"staff"}}}, ""},
 		{"the limit of a releaser", map[string]any{"group": "staff", "role": "releaser", "uploads_from": map[string]any{"groups": []string{bob}, "users": []string{jane, ada}}}, "Jane Doe ada"},
@@ -69,10 +69,9 @@ func TestEventNamesTheUsersInItsDetails(t *testing.T) {
 		{"a member", map[string]any{"group": "local:desk", "member_user_id": ada}, "ada"},
 		{"a service account", map[string]any{"user_id": jane, "responsible_user_ids": []string{bob, ada, bob}}, "Jane Doe bob ada"},
 		{"a replaced provider", map[string]any{"users": 3, "blocked_user_ids": []string{bob}}, "bob"},
-		{"a connected user", map[string]any{"user_id": jane, "same_person": ada}, "Jane Doe ada"},
 		{"a blocked address", map[string]any{"user_id": ada, "same_address_as": bob}, "ada bob"},
 		{"names that look like an ID", map[string]any{"group": ada, "display_name": bob, "name": jane}, ""},
-		{"an unknown ID", map[string]any{"user_id": "usr_NONE", "same_person": ada}, "ada"},
+		{"an unknown ID", map[string]any{"user_id": "usr_NONE", "same_address_as": ada}, "ada"},
 	} {
 		if err := audit.Record(t.Context(), s.db, audit.Event{Source: audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}, Action: "test." + strings.ReplaceAll(tt.what, " ", "_"), Result: audit.OK, Details: tt.details}); err != nil {
 			t.Fatal(err)

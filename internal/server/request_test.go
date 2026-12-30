@@ -674,7 +674,7 @@ func TestListsForAdmins(t *testing.T) {
 		others []string // who can search there
 		keys   []string
 	}{
-		{"/api/v1/users?q=ada", []string{"bob:releaser", "bob:auditor"}, []string{"blocked", "last_used_at", "groups_as_of", "grants", "other_accounts"}},
+		{"/api/v1/users?q=ada", []string{"bob:releaser", "bob:auditor"}, []string{"blocked", "last_used_at", "groups_as_of", "grants", "other_accounts", "more_accounts"}},
 		{"/api/v1/groups?q=staff", []string{"bob:releaser", "bob:submitter"}, []string{"member_count", "grants"}},
 	} {
 		for _, who := range append(tt.others, admin) {

@@ -11,23 +11,22 @@ import (
 )
 
 const (
-	listLocal   = "GET /api/v1/local-users"
-	addLocal    = "POST /api/v1/local-users"
-	janeLocal   = "GET /api/v1/local-users/usr_7"
-	blockJane   = "PATCH /api/v1/users/usr_7"
-	changeJane  = "PATCH /api/v1/local-users/usr_7"
-	janeAccess  = "GET /api/v1/users/usr_7/access"
-	janePath    = "/access/users/usr_7"
-	signInWays  = "GET /api/v1/sign-in-methods"
-	noLocal     = onlyOthers
-	janeCan     = `200 {"user":{"id":"usr_7","name":"Jane","source":"local"},"grants":[]}`
-	oneCode     = "K7QF-2M9X-PL4T-W3HD-6RVB-NC5S-JYGA"
-	aProviderID = `{"group":false,"id":"u-1","title":"Ada","source":"https://sso"}`
+	listLocal  = "GET /api/v1/local-users"
+	addLocal   = "POST /api/v1/local-users"
+	janeLocal  = "GET /api/v1/local-users/usr_7"
+	blockJane  = "PATCH /api/v1/users/usr_7"
+	changeJane = "PATCH /api/v1/local-users/usr_7"
+	janeAccess = "GET /api/v1/users/usr_7/access"
+	janePath   = "/access/users/usr_7"
+	signInWays = "GET /api/v1/sign-in-methods"
+	noLocal    = onlyOthers
+	janeCan    = `200 {"user":{"id":"usr_7","name":"Jane","source":"local"},"grants":[]}`
+	oneCode    = "K7QF-2M9X-PL4T-W3HD-6RVB-NC5S-JYGA"
 )
 
 // loc is a local user who has set up the account. More fields of the API follow in rest.
 func loc(id, name, username, rest string) string {
-	return `{"id":"` + id + `","name":"` + name + `","source":"local","username":"` + username + `","email":null,"same_person":null,"state":"ready","setup_code_expires_at":null,
+	return `{"id":"` + id + `","name":"` + name + `","source":"local","username":"` + username + `","email":null,"state":"ready","setup_code_expires_at":null,
 		"blocked":false,"blocked_at":null,"blocked_by":null,"created_at":"2026-12-01T10:00:00Z","last_used_at":"2026-12-28T10:05:00Z"` + rest + `}`
 }
 
@@ -37,30 +36,34 @@ const waiting = `,"last_used_at":null,"state":"not_set_up","setup_code_expires_a
 const listUsers = findUsers + "?limit=50&source=people"
 
 func TestShowUsers(t *testing.T) {
-	const jade = `{"id":"u-3","name":"Jade <b>","source":"https://sso","email":"jade@example.org","blocked":false,"last_used_at":"2026-12-27T10:05:00Z","other_accounts":[{"id":"usr_7","name":"Jade","source":"local","username":"jade"}],"grants":[
+	const jade = `{"id":"u-3","name":"Jade <b>","source":"https://sso","email":"jade@example.org","blocked":false,"last_used_at":"2026-12-27T10:05:00Z","other_accounts":[{"id":"usr_7","name":"Jade","source":"local","username":"jade"},{"id":"usr_4","name":"Jo","source":"service"}],"more_accounts":true,"grants":[
 		{"id":"g-3","role":"something_new","user":{"id":"u-3","name":"Jade"}},{"id":"g-2","role":"submitter","group":{"id":"grp_0","name":"local:everyone"}},
 		{"id":"g-1","role":"releaser","group":{"id":"grp_1","name":"ops","display_name":"Operations"},"expires_at":"2026-12-31T23:00:00Z","uploads_from":{"groups":[{"name":"research"}],"users":[]}}]}`
 	local := func(id, name, rest string) string {
 		return `{"id":"` + id + `","name":"` + name + `","source":"local","username":"` + strings.ToLower(name) + `","email":"x@example.org","blocked":false,"last_used_at":null,"grants":[],"other_accounts":[]` + rest + `}`
 	}
+	shared := func(id, name string, n int) string {
+		return strings.Replace(local(id, name, ""), `"other_accounts":[]`, `"other_accounts":[`+strings.Join([]string{`{"id":"1","name":"One"}`, `{"id":"2","name":"Two"}`, `{"id":"3","name":"Three"}`, `{"id":"4","name":"Four"}`}[:n], ",")+`]`, 1)
+	}
 	answers := map[string]string{
 		"GET /api/v1/me": anAdmin, signInWays: bothWays,
 		listLocal: grants(loc("usr_8", "Bo", "bo", waiting), loc("usr_9", "Cy", "cy", `,"state":"not_set_up","setup_code_expires_at":"2026-12-28T11:59:00Z"`), loc("usr_6", "Al", "al", "")),
 		listUsers: `200 {"items":[` + strings.Join([]string{jade, local("usr_8", "Bo", ""), local("usr_9", "Cy", ""), local("usr_6", "Al", `,"blocked":true`)}, ",") + `],"next_cursor":"n+1"}`,
-		findUsers + "?cursor=n%2B1&limit=50&source=people":  grants(local("usr_5", "Di", "")),
+		findUsers + "?cursor=n%2B1&limit=50&source=people":  grants(local("usr_5", "Di", ""), shared("usr_4", "Ed", 3), shared("usr_3", "Fy", 4)),
 		findUsers + "?limit=50&q=ja&source=people":          `200 {"items":[` + jade + `],"next_cursor":"m"}`,
 		findUsers + "?cursor=m&limit=50&q=ja&source=people": grants(jade),
 		findUsers + "?limit=50&q=zz&source=people":          noGrants,
 	}
 	h, f, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/users")
-	has(t, "list", text(w), "Jade &lt;b&gt; jade@example.org Same person as Jade (Local) Releaser Through Operations, uploads from research, until 31 Dec 2026",
+	has(t, "list", text(w), "Jade &lt;b&gt; jade@example.org Same email address as Jade (Local), Jo (Service account) and more Releaser Through Operations, uploads from research, until 31 Dec 2026",
 		"Submitter Through Everyone something_new Active 27 Dec 2026", "Bo Local bo None Not set up yet Never", "Cy Local cy None Setup code expired Never", "Al Local al None Blocked Never")
 	has(t, "list", w.Body.String(), `href="/access/users/u-3"`, `href="/access/users/new"`, `aria-current="page">Users</a>`, `href="/access/users?cursor=n%2B1">More users`)
 	hasNot(t, "list", text(w), "They cannot sign in", "First users")
 	w = ask(h, "GET", "/access/users?cursor=n%2B1")
 	has(t, "second page", w.Body.String(), ">Di<", `href="/access/users">First users`)
-	hasNot(t, "second page", w.Body.String(), "More users")
+	hasNot(t, "second page", w.Body.String(), "More users", "Four")
+	has(t, "second page", text(w), "Ed Local ed Same email address as One, Two, Three None", "Fy Local fy Same email address as One, Two, Three and more None")
 
 	f.got = nil
 	w = ask(h, "GET", "/access/users?q=+ja+")
@@ -98,23 +101,19 @@ func TestCreateUser(t *testing.T) {
 		status                   int
 		says                     string
 	}{
-		"alone":       {bothWays, "username=+jane+&name=Jane&same=no&same_person_chosen=" + aProviderID, created, `{"name":"Jane","username":"jane"}`, 200, shown},
-		"same person": {bothWays, "username=jane&name=Jane&email=j@example.org&same=yes&same_person_chosen=" + aProviderID, created, `{"email":"j@example.org","name":"Jane","same_person":"u-1","username":"jane"}`, 200, shown},
-		"typed":       {bothWays, "username=jane&name=Jane&same=yes&same_person=ada", created, `{"name":"Jane","same_person":"u-1","username":"jane"}`, 200, shown},
+		"spaces":  {bothWays, "username=+jane+&name=Jane&email=", created, `{"name":"Jane","username":"jane"}`, 200, shown},
+		"address": {bothWays, "username=jane&name=Jane&email=+j@example.org", created, `{"email":"j@example.org","name":"Jane","username":"jane"}`, 200, shown},
 		"blocked at once": {onlyLocal, "username=jane&name=Jane&email=a@example.org", strings.Replace(created, `,"setup_code":`, `,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_for":{"id":"u-1","name":"Ada","source":"https://sso"},"setup_code":`, 1),
 			`{"email":"a@example.org","name":"Jane","username":"jane"}`, 200, shown + " Blocked on 4 Dec 2026, same email address as Ada The code only works after you unblock this user"},
-		"no provider":   {onlyLocal, "username=jane&name=Jane", created, `{"name":"Jane","username":"jane"}`, 200, shown},
-		"empty":         {bothWays, "", "", "", 422, "Add a local user Name Enter a name Username Cannot be changed later Enter a username Email, optional Other account"},
-		"nobody chosen": {bothWays, "username=jane&name=Jane&same=yes", "", "", 422, "Choose a user"},
-		"taken":         {bothWays, "username=jane&name=Jane&same=no", `409 {"code":"already_exists"}`, `{"name":"Jane","username":"jane"}`, 409, "This username is taken or was used before"},
-		"bad username":  {bothWays, "username=J&name=Jane&same=no", fmt.Sprintf(invalid, "username", "Use a-z."), `{"name":"Jane","username":"J"}`, 422, "Use a-z."},
-		"bad email":     {bothWays, "username=jane&name=Jane&same=no&email=x", fmt.Sprintf(invalid, "email", "Not an address."), `{"email":"x","name":"Jane","username":"jane"}`, 422, "Not an address."},
-		"no such user":  {bothWays, "username=jane&name=Jane&same=yes&same_person_chosen=" + aProviderID, fmt.Sprintf(invalid, "same_person", "No such user."), `{"name":"Jane","same_person":"u-1","username":"jane"}`, 422, "No such user."},
-		"no rights":     {bothWays, "username=jane&name=Jane&same=no", "403 " + refused, `{"name":"Jane","username":"jane"}`, 403, "No access"},
+		"no provider":  {onlyLocal, "username=jane&name=Jane", created, `{"name":"Jane","username":"jane"}`, 200, shown},
+		"empty":        {bothWays, "", "", "", 422, "Add a local user Name Enter a name Username Cannot be changed later Enter a username Email, optional An account with the same address counts as the same person for own uploads. If that account is blocked, this user is blocked too."},
+		"taken":        {bothWays, "username=jane&name=Jane", `409 {"code":"already_exists"}`, `{"name":"Jane","username":"jane"}`, 409, "This username is taken or was used before"},
+		"bad username": {bothWays, "username=J&name=Jane", fmt.Sprintf(invalid, "username", "Use a-z."), `{"name":"Jane","username":"J"}`, 422, "Use a-z."},
+		"bad email":    {bothWays, "username=jane&name=Jane&email=x", fmt.Sprintf(invalid, "email", "Not an address."), `{"email":"x","name":"Jane","username":"jane"}`, 422, "Not an address."},
+		"no rights":    {bothWays, "username=jane&name=Jane", "403 " + refused, `{"name":"Jane","username":"jane"}`, 403, "No access"},
 	} {
 		h, f, log := newUI(t, map[string]string{
 			"GET /api/v1/me": anAdmin, listUsers: noGrants, signInWays: tt.ways, addLocal: tt.answer, janeAccess: janeCan,
-			findUsers + "?limit=200&q=ada&source=provider": `200 {"items":[{"id":"u-1","name":"Ada","source":"https://sso"}]}`,
 		})
 		w := send(h, "/access/users/new", values(t, tt.form))
 		if w.Code != tt.status {
@@ -131,7 +130,7 @@ func TestCreateUser(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listUsers: noGrants, signInWays: onlyLocal})
 	page := ask(h, "GET", "/access/users/new").Body.String()
 	has(t, "form without a provider", page, `<option value="">None yet</option><option value="submitter">`, `data-from="add"`)
-	hasNot(t, "form without a provider", page, "Other account", "self_release")
+	hasNot(t, "form without a provider", page, "self_release")
 
 	// The code must come even if the role does not.
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: onlyLocal, addLocal: created, janeAccess: janeCan, "POST /api/v1/grants": "403 " + refused})
@@ -139,15 +138,16 @@ func TestCreateUser(t *testing.T) {
 }
 
 func TestShowUser(t *testing.T) {
+	more := "false"
 	page := func(rest, ways, query string) (string, string) {
 		t.Helper()
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, signInWays: ways, janeLocal: "200 " + loc("usr_7", "Jane\u202e", "jane", rest),
-			janeAccess: `200 {"user":{"id":"usr_7","name":"Jane"},"email":"j@example.org","earlier_emails":["a\u202e@example.org","b@example.org"],"last_used_at":"2026-12-28T10:05:00Z","other_accounts":[{"id":"u-1","name":"Ada","source":"https://sso"}],"groups":[{"name":"local:everyone"},{"id":"grp_1","name":"local:team","display_name":"Team"}],"grants":[` + g("g-1", "submitter", "local:everyone", "") + `,{"id":"g-2","role":"auditor","user":{"id":"usr_7","name":"Jane"}}]}`})
+			janeAccess: `200 {"user":{"id":"usr_7","name":"Jane"},"email":"j@example.org","earlier_emails":["a\u202e@example.org","b@example.org"],"last_used_at":"2026-12-28T10:05:00Z","other_accounts":[{"id":"u-1","name":"Ada","source":"https://sso"}],"more_accounts":` + more + `,"groups":[{"name":"local:everyone"},{"id":"grp_1","name":"local:team","display_name":"Team"}],"grants":[` + g("g-1", "submitter", "local:everyone", "") + `,{"id":"g-2","role":"auditor","user":{"id":"usr_7","name":"Jane"}}]}`})
 		w := ask(h, "GET", janePath+query)
 		return text(w), w.Body.String()
 	}
-	says, body := page(`,"email":"j@example.org","same_person":{"id":"u-1","name":"Ada","source":"https://sso"}`, bothWays, "")
-	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same person as Ada No account can release what another one uploads Groups Team Last used 11:05 Show in Audit")
+	says, body := page(`,"email":"j@example.org"`, bothWays, "")
+	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same email address Ada No account can release what another one uploads Groups Team Last used 11:05 Show in Audit")
 	has(t, "user", body, `href="/access/users/usr_7?revoke=g-2" aria-label="Revoke Auditor from Jane"`, `href="/access/roles/auditor?entry=g-2#g-2">Auditor</a>`, `href="/access/new?user=usr_7"`, `href="/access/users/u-1"`, `href="/access/groups/grp_1">Team</a>`, `actor_id=usr_7`)
 	hasNot(t, "a role through a group", body, "revoke=g-1")
 	hasNot(t, "user", body, "<dialog", "notice")
@@ -159,7 +159,10 @@ func TestShowUser(t *testing.T) {
 	says, _ = page("", bothWays, "?code")
 	has(t, "new code", says, "New setup code? The password and the authenticator app stop working at once, and all sessions end")
 	says, _ = page("", bothWays, "?block")
-	has(t, "block", says, "Block Jane[U&#43;202E] Local ? All sessions end at once This person has another account It is not blocked by this: Ada Block Back")
+	has(t, "block", says, "Block Jane[U&#43;202E] Local ? All sessions end at once Same email address Not blocked by this: Ada Block Back")
+	more = "true"
+	says, _ = page("", bothWays, "?block")
+	has(t, "block one of many", says, "Same email address Not blocked by this: Ada and more Block Back", "Same email address Ada and more No account")
 	_, body = page("", noLocal, "?code")
 	hasNot(t, "turned off", body, "<dialog", "New setup code")
 	has(t, "turned off", body, "?block")
@@ -205,18 +208,21 @@ func TestOwnAccount(t *testing.T) {
 }
 
 func TestChangeUser(t *testing.T) {
-	same := `,"email":"j@example.org","same_person":{"id":"u-1","name":"Ada","source":"https://sso"}`
-	answers := map[string]string{"GET /api/v1/me": anAdmin, signInWays: noLocal, janeLocal: "200 " + loc("usr_7", "Jane", "jane", same), changeJane: "200 " + loc("usr_7", "Jane", "jane", ""), janeAccess: janeCan}
+	const withEmail, blocks = `,"email":"j@example.org"`, "If that account is blocked, this user is blocked too."
+	answers := map[string]string{"GET /api/v1/me": anAdmin, signInWays: noLocal, janeLocal: "200 " + loc("usr_7", "Jane", "jane", withEmail), changeJane: "200 " + loc("usr_7", "Jane", "jane", ""), janeAccess: strings.Replace(janeCan, `"grants"`, `"email":"j@example.org","grants"`, 1)}
 	h, _, _ := newUI(t, answers)
 	page := ask(h, "GET", janePath+"/edit").Body.String()
-	has(t, "form", page, `<h2 id="question-h">Edit Jane</h2>`, `data-from="edit"`, `value="j@example.org"`, `value="yes" checked`, `<li data-title="Ada">`, ">Save</button>")
-	hasNot(t, "form", page, `name="username"`, `name="role"`)
+	has(t, "form", page, `<h2 id="question-h">Edit Jane</h2>`, `data-from="edit"`, `value="j@example.org"`, "counts as the same person for own uploads.", ">Save</button>")
+	hasNot(t, "form", page, `name="username"`, `name="role"`, blocks)
+	answers[janeAccess] = strings.Replace(janeCan, `"grants"`, `"email":null,"earlier_emails":["a@example.org"],"grants"`, 1)
+	hasNot(t, "had an address", ask(h, "GET", janePath+"/edit").Body.String(), blocks)
+	answers[janeAccess] = janeCan
+	has(t, "never had an address", ask(h, "GET", janePath+"/edit").Body.String(), blocks)
 	for name, tt := range map[string]struct{ ways, user, form, sent string }{
-		"all":              {bothWays, same, "name=J&email=k@example.org&same=yes&same_person_chosen=" + aProviderID, `{"email":"k@example.org","name":"J","same_person":"u-1"}`},
-		"nothing left":     {bothWays, same, "name=J&same=no&same_person_chosen=" + aProviderID, `{"email":null,"name":"J","same_person":null}`},
-		"provider is gone": {onlyLocal, same, "name=J&same=yes&same_person_chosen=" + aProviderID, `{"email":null,"name":"J","same_person":"u-1"}`},
-		"never had one":    {onlyLocal, "", "name=J", `{"email":null,"name":"J","same_person":null}`},
-		"no name":          {bothWays, same, "same=no", ""},
+		"all":           {bothWays, withEmail, "name=J&email=k@example.org", `{"email":"k@example.org","name":"J"}`},
+		"nothing left":  {onlyLocal, withEmail, "name=J", `{"email":null,"name":"J"}`},
+		"never had one": {onlyLocal, "", "name=J", `{"email":null,"name":"J"}`},
+		"no name":       {bothWays, withEmail, "email=j@example.org", ""},
 	} {
 		answers[signInWays], answers[janeLocal] = tt.ways, "200 "+loc("usr_7", "Jane", "jane", tt.user)
 		h, f, _ := newUI(t, answers)

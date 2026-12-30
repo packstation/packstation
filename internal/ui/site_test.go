@@ -159,7 +159,7 @@ func otp(t *testing.T, secret string, at time.Time) string {
 func TestLocalUserWithTheServer(t *testing.T) {
 	db := dbtest.New(t)
 	source := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
-	_, setupCode, err := access.InitLocal(t.Context(), db, "jane", source)
+	_, setupCode, err := access.InitLocal(t.Context(), db, access.NewLocalUser{Username: "jane"}, source)
 	if err != nil {
 		t.Fatal(err)
 	}

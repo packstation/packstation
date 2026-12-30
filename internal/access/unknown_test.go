@@ -16,10 +16,10 @@ import (
 // it. The check for one file and the condition for lists are written separately.
 func TestOwnUploadWithUnknownGroups(t *testing.T) {
 	db := dbtest.New(t)
-	me, eve := identify(t, db, auth.Token{Subject: "me"}).ID, identify(t, db, auth.Token{Subject: "eve", Groups: []string{}}).ID
-	desk := localUser(t, db, "desk", me)   // the same person
-	alone := localUser(t, db, "alone", "") // a local user always has known groups
-	friend := localUser(t, db, "fri", eve) // of a person whose groups are known
+	me, eve := identify(t, db, auth.Token{Subject: "me", Email: "me@x"}).ID, identify(t, db, auth.Token{Subject: "eve", Email: "eve@x", Groups: []string{}}).ID
+	desk := localUser(t, db, "desk", "me@x")   // the same person
+	alone := localUser(t, db, "alone", "")     // a local user always has known groups
+	friend := localUser(t, db, "fri", "eve@x") // of a person whose groups are known
 	groups := map[string]string{}
 	change(t, db, func(tx pgx.Tx) error {
 		for name, members := range map[string][][2]string{ // user, group

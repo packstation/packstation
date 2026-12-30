@@ -3,6 +3,7 @@ package access_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -58,7 +59,7 @@ func TestListsAndOverviewAgree(t *testing.T) {
 	for name, groups := range map[string][]string{"ada": {"finance", "leads"}, "bob": {"leads"}, "cem": {}, "dan": nil, "eve": {"other"}} {
 		ids[name] = identify(t, db, auth.Token{Subject: name, Name: name, Email: name + "@x", Groups: groups}).ID
 	}
-	ids["jane"], ids["kim"] = localUser(t, db, "jane", ids["ada"]), localUser(t, db, "kim", "")
+	ids["jane"], ids["kim"] = localUser(t, db, "jane", "ada@x"), localUser(t, db, "kim", "")
 	ids["robot"] = service(t, db, "robot", Limit{Users: []string{ids["ada"]}}).ID
 	team, direct := create(t, db, "local:team"), create(t, db, "local:direct")
 	create(t, db, "local:empty")
@@ -166,27 +167,65 @@ func TestListsAndOverviewAgree(t *testing.T) {
 	}
 }
 
-// A connection that has ended does not count any more, and the local users of one person know each other.
-func TestAccountsOfAPerson(t *testing.T) {
+// Accounts with the same address know each other, also with an earlier one. An address never leads to another address.
+func TestAccountsWithTheSameAddress(t *testing.T) {
 	db := dbtest.New(t)
-	ada, eve := identify(t, db, auth.Token{Subject: "ada", Name: "ada"}).ID, identify(t, db, auth.Token{Subject: "eve", Name: "eve"}).ID
-	localUser(t, db, "jane", ada)
-	localUser(t, db, "june", ada)
-	before := localUser(t, db, "kim", ada)
-	if _, err := db.Exec(t.Context(), "UPDATE same_persons SET until = clock_timestamp() WHERE local_user = $1", before); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"ada", "eve", "joe"} {
+		identify(t, db, auth.Token{Subject: name, Name: name, Email: name + "@x"})
 	}
-	if _, err := db.Exec(t.Context(), "INSERT INTO same_persons (local_user, user_id, since) VALUES ($1, $2, clock_timestamp())", before, eve); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{"ada": "jane june", "jane": "ada june", "june": "ada jane", "kim": "eve", "eve": "kim"}
-	for _, u := range list(t, db, UserFilter{}, nil, 10) {
-		var got []string
-		for _, a := range u.Accounts {
-			got = append(got, a.Name)
+	localUser(t, db, "jane", "ADA@x")
+	kim := localUser(t, db, "kim", "ada@x")
+	setEmail(t, db, kim, "eve@x")
+	localUser(t, db, "none", "")
+	want := map[string]string{"ada": "jane kim", "jane": "ada kim", "kim": "ada eve jane", "eve": "kim"}
+	names := func(of SameAddress) string {
+		var all []string
+		for _, a := range of.Accounts {
+			all = append(all, a.Name)
 		}
-		if strings.Join(got, " ") != want[u.Name] {
-			t.Errorf("%s: %q, want %q", u.Name, got, want[u.Name])
+		slices.Sort(all)
+		return strings.Join(all, " ")
+	}
+	for _, u := range list(t, db, UserFilter{}, nil, 10) {
+		if got := names(u.SameAddress); got != want[u.Name] || u.More || u.Accounts == nil {
+			t.Errorf("%s: %q, %v, want %q", u.Name, got, u.More, want[u.Name])
+		}
+	}
+
+	// Of a shared mailbox, only 20 others are shown.
+	for i := range 21 {
+		localUser(t, db, fmt.Sprintf("team%d", i), "joe@x")
+		if i < 19 {
+			continue
+		}
+		for _, u := range list(t, db, UserFilter{}, nil, 50) {
+			if want := u.Name == "joe" || strings.HasPrefix(u.Name, "team"); (len(u.Accounts) == 20) != want || u.More != (want && i == 20) {
+				t.Errorf("%s, %d in the team: %d accounts, more %v", u.Name, i+1, len(u.Accounts), u.More)
+			}
+			if o := overview(t, db, u.ID); text(t, u.SameAddress) != text(t, o.SameAddress) {
+				t.Errorf("%s: the list has %s, the overview %s", u.Name, text(t, u.SameAddress), text(t, o.SameAddress))
+			}
+		}
+	}
+
+	// Two addresses, and 12 accounts have both: each is shown once and counts once.
+	both := localUser(t, db, "both", "a@x")
+	setEmail(t, db, both, "b@x")
+	for i := range 21 {
+		u := localUser(t, db, fmt.Sprintf("two%d", i), []string{"a@x", "b@x"}[i%2])
+		if i < 12 {
+			setEmail(t, db, u, []string{"b@x", "a@x"}[i%2])
+		}
+		if i < 19 {
+			continue
+		}
+		o := overview(t, db, both)
+		ids := map[string]bool{}
+		for _, a := range o.Accounts {
+			ids[a.ID] = true
+		}
+		if len(ids) != 20 || len(o.Accounts) != 20 || o.More != (i == 20) {
+			t.Errorf("%d others with one of two addresses: %d accounts, %d different, more %v", i+1, len(o.Accounts), len(ids), o.More)
 		}
 	}
 }

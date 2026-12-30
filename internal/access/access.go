@@ -136,10 +136,11 @@ type User struct {
 	token  string               // ID of the token of a service account
 	setups int                  // of a local user: how many setup codes there were when the request began
 	// Only for a user who can release files:
-	accounts []account // other accounts of this person
-	origin             // of this account
-	unknown  []string  // prefixes of the providers whose groups the user can be in, but the token does not say it
-	missing  []string  // groups of Packstation with one of these as a member
+	accounts  []account // the others with the same email address
+	sources   []string  // where this person has an account: see ownSources
+	noAddress bool      // see person
+	unknown   []string  // prefixes of the providers whose groups the user can be in, but the token does not say it
+	missing   []string  // groups of Packstation with one of these as a member
 }
 
 // GroupsUnknown reports whether the token did not say in which groups of the identity provider the user is. That is not
@@ -314,7 +315,7 @@ func (u *User) readRights(ctx context.Context, db querier) (err error) {
 	if err := u.readGrants(ctx, db); err != nil {
 		return err
 	}
-	u.accounts, u.unknown, u.missing, u.origin = nil, nil, nil, origin{}
+	u.accounts, u.sources, u.noAddress, u.unknown, u.missing = nil, nil, false, nil, nil
 	if !u.Can(SubmissionsRelease) {
 		return nil
 	}
@@ -327,16 +328,22 @@ func (u *User) readRights(ctx context.Context, db querier) (err error) {
 			return fmt.Errorf("read groups: %w", err)
 		}
 	}
-	if u.accounts, err = otherAccounts(ctx, db, u.ID); err != nil || u.Source == Local {
+	if u.accounts, err = otherAccounts(ctx, db, u.ID); err != nil {
 		return err
 	}
-	rows, err := db.Query(ctx, "SELECT "+originColumns+" FROM users w WHERE w.id = $1", u.ID)
+	rows, err := db.Query(ctx, "SELECT "+inSource+" AS source, w.email, "+noAddress+" AS silent FROM users w WHERE w.id = $1", u.ID)
 	if err != nil {
 		return fmt.Errorf("read the source of a user: %w", err)
 	}
-	if u.origin, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[origin]); err != nil {
+	self, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[struct {
+		Source string
+		Email  *string
+		Silent bool
+	}])
+	if err != nil {
 		return fmt.Errorf("read the source of a user: %w", err)
 	}
+	u.sources, u.noAddress = ownSources(self.Source, self.Email, u.accounts), self.Silent
 	return nil
 }
 

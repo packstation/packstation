@@ -148,7 +148,6 @@ func TestQueueShowsOwnUploads(t *testing.T) {
 		"no address":          {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"no_address"`, "Ada Someone else has to release it, an email address is missing"},
 		"old provider":        {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"source_not_in_use"`, "Ada Someone with the role Own uploads has to release it"},
 		"service, unclear":    {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"service_account_not_confirmed"`, "Ada Someone with the role Own uploads has to release it"},
-		"old connection":      {aReleaser, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"connection_not_in_use"`, "Ada Someone else has to release it, your new account is not connected"},
 		"address, allowed":    {trusted, "PENDING_RELEASE", `,"own_upload":true,"own_upload_reason":"same_address"`, "Ada Uploader"},
 	} {
 		path, list := "/queue", toRelease

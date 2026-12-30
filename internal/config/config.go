@@ -182,7 +182,7 @@ type OIDC struct {
 	// Everyone says whether its users are in local:everyone. It has to be set if there are several providers
 	// (PACKSTATION_OIDC_EVERYONE).
 	Everyone *bool `yaml:"everyone"`
-	// WithoutEmail is empty, or "separate": its users without an email address have no account of another provider
+	// WithoutEmail is empty, or "separate": its users without an email address have no other account
 	// (PACKSTATION_OIDC_WITHOUT_EMAIL).
 	WithoutEmail string `yaml:"withoutEmail"`
 }

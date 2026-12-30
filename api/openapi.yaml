@@ -1345,10 +1345,6 @@ paths:
                 username: {$ref: "#/components/schemas/Username"}
                 name: {$ref: "#/components/schemas/LocalUserName"}
                 email: {$ref: "#/components/schemas/LocalUserEmail"}
-                same_person:
-                  description: "The user of the identity provider who is the same person. An upload by one of them then counts as an own upload of the other, also after the connection was removed. It gives no rights. A local user or a service account is `invalid`."
-                  allOf:
-                    - $ref: "#/components/schemas/UserId"
       responses:
         "201":
           description: The new local user and their setup code
@@ -1412,11 +1408,6 @@ paths:
                 email:
                   oneOf:
                     - $ref: "#/components/schemas/LocalUserEmail"
-                    - type: "null"
-                same_person:
-                  description: "The user of the identity provider who is the same person. An upload by one of them then counts as an own upload of the other, also after the connection was removed. It gives no rights. A local user or a service account is `invalid`."
-                  oneOf:
-                    - $ref: "#/components/schemas/UserId"
                     - type: "null"
                 blocked: {type: boolean}
       responses:
@@ -3186,18 +3177,13 @@ components:
           items: {$ref: "#/components/schemas/UserId"}
     LocalUser:
       type: object
-      required: [id, name, source, username, email, same_person, state, setup_code_expires_at, blocked, blocked_at, blocked_by, blocked_for, created_at, last_used_at]
+      required: [id, name, source, username, email, state, setup_code_expires_at, blocked, blocked_at, blocked_by, blocked_for, created_at, last_used_at]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name: {$ref: "#/components/schemas/LocalUserName"}
         source: {type: string, const: local}
         username: {$ref: "#/components/schemas/Username"}
         email: {type: [string, "null"]}
-        same_person:
-          description: The user of the identity provider who is the same person
-          oneOf:
-            - $ref: "#/components/schemas/User"
-            - type: "null"
         state:
           type: string
           enum: [not_set_up, ready]
@@ -3494,7 +3480,7 @@ components:
 
     UserAccess:
       type: object
-      required: [user, email, earlier_emails, last_used_at, other_accounts, blocked, blocked_at, blocked_by, blocked_for, disabled, groups, groups_as_of, permissions, limits, grants, failed_sign_ins]
+      required: [user, email, earlier_emails, last_used_at, other_accounts, more_accounts, blocked, blocked_at, blocked_by, blocked_for, disabled, groups, groups_as_of, permissions, limits, grants, failed_sign_ins]
       properties:
         user: {$ref: "#/components/schemas/User"}
         email: {type: [string, "null"]}
@@ -3504,6 +3490,7 @@ components:
           items: {type: string}
         last_used_at: {$ref: "#/components/schemas/LastUsedAt"}
         other_accounts: {$ref: "#/components/schemas/OtherAccounts"}
+        more_accounts: {$ref: "#/components/schemas/MoreAccounts"}
         blocked: {type: boolean, description: "`true`: every request of the user is refused, whatever the permissions say"}
         blocked_at: {type: [string, "null"], format: date-time}
         blocked_by:
@@ -3661,6 +3648,7 @@ components:
               description: Active grants of the user and their groups, newest first
               items: {$ref: "#/components/schemas/Grant"}
             other_accounts: {$ref: "#/components/schemas/OtherAccounts"}
+            more_accounts: {$ref: "#/components/schemas/MoreAccounts"}
     LastUsedAt: {type: [string, "null"], format: date-time, description: "Time of the last request, accurate to about a minute. Background requests of an open page don't count. `null` if there was no request yet."}
     BlockedFor:
       description: The user was blocked automatically because this account was blocked and has the same email address. An admin can undo it. `null` for every other block.
@@ -3670,8 +3658,10 @@ components:
 
     OtherAccounts:
       type: array
-      description: Other accounts of the same person that an admin has connected
+      maxItems: 20
+      description: Other accounts that have or had one of the email addresses of this user. For own uploads, they count as the same person.
       items: {$ref: "#/components/schemas/User"}
+    MoreAccounts: {type: boolean, description: "`true`: there are more of these accounts than `other_accounts` shows"}
 
     Digest:
       type: object
@@ -3814,19 +3804,18 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Authorization"
             - type: "null"
-        own_upload: {type: boolean, description: "Whether this counts as your own upload: you need `submissions:release-own` to release it. Also `true` if another account of yours or one with the same email address uploaded it, or a service account you are responsible for, or could be responsible for if your token has no groups claim. Only with `submissions:release` for this file."}
+        own_upload: {type: boolean, description: "Whether this counts as your own upload: you need `submissions:release-own` to release it. Also `true` if an account with the same email address uploaded it, or a service account you are responsible for, or could be responsible for if your token has no groups claim. Only with `submissions:release` for this file."}
         own_upload_reason:
           type: string
           description: |
             Why `own_upload` is `true`, otherwise left out. More values can be added, so handle unknown ones like `account`.
 
-            - `account`: it was uploaded with your account, another account of yours or a service account you are responsible for.
-            - `same_address`: it was uploaded with an account that has or had the same email address as one of your accounts, or with a service account that such an account is responsible for.
-            - `source_not_in_use`: the uploader, or a user or group responsible for the service account, belongs to an identity provider that isn't configured any more, or hasn't signed in since the address of the provider was changed. Accounts that are connected with them count too. Such a file counts as an own upload of every user.
+            - `account`: it was uploaded with your account or a service account you are responsible for.
+            - `same_address`: it was uploaded with an account that has or had the same email address as your account, or with a service account that such an account is responsible for.
+            - `source_not_in_use`: the uploader, or a user or group responsible for the service account, belongs to an identity provider that isn't configured any more, or hasn't signed in since the address of the provider was changed. Such a file counts as an own upload of every user.
             - `service_account_not_confirmed`: the service account wasn't confirmed when the file was uploaded, see `confirmServiceAccount`. Such a file counts as an own upload of every user.
-            - `no_address`: the uploader, or a user or group responsible for the service account, comes from another identity provider than one of your accounts, and one of these accounts has no email address. So it could be your own upload.
-            - `connection_not_in_use`: your local user is connected with an account of such an identity provider, so the file could be an upload of your new account there. This applies until an admin connects the new account. If the connection was removed, it only applies to files from before.
-          examples: [account, same_address, source_not_in_use, service_account_not_confirmed, no_address, connection_not_in_use]
+            - `no_address`: the uploader could be you, because the uploader's account or yours has no email address. This only applies with several identity providers, and only if you have no account with your current email address at the source of the uploader. Local users are a source too. For a service account, it applies to each user responsible for it.
+          examples: [account, same_address, source_not_in_use, service_account_not_confirmed, no_address]
         refused_before: {type: boolean, description: "Whether another file with the same content was refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. Only with `submissions:release` for this file, and not if `own_upload` is `true`. Left out if this file is `REJECTED` or `REVOKED` itself."}
         release_id:
           description: The newest release, also if it has ended; `null` until the file is released
@@ -4485,7 +4474,7 @@ components:
             - A Packstation group was deleted: `group`, and its last members in `member_user_ids` and `member_groups`
             - A service account was created, changed, turned off or confirmed: `user_id`, `name`, `description`, `responsible_user_ids`, `responsible_groups` and `disabled`
             - A token was created or revoked: `token_id`, `name`, `user_id`, and when it was created `expires_at`, `destination` and `networks`
-            - A local user was created or changed: `user_id`, `username`, `name`, `email` and `same_person`, the ID of the connected user
+            - A local user was created or changed: `user_id`, `username`, `name` and `email`
             - A local user got a new setup code: `user_id`, `username` and `expires_at`
             - A local user finished the setup: `user_id` and `username`
             - A user was blocked or unblocked: `user_id`, and `same_address_as`, the ID of the blocked account with the same email address, if that is why

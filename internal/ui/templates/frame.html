@@ -92,7 +92,7 @@
 
 {{define "ask-block"}}<dialog open id="question" aria-labelledby="question-h" data-from="block"><form class="stack" method="post" action="{{.Address}}/block"><h2 id="question-h">{{if .Self}}Block yourself?{{else}}Block {{visible .Name}}{{template "mark" .}}?{{end}}</h2>
 <p>{{if .Self}}You are signed out, and only another admin can unblock you{{else}}All sessions end at once{{end}}</p>
-{{with .Access.Others}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>This person has another account</strong><p>It is not blocked by this: {{template "accounts-of" .}}</p></div></div>{{end}}
+{{with .Access.Others}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>Same email address</strong><p>Not blocked by this: {{template "accounts-of" .}}{{if $.Access.More}} and more{{end}}</p></div></div>{{end}}
 <div class="row"><button class="btn btn-stop" type="submit">Block</button><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></form></dialog>{{end}}
 
 {{define "ask-unblock"}}<dialog open id="question" aria-labelledby="question-h" data-from="unblock"><form class="stack" method="post" action="{{.Address}}/unblock"><h2 id="question-h">Unblock {{visible .Name}}{{template "mark" .}}?</h2>

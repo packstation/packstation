@@ -45,7 +45,6 @@ func TestExpiredFile(t *testing.T) {
 		"old provider":       {"", expired(`,"own_upload":true,"own_upload_reason":"source_not_in_use"`), []string{"11:00 Only someone with the role Own uploads can release this file again Reject"}, []string{"Release Again", "your file"}},
 		"same address":       {"", expired(`,"own_upload":true,"own_upload_reason":"same_address"`), []string{"11:00 It belongs to an account with your email address, so someone else has to release this file again Reject"}, []string{"Release Again", "your file"}},
 		"no address":         {"", expired(`,"own_upload":true,"own_upload_reason":"no_address"`), []string{"11:00 An email address is missing for the uploader or for you, so someone else has to release this file again Reject"}, []string{"Release Again", "your file"}},
-		"old connection":     {"", expired(`,"own_upload":true,"own_upload_reason":"connection_not_in_use"`), []string{"11:00 An admin has to connect your new account before you can release this file again Reject"}, []string{"Release Again", "your file"}},
 		"only release":       {may(`,"submissions:release"`), "", []string{"Release Again"}, []string{"Reject", "Scan again"}},
 		"only reject":        {may(`,"submissions:reject"`), "", []string{"Reject"}, []string{"Release Again", "Scan again"}},
 		"only scan":          {may(`,"submissions:retry"`), expired(tooOld), []string{"Scan again"}, []string{"Release Again", "Reject"}},
