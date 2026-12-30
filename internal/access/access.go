@@ -62,12 +62,45 @@ var roles = map[string][]Permission{
 	},
 }
 
-// extraRights are the roles that do nothing alone, each with those it belongs to. No service account can have one: it must
-// not decide what is released.
-var extraRights = map[string][]string{"self_release": {"releaser", Admin}, "automatic_release": {"security_officer"}}
+// extraRights are the roles that do nothing alone, by name. No service account can have one: it must not decide what is
+// released.
+var extraRights = map[string]extraRight{
+	"self_release":      {SubmissionsRelease, SubmissionsReleaseOwn},
+	"automatic_release": {PolicyManage, PolicyAutomaticRelease},
+}
+
+// extraRight adds a permission to the roles that have another one.
+type extraRight struct{ to, adds Permission }
+
+// belongsTo reports whether the right adds something to a role with these permissions. It adds nothing to a role that has the
+// permission already, such as admin with the one for automatic releases.
+func (x extraRight) belongsTo(role []Permission) bool {
+	return slices.Contains(role, x.to) && !slices.Contains(role, x.adds)
+}
+
+// with returns the roles that the right belongs to.
+func (x extraRight) with() (names []string) {
+	for name, permissions := range roles {
+		if x.belongsTo(permissions) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
 
 // IsExtraRight reports whether a role only adds something to another one.
-func IsExtraRight(role string) bool { return extraRights[role] != nil }
+func IsExtraRight(role string) bool { _, is := extraRights[role]; return is }
+
+// forEveryone reports whether the group with every user can have a role with these permissions: only one for own uploads.
+func forEveryone(role []Permission) bool {
+	return !slices.ContainsFunc(role, func(p Permission) bool { return p != SubmissionsCreate && !own(p) })
+}
+
+// canBeLimited reports whether a grant of this role can have a limit. Admins can give themselves any role, so a limit would
+// stop nothing. An extra right needs none: it has an effect only for files that the other role covers too.
+func canBeLimited(role string) bool {
+	return role != Admin && !IsExtraRight(role) && slices.ContainsFunc(roles[role], func(p Permission) bool { return !slices.Contains(unlimited, p) })
+}
 
 // Role is a role as it is shown.
 type Role struct {
@@ -332,10 +365,10 @@ func (u *User) readGrants(ctx context.Context, db querier) error {
 	var role string
 	var fromGroups, fromUsers []string
 	_, err = pgx.ForEachRow(rows, []any{&u.Restoring, &role, &fromGroups, &fromUsers}, func() error {
-		if u.Source == Service && IsExtraRight(role) { // also not through a group
-			return nil
-		}
 		for _, p := range roles[role] {
+			if p == PolicyAutomaticRelease && u.Source == Service && role != Admin { // see below. An admin can change every rule anyway.
+				continue
+			}
 			scopes[p] = scopes[p].with(p, fromGroups, fromUsers)
 		}
 		return nil

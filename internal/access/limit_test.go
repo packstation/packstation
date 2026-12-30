@@ -141,6 +141,10 @@ func TestExtraRightGoesWithTheRole(t *testing.T) {
 		{"an admin needs no automatic_release", NewGrant{Role: "security_officer", Group: "g"}, []NewGrant{{Role: "automatic_release", Group: "g"}, {Role: Admin, Group: "g"}}, "admin g", 2},
 		{"each right belongs to its own role", NewGrant{Role: "releaser", Group: "g"}, []NewGrant{{Role: "automatic_release", Group: "g"}, {Role: "self_release", Group: "g"}, {Role: "security_officer", Group: "g"}}, "automatic_release g, security_officer g", 2},
 		{"and the other way around", NewGrant{Role: "security_officer", Group: "g"}, []NewGrant{{Role: "automatic_release", Group: "g"}, {Role: "self_release", Group: "g"}, {Role: "releaser", Group: "g"}}, "releaser g, self_release g", 2},
+		{"another role that can release is left", NewGrant{Role: "releaser", Group: "g"}, []NewGrant{{Role: "self_release", Group: "g"}, {Role: "test:only-release", Group: "g"}}, "self_release g, test:only-release g", 1},
+		{"the last role that can release", NewGrant{Role: "test:only-release", Group: "g"}, []NewGrant{{Role: "self_release", Group: "g"}, {Role: "test:reader", Group: "g"}}, "test:reader g", 2},
+		{"what is left has the right itself", NewGrant{Role: "releaser", Group: "g"}, []NewGrant{{Role: "self_release", Group: "g"}, {Role: "test:own", Group: "g"}}, "test:own g", 2},
+		{"another role for the policy is left", NewGrant{Role: "security_officer", Group: "g"}, []NewGrant{{Role: "automatic_release", Group: "g"}, {Role: "test:policy", Group: "g"}}, "automatic_release g, test:policy g", 1},
 		{"self_release itself", NewGrant{Role: "self_release", Group: "g"}, []NewGrant{{Role: "releaser", Group: "g"}}, "releaser g", 1},
 	} {
 		if _, err := db.Exec(t.Context(), "DELETE FROM grants"); err != nil {
@@ -331,6 +335,33 @@ func TestRemovedLeftoverIsRecorded(t *testing.T) {
 	}
 	if n := len(events(t, db)) - before; n != 1 {
 		t.Errorf("a leftover was deleted with %d events", n)
+	}
+}
+
+// What the rules say about the roles of Packstation, and about others.
+func TestRulesForRoles(t *testing.T) {
+	var limited, everyone []string
+	for _, r := range append(Roles(), Role{Name: "test:reader"}, Role{Name: "test:uploads"}, Role{Name: "test:policy"}, Role{Name: "test:mixed"}) {
+		if CanBeLimited(r.Name) {
+			limited = append(limited, r.Name)
+		}
+		if ForEveryone(r.Name) {
+			everyone = append(everyone, r.Name)
+		}
+	}
+	for _, tt := range []struct {
+		what string
+		got  []string
+		want string
+	}{
+		{"can be limited", limited, "releaser test:reader test:mixed"},
+		{"for everyone", everyone, "submitter test:uploads"},
+		{"with self_release", RolesWith("self_release"), "admin releaser test:confirm test:only-release"},
+		{"with automatic_release", RolesWith("automatic_release"), "security_officer test:policy"},
+	} {
+		if got := strings.Join(tt.got, " "); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.what, got, tt.want)
+		}
 	}
 }
 

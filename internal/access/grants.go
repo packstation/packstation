@@ -171,7 +171,7 @@ func AddGrant(ctx context.Context, tx pgx.Tx, n NewGrant, by audit.Source) (Gran
 	if err := lockGroups(ctx, tx); err != nil {
 		return Grant{}, fmt.Errorf("add grant: %w", err)
 	}
-	if n.Group == Everyone && n.Role != "submitter" {
+	if n.Group == Everyone && !forEveryone(roles[n.Role]) {
 		return Grant{}, ErrEveryone
 	}
 	if n.Group != "" {
@@ -267,33 +267,45 @@ func RemoveGrant(ctx context.Context, db interface {
 	})
 }
 
-// leftovers returns the grant of an extra right if it belongs to this role, or is the role, and the user or group had such a role
-// while it was there and has none now, not counting the grant removed. An expired grant shows that, because it stays in the table.
-// Without one, the extra right came first, or it belongs to a role that the user has through a group. That is no leftover.
+// leftovers returns the grants of the extra rights that belong to this role, or are the role, if they are left over. removed is
+// the ID of a grant that does not count any more.
 func leftovers(ctx context.Context, tx pgx.Tx, role, user, group, removed string) (all []Grant, err error) {
-	for extra, roles := range extraRights {
-		if role != extra && !slices.Contains(roles, role) || role == extra && removed != "" {
+	for extra, right := range extraRights {
+		with := right.with()
+		if role != extra && !slices.Contains(with, role) || role == extra && removed != "" {
 			continue
 		}
-		rows, err := tx.Query(ctx, `
-			WITH own AS (SELECT *, coalesce(expires_at, 'infinity') AS until FROM grants WHERE coalesce(user_id, '') = $3 AND coalesce(group_name, '') = $4)
-			SELECT id FROM own s WHERE role = $1 AND until > clock_timestamp()
-				AND EXISTS (SELECT FROM own WHERE role = ANY ($2) AND until > s.created_at)
-				AND NOT EXISTS (SELECT FROM own WHERE role = ANY ($2) AND until > clock_timestamp() AND id <> $5)`, extra, roles, user, group, removed)
+		found, err := leftover(ctx, tx, extra, with, with, user, group, removed)
 		if err != nil {
 			return nil, err
 		}
-		found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		all = append(all, found...)
+	}
+	return all, nil
+}
+
+// leftover returns the grant of an extra right if the user or group had one of the roles in had while it was there, and has none
+// of those in has now. An expired grant shows that, because it stays in the table. Without one, the extra right came first, or it
+// belongs to a role that the user has through a group. That is no leftover.
+func leftover(ctx context.Context, tx pgx.Tx, extra string, had, has []string, user, group, removed string) (all []Grant, err error) {
+	rows, err := tx.Query(ctx, `
+		WITH own AS (SELECT *, coalesce(expires_at, 'infinity') AS until FROM grants WHERE coalesce(user_id, '') = $4 AND coalesce(group_name, '') = $5)
+		SELECT id FROM own s WHERE role = $1 AND until > clock_timestamp()
+			AND EXISTS (SELECT FROM own WHERE role = ANY ($2) AND until > s.created_at)
+			AND NOT EXISTS (SELECT FROM own WHERE role = ANY ($3) AND until > clock_timestamp() AND id <> $6)`, extra, had, has, user, group, removed)
+	if err != nil {
+		return nil, err
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range found {
+		g, err := readGrant(ctx, tx, id)
 		if err != nil {
 			return nil, err
 		}
-		for _, id := range found {
-			g, err := readGrant(ctx, tx, id)
-			if err != nil {
-				return nil, err
-			}
-			all = append(all, g)
-		}
+		all = append(all, g)
 	}
 	return all, nil
 }

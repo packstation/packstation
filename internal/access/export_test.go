@@ -37,11 +37,23 @@ func init() {
 	roles["test:confirm"] = []Permission{SubmissionsRead, SubmissionsRelease, ReleasesConfirmAll}
 	roles["test:only-release"] = []Permission{SubmissionsRelease}
 	roles["test:only-confirm"] = []Permission{ReleasesConfirmAll}
+	roles["test:uploads"] = []Permission{SubmissionsCreate, SubmissionsReadOwn}
+	roles["test:policy"] = []Permission{PolicyManage}
+	roles["test:automatic"] = []Permission{PolicyManage, PolicyAutomaticRelease}
 	roles["test:mixed"] = []Permission{SubmissionsReadOwn, SubmissionsCancelOwn, SubmissionsRetry, AuditRead}
 }
 
 // PermissionsOf returns the permissions of a role.
 func PermissionsOf(role string) []Permission { return roles[role] }
+
+// CanBeLimited is canBeLimited.
+var CanBeLimited = canBeLimited
+
+// ForEveryone is forEveryone for a role.
+func ForEveryone(role string) bool { return forEveryone(roles[role]) }
+
+// RolesWith returns the roles that an extra right belongs to.
+func RolesWith(extra string) []string { return slices.Sorted(slices.Values(extraRights[extra].with())) }
 
 // WithScope returns a copy of a user whose rights with these permissions are for the files that one of the limits covers, or
 // for all files if limits is nil. The other permissions stay.
