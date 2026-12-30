@@ -35,7 +35,15 @@ func TestReleaseEndsDuringTheList(t *testing.T) {
 		e.attempt(true)
 		e.released(id)
 	}
-	releaser := access.User{ID: "usr_2", Permissions: []access.Permission{access.ReleasesRead, access.SubmissionsRead, access.SubmissionsRelease}}
+	e.exec("INSERT INTO users (id, issuer, subject, name) VALUES ('usr_2', 'i', 'rob', 'Rob')")
+	e.exec("INSERT INTO grants (id, role, user_id) VALUES ('grt_1', 'releaser', 'usr_2')")
+	var releaser access.User
+	if err := pgx.BeginFunc(t.Context(), e.DB, func(tx pgx.Tx) (err error) {
+		releaser, err = access.User{ID: "usr_2"}.Refresh(t.Context(), tx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for name, tt := range map[string]struct {
 		user access.User
 		f    Filter

@@ -80,8 +80,8 @@ func (f *releaseForm) see(now file) {
 
 // canRelease reports whether this person can release the file now. The API decides, this is only for the buttons.
 func (m *me) canRelease(f file, now time.Time) bool {
-	return f.undecided() && !f.stale(now) && f.Evaluation != nil && m.can("submissions:release") && m.Uploads.covers(f) &&
-		f.OwnUpload != nil && (!f.own() || m.can("submissions:release-own"))
+	return f.undecided() && !f.stale(now) && f.Evaluation != nil && m.can("submissions:release") && m.covers("submissions:release", f) &&
+		f.OwnUpload != nil && (!f.own() || m.covers("submissions:release-own", f))
 }
 
 // undecided reports whether a person can release the file: it waits for that, or its release has expired.
@@ -160,7 +160,7 @@ func (p filePage) NotMine() string {
 }
 
 func (m *me) canReject(f file) bool {
-	return (f.undecided() || slices.Contains([]string{"INSPECTION_FAILED", "RELEASING", "RELEASE_FAILED"}, f.State)) && m.can("submissions:reject") && m.Uploads.covers(f)
+	return (f.undecided() || slices.Contains([]string{"INSPECTION_FAILED", "RELEASING", "RELEASE_FAILED"}, f.State)) && m.can("submissions:reject") && m.covers("submissions:reject", f)
 }
 
 // Misleading reports whether the name has characters that change how other programs show it.

@@ -632,12 +632,12 @@ func TestUserAccess(t *testing.T) {
 	}
 	if a := read(); fmt.Sprint(a.body["permissions"], a.body["grants"], a.body["blocked"]) != "[] [] false" || a.body["groups_as_of"] == nil {
 		t.Errorf("without a grant: %s", a.Body)
-	} else if _, there := a.body["uploads_from"]; there {
-		t.Errorf("a limit for a user who is no releaser: %s", a.Body)
+	} else if fmt.Sprint(a.body["limits"]) != "[]" {
+		t.Errorf("a limit without a grant: %s", a.Body)
 	}
 	expect(t, "grant", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"leads","uploads_from":{"groups":["finance"]}}`), 201, "")
 	a, me := read(), call(t, h, "ada:leads", "GET", "/api/v1/me", "")
-	for _, key := range []string{"groups", "permissions", "uploads_from"} {
+	for _, key := range []string{"groups", "permissions", "limits"} {
 		if got, want := fmt.Sprint(a.body[key]), fmt.Sprint(me.body[key]); got != want || a.body[key] == nil {
 			t.Errorf("%s: got %s, want %s", key, got, want)
 		}
@@ -711,14 +711,21 @@ func TestLimitedReleaser(t *testing.T) {
 	uploads := func(token string) string {
 		t.Helper()
 		me := call(t, h, token, "GET", "/api/v1/me", "")
-		from, there := me.body["uploads_from"]
+		limits, there := me.body["limits"].([]any)
 		if !there {
 			return "missing"
 		}
-		text, _ := json.Marshal(from)
+		if len(limits) != 1 {
+			return fmt.Sprint(limits)
+		}
+		limit := limits[0].(map[string]any)
+		if got := fmt.Sprint(limit["permissions"]); got != "[releases:read releases:revoke submissions:read submissions:reject submissions:release submissions:retry]" {
+			t.Errorf("the limit is for %s", got)
+		}
+		text, _ := json.Marshal(limit["uploads_from"])
 		return string(text)
 	}
-	if got := uploads("rob:leads") + " " + uploads(admin); got != "missing null" {
+	if got := uploads("rob:leads") + " " + uploads(admin); got != "[] []" {
 		t.Errorf("before the grant: %s", got)
 	}
 	created := call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"leads","uploads_from":{"users":["`+ada+`"],"groups":["finance"]}}`)
@@ -728,7 +735,7 @@ func TestLimitedReleaser(t *testing.T) {
 	if again, _ := json.Marshal(listed.items()[0].(map[string]any)["uploads_from"]); !strings.Contains(string(from), `"name":"finance"`) || !strings.Contains(string(from), `"name":"ada"`) || string(again) != string(from) || uploads("rob:leads") != string(from) {
 		t.Errorf("created %s, listed %s, me %s", from, again, uploads("rob:leads"))
 	}
-	if got := uploads("root:leads"); got == "null" {
+	if got := uploads("root:leads"); got == "[]" {
 		t.Error("a user of the group has no limit")
 	}
 	event := call(t, h, admin, "GET", "/api/v1/events?action=grant.create", "").items()[0].(map[string]any)["details"].(map[string]any)
@@ -736,7 +743,7 @@ func TestLimitedReleaser(t *testing.T) {
 		t.Errorf("event: %s", got)
 	}
 	expect(t, "without a limit, it is another grant", call(t, h, admin, "POST", "/api/v1/grants", `{"role":"releaser","group":"leads","uploads_from":null}`), 201, "")
-	if got := uploads("rob:leads"); got != "null" {
+	if got := uploads("rob:leads"); got != "[]" {
 		t.Errorf("with both grants: %s", got)
 	}
 	for _, tt := range []struct {

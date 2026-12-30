@@ -122,26 +122,84 @@ func (u *Uploads) setKinds() {
 	}
 }
 
-// ShowUploads returns whose uploads the user can work on, with names to show. It is nil if there is no limit.
-func (u User) ShowUploads(ctx context.Context, db querier) (*Uploads, error) {
-	groups, users := u.Uploads.columns()
-	rows, err := db.Query(ctx, "SELECT "+fmt.Sprintf(selectUploads, "$1::text[]", "$2::text[]"), groups, users)
-	if err != nil {
-		return nil, fmt.Errorf("read the limit of a releaser: %w", err)
-	}
-	shown, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[*Uploads])
-	if err != nil {
-		return nil, fmt.Errorf("read the limit of a releaser: %w", err)
-	}
-	shown.setKinds()
-	return shown, nil
+// scope is for which files a user has a permission. The zero value is for none.
+type scope struct {
+	all    bool    // through a grant without a limit
+	limits []Limit // otherwise one for each grant. They are never merged: only one grant as a whole gives a right.
 }
 
-// The permissions of the releaser role depend on who uploaded a file, and so do those for own uploads.
-func limited(p Permission) bool { return slices.Contains(roles["releaser"], p) }
+// with returns the scope after one more grant with this permission. Without a limit, both lists are nil.
+func (s scope) with(p Permission, groups, users []string) scope {
+	limit := Limit{groups, users}
+	switch {
+	case s.all, slices.ContainsFunc(s.limits, limit.equal):
+		return s
+	case groups == nil && users == nil, slices.Contains(unlimited, p):
+		return scope{all: true}
+	}
+	return scope{limits: append(slices.Clip(s.limits), limit)}
+}
 
-func own(p Permission) bool {
-	return p == SubmissionsReadOwn || p == SubmissionsCancelOwn || p == SubmissionsReleaseOwn
+func (s scope) covers(f File) bool {
+	return s.all || slices.ContainsFunc(s.limits, func(l Limit) bool {
+		return slices.Contains(l.Users, f.Uploader) || slices.ContainsFunc(f.UploaderGroups, func(g string) bool { return slices.Contains(l.Groups, g) })
+	})
+}
+
+// equal is for limits as they are stored, see columns.
+func (l Limit) equal(other Limit) bool {
+	return slices.Equal(l.Groups, other.Groups) && slices.Equal(l.Users, other.Users)
+}
+
+// unlimited are the permissions that a limit does not change: it is about the files of others. All that are not here can be
+// limited, a new one too.
+var unlimited = []Permission{
+	SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn, AuditRead, AccessManage, PolicyManage, PolicyAutomaticRelease, ComponentsManage, FormsManage,
+}
+
+func own(p Permission) bool { return p == SubmissionsReadOwn || p == SubmissionsCancelOwn }
+
+// ShownLimit is a limit of a user as it is shown, with the permissions it is for.
+type ShownLimit struct {
+	Permissions []Permission `json:"permissions"`
+	Uploads     Uploads      `json:"uploads_from"`
+}
+
+// ShowLimits returns the limits of the user. A permission in none of them is for all files. With several, one is enough.
+func (u User) ShowLimits(ctx context.Context, db querier) ([]ShownLimit, error) {
+	shown := []ShownLimit{}
+	var limits []Limit
+	var all Limit
+	for _, p := range u.Permissions {
+		for _, l := range u.scopes[p].limits {
+			i := slices.IndexFunc(limits, l.equal)
+			if i < 0 {
+				i, limits, shown = len(limits), append(limits, l), append(shown, ShownLimit{})
+				all.Groups, all.Users = append(all.Groups, l.Groups...), append(all.Users, l.Users...)
+			}
+			shown[i].Permissions = append(shown[i].Permissions, p)
+		}
+	}
+	if len(limits) == 0 {
+		return shown, nil
+	}
+	groups, users := all.columns()
+	rows, err := db.Query(ctx, "SELECT "+fmt.Sprintf(selectUploads, "$1::text[]", "$2::text[]"), groups, users)
+	if err != nil {
+		return nil, fmt.Errorf("read the limits of a user: %w", err)
+	}
+	names, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[Uploads])
+	if err != nil {
+		return nil, fmt.Errorf("read the limits of a user: %w", err)
+	}
+	names.setKinds()
+	for i, l := range limits {
+		shown[i].Uploads = Uploads{
+			slices.DeleteFunc(slices.Clone(names.Groups), func(g Group) bool { return !slices.Contains(l.Groups, g.Name) }),
+			slices.DeleteFunc(slices.Clone(names.Users), func(p Person) bool { return !slices.Contains(l.Users, p.ID) }),
+		}
+	}
+	return shown, nil
 }
 
 // File is what the rights for a file depend on.
@@ -296,10 +354,10 @@ func (u User) WhyOwn(f File) Own {
 	return ""
 }
 
-// CanRelease reports whether the user can release this file. An own upload needs both permissions: the one to release
-// it, which can be limited, and the one for own uploads.
+// CanRelease reports whether the user can release this file. An own upload needs both permissions for this file: the one
+// to release it and the one for own uploads.
 func (u User) CanRelease(f File) bool {
-	return u.CanOn(f, SubmissionsRelease) && (u.Can(SubmissionsReleaseOwn) || !u.OwnUpload(f))
+	return u.CanOn(f, SubmissionsRelease) && (u.CanOn(f, SubmissionsReleaseOwn) || !u.OwnUpload(f))
 }
 
 // WhereReleasable is CanRelease as a condition for a query on submissions s. It adds its values to args, as Where does. It
@@ -312,33 +370,36 @@ func (u User) WhereReleasable(args pgx.NamedArgs) string {
 // all files. A list needs WhereReleasable: PostgreSQL expects the check to cost almost nothing after a join, and checks all
 // waiting files before it returns the first 50.
 func (u User) WhereReleasableJoined(args pgx.NamedArgs) string {
-	where := u.Where(args, SubmissionsRelease)
-	if u.Can(SubmissionsReleaseOwn) {
+	where, own := u.Where(args, SubmissionsRelease), u.Where(args, SubmissionsReleaseOwn)
+	if own == "true" {
 		return where
 	}
-	where += " AND NOT " + away
+	others := "NOT " + away // that they are not own uploads
 	if until := u.unknownUntil(); !until.IsZero() {
 		args["access_unknown_until"] = until
-		where += " AND s.created_at >= @access_unknown_until"
+		others += " AND s.created_at >= @access_unknown_until"
 	}
 	for i, p := range u.people() {
 		n := strconv.Itoa(i)
 		args["access_since"+n], args["access_until"+n], args["access_users"+n], args["access_groups"+n] = p.since, p.until, p.users, p.groups
 		users, groups := "@access_users"+n+"::text[]", "@access_groups"+n+"::text[]"
-		where += ` AND NOT (s.created_at >= @access_since` + n + ` AND s.created_at < @access_until` + n + ` AND (
+		others += ` AND NOT (s.created_at >= @access_since` + n + ` AND s.created_at < @access_until` + n + ` AND (
 			s.uploader = ANY (` + users + `) OR s.responsible_users && ` + users + ` OR s.responsible_groups && ` + groups + `
 			OR ` + ofAccount("responsible_users") + ` && ` + users + ` OR ` + ofAccount("responsible_groups") + ` && ` + groups
 		if len(p.unknown) > 0 {
 			args["access_unknown"+n] = p.unknown
-			where += " OR EXISTS (SELECT" + directoryGroups + " AND " + sourceOf("g") + " = ANY (@access_unknown" + n + "::text[]))"
+			others += " OR EXISTS (SELECT" + directoryGroups + " AND " + sourceOf("g") + " = ANY (@access_unknown" + n + "::text[]))"
 		}
 		if len(p.sources) > 0 {
 			args["access_sources"+n], args["access_silent"+n] = p.sources, p.noAddress
-			where += ` OR ` + person(fromSource+` AND (w.issuer <> ANY (@access_silent`+n+`::text[]) OR w.issuer <> ANY (@access_sources`+n+`::text[]) AND `+noAddress+`)`)
+			others += ` OR ` + person(fromSource+` AND (w.issuer <> ANY (@access_silent`+n+`::text[]) OR w.issuer <> ANY (@access_sources`+n+`::text[]) AND `+noAddress+`)`)
 		}
-		where += "))"
+		others += "))"
 	}
-	return "(" + where + ")"
+	if own != "(false)" {
+		others = "(" + own + " OR (" + others + "))"
+	}
+	return "(" + where + " AND " + others + ")"
 }
 
 // people is what WhyOwn asks for one account after the other, for a list: the accounts of this person with all their
@@ -377,15 +438,7 @@ type people struct {
 // them. Everything about a single file asks this and not Can.
 func (u User) CanOn(f File, any ...Permission) bool {
 	return slices.ContainsFunc(any, func(p Permission) bool {
-		switch {
-		case !u.Can(p):
-			return false
-		case own(p):
-			return f.Uploader == u.ID
-		case limited(p) && u.Uploads != nil:
-			return slices.Contains(u.Uploads.Users, f.Uploader) || slices.ContainsFunc(f.UploaderGroups, func(g string) bool { return slices.Contains(u.Uploads.Groups, g) })
-		}
-		return true
+		return u.scopes[p].covers(f) && (!own(p) || f.Uploader == u.ID)
 	})
 }
 
@@ -394,17 +447,42 @@ func (u User) CanOn(f File, any ...Permission) bool {
 func (u User) Where(args pgx.NamedArgs, any ...Permission) string {
 	either := []string{"false"}
 	for _, p := range any {
+		s := u.scopes[p]
 		switch {
-		case !u.Can(p):
-		case own(p):
+		case s.all && own(p):
 			args["access_user"] = u.ID
 			either = append(either, "s.uploader = @access_user")
-		case limited(p) && u.Uploads != nil:
-			args["access_from_groups"], args["access_from_users"] = u.Uploads.columns()
-			either = append(either, "s.uploader = ANY (@access_from_users)", "s.uploader_groups && @access_from_groups")
-		default:
+		case s.all:
 			return "true"
+		case len(s.limits) > 0:
+			n := nameLimits(args, s.limits)
+			either = append(either, "s.uploader = ANY (@access_from_users"+n+")", "s.uploader_groups && @access_from_groups"+n)
 		}
 	}
 	return "(" + strings.Join(either, " OR ") + ")"
+}
+
+// nameLimits adds the groups and users of all these limits to args, and returns how their two names end. For uploaders
+// alone, one list says the same as one condition for each limit. A query can need the limits of several permissions: equal
+// lists share their names, and others never replace them.
+func nameLimits(args pgx.NamedArgs, limits []Limit) string {
+	var all Limit
+	for _, l := range limits {
+		all.Groups, all.Users = append(all.Groups, l.Groups...), append(all.Users, l.Users...)
+	}
+	all.Groups, all.Users = all.columns()
+	for n := 0; ; n++ {
+		end := ""
+		if n > 0 {
+			end = strconv.Itoa(n)
+		}
+		groups, taken := args["access_from_groups"+end].([]string)
+		users, _ := args["access_from_users"+end].([]string)
+		if !taken {
+			args["access_from_groups"+end], args["access_from_users"+end] = all.Groups, all.Users
+		}
+		if !taken || all.equal(Limit{groups, users}) {
+			return end
+		}
+	}
 }

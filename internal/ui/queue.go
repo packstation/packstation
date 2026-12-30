@@ -112,8 +112,8 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	if !v.me.has("submissions:release") {
 		return &refusal{Status: http.StatusForbidden, Code: "forbidden"}
 	}
-	page.Tabs, page.Search, page.From = queueTabs(), map[string]string{}, v.me.Uploads.names()
-	page.Limited = v.me.Uploads != nil || !v.me.has("submissions:release-own")
+	page.Tabs, page.Search, page.From = queueTabs(), map[string]string{}, v.me.from("submissions:release").names()
+	page.Limited = v.me.from("submissions:release") != nil || v.me.from("submissions:release-own") != nil || !v.me.has("submissions:release-own")
 	at := slices.IndexFunc(page.Tabs, func(t queueTab) bool { return t.Path == v.r.URL.Path })
 	page.Tabs[at].Current = true
 

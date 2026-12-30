@@ -3380,7 +3380,7 @@ components:
 
     Me:
       type: object
-      required: [id, name, source, groups, other_groups, permissions, restoring]
+      required: [id, name, source, groups, other_groups, permissions, limits, restoring]
       properties:
         id: {$ref: "#/components/schemas/UserId"}
         name: {type: string}
@@ -3398,12 +3398,7 @@ components:
           type: array
           description: What your roles allow. Without any you can still find and download releases for you.
           items: {$ref: "#/components/schemas/Permission"}
-        uploads_from:
-          description: Whose files you can work on as a releaser. `null` means all. Missing without the role `releaser` or `admin`.
-          oneOf:
-            - $ref: "#/components/schemas/UploadsFrom"
-            - type: "null"
-
+        limits: {$ref: "#/components/schemas/Limits"}
         restoring: {type: boolean, description: "Restore mode is on. Only admins get this answer then; everyone else gets `restore_mode`."}
         sign_in_problem: {type: boolean, description: "A configured identity provider is not in use, or the LDAP directory is unreachable or not in use. `listSignInSources` returns the reason. Only with the permission `access:manage`."}
 
@@ -3499,7 +3494,7 @@ components:
 
     UserAccess:
       type: object
-      required: [user, email, earlier_emails, last_used_at, other_accounts, blocked, blocked_at, blocked_by, blocked_for, disabled, groups, groups_as_of, permissions, grants, failed_sign_ins]
+      required: [user, email, earlier_emails, last_used_at, other_accounts, blocked, blocked_at, blocked_by, blocked_for, disabled, groups, groups_as_of, permissions, limits, grants, failed_sign_ins]
       properties:
         user: {$ref: "#/components/schemas/User"}
         email: {type: [string, "null"]}
@@ -3529,11 +3524,7 @@ components:
         permissions:
           type: array
           items: {$ref: "#/components/schemas/Permission"}
-        uploads_from:
-          description: Whose files the user can work on as a releaser. `null` means all. Missing without the role `releaser` or `admin`.
-          oneOf:
-            - $ref: "#/components/schemas/UploadsFrom"
-            - type: "null"
+        limits: {$ref: "#/components/schemas/Limits"}
         grants:
           type: array
           description: The grants that give these permissions, newest first. Expired grants are missing.
@@ -3554,6 +3545,25 @@ components:
           type: string
           enum: [possible, known_browser, impossible]
           description: "Where the user can sign in until then. `known_browser`: only in a browser in which the user has signed in before."
+
+    Limits:
+      type: array
+      description: |
+        For which files the permissions count. Empty if there is no limit.
+
+        - A permission that is in no entry has no limit.
+        - If a permission is in several entries, a file only has to match one of them.
+        - `submissions:release-own` and `releases:confirm-all` only count for files for which `submissions:release` counts too.
+        - An entry can get more fields in a later version. Each of them limits the entry further, so expect that a user can do less if you find an unknown field.
+      items:
+        type: object
+        required: [permissions, uploads_from]
+        properties:
+          permissions:
+            type: array
+            minItems: 1
+            items: {$ref: "#/components/schemas/Permission"}
+          uploads_from: {$ref: "#/components/schemas/UploadsFrom"}
 
     UploadsFrom:
       type: object

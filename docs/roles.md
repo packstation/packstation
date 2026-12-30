@@ -64,7 +64,7 @@ curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:8080/api/v1/users?q=
 curl -s -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/users/usr_7Qk2mX9aLr4T/access | jq
 ```
 
-Both show the roles of a user and the grants they come from. The groups are those of the user's newest token. `groups_as_of` is the time it was issued. If the groups have changed in the identity provider since then, Packstation picks up the change with the user's next token.
+Both show the roles of a user and the grants they come from. The groups are those of the user's newest token. `groups_as_of` is the time it was issued. If the groups have changed in the identity provider since then, Packstation picks up the change with the user's next token. `limits` lists the [limits](#limit-a-releaser) and the permissions they apply to.
 
 `GET /api/v1/roles` lists the permissions of each role.
 

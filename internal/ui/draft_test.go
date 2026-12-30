@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	anOfficer = `200 {"id":"usr_7","name":"Nadia","permissions":["forms:manage"],"uploads_from":null}`
+	anOfficer = `200 {"id":"usr_7","name":"Nadia","permissions":["forms:manage"],"limits":[]}`
 	saveForm  = "PUT /api/v1/compliance-form"
 	saved4    = `"saved_at":"2026-12-12T08:14:00Z","saved_by":{"id":"usr_7","name":"Nadia","source":"https://sso"}`
 	ticketID  = `{"id":"ticket","label":"Ticket","help":null,"type":"text","choices":null,"required":false}`

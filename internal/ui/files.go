@@ -401,7 +401,7 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	if v.me.can("audit:read") {
 		page.Events = auditLink(nil, "submission", f.ID)
 	}
-	page.Another = f.undecided() && (page.Mine || f.own()) && v.me.can("submissions:release") && !v.me.can("submissions:release-own")
+	page.Another = f.undecided() && (page.Mine || f.own()) && v.me.can("submissions:release") && !v.me.covers("submissions:release-own", f)
 	switch {
 	case !page.Mine || page.Another:
 	case f.State == "PENDING_RELEASE" && !v.me.has("submissions:release"):

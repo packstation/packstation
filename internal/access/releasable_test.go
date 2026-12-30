@@ -92,6 +92,11 @@ func TestListAndFileAgree(t *testing.T) {
 		"carol": person(a, "carol", "carol@x", "finance"), "dave with self_release": person(b, "dave", "dave@x", "b:lab"), "silent": person(b, "silent", ""), "twin, no role": twin,
 	}
 
+	// The right for own uploads only for some of them.
+	releasers["me with some own"] = releasers["me"].WithScope([]Limit{{Groups: []string{"robots"}}}, SubmissionsReleaseOwn)
+	releasers["silent with some own"] = releasers["silent"].WithScope([]Limit{{Users: []string{carol.ID}}, {Groups: []string{"ops"}}}, SubmissionsReleaseOwn)
+	releasers["small with other own"] = releasers["small"].WithScope([]Limit{{Users: []string{carol.ID, me.ID}}}, SubmissionsReleaseOwn)
+
 	uploads := &submission.Submissions{DB: db}
 	// want has some of the releasers, in case both forms make the same mistake.
 	check := func(state string, want map[string]string) {
@@ -147,6 +152,7 @@ func TestListAndFileAgree(t *testing.T) {
 		"carol":                  ofB + " " + ofA + " off-me",
 		"silent":                 "dave twin", // everybody at the other provider can be the same person
 		"twin, no role":          "",
+		"me with some own":       "by-carol " + ofB + " " + ofA + " carol dave off-carol off-me", // not me, twin, desk and silent
 		"dave with self_release": all,
 	}
 	check("both in use", inUse)

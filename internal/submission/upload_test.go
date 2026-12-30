@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
@@ -26,6 +27,21 @@ import (
 )
 
 var by = audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
+
+// withRoles gives roles to a user, and returns the user with the rights from them.
+func withRoles(t *testing.T, db *pgxpool.Pool, id string, roles ...string) (u access.User) {
+	t.Helper()
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
+		if _, err := tx.Exec(t.Context(), "INSERT INTO grants (id, role, user_id) SELECT 'grt_' || $1 || role, role, $1 FROM unnest($2::text[]) role", id, roles); err != nil {
+			return err
+		}
+		u, err = access.User{ID: id}.Refresh(t.Context(), tx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
 
 // receiving returns an empty store, a user and their open submission.
 func receiving(t *testing.T) (*Submissions, access.User, string) {
@@ -45,7 +61,7 @@ func receiving(t *testing.T) (*Submissions, access.User, string) {
 		VALUES ('sub_1', 'usr_1', '{}', 'f', '{central}', now(), 'RECEIVING', now())`); err != nil {
 		t.Fatal(err)
 	}
-	return &Submissions{DB: db, Store: store, Log: slog.New(slog.DiscardHandler), MaxBytes: 100, MaxOpen: 10, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 100}, access.User{ID: "usr_1", Permissions: []access.Permission{access.SubmissionsReadOwn}}, "sub_1"
+	return &Submissions{DB: db, Store: store, Log: slog.New(slog.DiscardHandler), MaxBytes: 100, MaxOpen: 10, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 100}, withRoles(t, db, "usr_1", "submitter"), "sub_1"
 }
 
 func (m *Submissions) stay(t *testing.T) (files int) {
@@ -538,7 +554,7 @@ func TestStoredBytesOfOthersCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := Content{Body: strings.NewReader("12345"), Length: 5, Deadline: func(time.Time) {}}
-	if _, err := m.Receive(t.Context(), access.User{ID: "usr_2", Permissions: user.Permissions}, "sub_2", content, by, func(f func(pgx.Tx) error) error { return pgx.BeginFunc(t.Context(), m.DB, f) }); err != nil {
+	if _, err := m.Receive(t.Context(), withRoles(t, m.DB, "usr_2", "submitter"), "sub_2", content, by, func(f func(pgx.Tx) error) error { return pgx.BeginFunc(t.Context(), m.DB, f) }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.begin(t.Context(), user.ID, "sub_1", 4, nil); !errors.Is(err, ErrFull) {

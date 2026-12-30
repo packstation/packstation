@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -95,12 +96,12 @@ type User struct {
 	Directory       []string // groups in the token of this request; nil if it does not name them, see GroupsUnknown
 	Groups          []string // all groups: those and the ones of Packstation
 	Permissions     []Permission
-	Uploads         *Limit    // whose uploads the permissions of a releaser are for; nil: all
 	Restoring       bool      // restore mode is on, so only admins can work
 	PasswordChanged time.Time // of a user of a directory, as it was at the sign-in. Zero: not known.
 
-	token  string // ID of the token of a service account
-	setups int    // of a local user: how many setup codes there were when the request began
+	scopes map[Permission]scope // of the Permissions. Copies of a user share it, so it never changes.
+	token  string               // ID of the token of a service account
+	setups int                  // of a local user: how many setup codes there were when the request began
 	// Only for a user who can release files:
 	accounts []account // other accounts of this person
 	origin             // of this account
@@ -322,23 +323,20 @@ func (u *User) readGrants(ctx context.Context, db querier) error {
 	// The mode comes with the grants, or every request would need one more query.
 	rows, err := db.Query(ctx, `
 		SELECT i.restoring, coalesce(g.role, ''), g.from_groups, g.from_users FROM instance i LEFT JOIN grants g
-		ON (g.group_name = ANY ($1) OR g.user_id = $2) AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp())`, u.Groups, u.ID)
+		ON (g.group_name = ANY ($1) OR g.user_id = $2) AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp()) ORDER BY g.id`, u.Groups, u.ID)
 	if err != nil {
 		return fmt.Errorf("read grants: %w", err)
 	}
-	u.Permissions, u.Uploads, u.Restoring = nil, &Limit{}, true
+	scopes := map[Permission]scope{}
+	u.Permissions, u.scopes, u.Restoring = nil, nil, true
 	var role string
 	var fromGroups, fromUsers []string
 	_, err = pgx.ForEachRow(rows, []any{&u.Restoring, &role, &fromGroups, &fromUsers}, func() error {
-		if u.Source != Service || !IsExtraRight(role) { // also not through a group
-			u.Permissions = append(u.Permissions, roles[role]...)
+		if u.Source == Service && IsExtraRight(role) { // also not through a group
+			return nil
 		}
-		switch {
-		case role != "releaser" && role != Admin || u.Uploads == nil:
-		case fromGroups == nil && fromUsers == nil:
-			u.Uploads = nil
-		default:
-			u.Uploads.Groups, u.Uploads.Users = append(u.Uploads.Groups, fromGroups...), append(u.Uploads.Users, fromUsers...)
+		for _, p := range roles[role] {
+			scopes[p] = scopes[p].with(p, fromGroups, fromUsers)
 		}
 		return nil
 	})
@@ -348,12 +346,11 @@ func (u *User) readGrants(ctx context.Context, db querier) error {
 	if u.Source == Service {
 		// Else somebody could upload a file and release it alone, with an account that they are responsible for. A file
 		// that needs no person is a case for the policy.
-		u.Permissions = slices.DeleteFunc(u.Permissions, func(p Permission) bool {
-			return p == SubmissionsRelease || p == SubmissionsReleaseOwn || p == ReleasesConfirmAll
-		})
+		for _, p := range []Permission{SubmissionsRelease, SubmissionsReleaseOwn, ReleasesConfirmAll} {
+			delete(scopes, p)
+		}
 	}
-	slices.Sort(u.Permissions)
-	u.Permissions = slices.Compact(u.Permissions)
+	u.Permissions, u.scopes = slices.Sorted(maps.Keys(scopes)), scopes
 	return nil
 }
 
