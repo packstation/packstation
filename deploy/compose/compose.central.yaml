@@ -24,7 +24,8 @@ services:
       - ../../site/secrets/tls:/etc/nginx/tls:ro,z
       - web-socket:/run/packstation:ro
     tmpfs: ["/var/cache/nginx:size=16m,mode=1777", "/run:size=1m,mode=1777"]
-    mem_limit: 256m
+    # The buffers of the network count for the limit: 200 downloads with at most 4 MB each are 800 MB.
+    mem_limit: 1g
     cpus: 1
     pids_limit: 50
     stop_grace_period: 30s # for running uploads and downloads; the default is 10 seconds

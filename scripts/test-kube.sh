@@ -197,6 +197,7 @@ found=$(reached signatures "${targets[@]}")
 [[ $found = *database.clamav.net:443* && $found != *:9443* && $found != *clamav:8000* && $found != *dex* ]] || fail "the updates reach $found"
 outside_names "$name-scan" "$name-gate"
 gate_buffers
+nginx_memory
 scan_time
 slow_clients
 networks() { podman inspect "$(podman pod inspect "$name-$1" --format '{{.InfraContainerID}}')" --format '{{.HostConfig.NetworkMode}} {{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}'; }

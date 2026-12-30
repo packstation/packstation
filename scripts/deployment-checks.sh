@@ -155,6 +155,11 @@ gate_buffers() { # the sizes from the deployment files, or slow clients can fill
   [ "$found" = "4096 131072 2097152 4096 16384 1048576 " ] || fail "the network buffers of the gate have the sizes $found"
 }
 
+nginx_memory() { # the network buffers of running downloads count for it
+  local found; found=$("$ENGINE" inspect "$(container nginx)" --format '{{.HostConfig.Memory}}')
+  [ "$found" -ge $((1 << 30)) ] || fail "nginx has a limit of $((found >> 20)) MB of memory, but the buffers of 200 downloads need up to 800 MB"
+}
+
 scan_time() { # CLAMAV_MAX_SCAN_TIME from the file .env, in the settings that ClamAV runs with
   local found; found=$("$ENGINE" exec "$(container clamav)" grep ^MaxScanTime /var/log/clamav/clamd.conf)
   [ "$found" = "MaxScanTime 1300000" ] || fail "ClamAV has the time limit $found"
