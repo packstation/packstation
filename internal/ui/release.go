@@ -68,7 +68,9 @@ func (f *releaseForm) start(a *audience) {
 		f.People.Chosen = append(f.People.Chosen, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group"})
 	}
 	for _, p := range a.Users {
-		f.People.Chosen = append(f.People.Chosen, entry{ID: p.ID, Title: visible(p.Name), Email: visible(p.Email), Source: p.Source})
+		e := p.entry()
+		e.Email = visible(p.Email)
+		f.People.Chosen = append(f.People.Chosen, e)
 	}
 }
 
@@ -371,7 +373,7 @@ func (f *releaseForm) named(field string) string {
 	for _, e := range f.People.Chosen {
 		if e.Group == (kind == "groups") {
 			if n == 0 {
-				return e.Source.full(e.Title)
+				return e.Full()
 			}
 			n--
 		}

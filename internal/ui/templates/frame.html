@@ -18,7 +18,7 @@
   <a class="brand" href="/">{{template "logo"}}</a>
   {{if or .Main .Admin}}<nav class="nav" aria-label="Main">{{template "links" .Main}}{{with .Admin}}{{template "to-admin" $}}{{end}}</nav>{{end}}
   <details class="menu"><summary><span>{{visible .Me.Name}}</span>{{template "icon" "down"}}</summary><div class="menu-list">
-    <p class="menu-who"><strong>{{visible .Me.Name}}</strong>{{with .Me.GroupNames}}<span>Groups: {{.}}</span>{{end}}</p>
+    <p class="menu-who"><strong>{{visible .Me.Name}}</strong>{{with .Me.Login}}<span class="value">{{.}}</span>{{end}}{{with .Me.GroupNames}}<span>Groups: {{.}}</span>{{end}}</p>
     <fieldset class="menu-look" hidden><legend>Appearance</legend><div class="choice">
       <label><input type="radio" name="theme" value="" checked><span>System</span></label><label><input type="radio" name="theme" value="light"><span>Light</span></label><label><input type="radio" name="theme" value="dark"><span>Dark</span></label></div></fieldset>
     <form method="post" action="/sign-out"><button class="menu-row" type="submit">{{template "icon" "out"}}Sign out</button></form>
@@ -42,6 +42,11 @@
 {{define "logo"}}<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M2 4h24v6h-4V8H6v16h16v-2h4v6H2z"/><path class="package" d="M20 12h8v8h-8z"/></svg><span>Packstation</span>{{end}}
 
 {{define "mark"}}{{with .}}{{with .Mark}} <span class="tag">{{range $i, $part := breaks .}}{{if $i}}<span>{{$part}}</span>{{else}}{{$part}}{{end}}{{end}}</span>{{end}}{{end}}{{end}}
+
+{{define "person"}}{{visible .Name}}{{with .Login}} ({{.}}){{end}}{{template "mark" .}}{{end}}
+{{define "login"}}{{with .Login}}<small class="value">{{.}}</small>{{end}}{{end}}
+
+{{define "login-or-email"}}{{if .Username}}{{template "login" .}}{{else}}{{with .Email}}<small>{{visible .}}</small>{{end}}{{end}}{{end}}
 
 {{define "icon"}}<svg class="icon{{if or (eq . "busy") (eq . "soon")}} {{.}}{{end}}" viewBox="0 0 16 16" aria-hidden="true">
 {{- if eq . "down"}}<path d="m4 6 4 4 4-4"/>
@@ -84,18 +89,18 @@
 
 {{define "says"}}{{with parts .}}{{.Before}}{{with .Name}}<em>{{.}}</em>{{end}}{{.After}}{{end}}{{end}}
 
-{{define "blocked"}}Blocked{{with .BlockedAt}} on {{day .}}{{end}}{{if .BlockedFor}}, same email address as {{with .BlockedFor}}<a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{end}}{{else}} by {{with .BlockedBy}}{{visible .Name}}{{template "mark" .}}{{else}}the Packstation CLI{{end}}{{end}}{{end}}
+{{define "blocked"}}Blocked{{with .BlockedAt}} on {{day .}}{{end}}{{if .BlockedFor}}, same email address as {{with .BlockedFor}}<a href="/access/users/{{.ID}}">{{visible .Name}}{{with .Login}} ({{.}}){{end}}</a>{{template "mark" .}}{{end}}{{else}} by {{with .BlockedBy}}{{template "person" .}}{{else}}the Packstation CLI{{end}}{{end}}{{end}}
 
 {{define "block-or-not"}}{{if not .Blocked}}<a data-asks class="btn btn-stop" id="block" href="{{.Address}}?block">Block</a>{{else if not .OnHost}}<a data-asks class="btn" id="unblock" href="{{.Address}}?unblock">Unblock</a>{{end}}{{end}}
 
 {{define "locked-out"}}{{if .Never}}<strong>Too many failed sign-ins</strong><p>Sign-in is possible again on {{.Until}}</p>
 {{else}}<strong>{{.Count}} failed sign-in{{if ne .Count 1}}s{{end}}</strong><p>Until {{.Until}}, sign-in is only possible in a browser that this user has used before</p>{{end}}{{end}}
 
-{{define "reset-text"}}<h2 id="question-h">Reset the failed sign-ins of {{visible .Name}}{{template "mark" .}}?</h2>
+{{define "reset-text"}}<h2 id="question-h">Reset the failed sign-ins of {{template "person" .}}?</h2>
 <p>{{visible .Name}} can sign in again. Where they tried too often, they may have to wait up to 15 minutes.{{if .CanLock}} More failed sign-ins can lock the account in the directory.{{end}}</p>{{end}}
 {{define "reset-running"}}<p class="error" id="reset-error">{{template "icon" "alert"}}Not reset, this user is signing in right now. Try again.</p>{{end}}
 
-{{define "ask-block"}}<dialog open id="question" aria-labelledby="question-h" data-from="block"><form class="stack" method="post" action="{{.Address}}/block"><h2 id="question-h">{{if .Self}}Block yourself?{{else}}Block {{visible .Name}}{{template "mark" .}}?{{end}}</h2>
+{{define "ask-block"}}<dialog open id="question" aria-labelledby="question-h" data-from="block"><form class="stack" method="post" action="{{.Address}}/block"><h2 id="question-h">{{if .Self}}Block yourself?{{else}}Block {{template "person" .}}?{{end}}</h2>
 <p>{{if .Self}}You are signed out, and only another admin can unblock you{{else}}All sessions end at once{{end}}</p>
 {{with .Access.Others}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>Same email address</strong><p>Not blocked by this: {{template "accounts-of" .}}{{if $.Access.More}} and more{{end}}</p></div></div>{{end}}
 {{with .Access.Usable}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>Responsible for {{template "usable" .}}</strong><p>{{template "keep" .}}</p></div></div>{{end}}
@@ -104,9 +109,9 @@
 {{define "usable"}}{{range $i, $a := .}}{{if $i}}, {{end}}<a href="{{.Address}}">{{visible .Name}}</a>{{end}}{{end}}
 {{define "keep"}}{{if eq (len .) 1}}Its{{else}}Their{{end}} tokens keep working{{end}}
 
-{{define "ask-unblock"}}<dialog open id="question" aria-labelledby="question-h" data-from="unblock"><form class="stack" method="post" action="{{.Address}}/unblock"><h2 id="question-h">Unblock {{visible .Name}}{{template "mark" .}}?</h2>
+{{define "ask-unblock"}}<dialog open id="question" aria-labelledby="question-h" data-from="unblock"><form class="stack" method="post" action="{{.Address}}/unblock"><h2 id="question-h">Unblock {{template "person" .}}?</h2>
 <p>This user can sign in again{{if .Access.Grants}} and has the roles on this page{{end}}</p>{{with .BlockedFor}}
-<p>The account stays unblocked, even if {{visible .Name}}{{template "mark" .}} is blocked again</p>{{end}}
+<p>The account stays unblocked, even if {{template "person" .}} is blocked again</p>{{end}}
 <div class="row"><button class="btn btn-primary" type="submit">Unblock</button><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></form></dialog>{{end}}
 
 {{define "naming"}}<dialog open id="question" aria-labelledby="question-h" data-from="rename"><form class="stack" method="post" action="/access/groups/{{.ID}}/name" novalidate>

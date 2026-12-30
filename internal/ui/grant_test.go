@@ -264,7 +264,7 @@ func TestFind(t *testing.T) {
 		findUsers:        `200 {"items":[{"id":"u-1","name":"Ops <b>","email":"o@example.org","source":"service"}]}`,
 	})
 	page := ask(h, "GET", "/access/find?in=groups&q=ops").Body.String()
-	has(t, "groups", page, `data-title="ops">`, "Never seen", "[U&#43;202E]Ops C", `<small class="value">0f-ee</small>`)
+	has(t, "groups", page, `data-title="ops" data-full="ops">`, "Never seen", "[U&#43;202E]Ops C", `<small class="value">0f-ee</small>`)
 	hasNot(t, "groups", page, "everyone", "u-1", "<html", `class="typed"`)
 	if strings.Index(page, `data-title="ops"`) > strings.Index(page, `data-title="ops-b"`) {
 		t.Error("the full name does not come first")

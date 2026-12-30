@@ -27,7 +27,7 @@ func TestAudit(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: list})
 	w := ask(h, "GET", "/audit")
 	has(t, "rows", text(w), "28 Dec 2026 Times in Europe/Berlin 00:30:05 Ada[U&#43;202E] Release, refused &lt;b&gt;gnp.[U&#43;202E]exe [U&#43;202E]No &lt;i&gt;permission&lt;/i&gt;",
-		"27 Dec 2026 23:59:59 CI Service account Upload, failed", "root On the host Role granted Auditor to ops", "Packstation Role granted Submitter to Everyone", "Groups opened, refused", "More filters Action")
+		"27 Dec 2026 23:59:59 CI Service account Upload, failed", "root Packstation CLI Role granted Auditor to ops", "Packstation Role granted Submitter to Everyone", "Groups opened, refused", "More filters Action")
 	hasNot(t, "rows", text(w), "Request", "Older events", "Newest events", "Clear")
 	hasNot(t, "rows", w.Body.String(), "\u202e", "<i>permission")
 
@@ -212,8 +212,8 @@ func TestAuditNames(t *testing.T) {
 		ev("e-7", "2026-12-27T04:00:00Z", "group.create", "ok", `,"details":{"group":"local:team","display_name":"Team"}`),
 	)
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, events: list})
-	has(t, "rows", text(ask(h, "GET", "/audit")), "Role granted Auditor to Jane[U&#43;202E] (jane)", "Member added Jane[U&#43;202E] (jane) to local:team", "Member removed research from local:team", "User blocked Ada", "User blocked usr_2", "Local user changed Jane D. (jane)", "Group added Team")
-	for event, want := range map[string]string{"e-2": "User Jane[U&#43;202E] (jane) Group local:team Member user ID usr_1", "e-3": "User Ada User ID usr_1", "e-4": "User ID usr_2", "e-5": "Name Jane D. User ID usr_1 Username jane"} {
+	has(t, "rows", text(ask(h, "GET", "/audit")), "Role granted Auditor to Jane[U&#43;202E] (jane, Local)", "Member added Jane[U&#43;202E] (jane, Local) to local:team", "Member removed research from local:team", "User blocked Ada", "User blocked usr_2", "Local user changed Jane D. (jane)", "Group added Team")
+	for event, want := range map[string]string{"e-2": "User Jane[U&#43;202E] (jane, Local) Group local:team Member user ID usr_1", "e-3": "User Ada User ID usr_1", "e-4": "User ID usr_2", "e-5": "Name Jane D. User ID usr_1 Username jane"} {
 		got := text(ask(h, "GET", "/audit?event="+event))
 		has(t, event, got, want)
 		if event == "e-5" {
@@ -237,11 +237,11 @@ func TestAuditNamesUsersInDetails(t *testing.T) {
 		want, not      []string
 	}{
 		"released to all kinds": {`"audience":{"uploader":true,"groups":["research","local:everyone"],"users":["usr_1","usr_2","usr_9"]},"destination":"central"`, users,
-			[]string{"For Everyone Uploader research Jane[U&#43;202E] (jane) usr_1 Rob usr_2 usr_9 Destination central"}, []string{"more"}},
+			[]string{"For Everyone Uploader research Jane[U&#43;202E] (jane, Local) usr_1 Rob usr_2 usr_9 Destination central"}, []string{"more"}},
 		"not to the uploader":     {`"audience":{"uploader":false,"groups":["usr_2"],"users":[]}`, users, []string{"For usr_2 "}, []string{"Uploader", "Rob"}},
 		"for nobody":              {`"audience":{"uploader":false,"groups":[],"users":[]}`, users, nil, []string{"For "}},
 		"limit of a releaser":     {`"uploads_from":{"groups":["ops"],"users":["usr_2"]}`, users, []string{"Uploads from ops Rob usr_2"}, nil},
-		"responsible":             {`"responsible_user_ids":["usr_9","usr_2","usr_0","usr_1"]`, users, []string{"Responsible Jane[U&#43;202E] (jane) usr_1 Rob usr_2 usr_0 usr_9"}, nil},
+		"responsible":             {`"responsible_user_ids":["usr_9","usr_2","usr_0","usr_1"]`, users, []string{"Responsible Jane[U&#43;202E] (jane, Local) usr_1 Rob usr_2 usr_0 usr_9"}, nil},
 		"blocked users":           {`"blocked_user_ids":["usr_3"]`, users, []string{"Blocked users CI (Service account) usr_3"}, nil},
 		"same address, no name":   {`"same_address_as":"usr_9"`, users, []string{"Same address as usr_9"}, nil},
 		"a name that looks so":    {`"display_name":"usr_2","member_groups":["usr_1"]`, users, []string{"Display name usr_2 Member groups usr_1"}, []string{"Rob", "Jane"}},

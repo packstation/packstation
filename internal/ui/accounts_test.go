@@ -280,7 +280,7 @@ func TestChangeAccount(t *testing.T) {
 func TestGiveRoleToThisUser(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, itsAccess: noRoles})
 	page := ask(h, "GET", "/access/new?user=usr_1").Body.String()
-	has(t, "account", page, `value="user" checked`, `<li data-title="ci" data-mark="Service account" data-service>`, `Service account</span>`)
+	has(t, "account", page, `value="user" checked`, `<li data-title="ci" data-full="ci (Service account)" data-service>`, `Service account</span>`)
 	hasNot(t, "account", page, `value="releaser" checked`)
 	if w := ask(h, "GET", "/access/new?user=usr_3"); w.Code != http.StatusNotFound {
 		t.Errorf("unknown: %d", w.Code)
@@ -292,7 +292,7 @@ func TestEditAccount(t *testing.T) {
 	saved := "200 " + acc("usr_1", "ci", "")
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", `,"description":"Nightly"`), listIssued: noGrants, itsAccess: noRoles})
 	page := ask(h, "GET", accountPath+"/edit").Body.String()
-	has(t, "form", page, `<h2 id="question-h">Edit ci</h2>`, `data-from="edit"`, `action="/access/accounts/usr_1/edit"`, `value="Nightly"`, `<li data-title="ops">`, `<li data-title="Ada[U&#43;202E]">`, "They cannot release what this account uploads.</span>", ">Save</button>")
+	has(t, "form", page, `<h2 id="question-h">Edit ci</h2>`, `data-from="edit"`, `action="/access/accounts/usr_1/edit"`, `value="Nightly"`, `<li data-title="ops" data-full="ops">`, `<li data-title="Ada[U&#43;202E]" data-full="Ada[U&#43;202E]">`, "They cannot release what this account uploads.</span>", ">Save</button>")
 	hasNot(t, "form", page, `name="name"`, `name="role"`)
 
 	for name, tt := range map[string]struct {

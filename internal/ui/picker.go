@@ -22,12 +22,13 @@ type entry struct {
 	Exact  bool   `json:"exact,omitempty"` // it was typed and is not known
 	Kind   string `json:"kind,omitempty"`  // where groups and users are mixed, and of the own groups
 
-	// Only where uploaders choose. They get no email addresses.
 	Username string `json:"username,omitempty"`
-	Raw      string `json:"raw,omitempty"` // the name, if the title shows hidden characters of it
-	Called   string `json:"-"`             // the name of the person who asks, whose title is "Me"
-	Login    string `json:"-"`             // the username of the person who asks, which is not shown
-	Twin     bool   `json:"-"`             // nothing tells this user from another one, so nobody can choose them
+
+	// Only where uploaders choose. They get no email addresses.
+	Raw    string `json:"raw,omitempty"` // the name, if the title shows hidden characters of it
+	Called string `json:"-"`             // the name of the person who asks, whose title is "Me"
+	Login  string `json:"-"`             // the username of the person who asks, which is not shown
+	Twin   bool   `json:"-"`             // nothing tells this user from another one, so nobody can choose them
 }
 
 // Value is the entry as the form sends it.
@@ -43,10 +44,15 @@ func (e entry) Name() string {
 	if e.Group && e.ID != e.Title {
 		return visible(e.ID)
 	}
-	if strings.EqualFold(e.Username, e.Title) {
-		return ""
+	return person{Name: e.Title, Username: e.Username}.Login()
+}
+
+// Full is the name for a sentence.
+func (e entry) Full() string {
+	if e.Group {
+		return e.Title
 	}
-	return visible(e.Username)
+	return e.Source.full(e.Title, e.Name())
 }
 
 // picker is a search box for groups or users. Its options come from the page /access/find.
@@ -193,7 +199,7 @@ func (v *visit) findAgain(e entry) (*entry, error) {
 	return nil, nil
 }
 
-// entry is p as an uploader sees them.
+// entry is p in a search box. Only who can read the address adds it.
 func (p person) entry() entry {
 	e := entry{ID: p.ID, Title: visible(p.Name), Source: p.Source, Username: p.Username}
 	if e.Title != p.Name {
@@ -206,7 +212,7 @@ const mostFound = 10 // users that the API returns to somebody who can only uplo
 
 // findPeople searches users for an uploader, by name and username. It never reads an email address, so none can get into the page.
 func (v *visit) findPeople(text string) (found []entry, more bool, err error) {
-	if len([]rune(text)) < 2 {
+	if n := len([]rune(text)); n < 2 || n > 255 { // the API takes no other
 		return nil, false, nil
 	}
 	var users struct {
@@ -343,7 +349,9 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 			}
 			more = more || users.Next != nil
 			for _, p := range users.Items {
-				found = append(found, entry{ID: p.ID, Title: visible(p.Name), Email: visible(p.Email), Source: p.Source})
+				e := p.entry()
+				e.Email = visible(p.Email)
+				found = append(found, e)
 			}
 		}
 	}

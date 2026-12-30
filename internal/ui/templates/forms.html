@@ -41,15 +41,17 @@
 {{define "for-everyone"}}{{if .ForEveryone}}<tr{{with .Everyone}} id="{{.ID}}"{{end}}>{{with .Everyone}}{{template "grant" .}}{{else}}<td><span class="who">{{template "icon" "group"}}<span><span class="name">Everyone</span><small>Off</small></span></span></td><td></td><td></td>{{end}}</tr>
 {{end}}{{end}}
 
-{{define "grant"}}<td><span class="who">{{if .User}}{{template "icon" "person"}}{{else}}{{template "icon" "group"}}{{end}}<span>{{if .Address}}<a class="name" href="{{.Address}}">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}{{template "mark" .User}}{{with .Value}}<small class="value">{{.}}</small>{{end}}{{with .From}}<small>Uploads from {{.}}</small>{{end}}{{if .Blocked}}<small><span class="state t-stop">{{template "icon" "slash"}}Blocked</span></small>{{end}}</span></span></td>
+{{define "grant"}}<td><span class="who">{{if .User}}{{template "icon" "person"}}{{else}}{{template "icon" "group"}}{{end}}<span>{{if .Address}}<a class="name" href="{{.Address}}">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}{{template "mark" .User}}{{with .User}}{{template "login" .}}{{end}}{{with .Value}}<small class="value">{{.}}</small>{{end}}{{with .From}}<small>Uploads from {{.}}</small>{{end}}{{if .Blocked}}<small><span class="state t-stop">{{template "icon" "slash"}}Blocked</span></small>{{end}}</span></span></td>
 <td data-label="Last day"{{if not .ExpiresAt}} class="usual"{{end}}>{{template "last-day" .}}</td>
-<td data-label="Assigned by"><span>{{with .CreatedBy}}{{visible .Name}}{{template "mark" .}}{{else}}Packstation CLI{{end}}<small>{{day .CreatedAt}}</small></span></td>{{end}}
+<td data-label="Assigned by"><span>{{with .CreatedBy}}{{visible .Name}}{{template "mark" .}}{{template "login" .}}{{else}}Packstation CLI{{end}}<small>{{day .CreatedAt}}</small></span></td>{{end}}
+
+{{define "holder"}}{{if .User}}{{template "person" .User}}{{else}}{{.Name}}{{end}}{{end}}
 
 {{define "revokes"}}Revoke {{.RoleName}} from {{if .User}}{{.User.Full}}{{else}}{{.Name}}{{end}}{{with .From}}, uploads from {{.}}{{end}}{{end}}
 
 {{define "ask-revoke"}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.ID}}"><form class="stack" method="post" action="/access/grants/{{.ID}}/revoke">
 <h2 id="question-h">Revoke this role?</h2>
-<p><strong class="name">{{.Name}}</strong>{{template "mark" .User}}{{with .Value}}<br><span class="value">{{.}}</span>{{end}}<br>{{.Is.Name}}{{template "mark" .Is}}{{with .From}}, uploads from {{.}}{{end}}{{with .ExpiresAt}}<br>{{if $.Expired}}Expired{{else}}Until{{end}} {{until .}}{{end}}</p>
+<p><strong class="name">{{template "holder" .}}</strong>{{with .Value}}<br><span class="value">{{.}}</span>{{end}}<br>{{.Is.Name}}{{template "mark" .Is}}{{with .From}}, uploads from {{.}}{{end}}{{with .ExpiresAt}}<br>{{if $.Expired}}Expired{{else}}Until{{end}} {{until .}}{{end}}</p>
 {{if .LastAdmin}}<div class="notice t-stop">{{template "icon" "warn"}}<div><strong>This is the last admin</strong><p>Only a command on the host can give the role back</p></div></div>{{end}}
 {{if .Mine}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>You lose this role too</strong></div></div>{{end}}
 {{if ne .Back "/access"}}<input type="hidden" name="user" value="{{.User.ID}}">{{end}}
@@ -64,11 +66,11 @@
 <td class="end">{{if .User}}<a data-asks class="btn away" href="{{.Address}}?revoke={{.ID}}" aria-label="{{template "revokes" .}}" title="{{template "revokes" .}}">{{template "icon" "bin"}}</a>{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="muted">None</p>{{end}}</section>{{end}}
 
-{{define "accounts-of"}}{{range $i, $o := .}}{{if $i}}, {{end}}<a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{end}}{{end}}
+{{define "accounts-of"}}{{range $i, $o := .}}{{if $i}}, {{end}}<a href="/access/users/{{.ID}}">{{visible .Name}}{{with .Login}} ({{.}}){{end}}</a>{{template "mark" .}}{{end}}{{end}}
 
 {{define "about"}}<section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts">{{with .Email}}<div><dt>Email</dt><dd>{{visible .}}</dd></div>{{end}}
 {{with .Earlier}}<div><dt>Earlier addresses</dt><dd>{{range .}}<span class="line">{{visible .}}</span>{{end}}</dd></div>{{end}}
-{{with .Others}}<div><dt>Same email address</dt><dd>{{range .}}<span class="line"><a class="name" href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}</span>{{end}}{{if $.More}}<span class="line">and more</span>{{end}}<small>No account can release what another one uploads</small></dd></div>{{end}}
+{{with .Others}}<div><dt>Same email address</dt><dd>{{range .}}<span class="line"><a class="name" href="/access/users/{{.ID}}">{{visible .Name}}{{with .Login}} ({{.}}){{end}}</a>{{template "mark" .}}</span>{{end}}{{if $.More}}<span class="line">and more</span>{{end}}<small>No account can release what another one uploads</small></dd></div>{{end}}
 <div><dt>Groups</dt><dd>{{range .Named}}{{if .Address}}<a class="line name" href="{{.Address}}">{{.Title}}</a>{{else}}<span class="line">{{.Title}}</span>{{end}}{{else}}<span class="muted">None</span>{{end}}{{with .GroupsAt}}<small>{{if $.Looked}}Directory{{else}}Single sign-on{{end}} groups as of {{until .}}</small>{{end}}</dd></div>
 <div><dt>Last used</dt><dd>{{with .LastUsed}}{{at .}}{{else}}<span class="muted">Never</span>{{end}}</dd></div></dl>{{with .Events}}<a href="{{.}}">Show in Audit</a>{{end}}</section>{{end}}
 

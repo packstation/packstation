@@ -515,11 +515,8 @@ func (a *audience) names(f file, mine bool) string {
 		names = append(names, g.title())
 	}
 	for _, p := range a.Users {
-		name := visible(p.Name)
-		if tells := slices.DeleteFunc([]string{p.Source.Mark, visible(cmp.Or(p.Email, p.Username))}, func(s string) bool { return s == "" }); len(tells) > 0 {
-			name += " (" + strings.Join(tells, ", ") + ")"
-		}
-		names = append(names, name)
+		p.Username = cmp.Or(p.Username, p.Email) // who releases can read the address
+		names = append(names, p.Full())
 	}
 	if a.Others > 0 {
 		names = append(names, a.others())

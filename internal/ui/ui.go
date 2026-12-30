@@ -283,6 +283,7 @@ type visit struct {
 type me struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
+	Username    string   `json:"username"`
 	Source      source   `json:"source"`
 	Groups      []group  `json:"groups"`
 	OtherGroups int      `json:"other_groups"` // of the directory, that no admin has added
@@ -291,6 +292,8 @@ type me struct {
 	Restoring   bool     `json:"restoring"` // restore mode is on
 	SignIn      bool     `json:"sign_in_problem"`
 }
+
+func (m *me) Login() string { return person{Name: m.Name, Username: m.Username}.Login() }
 
 func (m *me) can(permission string) bool { return m.need(permission) == nil }
 

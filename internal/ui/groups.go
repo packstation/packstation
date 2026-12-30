@@ -446,7 +446,7 @@ func (u *ui) addMember(v *visit) error {
 		if who.Group {
 			kind = "group"
 		}
-		parts = append(parts, part{who.Source.full(who.Title), func() error { return v.addTo(g, map[string]string{kind: who.ID}) }})
+		parts = append(parts, part{who.Full(), func() error { return v.addTo(g, map[string]string{kind: who.ID}) }})
 	}
 	saved, err := saveAll(parts)
 	if err == nil && len(saved.Saved) > 0 {

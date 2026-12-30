@@ -14,14 +14,14 @@
   </div></details>
 </form>{{end}}
 {{if .People}}<h2>Several people match</h2>
-<ul class="choose">{{range .People}}<li><a href="{{.Link}}">{{visible .Name}}</a>{{template "mark" .}}{{with .Email}}<small>{{visible .}}</small>{{end}}</li>{{end}}</ul>
+<ul class="choose">{{range .People}}<li><a href="{{.Link}}">{{visible .Name}}</a>{{template "mark" .}}{{template "login-or-email" .}}</li>{{end}}</ul>
 {{if .MorePeople}}<p class="help">There are more. Enter more of the name.</p>{{end}}
 {{else if not .Days}}<div class="blank"><h2>Nothing found</h2></div>
 {{else}}<table class="table rows"><caption class="vh">Events, newest first</caption>
 <thead><tr><th scope="col" class="w-wait">Time</th><th scope="col" class="w-mid">Who</th><th scope="col"{{if not .OneFile}} class="w-mid"{{end}}>Action</th>{{if not .OneFile}}<th scope="col">File or setting</th>{{end}}</tr></thead>
 {{range $i, $day := .Days}}<tbody><tr class="group"><th colspan="{{if $.Page.OneFile}}3{{else}}4{{end}}" scope="rowgroup">{{.Name}}{{if not $i}}<small>Times in {{$.Page.Zone}}</small>{{end}}</th></tr>
 {{range .Events}}<tr id="{{.ID}}"{{if .Open}} class="opened"{{end}}><td><a class="row-link value" href="{{.Link}}" aria-expanded="{{.Open}}">{{clock .Time}}{{template "icon" "down"}}</a></td>
-<td data-label="Who"><span>{{.Who}}{{with .Kind}}<small>{{.}}</small>{{end}}</span></td>
+<td data-label="Who"><span>{{.Who}}{{template "login" .}}{{with .Kind}}<small>{{.}}</small>{{end}}</span></td>
 <td data-label="Action"><span>{{if eq .Result "refused"}}<span class="state t-stop">{{template "icon" "slash"}}{{.What}}</span>{{else if eq .Result "failed"}}<span class="state t-stop">{{template "icon" "alert"}}{{.What}}</span>{{else}}{{.What}}{{end}}{{if $.Page.OneFile}}{{with .Reason}}<small>{{visible .}}</small>{{end}}{{end}}</span></td>
 {{if not $.Page.OneFile}}<td{{if or .Filename .Setting .Reason}} data-label="{{if .Filename}}File{{else if .Setting}}Setting{{else}}Note{{end}}"{{end}}><span>{{if .Filename}}{{if and $.Page.Opens .SubmissionID}}<a class="fn above" href="{{.File}}"><bdi>{{visible .Filename}}</bdi></a>{{else}}<span class="fn"><bdi>{{visible .Filename}}</bdi></span>{{end}}{{else}}{{visible .Setting}}{{end}}{{with .Reason}}<small>{{visible .}}</small>{{end}}</span></td>{{end}}</tr>
 {{if .Open}}<tr class="event"><td colspan="{{if $.Page.OneFile}}3{{else}}4{{end}}"><dl class="facts">

@@ -10,7 +10,7 @@
 <textarea name="start" hidden>
 {{.Start}}</textarea><input type="hidden" name="base" value="{{.Now.Version}}">
 {{- with .Effect}}<input type="hidden" name="previewed" value="{{$.Page.Print}}">{{range .Counts}}{{with .Tone}}<input type="hidden" name="seen.{{.}}" value="{{$.Page.Seen .}}">{{end}}{{end}}{{if .NoMalware}}<input type="hidden" name="seen.malware" value="yes">{{end}}{{end}}</form>
-<div class="stack">{{if .Overtaken}}<section class="stack" aria-label="Policy in force"><p class="muted">{{.Now.Version}}, saved{{with .Now.SavedBy}} by {{visible .Name}}{{template "mark" .}}{{end}} on <span class="value">{{.Now.Saved}}</span></p>
+<div class="stack">{{if .Overtaken}}<section class="stack" aria-label="Policy in force"><p class="muted">{{.Now.Version}}, saved{{with .Now.SavedBy}} by {{template "person" .}}{{end}} on <span class="value">{{.Now.Saved}}</span></p>
 <pre class="code" tabindex="0" aria-label="{{.Now.Version}}">{{range .Theirs}}{{if eq .Change "new"}}<ins>{{visible .Text}}</ins>{{else if eq .Change "gone"}}<del>{{visible .Text}}</del>{{else}}{{visible .Text}}{{end}}
 {{end}}</pre></section>{{end}}
 <section class="panel" aria-labelledby="waiting"><h2 id="waiting">Waiting files</h2>

@@ -367,7 +367,7 @@ If the test shows `previous_directory_group`, the user is in a group that belong
 
 ## Local users
 
-Local users sign in with a username and a password, then with a code from an authenticator app. Use them for external partners, or to run Packstation without an identity provider. They are turned off by default.
+Local users sign in with a username and a password, then with a code from an authenticator app. Use them for external partners, or to run Packstation without an identity provider. They are turned off by default. External partners who can upload files can also [find your users and groups](uploads.md#find-users-and-groups).
 
 If an identity provider is configured too, the sign-in page has both: a button for each provider and a form for local users. With an [LDAP directory](#ldap), users select the directory or **Local user** above the form.
 

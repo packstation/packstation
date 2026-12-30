@@ -20,8 +20,8 @@
 {{if .Releases}}{{template "zone"}}<table class="table rows"><caption class="vh">Paused releases, newest first</caption>
 <thead><tr><th scope="col" class="w-file">File</th><th scope="col">Uploaded by</th><th scope="col">Released by</th><th scope="col">For</th><th scope="col">Until</th></tr></thead><tbody>
 {{range .Releases}}<tr><td><a class="row-link" href="{{.File}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a><small class="value">{{.Size}}</small></td>
-<td data-label="Uploaded by"><span>{{if eq .Uploader.ID $.Me.ID}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{end}}</span></td>
-<td data-label="Released by"><span>{{with .By}}{{if eq .ID $.Me.ID}}You{{else}}{{visible .Name}}{{template "mark" .}}{{end}}{{else}}Policy{{end}}<small class="value">{{at .At}}</small></span></td>
+<td data-label="Uploaded by"><span>{{if eq .Uploader.ID $.Me.ID}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{template "login" .Uploader}}{{end}}</span></td>
+<td data-label="Released by"><span>{{with .By}}{{if eq .ID $.Me.ID}}You{{else}}{{visible .Name}}{{template "mark" .}}{{template "login" .}}{{end}}{{else}}Policy{{end}}<small class="value">{{at .At}}</small></span></td>
 <td data-label="For"><span>{{.For}}</span></td><td data-label="Until"><span>{{until .Ends}}</span></td></tr>
 {{end}}</tbody></table>
 {{else if .Files}}{{if .Tab.All}}{{template "zone"}}{{end}}<table class="table rows" data-live><caption class="vh">{{.Tab.Name}}, {{if .Tab.Waiting}}oldest{{else}}newest{{end}} upload first</caption>
@@ -38,4 +38,4 @@
 {{if or .Older .Newest}}<p class="foot">{{if .Newest}}<a class="btn" href="{{.Newest}}">{{if .Tab.Waiting}}Oldest{{else}}Newest{{end}} files</a>{{end}}{{if .Older}}<a class="btn older" href="{{.Older}}">{{if .Tab.Waiting}}Newer{{else}}Older{{end}} files</a>{{end}}</p>{{end}}{{end}}{{end}}
 
 {{define "requested"}}<td data-label="Requested for"><span>{{with .For}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</span></td>{{end}}
-{{define "uploader"}}<td data-label="Uploaded by"><span>{{if .You}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{with .From}}<small>{{.}}</small>{{end}}{{end}}{{with .Why}}<small class="not-you">{{template "says" .}}</small>{{end}}</span></td>{{end}}
+{{define "uploader"}}<td data-label="Uploaded by"><span>{{if .You}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{template "login" .Uploader}}{{with .From}}<small>{{.}}</small>{{end}}{{end}}{{with .Why}}<small class="not-you">{{template "says" .}}</small>{{end}}</span></td>{{end}}

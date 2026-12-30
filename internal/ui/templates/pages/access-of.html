@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access/users">{{template "icon" "back"}}Users</a>
-<div class="page-head"><h1>{{visible .Name}}{{template "mark" .}}</h1>
+<div class="page-head"><div><h1>{{visible .Name}}{{template "mark" .}}</h1>{{with .Login}}<p class="value muted">{{.}}</p>{{end}}</div>
 <div class="row"><a class="btn btn-primary" href="/access/new?user={{.ID}}">Assign Role</a><a class="btn" href="{{.Address}}/groups">Add to Group</a>{{template "block-or-not" .}}</div></div>
 {{template "all-saved" .Access.Joined}}
 {{if .Blocked}}<div class="notice t-stop gap-under">{{template "icon" "slash"}}<div><strong>{{template "blocked" .}}</strong>{{with .Access.Usable}}<p>Responsible for {{template "usable" .}}. {{template "keep" .}}.</p>{{end}}</div></div>

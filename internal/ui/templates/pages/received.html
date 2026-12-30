@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/downloads">{{template "icon" "back"}}My Parcels</a>
 <header class="title"><h1><bdi>{{visible .Name}}</bdi></h1><dl class="meta"><div><dt class="vh">State</dt><dd>{{template "state" .Condition}}</dd></div>
-<div><dt>Uploaded by</dt><dd>{{visible .Uploader.Name}}{{template "mark" .Uploader}}</dd></div><div><dt>Size</dt><dd class="value">{{.Size}}</dd></div><div><dt>Times</dt><dd>{{zone}}</dd></div></dl></header>
+<div><dt>Uploaded by</dt><dd>{{template "person" .Uploader}}</dd></div><div><dt>Size</dt><dd class="value">{{.Size}}</dd></div><div><dt>Times</dt><dd>{{zone}}</dd></div></dl></header>
 <div class="note"><section class="request" aria-label="Release"><dl class="facts">
 {{- with .Revoked}}<div><dt>Revoked</dt><dd class="value">{{at .}}</dd></div>{{end}}{{with .Why}}<div><dt>Reason</dt><dd>{{visible .}}</dd></div>{{end}}
 {{- if eq .Status "expired"}}<div><dt>Expired</dt><dd class="value">{{at .Ends}}</dd></div>{{end}}<div><dt>Released</dt><dd class="value">{{at .Since}}</dd></div>

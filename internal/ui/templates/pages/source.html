@@ -39,13 +39,13 @@
 {{if .Reset}}<div class="notice t-ok" role="status">{{template "icon" "tick"}}<div><strong>Failed sign-ins reset</strong><p>After another wrong password, the sign-in page can still show the old waiting time</p></div></div>{{end}}
 {{if .Found}}{{template "found" .}}{{end}}{{end}}
 
-{{define "found"}}{{$page := .}}{{with .Found}}<section class="sub" aria-labelledby="found"><h2 id="found">{{visible $page.Who.Name}}</h2>
+{{define "found"}}{{$page := .}}{{with .Found}}<section class="sub" aria-labelledby="found"><h2 id="found">{{template "person" $page.Who}}</h2>
 {{with $page.Out}}<div class="notice t-wait">{{template "icon" "warn"}}<div>{{template "locked-out" .}}
 <form method="post" action="{{$page.Address}}"><input type="hidden" name="username" value="{{$page.Username}}"><button class="btn" id="reset" type="submit" name="ask" value="reset"{{if not $page.Ask}} data-opens="ask-reset"{{end}}>Reset</button></form></div></div>
 {{template "ask-reset" $page}}{{end}}
 {{if .OwnPolicy}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>A separate password policy applies to this user</strong><p>The directory can lock the account after fewer failed sign-ins</p></div></div>{{end}}
 <dl class="facts">{{if or .Problems (not $page.Out)}}<div><dt>State</dt><dd>{{range .Problems}}{{template "problem" .}}
-{{if eq . "blocked"}}{{with $page.Found.BlockedBy}}<small>Same email address as the blocked user <a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}</small>{{end}}
+{{if eq . "blocked"}}{{with $page.Found.BlockedBy}}<small>Same email address as the blocked user <a href="/access/users/{{.ID}}">{{visible .Name}}{{with .Login}} ({{.}}){{end}}</a>{{template "mark" .}}</small>{{end}}
 {{else if eq . "password_change_required"}}<small>Not possible in Packstation</small>
 {{else if eq . "directory_copy"}}<small>To keep all roles, run this on the host, then restart Packstation:</small>{{template "move" $page}}
 {{else if eq . "previous_directory_group"}}<small>{{visible $page.Found.Previous}}<br>Exclude it with <span class="value">groupBaseDn</span> or <span class="value">groupFilter</span> in the configuration file</small>{{end}}

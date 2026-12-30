@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"net/http"
 	"net/url"
 	"slices"
@@ -23,7 +24,6 @@ func (b blocking) OnHost() bool { return b.Blocked && b.BlockedBy == nil && b.Bl
 type localUser struct {
 	user
 	blocking
-	Username  string     `json:"username"`
 	State     string     `json:"state"`
 	SetupEnds *time.Time `json:"setup_code_expires_at"`
 	LastUsed  *time.Time `json:"last_used_at"`
@@ -65,7 +65,6 @@ type sameAddress struct {
 // listedUser is a user in a list, with everything an admin may know.
 type listedUser struct {
 	user
-	Username string     `json:"username"`
 	Blocked  bool       `json:"blocked"`
 	LastUsed *time.Time `json:"last_used_at"`
 	Grants   []grant    `json:"grants"`
@@ -391,7 +390,7 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 		a.Uses = append(a.Uses, use{Text: text, Link: g.Entry()})
 	}
 	if v.me.can("audit:read") {
-		a.Events = auditBy(id, a.User.Name)
+		a.Events = auditBy(id, cmp.Or(a.User.Username, a.User.Name))
 	}
 	if a.User.Source.ID != service && (a.Blocked || v.r.URL.Query().Has("block")) {
 		accounts, err := all[account](v, "/api/v1/service-accounts?responsible_user="+url.QueryEscape(id))

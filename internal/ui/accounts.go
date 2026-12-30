@@ -243,7 +243,7 @@ func (a account) responsible() []entry {
 		who = append(who, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group"})
 	}
 	for _, p := range a.Responsible.Users {
-		who = append(who, entry{ID: p.ID, Title: visible(p.Name), Source: p.Source})
+		who = append(who, p.entry())
 	}
 	return who
 }
