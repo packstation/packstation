@@ -19,6 +19,7 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/submission"
 	"github.com/packstation/packstation/internal/workflow"
 )
@@ -185,6 +186,9 @@ func TestListSubmissions(t *testing.T) { bothWays(t, testListSubmissions) }
 
 func testListSubmissions(t *testing.T) {
 	h, db := newUploads(t)
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return policy.Init(t.Context(), tx, operator) }); err != nil { // the counts of an admin need one
+		t.Fatal(err)
+	}
 	a1, a2, e1 := create(t, h, "ada:staff", "Alpha 1.pdf"), create(t, h, "ada:staff", "alpha_2.pdf"), create(t, h, "eve:staff", "beta%.pdf")
 	digest := strings.Repeat("ab", 32)
 	if _, err := db.Exec(t.Context(), "INSERT INTO objects (id, submission_id, digest, bytes, storage_key) VALUES ('obj_1', $1, $2, 5, 'k')", a2, digest); err != nil {

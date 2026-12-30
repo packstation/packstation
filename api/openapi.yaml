@@ -1900,6 +1900,13 @@ paths:
                     type: integer
                     minimum: 0
                     description: The releases with the status `paused` that you can list. With `releasable`, only those of files that your roles let you release. `include_own` and `max` change nothing here.
+                  scanners_not_ready:
+                    type: array
+                    description: >-
+                      The scanners that the policy requires and that no worker in contact has ready, for example because its signatures are too old. New uploads wait for
+                      them. Only with `components:manage`, otherwise this field is missing. The parameters change nothing here.
+                    items: {type: string}
+                    examples: [[clamav]]
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
