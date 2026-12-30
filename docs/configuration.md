@@ -354,7 +354,22 @@ These settings are for `packstation worker`. The worker reads only these setting
 | `worker.dir` | `PACKSTATION_WORKER_DIR` | | Directory for the certificate. It contains a private key. |
 | `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN` | | Join token. Needed for the first start, and to join again. |
 | `worker.clamav` | `PACKSTATION_WORKER_CLAMAV` | | Address of ClamAV, for example `tcp://127.0.0.1:3310` or `unix:///run/clamav/clamd.sock` |
+| `worker.scanners` | `PACKSTATION_WORKER_SCANNERS` | | Your own scanner instead of ClamAV. See below. |
 | `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `1` | Files to scan at the same time, from 1 to 8. ClamAV needs more memory for more files. See [Files at the same time](workers.md#files-at-the-same-time). |
+
+`worker.scanners` is a list. It can only have one entry, and not together with `worker.clamav`: run one worker for each scanner.
+
+```yaml
+worker:
+  scanners:
+    - name: acme
+      url: http://127.0.0.1:8000
+```
+
+- `name` is the name of the scanner, as registered and in the policy.
+- `url` is its address. The scanner implements [api/scanner.yaml](../api/scanner.yaml).
+
+As a variable: `PACKSTATION_WORKER_SCANNERS=acme=http://127.0.0.1:8000`.
 
 ## Health checks
 

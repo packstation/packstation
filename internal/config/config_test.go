@@ -82,6 +82,23 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "worker with its own scanner",
+			file: "worker: {scanners: [{name: a, url: \"http://a:8000\"}]}\n",
+			want: Config{
+				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"},
+				Worker: Worker{Scanners: []Scanner{{"a", "http://a:8000"}}, Parallel: 1},
+			},
+		},
+		{
+			name: "worker with scanners in the environment",
+			file: "worker: {scanners: [{name: old, url: \"http://old:8000\"}]}\n",
+			env:  map[string]string{"PACKSTATION_WORKER_SCANNERS": "acme=http://acme:8000, b=http://b:8000,"},
+			want: Config{
+				Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"},
+				Worker: Worker{Scanners: []Scanner{{"acme", "http://acme:8000"}, {"b", "http://b:8000"}}, Parallel: 1},
+			},
+		},
+		{
 			name: "metrics",
 			file: "metrics: {listen: \"10.0.0.1:9090\"}\n",
 			env:  map[string]string{"PACKSTATION_METRICS_LISTEN": "10.0.0.2:9090"},
@@ -89,6 +106,7 @@ func TestLoad(t *testing.T) {
 		},
 		{name: "metrics without a port", file: "metrics: {listen: localhost}\n", wantErr: "metrics.listen"},
 		{name: "a time without a unit", env: map[string]string{"PACKSTATION_JOBS_MAX_SCAN_TIME": "60"}, wantErr: "PACKSTATION_JOBS_MAX_SCAN_TIME"},
+		{name: "scanner without a name", env: map[string]string{"PACKSTATION_WORKER_SCANNERS": "http://acme:8000"}, wantErr: "PACKSTATION_WORKER_SCANNERS"},
 		{name: "no number", env: map[string]string{"PACKSTATION_JOBS_ATTEMPTS": "x"}, wantErr: "PACKSTATION_JOBS_ATTEMPTS"},
 		{name: "no number of bytes", env: map[string]string{"PACKSTATION_UPLOADS_MAX_BYTES": "2 GB"}, wantErr: "PACKSTATION_UPLOADS_MAX_BYTES"},
 		{name: "bad switch in the environment", env: map[string]string{"PACKSTATION_RELEASE_S3_ALLOW_HTTP": "maybe"}, wantErr: "PACKSTATION_RELEASE_S3_ALLOW_HTTP"},
@@ -616,12 +634,19 @@ func TestPublicURL(t *testing.T) {
 
 func TestCheckWorker(t *testing.T) {
 	good := Config{Worker: Worker{URL: "https://a", Dir: "/d", ClamAV: "tcp://c:3310", Parallel: 1}}
-	if err := good.CheckWorker(); err != nil {
-		t.Error(err)
+	own := Config{Worker: Worker{URL: "https://a", Dir: "/d", Scanners: []Scanner{{"acme", "http://s:8000"}}, Parallel: 1}}
+	for _, c := range []Config{good, own} {
+		if err := c.CheckWorker(); err != nil {
+			t.Error(err)
+		}
 	}
 	for name, change := range map[string]func(*Worker){
 		"worker: url": func(w *Worker) { w.URL = "" }, "worker: url, dir": func(w *Worker) { w.Dir = "" }, "worker: url, dir and clamav": func(w *Worker) { w.ClamAV = "" },
-		"worker.parallel": func(w *Worker) { w.Parallel = 0 }, "worker.parallel must be": func(w *Worker) { w.Parallel = 9 },
+		"set worker.clamav or worker.scanners, not both": func(w *Worker) { w.Scanners = []Scanner{{"acme", "http://s:8000"}} },
+		"worker.scanners: a worker can only have one":    func(w *Worker) { w.ClamAV, w.Scanners = "", []Scanner{{"a", "http://a:8000"}, {"b", "http://b:8000"}} },
+		"worker.scanners: name":                          func(w *Worker) { w.ClamAV, w.Scanners = "", []Scanner{{"", "http://s:8000"}} },
+		"worker.scanners: name and url":                  func(w *Worker) { w.ClamAV, w.Scanners = "", []Scanner{{"acme", ""}} },
+		"worker.parallel":                                func(w *Worker) { w.Parallel = 0 }, "worker.parallel must be": func(w *Worker) { w.Parallel = 9 },
 	} {
 		c := good
 		change(&c.Worker)

@@ -208,7 +208,11 @@ func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error)
 		return version, w.testErr
 	}
 	w.tested, w.checked = versions, time.Now()
-	w.Log.Info("the scanner works", "version", version.Engine, "signatures", version.Signatures, "signature_time", version.SignatureTime)
+	log := w.Log.With("version", version.Engine, "signatures", version.Signatures)
+	if !version.SignatureTime.IsZero() {
+		log = log.With("signature_time", version.SignatureTime)
+	}
+	log.Info("the scanner works")
 	return version, nil
 }
 
@@ -460,7 +464,10 @@ func (w *Worker) send(ctx context.Context, path string, j job, version scanner.V
 	if len(r.Findings) > 0 {
 		findings := make([]map[string]string, len(r.Findings))
 		for i, name := range r.Findings {
-			findings[i] = map[string]string{"code": name[:min(len(name), maxName)]}
+			if c := []rune(name); len(c) > maxName {
+				name = string(c[:maxName])
+			}
+			findings[i] = map[string]string{"code": name}
 		}
 		body["findings"] = findings
 	}

@@ -13,7 +13,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/packstation/packstation/internal/clamav"
+	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/config"
+	"github.com/packstation/packstation/internal/httpscanner"
 	"github.com/packstation/packstation/internal/link"
 	"github.com/packstation/packstation/internal/metrics"
 	"github.com/packstation/packstation/internal/server"
@@ -25,7 +27,7 @@ func newWorkerCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "worker",
 		Short: "scan files for Central Packstation",
-		Long:  "Scan files for Central Packstation with ClamAV. Register the worker there first, and start this command with its join token.",
+		Long:  "Scan files for Central Packstation with ClamAV or your own scanner. Register the worker there first, and start this command with its join token.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := config.Load(path, os.LookupEnv)
@@ -39,14 +41,33 @@ func newWorkerCommand() *cobra.Command {
 	return cmd
 }
 
+func newEngine(c config.Worker) (worker.Engine, error) {
+	if c.ClamAV != "" {
+		engine, err := clamav.New(c.ClamAV)
+		if err != nil {
+			return nil, fmt.Errorf("worker.clamav: %w", err)
+		}
+		return engine, nil
+	}
+	own := c.Scanners[0]
+	if !component.ValidName(own.Name) || own.Name == "clamav" { // its results would count as those of ClamAV
+		return nil, fmt.Errorf("worker.scanners: the name %q must have up to 64 lower case letters, digits, dots, hyphens and underscores, and cannot be clamav", own.Name)
+	}
+	engine, err := httpscanner.New(own.Name, own.URL)
+	if err != nil {
+		return nil, fmt.Errorf("worker.scanners: the url %w", err)
+	}
+	return engine, nil
+}
+
 func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err := cfg.CheckWorker(); err != nil {
 		return err
 	}
 	c := cfg.Worker
-	engine, err := clamav.New(c.ClamAV)
+	engine, err := newEngine(c)
 	if err != nil {
-		return fmt.Errorf("worker.clamav: %w", err)
+		return err
 	}
 	var measured net.Listener
 	if cfg.Metrics.Listen != "" {
