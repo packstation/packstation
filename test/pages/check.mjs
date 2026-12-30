@@ -371,8 +371,9 @@ const told = async (path) => {
 
 await signIn('ada');
 for (const path of ['/access/new', '/access/groups?add', '/access/users/new', '/access/accounts/new', '/workers/new']) await send('ada', path); // mistakes
+await send('ada', '/workers/new', { scanner: 'custom' });
 await save('/access/groups?add', { name: 'night-shift', display_name: 'Night shift' });
-await save('/workers/new', { name: 'scan-5', scanners: 'clamav' }); // shows the join token
+await save('/workers/new', { name: 'scan-5' }); // shows the join token
 await save('/access/users/new', { username: 'lena', name: 'Lena Local' }); // shows the setup code
 const code = await run(`document.getElementById('secret').textContent`);
 await save('/access/accounts/new', { name: 'build-server', responsible: 'research' });

@@ -112,22 +112,28 @@ func TestWorkerQuestions(t *testing.T) {
 func TestAddWorker(t *testing.T) {
 	const added = `201 {"id":"cmp_1","name":"scanner-1","state":"waiting","join_token":{"value":"` + joinValue + `","expires_at":"2026-12-28T13:00:00Z"}}`
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: noGrants})
-	has(t, "form", ask(h, "GET", "/workers/new").Body.String(), `action="/workers/new"`, `value="clamav"`)
+	has(t, "form", ask(h, "GET", "/workers/new").Body.String(), `action="/workers/new"`, `<option value="clamav" selected>ClamAV</option><option value="custom">Custom</option>`)
 
 	for name, tt := range map[string]struct {
 		form, answer, sent string
 		status             int
 		says               string
 	}{
-		"one":         {"name=+scanner-1+&scanners=clamav", added, `{"kind":"worker","name":"scanner-1","scanners":["clamav"]}`, 200, "Join token for scanner-1 " + joinValue + " Works once, until 28 Dec 2026, 14:00 CET. Not shown again."},
-		"more":        {"name=a&scanners=clamav,+yara,,clamav,", added, `{"kind":"worker","name":"a","scanners":["clamav","yara"]}`, 200, joinValue},
-		"empty":       {"scanners=+,", "", "", 422, "Add a worker Name Enter a name Scanners As in the policy, separated by commas. Cannot be changed later. Enter a scanner"},
-		"taken":       {"name=a&scanners=clamav", `409 {"code":"already_exists"}`, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 409, "This name is taken"},
-		"bad name":    {"name=A&scanners=clamav", fmt.Sprintf(invalid, "name", "Use a-z."), `{"kind":"worker","name":"A","scanners":["clamav"]}`, 422, "Use a-z."},
-		"bad scanner": {"name=a&scanners=clamav,Clam+AV", fmt.Sprintf(invalid, "scanners[1]", "Use a-z."), `{"kind":"worker","name":"a","scanners":["clamav","Clam AV"]}`, 422, "Not a scanner name: &#34;Clam AV&#34;"},
-		"too many":    {"name=a&scanners=clamav", fmt.Sprintf(invalid, "scanners", "Name 1 to 20 scanners."), `{"kind":"worker","name":"a","scanners":["clamav"]}`, 422, "Name 1 to 20 scanners."},
-		"off":         {"name=a&scanners=clamav", `409 {"code":"internal_port_off","message":"Set internal.listen and keysDir."}`, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 409, "Nothing was changed Set internal.listen and keysDir."},
-		"no rights":   {"name=a&scanners=clamav", "403 " + refused, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 403, "No access"},
+		"one":         {"name=+scanner-1+&scanner=clamav&custom=", added, `{"kind":"worker","name":"scanner-1","scanners":["clamav"]}`, 200, "Join token for scanner-1 " + joinValue + " Works once, until 28 Dec 2026, 14:00 CET. Not shown again."},
+		"custom":      {"name=a&scanner=custom&custom=+yara+", added, `{"kind":"worker","name":"a","scanners":["yara"]}`, 200, joinValue},
+		"not custom":  {"name=a&scanner=clamav&custom=yara", added, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 200, joinValue},
+		"empty":       {"scanner=clamav", "", "", 422, "Add a worker Name Enter a name Scanner ClamAV Custom Cannot be changed later Name of the scanner As in the policy Get join token"},
+		"no name":     {"name=a&scanner=custom&custom=+", "", "", 422, "As in the policy Enter the name of the scanner Get join token"},
+		"known":       {"name=a&scanner=custom&custom=clamav", "", "", 422, "As in the policy ClamAV is in the list above Get join token"},
+		"known, name": {"name=a&scanner=custom&custom=ClamAV", "", "", 422, "As in the policy ClamAV is in the list above Get join token"},
+		"no scanner":  {"name=a", "", "", 422, "Cannot be changed later Choose a scanner Name of the scanner"},
+		"not in it":   {"name=a&scanner=yara", "", "", 422, "Cannot be changed later Choose a scanner Name of the scanner"},
+		"taken":       {"name=a&scanner=clamav", `409 {"code":"already_exists"}`, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 409, "This name is taken"},
+		"bad name":    {"name=A&scanner=clamav", fmt.Sprintf(invalid, "name", "Use a-z."), `{"kind":"worker","name":"A","scanners":["clamav"]}`, 422, "Name Use a-z. Scanner"},
+		"bad scanner": {"name=a&scanner=custom&custom=yara,Clam+AV", fmt.Sprintf(invalid, "scanners[0]", "Use a-z."), `{"kind":"worker","name":"a","scanners":["yara,Clam AV"]}`, 422, "As in the policy Use a-z. Get join token"},
+		"refused":     {"name=a&scanner=clamav", fmt.Sprintf(invalid, "scanners", "Name 1 to 20 scanners."), `{"kind":"worker","name":"a","scanners":["clamav"]}`, 422, "Cannot be changed later Name 1 to 20 scanners. Name of the scanner"},
+		"off":         {"name=a&scanner=clamav", `409 {"code":"internal_port_off","message":"Set internal.listen and keysDir."}`, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 409, "Nothing was changed Set internal.listen and keysDir."},
+		"no rights":   {"name=a&scanner=clamav", "403 " + refused, `{"kind":"worker","name":"a","scanners":["clamav"]}`, 403, "No access"},
 	} {
 		h, f, log := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: grants(wrk("cmp_1", "scanner-1", "clamav", fresh+pending)), addWorker: tt.answer})
 		w := send(h, "/workers/new", values(t, tt.form))
@@ -145,6 +151,12 @@ func TestAddWorker(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestAddWorkerKeepsTheChoice(t *testing.T) {
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anOperator, listWorkers: noGrants})
+	has(t, "custom", send(h, "/workers/new", values(t, "scanner=custom&custom=yara")).Body.String(), `<option value="custom" selected>`, `name="custom" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" value="yara"`)
+	has(t, "ClamAV", send(h, "/workers/new", values(t, "scanner=clamav&custom=yara")).Body.String(), `<option value="clamav" selected>`, `value="yara"`)
 }
 
 func TestChangeWorker(t *testing.T) {
