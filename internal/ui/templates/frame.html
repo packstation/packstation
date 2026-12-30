@@ -31,7 +31,7 @@
 </html>
 {{end}}
 
-{{define "links"}}{{range .}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}{{end}}
+{{define "links"}}{{range .}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}{{if .Problem}}<span class="t-wait">{{template "icon" "warn"}}<span class="vh">, problem</span></span>{{end}}</a>{{end}}{{end}}
 
 {{define "sections"}}{{range .}}<div role="group" aria-label="{{.Name}}"><p class="nav-head">{{.Name}}</p>{{template "links" .Links}}</div>{{end}}{{end}}
 
@@ -83,6 +83,13 @@
 {{define "blocked"}}Blocked{{with .BlockedAt}} on {{day .}}{{end}}{{if .BlockedFor}}, same email address as {{with .BlockedFor}}<a href="/access/users/{{.ID}}">{{visible .Name}}</a>{{template "mark" .}}{{end}}{{else}} by {{with .BlockedBy}}{{visible .Name}}{{template "mark" .}}{{else}}a command on the host{{end}}{{end}}{{end}}
 
 {{define "block-or-not"}}{{if not .Blocked}}<a class="btn btn-stop" id="block" href="{{.Address}}?block">Block</a>{{else if not .OnHost}}<a class="btn" id="unblock" href="{{.Address}}?unblock">Unblock</a>{{end}}{{end}}
+
+{{define "locked-out"}}{{if .Never}}<strong>Too many failed sign-ins</strong><p>Sign-in is possible again {{if .OnADay}}on{{else}}at{{end}} {{.Until}}</p>
+{{else}}<strong>{{.Count}} failed sign-in{{if ne .Count 1}}s{{end}}</strong><p>Until {{.Until}}, sign-in is only possible in a browser that this user has used before</p>{{end}}{{end}}
+
+{{define "reset-text"}}<h2 id="question-h">Reset the failed sign-ins of {{visible .Name}}{{template "mark" .}}?</h2>
+<p>{{visible .Name}} can sign in again at once.{{if .CanLock}} More failed sign-ins can lock the account in the directory.{{end}}</p>{{end}}
+{{define "reset-running"}}<p class="error" id="reset-error">{{template "icon" "alert"}}Not reset, this user is signing in right now. Try again.</p>{{end}}
 
 {{define "ask-block"}}<dialog open id="question" aria-labelledby="question-h" data-from="block"><form class="stack" method="post" action="{{.Address}}/block"><h2 id="question-h">{{if .Self}}Block yourself?{{else}}Block {{visible .Name}}{{template "mark" .}}?{{end}}</h2>
 <p>{{if .Self}}You are signed out, and only another admin can unblock you{{else}}All sessions end at once{{end}}</p>
