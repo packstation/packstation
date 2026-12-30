@@ -30,6 +30,8 @@ type activePolicy struct {
 	NoWorker scanners  `json:"scanners_without_worker"`
 	Unknown  unknown   `json:"unknown_groups"`
 
+	NoMalware bool `json:"no_malware_scanner"`
+
 	Saved string `json:"-"` // when
 }
 
@@ -101,6 +103,32 @@ func (p activePolicy) Shown() string {
 // Lasts is how long a release lasts if its releaser does not say it.
 func (p activePolicy) Lasts() string { return releasesLast(p.Document) }
 
+// Automatic says which rules release files without a person.
+func (p activePolicy) Automatic() string { return automaticRules(p.Document) }
+
+// Automatic is the same for the draft.
+func (d *policyDraft) Automatic() string { return automaticRules(d.Document) }
+
+func automaticRules(document string) string {
+	var p struct {
+		Rules []struct {
+			Name   string `yaml:"name"`
+			Action string `yaml:"action"`
+		} `yaml:"rules"`
+	}
+	_ = yaml.Unmarshal([]byte(document), &p) // the API has accepted it
+	var names []string
+	for _, r := range p.Rules {
+		if r.Action == "release" {
+			names = append(names, visible(r.Name))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "Rules that release files without a person: " + strings.Join(names, ", ")
+}
+
 // releasesLast reads that from a policy. It is empty if the policy does not say it in a way that the API accepts.
 func releasesLast(document string) string {
 	var p struct {
@@ -144,6 +172,7 @@ type effect struct {
 	ScanAgain int      `json:"scan_again"`
 	NoWorker  scanners `json:"scanners_without_worker"`
 	Unknown   unknown  `json:"unknown_groups"`
+	NoMalware bool     `json:"no_malware_scanner"`
 }
 
 // count is a row of the preview. Before is the number that the person has seen, if it was another one.
@@ -239,7 +268,7 @@ func (v *visit) drawPolicy(status int, d *policyDraft) error {
 }
 
 // changePolicy previews the draft or saves it. A draft is only saved after a preview of the same text against the same
-// policy. If it rejects or releases files, or undoes what somebody else has just changed, the page asks once more.
+// policy. If it rejects or releases files, may let malware through, or undoes what somebody else has just changed, the page asks once more.
 func (u *ui) changePolicy(v *visit) error {
 	in, err := v.form()
 	if err != nil {
@@ -273,7 +302,7 @@ func (u *ui) changePolicy(v *visit) error {
 	if do == "preview" || !seen {
 		return v.drawPolicy(http.StatusOK, d)
 	}
-	more := false
+	more := d.Effect.NoMalware && in.Get("seen.malware") == ""
 	for _, c := range d.Effect.Counts()[:2] {
 		if before, err := strconv.Atoi(in.Get("seen." + c.Tone)); err == nil && before != c.N {
 			more = more || c.N > before
@@ -283,7 +312,7 @@ func (u *ui) changePolicy(v *visit) error {
 			d.Question = append(d.Question, c)
 		}
 	}
-	if d.Asks = do != "sure" && (len(d.Question) > 0 || d.Overtaken()) || more; d.Asks {
+	if d.Asks = do != "sure" && (len(d.Question) > 0 || d.Effect.NoMalware || d.Overtaken()) || more; d.Asks {
 		return v.drawPolicy(http.StatusOK, d)
 	}
 

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/packstation/packstation/internal/policy"
 )
 
 const (
@@ -178,6 +180,77 @@ func TestPolicyWithoutWorker(t *testing.T) {
 	answers[previewIt] = strings.Replace(harmless, `,"scan_again"`, `,"scanners_without_worker":[],"scan_again"`, 1)
 	hasNot(t, "all have one", text(ask(h, "GET", "/policy")), "No worker")
 	hasNot(t, "all have one", text(send(h, "/policy/edit", pressed(draft, "preview", draft18))), "No worker")
+}
+
+// Files could be released although nobody has looked for malware.
+func TestPolicyWithoutMalwareScanner(t *testing.T) {
+	const (
+		head    = "scanners: {acme: {maxSignatureAge: any, maxResultAge: 72h, suspicious: deny, unknown: deny}}\ndefault: review\nexpireAfter: 24h\n"
+		warning = `,"no_malware_scanner":true`
+		want    = "No scanner here has shown that it finds malware"
+		edit    = "/policy/edit"
+	)
+	rule := func(name, action string) string {
+		return "  - {name: " + name + ", to: {uploader: true, destinations: [central]}, action: " + action + "}\n"
+	}
+	inPreview := func(answer string) string {
+		return strings.Replace(answer, `,"scan_again"`, warning+`,"scan_again"`, 1)
+	}
+	for name, tt := range map[string]struct{ rules, says string }{
+		"no rules":        {"", ""},
+		"only a person":   {"rules:\n" + rule("drafts", "review"), ""},
+		"one":             {"rules:\n" + rule("drafts", "review") + rule("builds", "release"), " Rules that release files without a person: builds"},
+		"two":             {"rules:\n" + rule("builds", "release") + rule("nightly", "release"), " Rules that release files without a person: builds, nightly"},
+		"three":           {"rules:\n" + rule("builds", "release") + rule("nightly", "release") + rule("docs", "release"), " Rules that release files without a person: builds, nightly, docs"},
+		"a strange name":  {"rules:\n" + rule(`"b\u202e<b>"`, "release"), " Rules that release files without a person: b[U&#43;202E]&lt;b&gt;"},
+		"without a space": {"rules:\n" + rule("a.b", "release"), " Rules that release files without a person: a.b"},
+	} {
+		document := head + tt.rules
+		if name != "a strange name" { // so that this test notices another form of the policy
+			if p, err := policy.Parse(document); err != nil || p.Automatic() != (tt.says != "") {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", document, byElif, idle+`,"scanners_without_worker":["acme"]`+warning), previewIt: inPreview(harmless)})
+		has(t, name, text(ask(h, "GET", "/policy")), "No worker scans with acme Files wait until one does. Workers "+want+tt.says+" policy-17, saved by")
+		has(t, name, text(send(h, edit, pressed(ask(h, "GET", edit), "preview", document+"# new\n"))), "stay available "+want+tt.says+" Preview")
+	}
+
+	// Save asks, also if the warning is new since the preview or since the question.
+	draft := head + "rules:\n" + rule("builds", "release")
+	answers := map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle), previewIt: harmless, savePolicy: "200 {}"}
+	h, f, _ := newUI(t, answers)
+	hasNot(t, "in force", text(ask(h, "GET", "/policy")), want)
+	first := ask(h, "GET", edit)
+	hasNot(t, "draft", text(first), want)
+	before := send(h, edit, pressed(first, "preview", draft))
+	hasNot(t, "preview without it", text(before), want)
+
+	const question = "Save policy-18? " + want + " Rules that release files without a person: builds "
+	answers[previewIt] = inPreview(harmless)
+	page := send(h, edit, pressed(first, "preview", draft))
+	hasNot(t, "preview", page.Body.String(), "<dialog")
+	has(t, "preview", page.Body.String(), `<div data-previewed><div class="notice t-wait">`)
+	asks := send(h, edit, pressed(page, "save", draft))
+	has(t, "only the warning", text(asks), question+"Save Back")
+	has(t, "new since the preview", text(send(h, edit, pressed(before, "save", draft))), question+"Save Back")
+
+	answers[previewIt] = rejectsThree
+	numbers := send(h, edit, pressed(before, "save", draft))
+	hasNot(t, "a question without it", text(numbers), want)
+	answers[previewIt] = inPreview(rejectsThree)
+	both := send(h, edit, pressed(numbers, "sure", draft))
+	has(t, "new since the question", text(both), question+"Rejected for good 3 Released at once 1 Save Back")
+	if got := saved(f); got != nil {
+		t.Fatalf("saved without a yes: %q", got)
+	}
+	if w := send(h, edit, pressed(both, "sure", draft)); w.Header().Get("Location") != "/policy" || len(saved(f)) != 1 {
+		t.Errorf("yes: %d %s", w.Code, text(w))
+	}
+	answers[previewIt] = harmless
+	if w := send(h, edit, pressed(asks, "sure", draft)); w.Header().Get("Location") != "/policy" {
+		t.Errorf("a yes, and the warning is gone: %d %s", w.Code, text(w))
+	}
 }
 
 // A deny rule that cannot be checked stops all automatic releases.

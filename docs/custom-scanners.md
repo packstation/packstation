@@ -14,12 +14,13 @@ For ClamAV, you don't need this page.
 
 For Python and Go, start with [scanner-base](https://github.com/packstation/scanner-base). It contains the HTTP service, and you add your scanner. It also has a script that checks a running service.
 
-For other languages, implement the two requests in `scanner.yaml`. Download it from the [release](https://github.com/packstation/packstation/releases) that you have installed, [not from Git](api.md). You can generate the server code from this OpenAPI file, for example with `openapi-generator`. Check that the generated code reads large files in parts, not into memory, and that it accepts an empty body. Users can upload empty files, and some generated servers reject them with `422`.
+For other languages, implement the requests in `scanner.yaml`. Download it from the [release](https://github.com/packstation/packstation/releases) that you have installed, [not from Git](api.md). You can generate the server code from this OpenAPI file, for example with `openapi-generator`. Check that the generated code reads large files in parts, not into memory, and that it accepts an empty body. Users can upload empty files, and some generated servers reject them with `422`.
 
 | Request | Response |
 |---|---|
 | `GET /v1/version` | The versions of your scanner and its signatures |
 | `POST /v1/scan`, with the file as the body | The result |
+| `GET /v1/tests`, optional | [Your own test files](#your-own-test-files) |
 
 Results look like this:
 
@@ -58,7 +59,7 @@ for file in clean.txt eicar.com encrypted.zip; do
 done
 ```
 
-The results must be `CLEAN`, `MALICIOUS` and `UNKNOWN`.
+The results must be `CLEAN`, `MALICIOUS` and `UNKNOWN`. If your scanner doesn't look for malware, add [your own test files](#your-own-test-files).
 
 ## Connect it to Packstation
 
@@ -146,12 +147,42 @@ The worker tests your scanner when it starts, every hour, after a change of a ve
 
 It also requests `/v1/not-found`, and the response must be `404`.
 
+All of these except the large one must be done within 5 minutes.
+
 When your scanner returns `MALICIOUS` or `504` for a file and the last test is more than a minute old, the worker repeats the small tests first. If one fails, the result doesn't count, and the file is scanned again later.
 
 > [!NOTE]
 > If your scanner sends alerts, exclude these files. The EICAR test file arrives at least once an hour, and this is not an attack.
 
-The tests show that the connection works and that the scanner reports what it can't read. They don't show how much malware it finds, or whether it scans files above 101 MB completely. If you are not sure about your scanner, require ClamAV too, or set `default: review` in the policy.
+The tests find mistakes: a broken connection, a scanner that finds nothing, or one that doesn't report what it can't read. They don't show how much malware it finds, whether it scans files above 101 MB completely, or whether an attacker controls it. If you are not sure about your scanner, require ClamAV too, or set `default: review` in the policy.
+
+### Your own test files
+
+A scanner that looks for something else, for example passwords or card numbers, may call the EICAR test file clean. Then respond to `GET /v1/tests` with 1 to 20 files that it knows, about 750 KB together:
+
+```json
+{"tests": [
+  {"name": "card-number", "content": "Q2FyZCA0MTExIDExMTEgMTExMSAxMTExCg==", "verdict": "SUSPICIOUS"}
+]}
+```
+
+`content` is the file in Base64, and `verdict` is the result that your scanner must return. At least one file must be `SUSPICIOUS` or `MALICIOUS`. Don't use real passwords or personal data. If a test fails, the log of the worker shows its `name`.
+
+The worker then tests your scanner with these files:
+
+| Test file | Expected result |
+|---|---|
+| Each of your files | Its `verdict` |
+| The first of your files that is `SUSPICIOUS` or `MALICIOUS`, in a ZIP file | `MALICIOUS`, `SUSPICIOUS` or `UNKNOWN` |
+| A few random words | `CLEAN` |
+| An encrypted ZIP file | `UNKNOWN` or `SUSPICIOUS` |
+| An empty file | Any result except `MALICIOUS` |
+
+The request to `/v1/not-found` stays the same. There is no test with a large file. If your engine has a size limit, check yourself that you return `UNKNOWN` above it.
+
+If your test files can't be loaded, return `500`. After a `404`, the worker tests with the EICAR test file, and doesn't notice that your own rules are missing.
+
+Your scanner also gets the EICAR test file, but may return any result for it. If no scanner in the policy returns `MALICIOUS`, **Administration > Policy** can show **No scanner here has shown that it finds malware**. Add a scanner for malware to the policy, for example ClamAV.
 
 ## Protect the scanner
 
@@ -165,4 +196,4 @@ Your scanner opens files from users you may not trust. An attacker who takes it 
 
 ## Updates
 
-Packstation only adds optional fields and new values, such as another verdict, to version 1 of the two requests. The worker and Central reject those that they don't know. So before you use a new one, update Central first, then the workers, then your scanner. An incompatible change becomes version 2, and workers support both for at least one minor version.
+Packstation only adds optional fields and new values, such as another verdict, to version 1 of the requests. The worker and Central reject those that they don't know. So before you use a new one, update Central first, then the workers, then your scanner. An incompatible change becomes version 2, and workers support both for at least one minor version.

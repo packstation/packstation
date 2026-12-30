@@ -44,6 +44,12 @@ func (r Result) Names() []string {
 	return names
 }
 
+// Tested is what the tests of an engine have shown.
+type Tested struct {
+	Own     bool // it brought its own test files
+	Malware bool // it calls the EICAR test file malware
+}
+
 // InputError means that the file could not be read. The engine is not the reason.
 type InputError struct{ Err error }
 

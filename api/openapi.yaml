@@ -4467,7 +4467,7 @@ components:
 
     Policy:
       type: object
-      required: [version, document, saved_at, saved_by, files_to_evaluate, files_to_scan, scanners_without_worker, unknown_groups]
+      required: [version, document, saved_at, saved_by, files_to_evaluate, files_to_scan, scanners_without_worker, no_malware_scanner, unknown_groups]
       properties:
         version: {$ref: "#/components/schemas/PolicyVersion"}
         files_to_evaluate: {type: integer, minimum: 0, description: Waiting files that this policy hasn't evaluated yet}
@@ -4476,6 +4476,7 @@ components:
           type: array
           description: Required scanners that no registered worker has. Files wait for these scanners until you add a worker or change the policy.
           items: {type: string}
+        no_malware_scanner: {$ref: "#/components/schemas/NoMalwareScanner"}
         unknown_groups: {$ref: "#/components/schemas/UnknownGroups"}
         document: {type: string, description: "The YAML document as it was saved, comments included"}
         saved_at: {type: string, format: date-time}
@@ -4485,9 +4486,19 @@ components:
             - $ref: "#/components/schemas/User"
             - type: "null"
 
+    NoMalwareScanner:
+      type: boolean
+      description: |
+        Whether files may not be checked for malware at all. `true` if no required scanner has shown that it finds the EICAR test file, and one of these applies:
+
+        - A required scanner did not find it.
+        - A rule releases files automatically. Then also as long as no worker has tested its scanner.
+
+        If several workers have the same scanner, each of them must find it. Only workers in contact count, or all of them if none is.
+
     PolicyPreview:
       type: object
-      required: [outcomes, scan_again, unknown_groups, scanners_without_worker]
+      required: [outcomes, scan_again, unknown_groups, scanners_without_worker, no_malware_scanner]
       properties:
         outcomes:
           type: object
@@ -4504,6 +4515,7 @@ components:
           type: array
           description: Required scanners that no registered worker has. Files wait for these scanners until you add a worker or change the policy.
           items: {type: string}
+        no_malware_scanner: {$ref: "#/components/schemas/NoMalwareScanner"}
 
     Role:
       type: string

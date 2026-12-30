@@ -23,9 +23,13 @@ func (engine) Version(context.Context) (scanner.Version, error) {
 	return scanner.Version{Engine: "1.5.5", Signatures: "28210", SignatureTime: time.Now()}, nil
 }
 
-func (engine) Test(context.Context) error { return nil }
+func (engine) Test(context.Context) (scanner.Tested, error) {
+	return scanner.Tested{Malware: true}, nil
+}
 
-func (engine) Check(context.Context) error { return nil }
+func (engine) Check(context.Context) (scanner.Tested, error) {
+	return scanner.Tested{Malware: true}, nil
+}
 
 func (engine) Scan(_ context.Context, file io.Reader, _ int64) (scanner.Result, error) {
 	content, err := io.ReadAll(file)
@@ -89,6 +93,10 @@ func TestWorkerOnThePort(t *testing.T) {
 		}
 	}
 	p.state(broken, "INSPECTION_FAILED") // after three attempts
+	var finds bool
+	if err := p.db.QueryRow(t.Context(), "SELECT said->'clamav'->'finds_malware' = 'true' FROM components").Scan(&finds); err != nil || !finds {
+		t.Errorf("finds malware: %v, %v", finds, err)
+	}
 	var reason string
 	if err := p.db.QueryRow(t.Context(), "SELECT error FROM jobs WHERE submission_id = $1", broken).Scan(&reason); err != nil || reason != "The scan took too long." {
 		t.Errorf("%q, %v", reason, err)

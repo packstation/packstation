@@ -627,6 +627,117 @@ func TestWorkerWithOneScannerReady(t *testing.T) {
 	asks(0, tooOld, "")
 }
 
+// The policy page warns if maybe nobody looks for malware.
+func TestNoMalwareScanner(t *testing.T) {
+	const (
+		block     = "clamav: {maxSignatureAge: any, maxResultAge: 72h, suspicious: deny, unknown: deny}"
+		rest      = "}\ndefault: review\nexpireAfter: 24h\n"
+		one       = "scanners: {" + block + rest
+		automatic = "rules: [{name: builds, to: {uploader: true, destinations: [central]}, action: release}]\n"
+	)
+	two := "scanners: {" + block + ", " + strings.Replace(block, "clamav", "second", 1) + rest
+	p := newPort(t)
+	p.policy("clamav", "any")
+	warns := func(what string, want bool, documents ...string) {
+		t.Helper()
+		for _, document := range documents {
+			a := call(t, p.public, admin, "POST", policyPath+"/preview", document)
+			expect(t, what, a, 200, "")
+			if a.body["no_malware_scanner"] != want {
+				t.Errorf("%s: %v, not %v, for %s", what, a.body["no_malware_scanner"], want, document)
+			}
+		}
+	}
+	inForce := func(what string, want bool) {
+		t.Helper()
+		if got := call(t, p.public, admin, "GET", policyPath, "").body["no_malware_scanner"]; got != want {
+			t.Errorf("%s, in force: %v, not %v", what, got, want)
+		}
+	}
+	const yes, no = `"works":true,"finds_malware":true`, `"works":true,"finds_malware":false`
+
+	warns("no worker", false, one, two)
+	warns("no worker", true, one+automatic)
+	w, other := p.joined("scan-1"), p.joined("scan-2")
+	warns("nothing said yet", false, one)
+	warns("nothing said yet", true, one+automatic)
+	w.takeWith("clamav", `"works":true`, 204)
+	warns("from a worker that does not say it", false, one)
+	w.takeWith("clamav", no, 204)
+	warns("a no", true, one, two, one+automatic)
+	inForce("a no", true)
+	w.takeWith("clamav", yes, 204)
+	warns("a yes, the other worker has said nothing", false, one, two, one+automatic, two+automatic)
+	inForce("a yes", false)
+	other.takeWith("clamav", no, 204)
+	warns("a yes and a no", true, one, one+automatic)
+
+	lost := func(w *worker) {
+		t.Helper()
+		if _, err := p.db.Exec(t.Context(), "UPDATE components SET used_at = now() - interval '1 hour' WHERE id = $1", w.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lost(other)
+	warns("the no has no contact", false, one, one+automatic)
+	lost(w)
+	warns("nobody has contact", true, one)
+	other.takeWith("clamav", yes, 204)
+	warns("only a yes has contact", false, one)
+
+	// A scanner that is not in the policy finds malware, and the one in the policy does not.
+	if _, err := p.db.Exec(t.Context(), "UPDATE components SET scanners = '{second}', said = '{}' WHERE id = $1", w.id); err != nil {
+		t.Fatal(err)
+	}
+	w.takeWith("second", no, 204)
+	warns("another scanner finds it", false, one, two)
+	warns("another scanner finds it", true, strings.ReplaceAll(one, "clamav", "second"))
+	lost(other)
+	warns("only a worker without this scanner has contact", false, one+automatic)
+	expect(t, "remove", call(t, p.public, admin, "DELETE", components+"/"+other.id, ""), 204, "")
+	warns("it was removed", false, one)
+	warns("it was removed", true, two)
+}
+
+// A worker that has just started does not know yet whether its scanner finds malware. That does not delete its last answer.
+func TestLastAnswerAboutMalware(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("scan-1")
+	if _, err := p.db.Exec(t.Context(), "UPDATE components SET scanners = '{clamav,second}' WHERE id = $1", w.id); err != nil {
+		t.Fatal(err)
+	}
+	said := func(what, want string) (row string) {
+		t.Helper()
+		var got string
+		if err := p.db.QueryRow(t.Context(), "SELECT said::text, xmin::text FROM components WHERE id = $1", w.id).Scan(&got, &row); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: %s, want %s", what, got, want)
+		}
+		return row
+	}
+	says := func(body string) {
+		t.Helper()
+		expect(t, body, w.send(w.cert, "POST", jobs, `{"scanners":[`+body+`]}`), 204, "")
+	}
+	says(`{"name":"clamav","works":true}`)
+	said("no answer yet", `{"clamav": {"works": true, "finds_malware": null, "signature_time": null}}`)
+	says(`{"name":"clamav","works":true,"finds_malware":true}`)
+	said("a yes", `{"clamav": {"works": true, "finds_malware": true, "signature_time": null}}`)
+	says(`{"name":"clamav","works":false}`)
+	before := said("after a start", `{"clamav": {"works": false, "finds_malware": true, "signature_time": null}}`)
+	says(`{"name":"clamav","works":false}`)
+	says(`{"name":"clamav","works":false,"finds_malware":null}`)
+	if said("the same again", `{"clamav": {"works": false, "finds_malware": true, "signature_time": null}}`) != before {
+		t.Error("the same answer is written again")
+	}
+	says(`{"name":"clamav","works":true,"finds_malware":false}`)
+	said("a no", `{"clamav": {"works": true, "finds_malware": false, "signature_time": null}}`)
+	says(`{"name":"second","works":true,"finds_malware":true}`)
+	said("only about the other one", `{"clamav": {"works": false, "finds_malware": false}, "second": {"works": true, "finds_malware": true, "signature_time": null}}`)
+}
+
 func TestScannerOfAnotherWorker(t *testing.T) {
 	p := newPort(t)
 	w := p.joined("scan-1")

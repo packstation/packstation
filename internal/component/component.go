@@ -69,6 +69,7 @@ type Component struct {
 type Said struct {
 	Works      bool       `json:"works"`
 	Signatures *time.Time `json:"signature_time"`
+	Malware    *bool      `json:"finds_malware"` // whether it found the EICAR test file. Nil: not known yet.
 }
 
 // Scanner is a scanner of a worker as it is shown.
@@ -133,9 +134,15 @@ func All(ctx context.Context, db Reader) ([]Component, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Component])
 }
 
+// saying is what a worker says, with the last answer about malware for each scanner that it says nothing about now. After a start, it
+// has not tested its scanner yet.
+const saying = `(SELECT coalesce(jsonb_object_agg(name, coalesce(n.now, '{"works": false}') ||
+	jsonb_build_object('finds_malware', coalesce(nullif(n.now->'finds_malware', 'null'), l.last->'finds_malware'))), '{}')
+	FROM jsonb_each($2::jsonb) n (name, now) FULL JOIN jsonb_each(said) l (name, last) USING (name))`
+
 // Say stores what a worker says about its scanners. It asks every few seconds, so only a change is written.
 func Say(ctx context.Context, db *pgxpool.Pool, component string, said map[string]Said) error {
-	if _, err := db.Exec(ctx, "UPDATE components SET said = $2 WHERE id = $1 AND said <> $2", component, said); err != nil {
+	if _, err := db.Exec(ctx, "UPDATE components SET said = "+saying+" WHERE id = $1 AND said <> "+saying, component, said); err != nil {
 		return fmt.Errorf("store the scanners of a worker: %w", err)
 	}
 	return nil

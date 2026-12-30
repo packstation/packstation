@@ -83,6 +83,8 @@
 
 {{define "no-worker"}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>No worker scans with {{.Any}}</strong><p>Files wait until one does. <a href="/workers">Workers</a></p></div></div>{{end}}
 
+{{define "no-malware"}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>No scanner here has shown that it finds malware</strong>{{with .Automatic}}<p>{{.}}</p>{{end}}</div></div>{{end}}
+
 {{define "permission"}}<span class="line can">{{if .Why}}<span class="state t-wait">{{template "icon" "warn"}}{{.Text}}</span>{{template "api" .}}<small>{{.Why}}</small>{{else}}<span>{{.Text}}</span>{{template "api" .}}{{end}}</span>{{end}}
 
 {{define "permission-only"}}<span class="line can"><span>{{.Text}}</span>{{template "api" .}}</span>{{end}}

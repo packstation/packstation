@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Page}}<div class="page-head"><h1>Policy</h1><a class="btn btn-primary" href="/policy/edit">Change the policy</a></div>
-<div class="editor">{{if or .Unknown .NoWorker}}<div class="tell stack">{{with .Unknown}}{{template "unknown-groups" .}}{{end}}{{with .NoWorker}}{{template "no-worker" .}}{{end}}</div>{{end}}
+<div class="editor">{{if or .Unknown .NoWorker .NoMalware}}<div class="tell stack">{{with .Unknown}}{{template "unknown-groups" .}}{{end}}{{with .NoWorker}}{{template "no-worker" .}}{{end}}{{if .NoMalware}}{{template "no-malware" .}}{{end}}</div>{{end}}
 <section class="stack" aria-label="Policy in force">
 <p class="muted">{{.Version}}{{if .FromInstallation}}, from the installation{{else}}, saved{{with .SavedBy}} by {{visible .Name}}{{template "mark" .}}{{end}} on <span class="value">{{.Saved}}</span>{{end}}</p>
 <pre class="code" tabindex="0" aria-label="{{.Version}}">{{.Shown}}</pre></section>

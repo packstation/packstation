@@ -40,8 +40,8 @@ type Central interface {
 type Engine interface {
 	Name() string // the worker is registered for it
 	Version(ctx context.Context) (scanner.Version, error)
-	Test(ctx context.Context) error
-	Check(ctx context.Context) error // the part of Test that is quick
+	Test(ctx context.Context) (scanner.Tested, error)
+	Check(ctx context.Context) (scanner.Tested, error) // the part of Test that is quick
 	Scan(ctx context.Context, file io.Reader, size int64) (scanner.Result, error)
 }
 
@@ -54,7 +54,8 @@ type Worker struct {
 	Log      *slog.Logger
 
 	mu       sync.Mutex
-	tested   string // the versions of the scanner and its signatures in the last successful test
+	tested   string         // the versions of the scanner and its signatures in the last successful test
+	shown    scanner.Tested // by the last successful test or check
 	nextTest time.Time
 	checked  time.Time
 	testErr  error
@@ -70,8 +71,9 @@ type Worker struct {
 
 // engineState is what the scanner has said last.
 type engineState struct {
-	works bool
-	since time.Time // of the signatures. Zero: it does not say.
+	works   bool
+	malware bool      // it finds malware. Only known if it works.
+	since   time.Time // of the signatures. Zero: it does not say.
 }
 
 // Run works until ctx ends.
@@ -116,16 +118,19 @@ func (w *Worker) rest(ctx context.Context) {
 // tell lets Central Packstation know that this worker is there but takes no jobs now. An error changes nothing: the next
 // question for a job has it too, and logs it.
 func (w *Worker) tell(ctx context.Context, signatures time.Time) {
-	if j, err := w.ask(ctx, false, signatures); err == nil && j.ID != "" {
+	if j, err := w.ask(ctx, engineState{since: signatures}); err == nil && j.ID != "" {
 		w.Log.Error("Central Packstation gave a job to a scanner that is not ready", "job_id", j.ID)
 	}
 }
 
 // ask asks for a job. The ID is empty if there is none.
-func (w *Worker) ask(ctx context.Context, works bool, signatures time.Time) (j job, err error) {
-	said := map[string]any{"name": w.Engine.Name(), "works": works}
-	if !signatures.IsZero() {
-		said["signature_time"] = signatures
+func (w *Worker) ask(ctx context.Context, state engineState) (j job, err error) {
+	said := map[string]any{"name": w.Engine.Name(), "works": state.works}
+	if !state.since.IsZero() {
+		said["signature_time"] = state.since
+	}
+	if state.works { // else Central Packstation keeps the last answer
+		said["finds_malware"] = state.malware
 	}
 	err = w.Central.Call(ctx, http.MethodPost, "/internal/v1/jobs", map[string]any{"scanners": []any{said}}, &j)
 	return j, err
@@ -148,13 +153,13 @@ func (j job) time() time.Duration {
 
 // next does one job. It returns false if there was none.
 func (w *Worker) next(ctx context.Context) bool {
-	version, err := w.ready(ctx)
+	version, malware, err := w.ready(ctx)
 	if ctx.Err() != nil {
 		return false
 	}
 	w.engine.report(w.Log, "the scanner does not work, so this worker takes no jobs", err)
 	// Ask in any case: Central Packstation gives no job to a scanner that is not ready, and knows that this worker is there.
-	j, err := w.ask(ctx, err == nil, version.SignatureTime)
+	j, err := w.ask(ctx, engineState{err == nil, malware, version.SignatureTime})
 	if ctx.Err() != nil {
 		return false
 	}
@@ -167,10 +172,10 @@ func (w *Worker) next(ctx context.Context) bool {
 
 // ready says what the scanner works with. It is tested first after a start, with other signatures, and each time it
 // could not be reached or had an error. Then it is checked once an hour, and tested again if that fails.
-func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error) {
+func (w *Worker) ready(ctx context.Context) (version scanner.Version, malware bool, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	defer func() { w.state.Store(&engineState{err == nil, version.SignatureTime}) }()
+	defer func() { w.state.Store(&engineState{err == nil, malware, version.SignatureTime}) }()
 	var last time.Time
 	if s := w.state.Load(); s != nil {
 		last = s.since
@@ -183,37 +188,46 @@ func (w *Worker) ready(ctx context.Context) (version scanner.Version, err error)
 	})
 	if err != nil {
 		w.tested, w.testErr = "", nil
-		return version, err
+		return version, false, err
+	}
+	test := func(run func(context.Context) (scanner.Tested, error)) func(context.Context) error {
+		return func(ctx context.Context) error {
+			shown, err := run(ctx)
+			if err == nil {
+				w.shown = shown
+			}
+			return err
+		}
 	}
 	versions := version.Engine + "/" + version.Signatures
 	if w.tested == versions && time.Since(w.checked) < again {
-		return version, nil
+		return version, w.shown.Malware, nil
 	}
 	if w.tested == versions {
 		w.checked = time.Now()
-		if w.testErr = w.while(ctx, version.SignatureTime, w.Engine.Check); w.testErr != nil {
+		if w.testErr = w.while(ctx, version.SignatureTime, test(w.Engine.Check)); w.testErr != nil {
 			w.tested, w.nextTest = "", time.Now().Add(testPause)
 		}
-		return version, w.testErr
+		return version, w.shown.Malware, w.testErr
 	}
 	if time.Now().Before(w.nextTest) {
 		if w.testErr != nil {
-			return version, w.testErr
+			return version, w.shown.Malware, w.testErr
 		}
-		return version, errWait
+		return version, false, errWait
 	}
-	w.testErr = w.while(ctx, version.SignatureTime, w.Engine.Test)
+	w.testErr = w.while(ctx, version.SignatureTime, test(w.Engine.Test))
 	w.nextTest = time.Now().Add(testPause)
 	if w.testErr != nil {
-		return version, w.testErr
+		return version, w.shown.Malware, w.testErr
 	}
 	w.tested, w.checked = versions, time.Now()
-	log := w.Log.With("version", version.Engine, "signatures", version.Signatures)
+	log := w.Log.With("version", version.Engine, "signatures", version.Signatures, "tests", map[bool]string{true: "its own", false: "EICAR"}[w.shown.Own], "finds_malware", w.shown.Malware)
 	if !version.SignatureTime.IsZero() {
 		log = log.With("signature_time", version.SignatureTime)
 	}
 	log.Info("the scanner works")
-	return version, nil
+	return version, w.shown.Malware, nil
 }
 
 // while runs a question to the scanner, which can take minutes, and says meanwhile that this worker is there.
