@@ -466,7 +466,7 @@ func TestReceived(t *testing.T) {
 
 // Whoever downloads a file that was not clean reads that before, in the list and on its page. A file that has ended says it only there.
 func TestScanWarning(t *testing.T) {
-	for warning, want := range map[string]string{`"suspicious"`: "Suspicious", `"unknown"`: "Not fully scanned", `"something_new"`: "Not fully scanned", "null": ""} {
+	for warning, want := range map[string]string{`"suspicious"`: "Suspicious", `"unknown"`: "Not fully scanned", `"unsupported"`: "Unsupported format", `"something_new"`: "Not fully scanned", "null": ""} {
 		for _, status := range []string{"active", "paused", "expired"} {
 			r := rel(status, `,"scan_warning":`+warning)
 			h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser, myDownloads: grants(r), oneRelease: "200 " + r})
@@ -475,7 +475,7 @@ func TestScanWarning(t *testing.T) {
 				has(t, warning, list, "Download : a.bin, "+want)
 				has(t, warning, page, "Download : "+want)
 			}
-			for _, words := range []string{"Suspicious", "Not fully scanned"} {
+			for _, words := range []string{"Suspicious", "Not fully scanned", "Unsupported format"} {
 				if strings.Contains(list, "48.2 MB "+words) != (words == want && status != "expired") || strings.Contains(page, "Scan "+words) != (words == want) {
 					t.Errorf("%s, %s: %q", warning, status, words)
 				}

@@ -16,7 +16,8 @@ func TestAFileWithoutACleanScanIsNeverReleased(t *testing.T) {
 	// Someone who may release their own uploads can still not get around the scan.
 	owner := newPerson(t, "submitter", "releaser", "self_release")
 	for verdict, state := range map[string]string{
-		verdictMalicious: "REJECTED", verdictSuspicious: "REJECTED", verdictUnknown: "REJECTED", verdictNone: "INSPECTING",
+		verdictMalicious: "REJECTED", verdictSuspicious: "REJECTED", verdictUnknown: "REJECTED", verdictUnsupported: "REJECTED",
+		verdictNone: "INSPECTING",
 	} {
 		t.Run(verdict, func(t *testing.T) {
 			id := upload(t, owner, content(verdict))
@@ -38,7 +39,7 @@ func TestNoPolicyReleasesMalware(t *testing.T) {
 	for verdict, state := range map[string]string{
 		verdictClean: "RELEASED", // proves that the rule works
 		// A person has to look at these; a rule cannot release them.
-		verdictSuspicious: "PENDING_RELEASE", verdictUnknown: "PENDING_RELEASE",
+		verdictSuspicious: "PENDING_RELEASE", verdictUnknown: "PENDING_RELEASE", verdictUnsupported: "PENDING_RELEASE",
 		verdictMalicious: "REJECTED",
 	} {
 		reach(t, admin, ask(t, uploader, audience("everyone"), content(verdict)), state)
@@ -247,7 +248,7 @@ func TestAReleaseShowsThatTheUploaderMadeIt(t *testing.T) {
 func TestADoubtfulFileNeedsAReason(t *testing.T) {
 	uploader, releaser := newPerson(t, "submitter"), newPerson(t, "releaser")
 	setPolicy(t, policyReview+"default: review\n")
-	for _, verdict := range []string{verdictSuspicious, verdictUnknown} {
+	for _, verdict := range []string{verdictSuspicious, verdictUnknown, verdictUnsupported} {
 		id := upload(t, uploader, content(verdict))
 		reach(t, releaser, id, "PENDING_RELEASE")
 		release(t, releaser, id, audience("everyone"), "reason", nil).want(t, http.StatusUnprocessableEntity, "invalid")

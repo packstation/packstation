@@ -33,9 +33,13 @@ func (engine) Scan(_ context.Context, file io.Reader, _ int64) (scanner.Result, 
 	case err != nil:
 		return scanner.Result{}, &scanner.InputError{Err: err}
 	case strings.HasPrefix(string(content), "virus"):
-		return scanner.Result{Verdict: scanner.Malicious, Findings: []string{"Eicar-Test-Signature"}}, nil
+		return scanner.Result{Verdict: scanner.Malicious, Findings: []scanner.Finding{{Type: scanner.Malware, Name: "Eicar-Test-Signature"}}}, nil
 	case strings.HasPrefix(string(content), "locked"):
-		return scanner.Result{Verdict: scanner.Unknown, Findings: []string{"Heuristics.Encrypted.Zip"}, Gaps: []string{"Encrypted content"}}, nil
+		return scanner.Result{Verdict: scanner.Unknown, Findings: []scanner.Finding{{Type: scanner.Malware, Name: "Heuristics.Encrypted.Zip"}}, Gaps: []string{"Encrypted content"}}, nil
+	case strings.HasPrefix(string(content), "marked"):
+		return scanner.Result{Verdict: scanner.Suspicious, Findings: []scanner.Finding{{Type: "export-control", Name: "Project list"}}}, nil
+	case strings.HasPrefix(string(content), "installer"):
+		return scanner.Result{Verdict: scanner.Unsupported, Gaps: []string{"Windows installer"}}, nil
 	case strings.HasPrefix(string(content), "broken"):
 		return scanner.Result{}, &scanner.TimeError{Err: errors.New("the time is over")}
 	}
@@ -47,7 +51,7 @@ func TestWorkerOnThePort(t *testing.T) {
 	p := newPort(t)
 	_, token := newWorker(t, p.public, "scan-1")
 	files := map[string]string{ // content and the state it leads to
-		"text": "PENDING_RELEASE", "virus": "REJECTED", "locked": "REJECTED",
+		"text": "PENDING_RELEASE", "virus": "REJECTED", "locked": "REJECTED", "marked": "REJECTED", "installer": "REJECTED",
 		strings.Repeat("large ", 1<<20): "PENDING_RELEASE", "": "PENDING_RELEASE",
 	}
 	ids := map[string]string{}
@@ -77,6 +81,12 @@ func TestWorkerOnThePort(t *testing.T) {
 	}
 	for content, want := range files {
 		p.state(ids[content], want)
+	}
+	for content, want := range map[string]string{"virus": "MALICIOUS malware {}", "marked": "SUSPICIOUS export-control {}", "installer": `UNSUPPORTED {"Windows installer"}`} {
+		var got string
+		if err := p.db.QueryRow(t.Context(), "SELECT concat_ws(' ', e.verdict, e.findings->0->>'type', e.coverage_gaps) FROM evidence e JOIN jobs j ON j.id = e.job_id WHERE j.submission_id = $1", ids[content]).Scan(&got); err != nil || got != want {
+			t.Errorf("%s: stored is %q, %v, want %q", content, got, err, want)
+		}
 	}
 	p.state(broken, "INSPECTION_FAILED") // after three attempts
 	var reason string

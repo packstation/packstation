@@ -38,13 +38,15 @@ const (
 	patience      = 15 * time.Second // for work that runs in the background
 )
 
-// What the stand-in scanner reports for a file that starts with this word.
+// What the stand-in scanners report for a file that starts with this word. With two words and a slash, the first one is for
+// acme and the second one for clamav.
 const (
-	verdictClean      = "CLEAN"
-	verdictMalicious  = "MALICIOUS"
-	verdictSuspicious = "SUSPICIOUS"
-	verdictUnknown    = "UNKNOWN"
-	verdictNone       = "NONE"
+	verdictClean       = "CLEAN"
+	verdictMalicious   = "MALICIOUS"
+	verdictSuspicious  = "SUSPICIOUS"
+	verdictUnknown     = "UNKNOWN"
+	verdictUnsupported = "UNSUPPORTED"
+	verdictNone        = "NONE"
 )
 
 var (
@@ -392,9 +394,10 @@ func download(t *testing.T, as person, id string) reply {
 func setPolicy(t *testing.T, document string) {
 	t.Helper()
 	before := call(t, admin, "GET", "/api/v1/policy", nil).want(t, http.StatusOK)
-	answer := call(t, admin, "PUT", "/api/v1/policy?replaces="+before.str("version"), document).want(t, http.StatusOK)
+	call(t, admin, "PUT", "/api/v1/policy?replaces="+before.str("version"), document).want(t, http.StatusOK)
 	t.Cleanup(func() {
-		r := send(t, admin.token(), "PUT", "/api/v1/policy?replaces="+answer.str("version"), before.str("document"))
+		now := send(t, admin.token(), "GET", "/api/v1/policy", nil) // a test can change the policy more than once
+		r := send(t, admin.token(), "PUT", "/api/v1/policy?replaces="+now.str("version"), before.str("document"))
 		if r.status != http.StatusOK {
 			t.Errorf("restore the policy: %d %s", r.status, r.body)
 		}

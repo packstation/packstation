@@ -79,7 +79,7 @@ func TestWithoutARequiredReasonADoubtfulFileStillNeedsOne(t *testing.T) {
 	setPolicy(t, policyReview+"default: review\n")
 	setApproval(t, admin, false)
 	releaser := newPerson(t, "releaser")
-	for _, verdict := range []string{verdictSuspicious, verdictUnknown} {
+	for _, verdict := range []string{verdictSuspicious, verdictUnknown, verdictUnsupported} {
 		id := waiting(t, newPerson(t, "submitter"), verdict)
 		if r := release(t, releaser, id, audience("everyone"), "reason", nil); r.status != http.StatusUnprocessableEntity || r.str("code") != "invalid" {
 			t.Errorf("a file with the result %s without a reason: got %d %.200s, want 422 invalid", verdict, r.status, r.body)

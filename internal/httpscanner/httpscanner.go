@@ -28,6 +28,7 @@ const (
 	maxAnswer   = 1 << 20
 	maxTexts    = 100 // findings, and gaps. Central Packstation refuses a result with more, or with longer ones.
 	maxText     = 200
+	maxType     = 50
 	maxVersion  = 100
 	fresh       = time.Minute // how old a check can be when the scanner reports malware
 )
@@ -86,7 +87,7 @@ func (e *Engine) Version(ctx context.Context) (scanner.Version, error) {
 // file is deleted. And a proxy in front of a scanner that hangs says for every file that the time is over.
 func (e *Engine) Scan(ctx context.Context, file io.Reader, size int64) (scanner.Result, error) {
 	r, err := e.scan(ctx, file, size)
-	said := "malware: " + strings.Join(r.Findings, ", ")
+	said := "malware: " + strings.Join(r.Names(), ", ")
 	if slow := (*scanner.TimeError)(nil); errors.As(err, &slow) {
 		said = err.Error()
 	} else if err != nil || r.Verdict != scanner.Malicious {
@@ -107,7 +108,7 @@ func (e *Engine) Scan(ctx context.Context, file io.Reader, size int64) (scanner.
 }
 
 type finding struct {
-	Type string `json:"type"` // malware is the only one today
+	Type string `json:"type"`
 	Name string `json:"name"`
 }
 
@@ -124,7 +125,7 @@ func (e *Engine) scan(ctx context.Context, file io.Reader, size int64) (scanner.
 	}
 	wrong := ""
 	switch {
-	case !slices.Contains([]string{scanner.Clean, scanner.Malicious, scanner.Suspicious, scanner.Unknown}, in.Verdict):
+	case !slices.Contains([]string{scanner.Clean, scanner.Malicious, scanner.Suspicious, scanner.Unknown, scanner.Unsupported}, in.Verdict):
 		wrong = fmt.Sprintf("verdict is %q", printable(in.Verdict, maxText))
 	case in.Bytes == nil:
 		wrong = "bytes is missing"
@@ -132,36 +133,33 @@ func (e *Engine) scan(ctx context.Context, file io.Reader, size int64) (scanner.
 		wrong = fmt.Sprintf("bytes is %d, but it got %d", *in.Bytes, sent)
 	case *in.Bytes < size && in.Verdict != scanner.Malicious && len(in.Gaps) == 0:
 		wrong = fmt.Sprintf("%s with %d of %d bytes and no coverage gap", in.Verdict, *in.Bytes, size)
-	case slices.ContainsFunc(in.Findings, func(f finding) bool { return f.Type != "malware" || f.Name == "" }):
-		wrong = "a finding needs the type malware and a name"
+	case slices.ContainsFunc(in.Findings, func(f finding) bool { return f.Type == "" || f.Name == "" }):
+		wrong = "a finding needs a type and a name"
 	case slices.Contains(in.Gaps, ""):
 		wrong = "a coverage gap is empty"
 	case in.Verdict == scanner.Clean && len(in.Findings)+len(in.Gaps) > 0:
 		wrong = "CLEAN with findings or coverage gaps"
-	case (in.Verdict == scanner.Malicious || in.Verdict == scanner.Suspicious) && len(in.Findings) == 0:
-		wrong = in.Verdict + " without a finding"
-	case in.Verdict == scanner.Unknown && len(in.Findings) > 0:
-		wrong = "UNKNOWN with a finding: it must be SUSPICIOUS or MALICIOUS"
-	case in.Verdict == scanner.Unknown && len(in.Gaps) == 0:
-		wrong = "UNKNOWN without a coverage gap"
+	case in.Verdict == scanner.Malicious && !slices.ContainsFunc(in.Findings, func(f finding) bool { return f.Type == scanner.Malware }):
+		wrong = "MALICIOUS without a finding of the type malware"
+	case in.Verdict == scanner.Suspicious && len(in.Findings) == 0:
+		wrong = "SUSPICIOUS without a finding"
+	case (in.Verdict == scanner.Unknown || in.Verdict == scanner.Unsupported) && len(in.Findings) > 0:
+		wrong = in.Verdict + " with a finding: it must be SUSPICIOUS or MALICIOUS"
+	case (in.Verdict == scanner.Unknown || in.Verdict == scanner.Unsupported) && len(in.Gaps) == 0:
+		wrong = in.Verdict + " without a coverage gap"
 	}
 	if wrong != "" {
 		return scanner.Result{}, errors.New("scanner: the result breaks the rules: " + wrong)
 	}
-	var names []string
-	for _, f := range in.Findings {
-		names = append(names, f.Name)
+	// This cuts what is too much. The verdict stays: a long name must not save malware.
+	r := scanner.Result{Verdict: in.Verdict}
+	for _, f := range in.Findings[:min(len(in.Findings), maxTexts)] {
+		r.Findings = append(r.Findings, scanner.Finding{Type: printable(f.Type, maxType), Name: printable(f.Name, maxText)})
 	}
-	return scanner.Result{Verdict: in.Verdict, Findings: texts(names), Gaps: texts(in.Gaps)}, nil
-}
-
-// texts cuts what is too much. The verdict stays: a long name must not save malware.
-func texts(all []string) []string {
-	var some []string
-	for _, s := range all[:min(len(all), maxTexts)] {
-		some = append(some, printable(s, maxText))
+	for _, g := range in.Gaps[:min(len(in.Gaps), maxTexts)] {
+		r.Gaps = append(r.Gaps, printable(g, maxText))
 	}
-	return some
+	return r, nil
 }
 
 // printable returns the first characters of a text, with ? for each one that Central Packstation refuses.
@@ -192,6 +190,14 @@ func (i *input) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+// statusError is an answer that is not a result.
+type statusError struct {
+	status int
+	body   string
+}
+
+func (e *statusError) Error() string { return fmt.Sprintf("scanner: status %d: %q", e.status, e.body) }
 
 // ask sends a request on a connection of its own, puts the answer into out, and returns how many bytes of the file were
 // sent. There is no http.Client, because it often loses an answer that comes before the end of the file. This also follows no
@@ -249,7 +255,7 @@ func (e *Engine) ask(ctx context.Context, method, path string, file io.Reader, s
 	case res != nil && res.StatusCode == http.StatusGatewayTimeout && file != nil:
 		return sent, &scanner.TimeError{Err: fmt.Errorf("scanner: status 504: %q", printable(string(body), maxText))}
 	case res != nil && res.StatusCode != http.StatusOK:
-		return sent, fmt.Errorf("scanner: status %d: %q", res.StatusCode, printable(string(body), maxText))
+		return sent, &statusError{res.StatusCode, printable(string(body), maxText)}
 	case readErr != nil && limited.N <= 0, len(body) > maxAnswer:
 		return sent, errors.New("scanner: the answer is too long")
 	case readErr != nil && (errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) || errors.As(readErr, &lost)):

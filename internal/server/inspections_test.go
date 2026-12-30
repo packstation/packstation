@@ -173,7 +173,7 @@ func TestListInspections(t *testing.T) {
 	s.scan("")
 	s.scan("")
 	expect(t, "retry", call(t, s, "bob:leads", "POST", submissions+"/"+id+"/retry", ""), 200, "")
-	s.scan("SUSPICIOUS", inspection.Finding{Code: "Heuristics.Phishing", Summary: "a link"})
+	s.scan("SUSPICIOUS", inspection.Finding{Code: "Heuristics.Phishing", Summary: "a link", Type: "malware"})
 
 	expect(t, "release", s.release("bob:leads", id, toStaff, `,"reason":"A known link"`), 202, "") // its job is not a scan
 
@@ -187,7 +187,7 @@ func TestListInspections(t *testing.T) {
 	}
 	evidence := scan["evidence"].(map[string]any)
 	digest := s.read("ada:staff", id)["object"].(map[string]any)["digest"]
-	if scan["scanner"] != "clamav" || scan["error"] != nil || evidence["verdict"] != "SUSPICIOUS" || fmt.Sprint(evidence["findings"]) != "[map[code:Heuristics.Phishing summary:a link]]" ||
+	if scan["scanner"] != "clamav" || scan["error"] != nil || evidence["verdict"] != "SUSPICIOUS" || fmt.Sprint(evidence["findings"]) != "[map[code:Heuristics.Phishing summary:a link type:malware]]" ||
 		fmt.Sprint(evidence["coverage_gaps"]) != "[]" || fmt.Sprint(evidence["digest"]) != fmt.Sprint(digest) || evidence["bytes"] != 4.0 || evidence["engine_version"] != nil || evidence["signature_time"] == nil {
 		t.Errorf("scan: %v", scan)
 	}

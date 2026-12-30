@@ -74,6 +74,7 @@ func TestReleaseForm(t *testing.T) {
 		"misleading name":           {"", judged("evl_1", "default", "policy-17", `,"filename":"a\u202egpj.exe"`), "", "Release File with Misleading Name Reject", "Release file with misleading name a", false},
 		"refused before":            {"", judged("evl_1", "default", "policy-17", `,"refused_before":true`), "", "The same content was refused before", "The same content was refused before a.bin", false},
 		"refused, misleading":       {"", judged("evl_1", "default", "policy-17", `,"refused_before":true,"filename":"a\u202egpj.exe"`), "", "Release Anyway Reject", "The same content was refused before, misleading name a", false},
+		"unsupported":               {"", judged("evl_1", "unsupported", "policy-17", ""), suspicious, "Release Anyway Reject", "Unsupported format a.bin", true},
 		"refused, suspicious":       {"", judged("evl_1", "suspicious", "policy-17", `,"refused_before":true`), suspicious, "Release Anyway Reject", "Suspicious, content was refused before a.bin", true},
 		"suspicious and misleading": {"", judged("evl_1", "suspicious", "policy-17", `,"filename":"a\u202egpj.exe"`), suspicious, "Release Anyway Reject", "Suspicious, misleading name a", true},
 		"own and suspicious":        {strings.Replace(aReleaser, `"submissions:release"`, `"submissions:release","submissions:release-own"`, 1), judged("evl_1", "suspicious", "policy-17", `,"own_upload":true`), suspicious, "Release Your Own File Reject", "Suspicious, your own file a.bin", true},

@@ -56,10 +56,7 @@ func (r release) Warning() *condition {
 	if r.Warned == nil {
 		return nil
 	}
-	c := verdictOf("UNKNOWN") // also a warning that this version does not know
-	if *r.Warned == "suspicious" {
-		c = verdictOf("SUSPICIOUS")
-	}
+	c := verdictOf(strings.ToUpper(*r.Warned)) // a warning that this version does not know is like UNKNOWN
 	return &c
 }
 

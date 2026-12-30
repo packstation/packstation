@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +22,7 @@ import (
 	"github.com/packstation/packstation/internal/inspection"
 	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/queue"
+	"github.com/packstation/packstation/internal/scanner"
 	"github.com/packstation/packstation/internal/storage"
 )
 
@@ -31,6 +33,7 @@ const (
 
 	maxFindings    = 100
 	maxFindingCode = 200
+	maxFindingType = 50
 	maxSummary     = 500
 	maxVersion     = 100
 	// clockSkew is how far signatures can be from the future: the scanner does not name the time zone of their date.
@@ -221,6 +224,9 @@ func (a *internal) finishJob(w http.ResponseWriter, r *http.Request, p peer) err
 	if _, err := decodeUpTo(256<<10, w, r, &in); err != nil {
 		return err
 	}
+	for i := range in.Findings { // a worker from before there were other types does not send it
+		in.Findings[i].Type = cmp.Or(in.Findings[i].Type, scanner.Malware)
+	}
 	report := inspection.Report(in)
 	if wrong := wrongIn(report); len(wrong) > 0 {
 		return invalid(wrong...)
@@ -246,14 +252,16 @@ func wrongIn(r inspection.Report) (wrong []field) {
 			wrong = append(wrong, field{name, message})
 		}
 	}
-	no(!slices.Contains([]string{"CLEAN", "MALICIOUS", "SUSPICIOUS", "UNKNOWN"}, r.Verdict), "verdict", "Must be CLEAN, MALICIOUS, SUSPICIOUS or UNKNOWN.")
+	no(!slices.Contains([]string{"CLEAN", "MALICIOUS", "SUSPICIOUS", "UNKNOWN", "UNSUPPORTED"}, r.Verdict), "verdict", "Must be CLEAN, MALICIOUS, SUSPICIOUS, UNKNOWN or UNSUPPORTED.")
 	no(len(r.Findings) > maxFindings, "findings", fmt.Sprintf("There can be at most %d.", maxFindings))
 	no(slices.ContainsFunc(r.Findings, func(f inspection.Finding) bool {
 		return f.Code == "" || !readable(f.Code, maxFindingCode) || !readable(f.Summary, maxSummary)
 	}), "findings", fmt.Sprintf("Each one needs a code of 1 to %d characters, and a summary can have %d.", maxFindingCode, maxSummary))
+	no(slices.ContainsFunc(r.Findings, func(f inspection.Finding) bool { return !readable(f.Type, maxFindingType) }), "findings", fmt.Sprintf("A type can have %d characters.", maxFindingType))
 	no(len(r.CoverageGaps) > maxFindings || slices.ContainsFunc(r.CoverageGaps, func(g string) bool { return g == "" || !readable(g, maxFindingCode) }),
 		"coverage_gaps", fmt.Sprintf("There can be at most %d, each with 1 to %d characters.", maxFindings, maxFindingCode))
 	no(r.Verdict == "CLEAN" && len(r.Findings)+len(r.CoverageGaps) > 0, "verdict", "A file with findings or coverage gaps is not CLEAN.")
+	no(r.Verdict == "UNSUPPORTED" && (len(r.Findings) > 0 || len(r.CoverageGaps) == 0), "verdict", "UNSUPPORTED needs a coverage gap and has no findings.")
 	no(!sha256Pattern.MatchString(r.Digest), "digest", "Must be a SHA-256 with 64 hexadecimal digits in lower case.")
 	no(r.Bytes < 0, "bytes", "Cannot be negative.")
 	no(r.AdapterVersion == "" || !readable(r.AdapterVersion, maxVersion), "adapter_version", fmt.Sprintf("Must have 1 to %d characters.", maxVersion))

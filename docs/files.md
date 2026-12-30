@@ -42,11 +42,12 @@ On a rejected file, select **Upload a new version**, and answer the questions of
 | Result | `verdict` | Meaning |
 |---|---|---|
 | Nothing found | `CLEAN` | Scanned completely, nothing found |
-| Suspicious | `SUSPICIOUS` | Only a heuristic matched |
+| Suspicious | `SUSPICIOUS` | The scanner found something that is not certainly malware. The finding says what it is about. |
 | Not fully scanned | `UNKNOWN` | The scanner could not check the whole file, for example an encrypted archive |
+| Unsupported format | `UNSUPPORTED` | The scanner does not check files of this format |
 | Malware found | `MALICIOUS` | Malware found |
 
-The policy decides what happens with each result. If several scanners checked the file, or if it was scanned more than once, the worst result counts.
+The policy decides what happens with each result. If several scanners checked the file, or if it was scanned more than once, all results count, and the strictest [setting](policy.md#settings) decides.
 
 ## Scan a file again
 

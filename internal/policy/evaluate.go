@@ -26,7 +26,7 @@ const (
 type Evidence struct {
 	ID            string
 	Scanner       string
-	Verdict       string // CLEAN, MALICIOUS, SUSPICIOUS or UNKNOWN
+	Verdict       string // CLEAN, MALICIOUS, SUSPICIOUS, UNKNOWN or UNSUPPORTED
 	FinishedAt    time.Time
 	SignatureTime *time.Time // nil: the scanner did not say how old its signatures are
 	Gaps          bool       // the scanner did not look at all of the file
@@ -61,6 +61,7 @@ const (
 	signaturesTooOld = "signatures_too_old"
 	unknown          = "unknown"
 	suspicious       = "suspicious"
+	unsupported      = "unsupported"
 	byRule           = "rule"
 	byDefault        = "default"
 
@@ -118,28 +119,18 @@ func (p *Policy) Evaluate(in Input) Decision {
 			return decide(Indeterminate, signaturesTooOld, s.name, "")
 		}
 	}
-	// A result that needs a person. The rules below can still deny, but not release automatically.
-	person := func(code string, setting string, is func(e Evidence) bool) (denied bool) {
-		i := slices.IndexFunc(evidence, is)
-		if i < 0 {
-			return false
+	// The strictest result decides, and all of them count, also earlier ones of the same scanner. If a person decides, the
+	// reason is the most serious one, and the rules below can still deny, but not release automatically.
+	for _, code := range []string{suspicious, unknown, unsupported} {
+		for _, e := range evidence {
+			switch {
+			case !e.is(code):
+			case p.setting(e.Scanner, code) != review:
+				return decide(Deny, code, e.Scanner, "")
+			case d.Code == "":
+				decide(RequireApproval, code, e.Scanner, "")
+			}
 		}
-		if setting != review {
-			decide(Deny, code, evidence[i].Scanner, "")
-			return true
-		}
-		if d.Code == "" {
-			decide(RequireApproval, code, evidence[i].Scanner, "")
-		}
-		return false
-	}
-	// Only CLEAN counts as clean: a verdict that this version does not know is an unknown one. So is a part that was not
-	// scanned, whatever was found in the rest.
-	// With the same setting for both, the reason is the suspicious one: it is the more serious.
-	all := p.scanners[0] // the settings are the same for all scanners, also for one that the policy does not have
-	if person(suspicious, all.Suspicious, func(e Evidence) bool { return e.Verdict == "SUSPICIOUS" }) ||
-		person(unknown, all.Unknown, func(e Evidence) bool { return e.Gaps || e.Verdict != "CLEAN" && e.Verdict != "SUSPICIOUS" }) {
-		return d
 	}
 
 	// Whether a rule of this kind would apply if the uploader were in a group that is not known. Then there is no automatic
@@ -185,6 +176,35 @@ func (p *Policy) Evaluate(in Input) Decision {
 		return decide(RequireApproval, uploaderGroupsUnknown, "", "")
 	default:
 		return decide(RequireApproval, byDefault, "", "")
+	}
+}
+
+// is reports whether a result counts for a setting. Only CLEAN counts as clean: a verdict that this version does not know is
+// an unknown one. So is a part that was not scanned, whatever was found in the rest.
+func (e Evidence) is(code string) bool {
+	switch code {
+	case suspicious:
+		return e.Verdict == "SUSPICIOUS"
+	case unsupported:
+		return e.Verdict == "UNSUPPORTED"
+	}
+	return e.Verdict != "UNSUPPORTED" && (e.Gaps || e.Verdict != "CLEAN" && e.Verdict != "SUSPICIOUS")
+}
+
+// setting says what happens to a file with such a result. A person decides about the result of a scanner that is not in the
+// policy any more: nobody has said that it is final.
+func (p *Policy) setting(name, code string) string {
+	i := slices.IndexFunc(p.scanners, func(s scanner) bool { return s.name == name })
+	if i < 0 {
+		return review
+	}
+	switch s := p.scanners[i]; code {
+	case suspicious:
+		return s.Suspicious
+	case unsupported:
+		return *s.Unsupported
+	default:
+		return s.Unknown
 	}
 }
 
@@ -380,10 +400,12 @@ func (d Decision) Next(h History) (next Next, reason string) {
 func (d Decision) AboutRequest() bool { return d.Code == byRule || d.Code == byDefault }
 
 // NeedsReason reports whether a person has to say why they release the file: a scanner did not find it clean.
-func (d Decision) NeedsReason() bool { return d.Code == suspicious || d.Code == unknown }
+func (d Decision) NeedsReason() bool {
+	return d.Code == suspicious || d.Code == unknown || d.Code == unsupported
+}
 
 // ScanWarning is the code of the evaluation v if NeedsReason is true for it, and null otherwise.
-const ScanWarning = "CASE WHEN v.reason_code IN ('" + suspicious + "', '" + unknown + "') THEN v.reason_code END"
+const ScanWarning = "CASE WHEN v.reason_code IN ('" + suspicious + "', '" + unknown + "', '" + unsupported + "') THEN v.reason_code END"
 
 // Blocked returns the parts of a denied audience that the policy denies also on their own. It is empty if only the
 // combination is denied.
@@ -423,6 +445,7 @@ func (d Decision) Message() string {
 		signaturesTooOld: fmt.Sprintf("%s scanned the file with signatures that are too old.", d.Scanner),
 		unknown:          fmt.Sprintf("%s did not scan all of the file.", d.Scanner),
 		suspicious:       fmt.Sprintf("%s found something suspicious.", d.Scanner),
+		unsupported:      fmt.Sprintf("%s does not scan files of this format.", d.Scanner),
 		byRule:           "A rule matched.",
 		byDefault:        "No rule matched.",
 

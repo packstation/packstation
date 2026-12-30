@@ -292,7 +292,7 @@ func (w *Worker) do(ctx context.Context, j job, version scanner.Version) {
 		w.works()
 		w.scans.Add(metrics.Labels("scanner", w.Engine.Name(), "verdict", result.Verdict), 1)
 		w.times.Observe(took.Seconds())
-		log.Info("file scanned", "verdict", result.Verdict, "finding", strings.Join(result.Findings, ", "), "seconds", int(time.Since(start).Seconds()))
+		log.Info("file scanned", "verdict", result.Verdict, "finding", strings.Join(result.Names(), ", "), "seconds", int(time.Since(start).Seconds()))
 	case errors.Is(err, errLost) || hasCode(err, "not_held"):
 		log.Info("the job has ended without this worker, for example because the file was cancelled")
 	case errors.Is(err, errVersion):
@@ -460,11 +460,14 @@ func (w *Worker) send(ctx context.Context, path string, j job, version scanner.V
 	}
 	if len(r.Findings) > 0 {
 		findings := make([]map[string]string, len(r.Findings))
-		for i, name := range r.Findings {
-			if c := []rune(name); len(c) > maxName {
-				name = string(c[:maxName])
+		for i, f := range r.Findings {
+			if c := []rune(f.Name); len(c) > maxName {
+				f.Name = string(c[:maxName])
 			}
-			findings[i] = map[string]string{"code": name}
+			findings[i] = map[string]string{"code": f.Name}
+			if f.Type != scanner.Malware { // without a type it is malware, also for a Central Packstation that knows no other
+				findings[i]["type"] = f.Type
+			}
 		}
 		body["findings"] = findings
 	}
@@ -496,7 +499,7 @@ func (w *Worker) Metrics(p *metrics.Page) {
 	if state != nil && !state.since.IsZero() {
 		p.Gauge("packstation_signature_age_seconds", "Age of the signatures.", metrics.Sample{Labels: name, Value: metrics.Seconds(time.Since(state.since))})
 	}
-	for _, verdict := range []string{scanner.Clean, scanner.Malicious, scanner.Suspicious, scanner.Unknown} {
+	for _, verdict := range []string{scanner.Clean, scanner.Malicious, scanner.Suspicious, scanner.Unknown, scanner.Unsupported} {
 		w.scans.Add(metrics.Labels("scanner", w.Engine.Name(), "verdict", verdict), 0)
 	}
 	p.Counter("packstation_scans_total", "Files that were scanned.", &w.scans)

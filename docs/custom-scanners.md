@@ -26,18 +26,23 @@ Results look like this:
 ```json
 {"verdict": "CLEAN", "bytes": 48213}
 {"verdict": "MALICIOUS", "bytes": 48213, "findings": [{"type": "malware", "name": "Example.Trojan"}]}
+{"verdict": "SUSPICIOUS", "bytes": 48213, "findings": [{"type": "export-control", "name": "Project list"}]}
 {"verdict": "UNKNOWN", "bytes": 48213, "coverage_gaps": ["Encrypted content"]}
+{"verdict": "UNSUPPORTED", "bytes": 48213, "coverage_gaps": ["Windows installer"]}
 ```
 
-`malware` is the only type of finding for now.
+The `type` says what a finding is about: `malware`, or a short name that you choose. Releasers see it next to the name. It doesn't change what happens to the file, only the verdict does.
 
 These rules keep the result safe:
 
-- **Return `CLEAN` only if your scanner looked at all of the file.** For encrypted archives, files that are too large and formats that it can't open, return `UNKNOWN` and what was not scanned.
-- **Return `MALICIOUS` only if you are sure.** By default, Packstation deletes the file. If anyone uploads the same content again and it is clean then, it still [needs an approval](policy.md#rules). If you are not sure, return `SUSPICIOUS`, and the [policy](policy.md) decides.
+- **Return `CLEAN` only if your scanner looked at all of the file.** For archives that it can't open, encrypted or damaged files, files that are too large and anything unexpected, return `UNKNOWN` and what was not scanned.
+- **Return `UNSUPPORTED` only for a format that your scanner recognizes and doesn't check,** with the name of the format as the coverage gap. "I can't look inside" is not enough: that is `UNKNOWN`. The policy can treat the two differently.
+- **Return `MALICIOUS` only for malware, and only if you are sure.** By default, Packstation deletes the file. If anyone uploads the same content again and it is clean then, it still [needs an approval](policy.md#rules). If you are not sure, or if you found something else that somebody has to look at, return `SUSPICIOUS`, and the [policy](policy.md) decides.
+- **Don't put what you found into a finding,** such as a password, a card number or the name of a secret project. The first findings stay in the audit trail for good. Name the rule that matched.
 - **Count the bytes that you pass to your scan engine,** and return them as `bytes`. Then the worker notices if a web server or framework cuts large files. If the engine has a size limit, return `UNKNOWN` for larger files.
 - **Read the whole file before you respond,** also if you already know the result. Otherwise the worker usually loses the connection before it gets your response.
 - **Return an error if the scan fails,** for example `500`. The worker tries again. While your scanner loads or is busy, return `503`. If it has a time limit of its own and reaches it, return `504`. If you use a reverse proxy in front of it, its time limit must be longer than your longest scan.
+- **Return `404` for every other address,** not `400` or `405`. A later version of the worker can ask for something new, and this tells it that your scanner doesn't have it.
 - **Change the versions only when the scanner or its signatures change.** The worker tests the scanner again after each change.
 - **Return the real time of your signatures.** Without `signature_time`, set `maxSignatureAge` to `any` in the policy.
 
@@ -134,10 +139,12 @@ The worker tests your scanner when it starts, every hour, after a change of a ve
 |---|---|
 | A short text | `CLEAN` |
 | The EICAR test file | `MALICIOUS` |
-| A ZIP file with the EICAR test file | Any result except `CLEAN` |
+| A ZIP file with the EICAR test file | `MALICIOUS`, `SUSPICIOUS` or `UNKNOWN` |
 | An encrypted ZIP file | `UNKNOWN` or `SUSPICIOUS` |
 | An empty file | Any result except `MALICIOUS` |
-| A file of 101 MB with a ZIP file at the end, which contains the EICAR test file. Not every hour. | Any result except `CLEAN` |
+| A file of 101 MB with a ZIP file at the end, which contains the EICAR test file. Not every hour. | `MALICIOUS`, `SUSPICIOUS` or `UNKNOWN` |
+
+It also requests `/v1/not-found`, and the response must be `404`.
 
 When your scanner returns `MALICIOUS` or `504` for a file and the last test is more than a minute old, the worker repeats the small tests first. If one fails, the result doesn't count, and the file is scanned again later.
 
@@ -158,4 +165,4 @@ Your scanner opens files from users you may not trust. An attacker who takes it 
 
 ## Updates
 
-Packstation only adds optional fields and new values, such as other types of findings, to version 1 of the two requests. The worker rejects those that it doesn't know, so update the worker before you use them. An incompatible change becomes version 2, and workers support both for at least one minor version.
+Packstation only adds optional fields and new values, such as another verdict, to version 1 of the two requests. The worker and Central reject those that they don't know. So before you use a new one, update Central first, then the workers, then your scanner. An incompatible change becomes version 2, and workers support both for at least one minor version.

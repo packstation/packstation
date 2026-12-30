@@ -124,7 +124,7 @@ func TestTheOrder(t *testing.T) {
 
 		{"3 unknown", head, []Evidence{scan("clamav", "UNKNOWN")}, "DENY unknown clamav"},
 		{"3 a verdict nobody knows", head, []Evidence{scan("clamav", "FINE")}, "DENY unknown clamav"},
-		{"3 unknown, not required", head, []Evidence{scan("clamav", "CLEAN"), scan("extra", "UNKNOWN")}, "DENY unknown extra"},
+		{"3 unknown, not required", head, []Evidence{scan("clamav", "CLEAN"), scan("extra", "UNKNOWN")}, "REQUIRE_APPROVAL unknown extra"},
 		{"3 reviewed", review, []Evidence{scan("clamav", "UNKNOWN")}, "REQUIRE_APPROVAL unknown clamav"},
 		{"3 reviewed, not automatic", review + autoStaff, []Evidence{scan("clamav", "UNKNOWN")}, "REQUIRE_APPROVAL unknown clamav"},
 		{"3 reviewed, but a rule denies", review + "rules: [{name: no, action: deny}]\n", []Evidence{scan("clamav", "UNKNOWN")}, "DENY rule no"},
@@ -134,16 +134,16 @@ func TestTheOrder(t *testing.T) {
 		{"4 suspicious", head + autoStaff, []Evidence{scan("clamav", "SUSPICIOUS")}, "DENY suspicious clamav"},
 		{"4 reviewed", review, []Evidence{scan("clamav", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious clamav"},
 		{"4 reviewed, not automatic", review + autoStaff, []Evidence{scan("clamav", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious clamav"},
-		{"3 and 4, both deny", head, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY suspicious extra"},
+		{"3 and 4, only the required one denies", head, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY unknown clamav"},
 		{"3 and 4, both review", review, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious extra"},
-		{"3 and 4, only suspicious denies", onlySuspiciousDenies, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY suspicious extra"},
+		{"3 and 4, only suspicious denies, not required", onlySuspiciousDenies, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious extra"},
 		{"3 and 4, only unknown denies", onlyUnknownDenies, []Evidence{scan("clamav", "UNKNOWN"), scan("extra", "SUSPICIOUS")}, "DENY unknown clamav"},
 
 		{"1 malware next to a gap", review, []Evidence{gap("clamav", "MALICIOUS")}, "DENY malicious clamav"},
 		{"3 a gap in a clean result", head, []Evidence{gap("clamav", "CLEAN")}, "DENY unknown clamav"},
 		{"3 a gap in a suspicious result", onlyUnknownDenies, []Evidence{gap("clamav", "SUSPICIOUS")}, "DENY unknown clamav"},
 		{"3 no gap in a suspicious result", onlyUnknownDenies, []Evidence{scan("clamav", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious clamav"},
-		{"3 a gap of the second scanner", onlyUnknownDenies, []Evidence{scan("clamav", "CLEAN"), gap("extra", "SUSPICIOUS")}, "DENY unknown extra"},
+		{"3 a gap of a scanner that is not required", onlyUnknownDenies, []Evidence{scan("clamav", "CLEAN"), gap("extra", "SUSPICIOUS")}, "REQUIRE_APPROVAL suspicious extra"},
 		{"3 a new clean result does not hide a gap", onlyUnknownDenies, []Evidence{func() Evidence {
 			e := gap("clamav", "SUSPICIOUS")
 			e.ID, e.FinishedAt = "evd_0", now.Add(-9*time.Hour)

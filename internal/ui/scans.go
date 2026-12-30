@@ -25,6 +25,7 @@ type result struct {
 	Verdict  string `json:"verdict"`
 	Findings []struct {
 		Code string `json:"code"`
+		Type string `json:"type"`
 	} `json:"findings"`
 	Gaps          []string   `json:"coverage_gaps"`
 	Engine        string     `json:"engine_version"`
@@ -75,7 +76,7 @@ func (f file) Scan() *condition {
 	if !f.undecided() || f.Evaluation == nil {
 		return nil
 	}
-	verdict := map[string]string{"suspicious": "SUSPICIOUS", "unknown": "UNKNOWN", "rule": "CLEAN", "default": "CLEAN", "uploader_groups_unknown": "CLEAN", "rule_for_everyone": "CLEAN", "deny_group_unknown": "CLEAN"}[f.Evaluation.Reason.Code]
+	verdict := map[string]string{"suspicious": "SUSPICIOUS", "unknown": "UNKNOWN", "unsupported": "UNSUPPORTED", "rule": "CLEAN", "default": "CLEAN", "uploader_groups_unknown": "CLEAN", "rule_for_everyone": "CLEAN", "deny_group_unknown": "CLEAN"}[f.Evaluation.Reason.Code]
 	if verdict == "" {
 		return nil
 	}
@@ -91,6 +92,8 @@ func verdictOf(verdict string) condition {
 		return condition{"warn", "wait", "Suspicious"}
 	case "MALICIOUS":
 		return condition{"cross", "stop", "Malware found"}
+	case "UNSUPPORTED":
+		return condition{"warn", "wait", "Unsupported format"}
 	}
 	return condition{"warn", "wait", "Not fully scanned"} // also a verdict that this version does not know
 }
@@ -103,12 +106,14 @@ func (s scan) weight() int {
 	switch s.Result.Verdict {
 	case "CLEAN":
 		return 0
+	case "UNSUPPORTED":
+		return 1
 	case "SUSPICIOUS":
-		return 2
-	case "MALICIOUS":
 		return 3
+	case "MALICIOUS":
+		return 4
 	}
-	return 1
+	return 2
 }
 
 func (s scan) condition() condition {
@@ -125,11 +130,15 @@ func (s scan) condition() condition {
 	return condition{"search", "", "Scanning"}
 }
 
-func (s scan) findings() (codes []string) {
+// findings names what was found, and what it is about unless the page says that it is malware.
+func (s scan) findings() (all []string) {
 	for _, f := range s.Result.Findings {
-		codes = append(codes, visible(f.Code))
+		if f.Type != "" && (f.Type != "malware" || s.Result.Verdict != "MALICIOUS") {
+			f.Code = f.Type + ": " + f.Code
+		}
+		all = append(all, visible(f.Code))
 	}
-	return codes
+	return all
 }
 
 func (s scan) gaps() (gaps []string) {

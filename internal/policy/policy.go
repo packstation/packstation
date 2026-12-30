@@ -47,10 +47,11 @@ type Policy struct {
 
 type scanner struct {
 	name            string
-	MaxSignatureAge span   `yaml:"maxSignatureAge"`
-	MaxResultAge    span   `yaml:"maxResultAge"`
-	Suspicious      string `yaml:"suspicious"`
-	Unknown         string `yaml:"unknown"`
+	MaxSignatureAge span    `yaml:"maxSignatureAge"`
+	MaxResultAge    span    `yaml:"maxResultAge"`
+	Suspicious      string  `yaml:"suspicious"`
+	Unknown         string  `yaml:"unknown"`
+	Unsupported     *string `yaml:"unsupported"` // like Unknown if the document does not say it. Parse sets it in any case.
 }
 
 type rule struct {
@@ -281,6 +282,11 @@ func (d *written) policy(e *InvalidError) *Policy {
 	for _, name := range slices.Sorted(maps.Keys(d.Scanners)) {
 		s, at := d.Scanners[name], "scanners."+name+"."
 		s.name = name
+		if s.Unsupported == nil {
+			s.Unsupported = &s.Unknown
+		} else {
+			oneOf(at+"unsupported", *s.Unsupported, deny, review)
+		}
 		p.scanners = append(p.scanners, s)
 		if strings.TrimSpace(name) == "" {
 			e.add("scanners", "The name of a scanner is empty.")
@@ -293,16 +299,9 @@ func (d *written) policy(e *InvalidError) *Policy {
 		}
 		oneOf(at+"suspicious", s.Suspicious, deny, review)
 		oneOf(at+"unknown", s.Unknown, deny, review)
-		// Evaluate has only one value for all scanners so far.
-		const same = "For now, this has to be the same for all scanners."
-		switch first := p.scanners[0]; {
-		case len(e.Problems) > 0: // one of the values can be wrong
-		case s.MaxResultAge != first.MaxResultAge:
-			e.add(at+"maxResultAge", same)
-		case s.Suspicious != first.Suspicious:
-			e.add(at+"suspicious", same)
-		case s.Unknown != first.Unknown:
-			e.add(at+"unknown", same)
+		// A new scan is one of all scanners so far.
+		if len(e.Problems) == 0 && s.MaxResultAge != p.scanners[0].MaxResultAge {
+			e.add(at+"maxResultAge", "For now, this has to be the same for all scanners.")
 		}
 	}
 	oneOf("default", d.Default, review, deny)

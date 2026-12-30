@@ -48,7 +48,7 @@ func TestScanWarning(t *testing.T) {
 		s.copied(id, "RELEASED")
 		return s.newest(id)
 	}
-	for verdict, want := range map[string]any{"CLEAN": nil, "SUSPICIOUS": "suspicious", "UNKNOWN": "unknown"} {
+	for verdict, want := range map[string]any{"CLEAN": nil, "SUSPICIOUS": "suspicious", "UNKNOWN": "unknown", "UNSUPPORTED": "unsupported"} {
 		id := s.waiting(verdict)
 		expect(t, verdict, s.release("bob:leads", id, toStaff, ""), 202, "")
 		shows(verdict, released(id), want)

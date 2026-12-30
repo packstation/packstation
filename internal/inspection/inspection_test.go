@@ -287,7 +287,7 @@ func TestWhatIsStored(t *testing.T) {
 	if got := text(t, e.DB, `
 		SELECT concat_ws('|', v.verdict, v.findings, v.coverage_gaps, v.bytes, v.adapter_version, v.engine_version, v.signature_version,
 			v.started_at = j.taken_at, v.finished_at BETWEEN v.started_at AND clock_timestamp())
-		FROM evidence v JOIN jobs j ON j.id = v.job_id WHERE j.id = $1`, h.Job); got != `SUSPICIOUS|[{"code": "Heuristics.X", "summary": ""}]|{macros}|5|1|2|3|t|t` {
+		FROM evidence v JOIN jobs j ON j.id = v.job_id WHERE j.id = $1`, h.Job); got != `SUSPICIOUS|[{"code": "Heuristics.X", "type": "", "summary": ""}]|{macros}|5|1|2|3|t|t` {
 		t.Errorf("evidence: %s", got)
 	}
 	if got := text(t, e.DB, `
@@ -421,6 +421,25 @@ func TestManyFindings(t *testing.T) {
 		t.Errorf("audit trail: %s", got)
 	}
 	if got := text(t, e.DB, "SELECT jsonb_array_length(findings) FROM evidence"); got != "6" {
+		t.Errorf("evidence: %s", got)
+	}
+}
+
+// The audit trail says what the findings are about, each type once, also if only a later finding has it.
+func TestTypesOfFindings(t *testing.T) {
+	e := setup(t, "clamav", "")
+	e.file(nil, "clamav")
+	r := result("SUSPICIOUS", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j")
+	for i, kind := range []string{"export-control", "malware", "malware", "export-control", "malware", "internal", "p", "q", "one too many", "malware"} {
+		r.Findings[i].Type = kind
+	}
+	if err := e.Submit(t.Context(), e.take("clamav"), r, worker); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(t, e.DB, "SELECT details->>'finding_types' FROM audit_events WHERE action = 'submission.scan'"); got != `["export-control", "malware", "internal", "p", "q"]` {
+		t.Errorf("audit trail: %s", got)
+	}
+	if got := text(t, e.DB, "SELECT findings->0->>'type' || (findings->8->>'type') FROM evidence"); got != "export-controlone too many" {
 		t.Errorf("evidence: %s", got)
 	}
 }
