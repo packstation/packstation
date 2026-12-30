@@ -447,7 +447,7 @@ func (e *waitError) Error() string {
 	if time.Until(e.next) > forEver/2 {
 		return ErrSearchAccount.Error() + ". Packstation does not try this password again. Set another one, it is tried at once."
 	}
-	return ErrSearchAccount.Error() + ". The same password is tried again at " + e.next.UTC().Format("2006-01-02 15:04 UTC") + " or after packstation retry-search-account, and another one at once."
+	return ErrSearchAccount.Error() + ". The same password is tried again at " + e.next.UTC().Format("2006-01-02 15:04 UTC") + " or after packstation retry-search-account, and another one usually at once."
 }
 
 func (e *waitError) Unwrap() error { return ErrSearchAccount }

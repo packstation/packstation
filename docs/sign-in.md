@@ -295,7 +295,7 @@ After a reset, the user can sign in immediately. If they enter a wrong password 
 
 Packstation sends a refused password only once, so that it doesn't lock the search account. The log shows `the directory refuses the search account` and the time of the next attempt.
 
-- **Wrong password:** correct the file. Packstation picks up the change within 30 seconds.
+- **Wrong password:** correct the file. Packstation picks up the change within 30 seconds. If users still can't sign in after a minute, run `packstation retry-search-account` on the host: Packstation can rarely take the new password for the refused one.
 - **Locked or disabled account:** unlock it in the directory, then run this on the host. Packstation tries the same password once more:
 
     ```bash
