@@ -41,8 +41,8 @@ Read it at [packstation.github.io/packstation](https://packstation.github.io/pac
 - [Trust model](docs/trust.md): what each part and each role can do.
 - [Security](docs/security.md): report a vulnerability, and check a release.
 - [API](docs/api.md): Swagger UI and a mock server.
-- [Architecture](docs/architecture.md): the services, where their code is, and how to change one.
-- [Development](docs/development.md): build, test and lint.
+- [Architecture](docs/architecture.md): the services, and the way of a file.
+- [Development](docs/development.md): build and test, where the code is, and how to change it.
 
 ## License
 

@@ -67,6 +67,47 @@ See [contrib/kind](https://github.com/packstation/packstation/tree/main/contrib/
 make test-db PKG=./internal/access
 ```
 
+## Code and tests
+
+| Service | Code | Run and test it |
+|---|---|---|
+| Central | [serve.go](../internal/cli/serve.go) starts everything. [server](../internal/server) has the API for users and the one for workers, [ui](../internal/ui) the pages. | `make dev` starts it with a database and test users. `make test-db PKG=./internal/server` tests the API. |
+| Worker | [worker.go](../internal/cli/worker.go) starts it. [worker](../internal/worker) has the loop, [link](../internal/link) the connection to Central. The requests are in [api/internal.yaml](../api/internal.yaml). | `go test ./internal/worker ./internal/link` needs no database, no Central and no scanner. To run it against Central, see [Workers](workers.md#start-a-worker). |
+| Gate | [gate](../internal/gate), started by [gate.go](../internal/cli/gate.go) | `go test ./internal/gate`. See also [Run the gate alone](#run-the-gate-alone). |
+| Scanner: ClamAV | [scanner-clamav](https://github.com/packstation/scanner-clamav) has a repository of its own, with the service, the settings and our own signatures. For the worker, it is a scanner like any other. | Its own tests use a real ClamAV. `make e2e` sends files through all parts. |
+| Scanner: your own | [httpscanner](../internal/httpscanner) is the client in the worker. [api/scanner.yaml](../api/scanner.yaml) describes the requests. The base for a service is in [scanner-base](https://github.com/packstation/scanner-base). | `go test ./internal/httpscanner`. With Python installed, it also tests a small example scanner. To check a running service, use `test/check.py` in scanner-base. |
+| Database | [database](../internal/database). The tables are in `migrations`, the rights of Central in `grants.sql`. | `make test-db PKG=./internal/database`. `go test` and `make test` skip tests that need a database. |
+| Storage | [storage](../internal/storage) has the interface. `filesystem` and `s3` in it are the two implementations. | `go test ./internal/storage/...`, and `make test-s3` with an S3 server |
+
+### Run the gate alone
+
+The gate is the command `packstation gate`. To run it from the source code:
+
+1. **Build Packstation** with `make build`. This creates the program `dist/packstation`.
+2. **Start the gate.** It listens on port 9443 and forwards every connection to port 9444. Any TCP server can stand in for Central there.
+
+    ```bash
+    export PACKSTATION_CENTRAL_URL=https://127.0.0.1:9444
+    ./dist/packstation gate
+    ```
+
+## Packages
+
+`go doc ./internal/NAME` prints the description of a package.
+
+| Task | Packages |
+|---|---|
+| Commands and settings | [cli](../internal/cli), [config](../internal/config) |
+| HTTP API and pages | [server](../internal/server), [ui](../internal/ui) |
+| Sign-in | [auth](../internal/auth) (identity provider), [directory](../internal/directory) and [signin](../internal/signin) (LDAP), [local](../internal/local) (local users), [session](../internal/session) (browser sessions), [attempts](../internal/attempts) (limits for passwords), [lookup](../internal/lookup) (keeps LDAP rights up to date) |
+| Permissions | [access](../internal/access) |
+| Way of a file | [submission](../internal/submission) (upload), [queue](../internal/queue) (jobs), [inspection](../internal/inspection) (results, and the decision after them), [policy](../internal/policy) (reads and applies the policy document), [release](../internal/release) (decision of a releaser, copy and download), [workflow](../internal/workflow) (states) |
+| Forms | [compliance](../internal/compliance), [legible](../internal/legible) (rejects invisible text, and shortens text for the log) |
+| Workers | [worker](../internal/worker), [link](../internal/link), [gate](../internal/gate), [component](../internal/component) (registered workers), [pki](../internal/pki) (CA and TLS) |
+| Scanners | [scanner](../internal/scanner) (results and errors), [httpscanner](../internal/httpscanner) (sends files to a scanner) |
+| Records | [database](../internal/database), [storage](../internal/storage), [audit](../internal/audit), [restore](../internal/restore) (after a backup) |
+| Helpers | [id](../internal/id), [network](../internal/network), [metrics](../internal/metrics), [trust](../internal/trust) (what to do about an unknown CA) |
+
 ## Rules
 
 A change must not break these. The last column shows the test that fails, or the code that prevents it.
@@ -89,3 +130,25 @@ The tests in [test/acceptance](../test/acceptance) check the security rules of P
 `make test-db` runs them. If an endpoint is missing, `go test` skips the tests that need it. `make test-db` sets `PACKSTATION_ACCEPTANCE=all`, so there they fail.
 
 Change a test only if the rule has changed.
+
+## Example: add a field to a scan result
+
+A result passes six places, in this order:
+
+1. **The scanner:** add an optional field to [api/scanner.yaml](../api/scanner.yaml), and read and check it in `scan` in [internal/httpscanner](../internal/httpscanner/httpscanner.go). For ClamAV, set it in scanner-clamav.
+2. **The worker:** add it to `Result` in [internal/scanner](../internal/scanner/scanner.go), and to the request in `send` in [internal/worker](../internal/worker/worker.go).
+3. **Between worker and Central:** add it to [api/internal.yaml](../api/internal.yaml), and to `finishJob` and `wrongIn` in [internal/server/jobs.go](../internal/server/jobs.go).
+4. **The database:** add it to `Report` and to the `INSERT` in [internal/inspection](../internal/inspection/inspection.go), and a column to the table `evidence` in a new file in [internal/database/migrations](../internal/database/migrations). Don't edit a migration that was part of a release. `grants.sql` needs no change, because Central only inserts into `evidence`.
+5. **The API for users:** add it to [internal/inspection/list.go](../internal/inspection/list.go) and [api/openapi.yaml](../api/openapi.yaml).
+6. **The page:** [internal/ui/scans.go](../internal/ui/scans.go).
+
+Then run the tests, and update the guides [Workers](workers.md#results) and [Custom scanners](custom-scanners.md):
+
+```bash
+go test ./internal/httpscanner ./internal/worker ./internal/ui
+make test-db PKG=./internal/database
+make test-db PKG=./internal/inspection
+make test-db PKG=./internal/server
+```
+
+**Update in this order:** `packstation migrate`, Central, the workers, your own scanners. The worker rejects unknown fields from a scanner, and Central rejects unknown fields from a worker. A gate only forwards bytes, so it can be updated at any time.

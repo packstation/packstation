@@ -27,13 +27,11 @@ systemctl --user enable --now podman.socket
     make image IMAGE=packstation:trial
     ```
 
-2. **Start it.** `deploy/trial` contains the settings of a trial. Copy it to `site`, and run all `docker compose` commands there. The last command shows the setup code of the user `admin`:
+2. **Copy the settings.** `deploy/trial` contains the settings of a trial. Run all `docker compose` commands in the copy:
 
     ```bash
     cp -r deploy/trial site
     cd site
-    docker compose up -d
-    docker compose logs init
     ```
 
     ```text
@@ -43,7 +41,19 @@ systemctl --user enable --now podman.socket
     `-- site         your copy of deploy/trial
     ```
 
-3. **Open <https://localhost:8443/setup>** and enter the setup code. Then choose a password, connect an authenticator app, and sign in with the next code from the app. The browser warns about the certificate, because Packstation created it on your computer.
+3. **Start Packstation:**
+
+    ```bash
+    docker compose up -d
+    ```
+
+4. **Show the setup code** of the user `admin`:
+
+    ```bash
+    docker compose logs init
+    ```
+
+5. **Open <https://localhost:8443/setup>** and enter the setup code. Then choose a password, connect an authenticator app, and sign in with the next code from the app. The browser warns about the certificate, because Packstation created it on your computer.
 
 ## Release a first file
 
