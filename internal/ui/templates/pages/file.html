@@ -45,7 +45,7 @@
 {{else if .Others}}<div class="rule t-{{.Condition.Tone}}"></div><section class="request" aria-label="Release">{{if eq .State "RELEASED"}}<h2>Not released to you</h2>{{end}}{{with .GoneTo}}<dl class="facts"><div><dt>For</dt><dd>{{.}}</dd></div></dl>{{end}}</section>
 {{else if .Replace}}<div class="rule t-stop"></div><div class="request"><div class="row"><a class="btn btn-primary" href="/files/new?from={{.ID}}">Upload a new version</a></div></div>{{end}}</div>{{end}}{{end}}
 
-{{define "another"}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>{{if .NotMine}}{{template "says" .NotMine}}{{else if .AgainUntil}}Only someone else can release your file again{{else}}Someone else has to release your file{{end}}</strong></div></div>{{end}}
+{{define "another"}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>{{if .NotMine}}{{template "says" .NotMine}}{{else if .AgainUntil}}Only someone else can release your file again{{else}}Someone else has to release your file{{end}}</strong>{{with .OwnFrom}}<p>You can only release your own uploads from {{.}}</p>{{end}}</div></div>{{end}}
 
 {{define "decide"}}{{with .Again}}<form method="post" action="{{$.Address}}/retry"><button class="btn btn-primary" type="submit">{{.}}</button></form>{{end}}
 {{- if .Release}}<a class="btn{{if not .Risk}} btn-primary{{end}}" href="{{.Address}}?release#release">{{if or .Risk .AgainUntil}}{{.Go}}{{else}}Release{{end}}</a>{{end}}

@@ -62,6 +62,18 @@ func TestLimitOfOnePermission(t *testing.T) {
 			t.Errorf("a notice: %t, want %t, for %s", got, want, who)
 		}
 	}
+
+	// Only who may release own uploads at all reads for which ones.
+	const which = "You can only release your own uploads from "
+	for who, want := range map[string]bool{limited("submissions:release-own"): true, strings.Replace(limited("submissions:release-own"), `"submissions:release-own",`, "", 1): false} {
+		answers["GET /api/v1/me"] = who
+		h, _, _ := newUI(t, answers)
+		page := text(ask(h, "GET", "/files/sub_1"))
+		has(t, who, page, "Someone else has to release your file")
+		if got := strings.Contains(page, which); got != want {
+			t.Errorf("which own uploads: %t, want %t, for %s", got, want, who)
+		}
+	}
 }
 
 func TestUploadsOfAPermission(t *testing.T) {

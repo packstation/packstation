@@ -287,6 +287,7 @@ type filePage struct {
 	Replace  bool       // the upload form can start with what was asked for
 	Release  bool       // it can be released
 	Another  bool       // but only by somebody else
+	OwnFrom  string     // whose uploads count for the right to release own ones, if this file is outside that limit
 	Turn     *condition // for the uploader: who can do the next step
 	Form     *releaseForm
 	CanTurn  bool // it can be rejected
@@ -407,6 +408,9 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 		page.Events = auditLink(nil, "submission", f.ID)
 	}
 	page.Another = f.undecided() && (page.Mine || f.own()) && v.me.can("submissions:release") && !v.me.covers("submissions:release-own", f)
+	if page.Another && v.me.has("submissions:release-own") {
+		page.OwnFrom = v.me.from("submissions:release-own").names()
+	}
 	switch {
 	case !page.Mine || page.Another:
 	case f.State == "PENDING_RELEASE" && !v.me.has("submissions:release"):
