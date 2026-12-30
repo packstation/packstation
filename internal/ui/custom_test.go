@@ -193,7 +193,7 @@ func TestSaveAsksAgain(t *testing.T) {
 			return ""
 		}
 		q := asked(t, w)
-		has(t, name, q, "Not saved, this has changed in the meantime")
+		has(t, name, w.Body.String(), `<dialog open id="question" aria-labelledby="question-h" data-from="save" data-renews>`, "<strong>Not saved, ")
 		if again := send(h, nightEdit, url.Values{"seen": {seenIn(w.Body.String())}, "name": in["name"], "what": in["what"], "version": in["version"], "can": in["can"], "revoke": in["revoke"]}); again.Code != http.StatusSeeOther {
 			t.Errorf("%s: the second answer does not save: %d", name, again.Code)
 		}
@@ -201,13 +201,13 @@ func TestSaveAsksAgain(t *testing.T) {
 	}
 	seen := shown(draft())
 	try("as shown", draft(), seen, true)
-	has(t, "nothing was shown", try("nothing was shown", draft(), "", false), "1 group has this role", "Permissions added Scan again")
+	has(t, "nothing was shown", try("nothing was shown", draft(), "", false), "Not saved, this has changed in the meantime", "1 group has this role", "Permissions added Scan again")
 	try("another permission than shown", night("can", "submissions:read,submissions:reject,audit:read"), seen, false)
 	try("another name than shown", draft("name", "Late"), seen, false)
 	try("something else is revoked", draft("revoke", "g-2"), seen, false)
 
 	answers[listGrants] = grants(desk, lab)
-	has(t, "somebody got the role", try("somebody got the role", draft(), seen, false), "2 groups have this role")
+	has(t, "somebody got the role", try("somebody got the role", draft(), seen, false), "Not saved, the role was assigned or revoked in the meantime", "2 groups have this role")
 	many := []string{desk}
 	for i := range 6000 {
 		many = append(many, g("g-9"+strconv.Itoa(i), "rol_1", "group "+strconv.Itoa(i), ""))
@@ -252,6 +252,7 @@ func TestSaveAsksAboutEverything(t *testing.T) {
 		"another description":     {path: nightEdit, shown: night("what", "a"), sent: night("what", "b"), before: []string{desk}, want: "New description b"},
 		"another one is removed":  {path: nightEdit, shown: night("name", "Late"), sent: night("name", "Late", "can", "submissions:read"), before: []string{desk}, want: "Permissions removed Reject files"},
 		"an extra right starts":   {path: nightEdit, shown: night("can", all), sent: night("can", all), before: []string{desk}, now: []string{desk, g("g-8", "self_release", "desk", "")}, want: "Own uploads starts to work for 1 group"},
+		"a limit since then":      {path: nightEdit, shown: night("can", "submissions:read,submissions:reject,audit:read"), sent: night("can", "submissions:read,submissions:reject,audit:read"), before: []string{desk}, now: []string{g("g-2", "rol_1", "desk", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`)}, want: "Not limited: Read the audit events 1 assignment of this role is only for certain uploads"},
 		"another one is revoked":  {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3&revoke=g-4"), before: []string{ops, eve, g("g-9", "admin", "b", ""), aUserGrant("g-0", "admin", "u-5", "Bob", "")}, want: "Revoked from ops Eve"},
 		"the last admin by now":   {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3"), before: []string{ops, eve}, now: []string{ops}, want: "Nobody is an admin after this"},
 		"I am in the group now":   {path: admin, shown: values(t, "revoke=g-3"), sent: values(t, "revoke=g-3"), before: []string{g("g-3", "admin", "research/admins", ""), eve}, meBefore: notMe, want: "You lose the role Admin"},
@@ -278,7 +279,7 @@ func TestSaveAsksAboutEverything(t *testing.T) {
 		if w.Code != http.StatusConflict || api.changes() != "" {
 			t.Errorf("%s: %d %s", name, w.Code, api.changes())
 		}
-		has(t, name, asked(t, w), "Not saved, this has changed in the meantime", tt.want)
+		has(t, name, asked(t, w), "Not saved, ", tt.want)
 	}
 }
 
@@ -297,11 +298,11 @@ func TestMergeRole(t *testing.T) {
 		question              string
 	}{
 		"different fields": {opened, []string{"can", reject + ",audit:read"}, `"name":"Late","description":"Other","permissions":["submissions:read","submissions:reject","submissions:retry"]`,
-			"Late", "Other", reject + ",submissions:retry,audit:read", "Your changes are kept. Everything else is up to date", "immediately Permissions added Read the audit events Save"},
+			"Late", "Other", reject + ",submissions:retry,audit:read", "Your changes are kept New name: Late New description: Other Added: Scan again Name", "immediately Permissions added Read the audit events Save"},
 		"they took one out": {opened, []string{"name", "Mine"}, `"name":"Night shift","description":"Rejects files","permissions":["submissions:read"]`,
-			"Mine", "Rejects files", "submissions:read", "", "New name Mine Save"},
+			"Mine", "Rejects files", "submissions:read", "Your changes are kept Removed: Reject files Name", "New name Mine Save"},
 		"both wrote a name": {opened, []string{"name", "Mine", "what", "My text"}, `"name":"Late","description":"","permissions":["submissions:read","submissions:reject"]`,
-			"Mine", "My text", reject, "Your changes are kept. Everything else is up to date Name Saved in the meantime: Late Description, optional Saved in the meantime: None", "New name Mine New description My text Save"},
+			"Mine", "My text", reject, "Your changes are kept Name Saved in the meantime: Late Description, optional Saved in the meantime: None", "New name Mine New description My text Save"},
 		"both wrote the same": {opened, []string{"name", "Late", "can", reject + ",audit:read"}, `"name":"Late","description":"Rejects files","permissions":["submissions:read","submissions:reject"]`,
 			"Late", "Rejects files", reject + ",audit:read", "", "immediately Permissions added Read the audit events Save"},
 		// These values come from the browser. Whatever they are, the question says all that Save changes.
@@ -311,6 +312,9 @@ func TestMergeRole(t *testing.T) {
 			"Night shift", "Rejects files", reject, "", "New name Night shift New description Rejects files Permissions added Reject files Permissions removed Change the policy Save"},
 		"wrong values, as typed": {was("Mine", "", "audit:read"), []string{"name", "Mine", "can", "submissions:read,audit:read"}, `"name":"Late","description":"Other","permissions":["submissions:read","submissions:reject"]`,
 			"Late", "Rejects files", "submissions:read,submissions:reject", "", "New description Rejects files Save"},
+		// See all releases is taken out, and the other one has added something that needs See all releases.
+		"it comes back": {was("Night shift", "Rejects files", "submissions:read,releases:read"), []string{"can", "submissions:read,audit:read"}, `"name":"Night shift","description":"Rejects files","permissions":["submissions:read","submissions:release","releases:read"]`,
+			"Night shift", "Rejects files", "submissions:read,submissions:release,releases:read,audit:read", "Your other changes are kept Added: Release files Not removed: See all releases. Needed for: Release files Name", "immediately Permissions added Read the audit events Save"},
 		"unknown permissions": {was("Night shift", "Rejects files", "access:manage,x"), []string{"can", reject + ",access:manage"}, `"name":"Night shift","description":"Rejects files","permissions":["submissions:read"]`,
 			"Night shift", "Rejects files", reject, "", "immediately Permissions added Reject files Save"},
 	} {
@@ -346,6 +350,20 @@ func TestMergeRole(t *testing.T) {
 		if to := send(h, nightEdit, next).Header().Get("Location"); !strings.Contains(to, "saved=") {
 			t.Errorf("%s: %s", name, to)
 		}
+	}
+}
+
+func TestNothingLeftToSave(t *testing.T) {
+	now := `{"id":"rol_1","name":"Night shift","description":"Rejects files","custom":true,"version":4,"permissions":["submissions:read","releases:read","submissions:release"]}`
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/roles": roles(now), listGrants: grants(g("g-2", "rol_1", "desk", ""))})
+	for name, tt := range map[string]struct{ was, can, says string }{
+		"both have changed the same": {"submissions:read,releases:read", "submissions:read,releases:read,submissions:release", "Nothing left to save Added: Release files Name"},
+		"it comes back":              {"submissions:read,releases:read", "submissions:read", "Nothing left to save Added: Release files Not removed: See all releases. Needed for: Release files Name"},
+	} {
+		in := night("can", tt.can, "was.name", "Night shift", "was.what", "Rejects files", "was.can", tt.was, "ask", "yes")
+		has(t, name, text(ask(h, "GET", nightEdit+"?"+in.Encode())), "Night shift has changed "+tt.says)
+		in.Set("revoke", "g-2")
+		hasNot(t, name, text(ask(h, "GET", nightEdit+"?"+in.Encode())), "Nothing left to save")
 	}
 }
 

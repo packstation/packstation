@@ -151,7 +151,7 @@ const send = async (form, button) => {
     return;
   }
   const next = ours && !answer.redirected && page.getElementById('question');
-  if (question && next && !('secret' in next.dataset)) { // a mistake
+  if (question && next && !('secret' in next.dataset) && !('renews' in next.dataset)) { // a mistake, and nothing else on the page has changed
     if (question.isConnected) question.replaceWith(next); else document.querySelector('main').append(next); // it was closed in the meantime
     startPage(next);
     return;

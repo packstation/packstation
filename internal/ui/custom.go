@@ -257,29 +257,38 @@ func (d *roleDraft) edited(v *visit, in url.Values) error {
 	}
 	d.Form.read(in)
 	if d.Form.Version != d.version() {
-		d.outdated(d.Form.merge(in, now))
+		var merged bool
+		d.News, merged = d.Form.merge(in, now)
+		d.outdated(merged)
+		if d.differs() == 0 && len(in["revoke"]) == 0 {
+			d.Why = "Nothing left to save"
+		}
 	}
 	return nil
 }
 
-// merge takes over what somebody else has saved, except where this person has changed the form. It reports whether it could: without
-// the values that the form was opened with, everything in it counts as changed. The question compares with the role as it is now, so
-// wrong values can hide nothing.
-func (f *roleForm) merge(in url.Values, now *roleForm) bool {
+const notRemoved = "Not removed: "
+
+// merge takes over what somebody else has saved, except where this person has changed the form, and tells what that was. It reports
+// whether it could: without the values that the form was opened with, everything in it counts as changed. The question compares with
+// the role as it is now, so wrong values can hide nothing.
+func (f *roleForm) merge(in url.Values, now *roleForm) (news []string, ok bool) {
 	if !in.Has("was.name") {
-		return false
+		return nil, false
 	}
 	was := &roleForm{Name: strings.TrimSpace(in.Get("was.name")), What: strings.TrimSpace(in.Get("was.what")), offers: f.offers}
 	was.tick(in["was.can"])
-	text := func(mine *string, was, now string) (theirs string) {
+	text := func(of string, mine *string, was, now string) (theirs string) {
 		if *mine == was {
-			*mine = now
+			if *mine = now; now != was {
+				news = append(news, of+": "+cmp.Or(visible(now), "None"))
+			}
 		} else if now != was && now != *mine {
 			return cmp.Or(now, "None")
 		}
 		return ""
 	}
-	f.NameNow, f.WhatNow = text(&f.Name, was.Name, now.Name), text(&f.What, was.What, now.What)
+	f.NameNow, f.WhatNow = text("New name", &f.Name, was.Name, now.Name), text("New description", &f.What, was.What, now.What)
 	var can []string
 	for _, o := range f.offers {
 		from := f
@@ -290,8 +299,28 @@ func (f *roleForm) merge(in url.Values, now *roleForm) bool {
 			can = append(can, o.ID)
 		}
 	}
+	mine := f.Can
 	f.tick(can)
-	return true
+	tell := func(what string, ids []string) {
+		var names []string
+		for _, p := range flat(ids) {
+			names = append(names, p.Text)
+		}
+		if len(names) > 0 {
+			news = append(news, what+": "+strings.Join(names, ", "))
+		}
+	}
+	tell("Added", without(now.Can, was.Can))
+	tell("Removed", without(was.Can, now.Can))
+	// What this person has taken out comes back if something new needs it.
+	for _, of := range f.Offered() {
+		for _, p := range of.All {
+			if p.Ticked && !slices.Contains(mine, p.ID) && slices.Contains(was.Can, p.ID) {
+				news = append(news, notRemoved+p.Text+". Needed for: "+p.For)
+			}
+		}
+	}
+	return news, true
 }
 
 func (r role) version() string {
@@ -306,7 +335,9 @@ func (d *roleDraft) outdated(merged bool) {
 	d.Outdated, d.Form.Version = true, d.version()
 	d.Failed, d.Why = "Not saved, "+d.Name+" has changed", "The question before saving shows the difference to the new version"
 	if merged {
-		d.Why = "Your changes are kept. Everything else is up to date"
+		if d.Why = "Your changes are kept"; slices.ContainsFunc(d.News, func(s string) bool { return strings.HasPrefix(s, notRemoved) }) {
+			d.Why = "Your other changes are kept"
+		}
 	}
 	if d.UpdatedBy != nil {
 		d.Failed = "Not saved, " + d.Name + " was changed by " + visible(d.UpdatedBy.Name)
@@ -320,9 +351,11 @@ func (d *roleDraft) AsksNobody() bool {
 
 // changes compares the draft with the role: the permissions that are new, and those that are gone.
 func (d *roleDraft) changes() (added, removed []string) {
-	added = slices.DeleteFunc(slices.Clone(d.Form.Can), func(id string) bool { return slices.Contains(d.Permissions, id) })
-	removed = slices.DeleteFunc(slices.Clone(d.Permissions), func(id string) bool { return slices.Contains(d.Form.Can, id) })
-	return added, removed
+	return without(d.Form.Can, d.Permissions), without(d.Permissions, d.Form.Can)
+}
+
+func without(ids, some []string) []string {
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(some, id) })
 }
 
 // differs counts what is different from the role as it is now.
@@ -387,7 +420,8 @@ func (q *roleQuestion) tell(d *roleDraft, gone, grants []grant) {
 		q.says = append(q.says, "name "+q.Name, "what "+q.What)
 	}
 	kept := left(gone, d.Grants)
-	q.says = append(q.says, "has it "+ids(kept))
+	q.holders = "has it " + ids(kept)
+	q.says = append(q.says, q.holders)
 	if q.Holders = (role{Grants: kept}).Holders(); len(kept) == 1 {
 		q.Holders += " has this role"
 	} else if len(kept) > 1 {
@@ -411,6 +445,9 @@ func (q *roleQuestion) tell(d *roleDraft, gone, grants []grant) {
 	}
 	if q.Limits = strconv.Itoa(limited) + " assignments of this role are only for certain uploads"; limited == 1 {
 		q.Limits = "1 assignment of this role is only for certain uploads"
+	}
+	if len(q.NotLimited) > 0 {
+		q.says = append(q.says, q.Limits)
 	}
 
 	for _, x := range extras() {

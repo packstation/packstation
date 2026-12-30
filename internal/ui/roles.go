@@ -206,6 +206,7 @@ type roleDraft struct {
 	Why        string
 	Form       *roleForm // of a custom role
 	Outdated   bool      // somebody else has changed the role in the meantime
+	News       []string  // what that was
 }
 
 // Changed reports whether something is not saved yet.
@@ -260,8 +261,9 @@ type roleQuestion struct {
 	Give            bool // to everyone
 	Revoke          []lostGrant
 	LastAdmin, Mine bool
-	Again           bool     // it says more than the one that this person has seen
+	Again           string   // why it is asked again: it says more than the one that this person has seen
 	says            []string // everything in it that matters
+	holders         string   // the one of them about the people who have the role
 
 	// Of a custom role.
 	Name, What     string // the new ones, empty without a change
@@ -392,10 +394,14 @@ func (v *visit) question(d *roleDraft, grants []grant) {
 func (q *roleQuestion) Seen() string {
 	var all []string
 	for _, s := range q.says {
-		sum := sha256.Sum256([]byte(s))
-		all = append(all, base64.RawURLEncoding.EncodeToString(sum[:9]))
+		all = append(all, hashed(s))
 	}
 	return strings.Join(all, " ")
+}
+
+func hashed(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return base64.RawURLEncoding.EncodeToString(sum[:9])
 }
 
 // more reports whether the question says something that is not in seen.
@@ -459,7 +465,10 @@ func (u *ui) saveRole(v *visit) error {
 			d.ToEveryone = !slices.Contains(in["revoke"], d.Everyone.ID)
 		}
 		if v.question(d, grants); d.Question.more(in.Get("seen")) {
-			d.Question.Again = true
+			d.Question.Again = "Not saved, this has changed in the meantime"
+			if in.Get("seen") != "" && d.Question.holders != "" && !strings.Contains(in.Get("seen"), hashed(d.Question.holders)) {
+				d.Question.Again = "Not saved, the role was assigned or revoked in the meantime"
+			}
 			return d.draw(v, http.StatusConflict)
 		}
 		d.Question = nil
