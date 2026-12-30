@@ -25,7 +25,7 @@
 {{else}}<h2>Requested</h2><dl class="facts"><div><dt>For</dt><dd>{{with .Audience}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</dd></div><div><dt>Download from</dt><dd>{{.Places}}</dd></div>{{with $.Page.Cancelled}}<div><dt>Waits until</dt><dd>{{until .}}, then cancelled</dd></div>{{end}}</dl>{{end}}
 {{if .Another}}{{template "another" .}}{{end}}{{with .Turn}}<div class="notice t-{{.Tone}}">{{template "icon" .Icon}}<div><strong>{{.Text}}</strong></div></div>{{end}}
 {{if or .Can .Again .Release .CanTurn}}<div class="row">{{template "decide" .}}
-{{- if .Can}}{{if .Upload}}<a class="btn btn-primary" href="{{.Address}}/upload">Choose the file</a>{{end}}<a class="btn btn-stop" id="withdraw" href="{{.Address}}?withdraw">Withdraw file</a>{{end}}</div>{{end}}
+{{- if .Can}}{{if .Upload}}<a class="btn btn-primary" href="{{.Address}}/upload">Choose the file</a>{{end}}<a data-asks class="btn btn-stop" id="withdraw" href="{{.Address}}?withdraw">Withdraw file</a>{{end}}</div>{{end}}
 {{template "earlier" .}}</section>
 {{else if .Released}}<div class="rule t-{{.Condition.Tone}}"></div><section class="request" aria-label="Release">{{with .Released}}<dl class="facts{{if .Answers}} answers{{end}}">{{with .For}}<div><dt>For</dt><dd>{{.}}</dd></div>{{end}}{{with .Until}}<div><dt>Until</dt><dd>{{.}}</dd></div>{{end}}
 {{- range .Answers}}<div><dt>{{visible .Label}}</dt><dd>{{with .Value}}{{.}}{{else}}<span class="muted">No answer</span>{{end}}</dd></div>{{end}}
@@ -36,7 +36,7 @@
 <form class="stack" id="confirm" method="post" action="{{$.Page.Address}}/confirm" novalidate><input type="hidden" name="release" value="{{.ID}}">
 {{with $.Page.Confirm}}{{if or $.Page.Released.Own .Error}}<div class="field"><label for="sure">Reason{{if not $.Page.NotMine}} to confirm your own upload{{end}}</label><textarea class="input" id="sure" name="reason" maxlength="1000" aria-required="true"{{if .Error}} aria-invalid="true" aria-describedby="sure-error" autofocus{{end}}>{{.Reason}}</textarea>{{with .Error}}<span class="error" id="sure-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>{{end}}{{end}}</form>
 {{else if and .Paused (not .Revoke)}}<p>A releaser has to confirm it before it can be downloaded again</p>{{end}}
-{{if or .Open .Confirm .Revoke}}<div class="row">{{if .Open}}<a class="btn btn-primary" href="{{.Address}}">{{template "icon" "download"}}Download</a>{{end}}{{if .Confirm}}<button class="btn btn-primary" type="submit" form="confirm">Confirm Release</button>{{end}}{{if .Revoke}}<a class="btn btn-stop" id="revoke" href="{{$.Page.Address}}?revoke">Revoke</a>{{end}}</div>{{end}}{{end}}
+{{if or .Open .Confirm .Revoke}}<div class="row">{{if .Open}}<a class="btn btn-primary" href="{{.Address}}">{{template "icon" "download"}}Download</a>{{end}}{{if .Confirm}}<button class="btn btn-primary" type="submit" form="confirm">Confirm Release</button>{{end}}{{if .Revoke}}<a data-asks class="btn btn-stop" id="revoke" href="{{$.Page.Address}}?revoke">Revoke</a>{{end}}</div>{{end}}{{end}}
 {{with .Next}}{{template "rows" .}}{{end}}
 {{if .Another}}{{template "another" .}}{{end}}
 {{if or .Again .Release .CanTurn}}<div class="row">{{template "decide" .}}</div>{{end}}
@@ -49,7 +49,7 @@
 
 {{define "decide"}}{{with .Again}}<form method="post" action="{{$.Address}}/retry"><button class="btn btn-primary" type="submit">{{.}}</button></form>{{end}}
 {{- if .Release}}<a class="btn{{if not .Risk}} btn-primary{{end}}" href="{{.Address}}?release#release">{{if or .Risk .AgainUntil}}{{.Go}}{{else}}Release{{end}}</a>{{end}}
-{{- if .CanTurn}}<a class="btn btn-stop" id="reject" href="{{.Address}}?reject">Reject</a>{{end}}{{end}}
+{{- if .CanTurn}}<a data-asks class="btn btn-stop" id="reject" href="{{.Address}}?reject">Reject</a>{{end}}{{end}}
 
 {{define "earlier"}}{{with .Earlier}}<h2>Earlier release{{if gt (len .) 1}}s{{end}}</h2>
 {{template "rows" .}}{{end}}{{end}}
@@ -57,7 +57,7 @@
 {{define "rows"}}<dl class="facts">{{range $row := .}}<div><dt>{{.Name}}</dt><dd>{{with .State}}{{template "state" .}}{{end}}{{.Text}}{{with .Value}}<span class="value">{{.}}</span>{{end}}{{with .Small}}<small>{{.}}</small>{{end}}{{with .More}}<details><summary>{{len .}} more</summary><ul{{if $row.Value}} class="value"{{end}}>{{range .}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</dd></div>{{end}}</dl>{{end}}
 
 {{define "release"}}<form class="request release" id="release" method="post" action="{{.Address}}/release" novalidate>
-<h2{{if .Risk}} class="risk t-wait"{{end}}>{{with .Risk}}{{template "icon" "warn"}}{{.}}{{else}}Release{{if .AgainUntil}} again{{end}}{{end}}</h2>
+<h2{{if .Risk}} class="risk t-wait"{{end}}{{with .Form}}{{if not (or .Mistakes .Refused)}} tabindex="-1" autofocus{{end}}{{end}}>{{with .Risk}}{{template "icon" "warn"}}{{.}}{{else}}Release{{if .AgainUntil}} again{{end}}{{end}}</h2>
 <div class="same-file"><p class="fn"><bdi>{{visible .Name}}</bdi></p>{{with .Object}}<p class="value digest">{{range fours .Digest.Value}}<span>{{.}}</span><wbr>{{end}}</p>{{end}}</div>
 {{with .Form}}<input type="hidden" name="evaluation" value="{{.Evaluation}}"><input type="hidden" name="policy" value="{{.Policy}}"><input type="hidden" name="after" value="{{.After}}">
 {{with .Mistakes}}<div class="notice t-stop" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not released</strong><ul>{{range .}}<li><a href="#{{.Field}}">{{.Text}}</a></li>{{end}}</ul></div></div>
@@ -73,5 +73,5 @@
 {{with .Asked}}{{if .Questions}}<div class="wide asked" id="compliance" tabindex="-1"{{if .Error}} aria-describedby="compliance-error"{{end}}>{{with .Error}}<span class="error" id="compliance-error">{{template "icon" "alert"}}{{.}}</span>{{end}}
 {{range .Questions}}{{template "question" .}}<input type="hidden" name="print.{{.ID}}" value="{{.Print}}">
 {{end}}</div>{{end}}<input type="hidden" name="form_version" value="{{.Version}}">{{end}}</div>{{end}}
-<div class="actions"><p class="sum" aria-live="polite" hidden></p><div class="row"><button class="btn btn-primary" type="submit">{{.Go}}</button><a class="btn" href="{{.Address}}">Back</a>{{if .CanTurn}}<a class="btn btn-stop" id="reject" href="{{.Address}}?reject">Reject</a>{{end}}</div></div>
+<div class="actions"><p class="sum" aria-live="polite" hidden></p><div class="row"><button class="btn btn-primary" type="submit">{{.Go}}</button><a class="btn" href="{{.Address}}">Back</a>{{if .CanTurn}}<a data-asks class="btn btn-stop" id="reject" href="{{.Address}}?reject">Reject</a>{{end}}</div></div>
 </form>{{end}}

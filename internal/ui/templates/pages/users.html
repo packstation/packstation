@@ -1,4 +1,4 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Users</h1>{{if .Methods.Local}}<a class="btn btn-primary" id="add" href="/access/users/new">Add a local user</a>{{end}}</div>
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Users</h1>{{if .Methods.Local}}<a data-asks class="btn btn-primary" id="add" href="/access/users/new">Add a local user</a>{{end}}</div>
 {{with .Add}}{{template "ask-user" .}}{{end}}
 {{template "search" .}}
 {{if .Off}}<p class="help gap-under">Local users are turned off in the configuration. They cannot sign in.</p>{{end}}

@@ -152,14 +152,19 @@ const walk = async (who, ...paths) => {
   }
 };
 
-// Sends the form of a page, or of the question on it, and looks at the answer.
+// Sends the form of a page, or of the question on it, and looks at the answer. That is a new page, or the script puts it into this one.
 const send = async (who, path, fields = {}) => {
   await open(path);
-  await loads(() => run(`{
-    const form = document.querySelector('dialog form') ?? document.querySelector('main form[method=post]');
+  await run(`{
+    const form = window.before = document.querySelector('dialog form') ?? document.querySelector('main form[method=post]');
     for (const [name, value] of Object.entries(${JSON.stringify(fields)})) form.elements[name][value === true ? 'checked' : 'value'] = value;
     form.requestSubmit();
-  }`));
+  }`);
+  const end = Date.now() + 15000;
+  while (!await run(`document.readyState === 'complete' && !window.before?.isConnected`).catch(() => false)) { // between two pages there is nothing to ask
+    if (Date.now() > end) throw new Error(`no answer to ${path}: ${await run(`document.querySelector('[data-trouble]')?.textContent`)}`);
+    await new Promise((done) => { setTimeout(done, 20); });
+  }
   await look(`${who}: answer to ${path}`);
 };
 const says = async (state) => {
@@ -321,6 +326,47 @@ const troubles = async () => {
   await run(`ask(false)`); // after a real click the browser would ask before it leaves the draft
 };
 
+// A question opens over the page, and the page stays as it is, also after a mistake, without a network and after an answer that nobody expects.
+const questions = async (path, link) => {
+  await open(path);
+  const at = await run(`(() => { window.stays = true; window.real = window.fetch; window.sent = 0; const a = document.querySelector('${link}'); a.focus(); a.scrollIntoView(); a.click(); return location.href + scrollY; })()`);
+  const now = async (when, says, open = true) => {
+    const { place, stays, dialogs, text, busy } = await run(`({ place: location.href + scrollY, stays: !!window.stays, dialogs: document.querySelectorAll('dialog:modal').length, text: document.querySelector('dialog [data-trouble]')?.textContent, busy: !!document.querySelector('main [inert], main [aria-busy]') })`);
+    if (place !== at || !stays || dialogs !== +open || text !== says || busy) problem(`a question ${when}`, `${path}: ${JSON.stringify({ place, stays, dialogs, text, busy })}`);
+  };
+  await until(`document.querySelector('dialog:modal')`);
+  await now('opens');
+  for (const [what, answer, says] of [
+    ['no network', `Promise.reject(new TypeError('no network'))`, 'No answer from PackstationIt may be done alreadyCheck'],
+    ['a page of a proxy', `Promise.resolve(new Response('<h1>Sign in to the company</h1>'))`, 'No answer from PackstationIt may be done alreadyCheck'],
+    ['the end of the session', `real(address, { ...options, credentials: 'omit' })`, 'Not saved, your session has endedWhat you typed stays in this tabSign in'],
+  ]) {
+    await run(`document.querySelector('[data-trouble]')?.remove(); sent = 0; window.fetch = (address, options) => { sent++; return ${answer}; }; for (let i = 0; i < 2; i++) document.querySelector('dialog form').requestSubmit(); 0`);
+    await until(`document.querySelector('[data-trouble]')`);
+    await now(`after ${what}`, says);
+    if (await run('sent') !== 1) problem(`${what}: sent more than once`, path);
+  }
+  const escape = async () => { for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); };
+  await run(`document.querySelector('[data-trouble]').remove(); window.fetch = () => new Promise((_, fail) => { window.stop = () => fail(new TypeError('no network')); }); document.querySelector('dialog form').requestSubmit(); 0`);
+  await escape();
+  if (!await run(`!!document.querySelector('dialog:modal')`)) problem('Escape closes a question that is on its way', path);
+  await run(`stop(); window.fetch = real; 0`);
+  await until(`document.querySelector('[data-trouble]')`);
+  await escape();
+  await until(`!document.querySelector('dialog')`);
+  await now('after Escape', undefined, false);
+  if (!await run(`document.activeElement.matches('${link}')`)) problem('Escape does not lead back to the link', path);
+};
+
+// The answer to a question can be a normal page that says what has happened. It comes in the place of this one, and its address
+// is not that of the form.
+const told = async (path) => {
+  const refused = `document.querySelector('[data-trouble], dialog:modal .notice[role=alert], dialog:modal .error:not(#reset-error)')`;
+  await until(`!document.querySelector('dialog:modal') || ${refused}`);
+  const now = await run(`({ place: location.pathname + location.search, stays: !!window.stays, trouble: ${refused}?.textContent, busy: !!document.querySelector('main [inert], main [aria-busy]') })`);
+  if (now.place !== path || !now.stays || now.trouble || now.busy) problem('a normal page as the answer to a question', `${path}: ${JSON.stringify(now)}`);
+};
+
 // --- The way through
 
 await signIn('ada');
@@ -395,6 +441,32 @@ await look('ada: mistakes in the Parcel Form');
 await stay('remove.1');
 await look('ada: a change that breaks automation');
 await troubles();
+await questions('/access/groups', '#add');
+await questions('/workers', 'td a[data-asks]');
+// Back after a secret on a page with another address, also when that page was loaded again.
+await open('/access/users');
+await run(`document.getElementById('add').click()`);
+await until(`document.querySelector('dialog:modal')`);
+await run(`{ const { username, name } = document.querySelector('dialog form').elements; username.value = 'mira'; name.value = 'Mira Local'; document.getElementById('alone')?.click(); document.querySelector('dialog form').requestSubmit(); }`);
+await until(`document.querySelector('dialog[data-secret]')`);
+await run(`document.querySelector('[data-close]').click()`);
+await loads(() => run(`location.reload()`));
+await loads(() => run(`history.back()`));
+if (await run(`document.querySelector('h1').textContent`) !== 'Users') problem('Back shows the page of the new user', here);
+// What is removed far down in a list leaves the focus there.
+await open('/access/groups/grp_site');
+const removed = await run(`(() => { window.stays = true; const all = [...document.querySelectorAll('td a[data-asks]')], a = all.at(-2); a.scrollIntoView({ block: 'center' }); a.click(); return { goes: a.href, next: all.at(-1).href }; })()`);
+await until(`document.querySelector('dialog:modal')`);
+await run(`document.querySelector('dialog form').requestSubmit()`);
+await until(`!document.querySelector('dialog') && ![...document.querySelectorAll('td a[data-asks]')].some((a) => a.href === '${removed.goes}')`);
+if (!await run(`!!window.stays && document.activeElement.href === '${removed.next}'`)) problem('the focus leaves a list after Remove', here);
+await open('/access/users/usr_james');
+await run(`window.stays = true; document.getElementById('reset').click()`);
+await until(`document.querySelector('dialog:modal')`);
+await run(`document.querySelector('dialog form').requestSubmit()`);
+await until(`document.querySelector('dialog:modal #reset-error')`); // a sign-in is running
+await run(`window.real = fetch; window.fetch = async () => new Response(await (await real(location.href)).text()); document.querySelector('dialog form').requestSubmit()`);
+await told('/access/users/usr_james');
 await open('/access/roles/admin/edit');
 await run(`document.querySelector('.undo input').click()`);
 await look('ada: an entry to revoke');
@@ -497,6 +569,13 @@ for (const path of ['/access', '/files', '/files/new', '/files/sub_pendingreleas
 }
 await send('ada', '/restore?from=/workers');
 if (await run(`location.pathname !== '/workers' || !!document.querySelector('.restoring')`)) problem('restore mode does not end', here);
+await open('/queue/paused');
+await run(`window.stays = true; document.getElementById('all').click()`);
+await until(`document.querySelector('dialog:modal')`);
+await run(`document.getElementById('why').value = 'Checked'; document.querySelector('dialog form').requestSubmit()`);
+await told('/queue/paused');
+if (!await run(`document.activeElement.matches('.notice') && /^\\d+ confirmed/.test(document.activeElement.textContent.trim())`)) problem('does not say what was confirmed', here);
+await look('ada: all releases confirmed');
 
 for (const [what, where] of [...problems].sort()) console.log(`${what}\n  ${where.length} times, for example ${where[0]}\n`);
 console.log(`${pages} pages, ${pages * LOOKS.length} looks, ${problems.size} problems`);

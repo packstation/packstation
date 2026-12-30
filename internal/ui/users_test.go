@@ -314,6 +314,8 @@ func TestFailedSignIns(t *testing.T) {
 	has(t, "known browser", page(user(2, today, "known_browser", "false"), ""), "2 failed sign-ins Until 15:40 CET, sign-in is only possible in a browser that this user has used before Reset")
 	has(t, "one", page(user(1, today, "known_browser", "false"), ""), "1 failed sign-in Until")
 	hasNot(t, "possible", page(user(1, today, "possible", "false"), "?reset"), "failed sign-in", "Reset")
+	has(t, "done", page(user(0, today, "possible", "false"), "?done"), "Failed sign-ins reset Roles")
+	hasNot(t, "failed again", page(user(3, today, "impossible", "false"), "?done"), "Failed sign-ins reset")
 	hasNot(t, "blocked", page(user(3, today, "impossible", "true"), "?reset"), "failed sign-in", "Reset")
 	has(t, "question", page(user(3, today, "impossible", "false"), "?reset"), "Reset the failed sign-ins of Rolf? Rolf can sign in again at once. More failed sign-ins can lock the account in the directory. Reset Back")
 
@@ -321,7 +323,7 @@ func TestFailedSignIns(t *testing.T) {
 	has(t, "never locks", page(user(3, today, "impossible", "false"), "?reset"), "Rolf can sign in again at once. Reset Back")
 
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, reset: `200 {}`})
-	if w := send(h, path+"/reset", url.Values{}); w.Header().Get("Location") != path || f.changes() != reset {
+	if w := send(h, path+"/reset", url.Values{}); w.Header().Get("Location") != path+"?done" || f.changes() != reset {
 		t.Errorf("%d %v, sent %q", w.Code, w.Header(), f.changes())
 	}
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, sources: grants(), its: user(3, today, "impossible", "false"), reset: `409 {"code":"sign_in_running","message":"x"}`})
