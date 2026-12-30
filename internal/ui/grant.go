@@ -221,6 +221,14 @@ type firstRole struct {
 	version         *int // of a custom role
 }
 
+// noRole says why there is no role with this ID in the form.
+func noRole(id string) string {
+	if strings.HasPrefix(id, "rol_") {
+		return "This role was deleted"
+	}
+	return "Choose a role"
+}
+
 func (f *firstRole) read(in url.Values) {
 	if f.Role = in.Get("role"); f.Role == "" {
 		return
@@ -228,7 +236,7 @@ func (f *firstRole) read(in url.Values) {
 	f.version = versionOf(in, f.Role)
 	at := slices.IndexFunc(f.Roles, func(r role) bool { return r.ID == f.Role })
 	if at < 0 {
-		f.RoleError = "Choose a role"
+		f.RoleError = noRole(f.Role)
 	} else if r := f.Roles[at]; r.changedSince(f.version) {
 		g := grantForm{Roles: f.Roles, Role: f.Role}
 		g.outdated()
@@ -343,7 +351,7 @@ func (u *ui) giveRole(v *visit) error {
 		who.Error = "Choose a " + strings.ToLower(who.Label)
 	}
 	if !slices.ContainsFunc(f.Roles, func(r role) bool { return r.ID == f.Role }) {
-		f.RoleError = "Choose a role"
+		f.RoleError = noRole(f.Role)
 	}
 	if f.Limited && len(f.From.Chosen) == 0 && f.From.Error == "" {
 		f.From.Error = "Name a group or a user"

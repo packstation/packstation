@@ -38,17 +38,19 @@ func (r role) Shown() []grant {
 
 // Holders counts who has the role, for a long list.
 func (r role) Holders() string {
-	groups := 0
+	groups, accounts := 0, 0
 	for _, g := range r.Grants {
 		if g.User == nil {
 			groups++
+		} else if g.User.Source.ID == service {
+			accounts++
 		}
 	}
 	var parts []string
 	for _, n := range []struct {
 		of   int
 		what string
-	}{{groups, "group"}, {len(r.Grants) - groups, "user"}} {
+	}{{groups, "group"}, {len(r.Grants) - groups - accounts, "user"}, {accounts, "service account"}} {
 		if n.of > 0 {
 			parts = append(parts, plural(n.of, n.what))
 		}
@@ -108,12 +110,13 @@ func (u *ui) showAccess(v *visit) error {
 	}
 	// These parts warn. They say nothing while nobody has the right.
 	all = slices.DeleteFunc(all, func(r role) bool { return r.Risk && len(r.Grants) == 0 })
-	return v.show(http.StatusOK, "access", "Roles", accessPage{all, v.r.URL.Query().Has("deleted")})
+	return v.show(http.StatusOK, "access", "Roles", accessPage{all, v.r.URL.Query().Has("deleted"), v.r.URL.Query().Has("done")})
 }
 
 type accessPage struct {
 	Roles   []role
 	Deleted bool // somebody has deleted the role that this person wanted to change
+	Done    bool // this person has just deleted a role
 }
 
 // rolePage is one role and who has it.
@@ -259,6 +262,7 @@ type roleQuestion struct {
 	// Of a custom role.
 	Name, What     string // the new ones, empty without a change
 	Added, Removed []permission
+	Stays          []permission // came with one of Removed, and nothing else needs it
 	Holders        string
 	NotLimited     []string // new permissions that a limit does not change
 	Limits         string

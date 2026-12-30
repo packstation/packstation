@@ -77,7 +77,7 @@ func TestAddRole(t *testing.T) {
 		answers["POST /api/v1/roles"] = answer
 		w := send(h, at, values(t, "name=Desk&can=audit:read"))
 		has(t, answer, text(w), want)
-		has(t, answer, w.Body.String(), `value="Desk"`, `value="audit:read" data-needs="" checked`)
+		has(t, answer, w.Body.String(), `value="Desk"`, `value="audit:read" data-needs="" checked`, " data-unsaved")
 	}
 }
 
@@ -224,6 +224,22 @@ func TestExtraRightsAfterChange(t *testing.T) {
 	}
 }
 
+// Release files ticks what it needs. Without it, that stays in the role, and the question says so.
+func TestStillAllowed(t *testing.T) {
+	releases := aRole("rol_1", "Night shift", "submissions:read", "submissions:release", "submissions:reject", "releases:read")
+	answers := map[string]string{"GET /api/v1/me": anAdmin, "GET /api/v1/roles": roles(releases), listGrants: grants(g("g-1", "rol_1", "ops", ""),
+		aUserGrant("g-2", "rol_1", "u-1", "Uma", ""), strings.Replace(aUserGrant("g-3", "rol_1", "u-2", "Build", ""), `"https://sso"`, `"service"`, 1))}
+	h, _, _ := newUI(t, answers)
+	for can, want := range map[string]string{
+		"submissions:read,submissions:reject,releases:read":  "Permissions removed Release files Still allowed See all releases Save", // See all files is for Reject files
+		"submissions:read,releases:read":                     "Permissions removed Release files Reject files Still allowed See all files See all releases Save",
+		"submissions:read,submissions:reject":                "Permissions removed Release files See all releases Save",
+		"submissions:read,submissions:release,releases:read": "Permissions removed Reject files Save",
+	} {
+		has(t, can, asked(t, ask(h, "GET", nightEdit+"?"+night("version", "1", "can", can, "ask", "yes").Encode())), "1 group, 1 user and 1 service account have this role", want)
+	}
+}
+
 func withPermissions(can string) url.Values { return night("can", can, "ask", "yes") }
 
 func TestDeleteRole(t *testing.T) {
@@ -234,17 +250,18 @@ func TestDeleteRole(t *testing.T) {
 	hasNot(t, "default", ask(h, "GET", "/access/roles/auditor?delete").Body.String(), "<dialog open")
 	for _, answer := range []string{"204 ", `404 {"code":"not_found","message":"m"}`} {
 		answers["DELETE /api/v1/roles/rol_1"] = answer
-		if to := send(h, at+"/delete", nil).Header().Get("Location"); to != "/access" {
+		if to := send(h, at+"/delete", nil).Header().Get("Location"); to != "/access?done=yes" {
 			t.Errorf("%s: %s", answer, to)
 		}
 	}
+	has(t, "deleted", text(ask(h, "GET", "/access?done=yes")), "Role deleted")
 	answers["DELETE /api/v1/roles/rol_1"], answers[listGrants] = `409 {"code":"role_assigned","message":"m"}`, grants(g("g-1", "rol_1", "ops", ""))
 	w := send(h, at+"/delete", nil)
 	if has(t, "assigned", asked(t, w), "This role is assigned It can be deleted when nobody has it Back"); w.Code != http.StatusConflict {
 		t.Errorf("assigned: %d", w.Code)
 	}
 	page := text(ask(h, "GET", at))
-	has(t, "assigned", page, "Can be deleted when nobody has it")
+	has(t, "assigned", page, "Can be deleted when nobody has it. Revoke it in Edit")
 	hasNot(t, "assigned", page, "Delete")
 
 	// An expired entry is no holder. What was only left from it ends too.
@@ -298,6 +315,10 @@ func TestAssignCustomRole(t *testing.T) {
 	}
 	answers["POST /api/v1/grants"] = `409 {"code":"role_outdated","message":"m"}`
 	has(t, "changed in this moment", text(give("&role=rol_1&version.rol_1=3")), "Not saved, Night shift has changed")
+
+	// The role was deleted while the form was open.
+	has(t, "deleted", text(give("&role=rol_9&version.rol_9=1")), "Not saved This role was deleted")
+	has(t, "nothing chosen", text(give("")), "Not saved Choose a role")
 
 	// Somebody who releases through a group has the right from another role as well. A second grant of that role ends it.
 	answers["GET /api/v1/roles"] = roles(nightRole, both, aRole("rol_4", "Weekend", "submissions:read", "submissions:release", "submissions:release-own"))

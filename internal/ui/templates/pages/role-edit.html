@@ -24,7 +24,7 @@
 {{with .NotLimited}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>Not limited: {{range $i, $p := .}}{{if $i}}, {{end}}{{$p}}{{end}}</strong><p>{{$.Page.Question.Limits}}</p></div></div>{{end}}
 {{range .Starts}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>{{.}}</strong></div></div>{{end}}
 <dl class="facts">{{with .Name}}<div><dt>New name</dt><dd>{{.}}</dd></div>{{end}}{{with .What}}<div><dt>New description</dt><dd>{{.}}</dd></div>{{end}}
-{{with .Added}}<div><dt>Permissions added</dt><dd>{{range .}}{{template "permission" .}}{{end}}</dd></div>{{end}}{{with .Removed}}<div><dt>Permissions removed</dt><dd>{{range .}}<span class="line">{{.Text}}</span>{{end}}</dd></div>{{end}}
+{{with .Added}}<div><dt>Permissions added</dt><dd>{{range .}}{{template "permission" .}}{{end}}</dd></div>{{end}}{{with .Removed}}<div><dt>Permissions removed</dt><dd>{{range .}}<span class="line">{{.Text}}</span>{{end}}</dd></div>{{end}}{{with .Stays}}<div><dt>Still allowed</dt><dd>{{range .}}<span class="line">{{.Text}}</span>{{end}}</dd></div>{{end}}
 {{template "ended" .Ends}}
 {{if .Give}}<div><dt>Assigned to</dt><dd>Everyone<input type="hidden" name="everyone" value="yes">{{range $.Page.Except}}<small>Except users from {{.}}</small>{{end}}</dd></div>{{end}}
 {{with .Revoke}}<div><dt>Revoked from</dt><dd>{{range .}}<span class="line">{{.Name}}{{template "mark" .User}}<input type="hidden" name="revoke" value="{{.ID}}">{{with .From}}<small>Uploads from {{.}}</small>{{end}}{{with .Also}}<small>{{.}}</small>{{end}}</span>{{end}}</dd></div>{{end}}</dl>

@@ -201,7 +201,7 @@ func (u *ui) addRole(v *visit) error {
 func (u *ui) deleteRole(v *visit) error {
 	err := v.call(http.MethodDelete, "/api/v1/roles/"+url.PathEscape(v.r.PathValue("role")), nil, nil)
 	if err == nil || isRefusal(err, "not_found") {
-		return v.goTo("/access")
+		return v.goTo("/access?done=yes")
 	}
 	if !isRefusal(err, "role_assigned") {
 		return err
@@ -299,6 +299,14 @@ func (d *roleDraft) differs() int {
 	return n
 }
 
+// stays are the permissions that one of removed needed, and that nothing in the draft needs any more. The form had ticked them by itself.
+func (f *roleForm) stays(removed []string) []string {
+	needed := func(by []string, id string) bool {
+		return slices.ContainsFunc(f.offers, func(o offer) bool { return slices.Contains(by, o.ID) && slices.Contains(o.Needs, id) })
+	}
+	return slices.DeleteFunc(slices.Clone(f.Can), func(id string) bool { return !needed(removed, id) || needed(f.Can, id) })
+}
+
 // endedRight is an extra right that these groups and users lose, because the role no longer has the permission that it belongs to.
 type endedRight struct {
 	Name string
@@ -311,7 +319,7 @@ func (q *roleQuestion) tell(d *roleDraft, gone, grants []grant) {
 		return
 	}
 	added, removed := d.changes()
-	q.Added, q.Removed = flat(added), flat(removed)
+	q.Added, q.Removed, q.Stays = flat(added), flat(removed), flat(d.Form.stays(removed))
 	if d.Form.Name != d.Name {
 		q.Name = d.Form.Name
 	}

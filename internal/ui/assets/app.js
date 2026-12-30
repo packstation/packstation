@@ -666,7 +666,7 @@ function startPage(part = document) {
     form.querySelectorAll('#name, #what').forEach((e) => e.addEventListener('keydown', (k) => { if (k.key === 'Enter' && !k.isComposing) { k.preventDefault(); form.requestSubmit(form.querySelector('.btn-primary')); } }));
   }
 
-  const unsaved = part.querySelector('form#draft');
+  const unsaved = part.querySelector('form#draft, form#role');
   if (unsaved) {
     ask('unsaved' in unsaved.dataset);
     unsaved.addEventListener('input', () => ask(true));

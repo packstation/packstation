@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Page}}<div class="narrow"><a class="back" href="/access">{{template "icon" "back"}}Roles</a>
 <div class="page-head"><h1>Add a role</h1></div>
 {{with .Mistakes}}{{template "mistakes" .}}{{else}}{{with $.Page.Problem}}<div class="notice t-stop gap-under" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>{{.}}</strong><p>{{$.Page.Details}}</p></div></div>{{end}}{{end}}
-<form class="form" id="role" method="post" action="/access/roles/new" novalidate data-stays="/access">{{template "role-fields" .}}
+<form class="form" id="role" method="post" action="/access/roles/new" novalidate data-stays="/access"{{if or .Mistakes $.Page.Problem}} data-unsaved{{end}}>{{template "role-fields" .}}
 <div class="row part-end"><button class="btn btn-primary" type="submit" data-saves>Add role</button><a class="btn" href="/access">Back</a></div></form></div>{{end}}{{end}}
