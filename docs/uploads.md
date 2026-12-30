@@ -31,7 +31,7 @@ See [Send requests](api.md#send-requests) for `$token`.
       -d '{"filename":"report.pdf"}' | jq -r .id)
     ```
 
-    Use `requested_audience` to name the users and groups who should be able to download the file. If the [Parcel Form](compliance-form.md) has required fields, also send `compliance`. See the [API](api.md) for all fields.
+    Use `requested_audience` to name the users and groups who should be able to download the file. See [Find users and groups](#find-users-and-groups) for their IDs. If the [Parcel Form](compliance-form.md) has required fields, also send `compliance`. See the [API](api.md) for all fields.
 
 2. **Send the file.**
 
@@ -45,6 +45,22 @@ See [Send requests](api.md#send-requests) for `$token`.
 Send the file itself as the body. Packstation rejects forms, so do not use `-F` or `-d`.
 
 To see the state of the file, use `GET /api/v1/submissions/{id}`. After the release, `released_to` shows who can download it: you, groups, and the number of other users.
+
+## Find users and groups
+
+To get the values for `requested_audience`, search with at least 2 characters:
+
+```bash
+curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/users?q=alex' | jq
+curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/groups?q=finance' | jq
+```
+
+Use the `id` of a user and the `name` of a group. Users are only found after their first sign-in. If a user is missing, use one of their groups.
+
+With only the `submitter` role, the search for users returns at most 10 results and shows no email addresses. It searches names and usernames, and leaves out users whose name contains an `@`, because it can be their email address.
+
+> [!NOTE]
+> For admins: if uploaders find no users, the identity provider probably sends no names. Add the claim `name` to its access tokens. Without it, Packstation uses `preferred_username`, which can be an email address. A new name appears after the next sign-in of the user.
 
 ## If an upload with the API fails
 

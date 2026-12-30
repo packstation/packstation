@@ -144,6 +144,8 @@ func (a *api) searchText(r *http.Request, c caller) (string, error) {
 	return q, nil
 }
 
+const maxPeople = 10 // that somebody finds who can only upload files
+
 func (a *api) searchUsers(w http.ResponseWriter, r *http.Request, c caller) error {
 	query := r.URL.Query()
 	text, err := a.searchText(r, c)
@@ -167,6 +169,17 @@ func (a *api) searchUsers(w http.ResponseWriter, r *http.Request, c caller) erro
 			return groupProblem(err, "group")
 		}
 		f.Group = g.Name
+	}
+	if !c.Can(access.SubmissionsRelease, access.AuditRead, access.AccessManage) { // only to name them in an upload
+		if after != nil {
+			return badRequest("There is only one page. Use a longer q.")
+		}
+		people, err := access.FindPeople(r.Context(), a.DB, f, min(limit, maxPeople))
+		if err != nil {
+			return err
+		}
+		writePage(w, people, len(people), func(access.Person) any { return nil })
+		return nil
 	}
 	if !c.Can(access.AccessManage) {
 		users, err := access.SearchUsers(r.Context(), a.DB, f, after, limit+1)

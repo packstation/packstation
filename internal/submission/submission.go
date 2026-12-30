@@ -150,7 +150,7 @@ type Audience struct {
 	Groups   []access.Group  `json:"groups"`
 }
 
-// ReleasedTo is what an uploader sees of an Audience. They cannot search users, so it does not name any.
+// ReleasedTo is what an uploader sees of an Audience. It only counts users: the uploader may not have named them.
 type ReleasedTo struct {
 	Uploader    bool           `json:"uploader"`
 	Groups      []access.Group `json:"groups"`
