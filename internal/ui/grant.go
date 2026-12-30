@@ -315,6 +315,22 @@ type uploadsLimits struct {
 	Users  []string `json:"users"`
 }
 
+// same reports whether a grant has this limit, in any order. The API has the same rule.
+func (l *uploadsLimits) same(as *uploads) bool {
+	if l == nil || as == nil {
+		return l == nil && as == nil
+	}
+	var groups, users []string
+	for _, g := range as.Groups {
+		groups = append(groups, g.Name)
+	}
+	for _, p := range as.Users {
+		users = append(users, p.ID)
+	}
+	set := func(names []string) []string { return slices.Compact(slices.Sorted(slices.Values(names))) }
+	return slices.Equal(set(l.Groups), set(groups)) && slices.Equal(set(l.Users), set(users))
+}
+
 func (u *ui) giveRole(v *visit) error {
 	in, err := v.form()
 	if err != nil {
@@ -405,8 +421,11 @@ func (f *grantForm) extraSteps(grants []grant, holder entry) (all []extraStep, a
 }
 
 // endsWith returns the extra rights of the holder that are only left from another role. The API revokes them with the new one, and the
-// form gives one again only if it has the tick.
-func (f *grantForm) endsWith(grants []grant, holder entry) (ends []grant) {
+// form gives one again only if it has the tick. If the holder has the role already, the API changes nothing.
+func (f *grantForm) endsWith(grants []grant, holder entry, from *uploadsLimits) (ends []grant) {
+	if slices.ContainsFunc(grants, func(g grant) bool { return g.Role == f.Role && !g.Expired && g.of(holder) && from.same(g.Uploads) }) {
+		return nil
+	}
 	for _, x := range extras() {
 		e := extraGrant(grants, holder, x.ID)
 		if e != nil && f.chosen().shows(x) && (!f.chosen().takes(x) || !f.Wants(x)) && x.left(*e, grants) {
@@ -423,7 +442,7 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) er
 		return err
 	}
 	steps, more := f.extraSteps(grants, holder)
-	if f.Ends = f.endsWith(grants, holder); slices.ContainsFunc(f.Ends, func(g grant) bool { return !slices.Contains(f.seen, g.ID) }) {
+	if f.Ends = f.endsWith(grants, holder, request.Uploads); slices.ContainsFunc(f.Ends, func(g grant) bool { return !slices.Contains(f.seen, g.ID) }) {
 		return u.drawGrantForm(v, http.StatusConflict, f)
 	}
 

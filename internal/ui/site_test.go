@@ -158,17 +158,23 @@ func TestQuestionAndServerAgree(t *testing.T) {
 	db, do := asAdmin(t)
 	const night, releaser, own = "night", "releaser", "self_release"
 	const change, revoke, revokeAndChange, remove, assign, assignReleaser = "change", "revoke", "revoke and change", "delete", "assign", "assign a releaser"
+	const assignLab, assignHall, assignOwn, assignAuto = "assign for uploads from lab", "assign for uploads from hall", "assign with Own uploads", "assign with Automatic releases"
 	type has struct {
 		role  string
 		ended bool // after all of them were given
+		early bool // ended before the next one was given
 		limit bool
 	}
 	reads := []access.Permission{access.SubmissionsRead}
 	releases := append(slices.Clone(reads), access.SubmissionsRelease, access.ReleasesRead)
 	both := append(slices.Clone(releases), access.SubmissionsReleaseOwn)
 	audits := append(slices.Clone(releases), access.AuditRead)
+	policy := append(slices.Clone(both), access.PolicyManage)
 	by := audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}
-	chosen := regexp.MustCompile(`name="group_chosen" value="([^"]*)"`)
+	chosen, ends := regexp.MustCompile(`name="group_chosen" value="([^"]*)"`), regexp.MustCompile(`name="ends" value="([^"]*)"`)
+	allows := func(p []access.Permission) bool { // Own uploads has an effect with it
+		return slices.Contains(p, access.SubmissionsRelease) && !slices.Contains(p, access.SubmissionsReleaseOwn)
+	}
 	for i, tt := range []struct {
 		what   string
 		before []access.Permission
@@ -190,6 +196,9 @@ func TestQuestionAndServerAgree(t *testing.T) {
 		{"release is added, a releaser before", reads, []has{{role: releaser, ended: true}, {role: own}, {role: night}}, change, releases, true},
 		{"release is added, a releaser before, the role has ended", reads, []has{{role: releaser, ended: true}, {role: own}, {role: night, ended: true}}, change, releases, true},
 		{"release is added, the right came first", reads, []has{{role: own}, {role: night}}, change, releases, false},
+		{"release is added, the right came first, the role has ended", reads, []has{{role: own}, {role: night, ended: true}}, change, releases, false},
+		{"release is added, a releaser before the right", reads, []has{{role: releaser, early: true}, {role: own}, {role: night}}, change, releases, false},
+		{"release is taken out, the role had ended before the right", releases, []has{{role: night, early: true}, {role: own}}, change, reads, false},
 		{"audit is added to a role that has ended", releases, []has{{role: night, ended: true}, {role: own}}, change, audits, false},
 		{"release-own is added", releases, []has{{role: night}, {role: own}}, change, both, true},
 		{"revoked", releases, []has{{role: night}, {role: own}}, revoke, nil, true},
@@ -206,10 +215,20 @@ func TestQuestionAndServerAgree(t *testing.T) {
 		{"one revoked, release-own is taken out, a releaser too", both, []has{{role: night}, {role: night, limit: true}, {role: releaser}, {role: own}}, revokeAndChange, releases, false},
 		{"revoked, release-own is taken out", both, []has{{role: night}, {role: own}}, revokeAndChange, releases, true},
 		{"deleted after it has ended", releases, []has{{role: night, ended: true}, {role: own}}, remove, nil, true},
+		{"deleted, it had ended before the right", releases, []has{{role: night, early: true}, {role: own}}, remove, nil, false},
 		{"deleted after it has ended, both", both, []has{{role: night, ended: true}, {role: own}}, remove, nil, true},
 		{"deleted after it has ended, a releaser too", releases, []has{{role: night, ended: true}, {role: releaser}, {role: own}}, remove, nil, false},
 		{"assigned again", both, []has{{role: night, limit: true}, {role: own}}, assign, nil, true},
 		{"assigned after it has ended", both, []has{{role: night, ended: true}, {role: own}}, assign, nil, true},
+		{"assigned, it had ended before the right", both, []has{{role: night, early: true}, {role: own}}, assign, nil, false},
+		{"assigned after it has ended, without the tick", releases, []has{{role: night, ended: true}, {role: own}}, assign, nil, true},
+		{"assigned after it has ended, with the tick", releases, []has{{role: night, ended: true}, {role: own}}, assignOwn, nil, false},
+		{"assigned, the same is there", both, []has{{role: night}, {role: own}}, assign, nil, false},
+		{"assigned, the same is there, Automatic releases is new", policy, []has{{role: night}, {role: own}}, assignAuto, nil, false},
+		{"assigned, the same limit is there", both, []has{{role: night, limit: true}, {role: own}}, assignLab, nil, false},
+		{"assigned, the same limit has ended", both, []has{{role: night, limit: true, ended: true}, {role: own}}, assignLab, nil, true},
+		{"assigned, another limit is there", both, []has{{role: night, limit: true}, {role: own}}, assignHall, nil, true},
+		{"assigned for some, it is there for all", both, []has{{role: night}, {role: own}}, assignLab, nil, true},
 		{"assigned, a releaser too", both, []has{{role: night, limit: true}, {role: releaser}, {role: own}}, assign, nil, false},
 		{"assigned for the first time", both, []has{{role: own}}, assign, nil, false},
 		{"releaser assigned after it has ended", releases, []has{{role: night, ended: true}, {role: own}}, assignReleaser, nil, true},
@@ -218,7 +237,7 @@ func TestQuestionAndServerAgree(t *testing.T) {
 	} {
 		name, group := fmt.Sprintf("Role %02d", i), fmt.Sprintf("group-%02d", i)
 		var role access.Role
-		var first, right string
+		var first string
 		err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
 			role, err = access.AddRole(t.Context(), tx, access.NewRole{Name: name, Permissions: tt.before}, by)
 			return err
@@ -242,11 +261,13 @@ func TestQuestionAndServerAgree(t *testing.T) {
 			if h.role == night && first == "" {
 				first = g.ID
 			}
-			if h.role == own {
-				right = g.ID
-			}
 			if h.ended {
 				ended = append(ended, g.ID)
+			}
+			if h.early {
+				if _, err := db.Exec(t.Context(), "UPDATE grants SET expires_at = clock_timestamp() WHERE id = $1", g.ID); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		if _, err := db.Exec(t.Context(), "UPDATE grants SET expires_at = clock_timestamp() WHERE id = ANY ($1)", ended); err != nil {
@@ -277,7 +298,7 @@ func TestQuestionAndServerAgree(t *testing.T) {
 		case remove:
 			_, _, page = do("GET", path+"?delete", "")
 			save = func() (int, string, string) { return do("POST", path+"/delete", "same-origin", url.Values{}) }
-		case assign, assignReleaser:
+		default: // assign
 			give := role.ID
 			if tt.do == assignReleaser {
 				give = releaser
@@ -292,13 +313,25 @@ func TestQuestionAndServerAgree(t *testing.T) {
 				t.Fatalf("%s: the group is not in the form: %s", tt.what, page)
 			}
 			form := url.Values{"kind": {"group"}, "group_chosen": {html.UnescapeString(found[1])}, "role": {give}, "version." + role.ID: {"1"}}
-			if status, _, page = do("POST", "/access/new", "same-origin", form); status == http.StatusConflict {
-				form.Set("ends", right)
+			for what, field := range map[string]string{assignOwn: "own", assignAuto: "auto"} {
+				if tt.do == what {
+					form.Set(field, role.ID)
+				}
+			}
+			for what, from := range map[string]string{assignLab: "lab", assignHall: "hall"} {
+				if tt.do == what {
+					form.Set("limit", "some")
+					form.Set("from_chosen", `{"group":true,"id":"`+from+`","title":"`+from+`"}`)
+				}
+			}
+			status, _, page = do("POST", "/access/new", "same-origin", form)
+			if seen := ends.FindStringSubmatch(page); status == http.StatusConflict && seen != nil {
+				form.Set("ends", seen[1])
 				save = func() (int, string, string) { return do("POST", "/access/new", "same-origin", form) }
 			}
 		}
 		var question string
-		if tt.do == assign || tt.do == assignReleaser {
+		if strings.HasPrefix(tt.do, assign) {
 			_, question, _ = strings.Cut(page, "Not saved yet")
 			question, _, _ = strings.Cut(question, "</dl>")
 		} else {
@@ -310,17 +343,35 @@ func TestQuestionAndServerAgree(t *testing.T) {
 		if says := strings.Contains(question, "Own uploads") && !strings.Contains(question, "Own uploads starts to work"); says != tt.gone {
 			t.Errorf("%s: the question says that the right ends: %v, want %v", tt.what, says, tt.gone)
 		}
+		if tt.do == change || tt.do == revokeAndChange {
+			var before, after bool
+			skip := tt.do == revokeAndChange // the first one is revoked
+			for _, h := range tt.has {
+				if h.ended || h.early || h.role == own {
+					continue
+				}
+				before = before || h.role == releaser || allows(tt.before)
+				if h.role == night && skip {
+					skip = false
+					continue
+				}
+				after = after || h.role == releaser || allows(tt.after)
+			}
+			if says, want := strings.Contains(question, "Own uploads starts to work"), !before && after && !tt.gone; says != want {
+				t.Errorf("%s: the question says that the right starts to work: %v, want %v", tt.what, says, want)
+			}
+		}
 		if n := strings.Count(question, "Own uploads"); n > 1 {
 			t.Errorf("%s: the question names the right %d times", tt.what, n)
 		}
 		if save != nil {
 			status, _, page = save()
 		}
-		if status != http.StatusSeeOther {
+		if status != http.StatusSeeOther && !strings.Contains(page, "already has the role") {
 			t.Fatalf("%s: %d %s", tt.what, status, page)
 		}
 		var left bool
-		if err := db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM grants WHERE id = $1)", right).Scan(&left); err != nil {
+		if err := db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM grants WHERE role = 'self_release' AND group_name = $1)", group).Scan(&left); err != nil {
 			t.Fatal(err)
 		}
 		if left == tt.gone {

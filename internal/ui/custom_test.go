@@ -323,7 +323,7 @@ func TestAssignCustomRole(t *testing.T) {
 	// Somebody who releases through a group has the right from another role as well. A second grant of that role ends it.
 	answers["GET /api/v1/roles"] = roles(nightRole, both, aRole("rol_4", "Weekend", "submissions:read", "submissions:release", "submissions:release-own"))
 	answers["POST /api/v1/grants"] = `201 {"id":"g-9"}`
-	answers[listGrants] = grants(aUserGrant("g-1", "rol_4", "u-1", "Ada", ""), aUserGrant("g-7", "self_release", "u-1", "Ada", ""))
+	answers[listGrants] = grants(aUserGrant("g-1", "rol_4", "u-1", "Ada", `,"uploads_from":{"groups":[{"name":"lab"}],"users":[]}`), aUserGrant("g-7", "self_release", "u-1", "Ada", ""))
 	for form, want := range map[string]string{
 		"role=rol_4":                 "Not saved yet Own uploads Revoked from Ada",
 		"role=releaser":              "Not saved yet Own uploads Revoked from Ada",
@@ -338,6 +338,29 @@ func TestAssignCustomRole(t *testing.T) {
 			t.Errorf("%s: %d %s", form, w.Code, api.changes())
 		}
 		has(t, form, text(w), want)
+	}
+
+	// Nothing ends if the role is there already, with the same limit in any order. Then only the tick changes.
+	const some = `{"groups":[{"name":"lab"},{"name":"hall"}],"users":[{"id":"u-2","name":"Uma","source":"local"}]}`
+	const lab, hall, uma = "&from_chosen=" + `{"group":true,"id":"lab","title":"lab"}`, "&from_chosen=" + `{"group":true,"id":"hall","title":"hall"}`, "&from_chosen=" + `{"group":false,"id":"u-2","title":"Uma"}`
+	for name, tt := range map[string]struct {
+		grant, form string
+		tells       bool
+	}{
+		"the same":             {"", "", false},
+		"it has expired":       {`,"expires_at":"2026-12-20T00:00:00Z"`, "", true},
+		"the same limit":       {`,"uploads_from":` + some, "&limit=some" + uma + hall + lab, false},
+		"a group twice":        {`,"uploads_from":` + some, "&limit=some" + lab + hall + lab + uma, false},
+		"one group less":       {`,"uploads_from":` + some, "&limit=some" + lab + uma, true},
+		"without the user":     {`,"uploads_from":` + some, "&limit=some" + lab + hall, true},
+		"no limit any more":    {`,"uploads_from":` + some, "", true},
+		"a limit for the same": {"", "&limit=some" + lab, true},
+	} {
+		answers[listGrants] = grants(aUserGrant("g-1", "rol_4", "u-1", "Ada", tt.grant), aUserGrant("g-7", "self_release", "u-1", "Ada", ""))
+		w := send(h, "/access/new", values(t, "kind=user&user_chosen="+adaEntry+"&version.rol_4=1&role=rol_4"+tt.form))
+		if strings.Contains(text(w), "Not saved yet") != tt.tells {
+			t.Errorf("%s: %d %s", name, w.Code, text(w))
+		}
 	}
 
 	// The same for the first role of a new user.
