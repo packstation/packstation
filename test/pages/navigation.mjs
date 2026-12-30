@@ -1,6 +1,6 @@
 // How people find their way: the Back links, the navigation at the side, the bar at the top and "Skip to content".
-import { follow, followText, keys, loads, must, normalSize, open, openAgain, problem, resize, run, setSize, submit, tab, until } from './browser.mjs';
-import { openQuestion, questionIsGone } from './steps.mjs';
+import { click, follow, followText, keys, loads, must, normalSize, open, openAgain, problem, resize, run, setSize, sleep, submit, tab, until } from './browser.mjs';
+import { markPage, openQuestion, questionIsGone } from './steps.mjs';
 
 const pathname = () => run(() => location.pathname);
 
@@ -62,12 +62,18 @@ export const backFromAssignRole = async () => {
 };
 
 // The Back link also leads to the same place in the list. The last link of each list is used. opens is a selector: what is opened in
-// the list first. question is the button of a question whose answer replaces what is on the page.
+// the list first. searches is a filename to search for first, which changes the list in its place. question is the button of a question whose answer replaces what is on the page.
 export const backToTheSamePlace = async (...lists) => {
   await setSize(1280, 500);
-  for (const { path, link, opens, question } of lists) {
+  for (const { path, link, opens, searches, question } of lists) {
     await open(path);
     if (opens) await loads(() => run((opens) => [...document.querySelectorAll(`main ${opens}`)].at(-1).click(), opens));
+    if (searches) {
+      await markPage();
+      await run((searches) => { document.getElementById('file').value = searches; }, searches);
+      await submit('.filters');
+      await until((searches) => window.stays && new URLSearchParams(location.search).get('file') === searches, searches);
+    }
     const top = await run((link) => {
       const a = [...document.querySelectorAll(`main ${link}`)].at(-1);
       a.scrollIntoView({ block: 'center' });
@@ -167,4 +173,130 @@ export const navigationMarksAClick = async () => {
   must(await marked() === '/access/groups', 'a click in the navigation does not mark the new place');
   await run(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
   must(await marked() === '/access/users', 'Escape does not mark the old place again');
+};
+
+// --- Lists that change in their place
+
+// In Shipments, a tab, a search, a filter or the next files change the list without loading the page. The first answer is held back
+// for longer than the others, so that it comes last if nothing stops it.
+const openShipments = async () => {
+  await open('/queue');
+  await markPage();
+  await run(() => {
+    const real = fetch;
+    window.requests = 0;
+    window.fetch = async (to, options) => {
+      if (options?.headers?.['X-Packstation-Background']) return real(to, options);
+      const wait = window.requests++ ? 100 : 400;
+      const answer = await real(to, options);
+      await new Promise((done) => { setTimeout(done, wait); });
+      return answer;
+    };
+    window.openTab = (path) => document.querySelector(`.tabs a[href^="${path}"]`).click();
+    window.escape = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    window.choose = (id, index, key) => {
+      const select = document.getElementById(id);
+      select.focus();
+      if (key) select.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      select.selectedIndex = index;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+  });
+};
+// isNow compares what the page shows with want, after every answer has come.
+const isNow = async (want, when) => {
+  await sleep(1200);
+  const now = await run(() => ({
+    path: location.pathname,
+    search: [...new URLSearchParams(location.search)].filter(([name, value]) => value && name !== 'since').map((pair) => pair.join('=')).join('&'),
+    stays: !!window.stays,
+    tab: new URL(document.querySelector('.tabs [aria-current]').href).pathname,
+    focus: document.activeElement.id,
+    requests: window.requests,
+    says: document.querySelector('body > [role=status]')?.textContent,
+  }));
+  for (const [name, value] of Object.entries(want)) {
+    if (value instanceof RegExp ? !value.test(now[name]) : now[name] !== value) problem(`the list does not change in its place: ${when}`, `${name} is not ${value}: ${JSON.stringify(now)}`);
+  }
+};
+export const listsChangeInTheirPlace = async () => {
+  await openShipments();
+  await run(() => {
+    const file = document.getElementById('file');
+    file.focus();
+    file.value = 'pla';
+    file.form.requestSubmit();
+    file.value = 'plate';
+  });
+  await isNow({ path: '/queue', search: 'file=pla', stays: true, focus: 'file', says: /^\d+ files?|^No file/ }, 'a search');
+  must(await run(() => document.getElementById('file').value) === 'plate', 'a search loses what was typed after it');
+
+  await openShipments();
+  await run(() => { window.openTab('/queue/retry'); window.openTab('/queue/all'); window.openTab('/queue/all'); });
+  await isNow({ path: '/queue/all', tab: '/queue/all', stays: true, requests: 2 }, 'three quick clicks on tabs');
+
+  await openShipments();
+  await run(() => { window.openTab('/queue/retry'); window.openTab('/queue/all'); window.escape(); });
+  await isNow({ path: '/queue', tab: '/queue', stays: true }, 'Escape');
+
+  await openShipments();
+  await run(() => window.openTab('/queue/scans'));
+  await isNow({ path: '/queue/scans', tab: '/queue/scans', stays: true, says: /^\d+ scans?/ }, 'the tab Scans');
+  await run(() => window.choose('verdict', 1));
+  await isNow({ path: '/queue/scans', search: 'verdict=CLEAN', stays: true, focus: 'verdict' }, 'a result in Scans');
+  await run(() => [...document.querySelectorAll('.filters a')].find((a) => a.textContent === 'Clear').click());
+  await isNow({ path: '/queue/scans', search: '', stays: true, focus: 'verdict' }, 'Clear in Scans');
+};
+// With the arrow keys, somebody passes other states on the way to one.
+export const stateAppliesAtOnce = async () => {
+  const state = (index) => run((index) => document.getElementById('state').options[index].value, index);
+
+  await openShipments();
+  await run(() => window.openTab('/queue/all'));
+  await isNow({ path: '/queue/all', stays: true }, 'the tab All');
+  await run(() => window.choose('state', 1));
+  await isNow({ search: `state=${await state(1)}`, stays: true, focus: 'state' }, 'a state');
+
+  await run(() => window.choose('state', 2, 'ArrowDown'));
+  await sleep(450); // its request is on its way
+  await run(() => window.choose('state', 3, 'ArrowDown'));
+  await isNow({ search: `state=${await state(3)}`, stays: true, focus: 'state' }, 'two states with the arrow keys');
+
+  const before = await run(() => window.requests);
+  await run(() => { window.choose('state', 1, 'ArrowDown'); window.escape(); });
+  await isNow({ search: `state=${await state(3)}`, stays: true, requests: before }, 'Escape after a state');
+  await run(() => window.choose('state', 2, 'ArrowUp'));
+  await sleep(100);
+  await run(() => window.choose('state', 1, 'ArrowUp'));
+  await isNow({ search: `state=${await state(1)}`, stays: true, requests: before + 1 }, 'a state that is only passed');
+};
+// An answer that is not the same page with another list: the browser loads the address.
+export const otherAnswersLoadThePage = async () => {
+  for (const [what, change] of [
+    ['another version of the script', (html) => new Response(html.replace('/app.js', '/new.js'))],
+    ['an error', () => new Response('<main><div class="blank"><h1>Error</h1></div></main>', { status: 500 })],
+    ['no answer', () => { throw new TypeError('no network'); }],
+  ]) {
+    await openShipments();
+    await loads(() => run(`{
+      const held = fetch, change = ${change};
+      window.fetch = async (...request) => change(await (await held(...request)).text());
+      window.openTab('/queue/all');
+    }`));
+    await isNow({ path: '/queue/all', stays: false }, what);
+  }
+};
+// Back loads the list before, and leads to the same place in it.
+export const backAfterAListInItsPlace = async () => {
+  await setSize(1280, 300);
+  await open('/queue/all');
+  const place = await run(() => { scrollTo(0, 200); return scrollY; });
+  await markPage();
+  await click('.tabs a[href^="/queue/retry"]');
+  await until(() => window.stays && location.pathname === '/queue/retry');
+  await loads(() => run(() => { setTimeout(() => history.back()); }));
+  await sleep(200);
+  const now = await run(() => ({ path: location.pathname, tab: new URL(document.querySelector('.tabs [aria-current]').href).pathname, y: scrollY }));
+  if (!place || now.path !== '/queue/all' || now.tab !== '/queue/all' || now.y !== place) problem('Back does not lead to the same place in the list before', `${place} ${JSON.stringify(now)}`);
+  await normalSize();
 };

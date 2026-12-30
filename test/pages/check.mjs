@@ -62,12 +62,17 @@ await navigation.backToTheSamePlace(
   { path: '/audit', link: '.event a[href^="/files/"]', opens: '.table tr[id]:has(a.fn) .row-link' },
   { path: '/audit', link: 'a.fn' },
   { path: '/queue/all', link: '.row-link' },
+  { path: '/queue/all', link: '.row-link', searches: 'a' },
   { path: '/queue/scans', link: '.row-link' },
   { path: '/access/users', link: 'td a.row-link', question: '#edit' },
   { path: '/access/groups', link: 'td a.row-link', question: '#rename' },
 );
 await navigation.barAndNavigationStayInView();
 await navigation.navigationMarksAClick();
+await navigation.listsChangeInTheirPlace();
+await navigation.stateAppliesAtOnce();
+await navigation.otherAnswersLoadThePage();
+await navigation.backAfterAListInItsPlace();
 await uploads.copyButtons();
 await navigation.backFromAuditAndFromNowhere(eventsOfAFile);
 await navigation.backFromAssignRole();

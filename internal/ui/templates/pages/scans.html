@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Page}}{{template "shipments" .}}
-<form class="filters scans" role="search" action="{{.Tab.Path}}">
+<form class="filters scans" role="search" action="{{.Tab.Path}}" data-in-place>
   <div class="field"><label for="verdict">Result</label><select class="input" id="verdict" name="verdict"><option value="">Any</option>
 {{- range .Results}}<option value="{{.ID}}"{{if eq .ID $.Page.Search.verdict}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>
   <details class="more fold" open{{with .Filters}} data-used{{end}}><summary>More filters{{with .Filters}} ({{.}}){{end}}</summary><div>{{if .Scanners}}<div class="field"><label for="scanner">Scanner</label><select class="input" id="scanner" name="scanner"><option value="">Any</option>
@@ -18,4 +18,4 @@
 <td class="end" data-label="Scanned"><span class="value">{{at .Result.FinishedAt}}</span></td></tr>
 {{end}}</tbody></table>
 {{else}}<div class="blank"><h2>No {{if .Searching}}matching {{end}}scans {{.Period}}</h2></div>{{end}}
-{{if or .Older .Newest}}<p class="foot">{{with .Newest}}<a class="btn" href="{{.}}">Newest scans</a>{{end}}{{with .Older}}<a class="btn older" href="{{.}}">Older scans</a>{{end}}</p>{{end}}{{end}}{{end}}
+{{if or .Older .Newest}}<p class="foot" data-in-place>{{with .Newest}}<a class="btn" href="{{.}}">Newest scans</a>{{end}}{{with .Older}}<a class="btn older" href="{{.}}">Older scans</a>{{end}}</p>{{end}}{{end}}{{end}}

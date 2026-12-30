@@ -218,10 +218,10 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .nav a:active, .tabs a:active, .side a:active, .back:active { color: var(--color-ink); background: var(--color-paper-3); }
 .between { justify-content: space-between; }
 /* The button of a form or a question that is on its way. It only says so if the answer takes a moment. The word keeps its place. */
-.btn[aria-busy='true']:not(:has(.busy)) { position: relative; animation: fade-word 0s 300ms forwards; }
-.btn[aria-busy='true']:not(:has(.busy))::after { content: ''; position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; border: 1.5px solid; border-color: var(--color-ink) transparent transparent; border-radius: 50%; visibility: hidden; animation: late 0s 300ms forwards; }
+:is(.btn, .tabs a)[aria-busy='true']:not(:has(.busy)) { position: relative; animation: fade-word 0s 300ms forwards; }
+:is(.btn, .tabs a)[aria-busy='true']:not(:has(.busy))::after { content: ''; position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; border: 1.5px solid; border-color: var(--color-ink) transparent transparent; border-radius: 50%; visibility: hidden; animation: late 0s 300ms forwards; }
 .btn-primary[aria-busy='true']:not(:has(.busy))::after { border-top-color: var(--color-on-accent); }
-@media (prefers-reduced-motion: no-preference) { .btn[aria-busy='true']:not(:has(.busy))::after { animation: turn 1.2s linear infinite, late 0s 300ms forwards; } }
+@media (prefers-reduced-motion: no-preference) { :is(.btn, .tabs a)[aria-busy='true']:not(:has(.busy))::after { animation: turn 1.2s linear infinite, late 0s 300ms forwards; } }
 @keyframes fade-word { to { color: transparent; } }
 /* Nothing can be typed while the answer is on its way. */
 form[inert] { animation: locked 0s 300ms forwards; }
