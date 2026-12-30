@@ -171,6 +171,7 @@ download "before the backup" 200
 events() { sleep 1.5; podman logs "$name-central-central" 2>/dev/null; } # the export looks for new events once a second
 events >"$dir/before.jsonl"
 podman exec "$name-db-db" pg_dump -Fc -h 127.0.0.1 -U postgres packstation >"$dir/packstation.dump"
+[ "$(api ada "releases/$release/revoke" -d '{"reason": "wrong file"}' | field status)" = revoked ] || fail "the release cannot be revoked"
 once "$IMAGE" block-user uma@example.org
 answers "after the backup" uma unauthenticated
 # "restored" names a time one minute too early, to be safe. Without the events from before the backup, the guide must find
@@ -203,8 +204,17 @@ answers "in restore mode" ada None
 since=$(sed -n 's/^look at exported audit events since: //p' "$dir/out")
 sed -n '/^ *jq -c --arg since/,/events.jsonl/p' docs/backup.md | sed "s/--arg since [^ ]*/--arg since $since/" >"$dir/compare.sh"
 found=$(cd "$dir" && bash compare.sh | python3 -c 'import json, sys; print(*(json.loads(line)["action"] for line in sys.stdin))')
-[ "$found" = user.block ] || fail "the guide finds these lost changes: $found"
+[ "$found" = "release.revoke user.block" ] || fail "the guide finds these lost changes: $found"
 echo "ok    the audit events show what was lost"
+
+# The other one adds the content that was refused.
+docker() { sql "${@:6}"; } # without "compose exec -T database psql"
+export -f docker sql
+export name
+sed -n '/^ *jq -r --arg since/,/```/{/```/!p}' docs/backup.md | sed "s/--arg since [^ ]*/--arg since $since/" >"$dir/refuse.sh"
+(cd "$dir" && bash -e -o pipefail refuse.sh)
+[ "$(sql packstation -At -c 'SELECT digest FROM refused_contents')" = "$(sha256sum <"$dir/file" | cut -d' ' -f1)" ] || fail "the content of the revoked release is not refused"
+echo "ok    content that was refused after the backup is refused again"
 
 at=$(api ada restore | field restored_at)
 [ "$(api ada restore/finish -d "{\"restored_at\": \"$at\"}" | field restoring)" = False ] || fail "restore mode does not end"
