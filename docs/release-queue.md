@@ -9,15 +9,14 @@ Open **Shipments** to see the files you may release. Requires the `releaser` or 
 | Paused | Releases that wait for a [confirmation after a restore](#confirm-releases-after-a-restore) | Newest release first |
 | All files | Every [state](files.md#states) | Newest upload first |
 
-- **Scan** shows the [result of the scan](files.md#scan-results).
-- **Requested for** shows the audience that the uploader requested. The page of the file shows who can download it after the release.
-- **Waiting** shows the time since the upload.
-- **Scan again** starts a [new scan](files.md#scan-a-file-again). **Retry** [copies the file again](#retry-a-failed-release) after a failed release.
+For each file you see the [result of its scan](files.md#scan-results), who uploaded it, who it is meant for, and how long it has been waiting.
+
+- If something failed, start it again: **Scan again** for a [scan](files.md#scan-a-file-again), **Retry** for a [release](#retry-a-failed-release).
 - Your own uploads are in the list too. Another releaser has to release them, unless you have the `self_release` role.
 - With a [limited role](roles.md#limit-a-releaser), the list only contains your own uploads and the files of the groups and users shown next to its title. The numbers on the tabs count only these files.
 - **Misleading name** marks a filename with characters that change how other programs display it. Packstation shows their code points instead, for example `invoice[U+202E]fdp.exe`.
 
-Select a file to see its uploader, SHA-256, scan results, history and the requested audience. **Uploaded once before** links to an earlier upload of the same content. **The same content was refused before** means that a releaser rejected it, its release was revoked, or a scanner found malware in it, possibly in an upload that you can't see.
+Open a file for its details and its history. The page also tells you if the same content was uploaded before, or refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. That can have been in an upload that you can't see.
 
 In the API, `refused_before` is `true` if the same content was [refused in another upload](policy.md#rules). For your own uploads, the field is missing.
 
@@ -29,7 +28,7 @@ In the API, `refused_before` is `true` if the same content was [refused in anoth
 4. Enter a reason and answer the questions, if there are any. The [Approval Form](compliance-form.md#approval-form) can make the reason optional, except for your own uploads and files with the result Suspicious or Not fully scanned.
 5. Select **Release File**.
 
-**Release Anyway** means that the scan result is Suspicious or Not fully scanned. For your own uploads, the buttons are called **Release Your Own File**.
+If the scan result is Suspicious or Not fully scanned, the button is **Release Anyway**.
 
 Packstation evaluates the policy again with this audience, then copies the file to the release store. It compares the SHA-256 of the copy with the upload. The state changes from `RELEASING` to `RELEASED` when the copy is complete.
 
@@ -128,8 +127,6 @@ Open the file, for example in **Shipments > All files** with the state **Expired
 - **Release Again** opens the same form as [the first time](#release-a-file), with the audience of the last release. It requires the same permissions, and the policy is evaluated again.
 - If the scan results are too old for a release, the button is **Scan again** instead. Afterwards the file waits for a release, even if a policy rule releases such files automatically.
 - **Reject** prevents another release. This cannot be undone.
-
-**Earlier releases** lists the other releases of the file, with their audience, expiry and downloads.
 
 With the API:
 

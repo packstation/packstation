@@ -2,9 +2,7 @@
 
 Open **My Parcels > Received** to see the files that were released to you or to one of your groups. Files that you can download come first. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser), but no role.
 
-- **Until** is the last day for the download. After that, or if the release is revoked, the file stays in the list as **Expired** or **Revoked**. After 30 days, it moves to **Older files**.
-- **Filename** opens the details. For a revoked file, they include the reason.
-- **SHA-256** identifies the content. Select it to see and copy the whole value.
+You can download a file until the day in the list, unless its release is revoked earlier. After that, it stays in the list for 30 days, then you find it under **Older files**. Open a revoked file to read the reason.
 
 If a file is missing, ask the releaser whether your group is in the audience. Your groups are in the menu under your name.
 
@@ -12,7 +10,7 @@ Packstation checks the audience of the release for each download: the users and 
 
 ## Check a download
 
-Compare the SHA-256 of your copy with the one on the page:
+Compare the SHA-256 of your copy with the one on the page. Select it there to see and copy the whole value.
 
 | System | Command |
 |---|---|
