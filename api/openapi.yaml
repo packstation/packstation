@@ -2514,7 +2514,7 @@ paths:
       tags: [Grants]
       operationId: createGrant
       summary: Give a role to a group or a user
-      description: Prefer groups. A grant to a user is meant for automation whose tokens carry no groups. The user must have used Packstation once, for example with `GET /api/v1/me`.
+      description: Prefer groups. A grant to a user is meant for automation whose tokens carry no groups. The user must have used Packstation once, for example with `GET /api/v1/me`. If a `self_release` or `automatic_release` grant is left from an expired role, it is deleted when the role or the right itself is granted again.
       x-permission: access:manage
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -2548,7 +2548,7 @@ paths:
       tags: [Grants]
       operationId: deleteGrant
       summary: Take a role away
-      description: Takes effect with the next request. With the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too. The same applies to `automatic_release` and the last `security_officer` grant.
+      description: Takes effect with the next request. With the last `releaser` or `admin` grant of a group or user, their `self_release` grant is deleted too, also if the last grant has already expired. The same applies to `automatic_release` and the last `security_officer` grant.
       x-permission: access:manage
       responses:
         "204":

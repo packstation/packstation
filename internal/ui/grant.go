@@ -288,6 +288,8 @@ func (u *ui) save(v *visit, f *grantForm, request grantRequest, holder entry) er
 		return u.notGiven(v, f, err, holder.Source.full(holder.Title)+" already has the role "+name)
 	}
 
+	// With the new role, the API deletes an extra right that is left from an expired one.
+	give = give || saved.ID != "" && (f.Own || f.Auto) && given != ""
 	switch {
 	case give:
 		request.Role, request.Uploads = x.ID, nil

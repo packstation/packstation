@@ -214,11 +214,12 @@ func (u *ui) showFound(v *visit) error {
 	return v.write(http.StatusOK, "grant", "options", found)
 }
 
-// markOwn notes which extra rights e has already.
+// markOwn notes which extra rights e has already, for the ticks in the form. It leaves out a leftover, which the API deletes with the
+// next role: a tick would give it again without anybody asking for it.
 func (u *ui) markOwn(e *entry, grants []grant) {
 	for _, x := range extras() {
 		g := extraGrant(grants, *e, x.ID)
-		if g == nil {
+		if g == nil || leftover(grants, *e, x, g) {
 			continue
 		}
 		end := "no end"
@@ -241,14 +242,33 @@ func (e entry) has(right string) string {
 	return e.Auto
 }
 
-// extraGrant returns the grant with which e has this extra right.
+// leftover reports whether g, the grant of an extra right, is only left from a role that has expired. The API has the same rule.
+func leftover(grants []grant, e entry, x extra, g *grant) (is bool) {
+	for _, r := range grants {
+		if !r.of(e) || !slices.Contains(x.With, r.Role) {
+			continue
+		}
+		if !r.Expired {
+			return false
+		}
+		is = is || r.ExpiresAt.After(g.CreatedAt)
+	}
+	return is
+}
+
+// extraGrant returns the grant with which e has this extra right, or this role.
 func extraGrant(grants []grant, e entry, right string) *grant {
 	for i, g := range grants {
-		if g.Role == right && !g.Expired && (e.Group && g.Group != nil && g.Group.Name == e.ID || !e.Group && g.User != nil && g.User.ID == e.ID) {
+		if g.Role == right && !g.Expired && g.of(e) {
 			return &grants[i]
 		}
 	}
 	return nil
+}
+
+// of reports whether it is a grant to this group or user.
+func (g grant) of(e entry) bool {
+	return e.Group && g.Group != nil && g.Group.Name == e.ID || !e.Group && g.User != nil && g.User.ID == e.ID
 }
 
 // holder is who has the role.
