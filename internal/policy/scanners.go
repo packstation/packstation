@@ -47,6 +47,119 @@ func ShowScanners(ctx context.Context, db Reader, workers []component.Component)
 	return nil
 }
 
+// States of a scanner that no worker in contact has. ScannerState has the others.
+const (
+	scannerNoContact ScannerState = "no_contact" // its workers are not in contact, or have not joined yet
+	scannerNoWorker  ScannerState = "no_worker"  // the policy requires it, and no worker has it
+)
+
+// bestFirst are all states. If several workers have a scanner, the best one counts, because a file only needs one of them.
+var bestFirst = []ScannerState{ScannerReady, SignaturesTooOld, SignaturesUndated, ScannerNotReady, scannerNoContact, scannerNoWorker}
+
+// KnownScanner is a scanner that a policy requires or a worker has.
+type KnownScanner struct {
+	Name         string       `json:"name"`
+	InPolicy     bool         `json:"in_policy"`
+	State        ScannerState `json:"state"`
+	Signatures   *time.Time   `json:"signature_time"` // the newest ones of the workers in this state
+	Workers      int          `json:"workers"`
+	WorkersReady int          `json:"workers_ready"`
+	Malware      *bool        `json:"finds_malware"` // see findsMalware
+}
+
+// KnownScanners returns the scanners that the policy requires and those that a worker has, by name. The policy does not have to be
+// the one in force.
+func (p *Policy) KnownScanners(ctx context.Context, db interface {
+	Reader
+	component.Reader
+},
+) ([]KnownScanner, error) {
+	workers, err := component.All(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	var now time.Time
+	if err := db.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+		return nil, fmt.Errorf("read the time: %w", err)
+	}
+	return p.knownScanners(workers, now), nil
+}
+
+func (p *Policy) knownScanners(workers []component.Component, now time.Time) []KnownScanner {
+	required := p.Scanners()
+	names := slices.Clone(required)
+	for _, w := range workers {
+		names = append(names, w.Scanners...)
+	}
+	slices.Sort(names)
+	all := []KnownScanner{}
+	for _, name := range slices.Compact(names) {
+		k := KnownScanner{Name: name, InPolicy: slices.Contains(required, name), State: scannerNoWorker, Malware: findsMalware(name, workers, now)}
+		for _, w := range workers {
+			if !slices.Contains(w.Scanners, name) {
+				continue
+			}
+			k.Workers++
+			said, state := w.Said[name], scannerNoContact // without a word about it, it is not ready
+			if w.Heard(now) {
+				state = p.ScannerState(name, said.Works, said.Signatures, now)
+			}
+			if state == ScannerReady {
+				k.WorkersReady++
+			}
+			switch better := slices.Index(bestFirst, k.State) - slices.Index(bestFirst, state); {
+			case better > 0:
+				k.State, k.Signatures = state, said.Signatures
+			case better == 0 && said.Signatures != nil && (k.Signatures == nil || said.Signatures.After(*k.Signatures)):
+				k.Signatures = said.Signatures
+			}
+		}
+		all = append(all, k)
+	}
+	return all
+}
+
+// WithoutWorker returns the required scanners that no registered worker has. Files wait for them.
+func WithoutWorker(all []KnownScanner) []string {
+	missing := []string{}
+	for _, k := range all {
+		if k.State == scannerNoWorker {
+			missing = append(missing, k.Name)
+		}
+	}
+	return missing
+}
+
+// NoMalwareScanner reports whether nobody may be looking for malware: no required scanner has shown that it finds any, and one has
+// shown that it does not, or a rule releases files without a person.
+func (p *Policy) NoMalwareScanner(all []KnownScanner) bool {
+	missing := p.Automatic()
+	for _, k := range all {
+		if k.InPolicy && k.Malware != nil {
+			if *k.Malware {
+				return false
+			}
+			missing = true
+		}
+	}
+	return missing
+}
+
+// findsMalware says what the workers in contact have said about a scanner, or all workers if none of them is. Any of them can get a
+// file, so one no is a no. Nil: nobody has said anything yet.
+func findsMalware(scanner string, workers []component.Component, now time.Time) (finds *bool) {
+	workers = slices.DeleteFunc(slices.Clone(workers), func(w component.Component) bool { return !slices.Contains(w.Scanners, scanner) })
+	if slices.ContainsFunc(workers, func(w component.Component) bool { return w.Heard(now) }) {
+		workers = slices.DeleteFunc(workers, func(w component.Component) bool { return !w.Heard(now) })
+	}
+	for _, w := range workers {
+		if said := w.Said[scanner].Malware; said != nil && (finds == nil || *finds) {
+			finds = said
+		}
+	}
+	return finds
+}
+
 // readyScanners returns the policy in force, and the scanners that at least one worker in contact has ready.
 func readyScanners(ctx context.Context, db interface {
 	Reader

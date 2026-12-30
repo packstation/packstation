@@ -24,9 +24,23 @@ type savedPolicy struct {
 	SavedAt  time.Time      `json:"saved_at"`
 	SavedBy  *access.Person `json:"saved_by"`
 	policy.Progress
-	WithoutWorker []string           `json:"scanners_without_worker"`
-	NoMalware     bool               `json:"no_malware_scanner"`
+	scanners
 	UnknownGroups []policy.RuleGroup `json:"unknown_groups"`
+}
+
+// scanners is what the workers have for a policy.
+type scanners struct {
+	Scanners      []policy.KnownScanner `json:"scanners"`
+	WithoutWorker []string              `json:"scanners_without_worker"`
+	NoMalware     bool                  `json:"no_malware_scanner"`
+}
+
+func (a *api) scannersFor(ctx context.Context, p *policy.Policy) (scanners, error) {
+	all, err := p.KnownScanners(ctx, a.DB)
+	if err != nil {
+		return scanners{}, err
+	}
+	return scanners{all, policy.WithoutWorker(all), p.NoMalwareScanner(all)}, nil
 }
 
 func (a *api) readPolicy(w http.ResponseWriter, r *http.Request, _ caller) error {
@@ -46,11 +60,7 @@ func (a *api) writePolicy(w http.ResponseWriter, r *http.Request, v policy.Versi
 	if err != nil {
 		return err
 	}
-	missing, err := p.WithoutWorker(r.Context(), a.DB)
-	if err != nil {
-		return err
-	}
-	noMalware, err := p.NoMalwareScanner(r.Context(), a.DB)
+	known, err := a.scannersFor(r.Context(), p)
 	if err != nil {
 		return err
 	}
@@ -58,7 +68,7 @@ func (a *api) writePolicy(w http.ResponseWriter, r *http.Request, v policy.Versi
 	if err != nil {
 		return err
 	}
-	write(w, http.StatusOK, savedPolicy{v.Name(), v.Document, v.SavedAt, v.SavedBy, progress, missing, noMalware, unknown})
+	write(w, http.StatusOK, savedPolicy{v.Name(), v.Document, v.SavedAt, v.SavedBy, progress, known, unknown})
 	return nil
 }
 
@@ -124,19 +134,14 @@ func (a *api) previewPolicy(w http.ResponseWriter, r *http.Request, _ caller) er
 	if err != nil {
 		return err
 	}
-	missing, err := p.WithoutWorker(r.Context(), a.DB)
-	if err != nil {
-		return err
-	}
-	noMalware, err := p.NoMalwareScanner(r.Context(), a.DB)
+	known, err := a.scannersFor(r.Context(), p)
 	if err != nil {
 		return err
 	}
 	write(w, http.StatusOK, struct {
 		*policy.Preview
-		WithoutWorker []string `json:"scanners_without_worker"`
-		NoMalware     bool     `json:"no_malware_scanner"`
-	}{preview, missing, noMalware})
+		scanners
+	}{preview, known})
 	return nil
 }
 

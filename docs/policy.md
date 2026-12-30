@@ -154,7 +154,9 @@ The draft only exists on this page. If you leave the page, it is lost. If anothe
 | `422 invalid` | Fix the problems in `fields`. The current policy stays in force. |
 | `503 unavailable` | Nothing was saved. Try again. |
 
-If `scanners_without_worker` in the response isn't empty, no worker has these scanners, and new uploads wait for them. Check the names, or [add a worker](workers.md).
+`scanners` in the response lists the scanners of the policy and of all workers, with their state and the age of their signatures. With the preview, you can see the state for a new policy before you save it.
+
+If `scanners_without_worker` isn't empty, no worker has these scanners, and new uploads wait for them. Check the names, or [add a worker](workers.md).
 
 If `no_malware_scanner` is `true`, see [Scanners that don't find malware](#scanners-that-dont-find-malware).
 

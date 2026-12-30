@@ -701,6 +701,52 @@ func TestNoMalwareScanner(t *testing.T) {
 	warns("it was removed", true, two)
 }
 
+// The list of scanners in the policy, in a preview and after a save.
+func TestScannersOfThePolicy(t *testing.T) {
+	p := newPort(t)
+	p.policy("clamav, second", "48h")
+	w, other := p.joined("scan-1"), p.joined("scan-2")
+	if _, err := p.db.Exec(t.Context(), "UPDATE components SET scanners = '{acme}' WHERE id = $1", other.id); err != nil {
+		t.Fatal(err)
+	}
+	signatures := signed(49 * time.Hour)
+	w.takeWith("clamav", `"works":true,"finds_malware":true,"signature_time":"`+signatures+`"`, 204)
+	other.takeWith("acme", `"works":true,"finds_malware":false`, 204)
+	scanners := func(a answer) string {
+		t.Helper()
+		expect(t, "answer", a, 200, "")
+		list, err := json.Marshal(a.body["scanners"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(list)
+	}
+	entry := func(name string, inPolicy bool, state, signatures string, workers, ready int, malware string) string {
+		return fmt.Sprintf(`{"finds_malware":%s,"in_policy":%v,"name":%q,"signature_time":%s,"state":%q,"workers":%d,"workers_ready":%d}`, malware, inPolicy, name, signatures, state, workers, ready)
+	}
+	at := `"` + signatures + `"`
+	inForce := "[" + strings.Join([]string{
+		entry("acme", false, "ready", "null", 1, 1, "false"),
+		entry("clamav", true, "signatures_too_old", at, 1, 0, "true"),
+		entry("second", true, "no_worker", "null", 0, 0, "null"),
+	}, ",") + "]"
+	if got := scanners(call(t, p.public, admin, "GET", policyPath, "")); got != inForce {
+		t.Errorf("in force: %s\nwant %s", got, inForce)
+	}
+	draft := "scanners:\n  acme: {maxSignatureAge: 1d, maxResultAge: any, suspicious: review, unknown: review}\ndefault: review\nexpireAfter: 24h\n"
+	changed := "[" + entry("acme", true, "signatures_undated", "null", 1, 0, "false") + "," + entry("clamav", false, "ready", at, 1, 1, "true") + "]"
+	if got := scanners(call(t, p.public, admin, "POST", policyPath+"/preview", draft)); got != changed {
+		t.Errorf("preview: %s\nwant %s", got, changed)
+	}
+	if got := scanners(call(t, p.public, admin, "GET", policyPath, "")); got != inForce {
+		t.Errorf("after the preview: %s", got)
+	}
+	version := text(call(t, p.public, admin, "GET", policyPath, ""), "version")
+	if got := scanners(call(t, p.public, admin, "PUT", policyPath+"?replaces="+version, draft)); got != changed {
+		t.Errorf("after the save: %s", got)
+	}
+}
+
 // A worker that has just started does not know yet whether its scanner finds malware. That does not delete its last answer.
 func TestLastAnswerAboutMalware(t *testing.T) {
 	p := newPort(t)
