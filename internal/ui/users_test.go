@@ -95,7 +95,7 @@ func TestShowUsers(t *testing.T) {
 
 func TestCreateUser(t *testing.T) {
 	created := "201 " + strings.TrimSuffix(loc("usr_7", "Jane", "jane", waiting), "}") + `,"setup_code":"` + oneCode + `"}`
-	shown := "Setup code for Jane " + oneCode + " Pass it on with the username jane . Works once, until 31 Dec 2026, 14:40 CET. Not shown again."
+	shown := "Setup code for Jane " + oneCode + " Pass it on with the username jane . Works once, until 31 Dec 2026, 14:40 CET. Not shown again. The user selects I have a setup code on the sign-in page"
 	for name, tt := range map[string]struct {
 		ways, form, answer, sent string
 		status                   int
