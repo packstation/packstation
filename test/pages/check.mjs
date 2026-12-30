@@ -520,13 +520,12 @@ await write('suspicious: deny', 'suspicious: allow');
 await stay('preview');
 await look('ada: mistakes in the policy');
 await write('suspicious: allow', 'suspicious: review');
-await write('required: [clamav]', 'required: [clamav, sandbox]'); // no worker has it
-await write('    clamav: 48h', '    clamav: 48h\n    sandbox: ignore');
+const sandbox = 'scanners:\n  sandbox:\n    maxSignatureAge: any\n    maxResultAge: 3d\n    suspicious: review\n    unknown: deny\n'; // no worker has it
+await write('scanners:\n', sandbox);
 await stay('preview');
 await look('ada: a policy with a scanner that no worker has');
-await write('[clamav, sandbox]', '[clamav]');
-await write('\n    sandbox: ignore', '');
-await write('default: approval', 'default: deny'); // rejects the files that wait
+await write(sandbox, 'scanners:\n');
+await write('default: review', 'default: deny'); // rejects the files that wait
 await stay('preview');
 await look('ada: preview of a policy');
 await stay('save');
@@ -797,7 +796,7 @@ await look('ada: all releases confirmed');
 for (const path of ['/policy', '/compliance', '/approval']) {
   await open(`${path}/edit`);
   if (path === '/policy') {
-    await write('default: approval', 'default: deny');
+    await write('default: review', 'default: deny');
     await stay('preview');
   } else {
     await stay(await run(`document.querySelector('button[value="edit.0"]') ? 'edit.0' : 'add'`));

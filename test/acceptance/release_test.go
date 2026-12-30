@@ -7,7 +7,10 @@ import (
 	"testing"
 )
 
-const policyHead = "scanners:\n  required: [clamav]\n  maxEvidenceAge: 72h\n  maxSignatureAge: {clamav: 48h}\nsuspicious: deny\nunknown: deny\nexpireAfter: 24h\n"
+const policyHead = "scanners:\n  clamav:\n    maxSignatureAge: 2d\n    maxResultAge: 3d\n    suspicious: deny\n    unknown: deny\nexpireAfter: 1d\n"
+
+// policyReview is policyHead, but a person decides on doubtful files.
+var policyReview = strings.NewReplacer("suspicious: deny", "suspicious: review", "unknown: deny", "unknown: review").Replace(policyHead)
 
 func TestAFileWithoutACleanScanIsNeverReleased(t *testing.T) {
 	// Someone who may release their own uploads can still not get around the scan.
@@ -29,8 +32,8 @@ func TestAFileWithoutACleanScanIsNeverReleased(t *testing.T) {
 }
 
 func TestNoPolicyReleasesMalware(t *testing.T) {
-	setPolicy(t, "scanners:\n  required: [clamav]\n  maxEvidenceAge: 72h\n  maxSignatureAge: {clamav: 48h}\nsuspicious: review\nunknown: review\nexpireAfter: 24h\n"+
-		"rules:\n  - name: all\n    audienceGroups: [everyone]\n    uploader: true\n    users: true\n    destinations: [central]\n    release: automatic\ndefault: approval\n")
+	setPolicy(t, policyReview+"rules:\n  - name: all\n    to:\n      groups: [everyone]\n      uploader: true\n      users: true\n      destinations: [central]\n"+
+		"    action: release\ndefault: review\n")
 	uploader := newPerson(t, "submitter")
 	for verdict, state := range map[string]string{
 		verdictClean: "RELEASED", // proves that the rule works
@@ -95,7 +98,7 @@ func TestAReleaserDecidesOnlyOnWhatTheySaw(t *testing.T) {
 	releaser := newPerson(t, "releaser")
 	id := upload(t, newPerson(t, "submitter"), content(verdictClean))
 	seen := reach(t, releaser, id, "PENDING_RELEASE").str("evaluation.id")
-	setPolicy(t, strings.Replace(policyHead, "suspicious: deny", "suspicious: review", 1)+"default: approval\n")
+	setPolicy(t, strings.Replace(policyHead, "suspicious: deny", "suspicious: review", 1)+"default: review\n")
 	eventually(t, "the file is evaluated again", func() bool {
 		return reach(t, releaser, id, "PENDING_RELEASE").str("evaluation.id") != seen
 	})
@@ -114,7 +117,7 @@ func TestAReleaserDecidesOnlyOnWhatTheySaw(t *testing.T) {
 }
 
 func TestAskingForMoreDoesNotAvoidADenyRule(t *testing.T) {
-	setPolicy(t, policyHead+"rules:\n  - name: never-external\n    audienceGroups: [external]\n    release: deny\ndefault: approval\n")
+	setPolicy(t, policyHead+"rules:\n  - name: never-external\n    to:\n      groups: [external]\n    action: deny\ndefault: review\n")
 	releaser := newPerson(t, "releaser")
 	id := upload(t, newPerson(t, "submitter"), content(verdictClean))
 	evaluation := reach(t, releaser, id, "PENDING_RELEASE").str("evaluation.id")
@@ -243,7 +246,7 @@ func TestAReleaseShowsThatTheUploaderMadeIt(t *testing.T) {
 // Nobody releases a doubtful file without saying why.
 func TestADoubtfulFileNeedsAReason(t *testing.T) {
 	uploader, releaser := newPerson(t, "submitter"), newPerson(t, "releaser")
-	setPolicy(t, strings.NewReplacer("suspicious: deny", "suspicious: review", "unknown: deny", "unknown: review").Replace(policyHead)+"default: approval\n")
+	setPolicy(t, policyReview+"default: review\n")
 	for _, verdict := range []string{verdictSuspicious, verdictUnknown} {
 		id := upload(t, uploader, content(verdict))
 		reach(t, releaser, id, "PENDING_RELEASE")
