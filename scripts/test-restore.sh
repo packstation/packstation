@@ -143,6 +143,17 @@ once "$IMAGE" grant --role submitter --group research
 start_central
 answers "before the backup" uma None
 
+# A role that an admin made, and that rob has next to the one of uma
+submitter=$(api uma me | jq -c .permissions)
+may() { # what, the permissions that only this role gives rob
+  local got
+  got=$(api rob me | jq -r '.permissions - $submitter | sort | join(" ")' --argjson submitter "$submitter")
+  [ "$got" = "$2" ] || fail "$1: rob may $got, not $2"
+}
+role=$(api ada roles -d '{"name": "Second look", "permissions": ["submissions:read", "submissions:release", "releases:read"]}' | field id)
+api ada grants -d "{\"role\": \"$role\", \"group\": \"research/releasers\"}" >/dev/null
+may "before the backup" "releases:read submissions:read submissions:release"
+
 # A released file. The scan is only written into the database, because ClamAV needs 3 GB of memory. The copy is real.
 echo "The released file" >"$dir/file"
 upload=$(api uma submissions -d '{"filename": "file"}' | field id)
@@ -174,6 +185,8 @@ podman exec "$name-db-db" pg_dump -Fc -h 127.0.0.1 -U postgres packstation >"$di
 [ "$(api ada "releases/$release/revoke" -d '{"reason": "wrong file"}' | field status)" = revoked ] || fail "the release cannot be revoked"
 once "$IMAGE" block-user uma@example.org
 answers "after the backup" uma unauthenticated
+api ada "roles/$role?replaces=1" -X PUT -d '{"name": "Second look", "permissions": ["submissions:read"]}' >/dev/null
+may "after the backup" "submissions:read"
 # "restored" names a time one minute too early, to be safe. Without the events from before the backup, the guide must find
 # exactly what was lost.
 events | tail -n +"$(($(wc -l <"$dir/before.jsonl") + 1))" >"$dir/events.jsonl"
@@ -198,13 +211,14 @@ once "$IMAGE" restored --yes >"$dir/out"
 grep -q '"group research/admins"' "$dir/out" || fail "the admins are not listed: $(cat "$dir/out")"
 start_central
 answers "in restore mode" uma restore_mode
+answers "in restore mode" rob restore_mode
 answers "in restore mode" ada None
 
 # The command from the guide finds what was lost.
 since=$(sed -n 's/^look at exported audit events since: //p' "$dir/out")
 sed -n '/^ *jq -c --arg since/,/events.jsonl/p' docs/backup.md | sed "s/--arg since [^ ]*/--arg since $since/" >"$dir/compare.sh"
 found=$(cd "$dir" && bash compare.sh | python3 -c 'import json, sys; print(*(json.loads(line)["action"] for line in sys.stdin))')
-[ "$found" = "release.revoke user.block" ] || fail "the guide finds these lost changes: $found"
+[ "$found" = "release.revoke user.block role.update" ] || fail "the guide finds these lost changes: $found"
 echo "ok    the audit events show what was lost"
 
 # The other one adds the content that was refused.
@@ -219,13 +233,15 @@ echo "ok    content that was refused after the backup is refused again"
 at=$(api ada restore | field restored_at)
 [ "$(api ada restore/finish -d "{\"restored_at\": \"$at\"}" | field restoring)" = False ] || fail "restore mode does not end"
 answers "after restore mode" uma None
-echo "ok    everybody can work after restore mode"
+may "after the restore" "releases:read submissions:read submissions:release"
+echo "ok    everybody can work after restore mode, also with a custom role"
 
 download "after the restore" 409
 [ "$(field code <"$dir/got")" = release_paused ] || fail "after the restore: $(cat "$dir/got")"
 api ada 'releases?status=paused' >"$dir/got"
 [ "$(jq -r '.items[]?.id' "$dir/got")" = "$release" ] || fail "the paused release is not in the list: $(cat "$dir/got")"
-[ "$(api ada "releases/$release/confirm" -d '{}' | field status)" = active ] || fail "the release cannot be confirmed"
+api rob "releases/$release/confirm" -d '{}' >"$dir/got"
+[ "$(field status <"$dir/got")" = active ] || fail "the release cannot be confirmed: $(cat "$dir/got")"
 download "after the confirmation" 200
 echo "ok    a released file waits for a confirmation"
 
