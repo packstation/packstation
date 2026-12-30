@@ -186,53 +186,58 @@ func (f Filter) recipients(user access.User, args pgx.NamedArgs) string {
 	return "SELECT c.release_id, c.rank FROM (SELECT DISTINCT * FROM (" + all + ") c) c ORDER BY c.rank, c.released_at DESC, c.release_id DESC LIMIT @limit"
 }
 
-// where is the condition for the releases that user can download, and those that they can read with releases:read.
-func (f Filter) where(user access.User, args pgx.NamedArgs) string {
-	where := "(" + status + " = 'active' AND " + here + " AND " + inAudience(user, args) + " OR " + user.Where(args, access.ReleasesRead) + ")"
+// from is the part of a query that finds the releases r that user can download, and those that they can read with
+// releases:read. The rights are in a query of their own that asks for one release at a time. In a join, PostgreSQL would
+// expect the wrong number of releases, and read millions of files and authorizations for one page.
+func (f Filter) from(user access.User, args pgx.NamedArgs) string {
+	file, joined, where := " FROM submissions s WHERE s.id = r.submission_id", "", "true"
+	if f.Filename != "" {
+		args["filename"] = database.Contains(f.Filename)
+		file, joined, where = "", " JOIN submissions s ON s.id = r.submission_id", "s.filename ILIKE @filename"
+	}
+	rights := "(" + user.Where(args, access.ReleasesRead) + " OR " + shown(Active) + ` AND EXISTS (SELECT FROM authorizations z JOIN evaluations v ON v.id = z.evaluation_id
+		WHERE z.id = r.authorization_id AND ` + here + " AND " + inAudience(user, args) + "))"
+	if f.Releasable {
+		rights += " AND " + user.WhereReleasable(args)
+	}
 	if f.Submission != "" {
 		args["submission"] = f.Submission
 		where += " AND r.submission_id = @submission"
 	}
-	if f.Filename != "" {
-		args["filename"] = database.Contains(f.Filename)
-		where += " AND s.filename ILIKE @filename"
-	}
 	if len(f.Statuses) > 0 {
-		args["statuses"] = f.Statuses
-		where += " AND " + status + " = ANY (@statuses) AND " + stored(f.Statuses)
+		where += " AND " + shown(f.Statuses...)
 	}
 	if f.Current != nil {
 		args["current"], args["current_time"] = *f.Current, submission.CurrentTime.Seconds()
-		where += " AND (" + endTime + " > clock_timestamp() - make_interval(secs => @current_time)) = @current"
+		where += " AND (" + endTime + " > statement_timestamp() - make_interval(secs => @current_time)) = @current"
 	}
-	if f.Releasable {
-		where += " AND " + user.WhereReleasable(args)
-	}
-	return where
+	return "releases r" + joined + " WHERE " + where + " AND (SELECT " + rights + file + ")"
 }
 
-// stored is a condition for the column alone, because no index helps with the time in status. It has constants, so that the
-// planner knows that the partial index for releases that have not ended fits.
-func stored(statuses []string) string {
-	if slices.Contains(statuses, Expired) { // one can have expired without a record of it
-		statuses = append([]string{Active, Paused}, statuses...)
-	}
-	var known []string
-	for _, s := range Statuses {
-		if slices.Contains(statuses, s) {
-			known = append(known, "'"+s+"'")
+// shown is the condition for releases with one of these statuses, as in status. It has constants and no CASE, so that
+// PostgreSQL can use the partial indexes and knows how many there are.
+func shown(statuses ...string) string {
+	const over = "r.expires_at <= statement_timestamp()"
+	any := []string{"false"}
+	for _, s := range statuses {
+		switch s {
+		case Active, Paused:
+			// Nearly all with this status have not ended. PostgreSQL would take the two for independent, expect a few releases
+			// and read all of them. It has no estimate for coalesce.
+			any = append(any, "r.status = '"+s+"' AND coalesce(NOT "+over+", false)")
+		case Revoked:
+			any = append(any, "r.status = 'revoked'")
+		case Expired: // also without a record of it
+			any = append(any, "r.status = 'expired'", "r.status IN ('active', 'paused') AND "+over)
 		}
 	}
-	if known == nil {
-		return "false"
-	}
-	return "r.status IN (" + strings.Join(known, ", ") + ")"
+	return "(" + strings.Join(any, " OR ") + ")"
 }
 
 // Count returns how many releases List would return in all.
 func (m *Releases) Count(ctx context.Context, user access.User, f Filter) (n int64, err error) {
 	args := pgx.NamedArgs{}
-	if err := m.DB.QueryRow(ctx, "SELECT count(*) FROM "+tables+" WHERE "+f.where(user, args), database.OwnPlan, args).Scan(&n); err != nil {
+	if err := m.DB.QueryRow(ctx, "SELECT count(*) FROM "+f.from(user, args), database.OwnPlan, args).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count releases: %w", err)
 	}
 	return n, nil
@@ -248,21 +253,33 @@ func (m *Releases) List(ctx context.Context, user access.User, f Filter, after *
 		return m.received(ctx, user, f, after, limit)
 	}
 	args := pgx.NamedArgs{"limit": limit}
-	where := f.where(user, args)
+	sql := "SELECT r.id, 0 FROM " + f.from(user, args)
 	if after != nil {
 		args["after_time"], args["after_id"] = after.Time, after.ID
-		where += " AND (r.released_at, r.id) < (@after_time, @after_id)"
+		sql += " AND (r.released_at, r.id) < (@after_time, @after_id)"
 	}
-	return read(ctx, m.DB, user, database.OwnPlan, args, where+" ORDER BY r.released_at DESC, r.id DESC LIMIT @limit")
+	return m.page(ctx, user, sql+" ORDER BY r.released_at DESC, r.id DESC LIMIT @limit", args, readable)
 }
 
-// received is List for what somebody received. It finds the releases of the page first, and then reads only these.
+// received is List for what somebody received.
 func (m *Releases) received(ctx context.Context, user access.User, f Filter, after *Position, limit int) ([]Info, error) {
 	args := pgx.NamedArgs{"limit": limit, "after_rank": -1, "after_time": nil, "after_id": ""}
 	if after != nil {
 		args["after_rank"], args["after_time"], args["after_id"] = after.Rank, after.Time, after.ID
 	}
-	rows, err := m.DB.Query(ctx, f.recipients(user, args), database.OwnPlan, args)
+	return m.page(ctx, user, f.recipients(user, args), args, inAudience)
+}
+
+// readable is the condition for the releases that Read returns to user.
+func readable(user access.User, args pgx.NamedArgs) string {
+	return "(" + inAudience(user, args) + " OR " + user.Where(args, access.ReleasesRead) + ")"
+}
+
+// page reads the releases that sql finds, with their ranks and in its order. It is a query of its own, because PostgreSQL
+// expects the columns with a check of rights to cost so much that it doesn't look for a fast way to find the releases.
+// allowed is checked again for each one.
+func (m *Releases) page(ctx context.Context, user access.User, sql string, args pgx.NamedArgs, allowed func(access.User, pgx.NamedArgs) string) ([]Info, error) {
+	rows, err := m.DB.Query(ctx, sql, database.OwnPlan, args)
 	if err != nil {
 		return nil, fmt.Errorf("list releases: %w", err)
 	}
@@ -273,8 +290,14 @@ func (m *Releases) received(ctx context.Context, user access.User, f Filter, aft
 	if _, err := pgx.ForEachRow(rows, []any{&id, &rank}, func() error { ids, ranks[id] = append(ids, id), rank; return nil }); err != nil {
 		return nil, fmt.Errorf("list releases: %w", err)
 	}
-	args = pgx.NamedArgs{"ids": ids}
-	all, err := read(ctx, m.DB, user, pgx.QueryExecModeCacheStatement, args, "r.id = ANY (@ids) AND "+inAudience(user, args))
+	return m.read(ctx, user, ids, ranks, allowed)
+}
+
+// read reads these releases, in this order. The status is not checked again: a page without one that has ended in between
+// would look like the last page.
+func (m *Releases) read(ctx context.Context, user access.User, ids []string, ranks map[string]int, allowed func(access.User, pgx.NamedArgs) string) ([]Info, error) {
+	args := pgx.NamedArgs{"ids": ids}
+	all, err := read(ctx, m.DB, user, pgx.QueryExecModeCacheStatement, args, "r.id = ANY (@ids) AND "+allowed(user, args))
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +311,7 @@ func (m *Releases) received(ctx context.Context, user access.User, f Filter, aft
 // Read returns a release for its audience and for users with releases:read, whatever its status is.
 func (m *Releases) Read(ctx context.Context, db querier, user access.User, id string) (Info, error) {
 	args := pgx.NamedArgs{"id": id}
-	all, err := read(ctx, db, user, pgx.QueryExecModeCacheStatement, args, "r.id = @id AND ("+inAudience(user, args)+" OR "+user.Where(args, access.ReleasesRead)+")")
+	all, err := read(ctx, db, user, pgx.QueryExecModeCacheStatement, args, "r.id = @id AND "+readable(user, args))
 	if err != nil {
 		return Info{}, err
 	}
