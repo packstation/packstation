@@ -1,7 +1,7 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access/groups">{{template "icon" "back"}}Groups</a>
 <div class="page-head"><div><h1>{{.Title}}</h1>{{if .Named}}<p class="value muted">{{visible .Name}}</p>{{end}}</div><div class="row"><a class="btn btn-primary" href="/access/new?group={{.ID}}">Assign Role</a><a data-asks class="btn" id="rename" href="{{.Address}}?rename">Rename</a>{{if .Local}}<a data-asks class="btn btn-stop" id="delete" href="{{.Address}}?delete">Delete</a>{{end}}</div></div>
 {{if and (not .Seen) (not .Local) (not .FromDirectory)}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>Never seen in a sign-in</strong><p>Check the name for a typing error</p></div></div>{{end}}
-{{with .Naming}}{{template "naming" .}}{{end}}
+{{template "all-saved" .Given}}{{with .Naming}}{{template "naming" .}}{{end}}
 {{if .Delete}}<dialog open id="question" aria-labelledby="question-h" data-from="delete">{{if or .InUse .UsedBy}}<div class="stack"><h2 id="question-h">This group is still in use</h2>
 <p>{{if .InUse}}{{.InUse}}{{else}}Remove it from everything under "Used in" first{{end}}</p><div class="row"><a class="btn" href="{{.Address}}" data-close autofocus>Back</a></div></div>
 {{else}}<form class="stack" method="post" action="{{.Address}}/delete"><h2 id="question-h">Delete {{.Title}}?</h2><p>The name <span class="value">{{visible .Name}}</span> cannot be used again</p>

@@ -174,6 +174,7 @@ func TestQuestionAndServerAgree(t *testing.T) {
 	db, do := asAdmin(t)
 	const night, releaser, own = "night", "releaser", "self_release"
 	const change, revoke, revokeAndChange, remove, assign, assignReleaser = "change", "revoke", "revoke and change", "delete", "assign", "assign a releaser"
+	const assignTwo, assignThree = "assign with one that keeps the right", "assign with a releaser and one that keeps the right"
 	const assignLab, assignHall, assignOwn, assignAuto = "assign for uploads from lab", "assign for uploads from hall", "assign with Own uploads", "assign with Automatic releases"
 	type has struct {
 		role  string
@@ -190,6 +191,13 @@ func TestQuestionAndServerAgree(t *testing.T) {
 	chosen, ends := regexp.MustCompile(`name="group_chosen" value="([^"]*)"`), regexp.MustCompile(`name="ends" value="([^"]*)"`)
 	allows := func(p []access.Permission) bool { // Own uploads has an effect with it
 		return slices.Contains(p, access.SubmissionsRelease) && !slices.Contains(p, access.SubmissionsReleaseOwn)
+	}
+	var keeper access.Role // it comes after the others in the form
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) (err error) {
+		keeper, err = access.AddRole(t.Context(), tx, access.NewRole{Name: "The last role", Permissions: releases}, by)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 	for i, tt := range []struct {
 		what   string
@@ -249,6 +257,13 @@ func TestQuestionAndServerAgree(t *testing.T) {
 		{"assigned for the first time", both, []has{{role: own}}, assign, nil, false},
 		{"releaser assigned after it has ended", releases, []has{{role: night, ended: true}, {role: own}}, assignReleaser, nil, true},
 		{"releaser assigned after it has ended, both", both, []has{{role: night, ended: true}, {role: own}}, assignReleaser, nil, true},
+		{"assigned with one that keeps the right, which came first", both, []has{{role: own}}, assignTwo, nil, true},
+		{"assigned with one that keeps the right, without files", reads, []has{{role: own}}, assignTwo, nil, false},
+		{"assigned with one that keeps the right, it has ended", releases, []has{{role: night, ended: true}, {role: own}}, assignTwo, nil, true},
+		{"assigned with one that keeps the right, it is there", both, []has{{role: night}, {role: own}}, assignTwo, nil, true},
+		{"assigned with one that keeps the right, a releaser too", both, []has{{role: releaser}, {role: own}}, assignTwo, nil, false},
+		{"assigned with a releaser first", both, []has{{role: own}}, assignThree, nil, false},
+		{"assigned with a releaser first, it has ended", both, []has{{role: night, ended: true}, {role: own}}, assignThree, nil, true},
 		{"assigned, without files", reads, []has{{role: releaser, ended: true}, {role: own}}, assign, nil, false},
 	} {
 		name, group := fmt.Sprintf("Role %02d", i), fmt.Sprintf("group-%02d", i)
@@ -296,7 +311,7 @@ func TestQuestionAndServerAgree(t *testing.T) {
 			draft.Add("can", string(p))
 		}
 		var status int
-		var page string
+		var page, to string
 		var save func() (int, string, string)
 		switch tt.do {
 		case change:
@@ -331,9 +346,18 @@ func TestQuestionAndServerAgree(t *testing.T) {
 				t.Fatalf("%s: the group is not in the form: %s", tt.what, page)
 			}
 			form := url.Values{"kind": {"group"}, "group_chosen": {html.UnescapeString(found[1])}, "role": {give}, "version." + role.ID: {"1"}}
+			if tt.do == assignTwo || tt.do == assignThree {
+				// As if the group was typed: this person has not seen a tick, so its absence revokes nothing.
+				form.Set("group_chosen", regexp.MustCompile(`,"own":"[^"]*"`).ReplaceAllString(form.Get("group_chosen"), ""))
+				form.Add("role", keeper.ID)
+				form.Set("version."+keeper.ID, "1")
+			}
+			if tt.do == assignThree {
+				form.Add("role", releaser)
+			}
 			for what, field := range map[string]string{assignOwn: "own", assignAuto: "auto"} {
 				if tt.do == what {
-					form.Set(field, role.ID)
+					form.Set(field, "yes")
 				}
 			}
 			for what, from := range map[string]string{assignLab: "lab", assignHall: "hall"} {
@@ -342,7 +366,7 @@ func TestQuestionAndServerAgree(t *testing.T) {
 					form.Set("from_chosen", `{"group":true,"id":"`+from+`","title":"`+from+`"}`)
 				}
 			}
-			status, _, page = do("POST", "/access/new", "same-origin", form)
+			status, to, page = do("POST", "/access/new", "same-origin", form)
 			if seen := ends.FindStringSubmatch(page); status == http.StatusConflict && seen != nil {
 				form.Set("ends", seen[1])
 				save = func() (int, string, string) { return do("POST", "/access/new", "same-origin", form) }
@@ -383,7 +407,7 @@ func TestQuestionAndServerAgree(t *testing.T) {
 			t.Errorf("%s: the question names the right %d times", tt.what, n)
 		}
 		if save != nil {
-			status, _, page = save()
+			status, to, page = save()
 		}
 		if status != http.StatusSeeOther && !strings.Contains(page, "already has the role") {
 			t.Fatalf("%s: %d %s", tt.what, status, page)
@@ -391,6 +415,21 @@ func TestQuestionAndServerAgree(t *testing.T) {
 		var left bool
 		if err := db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM grants WHERE role = 'self_release' AND group_name = $1)", group).Scan(&left); err != nil {
 			t.Fatal(err)
+		}
+		if roles := map[string]int{assignTwo: 2, assignThree: 3}[tt.do]; roles > 0 {
+			// Each new role has an event of its own, and all of one click are one request.
+			var given, requests int
+			err := db.QueryRow(t.Context(), `SELECT count(*), count(DISTINCT correlation_id) FROM audit_events
+				WHERE action = 'grant.create' AND actor_type = 'user' AND details->>'group' = $1`, group).Scan(&given, &requests)
+			if tt.what == "assigned with one that keeps the right, it is there" {
+				roles--
+			}
+			if err != nil || given != roles || requests != 1 {
+				t.Errorf("%s: %d events of %d requests, %v", tt.what, given, requests, err)
+			}
+			if !strings.HasPrefix(to, "/access/groups/") || strings.Count(to, "given=") != roles {
+				t.Errorf("%s: to %q", tt.what, to)
+			}
 		}
 		if left == tt.gone {
 			t.Errorf("%s: the right has ended: %v, want %v", tt.what, !left, tt.gone)

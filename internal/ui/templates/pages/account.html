@@ -11,7 +11,7 @@
 {{end}}</ul><form method="post" action="{{$.Page.Address}}/confirm"><input type="hidden" name="version" value="{{.Version}}"><button class="btn" type="submit">Confirm</button></form></div></div>{{end}}
 {{if not (or .Disabled .Blocked)}}{{with .Left}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>{{.}} can't sign in any more, but may still have a token</strong></div></div>{{end}}{{end}}
 {{with .Unused}}<div class="notice t-wait gap-under">{{template "icon" "warn"}}<div><strong>{{.}}</strong></div></div>{{end}}
-{{if .NoRole}}<div class="gap-under">{{template "no-role"}}</div>{{end}}{{with .Edit}}{{template "ask-account" .}}{{end}}
+{{template "all-saved" .Given}}{{if .NoRole}}<div class="gap-under">{{template "no-role"}}</div>{{end}}{{with .Edit}}{{template "ask-account" .}}{{end}}
 {{with .New}}<dialog open id="question" aria-labelledby="question-h" data-from="new"><form class="stack" method="post" action="{{$.Page.Address}}/tokens" novalidate><h2 id="question-h">New token</h2>
 {{with .Problem}}<div class="notice t-stop" role="alert">{{template "icon" "alert"}}<div><strong>Not created</strong><p>{{.}}</p></div></div>{{end}}
 <div class="field"><label for="name">Name</label><input class="input" id="name" name="name" type="text" autocomplete="off" maxlength="64" value="{{.Name}}"{{if .NameError}} aria-invalid="true" aria-describedby="name-error"{{end}}{{if or .NameError (not (or .UntilError .NetworksError))}} autofocus{{end}}>
@@ -41,5 +41,5 @@
 <td class="end">{{if .Active}}<a data-asks class="btn away" href="{{$.Page.Address}}?revoke={{.ID}}" aria-label="Revoke token {{visible .Name}}" title="Revoke token {{visible .Name}}">{{template "icon" "bin"}}</a>{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="muted">None yet</p>{{end}}</section>
 <section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts"><div><dt>Responsible</dt><dd>{{.ResponsibleNames}}</dd></div>
-<div><dt>Role</dt>{{range .Uses}}<dd><a class="name" href="{{.Link}}">{{.Text}}</a></dd>{{else}}<dd class="muted">None</dd>{{end}}</div></dl></section></div>{{end}}{{end}}{{end}}
+<div><dt>Roles</dt>{{range .Uses}}<dd><a class="name" href="{{.Link}}">{{.Text}}</a></dd>{{else}}<dd class="muted">None</dd>{{end}}</div></dl></section></div>{{end}}{{end}}{{end}}
 {{define "never-seen"}}{{if not .Seen}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}{{end}}

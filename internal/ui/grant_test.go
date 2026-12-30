@@ -78,18 +78,18 @@ func TestGiveRole(t *testing.T) {
 		"today":                         {"kind=group&role=auditor&until=2026-12-28&group_chosen=" + opsEntry, "", `POST {"role":"auditor","group":"ops","expires_at":"2026-12-29T00:00:00+01:00"}`},
 		"limited":                       {"kind=group&role=releaser&limit=some&group_chosen=" + opsEntry + "&from_chosen=" + adaEntry + "&from_chosen=" + opsEntry, "", `POST {"role":"releaser","group":"ops",` + none + `,"uploads_from":{"groups":["ops"],"users":["u-1"]}}`},
 		"limit of a role that has none": {"kind=group&role=admin&limit=some&group_chosen=" + opsEntry + "&from_chosen=" + adaEntry, "", `POST {"role":"admin","group":"ops",` + none + `}`},
-		"own uploads": {"kind=group&role=releaser&limit=some&own=releaser&until=2026-12-31&group_chosen=" + opsEntry + "&from_chosen=" + adaEntry, "",
+		"own uploads": {"kind=group&role=releaser&limit=some&own=yes&until=2026-12-31&group_chosen=" + opsEntry + "&from_chosen=" + adaEntry, "",
 			`POST {"role":"releaser","group":"ops","expires_at":"2027-01-01T00:00:00+01:00","uploads_from":{"groups":[],"users":["u-1"]}}` + "\n" + `POST {"role":"self_release","group":"ops","expires_at":"2027-01-01T00:00:00+01:00"}`},
-		"own uploads of a role that cannot release": {"kind=group&role=auditor&own=releaser&group_chosen=" + opsEntry, "", `POST {"role":"auditor","group":"ops",` + none + `}`},
-		"own uploads of a service account":          {`kind=user&role=releaser&own=releaser&user_chosen={"id":"u-5","title":"CI","source":"service"}`, "", `POST {"role":"releaser","user_id":"u-5",` + none + `}`},
+		"own uploads of a role that cannot release": {"kind=group&role=auditor&own=yes&group_chosen=" + opsEntry, "", `POST {"role":"auditor","group":"ops",` + none + `}`},
+		"own uploads of a service account":          {`kind=user&role=releaser&own=yes&user_chosen={"id":"u-5","title":"CI","source":"service"}`, "", `POST {"role":"releaser","user_id":"u-5",` + none + `}`},
 		// The API deletes a leftover with the new role, so the right is sent again, also if it was there before.
-		"has own uploads already": {"kind=group&role=admin&own=admin&until=2026-12-31&group_chosen=" + opsEntry, ownOps,
+		"has own uploads already": {"kind=group&role=admin&own=yes&until=2026-12-31&group_chosen=" + opsEntry, ownOps,
 			`POST {"role":"admin","group":"ops","expires_at":"2027-01-01T00:00:00+01:00"}` + "\n" + `POST {"role":"self_release","group":"ops","expires_at":"2027-01-01T00:00:00+01:00"}`},
-		"automatic releases": {"kind=group&role=security_officer&auto=security_officer&until=2026-12-31&group_chosen=" + opsEntry, "",
+		"automatic releases": {"kind=group&role=security_officer&auto=yes&until=2026-12-31&group_chosen=" + opsEntry, "",
 			`POST {"role":"security_officer","group":"ops","expires_at":"2027-01-01T00:00:00+01:00"}` + "\n" + `POST {"role":"automatic_release","group":"ops","expires_at":"2027-01-01T00:00:00+01:00"}`},
-		"automatic releases of another role":      {"kind=group&role=admin&auto=security_officer&auto=admin&group_chosen=" + opsEntry, "", `POST {"role":"admin","group":"ops",` + none + `}`},
-		"automatic releases of a service account": {`kind=user&role=security_officer&auto=security_officer&user_chosen={"id":"u-5","title":"CI","source":"service"}`, "", `POST {"role":"security_officer","user_id":"u-5",` + none + `}`},
-		"has automatic releases already": {"kind=group&role=security_officer&auto=security_officer&group_chosen=" + opsEntry, autoOps,
+		"automatic releases of another role":      {"kind=group&role=admin&auto=yes&group_chosen=" + opsEntry, "", `POST {"role":"admin","group":"ops",` + none + `}`},
+		"automatic releases of a service account": {`kind=user&role=security_officer&auto=yes&user_chosen={"id":"u-5","title":"CI","source":"service"}`, "", `POST {"role":"security_officer","user_id":"u-5",` + none + `}`},
+		"has automatic releases already": {"kind=group&role=security_officer&auto=yes&group_chosen=" + opsEntry, autoOps,
 			`POST {"role":"security_officer","group":"ops",` + none + `}` + "\n" + `POST {"role":"automatic_release","group":"ops",` + none + `}`},
 		"automatic releases taken out":          {`kind=group&role=security_officer&group_chosen={"group":true,"id":"ops","title":"Ops","auto":"g-7"}`, autoOps, `POST {"role":"security_officer","group":"ops",` + none + `}` + "\nDELETE /g-7"},
 		"automatic releases never seen":         {"kind=group&role=security_officer&group_chosen=" + opsEntry, autoOps, `POST {"role":"security_officer","group":"ops",` + none + `}`},
@@ -104,8 +104,8 @@ func TestGiveRole(t *testing.T) {
 		}
 		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: tt.grants, give: saved, "DELETE /api/v1/grants/g-7": "204"})
 		w := send(h, "/access/new", values(t, tt.form))
-		if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/access/roles/"+values(t, tt.form).Get("role")+"?given=g-") {
-			t.Errorf("%s: %d %v\n%s", name, w.Code, w.Header(), text(w))
+		if w.Code != http.StatusSeeOther {
+			t.Errorf("%s: %d\n%s", name, w.Code, text(w))
 		}
 		if got := f.changes(); got != tt.want {
 			t.Errorf("%s:\ngot  %s\nwant %s", name, got, tt.want)
@@ -182,14 +182,14 @@ func TestGiveRoleMistakes(t *testing.T) {
 		}
 	}
 
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin})
-	page := send(h, "/access/new", values(t, "role=security_officer&auto=security_officer")).Body.String()
-	has(t, "kept", page, `name="auto" value="security_officer" checked`)
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: noGrants})
+	page := send(h, "/access/new", values(t, "role=security_officer&auto=yes")).Body.String()
+	has(t, "kept", page, `name="auto" value="yes" checked`)
 
 	// What was entered is still there.
-	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin})
-	page = send(h, "/access/new", values(t, `kind=user&role=releaser&own=releaser&limit=some&until=2026-12-01&user_chosen={"id":"u-1","title":"<Ada>","email":"a@example.org"}&from_chosen=`+opsEntry)).Body.String()
-	has(t, "kept", page, `value="user" checked`, `value="releaser" checked`, `name="own" value="releaser" checked`, `value="some" checked`, `value="2026-12-01"`, "&lt;Ada&gt;", "a@example.org",
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: noGrants})
+	page = send(h, "/access/new", values(t, `kind=user&role=releaser&own=yes&limit=some&until=2026-12-01&user_chosen={"id":"u-1","title":"<Ada>","email":"a@example.org"}&from_chosen=`+opsEntry)).Body.String()
+	has(t, "kept", page, `value="user" checked`, `value="releaser" checked`, `name="own" value="yes" checked`, `value="some" checked`, `value="2026-12-01"`, "&lt;Ada&gt;", "a@example.org",
 		`name="from_chosen" value="{&#34;group&#34;:true,&#34;id&#34;:&#34;ops&#34;,&#34;title&#34;:&#34;Ops&#34;}"`)
 }
 
@@ -238,7 +238,7 @@ func TestGiveRoleRefused(t *testing.T) {
 
 	// The role exists and only own uploads are new, as after an attempt that got half way.
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: noGrants, give: conflict})
-	if w := send(h, "/access/new", values(t, form+"&own=releaser")); w.Code != http.StatusSeeOther || !strings.Contains(f.changes(), "self_release") {
+	if w := send(h, "/access/new", values(t, form+"&own=yes")); w.Code != http.StatusSeeOther || !strings.Contains(f.changes(), "self_release") {
 		t.Errorf("second attempt: %d %s", w.Code, f.changes())
 	}
 	h, _, _ = newUI(t, map[string]string{
@@ -246,17 +246,17 @@ func TestGiveRoleRefused(t *testing.T) {
 		"DELETE /api/v1/grants/g-7": `503 {"code":"unavailable","message":"The database does not answer."}`,
 	})
 	w := send(h, "/access/new", values(t, `role=releaser&group_chosen={"group":true,"id":"ops","title":"Ops","own":"g-7"}`))
-	has(t, "half way", text(w), "The role is saved, but the change for Own uploads is not", "Retry Back")
+	has(t, "half way", text(w), "Only a part is saved Saved Releaser (no end) Not saved Own uploads (revoke) The database does not answer.", "Retry Back")
 	h, f, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listGrants: grants(g("g-7", "self_release", "ops", "")), give: `201 {"id":"g-9"}`})
 	f.each = map[string]string{give + `{"role":"self_release","group":"ops","expires_at":null}`: `503 {"code":"unavailable","message":"The database does not answer."}`}
-	w = send(h, "/access/new", values(t, `role=releaser&own=releaser&group_chosen={"group":true,"id":"ops","title":"Ops","own":"g-7"}`))
-	has(t, "half way, and the API has deleted a leftover", text(w), "The role is saved, but the change for Own uploads is not", "Retry Back")
+	w = send(h, "/access/new", values(t, `role=releaser&own=yes&group_chosen={"group":true,"id":"ops","title":"Ops","own":"g-7"}`))
+	has(t, "half way, and the API has deleted a leftover", text(w), "Only a part is saved Saved Releaser (no end) Not saved Own uploads The database does not answer.", "Retry Back")
 	h, _, _ = newUI(t, map[string]string{
 		"GET /api/v1/me": anAdmin, listGrants: grants(g("g-7", "automatic_release", "ops", "")), give: `201 {"id":"g-9"}`,
 		"DELETE /api/v1/grants/g-7": `503 {"code":"unavailable","message":"The database does not answer."}`,
 	})
 	w = send(h, "/access/new", values(t, `role=security_officer&group_chosen={"group":true,"id":"ops","title":"Ops","auto":"g-7"}`))
-	has(t, "half way with automatic releases", text(w), "The role is saved, but the change for Automatic releases is not")
+	has(t, "half way with automatic releases", text(w), "Only a part is saved Saved Security officer (no end) Not saved Automatic releases (revoke)")
 }
 
 // A last day in the form does not change a right that exists, so its own end is shown.
@@ -320,7 +320,7 @@ func TestTickOfAnExtraRight(t *testing.T) {
 			field = "auto"
 		}
 		page := ask(h, "GET", "/access/new?"+tt.of+"="+id+"&role="+tt.role).Body.String()
-		_, box, found := strings.Cut(page, `name="`+field+`" value="`+tt.role+`"`)
+		_, box, found := strings.Cut(page, `name="`+field+`" value="yes"`)
 		box, _, _ = strings.Cut(box, ">")
 		_, mark, _ := strings.Cut(page, `<li data-title=`)
 		mark, _, _ = strings.Cut(mark, ">")

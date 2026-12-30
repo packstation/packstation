@@ -663,25 +663,35 @@ function startPage(part = document) {
     form.addEventListener('picked', out); out();
   }
 
-  // What a limit does not change depends on the role.
-  const limits = part.querySelector('#not-limited');
-  limits?.closest('form').addEventListener('change', (e) => {
-    if (e.target.name !== 'role') return;
-    limits.lastElementChild.textContent = e.target.dataset.notLimited ?? '';
-    limits.hidden = !e.target.dataset.notLimited;
-  });
-
   // Who already has an extra right starts with the tick. Taking it out revokes the right.
   const kinds = part.querySelectorAll('[name=kind]');
   const tick = () => {
     const chosen = document.querySelector(`.for-${[...kinds].find((k) => k.checked).value} .picked li`);
     document.querySelectorAll('[name=own], [name=auto]').forEach((box) => { box.checked = !!chosen && box.name in chosen.dataset; });
     // A last day in this form does not change the right that exists.
-    document.querySelectorAll('[data-given]').forEach((note) => { const end = chosen?.dataset[note.dataset.given]; note.hidden = !end; note.textContent = end ? `Already assigned, ${end}` : ''; });
+    document.querySelectorAll('[data-given]').forEach((note) => { const end = chosen?.dataset[note.dataset.given]; note.hidden = !end; note.querySelector('.stays').textContent = `Already assigned, ${end}`; });
   };
   if (kinds.length) {
     kinds.forEach((k) => k.addEventListener('change', tick));
     document.querySelectorAll('.for-group, .for-user').forEach((p) => p.addEventListener('picked', tick));
+  }
+
+  // What a limit does not change depends on the roles, and the last day counts for all of them.
+  const limits = part.querySelector('#not-limited');
+  if (limits) {
+    const form = limits.closest('form'), lines = limits.querySelector('ul');
+    form.querySelectorAll('.if-limited').forEach((note) => note.remove()); // they say it without scripts
+    const say = () => {
+      const boxes = [...form.querySelectorAll('[name=role]:checked, [name=own]:checked, [name=auto]:checked')].filter((box) => box.getClientRects().length);
+      const now = boxes.map((box) => box.dataset.unlimited).filter(Boolean);
+      document.getElementById('for-all').hidden = boxes.filter((box) => box.name === 'role').length < 2;
+      if (now.join('\n') === [...lines.children].map((line) => line.textContent).join('\n')) return; // a screen reader would say it again
+      lines.replaceChildren(...now.map((name) => Object.assign(document.createElement('li'), { textContent: name })));
+      limits.hidden = !now.length;
+    };
+    for (const type of ['change', 'picked']) form.addEventListener(type, say);
+    addEventListener('pageshow', say); // the browser may have filled in the form again
+    say();
   }
 
   // The numbers of a preview are only true for the text that was previewed.

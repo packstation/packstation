@@ -265,7 +265,19 @@ type role struct {
 	Everyone    *grant  `json:"-"` // nil: they do not have it
 	Limitable   bool    `json:"-"` // to the uploads of some groups and users
 	NotLimited  string  `json:"-"` // what such a limit does not change
+	notForAll   bool    // it contains more than the group for everyone can have
 	place       int     // on the page Roles
+}
+
+// Unlimited names what a limit does not change if somebody gets the role with others: the whole role, or some of its permissions.
+func (r role) Unlimited() string {
+	switch {
+	case !r.Limitable:
+		return r.Full()
+	case r.NotLimited != "":
+		return r.Full() + ": " + r.NotLimited
+	}
+	return ""
 }
 
 const custom = "Custom"
@@ -320,6 +332,7 @@ func (v *visit) roles() ([]role, error) {
 		var always []string
 		for _, p := range flat(r.Permissions) {
 			of := slices.IndexFunc(found.Permissions, func(o offer) bool { return o.ID == p.ID })
+			r.notForAll = r.notForAll || of < 0 || !found.Permissions[of].Everyone
 			switch {
 			case of < 0 || found.Permissions[of].Everyone: // what everyone can have concerns nobody else
 			case found.Permissions[of].Limitable:

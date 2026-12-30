@@ -251,6 +251,7 @@ type groupPage struct {
 	Remove  *member // the question before it is removed
 	Delete  bool
 	InUse   string // why it cannot be deleted
+	Given   *allSaved
 }
 
 func newMember() picker {
@@ -299,6 +300,7 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 		return err
 	}
 	v.markOwn(&page, grants)
+	page.Given = v.justAssigned(slices.DeleteFunc(slices.Clone(grants), func(g grant) bool { return g.Group == nil || g.Group.Name != page.Name }))
 	if at := slices.IndexFunc(page.Members, func(m member) bool { return m.ID == v.r.URL.Query().Get("remove") }); at >= 0 {
 		page.Remove = &page.Members[at]
 	}

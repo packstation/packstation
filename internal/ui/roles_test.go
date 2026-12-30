@@ -188,9 +188,9 @@ func TestExtraRightIsNamed(t *testing.T) {
 	had := aUserGrant("g-1", "releaser", "usr_1", "Eve", "")
 	answers := map[string]string{"GET /api/v1/me": anAdmin, "POST /api/v1/grants": `409 {"code":"already_exists"}`, listGrants: grants(had)}
 	h, _, _ := newUI(t, answers)
-	in := values(t, `kind=user&role=releaser&own=releaser&user_chosen={"id":"usr_1","title":"Eve"}`)
+	in := values(t, `of=releaser&kind=user&role=releaser&own=yes&user_chosen={"id":"usr_1","title":"Eve"}`)
 	answers["POST /api/v1/grants"] = `409 {"code":"already_exists"}`
-	if to := send(h, "/access/new", in).Header().Get("Location"); to != "/access/roles/releaser?given=g-1" {
+	if to := send(h, "/access/new", in).Header().Get("Location"); to != "/access/users/usr_1?had=g-1" {
 		t.Errorf("to %q", to)
 	}
 	answers[listGrants] = grants(had, aUserGrant("g-2", "self_release", "usr_1", "Eve", ""))

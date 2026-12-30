@@ -537,11 +537,10 @@ func TestAssignCustomRole(t *testing.T) {
 	}
 	h, api, _ := newUI(t, answers)
 	page := ask(h, "GET", "/access/new?role=rol_2")
-	has(t, "page", text(page), "Admin Everything, including releasing files, except own uploads Service accounts can't release files Own uploads Releases own uploads without a second review Custom roles Desk See all files, Release files, Change the policy, Read the audit events Service accounts can't release files",
-		"Night shift Rejects files Uploads from")
-	has(t, "page", page.Body.String(), `value="rol_2" checked data-limitable data-not-limited="Change the policy, Read the audit events"`, `name="version.rol_2" value="7"`,
-		`name="own" value="rol_2"`, `name="auto" value="rol_2"`, `value="rol_1" data-limitable>`)
-	hasNot(t, "page", page.Body.String(), `value="auditor" data-limitable`, `value="admin" data-limitable`, `name="own" value="rol_1"`)
+	has(t, "page", text(page), "Admin Everything, including releasing files, except own uploads Service accounts can't release files Not limited Custom roles Desk See all files, Release files, Change the policy, Read the audit events Service accounts can't release files",
+		"Night shift Rejects files See all files, Reject files Extra rights Own uploads Releases own uploads without a second review Not limited: for every role that can release files")
+	has(t, "page", page.Body.String(), `value="rol_2" checked data-own data-auto data-limitable data-unlimited="Desk (Custom): Change the policy, Read the audit events"`, `name="version.rol_2" value="7"`,
+		`value="releaser" data-own data-limitable>`, `value="admin" data-own data-unlimited="Admin">`, `value="security_officer" data-auto data-unlimited="Security officer">`, `value="auditor" data-unlimited="Auditor">`, `value="rol_1" data-limitable>`)
 
 	give := func(form string) *httptest.ResponseRecorder {
 		api.got, api.bodies = nil, nil
@@ -549,9 +548,9 @@ func TestAssignCustomRole(t *testing.T) {
 	}
 	for name, tt := range map[string]struct{ form, want string }{
 		"with a limit": {"&role=rol_1&version.rol_1=3&limit=some&from_chosen=" + adaEntry, `POST {"role":"rol_1","role_version":3,"group":"ops","expires_at":null,"uploads_from":{"groups":[],"users":["u-1"]}}`},
-		"both extra rights": {"&role=rol_2&version.rol_2=7&own=rol_2&auto=rol_2", `POST {"role":"rol_2","role_version":7,"group":"ops","expires_at":null}` + "\n" +
+		"both extra rights": {"&role=rol_2&version.rol_2=7&own=yes&auto=yes", `POST {"role":"rol_2","role_version":7,"group":"ops","expires_at":null}` + "\n" +
 			`POST {"role":"self_release","group":"ops","expires_at":null}` + "\n" + `POST {"role":"automatic_release","group":"ops","expires_at":null}`},
-		"a tick of another role": {"&role=rol_1&version.rol_1=3&own=rol_2&auto=security_officer", `POST {"role":"rol_1","role_version":3,"group":"ops","expires_at":null}`},
+		"a tick of another role": {"&role=rol_1&version.rol_1=3&own=yes&auto=yes", `POST {"role":"rol_1","role_version":3,"group":"ops","expires_at":null}`},
 		"a default role":         {"&role=auditor&version.rol_1=3", `POST {"role":"auditor","group":"ops","expires_at":null}`},
 	} {
 		if w := give(tt.form); w.Code != http.StatusSeeOther || api.changes() != tt.want {
@@ -562,13 +561,13 @@ func TestAssignCustomRole(t *testing.T) {
 	// Nobody gives more than they have seen.
 	for _, version := range []string{"", "&version.rol_1=2"} {
 		w := give("&role=rol_1" + version)
-		has(t, "changed", text(w), "Not saved, Night shift has changed It now allows: See all files, Reject files")
+		has(t, "changed", text(w), "Not saved Night shift has changed. It now allows: See all files, Reject files.")
 		if has(t, "changed", w.Body.String(), `value="rol_1" checked`, `name="version.rol_1" value="3"`); w.Code != http.StatusConflict || api.changes() != "" {
 			t.Errorf("changed: %d %s", w.Code, api.changes())
 		}
 	}
 	answers["POST /api/v1/grants"] = `409 {"code":"role_outdated","message":"m"}`
-	has(t, "changed in this moment", text(give("&role=rol_1&version.rol_1=3")), "Not saved, Night shift has changed")
+	has(t, "changed in this moment", text(give("&role=rol_1&version.rol_1=3")), "Not saved Night shift has changed. It now allows")
 
 	// The role was deleted while the form was open.
 	has(t, "deleted", text(give("&role=rol_9&version.rol_9=1")), "Not saved This role was deleted")
@@ -581,7 +580,7 @@ func TestAssignCustomRole(t *testing.T) {
 	for form, want := range map[string]string{
 		"role=rol_4":                 "Not saved yet Own uploads Revoked from Ada",
 		"role=releaser":              "Not saved yet Own uploads Revoked from Ada",
-		"role=releaser&own=releaser": "", // it is given again
+		"role=releaser&own=yes":      "", // it is given again
 		"role=rol_1&version.rol_1=3": "", // it has nothing to do with releasing
 		"role=rol_4&ends=g-7":        "",
 		"role=rol_4&ends=g-6":        "Not saved yet",

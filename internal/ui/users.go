@@ -345,6 +345,7 @@ type userAccess struct {
 	Looked bool        `json:"-"` // the groups are from the directory
 	Events string      `json:"-"` // what they did, empty: this person cannot read it
 	Revoke *revocation `json:"-"` // the question
+	Given  *allSaved   `json:"-"` // after Assign Role
 }
 
 // attempts are the failed sign-ins of a user of the directory.
@@ -394,6 +395,7 @@ func (v *visit) accessOf(id string) (userAccess, error) {
 		}
 		a.Usable = slices.DeleteFunc(accounts, func(s account) bool { return s.NextExpiry == nil || s.Disabled || s.Blocked })
 	}
+	a.Given = v.justAssigned(slices.DeleteFunc(slices.Clone(a.Grants), func(g grant) bool { return g.User == nil }))
 	err := v.askRevoke(&a)
 	return a, err
 }

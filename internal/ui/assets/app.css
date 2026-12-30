@@ -597,7 +597,6 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .checks.across { display: flex; gap: var(--space-2xs) var(--space-lg); }
 .checks { display: grid; gap: var(--space-2xs); margin-block: calc(-1 * var(--space-2xs)); }
 .checks .check { padding-block: var(--space-2xs); }
-.checks .check.under { margin-inline-start: calc(16px + var(--space-sm)); }
 .check .help { grid-column: 2; }
 .comes { display: contents; } /* while what is in it is hidden, it leaves no gap */
 .check:has([aria-disabled='true']) { cursor: default; }
@@ -625,14 +624,18 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .token.whole { word-break: break-all; }
 
 /* What belongs to a choice shows only with it. */
-.for-user, .for-limited, .for-service, .checks .under, .for-some, .for-custom { display: none; }
+.for-user, .for-limited, .for-service, .for-extra, .for-own, .for-auto, .for-some, .if-limited, .for-custom { display: none; }
 .form:has([name='kind'][value='user']:checked) .for-group { display: none; }
 .kinds:has([value='directory']:checked) .if-local, .kinds:not(:has([value='directory']:checked)) .if-directory { display: none; }
 .form:has([name='kind'][value='user']:checked) .for-user, .form:has([name='limit'][value='some']:checked) .for-some { display: block; }
-.form:has([name='role'][data-limitable]:checked) .for-limited, .check:has([name='role']:checked) ~ .under { display: grid; }
-.check:has([name='role']:checked) ~ .check:not(.under) ~ .under { display: none; }
+.form:has([name='role'][data-limitable]:checked) .for-limited, .form:has([name='role']:is([data-own], [data-auto]):checked) .for-extra { display: grid; }
+#not-limited { margin-top: var(--space-md); }
+.check > [data-given] { grid-column: 2; font-size: var(--text-xs); }
+.check:has(> :checked) .goes, .check:not(:has(> :checked)) .stays { display: none; }
+.form:has([name='role'][data-own]:checked) .for-own, .form:has([name='role'][data-auto]:checked) .for-auto { display: grid; }
+.form:has([name='limit'][value='some']:checked):has([name='role'][data-limitable]:checked) .check:has(:checked) .if-limited { display: block; }
 .asks:has([name='scanner'] [value='custom']:checked) .for-custom { display: grid; }
-.form:has([name='kind'][value='user']:checked):has(.for-user [data-service]) .under { display: none; }
+.form:has([name='kind'][value='user']:checked):has(.for-user [data-service]) .for-extra { display: none; }
 .form:has([name='kind'][value='user']:checked):has(.for-user [data-service]) .for-service { display: block; }
 
 /* A search box with its options floating below it. What was chosen stands in a list of its own. */

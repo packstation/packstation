@@ -414,9 +414,9 @@ for (const path of ['/queue', '/access/new']) {
   if (!await run(`!!document.activeElement.closest('main')`)) problem('"Skip to content" does not lead to the content', path);
 }
 await open('/access/new');
-const right = await run(`(() => { document.querySelector('[name=role][value=releaser]').click(); const own = document.querySelector('[name=own][value=releaser]').getBoundingClientRect(); return { x: document.getElementById('role').getBoundingClientRect().right - 20, y: own.top + own.height / 2 }; })()`);
+const right = await run(`(() => { document.querySelector('[name=role][value=releaser]').click(); const own = document.querySelector('[name=own]').getBoundingClientRect(); return { x: document.getElementById('role').getBoundingClientRect().right - 20, y: own.top + own.height / 2 }; })()`);
 for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, ...right, button: 'left', clickCount: 1 });
-if (await run(`document.querySelector('[name=own][value=releaser]').checked`)) problem('a click next to a check box ticks it', here);
+if (await run(`document.querySelector('[name=own]').checked`)) problem('a click next to a check box ticks it', here);
 await offers('/files/new', 'groups');
 await send('ada', '/access/roles/new'); // mistakes
 await walk('ada', '/access/roles/new?from=releaser', '/access/roles/rol_night/edit', '/access/roles/rol_free', '/access/roles/rol_free?delete', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
