@@ -59,9 +59,9 @@ func (v *visit) newGrantForm() (*grantForm, error) {
 		return nil, err
 	}
 	f := &grantForm{
-		Groups: picker{Name: "group", Label: "Group", Finds: "groups", One: true},
-		Users:  picker{Name: "user", Label: "User", Finds: "users", One: true},
-		From:   picker{Name: "from", Label: "Groups or users", Finds: "all"},
+		Groups: picker{Name: "group", Label: "Group", Finds: "groups", One: true, Offers: true},
+		Users:  picker{Name: "user", Label: "User", Finds: "users", One: true, Offers: true},
+		From:   picker{Name: "from", Label: "Groups or users", Finds: "all", Offers: true},
 		Zone:   v.Zone.String(),
 		Roles:  roles,
 	}

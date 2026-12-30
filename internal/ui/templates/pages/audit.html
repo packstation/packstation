@@ -2,7 +2,7 @@
 {{if .OneFile}}<div class="only"><span class="fn"><bdi>{{with .File}}{{visible .}}{{else}}One file{{end}}</bdi></span><div class="row">{{if and .Opens .Address}}<a class="btn" href="{{.Address}}">Show file</a>{{end}}<a class="btn" href="/audit">All files</a></div></div>
 {{else}}<form class="find-line" role="search" action="/audit">
   <div class="field"><label for="file">Filename or full SHA-256</label><input class="input" id="file" name="file" type="search" enterkeyhint="search" autocomplete="off" maxlength="255" value="{{.Search.file}}"></div>
-  <div class="field short-one"><label for="who">Done by</label><input class="input" id="who" name="actor" type="search" enterkeyhint="search" autocomplete="off" minlength="2" maxlength="255" value="{{.Search.actor}}">{{with .Search.actor_id}}<input type="hidden" name="actor_id" value="{{.}}"><input type="hidden" name="actor_name" value="{{$.Page.Search.actor}}">{{end}}</div>
+  <div class="field short-one"><label for="who">Done by</label><div class="who-box">{{template "icon" "person"}}<input class="input" id="who" name="actor" data-suggests="actors" type="search" enterkeyhint="search" autocomplete="off" minlength="2" maxlength="255" value="{{.Search.actor}}"></div>{{with .Search.actor_id}}<input type="hidden" name="actor_id" value="{{.}}"><input type="hidden" name="actor_name" value="{{$.Page.Search.actor}}">{{end}}</div>
   <button class="btn" type="submit">Search</button>{{if .Searching}}<a class="btn" href="/audit">Clear</a>{{end}}
   <details class="more"{{if .Filters}} open{{end}}><summary>More filters{{with .Filters}} ({{.}}){{end}}</summary><div>
   <div class="field"><label for="action">Action</label><select class="input" id="action" name="action"><option value="">Any</option>

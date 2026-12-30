@@ -106,6 +106,9 @@ func TestQueueSearch(t *testing.T) {
 		"state":               {path: "/queue/all?state=REVOKED", asked: "include_own=true&limit=50&releasable=true&state=REVOKED", want: []string{"b.bin", `<option value="REVOKED" selected>`, `open data-used><summary>More filters (1)`}},
 		"state in a tab":      {path: "/queue?state=REVOKED", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}, not: []string{"Clear"}},
 		"uploader":            {path: "/queue?by=+Ada+", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploaded_by=Ada", want: []string{"b.bin", `value="Ada"`, `open data-used><summary>More filters (1)`}},
+		"chosen":              {path: "/queue?by=Ada&by_id=usr_1&by_name=Ada", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploader=usr_1", want: []string{"b.bin", `data-suggests="readers"`, `name="by_id" value="usr_1"`, `name="by_name" value="Ada"`, "More filters (1)"}},
+		"chosen, then typed":  {path: "/queue?by=Bo&by_id=usr_1&by_name=Ada", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploaded_by=Bo", want: []string{"b.bin"}, not: []string{"usr_1"}},
+		"chosen, in a tab":    {path: "/queue/retry?by=Ada&by_id=usr_1&by_name=Ada", want: []string{"No file matches", `href="/queue/all?by=Ada&amp;by_id=usr_1&amp;by_name=Ada">Search all files`}},
 		"own files":           {path: "/queue?by=You", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE&uploader=usr_9", want: []string{"b.bin", `value="You"`}},
 		"uploader everywhere": {path: "/queue/all?by=ops&file=a&state=REVOKED", asked: "filename=a&include_own=true&limit=50&releasable=true&state=REVOKED&uploaded_by=ops", want: []string{"b.bin", "More filters (2)"}},
 		"one letter":          {path: "/queue?by=%C3%A4", asked: "include_own=true&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin"}, not: []string{"Clear"}},
@@ -125,6 +128,12 @@ func TestQueueSearch(t *testing.T) {
 		has(t, name, w.Body.String(), c.want...)
 		hasNot(t, name, w.Body.String(), c.not...)
 	}
+
+	// During a restore, the API refuses the search for users. The field still takes a text.
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": strings.Replace(aReleaser, `"limits"`, `"restoring":true,"limits"`, 1), counts: someCount, "GET /api/v1/submissions": noGrants})
+	page := ask(h, "GET", "/queue").Body.String()
+	has(t, "paused", page, `name="by"`)
+	hasNot(t, "paused", page, "data-suggests")
 }
 
 // Own uploads are in the list too, with the reason if this person cannot release them.

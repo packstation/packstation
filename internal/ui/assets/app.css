@@ -574,7 +574,25 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 
 /* A search box with its options floating below it. What was chosen stands in a list of its own. */
 .find { position: relative; }
-.find .options { position: absolute; z-index: 5; inset-inline: 0; top: calc(100% - 1px); max-height: 17rem; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+/* A field for a person or a group says so. */
+.who-box { position: relative; }
+.who-box > .icon { position: absolute; z-index: 1; inset-block-start: calc(var(--control) / 2 - 8px); inset-inline-start: var(--space-sm); color: var(--color-muted); pointer-events: none; }
+.who-box .input { padding-inline-start: calc(2 * var(--space-sm) + 16px); }
+.who-box:has(.input[hidden]) > .icon { display: none; }
+.found { position: absolute; z-index: 5; inset-inline: 0; top: calc(100% - 1px); display: grid; background: var(--color-paper); border: 1px solid var(--color-outline); }
+.found[popover] { position: fixed; inset: auto; margin: 0; padding: 0; overflow: visible; color: inherit; }
+.filters .found, .find-line .found { inset-inline-end: auto; width: max(100%, min(18rem, 100vw - 2 * var(--gutter))); }
+.options { max-height: 17rem; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.options mark { background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--color-accent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.note-line { margin: 0; padding: var(--space-xs) var(--space-sm); font-size: var(--text-xs); color: var(--color-muted); }
+.options:not([hidden]) + .note-line:not([hidden]) { border-top: 1px solid var(--color-rule); }
+.found.first .options:not([hidden]) + .note-line { order: -1; border-top: 0; border-bottom: 1px solid var(--color-rule); }
+/* The list still belongs to the text before. The mark only shows if the answer takes a moment. */
+.waits .options { animation: dim 0s 250ms forwards; }
+@keyframes dim { to { opacity: 0.5; } }
+.find::after { content: ''; position: absolute; inset-block-start: calc(var(--control) / 2 - 7px); inset-inline-end: var(--space-sm); width: 14px; height: 14px; border: 1.5px solid; border-color: var(--color-accent) var(--color-rule) var(--color-rule); border-radius: 50%; pointer-events: none; visibility: hidden; }
+.find.waits::after { animation: late 0s 250ms forwards; }
+@media (prefers-reduced-motion: no-preference) { .find.waits::after { animation: turn 1.2s linear infinite, late 0s 250ms forwards; } }
 .options .typed::before { content: 'Use exactly "'; }
 .options .typed::after { content: '"'; }
 .never { display: flex; font-size: var(--text-xs); }
@@ -586,7 +604,6 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .picked small { display: block; color: var(--color-muted); font-size: var(--text-xs); }
 .picked button { display: grid; place-items: center; width: var(--control); height: var(--control); padding: 0; border: 0; background: none; color: var(--color-muted); cursor: pointer; }
 .picked button:focus-visible { outline-offset: -2px; }
-.options { background: var(--color-paper); border: 1px solid var(--color-outline); }
 .options li { padding: var(--space-xs) var(--space-sm); cursor: pointer; overflow-wrap: anywhere; }
 .options small { display: block; font-size: var(--text-xs); color: var(--color-muted); }
 .options [aria-selected='true'] { background: var(--color-paper-3); }
@@ -618,8 +635,6 @@ progress::-moz-progress-bar { background: var(--bar, var(--color-accent)); }
 .asks .two { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-md); }
 .asks .field { align-content: start; }
 .asks legend { font-weight: 400; margin-bottom: var(--space-2xs); }
-/* The options push the rest down, because a dialog would cut them off. */
-.asks .find .options { position: static; max-height: 11rem; border-top: 0; }
 dialog.large { width: min(560px, calc(100% - 32px)); }
 dialog { width: min(480px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; padding: var(--space-lg); border: 1px solid var(--color-outline); border-radius: var(--radius); background: var(--color-paper-2); color: var(--color-ink); }
 
@@ -731,7 +746,9 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   progress::-webkit-progress-value { background: Highlight; }
   progress::-moz-progress-bar { background: Highlight; }
   .check input:checked::before { content: none; }
-  .options [aria-selected='true'] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .options mark { color: CanvasText; }
+  .options [aria-selected='true'], .options [aria-selected='true'] mark { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .options [aria-selected='true'] * { color: inherit; }
   .choice input:checked + span, .side a[aria-current] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .nav a:not([aria-current]), .tabs a:not([aria-current]) { border-color: Canvas; }
   .nav a[aria-current], .tabs a[aria-current] { border-block-color: Canvas Highlight; }
