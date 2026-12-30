@@ -36,7 +36,7 @@ else
   "$ENGINE" tag localhost/packstation:kind "$image"
   echo "$image" >>"$state/images"
 fi
-# The worker needs it too. The chart names the same one.
+# The worker needs it too.
 BUILDX_NO_DEFAULT_ATTESTATIONS=1 ENGINE=$ENGINE "$repo/scripts/scanner-clamav.sh" || die "the build of scanner-clamav failed"
 scanner_clamav=$("$repo/scripts/image.sh" scanner-clamav)
 
@@ -190,7 +190,8 @@ if ! kubectl -n packstation-worker get secret packstation-join-token >/dev/null 
   apply -n packstation-worker create secret generic packstation-join-token --from-file=join-token="$secrets/join-token"
 fi
 helm upgrade --install packstation-worker "$charts/charts/packstation-worker" -n packstation-worker -f "$here/values-worker.yaml" \
-  --set image.repository="${image%:*}" --set image.tag="${image##*:}" >/dev/null || die "helm could not install the worker"
+  --set image.repository="${image%:*}" --set image.tag="${image##*:}" \
+  --set clamav.scannerImage.repository="${scanner_clamav%:*}" --set-string clamav.scannerImage.tag="${scanner_clamav##*:}" >/dev/null || die "helm could not install the worker"
 
 say "waiting for ClamAV, a few minutes the first time"
 wait_ready
