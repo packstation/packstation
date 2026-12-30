@@ -109,6 +109,7 @@ func TestCreateAccount(t *testing.T) {
 		says               string
 	}{
 		"both":        {"name=+ci+&description=Nightly&responsible_chosen=" + opsEntry + "&responsible_chosen=" + adaEntry, "201 " + acc("usr_9", "ci", ""), `{"description":"Nightly","name":"ci","responsible":{"groups":["ops"],"users":["u-1"]}}`, 303, ""},
+		"no tokens":   {"name=ci&revoke=yes&responsible_chosen=" + opsEntry, "201 " + acc("usr_9", "ci", ""), `{"name":"ci","responsible":{"groups":["ops"],"users":[]}}`, 303, ""},
 		"by name":     {"name=ci&responsible=ada", "201 " + acc("usr_9", "ci", ""), `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 303, ""},
 		"empty":       {"", "", "", 422, "Add a service account Name Cannot be changed later Enter a name Used for, optional Responsible"},
 		"a service":   {"name=ci&responsible=robot", "", "", 422, "Not found: &#34;robot&#34;"},
@@ -294,7 +295,7 @@ func TestEditAccount(t *testing.T) {
 	saved := "200 " + acc("usr_1", "ci", "")
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", `,"description":"Nightly"`), listIssued: noGrants, itsAccess: noRoles})
 	page := ask(h, "GET", accountPath+"/edit").Body.String()
-	has(t, "form", page, `<h2 id="question-h">Edit ci</h2>`, `data-from="edit"`, `action="/access/accounts/usr_1/edit"`, `value="Nightly"`, `<li data-title="ops">`, `<li data-title="Ada[U&#43;202E]">`, "replace the tokens too", ">Save</button>")
+	has(t, "form", page, `<h2 id="question-h">Edit ci</h2>`, `data-from="edit"`, `action="/access/accounts/usr_1/edit"`, `value="Nightly"`, `<li data-title="ops">`, `<li data-title="Ada[U&#43;202E]">`, "They cannot release what this account uploads.</span>", ">Save</button>")
 	hasNot(t, "form", page, `name="name"`, `name="role"`)
 
 	for name, tt := range map[string]struct {
@@ -305,7 +306,7 @@ func TestEditAccount(t *testing.T) {
 		"both":          {"description=New&responsible_chosen=" + adaEntry, saved, `{"description":"New","responsible":{"groups":[],"users":["u-1"]}}`, 303, ""},
 		"no text":       {"description=&responsible_chosen=" + opsEntry, saved, `{"description":null,"responsible":{"groups":["ops"],"users":[]}}`, 303, ""},
 		"not renamed":   {"name=other&responsible_chosen=" + opsEntry, saved, `{"description":null,"responsible":{"groups":["ops"],"users":[]}}`, 303, ""},
-		"nobody":        {"description=New", saved, "", 422, "Edit ci Used for, optional Responsible Users or groups. They cannot release what this account uploads. If you change them, replace the tokens too. Name a user or a group Save Back"},
+		"nobody":        {"description=New", saved, "", 422, "Edit ci Used for, optional Responsible Users or groups. They cannot release what this account uploads. Name a user or a group Revoke all tokens Jobs that use them stop Save Back"},
 		"a user is out": {"responsible_chosen=" + adaEntry, fmt.Sprintf(invalid, "responsible.users[0]", "No such user."), `{"description":null,"responsible":{"groups":[],"users":["u-1"]}}`, 422, "No such user."},
 	} {
 		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", ""), listIssued: noGrants, itsAccess: noRoles, patch: tt.answer})
@@ -317,6 +318,43 @@ func TestEditAccount(t *testing.T) {
 			t.Errorf("%s: sent %q", name, got)
 		}
 		has(t, name, text(w), tt.says)
+	}
+}
+
+// Whoever is taken out can still know a token.
+func TestRevokeTokensInEdit(t *testing.T) {
+	const patch, box = "PATCH /api/v1/service-accounts/usr_1", `<input type="checkbox" name="revoke" value="yes" autocomplete="off"`
+	site := func(rest, answer string) (http.Handler, *fake) {
+		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", rest), listIssued: noGrants, itsAccess: noRoles, patch: answer, listAccounts: "200 " + `{"items":[]}`})
+		return h, f
+	}
+	h, _ := site("", "")
+	page := ask(h, "GET", accountPath+"/edit").Body.String()
+	has(t, "a valid token", page, box+"><span>Revoke all tokens</span>", html.EscapeString(`{"group":true,"id":"ops"`), html.EscapeString(`{"group":false,"id":"u-1"`))
+	h, _ = site(`,"next_expiry":null`, "")
+	hasNot(t, "no valid token", ask(h, "GET", accountPath+"/edit").Body.String(), "Revoke all tokens")
+	hasNot(t, "a new account", ask(h, "GET", "/access/accounts/new").Body.String(), "Revoke all tokens")
+
+	saved := "200 " + acc("usr_1", "ci", "")
+	for name, tt := range map[string]struct {
+		form, answer, sent, shows string
+	}{
+		"ticked":     {"revoke=yes&responsible_chosen=" + opsEntry, saved, `{"description":null,"responsible":{"groups":["ops"],"users":[]},"revoke_tokens":true}`, ""},
+		"not ticked": {"responsible_chosen=" + opsEntry, saved, `{"description":null,"responsible":{"groups":["ops"],"users":[]}}`, ""},
+		// What the form is compared with comes from the account and not from the request.
+		"a mistake, ticked":       {"revoke=yes&was=[]", saved, "", box + " checked>"},
+		"a mistake, not ticked":   {"description=New", saved, "", box + "><span>"},
+		"the API refuses, ticked": {"revoke=yes&responsible_chosen=" + adaEntry, fmt.Sprintf(invalid, "responsible.users[0]", "No such user."), `{"description":null,"responsible":{"groups":[],"users":["u-1"]},"revoke_tokens":true}`, box + " checked>"},
+	} {
+		h, f := site("", tt.answer)
+		page := send(h, accountPath+"/edit", values(t, tt.form)).Body.String()
+		if got := strings.TrimPrefix(f.changes(), patch); got != tt.sent {
+			t.Errorf("%s: sent %q", name, got)
+		}
+		has(t, name, page, tt.shows)
+		if tt.shows != "" {
+			has(t, name, page, html.EscapeString(`{"group":true,"id":"ops"`), html.EscapeString(`{"group":false,"id":"u-1"`))
+		}
 	}
 }
 

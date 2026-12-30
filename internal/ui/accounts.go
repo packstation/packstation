@@ -2,6 +2,7 @@ package ui
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -203,6 +204,8 @@ type accountForm struct {
 	Name, NameError               string
 	Description, DescriptionError string
 	Responsible                   picker
+	CanRevoke, Revoke             bool   // all tokens, for when somebody is taken out
+	Was                           string // who is responsible until then, as JSON for the script
 	firstRole
 }
 
@@ -235,8 +238,22 @@ func (u *ui) showAccountForm(v *visit) error {
 func changeAccountForm(a *account) *accountForm {
 	f := newAccountForm(nil)
 	f.Of, f.Name, f.Description = a, a.Name, a.Description
-	f.Responsible.Help = "Users or groups. They cannot release what this account uploads. If you change them, replace the tokens too."
+	f.Responsible.Help = "Users or groups. They cannot release what this account uploads."
+	was, _ := json.Marshal(a.responsible())
+	f.CanRevoke, f.Was = a.NextExpiry != nil, string(was)
 	return f
+}
+
+// responsible returns who is responsible, as the form shows it.
+func (a account) responsible() []entry {
+	var who []entry
+	for _, g := range a.Responsible.Groups {
+		who = append(who, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group"})
+	}
+	for _, p := range a.Responsible.Users {
+		who = append(who, entry{ID: p.ID, Title: visible(p.Name), Source: p.Source})
+	}
+	return who
 }
 
 func (u *ui) showAccountChange(v *visit) error {
@@ -245,12 +262,7 @@ func (u *ui) showAccountChange(v *visit) error {
 		return err
 	}
 	f := changeAccountForm(&a)
-	for _, g := range a.Responsible.Groups {
-		f.Responsible.Chosen = append(f.Responsible.Chosen, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group"})
-	}
-	for _, p := range a.Responsible.Users {
-		f.Responsible.Chosen = append(f.Responsible.Chosen, entry{ID: p.ID, Title: visible(p.Name), Source: p.Source})
-	}
+	f.Responsible.Chosen = a.responsible()
 	return u.drawAccount(v, http.StatusOK, accountPage{account: a, Edit: f})
 }
 
@@ -270,14 +282,17 @@ func (u *ui) createAccount(v *visit) error {
 }
 
 func (u *ui) changeAccount(v *visit) error {
-	if _, err := v.form(); err != nil {
+	in, err := v.form()
+	if err != nil {
 		return err
 	}
 	a, err := v.readAccount()
 	if err != nil {
 		return err
 	}
-	return u.saveAccount(v, changeAccountForm(&a))
+	f := changeAccountForm(&a)
+	f.Revoke = in.Has("revoke")
+	return u.saveAccount(v, f)
 }
 
 func (u *ui) saveAccount(v *visit, f *accountForm) error {
@@ -316,6 +331,9 @@ func (u *ui) saveAccount(v *visit, f *accountForm) error {
 	} else {
 		method, path = http.MethodPatch, path+"/"+url.PathEscape(f.Of.ID)
 		request["description"] = nil // takes it away
+	}
+	if f.Revoke {
+		request["revoke_tokens"] = true
 	}
 	if f.Description != "" {
 		request["description"] = f.Description

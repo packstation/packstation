@@ -20,7 +20,8 @@
 {{end}}<div class="field"><label for="description">Used for, optional</label><input class="input" id="description" name="description" type="text" autocomplete="off" maxlength="255" value="{{.Description}}"{{if .DescriptionError}} aria-invalid="true" aria-describedby="description-error"{{end}}{{if or .DescriptionError (and .Of (not .Mistakes))}} autofocus{{end}}>
 {{with .DescriptionError}}<span class="error" id="description-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
 {{template "picker" .Responsible}}
-{{if not .Of}}{{template "first-role" .}}{{end}}
+{{if .CanRevoke}}<div class="comes" aria-live="polite"><label class="check" data-was="{{.Was}}"><input type="checkbox" name="revoke" value="yes" autocomplete="off"{{if .Revoke}} checked{{end}}><span>Revoke all tokens</span><span class="help">Jobs that use them stop</span></label></div>
+{{end}}{{if not .Of}}{{template "first-role" .}}{{end}}
 <div class="row"><button class="btn btn-primary" type="submit">{{if .Of}}Save{{else}}Add{{end}}</button><a class="btn" href="{{if .Of}}{{.Of.Address}}{{else}}/access/accounts{{end}}" data-close>Back</a></div></form></dialog>{{end}}
 
 {{define "ask-worker"}}<dialog open id="question" aria-labelledby="question-h" data-from="add"><form class="stack asks" method="post" action="/workers/new" novalidate><h2 id="question-h">Add a worker</h2>
