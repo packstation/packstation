@@ -223,6 +223,7 @@ func TestValidDisplayName(t *testing.T) {
 	for name, want := range map[string]bool{
 		"Research": true, "Forschung & Entwicklung (Köln)": true, "\u7814\u7a76": true, strings.Repeat("ö", 255): true,
 		"local:x": false, "LOCAL:x": false, "service:x": false, "ldap:x": false, "local": true, "": false, " ": false, "a ": false, "\ta": false, "a\nb": false, "a\u202eb": false, "a\u200bb": false, "a\u2028b": false, strings.Repeat("ö", 256): false,
+		"a\xffb": false, "a\x00b": false, // the database cannot store them
 	} {
 		if ValidDisplayName(name) != want {
 			t.Errorf("%q: want %v", name, want)
