@@ -20,6 +20,7 @@ type worker struct {
 	CertificateEnd *time.Time `json:"certificate_expires_at"`
 	UsedAt         *time.Time `json:"last_used_at"`
 	UsedFrom       *string    `json:"last_used_from"`
+	InContact      bool       `json:"in_contact"`
 	Said           []said     `json:"scanner_states"`
 }
 
@@ -31,6 +32,9 @@ type said struct {
 }
 
 func (w worker) Joined() bool { return w.State == "joined" }
+
+// silent reports whether a worker that has joined is out of contact.
+func (w worker) silent() bool { return w.Joined() && !w.InContact }
 
 // in returns the scanners of the worker that are in this state.
 func (w worker) in(state string) (names []string) {
@@ -74,18 +78,8 @@ func (w worker) Contact() *time.Time {
 	return w.JoinedAt
 }
 
-const (
-	// A worker asks for work all the time. After this silence it is down or cannot reach Packstation.
-	silence = 10 * time.Minute
-	// A worker renews its certificate 10 days before the end, and tries again until it works.
-	renewed = 7 * 24 * time.Hour
-)
-
-// silent reports whether a worker that has joined is out of contact.
-func (u *ui) silent(w worker) bool {
-	last := w.Contact()
-	return w.Joined() && (last == nil || u.Now().Sub(*last) > silence)
-}
+// A worker renews its certificate 10 days before the end, and tries again until it works.
+const renewed = 7 * 24 * time.Hour
 
 // shownScanner is a scanner in the row of its worker.
 type shownScanner struct {
@@ -108,7 +102,7 @@ func (u *ui) workerRow(w worker) workerRow {
 		row.LastContact = u.at(*last, u.Now())
 	}
 	var unready []string
-	if w.Joined() && !u.silent(w) { // the last answer of the others may be long over
+	if w.InContact { // the last answer of the others may be long over
 		unready = w.unready()
 	}
 	for _, name := range w.Scanners {
@@ -128,7 +122,7 @@ func (u *ui) workerRow(w worker) workerRow {
 		row.Condition = condition{"warn", "wait", "Join token expired"}
 	case !w.Joined():
 		row.Condition = condition{"clock", "", "Waiting to join"}
-	case u.silent(w):
+	case w.silent():
 		row.Condition = condition{"warn", "wait", "No contact"}
 	case unready != nil:
 		row.Condition, row.Notes = condition{"warn", "wait", unready[0]}, unready[1:]
@@ -139,7 +133,7 @@ func (u *ui) workerRow(w worker) workerRow {
 	}
 	if ends {
 		what := "It"
-		if u.silent(w) || unready != nil {
+		if w.silent() || unready != nil {
 			what = "Certificate"
 		}
 		row.Notes = append(row.Notes, what+" ends on "+u.day(*w.CertificateEnd))
@@ -164,7 +158,7 @@ func (u *ui) removal(w worker, all []worker) *removal {
 	var only []string
 	for _, s := range w.Scanners {
 		if !slices.ContainsFunc(all, func(o worker) bool {
-			return o.ID != w.ID && o.Joined() && !u.silent(o) && slices.Contains(o.Scanners, s) && !o.waits(s)
+			return o.ID != w.ID && o.InContact && slices.Contains(o.Scanners, s) && !o.waits(s)
 		}) {
 			only = append(only, s)
 		}
