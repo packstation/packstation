@@ -30,7 +30,7 @@ export PACKSTATION_TEST_OPENLDAP="ldaps://$(address 1 636)" PACKSTATION_TEST_OPE
 export PACKSTATION_TEST_LDAP_CA="$dir/ca.pem" PACKSTATION_TEST_LDAP_PASSWORD="$password"
 
 if [ -z "${PACKSTATION_TEST_DATABASE_URL:-}" ]; then # for the sign-in
-  ids+=("$(podman run -d -p 127.0.0.1::5432 --memory 1g --tmpfs /var/lib/postgresql/data:size=800m -e POSTGRES_PASSWORD=only-for-tests "$(scripts/image.sh postgres)" -c fsync=off)")
+  ids+=("$(podman run -d -p 127.0.0.1::5432 --memory 1g --tmpfs /var/lib/postgresql:size=800m -e POSTGRES_PASSWORD=only-for-tests "$(scripts/image.sh postgres)" -c fsync=off)")
   tries=0
   until podman exec "${ids[2]}" pg_isready -q -h 127.0.0.1 -U postgres; do
     [ $((tries += 1)) -le 60 ] || { podman logs "${ids[2]}" >&2; echo "PostgreSQL does not start" >&2; exit 1; }

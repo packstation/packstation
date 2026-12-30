@@ -42,7 +42,7 @@ psql -v ON_ERROR_STOP=1 -U postgres -c 'CREATE ROLE packstation_owner LOGIN' -c 
 IN
 chmod 755 "$dir/init/setup.sh"
 
-id=$(podman run -d -p 127.0.0.1::5432 --memory 1g --tmpfs /var/lib/postgresql/data:size=400m -e POSTGRES_HOST_AUTH_METHOD=trust \
+id=$(podman run -d -p 127.0.0.1::5432 --memory 1g --tmpfs /var/lib/postgresql:size=400m -e POSTGRES_HOST_AUTH_METHOD=trust \
   -v "$dir/server:/server:ro,z" -v "$dir/init:/docker-entrypoint-initdb.d:ro,z" -v "$dir/socket:/var/run/postgresql:z" "$SERVER" -c fsync=off)
 tries=0
 until podman exec "$id" pg_isready -q -h 127.0.0.1 -U postgres; do

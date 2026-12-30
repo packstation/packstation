@@ -40,6 +40,21 @@ const maxConns = 16
 // reads the whole table. A short query for an ID doesn't need it, and is faster without.
 const OwnPlan = pgx.QueryExecModeCacheDescribe
 
+// oldest is the first version of PostgreSQL that works. With an older one, Packstation would start and some requests would fail.
+var oldest = 16
+
+// supported refuses a version of PostgreSQL that is too old.
+func supported(ctx context.Context, db querier) error {
+	var version int
+	if err := db.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
+		return fmt.Errorf("read the version of PostgreSQL: %w", err)
+	}
+	if major := version / 10000; major < oldest {
+		return fmt.Errorf("this is PostgreSQL %d, but Packstation needs PostgreSQL %d or newer", major, oldest)
+	}
+	return nil
+}
+
 // Open connects as the user the server runs with. It fails if the schema is not the one this version needs, or if
 // the user could change audit events. The error is ErrRestored if the database came from a dump, also for a connection
 // that the pool opens later: when somebody replaces the database, all connections break.
@@ -69,6 +84,9 @@ func open(ctx context.Context, url string, accept func(context.Context, *pgx.Con
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		// Times in answers and in events are in UTC, whatever the time zone of the host is.
 		conn.TypeMap().RegisterType(&pgtype.Type{Name: "timestamptz", OID: pgtype.TimestamptzOID, Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC}})
+		if err := supported(ctx, conn); err != nil {
+			return err
+		}
 		return accept(ctx, conn)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -154,6 +172,9 @@ func Migrate(ctx context.Context, url, serverURL string) (from, to int, err erro
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }() // also releases the lock
 	if conn.Config().User == user {
 		return 0, 0, errors.New("database: the server and the migrations need different users")
+	}
+	if err := supported(ctx, conn); err != nil {
+		return 0, 0, fmt.Errorf("database: %w", err)
 	}
 
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrateLock); err != nil {

@@ -54,7 +54,7 @@ spec:
       args: [postgres, -c, fsync=off]
       env: [{name: POSTGRES_PASSWORD, value: test}]
       resources: {limits: {memory: 512Mi}}
-      volumeMounts: [{name: database, mountPath: /var/lib/postgresql/data}]
+      volumeMounts: [{name: database, mountPath: /var/lib/postgresql}]
   volumes: [{name: database, persistentVolumeClaim: {claimName: $name-database}}]
 TEXT
 cat >"$dir/dex-pod.yaml" <<TEXT
