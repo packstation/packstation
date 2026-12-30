@@ -76,7 +76,7 @@ func TestWithoutARequiredReasonAnOwnUploadStillNeedsOne(t *testing.T) {
 }
 
 func TestWithoutARequiredReasonADoubtfulFileStillNeedsOne(t *testing.T) {
-	setPolicy(t, strings.NewReplacer("suspicious: deny", "suspicious: review", "unknown: deny", "unknown: review").Replace(policyHead)+"default: approval\n")
+	setPolicy(t, policyReview+"default: review\n")
 	setApproval(t, admin, false)
 	releaser := newPerson(t, "releaser")
 	for _, verdict := range []string{verdictSuspicious, verdictUnknown} {

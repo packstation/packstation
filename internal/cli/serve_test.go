@@ -323,7 +323,7 @@ func TestServeWithSeveralProviders(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = policy.Save(t.Context(), tx, now.Document+"\nrules: [{name: builds, uploaderGroups: ['in-policy:build'], audienceGroups: [build], destinations: [central], release: automatic}]\n", now.Number, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"})
+		_, err = policy.Save(t.Context(), tx, now.Document+"\nrules: [{name: builds, from: {groups: ['in-policy:build']}, to: {groups: [build], destinations: [central]}, action: release}]\n", now.Number, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -998,10 +998,10 @@ func TestInitChecksTheProviders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	save("\nrules: [{name: no, uploaderGroups: ['corp:guests'], release: deny}]")
+	save("\nrules: [{name: no, from: {groups: ['corp:guests']}, action: deny}]")
 	refused("the policy has a group with this prefix", "corp:admins", "there are groups in the database whose names begin with this prefix")
 
-	save("\nrules: [{name: no, uploaderGroups: [guests], release: deny}]")
+	save("\nrules: [{name: no, from: {groups: [guests]}, action: deny}]")
 	if out, err := run(t, "init", "--admin-group", "corp:admins"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -1173,7 +1173,7 @@ func TestReplaceProviderAsks(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = policy.Save(t.Context(), tx, now.Document+"\nrules: [{name: builds, uploaderGroups: [build], audienceGroups: [build], destinations: [central], release: automatic}]\n", now.Number, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"})
+		_, err = policy.Save(t.Context(), tx, now.Document+"\nrules: [{name: builds, from: {groups: [build]}, to: {groups: [build], destinations: [central]}, action: release}]\n", now.Number, audit.Source{Actor: audit.Actor{Type: audit.System}, CorrelationID: "c"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -1499,7 +1499,7 @@ func TestInitWithAWorker(t *testing.T) {
 
 	// Another policy, and a transaction that fails only at its end
 	for _, sql := range []string{
-		`INSERT INTO policy_versions (version, document) SELECT version + 1, replace(replace(document, 'required: [clamav]', 'required: [clamav, second]'), 'clamav: 48h', E'clamav: 48h\n    second: 48h') FROM policy_versions`,
+		`INSERT INTO policy_versions (version, document) SELECT version + 1, replace(document, 'default:', E'  second: {maxSignatureAge: 2d, maxResultAge: 3d, suspicious: deny, unknown: deny}\ndefault:') FROM policy_versions`,
 		`CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'refused at the end'; END $$`,
 		`CREATE CONSTRAINT TRIGGER refuse AFTER INSERT ON components DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse()`,
 	} {

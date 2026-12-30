@@ -74,7 +74,7 @@ components:
       properties:
         engine_version: {type: string, minLength: 1, maxLength: 100, examples: ["4.2"]}
         signature_version: {type: string, maxLength: 100, description: Version of the signatures or rules}
-        signature_time: {type: string, format: date-time, description: "When the signatures or rules were made. Without it, the scanner only gets files if `scanners.maxSignatureAge` in the policy is `ignore`."}
+        signature_time: {type: string, format: date-time, description: "When the signatures or rules were made. Without it, the scanner only gets files if its `maxSignatureAge` in the policy is `any`."}
     Result:
       type: object
       required: [verdict, bytes]

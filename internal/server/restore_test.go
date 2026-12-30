@@ -172,7 +172,7 @@ func TestUnfinishedReleaseAfterARestore(t *testing.T) {
 	if s.state(same) != "PENDING_RELEASE" {
 		t.Errorf("with the same policy: %s", s.state(same))
 	}
-	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1))
+	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, to: {groups: [staff], users: true, destinations: [central]}, action: release}]\ndefault:", 1))
 
 	expect(t, "retry", call(t, s, "bob:leads", "POST", path(id, "retry"), ""), 409, "evaluation_outdated")
 	expect(t, "retry of the failed one", call(t, s, "bob:leads", "POST", path(failed, "retry"), ""), 409, "evaluation_outdated")

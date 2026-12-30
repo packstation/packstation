@@ -35,11 +35,9 @@ import (
 )
 
 const automatic = `
-scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}
-suspicious: review
-unknown: review
-rules: [{name: fast, audienceGroups: [research], destinations: [central], release: automatic}]
-default: approval
+scanners: {clamav: {maxSignatureAge: 48h, maxResultAge: 72h, suspicious: review, unknown: review}}
+rules: [{name: fast, to: {groups: [research], destinations: [central]}, action: release}]
+default: review
 expireAfter: 24h
 `
 

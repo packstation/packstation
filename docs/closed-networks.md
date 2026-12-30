@@ -93,7 +93,7 @@ With `podman kube play`, use `podman logs packstation-signatures-freshclam`. Aft
 
 ### If the signatures are older than 48 hours
 
-The default policy accepts only signatures of the last 48 hours. While they are older, files wait for their scan. If your mirror gets its files later, increase `maxSignatureAge` in the [policy](policy.md). For a mirror that is updated once a week, use more than 7 days, for example `192h`. ClamAV then also takes 3 minutes longer to start.
+The default policy accepts only signatures of the last 48 hours. While they are older, files wait for their scan. If your mirror gets its files later, increase `maxSignatureAge` in the [policy](policy.md). For a mirror that is updated once a week, use more than 7 days, for example `8d`. ClamAV then also takes 3 minutes longer to start.
 
 > [!WARNING]
 > ClamAV then does not find viruses that became known in the last week. Files with such a virus can be `CLEAN`.

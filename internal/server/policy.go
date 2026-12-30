@@ -99,7 +99,7 @@ func (a *api) refuseAutomatic(r *http.Request, c caller) error {
 	if err := a.recordRefusal(ctx, r, c, audit.Event{Details: map[string]any{"automatic_release": true}}); err != nil {
 		return err
 	}
-	return &problem{status: http.StatusForbidden, code: "automatic_release", message: "This policy has a rule with `release: automatic`. Saving it requires the `automatic_release` or `admin` role."}
+	return &problem{status: http.StatusForbidden, code: "automatic_release", message: "This policy has a rule with `action: release`. Saving it requires the `automatic_release` or `admin` role."}
 }
 
 func (a *api) previewPolicy(w http.ResponseWriter, r *http.Request, _ caller) error {

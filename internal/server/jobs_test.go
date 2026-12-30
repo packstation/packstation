@@ -333,11 +333,15 @@ func TestJobOfAnotherWorker(t *testing.T) {
 	expect(t, "the right one", w.send(w.cert, "POST", path+"/result", report(content, nil)), 204, "")
 }
 
-// policy puts a policy in force that has these scanners.
-func (p *port) policy(scanners string) {
+// policy puts a policy in force that has these scanners, with this age of their signatures.
+func (p *port) policy(scanners, age string) {
 	p.Helper()
+	document := "scanners:\n"
+	for name := range strings.SplitSeq(scanners, ", ") {
+		document += "  " + name + ": {maxSignatureAge: " + age + ", maxResultAge: 72h, suspicious: deny, unknown: deny}\n"
+	}
 	if _, err := p.db.Exec(p.Context(), "INSERT INTO policy_versions (version, document) SELECT coalesce(max(version), 0) + 1, $1 FROM policy_versions",
-		"scanners: {maxEvidenceAge: 72h, "+scanners+"}\nsuspicious: deny\nunknown: deny\ndefault: approval\nexpireAfter: 24h\n"); err != nil {
+		document+"default: review\nexpireAfter: 24h\n"); err != nil {
 		p.Fatal(err)
 	}
 }
@@ -375,21 +379,21 @@ func TestThePolicyDecidesWhichSignaturesAreTooOld(t *testing.T) {
 	w := p.joined("scan-1")
 	sub := p.file([]byte("x"), "clamav")
 	day := `"works":true,"signature_time":"` + signed(24*time.Hour) + `"`
-	p.policy("required: [clamav], maxSignatureAge: {clamav: 12h}")
+	p.policy("clamav", "12h")
 	w.takeWith("clamav", day, 204)
 	p.untouched(sub)
-	p.policy("required: [clamav], maxSignatureAge: {clamav: 25h}")
+	p.policy("clamav", "25h")
 	w.takeWith("clamav", day, 200)
 
 	p.file([]byte("y"), "clamav")
-	p.policy("required: [clamav], maxSignatureAge: {clamav: 12h}")
+	p.policy("clamav", "12h")
 	w.takeWith("clamav", day, 204)
-	p.policy("required: [clamav], maxSignatureAge: {clamav: ignore}")
+	p.policy("clamav", "any")
 	w.takeWith("clamav", `"works":false`, 204)
 	w.takeWith("clamav", `"works":true`, 200)
 
 	p.file([]byte("z"), "clamav")
-	p.policy("required: [second], maxSignatureAge: {second: 12h}")
+	p.policy("second", "12h")
 	w.takeWith("clamav", day, 200)
 }
 
@@ -431,9 +435,9 @@ func TestStatesOfAScanner(t *testing.T) {
 	w.shows("signatures_undated", nil)
 	w.takeWith("clamav", `"works":true,"signature_time":"`+day+`"`, 204)
 	w.shows("ready", day)
-	p.policy("required: [clamav], maxSignatureAge: {clamav: 12h}")
+	p.policy("clamav", "12h")
 	w.shows("signatures_too_old", day)
-	p.policy("required: [clamav], maxSignatureAge: {clamav: ignore}")
+	p.policy("clamav", "any")
 	w.shows("ready", day)
 	created := call(t, p.public, admin, "POST", components, `{"kind":"worker","name":"scan-2","scanners":["clamav"]}`)
 	if got := fmt.Sprint(created.body["scanner_states"]); got != "[map[scanner:clamav signature_time:<nil> state:not_ready]]" {
@@ -539,7 +543,7 @@ func TestWorkerWithOneScannerReady(t *testing.T) {
 	if _, err := p.db.Exec(t.Context(), "UPDATE components SET scanners = '{clamav,second}' WHERE id = $1", w.id); err != nil {
 		t.Fatal(err)
 	}
-	p.policy("required: [clamav, second], maxSignatureAge: {clamav: 48h, second: 48h}")
+	p.policy("clamav, second", "48h")
 	asks := func(clamav, second time.Duration, want string) {
 		t.Helper()
 		a := w.send(w.cert, "POST", jobs, fmt.Sprintf(`{"scanners":[{"name":"clamav","works":true,"signature_time":%q},{"name":"second","works":true,"signature_time":%q}]}`, signed(clamav), signed(second)))

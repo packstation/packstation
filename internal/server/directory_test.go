@@ -604,7 +604,7 @@ func TestUnknownGroupsOfThePolicy(t *testing.T) {
 	}
 	version := read("the first policy", "[]")
 	const group = "ldap:0f8fad5b-d9cb-469f-a165-70867728950e"
-	document := "scanners: {required: [clamav], maxEvidenceAge: 72h, maxSignatureAge: {clamav: 48h}}\nsuspicious: deny\nunknown: deny\ndefault: approval\nexpireAfter: 24h\nrules: [{name: no, uploaderGroups: ['" + group + "'], release: deny}]\n"
+	document := "scanners: {clamav: {maxSignatureAge: 48h, maxResultAge: 72h, suspicious: deny, unknown: deny}}\ndefault: review\nexpireAfter: 24h\nrules: [{name: no, from: {groups: ['" + group + "']}, action: deny}]\n"
 	want := `[{"rule":"no","group":"` + group + `","member":null,"reason":"unknown"}]`
 	if a := call(t, h, admin, "PUT", "/api/v1/policy?replaces="+version, document, "Content-Type", "application/yaml"); a.Code != 200 || !strings.Contains(a.Body.String(), `"unknown_groups":`+want) {
 		t.Errorf("save: %d %s", a.Code, a.Body)

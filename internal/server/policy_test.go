@@ -48,8 +48,8 @@ func TestPreviewPolicy(t *testing.T) {
 		of := a.body["outcomes"].(map[string]any)
 		return fmt.Sprint("automatic ", of["ALLOW_AUTOMATIC"], ", approval ", of["REQUIRE_APPROVAL"], ", deny ", of["DENY"], ", indeterminate ", of["INDETERMINATE"], ", again ", a.body["scan_again"])
 	}
-	fast := byHand + "rules: [{name: fast, audienceGroups: [staff], users: true, uploader: true, destinations: [central], release: automatic}]\n"
-	other := strings.NewReplacer("[clamav]", "[clamav, other]", "{clamav: 48h}", "{clamav: 48h, other: 48h}").Replace(byHand)
+	fast := byHand + "rules: [{name: fast, to: {groups: [staff], users: true, uploader: true, destinations: [central]}, action: release}]\n"
+	other := strings.Replace(byHand, "}}", "}, other: {maxSignatureAge: 48h, maxResultAge: 72h, suspicious: review, unknown: review}}", 1)
 	if got := preview(fast); got != "automatic 0, approval 0, deny 0, indeterminate 0, again 0" {
 		t.Errorf("without files: %s", got)
 	}
@@ -74,9 +74,9 @@ func TestPreviewPolicy(t *testing.T) {
 		{"by hand", byHand, "automatic 0, approval 4, deny 0, indeterminate 0, again 0"},
 		// A person has decided about one of the others, and one is from before a restore.
 		{"automatic", fast, "automatic 2, approval 2, deny 0, indeterminate 0, again 0"},
-		{"deny", strings.Replace(byHand, "approval", "deny", 1), "automatic 0, approval 0, deny 4, indeterminate 0, again 0"},
+		{"deny", strings.Replace(byHand, "default: review", "default: deny", 1), "automatic 0, approval 0, deny 4, indeterminate 0, again 0"},
 		{"another scanner", other, "automatic 0, approval 0, deny 0, indeterminate 4, again 4"},
-		{"new signatures", strings.Replace(byHand, "{clamav: 48h}", "{clamav: 1ns}", 1), "automatic 0, approval 0, deny 0, indeterminate 4, again 4"},
+		{"new signatures", strings.Replace(byHand, "48h", "1ns", 1), "automatic 0, approval 0, deny 0, indeterminate 4, again 4"},
 	} {
 		if got := preview(tt.document); got != tt.want {
 			t.Errorf("%s: %s, want %s", tt.name, got, tt.want)
@@ -109,12 +109,12 @@ func TestPreviewOfADocumentThatIsNotAPolicy(t *testing.T) {
 	for name, tt := range map[string]struct{ document, field string }{
 		"empty":               {"", ""},
 		"json":                {`{"a":`, ""},
-		"a wrong setting":     {strings.Replace(byHand, "approval", "automatic", 1), "default"},
+		"a wrong setting":     {strings.Replace(byHand, "default: review", "default: release", 1), "default"},
 		"an unknown one":      {byHand + "more: 1\n", ""},
-		"a wrong group":       {byHand + "rules: [{name: r, audienceGroups: ['local:none'], release: deny}]\n", "rules[0].audienceGroups[0]"},
-		"a wrong destination": {byHand + "rules: [{name: r, destinations: [lab], release: deny}]\n", "rules[0].destinations[0]"},
+		"a wrong group":       {byHand + "rules: [{name: r, to: {groups: ['local:none']}, action: deny}]\n", "rules[0].to.groups[0]"},
+		"a wrong destination": {byHand + "rules: [{name: r, to: {destinations: [lab]}, action: deny}]\n", "rules[0].to.destinations[0]"},
 		"not UTF-8":           {"\xff", ""},
-		"NUL":                 {byHand + "rules: [{name: \"\\0\", release: deny}]\n", ""},
+		"NUL":                 {byHand + "rules: [{name: \"\\0\", action: deny}]\n", ""},
 	} {
 		a := call(t, s, admin, "POST", policyPath+"/preview", tt.document)
 		if a.Code != 422 || a.body["code"] != "invalid" || fieldsOf(a) != tt.field {
@@ -143,7 +143,7 @@ func progress(a answer) string {
 }
 
 const (
-	fastPolicy = byHand + "rules: [{name: fast, audienceGroups: [staff], users: true, uploader: true, destinations: [central], release: automatic}]\n"
+	fastPolicy = byHand + "rules: [{name: fast, to: {groups: [staff], users: true, uploader: true, destinations: [central]}, action: release}]\n"
 	toOne      = `{"uploader":true}`
 )
 
@@ -169,9 +169,9 @@ func TestSavePolicy(t *testing.T) {
 		{"a huge version", admin, "?replaces=policy-99999999999999999999", byHand, 400, "bad_request"},
 		{"an old version", admin, "?replaces=" + "policy-1", fastPolicy, 409, "policy_outdated"},
 		{"a later version", admin, "?replaces=policy-99", fastPolicy, 409, "policy_outdated"},
-		{"not a policy", admin, "?replaces=policy-" + version, "default: automatic\n", 422, "invalid"},
-		{"a wrong group", admin, "?replaces=policy-" + version, byHand + "rules: [{name: r, audienceGroups: ['local:none'], release: deny}]\n", 422, "invalid"},
-		{"a wrong destination", admin, "?replaces=policy-" + version, byHand + "rules: [{name: r, destinations: [lab], release: deny}]\n", 422, "invalid"},
+		{"not a policy", admin, "?replaces=policy-" + version, "default: release\n", 422, "invalid"},
+		{"a wrong group", admin, "?replaces=policy-" + version, byHand + "rules: [{name: r, to: {groups: ['local:none']}, action: deny}]\n", 422, "invalid"},
+		{"a wrong destination", admin, "?replaces=policy-" + version, byHand + "rules: [{name: r, to: {destinations: [lab]}, action: deny}]\n", 422, "invalid"},
 		{"a releaser", "bob:leads", "?replaces=policy-" + version, fastPolicy, 403, "forbidden"},
 	} {
 		expect(t, tt.what, call(t, s, tt.who, "PUT", policyPath+tt.query, tt.document), tt.status, tt.code)
@@ -189,7 +189,7 @@ func TestSavePolicy(t *testing.T) {
 	s.apply(0)
 	expect(t, "release after the comment", s.release("bob:leads", commented, toStaff, ""), 202, "")
 
-	a := s.save(byHand + "rules: [{name: ask, audienceGroups: [staff], users: true, destinations: [central], release: approval}]\n")
+	a := s.save(byHand + "rules: [{name: ask, to: {groups: [staff], users: true, destinations: [central]}, action: review}]\n")
 	if by := a.body["saved_by"].(map[string]any); progress(a) != "200 policy-4 2 0" || by["name"] != "root" {
 		t.Errorf("other settings: %s", a.Body)
 	}
@@ -213,7 +213,7 @@ func TestSavePolicy(t *testing.T) {
 		t.Errorf("%s events, want one for each evaluation", n)
 	}
 
-	if a := s.save(strings.Replace(byHand, "approval", "deny", 1)); progress(a) != "200 policy-5 2 0" {
+	if a := s.save(strings.Replace(byHand, "default: review", "default: deny", 1)); progress(a) != "200 policy-5 2 0" {
 		t.Errorf("deny: %s", a.Body)
 	}
 	s.apply(2)
@@ -223,8 +223,8 @@ func TestSavePolicy(t *testing.T) {
 }
 
 func TestAutomaticReleasesNeedTheRight(t *testing.T) {
-	const deny = "{name: no, destinations: [central], release: deny}"
-	const auto = "{name: yes, uploaderGroups: [staff], audienceGroups: [staff], destinations: [central], release: automatic}"
+	const deny = "{name: no, to: {destinations: [central]}, action: deny}"
+	const auto = "{name: yes, from: {groups: [staff]}, to: {groups: [staff], destinations: [central]}, action: release}"
 	const who = "olga:officers"
 	s := newScanning(t)
 	s.grant("security_officer", "officers", "")
@@ -240,7 +240,7 @@ func TestAutomaticReleasesNeedTheRight(t *testing.T) {
 	expect(t, "an admin", save(admin, byHand+"rules: ["+deny+", "+auto+"]\n"), 200, "")
 	expect(t, "only without the deny rule", save(who, byHand+"rules: ["+auto+"]\n"), 403, "automatic_release")
 	expect(t, "only a comment", save(who, byHand+"rules: ["+deny+", "+auto+"]\n# why\n"), 403, "automatic_release")
-	expect(t, "not valid", save(who, "default: automatic\n"), 422, "invalid")
+	expect(t, "not valid", save(who, "default: release\n"), 422, "invalid")
 	if now := saved(); before != "2" || now != "3" {
 		t.Errorf("version %s, then %s after the refusals", before, now)
 	}
@@ -265,7 +265,7 @@ func TestTheRightEndsBeforeTheSave(t *testing.T) {
 	s.grant("security_officer", "officers", "")
 	s.grant("automatic_release", "officers", "")
 	version := text(call(t, s, admin, "GET", policyPath, ""), "version")
-	document := byHand + "rules: [{name: yes, uploaderGroups: [staff], audienceGroups: [staff], destinations: [central], release: automatic}]\n"
+	document := byHand + "rules: [{name: yes, from: {groups: [staff]}, to: {groups: [staff], destinations: [central]}, action: release}]\n"
 	r := httptest.NewRequestWithContext(t.Context(), "PUT", policyPath+"?replaces="+version, &late{strings.NewReader(document), func() { s.exec("DELETE FROM grants WHERE role = 'automatic_release'") }})
 	r.Header.Set("Authorization", "Bearer "+who)
 	a := answer{ResponseRecorder: httptest.NewRecorder()}
@@ -281,7 +281,7 @@ func TestNewScansAfterASave(t *testing.T) {
 	one, two, three := s.waiting("CLEAN"), s.waiting("CLEAN"), s.waiting("CLEAN")
 	seen := s.evaluation(three)
 	dbtest.AsOwner(t, s.db, "UPDATE evidence SET signature_time = finished_at - interval '10 hours'")
-	if a := s.save(strings.Replace(byHand, "{clamav: 48h}", "{clamav: 1h}", 1)); progress(a) != "200 policy-3 3 0" {
+	if a := s.save(strings.Replace(byHand, "48h", "1h", 1)); progress(a) != "200 policy-3 3 0" {
 		t.Errorf("save: %s", a.Body)
 	}
 	s.apply(3)
@@ -359,7 +359,7 @@ func TestSaveWhileAGroupIsDeleted(t *testing.T) {
 		var saved, deleted answer
 		var both sync.WaitGroup
 		both.Go(func() {
-			saved = call(t, s.plain, admin, "PUT", policyPath+"?replaces="+now, fmt.Sprintf("%srules: [{name: r, audienceGroups: ['local:g%d'], release: deny}]\n", byHand, i))
+			saved = call(t, s.plain, admin, "PUT", policyPath+"?replaces="+now, fmt.Sprintf("%srules: [{name: r, to: {groups: ['local:g%d']}, action: deny}]\n", byHand, i))
 		})
 		both.Go(func() { deleted = call(t, s.plain, admin, "DELETE", "/api/v1/groups/"+text(g, "id"), "") })
 		both.Wait()
@@ -390,7 +390,7 @@ func TestSaveWhileThePolicyIsInUse(t *testing.T) {
 func TestSignaturesStayTooOld(t *testing.T) {
 	s := newScanning(t)
 	id := s.waiting("CLEAN")
-	expect(t, "save", s.save(strings.Replace(byHand, "{clamav: 48h}", "{clamav: 1ns}", 1)), 200, "")
+	expect(t, "save", s.save(strings.Replace(byHand, "48h", "1ns", 1)), 200, "")
 	s.apply(1)
 	if got := s.state(id); got != "QUARANTINED" {
 		t.Errorf("after the save: %s", got)
@@ -413,7 +413,7 @@ func TestPolicyIsApplied(t *testing.T) {
 	running.Go(func() { s.releases.Run(ctx) })
 	defer running.Wait()
 	defer stop()
-	expect(t, "save", s.save(strings.Replace(byHand, "approval", "deny", 1)), 200, "")
+	expect(t, "save", s.save(strings.Replace(byHand, "default: review", "default: deny", 1)), 200, "")
 	for end := time.Now().Add(20 * time.Second); s.state(waits) == "PENDING_RELEASE" && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 	}
 	stop()
@@ -471,7 +471,7 @@ func TestOldEvaluationAfterARestore(t *testing.T) {
 func TestInspectionFailedStays(t *testing.T) {
 	s := newScanning(t)
 	id := s.waiting("CLEAN")
-	expect(t, "too short", s.save(strings.Replace(byHand, "{clamav: 48h}", "{clamav: 1ns}", 1)), 200, "")
+	expect(t, "too short", s.save(strings.Replace(byHand, "48h", "1ns", 1)), 200, "")
 	s.apply(1)
 	s.scan("CLEAN")
 	expect(t, "corrected", s.save(byHand), 200, "")
@@ -500,7 +500,7 @@ func TestSaveAfterARestore(t *testing.T) {
 }
 
 // both requires the scanner of the tests and one that no worker has.
-var both = strings.NewReplacer("[clamav]", "[clamav, clamv]", "{clamav: 48h}", "{clamav: 48h, clamv: 48h}").Replace(byHand)
+var both = strings.Replace(byHand, "}}", "}, clamv: {maxSignatureAge: 48h, maxResultAge: 72h, suspicious: review, unknown: review}}", 1)
 
 func (s scanning) states(ids ...string) string {
 	s.Helper()

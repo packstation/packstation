@@ -195,7 +195,7 @@ func TestADeniedGroupIsNotReachedThroughAnother(t *testing.T) {
 		{local, []string{denied, local, "local:everyone"}, []string{unrelated, allowed}},
 	} {
 		t.Run(rule.group, func(t *testing.T) {
-			setPolicy(t, policyHead+"rules:\n  - name: never\n    audienceGroups: [\""+rule.group+"\"]\n    release: deny\ndefault: approval\n")
+			setPolicy(t, policyHead+"rules:\n  - name: never\n    to:\n      groups: [\""+rule.group+"\"]\n    action: deny\ndefault: review\n")
 			by := newPerson(t, "submitter")
 			for _, group := range rule.no {
 				settle(t, ask(t, by, audience(allowed, group), content(verdictClean)), "REJECTED")
@@ -210,7 +210,7 @@ func TestAPermittedGroupDoesNotPermitAnother(t *testing.T) {
 	id, local := localGroup(t)
 	permitted := unique("permitted")
 	addTo(t, id, "group", permitted)
-	setPolicy(t, policyHead+"rules:\n  - name: free\n    audienceGroups: ["+permitted+"]\n    destinations: [central]\n    release: automatic\ndefault: approval\n")
+	setPolicy(t, policyHead+"rules:\n  - name: free\n    to:\n      groups: ["+permitted+"]\n      destinations: [central]\n    action: release\ndefault: review\n")
 	by := newPerson(t, "submitter")
 	settle(t, ask(t, by, audience(permitted), content(verdictClean)), "RELEASED")
 	settle(t, ask(t, by, audience(local), content(verdictClean)), "PENDING_RELEASE")

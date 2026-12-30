@@ -391,21 +391,12 @@ func download(t *testing.T, as person, id string) reply {
 // setPolicy puts a policy in force for this test and restores the earlier one afterwards.
 func setPolicy(t *testing.T, document string) {
 	t.Helper()
-	trySetPolicy(t, document).want(t, http.StatusOK)
-}
-
-func trySetPolicy(t *testing.T, document string) reply {
-	t.Helper()
 	before := call(t, admin, "GET", "/api/v1/policy", nil).want(t, http.StatusOK)
-	answer := call(t, admin, "PUT", "/api/v1/policy?replaces="+before.str("version"), document)
-	if answer.status != http.StatusOK {
-		return answer
-	}
+	answer := call(t, admin, "PUT", "/api/v1/policy?replaces="+before.str("version"), document).want(t, http.StatusOK)
 	t.Cleanup(func() {
 		r := send(t, admin.token(), "PUT", "/api/v1/policy?replaces="+answer.str("version"), before.str("document"))
 		if r.status != http.StatusOK {
 			t.Errorf("restore the policy: %d %s", r.status, r.body)
 		}
 	})
-	return answer
 }

@@ -218,7 +218,7 @@ func firstWorker(ctx context.Context, tx pgx.Tx, keysDir, name, tokenFile string
 	if err != nil {
 		return component.Token{}, fmt.Errorf("%s: %w", current.Name(), err)
 	}
-	_, token, err := component.AddWorker(ctx, tx, name, p.Scanners.Required, pki.Fingerprint(ca.Certificate), by)
+	_, token, err := component.AddWorker(ctx, tx, name, p.Scanners(), pki.Fingerprint(ca.Certificate), by)
 	if err != nil {
 		return component.Token{}, fmt.Errorf("--worker %s: %w", name, err)
 	}

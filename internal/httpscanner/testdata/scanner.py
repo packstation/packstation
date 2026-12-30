@@ -35,7 +35,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/v1/version":
             return self.respond(404, {"error": "not found"})
-        # Without signature_time: the policy needs maxSignatureAge: ignore.
+        # Without signature_time: the policy needs maxSignatureAge: any.
         self.respond(200, {"engine_version": "example"})
 
     def do_POST(self):

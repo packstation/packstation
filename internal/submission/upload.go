@@ -172,7 +172,7 @@ func addScans(ctx context.Context, tx pgx.Tx, submission string) error {
 	if err != nil {
 		return err
 	}
-	return queue.AddScans(ctx, tx, submission, p.Scanners.Required)
+	return queue.AddScans(ctx, tx, submission, p.Scanners())
 }
 
 // wasStored reports whether the database has the object. With an error, that is not known: a file without a record is

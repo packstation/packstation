@@ -260,7 +260,7 @@ func (m *Releases) dropScans(ctx context.Context) (int, error) {
 		if err != nil {
 			return nil, err
 		}
-		return p.Scanners.Required, nil
+		return p.Scanners(), nil
 	}
 	now, err := required(policy.Current(ctx, m.DB))
 	if err != nil {

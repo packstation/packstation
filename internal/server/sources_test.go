@@ -94,7 +94,7 @@ func TestReleaseAfterAnotherProvider(t *testing.T) {
 // No rule releases such a file.
 func TestNoAutomaticReleaseAfterAnotherProvider(t *testing.T) {
 	s := newScanning(t)
-	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, uploaderGroups: [staff], audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1))
+	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, from: {groups: [staff]}, to: {groups: [staff], users: true, destinations: [central]}, action: release}]\ndefault:", 1))
 	id := s.stored()
 	s.replaced(s.user("ada:staff"))
 	s.scan("CLEAN")
@@ -114,7 +114,7 @@ func TestNoAutomaticReleaseAfterAnotherProvider(t *testing.T) {
 func TestNoAutomaticReleaseForEveryone(t *testing.T) {
 	s := newScanning(t)
 	rules := func(uploaders string) string {
-		return strings.Replace(byHand, "default:", "rules: [{name: fast, "+uploaders+"audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1)
+		return strings.Replace(byHand, "default:", "rules: [{name: fast, "+uploaders+"to: {groups: [staff], users: true, destinations: [central]}, action: release}]\ndefault:", 1)
 	}
 	s.policy(rules(""))
 	upload := func() string {
@@ -144,7 +144,7 @@ func TestNoAutomaticReleaseForEveryone(t *testing.T) {
 	s.exec("UPDATE sources SET claim = NULL WHERE issuer = 'second'")
 	several(true)
 	waits("the second provider is turned off")
-	s.policy(rules("uploaderGroups: [staff], "))
+	s.policy(rules("from: {groups: [staff]}, "))
 	if got := s.state(upload()); got != "RELEASING" {
 		t.Errorf("a rule for a group: %s", got)
 	}
@@ -153,7 +153,7 @@ func TestNoAutomaticReleaseForEveryone(t *testing.T) {
 // Who only retries a release has not decided about it. A rule has not decided about such a file either, but a person has.
 func TestRetryAfterAnotherProvider(t *testing.T) {
 	s := newScanning(t)
-	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, audienceGroups: [staff], users: true, destinations: [central], release: automatic}]\ndefault:", 1))
+	s.policy(strings.Replace(byHand, "default:", "rules: [{name: fast, to: {groups: [staff], users: true, destinations: [central]}, action: release}]\ndefault:", 1))
 	byRule, byPerson := s.stored(), s.stored()
 	s.scan("CLEAN")
 	s.scan("CLEAN")

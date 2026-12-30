@@ -39,7 +39,7 @@ These rules keep the result safe:
 - **Read the whole file before you respond,** also if you already know the result. Otherwise the worker usually loses the connection before it gets your response.
 - **Return an error if the scan fails,** for example `500`. The worker tries again. While your scanner loads or is busy, return `503`. If it has a time limit of its own and reaches it, return `504`. If you use a reverse proxy in front of it, its time limit must be longer than your longest scan.
 - **Change the versions only when the scanner or its signatures change.** The worker tests the scanner again after each change.
-- **Return the real time of your signatures.** Without `signature_time`, set `maxSignatureAge` to `ignore` in the policy.
+- **Return the real time of your signatures.** Without `signature_time`, set `maxSignatureAge` to `any` in the policy.
 
 ## Try the service
 
@@ -79,19 +79,23 @@ The results must be `CLEAN`, `MALICIOUS` and `UNKNOWN`.
 
     ```yaml
     scanners:
-      required: [clamav, acme]
-      maxEvidenceAge: 72h
-      maxSignatureAge:
-        clamav: 48h
-        acme: 48h
+      clamav:
+        maxSignatureAge: 2d
+        maxResultAge: 3d
+        suspicious: deny
+        unknown: deny
+      acme:
+        maxSignatureAge: 2d
+        maxResultAge: 3d
+        suspicious: deny
+        unknown: deny
     ```
 
 If one of the parts is missing:
 
 | Missing | Effect |
 |---|---|
-| The scanner in `scanners.required` | It gets no files. Packstation releases files without its result. |
-| The scanner in `maxSignatureAge` | You can't save the policy |
+| The scanner in the policy | It gets no files. Packstation releases files without its result. |
 | A worker for the scanner | Files stay in quarantine until there is one |
 
 ## Start it with Compose
@@ -140,7 +144,7 @@ When your scanner returns `MALICIOUS` or `504` for a file and the last test is m
 > [!NOTE]
 > If your scanner sends alerts, exclude these files. The EICAR test file arrives at least once an hour, and this is not an attack.
 
-The tests show that the connection works and that the scanner reports what it can't read. They don't show how much malware it finds, or whether it scans files above 101 MB completely. If you are not sure about your scanner, require ClamAV too, or set `default: approval` in the policy.
+The tests show that the connection works and that the scanner reports what it can't read. They don't show how much malware it finds, or whether it scans files above 101 MB completely. If you are not sure about your scanner, require ClamAV too, or set `default: review` in the policy.
 
 ## Protect the scanner
 

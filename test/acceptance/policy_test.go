@@ -7,11 +7,11 @@ import (
 	"time"
 )
 
-// What an automatic rule does not list needs a person.
+// What a rule that releases does not list needs a person.
 func TestAnAutomaticRuleCoversOnlyWhatItLists(t *testing.T) {
 	staff, stranger := newPerson(t, "submitter"), newPerson(t, "submitter")
-	setPolicy(t, policyHead+"rules:\n  - name: staff\n    uploaderGroups: ["+staff.groups[0]+"]\n    audienceGroups: [everyone]\n"+
-		"    destinations: [central]\n    release: automatic\ndefault: approval\n")
+	setPolicy(t, policyHead+"rules:\n  - name: staff\n    from:\n      groups: ["+staff.groups[0]+"]\n"+
+		"    to:\n      groups: [everyone]\n      destinations: [central]\n    action: release\ndefault: review\n")
 	for _, c := range []struct {
 		what  string
 		by    person
@@ -54,7 +54,7 @@ func TestANewPolicyDoesNotBringBackARejectedFile(t *testing.T) {
 	reach(t, releaser, rejected, "REJECTED")
 	waiting := upload(t, uploader, content(verdictClean))
 	before := reach(t, releaser, waiting, "PENDING_RELEASE").str("evaluation.id")
-	setPolicy(t, strings.Replace(policyHead, "suspicious: deny", "suspicious: review", 1)+"default: approval\n")
+	setPolicy(t, strings.Replace(policyHead, "suspicious: deny", "suspicious: review", 1)+"default: review\n")
 	eventually(t, "waiting files are evaluated again", func() bool {
 		return reach(t, releaser, waiting, "PENDING_RELEASE").str("evaluation.id") != before
 	})
@@ -63,11 +63,8 @@ func TestANewPolicyDoesNotBringBackARejectedFile(t *testing.T) {
 }
 
 func TestAFileWaitsForEveryRequiredScanner(t *testing.T) {
-	r := trySetPolicy(t, strings.Replace(policyHead, "[clamav]", "[clamav, second]", 1)+"default: approval\n")
-	if r.status == http.StatusUnprocessableEntity {
-		return // refusing a scanner that does not exist is fine too
-	}
-	r.want(t, http.StatusOK)
+	second := "  second:\n    maxSignatureAge: any\n    maxResultAge: 3d\n    suspicious: deny\n    unknown: deny\n" // no worker has it
+	setPolicy(t, strings.Replace(policyHead, "expireAfter", second+"expireAfter", 1)+"default: review\n")
 	id := upload(t, newPerson(t, "submitter"), content(verdictClean))
 	time.Sleep(time.Second) // longer than the first scanner needs
 	if s := call(t, admin, "GET", "/api/v1/submissions/"+id, nil).str("state"); s == "PENDING_RELEASE" || s == "RELEASED" {
@@ -81,19 +78,51 @@ func TestOnlyAValidPolicyOnTopOfTheCurrentOneIsSaved(t *testing.T) {
 		return call(t, admin, "GET", "/api/v1/policy", nil).want(t, http.StatusOK).str("version")
 	}
 	old := version()
-	setPolicy(t, policyHead+"default: approval\n")
+	setPolicy(t, policyHead+"default: review\n")
 	current := version()
 	good := policyHead + "default: deny\n"
+	preview := func(document string) reply { return call(t, admin, "POST", "/api/v1/policy/preview", document) }
+	head := func(from, to string) string {
+		if !strings.Contains(policyHead, from) {
+			t.Fatalf("the policy has no %q", from)
+		}
+		return strings.Replace(policyHead, from, to, 1) + "default: review\n"
+	}
+	rule := func(lines string) string {
+		return policyHead + "rules:\n  - name: a\n    " + lines + "\ndefault: review\n"
+	}
 
 	call(t, admin, "PUT", "/api/v1/policy?replaces="+old, good).want(t, http.StatusConflict, "policy_outdated")
-	call(t, admin, "POST", "/api/v1/policy/preview", good).want(t, http.StatusOK)
+	// Each of these is one change away from a mistake below, so that the change is the reason for the error.
+	for _, document := range []string{
+		good, rule("to: {groups: [external]}\n    action: deny"), rule("action: deny"),
+		rule("from: {groups: [staff]}\n    to: {groups: [everyone], destinations: [central]}\n    action: release"),
+	} {
+		preview(document).want(t, http.StatusOK)
+	}
 	for what, document := range map[string]string{
-		"nothing": "\n", "not YAML": "default: [", "an automatic default": policyHead + "default: automatic\n",
-		"suspicious files without a person": strings.Replace(policyHead, "suspicious: deny", "suspicious: automatic", 1) + "default: approval\n",
-		"unknown files without a person":    strings.Replace(policyHead, "unknown: deny", "unknown: automatic", 1) + "default: approval\n",
-		"a misspelled setting":              policyHead + "default: approval\nruels: []\n",
-		"a misspelled setting in a rule":    policyHead + "rules:\n  - name: a\n    audienceGroup: [external]\n    release: deny\ndefault: approval\n",
-		"no scanner":                        strings.Replace(policyHead, "[clamav]", "[]", 1) + "default: approval\n",
+		"nothing": "\n", "not YAML": "default: [", "a default that releases": policyHead + "default: release\n",
+		"suspicious files without a person": head("suspicious: deny", "suspicious: release"),
+		"unknown files without a person":    head("unknown: deny", "unknown: release"),
+		"a misspelled setting":              policyHead + "default: review\nruels: []\n",
+		"a misspelled setting in a scanner": head("unknown: deny", "unknown: deny\n    unknownn: deny"),
+		"a misspelled setting in a rule":    rule("to: {group: [external]}\n    action: deny"),
+		"no scanner":                        "scanners: {}\nexpireAfter: 1d\ndefault: review\n",
+		"a scanner without settings":        "scanners:\n  clamav:\nexpireAfter: 1d\ndefault: review\n",
+		"no setting for unknown files":      head("    unknown: deny\n", ""),
+		"no age of signatures":              head("    maxSignatureAge: 2d\n", ""),
+		"signatures of at most 0 days":      head("maxSignatureAge: 2d", "maxSignatureAge: 0d"),
+		"an empty age of signatures":        head("maxSignatureAge: 2d", "maxSignatureAge:"),
+		"days and hours together":           head("maxResultAge: 3d", "maxResultAge: 1d12h"),
+		"more days than a time can have":    head("maxResultAge: 3d", "maxResultAge: 213505d"), // 24 hours, if it is multiplied first
+		// They look like a limit, but would count for every upload or for every recipient.
+		"an empty from":                    rule("from: {}\n    to: {groups: [everyone], destinations: [central]}\n    action: release"),
+		"a from without groups":            rule("from: {groups: []}\n    to: {groups: [everyone], destinations: [central]}\n    action: release"),
+		"an empty to":                      rule("to: {}\n    action: deny"),
+		"a to that names nobody":           rule("to: {uploader: false}\n    action: deny"),
+		"a release without a to":           rule("from: {groups: [staff]}\n    action: release"),
+		"a release without a destination":  rule("from: {groups: [staff]}\n    to: {groups: [everyone]}\n    action: release"),
+		"a release without any recipients": rule("from: {groups: [staff]}\n    to: {destinations: [central]}\n    action: release"),
 	} {
 		if r := call(t, admin, "PUT", "/api/v1/policy?replaces="+current, document); r.status != http.StatusUnprocessableEntity && r.status != http.StatusBadRequest {
 			t.Errorf("a policy with %s: got %d, want 400 or 422", what, r.status)

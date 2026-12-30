@@ -16,8 +16,8 @@ const (
 	readPolicy   = "GET /api/v1/policy"
 	previewIt    = "POST /api/v1/policy/preview"
 	savePolicy   = "PUT /api/v1/policy"
-	first17      = "suspicious: deny\ndefault: approval\n"
-	draft18      = "suspicious: review\ndefault: approval\n"
+	first17      = "suspicious: deny\ndefault: review\n"
+	draft18      = "suspicious: review\ndefault: review\n"
 	harmless     = `200 {"outcomes":{"ALLOW_AUTOMATIC":0,"REQUIRE_APPROVAL":38,"DENY":0,"INDETERMINATE":9},"scan_again":6}`
 	rejectsThree = `200 {"outcomes":{"ALLOW_AUTOMATIC":1,"REQUIRE_APPROVAL":38,"DENY":3,"INDETERMINATE":0},"scan_again":0}`
 )
@@ -42,7 +42,7 @@ func TestShowPolicy(t *testing.T) {
 		answer    string
 		want, not []string
 	}{
-		"idle":              {inForce(t, "policy-17", first17+"# \u202e", byElif, idle), []string{"Change the policy policy-17, saved by Elif on 27 Dec 2026, 09:30 CET suspicious: deny default: approval # [U&#43;202E] Policy does not look"}, []string{"Waiting files"}},
+		"idle":              {inForce(t, "policy-17", first17+"# \u202e", byElif, idle), []string{"Change the policy policy-17, saved by Elif on 27 Dec 2026, 09:30 CET suspicious: deny default: review # [U&#43;202E] Policy does not look"}, []string{"Waiting files"}},
 		"from installation": {inForce(t, "policy-1", first17, "null", idle), []string{"policy-1, from the installation"}, []string{"saved"}},
 		"after a restore":   {inForce(t, "policy-2001", first17, "null", idle), []string{"policy-2001, saved on 27 Dec 2026, 09:30"}, []string{"installation"}},
 		"at work":           {inForce(t, "policy-18", first17, byElif, `,"files_to_evaluate":1240,"files_to_scan":86`), []string{"Waiting files Still to check with policy-18 Cannot be released before that 1240 Wait for a new scan After all new uploads 86"}, nil},
@@ -213,7 +213,7 @@ func TestPolicyWithUnknownGroups(t *testing.T) {
 
 // The second admin must see what the first one has changed, and can never replace it with one click.
 func TestTwoAdminsChangeThePolicy(t *testing.T) {
-	const edit, theirs = "/policy/edit", "suspicious: deny\ndefault: approval\nexpireAfter: 12h\n"
+	const edit, theirs = "/policy/edit", "suspicious: deny\ndefault: review\nexpireAfter: 12h\n"
 	answers := map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle), previewIt: harmless, savePolicy: "200 {}"}
 	h, f, _ := newUI(t, answers)
 	page := send(h, edit, pressed(ask(h, "GET", edit), "preview", draft18))
@@ -297,12 +297,12 @@ func TestPolicyFromWindows(t *testing.T) {
 }
 
 func TestPolicyMistakes(t *testing.T) {
-	const document = "rules:\n  - name: never\n    release: deny\n  - name: builds\n    release: automatic\n"
+	const document = "rules:\n  - name: never\n    action: deny\n  - name: builds\n    action: release\n"
 	answers := map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle),
-		previewIt: `422 {"code":"invalid","message":"x","fields":[{"field":"suspicious","message":"Set deny or review."},{"field":"rules[1].destinations","message":"Name one."},{"field":"rules[7].name","message":"No."},{"field":"","message":"line 3: <b>"}]}`}
+		previewIt: `422 {"code":"invalid","message":"x","fields":[{"field":"suspicious","message":"Set deny or review."},{"field":"rules[1].to.destinations","message":"Name one."},{"field":"rules[7].name","message":"No."},{"field":"","message":"line 3: <b>"}]}`}
 	h, _, _ := newUI(t, answers)
 	w := send(h, "/policy/edit", pressed(ask(h, "GET", "/policy/edit"), "preview", document))
-	has(t, "mistakes", text(w), "This policy has mistakes suspicious : Set deny or review. rules[1].destinations in builds: Name one. rules[7].name : No. line 3: &lt;b&gt; Draft to replace")
+	has(t, "mistakes", text(w), "This policy has mistakes suspicious : Set deny or review. rules[1].to.destinations in builds: Name one. rules[7].name : No. line 3: &lt;b&gt; Draft to replace")
 	has(t, "mistakes", w.Body.String(), `aria-invalid="true" aria-describedby="mistakes"`)
 	hasNot(t, "mistakes", text(w), "Save as")
 	if w.Code != http.StatusUnprocessableEntity {
