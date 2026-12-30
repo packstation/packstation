@@ -148,6 +148,7 @@ Your scanner opens files from users you may not trust. An attacker who takes it 
 
 - **Network:** the connection has no password and no encryption. Run the scanner next to its worker, in a network that only the worker can reach. For a scanner on another host, run the worker there too.
 - **Container:** run it without root and capabilities, with a read-only file system and limits for memory and processes.
+- **Temporary files:** delete the copy of a file after each scan, also if the scan fails, and empty `/tmp` when the scanner starts. In the examples for Compose and Podman, `/tmp` is a volume, so files stay there after a crash.
 - **Internet:** don't give it access. If it needs updates, download them in another container.
 - **Cloud scanners:** a service on the internet receives the content of files in quarantine. Check that you are allowed to send them there.
 
