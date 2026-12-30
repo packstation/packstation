@@ -78,6 +78,12 @@ On a new host, first copy the backup of `site` and the `deploy` of the same vers
     docker compose exec -T database pg_restore --exit-on-error -d packstation < packstation.dump
     ```
 
+    Update the statistics of the database, which are not in the backup. Otherwise, lists can be slow at first:
+
+    ```bash
+    docker compose exec -T database psql -d packstation -c 'VACUUM ANALYZE'
+    ```
+
     Restore the other volumes too. Use the newest copy of the two keys. This command copies `keys` into its volume and sets the owner. With `podman kube play`, the volume is `packstation-keys`:
 
     ```bash
@@ -161,7 +167,7 @@ Packstation treats a dump and restore for a new server or a new major version of
 docker compose run --rm central restored --moved
 ```
 
-This doesn't invalidate or stop anything, and restore mode stays off. You don't need to run a command when a standby takes over.
+This doesn't invalidate or stop anything, and restore mode stays off. After `pg_upgrade`, also run `VACUUM ANALYZE` as in step 1. You don't need to run a command when a standby takes over.
 
 ### Restore on Kubernetes
 
@@ -175,6 +181,12 @@ These steps restore Packstation in a new namespace. Use the versions of the char
     kubectl apply -f examples/postgres.yaml
     kubectl rollout status deployment/postgres
     kubectl exec -i deployment/postgres -- pg_restore --exit-on-error -U postgres -d packstation < packstation.dump
+    ```
+
+    Update the statistics of the database, which are not in the backup. Otherwise, lists can be slow at first:
+
+    ```bash
+    kubectl exec deployment/postgres -- psql -U postgres -d packstation -c 'VACUUM ANALYZE'
     ```
 
 3. **Install Packstation in restore mode.** The command `restored` runs instead of Packstation, which stays stopped:
