@@ -1,7 +1,7 @@
 name: Release
 
 # Started by hand on main. The commits since the last release decide the version; without a feature or a fix, nothing is
-# released.
+# released. A branch release/X.Y is only for a fix that cannot wait for main. Merge it back into main after its release.
 on:
   workflow_dispatch:
     inputs:
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   images:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -75,6 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: scripts/check-release-version.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -111,6 +112,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: scripts/check-release-version.sh
       # Runs privileged in this job: pinned by digest. Containerfile compiles for both platforms on this one, so no
@@ -146,6 +148,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
           sparse-checkout: scripts/check-release-version.sh
           sparse-checkout-cone-mode: false
