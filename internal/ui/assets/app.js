@@ -371,7 +371,7 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
       const answer = await fetch(`/access/find?${new URLSearchParams({ in: finds, q })}`, { cache: 'no-store' });
       const html = await answer.text();
       if (mine !== asked) return; // somebody has typed on
-      if (!answer.ok) throw new Error(String(answer.status));
+      if (!answer.ok || answer.redirected) throw new Error(String(answer.status)); // redirected: to the sign-in page
       const kept = active()?.dataset.value; // marked with the arrows while Enter searched for the same text again
       list.innerHTML = html; old = false;
       wait(false);
