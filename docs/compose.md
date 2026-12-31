@@ -8,7 +8,7 @@ You need:
 - With Podman, a normal user without root. Compose connects to the Podman socket of this user. To turn it on, run `systemctl --user enable --now podman.socket`.
 - 13 GB of memory, and 20 GB of disk space plus the space for the files.
 - A host name for Packstation, and a certificate for it.
-- The images of Packstation and [scanner-clamav](https://github.com/packstation/scanner-clamav). `make image` builds both, there are no published ones yet.
+- The images of Packstation and [scanner-clamav](https://github.com/packstation/scanner-clamav). For Packstation, run `make image`: there is no published image yet. Compose loads the one of scanner-clamav from `ghcr.io`.
 
 To run the worker on another host, leave it out here as described in [Add a worker](#add-a-worker), and follow [Worker on another host](#worker-on-another-host). This host then needs 4 GB of memory.
 
@@ -177,7 +177,7 @@ Then add `../deploy/compose/compose.worker.yaml` to `COMPOSE_FILE` in `.env`, as
     cd site
     ```
 
-3. Make the images of Packstation and scanner-clamav available on that host: use a registry, or copy them with `docker save` and `docker load`. With a registry, also set `SCANNER_CLAMAV_IMAGE` in `.env`.
+3. Make the image of Packstation available on that host: use a registry, or copy it with `docker save` and `docker load`. The other images come from `docker.io` and `ghcr.io`. If the host can't reach them, see [Closed networks](closed-networks.md#images).
 4. Change `.env`. The URL uses a host name or IP address of Central Packstation. The certificate doesn't need to include it:
 
     ```bash

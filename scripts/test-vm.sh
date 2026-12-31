@@ -121,7 +121,8 @@ echo "ok    the machine runs: $(vm '. /etc/os-release; echo "$PRETTY_NAME, $(pod
 
 # The guide, as a normal user
 tar -C "$dir" -c deploy site | vm tar -x
-podman save -m "$IMAGE" "$(scripts/image.sh scanner-clamav)" 2>/dev/null | vm 'podman load -q' >/dev/null
+# shellcheck disable=SC2086 # only with SCANNER_CLAMAV_DIR; the machine pulls the other images
+podman save -m "$IMAGE" $scanner_clamav 2>/dev/null | vm 'podman load -q' >/dev/null
 # shellcheck disable=SC2016 # for the shell in the machine
 vm 'systemctl --user enable podman-restart.service && sudo loginctl enable-linger "$USER"' </dev/null 2>/dev/null
 if [ "$mode" = compose ]; then

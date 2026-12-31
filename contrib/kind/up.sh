@@ -36,9 +36,9 @@ else
   "$ENGINE" tag localhost/packstation:kind "$image"
   echo "$image" >>"$state/images"
 fi
-# The worker needs it too.
-BUILDX_NO_DEFAULT_ATTESTATIONS=1 ENGINE=$ENGINE "$repo/scripts/scanner-clamav.sh" || die "the build of scanner-clamav failed"
-scanner_clamav=$("$repo/scripts/image.sh" scanner-clamav)
+scanner_clamav=$("$repo/scripts/image.sh" scanner-clamav) # for the worker
+scanner_tag=${scanner_clamav%@*} scanner_digest=
+[ "$scanner_tag" = "$scanner_clamav" ] || scanner_digest=${scanner_clamav#*@}
 
 say "cluster"
 if exists; then
@@ -64,6 +64,7 @@ for i in $(seq 90); do kubectl get --raw /readyz >/dev/null 2>&1 && break; sleep
 
 # The node pulls all images that are not on this computer.
 for local in "$image" "$scanner_clamav"; do
+  [ "$local" = "${local%@*}" ] || continue # with a digest, the node only takes it from its registry
   "$ENGINE" image inspect "$local" >/dev/null 2>&1 || continue
   "$ENGINE" save "$local" -o "$tmp/image.tar"
   kind load image-archive "$tmp/image.tar" --name "$CLUSTER" || die "kind could not load $local"
@@ -191,7 +192,8 @@ if ! kubectl -n packstation-worker get secret packstation-join-token >/dev/null 
 fi
 helm upgrade --install packstation-worker "$charts/charts/packstation-worker" -n packstation-worker -f "$here/values-worker.yaml" \
   --set image.repository="${image%:*}" --set image.tag="${image##*:}" \
-  --set clamav.scannerImage.repository="${scanner_clamav%:*}" --set-string clamav.scannerImage.tag="${scanner_clamav##*:}" >/dev/null || die "helm could not install the worker"
+  --set clamav.scannerImage.repository="${scanner_tag%:*}" --set-string clamav.scannerImage.tag="${scanner_tag##*:}" \
+  --set clamav.scannerImage.digest="$scanner_digest" >/dev/null || die "helm could not install the worker"
 
 say "waiting for ClamAV, a few minutes the first time"
 wait_ready

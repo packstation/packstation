@@ -31,6 +31,7 @@ prepare() { # issuer
 uploads:
   minFreeBytes: 0
 TEXT
+  own_scanner_clamav
   export CURL_CA_BUNDLE=$PWD/secrets/tls/tls.crt SSL_CERT_FILE=$PWD/secrets/tls/tls.crt
   url=https://localhost:$port
 }
@@ -80,6 +81,10 @@ setting() { # name, value. Changes it in the file .env.
   sed -i "/^$1=/d" .env
   echo "$1=$2" >>.env
 }
+# From make with SCANNER_CLAMAV_DIR. It goes to .env, because Compose and play.sh would prefer a variable of the shell to a later change there.
+scanner_clamav=${SCANNER_CLAMAV_IMAGE:-}
+unset SCANNER_CLAMAV_IMAGE
+own_scanner_clamav() { [ -z "$scanner_clamav" ] || setting SCANNER_CLAMAV_IMAGE "$scanner_clamav"; }
 parts() { # central, worker or both: what Compose starts here
   local files=
   for part; do files+=../deploy/compose/compose.$part.yaml:; done

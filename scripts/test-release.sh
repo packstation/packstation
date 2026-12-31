@@ -65,12 +65,17 @@ echo "ok: a version that does not follow the last release is refused"
 
 images() { scripts/check-release-images.sh "$dir/deploy" >"$dir/log" 2>&1; }
 mkdir -p "$dir/deploy/compose"
-echo 'image: ${A:-ghcr.io/packstation/a:0.1.0}' >"$dir/deploy/compose/a.yaml"
-echo 'publicUrl: https://localhost:8443' >"$dir/deploy/b.yaml"
+own=ghcr.io/packstation/a:0.1.0 digest=sha256:$(printf '%064d' 1)
+echo "image: \${A:-$own@$digest}" >"$dir/deploy/compose/a.yaml"
+printf '%s\n' 'publicUrl: https://localhost:8443' 'image: ghcr.io/packstation/packstation:0.1.0' >"$dir/deploy/b.yaml"
 images || fail "published images are refused: $(cat "$dir/log")"
 echo 'image: ${A:-localhost/a:1}' >"$dir/deploy/compose/a.yaml"
 ! images || fail "an image from localhost is accepted"
 grep -q 'compose/a.yaml:1:.*localhost/a:1' "$dir/log" || fail "the message does not name the image: $(cat "$dir/log")"
+for wrong in "$own" "$own@sha256:SET-ON-RELEASE-DAY" "$own@${digest%1}" "${own}@${digest}0" "${own%:*}:latest" ghcr.io/packstation/packstation:latest; do
+  echo "image: \${A:-$wrong}" >"$dir/deploy/compose/a.yaml"
+  ! images || fail "$wrong is accepted"
+done
 mv "$dir/deploy" "$dir/away"; ! images || fail "a missing directory is accepted"
 job() { sed -n "/^  $1:/,/^  [a-z]*:/p" .github/workflows/release.yml; }
 job images | grep -q 'run: scripts/check-release-images.sh$' || fail "a release does not check the images"

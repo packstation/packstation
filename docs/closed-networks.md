@@ -18,10 +18,10 @@ Proxies with NTLM or Kerberos are not supported.
 The files in `deploy` pin each image by its digest. List the images in `site`:
 
 ```bash
-sed -n 's/^ *image: \(docker.*\)/\1/p' ../deploy/compose/*.yaml | sort -u
+grep -ohE '(docker|ghcr)\.io/[^ }]+@sha256:[0-9a-f]+' ../deploy/compose/*.yaml | sort -u
 ```
 
-The images of Packstation and [scanner-clamav](https://github.com/packstation/scanner-clamav) are not on Docker Hub. For Packstation, see [step 3 of the installation](compose.md#start-packstation). For scanner-clamav, `scripts/image.sh scanner-clamav` in the Packstation repository prints the image that `make image` builds. To load it from your registry, set `SCANNER_CLAMAV_IMAGE` in `site/.env`. Use a new tag for each version, or ClamAV keeps the old one until its next restart.
+The image of Packstation is not in this list, because you set it in `site/.env`. See [step 3 of the installation](compose.md#start-packstation).
 
 If your registry is not a mirror of Docker Hub, copy the images into it. Use the digest without the tag for the source, and `--all`. Without `--all`, the copy has another digest:
 
@@ -31,17 +31,21 @@ skopeo copy --all \
   docker://registry.example.org/docker-hub/library/nginx:1.31.11-alpine
 ```
 
-**With Podman,** use your registry instead of Docker Hub. Add this to `~/.config/containers/registries.conf.d/packstation.conf`:
+**With Podman,** use your registry instead of Docker Hub and `ghcr.io`. Add this to `~/.config/containers/registries.conf.d/packstation.conf`:
 
 ```toml
 [[registry]]
 prefix = "docker.io"
 location = "registry.example.org/docker-hub"
+
+[[registry]]
+prefix = "ghcr.io/packstation"
+location = "registry.example.org/ghcr/packstation"
 ```
 
 This works for Compose and `podman kube play`, and stays the same after an update. If the registry needs a login, run [`podman login`](https://docs.podman.io/en/latest/markdown/podman-login.1.html). If it has a certificate from a private CA, save the CA in [`certs.d`](https://docs.podman.io/en/latest/markdown/podman-login.1.html#cert-dir-path).
 
-**With Docker,** set [`registry-mirrors`](https://docs.docker.com/docker-hub/image-library/mirror/) if your registry is a mirror of Docker Hub. Otherwise change the images in `site/compose.yaml`. If the registry needs a login, run [`docker login`](https://docs.docker.com/reference/cli/docker/login/). For a private CA, see [the documentation of Docker](https://docs.docker.com/engine/security/certificates/).
+**With Docker,** set [`registry-mirrors`](https://docs.docker.com/docker-hub/image-library/mirror/) if your registry is a mirror of Docker Hub. Otherwise change the images in `site/compose.yaml`. For [scanner-clamav](https://github.com/packstation/scanner-clamav), set `SCANNER_CLAMAV_IMAGE` in `site/.env` in both cases, because it is not on Docker Hub. If the registry needs a login, run [`docker login`](https://docs.docker.com/reference/cli/docker/login/). For a private CA, see [the documentation of Docker](https://docs.docker.com/engine/security/certificates/).
 
 ```yaml
 services:
@@ -53,6 +57,10 @@ services:
     image: registry.example.org/docker-hub/clamav/clamav@sha256:...
   signatures:
     image: registry.example.org/docker-hub/clamav/clamav@sha256:...
+```
+
+```bash
+SCANNER_CLAMAV_IMAGE=registry.example.org/ghcr/packstation/scanner-clamav@sha256:...
 ```
 
 Name only the services that run on this host. After each [update](update.md), compare the digests with the ones in `deploy/compose`. Otherwise you keep the old versions.

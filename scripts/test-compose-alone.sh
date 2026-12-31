@@ -51,6 +51,7 @@ for n in 1 2; do
   cd site
   chmod 700 secrets
   parts worker
+  own_scanner_clamav
   setting COMPOSE_PROJECT_NAME "$name-worker-$n"
   setting PACKSTATION_IMAGE "$IMAGE"
   setting PACKSTATION_CENTRAL_URL "https://$central_name:$worker_port"
