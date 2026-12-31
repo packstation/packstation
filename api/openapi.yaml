@@ -11,7 +11,7 @@ info:
 
     Automation can also use the token of a service account, which starts with `pks_`.
 
-    **Browser.** Open `/sign-in` to sign in at the identity provider. The browser gets a session cookie, which works in place of a token. If a request has an `Authorization` header, the cookie is ignored. A change with the cookie must come from Packstation's own pages: the browser has to send `Sec-Fetch-Site` or `Origin`, otherwise the answer is `403` with `cross_site`. A session ends after a time without requests. Send `X-Packstation-Background: true` with a request that a page makes by itself, so that it does not count.
+    **Browser.** Open `/sign-in` to sign in at the identity provider. The browser gets a session cookie, which works in place of a token. If a request has an `Authorization` header, the cookie is ignored. A change with the cookie must come from Packstation's own pages: the browser has to send `Sec-Fetch-Site` or `Origin`, otherwise the answer is `403` with `cross_site`. A session ends after a time without requests. Send `X-Packstation-Background: true` with a request that a page makes by itself, so that it doesn't extend the session.
 
     **Lists** return `items` and `next_cursor`. To get the next page, repeat the request with `cursor` set to that value. The last page has `next_cursor: null`.
 
@@ -504,7 +504,7 @@ paths:
                             - type: object
                               required: [same_name]
                               properties:
-                                same_name: {type: boolean, description: "`true`: another user has the same `name` and `source`, and the `username` of this user is missing or the same. Ask the user which one is right. Blocked users don't count."}
+                                same_name: {type: boolean, description: "`true`: another user has the same `name` and `source`, and the `username` of this user is missing or the same. Ask the user which one is right. Blocked users are ignored."}
                   next_cursor: {$ref: "#/components/schemas/NextCursor"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
@@ -865,7 +865,7 @@ paths:
       operationId: testDirectory
       summary: Test the LDAP directory with a username
       description: |
-        Shows what a sign-in with this username would find: the entry, the groups with their roles, and everything that stops the sign-in. It sends no password, and it doesn't count as a sign-in.
+        Shows what a sign-in with this username would find: the entry, the groups with their roles, and everything that stops the sign-in. It sends no password, and it isn't a sign-in.
 
         `invalid` for `username`: the directory has no such user, several entries have this username, or the search account can't read an attribute it needs. `not_found` if there is no directory, `unavailable` if it doesn't answer.
 
@@ -1282,7 +1282,7 @@ paths:
 
         It is also the case after the address of the provider was changed, until one of its earlier users signs in. Confirm the account if none of them comes back. Files uploaded before the confirmation then stay restricted until one of them signs in.
 
-        Until the confirmation, every upload of the account counts as an own upload of every user: a release requires `submissions:release-own`, and the policy doesn't release it automatically. After a replacement, this doesn't change for files uploaded before the confirmation.
+        Until the confirmation, every upload of the account is treated as an own upload of every user: a release requires `submissions:release-own`, and the policy doesn't release it automatically. After a replacement, this doesn't change for files uploaded before the confirmation.
 
         Changing the account doesn't confirm it. If `waiting_for_confirmation` is `false`, the request changes nothing.
       x-permission: access:manage
@@ -1818,8 +1818,8 @@ paths:
         - name: include_own
           in: query
           description: >-
-            With `true`, also submissions that you cannot release: those that `releasable` leaves out only because they count as
-            your own upload, and everything you have uploaded yourself, if you can read it. Needs `releasable=true`. See
+            With `true`, also submissions that you cannot release: those that `releasable` leaves out only because they are treated
+            as your own upload, and everything you have uploaded yourself, if you can read it. Needs `releasable=true`. See
             `own_upload` in each submission: `false`: you can release it. `true`: only with `submissions:release-own`, and
             `own_upload_reason` says why. Left out: your roles don't let you release it.
           schema: {type: boolean, default: false}
@@ -1876,8 +1876,8 @@ paths:
         - name: include_own
           in: query
           description: >-
-            With `true`, also submissions that you cannot release: those that `releasable` leaves out only because they count as
-            your own upload, and everything you have uploaded yourself, if you can read it. Needs `releasable=true`. See
+            With `true`, also submissions that you cannot release: those that `releasable` leaves out only because they are treated
+            as your own upload, and everything you have uploaded yourself, if you can read it. Needs `releasable=true`. See
             `own_upload` in each submission: `false`: you can release it. `true`: only with `submissions:release-own`, and
             `own_upload_reason` says why. Left out: your roles don't let you release it.
           schema: {type: boolean, default: false}
@@ -2428,7 +2428,7 @@ paths:
                 properties:
                   confirmed: {type: integer, minimum: 0}
                   missing: {type: integer, minimum: 0, description: The file is not in the release store. The release can only be revoked.}
-                  own: {type: integer, minimum: 0, description: "Files that count as your own uploads, if you do not have `submissions:release-own`, and releases that name you as a user if the policy does not let you release to yourself"}
+                  own: {type: integer, minimum: 0, description: "Files that are treated as your own uploads, if you do not have `submissions:release-own`, and releases that name you as a user if the policy does not let you release to yourself"}
               example: {confirmed: 12, missing: 1, own: 0}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
@@ -3028,7 +3028,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Forbidden:
-      description: "`forbidden`: you can see it, but don't have permission for this action. `own_upload`: the file counts as your own upload, see `own_upload_reason` of the submission. `automatic_release`: the policy has a rule with `action: release`, and you don't have `policy:automatic-release`. `cross_site`: a change with a session cookie that did not come from Packstation's own pages."
+      description: "`forbidden`: you can see it, but don't have permission for this action. `own_upload`: the file is treated as your own upload, see `own_upload_reason` of the submission. `automatic_release`: the policy has a rule with `action: release`, and you don't have `policy:automatic-release`. `cross_site`: a change with a session cookie that did not come from Packstation's own pages."
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -3052,7 +3052,7 @@ components:
             outdated: {$ref: "#/components/examples/ErrorEvaluationOutdated"}
             limitReached: {$ref: "#/components/examples/ErrorLimitReached"}
     Invalid:
-      description: "`invalid`: `fields` names each problem. `digest_mismatch`: the bytes differ from the expected SHA-256. `policy_denied`: `rule` is the policy rule, and `fields` names each denied part as you sent it: `audience.groups[0]`, `audience.users[0]` or `audience.uploader`. It names only `audience` if the policy denies the combination and none of its parts. `release_to_self`: the policy doesn't let you release a file to yourself, and `fields` names each recipient that counts as you."
+      description: "`invalid`: `fields` names each problem. `digest_mismatch`: the bytes differ from the expected SHA-256. `policy_denied`: `rule` is the policy rule, and `fields` names each denied part as you sent it: `audience.groups[0]`, `audience.users[0]` or `audience.uploader`. It names only `audience` if the policy denies the combination and none of its parts. `release_to_self`: the policy doesn't let you release a file to yourself, and `fields` names each recipient that is you or belongs to you."
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -3120,7 +3120,7 @@ components:
           type: string
           enum: [directory, packstation]
           description: |
-            - `directory`: the identity provider decides who is a member
+            - `directory`: the members come from the identity provider
             - `packstation`: the members are managed in Packstation. The name starts with `local:`. All users are members of `local:everyone`, except for those of an identity provider with `everyone: false`.
     GroupMemberId: {type: string, pattern: "^mbr_[A-Za-z0-9]+$", examples: [mbr_4Hs9bN2kRt7Y]}
     GroupMember:
@@ -3356,7 +3356,7 @@ components:
       description: "1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`. It cannot be changed or used again."
       examples: [jane]
     LocalUserName: {type: string, minLength: 1, maxLength: 255, description: Display name. It is not unique., examples: [Jane Example]}
-    LocalUserEmail: {type: string, minLength: 3, maxLength: 255, description: "Accounts with the same address count as one person for own uploads. Packstation sends no email.", examples: [jane@example.org]}
+    LocalUserEmail: {type: string, minLength: 3, maxLength: 255, description: "Accounts with the same address are treated as the same person for own uploads. Packstation sends no email.", examples: [jane@example.org]}
     SetupCodeValue:
       type: string
       minLength: 28
@@ -3539,7 +3539,7 @@ components:
           type: array
           description: Your groups, from the sign-in and from Packstation. Groups of the LDAP directory are only here if an admin has added them.
           items: {$ref: "#/components/schemas/Group"}
-        other_groups: {type: integer, minimum: 0, description: Number of your groups in the LDAP directory that no admin has added. They count for your rights too.}
+        other_groups: {type: integer, minimum: 0, description: Number of your groups in the LDAP directory that no admin has added. You get their rights too.}
         permissions:
           type: array
           description: What your roles allow. Without any you can still find and download releases for you.
@@ -3646,7 +3646,7 @@ components:
         email: {type: [string, "null"]}
         earlier_emails:
           type: array
-          description: Every other email address the user has had here, in lower case. They still count for own uploads.
+          description: Every other email address the user has had here, in lower case. They are still used to find own uploads.
           items: {type: string}
         last_used_at: {$ref: "#/components/schemas/LastUsedAt"}
         other_accounts: {$ref: "#/components/schemas/OtherAccounts"}
@@ -3696,11 +3696,11 @@ components:
     Limits:
       type: array
       description: |
-        For which files the permissions count. Empty if there is no limit.
+        The files that the permissions are limited to. Empty if there is no limit.
 
         - A permission that is in no entry has no limit.
         - If a permission is in several entries, a file only has to match one of them.
-        - `submissions:release-own` and `releases:confirm-all` only count for files for which `submissions:release` counts too.
+        - `submissions:release-own` and `releases:confirm-all` only work for files that `submissions:release` covers too.
         - An entry can get more fields in a later version. Each of them limits the entry further, so expect that a user can do less if you find an unknown field.
       items:
         type: object
@@ -3806,7 +3806,7 @@ components:
               items: {$ref: "#/components/schemas/Grant"}
             other_accounts: {$ref: "#/components/schemas/OtherAccounts"}
             more_accounts: {$ref: "#/components/schemas/MoreAccounts"}
-    LastUsedAt: {type: [string, "null"], format: date-time, description: "Time of the last request, accurate to about a minute. Background requests of an open page don't count. `null` if there was no request yet."}
+    LastUsedAt: {type: [string, "null"], format: date-time, description: "Time of the last request, accurate to about a minute. Background requests of an open page are ignored. `null` if there was no request yet."}
     BlockedFor:
       description: The user was blocked automatically because this account was blocked and has the same email address. An admin can undo it. `null` for every other block.
       oneOf:
@@ -3816,7 +3816,7 @@ components:
     OtherAccounts:
       type: array
       maxItems: 20
-      description: Other accounts that have or had one of the email addresses of this user. For own uploads, they count as the same person.
+      description: Other accounts that have or had one of the email addresses of this user. For own uploads, they are treated as the same person.
       items: {$ref: "#/components/schemas/User"}
     MoreAccounts: {type: boolean, description: "`true`: there are more of these accounts than `other_accounts` shows"}
 
@@ -3947,7 +3947,7 @@ components:
             email: {type: [string, "null"], description: To ask the uploader about the file. `null` if their token had none. Only with `submissions:read`.}
         uploader_groups:
           type: array
-          description: The uploader's groups at the time of the upload. Policy decides by them.
+          description: The uploader's groups at the time of the upload. The policy uses them.
           items: {$ref: "#/components/schemas/Group"}
         object:
           description: The uploaded bytes; `null` until the upload is complete
@@ -3982,7 +3982,7 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Authorization"
             - type: "null"
-        own_upload: {type: boolean, description: "Whether this counts as your own upload: you need `submissions:release-own` to release it. Also `true` if an account with the same email address uploaded it, or a service account you are or were responsible for, or could be responsible for if your token has no groups claim. Only with `submissions:release` for this file."}
+        own_upload: {type: boolean, description: "Whether this is treated as your own upload: you need `submissions:release-own` to release it. Also `true` if an account with the same email address uploaded it, or a service account you are or were responsible for, or could be responsible for if your token has no groups claim. Only with `submissions:release` for this file."}
         own_upload_reason:
           type: string
           description: |
@@ -3990,8 +3990,8 @@ components:
 
             - `account`: it was uploaded with your account or a service account you are or were responsible for.
             - `same_address`: it was uploaded with an account that has or had the same email address as your account, or with a service account that such an account is or was responsible for.
-            - `source_not_in_use`: the uploader, or a user or group responsible for the service account, belongs to an identity provider that isn't configured any more, or hasn't signed in since the address of the provider was changed. Such a file counts as an own upload of every user.
-            - `service_account_not_confirmed`: the service account wasn't confirmed when the file was uploaded, see `confirmServiceAccount`. Such a file counts as an own upload of every user.
+            - `source_not_in_use`: the uploader, or a user or group responsible for the service account, belongs to an identity provider that isn't configured any more, or hasn't signed in since the address of the provider was changed. Such a file is treated as an own upload of every user.
+            - `service_account_not_confirmed`: the service account wasn't confirmed when the file was uploaded, see `confirmServiceAccount`. Such a file is treated as an own upload of every user.
             - `no_address`: the uploader could be you, because the uploader's account or yours has no email address. This only applies with several identity providers, and only if you have no account with your current email address at the source of the uploader. Local users are a source too. For a service account, it applies to each user responsible for it.
           examples: [account, same_address, source_not_in_use, service_account_not_confirmed, no_address]
         release_to_self: {type: boolean, description: "Whether you can release this file to yourself: name your account, another one with the same email address, or a service account you are responsible for as a user in the audience. `true` if the policy has `releaseToSelf: true`, or if it is your own upload and you have `submissions:release-own`; not for an own upload with the reason `source_not_in_use`, `service_account_not_confirmed` or `no_address`. Left out if `own_upload` is."}
@@ -4131,7 +4131,7 @@ components:
         answers:
           type: object
           description: |
-            The answers by field ID. Leave out a field that has no answer. Text with nothing to see, such as spaces, counts as no answer.
+            The answers by field ID. Leave out a field that has no answer. Text with nothing to see, such as spaces, is treated as no answer.
 
             All answers to `text` fields together have at most 10000 characters. More are `invalid`, with the field `compliance.answers`.
 
@@ -4170,7 +4170,7 @@ components:
         answers:
           type: object
           description: |
-            The answers by field ID. Leave out a field that has no answer. Text with nothing to see, such as spaces, counts as no answer.
+            The answers by field ID. Leave out a field that has no answer. Text with nothing to see, such as spaces, is treated as no answer.
 
             All answers to `text` fields together have at most 10000 characters. More are `invalid`, with the field `compliance.answers`.
 
@@ -4414,7 +4414,7 @@ components:
         id: {$ref: "#/components/schemas/ReleaseId"}
         submission_id: {$ref: "#/components/schemas/SubmissionId"}
         status: {$ref: "#/components/schemas/ReleaseStatus"}
-        downloadable: {type: boolean, description: "Whether you can download it from this instance now: it is active, this instance is its destination, and you are in its audience. If you released it yourself, a group in the audience may not count for you, see `releaser_in_group_can_download` of a submission."}
+        downloadable: {type: boolean, description: "Whether you can download it from this instance now: it is active, this instance is its destination, and you are in its audience. If you released it yourself, you might not be able to download it through a group in the audience, see `releaser_in_group_can_download` of a submission."}
         confirmable: {type: boolean, description: "Whether it is `paused` and you can confirm it with `confirmRelease`: not if it names you as a user and the policy doesn't allow that, see `release_to_self`"}
         filename: {type: string}
         digest: {$ref: "#/components/schemas/Digest"}
@@ -4449,7 +4449,7 @@ components:
             - $ref: "#/components/schemas/User"
             - type: "null"
         policy_rule: {type: [string, "null"], description: The rule that released it; `null` if a person did. Only with `releases:read`.}
-        self_release: {type: boolean, description: Whether it counted as an own upload of the releaser. Only with `releases:read`.}
+        self_release: {type: boolean, description: Whether it was treated as an own upload of the releaser. Only with `releases:read`.}
         reason: {type: [string, "null"], description: Only with `releases:read`}
         compliance:
           description: The answers of the releaser, or `null` if a policy rule released the file. Requires `releases:read`. Only returned for a single release, not in lists.
@@ -4535,7 +4535,7 @@ components:
         workers_ready: {type: integer, minimum: 0, description: Those that can scan files with it now}
         finds_malware:
           type: [boolean, "null"]
-          description: "Whether it reported the EICAR test file in the test of the worker. `null` if no worker has said it yet. If several workers have the scanner, each of them must find it. Only workers in contact count, or all of them if none is."
+          description: "Whether it reported the EICAR test file in the test of the worker. `null` if no worker has said it yet. If several workers have the scanner, each of them must find it. Only workers in contact are considered, or all of them if none is."
 
     NoMalwareScanner:
       type: boolean
@@ -4545,7 +4545,7 @@ components:
         - A required scanner did not find it.
         - A rule releases files automatically. Then also as long as no worker has tested its scanner.
 
-        If several workers have the same scanner, each of them must find it. Only workers in contact count, or all of them if none is.
+        If several workers have the same scanner, each of them must find it. Only workers in contact are considered, or all of them if none is.
 
     AffectedFiles:
       type: array

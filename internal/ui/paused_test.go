@@ -162,7 +162,7 @@ func TestConfirmRelease(t *testing.T) {
 		"too late":        {nil, `409 {"code":"state_conflict","message":"x"}`, 409, "Not confirmed, the release is not paused any more", true},
 		"file missing":    {nil, `409 {"code":"file_missing","message":"x"}`, 409, "Not confirmed, the file is missing in the storage", false},
 		"to themselves":   {nil, `422 {"code":"release_to_self","message":"x"}`, 422, "Not confirmed, another releaser has to do this", true},
-		"own by accident": {nil, `403 {"code":"own_upload","message":"x"}`, 403, "Not confirmed, this counts as your own upload", true},
+		"own by accident": {nil, `403 {"code":"own_upload","message":"x"}`, 403, "Not confirmed, this is treated as your own upload", true},
 	} {
 		answers[confirmIt] = c.answer
 		in := url.Values{"release": {"rel_1"}}

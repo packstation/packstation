@@ -82,7 +82,7 @@ func noDownload(err error) error {
 	case errors.Is(err, release.ErrNotFound):
 		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such release."}
 	case errors.Is(err, release.ErrNotInAudience):
-		return &problem{status: http.StatusForbidden, code: "forbidden", message: "You can't download this release: you aren't in its audience, or you released it yourself and your group doesn't count."}
+		return &problem{status: http.StatusForbidden, code: "forbidden", message: "You can't download this release: you aren't in its audience, or you released it yourself and can't download it through your group."}
 	case errors.Is(err, release.ErrInactive):
 		return &problem{status: http.StatusGone, code: "release_inactive", message: "The release was revoked or has expired."}
 	case errors.Is(err, release.ErrPaused):

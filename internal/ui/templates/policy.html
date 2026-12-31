@@ -16,10 +16,10 @@
 
 {{define "care"}}<span class="state t-wait care">{{template "icon" "warn"}}<span>Clean files only, without a releaser</span></span>{{end}}
 
-{{define "first-rules"}}<h3>Checked first</h3><p class="muted">Counts if one of the recipients is in the rule. Releasers cannot overrule it</p>{{$groups := false}}{{range .}}{{if .Groups}}{{$groups = true}}{{end}}{{end}}{{if $groups}}<p class="help">{{template "same-people"}}</p>{{end}}{{end}}
+{{define "first-rules"}}<h3>Checked first</h3><p class="muted">Applies as soon as one recipient is in the rule. Releasers cannot overrule it</p>{{$groups := false}}{{range .}}{{if .Groups}}{{$groups = true}}{{end}}{{end}}{{if $groups}}<p class="help">{{template "same-people"}}</p>{{end}}{{end}}
 
-{{define "same-people"}}A directory group counts only by its name or as a member of a Packstation group: another group with the same people is not rejected. Packstation groups also count for each other if they share a member. Single users are not checked for their groups{{end}}
-{{define "then-rules"}}<h3>Then the first match counts</h3><p class="muted">Only if all recipients are in the rule</p>{{end}}
+{{define "same-people"}}A directory group is only compared by name, also as a member of a Packstation group: another group with the same people is not rejected. Packstation groups also match if they share a member. Single users are not checked for their groups{{end}}
+{{define "then-rules"}}<h3>Then the first matching rule is used</h3><p class="muted">Only if all recipients are in the rule</p>{{end}}
 
 {{define "age"}}<div class="one"><label for="{{.Name}}{{if .CanAny}}.kind{{end}}">{{.Label}}</label><div class="age">
 {{- if .CanAny}}<select class="input" id="{{.Name}}.kind" name="{{.Name}}.kind"><option value="limit"{{if not .Any}} selected{{end}}>Up to</option><option value="any"{{if .Any}} selected{{end}}>{{if .NoLimit}}No limit{{else}}Any age{{end}}</option></select>{{end}}

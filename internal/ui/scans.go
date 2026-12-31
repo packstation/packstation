@@ -273,7 +273,7 @@ func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
 		if counts > 0 {
 			r := line(name+", earlier", scans[counts], true)
 			if waits {
-				r.Small += ", still counts"
+				r.Small += ", still used"
 			}
 			s.Rows = append(s.Rows, r)
 		}

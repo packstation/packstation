@@ -102,14 +102,14 @@ func TestCountsAsTheReleaser(t *testing.T) {
 		want   string
 	}{
 		"themselves":              {[]string{`{"id":"usr_9","title":"Rob"}`}, refused("users[0]"), "You cannot release a file to yourself"},
-		"umlaut":                  {[]string{`{"id":"usr_4","title":"Ümit Kaya","username":"ümit"}`}, refused("users[0]"), "Ümit Kaya (ümit) counts as you, " + include},
-		"small letter":            {[]string{`{"id":"usr_4","title":"van Berg"}`}, refused("users[0]"), "van Berg counts as you, " + include},
+		"umlaut":                  {[]string{`{"id":"usr_4","title":"Ümit Kaya","username":"ümit"}`}, refused("users[0]"), "The account of Ümit Kaya (ümit) belongs to you, " + include},
+		"small letter":            {[]string{`{"id":"usr_4","title":"van Berg"}`}, refused("users[0]"), "The account of van Berg belongs to you, " + include},
 		"called like them":        {[]string{`{"id":"usr_4","title":"Rob","username":"rob.k","source":"https://sso"}`}, refused("users[0]"), "Rob (rob.k) has your email address, " + include},
 		"a service account":       {[]string{`{"id":"usr_4","title":"build","source":"service"}`}, refused("users[0]"), "You are responsible for build (Service account), " + include},
-		"called like the text":    {[]string{`{"id":"usr_4","title":"the uploader"}`}, refused("users[0]"), "the uploader counts as you, " + include},
-		"themselves and another":  {[]string{`{"id":"usr_9","title":"Rob"}`, `{"id":"usr_4","title":"van Berg"}`}, refused("users[0]", "users[1]"), "Rob and van Berg count as you, " + include},
-		"the uploader":            {[]string{theUploader}, refused("uploader"), "The uploader counts as you, " + include},
-		"the uploader and others": {[]string{theUploader, `{"id":"usr_4","title":"van Berg"}`}, refused("users[0]", "uploader"), "van Berg and the uploader count as you, " + include},
+		"called like the text":    {[]string{`{"id":"usr_4","title":"the uploader"}`}, refused("users[0]"), "The account of the uploader belongs to you, " + include},
+		"themselves and another":  {[]string{`{"id":"usr_9","title":"Rob"}`, `{"id":"usr_4","title":"van Berg"}`}, refused("users[0]", "users[1]"), "The accounts of Rob and van Berg belong to you, " + include},
+		"the uploader":            {[]string{theUploader}, refused("uploader"), "The account of the uploader belongs to you, " + include},
+		"the uploader and others": {[]string{theUploader, `{"id":"usr_4","title":"van Berg"}`}, refused("users[0]", "uploader"), "The accounts of van Berg and the uploader belong to you, " + include},
 		"nobody named":            {[]string{theUploader}, refused(), "You cannot release a file to yourself"},
 	} {
 		answers := allowing("false", "false")
@@ -144,7 +144,7 @@ func TestFindOthers(t *testing.T) {
 
 // After a restore, a release to the releaser waits for another one.
 func TestConfirmToSelf(t *testing.T) {
-	const others, account = "Another releaser has to confirm a release to you", "Somebody in this release counts as you, so another releaser has to confirm it"
+	const others, account = "Another releaser has to confirm a release to you", "The account of a recipient belongs to you, so another releaser has to confirm it"
 	for name, c := range map[string]struct {
 		users, toSelf, confirmable string
 		want                       string

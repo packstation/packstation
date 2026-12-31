@@ -106,7 +106,7 @@ func TestCreateUser(t *testing.T) {
 		"blocked at once": {onlyLocal, "username=jane&name=Jane&email=a@example.org", strings.Replace(created, `,"setup_code":`, `,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_for":{"id":"u-1","name":"Ada","source":"https://sso"},"setup_code":`, 1),
 			`{"email":"a@example.org","name":"Jane","username":"jane"}`, 200, shown + " Blocked on 4 Dec 2026, same email address as Ada The code only works after you unblock this user"},
 		"no provider":  {onlyLocal, "username=jane&name=Jane", created, `{"name":"Jane","username":"jane"}`, 200, shown},
-		"empty":        {bothWays, "", "", "", 422, "Add a local user Name Enter a name Username Cannot be changed later Enter a username Email, optional An account with the same address counts as the same person for own uploads. If that account is blocked, this user is blocked too."},
+		"empty":        {bothWays, "", "", "", 422, "Add a local user Name Enter a name Username Cannot be changed later Enter a username Email, optional An account with the same address is treated as the same person for own uploads. If that account is blocked, this user is blocked too."},
 		"taken":        {bothWays, "username=jane&name=Jane", `409 {"code":"already_exists"}`, `{"name":"Jane","username":"jane"}`, 409, "This username is taken or was used before"},
 		"bad username": {bothWays, "username=J&name=Jane", fmt.Sprintf(invalid, "username", "Use a-z."), `{"name":"Jane","username":"J"}`, 422, "Use a-z."},
 		"bad email":    {bothWays, "username=jane&name=Jane&email=x", fmt.Sprintf(invalid, "email", "Not an address."), `{"email":"x","name":"Jane","username":"jane"}`, 422, "Not an address."},
@@ -212,7 +212,7 @@ func TestChangeUser(t *testing.T) {
 	answers := map[string]string{"GET /api/v1/me": anAdmin, signInWays: noLocal, janeLocal: "200 " + loc("usr_7", "Jane", "jane", withEmail), changeJane: "200 " + loc("usr_7", "Jane", "jane", ""), janeAccess: strings.Replace(janeCan, `"grants"`, `"email":"j@example.org","grants"`, 1)}
 	h, _, _ := newUI(t, answers)
 	page := ask(h, "GET", janePath+"/edit").Body.String()
-	has(t, "form", page, `<h2 id="question-h">Edit Jane</h2>`, `data-from="edit"`, `value="j@example.org"`, "counts as the same person for own uploads.", ">Save</button>")
+	has(t, "form", page, `<h2 id="question-h">Edit Jane</h2>`, `data-from="edit"`, `value="j@example.org"`, "is treated as the same person for own uploads.", ">Save</button>")
 	hasNot(t, "form", page, `name="username"`, `name="role"`, blocks)
 	answers[janeAccess] = strings.Replace(janeCan, `"grants"`, `"email":null,"earlier_emails":["a@example.org"],"grants"`, 1)
 	hasNot(t, "had an address", ask(h, "GET", janePath+"/edit").Body.String(), blocks)

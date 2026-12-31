@@ -445,7 +445,7 @@ func (f *grantForm) checkLimit(u *ui, holder entry, grants []grant) {
 			if holder.Group || holder.Source.ID == service {
 				it = "it"
 			}
-			has.Text = holder.Full() + " already has " + has.Terms + ". Both count, so this does not limit " + it
+			has.Text = holder.Full() + " already has " + has.Terms + ". That role stays, so this does not limit " + it
 		}
 		f.Unlimited = append(f.Unlimited, has)
 	}

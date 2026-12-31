@@ -278,7 +278,7 @@ func (f file) whyNot(what string) string {
 	case f.unknown():
 		return "an email address is missing for the uploader or for you, so someone else has to " + what
 	}
-	return "this counts as your own upload"
+	return "this is treated as your own upload"
 }
 
 // NotMine says what is needed for a file that counts as an own upload although it is not known to be one. It is empty for others.
@@ -569,15 +569,15 @@ func (f *releaseForm) toSelf(no *refusal, m *me) {
 	case !others:
 		f.People.Error = "You cannot release a file to yourself"
 	case len(same) > 1:
-		f.People.Error = list(same) + " count as you," + include
+		f.People.Error = "The accounts of " + list(same) + " belong to you," + include
 	case uploader:
-		f.People.Error = "The uploader counts as you," + include
+		f.People.Error = "The account of the uploader belongs to you," + include
 	case source == "service":
 		f.People.Error = "You are responsible for " + same[0] + "," + include
 	case source != "": // the only way in which another user counts, see the API
 		f.People.Error = same[0] + " has your email address," + include
 	default:
-		f.People.Error = same[0] + " counts as you," + include
+		f.People.Error = "The account of " + same[0] + " belongs to you," + include
 	}
 }
 

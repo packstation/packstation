@@ -294,7 +294,7 @@ func (v *visit) released(f file) (*released, error) {
 		case r.Audience.has(v.me):
 			out.NotToMe = "Another releaser has to confirm a release to you"
 		case !r.Confirmable && v.me.covers("submissions:release", f): // for example another account of theirs
-			out.NotToMe = "Somebody in this release counts as you, so another releaser has to confirm it"
+			out.NotToMe = "The account of a recipient belongs to you, so another releaser has to confirm it"
 		}
 		if f.own() && !v.me.covers("submissions:release-own", f) {
 			out.NotToMe = "" // the upload is what stops them first
