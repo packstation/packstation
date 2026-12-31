@@ -19,7 +19,7 @@ A [custom role](roles.md#custom-roles) with **See all files** opens **Shipments*
 - If no worker can scan with a scanner that the policy requires, a warning with a link to [Workers](workers.md) is shown above the list. Only users who can manage workers see it.
 - **Misleading name** marks a filename with characters that change how other programs display it. Packstation shows their code points instead, for example `invoice[U+202E]fdp.exe`.
 
-Open a file for its details and its history. The page also tells you if the same content was uploaded before, or refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. That can have been in an upload that you can't see.
+Open a file for its details and its history. The page also tells you if the same content was uploaded before, or refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. You might not have access to that earlier upload.
 
 In the API, `refused_before` is `true` if the same content was [refused in another upload](policy.md#rules). For your own uploads, the field is missing.
 
@@ -27,15 +27,15 @@ In the API, `refused_before` is `true` if the same content was [refused in anoth
 
 1. Select the file, then **Release**. The form starts with the requested audience.
 2. In **For**, add or remove users and groups. If the uploader is not in the list, they are the first suggestion.
-3. **Last day** shows when the release ends by the [policy](policy.md), by default 24 hours after it starts. If the uploader asked for an earlier end, it shows that one. If their day is over, choose another one. If you choose a day, the release ends at the end of it. The policy can limit how long a release lasts.
+3. **Last day** shows when the release ends by the [policy](policy.md), by default 24 hours after it starts. If the uploader asked for an earlier day, that day is filled in. If it has passed, choose another day. If you choose a day, the release ends at the end of it. The policy can limit how long a release lasts.
 4. Enter a reason and answer the questions, if there are any. The [Approval Form](forms.md#approval-form) can make the reason optional, except for your own uploads and files with the result Suspicious, Not fully scanned or Unsupported format.
 5. Select **Release File**.
 
-The button has another name if you should check the file first. If several rows apply, the first one counts:
+The button has another name if you should check the file first. If several rows match, the button has the first of these names:
 
 | Button | When |
 |---|---|
-| **Release Your Own File** | The file counts as your own upload |
+| **Release Your Own File** | The file is treated as your own upload |
 | **Release Anyway** | The scan result is Suspicious, Not fully scanned or Unsupported format, or the same content was refused before |
 | **Release File with Misleading Name** | The filename contains characters that change how other programs display it |
 
@@ -82,7 +82,7 @@ By default, you can't [release a file to yourself](policy.md#releases-to-the-rel
 | `409` | `file_removed` | The release has expired, and the file is no longer in quarantine. Upload it again. |
 | `422` | `invalid` | The reason or a required answer is missing, or Packstation does not know a group or user of the audience. `fields` contains the place, for example `compliance.answers.change_ticket` or `audience.groups[0]`. |
 | `422` | `policy_denied` | The policy denies this audience. `rule` is the name of the rule, and `fields` lists the denied users and groups. |
-| `422` | `release_to_self` | The audience names you, another account of yours or a service account you are responsible for, and [the policy doesn't allow that](policy.md#releases-to-the-releaser). `fields` lists these users. |
+| `422` | `release_to_self` | The audience contains you, another account of yours or a service account you are responsible for, and [the policy doesn't allow that](policy.md#releases-to-the-releaser). `fields` lists these users. |
 
 ## Reject a file
 
@@ -172,7 +172,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 ```
 
 - **Your own upload** needs another releaser, or the permission [`submissions:release-own`](roles.md#own-uploads) and a `reason`. This also applies if a rule of the policy released it.
-- **A release that names you** needs another releaser too, unless [the policy allows it](policy.md#releases-to-the-releaser).
+- **A release to yourself** needs another releaser too, unless [the policy allows it](policy.md#releases-to-the-releaser).
 - **If the storage has lost the file**, you can only revoke the release. The API returns `409` with the code `file_missing`.
 - **`expires_at` stays the same.** A paused release can expire too.
 - **Files that were uploaded before the restore** are not released by a rule of the policy anymore. They wait in **Shipments** for a releaser.
@@ -231,8 +231,8 @@ curl -s -H "Authorization: Bearer $token" \
 
 Without `state`, it counts all open states: `RECEIVING`, `QUARANTINED`, `INSPECTING`, `INSPECTION_FAILED`, `EVALUATING`, `PENDING_RELEASE`, `RELEASING` and `RELEASE_FAILED`. Other states are not possible.
 
-With very many open files, counting takes a few seconds. Add `max=1000` to stop at 1000 in each state. `more` in the answer names the states that have more.
+With very many open files, counting takes a few seconds. Add `max=1000` to stop at 1000 in each state. `more` in the response lists the states with more files.
 
 With the `admin` role, or a [custom role](roles.md#custom-roles) with the permission `components:manage`, the answer also has `scanners_not_ready`: the scanners that the policy requires and that no worker has [ready](workers.md#states). New uploads wait until one does.
 
-Both requests leave out your own uploads if you don't have `submissions:release-own`. Add `include_own=true` to include them. `own_upload_reason` says why a file counts as your own upload.
+Both requests leave out your own uploads if you don't have `submissions:release-own`. Add `include_own=true` to include them. `own_upload_reason` contains the reason why a file is treated as your own upload.

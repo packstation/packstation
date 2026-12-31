@@ -12,7 +12,7 @@ What to do if somebody else had access to nginx or to a worker.
 
 ## If a worker was compromised
 
-Removing a worker doesn't invalidate its earlier results. Files that it scanned can still be released. **Scan again** adds a new result, but the earlier ones still count.
+Removing a worker doesn't invalidate its earlier results. Files that it scanned can still be released. **Scan again** adds a new result, but Packstation still uses the earlier ones too.
 
 1. **Remove the worker.**
 
@@ -35,7 +35,7 @@ Removing a worker doesn't invalidate its earlier results. Files that it scanned 
 
 4. **[Revoke](shipments.md#revoke-a-release) the files that are released, and [reject](shipments.md#reject-a-file) all others,** including [expired files that can be released again](shipments.md#release-an-expired-file-again). Both are final, so ask the uploaders to upload the files again.
 
-If the worker reported malware in a clean file, this content counts as [refused](policy.md#rules) for all uploaders, and this doesn't expire. If somebody uploads it again, a rule no longer releases it. A releaser still can.
+If the worker reported malware in a clean file, this content is treated as [refused](policy.md#rules) for all uploaders, and this doesn't expire. If somebody uploads it again, a rule no longer releases it. A releaser still can.
 
 The worker also had access to the content of these files. An option to distrust the results of a worker is planned.
 

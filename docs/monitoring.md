@@ -44,7 +44,7 @@ The metrics contain no names of users, files, groups or workers, no IDs and no a
 | `packstation_identity_provider_up` | `provider`: `default` for `auth.oidc`, otherwise the `id` | `0` if users of the identity provider can't sign in because its issuer or its group prefix doesn't match the database. The log shows the reason. Doesn't check the connection. |
 | `packstation_directory_users_outdated` | `source` | Active users whose data from the LDAP directory is older than 5 minutes. `0` if the directory works. |
 | `packstation_directory_lookup_errors_total` | `source`, `reason`: `no_answer`, `search_account`, `other_directory`, `no_groups`, `attribute`, `group_of_other_directory`, `database` | Failed lookups of users in the LDAP directory since the start |
-| `packstation_directory_password_errors_total` | `source`, `reason`: `not_sent`, `no_answer` | Sign-ins that failed because the LDAP directory didn't check the password. Wrong passwords don't count. |
+| `packstation_directory_password_errors_total` | `source`, `reason`: `not_sent`, `no_answer` | Sign-ins that failed because the LDAP directory didn't check the password. Wrong passwords aren't included. |
 | `packstation_jobs` | `kind`, `scanner`, `status`: `waiting`, `running` | Length of the queue. `kind` is `scan` or `release`. |
 | `packstation_job_oldest_waiting_seconds` | `kind`, `scanner` | Age of the oldest waiting job |
 | `packstation_job_failed_attempts_total` | `kind`, `scanner` | Failed attempts since the start, also those that were repeated |

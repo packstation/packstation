@@ -6,7 +6,7 @@ ClamAV scans the files. Each worker needs one, with scanner-clamav.
 
 Follow [Run it without containers](https://github.com/packstation/scanner-clamav#run-it-without-containers) of scanner-clamav. It contains the settings for ClamAV, and rules for [archives that ClamAV can't open](#archives-that-clamav-cannot-open). With other settings, ClamAV reports some files as clean although it has not scanned them completely.
 
-- **Memory:** 2 GB, and 4 GB for each file that is scanned at the same time, so 6 GB for one file. The size after unpacking counts, not the size of the upload. With less, a single small archive can stop ClamAV.
+- **Memory:** 2 GB, and 4 GB for each file that is scanned at the same time, so 6 GB for one file. This depends on the size after unpacking, not on the size of the upload. With less, a single small archive can stop ClamAV.
 - **Disk:** 6 GB for each file that is scanned at the same time, because a file that waits for ClamAV is already on this disk. When the temporary directory is full, ClamAV can report a RAR archive as clean although it could not unpack it. Put this directory on a disk, not in memory. Set `TMPDIR` to change it.
 - **Signatures:** run `freshclam` at least once a day. The default policy does not accept a scan with signatures older than 48 hours. While they are older, files wait for their scan.
 - **Network:** ClamAV and the worker process files from users you may not trust. Allow them to reach only each other and the internal port of Packstation, and `freshclam` also the servers with the signatures. scanner-clamav has no password, so do not open its port to other hosts. `clamd` has no port, only a socket for scanner-clamav.

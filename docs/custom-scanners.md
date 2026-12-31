@@ -32,18 +32,18 @@ Results look like this:
 {"verdict": "UNSUPPORTED", "bytes": 48213, "coverage_gaps": ["Windows installer"]}
 ```
 
-The `type` says what a finding is about: `malware`, or a short name that you choose. Releasers see it next to the name. It doesn't change what happens to the file, only the verdict does.
+The `type` is the kind of finding: `malware`, or a short name that you choose. Releasers see it next to the name. It doesn't change what happens to the file, only the verdict does.
 
 These rules keep the result safe:
 
 - **Return `CLEAN` only if your scanner looked at all of the file.** For archives that it can't open, encrypted or damaged files, files that are too large and anything unexpected, return `UNKNOWN` and what was not scanned.
 - **Return `UNSUPPORTED` only for a format that your scanner recognizes and doesn't check,** with the name of the format as the coverage gap. "I can't look inside" is not enough: that is `UNKNOWN`. The policy can treat the two differently.
 - **Return `MALICIOUS` only for malware, and only if you are sure.** By default, Packstation deletes the file. If anyone uploads the same content again and it is clean then, it still [needs an approval](policy.md#rules). If you are not sure, or if you found something else that somebody has to look at, return `SUSPICIOUS`, and the [policy](policy.md) decides.
-- **Don't put what you found into a finding,** such as a password, a card number or the name of a secret project. The first findings stay in the audit trail for good. Name the rule that matched.
+- **Don't put what you found into a finding,** such as a password, a card number or the name of a secret project. The first findings stay in the audit trail permanently. Name the rule that matched.
 - **Count the bytes that you pass to your scan engine,** and return them as `bytes`. Then the worker notices if a web server or framework cuts large files. If the engine has a size limit, return `UNKNOWN` for larger files.
 - **Read the whole file before you respond,** also if you already know the result. Otherwise the worker usually loses the connection before it gets your response.
 - **Return an error if the scan fails,** for example `500`. The worker tries again. While your scanner loads or is busy, return `503`. If it has a time limit of its own and reaches it, return `504`. If you use a reverse proxy in front of it, its time limit must be longer than your longest scan.
-- **Return `404` for every other address,** not `400` or `405`. A later version of the worker can ask for something new, and this tells it that your scanner doesn't have it.
+- **Return `404` for every other address,** not `400` or `405`. A later version of the worker can send new requests, and `404` means that your scanner doesn't support them.
 - **Change the versions only when the scanner or its signatures change.** The worker tests the scanner again after each change.
 - **Return the real time of your signatures.** Without `signature_time`, set `maxSignatureAge` to `any` in the policy.
 
@@ -149,7 +149,7 @@ It also requests `/v1/not-found`, and the response must be `404`.
 
 All of these except the large one must be done within 5 minutes.
 
-When your scanner returns `MALICIOUS` or `504` for a file and the last test is more than a minute old, the worker repeats the small tests first. If one fails, the result doesn't count, and the file is scanned again later.
+When your scanner returns `MALICIOUS` or `504` for a file and the last test is more than a minute old, the worker repeats the small tests first. If one fails, the result isn't used, and the file is scanned again later.
 
 > [!NOTE]
 > If your scanner sends alerts, exclude these files. The EICAR test file arrives at least once an hour, and this is not an attack.

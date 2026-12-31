@@ -82,13 +82,13 @@ If the storage fails during a scan, or ClamAV returns an error, the worker waits
 
 Uploaders take turns: the next scan goes to the uploader with the fewest running scans, and then to the one whose last scan started longest ago.
 
-You can restart a worker at any time. The worker returns its files, and the interrupted scans do not count as failed attempts. After 10 interruptions of the same file, they count. If ClamAV restarts, a file that it was scanning is repeated only twice, see below.
+You can restart a worker at any time. The worker returns its files, and the interrupted scans do not count as failed attempts. After 10 interruptions of the same file, further ones do. If ClamAV restarts, a file that it was scanning is repeated only twice, see below.
 
 If you restart the worker during a long scan, ClamAV finishes that scan first. Until then, for up to 20 minutes, the scanner is `not_ready` and the log of the worker shows an error. The alert [`PackstationScannerNotReady`](monitoring.md#alerts) can fire.
 
 If ClamAV stops during a scan, for example because of too little memory, the reason can be any of the files it had. So each of them is scanned again alone: the worker finishes its other scans first and takes no other file meanwhile. A file that has waited for this for 5 minutes comes before all other files. If ClamAV also stops then, the file is tried once more after about 5 minutes. After that, the scan has failed, and a releaser can [scan the file again](my-parcels.md#scan-a-file-again) 20 minutes later.
 
-If ClamAV stopped during the scan of 3 files of one uploader within a day while each of them was alone, scans of their other files start only when no other file is waiting. From the third file on, each stop also pauses all their scans for 15 minutes, including those of new files. A file also counts if it was withdrawn after ClamAV had stopped.
+If ClamAV stopped during the scan of 3 files of one uploader within a day while each of them was alone, scans of their other files start only when no other file is waiting. From the third file on, each stop also pauses all their scans for 15 minutes, including those of new files. Files that were withdrawn after ClamAV had stopped are included in these numbers.
 
 Other files wait while ClamAV restarts. A second worker with its own ClamAV helps most: it goes on with them.
 

@@ -174,7 +174,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 
 With this permission, they can also release their own uploads to themselves. Files of other users [can't be released to the releaser](policy.md#releases-to-the-releaser), unless the policy allows it.
 
-These files count as own uploads too:
+These files are treated as your own uploads too:
 
 - Files from your [other accounts](local-users.md#accounts-of-the-same-person), and from service accounts you are responsible for.
 - Files whose uploader used an identity provider that isn't configured any more, or hasn't signed in since [its address was changed](change-provider.md#change-the-address-of-the-provider). They can belong to somebody else, so you can't release them to yourself.

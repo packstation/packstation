@@ -105,7 +105,7 @@ After a change, run `docker compose up -d`. If you only changed the content of a
     docker volume rm $(docker volume ls -q --filter label=com.docker.compose.project=packstation)
     ```
 
-    With `podman kube play`, remove the volumes that `podman volume ls` shows for Packstation. If one of these does not exist, Podman says so and removes the others:
+    With `podman kube play`, remove the volumes that `podman volume ls` shows for Packstation. If one of these does not exist, Podman prints a message and removes the others:
 
     ```bash
     podman volume rm packstation-{database,database-socket,keys,quarantine,release,web-socket,worker,signatures,scanning}
