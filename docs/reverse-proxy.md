@@ -67,7 +67,7 @@ Packstation trusts the public CAs in its image. If your identity provider, LDAP 
 1. **Save the CA certificate** as a PEM file. With Compose and `podman kube play`, use the directory `site/ca`, for example `site/ca/company-ca.crt`. All users need read permission for the file. It is not a secret.
 2. **Restart Packstation.** It reads the certificates only at the start, so restart it after every change in the directory.
 
-Without these files, use a directory of its own and set the environment variable `SSL_CERT_DIR` to its path.
+Without these files, use a separate directory and set the environment variable `SSL_CERT_DIR` to its path.
 
 The public CAs stay trusted, unless you also set `SSL_CERT_FILE`.
 
