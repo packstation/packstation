@@ -155,6 +155,34 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+// Only the first document would count, and nobody would notice that the settings of the others are missing.
+func TestSeveralDocuments(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "packstation.yaml")
+	for name, tt := range map[string]struct {
+		file string
+		good bool
+	}{
+		"line at the start":           {"---\nlisten: :9000\n", true},
+		"comment before the line":     {"# ours\n---\nlisten: :9000\n", true},
+		"line at the end of the only": {"listen: :9000\n...\n", true},
+		"second one with a setting":   {"listen: :9000\n---\nuploads: {maxOpen: 5}\n", false},
+		"empty one at the end":        {"listen: :9000\n---\n", false},
+		"empty one at the start":      {"---\n---\nlisten: :9000\n", false},
+		"second one that is not YAML": {"listen: :9000\n---\n{\n", false},
+	} {
+		if err := os.WriteFile(path, []byte(tt.file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path, func(string) (string, bool) { return "", false })
+		if tt.good && (err != nil || cfg.Listen != ":9000") {
+			t.Errorf("%s: listen %q, %v", name, cfg.Listen, err)
+		}
+		if !tt.good && (err == nil || !strings.Contains(err.Error(), path+": there is more than one YAML document")) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestClientSecretFile(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {

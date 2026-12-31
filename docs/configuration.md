@@ -2,7 +2,7 @@
 
 Packstation reads its settings from a YAML file. Pass the file with `--config`, or set `PACKSTATION_CONFIG`.
 
-Almost every setting also has an environment variable, which overrides the file. The exceptions are [additional identity providers](#additional-identity-providers) and the [LDAP directory](#ldap-directory). Packstation does not start if the file contains an unknown setting.
+Almost every setting also has an environment variable, which overrides the file. The exceptions are [additional identity providers](#additional-identity-providers) and the [LDAP directory](#ldap-directory). Packstation does not start if the file contains an unknown setting or more than one YAML document.
 
 ## Passwords and keys
 
