@@ -386,13 +386,13 @@ func (r release) downloaded() string {
 func (r released) Taken() string {
 	switch {
 	case r.Count == nil:
-		return "This cannot be undone. Copies already downloaded stay."
+		return "It can never be released again. Copies already downloaded stay."
 	case *r.Count == 0:
-		return "This cannot be undone"
+		return "It can never be released again"
 	case *r.Count == 1:
-		return "This cannot be undone. Downloaded once, and that copy stays."
+		return "It can never be released again. Downloaded once, and that copy stays."
 	}
-	return fmt.Sprintf("This cannot be undone. Downloaded %d times, and those copies stay.", *r.Count)
+	return fmt.Sprintf("It can never be released again. Downloaded %d times, and those copies stay.", *r.Count)
 }
 
 func (u *ui) revokeRelease(v *visit) error {
