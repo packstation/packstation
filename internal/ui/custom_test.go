@@ -512,7 +512,7 @@ func TestAssignCustomRole(t *testing.T) {
 		"one group less":       {`,"uploads_from":` + some, "&limit=some" + lab + uma, false},
 		"without the user":     {`,"uploads_from":` + some, "&limit=some" + lab + hall, false},
 		"no limit any more":    {`,"uploads_from":` + some, "", false},
-		"a limit for the same": {"", "&limit=some" + lab, false},
+		"a limit for the same": {"", "&unlimited=g-1&limit=some" + lab, false},
 	} {
 		answers[listGrants] = grants(aUserGrant("g-1", "rol_4", "u-1", "Ada", tt.grant))
 		w := send(h, "/access/new", values(t, "kind=user&user_chosen="+adaEntry+"&version.rol_4=1&role=auditor&role=rol_4"+tt.form))
