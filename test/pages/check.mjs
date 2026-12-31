@@ -877,6 +877,14 @@ const officers = await run(`[...document.querySelectorAll('nav.side a')].map((a)
 if (officers !== 'Policy, Parcel Form, Approval Form') problem('Administration of a security officer', officers);
 await open('/queue');
 if (!await run(`!!document.querySelector('.row-link')`)) problem('a security officer sees no shipments', here);
+// Whether a group of one's own counts depends on the policy. The note is always there, and only the styles hide it.
+await open('/files/sub_moreown?release');
+const notes = await run(`(() => {
+  const note = document.querySelector('.picked .not-by-group'), seen = () => note?.checkVisibility(), first = seen();
+  note?.closest('.picker').toggleAttribute('data-not-by-group');
+  return [first, seen()].join(' ');
+})()`);
+if (notes !== 'true false') problem('the note about a group of your own does not follow the policy', `${here}: ${notes}`);
 for (const path of ['/policy', '/policy/edit', '/compliance/edit', '/approval/edit', '/access', '/workers']) {
   await open(path);
   await look(`uma as security officer: ${path}`);
