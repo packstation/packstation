@@ -377,6 +377,10 @@ func TestMoveRulesInTheForm(t *testing.T) {
 		t.Errorf("down: %s", got)
 	}
 	has(t, "down", text(page), "Order of the rules: lab-results, builds")
+	const row, button = `<li tabindex="-1" autofocus>`, `" autofocus>`
+	if html := page.Body.String(); strings.Count(html, "autofocus") != 1 || !strings.Contains(html, row) { // the last one has no button that is on
+		t.Errorf("down to the end, the focus: %s", html)
+	}
 	if in := filled(t, page, ""); in.Get("rule") != "3" || in.Get("name.3") != "" || !in.Has("name.3") {
 		t.Errorf("the open rule: %v", in)
 	}
@@ -384,10 +388,20 @@ func TestMoveRulesInTheForm(t *testing.T) {
 	if got := drafted(t, page); got != threeScanners {
 		t.Errorf("up again: %v", got)
 	}
+	if html := page.Body.String(); strings.Count(html, "autofocus") != 1 || !strings.Contains(html, row) {
+		t.Errorf("up to the start, the focus: %s", html)
+	}
 	for _, do := range []string{"up.1", "down.3", "up.0", "down.2", "up.9", "edit.-1", "remove.x", "scanner.9", ""} {
 		if got := drafted(t, send(h, editForm, filled(t, page, do))); got != threeScanners {
 			t.Errorf("%q changed something: %s", do, got)
 		}
+	}
+
+	// With a third one, the rule can still go further, and the button keeps the focus.
+	h, _, _ = aForm(t, fullAdmin, strings.Replace(threeScanners, "rules:\n", "rules:\n  - {name: first, to: {uploader: true, destinations: [central]}, action: review}\n", 1))
+	page = send(h, editForm, filled(t, ask(h, "GET", editForm), "up.4"))
+	if html := page.Body.String(); strings.Count(html, "autofocus") != 1 || !strings.Contains(html, "up"+button) {
+		t.Errorf("up by one, the focus: %s", html)
 	}
 }
 
